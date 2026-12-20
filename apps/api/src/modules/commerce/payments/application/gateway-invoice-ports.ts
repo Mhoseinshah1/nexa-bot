@@ -25,6 +25,7 @@ import type {
   TonPaysPaymentLink,
   TonPaysTelegramReceiptMimeType,
 } from '@nexa/contracts';
+import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 import type { TonPaysV2InvoiceObservation } from '../domain/tonpays-v2.js';
 
 /** The provider mode and approved origin are frozen with the attempt. */
@@ -338,7 +339,12 @@ export interface GatewayRefundCard {
  */
 export type GatewayRefundOutcome =
   | { readonly kind: 'ACCEPTED'; readonly tonPaysV2RefundId?: bigint }
-  | { readonly kind: 'REFUSED'; readonly code: string; readonly configuration: boolean }
+  | {
+      readonly kind: 'REFUSED';
+      readonly code: string;
+      readonly configuration: boolean;
+      readonly notSent?: true;
+    }
   | GatewayRateLimitedOutcome
   | { readonly kind: 'NOT_FOUND'; readonly code: string }
   | { readonly kind: 'UNKNOWN'; readonly code: string };
@@ -1316,6 +1322,11 @@ export interface GatewayCredentialStore {
     provider: PaymentGatewayProvider,
     tx?: unknown,
   ): Promise<string | null>;
+  /** Locks the V2 account across attempt issuance or an API-key change. */
+  lockTonPaysV2Account?(
+    scope: TenantContext,
+    tx: TransactionScope,
+  ): Promise<{ readonly id: string; readonly setAt: Date } | null>;
   /** When the key was last replaced, or null. Never the key. */
   setAt(scope: TenantContext, provider: PaymentGatewayProvider, tx?: unknown): Promise<Date | null>;
   /** The key, decrypted, or null. For the adapter call only; never logged or returned. */
@@ -1713,6 +1724,8 @@ export interface GatewayProviderRequestRecord {
   readonly requestedAt: Date;
   readonly sentAt: Date | null;
   readonly decidedAt: Date | null;
+  /** An answered rate limit can delay a new explicitly confirmed request. */
+  readonly retryNotBefore?: Date | null;
   readonly errorCode: string | null;
   /** A refund's card as shown to anyone (`603799******1234`); null for a cancel. */
   readonly refundCardMasked: string | null;
@@ -1846,6 +1859,7 @@ export interface GatewayProviderRequestRepository {
     errorCode: string | null,
     now: Date,
     tx: unknown,
+    options?: { readonly retryNotBefore: Date },
   ): Promise<boolean>;
   releaseClaims(
     scope: TenantContext,

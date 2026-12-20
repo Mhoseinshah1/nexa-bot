@@ -10,6 +10,7 @@ import type {
   ReportRange,
 } from '@nexa/contracts';
 import { fetchGatewayHealth } from '../api/client';
+import { PROVIDER_STATUS_LABELS, TONPAYS_V2_REFUND_LABELS } from '../payment-labels';
 import { formatTimestamp } from '../format';
 import { t, type WebKey } from '../i18n/web.fa';
 import {
@@ -43,7 +44,7 @@ import { ErrorCodeLabel } from '../ui/technical-details';
  *
  * READ-ONLY. Every line is something the server read from a record; a route with no record
  * says "not recorded", never a reassuring zero. There is no availability percentage and no
- * latency figure because nothing measures either — the latency row says so in words. The
+ * latency figure for routes without measurements. TonPays V2 reports sampled HTTP response times. The
  * credential check is the configuration tab's existing button; this tab says whether a route
  * has a safe check at all.
  */
@@ -253,6 +254,7 @@ function HealthCard({
             ),
           ],
           ...tonPaysV2CallbackFacts(view.tonPaysV2Callbacks, view.tonPaysV2Traffic),
+          ...tonPaysV2StatusFacts(view.tonPaysV2StatusCounts),
           [
             t('web.gateway_health_conditions'),
             view.openConditions.length === 0 ? (
@@ -287,9 +289,26 @@ function HealthCard({
           // Said, not left out: an operator should not wonder whether it was forgotten.
           [
             t('web.gateway_health_latency'),
-            <span key="l" className="muted small">
-              {t('web.gateway_health_latency_not_measured')}
-            </span>,
+            view.tonPaysV2ResponseTime === undefined ? (
+              <span className="muted small">
+                {t(
+                  view.provider === 'TONPAYS_V2'
+                    ? 'web.gateway_health_tonpays_v2_no_response_samples'
+                    : 'web.gateway_health_latency_not_measured',
+                )}
+              </span>
+            ) : (
+              <span>
+                {t('web.gateway_health_tonpays_v2_response_average')}{' '}
+                <Num value={view.tonPaysV2ResponseTime.averageMs} />{' '}
+                {t('web.gateway_health_tonpays_v2_response_maximum')}{' '}
+                <Num value={view.tonPaysV2ResponseTime.maximumMs} />{' '}
+                {t('web.gateway_health_tonpays_v2_milliseconds')} ·{' '}
+                <Num value={view.tonPaysV2ResponseTime.responses} />{' '}
+                {t('web.gateway_health_tonpays_v2_responses_since')}{' '}
+                {formatTimestamp(view.tonPaysV2ResponseTime.windowStartedAt)}
+              </span>
+            ),
           ],
         ]}
       />
@@ -320,6 +339,41 @@ function HealthCard({
       </div>
     </Card>
   );
+}
+
+function tonPaysV2StatusFacts(
+  counts: GatewayHealthView['tonPaysV2StatusCounts'],
+): [string, ReactNode][] {
+  if (counts === undefined) return [];
+  const render = <Status extends string>(
+    rows: readonly { status: Status; count: number }[],
+    label: (status: Status) => WebKey,
+  ) =>
+    rows.length === 0 ? (
+      t('web.gateway_health_tonpays_v2_no_status_rows')
+    ) : (
+      <span>
+        {rows.map((row) => (
+          <Badge key={row.status} tone="neutral">
+            {t(label(row.status))} <Num value={row.count} />
+          </Badge>
+        ))}
+      </span>
+    );
+  return [
+    [
+      t('web.gateway_health_tonpays_v2_invoice_counts'),
+      render(
+        counts.invoices,
+        (status) =>
+          PROVIDER_STATUS_LABELS[status] ?? 'web.gateway_health_tonpays_v2_status_unobserved',
+      ),
+    ],
+    [
+      t('web.gateway_health_tonpays_v2_payout_counts'),
+      render(counts.payouts, (status) => TONPAYS_V2_REFUND_LABELS[status]),
+    ],
+  ];
 }
 
 function tonPaysV2CallbackFacts(

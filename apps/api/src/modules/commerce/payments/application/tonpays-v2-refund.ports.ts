@@ -6,7 +6,11 @@ import type {
   TonPaysV2RefundUncertainty,
 } from '@nexa/contracts';
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
-import type { TonPaysV2PaymentMode } from './gateway-invoice-ports.js';
+import type {
+  GatewayInvoiceRecord,
+  GatewayProviderRequestRecord,
+  TonPaysV2PaymentMode,
+} from './gateway-invoice-ports.js';
 
 export {
   TONPAYS_V2_REFUND_PROVIDER_STATES,
@@ -24,6 +28,43 @@ export interface TonPaysV2RefundIdentity {
   readonly amount: bigint;
   readonly currency: 'IRR';
   readonly paymentMode: TonPaysV2PaymentMode;
+}
+
+export const TONPAYS_V2_REFUND_NOT_SENT = 'nexa.tonpays_v2_refund_not_sent';
+
+/** Use only the exact persisted evidence from an authenticated invoice inquiry. */
+export function tonPaysV2VerifiedOverpayment(invoice: GatewayInvoiceRecord): bigint | null {
+  const { finalAmount, tonPaysV2PaidAmount, tonPaysV2RemainingAmount, tonPaysV2OverpaymentAmount } =
+    invoice;
+  if (
+    invoice.provider !== 'TONPAYS_V2' ||
+    invoice.tonPaysV2 === undefined ||
+    invoice.creationState !== 'CREATED' ||
+    invoice.providerStatus !== 'need_action_more' ||
+    invoice.providerInvoiceId === null ||
+    invoice.providerUserId == null ||
+    invoice.providerUnit !== 'IRR' ||
+    finalAmount === null ||
+    tonPaysV2PaidAmount === undefined ||
+    tonPaysV2OverpaymentAmount === undefined ||
+    tonPaysV2OverpaymentAmount <= 0n ||
+    tonPaysV2PaidAmount - finalAmount !== tonPaysV2OverpaymentAmount ||
+    tonPaysV2RemainingAmount !== -tonPaysV2OverpaymentAmount
+  )
+    return null;
+  return tonPaysV2OverpaymentAmount;
+}
+
+/** A rate limit or a known refusal can be reconsidered only on a fresh customer confirmation. */
+export function tonPaysV2RefundMayRequest(latest: GatewayProviderRequestRecord | null): boolean {
+  return (
+    latest === null ||
+    latest.state === 'RATE_LIMITED' ||
+    (latest.state === 'REFUSED' &&
+      (latest.sentAt === null ||
+        latest.errorCode === 'validation_failed' ||
+        latest.errorCode === TONPAYS_V2_REFUND_NOT_SENT))
+  );
 }
 
 export interface TonPaysV2RefundProjection {

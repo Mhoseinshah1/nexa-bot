@@ -467,6 +467,7 @@ const NEXT_STEP_SCREEN_KEYS: ReadonlySet<TemplateKey> = new Set<TemplateKey>([
   'bot.payment.gateway_card_underpaid_receipt_sent',
   'bot.payment.gateway_card_overpaid',
   'bot.payment.gateway_card_overpaid_pending',
+  'bot.payment.tonpays_v2_refund_destination_due',
 ]);
 
 /** The screens of an order's wizard that still carry buttons. */

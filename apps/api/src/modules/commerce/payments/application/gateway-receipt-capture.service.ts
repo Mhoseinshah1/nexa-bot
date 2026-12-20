@@ -44,6 +44,8 @@ import type {
   GatewayCardTransferRepository,
   GatewayInvoiceRecord,
   GatewayInvoiceRepository,
+  GatewayProviderFacts,
+  GatewayProviderRequestRecord,
   GatewayProviderRequestRepository,
   GatewayReceiptCaptureRecord,
   RefundCardSealer,
@@ -53,6 +55,25 @@ import type { PaymentRecord, PaymentRepository } from './ports.js';
 import { PAYMENT_PLACE_PERMISSION } from './payment.service.js';
 import type { InboundReceiptFile } from './receipt-ports.js';
 import { readCardSwitchLimits } from './card-switch-limits.js';
+import {
+  tonPaysV2RefundMayRequest,
+  tonPaysV2VerifiedOverpayment,
+} from './tonpays-v2-refund.ports.js';
+
+function v2RefundOffered(
+  invoice: GatewayInvoiceRecord,
+  facts: GatewayProviderFacts | null,
+  latest: GatewayProviderRequestRecord | null,
+): boolean {
+  const amount = tonPaysV2VerifiedOverpayment(invoice);
+  return (
+    amount !== null &&
+    facts?.need === 'MORE' &&
+    facts.refundAmount === amount &&
+    facts.refundPending !== true &&
+    tonPaysV2RefundMayRequest(latest)
+  );
+}
 
 /** What a customer's receipt photo became. Never anything a caller could turn into money. */
 export type GatewayReceiptPhotoResult =
@@ -663,30 +684,36 @@ export class GatewayReceiptCaptureService {
     }
     const now = this.deps.clock.now();
     const payment = await this.deps.payments.findById(scope, input.paymentId as PaymentId);
-    if (
-      payment === null ||
-      payment.customerId !== input.customerId ||
-      payment.state !== 'PENDING' ||
-      payment.expiresAt === null ||
-      now.getTime() >= (gatewaySettlementDeadline(payment) ?? payment.expiresAt).getTime()
-    ) {
+    if (payment === null || payment.customerId !== input.customerId) {
       return false;
     }
     const invoice = await this.deps.invoices.findByPayment(scope, payment.id);
     if (invoice === null || invoice.botInstanceId !== input.botInstanceId) return false;
+    const isV2 = invoice.provider === 'TONPAYS_V2';
+    if (isV2) {
+      if (
+        payment.method !== 'GATEWAY' ||
+        payment.gatewayProvider !== 'TONPAYS_V2' ||
+        (scope.botInstanceId !== null && scope.botInstanceId !== input.botInstanceId)
+      )
+        return false;
+    } else {
+      const deadline = gatewaySettlementDeadline(payment);
+      if (
+        payment.state !== 'PENDING' ||
+        payment.expiresAt === null ||
+        deadline === null ||
+        now >= deadline
+      )
+        return false;
+    }
     const [facts, latest] = await Promise.all([
       requests.factsFor(scope, payment.id),
       requests.latest(scope, payment.id, 'REFUND'),
     ]);
-    if (tonPaysV2HasPaymentNeed(invoice, 'more')) {
-      return (
-        facts?.need === 'MORE' &&
-        facts.refundPending !== true &&
-        (latest === null ||
-          (latest.state === 'REFUSED' && latest.errorCode === 'validation_failed'))
-      );
-    }
-    return refundCardAvailable(invoice, facts, latest);
+    return isV2
+      ? v2RefundOffered(invoice, facts, latest)
+      : refundCardAvailable(invoice, facts, latest);
   }
 
   /**
@@ -733,13 +760,12 @@ export class GatewayReceiptCaptureService {
         requests.factsFor(scope, open.payment.id, tx),
         requests.latest(scope, open.payment.id, 'REFUND', tx),
       ]);
-      const offered = tonPaysV2HasPaymentNeed(open.invoice, 'more')
-        ? facts?.need === 'MORE' &&
-          facts.refundPending !== true &&
-          (latest === null ||
-            (latest.state === 'REFUSED' && latest.errorCode === 'validation_failed'))
+      const isV2 = open.invoice.provider === 'TONPAYS_V2';
+      const offered = isV2
+        ? v2RefundOffered(open.invoice, facts, latest)
         : refundCardAvailable(open.invoice, facts, latest);
       if (!offered) return 'REFUSED' as const;
+      const notBefore = isV2 ? (latest?.retryNotBefore ?? null) : null;
       const id = this.deps.ids.uuid();
       const requested = await requests.request(
         scope,
@@ -751,7 +777,7 @@ export class GatewayReceiptCaptureService {
           kind: 'REFUND',
           idempotencyKey: input.idempotencyKey,
           now,
-          claimedUntil: null,
+          claimedUntil: notBefore !== null && notBefore > now ? notBefore : null,
           refund: {
             masked: maskRefundCard(card.cardNumber),
             sealed: sealer.seal(scope, id, card),
@@ -807,18 +833,19 @@ export class GatewayReceiptCaptureService {
       input.paymentId as PaymentId,
       tx,
     );
+    const standaloneRefund = window === 'REFUND' && payment?.gatewayProvider === 'TONPAYS_V2';
+    const deadline = payment === null ? null : gatewaySettlementDeadline(payment);
     if (
       payment === null ||
       payment.customerId !== input.customerId ||
       payment.method !== 'GATEWAY' ||
       payment.gatewayProvider === null ||
-      (window !== 'RECEIPT' && payment.state !== 'PENDING') ||
+      (window !== 'RECEIPT' && !standaloneRefund && payment.state !== 'PENDING') ||
       ((window === 'CUSTOMER' || window === 'CANCEL') && payment.providerReviewUntil !== null) ||
-      payment.expiresAt === null ||
+      (payment.expiresAt === null && !standaloneRefund) ||
       ((window === 'CUSTOMER' || window === 'CANCEL') &&
-        now.getTime() >= payment.expiresAt.getTime()) ||
-      (window === 'REFUND' &&
-        now.getTime() >= (gatewaySettlementDeadline(payment) ?? payment.expiresAt).getTime())
+        (payment.expiresAt === null || now >= payment.expiresAt)) ||
+      (window === 'REFUND' && !standaloneRefund && (deadline === null || now >= deadline))
     ) {
       return null;
     }
@@ -826,6 +853,9 @@ export class GatewayReceiptCaptureService {
     if (
       invoice === null ||
       invoice.creationState !== 'CREATED' ||
+      (standaloneRefund &&
+        (invoice.provider !== 'TONPAYS_V2' ||
+          (scope.botInstanceId !== null && scope.botInstanceId !== input.botInstanceId))) ||
       (!gatewayInvoiceHasCardTransfer(invoice) &&
         !(
           invoice.tonPaysV2?.paymentMode.mode === 'hosted' &&
@@ -838,8 +868,7 @@ export class GatewayReceiptCaptureService {
     if (
       window === 'RECEIPT' &&
       invoice.tonPaysV2 === undefined &&
-      (payment.state !== 'PENDING' ||
-        now >= (gatewaySettlementDeadline(payment) ?? payment.expiresAt))
+      (payment.state !== 'PENDING' || deadline === null || now >= deadline)
     ) {
       return null;
     }

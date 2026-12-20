@@ -172,6 +172,7 @@ describe('gateway health', () => {
       screen.getByText(t('web.gateway_health_tonpays_v2_callbacks_review')).parentElement,
     ).toHaveTextContent('6');
     expect(screen.getByText(t('web.gateway_health_tonpays_v2_callbacks_not_counted'))).toBeTruthy();
+    expect(screen.getByText(t('web.gateway_health_tonpays_v2_no_response_samples'))).toBeTruthy();
   });
 
   it('distinguishes the current TonPays V2 callback hour from the selected report interval', async () => {
@@ -193,6 +194,16 @@ describe('gateway health', () => {
               invalid: 3,
               duplicate: 2,
             },
+            tonPaysV2StatusCounts: {
+              invoices: [{ status: 'unobserved', count: 8 }],
+              payouts: [{ status: 'pending', count: 9 }],
+            },
+            tonPaysV2ResponseTime: {
+              windowStartedAt: '2026-10-03T08:00:00.000Z',
+              responses: 3,
+              averageMs: 120,
+              maximumMs: 200,
+            },
           }),
         ]),
       },
@@ -201,6 +212,19 @@ describe('gateway health', () => {
     await screen.findByText(t('web.gateway_health_tonpays_v2_traffic_hour'));
     const invalid = screen.getByText(t('web.gateway_health_tonpays_v2_traffic_invalid'));
     const duplicate = screen.getByText(t('web.gateway_health_tonpays_v2_traffic_duplicate'));
+    expect(
+      screen.getByText(t('web.gateway_health_tonpays_v2_invoice_counts')).parentElement,
+    ).toHaveTextContent('8');
+    expect(
+      screen.getByText(t('web.gateway_health_tonpays_v2_payout_counts')).parentElement,
+    ).toHaveTextContent('9');
+    expect(screen.getByText(t('web.payment_tonpays_v2_refund_pending'))).toHaveTextContent('9');
+    expect(screen.getByText(t('web.gateway_health_latency')).parentElement).toHaveTextContent(
+      '120',
+    );
+    expect(screen.getByText(t('web.gateway_health_latency')).parentElement).toHaveTextContent(
+      '200',
+    );
     expect(invalid.parentElement).toHaveTextContent('3');
     expect(duplicate.parentElement).toHaveTextContent('2');
     expect(screen.queryByText(t('web.gateway_health_tonpays_v2_callbacks_not_counted'))).toBeNull();

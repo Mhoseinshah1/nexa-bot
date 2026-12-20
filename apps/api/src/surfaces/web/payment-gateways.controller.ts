@@ -527,6 +527,12 @@ export function toHealthView(entry: GatewayHealthEntry): GatewayHealthResponse['
       ? {}
       : { tonPaysV2Callbacks: entry.tonPaysV2Callbacks }),
     ...(entry.tonPaysV2Traffic === undefined ? {} : { tonPaysV2Traffic: entry.tonPaysV2Traffic }),
+    ...(entry.tonPaysV2StatusCounts === undefined
+      ? {}
+      : { tonPaysV2StatusCounts: entry.tonPaysV2StatusCounts }),
+    ...(entry.tonPaysV2ResponseTime === undefined
+      ? {}
+      : { tonPaysV2ResponseTime: entry.tonPaysV2ResponseTime }),
     openConditions: r.openConditions.map((condition) => ({
       code: condition.code,
       severity: condition.severity,

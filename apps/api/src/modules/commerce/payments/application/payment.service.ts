@@ -431,7 +431,7 @@ export interface PaymentServiceDeps {
     'unit' | 'providerAmountOf' | 'newOrderId' | 'newCustomerNumber' | 'attemptLifetimeMs'
   > | null;
   /** Whether a route's API key is stored — READ only; never the key. */
-  readonly gatewayCredentials: Pick<GatewayCredentialStore, 'setAt' | 'accountIdFor'>;
+  readonly gatewayCredentials: Pick<GatewayCredentialStore, 'setAt' | 'lockTonPaysV2Account'>;
   /**
    * The central exchange rate (package FX), for a route whose conversion resolves to
    * `CENTRAL_FX`: the quote is READ inside the attempt's transaction and snapshotted
@@ -5946,17 +5946,14 @@ export class PaymentService {
     gateway: PaymentGatewayRecord,
     tx: TransactionScope,
   ): Promise<TonPaysV2Attempt> {
-    const [accountId, setAt] = await Promise.all([
-      this.deps.gatewayCredentials.accountIdFor?.(scope, 'TONPAYS_V2', tx),
-      this.deps.gatewayCredentials.setAt(scope, 'TONPAYS_V2', tx),
-    ]);
-    if (accountId == null || setAt === null) {
+    const credential = await this.deps.gatewayCredentials.lockTonPaysV2Account?.(scope, tx);
+    if (credential == null) {
       throw errors.conflict(
         COMMERCE_ERROR_CODES.PAYMENT_GATEWAY_UNAVAILABLE,
         'TonPays V2 account is unavailable.',
       );
     }
-    const account = { accountId, credentialSetAt: setAt.toISOString() };
+    const account = { accountId: credential.id, credentialSetAt: credential.setAt.toISOString() };
     const returnUrl = gateway.tonpaysV2ReturnUrl ?? null;
     if (gateway.tonpaysV2Mode !== 'CUSTOM') {
       return { ...account, paymentMode: { mode: 'hosted', returnUrl } };

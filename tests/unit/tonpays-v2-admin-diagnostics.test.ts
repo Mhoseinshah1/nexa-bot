@@ -66,7 +66,7 @@ describe('TonPays V2 Web Admin diagnostics', () => {
   });
 });
 
-it('keeps bounded callback counters within the tenant, hour and diagnostics namespace', async () => {
+it('keeps callback totals and response timings within the tenant, hour and diagnostics namespace', async () => {
   const hashes = new Map<string, Record<string, string>>();
   const retention = new Map<string, number>();
   const redis = {
@@ -83,6 +83,26 @@ it('keeps bounded callback counters within the tenant, hour and diagnostics name
         },
         expire(key: string, seconds: number) {
           operations.push(() => retention.set(key, seconds));
+          return pipeline;
+        },
+        eval(
+          _script: string,
+          _keyCount: number,
+          key: string,
+          responses: number,
+          totalMs: number,
+          maximumMs: number,
+          seconds: number,
+        ) {
+          operations.push(() => {
+            const previous = hashes.get(key) ?? {};
+            hashes.set(key, {
+              responses: String(Number(previous.responses ?? 0) + responses),
+              totalMs: String(Number(previous.totalMs ?? 0) + totalMs),
+              maximumMs: String(Math.max(Number(previous.maximumMs ?? 0), maximumMs)),
+            });
+            retention.set(key, seconds);
+          });
           return pipeline;
         },
         async exec() {
@@ -102,6 +122,11 @@ it('keeps bounded callback counters within the tenant, hour and diagnostics name
   const diagnostics = new RedisProviderDiagnostics(redis, () => now);
   try {
     expect(await diagnostics.readTonPaysV2CallbackTraffic('a')).toBeNull();
+    expect(await diagnostics.readTonPaysV2ResponseTime('a')).toBeNull();
+    diagnostics.recordTonPaysV2ResponseTime('a', 100);
+    diagnostics.recordTonPaysV2ResponseTime('a', 300);
+    diagnostics.recordTonPaysV2ResponseTime('b', 42);
+    diagnostics.recordTonPaysV2ResponseTime('a', Number.NaN);
     diagnostics.countTonPaysV2Callback('a', 'invalid');
     diagnostics.countTonPaysV2Callback('a', 'duplicate');
     diagnostics.countTonPaysV2Callback('b', 'accepted');
@@ -121,10 +146,22 @@ it('keeps bounded callback counters within the tenant, hour and diagnostics name
     });
     expect((await diagnostics.read('a', null))?.loginRequests).toBe(1);
     expect(await diagnostics.read('a', null)).not.toHaveProperty('invalid');
-    expect([...retention.values()]).toEqual([172_800, 172_800, 172_800]);
+    expect(await diagnostics.readTonPaysV2ResponseTime('a')).toEqual({
+      windowStartedAt: '2026-12-20T08:00:00.000Z',
+      responses: 2,
+      averageMs: 200,
+      maximumMs: 300,
+    });
+    expect(await diagnostics.readTonPaysV2ResponseTime('b')).toMatchObject({
+      responses: 1,
+      averageMs: 42,
+      maximumMs: 42,
+    });
+    expect([...retention.values()]).toEqual(Array(5).fill(172_800));
 
     now += 60 * 60 * 1_000;
     expect(await diagnostics.readTonPaysV2CallbackTraffic('a')).toBeNull();
+    expect(await diagnostics.readTonPaysV2ResponseTime('a')).toBeNull();
   } finally {
     await diagnostics.close();
   }

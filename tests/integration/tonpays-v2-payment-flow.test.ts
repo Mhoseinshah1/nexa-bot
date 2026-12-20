@@ -9,8 +9,13 @@ import {
   type PaymentId,
   type UserId,
 } from '@nexa/contracts';
+import { DrizzleGatewayCredentialStore } from '../../apps/api/src/modules/commerce/payments/infrastructure/drizzle-gateway-credentials';
 import { timestampedSignatureOf } from '../../apps/api/src/modules/commerce/payments/infrastructure/timestamped-webhook-signature';
 import type { FetchLike } from '../../apps/api/src/modules/commerce/payments/infrastructure/tonpays-adapter';
+import {
+  GATEWAY_LATE_COMPLETION_CODE,
+  TONPAYS_V2_LATE_APPROVAL_UNVERIFIED_CODE,
+} from '../../apps/api/src/modules/commerce/payments/application/gateway-payment.service';
 import {
   adminActorFor,
   createAdmin,
@@ -28,6 +33,9 @@ const SCOPE = { ...tenantA, botInstanceId: BOT };
 const PRINCIPAL = 250_000n;
 const PROVIDER_AMOUNT = 2_500_000;
 const PAYABLE = 2_509_250;
+const OVERPAYMENT = 500_000;
+const REFUND_CARD = '0000000000000000';
+const REFUND_NAME = 'گیرنده آزمایشی';
 const INVOICE_ID = 'TP-MOCKINVOICE';
 const MINUTE_MS = 60_000;
 
@@ -37,7 +45,7 @@ type CreateBody = {
   payer: string;
   callback_url: string;
 };
-type InvoiceStatus = 'pending' | 'expired' | 'approved';
+type InvoiceStatus = 'pending' | 'expired' | 'approved' | 'need_action_more';
 
 function actor(reference: string): ActorContext {
   return {
@@ -55,6 +63,10 @@ class SyntheticTonPays {
   activeKey = API_KEY;
   replacementKeyReads = 0;
   status: InvoiceStatus = 'pending';
+  excess = 0;
+  refundWrite: 'SUCCESS' | 'RATE_LIMITED' | 'NO_RESPONSE' = 'SUCCESS';
+  refundRegistered = false;
+  refundPosts = 0;
   createdAt = '';
   inquiryOverride: { payer?: string; amount?: number; currency?: string } = {};
   readonly posts: CreateBody[] = [];
@@ -67,6 +79,10 @@ class SyntheticTonPays {
     this.activeKey = API_KEY;
     this.replacementKeyReads = 0;
     this.status = 'pending';
+    this.excess = 0;
+    this.refundWrite = 'SUCCESS';
+    this.refundRegistered = false;
+    this.refundPosts = 0;
     this.inquiryOverride = {};
     this.posts.length = 0;
     this.inquiries.length = 0;
@@ -104,6 +120,35 @@ class SyntheticTonPays {
       }
       return Response.json({ success: true, data: this.invoice() }, { status: 201 });
     }
+    if (init.method === 'POST' && parsed.pathname === '/api/v2/refunds/') {
+      this.refundPosts += 1;
+      const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+      if (
+        body['invoice_id'] !== INVOICE_ID ||
+        body['card_number'] !== REFUND_CARD ||
+        body['card_name'] !== REFUND_NAME ||
+        this.status !== 'need_action_more'
+      ) {
+        return this.unexpected(parsed.pathname);
+      }
+      if (this.refundWrite === 'NO_RESPONSE') {
+        throw new DOMException('Synthetic destination registration response lost', 'TimeoutError');
+      }
+      if (this.refundWrite === 'RATE_LIMITED') {
+        return Response.json(
+          { success: false, code: 'rate_limited', data: null },
+          { status: 429, headers: { 'Retry-After': '60' } },
+        );
+      }
+      this.refundRegistered = true;
+      this.status = 'approved';
+      return Response.json({ success: true, data: this.refund() }, { status: 201 });
+    }
+    if (init.method === 'GET' && parsed.pathname === `/api/v2/refunds/${INVOICE_ID}/`) {
+      return this.refundRegistered
+        ? Response.json({ success: true, data: this.refund() })
+        : Response.json({ success: false, code: 'not_found', data: null }, { status: 404 });
+    }
     const inquiry = /^\/api\/v2\/invoices\/([^/]+)\/$/u.exec(parsed.pathname)?.[1];
     if (init.method === 'GET' && inquiry !== undefined) {
       this.inquiries.push(decodeURIComponent(inquiry));
@@ -129,9 +174,28 @@ class SyntheticTonPays {
     throw new Error('Unexpected request in the synthetic TonPays fixture.');
   }
 
+  paid(status: InvoiceStatus): number {
+    return status === 'approved' || status === 'need_action_more' ? PAYABLE + this.excess : 0;
+  }
+
+  private refund() {
+    return {
+      public_id: 4_800_000_001,
+      invoice_id: INVOICE_ID,
+      card_number: REFUND_CARD,
+      card_name: REFUND_NAME,
+      amount: OVERPAYMENT,
+      status: 'pending',
+      receipts: [],
+      created_at: this.createdAt,
+      updated_at: this.createdAt,
+      cancelled_at: null,
+    };
+  }
+
   private invoice() {
     const snapshot = this.created;
-    const paid = this.status === 'approved' ? PAYABLE : 0;
+    const paid = this.paid(this.status);
     return {
       invoice_id: INVOICE_ID,
       order_id: snapshot.order_id,
@@ -281,9 +345,10 @@ describe('TonPays V2 invoice and wallet settlement with an isolated fake provide
   }
 
   async function signAndDeliver(
-    status: 'approved' | 'expired',
+    status: 'approved' | 'expired' | 'need_action_more',
     deliveryId: string,
     key = SIGNING_KEY,
+    paidAmount = provider.paid(status),
   ) {
     const id = new URL(provider.created.callback_url).pathname.split('/').at(-1);
     if (id === undefined) throw new Error('Expected a V2 callback account ID.');
@@ -298,7 +363,7 @@ describe('TonPays V2 invoice and wallet settlement with an isolated fake provide
         currency: 'IRR',
         request_amount: provider.created.amount,
         final_amount: PAYABLE,
-        paid_amount: status === 'approved' ? PAYABLE : 0,
+        paid_amount: paidAmount,
         payer_fee_amount: 0,
         merchant_fee_amount: status === 'approved' ? 1000 : 0,
         rejection: null,
@@ -320,6 +385,213 @@ describe('TonPays V2 invoice and wallet settlement with an isolated fake provide
       },
     });
   }
+
+  function refundOwner(paymentId: PaymentId) {
+    return { paymentId, customerId: customer, botInstanceId: BOT };
+  }
+
+  async function refundView(paymentId: PaymentId) {
+    return context.container.tonPaysV2Customer.view(
+      SCOPE,
+      actor('tonpays-v2-view-refund'),
+      refundOwner(paymentId),
+    );
+  }
+
+  function confirmRefund(paymentId: PaymentId, idempotencyKey: string) {
+    return context.container.tonPaysV2Customer.action(SCOPE, actor(idempotencyKey), {
+      ...refundOwner(paymentId),
+      idempotencyKey,
+      action: {
+        kind: 'REFUND_DESTINATION',
+        cardNumber: REFUND_CARD,
+        cardName: REFUND_NAME,
+        confirmed: true,
+      },
+    });
+  }
+
+  async function refundRequestStates(paymentId: PaymentId) {
+    const result = await context.container.database.db.execute(
+      sql`SELECT state, refund_card_ciphertext IS NOT NULL AS card_still_sealed
+          FROM gateway_provider_requests
+          WHERE tenant_id = ${tenantA.tenantId} AND payment_id = ${paymentId} AND kind = 'REFUND'
+          ORDER BY requested_at, id`,
+    );
+    return result.rows;
+  }
+
+  async function openOverpayment() {
+    const { payment } = await topup();
+    await runPass();
+    provider.excess = OVERPAYMENT;
+    provider.status = 'need_action_more';
+    expect(await signAndDeliver('need_action_more', 'refund-needed')).toBe('STORED');
+    goForward(3);
+    await runPass();
+    expect(await refundView(payment.id)).toMatchObject({
+      kind: 'HOSTED',
+      status: 'need_action_more',
+      overpaymentAmountRial: String(OVERPAYMENT),
+      actions: { canSetRefundDestination: true },
+    });
+    expect(await walletEntries(payment.id)).toEqual([]);
+    return payment.id;
+  }
+
+  it('lets the customer reconfirm once after a definite V2 refund rate limit without early money', async () => {
+    const paymentId = await openOverpayment();
+    provider.refundWrite = 'RATE_LIMITED';
+    expect(await confirmRefund(paymentId, 'initial-refund-destination')).toEqual({
+      accepted: true,
+    });
+    await runPass();
+    expect(provider.refundPosts).toBe(1);
+    expect(await refundRequestStates(paymentId)).toEqual([
+      { state: 'RATE_LIMITED', card_still_sealed: false },
+    ]);
+    expect(await walletEntries(paymentId)).toEqual([]);
+
+    // A worker wake-up never replays the wiped card. The next send needs a new customer approval.
+    await runPass();
+    expect(provider.refundPosts).toBe(1);
+    expect(await refundView(paymentId)).toMatchObject({
+      actions: { canSetRefundDestination: true },
+    });
+    expect(
+      await context.container.gatewayReceiptCaptures.requestRefund(
+        SCOPE,
+        actor('unconfirmed-refund-destination'),
+        {
+          ...refundOwner(paymentId),
+          idempotencyKey: 'unconfirmed-refund-destination',
+          text: `${REFUND_CARD}\n${REFUND_NAME}`,
+        },
+      ),
+    ).toBe('REFUSED');
+    expect(provider.refundPosts).toBe(1);
+
+    provider.refundWrite = 'SUCCESS';
+    expect(await confirmRefund(paymentId, 'reconfirmed-refund-destination')).toEqual({
+      accepted: true,
+    });
+    await runPass();
+    expect(provider.refundPosts).toBe(1);
+    goForward(2);
+    await runPass();
+    expect(provider.refundPosts).toBe(2);
+    expect(await refundRequestStates(paymentId)).toEqual([
+      { state: 'RATE_LIMITED', card_still_sealed: false },
+      { state: 'APPLIED', card_still_sealed: false },
+    ]);
+    goForward(3);
+    await runPass();
+    expect(await refundView(paymentId)).toMatchObject({
+      kind: 'HOSTED',
+      refundStatus: 'pending',
+      actions: { canSetRefundDestination: false },
+    });
+    expect(await confirmRefund(paymentId, 'duplicate-refund-destination')).toEqual({
+      accepted: false,
+    });
+    expect(provider.refundPosts).toBe(2);
+    expect((await openedInvoice(paymentId)).payment.state).toBe('PENDING');
+    expect(await walletEntries(paymentId)).toEqual([]);
+  });
+
+  it('keeps an ambiguous V2 destination timeout closed to a second send when lookup returns 404', async () => {
+    const paymentId = await openOverpayment();
+    provider.refundWrite = 'NO_RESPONSE';
+    expect(await confirmRefund(paymentId, 'ambiguous-refund-destination')).toEqual({
+      accepted: true,
+    });
+    await runPass();
+    expect(provider.refundPosts).toBe(1);
+    expect(await refundRequestStates(paymentId)).toEqual([
+      { state: 'UNKNOWN', card_still_sealed: false },
+    ]);
+    goForward(3);
+    await runPass();
+    expect(await refundView(paymentId)).toMatchObject({
+      kind: 'HOSTED',
+      refundStatus: 'unknown',
+      actions: { canSetRefundDestination: false },
+    });
+    expect(await confirmRefund(paymentId, 'another-refund-destination')).toEqual({
+      accepted: false,
+    });
+    expect(provider.refundPosts).toBe(1);
+    expect((await openedInvoice(paymentId)).payment.state).toBe('PENDING');
+    expect(await walletEntries(paymentId)).toEqual([]);
+  });
+
+  it('lets only the owner register a verified V2 overpayment after local expiry', async () => {
+    const { payment } = await topup();
+    await runPass();
+    const deadline = payment.expiresAt;
+    if (deadline === null) throw new Error('Expected the top-up to have a deadline.');
+    now = new Date(deadline.getTime() + MINUTE_MS);
+    await context.container.paymentExpirySweep.runOnce(tenantA);
+    expect((await openedInvoice(payment.id)).payment.state).toBe('EXPIRED');
+
+    provider.status = 'need_action_more';
+    provider.excess = OVERPAYMENT;
+    expect(await signAndDeliver('need_action_more', 'late-refund-needed')).toBe('STORED');
+    await runPass();
+    expect(await refundView(payment.id)).toMatchObject({
+      kind: 'HOSTED',
+      status: 'need_action_more',
+      overpaymentAmountRial: String(OVERPAYMENT),
+      actions: { canSetRefundDestination: true },
+    });
+
+    const other = (
+      await context.container.customers.resolveFromUpdate(SCOPE, actor('resolve-late-refund-other'), {
+        intake: 'INTERNAL',
+        idempotencyKey: 'resolve-late-refund-other',
+        telegramUserId: '981967',
+        from: { id: 981967, first_name: 'آزمایشی دیگر' },
+        botInstanceId: BOT,
+      })
+    ).customer.id;
+    const foreign = { ...refundOwner(payment.id), customerId: other };
+    expect(
+      await context.container.tonPaysV2Customer.view(SCOPE, actor('late-refund-other-view'), foreign),
+    ).toBeNull();
+    expect(
+      await context.container.tonPaysV2Customer.action(SCOPE, actor('late-refund-other-action'), {
+        ...foreign,
+        idempotencyKey: 'late-refund-other-action',
+        action: {
+          kind: 'REFUND_DESTINATION',
+          cardNumber: REFUND_CARD,
+          cardName: REFUND_NAME,
+          confirmed: true,
+        },
+      }),
+    ).toEqual({ accepted: false });
+    expect(provider.refundPosts).toBe(0);
+    expect(await refundRequestStates(payment.id)).toEqual([]);
+
+    expect(await confirmRefund(payment.id, 'late-refund-owner-confirm')).toEqual({ accepted: true });
+    await runPass();
+    expect(provider.refundPosts).toBe(1);
+    expect(await refundRequestStates(payment.id)).toEqual([
+      { state: 'APPLIED', card_still_sealed: false },
+    ]);
+    goForward(3);
+    await runPass();
+    expect(await refundView(payment.id)).toMatchObject({
+      refundStatus: 'pending',
+      actions: { canSetRefundDestination: false },
+    });
+    expect((await openedInvoice(payment.id)).payment).toMatchObject({
+      state: 'EXPIRED',
+      evidenceKind: null,
+    });
+    expect(provider.refundPosts).toBe(1);
+    expect(await walletEntries(payment.id)).toEqual([]);
+  });
 
   it.each(['NO_RESPONSE', 'DUPLICATE'] as const)(
     'recovers a create with %s by its original stable order ID without a second create',
@@ -354,11 +626,26 @@ describe('TonPays V2 invoice and wallet settlement with an isolated fake provide
     expect((await openedInvoice(payment.id)).invoice.creationState).toBe('CREATE_UNKNOWN');
 
     goForward(3);
-    await context.container.paymentGateways.setCredential(tenantA, owner, {
-      idempotencyKey: 'replace-tonpays-v2-credential',
-      provider: 'TONPAYS_V2',
-      apiKey: REPLACEMENT_KEY,
+    await expect(
+      context.container.paymentGateways.setCredential(tenantA, owner, {
+        idempotencyKey: 'replace-tonpays-v2-credential',
+        provider: 'TONPAYS_V2',
+        apiKey: REPLACEMENT_KEY,
+      }),
+    ).rejects.toMatchObject({
+      code: COMMERCE_ERROR_CODES.PAYMENT_GATEWAY_UNAVAILABLE,
+      details: { reason: 'TONPAYS_V2_KEY_CHANGE_WITH_OPEN_OBLIGATIONS' },
     });
+
+    // A restore can introduce a mismatched credential epoch without using the admin API.
+    const credentials = new DrizzleGatewayCredentialStore(
+      context.applicationDatabase.db,
+      context.container.cipher,
+      () => context.container.ids.uuid(),
+    );
+    await context.container.uow.run(tenantA, (tx) =>
+      credentials.replace(tenantA, 'TONPAYS_V2', REPLACEMENT_KEY, now, tx),
+    );
     provider.activeKey = REPLACEMENT_KEY;
     provider.lookupResult = 'NOT_FOUND';
     const missing = await runPass();
@@ -475,6 +762,117 @@ describe('TonPays V2 invoice and wallet settlement with an isolated fake provide
     });
     expect(await walletEntries(payment.id)).toEqual([
       { reason: 'TOPUP_GATEWAY', amount: String(PRINCIPAL) },
+    ]);
+    expect(provider.posts).toHaveLength(1);
+  });
+
+  it.each(['MATCHED', 'MISSING', 'DIFFERENT_PAID_AMOUNT'] as const)(
+    'reviews late recovery of a lost create with %s signed approval without paying out',
+    async (approval) => {
+      const matched = approval === 'MATCHED';
+      provider.firstCreate = 'NO_RESPONSE';
+      provider.lookupResult = 'NO_RESPONSE';
+      const { payment } = await topup();
+      await runPass();
+      expect((await openedInvoice(payment.id)).invoice).toMatchObject({
+        creationState: 'CREATE_UNKNOWN',
+        providerInvoiceId: null,
+        finalAmount: null,
+      });
+
+      const deadline = payment.expiresAt;
+      if (deadline === null) throw new Error('Expected the top-up to have a deadline.');
+      now = new Date(deadline.getTime() + MINUTE_MS);
+      provider.status = 'approved';
+      provider.lookupResult = 'VISIBLE';
+      if (approval !== 'MISSING') {
+        expect(
+          await signAndDeliver(
+            'approved',
+            'late-lost-create-approval',
+            SIGNING_KEY,
+            approval === 'MATCHED' ? PAYABLE : PAYABLE + 10_000,
+          ),
+        ).toBe('STORED');
+      }
+
+      const report = await runPass();
+      expect(report.inquired).toBe(1);
+      expect(report.lateCompletions).toBe(matched ? 1 : 0);
+      expect(report.settled).toBe(0);
+      expect(report.lateCredits).toBe(0);
+      const recovered = await openedInvoice(payment.id);
+      expect(recovered.payment.state).not.toBe('CONFIRMED');
+      expect(recovered.invoice).toMatchObject({
+        creationState: 'CREATED',
+        providerInvoiceId: INVOICE_ID,
+        finalAmount: BigInt(PAYABLE),
+        lateCompletionObservedAt: matched ? expect.any(Date) : null,
+        outcome: matched ? 'LATE_COMPLETION' : null,
+        nextInquiryAt: null,
+      });
+      goForward(5);
+      await runPass();
+
+      const events = await context.container.database.db.execute(
+        sql`SELECT code FROM operational_events WHERE tenant_id = ${tenantA.tenantId}
+        AND context->>'paymentId' = ${payment.id}
+        AND code IN (${GATEWAY_LATE_COMPLETION_CODE}, ${TONPAYS_V2_LATE_APPROVAL_UNVERIFIED_CODE})`,
+      );
+      expect(events.rows).toEqual([
+        {
+          code: matched ? GATEWAY_LATE_COMPLETION_CODE : TONPAYS_V2_LATE_APPROVAL_UNVERIFIED_CODE,
+        },
+      ]);
+      const outbox = await context.container.database.db.execute(
+        sql`SELECT id FROM outbox_messages WHERE aggregate_id = ${payment.id}
+        AND event_type = 'PaymentLateCompletionObserved'`,
+      );
+      expect(outbox.rows).toHaveLength(matched ? 1 : 0);
+      expect(provider.posts).toHaveLength(1);
+      expect(await walletEntries(payment.id)).toEqual([]);
+    },
+  );
+
+  it('applies the configured V2 late-credit policy once after binding a recovered invoice', async () => {
+    const key = 'payments.late_credit.tonpays_v2_enabled';
+    const current = (await context.container.settingsService.list(tenantA, owner)).find(
+      (setting) => setting.key === key,
+    );
+    await context.container.settingsService.set(tenantA, owner, {
+      key,
+      value: 'WALLET',
+      expectedVersion: current?.version ?? null,
+      idempotencyKey: 'fixture-enable-wallet-late-credit',
+    });
+    provider.firstCreate = 'NO_RESPONSE';
+    provider.lookupResult = 'NO_RESPONSE';
+    const { payment } = await topup();
+    await runPass();
+    expect((await openedInvoice(payment.id)).invoice?.creationState).toBe('CREATE_UNKNOWN');
+
+    const deadline = payment.expiresAt;
+    if (deadline === null) throw new Error('Expected the top-up to have a deadline.');
+    now = new Date(deadline.getTime() + MINUTE_MS);
+    await context.container.paymentExpirySweep.runOnce(tenantA);
+    expect((await openedInvoice(payment.id)).payment.state).toBe('EXPIRED');
+    provider.status = 'approved';
+    provider.lookupResult = 'VISIBLE';
+    expect(await signAndDeliver('approved', 'late-wallet-lost-create-approval')).toBe('STORED');
+
+    expect((await runPass()).lateCredits).toBe(0);
+    expect(await walletEntries(payment.id)).toEqual([]);
+    const recovered = (await openedInvoice(payment.id)).invoice;
+    expect(recovered).toMatchObject({ creationState: 'CREATED', finalAmount: BigInt(PAYABLE) });
+    const due = recovered?.nextInquiryAt;
+    if (due == null) throw new Error('Expected a bounded late inquiry after recovery.');
+    now = new Date(due.getTime() + 1_000);
+
+    expect((await runPass()).lateCredits).toBe(1);
+    expect((await openedInvoice(payment.id)).invoice?.outcome).toBe('LATE_CREDITED');
+    await runPass();
+    expect(await walletEntries(payment.id)).toEqual([
+      { reason: 'GATEWAY_LATE_CREDIT', amount: String(PRINCIPAL) },
     ]);
     expect(provider.posts).toHaveLength(1);
   });

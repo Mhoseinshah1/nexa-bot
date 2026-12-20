@@ -94,9 +94,17 @@ import {
   tonPaysV2HasPaymentNeed,
   tonPaysV2WriteContext,
 } from './gateway-invoice-ports.js';
-import type { TonPaysV2CallbackInbox } from './tonpays-v2-callback.ports.js';
+import type {
+  TonPaysV2CallbackEvidence,
+  TonPaysV2CallbackInbox,
+} from './tonpays-v2-callback.ports.js';
 import type { TonPaysV2RefundReconciliation } from './tonpays-v2-refund-reconciliation.js';
-import { tonPaysV2ReceiptAvailable, tonPaysV2ReceiptDeadline } from '../domain/tonpays-v2.js';
+import {
+  tonPaysV2InvoiceVerdict,
+  tonPaysV2ReceiptAvailable,
+  tonPaysV2ReceiptDeadline,
+  type TonPaysV2InvoiceObservation,
+} from '../domain/tonpays-v2.js';
 import { GatewayProviderRequestLane } from './gateway-provider-request.lane.js';
 import type { PaymentRecord, PaymentRepository } from './ports.js';
 import type { GatewayConfirmation, PaymentService } from './payment.service.js';
@@ -141,6 +149,8 @@ export const GATEWAY_MISCONFIGURED_CODE = 'payments.gateway_misconfigured';
 export const GATEWAY_CONFIGURED_CODE = 'payments.gateway_configured';
 export const GATEWAY_CREATE_UNKNOWN_CODE = GATEWAY_CREATE_UNKNOWN_EVENT_CODE;
 export const GATEWAY_LATE_COMPLETION_CODE = 'payments.gateway_late_completion';
+export const TONPAYS_V2_LATE_APPROVAL_UNVERIFIED_CODE =
+  'payments.tonpays_v2_late_approval_unverified';
 export const GATEWAY_IDENTITY_MISMATCH_CODE = 'payments.gateway_identity_mismatch';
 /**
  * TonPays Telegram (`docs/tonpays-telegram-gateway-audit.md` §9.4), declared beside their
@@ -460,7 +470,10 @@ export interface GatewayPaymentServiceDeps {
   /** Opens a refund card sealed by the customer's turn (purpose `payment_gateway.refund_card`). */
   readonly refundCards?: RefundCardSealer;
   /** The card-transfer capability, resolved by descriptor (`invoiceForm`), or null. */
-  readonly cardAdapters?: (provider: PaymentGatewayProvider) => CardTransferGatewayAdapter | null;
+  readonly cardAdapters?: (
+    provider: PaymentGatewayProvider,
+    scope?: TenantContext,
+  ) => CardTransferGatewayAdapter | null;
   /**
    * A receipt's bytes, fetched with the token of the bot the photo was sent to (the
    * submission's, which is the invoice's), bounded while streaming. Held only for one upload.
@@ -475,7 +488,10 @@ export interface GatewayPaymentServiceDeps {
       | { readonly outcome: 'UNAVAILABLE'; readonly reason: string }
     >;
   };
-  readonly adapters: (provider: PaymentGatewayProvider) => ExternalGatewayAdapter | null;
+  readonly adapters: (
+    provider: PaymentGatewayProvider,
+    scope?: TenantContext,
+  ) => ExternalGatewayAdapter | null;
   readonly credentials: GatewayCredentialStore;
   readonly tonPaysV2Inbox?: Pick<TonPaysV2CallbackInbox, 'findApproved'>;
   readonly tonPaysV2CallbackWorker?: { runOnce(scope: TenantContext): Promise<unknown> };
@@ -1515,7 +1531,7 @@ export class GatewayPaymentService {
       return 'createFailed';
     }
 
-    const adapter = this.deps.adapters(invoice.provider);
+    const adapter = this.deps.adapters(invoice.provider, scope);
     const v2Credential =
       invoice.tonPaysV2 === undefined || adapter === null
         ? null
@@ -2037,7 +2053,7 @@ export class GatewayPaymentService {
       return this.settleRecordedClaim(scope, actor, invoice, eligible, expiresAt, leaseUntil);
     }
 
-    const adapter = this.deps.adapters(invoice.provider);
+    const adapter = this.deps.adapters(invoice.provider, scope);
     /*
      * What the inquiry is authorised by, by the route's descriptor: the API key, or a SEPARATE
      * verify key (CentralPay — never assumed to be the same credential). Never logged.
@@ -2185,13 +2201,7 @@ export class GatewayPaymentService {
                   ? null
                   : (pricedPayment.customerFee?.fee.amountMinor ?? 0n) > 0n,
               signedApproval:
-                signedApproval === null
-                  ? null
-                  : {
-                      ...signedApproval,
-                      status: 'approved',
-                      remainingAmount: signedApproval.finalAmount - signedApproval.paidAmount,
-                    },
+                signedApproval === null ? null : tonPaysV2ApprovedObservation(signedApproval),
             },
           }),
     });
@@ -2373,6 +2383,17 @@ export class GatewayPaymentService {
       ) {
         await this.inquiryFailed(scope, invoice.provider, outcome.kind, outcome.code, at);
       }
+      if (
+        postDeadline &&
+        nextInquiryAt === null &&
+        tonPaysV2 !== undefined &&
+        invoice.outcome === null &&
+        invoice.providerStatus === 'approved'
+      ) {
+        await this.deps.uow.run(scope, (tx) =>
+          this.recordTonPaysV2UnverifiedLateApproval(scope, invoice.paymentId, tx),
+        );
+      }
       return 'ERROR';
     }
     // The provider answered: whatever the answer says, its check endpoint is working.
@@ -2445,6 +2466,7 @@ export class GatewayPaymentService {
       : (outcome.mismatchReason ?? null);
     const reference = heldIdentity ? null : (outcome.providerReference ?? null);
     let screenChanged = false;
+    let recoveredLateApproval = false;
     /** R9 C1: the next step the provider newly asks the customer for, if this answer is one. */
     let announced: 'LESS' | 'MORE' | null = null;
     const kept = await this.deps.uow.run(scope, async (tx) => {
@@ -2551,6 +2573,7 @@ export class GatewayPaymentService {
         at,
         tx,
       );
+      let recoveredInvoiceId: string | null = null;
       if (
         invoice.creationState === 'CREATE_UNKNOWN' &&
         verdict !== 'MISMATCH' &&
@@ -2583,6 +2606,57 @@ export class GatewayPaymentService {
             tx,
           );
           screenChanged = true;
+          recoveredInvoiceId = outcome.invoiceId;
+        }
+      }
+      if (
+        postDeadline &&
+        verdict === 'OPEN' &&
+        tonPaysV2 !== undefined &&
+        outcome.tonPaysV2?.status === 'approved' &&
+        invoice.providerUserId !== null
+      ) {
+        let matchedRecoveredApproval = false;
+        if (recoveredInvoiceId !== null) {
+          const approval = await this.deps.tonPaysV2Inbox?.findApproved(
+            scope,
+            {
+              providerAccountId: tonPaysV2.accountId,
+              orderId: invoice.providerOrderId,
+              invoiceId: recoveredInvoiceId,
+            },
+            tx,
+          );
+          matchedRecoveredApproval =
+            approval != null &&
+            tonPaysV2InvoiceVerdict(
+              {
+                invoiceId: recoveredInvoiceId,
+                orderId: invoice.providerOrderId,
+                payer: invoice.providerUserId,
+                requestAmount: invoice.sentAmount,
+                finalAmount: outcome.finalAmount,
+              },
+              outcome.tonPaysV2,
+              tonPaysV2ApprovedObservation(approval),
+            ) === 'APPROVED';
+        }
+        // A scheduled recheck uses the now-frozen amounts, and lets the ordinary late-payment
+        // policy decide delivery or credit. This transaction can never spend on first recovery.
+        recoveredLateApproval = matchedRecoveredApproval && lateNextAllowed === null;
+        if (recoveredLateApproval) {
+          // The last bounded inquiry just bound the invoice. Preserve its matching signed
+          // evidence for review in the same commit, with no automatic financial action.
+          await this.recordLateCompletion(
+            scope,
+            actor,
+            { ...invoice, providerInvoiceId: recoveredInvoiceId },
+            'TONPAYS_V2_LATE_CREATE_RECOVERY',
+            at,
+            tx,
+          );
+        } else if (!matchedRecoveredApproval) {
+          await this.recordTonPaysV2UnverifiedLateApproval(scope, invoice.paymentId, tx);
         }
       }
       const observedCard = outcome.tonPaysV2Payable?.card;
@@ -2689,6 +2763,7 @@ export class GatewayPaymentService {
       return true;
     });
     if (!kept) return 'LOST';
+    if (recoveredLateApproval) return 'LATE';
 
     if (verdict === 'OPEN') {
       /*
@@ -3768,7 +3843,7 @@ export class GatewayPaymentService {
       await decide('REFUSED', 'nexa.attempt_closed');
       return 'DONE';
     }
-    const adapter = this.deps.cardAdapters?.(invoice.provider) ?? null;
+    const adapter = this.deps.cardAdapters?.(invoice.provider, scope) ?? null;
     const apiKey =
       adapter === null ? null : await this.deps.credentials.read(scope, invoice.provider);
     if (adapter === null || apiKey === null) {
@@ -4137,7 +4212,7 @@ export class GatewayPaymentService {
       await decide('ABANDONED', { errorCode: 'nexa.identity_mismatch' });
       return 'DONE';
     }
-    const adapter = this.deps.cardAdapters?.(invoice.provider) ?? null;
+    const adapter = this.deps.cardAdapters?.(invoice.provider, scope) ?? null;
     const apiKey =
       adapter === null ? null : await this.deps.credentials.read(scope, invoice.provider);
     if (adapter === null || apiKey === null || this.deps.receiptFiles === undefined) {
@@ -5118,66 +5193,95 @@ export class GatewayPaymentService {
     reason: string,
   ): Promise<void> {
     const now = this.deps.clock.now();
-    await this.deps.uow.run(scope, async (tx) => {
-      const first = await this.deps.invoices.markLateCompletion(scope, invoice.paymentId, now, tx);
-      await this.deps.invoices.recordOutcome(scope, invoice.paymentId, 'LATE_COMPLETION', now, tx);
-      if (!first) return;
-      await this.deps.audit.record(
-        scope,
-        actor,
-        {
-          action: 'gateway_invoice.late_completion',
-          entityType: 'Payment',
-          entityId: invoice.paymentId,
-          before: null,
-          after: {
-            provider: invoice.provider,
-            providerOrderId: invoice.providerOrderId,
-            providerInvoiceId: invoice.providerInvoiceId ?? invoice.hintedInvoiceId,
-            reason,
-            settled: false,
-          },
-          result: 'SUCCESS',
+    await this.deps.uow.run(scope, (tx) =>
+      this.recordLateCompletion(scope, actor, invoice, reason, now, tx),
+    );
+  }
+
+  private async recordTonPaysV2UnverifiedLateApproval(
+    scope: TenantContext,
+    paymentId: PaymentId,
+    tx: TransactionScope,
+  ): Promise<void> {
+    await this.deps.opsLog.record(
+      scope,
+      {
+        code: TONPAYS_V2_LATE_APPROVAL_UNVERIFIED_CODE,
+        severity: 'WARN',
+        message: 'A late TonPays V2 approval still needs matching signed and inquiry evidence.',
+        dedupeKey: `${TONPAYS_V2_LATE_APPROVAL_UNVERIFIED_CODE}:${paymentId}`,
+        context: { paymentId, provider: 'TONPAYS_V2' },
+      },
+      tx,
+    );
+  }
+
+  private async recordLateCompletion(
+    scope: TenantContext,
+    actor: ActorContext,
+    invoice: GatewayInvoiceRecord,
+    reason: string,
+    now: Date,
+    tx: TransactionScope,
+  ): Promise<void> {
+    const first = await this.deps.invoices.markLateCompletion(scope, invoice.paymentId, now, tx);
+    await this.deps.invoices.recordOutcome(scope, invoice.paymentId, 'LATE_COMPLETION', now, tx);
+    if (!first) return;
+    await this.deps.audit.record(
+      scope,
+      actor,
+      {
+        action: 'gateway_invoice.late_completion',
+        entityType: 'Payment',
+        entityId: invoice.paymentId,
+        before: null,
+        after: {
+          provider: invoice.provider,
+          providerOrderId: invoice.providerOrderId,
+          providerInvoiceId: invoice.providerInvoiceId ?? invoice.hintedInvoiceId,
+          reason,
+          settled: false,
         },
-        tx,
-      );
-      await this.deps.opsLog.record(
-        scope,
-        {
-          code: GATEWAY_LATE_COMPLETION_CODE,
-          severity: 'WARN',
-          message:
-            'A payment gateway reported a paid invoice for an attempt this installation can no ' +
-            'longer settle. Nothing was settled or credited automatically.',
-          dedupeKey: `${GATEWAY_LATE_COMPLETION_CODE}:${invoice.paymentId}`,
-          context: {
-            paymentId: invoice.paymentId,
-            provider: invoice.provider,
-            providerOrderId: invoice.providerOrderId,
-            reason,
-          },
+        result: 'SUCCESS',
+      },
+      tx,
+    );
+    await this.deps.opsLog.record(
+      scope,
+      {
+        code: GATEWAY_LATE_COMPLETION_CODE,
+        severity: 'WARN',
+        message:
+          'A payment gateway reported a paid invoice for an attempt this installation can no ' +
+          'longer settle. Nothing was settled or credited automatically.',
+        dedupeKey: `${GATEWAY_LATE_COMPLETION_CODE}:${invoice.paymentId}`,
+        context: {
+          paymentId: invoice.paymentId,
+          provider: invoice.provider,
+          providerOrderId: invoice.providerOrderId,
+          reason,
         },
-        tx,
-      );
-      /*
-       * And the financial log (WP18). Once, with the audit row — `first` is the same
-       * conditional stamp that keeps a second inquiry from writing either. The payment
-       * row is read for its customer and order; the event carries ids only.
-       */
-      const payment = await this.deps.paymentRecords.findById(scope, invoice.paymentId, tx);
-      if (payment !== null) {
-        await this.deps.outbox.write(tx, actor, {
-          eventType: 'PaymentLateCompletionObserved',
-          aggregateType: 'Payment',
-          aggregateId: invoice.paymentId,
-          payload: {
-            customerId: payment.customerId,
-            orderId: payment.orderId,
-            provider: invoice.provider,
-          },
-        });
-      }
-    });
+      },
+      tx,
+    );
+    /*
+     * And the financial log (WP18). Once, with the audit row — `first` is the same
+     * conditional stamp that keeps a second inquiry from writing either. The payment
+     * row is read for its customer and order; the event carries ids only.
+     */
+    const payment = await this.deps.paymentRecords.findById(scope, invoice.paymentId, tx);
+    if (payment !== null) {
+      await this.deps.outbox.write(tx, actor, {
+        eventType: 'PaymentLateCompletionObserved',
+        aggregateType: 'Payment',
+        aggregateId: invoice.paymentId,
+        payload: {
+          customerId: payment.customerId,
+          orderId: payment.orderId,
+          provider: invoice.provider,
+        },
+      });
+    }
   }
 
   /**
@@ -5437,6 +5541,16 @@ export class GatewayPaymentService {
       context: { paymentId: invoice.paymentId, provider: invoice.provider, source },
     });
   }
+}
+
+function tonPaysV2ApprovedObservation(
+  evidence: TonPaysV2CallbackEvidence,
+): TonPaysV2InvoiceObservation {
+  return {
+    ...evidence,
+    status: 'approved',
+    remainingAmount: evidence.finalAmount - evidence.paidAmount,
+  };
 }
 
 /**

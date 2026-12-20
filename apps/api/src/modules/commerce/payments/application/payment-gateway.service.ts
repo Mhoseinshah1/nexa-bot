@@ -122,6 +122,7 @@ export interface PaymentGatewayServiceDeps {
   readonly credentials: Pick<
     GatewayCredentialStore,
     | 'setAt'
+    | 'lockTonPaysV2Account'
     | 'replace'
     | 'read'
     | 'webhookSecretSetAt'
@@ -249,7 +250,6 @@ interface GatewayResult {
 /** A route this customer may use, with the bounds that apply to their amount. */
 export interface OfferedGateway {
   readonly gateway: PaymentGatewayRecord;
-  readonly requiredSurface?: 'MINI_APP' | 'TELEGRAM';
   readonly minAmount: Money;
   readonly maxAmount: Money | null;
 }
@@ -269,6 +269,7 @@ export interface OfferedRoute {
   readonly topupCashbackPercent: number;
   readonly descriptor: PaymentGatewayDescriptor;
   readonly gateway: PaymentGatewayRecord;
+  readonly requiredSurface?: 'MINI_APP' | 'TELEGRAM';
   /** Present only on a method displayed with a payable amount outside its configured window. */
   readonly amountRestriction?: RouteAmountRestriction;
 }
@@ -906,8 +907,24 @@ export class PaymentGatewayService {
       denial,
       async (tx) => {
         await this.assertScopeActive(scope, tx);
+        if (provider === 'TONPAYS_V2') {
+          await this.deps.repository.lockForUpdate(scope, provider, tx);
+        }
         const gateway = await this.require(scope, provider, tx);
         const before = await this.deps.credentials.setAt(scope, provider, tx);
+        if (provider === 'TONPAYS_V2' && before !== null) {
+          const account = await this.deps.credentials.lockTonPaysV2Account?.(scope, tx);
+          if (
+            account == null ||
+            (await this.deps.repository.hasTonPaysV2Obligation?.(scope, account.id, tx)) !== false
+          ) {
+            throw errors.conflict(
+              COMMERCE_ERROR_CODES.PAYMENT_GATEWAY_UNAVAILABLE,
+              'Existing TonPays V2 obligations need the current merchant API key.',
+              { reason: 'TONPAYS_V2_KEY_CHANGE_WITH_OPEN_OBLIGATIONS' },
+            );
+          }
+        }
         const setAt = await this.deps.credentials.replace(scope, provider, input.apiKey, now, tx);
         await this.record(scope, actor, tx, {
           action: 'payment_gateway.set_credential',

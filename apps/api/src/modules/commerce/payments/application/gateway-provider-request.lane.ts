@@ -21,7 +21,6 @@ import {
 import {
   GATEWAY_HELD_RETRY_MIN_MS,
   NEXA_CANCEL_KEY_PREFIX,
-  tonPaysV2HasPaymentNeed,
   tonPaysV2WriteContext,
 } from './gateway-invoice-ports.js';
 import type {
@@ -39,6 +38,10 @@ import type {
 import type { PaymentRepository } from './ports.js';
 import type { PaymentService } from './payment.service.js';
 import type { TonPaysV2RefundReconciliation } from './tonpays-v2-refund-reconciliation.js';
+import {
+  TONPAYS_V2_REFUND_NOT_SENT,
+  tonPaysV2VerifiedOverpayment,
+} from './tonpays-v2-refund.ports.js';
 
 /** The operational code of a cancel or refund whose answer was lost. Per request. */
 export const GATEWAY_REQUEST_UNKNOWN_CODE = 'payments.gateway_request_unknown';
@@ -72,7 +75,10 @@ export interface GatewayProviderRequestLaneDeps {
   >;
   readonly paymentRecords: Pick<PaymentRepository, 'findById'>;
   readonly payments: Pick<PaymentService, 'failGatewayPayment'>;
-  readonly cardAdapters: (provider: PaymentGatewayProvider) => CardTransferGatewayAdapter | null;
+  readonly cardAdapters: (
+    provider: PaymentGatewayProvider,
+    scope?: TenantContext,
+  ) => CardTransferGatewayAdapter | null;
   readonly credentials: GatewayCredentialStore;
   readonly budget: GatewayCallBudget;
   readonly refundCards?: RefundCardSealer;
@@ -179,8 +185,11 @@ export class GatewayProviderRequestLane {
       to: 'APPLIED' | 'REFUSED' | 'RATE_LIMITED' | 'UNKNOWN',
       code: string | null,
       extra?: (tx: TransactionScope) => Promise<void>,
+      retryNotBefore?: Date,
     ): Promise<void> => {
       await this.deps.uow.run(scope, async (tx) => {
+        const timing: [] | [{ retryNotBefore: Date }] =
+          retryNotBefore === undefined ? [] : [{ retryNotBefore }];
         const moved = await this.deps.requests.decide(
           scope,
           request.id,
@@ -188,6 +197,7 @@ export class GatewayProviderRequestLane {
           code,
           this.deps.clock.now(),
           tx,
+          ...timing,
         );
         if (!moved) return;
         if (extra !== undefined) await extra(tx);
@@ -237,6 +247,7 @@ export class GatewayProviderRequestLane {
       return 'DONE';
     }
     const invoice = await this.deps.invoices.findByPayment(scope, request.paymentId);
+    const v2Refund = request.kind === 'REFUND' && invoice?.provider === 'TONPAYS_V2';
     // A cancel is for the customer window of a `pending` invoice; a refund is for an
     // overpayment, which may arise inside the provider review window — the settlement deadline.
     const deadline = gatewaySettlementDeadline({
@@ -260,7 +271,7 @@ export class GatewayProviderRequestLane {
         now.getTime() < deadline.getTime() &&
         (request.kind === 'REFUND' || claimed.paymentReviewUntil === null);
     if (
-      !windowOpen ||
+      (!v2Refund && !windowOpen) ||
       invoice === null ||
       invoice.creationState !== 'CREATED' ||
       invoice.providerInvoiceId === null
@@ -271,8 +282,9 @@ export class GatewayProviderRequestLane {
     // The state the request was made for: a refund needs an overpayment, a cancel a pending one.
     if (
       request.kind === 'REFUND' &&
-      invoice.providerStatus !== TONPAYS_TELEGRAM_STATUS_MORE &&
-      !tonPaysV2HasPaymentNeed(invoice, 'more')
+      (v2Refund
+        ? tonPaysV2VerifiedOverpayment(invoice) === null
+        : invoice.providerStatus !== TONPAYS_TELEGRAM_STATUS_MORE)
     ) {
       await decide('REFUSED', 'nexa.not_overpaid');
       return 'DONE';
@@ -285,7 +297,7 @@ export class GatewayProviderRequestLane {
       await decide('REFUSED', 'nexa.not_pending');
       return 'DONE';
     }
-    const adapter = this.deps.cardAdapters(invoice.provider);
+    const adapter = this.deps.cardAdapters(invoice.provider, scope);
     const apiKey =
       adapter === null ? null : await this.deps.credentials.read(scope, invoice.provider);
     if (adapter === null || apiKey === null) {
@@ -316,7 +328,7 @@ export class GatewayProviderRequestLane {
     try {
       sendInvoice = await this.deps.uow.run(scope, async (tx) => {
         const stamp = () => this.deps.requests.markSent(scope, request.id, now, tx);
-        if (request.kind !== 'REFUND' || invoice.tonPaysV2 === undefined) {
+        if (!v2Refund) {
           return (await stamp()) ? invoice : null;
         }
         const locked = await this.deps.invoices.lockByProviderOrderId(
@@ -325,7 +337,22 @@ export class GatewayProviderRequestLane {
           invoice.providerOrderId,
           tx,
         );
-        if (locked === null || this.deps.tonPaysV2Refunds === undefined) throw refusedSchedule;
+        const payment = await this.deps.paymentRecords.findById(scope, request.paymentId, tx);
+        const latest = await this.deps.requests.latest(scope, request.paymentId, 'REFUND', tx);
+        if (
+          locked === null ||
+          this.deps.tonPaysV2Refunds === undefined ||
+          locked.paymentId !== request.paymentId ||
+          locked.botInstanceId !== request.botInstanceId ||
+          payment === null ||
+          payment.customerId !== request.customerId ||
+          payment.method !== 'GATEWAY' ||
+          payment.gatewayProvider !== 'TONPAYS_V2' ||
+          latest?.id !== request.id ||
+          latest.state !== 'REQUESTED' ||
+          tonPaysV2VerifiedOverpayment(locked) === null
+        )
+          throw refusedSchedule;
         if (!(await stamp())) return null;
         if (!(await this.deps.tonPaysV2Refunds.schedule(scope, locked, tx))) throw refusedSchedule;
         return locked;
@@ -418,12 +445,25 @@ export class GatewayProviderRequestLane {
           if (requeued) return 'DONE';
         }
         // Not processed: the customer may ask again (a refund must be typed again).
-        await decide('RATE_LIMITED', outcome.code);
+        if (v2Refund) {
+          const notBefore = new Date(
+            at.getTime() + Math.max(GATEWAY_HELD_RETRY_MIN_MS, outcome.retryAfterMs ?? 0),
+          );
+          await decide('RATE_LIMITED', outcome.code, undefined, notBefore);
+        } else {
+          await decide('RATE_LIMITED', outcome.code);
+        }
         return 'DONE';
       case 'REFUSED':
-        await decide('REFUSED', outcome.code, async (tx) => {
-          if (!outcome.configuration) await bringInquiryForward(tx);
-        });
+        await decide(
+          'REFUSED',
+          v2Refund && 'notSent' in outcome && outcome.notSent === true
+            ? TONPAYS_V2_REFUND_NOT_SENT
+            : outcome.code,
+          async (tx) => {
+            if (!outcome.configuration) await bringInquiryForward(tx);
+          },
+        );
         if (outcome.configuration)
           await this.deps.hooks.misconfigured(scope, invoice, outcome.code);
         return 'DONE';

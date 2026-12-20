@@ -1,6 +1,7 @@
 import { sql, type SQL } from 'drizzle-orm';
 import {
   GATEWAY_HEALTH_OPERATIONAL_CODES,
+  TONPAYS_V2_HEALTH_INVOICE_STATES,
   type GatewayHealthOperationalCode,
   type GatewayInvoiceCreationState,
   type OperationalSeverity,
@@ -8,6 +9,8 @@ import {
   type TenantContext,
   type TimePeriod,
   type TonPaysV2CallbackHealth,
+  type TonPaysV2StatusCounts,
+  type TonPaysV2RefundStatus,
 } from '@nexa/contracts';
 import type { Database } from '../../../../infrastructure/persistence/database.js';
 import { requireTenantId } from '../../../../infrastructure/persistence/unit-of-work.js';
@@ -73,6 +76,38 @@ export class DrizzleGatewayHealthReader implements GatewayHealthReader {
       needsReview: row.needs_review,
       lastAcceptedAt: date(row.last_received_at)?.toISOString() ?? null,
     };
+  }
+
+  async tonPaysV2StatusCounts(
+    scope: TenantContext,
+    window: TimePeriod | null,
+  ): Promise<TonPaysV2StatusCounts> {
+    const tenantId = requireTenantId(scope);
+    const inWindow =
+      window === null
+        ? sql`true`
+        : sql`
+      created_at >= ${window.start.toISOString()}::timestamptz
+      AND created_at < ${window.end.toISOString()}::timestamptz`;
+    // Group unrecognized and missing provider states together. Do not send free-form status text.
+    const invoiceStatuses = sql.join(
+      TONPAYS_V2_HEALTH_INVOICE_STATES.map((state) => sql`${state}`),
+      sql`, `,
+    );
+    const [invoices, payouts] = await Promise.all([
+      this.db.execute<TonPaysV2StatusCounts['invoices'][number]>(sql`
+        SELECT CASE WHEN provider_status IN (${invoiceStatuses}) THEN provider_status
+                    ELSE 'unobserved' END AS status, count(*)::int AS count
+          FROM gateway_invoices
+         WHERE tenant_id = ${tenantId} AND provider = 'TONPAYS_V2' AND ${inWindow}
+         GROUP BY 1 ORDER BY 1`),
+      this.db.execute<{ status: TonPaysV2RefundStatus; count: number }>(sql`
+        SELECT status, count(*)::int AS count
+          FROM tonpays_v2_refund_reconciliations
+         WHERE tenant_id = ${tenantId} AND ${inWindow}
+         GROUP BY status ORDER BY status`),
+    ]);
+    return { invoices: invoices.rows, payouts: payouts.rows };
   }
 
   async facts(

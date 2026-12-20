@@ -1,7 +1,10 @@
 import { money, type ActorContext, type PaymentId, type TenantContext } from '@nexa/contracts';
 import { describe, expect, it, vi } from 'vitest';
 import type { CustomerRecord } from '../../apps/api/src/modules/commerce/customers/application/ports';
-import type { GatewayInvoiceRecord } from '../../apps/api/src/modules/commerce/payments/application/gateway-invoice-ports';
+import type {
+  GatewayInvoiceRecord,
+  GatewayProviderRequestRecord,
+} from '../../apps/api/src/modules/commerce/payments/application/gateway-invoice-ports';
 import type { GatewayCardFacts } from '../../apps/api/src/modules/commerce/payments/application/gateway-payment.service';
 import type { PaymentRecord } from '../../apps/api/src/modules/commerce/payments/application/ports';
 import { confirmedTonPaysV2RefundCard } from '../../apps/api/src/modules/commerce/payments/domain/tonpays-v2';
@@ -15,6 +18,26 @@ const DOCUMENTED_WEB_LINK = 'https://pay.tonpays.org/i/TP-SYNTHETIC';
 const DOCUMENTED_BOT_LINK = 'https://t.me/TonPaysInvoiceApp?start=TP-SYNTHETIC';
 const EXAMPLE_CARD = '0000000000000000';
 const CARD_FACTS: GatewayCardFacts = { latestChange: null, submissions: [] };
+const OVERPAYMENT = {
+  providerStatus: 'need_action_more',
+  tonPaysV2OverpaymentAmount: 87_051n,
+  tonPaysV2PaidAmount: 2_596_302n,
+  tonPaysV2RemainingAmount: -87_051n,
+};
+const OVERPAYMENT_FACTS: GatewayCardFacts = {
+  ...CARD_FACTS,
+  providerFacts: {
+    need: 'MORE',
+    remainingAmount: null,
+    remainingCardNumber: null,
+    remainingCardHolder: null,
+    remainingInvoiceId: null,
+    remainingReceiptReceived: null,
+    refundAmount: 87_051n,
+    refundPending: false,
+    rejectReasons: [],
+  },
+};
 
 function render(
   overrides: Partial<GatewayInvoiceRecord> = {},
@@ -37,6 +60,7 @@ function render(
     paymentId: PAYMENT_ID,
     provider: 'TONPAYS_V2',
     providerInvoiceId: 'TP-SYNTHETIC',
+    providerUserId: 'synthetic-buyer',
     providerUnit: 'IRR',
     creationState: 'CREATED',
     creationErrorCode: null,
@@ -142,11 +166,8 @@ describe('TonPays V2 Telegram payment presentation', () => {
   });
 
   it('offers confirmed refund-card entry for a known overpayment without suggesting another payment', () => {
-    const reply = render({
-      providerStatus: 'need_action_more',
-      tonPaysV2OverpaymentAmount: 87_051n,
-    });
-    expect(reply.key).toBe('bot.payment.gateway_card_overpaid');
+    const reply = render(OVERPAYMENT, {}, OVERPAYMENT_FACTS);
+    expect(reply.key).toBe('bot.payment.tonpays_v2_refund_destination_due');
     expect(reply.values).toMatchObject({
       refundAmount: money(87_051n, 'IRR'),
       amountRial: '۸۷٬۰۵۱',
@@ -158,21 +179,47 @@ describe('TonPays V2 Telegram payment presentation', () => {
   });
 
   it('lets an owned, bot-bound hosted invoice register only an overpayment destination', () => {
-    const reply = render({
-      providerStatus: 'need_action_more',
-      tonPaysV2OverpaymentAmount: 87_051n,
-      webInvoiceUrl: DOCUMENTED_WEB_LINK,
-      tonPaysV2: {
-        accountId: 'synthetic-account',
-        paymentMode: { mode: 'hosted', returnUrl: null },
+    const reply = render(
+      {
+        ...OVERPAYMENT,
+        webInvoiceUrl: DOCUMENTED_WEB_LINK,
+        tonPaysV2: {
+          accountId: 'synthetic-account',
+          paymentMode: { mode: 'hosted', returnUrl: null },
+        },
       },
-    });
-    expect(reply.key).toBe('bot.payment.gateway_card_overpaid');
+      {},
+      OVERPAYMENT_FACTS,
+    );
+    expect(reply.key).toBe('bot.payment.tonpays_v2_refund_destination_due');
     expect(reply.buttons?.flatMap((button) => button.url ?? [])).toEqual([]);
     expect(reply.buttons).toEqual(
       expect.arrayContaining([expect.objectContaining({ data: `gf:${PAYMENT_ID}` })]),
     );
     expect(reply.values).not.toHaveProperty('cardNumber');
+  });
+
+  it('lets an expired overpayment be reconfirmed after rate limiting while an unknown request has no retry action', () => {
+    const expired = { state: 'EXPIRED' as const, expiresAt: new Date(AT.getTime() - 1) };
+    const ok = render(OVERPAYMENT, expired, {
+      ...OVERPAYMENT_FACTS,
+      latestRefund: { state: 'RATE_LIMITED' } as GatewayProviderRequestRecord,
+      tonPaysV2RefundStatus: 'unknown',
+    });
+    expect(ok.key).toBe('bot.payment.tonpays_v2_refund_destination_due');
+    expect(ok.values).not.toHaveProperty('expiresAt');
+    expect(ok.buttons).toEqual(
+      expect.arrayContaining([expect.objectContaining({ data: `gf:${PAYMENT_ID}` })]),
+    );
+
+    const blocked = render(OVERPAYMENT, expired, {
+      ...OVERPAYMENT_FACTS,
+      latestRefund: { state: 'UNKNOWN' } as GatewayProviderRequestRecord,
+    });
+    expect(blocked.key).toBe('bot.payment.gateway_refund_unknown');
+    expect(blocked.buttons).not.toEqual(
+      expect.arrayContaining([expect.objectContaining({ data: `gf:${PAYMENT_ID}` })]),
+    );
   });
 
   it('allows only receipt submission on an expired custom invoice inside the server-defined late window', () => {

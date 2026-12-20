@@ -118,6 +118,7 @@ import {
   PAYMENT_METHOD_LABELS as METHOD_LABELS,
   PAYMENT_STATE_LABELS as STATE_LABELS,
   PAYMENT_STATE_TONES as STATE_TONES,
+  TONPAYS_V2_REFUND_LABELS,
 } from '../payment-labels';
 import { ErrorCodeLabel, ErrorRef } from '../ui/technical-details';
 import { useListClearAll } from './commerce-parts';
@@ -2850,15 +2851,6 @@ export function PaymentDetailPage({
 
 type PaymentDetail = PaymentDetailResponse;
 type GatewayInvoiceDetail = NonNullable<PaymentDetail['gatewayInvoice']>;
-
-const TONPAYS_V2_REFUND_LABELS = {
-  pending: 'web.payment_tonpays_v2_refund_pending',
-  processing: 'web.payment_tonpays_v2_refund_processing',
-  paid: 'web.payment_tonpays_v2_refund_paid',
-  rejected: 'web.payment_tonpays_v2_refund_rejected',
-  cancelled: 'web.payment_tonpays_v2_refund_cancelled',
-  unknown: 'web.payment_tonpays_v2_refund_unknown',
-} as const satisfies Record<NonNullable<TonPaysV2InvoiceDiagnostics['refundStatus']>, WebKey>;
 
 function TonPaysV2InvoiceFacts({ invoice }: { invoice: TonPaysV2InvoiceDiagnostics }) {
   const amounts = [

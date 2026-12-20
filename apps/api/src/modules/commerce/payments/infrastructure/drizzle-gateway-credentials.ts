@@ -79,6 +79,24 @@ export class DrizzleGatewayCredentialStore implements GatewayCredentialStore {
     return row?.setAt ?? null;
   }
 
+  async lockTonPaysV2Account(
+    scope: TenantContext,
+    tx: TransactionScope,
+  ): Promise<{ readonly id: string; readonly setAt: Date } | null> {
+    const [row] = await tx.tx
+      .select({ id: paymentGatewayCredentials.id, setAt: paymentGatewayCredentials.apiKeySetAt })
+      .from(paymentGatewayCredentials)
+      .where(
+        and(
+          eq(paymentGatewayCredentials.tenantId, requireTenantId(scope)),
+          eq(paymentGatewayCredentials.provider, 'TONPAYS_V2'),
+        ),
+      )
+      .for('update')
+      .limit(1);
+    return row ?? null;
+  }
+
   async read(scope: TenantContext, provider: PaymentGatewayProvider): Promise<string | null> {
     return (await this.readVersioned(scope, provider))?.apiKey ?? null;
   }

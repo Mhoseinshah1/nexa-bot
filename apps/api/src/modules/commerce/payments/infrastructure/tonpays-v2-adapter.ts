@@ -350,20 +350,35 @@ export class TonPaysV2Adapter implements CardTransferGatewayAdapter {
       context.overpaymentAmount === null ||
       context.overpaymentAmount <= 0n
     ) {
-      return missingOperation;
+      return { ...missingOperation, notSent: true };
     }
     const config = context.paymentMode;
+    const source = config.mode === 'custom' ? config.source : undefined;
+    let client: TonPaysV2Client;
     try {
-      const source = config.mode === 'custom' ? config.source : undefined;
-      const client = this.client(apiKey, config);
+      client = this.client(apiKey, config);
       const before = await client.getInvoice(invoiceId, source);
-      if (!matchesWrite(context, invoiceId, invoiceObservation(before))) return writeMismatch;
+      if (!matchesWrite(context, invoiceId, invoiceObservation(before))) {
+        return { kind: 'REFUSED', code: writeMismatch.code, configuration: false, notSent: true };
+      }
       if (
         before.status !== 'need_action_more' ||
         -BigInt(before.remaining_amount) !== context.overpaymentAmount
       ) {
-        return writeUnavailable;
+        return { ...writeUnavailable, notSent: true };
       }
+    } catch (error: unknown) {
+      // This block never issues the registration POST. A new customer confirmation is safe.
+      const refusal = classifyWriteError(error);
+      if (refusal.kind === 'RATE_LIMITED') return { ...refusal, notSent: true };
+      return {
+        kind: 'REFUSED',
+        code: refusal.code,
+        notSent: true,
+        configuration: refusal.kind === 'REFUSED' && refusal.configuration,
+      };
+    }
+    try {
       const refund = await client.registerRefundDestination(
         {
           invoiceId,

@@ -4241,6 +4241,16 @@ export function createContainer(
   });
   const tonpaysAdapter = new TonPaysAdapter({ limiter: tonpaysLimiter });
   const tonPaysV2Adapter = new TonPaysV2Adapter(options.tonPaysV2Fetch);
+  const scopedTonPaysV2Adapter = (scope: TenantContext | undefined) => {
+    if (scope === undefined) return tonPaysV2Adapter;
+    const fetch = options.tonPaysV2Fetch ?? globalThis.fetch;
+    return new TonPaysV2Adapter(async (url, init) => {
+      const started = performance.now();
+      const response = await fetch(url, init);
+      providerDiagnostics.recordTonPaysV2ResponseTime(scope.tenantId, performance.now() - started);
+      return response;
+    });
+  };
   /*
    * TonPays Telegram (`docs/tonpays-telegram-gateway-audit.md`): a SEPARATE adapter for the
    * custom API — its own paths, its own key, a payee card instead of a link, a card change
@@ -4303,7 +4313,10 @@ export function createContainer(
     apiBaseUrl: config.TELEGRAM_API_BASE_URL,
     timeoutMs: config.NOTIFICATION_SEND_TIMEOUT_MS,
   });
-  const gatewayAdapters = (provider: PaymentGatewayProvider): ExternalGatewayAdapter | null => {
+  const gatewayAdapters = (
+    provider: PaymentGatewayProvider,
+    scope?: TenantContext,
+  ): ExternalGatewayAdapter | null => {
     switch (provider) {
       case 'TONPAYS':
         return tonpaysAdapter;
@@ -4312,7 +4325,7 @@ export function createContainer(
       case 'TONPAYS_TELEGRAM':
         return tonpaysTelegramAdapter;
       case 'TONPAYS_V2':
-        return tonPaysV2Adapter;
+        return scopedTonPaysV2Adapter(scope);
       case 'NOWPAYMENTS':
         return nowpaymentsAdapter;
       case 'CENTRALPAY':
@@ -4336,9 +4349,10 @@ export function createContainer(
    */
   const cardTransferAdapters = (
     provider: PaymentGatewayProvider,
+    scope?: TenantContext,
   ): CardTransferGatewayAdapter | null =>
     provider === 'TONPAYS_V2'
-      ? tonPaysV2Adapter
+      ? scopedTonPaysV2Adapter(scope)
       : PAYMENT_GATEWAY_DESCRIPTORS[provider].invoiceForm === 'CARD_TRANSFER' &&
           provider === 'TONPAYS_TELEGRAM'
         ? tonpaysTelegramAdapter
@@ -4418,7 +4432,7 @@ export function createContainer(
         return { kind: 'UNKNOWN', reason: 'RATE_LIMITED', retryAfterMs: 60_000 };
       }
       return readTonPaysV2Refund(
-        tonPaysV2Adapter.client(key, claim.paymentMode),
+        scopedTonPaysV2Adapter(scope).client(key, claim.paymentMode),
         claim.invoiceId,
         claim.paymentMode,
       );
@@ -6446,6 +6460,7 @@ export function createContainer(
   // the recorded facts, and the Payment Operations Center's queues and window.
   const gatewayHealthService = new GatewayHealthService({
     tonPaysV2Traffic: (scope) => providerDiagnostics.readTonPaysV2CallbackTraffic(scope.tenantId),
+    tonPaysV2ResponseTime: (scope) => providerDiagnostics.readTonPaysV2ResponseTime(scope.tenantId),
     guard,
     routes: {
       routes: (scope) => paymentGatewayRepository.list(scope),

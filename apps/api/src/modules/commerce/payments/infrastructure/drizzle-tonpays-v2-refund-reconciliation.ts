@@ -74,19 +74,29 @@ export class DrizzleTonPaysV2RefundReconciliationRepository implements TonPaysV2
       .select()
       .from(refunds)
       .where(and(eq(refunds.tenantId, tenantId), eq(refunds.paymentId, identity.paymentId)))
-      .limit(1);
-    return (
-      existing !== undefined &&
-      existing.providerAccountId === identity.providerAccountId &&
-      existing.invoiceId === identity.invoiceId &&
-      existing.amount === identity.amount &&
-      existing.currency === identity.currency &&
-      existing.source === source &&
-      existing.webOrigin === webOrigin &&
-      (existing.status === 'unknown' || existing.status === 'pending') &&
-      !existing.destinationRegistered &&
-      !existing.needsReview
-    );
+      .limit(1)
+      .for('update');
+    if (
+      existing === undefined ||
+      existing.providerAccountId !== identity.providerAccountId ||
+      existing.invoiceId !== identity.invoiceId ||
+      existing.amount !== identity.amount ||
+      existing.currency !== identity.currency ||
+      existing.source !== source ||
+      existing.webOrigin !== webOrigin ||
+      (existing.status !== 'unknown' && existing.status !== 'pending') ||
+      existing.destinationRegistered ||
+      existing.uncertainty === 'IDENTITY_MISMATCH'
+    )
+      return false;
+    if (existing.nextInquiryAt === null) {
+      // A fresh confirmed request can follow a definite refusal even after reconciliation ended.
+      await transaction.tx
+        .update(refunds)
+        .set({ nextInquiryAt: firstInquiryAt, attempts: 0, needsReview: false })
+        .where(and(eq(refunds.tenantId, tenantId), eq(refunds.paymentId, identity.paymentId)));
+    }
+    return true;
   }
 
   async bindRegistered(

@@ -226,6 +226,9 @@ export interface PaymentGatewayRepository {
     baseUrl: string,
     tx: unknown,
   ): Promise<number>;
+
+  /** Existing V2 attempts and unsettled overpayments that still need this merchant key. */
+  hasTonPaysV2Obligation?(scope: TenantContext, accountId: string, tx: unknown): Promise<boolean>;
 }
 
 /**

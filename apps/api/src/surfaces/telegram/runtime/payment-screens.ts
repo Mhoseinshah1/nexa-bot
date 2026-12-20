@@ -36,6 +36,10 @@ import {
   tonPaysV2HasPaymentNeed,
 } from '../../../modules/commerce/payments/application/gateway-invoice-ports.js';
 import {
+  tonPaysV2RefundMayRequest,
+  tonPaysV2VerifiedOverpayment,
+} from '../../../modules/commerce/payments/application/tonpays-v2-refund.ports.js';
+import {
   cancelAvailable,
   cardChangeOffered,
   createEndedRateLimited,
@@ -468,6 +472,88 @@ function cancelNoticeKey(
  * status — and for one whose settlement deadline has passed. Every figure is TonPays' own
  * instruction to the customer; none of it is what Nexa settles, credits or refunds.
  */
+function tonPaysV2OverpaymentScreen(
+  payment: PaymentRecord,
+  invoice: GatewayInvoiceRecord,
+  orderId: string | null,
+  facts: GatewayCardFacts,
+): PendingReply | null {
+  const amount = tonPaysV2VerifiedOverpayment(invoice);
+  const mode = invoice.tonPaysV2?.paymentMode;
+  if (
+    amount === null ||
+    invoice.botInstanceId === null ||
+    !(mode?.mode === 'hosted' || (mode?.mode === 'custom' && mode.source === 'telegram'))
+  )
+    return null;
+  const latest = facts.latestRefund ?? null;
+  const reference = paymentTrackingCode(payment);
+  const tail = [cardCheck(payment.id), mainMenuButton()];
+  const heading = {
+    orderId,
+    wizard: {
+      kind: payment.orderId === null ? ('TOPUP' as const) : ('ORDER' as const),
+      step: 'INVOICE' as const,
+      paymentId: payment.id,
+    },
+  };
+  if (latest?.state === 'UNKNOWN') {
+    return {
+      ...heading,
+      key: 'bot.payment.gateway_refund_unknown',
+      values: { reference },
+      buttons: tail,
+    };
+  }
+  const provider = facts.providerFacts;
+  const refund = money(amount, 'IRR');
+  const values = {
+    reference,
+    refundAmount: refund,
+    amountRial: cardInvoiceAmountValues(refund).amountRial,
+  };
+  if (
+    latest?.state === 'REQUESTED' ||
+    latest?.state === 'SENT' ||
+    latest?.state === 'APPLIED' ||
+    provider?.refundPending === true
+  ) {
+    return {
+      ...heading,
+      key: 'bot.payment.tonpays_v2_refund_pending',
+      values: {
+        ...values,
+        ...(latest?.refundCardMasked == null ? {} : { maskedCard: latest.refundCardMasked }),
+      },
+      buttons: tail,
+    };
+  }
+  if (
+    provider?.need !== 'MORE' ||
+    provider.refundAmount !== amount ||
+    !tonPaysV2RefundMayRequest(latest)
+  ) {
+    return {
+      ...heading,
+      key: 'bot.payment.gateway_refund_not_allowed',
+      values: { reference },
+      buttons: tail,
+    };
+  }
+  return {
+    ...heading,
+    key: 'bot.payment.tonpays_v2_refund_destination_due',
+    values,
+    buttons: [
+      {
+        ...inlineLabel('payment.gateway_refund_card'),
+        data: `${GATEWAY_REFUND_CARD_CALLBACK_PREFIX}${payment.id}`,
+      },
+      ...tail,
+    ],
+  };
+}
+
 function providerNeedScreen(
   payment: PaymentRecord,
   invoice: GatewayInvoiceRecord,
@@ -479,14 +565,12 @@ function providerNeedScreen(
   const less = isV2
     ? tonPaysV2HasPaymentNeed(invoice, 'less')
     : invoice.providerStatus === TONPAYS_TELEGRAM_STATUS_LESS;
-  const more = isV2
-    ? tonPaysV2HasPaymentNeed(invoice, 'more')
-    : invoice.providerStatus === TONPAYS_TELEGRAM_STATUS_MORE;
+  const more = !isV2 && invoice.providerStatus === TONPAYS_TELEGRAM_STATUS_MORE;
   if (!less && !more) return null;
   if (isV2) {
     const mode = invoice.tonPaysV2?.paymentMode;
     const customTelegram = mode?.mode === 'custom' && mode.source === 'telegram';
-    if (invoice.botInstanceId === null || (!customTelegram && !(mode?.mode === 'hosted' && more))) {
+    if (invoice.botInstanceId === null || !customTelegram) {
       return null;
     }
   }
@@ -597,21 +681,10 @@ function providerNeedScreen(
    * beside it, as every other amount of this attempt is. `{refundAmount}` stays supplied for an
    * override written for the earlier text. Display only: nothing Nexa credits reads it.
    */
-  const overpaid = isV2
-    ? (invoice.tonPaysV2OverpaymentAmount ?? null)
-    : (provider?.refundAmount ?? null);
-  const refund = overpaid === null || (isV2 && overpaid <= 0n) ? null : money(overpaid, amountUnit);
+  const overpaid = provider?.refundAmount ?? null;
+  const refund = overpaid === null ? null : money(overpaid, 'IRT');
   const refundAmount =
     refund === null ? {} : { refundAmount: refund, ...cardInvoiceAmountValues(refund) };
-  if (isV2 && refund === null) {
-    return {
-      key: 'bot.payment.tonpays_v2_waiting_for_evidence',
-      values: { reference },
-      buttons: tail,
-      orderId,
-      wizard,
-    };
-  }
   const latest = facts.latestRefund ?? null;
   const masked = latest?.refundCardMasked == null ? {} : { maskedCard: latest.refundCardMasked };
   const retryCard: CustomerButton = {
@@ -635,7 +708,7 @@ function providerNeedScreen(
     return {
       key: 'bot.payment.gateway_refund_unknown',
       values: { reference },
-      buttons: isV2 ? tail : [retryCard, ...tail],
+      buttons: [retryCard, ...tail],
       orderId,
       wizard,
     };
@@ -658,18 +731,7 @@ function providerNeedScreen(
   return {
     key: 'bot.payment.gateway_card_overpaid',
     values: { ...base, ...refundAmount },
-    buttons: [
-      ...((
-        isV2
-          ? refund !== null &&
-            (latest === null ||
-              (latest.state === 'REFUSED' && latest.errorCode === 'validation_failed'))
-          : refundCardAvailable(invoice, provider, latest)
-      )
-        ? [retryCard]
-        : []),
-      ...tail,
-    ],
+    buttons: [...(refundCardAvailable(invoice, provider, latest) ? [retryCard] : []), ...tail],
     orderId,
     wizard,
   };
@@ -951,8 +1013,12 @@ export function gatewayAttemptScreen(
         return screen('bot.payment.tonpays_v2_refund_rejected', [], 'CLOSED');
       case 'cancelled':
         return screen('bot.payment.tonpays_v2_refund_cancelled', [], 'CLOSED');
-      case 'unknown':
-        return screen('bot.payment.gateway_refund_unknown', [check], 'INVOICE');
+    }
+    const overpayment =
+      cardFacts === null ? null : tonPaysV2OverpaymentScreen(payment, invoice, orderId, cardFacts);
+    if (overpayment !== null) return overpayment;
+    if (cardFacts?.tonPaysV2RefundStatus === 'unknown') {
+      return screen('bot.payment.gateway_refund_unknown', [check], 'INVOICE');
     }
   }
   if (payment.state === 'CONFIRMED') {

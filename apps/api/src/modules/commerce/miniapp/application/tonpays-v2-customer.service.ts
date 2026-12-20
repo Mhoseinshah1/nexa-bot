@@ -153,7 +153,6 @@ export class TonPaysV2CustomerService {
           (invoice.cardChangeCooldownUntil === null || invoice.cardChangeCooldownUntil <= at),
         canSubmitReceipt: await this.deps.captures.tonPaysV2ReceiptOffered(scope, payment, invoice),
         canSetRefundDestination:
-          ready &&
           status === 'need_action_more' &&
           refund?.destinationRegistered !== true &&
           (await this.deps.captures.refundCardOffered(scope, botPayment)),

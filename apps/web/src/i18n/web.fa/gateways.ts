@@ -43,6 +43,8 @@ export const WEB_FA_GATEWAYS = {
   'web.payment_gateway_tonpays_v2_secret_configured': 'کلید امضای وب‌هوک تنظیم شده ••••••••',
   'web.payment_gateway_tonpays_v2_not_ready':
     'برای فعال‌کردن تون‌پیز نسخهٔ ۲، اتصال درگاه و نشانی وب‌هوک باید آماده باشند.',
+  'web.payment_gateway_tonpays_v2_key_change_blocked':
+    'تا تعیین تکلیف فاکتورها و عودت‌های باز تون‌پیز نسخهٔ ۲، کلید فعلی فروشگاه حفظ می‌شود.',
   'web.secret_purpose_tonpays_v2_previous_webhook_secret': 'کلید امضای قبلی وب‌هوک تون‌پیز نسخهٔ ۲',
   'web.gateway_health_tonpays_v2_authenticated_callbacks': 'اعلان‌های معتبر یکتای تون‌پیز نسخهٔ ۲',
   'web.gateway_health_tonpays_v2_last_callback': 'آخرین اعلان معتبر در این بازه',
@@ -50,6 +52,16 @@ export const WEB_FA_GATEWAYS = {
   'web.gateway_health_tonpays_v2_callbacks_review': 'اعلان‌های نیازمند بررسی',
   'web.gateway_health_tonpays_v2_other_callbacks': 'اعلان‌های نامعتبر یا تکراری',
   'web.gateway_health_tonpays_v2_callbacks_not_counted': 'شمارش ثبت نشده است.',
+  'web.gateway_health_tonpays_v2_invoice_counts': 'وضعیت فعلی فاکتورهای ایجادشده در بازه',
+  'web.gateway_health_tonpays_v2_payout_counts': 'وضعیت فعلی عودت‌های ثبت‌شده در بازه',
+  'web.gateway_health_tonpays_v2_no_status_rows': 'رکوردی در بازه ثبت نشده است.',
+  'web.gateway_health_tonpays_v2_status_unobserved': 'وضعیت نامعلوم',
+  'web.gateway_health_tonpays_v2_response_average': 'میانگین زمان دریافت سرآیند پاسخ',
+  'web.gateway_health_tonpays_v2_response_maximum': 'و بیشترین زمان',
+  'web.gateway_health_tonpays_v2_milliseconds': 'میلی‌ثانیه',
+  'web.gateway_health_tonpays_v2_responses_since': 'پاسخ از',
+  'web.gateway_health_tonpays_v2_no_response_samples': 'نمونه‌ای برای ساعت جاری در دسترس نیست.',
+
   'web.gateway_health_tonpays_v2_traffic_hour': 'آغاز ساعت جاری آمار عملیاتی اعلان‌ها',
   'web.gateway_health_tonpays_v2_traffic_accepted': 'اعلان‌های پذیرفته‌شده در ساعت جاری',
   'web.gateway_health_tonpays_v2_traffic_invalid': 'اعلان‌های نامعتبر در ساعت جاری',
@@ -96,7 +108,7 @@ export const WEB_FA_GATEWAYS = {
   'web.gateway_tab_config': 'تنظیمات',
   'web.gateway_tab_health': 'سلامت درگاه‌ها',
   'web.gateway_health_intro':
-    'فقط آنچه ثبت شده است: وضعیت، کامل بودن تنظیمات، آخرین پاسخ‌های درگاه، خطاها، صف‌های پرداخت و شرایط باز. درصد دسترس‌پذیری و تأخیر اندازه‌گیری نمی‌شوند و نمایش داده نمی‌شوند.',
+    'وضعیت، کامل بودن تنظیمات، آخرین پاسخ‌های درگاه، خطاها، صف‌های پرداخت و شرایط باز. زمان پاسخ تون‌پیز نسخهٔ ۲ بر اساس نمونه‌های موجود در ساعت جاری نمایش داده می‌شود.',
   'web.gateway_health_empty': 'هیچ درگاهی تعریف نشده است.',
   'web.gateway_health_range': 'بازه',
   'web.gateway_health_range_all': 'از ابتدا',

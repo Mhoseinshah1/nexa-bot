@@ -235,6 +235,27 @@ describe('payment routes', () => {
     ).rejects.toMatchObject({ code: COMMERCE_ERROR_CODES.COMMERCE_REQUEST_INVALID });
   });
 
+  it('replaces a V2 API key with no previous obligation and keeps the legacy routes untouched', async () => {
+    const service = ctx.container.paymentGateways;
+    await service.setCredential(tenantA, ownerA, {
+      idempotencyKey: 'gw-v2-initial-key',
+      provider: 'TONPAYS_V2',
+      apiKey: 'tpk_fixture_original',
+    });
+    const replaced = await service.setCredential(tenantA, ownerA, {
+      idempotencyKey: 'gw-v2-replace-key',
+      provider: 'TONPAYS_V2',
+      apiKey: 'tpk_fixture_replacement',
+    });
+    expect(replaced).toMatchObject({ provider: 'TONPAYS_V2', status: 'DISABLED' });
+    const records = await ctx.container.database.db.execute(sql`
+      SELECT provider FROM payment_gateway_credentials
+      WHERE tenant_id = ${tenantA.tenantId} AND provider IN ('TONPAYS', 'TONPAYS_TELEGRAM', 'TONPAYS_V2')
+      ORDER BY provider
+    `);
+    expect(records.rows).toEqual([{ provider: 'TONPAYS_V2' }]);
+  });
+
   it('lets a view-only role read and refuses its writes at the guard', async () => {
     const { gateways } = await ctx.container.paymentGateways.list(tenantA, viewerA);
     expect(gateways).toHaveLength(PAYMENT_GATEWAY_PROVIDERS.length);

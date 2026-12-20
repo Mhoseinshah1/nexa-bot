@@ -879,6 +879,7 @@ const GATEWAY_ENABLE_REFUSAL_TEXT: Readonly<Record<string, WebKey>> = {
   CREDENTIAL_MISSING: 'web.payment_gateway_enable_refused_credential_missing',
   WEBHOOK_SECRET_MISSING: 'web.payment_gateway_enable_refused_webhook_secret_missing',
   TONPAYS_V2_NOT_READY: 'web.payment_gateway_tonpays_v2_not_ready',
+  TONPAYS_V2_KEY_CHANGE_WITH_OPEN_OBLIGATIONS: 'web.payment_gateway_tonpays_v2_key_change_blocked',
   VERIFY_KEY_MISSING: 'web.payment_gateway_enable_refused_verify_key_missing',
   RATE_MISSING: 'web.payment_gateway_enable_refused_rate_missing',
   FX_UNAVAILABLE: 'web.payment_gateway_enable_refused_fx_unavailable',

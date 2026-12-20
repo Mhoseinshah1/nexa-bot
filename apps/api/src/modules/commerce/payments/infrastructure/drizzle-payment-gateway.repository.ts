@@ -21,6 +21,7 @@ import {
   gatewayInvoices,
   paymentGateways,
   payments,
+  tonPaysV2RefundReconciliations,
 } from '../../../../infrastructure/persistence/schema.js';
 import type {
   GatewayAudienceReader,
@@ -432,6 +433,37 @@ export class DrizzlePaymentGatewayRepository implements PaymentGatewayRepository
         ),
       );
     return Number(rows[0]?.open ?? 0);
+  }
+
+  async hasTonPaysV2Obligation(
+    scope: TenantContext,
+    accountId: string,
+    tx: unknown,
+  ): Promise<boolean> {
+    const tenantId = requireTenantId(scope);
+    const [row] = await this.exec(tx)
+      .select({ paymentId: gatewayInvoices.paymentId })
+      .from(gatewayInvoices)
+      .leftJoin(
+        tonPaysV2RefundReconciliations,
+        and(
+          eq(tonPaysV2RefundReconciliations.tenantId, gatewayInvoices.tenantId),
+          eq(tonPaysV2RefundReconciliations.paymentId, gatewayInvoices.paymentId),
+        ),
+      )
+      .where(
+        and(
+          eq(gatewayInvoices.tenantId, tenantId),
+          eq(gatewayInvoices.provider, 'TONPAYS_V2'),
+          eq(gatewayInvoices.tonPaysV2AccountId, accountId),
+          sql`((${gatewayInvoices.outcome} IS NULL AND ${gatewayInvoices.creationState} <> 'CREATE_FAILED')
+          OR ${tonPaysV2RefundReconciliations.status} <> 'paid'
+          OR (${gatewayInvoices.tonPaysV2OverpaymentAmount} > 0
+            AND ${tonPaysV2RefundReconciliations.status} IS NULL))`,
+        ),
+      )
+      .limit(1);
+    return row !== undefined;
   }
 
   /** Only LATER: `hidden_until` never moves backwards. `updated_at` is deliberately not touched. */
