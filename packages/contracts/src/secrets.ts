@@ -101,6 +101,7 @@ export const SECRET_PURPOSES = [
   'panel.api_token',
   'payment_gateway.api_key',
   'payment_gateway.webhook_secret',
+  'payment_gateway.tonpays_v2_previous_webhook_secret',
   'payment_gateway.verify_key',
   'payment_gateway.refund_card',
   'admin.totp_secret',

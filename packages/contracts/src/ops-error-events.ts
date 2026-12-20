@@ -425,6 +425,7 @@ export function unreadableSecretKindOf(purpose: SecretPurpose): UnreadableSecret
       return 'PANEL_CREDENTIALS';
     case 'payment_gateway.api_key':
     case 'payment_gateway.webhook_secret':
+    case 'payment_gateway.tonpays_v2_previous_webhook_secret':
     case 'payment_gateway.verify_key':
     case 'payment_gateway.refund_card':
       return 'GATEWAY_KEYS';

@@ -10616,6 +10616,12 @@ export const TEMPLATES = [
     format: 'PLAIN_TEXT',
     placeholders: [],
   },
+  {
+    key: 'bot.payment.route_name_tonpays_v2',
+    description: 'Default customer-facing name of the independent TonPays V2 payment route.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
   /*
    * NOWPayments (`docs/nowpayments-gateway-audit.md` §5.8). The customer chooses the coin on
    * NOWPayments' own page; none of these names an asset, a crypto amount or the provider's
@@ -11506,6 +11512,142 @@ export const TEMPLATES = [
    * None of these says the customer has paid until the payment is CONFIRMED by TonPays'
    * own inquiry, and none of them renders TonPays' figure as what Nexa settles.
    */
+  {
+    key: 'bot.payment.tonpays_v2_card_invoice',
+    description:
+      'TonPays V2 custom Telegram invoice with its exact rial amount and destination card.',
+    format: 'TELEGRAM_HTML',
+    placeholders: [
+      {
+        token: 'amountRial',
+        type: 'STRING',
+        description: 'Exact rial amount.',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'amountToman',
+        type: 'STRING',
+        description: 'Exact whole toman equivalent, when available.',
+        required: false,
+        repeatable: false,
+      },
+      {
+        token: 'cardGrouped',
+        type: 'STRING',
+        description: 'Destination card number in four groups.',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'cardName',
+        type: 'STRING',
+        description: 'Destination card holder.',
+        required: false,
+        repeatable: false,
+      },
+      {
+        token: 'bankName',
+        type: 'STRING',
+        description: 'Destination card bank.',
+        required: false,
+        repeatable: false,
+      },
+      {
+        token: 'expiresTime',
+        type: 'TIME',
+        description: 'Payment deadline in the tenant’s time zone.',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'reference',
+        type: 'STRING',
+        description: 'Public payment tracking code.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.payment.tonpays_v2_waiting_for_evidence',
+    description:
+      'TonPays V2 payment requires authoritative confirmation before delivery or wallet credit.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'reference',
+        type: 'STRING',
+        description: 'Public payment tracking code.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.payment.tonpays_v2_refund_card_prompt',
+    description:
+      'TonPays V2 explicitly confirmed destination card for the independent overpayment refund.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'reference',
+        type: 'STRING',
+        description: 'Public payment tracking code.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.payment.tonpays_v2_refund_paid',
+    description: 'Provider-confirmed return of the separate TonPays V2 overpayment.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'amountRial',
+        type: 'STRING',
+        description: 'Provider-confirmed refund amount in exact rial.',
+        required: false,
+        repeatable: false,
+      },
+      {
+        token: 'reference',
+        type: 'STRING',
+        description: 'Public payment tracking code.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.payment.tonpays_v2_refund_rejected',
+    description: 'TonPays V2 explicitly rejected the separate overpayment refund.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'reference',
+        type: 'STRING',
+        description: 'Public payment tracking code.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.payment.tonpays_v2_refund_cancelled',
+    description: 'TonPays V2 explicitly cancelled the separate overpayment refund.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'reference',
+        type: 'STRING',
+        description: 'Public payment tracking code.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
   {
     key: 'bot.payment.gateway_card_invoice',
     description:

@@ -129,6 +129,25 @@ export type GatewayHealthQuery = z.infer<typeof gatewayHealthQuerySchema>;
 
 const at = z.iso.datetime();
 
+const tonPaysV2CallbackHealthSchema = z.object({
+  authenticatedUnique: z.number().int().nonnegative(),
+  awaitingInquiry: z.number().int().nonnegative(),
+  needsReview: z.number().int().nonnegative(),
+  lastAcceptedAt: at.nullable(),
+});
+
+export type TonPaysV2CallbackHealth = z.infer<typeof tonPaysV2CallbackHealthSchema>;
+
+const tonPaysV2CallbackTrafficSchema = z.object({
+  windowStartedAt: at,
+  accepted: z.number().int().nonnegative(),
+  invalid: z.number().int().nonnegative(),
+  duplicate: z.number().int().nonnegative(),
+});
+
+export type TonPaysV2CallbackTraffic = z.infer<typeof tonPaysV2CallbackTrafficSchema>;
+export type TonPaysV2CallbackOutcome = Exclude<keyof TonPaysV2CallbackTraffic, 'windowStartedAt'>;
+
 export const gatewayHealthViewSchema = z.object({
   provider: paymentGatewayProviderSchema,
   status: paymentGatewayStatusSchema,
@@ -169,6 +188,10 @@ export const gatewayHealthViewSchema = z.object({
   }),
   /** The route's provider-call budget: calls used since its current window opened. */
   callBudget: z.object({ windowStartedAt: at, used: z.number().int().nonnegative() }).nullable(),
+  /** Rows in the V2 callback inbox within the report window, after authentication and deduplication. */
+  tonPaysV2Callbacks: tonPaysV2CallbackHealthSchema.optional(),
+  /** Best-effort dispatch diagnostics for the current UTC hour only. */
+  tonPaysV2Traffic: tonPaysV2CallbackTrafficSchema.optional(),
   /** Open operational conditions about this route, by code. */
   openConditions: z.array(
     z.object({

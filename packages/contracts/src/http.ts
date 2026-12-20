@@ -43,6 +43,10 @@ import {
   paymentGatewayProviderSchema,
   paymentGatewayStatusSchema,
   tonPaysPaymentLinkSchema,
+  tonPaysV2ModeSchema,
+  tonPaysV2SourceSchema,
+  tonPaysV2WebOriginSchema,
+  tonPaysV2ReturnUrlSchema,
   topupCashbackPercentSchema,
   customerFeeBasisPointsSchema,
 } from './payment-gateways.js';
@@ -5878,6 +5882,10 @@ export const paymentGatewaySchema = z.object({
   requiresVerifiedPhone: z.boolean().default(false),
   /** The TONPAYS route's payment link (bot or web); `TELEGRAM_BOT` on every other route and on a response from the previous release. */
   tonpaysPaymentLink: tonPaysPaymentLinkSchema.default('TELEGRAM_BOT'),
+  tonpaysV2Mode: tonPaysV2ModeSchema.optional(),
+  tonpaysV2Source: tonPaysV2SourceSchema.optional(),
+  tonpaysV2WebOrigin: tonPaysV2WebOriginSchema.nullable().optional(),
+  tonpaysV2ReturnUrl: tonPaysV2ReturnUrlSchema.nullable().optional(),
   /**
    * The route's credential STATE (WP11A), never its value.
    *
@@ -6076,6 +6084,10 @@ export const updatePaymentGatewayRequestSchema = z.object({
   requiresVerifiedPhone: z.boolean().optional(),
   /** The TONPAYS route's payment link. Absent keeps the stored choice. */
   tonpaysPaymentLink: tonPaysPaymentLinkSchema.optional(),
+  tonpaysV2Mode: tonPaysV2ModeSchema.optional(),
+  tonpaysV2Source: tonPaysV2SourceSchema.optional(),
+  tonpaysV2WebOrigin: tonPaysV2WebOriginSchema.nullable().optional(),
+  tonpaysV2ReturnUrl: tonPaysV2ReturnUrlSchema.nullable().optional(),
   /**
    * A `FIXED_RATE` route's rate (Package A): sales-currency minor units per provider unit,
    * a positive whole number as a decimal string, or null to clear. Absent keeps the
