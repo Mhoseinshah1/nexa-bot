@@ -4,7 +4,7 @@ import {
   DIGITAL_VARIANT_STATES,
   SALES_CHANNELS,
 } from '@nexa/contracts';
-import { sql } from 'drizzle-orm';
+import { sql, type SQL } from 'drizzle-orm';
 import {
   bigint,
   boolean,
@@ -24,6 +24,7 @@ import {
 import { TENANT_POLICY, TENANT_POLICY_PREDICATE } from '../row-level-security.js';
 import { enumCheck, timestamptz } from './_shared.js';
 import { admins } from './identity.js';
+import { customers } from './customers.js';
 import { orders } from './orders.js';
 import { botInstances, tenants } from './tenancy.js';
 
@@ -32,6 +33,38 @@ function tenantPolicy() {
     using: sql.raw(TENANT_POLICY_PREDICATE),
     withCheck: sql.raw(TENANT_POLICY_PREDICATE),
   });
+}
+
+/**
+ * The old binary may restore blanket grants during rollback. These command
+ * policies enforce custody independently of ACLs while allowing archive restore
+ * through its explicit tenant-verified system role.
+ */
+function custodyPolicies(insertCheck: SQL | null = sql`(SELECT nexa_rls_system_path())`) {
+  const system = sql`(SELECT nexa_rls_system_path())`;
+  const policies = [
+    pgPolicy('nexa_dp_custody_update', {
+      as: 'restrictive',
+      for: 'update',
+      using: system,
+      withCheck: system,
+    }),
+    pgPolicy('nexa_dp_custody_delete', {
+      as: 'restrictive',
+      for: 'delete',
+      using: system,
+    }),
+  ];
+  if (insertCheck !== null) {
+    policies.push(
+      pgPolicy('nexa_dp_custody_insert', {
+        as: 'restrictive',
+        for: 'insert',
+        withCheck: insertCheck,
+      }),
+    );
+  }
+  return policies;
 }
 
 function tenantId() {
@@ -276,6 +309,7 @@ export const dpOrderLines = pgTable(
     AND (inputs_ciphertext IS NULL) = (inputs_key_id IS NULL)
     AND terms_text_hash ~ '^[a-f0-9]{64}$' AND jsonb_typeof(public_identifiers) = 'object'`,
     ),
+    ...custodyPolicies(),
     tenantPolicy(),
   ],
 ).enableRLS();
@@ -298,6 +332,8 @@ export const dpInventoryItems = pgTable(
   (table) => [
     primaryKey({ columns: [table.tenantId, table.id] }),
     uniqueIndex('dp_inventory_items_id_key').on(table.id),
+    unique('dp_inventory_items_variant_key').on(table.tenantId, table.id, table.variantId),
+    index('dp_inventory_items_intake_idx').on(table.tenantId, table.variantId, table.id),
     foreignKey({
       name: 'dp_inventory_items_variant_fk',
       columns: [table.tenantId, table.variantId],
@@ -322,6 +358,99 @@ export const dpInventoryItems = pgTable(
     ((state = 'RESERVED' AND num_nonnulls(reserved_until, reserved_order_line_id) = 2)
       OR (state <> 'RESERVED' AND num_nonnulls(reserved_until, reserved_order_line_id) = 0))`,
     ),
+    ...custodyPolicies(sql`(SELECT nexa_rls_system_path())
+      OR (state = 'AVAILABLE' AND hold_version = 0 AND reserved_until IS NULL AND reserved_order_line_id IS NULL)`),
+    tenantPolicy(),
+  ],
+).enableRLS();
+
+export const dpAllocations = pgTable(
+  'dp_allocations',
+  {
+    tenantId: tenantId(),
+    id: uuid('id').notNull(),
+    orderLineId: uuid('order_line_id').notNull(),
+    itemId: uuid('item_id').notNull(),
+    variantId: uuid('variant_id').notNull(),
+    seq: integer('seq').notNull(),
+    reason: text('reason', { enum: ['SALE', 'REPLACEMENT'] }).notNull(),
+    claimId: uuid('claim_id'),
+    createdAt: timestamptz('created_at').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.tenantId, table.id] }),
+    unique('dp_allocations_item_key').on(table.tenantId, table.itemId),
+    unique('dp_allocations_line_seq_key').on(table.tenantId, table.orderLineId, table.seq),
+    unique('dp_allocations_claim_key').on(table.tenantId, table.claimId),
+    foreignKey({
+      name: 'dp_allocations_line_fk',
+      columns: [table.tenantId, table.orderLineId, table.variantId],
+      foreignColumns: [dpOrderLines.tenantId, dpOrderLines.id, dpOrderLines.variantId],
+    }),
+    foreignKey({
+      name: 'dp_allocations_item_fk',
+      columns: [table.tenantId, table.itemId, table.variantId],
+      foreignColumns: [dpInventoryItems.tenantId, dpInventoryItems.id, dpInventoryItems.variantId],
+    }),
+    check(
+      'dp_allocations_reason_check',
+      sql`seq >= 1 AND
+      ((reason = 'SALE' AND claim_id IS NULL) OR (reason = 'REPLACEMENT' AND claim_id IS NOT NULL))`,
+    ),
+    ...custodyPolicies(),
+    tenantPolicy(),
+  ],
+).enableRLS();
+
+/** Delivery is an explicit entitlement. Allocation itself does not make stock revealable. */
+export const dpInventoryDeliveries = pgTable(
+  'dp_inventory_deliveries',
+  {
+    tenantId: tenantId(),
+    allocationId: uuid('allocation_id').notNull(),
+    deliveredAt: timestamptz('delivered_at').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.tenantId, table.allocationId] }),
+    foreignKey({
+      name: 'dp_inventory_deliveries_allocation_fk',
+      columns: [table.tenantId, table.allocationId],
+      foreignColumns: [dpAllocations.tenantId, dpAllocations.id],
+    }),
+    ...custodyPolicies(),
+    tenantPolicy(),
+  ],
+).enableRLS();
+
+export const dpRevealAudits = pgTable(
+  'dp_reveal_audits',
+  {
+    tenantId: tenantId(),
+    id: uuid('id').notNull(),
+    customerId: uuid('customer_id').notNull(),
+    allocationId: uuid('allocation_id').notNull(),
+    requestKey: text('request_key').notNull(),
+    viewedAt: timestamptz('viewed_at').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.tenantId, table.id] }),
+    index('dp_reveal_audits_request_idx').on(table.tenantId, table.customerId, table.requestKey),
+    index('dp_reveal_audits_customer_time_idx').on(
+      table.tenantId,
+      table.customerId,
+      table.viewedAt,
+    ),
+    foreignKey({
+      name: 'dp_reveal_audits_customer_fk',
+      columns: [table.tenantId, table.customerId],
+      foreignColumns: [customers.tenantId, customers.id],
+    }),
+    foreignKey({
+      name: 'dp_reveal_audits_allocation_fk',
+      columns: [table.tenantId, table.allocationId],
+      foreignColumns: [dpAllocations.tenantId, dpAllocations.id],
+    }),
+    ...custodyPolicies(null),
     tenantPolicy(),
   ],
 ).enableRLS();

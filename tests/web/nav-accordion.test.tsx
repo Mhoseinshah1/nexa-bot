@@ -12,8 +12,8 @@ import { navGroupHeader, renderPage, stubApi } from './harness';
 /**
  * The sidebar's information architecture and its single-open accordion.
  *
- * What this file defends: the ten groups hold exactly the owner's entries, in the owner's
- * order; every one of the 51 entries (the three retired legacy pages are gone) survived with its path, label, icon, permission and
+ * What this file defends: the eleven groups hold exactly the owner's entries, in the owner's
+ * order; every one of the 52 entries (the three retired legacy pages are gone) survived with its path, label, icon, permission and
  * owner-only flag untouched (a snapshot taken from the navigation BEFORE the regrouping); only
  * one group is open at a time; the group that owns the current route opens on the first
  * render and on every navigation; permission filtering happens before anything is drawn.
@@ -56,6 +56,14 @@ const BEFORE: readonly [
   ['dashboard', '/', 'web.nav_overview', 'dashboard', null, false],
   // Phase 6B PR-3: «خروجی داده», a hosted bot's owner taking a plain copy of their data.
   ['data-export', '/data-export', 'web.nav_data_export', 'download', 'data.export', false],
+  [
+    'digital-inventory',
+    '/virtual-services/inventory',
+    'web.nav_digital_inventory',
+    'archive',
+    'digital.inventory.view',
+    false,
+  ],
   ['discounts', '/discounts', 'web.nav_discounts', 'discounts', 'catalog.view', false],
   [
     'extra-devices',
@@ -264,7 +272,12 @@ const GROUPS: readonly [string, readonly string[]][] = [
   ],
   [
     'web.navgroup_virtual_services',
-    ['virtual-services-categories', 'virtual-services-products', 'virtual-services-forms'],
+    [
+      'virtual-services-categories',
+      'virtual-services-products',
+      'virtual-services-forms',
+      'digital-inventory',
+    ],
   ],
   [
     'web.navgroup_marketing',
@@ -362,7 +375,7 @@ describe('the navigation’s information architecture', () => {
     for (const entry of NAV) expect(ROUTE_PATTERNS, entry.path).toContain(entry.path);
   });
 
-  it('draws the ten groups in the owner’s order, each holding the owner’s entries in order', () => {
+  it('draws the eleven groups in the owner’s order, each holding the owner’s entries in order', () => {
     expect(GROUP_ORDER).toEqual(GROUPS.map(([group]) => group));
     for (const [group, ids] of GROUPS) {
       expect(

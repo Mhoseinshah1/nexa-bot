@@ -34,6 +34,9 @@ export const SYSTEM_ROLE = 'nexa_system';
 /** Schema-only digital slots. Archive maintenance uses the system role until writers exist. */
 export const SYSTEM_WRITABLE_DIGITAL_TABLES: ReadonlySet<string> = new Set([
   'dp_inventory_items',
+  'dp_allocations',
+  'dp_inventory_deliveries',
+  'dp_reveal_audits',
   'dp_order_lines',
 ]);
 /** The tenant a checkout is bound to (`nexa_current_tenant_id()`, 0318). */
@@ -96,6 +99,11 @@ BEGIN
   END IF;`,
     )
     .join('')}
+  IF to_regclass('public.dp_inventory_deliveries') IS NOT NULL THEN
+    GRANT INSERT (tenant_id, id, variant_id, code_ciphertext, code_key_id, expires_at, created_at)
+      ON public.dp_inventory_items TO ${APP_ROLE};
+    GRANT INSERT ON public.dp_reveal_audits TO ${APP_ROLE};
+  END IF;
   GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO ${APP_ROLE}, ${SYSTEM_ROLE};
   ALTER DEFAULT PRIVILEGES IN SCHEMA public
     GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO ${APP_ROLE}, ${SYSTEM_ROLE};

@@ -109,6 +109,8 @@ export const PERMISSION_LABELS: Readonly<Record<PermissionKey, WebKey>> = {
   'campaigns.manage': 'web.perm_campaigns_manage',
   // R10 D4: gift cards.
   'gift_cards.view': 'web.perm_gift_cards_view',
+  'digital.inventory.view': 'web.perm_digital_inventory_view',
+  'digital.inventory.ingest': 'web.perm_digital_inventory_ingest',
   'gift_cards.create': 'web.perm_gift_cards_create',
   'gift_cards.export': 'web.perm_gift_cards_export',
   'gift_cards.disable': 'web.perm_gift_cards_disable',

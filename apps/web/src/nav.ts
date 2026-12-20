@@ -418,6 +418,14 @@ export const NAV: readonly NavEntry[] = [
     group: 'web.navgroup_marketing',
   },
   {
+    id: 'digital-inventory',
+    path: '/virtual-services/inventory',
+    label: 'web.nav_digital_inventory',
+    icon: 'archive',
+    permission: 'digital.inventory.view',
+    group: 'web.navgroup_virtual_services',
+  },
+  {
     id: 'gift-cards',
     path: '/gift-cards',
     label: 'web.nav_gift_cards',

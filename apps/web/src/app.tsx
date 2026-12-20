@@ -88,6 +88,7 @@ import { DiscountsPage } from './pages/discounts';
 import { CampaignDetailPage, CampaignNewPage, CampaignsPage } from './pages/campaigns';
 import { CustomServicePage } from './pages/custom-service';
 import { ReferralsPage } from './pages/referrals';
+import { DigitalInventoryPage } from './pages/digital-inventory';
 import { GiftCardsPage } from './pages/gift-cards';
 import { ReportsPage } from './pages/business';
 import { isSuperAdmin, mayExportReports } from './report-view';
@@ -244,6 +245,7 @@ export const ROUTE_PATTERNS: readonly string[] = [
   '/custom-service',
   '/referrals',
   '/gift-cards',
+  '/virtual-services/inventory',
   '/resellers',
   '/reseller-tiers',
   '/reseller-plans',
@@ -1028,6 +1030,18 @@ export function resolve(
     };
   }
 
+  if (route.path === '/virtual-services/inventory') {
+    return {
+      element: (
+        <DigitalInventoryPage
+          denied={!may('digital.inventory.view')}
+          mayIngest={may('digital.inventory.ingest')}
+        />
+      ),
+      crumbs: [{ label: t('web.digital_inventory_title') }],
+      title: t('web.digital_inventory_title'),
+    };
+  }
   if (route.path === '/gift-cards') {
     return {
       element: (
