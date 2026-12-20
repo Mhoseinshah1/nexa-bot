@@ -23,6 +23,7 @@ import {
   type AuthorizedMutationDeps,
 } from '../../../platform/access/application/authorized-mutation.js';
 import { PAYMENT_PLACE_PERMISSION } from '../../payments/application/payment.service.js';
+import { refuseImpersonatedSecretWrite } from '../../../platform/identity/application/impersonation.js';
 import {
   assertWalletNotNegative,
   type WalletBalanceReader,
@@ -191,6 +192,7 @@ export class DigitalOrderConfirmService {
     customerId: string,
     input: unknown,
   ): Promise<DigitalOrderConfirmation> {
+    refuseImpersonatedSecretWrite(actor, 'digital_order.input');
     try {
       if (
         actor.type !== 'SYSTEM_JOB' ||

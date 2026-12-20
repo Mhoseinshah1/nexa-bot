@@ -220,6 +220,24 @@ describe('paid digital fulfillment', () => {
     expect(await counts(fixture)).toMatchObject({ fulfillment: null });
   });
 
+  it('refuses to complete another tenant’s paid order from a tenant-bound transaction', async () => {
+    const customer = await seed(1, 0);
+    const other = await seed(1, 0);
+    const repository = new DrizzleDigitalFulfillmentRepository();
+    await expect(
+      withDatabaseScope(other.scope, () =>
+        app.db.transaction((tx) =>
+          repository.complete(
+            customer.scope,
+            { ...customer, outcome: 'REFUND_REQUESTED', allocationIds: [], now },
+            { tx, scope: other.scope },
+          ),
+        ),
+      ),
+    ).rejects.toThrow('Digital fulfillment transaction scope mismatch.');
+    expect(await counts(customer)).toMatchObject({ fulfillment: null, deliveries: 0 });
+  });
+
   it('rejects a confirmed payment for another digital order of the same tenant and customer', async () => {
     const fixture = await seed(1, 0);
     const otherOrderId = randomUUID();

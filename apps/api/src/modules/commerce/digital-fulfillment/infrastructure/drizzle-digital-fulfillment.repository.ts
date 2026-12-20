@@ -1,4 +1,4 @@
-import type { TenantContext } from '@nexa/contracts';
+import { isSystemContext, type TenantContext } from '@nexa/contracts';
 import { and, eq } from 'drizzle-orm';
 import { withSystemScopeIn } from '../../../../infrastructure/persistence/database-scope.js';
 import {
@@ -82,9 +82,12 @@ export class DrizzleDigitalFulfillmentRepository implements DigitalFulfillmentRe
       allocationIds: readonly string[];
       now: Date;
     },
-    { tx }: TransactionScope,
+    { tx, scope: transactionScope }: TransactionScope,
   ): Promise<void> {
     const tenantId = requireTenantId(scope);
+    if (!isSystemContext(transactionScope) && transactionScope.tenantId !== tenantId) {
+      throw new Error('Digital fulfillment transaction scope mismatch.');
+    }
     await withSystemScopeIn(tx, 'digital fulfillment: record the paid order outcome', async () => {
       await tx.insert(dpOrderFulfillments).values({
         tenantId,
