@@ -35,9 +35,13 @@ export class TelegramStarsCheckoutAnswerer implements StarsCheckoutAnswerer {
       if (token === null) return false;
       const errorMessage = ok
         ? null
-        : await this.templates.render(scope, outOfStock
-          ? 'bot.payment.digital_stars_out_of_stock'
-          : 'bot.payment.stars_precheckout_refused', {});
+        : await this.templates.render(
+            scope,
+            outOfStock
+              ? 'bot.payment.digital_stars_out_of_stock'
+              : 'bot.payment.stars_precheckout_refused',
+            {},
+          );
       const sent = await this.answer_({
         token,
         apiBaseUrl: this.apiBaseUrl,

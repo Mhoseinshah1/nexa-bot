@@ -92,6 +92,7 @@ import { GATEWAY_HELD_RETRY_MIN_MS } from './gateway-invoice-ports.js';
 import { GatewayProviderRequestLane } from './gateway-provider-request.lane.js';
 import type { PaymentRecord, PaymentRepository } from './ports.js';
 import type { GatewayConfirmation, PaymentService } from './payment.service.js';
+import type { DigitalStarsLifecycle } from './digital-stars-lifecycle.js';
 import {
   GATEWAY_CREATE_UNKNOWN_EVENT_CODE,
   paymentLinkConfigurationFailure,
@@ -418,7 +419,7 @@ export function gatewayCallbackUrl(
 }
 
 type DigitalStarsRecovery = Pick<
-  import('./digital-stars-lifecycle.js').DigitalStarsLifecycle,
+  DigitalStarsLifecycle,
   'settleRecorded' | 'maySend' | 'domainFor' | 'failUnsent'
 >;
 
