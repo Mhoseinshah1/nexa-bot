@@ -152,6 +152,7 @@ export const GATEWAY_CREATE_UNKNOWN_CODE = GATEWAY_CREATE_UNKNOWN_EVENT_CODE;
 export const GATEWAY_LATE_COMPLETION_CODE = 'payments.gateway_late_completion';
 export const TONPAYS_V2_LATE_APPROVAL_UNVERIFIED_CODE =
   'payments.tonpays_v2_late_approval_unverified';
+const TONPAYS_V2_APPROVAL_RECHECK = 'nexa.tonpays_v2_approval_recheck';
 export const GATEWAY_IDENTITY_MISMATCH_CODE = 'payments.gateway_identity_mismatch';
 /**
  * TonPays Telegram (`docs/tonpays-telegram-gateway-audit.md` §9.4), declared beside their
@@ -2014,6 +2015,9 @@ export class GatewayPaymentService {
     let postDeadline = !eligible && !cancelledOpen;
     // An operator's "ask again" on an UNKNOWN payment lets ONE inquiry past the bound.
     const operatorAsked = invoice.reconcileInquiryRequestedAt !== null;
+    const signedApprovalRecheck =
+      invoice.provider === 'TONPAYS_V2' &&
+      invoice.lastInquiryErrorCode === TONPAYS_V2_APPROVAL_RECHECK;
     /*
      * Codex #269: an approval was recorded on this row and no decision about it committed
      * (neither an outcome nor a late completion) — its settlement or its late completion
@@ -2082,6 +2086,7 @@ export class GatewayPaymentService {
       (postDeadline &&
         invoice.postDeadlineInquiries >= postDeadlineBound &&
         !operatorAsked &&
+        !signedApprovalRecheck &&
         !(
           invoice.tonPaysV2 !== undefined &&
           invoice.lastWebhookAt !== null &&
@@ -2170,6 +2175,11 @@ export class GatewayPaymentService {
             orderId: invoice.providerOrderId,
             invoiceId,
           })) ?? null);
+    const mayScheduleSignedApprovalRecheck =
+      signedApproval !== null &&
+      !signedApprovalRecheck &&
+      invoice.creationState === 'CREATED' &&
+      invoice.outcome === null;
     const outcome = await adapter.inquire(apiKey, invoiceId ?? invoice.providerOrderId, {
       providerOrderId: invoice.providerOrderId,
       sentAmount: invoice.sentAmount,
@@ -2322,19 +2332,6 @@ export class GatewayPaymentService {
        * it — then nothing can be asked before it anyway, and the late poll takes over.
        */
       const scheduled = retry !== null && expiresAt !== null && retry >= expiresAt ? null : retry;
-      // One late recheck after a provider throttled the read requested by a signed approval.
-      // The persisted backoff distinguishes the recheck from the first refusal, including
-      // across restarts. A callback still authorizes no payment without a successful inquiry.
-      const signedApprovalRetryAt =
-        postDeadline &&
-        invoice.creationState === 'CREATED' &&
-        invoice.outcome === null &&
-        signedApproval !== null &&
-        invoice.inquiryNotBefore == null &&
-        outcome.kind === 'RATE_LIMITED' &&
-        outcome.notSent !== true
-          ? notBefore
-          : null;
       /*
        * Codex on #277 (#269): an approval already recorded on this row whose decision never
        * committed is asked again so that its decision can be made — and past the deadline
@@ -2347,7 +2344,7 @@ export class GatewayPaymentService {
        * post-deadline one, and the bound above stops the row at
        * `POST_DEADLINE_INQUIRY_MAX + GATEWAY_DECISION_RETRY_MAX`.
        */
-      const nextInquiryAt =
+      const ordinaryNextInquiryAt =
         scheduled !== null
           ? scheduled
           : // Round 11 A8: an operator's "ask again" that met a rate limit is asked once allowed.
@@ -2357,7 +2354,13 @@ export class GatewayPaymentService {
               ? new Date(
                   Math.max(at.getTime() + RECORDED_OUTCOME_RETRY_MS, notBefore?.getTime() ?? 0),
                 )
-              : (signedApprovalRetryAt ?? lateNextAllowed);
+              : lateNextAllowed;
+      // One fresh authenticated read if a signed approval's ordinary inquiry lane would stop.
+      // Its marker is consumed by that read, including when a replica takes it after a restart.
+      const retryKnownApproval = ordinaryNextInquiryAt === null && mayScheduleSignedApprovalRecheck;
+      const nextInquiryAt = retryKnownApproval
+        ? (notBefore ?? new Date(at.getTime() + RECORDED_OUTCOME_RETRY_MS))
+        : ordinaryNextInquiryAt;
       const kept = await this.deps.uow.run(scope, (tx) =>
         this.deps.invoices.recordInquiry(
           scope,
@@ -2369,7 +2372,7 @@ export class GatewayPaymentService {
             finalAmount: null,
             // Recorded as the provider said it. INVOICE_NOT_FOUND is neither paid nor
             // failed: the attempt's own state stands, and the deadline still decides.
-            errorCode: outcome.code,
+            errorCode: retryKnownApproval ? TONPAYS_V2_APPROVAL_RECHECK : outcome.code,
             adoptInvoiceId: null,
             nextInquiryAt,
             postDeadline,
@@ -2382,7 +2385,7 @@ export class GatewayPaymentService {
             ...(tonPaysV2 === undefined
               ? {}
               : { tonPaysV2WebhookCountAtClaim: invoice.webhookCount }),
-            ...(signedApprovalRetryAt === null ? {} : { retryKnownTonPaysV2Approval: true }),
+            ...(retryKnownApproval ? { retryKnownTonPaysV2Approval: true } : {}),
             ...(invoice.provider === 'TETRAPAY' ? { tetraPayReadStartedAt: sentAt } : {}),
           },
           at,
@@ -2402,7 +2405,7 @@ export class GatewayPaymentService {
         await this.inquiryFailed(scope, invoice.provider, outcome.kind, outcome.code, at);
       }
       if (
-        postDeadline &&
+        (postDeadline || signedApprovalRecheck) &&
         nextInquiryAt === null &&
         tonPaysV2 !== undefined &&
         invoice.outcome === null &&
@@ -2572,13 +2575,16 @@ export class GatewayPaymentService {
       const boundFinalAmount =
         recoveredInvoiceId === null ? invoice.finalAmount : outcome.finalAmount;
       if (
-        needsApprovalEvidence &&
+        tonPaysV2 !== undefined &&
+        outcome.tonPaysV2 !== undefined &&
+        invoice.providerUserId !== null &&
         boundInvoiceId !== null &&
         boundFinalAmount !== null &&
-        ((recoveredInvoiceId !== null && postDeadline) ||
+        ((recoveredInvoiceId !== null && postDeadline && needsApprovalEvidence) ||
           (recoveredInvoiceId === null &&
             invoice.creationState === 'CREATED' &&
-            signedApproval === null))
+            signedApproval === null &&
+            (needsApprovalEvidence || verdict === 'UNSUCCESSFUL')))
       ) {
         // A callback can be committed and scheduled by a replica while the GET is in flight.
         // Read it under the inquiry's row lock before replacing that callback's schedule.
@@ -2592,8 +2598,8 @@ export class GatewayPaymentService {
           tx,
         );
         if (approval != null) {
-          // An OPEN approved observation already passed the adapter's identity and fee
-          // checks. This combines that observation with the freshly read, signed witness.
+          // Both observations passed the adapter's identity and fee checks. A terminal
+          // refusal that contradicts a signed approval is held as an evidence mismatch.
           const verified = tonPaysV2InvoiceVerdict(
             {
               invoiceId: boundInvoiceId,
@@ -2614,6 +2620,17 @@ export class GatewayPaymentService {
           }
         }
       }
+      const ordinaryNextInquiryAt =
+        next ??
+        (verdict === 'APPROVED' ||
+        (verdict === 'MISMATCH' && !eligible && paymentState !== 'UNKNOWN')
+          ? new Date(at.getTime() + RECORDED_OUTCOME_RETRY_MS)
+          : lateNextAllowed);
+      const retryKnownApproval =
+        verdict === 'OPEN' && ordinaryNextInquiryAt === null && mayScheduleSignedApprovalRecheck;
+      const nextInquiryAt = retryKnownApproval
+        ? new Date(at.getTime() + RECORDED_OUTCOME_RETRY_MS)
+        : ordinaryNextInquiryAt;
       await this.deps.invoices.recordInquiry(
         scope,
         invoice.paymentId,
@@ -2631,7 +2648,7 @@ export class GatewayPaymentService {
                   : false,
           requestAmount: outcome.requestAmount,
           finalAmount: outcome.finalAmount,
-          errorCode: null,
+          errorCode: retryKnownApproval ? TONPAYS_V2_APPROVAL_RECHECK : null,
           // A webhook's hinted id for a lost create, now VERIFIED by the provider's own
           // order id: adopted. Nothing else is ever adopted.
           // Round 10 C1: asked by order id, the reference the signed answer named is adopted.
@@ -2660,12 +2677,7 @@ export class GatewayPaymentService {
            * settlement's transaction, a transient database error) stranded a provider-paid
            * attempt with no settlement, no LATE_COMPLETION, no audit and no alert.
            */
-          nextInquiryAt:
-            next ??
-            (verdict === 'APPROVED' ||
-            (verdict === 'MISMATCH' && !eligible && paymentState !== 'UNKNOWN')
-              ? new Date(at.getTime() + RECORDED_OUTCOME_RETRY_MS)
-              : lateNextAllowed),
+          nextInquiryAt,
           postDeadline,
           // The payment this identity-checked answer described (NOWPayments): followed next.
           hintedPaymentId: outcome.providerPaymentId ?? null,
@@ -2692,6 +2704,7 @@ export class GatewayPaymentService {
           ...(tonPaysV2 === undefined || verdict !== 'OPEN'
             ? {}
             : { tonPaysV2WebhookCountAtClaim: invoice.webhookCount }),
+          ...(retryKnownApproval ? { retryKnownTonPaysV2Approval: true } : {}),
           // Unfenced: the claim was checked and locked at the top of this transaction.
         },
         at,
@@ -2710,10 +2723,11 @@ export class GatewayPaymentService {
           tx,
         );
       } else if (
-        postDeadline &&
-        needsApprovalEvidence &&
         verdict === 'OPEN' &&
-        !matchedRecoveredApproval
+        ((postDeadline && needsApprovalEvidence && !matchedRecoveredApproval) ||
+          ((postDeadline || signedApprovalRecheck) &&
+            signedApproval !== null &&
+            nextInquiryAt === null))
       ) {
         await this.recordTonPaysV2UnverifiedLateApproval(scope, invoice.paymentId, tx);
       }

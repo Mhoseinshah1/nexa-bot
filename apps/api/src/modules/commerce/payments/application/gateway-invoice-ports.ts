@@ -706,7 +706,6 @@ export interface GatewayInvoiceRecord {
   readonly rowFailures: number;
   readonly inquiryAttempts: number;
   readonly nextInquiryAt: Date | null;
-  readonly inquiryNotBefore?: Date | null;
   readonly postDeadlineInquiries: number;
   readonly webhookStatusHint: string | null;
   readonly lastWebhookAt: Date | null;

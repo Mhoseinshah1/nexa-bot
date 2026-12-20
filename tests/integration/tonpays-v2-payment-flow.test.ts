@@ -46,7 +46,8 @@ type CreateBody = {
   payer: string;
   callback_url: string;
 };
-type InvoiceStatus = 'pending' | 'expired' | 'approved' | 'need_action_more';
+type InvoiceStatus =
+  'pending' | 'expired' | 'approved' | 'need_action_more' | 'rejected' | 'cancelled';
 
 function actor(reference: string): ActorContext {
   return {
@@ -789,7 +790,7 @@ describe('TonPays V2 invoice and wallet settlement with an isolated fake provide
     expect(provider.posts).toHaveLength(1);
   });
 
-  it.each(['approved', 'pending'] as const)(
+  it.each(['approved', 'pending', 'rejected', 'cancelled'] as const)(
     'honors signed approval scheduled during the last bounded GET returning %s',
     async (status) => {
       const { payment } = await topup();
@@ -853,57 +854,83 @@ describe('TonPays V2 invoice and wallet settlement with an isolated fake provide
       } else {
         expect((await firstPass).lateCompletions).toBe(1);
       }
-      expect((await openedInvoice(payment.id)).invoice).toMatchObject({
-        providerPaid: true,
-        tonPaysV2MerchantFee: 1000n,
+      const evaluated = (await openedInvoice(payment.id)).invoice;
+      const contradicted = status === 'rejected' || status === 'cancelled';
+      expect(evaluated?.providerPaid === true).toBe(!contradicted);
+      expect(evaluated).toMatchObject({
         outcome: 'LATE_COMPLETION',
         nextInquiryAt: null,
       });
+      if (contradicted) {
+        expect((await firstPass).unsuccessful).toBe(0);
+        const [event] = (
+          await context.container.database.db.execute(sql`
+          SELECT context->>'reason' AS reason FROM operational_events
+          WHERE tenant_id = ${tenantA.tenantId} AND context->>'paymentId' = ${payment.id}
+          AND code = ${GATEWAY_LATE_COMPLETION_CODE}`)
+        ).rows;
+        expect(event?.reason).toBe('TONPAYS_V2_EVIDENCE_MISMATCH');
+      } else {
+        expect(evaluated?.tonPaysV2MerchantFee).toBe(1000n);
+      }
       expect(await walletEntries(payment.id)).toEqual([]);
     },
   );
 
-  it.each(['VISIBLE', 'RATE_LIMITED'] as const)(
-    'honors one late Retry-After for an already-known signed approval when the next GET is %s',
-    async (nextResult) => {
+  it.each([
+    { name: 'late 429 then approval', nearDeadline: false, initial: '429', followup: 'approved' },
+    { name: 'two late 429s', nearDeadline: false, initial: '429', followup: '429' },
+    { name: '429 extending past expiry', nearDeadline: true, initial: '429', followup: 'approved' },
+    {
+      name: 'two pending late responses',
+      nearDeadline: false,
+      initial: 'pending',
+      followup: 'pending',
+    },
+  ] as const)(
+    'makes one final authenticated recheck for known signed approval: $name',
+    async ({ nearDeadline, initial, followup }) => {
       const { payment } = await topup();
       await runPass();
       const deadline = payment.expiresAt;
       if (deadline === null) throw new Error('Expected the top-up to have a deadline.');
-      now = new Date(deadline.getTime() + MINUTE_MS);
-      await context.container.paymentExpirySweep.runOnce(tenantA);
+      now = new Date(deadline.getTime() + (nearDeadline ? -30_000 : MINUTE_MS));
+      if (!nearDeadline) await context.container.paymentExpirySweep.runOnce(tenantA);
       await context.container.database.db.execute(sql`
         UPDATE gateway_invoices
         SET post_deadline_inquiries = ${POST_DEADLINE_INQUIRY_MAX}
         WHERE tenant_id = ${tenantA.tenantId} AND payment_id = ${payment.id}`);
-      provider.status = 'approved';
-      provider.lookupResult = 'RATE_LIMITED';
-      expect(await signAndDeliver('approved', 'approved-before-late-rate-limit')).toBe('STORED');
+      provider.status = initial === 'pending' ? 'pending' : 'approved';
+      provider.lookupResult = initial === '429' ? 'RATE_LIMITED' : 'VISIBLE';
+      expect(await signAndDeliver('approved', 'approved-before-last-inquiry')).toBe('STORED');
 
       const firstPass = await runPass();
       expect(firstPass.inquired).toBe(1);
       expect(firstPass.lateCompletions).toBe(0);
-      const retryAt = new Date(now.getTime() + 120_000);
+      const retryAt = new Date(now.getTime() + (initial === '429' ? 120_000 : MINUTE_MS));
       const pending = (await openedInvoice(payment.id)).invoice;
       expect(pending?.providerPaid).not.toBe(true);
       expect(pending).toMatchObject({
-        lastInquiryErrorCode: 'rate_limited',
+        lastInquiryErrorCode: 'nexa.tonpays_v2_approval_recheck',
         nextInquiryAt: retryAt,
-        postDeadlineInquiries: POST_DEADLINE_INQUIRY_MAX,
+        postDeadlineInquiries: POST_DEADLINE_INQUIRY_MAX + (initial === 'pending' ? 1 : 0),
       });
 
       now = new Date(retryAt.getTime() - 1_000);
       expect((await runPass()).inquired).toBe(0);
       now = retryAt;
-      provider.lookupResult = nextResult;
+      if (nearDeadline) await context.container.paymentExpirySweep.runOnce(tenantA);
+      provider.status = followup === 'pending' ? 'pending' : 'approved';
+      provider.lookupResult = followup === '429' ? 'RATE_LIMITED' : 'VISIBLE';
       const retry = await runPass();
       expect(retry.inquired).toBe(1);
-      const completed = nextResult === 'VISIBLE';
+      const completed = followup === 'approved';
       expect(retry.lateCompletions).toBe(completed ? 1 : 0);
       const result = (await openedInvoice(payment.id)).invoice;
       expect(result?.nextInquiryAt).toBeNull();
       expect(result?.outcome).toBe(completed ? 'LATE_COMPLETION' : null);
       expect(result?.providerPaid === true).toBe(completed);
+      expect(result?.lastInquiryErrorCode).toBe(followup === '429' ? 'http_error' : null);
       const warnings = await context.container.database.db.execute(sql`
         SELECT id FROM operational_events WHERE tenant_id = ${tenantA.tenantId}
         AND context->>'paymentId' = ${payment.id}

@@ -181,7 +181,6 @@ function toRecord(row: Row): GatewayInvoiceRecord {
     rowFailures: row.rowFailures,
     inquiryAttempts: row.inquiryAttempts,
     nextInquiryAt: row.nextInquiryAt,
-    ...(row.provider === 'TONPAYS_V2' ? { inquiryNotBefore: row.inquiryNotBefore } : {}),
     postDeadlineInquiries: row.postDeadlineInquiries,
     webhookStatusHint: row.webhookStatusHint,
     lastWebhookAt: row.lastWebhookAt,
