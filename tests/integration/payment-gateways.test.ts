@@ -584,12 +584,14 @@ describe('payment routes', () => {
       code: PLATFORM_ERROR_CODES.PERMISSION_DENIED,
       details: { permission: 'payments.gateways.edit' },
     });
+    const activationStartedAt = ctx.container.clock.now().toISOString();
     await expect(
       ctx.container.paymentGateways.setStatus(tenantA, ownerA, command),
     ).resolves.toMatchObject({
       status: 'ACTIVE',
       rolloutAudience: 'AUTHORIZED_ADMINS',
     });
+    const activationFinishedAt = ctx.container.clock.now().toISOString();
     const stored = await ctx.container.database.db.execute(
       sql`SELECT status, rollout_audience FROM payment_gateways
            WHERE tenant_id = ${tenantA.tenantId} AND provider = ${provider}`,
@@ -679,8 +681,10 @@ describe('payment routes', () => {
     expect(await visible()).toContain(provider);
     expect(await manualOrderOffered()).toBe(true);
     const audit = await ctx.container.database.db.execute(
-      sql`SELECT actor_id, actor_label, before, after, occurred_at FROM audit_logs
-           WHERE tenant_id = ${tenantA.tenantId} AND action = 'payment_gateway.set_status'
+      sql`SELECT actor_id, actor_label, before, after,
+                 occurred_at BETWEEN ${activationStartedAt}::timestamptz
+                                 AND ${activationFinishedAt}::timestamptz AS at_activation
+           FROM audit_logs WHERE tenant_id = ${tenantA.tenantId} AND action = 'payment_gateway.set_status'
              AND result = 'SUCCESS'`,
     );
     expect(audit.rows).toHaveLength(3);
@@ -688,7 +692,7 @@ describe('payment routes', () => {
       expect.objectContaining({
         actor_id: ownerA.id,
         actor_label: ownerA.label,
-        occurred_at: expect.any(Date),
+        at_activation: true,
         before: expect.objectContaining({ status: 'ACTIVE', rolloutAudience: 'ALL' }),
         after: expect.objectContaining({ status: 'ACTIVE', rolloutAudience: 'AUTHORIZED_ADMINS' }),
       }),
