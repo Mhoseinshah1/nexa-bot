@@ -278,7 +278,8 @@ export class DrizzleDigitalOrderConfirmRepository implements DigitalOrderConfirm
         fxSnapshot: snapshot.fxSnapshot,
         formId: variant.form?.id ?? null,
         formVersion: variant.form?.version ?? null,
-        publicIdentifiers: snapshot.publicIdentifiers,
+        // Form inputs use a null-prototype dictionary. Drizzle expects an ordinary object.
+        publicIdentifiers: { ...snapshot.publicIdentifiers },
         inputsCiphertext: snapshot.privateInputs?.ciphertext ?? null,
         inputsKeyId: snapshot.privateInputs?.keyId ?? null,
         policy: variant.policy,
