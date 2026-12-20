@@ -416,7 +416,7 @@ describe('digital order confirmation on isolated RLS-bound PostgreSQL', () => {
           },
         })
       ).statusCode,
-    ).toBe(200);
+    ).toBe(201);
     expect(
       world.telegram.calls.filter((one) => one.method === 'answerPreCheckoutQuery').at(-1)?.body[
         'ok'
@@ -434,7 +434,7 @@ describe('digital order confirmation on isolated RLS-bound PostgreSQL', () => {
           },
         })
       ).statusCode,
-    ).toBe(200);
+    ).toBe(201);
     expect(
       world.telegram.calls.filter((one) => one.method === 'answerPreCheckoutQuery').at(-1)?.body[
         'ok'
@@ -470,7 +470,7 @@ describe('digital order confirmation on isolated RLS-bound PostgreSQL', () => {
             },
           })
         ).statusCode,
-      ).toBe(200);
+      ).toBe(201);
       expect(
         world.telegram.calls.filter((one) => one.method === 'answerPreCheckoutQuery').at(-1)?.body[
           'ok'
@@ -506,7 +506,7 @@ describe('digital order confirmation on isolated RLS-bound PostgreSQL', () => {
           successful_payment: charge,
         },
       });
-      expect(response.statusCode).toBe(200);
+      expect(response.statusCode).toBe(201);
     }
     const notice = () =>
       db.execute(sql`
