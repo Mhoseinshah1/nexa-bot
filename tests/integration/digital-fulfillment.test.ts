@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import type { TenantContext } from '@nexa/contracts';
+import { systemJobActor, type CorrelationId, type TenantContext } from '@nexa/contracts';
 import { sql } from 'drizzle-orm';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { DigitalFulfillmentService } from '../../apps/api/src/modules/commerce/digital-fulfillment/application/digital-fulfillment.service';
 import { DrizzleDigitalFulfillmentRepository } from '../../apps/api/src/modules/commerce/digital-fulfillment/infrastructure/drizzle-digital-fulfillment.repository';
 import { DrizzleDigitalInventory } from '../../apps/api/src/modules/commerce/digital-inventory/infrastructure/drizzle-digital-inventory';
@@ -11,6 +11,13 @@ import {
   createDatabase,
   type DatabaseHandle,
 } from '../../apps/api/src/infrastructure/persistence/database';
+import { DrizzleUnitOfWork } from '../../apps/api/src/infrastructure/persistence/unit-of-work';
+import { UNGATED } from '../../apps/api/src/infrastructure/persistence/write-gate';
+import {
+  DigitalRefundAttemptExecution,
+  type DigitalRefundAttemptTransport,
+} from '../../apps/api/src/modules/commerce/payments/application/digital-refund-attempt';
+import { DrizzleDigitalRefundAttemptStore } from '../../apps/api/src/modules/commerce/payments/infrastructure/drizzle-digital-refund-attempt.store';
 import { migrateOnce, testAppDatabaseUrl, testOwnerDatabaseUrl } from './harness';
 
 const now = new Date('2026-01-01T10:00:00Z');
@@ -161,6 +168,145 @@ describe('paid digital fulfillment', () => {
       (SELECT count(*)::int FROM wallet_entries WHERE tenant_id = ${scope.tenantId}) AS wallet`);
     return result.rows[0];
   }
+
+  async function seedRefundAttempt(state: 'PLANNED' | 'IN_FLIGHT' = 'PLANNED') {
+    const fixture = await seed(1, 0);
+    const { scope, paymentId, orderId, customerId } = fixture;
+    const refundId = randomUUID();
+    const chargeId = randomUUID();
+    await expect(settle(fixture, { requireRefund: true })).resolves.toBe('REFUND_REQUESTED');
+    await owner.db.transaction(async (tx) => {
+      await tx.execute(sql`
+        INSERT INTO gateway_invoices
+          (tenant_id, payment_id, provider, provider_order_id, creation_state, outcome,
+           bot_instance_id, provider_charge_id, provider_charge_at, provider_unit, sent_amount,
+           conversion_policy, digital_policy_version)
+        VALUES (${scope.tenantId}, ${paymentId}, 'TELEGRAM_STARS', ${paymentId}, 'CREATE_UNKNOWN',
+          'SETTLED', ${scope.botInstanceId}, ${chargeId}, ${now.toISOString()}, 'XTR', 40, 'FIXED_STARS', 1)`);
+      await tx.execute(sql`
+        INSERT INTO refunds (tenant_id, id, order_id, payment_id, customer_id, amount, currency, channel, state, reason)
+        VALUES (${scope.tenantId}, ${refundId}, ${orderId}, ${paymentId}, ${customerId}, 100, 'IRT',
+          'PROVIDER', 'AWAITING_EXTERNAL', 'Synthetic refund hold')`);
+      await tx.execute(sql`
+        INSERT INTO refund_provider_attempts (tenant_id, refund_id, n, attempt_key, state, request_sent_at)
+        VALUES (${scope.tenantId}, ${refundId}, 1, ${refundId}, ${state},
+          ${state === 'PLANNED' ? null : now.toISOString()}::timestamptz)`);
+    });
+    const readAttempt = async () =>
+      (
+        await owner.db.execute(sql`SELECT state, request_sent_at FROM refund_provider_attempts
+        WHERE tenant_id = ${scope.tenantId} AND refund_id = ${refundId}`)
+      ).rows[0];
+    return { ...fixture, refundId, chargeId, readAttempt };
+  }
+
+  function refundExecution(
+    transport: DigitalRefundAttemptTransport,
+    at = now,
+    authorize = vi.fn(async () => true),
+  ) {
+    return new DigitalRefundAttemptExecution({
+      uow: new DrizzleUnitOfWork(app.db, UNGATED),
+      clock: { now: () => at },
+      store: new DrizzleDigitalRefundAttemptStore(),
+      scopeActivity: { scopeIsActive: async () => true },
+      authorize,
+      transport,
+    });
+  }
+
+  it('PR 8 commits the stamp before the fake provider sees it and never resends a lost response', async () => {
+    const fixture = await seedRefundAttempt();
+    const actor = systemJobActor('synthetic-refund', randomUUID() as CorrelationId);
+    let committedAtSend: Awaited<ReturnType<typeof fixture.readAttempt>>;
+    const send = vi.fn<DigitalRefundAttemptTransport['send']>(async () => {
+      committedAtSend = await fixture.readAttempt();
+      throw new Error('simulated lost provider response');
+    });
+    const transport = refundExecution({ send, read: vi.fn(async () => null) });
+    const command = () => transport.dispatch(fixture.scope, actor, fixture.refundId);
+    expect(await Promise.all([command(), command()])).toEqual(
+      expect.arrayContaining(['HELD', 'UNAVAILABLE']),
+    );
+    expect(send).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ attemptKey: fixture.refundId, state: 'IN_FLIGHT' }),
+      expect.any(AbortSignal),
+    );
+    expect(committedAtSend).toMatchObject({ state: 'IN_FLIGHT', request_sent_at: now });
+    expect(await command()).toBe('UNAVAILABLE');
+    expect(await fixture.readAttempt()).toMatchObject({ state: 'UNKNOWN', request_sent_at: now });
+    expect(await counts(fixture)).toMatchObject({
+      order_state: 'PAID',
+      fulfillment: 'REFUND_REQUESTED',
+      wallet: 0,
+    });
+  });
+
+  it('PR 8 recovers a stale in-flight attempt by read and fences incomplete or unrelated evidence', async () => {
+    const fixture = await seedRefundAttempt('IN_FLIGHT');
+    const actor = systemJobActor('synthetic-refund', randomUUID() as CorrelationId);
+    const send = vi.fn<DigitalRefundAttemptTransport['send']>();
+    const read = vi.fn<DigitalRefundAttemptTransport['read']>();
+    const fresh = refundExecution({ send, read });
+    expect(await fresh.reconcile(fixture.scope, actor, fixture.refundId)).toBe('UNAVAILABLE');
+    expect(read).not.toHaveBeenCalled();
+
+    const expired = refundExecution({ send, read }, new Date(now.getTime() + 60_000));
+    const reconcile = () => expired.reconcile(fixture.scope, actor, fixture.refundId);
+    read.mockResolvedValueOnce(null);
+    expect(await reconcile()).toBe('UNVERIFIED');
+    read.mockImplementationOnce(async (charge) => ({
+      refunded: true,
+      charge: { ...charge, amountMinor: charge.amountMinor + 1n },
+    }));
+    expect(await reconcile()).toBe('UNVERIFIED');
+    read.mockImplementationOnce(async (charge) => ({
+      refunded: true,
+      charge: { ...charge, botInstanceId: randomUUID() },
+    }));
+    expect(await reconcile()).toBe('UNVERIFIED');
+    read.mockImplementation(async (charge) => ({ refunded: true, charge }));
+    expect(await reconcile()).toBe('MATCHED_REFUND');
+    expect(await reconcile()).toBe('MATCHED_REFUND');
+    expect(read).toHaveBeenLastCalledWith(
+      expect.objectContaining({ chargeId: fixture.chargeId, amountMinor: 40n, currency: 'XTR' }),
+      expect.any(AbortSignal),
+    );
+    expect(await expired.dispatch(fixture.scope, actor, fixture.refundId)).toBe('UNAVAILABLE');
+    expect(send).not.toHaveBeenCalled();
+    expect(await fixture.readAttempt()).toMatchObject({ state: 'UNKNOWN' });
+    expect(await counts(fixture)).toMatchObject({
+      order_state: 'PAID',
+      fulfillment: 'REFUND_REQUESTED',
+      wallet: 0,
+    });
+  });
+
+  it('PR 8 refuses cross-tenant and unauthorized access before contacting the fake provider', async () => {
+    const fixture = await seedRefundAttempt();
+    const otherScope = (await seed(1, 0)).scope;
+    const actor = systemJobActor('synthetic-refund', randomUUID() as CorrelationId);
+    const transport = {
+      send: vi.fn<DigitalRefundAttemptTransport['send']>(),
+      read: vi.fn<DigitalRefundAttemptTransport['read']>(),
+    };
+    const authorized = refundExecution(transport);
+    const unauthenticated = refundExecution(
+      transport,
+      now,
+      vi.fn(async () => false),
+    );
+    expect(await authorized.dispatch(otherScope, actor, fixture.refundId)).toBe('UNAVAILABLE');
+    expect(await unauthenticated.dispatch(fixture.scope, actor, fixture.refundId)).toBe(
+      'UNAVAILABLE',
+    );
+    expect(await unauthenticated.reconcile(fixture.scope, actor, fixture.refundId)).toBe(
+      'UNAVAILABLE',
+    );
+    expect(transport.send).not.toHaveBeenCalled();
+    expect(transport.read).not.toHaveBeenCalled();
+    expect(await fixture.readAttempt()).toMatchObject({ state: 'PLANNED', request_sent_at: null });
+  });
 
   it('allocates the full quantity once on concurrent settlement and grants separate delivery entitlements', async () => {
     const fixture = await seed(2, 2);
