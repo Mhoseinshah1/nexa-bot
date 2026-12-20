@@ -29,6 +29,7 @@ export const VIRTUAL_SERVICES_FLAG = {
 
 export const DIGITAL_RESERVATION_MINUTES_SETTING = 'dp_reservation_minutes' as const;
 export const DIGITAL_RESERVATION_MINUTES_DEFAULT = 15;
+export const DIGITAL_RESERVATION_MINUTES_MAX = 1_440;
 
 export const DIGITAL_SUPPORT_MODES = ['DISABLED', 'HUMAN_HANDOFF_ONLY', 'AI_TOPICS'] as const;
 export const digitalSupportModeSchema = z.enum(DIGITAL_SUPPORT_MODES);

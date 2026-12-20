@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
   DIGITAL_RESERVATION_MINUTES_DEFAULT,
+  DIGITAL_RESERVATION_MINUTES_MAX,
   DIGITAL_RESERVATION_MINUTES_SETTING,
   VIRTUAL_SERVICES_FLAG,
 } from './virtual-services.js';
@@ -629,7 +630,7 @@ export const SETTINGS = [
       .number()
       .int()
       .min(Math.floor(TELEGRAM_STARS_PRE_CHECKOUT_MARGIN_MS / 60_000) + 1)
-      .max(2_147_483_647),
+      .max(DIGITAL_RESERVATION_MINUTES_MAX),
     defaultValue: DIGITAL_RESERVATION_MINUTES_DEFAULT,
     zeroMeaning: 'NOT_APPLICABLE',
     mutability: 'RUNTIME',
