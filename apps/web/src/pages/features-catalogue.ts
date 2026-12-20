@@ -290,6 +290,7 @@ export const FEATURE_PRESENTATION: Readonly<Record<FeatureFlagKey, FeaturePresen
     category: 'sales',
     where: ['bot', 'miniapp'],
     offEffect: 'web.feature_virtual_services_off_effect',
+    related: { path: '/virtual-services/payment-settings', label: 'web.digital_payment_settings' },
     disableEffect: null,
     confirmEnable: null,
   },
