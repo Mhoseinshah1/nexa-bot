@@ -263,6 +263,16 @@ export const PERMISSIONS = [
   p('refunds.view', 'View refunds', 'LOW'),
   p('refunds.issue', 'Issue a refund', 'CRITICAL'),
 
+  // Digital payment authority is delegated separately from the legacy VPN roles.
+  p('digital.payment_settings.view', 'View digital payment route settings and eligibility', 'LOW'),
+  p(
+    'digital.payment_settings.edit',
+    'Manage digital payment activation and eligibility settings',
+    'HIGH',
+  ),
+  p('digital.payments.view', 'View digital payment records', 'LOW'),
+  p('digital.receipts.view', 'View digital payment receipt metadata', 'LOW'),
+
   // Services
   p('services.view', 'View provisioned services', 'LOW'),
   p('services.edit', 'Edit a service'),
@@ -1122,6 +1132,7 @@ export interface PermissionOverride {
  */
 export const PERMISSION_REQUIRES: Readonly<Partial<Record<PermissionKey, PermissionKey>>> = {
   'digital.catalog.edit': 'digital.catalog.view',
+  'digital.payment_settings.edit': 'digital.payment_settings.view',
   /*
    * Approving or rejecting a receipt is a decision made ON a payment, and the
    * reviewer needs the customer, the amount, the method and the destination it

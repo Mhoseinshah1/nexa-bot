@@ -12,8 +12,8 @@ import { navGroupHeader, renderPage, stubApi } from './harness';
 /**
  * The sidebar's information architecture and its single-open accordion.
  *
- * What this file defends: the eleven groups hold exactly the owner's entries, in the owner's
- * order; every one of the 52 entries (the three retired legacy pages are gone) survived with its path, label, icon, permission and
+ * What this file defends: the sidebar groups hold exactly the owner's entries, in the owner's
+ * order; every entry is recorded with its path, label, icon, permission and
  * owner-only flag untouched (a snapshot taken from the navigation BEFORE the regrouping); only
  * one group is open at a time; the group that owns the current route opens on the first
  * render and on every navigation; permission filtering happens before anything is drawn.
@@ -62,6 +62,30 @@ const BEFORE: readonly [
     'web.nav_digital_inventory',
     'archive',
     'digital.inventory.view',
+    false,
+  ],
+  [
+    'digital-payment-receipts',
+    '/virtual-services/payment-receipts',
+    'web.digital_receipts',
+    'orders',
+    'digital.receipts.view',
+    false,
+  ],
+  [
+    'digital-payment-settings',
+    '/virtual-services/payment-settings',
+    'web.digital_payment_settings',
+    'wallet',
+    'digital.payment_settings.view',
+    false,
+  ],
+  [
+    'digital-payments',
+    '/virtual-services/payments',
+    'web.digital_payments',
+    'payments',
+    'digital.payments.view',
     false,
   ],
   ['discounts', '/discounts', 'web.nav_discounts', 'discounts', 'catalog.view', false],
@@ -277,6 +301,9 @@ const GROUPS: readonly [string, readonly string[]][] = [
       'virtual-services-products',
       'virtual-services-forms',
       'digital-inventory',
+      'digital-payment-settings',
+      'digital-payments',
+      'digital-payment-receipts',
     ],
   ],
   [

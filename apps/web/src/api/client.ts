@@ -606,6 +606,13 @@ import {
   type TetraPayEnvironment,
   type TetraPayPartialDecision,
   type TetraPaySandboxAttemptView,
+  DIGITAL_PAYMENT_ROUTES,
+  digitalPaymentPageSchema,
+  digitalReceiptPageSchema,
+  digitalRouteListSchema,
+  type SalesChannel,
+  updateDigitalRouteResponseSchema,
+  type UpdateDigitalRouteRequest,
   paymentGatewayListResponseSchema,
   paymentGatewayResponseSchema,
   FX_ROUTES,
@@ -2638,6 +2645,33 @@ export function decideTetraPayProduction(
     TETRAPAY_ADMIN_ROUTES.productionPartial(id),
     { decision, idempotencyKey },
     tetraPayConsoleSchema,
+  );
+}
+
+export function fetchDigitalPaymentRoutes(channel: SalesChannel) {
+  return authedGet(
+    `${DIGITAL_PAYMENT_ROUTES.settings}?${new URLSearchParams({ channel })}`,
+    digitalRouteListSchema,
+  );
+}
+
+export function saveDigitalPaymentRoute(input: UpdateDigitalRouteRequest) {
+  return post(DIGITAL_PAYMENT_ROUTES.settings, input, updateDigitalRouteResponseSchema);
+}
+
+export function fetchDigitalPayments(cursor: string | null) {
+  const path = DIGITAL_PAYMENT_ROUTES.payments;
+  return authedGet(
+    cursor === null ? path : `${path}?${new URLSearchParams({ cursor })}`,
+    digitalPaymentPageSchema,
+  );
+}
+
+export function fetchDigitalReceipts(cursor: string | null) {
+  const path = DIGITAL_PAYMENT_ROUTES.receipts;
+  return authedGet(
+    cursor === null ? path : `${path}?${new URLSearchParams({ cursor })}`,
+    digitalReceiptPageSchema,
   );
 }
 

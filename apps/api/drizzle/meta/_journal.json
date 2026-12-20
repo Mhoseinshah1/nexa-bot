@@ -2948,6 +2948,13 @@
       "when": 1797718458646,
       "tag": "0420_r1_inventory_custody_policy",
       "breakpoints": true
+    },
+    {
+      "idx": 421,
+      "version": "7",
+      "when": 1797743502467,
+      "tag": "0421_r1_digital_payment_permission_grant",
+      "breakpoints": true
     }
   ]
 }

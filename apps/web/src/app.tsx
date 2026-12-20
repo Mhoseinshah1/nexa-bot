@@ -59,6 +59,11 @@ import {
 } from './payment-method-routes';
 import { BotsPage } from './pages/bots';
 import { PaymentGatewaysTabbedPage, PROVIDER_LABELS } from './pages/gateway-health';
+import {
+  DigitalPaymentSettingsPage,
+  DigitalPaymentRecordsPage,
+  DigitalReceiptRecordsPage,
+} from './pages/digital-payments';
 import { SupportPage } from './pages/support';
 import { TermsPage } from './pages/terms';
 import { ClientAppsPage } from './pages/client-apps';
@@ -235,6 +240,9 @@ export const ROUTE_PATTERNS: readonly string[] = [
   // Item 7: moved into the card-to-card view; served as a redirect so old links still land.
   '/payment-accounts',
   '/payment-gateways',
+  '/virtual-services/payment-settings',
+  '/virtual-services/payments',
+  '/virtual-services/payment-receipts',
   // Item 8: each payment method's own view (`payment-method-routes.ts` names the slugs).
   '/payment-gateways/:provider',
   '/bots',
@@ -869,6 +877,36 @@ export function resolve(
       ),
       crumbs: [{ label: t('web.nav_bots') }],
       title: t('web.nav_bots'),
+    };
+  }
+
+  if (route.path === '/virtual-services/payment-settings') {
+    const title = t('web.digital_payment_settings');
+    return {
+      element: (
+        <DigitalPaymentSettingsPage
+          denied={!may('digital.payment_settings.view')}
+          mayEdit={may('digital.payment_settings.edit')}
+        />
+      ),
+      crumbs: [{ label: title }],
+      title,
+    };
+  }
+  if (route.path === '/virtual-services/payments') {
+    const title = t('web.digital_payments');
+    return {
+      element: <DigitalPaymentRecordsPage denied={!may('digital.payments.view')} />,
+      crumbs: [{ label: title }],
+      title,
+    };
+  }
+  if (route.path === '/virtual-services/payment-receipts') {
+    const title = t('web.digital_receipts');
+    return {
+      element: <DigitalReceiptRecordsPage denied={!may('digital.receipts.view')} />,
+      crumbs: [{ label: title }],
+      title,
     };
   }
 
