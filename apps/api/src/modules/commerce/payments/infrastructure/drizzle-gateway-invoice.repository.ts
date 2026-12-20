@@ -143,7 +143,9 @@ function toRecord(row: Row): GatewayInvoiceRecord {
           tonPaysV2: {
             accountId: row.tonPaysV2AccountId,
             paymentMode: v2Mode,
-            ...(v2Mode.credentialSetAt === undefined ? {} : { credentialSetAt: v2Mode.credentialSetAt }),
+            ...(v2Mode.credentialSetAt === undefined
+              ? {}
+              : { credentialSetAt: v2Mode.credentialSetAt }),
           },
         }),
     ...(row.tonPaysV2OverpaymentAmount === null
@@ -267,10 +269,13 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
         // The route's TonPays link choice, frozen with the attempt.
         paymentLink: input.paymentLink ?? DEFAULT_TONPAYS_PAYMENT_LINK,
         tonPaysV2AccountId: input.tonPaysV2?.accountId,
-        tonPaysV2Mode: input.tonPaysV2 === undefined ? undefined : {
-          ...input.tonPaysV2.paymentMode,
-          credentialSetAt: input.tonPaysV2.credentialSetAt,
-        },
+        tonPaysV2Mode:
+          input.tonPaysV2 === undefined
+            ? undefined
+            : {
+                ...input.tonPaysV2.paymentMode,
+                credentialSetAt: input.tonPaysV2.credentialSetAt,
+              },
         creationState: 'CREATING',
         providerUnit: input.providerUnit,
         sentAmount: input.sentAmount,

@@ -2,7 +2,11 @@ import { z } from 'zod';
 import { PAYMENT_RECEIPT_MAX_BYTES } from '@nexa/contracts';
 import { assertOutsideTransaction } from '../../../../infrastructure/transaction-boundary.js';
 import { receiptFileName, sniffReceiptImage } from '../domain/tonpays-telegram.js';
-import { isTonPaysV2ApiKey, TONPAYS_V2_MAXIMUM_RIAL, TONPAYS_V2_MINIMUM_RIAL } from '../domain/tonpays-v2.js';
+import {
+  isTonPaysV2ApiKey,
+  TONPAYS_V2_MAXIMUM_RIAL,
+  TONPAYS_V2_MINIMUM_RIAL,
+} from '../domain/tonpays-v2.js';
 import { readBounded, type FetchLike } from './tonpays-adapter.js';
 import { tonpaysRetryAfterMs } from './tonpays-rate-limiter.js';
 
@@ -61,7 +65,7 @@ const webLink = z
   .max(2048)
   .refine((value) => value === '' || providerLink(value, 'https://pay.tonpays.org'))
   .nullish()
-  .transform((value) => value === '' ? null : value);
+  .transform((value) => (value === '' ? null : value));
 const telegramLink = z
   .string()
   .max(2048)
@@ -72,7 +76,7 @@ const telegramLink = z
         new URL(value).pathname.toLowerCase() === '/tonpaysinvoiceapp'),
   )
   .nullish()
-  .transform((value) => value === '' ? null : value);
+  .transform((value) => (value === '' ? null : value));
 
 export const tonPaysV2RejectionSchema = z
   .object({

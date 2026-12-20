@@ -27,7 +27,9 @@ type CustomerPayment = {
   readonly botInstanceId: string;
   readonly customerId: UserId;
 };
-type CustomerPaymentView = Omit<CustomerPayment, 'botInstanceId'> & { readonly botInstanceId: string | null };
+type CustomerPaymentView = Omit<CustomerPayment, 'botInstanceId'> & {
+  readonly botInstanceId: string | null;
+};
 
 type CustomerAction =
   | { readonly kind: 'CANCEL' }
@@ -96,10 +98,16 @@ export class TonPaysV2CustomerService {
         ...(input.botInstanceId !== null && invoice.botInstanceId === scope.botInstanceId
           ? {
               actions: {
-                canCancel: await this.deps.captures.cancelOffered(scope, { ...input, botInstanceId: input.botInstanceId }),
+                canCancel: await this.deps.captures.cancelOffered(scope, {
+                  ...input,
+                  botInstanceId: input.botInstanceId,
+                }),
                 canSetRefundDestination:
                   refund?.destinationRegistered !== true &&
-                  (await this.deps.captures.refundCardOffered(scope, { ...input, botInstanceId: input.botInstanceId })),
+                  (await this.deps.captures.refundCardOffered(scope, {
+                    ...input,
+                    botInstanceId: input.botInstanceId,
+                  })),
               },
             }
           : {}),
@@ -219,10 +227,7 @@ export class TonPaysV2CustomerService {
   }
 
   private async ownedAttempt(scope: TenantContext, input: CustomerPaymentView) {
-    if (
-      scope.botInstanceId !== input.botInstanceId ||
-      !/^[0-9a-f-]{36}$/u.test(input.paymentId)
-    )
+    if (scope.botInstanceId !== input.botInstanceId || !/^[0-9a-f-]{36}$/u.test(input.paymentId))
       return null;
     const payment = await this.deps.payments.findById(scope, input.paymentId as PaymentId);
     if (

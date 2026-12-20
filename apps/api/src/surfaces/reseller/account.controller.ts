@@ -145,7 +145,11 @@ export class ResellerAccountController {
     if (quoted.outcome === 'ABOVE_MAXIMUM') {
       return { outcome: 'ABOVE_MAXIMUM', maximum: wire(quoted.maximum) };
     }
-    const routes = await this.container.miniApp.checkout.topupRoutes(context.scope, quoted.routes);
+    const routes = await this.container.miniApp.checkout.topupRoutes(
+      context.scope,
+      quoted.routes,
+      context.actor.surface,
+    );
     const appearance = await this.container.miniApp.paymentMethodAppearancesFor(context.scope);
     return {
       outcome: 'ROUTES',

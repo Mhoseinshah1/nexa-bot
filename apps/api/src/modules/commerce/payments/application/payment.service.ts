@@ -5961,8 +5961,12 @@ export class PaymentService {
     if (gateway.tonpaysV2Mode !== 'CUSTOM') {
       return { ...account, paymentMode: { mode: 'hosted', returnUrl } };
     }
-    if (scope.botInstanceId !== null && surface === 'MINI_APP' &&
-        gateway.tonpaysV2Source === 'WEB' && gateway.tonpaysV2WebOrigin != null) {
+    if (
+      scope.botInstanceId !== null &&
+      surface === 'MINI_APP' &&
+      gateway.tonpaysV2Source === 'WEB' &&
+      gateway.tonpaysV2WebOrigin != null
+    ) {
       return {
         ...account,
         paymentMode: {
@@ -5973,7 +5977,11 @@ export class PaymentService {
         },
       };
     }
-    if (gateway.tonpaysV2Source === 'TELEGRAM' && scope.botInstanceId !== null && surface === 'TELEGRAM') {
+    if (
+      gateway.tonpaysV2Source === 'TELEGRAM' &&
+      scope.botInstanceId !== null &&
+      surface === 'TELEGRAM'
+    ) {
       return { ...account, paymentMode: { mode: 'custom', source: 'telegram', returnUrl } };
     }
     throw errors.conflict(

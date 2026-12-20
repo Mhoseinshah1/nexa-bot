@@ -4362,7 +4362,8 @@ export function createContainer(
     authenticate: authenticateTonPaysV2Callback,
     readKeys: (scope, accountId, tx) =>
       gatewayCredentialStore.readTonPaysV2CallbackKeys(scope, accountId, clock.now(), tx),
-    countCallback: (scope, outcome) => providerDiagnostics.countTonPaysV2Callback(scope.tenantId, outcome),
+    countCallback: (scope, outcome) =>
+      providerDiagnostics.countTonPaysV2Callback(scope.tenantId, outcome),
   });
   const tonPaysV2CallbackWorker = new TonPaysV2CallbackWorker({
     clock,

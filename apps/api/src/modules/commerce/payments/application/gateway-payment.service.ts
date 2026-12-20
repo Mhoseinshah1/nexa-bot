@@ -1516,19 +1516,33 @@ export class GatewayPaymentService {
     }
 
     const adapter = this.deps.adapters(invoice.provider);
-    const v2Credential = invoice.tonPaysV2 === undefined || adapter === null
-      ? null
-      : await this.deps.credentials.readVersioned?.(scope, invoice.provider) ?? null;
-    if (invoice.tonPaysV2 !== undefined && invoice.creationAttempts > 0 &&
-        (v2Credential === null || v2Credential.setAt.toISOString() !== invoice.tonPaysV2.credentialSetAt)) {
-      await this.endCreation(scope, actor, invoice, 'CREATE_UNKNOWN', 'nexa.tonpays_v2_credential_changed');
+    const v2Credential =
+      invoice.tonPaysV2 === undefined || adapter === null
+        ? null
+        : ((await this.deps.credentials.readVersioned?.(scope, invoice.provider)) ?? null);
+    if (
+      invoice.tonPaysV2 !== undefined &&
+      invoice.creationAttempts > 0 &&
+      (v2Credential === null ||
+        v2Credential.setAt.toISOString() !== invoice.tonPaysV2.credentialSetAt)
+    ) {
+      await this.endCreation(
+        scope,
+        actor,
+        invoice,
+        'CREATE_UNKNOWN',
+        'nexa.tonpays_v2_credential_changed',
+      );
       return 'createUnknown';
     }
-    const apiKey = adapter === null
-      ? null
-      : invoice.tonPaysV2 === undefined
-        ? await this.invoiceCredential(scope, invoice)
-        : v2Credential?.id === invoice.tonPaysV2.accountId ? v2Credential.apiKey : null;
+    const apiKey =
+      adapter === null
+        ? null
+        : invoice.tonPaysV2 === undefined
+          ? await this.invoiceCredential(scope, invoice)
+          : v2Credential?.id === invoice.tonPaysV2.accountId
+            ? v2Credential.apiKey
+            : null;
     if (adapter === null || apiKey === null) {
       await this.endCreation(scope, actor, invoice, 'CREATE_FAILED', 'nexa.credential_missing');
       await failPayment({
@@ -2244,7 +2258,7 @@ export class GatewayPaymentService {
         outcome.kind === 'NOT_FOUND' &&
         outcome.code === 'not_found' &&
         this.deps.invoices.retryMissingTonPaysV2Create !== undefined &&
-        await this.tonPaysV2MayRetryCreate(scope, invoice)
+        (await this.tonPaysV2MayRetryCreate(scope, invoice))
       ) {
         const retryAt = new Date(at.getTime() + TONPAYS_CREATE_RETRY_MS);
         const retry = this.deps.invoices.retryMissingTonPaysV2Create.bind(this.deps.invoices);
@@ -5087,7 +5101,10 @@ export class GatewayPaymentService {
     });
   }
 
-  private async tonPaysV2MayRetryCreate(scope: TenantContext, invoice: GatewayInvoiceRecord): Promise<boolean> {
+  private async tonPaysV2MayRetryCreate(
+    scope: TenantContext,
+    invoice: GatewayInvoiceRecord,
+  ): Promise<boolean> {
     const original = invoice.tonPaysV2?.credentialSetAt;
     if (original === undefined) return false;
     const current = await this.deps.credentials.setAt(scope, 'TONPAYS_V2');

@@ -40,7 +40,9 @@ const missingOperation = {
 } as const;
 const writeMismatch = { kind: 'UNKNOWN', code: 'nexa.tonpays_v2_write_mismatch' } as const;
 const writeUnavailable = {
-  kind: 'REFUSED', code: 'nexa.tonpays_v2_state_changed', configuration: false,
+  kind: 'REFUSED',
+  code: 'nexa.tonpays_v2_state_changed',
+  configuration: false,
 } as const;
 
 export class TonPaysV2Adapter implements CardTransferGatewayAdapter {
@@ -226,9 +228,14 @@ export class TonPaysV2Adapter implements CardTransferGatewayAdapter {
       const client = this.client(apiKey, context.paymentMode);
       const before = await client.getInvoice(invoiceId, source);
       if (!matchesWrite(context, invoiceId, invoiceObservation(before))) return writeMismatch;
-      if (before.status !== 'pending' || before.paid_amount !== 0 || before.receipts.length !== 0 ||
-          before.can_change_card !== true ||
-          (before.card_change_available_at != null && Date.parse(before.card_change_available_at) > Date.now())) {
+      if (
+        before.status !== 'pending' ||
+        before.paid_amount !== 0 ||
+        before.receipts.length !== 0 ||
+        before.can_change_card !== true ||
+        (before.card_change_available_at != null &&
+          Date.parse(before.card_change_available_at) > Date.now())
+      ) {
         return writeUnavailable;
       }
       const invoice = await client.changeCard(invoiceId, 'transfer_failed', source);
@@ -267,7 +274,10 @@ export class TonPaysV2Adapter implements CardTransferGatewayAdapter {
       const client = this.client(apiKey, context.paymentMode);
       const before = await client.getInvoice(invoiceId, source);
       if (!matchesWrite(context, invoiceId, invoiceObservation(before))) return writeMismatch;
-      if (!tonPaysV2ReceiptAvailable(before.status, []) || before.receipts.length >= TONPAYS_V2_RECEIPT_LIMIT) {
+      if (
+        !tonPaysV2ReceiptAvailable(before.status, []) ||
+        before.receipts.length >= TONPAYS_V2_RECEIPT_LIMIT
+      ) {
         return { ...writeUnavailable, receiptRefused: false };
       }
       const invoice = await client.submitReceipt(
@@ -348,7 +358,10 @@ export class TonPaysV2Adapter implements CardTransferGatewayAdapter {
       const client = this.client(apiKey, config);
       const before = await client.getInvoice(invoiceId, source);
       if (!matchesWrite(context, invoiceId, invoiceObservation(before))) return writeMismatch;
-      if (before.status !== 'need_action_more' || -BigInt(before.remaining_amount) !== context.overpaymentAmount) {
+      if (
+        before.status !== 'need_action_more' ||
+        -BigInt(before.remaining_amount) !== context.overpaymentAmount
+      ) {
         return writeUnavailable;
       }
       const refund = await client.registerRefundDestination(

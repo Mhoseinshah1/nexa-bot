@@ -6,11 +6,11 @@ The wire contract is TonPays API V2 dated 29 Azar 1405, 60 pages. The supplied P
 
 ## Checkout and evidence
 
-| Mode | Customer path |
-| --- | --- |
-| Hosted | The customer gets the provider's Web and Telegram payment links. |
-| Custom Telegram | The customer uses the bound bot for payment instructions and receipt capture. |
-| Custom Web | The customer uses the Mini App, and the server sends the tenant's approved HTTPS origin. |
+| Mode            | Customer path                                                                            |
+| --------------- | ---------------------------------------------------------------------------------------- |
+| Hosted          | The customer gets the provider's Web and Telegram payment links.                         |
+| Custom Telegram | The customer uses the bound bot for payment instructions and receipt capture.            |
+| Custom Web      | The customer uses the Mini App, and the server sends the tenant's approved HTTPS origin. |
 
 Each invoice freezes its mode, provider account reference, opaque payer, order identifier, and amount in exact rial. Customer fees, the invoice amount adjustment, the amount received, and the merchant fee remain distinct. The browser return and a receipt acknowledgement cannot settle an invoice. Authenticated inquiry and a matching signed approval authorize settlement through the general Nexa payment ledger. When inquiry reports approval and the matching signed evidence is absent, the attempt remains available for reconciliation.
 
