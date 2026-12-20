@@ -1,6 +1,10 @@
 import { fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { RESELLER_API_PREFIX, RESELLER_PANEL_ROUTES } from '@nexa/contracts';
+import {
+  RESELLER_API_PREFIX,
+  RESELLER_PANEL_ROUTES,
+  type MiniAppGatewayAttempt,
+} from '@nexa/contracts';
 import { t } from '../../apps/web/src/i18n/web.fa';
 import { TopupCard } from '../../apps/web/src/reseller/pages/wallet-topup';
 import { renderPage, stubApi } from './harness';
@@ -11,6 +15,7 @@ const paymentUrl = `${RESELLER_API_PREFIX}${routes.payment.replace(':paymentId',
 const amount = { amountMinor: '250000', currency: 'IRT' } as const;
 const webUrl = 'https://pay.tonpays.org/i/TP-HOSTED-FIXTURE';
 const telegramUrl = 'https://t.me/TonPaysInvoiceApp?start=TP-HOSTED-FIXTURE';
+type GatewayFixture = Omit<MiniAppGatewayAttempt, 'inAppInvoice'>;
 
 const attempt = {
   paymentId,
@@ -20,7 +25,7 @@ const attempt = {
   payUrl: null,
   paysInChat: false,
   expiresAt: '2026-12-22T13:00:00.000Z',
-};
+} satisfies GatewayFixture;
 
 const hosted = {
   kind: 'HOSTED',
@@ -35,7 +40,7 @@ const hosted = {
   telegramUrl,
 };
 
-function openTopup(status: { readonly body: unknown }, supplied = attempt) {
+function openTopup(status: { readonly body: unknown }, supplied: GatewayFixture = attempt) {
   const api = stubApi([
     {
       url: `${RESELLER_API_PREFIX}${routes.wallet}`,
@@ -132,7 +137,11 @@ describe('reseller wallet Hosted TonPays V2', () => {
   });
 
   it('keeps the existing gateway’s immediate generic link and skips the V2 owner read', async () => {
-    const legacy = { ...attempt, provider: 'TONPAYS', payUrl: 'https://legacy.example.test/pay' };
+    const legacy = {
+      ...attempt,
+      provider: 'TONPAYS',
+      payUrl: 'https://legacy.example.test/pay',
+    } satisfies GatewayFixture;
     const api = openTopup({ body: null }, legacy);
     await submitTopup();
     expect(
