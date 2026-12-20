@@ -21,8 +21,9 @@ import { currencyLabel, formatTrafficGbText } from '../format';
 import { useDebouncedValue } from '../global-search';
 import { t, type WebKey } from '../i18n/web.fa';
 import { latinDigits } from '../ui/jalali';
-import { Banner, Button, Checkbox, ErrorState, Field, Input, KV, Num, Select } from '../ui/kit';
+import { Banner, Button, Checkbox, Field, Input, KV, Num, Select, StateSwitch } from '../ui/kit';
 import { productLabel } from '../ui/record-ref';
+import { mayRequest, queryState } from '../view-state';
 import { FormDialog } from './form-dialog';
 
 export const WHEEL_PRIZE_LABELS: Record<LuckyWheelPrizeKind, WebKey> = {
@@ -318,47 +319,62 @@ function PrizePlanPicker({
         title,
       }),
   });
-  const activePlans = products.data?.products ?? [];
+  const productState = queryState(products);
+  const productPage = productState === 'ready' ? products.data : undefined;
+  const activePlans = productPage?.products ?? [];
   const listedPlan = activePlans.find((product) => product.id === value);
   const selectedIsMissing = value !== '' && listedPlan === undefined;
   const selected = useQuery({
     queryKey: ['lucky-wheel', 'plan', value],
     queryFn: () => fetchProduct(value),
-    enabled: products.data !== undefined && selectedIsMissing,
+    enabled: productPage !== undefined && selectedIsMissing,
   });
-  const plan = listedPlan ?? selected.data?.product;
+  const selectedProduct =
+    productPage !== undefined && queryState(selected) === 'ready'
+      ? selected.data?.product
+      : undefined;
+  const plan = listedPlan ?? selectedProduct;
   return (
     <div className="form-grid">
       <Field label={t('web.lucky_wheel_plan_search')} htmlFor={searchId}>
-        <Input id={searchId} value={search} onChange={(event) => setSearch(event.target.value)} />
+        <Input
+          id={searchId}
+          value={search}
+          disabled={!mayRequest(products)}
+          onChange={(event) => setSearch(event.target.value)}
+        />
       </Field>
-      <Field
-        label={t('web.lucky_wheel_plan')}
-        htmlFor={selectId}
-        required
-        {...(products.data?.nextCursor ? { hint: t('web.lucky_wheel_plan_more') } : {})}
-      >
-        <Select
-          id={selectId}
-          value={value}
-          onChange={(event) => onChange(event.target.value)}
-          required
-        >
-          <option value="">{t('web.lucky_wheel_plan_choose')}</option>
-          {selectedIsMissing && (
-            <option value={value}>
-              {selected.data
-                ? productLabel(selected.data.product.code, selected.data.product.title)
-                : value}
-            </option>
-          )}
-          {activePlans.map((plan) => (
-            <option key={plan.id} value={plan.id}>
-              {productLabel(plan.code, plan.title)}
-            </option>
-          ))}
-        </Select>
-      </Field>
+      <div>
+        <StateSwitch query={products}>
+          <Field
+            label={t('web.lucky_wheel_plan')}
+            htmlFor={selectId}
+            required
+            {...(productPage?.nextCursor ? { hint: t('web.lucky_wheel_plan_more') } : {})}
+          >
+            <Select
+              id={selectId}
+              value={value}
+              onChange={(event) => onChange(event.target.value)}
+              required
+            >
+              <option value="">{t('web.lucky_wheel_plan_choose')}</option>
+              {selectedIsMissing && (
+                <option value={value}>
+                  {selectedProduct !== undefined
+                    ? productLabel(selectedProduct.code, selectedProduct.title)
+                    : value}
+                </option>
+              )}
+              {activePlans.map((plan) => (
+                <option key={plan.id} value={plan.id}>
+                  {productLabel(plan.code, plan.title)}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        </StateSwitch>
+      </div>
       {plan !== undefined && (
         <div className="full">
           <KV
@@ -394,11 +410,6 @@ function PrizePlanPicker({
               ],
             ]}
           />
-        </div>
-      )}
-      {products.isError && (
-        <div className="full">
-          <ErrorState query={products} />
         </div>
       )}
     </div>

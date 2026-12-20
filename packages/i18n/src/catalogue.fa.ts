@@ -33,9 +33,9 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
   'bot.unknown_command': '{icon:error} پیام شما شناسایی نشد. لطفاً از دکمه‌های منو استفاده کنید.',
   'bot.callback.stale': '{icon:info} این دکمه دیگر فعال نیست. برای ادامه، دکمهٔ زیر را بزنید.',
   'bot.wheel.menu':
-    '🎡 گردونه شانس\nهر ۲۴ ساعت یک چرخش رایگان. جایزه‌های حجم و زمان به سرویس سازگار نیاز دارند.\n{status}\n{points}',
+    '{icon:account} گردونه شانس\nهر ۲۴ ساعت یک چرخش رایگان. جایزه‌های حجم و زمان به سرویس سازگار نیاز دارند.\n{status}\n{points}',
   'bot.wheel.test_menu':
-    '🧪 تست ادمین گردونه\nچرخش‌ها رایگان و بدون نوبت روزانه هستند. همهٔ نتایج و تحویل‌ها آزمایشی‌اند.\n{status}',
+    '{icon:trial} تست ادمین گردونه\nچرخش‌ها رایگان و بدون نوبت روزانه هستند. همهٔ نتایج و تحویل‌ها آزمایشی‌اند.\n{status}',
   'bot.wheel.odds': 'احتمال واقعی جوایز هر چرخش\n{rows}',
   'bot.wheel.ready': 'اکنون می‌توانید بچرخانید.',
   'bot.wheel.wait': 'تا نوبت بعدی {hours} ساعت و {minutes} دقیقه مانده است.',
@@ -53,10 +53,10 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
   'bot.wheel.next_button': 'صفحهٔ بعد',
   'bot.wheel.previous_button': 'صفحهٔ قبل',
   'bot.wheel.history': 'جوایز من',
-  'bot.wheel.test_history': '🧪 جوایز آزمایشی',
+  'bot.wheel.test_history': '{icon:trial} جوایز آزمایشی',
   'bot.wheel.empty_history': 'هنوز نتیجه‌ای ثبت نشده است.',
   'bot.wheel.result': 'نتیجهٔ گردونه: {title}\n{details}\n{status}',
-  'bot.wheel.test_result': '🧪 نتیجهٔ آزمایشی: {title}\n{details}\n{status}',
+  'bot.wheel.test_result': '{icon:trial} نتیجهٔ آزمایشی: {title}\n{details}\n{status}',
   'bot.wheel.no_prize': 'این چرخش جایزه‌ای نداشت.',
   'bot.wheel.delivered': 'تحویل شد.',
   'bot.wheel.delivering':

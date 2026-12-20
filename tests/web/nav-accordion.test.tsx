@@ -120,6 +120,7 @@ const BEFORE: readonly [
     'support_knowledge.view',
     false,
   ],
+  ['lucky-wheel', '/lucky-wheel', 'web.nav_lucky_wheel', 'gift', 'settings.view', false],
   [
     'ops-group',
     '/ops-group',
@@ -308,7 +309,7 @@ const GROUPS: readonly [string, readonly string[]][] = [
   ],
   [
     'web.navgroup_marketing',
-    ['discounts', 'campaigns', 'broadcasts', 'reminders', 'referrals', 'gift-cards'],
+    ['discounts', 'campaigns', 'broadcasts', 'reminders', 'lucky-wheel', 'referrals', 'gift-cards'],
   ],
   [
     'web.navgroup_resellers',

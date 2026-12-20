@@ -3,10 +3,15 @@ import {
   money,
   type ActorContext,
   type BotInstanceId,
+  type InlineButtonKey,
   type TemplateKey,
   type TemplateValues,
   type TenantContext,
 } from '@nexa/contracts';
+import {
+  inlineDataLabel,
+  inlineLabel,
+} from '../../../modules/commerce/messaging/application/inline-buttons.js';
 import type { CustomerButton } from '../../../modules/commerce/messaging/application/ports.js';
 import type { CustomerRecord } from '../../../modules/commerce/customers/application/ports.js';
 import type {
@@ -40,8 +45,8 @@ function reply(
   return { key, values, buttons, orderId: null };
 }
 
-function button(key: TemplateKey, action: WheelAction, row: number): CustomerButton {
-  return { label: { kind: 'TEMPLATE', key }, data: wheelCallbackData(action), row };
+function button(key: InlineButtonKey, action: WheelAction, row: number): CustomerButton {
+  return { ...inlineLabel(key), data: wheelCallbackData(action), row };
 }
 
 function menuAction(test: boolean): WheelAction {
@@ -117,7 +122,7 @@ async function menu(
   if (showOdds && enabled && availableInMs === 0 && config.publishedVersion !== null) {
     buttons.push(
       button(
-        'bot.wheel.spin_button',
+        'wheel.spin',
         {
           test,
           action: 'SPIN',
@@ -129,15 +134,10 @@ async function menu(
     );
   }
   if (!showOdds && config.publishedVersion !== null) {
-    buttons.push(
-      button('bot.wheel.odds_button', { test, action: 'MENU', odds: true }, buttons.length),
-    );
+    buttons.push(button('wheel.odds', { test, action: 'MENU', odds: true }, buttons.length));
   }
-  buttons.push(
-    button('bot.wheel.history_button', { test, action: 'HISTORY', page: 0 }, buttons.length),
-  );
-  if (!test && canTest)
-    buttons.push(button('bot.wheel.test_button', menuAction(true), buttons.length));
+  buttons.push(button('wheel.history', { test, action: 'HISTORY', page: 0 }, buttons.length));
+  if (!test && canTest) buttons.push(button('wheel.test', menuAction(true), buttons.length));
 
   const main = reply(
     test ? 'bot.wheel.test_menu' : 'bot.wheel.menu',
@@ -180,22 +180,16 @@ async function menu(
 function history(awards: readonly WheelAward[], test: boolean, page: number): PendingReply {
   const buttons: CustomerButton[] = awards.slice(0, pageSize).map((award, row) => ({
     row,
-    label: { kind: 'TEXT', text: award.prize.title },
+    ...inlineDataLabel('wheel.award', { kind: 'TEXT', text: award.prize.title }),
     data: wheelCallbackData({ test, action: 'AWARD', awardId: award.id, page: 0 }),
   }));
   if (page > 0)
     buttons.push(
-      button(
-        'bot.wheel.previous_button',
-        { test, action: 'HISTORY', page: page - 1 },
-        buttons.length,
-      ),
+      button('wheel.previous', { test, action: 'HISTORY', page: page - 1 }, buttons.length),
     );
   if (awards.length > pageSize)
-    buttons.push(
-      button('bot.wheel.next_button', { test, action: 'HISTORY', page: page + 1 }, buttons.length),
-    );
-  buttons.push(button('bot.wheel.back_button', menuAction(test), buttons.length));
+    buttons.push(button('wheel.next', { test, action: 'HISTORY', page: page + 1 }, buttons.length));
+  buttons.push(button('wheel.back', menuAction(test), buttons.length));
   return reply(
     awards.length === 0
       ? 'bot.wheel.empty_history'
@@ -219,7 +213,7 @@ async function awardReply(
   const from = page * pageSize;
   for (const service of services.slice(from, from + pageSize)) {
     buttons.push({
-      label: { kind: 'TEXT', text: service.title },
+      ...inlineDataLabel('wheel.service', { kind: 'TEXT', text: service.title }),
       row: buttons.length,
       data: wheelCallbackData({ test, action: 'SELECT', awardId: award.id, serviceId: service.id }),
     });
@@ -227,7 +221,7 @@ async function awardReply(
   if (page > 0)
     buttons.push(
       button(
-        'bot.wheel.previous_button',
+        'wheel.previous',
         {
           test,
           action: 'AWARD',
@@ -240,7 +234,7 @@ async function awardReply(
   if (services.length > from + pageSize)
     buttons.push(
       button(
-        'bot.wheel.next_button',
+        'wheel.next',
         {
           test,
           action: 'AWARD',
@@ -250,10 +244,8 @@ async function awardReply(
         buttons.length,
       ),
     );
-  buttons.push(
-    button('bot.wheel.history_button', { test, action: 'HISTORY', page: 0 }, buttons.length),
-  );
-  buttons.push(button('bot.wheel.back_button', menuAction(test), buttons.length));
+  buttons.push(button('wheel.history', { test, action: 'HISTORY', page: 0 }, buttons.length));
+  buttons.push(button('wheel.back', menuAction(test), buttons.length));
   return reply(
     test ? 'bot.wheel.test_result' : 'bot.wheel.result',
     {
@@ -307,7 +299,7 @@ export async function liveTurn(
 function refusedResult(outcome: 'DENIED' | 'DISABLED' | 'TABLE_CHANGED', test: boolean) {
   if (outcome === 'DENIED') return denied();
   return reply(outcome === 'DISABLED' ? 'bot.wheel.disabled' : 'bot.wheel.table_changed', {}, [
-    button('bot.wheel.back_button', menuAction(test), 0),
+    button('wheel.back', menuAction(test), 0),
   ]);
 }
 

@@ -152,6 +152,37 @@ describe('inline button styles on the wire', () => {
     expect(cells[0]).toMatchObject({ callback_data: 'p:x', style: 'primary' });
     expect(cells[1]).toEqual({ text: 'admin', callback_data: 'A:' });
   });
+
+  it('keeps wheel award and service titles while applying their independent styles', async () => {
+    const { messenger, bodies } = harness(
+      { 'bot.wheel.spin_button': 'گردونه را بچرخان' },
+      { 'wheel.award': 'primary', 'wheel.service': 'success' },
+    );
+    await send(messenger, [
+      { ...inlineLabel('wheel.spin'), data: 'wl:s:1:AZDgAAAAAAAAAAAAAAAAAA' },
+      {
+        ...inlineDataLabel('wheel.award', { kind: 'TEXT', text: '۱۰ گیگابایت' }),
+        data: 'wl:a:AZDgAAAAAAAAAAAAAAAAAA:0',
+      },
+      {
+        ...inlineDataLabel('wheel.service', { kind: 'TEXT', text: 'سرویس خانه' }),
+        data: 'wl:c:AZDgAAAAAAAAAAAAAAAAAA:AZDgAAAAAAAAAAAAAAAAAQ',
+      },
+    ]);
+    expect(keyboardOf(bodies[0]).flat()).toEqual([
+      { text: 'گردونه را بچرخان', callback_data: 'wl:s:1:AZDgAAAAAAAAAAAAAAAAAA' },
+      {
+        text: '۱۰ گیگابایت',
+        callback_data: 'wl:a:AZDgAAAAAAAAAAAAAAAAAA:0',
+        style: 'primary',
+      },
+      {
+        text: 'سرویس خانه',
+        callback_data: 'wl:c:AZDgAAAAAAAAAAAAAAAAAA:AZDgAAAAAAAAAAAAAAAAAQ',
+        style: 'success',
+      },
+    ]);
+  });
 });
 
 describe('the markup builder', () => {

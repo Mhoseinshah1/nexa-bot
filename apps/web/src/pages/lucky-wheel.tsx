@@ -21,6 +21,7 @@ import {
   Card,
   Checkbox,
   DataTable,
+  Disclosure,
   Empty,
   Field,
   IdText,
@@ -321,8 +322,7 @@ function WheelSettings({
               {t('web.lucky_wheel_discard')}
             </Button>
           )}
-          <details>
-            <summary>{t('web.lucky_wheel_disabled_kinds')}</summary>
+          <Disclosure variant="boxed" summary={t('web.lucky_wheel_disabled_kinds')}>
             <p className="muted small">{t('web.lucky_wheel_disabled_kinds_help')}</p>
             <div className="field-row">
               {LUCKY_WHEEL_PRIZE_KINDS.map((kind) => (
@@ -341,7 +341,7 @@ function WheelSettings({
                 />
               ))}
             </div>
-          </details>
+          </Disclosure>
           <div aria-live="polite">
             <KV
               columns
