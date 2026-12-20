@@ -4409,13 +4409,14 @@ export function createContainer(
     channel: SalesChannel,
     facts: { amount: Money; accountAgeDays: number; confirmedPayments: number },
     tx: TransactionScope,
+    options?: { readonly issuedAttempt: boolean },
   ) => {
     await digitalRouteRepository.lockSettings(scope, 'TELEGRAM_STARS', tx);
     const settings = await digitalRouteRepository.readSettings(scope, 'TELEGRAM_STARS', tx);
     if (settings === null || settings.customerFeeBps !== 0 || settings.receiptRequired) {
       return null;
     }
-    return evaluateDigitalRoute('TELEGRAM_STARS', settings, channel, facts).eligible
+    return evaluateDigitalRoute('TELEGRAM_STARS', settings, channel, facts, options).eligible
       ? settings
       : null;
   };
@@ -4431,7 +4432,9 @@ export function createContainer(
     clock,
     uow,
     enabled: digitalCheckoutEnabled,
-    eligible: async (...args) => (await eligibleDigitalStarsSettings(...args)) !== null,
+    eligible: async (scope, channel, facts, tx) =>
+      (await eligibleDigitalStarsSettings(scope, channel, facts, tx, { issuedAttempt: true })) !==
+      null,
   });
   const digitalOrderConfirm = new DigitalOrderConfirmService({
     repository: new DrizzleDigitalOrderConfirmRepository(),

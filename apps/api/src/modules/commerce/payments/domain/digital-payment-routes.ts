@@ -21,6 +21,7 @@ export function evaluateDigitalRoute(
   settings: DigitalRouteSettings | null,
   channel: SalesChannel,
   facts?: DigitalPaymentFacts,
+  { issuedAttempt = false }: { readonly issuedAttempt?: boolean } = {},
 ): DigitalRouteStatus {
   const { supportsDigitalPurchase: supported, latePaymentPolicy } =
     DIGITAL_ADAPTER_CAPABILITIES[provider];
@@ -28,7 +29,8 @@ export function evaluateDigitalRoute(
   const allowed: readonly DigitalPaymentMethod[] = CHANNEL_PAYMENT_POLICY.DIGITAL_PURCHASE[channel];
   const blockers: DigitalRouteBlocker[] = [];
   if (!supported) blockers.push('NOT_SUPPORTED');
-  if (!enabled) blockers.push('DOMAIN_DISABLED');
+  // Route availability limits issuance. An issued attempt still requires the route's policy.
+  if (settings === null || (!enabled && !issuedAttempt)) blockers.push('DOMAIN_DISABLED');
   if (!allowed.includes(provider)) blockers.push('CHANNEL_POLICY');
   if (settings !== null && facts !== undefined) blockers.push(...orderBlockers(settings, facts));
   return {

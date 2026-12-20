@@ -420,6 +420,20 @@ describe('digital order confirmation on isolated RLS-bound PostgreSQL', () => {
       idempotencyKey: randomUUID(),
       settings: { ...digitalStarsSettings, rolloutAudience: 'AUTHORIZED_ADMINS' },
     });
+    // The ordinary buyer's attempt is already committed. A lost invoice response remains
+    // recoverable through the known payload, even after the route is switched off.
+    world.telegram.failNext('sendInvoice', { kind: 'ok_without_applying' });
+    await container.gatewayPayments.runOnce(owner.scope);
+    expect(
+      world.telegram.calls.filter(
+        (call) => call.method === 'sendInvoice' && call.body['payload'] === payload,
+      ),
+    ).toHaveLength(1);
+    await container.digitalPayments.configure(owner.scope, owner.ownerActor, {
+      provider: 'TELEGRAM_STARS',
+      idempotencyKey: randomUUID(),
+      settings: { ...digitalStarsSettings, enabled: false },
+    });
 
     let updateId = 740_001;
     const webhook = (update: Record<string, unknown>) =>
@@ -431,6 +445,27 @@ describe('digital order confirmation on isolated RLS-bound PostgreSQL', () => {
       });
     const from = { id: Number(TWIN_TELEGRAM_USER_ID), is_bot: false, first_name: 'Synthetic' };
     const total = Number(confirmed.starsAmount);
+    await setCheckout(false);
+    world.telegram.failNext('answerPreCheckoutQuery', { kind: 'ok_without_applying' });
+    expect(
+      (
+        await webhook({
+          pre_checkout_query: {
+            id: 'synthetic-feature-stop',
+            from,
+            currency: 'XTR',
+            total_amount: total,
+            invoice_payload: payload,
+          },
+        })
+      ).statusCode,
+    ).toBe(201);
+    expect(
+      world.telegram.calls.filter((one) => one.method === 'answerPreCheckoutQuery').at(-1)?.body[
+        'ok'
+      ],
+    ).toBe(false);
+    await setCheckout(true);
     // The local recording fake has no special checkout endpoint; acknowledge each answer.
     world.telegram.failNext('answerPreCheckoutQuery', { kind: 'ok_without_applying' });
     world.telegram.failNext('answerPreCheckoutQuery', { kind: 'ok_without_applying' });
