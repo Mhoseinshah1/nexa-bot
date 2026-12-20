@@ -183,6 +183,40 @@ describe('custom buttons in the builder', () => {
     expect((draftPuts(api)[0]?.body as { layout: { v: number } }).layout.v).toBe(1);
   });
 
+  it('sets audiences for official and custom buttons in the same draft', async () => {
+    const layout = placedLayout();
+    const api = builderApi(
+      builderView({
+        draft: draftView({ version: 1, layout }),
+        customButtons: [custom(ID_LINK, 'کانال ما')],
+      }),
+      [{ url: '/bot-menu/builder/draft', body: mutationAnswer({ version: 2, layout }) }],
+    );
+    renderPage(page());
+    await ready();
+    fireEvent.focus(chipButton('lucky_wheel'));
+    expect(screen.getByLabelText(t('web.bb_audience'))).toHaveValue('ADMINS_ONLY');
+    for (const id of ['services', REF_LINK]) {
+      fireEvent.focus(chipButton(id));
+      const audience = screen.getByLabelText(t('web.bb_audience'));
+      expect(audience).toHaveValue('ALL');
+      fireEvent.change(audience, { target: { value: 'ADMINS_ONLY' } });
+    }
+
+    fireEvent.click(toolbarButton(t('web.bb_save_draft')));
+    await waitFor(() => expect(draftPuts(api)).toHaveLength(1));
+    const sent = explicitMainMenuV2Schema.parse(
+      (draftPuts(api)[0]?.body as { layout: unknown }).layout,
+    );
+    expect(sent.rows).toEqual(layout.rows);
+    expect(sent.buttons.find((config) => config.button === 'services')?.audience).toBe(
+      'ADMINS_ONLY',
+    );
+    expect(sent.customButtons).toEqual([
+      { ref: REF_LINK, enabled: true, style: 'primary', audience: 'ADMINS_ONLY' },
+    ]);
+  });
+
   it('draws a placed custom button in the editor and drops one archived since the draft was saved', async () => {
     builderApi(
       builderView({

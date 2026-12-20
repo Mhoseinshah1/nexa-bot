@@ -49,6 +49,7 @@ describe('the sale kinds of the orders chart', () => {
       expect(dashboardSaleKindOf(addon)).toBe('ADDON');
     }
     expect(dashboardSaleKindOf('TRIAL')).toBeNull();
+    expect(dashboardSaleKindOf('WHEEL_PRIZE')).toBeNull();
   });
 
   it('fold one bucket by kind, dropping a purpose with no kind rather than counting it', () => {

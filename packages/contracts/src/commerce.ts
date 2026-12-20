@@ -140,20 +140,14 @@ export const ORDER_MACHINE: StateMachineDefinition<OrderState, OrderEvent> = {
     { from: 'AWAITING_PAYMENT', to: 'EXPIRED', on: 'EXPIRE' },
     { from: 'PAID', to: 'REFUNDED', on: 'REFUND' },
     /*
-     * A trial: `PAID` without money, because nothing was asked for.
-     *
-     * `PAID` is the state provisioning acts on, and a trial has to be provisioned by
-     * the same path a purchase is — the same capacity slot, the same eligibility
-     * evaluator, the same `PROVISION` operation. The guard is what keeps this edge
-     * from being a way round `settlementIsFunded`: it admits an order whose purpose is
-     * `TRIAL` AND whose total is zero, and nothing else. A priced order has no edge to
-     * `PAID` except through money. `docs/wp6-audit.md` A2.
-     *
-     * Its way out is the existing `PAID → REFUNDED`: a trial that could not be
-     * delivered is given back in full, and in full is nothing. There is no third
-     * outcome for it either.
+     * A trial or wheel plan award reaches `PAID` through an uncharged grant. The
+     * application admits only the respective zero-total purpose, backed by the
+     * trial or wheel entitlement. Both use the ordinary panel capacity evaluator
+     * and `PROVISION` operation, while sale, discount and referral predicates
+     * exclude both. The existing failure edge closes an undeliverable grant
+     * without a payment or wallet reversal.
      */
-    { from: 'DRAFT', to: 'PAID', on: 'GRANT', guard: 'orderIsFreeTrial' },
+    { from: 'DRAFT', to: 'PAID', on: 'GRANT', guard: 'orderIsUnchargedGrant' },
   ],
 };
 
@@ -246,6 +240,7 @@ export const ORDER_PURPOSES = [
   'ADD_TRAFFIC',
   'ADD_TIME',
   'TRIAL',
+  'WHEEL_PRIZE',
   'CUSTOM_SERVICE',
   'ADD_DEVICES',
   'CHANGE_LOCATION',
@@ -333,6 +328,7 @@ export function orderPurposeCreatesNewService(purpose: CommercialOrderPurpose): 
   switch (purpose) {
     case 'NEW_SERVICE':
     case 'TRIAL':
+    case 'WHEEL_PRIZE':
     case 'CUSTOM_SERVICE':
       return true;
     case 'RENEW':
@@ -368,6 +364,7 @@ export function orderPurposeTargetsExistingService(purpose: CommercialOrderPurpo
       return true;
     case 'NEW_SERVICE':
     case 'TRIAL':
+    case 'WHEEL_PRIZE':
     case 'CUSTOM_SERVICE':
     case 'DIGITAL_PRODUCT':
       return false;

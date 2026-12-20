@@ -50,13 +50,15 @@ describe('customer inline buttons go through the registry', () => {
     const used = new Set<string>();
     for (const file of FILES) {
       const source = readFileSync(resolve(ROOT, file), 'utf8');
-      for (const match of source.matchAll(/inlineLabel\('([a-z_.]+)'/g)) used.add(match[1]!);
+      for (const match of source.matchAll(/inline(?:Data)?Label\('([a-z_.]+)'/g)) {
+        used.add(match[1]!);
+      }
     }
     const registered = new Set<string>(INLINE_BUTTONS.map((entry) => entry.key));
     for (const key of used) expect(registered.has(key), key).toBe(true);
     const unrouted = TEMPLATES.map((entry) => entry.key).filter(
       (key) =>
-        /^bot\.(service|payment|wallet|catalog|order|ticket|support|referral|apps|channels|username|discount|marketing|trial)\..*_button$/.test(
+        /^bot\.(service|payment|wallet|catalog|order|ticket|support|referral|apps|channels|username|discount|marketing|trial|wheel)\..*_button$/.test(
           key,
         ) && !named.has(key),
     );

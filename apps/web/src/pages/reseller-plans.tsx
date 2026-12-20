@@ -77,6 +77,7 @@ import { Drawer } from '../ui/overlays';
 import { ListFilterBar } from '../ui/filter-bar';
 import { chipFilter } from './money-filters';
 import { ErrorRef } from '../ui/technical-details';
+import { latinDigits } from '../ui/jalali';
 
 /**
  * «تنظیمات نمایندگان / پلن‌ها و حداقل فروش» — round N, package D
@@ -157,7 +158,7 @@ const BOT_BASIS_LABELS: Readonly<Record<ResellerPolicy['botBasis'], WebKey>> = {
  * are one payload.
  */
 export function minimumAmountOf(raw: string): string | null {
-  const text = raw.trim();
+  const text = latinDigits(raw).trim();
   if (!/^\d{1,19}$/u.test(text)) return null;
   if (BigInt(text) > RESELLER_MONTHLY_MINIMUM_MAX_MINOR) return null;
   return text.replace(/^0+(?=\d)/u, '');
@@ -322,6 +323,16 @@ export function ResellerPlansPage({
         ),
     },
     {
+      key: 'progressionRank',
+      header: t('web.reseller_tier_progression_rank'),
+      render: (row) =>
+        row.progressionRank == null ? (
+          <span className="muted">{t('web.reseller_tier_progression_off')}</span>
+        ) : (
+          <Num value={row.progressionRank} />
+        ),
+    },
+    {
       key: 'actions',
       header: t('web.rule_actions'),
       align: 'end',
@@ -366,8 +377,8 @@ export function ResellerPlansPage({
           <li>{t('web.reseller_minimum_rule_counts')}</li>
           <li>{t('web.reseller_minimum_rule_period')}</li>
           <li>{t('web.reseller_minimum_rule_no_consequence')}</li>
+          <li>{t('web.reseller_minimum_rule_progression')}</li>
           <li>{t('web.reseller_minimum_rule_notices')}</li>
-          <li>{t('web.reseller_minimum_rule_mirza')}</li>
         </ul>
         <p>
           <a href="/features" onClick={onLink}>
@@ -556,14 +567,24 @@ function TierMinimumForm({
   const [currency, setCurrency] = useState<CurrencyCode>(
     tier.monthlyMinimum?.currency ?? SALES_CURRENCY_CODES[0],
   );
+  const [rankText, setRankText] = useState(tier.progressionRank?.toString() ?? '');
+  const progressionRank = rankText === '' ? null : Number(rankText);
+  const validRank =
+    progressionRank === null ||
+    (/^\d{1,3}$/u.test(rankText) && progressionRank >= 1 && progressionRank <= 100);
   const parsed = minimumAmountOf(amount);
+  const valid = validRank && parsed !== null && (progressionRank === null || parsed !== '0');
+  const suggested =
+    progressionRank === null
+      ? undefined
+      : [1_000_000n, 5_000_000n, 10_000_000n][progressionRank - 1];
 
   const save = useMutation({
     mutationFn: () => {
-      if (parsed === null) throw new Error('unreachable: guarded by the submit button');
+      if (!valid || parsed === null) throw new Error('unreachable: guarded by the submit button');
       const minimum = parsed === '0' ? null : { amount: parsed, currency };
-      const idempotencyKey = submission.current({ id: tier.id, minimum });
-      return setResellerTierMinimum({ id: tier.id, idempotencyKey, minimum });
+      const idempotencyKey = submission.current({ id: tier.id, minimum, progressionRank });
+      return setResellerTierMinimum({ id: tier.id, idempotencyKey, minimum, progressionRank });
     },
     onSuccess: () => {
       submission.settle();
@@ -582,6 +603,20 @@ function TierMinimumForm({
       title={`${t('web.reseller_minimum_tier_title')} — ${tier.name}`}
       hint={t('web.reseller_minimum_tier_hint')}
     >
+      <Field
+        label={t('web.reseller_tier_progression_rank')}
+        hint={t('web.reseller_tier_progression_hint')}
+        htmlFor={`tier-rank-${tier.id}`}
+      >
+        <input
+          id={`tier-rank-${tier.id}`}
+          dir="ltr"
+          inputMode="numeric"
+          value={rankText}
+          aria-invalid={!validRank}
+          onChange={(event) => setRankText(latinDigits(event.target.value).trim())}
+        />
+      </Field>
       <MinimumMoneyFields
         prefix={`tier-minimum-${tier.id}`}
         amount={amount}
@@ -589,7 +624,21 @@ function TierMinimumForm({
         onAmount={setAmount}
         onCurrency={setCurrency}
       />
+      {suggested !== undefined && parsed === '0' && (
+        <Button
+          size="sm"
+          onClick={() => {
+            setAmount(String(suggested));
+            setCurrency('IRT');
+          }}
+        >
+          {t('web.reseller_tier_progression_suggested')}
+        </Button>
+      )}
       {parsed === null && <Banner tone="warn">{t('web.reseller_minimum_problem')}</Banner>}
+      {progressionRank !== null && (!validRank || parsed === '0') && (
+        <Banner tone="warn">{t('web.reseller_tier_progression_problem')}</Banner>
+      )}
       <div className="form-actions">
         <Button size="sm" disabled={save.isPending} onClick={onDone}>
           {t('web.rule_cancel_edit')}
@@ -598,7 +647,7 @@ function TierMinimumForm({
           variant="primary"
           size="sm"
           icon="check"
-          disabled={parsed === null || save.isPending}
+          disabled={!valid || save.isPending}
           onClick={() => save.mutate()}
         >
           {t('web.rule_save')}

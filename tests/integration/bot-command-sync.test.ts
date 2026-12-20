@@ -562,6 +562,7 @@ describe('round P — the Telegram command-menu sync lane', () => {
         ['apps', 6, true, 'apps'],
         ['tickets', 7, true, 'tickets'],
         ['reseller_request', 8, true, 'reseller_request'],
+        ['lucky_wheel', 9, false, 'wheel'],
       ]);
       const wallet = body.layout.items[0];
       expect(wallet).toMatchObject({
@@ -586,6 +587,10 @@ describe('round P — the Telegram command-menu sync lane', () => {
         shownNow: false,
       });
       expect(body.layout.items.find((item) => item.id === 'help')?.shownNow).toBe(false);
+      expect(body.layout.items.find((item) => item.id === 'lucky_wheel')).toMatchObject({
+        label: CATALOGUE_FA['bot.menu.lucky_wheel'],
+        shownNow: false,
+      });
       // The keyboard is the bot's own rows: wallet first, no help, no gated button.
       expect(body.keyboard.flat()).toEqual([
         CATALOGUE_FA['bot.menu.wallet'],

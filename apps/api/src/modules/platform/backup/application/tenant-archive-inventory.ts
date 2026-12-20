@@ -251,6 +251,13 @@ export const TENANT_TABLES: readonly string[] = [
   'legacy_product_reviews',
   'legacy_invoice_archive_runs',
   'legacy_invoice_archive_staging',
+  // lucky-wheel.ts
+  'lucky_wheel_configs',
+  'lucky_wheel_awards',
+  'lucky_wheel_wait_receipts',
+  'lucky_wheel_points',
+  'lucky_wheel_test_awards',
+  'lucky_wheel_test_effects',
   // marketing.ts
   'discounts',
   'discount_redemptions',

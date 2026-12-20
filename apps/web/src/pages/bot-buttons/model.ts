@@ -5,10 +5,12 @@ import {
   defaultCustomMenuButtonConfig,
   defaultMainMenuButtonConfig,
   isCustomMenuRef,
+  mainMenuAudienceOf,
   normalizeExplicitMainMenu,
   placedCustomRefs,
   unplacedMainMenuButtons,
   type AnyExplicitMainMenu,
+  type BotButtonAudience,
   type CustomMenuButtonView,
   type CustomMenuRef,
   type CustomMenuVisibleById,
@@ -36,7 +38,7 @@ type ItemId = MainMenuRowItem;
 export type ItemConfig = Pick<
   MainMenuButtonConfig,
   'enabled' | 'style' | 'iconSlot' | 'directIcon'
->;
+> & { readonly audience: BotButtonAudience };
 
 /**
  * Round T — the builder's EDITING model: pure functions over an `ExplicitMainMenu`.
@@ -73,10 +75,11 @@ export function configOf(layout: ExplicitMainMenu, id: ItemId): ItemConfig {
     const stored =
       layout.v === 2 ? layout.customButtons.find((config) => config.ref === id) : undefined;
     // Destructured: the web's CSP scan refuses an object literal spelling `style:` (see `lookOf`).
-    const { enabled, style, directIcon } = stored ?? defaultCustomMenuButtonConfig(id);
-    return { enabled, style, iconSlot: null, directIcon };
+    const { enabled, style, directIcon, audience } = stored ?? defaultCustomMenuButtonConfig(id);
+    return { enabled, style, iconSlot: null, directIcon, audience: audience ?? 'ALL' };
   }
-  return layout.buttons.find((config) => config.button === id) ?? defaultMainMenuButtonConfig(id);
+  const config = layout.buttons.find((one) => one.button === id) ?? defaultMainMenuButtonConfig(id);
+  return { ...config, audience: mainMenuAudienceOf(id, config.audience) };
 }
 
 /** The rows with `id` taken out, empty rows KEPT so a row index read before stays valid. */
@@ -105,8 +108,14 @@ function withRows(layout: ExplicitMainMenu, rows: ItemId[][]): ExplicitMainMenu 
     rows: kept,
     buttons,
     customButtons: refs.map((ref) => {
-      const { enabled, style, directIcon } = configOf(layout, ref);
-      return { ref, enabled, style, directIcon };
+      const { enabled, style, directIcon, audience } = configOf(layout, ref);
+      return {
+        ref,
+        enabled,
+        style,
+        directIcon,
+        ...(audience === 'ADMINS_ONLY' ? { audience } : {}),
+      };
     }),
   };
 }
@@ -157,6 +166,14 @@ export function setEnabled(
   enabled: boolean,
 ): ExplicitMainMenu {
   return withConfig(layout, id, { enabled });
+}
+
+export function setAudience(
+  layout: ExplicitMainMenu,
+  id: ItemId,
+  audience: BotButtonAudience,
+): ExplicitMainMenu {
+  return withConfig(layout, id, { audience });
 }
 
 export function setStyle(
@@ -285,7 +302,8 @@ export function rowLooksCramped(row: readonly ItemId[], wide: (id: ItemId) => bo
  * customer's keyboard can show: the icon (restored 2026-10-05) is; the screen slot (no
  * control, no runtime consumer since the owner's 2026-10-02 order) is not.
  */
-export type ButtonChange = 'added' | 'removed' | 'moved' | 'enabled' | 'disabled' | 'look' | 'icon';
+export type ButtonChange =
+  'added' | 'removed' | 'moved' | 'enabled' | 'disabled' | 'audience' | 'look' | 'icon';
 
 export function diffLayouts(
   before: ExplicitMainMenu,
@@ -308,6 +326,7 @@ export function diffLayouts(
     const ca = configOf(from, id);
     const cb = configOf(to, id);
     if (ca.enabled !== cb.enabled) changes.push(cb.enabled ? 'enabled' : 'disabled');
+    if (ca.audience !== cb.audience) changes.push('audience');
     if (lookOf(ca) !== lookOf(cb)) changes.push('look');
     if (
       ca.iconSlot !== cb.iconSlot ||

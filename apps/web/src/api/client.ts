@@ -6966,3 +6966,22 @@ export function fetchDigitalCatalog(resource: DigitalCatalogResource, after: str
 export function saveDigitalCatalog(command: DigitalCatalogCommand) {
   return post(DIGITAL_CATALOG_ROUTES.mutate, command, digitalCatalogEntitySchema);
 }
+
+import {
+  LUCKY_WHEEL_ROUTES,
+  luckyWheelConfigSchema,
+  type PublishLuckyWheelRequest,
+  type UpdateLuckyWheelRequest,
+} from '@nexa/contracts';
+
+export function fetchLuckyWheel() {
+  return authedGet(LUCKY_WHEEL_ROUTES.config, luckyWheelConfigSchema);
+}
+
+export function saveLuckyWheel(command: UpdateLuckyWheelRequest) {
+  return put(LUCKY_WHEEL_ROUTES.config, command, luckyWheelConfigSchema);
+}
+
+export function publishLuckyWheel(command: PublishLuckyWheelRequest) {
+  return post(LUCKY_WHEEL_ROUTES.publish, command, luckyWheelConfigSchema);
+}

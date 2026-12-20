@@ -446,11 +446,21 @@ Four reseller rules, each a way to sell below cost or on credit nobody granted:
   line, a debt, or a monthly-minimum consequence without an explicit owner
   instruction (`docs/reseller-phase3-closure.md`).
 - **Three reseller changes need a written reason, 3 to 500 characters** (owner, NEXA-FIX-V096,
-  closes `OQ-V095-01`): suspending an ACTIVE reseller, any tier change (the demotion; tiers are
-  not ranked), and a credit limit other than zero. `ResellerAdminService.update` refuses
+  closes `OQ-V095-01`): suspending an ACTIVE reseller, manually changing a tier, and a
+  credit limit other than zero. `ResellerAdminService.update` refuses
   `commerce.reseller_reason_required` before writing, against the locked row, after the replay
   lookup; the reason is the audit row's `reason`, shown in the reseller history and the customer
   timeline. Reactivating and a pricing-only change need none.
+- **Automatic tier movement** (owner, 2026-12-20) applies to ACTIVE resellers on
+  explicitly ranked tiers. Each rank uses its tier's positive monthly minimum in the
+  configured currency. The operator can prefill 1, 5 or 10 million toman for ranks 1,
+  2 or 3. A qualifying paid purchase earns the highest applicable tier in its currency.
+  The worker evaluates the most recently closed tenant-calendared month once per reseller
+  and lowers the tier by at most one configured rank if its threshold was missed. The
+  lowest rank retains ACTIVE standing. Tier progression and the reseller report share
+  the sales definition, including the treatment of full and partial refunds. A manual
+  change applies prospectively, and each automatic decision records its reason and
+  leaves orders on their original terms.
 
 ## Money rules
 

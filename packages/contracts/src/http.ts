@@ -3562,10 +3562,10 @@ export const resellerTierSummarySchema = z.object({
   grants: z.array(resellerTierGrantSchema),
   resellerCount: z.number().int().nonnegative(),
   /**
-   * Round N, package D: the tier's monthly minimum sales, or null for none. Tracking only —
-   * nothing happens to a reseller below it (`docs/round-n-reseller-audit.md` §3.5).
+   * Monthly sales minimum, or null for none. Also the progression threshold for ranked tiers.
    */
   monthlyMinimum: z.object({ amount: z.string(), currency: z.enum(CURRENCY_CODES) }).nullable(),
+  progressionRank: z.number().int().min(1).max(100).nullable().optional(),
   /**
    * Round 4 PR-G, «قیمت عادی برای محصولات بدون قیمت»: under `FIXED_PRICE_TABLE`, whether a
    * product the tier's table does not price is sold at its list price (true) or not sold to
@@ -3982,6 +3982,8 @@ const monthlyMinimumSchema = z.object({
 export const resellerTierMinimumWriteSchema = z.object({
   idempotencyKey: z.string().min(8).max(255),
   minimum: monthlyMinimumSchema.nullable(),
+  /** Omit to keep the current rank. Null excludes the tier from automatic movement. */
+  progressionRank: z.number().int().min(1).max(100).nullable().optional(),
 });
 export type ResellerTierMinimumWriteRequest = z.infer<typeof resellerTierMinimumWriteSchema>;
 

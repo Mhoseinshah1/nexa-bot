@@ -15,8 +15,7 @@ import type { RecordSource } from '@nexa/contracts';
  *
  * Shared by the sweep (creation), the dispatcher's precondition (send time, in SQL beside
  * `resellerMinimumReminderHolds`) and the queued-notice cleanup, which spell the same
- * comparison: `period_start >= created_at`. Nothing here demotes, fees or suspends anyone —
- * the minimum is tracking only.
+ * comparison: `period_start >= created_at` for the minimum notices.
  */
 export function monthCountsForReseller(
   reseller: { readonly source: RecordSource; readonly createdAt: Date },

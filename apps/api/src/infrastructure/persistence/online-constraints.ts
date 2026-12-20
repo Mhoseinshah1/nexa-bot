@@ -22,6 +22,7 @@ const constraints = [
   ['orders', 'orders_business_domain_purpose_check'],
   ['orders', 'orders_domain_line_shape_check'],
   ['orders', 'orders_purpose_check'],
+  ['orders', 'orders_wheel_prize_is_free_check'],
   ['orders', 'orders_product_purpose_check'],
   ['secret_reentry_items', 'secret_reentry_items_purpose_check'],
   ['payments', 'payments_business_domain_check'],

@@ -112,6 +112,7 @@ export class ProvisionerLoop {
        * runs the `TERMINATE`, so a deletion is credited one tick later at most.
        */
       readonly serviceRefunds: { settleDue(scope: TenantContext, limit: number): Promise<number> };
+      readonly wheel?: { settleDue(scope: TenantContext, limit: number): Promise<number> };
       /** R3 item 10: the service cards to edit when a disable or enable succeeds. */
       readonly cards?: Pick<OperationCardEditor, 'answer' | 'answerDue'>;
       readonly tickMs: number;
@@ -237,7 +238,13 @@ export class ProvisionerLoop {
              */
             await this.options.cards?.answer(scope, result.operationId);
             this.touch();
-            if (result.kind === 'REFUSED') break;
+            // A paused wheel grant was rescheduled. Other panels can still make progress.
+            if (
+              result.kind === 'REFUSED' &&
+              (result.reason !== 'PANEL_DISABLED' || result.terminal !== false)
+            ) {
+              break;
+            }
           }
           /*
            * Then the announcements, for the services the drain above just activated.
@@ -307,9 +314,10 @@ export class ProvisionerLoop {
           ['cashback', this.options.cashback, 'provisioner-cashback'],
           ['referrals', this.options.referrals, 'provisioner-referrals'],
           ['serviceRefunds', this.options.serviceRefunds, 'provisioner-service-refunds'],
+          ['wheel', this.options.wheel, 'provisioner-lucky-wheel'],
         ] as const) {
           try {
-            await settle.settleDue(scope, DRAIN_LIMIT);
+            await settle?.settleDue(scope, DRAIN_LIMIT);
             this.laneProgressAt.set(reported, this.options.now());
             this.touch();
           } catch (error: unknown) {
@@ -409,6 +417,7 @@ export const PROVISIONER_LANES = [
   'provisioner-cashback',
   'provisioner-referrals',
   'provisioner-service-refunds',
+  'provisioner-lucky-wheel',
 ] as const;
 export type ProvisionerLane = (typeof PROVISIONER_LANES)[number];
 

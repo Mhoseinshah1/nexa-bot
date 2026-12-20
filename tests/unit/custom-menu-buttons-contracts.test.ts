@@ -5,6 +5,7 @@ import {
   EXPLICIT_MAIN_MENU_VERSION,
   EXPLICIT_MAIN_MENU_VERSION_V2,
   MAIN_MENU_BUTTON_IDS,
+  LEGACY_MAIN_MENU_BUTTON_IDS,
   MAIN_MENU_ROWS_MAX,
   MAIN_MENU_ROW_LENGTH_MAX,
   createCustomMenuButtonRequestSchema,
@@ -250,7 +251,7 @@ describe('D2 the compatibility projection never names a custom button', () => {
   it('drops custom references and parses under the FROZEN previous parser', () => {
     const projection = legacyProjectionOf(placed);
     expect(projection.map((entry) => entry.button).sort()).toEqual(
-      [...MAIN_MENU_BUTTON_IDS].sort(),
+      [...LEGACY_MAIN_MENU_BUTTON_IDS].sort(),
     );
     expect(JSON.stringify(projection)).not.toContain('custom');
     expect(frozenLayoutSchema.safeParse(projection).success).toBe(true);

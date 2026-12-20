@@ -1,8 +1,8 @@
 // The contracts package's own zod, the version the frozen copy below was written against.
 import { z } from '../../packages/contracts/node_modules/zod';
 import {
-  MAIN_MENU_BUTTON_IDS,
-  MAIN_MENU_TARGETS,
+  LEGACY_MAIN_MENU_BUTTON_IDS,
+  LEGACY_MAIN_MENU_TARGETS,
   MENU_APPEARANCE_SLOTS,
   mainMenuButton,
   mainMenuButtonIsGated,
@@ -19,9 +19,9 @@ import {
  */
 export const frozenEntrySchema = z
   .object({
-    button: z.enum(MAIN_MENU_BUTTON_IDS),
+    button: z.enum(LEGACY_MAIN_MENU_BUTTON_IDS),
     enabled: z.boolean(),
-    target: z.enum(MAIN_MENU_TARGETS).optional(),
+    target: z.enum(LEGACY_MAIN_MENU_TARGETS).optional(),
     appearanceSlot: z.enum(MENU_APPEARANCE_SLOTS).nullable().optional(),
   })
   .strict()
@@ -33,7 +33,7 @@ export const frozenEntrySchema = z
   );
 export const frozenLayoutSchema = z
   .array(frozenEntrySchema)
-  .max(MAIN_MENU_BUTTON_IDS.length)
+  .max(LEGACY_MAIN_MENU_BUTTON_IDS.length)
   .refine((entries) => new Set(entries.map((entry) => entry.button)).size === entries.length, {
     message: 'Each button may appear once.',
   })

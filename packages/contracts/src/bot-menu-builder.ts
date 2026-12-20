@@ -8,13 +8,19 @@ import {
 import {
   MAIN_MENU_BUTTON_IDS,
   MAIN_MENU_TARGETS,
+  botButtonAudienceSchema,
+  botButtonVisibleTo,
+  isLegacyMainMenuButton,
+  mainMenuAudienceOf,
   mainMenuButton,
   mainMenuButtonIsGated,
   mainMenuEntryOf,
   packMainMenuRows,
   resolveMainMenuLayout,
+  resolveMainMenuItem,
   type MainMenuButtonId,
   type MainMenuLayoutEntry,
+  type MainMenuItem,
 } from './bot-commands.js';
 import { MAIN_MENU_GATES } from './bot-menu.js';
 import {
@@ -126,6 +132,7 @@ export const mainMenuButtonConfigSchema = z
     button: z.enum(MAIN_MENU_BUTTON_IDS),
     /** Off keeps the button's place in its row; it is not drawn. */
     enabled: z.boolean(),
+    audience: botButtonAudienceSchema.optional(),
     style: z.enum(MAIN_MENU_BUTTON_STYLES),
     /**
      * The appearance slot whose custom emoji is the button's ICON, or null for none
@@ -199,7 +206,11 @@ export const explicitMainMenuSchema = z
     (layout) => {
       const byId = new Map(layout.buttons.map((config) => [config.button, config]));
       return placedIds(layout.rows).some(
-        (id) => byId.get(id)?.enabled === true && !mainMenuButtonIsGated(mainMenuButton(id)),
+        (id) =>
+          isLegacyMainMenuButton(id) &&
+          byId.get(id)?.enabled === true &&
+          mainMenuAudienceOf(id, byId.get(id)?.audience) === 'ALL' &&
+          !mainMenuButtonIsGated(mainMenuButton(id)),
       );
     },
     { message: 'At least one placed button that nothing else can hide must stay on.' },
@@ -221,6 +232,7 @@ export const customMenuButtonConfigSchema = z
   .object({
     ref: customMenuRefSchema,
     enabled: z.boolean(),
+    audience: botButtonAudienceSchema.optional(),
     style: z.enum(MAIN_MENU_BUTTON_STYLES),
     directIcon: directButtonIconSchema.optional(),
   })
@@ -297,7 +309,9 @@ export const explicitMainMenuV2Schema = z
         .some(
           (id) =>
             !isCustomMenuRef(id) &&
+            isLegacyMainMenuButton(id) &&
             byId.get(id)?.enabled === true &&
+            mainMenuAudienceOf(id, byId.get(id)?.audience) === 'ALL' &&
             !mainMenuButtonIsGated(mainMenuButton(id)),
         );
     },
@@ -362,7 +376,7 @@ export function defaultMainMenuButtonConfig(id: MainMenuButtonId): MainMenuButto
 
 /**
  * A parsed layout in canonical form: one configuration per DECLARED button, in declared
- * order, the missing ones completed as unplaced and enabled (OQ-T-2), and an
+ * order, with defaults for missing legacy buttons (OQ-T-2), and an
  * `appearanceSlot` equal to the button's default written as null — the form the server
  * stores and compares, so "nothing changed" is decided on meaning rather than key order.
  * `iconSlot` is carried as given (restored 2026-10-05).
@@ -376,17 +390,36 @@ export function normalizeExplicitMainMenu(layout: ExplicitMainMenu): ExplicitMai
 export function normalizeExplicitMainMenu(layout: AnyExplicitMainMenu): AnyExplicitMainMenu;
 export function normalizeExplicitMainMenu(layout: AnyExplicitMainMenu): AnyExplicitMainMenu {
   const byId = new Map(layout.buttons.map((config) => [config.button, config]));
-  const buttons = MAIN_MENU_BUTTON_IDS.map((id) => {
-    const config = byId.get(id) ?? defaultMainMenuButtonConfig(id);
+  const placed = new Set((layout.rows as readonly (readonly MainMenuRowItem[])[]).flat());
+  const buttons = MAIN_MENU_BUTTON_IDS.flatMap((id) => {
+    const defaults = defaultMainMenuButtonConfig(id);
+    const config = byId.get(id) ?? defaults;
     const slot = config.appearanceSlot;
-    return {
+    const normalized = {
       button: id,
       enabled: config.enabled,
+      ...(config.audience === undefined || config.audience === mainMenuAudienceOf(id)
+        ? {}
+        : { audience: config.audience }),
       style: config.style,
       iconSlot: config.iconSlot,
       ...(config.directIcon === undefined ? {} : { directIcon: config.directIcon }),
       appearanceSlot: slot === null || slot === mainMenuButton(id).appearanceSlot ? null : slot,
     };
+    // Keep layouts that do not use the wheel readable by versions with the legacy registry.
+    if (
+      !isLegacyMainMenuButton(id) &&
+      !placed.has(id) &&
+      normalized.enabled === defaults.enabled &&
+      normalized.audience === undefined &&
+      normalized.style === defaults.style &&
+      normalized.iconSlot === null &&
+      normalized.directIcon === undefined &&
+      normalized.appearanceSlot === null
+    ) {
+      return [];
+    }
+    return [normalized];
   });
   const customRefs = placedCustomRefs(layout);
   if (layout.v !== EXPLICIT_MAIN_MENU_VERSION_V2 || customRefs.length === 0) {
@@ -408,6 +441,7 @@ export function normalizeExplicitMainMenu(layout: AnyExplicitMainMenu): AnyExpli
       return {
         ref,
         enabled: config.enabled,
+        ...(config.audience === 'ADMINS_ONLY' ? { audience: config.audience } : {}),
         style: config.style,
         ...(config.directIcon === undefined ? {} : { directIcon: config.directIcon }),
       };
@@ -465,16 +499,19 @@ export function customerRowsOf(
   layout: ExplicitMainMenu,
   gateOpenById: MainMenuGateOpenById,
   customVisibleById?: CustomMenuVisibleById,
+  isAdmin?: boolean,
 ): CustomerMainMenuButton<MainMenuButtonId>[][];
 export function customerRowsOf(
   layout: AnyExplicitMainMenu,
   gateOpenById: MainMenuGateOpenById,
   customVisibleById?: CustomMenuVisibleById,
+  isAdmin?: boolean,
 ): CustomerMainMenuButton[][];
 export function customerRowsOf(
   layout: AnyExplicitMainMenu,
   gateOpenById: MainMenuGateOpenById,
   customVisibleById: CustomMenuVisibleById = {},
+  isAdmin = false,
 ): CustomerMainMenuButton[][] {
   const byId = new Map(layout.buttons.map((config) => [config.button, config]));
   const customById = new Map(
@@ -488,7 +525,13 @@ export function customerRowsOf(
     for (const id of row) {
       if (isCustomMenuRef(id)) {
         const custom = customById.get(id);
-        if (custom === undefined || !custom.enabled || customVisibleById[id] !== true) continue;
+        if (
+          custom === undefined ||
+          !custom.enabled ||
+          customVisibleById[id] !== true ||
+          !botButtonVisibleTo(custom.audience ?? 'ALL', isAdmin)
+        )
+          continue;
         drawn.push({
           button: id,
           style: custom.style,
@@ -499,6 +542,7 @@ export function customerRowsOf(
       }
       const config = byId.get(id);
       if (config === undefined || !config.enabled) continue;
+      if (!botButtonVisibleTo(mainMenuAudienceOf(id, config.audience), isAdmin)) continue;
       if (mainMenuButtonIsGated(mainMenuButton(id)) && gateOpenById[id] !== true) continue;
       drawn.push({
         button: id,
@@ -527,14 +571,17 @@ export function explicitFromLegacy(stored: readonly MainMenuLayoutEntry[]): Expl
   const placed = resolved
     .filter((item) => item.enabled)
     .map((item) => ({ id: item.button, wide: mainMenuButton(item.button).wide }));
-  const entries = new Map(resolved.map((item) => [item.button, mainMenuEntryOf(item)]));
+  const entries = new Map(resolved.map((item) => [item.button, item]));
   return normalizeExplicitMainMenu({
     v: EXPLICIT_MAIN_MENU_VERSION,
     rows: packMainMenuRows(placed).map((row) => row.map((button) => button.id)),
-    buttons: MAIN_MENU_BUTTON_IDS.map((id) => ({
-      ...defaultMainMenuButtonConfig(id),
-      appearanceSlot: entries.get(id)?.appearanceSlot ?? null,
-    })),
+    buttons: MAIN_MENU_BUTTON_IDS.map((id) => {
+      const item = entries.get(id);
+      return {
+        ...defaultMainMenuButtonConfig(id),
+        appearanceSlot: item?.appearanceSlotOverridden === true ? item.appearanceSlot : null,
+      };
+    }),
   });
 }
 
@@ -549,6 +596,7 @@ const DEFAULT_MAIN_MENU_STYLES: Readonly<Record<MainMenuButtonId, MainMenuButton
   apps: 'success',
   tickets: 'default',
   reseller_request: 'danger',
+  lucky_wheel: 'primary',
 };
 
 /**
@@ -583,30 +631,30 @@ export const DEFAULT_EXPLICIT_MAIN_MENU: ExplicitMainMenu = normalizeExplicitMai
 /**
  * The compatibility projection a publish writes to `bot.main_menu`: the placed buttons
  * row-major with their own switch, then the unplaced ones switched OFF, each with its
- * explicit target and its slot (null when default). Rows, styles and icons are not
- * projected — the previous release has nowhere to put them.
+ * explicit target and its slot (null when default). Only legacy registry entries are
+ * representable; admin-only buttons project as off so an older reader cannot expose them.
  *
  * Parses under the FROZEN `mainMenuLayoutSchema` (pinned by a test): at most one entry per
  * declared button, targets the declared ones, and the explicit layout's own "one placed,
  * enabled, ungated button" rule is what keeps one ungated entry on.
  */
 export function legacyProjectionOf(layout: AnyExplicitMainMenu): MainMenuLayoutEntry[] {
-  const normalized = normalizeExplicitMainMenu(layout);
-  const byId = new Map(normalized.buttons.map((config) => [config.button, config]));
-  const entryOf = (id: MainMenuButtonId, enabled: boolean): MainMenuLayoutEntry => ({
-    button: id,
-    enabled,
-    target: mainMenuButton(id).command,
-    appearanceSlot: byId.get(id)?.appearanceSlot ?? null,
+  return explicitMainMenuItems(layout)
+    .filter((item) => isLegacyMainMenuButton(item.button))
+    .map(mainMenuEntryOf);
+}
+
+/** All official items in display order, followed by those in the available pool. */
+export function explicitMainMenuItems(layout: AnyExplicitMainMenu): MainMenuItem[] {
+  const placed = (layout.rows as readonly (readonly MainMenuRowItem[])[])
+    .flat()
+    .filter((id): id is MainMenuButtonId => !isCustomMenuRef(id));
+  const placedSet = new Set(placed);
+  const byId = new Map(layout.buttons.map((config) => [config.button, config]));
+  return [...placed, ...unplacedMainMenuButtons(layout)].map((id) => {
+    const config = byId.get(id) ?? defaultMainMenuButtonConfig(id);
+    return resolveMainMenuItem({ ...config, enabled: placedSet.has(id) && config.enabled });
   });
-  return [
-    // A custom reference is never projected: the previous release has no such button.
-    ...normalized.rows
-      .flat()
-      .filter((id): id is MainMenuButtonId => !isCustomMenuRef(id))
-      .map((id) => entryOf(id, byId.get(id)?.enabled === true)),
-    ...unplacedMainMenuButtons(normalized).map((id) => entryOf(id, false)),
-  ];
 }
 
 // --- Audit, operational events ------------------------------------------------------

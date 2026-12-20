@@ -277,7 +277,7 @@ export const TRIAL_RULE_LABEL = 'A trial: nothing is charged';
  * why. Not a discount of the product's price: a trial product usually HAS no price, and
  * a 100% `PROMOTIONAL_DISCOUNT` would put a discount on the books that no rule granted.
  *
- * `orderIsFreeTrial` (the `GRANT` guard) and `orders_trial_is_free_check` both require
+ * `orderIsUnchargedGrant` (the `GRANT` guard) and `orders_trial_is_free_check` both require
  * the total this returns to be zero; this is the one place that produces it.
  */
 export function quoteTrial(
@@ -285,6 +285,23 @@ export function quoteTrial(
   productId: ProductRecord['id'] | null,
   currency: Money['currency'],
   quotedAt: Date,
+): OrderTotalsRecord {
+  return quoteUnchargedService(productId, currency, quotedAt, TRIAL_RULE_LABEL);
+}
+
+export function quoteWheelPrize(
+  productId: ProductRecord['id'],
+  currency: Money['currency'],
+  quotedAt: Date,
+): OrderTotalsRecord {
+  return quoteUnchargedService(productId, currency, quotedAt, 'A wheel prize: nothing is charged');
+}
+
+function quoteUnchargedService(
+  productId: ProductRecord['id'] | null,
+  currency: Money['currency'],
+  quotedAt: Date,
+  ruleLabel: string,
 ): OrderTotalsRecord {
   const basePrecedence = PRICING_PRECEDENCE[0];
   if (basePrecedence === undefined || basePrecedence.step !== 'BASE_PRICE') {
@@ -295,7 +312,7 @@ export function quoteTrial(
     step: 'BASE_PRICE',
     effect: basePrecedence.effect,
     ruleId: null,
-    ruleLabel: TRIAL_RULE_LABEL,
+    ruleLabel,
     amountBefore: nothing,
     amountAfter: nothing,
   };

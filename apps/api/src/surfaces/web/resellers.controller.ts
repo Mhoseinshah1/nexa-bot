@@ -533,6 +533,9 @@ export class ResellersController {
       idempotencyKey: command.idempotencyKey,
       tierId: id,
       minimum: creditLimitFrom(command.minimum),
+      ...(command.progressionRank === undefined
+        ? {}
+        : { progressionRank: command.progressionRank }),
     });
     return { tier: toTierSummary(tier) };
   }
@@ -703,6 +706,7 @@ function toTierSummary(tier: ResellerTierListing): ResellerTierSummaryResponse {
     grants: tier.grants.map((g) => ({ kind: g.kind, subject: g.subject })),
     resellerCount: tier.resellerCount,
     monthlyMinimum: wireMoney(tier.monthlyMinimum),
+    progressionRank: tier.progressionRank ?? null,
     unpricedListFallback: tier.unpricedListFallback,
     createdAt: tier.createdAt.toISOString(),
     updatedAt: tier.updatedAt.toISOString(),

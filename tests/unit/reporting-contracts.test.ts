@@ -41,6 +41,7 @@ describe('reporting contracts', () => {
       ].sort(),
     );
     expect(orderPurposeIsSale('TRIAL')).toBe(false);
+    expect(orderPurposeIsSale('WHEEL_PRIZE')).toBe(false);
     for (const purpose of ORDER_PURPOSES)
       expect(typeof orderPurposeIsSale(purpose)).toBe('boolean');
   });

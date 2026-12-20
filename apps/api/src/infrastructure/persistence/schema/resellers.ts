@@ -80,11 +80,12 @@ export const resellerTiers = pgTable(
     creditLimitCurrency: text('credit_limit_currency').notNull(),
     /**
      * Round N, package D: the monthly minimum sales every reseller on this tier inherits, or
-     * null — and zero — for none. Tracking only: nothing happens to a reseller below it
-     * (`docs/round-n-reseller-audit.md` §3.5).
+     * null or zero for none. A ranked tier also uses this amount for progression.
      */
     monthlyMinimumAmount: bigint('monthly_minimum_amount', { mode: 'bigint' }),
     monthlyMinimumCurrency: text('monthly_minimum_currency'),
+    progressionRank: integer('progression_rank'),
+    progressionChangedAt: timestamptz('progression_changed_at'),
     /**
      * Round 4 PR-G, «قیمت عادی برای محصولات بدون قیمت»: under `FIXED_PRICE_TABLE`, a product
      * `reseller_tier_product_prices` does not price is sold at its list price (true) or not
@@ -110,6 +111,16 @@ export const resellerTiers = pgTable(
       sql`monthly_minimum_currency IS NULL OR ${enumCheck('monthly_minimum_currency', CURRENCY_CODES)}`,
     ),
     uniqueIndex('reseller_tiers_tenant_name_key').on(table.tenantId, sql`lower(${table.name})`),
+    uniqueIndex('reseller_tiers_progression_rank_key')
+      .on(table.tenantId, table.progressionRank)
+      .where(sql`progression_rank IS NOT NULL`),
+    check(
+      'reseller_tiers_progression_check',
+      sql`(progression_rank IS NULL AND progression_changed_at IS NULL)
+        OR (progression_rank IS NOT NULL AND progression_rank BETWEEN 1 AND 100
+          AND progression_changed_at IS NOT NULL
+          AND monthly_minimum_amount IS NOT NULL AND monthly_minimum_amount > 0)`,
+    ),
     index('reseller_tiers_tenant_created_idx').on(table.tenantId, table.createdAt, table.id),
     check('reseller_tiers_pricing_mode_check', enumCheck('pricing_mode', RESELLER_PRICING_MODES)),
     check(
@@ -270,6 +281,10 @@ export const resellers = pgTable(
      * later `expires_at`; an administrator's suspension never is.
      */
     expirySuspendedAt: timestamptz('expiry_suspended_at'),
+    /** Last operator assignment or reactivation. Earlier periods do not govern that standing. */
+    tierAssignedAt: timestamptz('tier_assigned_at'),
+    /** A completed month is evaluated once, even when it caused a move down a tier. */
+    tierEvaluatedThrough: timestamptz('tier_evaluated_through'),
     createdAt: timestamptz('created_at').notNull().defaultNow(),
     updatedAt: timestamptz('updated_at').notNull().defaultNow(),
     ...recordSourceColumns(),

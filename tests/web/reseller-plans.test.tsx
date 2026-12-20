@@ -236,7 +236,7 @@ describe('the reseller plans page', () => {
     expect(await screen.findByRole('dialog')).toBeInTheDocument();
   });
 
-  it('draws the server’s progress figures, and says nothing happens below the minimum', async () => {
+  it('draws the server’s progress figures and describes standing and accounting outcomes', async () => {
     stubApi(routes());
     render();
     const name = await screen.findByText('Reza Reseller');
@@ -250,6 +250,7 @@ describe('the reseller plans page', () => {
     expect(
       screen.getByText((content) => content.includes('هیچ بدهی، کارمزد، کسر از کیف پول')),
     ).toBeInTheDocument();
+    expect(screen.getByText(t('web.reseller_minimum_rule_progression'))).toBeInTheDocument();
   });
 
   it('sends the period and the filter to the server and filters nothing itself', async () => {
@@ -297,6 +298,27 @@ describe('the reseller plans page', () => {
     fireEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
     await waitFor(() => expect(posts(api, '/monthly-minimum')).toHaveLength(2));
     expect(posts(api, '/monthly-minimum')[1]?.body).toMatchObject({ minimum: null });
+  });
+
+  it('applies the suggested threshold for an explicit rank and sends both in one save', async () => {
+    const api = stubApi(routes());
+    render();
+    fireEvent.click(await screen.findByRole('button', { name: 'حداقل فروش' }));
+    fireEvent.change(await screen.findByLabelText(t('web.reseller_tier_progression_rank')), {
+      target: { value: '۳' },
+    });
+    fireEvent.change(screen.getByLabelText(t('web.reseller_minimum_amount')), {
+      target: { value: '۰' },
+    });
+    fireEvent.click(
+      screen.getByRole('button', { name: t('web.reseller_tier_progression_suggested') }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
+    await waitFor(() => expect(posts(api, '/monthly-minimum')).toHaveLength(1));
+    expect(posts(api, '/monthly-minimum')[0]?.body).toMatchObject({
+      progressionRank: 3,
+      minimum: { amount: '10000000', currency: 'IRT' },
+    });
   });
 
   it('previews inherited vs own vs effective, with the server’s answer per Product', async () => {

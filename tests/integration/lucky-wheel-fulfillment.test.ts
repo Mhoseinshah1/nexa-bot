@@ -1,0 +1,275 @@
+import { sql } from 'drizzle-orm';
+import { afterAll, describe, expect, it, vi } from 'vitest';
+import {
+  EMPTY_PRODUCT_DISPLAY,
+  LUCKY_WHEEL_COOLDOWN_MS,
+  systemJobActor,
+  type BotInstanceId,
+  type CorrelationId,
+  type LuckyWheelPrize,
+  type OrderId,
+  type PanelId,
+  type ProductCategoryId,
+  type ProductId,
+} from '@nexa/contracts';
+import { DrizzleProductRepository } from '../../apps/api/src/modules/commerce/catalog/infrastructure/drizzle-product.repository';
+import { DrizzleServiceRepository } from '../../apps/api/src/modules/commerce/provisioning/infrastructure/drizzle-service.repository';
+import { startFakeRickpanel, type FakeRickpanel } from '../support/fake-rickpanel';
+import {
+  adminActorFor,
+  createAdmin,
+  createTestContext,
+  SEED_IDS,
+  tenantA,
+  validatePanelConnection,
+  type TestContext,
+} from './harness';
+
+const gib = 1_073_741_824n;
+
+function prizeDetails(id: string) {
+  return { id, title: 'جایزهٔ آزمایشی', chanceBps: 10_000, enabled: true };
+}
+
+describe('live wheel fulfillment against PostgreSQL and a simulated VPN panel', () => {
+  let ctx: TestContext | undefined;
+  let panel: FakeRickpanel | undefined;
+
+  afterAll(async () => {
+    vi.restoreAllMocks();
+    await panel?.close();
+    await ctx?.close();
+  });
+
+  it('creates a free VPN plan and then applies both components of a separate prize once', async () => {
+    ctx = await createTestContext({ PANEL_HTTP_ALLOW_LOOPBACK: 'true' });
+    await ctx.reset();
+    const { container } = ctx;
+    container.setInstallationTenant(tenantA.tenantId);
+    panel = await startFakeRickpanel({ host: '127.0.0.2' });
+    const owner = adminActorFor(
+      await createAdmin(container, tenantA, { username: 'owner-wheel', roleKeys: ['owner'] }),
+    );
+    const created = await container.panels.create(tenantA, owner, {
+      name: 'Wheel test panel',
+      providerType: 'rickpanel',
+      baseUrl: panel.baseUrl,
+      credentials: { username: panel.username, password: panel.password },
+      activation: {},
+      idempotencyKey: 'wheel-live-panel',
+    });
+    const panelId = created.view.panel.id as PanelId;
+    await validatePanelConnection(container, tenantA, panelId);
+
+    const products = new DrizzleProductRepository(container.database.db);
+    const planId = container.ids.uuid() as ProductId;
+    const now = container.clock.now();
+    const planDraft = {
+      title: 'Thirty day wheel plan',
+      description: null,
+      audience: 'HIDDEN' as const,
+      sortOrder: 20,
+      panelId,
+      categoryId: SEED_IDS.categoryA as ProductCategoryId,
+      specification: { durationDays: 30, trafficBytes: 2n * gib, deviceLimit: null },
+      price: null,
+      display: EMPTY_PRODUCT_DISPLAY,
+    };
+    await products.create(tenantA, { id: planId, draft: planDraft, now });
+    await products.setStatus(tenantA, planId, 'INACTIVE', 'ACTIVE', now);
+
+    const actor = {
+      ...systemJobActor('telegram-update:wheel-fulfillment', container.ids.uuid() as CorrelationId),
+      surface: 'TELEGRAM' as const,
+    };
+    async function customer(telegramUserId: string) {
+      const resolved = await container.customers.resolveFromUpdate(tenantA, actor, {
+        intake: 'INTERNAL',
+        idempotencyKey: `wheel-customer:${telegramUserId}`,
+        telegramUserId,
+        from: { id: Number(telegramUserId), first_name: 'تست' },
+        botInstanceId: SEED_IDS.botA1 as BotInstanceId,
+      });
+      return { actor, telegramUserId, customerId: resolved.customer.id };
+    }
+    const winner = await customer('950951');
+    const other = await customer('950952');
+
+    async function publish(prize: LuckyWheelPrize) {
+      const current = await container.luckyWheelAdmin.read(tenantA, owner);
+      const key = prize.id;
+      const draft = {
+        enabled: false,
+        audience: 'ALL',
+        showPrizePreview: true,
+        showPoints: true,
+        disabledKinds: [],
+        draft: [prize],
+      };
+      const saved = await container.luckyWheelAdmin.update(tenantA, owner, {
+        ...draft,
+        version: current.version,
+        idempotencyKey: `draft-${key}`,
+      });
+      const published = await container.luckyWheelAdmin.publish(tenantA, owner, {
+        version: saved.version,
+        idempotencyKey: `publish-${key}`,
+      });
+      await container.luckyWheelAdmin.update(tenantA, owner, {
+        ...draft,
+        enabled: true,
+        version: published.version,
+        idempotencyKey: `enable-${key}`,
+      });
+      if (published.publishedVersion === null) throw new Error('No wheel table was published.');
+      return published.publishedVersion;
+    }
+
+    const planVersion = await publish({
+      ...prizeDetails(container.ids.uuid()),
+      kind: 'MONTHLY_PLAN',
+      planId,
+      quota: 1,
+    });
+    await products.update(
+      tenantA,
+      planId,
+      {
+        ...planDraft,
+        title: 'Edited plan',
+        specification: { ...planDraft.specification, trafficBytes: 5n * gib },
+      },
+      container.clock.now(),
+    );
+    const planToken = container.ids.uuid();
+    const spin = await container.luckyWheel.spin(tenantA, winner, planVersion, planToken);
+    expect(spin).toMatchObject({ outcome: 'AWARD', award: { status: 'DELIVERING' } });
+    if (spin.outcome !== 'AWARD') throw new Error('Free plan spin was refused.');
+    const orderId = spin.award.id;
+
+    const storedOrder = await container.database.db.execute(
+      sql`SELECT purpose, total_amount::text AS total, line_title FROM orders WHERE id = ${orderId}`,
+    );
+    expect(storedOrder.rows).toEqual([
+      { purpose: 'WHEEL_PRIZE', total: '0', line_title: planDraft.title },
+    ]);
+    await container.provisioner.runOnce(tenantA);
+    const services = new DrizzleServiceRepository(container.database.db);
+    const initial = await services.findByOrderId(tenantA, orderId as OrderId);
+    expect(initial).toMatchObject({
+      customerId: winner.customerId,
+      state: 'ACTIVE',
+      isTrial: false,
+    });
+    if (initial === null || initial.expiresAt === null)
+      throw new Error('New plan service was not provisioned.');
+    expect(panel.users.get(initial.providerUsername)?.dataLimit).toBe(Number(2n * gib));
+    expect(await container.luckyWheel.spin(tenantA, winner, planVersion, planToken)).toMatchObject({
+      outcome: 'AWARD',
+      award: { id: orderId, status: 'DELIVERED' },
+    });
+
+    const planWonAt = spin.award.createdAt.getTime();
+    vi.spyOn(container.clock, 'now').mockReturnValue(new Date(planWonAt + LUCKY_WHEEL_COOLDOWN_MS));
+    const addonVersion = await publish({
+      ...prizeDetails(container.ids.uuid()),
+      kind: 'VOLUME_TIME',
+      volumeBytes: gib.toString(),
+      days: 7,
+    });
+    const addonSpin = await container.luckyWheel.spin(
+      tenantA,
+      winner,
+      addonVersion,
+      container.ids.uuid(),
+    );
+    expect(addonSpin).toMatchObject({ outcome: 'AWARD', award: { status: 'AWAITING_SERVICE' } });
+    if (addonSpin.outcome !== 'AWARD') throw new Error('Combined prize spin was refused.');
+    const awardId = addonSpin.award.id;
+    expect(await container.luckyWheel.select(tenantA, other, awardId, initial.id)).toEqual({
+      outcome: 'DENIED',
+    });
+    expect(await container.luckyWheel.select(tenantA, winner, awardId, initial.id)).toMatchObject({
+      outcome: 'AWARD',
+      award: { status: 'DELIVERING', operationIds: [expect.any(String)] },
+    });
+    await container.provisioner.runOnce(tenantA);
+    const first = await services.findById(tenantA, initial.id);
+    expect(first?.trafficLimitBytes).toBe(3n * gib);
+    expect(first?.expiresAt).toEqual(initial.expiresAt);
+
+    const setPanelStatus = (status: 'ACTIVE' | 'DISABLED') =>
+      container.database.db.execute(sql`
+        UPDATE panels SET status = ${status} WHERE id = ${panelId} AND tenant_id = ${tenantA.tenantId}
+      `);
+    await setPanelStatus('DISABLED');
+    const paused = await container.luckyWheel.select(tenantA, winner, awardId, initial.id);
+    expect(paused).toMatchObject({
+      outcome: 'AWARD',
+      award: { status: 'DELIVERING', serviceId: initial.id, operationIds: [expect.any(String)] },
+    });
+    const pausedAward = await container.luckyWheel.liveAward(tenantA, winner, awardId);
+    await setPanelStatus('ACTIVE');
+    const retryClock = vi.mocked(container.clock.now);
+    retryClock.mockReturnValue(new Date(container.clock.now().getTime() + 6_000));
+    await container.luckyWheel.settleDue(tenantA, 10);
+    const resumed = await container.luckyWheel.liveAward(tenantA, winner, awardId);
+    expect(resumed?.award).toMatchObject({
+      status: 'DELIVERING',
+      serviceId: initial.id,
+      operationIds: [expect.any(String), expect.any(String)],
+    });
+    expect(resumed?.award.operationIds[0]).toBe(pausedAward?.award.operationIds[0]);
+    const timeOperationId = resumed?.award.operationIds[1];
+    if (timeOperationId === undefined) throw new Error('Expected the time operation.');
+    await setPanelStatus('DISABLED');
+    await container.provisioner.runOnce(tenantA);
+    const [held] = (
+      await container.database.db.execute<{
+        state: string;
+        attempts: number;
+        retry_at_ms: number;
+      }>(
+        sql`SELECT state, attempts, EXTRACT(EPOCH FROM next_attempt_at)::float8 * 1000 AS retry_at_ms
+            FROM provisioning_operations
+            WHERE tenant_id = ${tenantA.tenantId} AND id = ${timeOperationId}`,
+      )
+    ).rows;
+    expect(held).toMatchObject({
+      state: 'PLANNED',
+      attempts: 0,
+      retry_at_ms: expect.any(Number),
+    });
+    if (held === undefined) throw new Error('Expected the same operation to be held.');
+    expect(
+      (await container.luckyWheel.liveAward(tenantA, winner, awardId))?.award.operationIds,
+    ).toEqual(resumed?.award.operationIds);
+    await setPanelStatus('ACTIVE');
+    retryClock.mockReturnValue(new Date(held.retry_at_ms + 1));
+    await container.provisioner.runOnce(tenantA);
+    const second = await services.findById(tenantA, initial.id);
+    expect(second?.trafficLimitBytes).toBe(3n * gib);
+    expect(second?.expiresAt?.getTime()).toBe(
+      initial.expiresAt.getTime() + 7 * LUCKY_WHEEL_COOLDOWN_MS,
+    );
+    expect(await container.luckyWheel.select(tenantA, winner, awardId, initial.id)).toMatchObject({
+      outcome: 'AWARD',
+      award: { status: 'DELIVERED' },
+    });
+    expect(panel.users.size).toBe(1);
+
+    await container.cashback.settleDue(tenantA, 10);
+    await container.referralCommissions.settleDue(tenantA, 10);
+    const finance = await container.database.db.execute(sql`
+      SELECT
+        (SELECT count(*)::int FROM wallet_entries WHERE customer_id = ${winner.customerId}) AS wallet,
+        (SELECT count(*)::int FROM payments WHERE customer_id = ${winner.customerId}) AS payments,
+        (SELECT count(*)::int FROM order_reseller_terms WHERE order_id = ${orderId}) AS reseller,
+        (SELECT count(*)::int FROM order_referral_commissions WHERE order_id = ${orderId}) AS referral,
+        (SELECT count(*)::int FROM order_cashback WHERE order_id = ${orderId}) AS cashback
+    `);
+    expect(finance.rows).toEqual([
+      { wallet: 0, payments: 0, reseller: 0, referral: 0, cashback: 0 },
+    ]);
+  }, 120_000);
+});

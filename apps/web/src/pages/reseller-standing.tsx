@@ -63,6 +63,7 @@ const PURCHASE_PURPOSE_LABELS: Readonly<Record<OrderPurpose, WebKey>> = {
   ADD_DEVICES: 'web.purpose_add_devices',
   CHANGE_LOCATION: 'web.purpose_change_location',
   TRIAL: 'web.reseller_purchase_purpose_trial',
+  WHEEL_PRIZE: 'web.reseller_purchase_purpose_wheel_prize',
   CUSTOM_SERVICE: 'web.purpose_custom_service',
 };
 
@@ -91,6 +92,8 @@ const RESULT_TONES: Readonly<Record<AuditResult, Tone>> = {
 const ACTION_LABELS: Readonly<Record<string, WebKey>> = {
   'reseller.register': 'web.history_action_reseller_register',
   'reseller.update': 'web.history_action_reseller_update',
+  'reseller.tier_earned': 'web.history_action_reseller_tier_earned',
+  'reseller.tier_month_evaluated': 'web.history_action_reseller_tier_evaluated',
   'reseller_tier.create': 'web.history_action_tier_create',
   'reseller_tier.update': 'web.history_action_tier_update',
   'reseller_tier.grants': 'web.history_action_tier_grants',
@@ -105,6 +108,8 @@ const ACTION_LABELS: Readonly<Record<string, WebKey>> = {
 /** The fields the reseller and tier writes audit (`serialisableReseller`, `serialisableTier`). */
 const FIELD_LABELS: Readonly<Record<string, WebKey>> = {
   tierId: 'web.reseller_tier',
+  progressionRank: 'web.reseller_tier_progression_rank',
+  rank: 'web.reseller_tier_progression_rank',
   status: 'web.status',
   pricingMode: 'web.reseller_pricing',
   discountPercentage: 'web.reseller_percent',

@@ -55,6 +55,7 @@ export const LOOP_LABELS_FA: Readonly<Record<string, string>> = {
   provisioner: 'ساخت سرویس‌ها',
   'provisioner-cashback': 'اعطای کش‌بک',
   'provisioner-referrals': 'پاداش دعوت دوستان',
+  'provisioner-lucky-wheel': 'تحویل جوایز گردونه',
   'provisioner-service-refunds': 'بازگشت وجه سرویس‌ها',
 };
 

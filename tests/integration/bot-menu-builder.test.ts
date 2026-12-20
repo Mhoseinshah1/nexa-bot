@@ -11,6 +11,7 @@ import {
   CONTROL_ROUTES,
   DEFAULT_EXPLICIT_MAIN_MENU,
   DEFAULT_MAIN_MENU_LAYOUT,
+  MAIN_MENU_BUTTON_IDS,
   PLATFORM_ERROR_CODES,
   SESSION_COOKIE_NAME,
   botMenuBuilderResponseSchema,
@@ -25,6 +26,7 @@ import {
   type ExplicitMainMenu,
   type MainMenuBuilderMutationResponse,
   type MainMenuButtonId,
+  type LegacyMainMenuButtonId,
   type ScopeContext,
   type TemplateKey,
   type TenantContext,
@@ -579,8 +581,8 @@ describe('the button builder (round T, T1)', () => {
     });
 
     it('P-7 never publishes a draft over a legacy write made after the draft was seeded, even after a reload', async () => {
-      const legacy = (button: MainMenuButtonId) => [{ button, enabled: true }];
-      const writeLegacy = (button: MainMenuButtonId, expectedVersion: number | null) =>
+      const legacy = (button: LegacyMainMenuButtonId) => [{ button, enabled: true }];
+      const writeLegacy = (button: LegacyMainMenuButtonId, expectedVersion: number | null) =>
         container.settingsService.set(tenantA, owner, {
           idempotencyKey: key(),
           key: 'bot.main_menu',
@@ -933,7 +935,7 @@ describe('the button builder (round T, T1)', () => {
   describe('H-2 permissions, audit and scope', () => {
     it('lets settings.view read and refuses every write without settings.edit, auditing each denial', async () => {
       const view = await builder().view(tenantA, observer);
-      expect(view.items.map((item) => item.id)).toHaveLength(9);
+      expect(view.items.map((item) => item.id)).toEqual([...MAIN_MENU_BUTTON_IDS]);
       await builder().revisions(tenantA, observer, {});
       // Thunks, run one at a time: the order of the DENIED rows is asserted below.
       const refusals = [

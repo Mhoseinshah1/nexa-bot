@@ -32,6 +32,42 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
   'bot.ping.reply': 'سلام. ربات فعال است. شناسه پیگیری: {correlationId}',
   'bot.unknown_command': '{icon:error} پیام شما شناسایی نشد. لطفاً از دکمه‌های منو استفاده کنید.',
   'bot.callback.stale': '{icon:info} این دکمه دیگر فعال نیست. برای ادامه، دکمهٔ زیر را بزنید.',
+  'bot.wheel.menu':
+    '{icon:account} گردونه شانس\nهر ۲۴ ساعت یک چرخش رایگان. جایزه‌های حجم و زمان به سرویس سازگار نیاز دارند.\n{status}\n{points}',
+  'bot.wheel.test_menu':
+    '{icon:trial} تست ادمین گردونه\nچرخش‌ها رایگان و بدون نوبت روزانه هستند. همهٔ نتایج و تحویل‌ها آزمایشی‌اند.\n{status}',
+  'bot.wheel.odds': 'احتمال واقعی جوایز هر چرخش\n{rows}',
+  'bot.wheel.ready': 'اکنون می‌توانید بچرخانید.',
+  'bot.wheel.wait': 'تا نوبت بعدی {hours} ساعت و {minutes} دقیقه مانده است.',
+  'bot.wheel.disabled':
+    'چرخش در حال حاضر غیرفعال است. از بخش جوایز من می‌توانید نتیجه‌های قبلی را ببینید.',
+  'bot.wheel.unpublished': 'هنوز جدول معتبر جوایز منتشر نشده است.',
+  'bot.wheel.table_changed':
+    'جدول جوایز عوض شد. گردونه را دوباره باز کنید و احتمال‌های جدید را ببینید.',
+  'bot.wheel.points': 'امتیاز باشگاه: {points}',
+  'bot.wheel.spin_button': '🎡 بچرخان',
+  'bot.wheel.test_button': '🧪 تست ادمین',
+  'bot.wheel.odds_button': 'جوایز و احتمال‌های واقعی',
+  'bot.wheel.history_button': 'جوایز من',
+  'bot.wheel.back_button': 'بازگشت به گردونه',
+  'bot.wheel.next_button': 'صفحهٔ بعد',
+  'bot.wheel.previous_button': 'صفحهٔ قبل',
+  'bot.wheel.history': 'جوایز من',
+  'bot.wheel.test_history': '{icon:trial} جوایز آزمایشی',
+  'bot.wheel.empty_history': 'هنوز نتیجه‌ای ثبت نشده است.',
+  'bot.wheel.result': 'نتیجهٔ گردونه: {title}\n{details}\n{status}',
+  'bot.wheel.test_result': '{icon:trial} نتیجهٔ آزمایشی: {title}\n{details}\n{status}',
+  'bot.wheel.no_prize': 'این چرخش جایزه‌ای نداشت.',
+  'bot.wheel.delivered': 'تحویل شد.',
+  'bot.wheel.delivering':
+    'برنده شدید. تحویل در حال انجام است. از جوایز من می‌توانید وضعیت را بررسی کنید.',
+  'bot.wheel.choose_service': 'برنده شدید. سرویس خود را برای دریافت جایزه انتخاب کنید.',
+  'bot.wheel.no_service':
+    'فعلاً سرویس سازگاری ندارید. جایزه در «جوایز من» می‌ماند تا بعداً سرویس انتخاب کنید.',
+  'bot.wheel.needs_attention': 'نتیجه ثبت شد و تحویل نیازمند پیگیری است.',
+  'bot.wheel.ineligible': 'این مقصد در حال حاضر برای این جایزه قابل انتخاب نیست.',
+  'bot.wheel.test_service': 'سرویس آزمایشی',
+  'bot.wheel.plan_details': '{volume} · {days}',
   'error.internal': 'خطایی رخ داد. لطفاً بعداً دوباره تلاش کنید.',
   'error.permission_denied': 'شما به این بخش دسترسی ندارید.',
 
@@ -1768,6 +1804,7 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
   'bot.reminders.unavailable':
     '{icon:info} در حال حاضر امکان قطع یا وصل یادآوری‌های انقضا و حجم در این ربات فعال نیست.\nاطلاع‌رسانی‌های مربوط به پرداخت، سرویس و پشتیبانی شما مثل همیشه ارسال می‌شود.',
   'bot.menu.tickets': '🎫 پشتیبانی / تیکت‌ها',
+  'bot.menu.lucky_wheel': '🎡 گردونه شانس',
   'bot.menu.miniapp_button': '📱 مینی‌اپ',
   'bot.menu.miniapp_open': 'برای باز کردن مینی‌اپ، روی دکمهٔ زیر بزنید.',
   'bot.menu.miniapp_unavailable': 'مینی‌اپ این ربات در دسترس نیست.',
@@ -1867,6 +1904,7 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
     'اگر آیکون‌های سفارشی را می‌بینید، این ربات می‌تواند از ایموجی سفارشی استفاده کند.',
   // --- PR-2: «درخواست نمایندگی» ------------------------------------------------------------
   'bot.menu.reseller_request': '👨‍💻 درخواست نمایندگی',
+  'bot.menu.reseller_panel': '👨‍💻 پنل نمایندگی',
   'bot.reseller_request.intro':
     '👨‍💻 درخواست نمایندگی\n\nبرای نماینده شدن چند سؤال کوتاه را پاسخ بدهید. پاسخ‌های شما همراه درخواست برای مدیریت فرستاده می‌شود و نتیجه همین‌جا به شما اطلاع داده می‌شود.',
   'bot.reseller_request.question':

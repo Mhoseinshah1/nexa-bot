@@ -21,7 +21,7 @@
 
 /** The categories, in the order the screen offers them. */
 export const TEMPLATE_CATEGORIES = [
-  /** Start, the main menu, commands and the bot's general replies. */
+  /** Start, the main menu, commands, the lucky wheel and the bot's general replies. */
   'general',
   /** The catalogue, the order and its pre-invoice, username choice, discount codes. */
   'purchase',
@@ -69,6 +69,7 @@ export const TEMPLATE_CATEGORY_PREFIXES: Readonly<Record<TemplateCategory, reado
     'bot.start.',
     'bot.menu.',
     'bot.command.',
+    'bot.wheel.',
     'bot.help',
     'bot.ping.',
     'bot.appearance.',

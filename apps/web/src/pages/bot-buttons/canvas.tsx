@@ -157,6 +157,9 @@ function ChipFace({ id, context }: { id: MainMenuRowItem; context: ChipContext }
       {config.iconSlot !== null && <IconMark slot={config.iconSlot} />}
       <span className="bb-chip-label">{labelOf(id, item, custom)}</span>
       {isCustomMenuRef(id) && <Badge tone="info">{t('web.bb_custom_badge')}</Badge>}
+      {config.audience === 'ADMINS_ONLY' && (
+        <Badge tone="neutral">{t('web.bb_audience_admins')}</Badge>
+      )}
       {!config.enabled && <Badge tone="neutral">{t('web.bb_state_off')}</Badge>}
       {hidden && <Badge tone="warn">{t('web.bb_hidden_now')}</Badge>}
     </span>

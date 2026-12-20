@@ -431,6 +431,10 @@ export const DATA_EXPORT_DATASETS: readonly ExportDataset[] = [
     excluded: {
       tenant_id: "the tenant itself: every row of the file is this tenant's",
       source_detail: 'internal import provenance (JSON)',
+      tier_assigned_at:
+        'internal cutoff for evaluating months after a manual assignment or reactivation',
+      tier_evaluated_through:
+        'internal worker checkpoint for applying each monthly evaluation once',
     },
   },
   {

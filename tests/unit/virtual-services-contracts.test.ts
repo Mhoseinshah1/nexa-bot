@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { getTableConfig, PgDialect } from 'drizzle-orm/pg-core';
 import { describe, expect, it } from 'vitest';
 import {
@@ -19,6 +20,12 @@ import {
   VIRTUAL_SERVICES_FLAG,
 } from '@nexa/contracts';
 import { orders } from '../../apps/api/src/infrastructure/persistence/schema/orders.js';
+
+function orderCheckSql(name: string): string {
+  const check = getTableConfig(orders).checks.find((candidate) => candidate.name === name);
+  if (check === undefined) throw new Error(`Missing order constraint ${name}`);
+  return new PgDialect().sqlToQuery(check.value).sql;
+}
 
 describe('Virtual Services contracts', () => {
   it('recognizes the digital order on reads without accepting it as a VPN write or operation', () => {
@@ -47,14 +54,28 @@ describe('Virtual Services contracts', () => {
     expect(operationTypeForOrderPurpose('RENEW')).toBe('RENEW');
   });
 
-  it('adds only DIGITAL_PRODUCT to the SQL allowlist and preserves every VPN purpose', () => {
-    const purposeCheck = getTableConfig(orders).checks.find(
-      ({ name }) => name === 'orders_purpose_check',
+  it('preserves the accepted R1 order allowlist and adds WHEEL_PRIZE to the current SQL', () => {
+    const r1 = readFileSync('apps/api/drizzle/0415_r1_digital_products_schema.sql', 'utf8');
+    const original =
+      "purpose IN ('NEW_SERVICE', 'RENEW', 'ADD_TRAFFIC', 'ADD_TIME', 'TRIAL', 'CUSTOM_SERVICE', 'ADD_DEVICES', 'CHANGE_LOCATION', 'DIGITAL_PRODUCT')";
+    expect(r1).toContain(`ADD CONSTRAINT "orders_purpose_check" CHECK (${original}) NOT VALID;`);
+    expect(orderCheckSql('orders_purpose_check')).toBe(
+      original.replace("'TRIAL'", "'TRIAL', 'WHEEL_PRIZE'"),
     );
-    expect(purposeCheck).toBeDefined();
-    if (purposeCheck === undefined) throw new Error('orders_purpose_check missing');
-    expect(new PgDialect().sqlToQuery(purposeCheck.value).sql).toBe(
-      "purpose IN ('NEW_SERVICE', 'RENEW', 'ADD_TRAFFIC', 'ADD_TIME', 'TRIAL', 'CUSTOM_SERVICE', 'ADD_DEVICES', 'CHANGE_LOCATION', 'DIGITAL_PRODUCT')",
+  });
+
+  it('recognizes wheel plan awards as zero-price VPN service creation orders', () => {
+    expect(orderPurposeSchema.parse('WHEEL_PRIZE')).toBe('WHEEL_PRIZE');
+    expect(
+      commercialOrderDomainMatchesPurpose({ businessDomain: 'VPN', purpose: 'WHEEL_PRIZE' }),
+    ).toBe(true);
+    expect(
+      commercialOrderDomainMatchesPurpose({ businessDomain: 'DIGITAL', purpose: 'WHEEL_PRIZE' }),
+    ).toBe(false);
+    expect(orderPurposeCreatesNewService('WHEEL_PRIZE')).toBe(true);
+    expect(orderPurposeTargetsExistingService('WHEEL_PRIZE')).toBe(false);
+    expect(orderCheckSql('orders_wheel_prize_is_free_check')).toBe(
+      "purpose <> 'WHEEL_PRIZE' OR total_amount = 0",
     );
   });
 

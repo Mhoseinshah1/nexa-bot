@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { money, TEMPLATE_KEYS } from '@nexa/contracts';
-import { auditCatalogue, CATALOGUE_FA, createTranslator, formatMoney } from '@nexa/i18n';
+import {
+  auditCatalogue,
+  CATALOGUE_FA,
+  createTranslator,
+  formatMoney,
+  formatRelativePast,
+} from '@nexa/i18n';
 import { WEB_FA } from '../../apps/web/src/i18n/web.fa';
 
 describe('shared catalogue', () => {
@@ -68,6 +74,17 @@ describe('money formatting', () => {
 
   it('formats amounts beyond the safe integer range exactly', () => {
     expect(formatMoney(money(9007199254740993n, 'IRT'))).toBe('9,007,199,254,740,993 تومان');
+  });
+});
+
+describe('last connection age', () => {
+  it('shows just now before one minute and switches at sixty seconds', () => {
+    const connectedAt = new Date('2026-12-20T12:00:00.000Z');
+    expect(formatRelativePast(connectedAt, connectedAt)).toBe('همین الان');
+    expect(formatRelativePast(connectedAt, new Date('2026-12-20T12:00:59.999Z'))).toBe('همین الان');
+    expect(formatRelativePast(connectedAt, new Date('2026-12-20T12:01:00.000Z'))).toBe(
+      '۱ دقیقه پیش',
+    );
   });
 });
 

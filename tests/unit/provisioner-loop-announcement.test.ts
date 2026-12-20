@@ -68,6 +68,16 @@ describe('which results the provisioner loop announces', () => {
     expect(announced, 'announced exactly once, then broke').toEqual(['operation-1']);
   });
 
+  it('continues the same drain after a nonterminal pause on one panel', async () => {
+    const { loop, announced } = loopOver([
+      { kind: 'REFUSED', operationId: 'wheel-grant', reason: 'PANEL_DISABLED', terminal: false },
+      { kind: 'ATTEMPTED', operationId: 'other-panel', outcome: 'SUCCEEDED' },
+      { kind: 'IDLE' },
+    ]);
+    await loop.tick();
+    expect(announced).toEqual(['wheel-grant', 'other-panel']);
+  });
+
   it('announces an attempted operation', async () => {
     const { loop, announced } = loopOver([
       {

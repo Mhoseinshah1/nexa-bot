@@ -92,6 +92,7 @@ const GROUP_TITLE: Readonly<Record<InlineButtonGroup, WebKey>> = {
   CHANNELS: 'web.ib_group_channels',
   TERMS: 'web.ib_group_terms',
   CAPTCHA: 'web.ib_group_captcha',
+  LUCKY_WHEEL: 'web.ib_group_lucky_wheel',
 };
 
 /** The four styles Telegram accepts, by their builder names. */
@@ -267,6 +268,15 @@ export const INLINE_BUTTON_NAME: Readonly<Record<InlineButtonKey, WebKey>> = {
   'captcha.option': 'web.ib_button_captcha_option',
   'captcha.emoji_option': 'web.ib_button_captcha_emoji_option',
   'captcha.refresh': 'web.ib_button_captcha_refresh',
+  'wheel.spin': 'web.ib_button_wheel_spin',
+  'wheel.test': 'web.ib_button_wheel_test',
+  'wheel.odds': 'web.ib_button_wheel_odds',
+  'wheel.history': 'web.ib_button_wheel_history',
+  'wheel.back': 'web.ib_button_wheel_back',
+  'wheel.next': 'web.ib_button_wheel_next',
+  'wheel.previous': 'web.ib_button_wheel_previous',
+  'wheel.award': 'web.ib_button_wheel_award',
+  'wheel.service': 'web.ib_button_wheel_service',
 };
 
 /** The stored value, canonical: only the buttons whose style is not their default. */

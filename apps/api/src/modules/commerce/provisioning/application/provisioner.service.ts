@@ -82,6 +82,7 @@ import { decideOperability } from './panel-operability.js';
 import type { OrderRecord, OrderRepository } from '../../orders/application/ports.js';
 import {
   isFreeTrial,
+  isFreeWheelPrize,
   type UndeliverableOrderRefunder,
 } from '../../orders/application/undeliverable-order-refunder.js';
 import type { PaymentRecord, PaymentRepository } from '../../payments/application/ports.js';
@@ -320,6 +321,11 @@ export const SERVICE_PROVISION_CYCLE_LIMIT = 3;
 
 export interface ProvisionerDeps {
   readonly operations: OperationRepository;
+  readonly isWheelDeliveryOperation?: (
+    scope: TenantContext,
+    operationId: string,
+    tx: TransactionScope,
+  ) => Promise<boolean>;
   readonly services: ServiceRepository;
   readonly purchases: PurchaseSnapshotReader;
   /**
@@ -437,6 +443,7 @@ export const PURCHASED_AS: Readonly<Record<OrderPurpose, OperationType>> = {
   // A trial is a create nobody paid for, and it is given back on the same lane: it
   // stops counting against the customer's limit. `docs/wp6-audit.md` A4.
   TRIAL: 'PROVISION',
+  WHEEL_PRIZE: 'PROVISION',
   // A custom service is a purchase delivered exactly as one (Package D): its cashback and
   // its referral commission are earned when the PROVISION succeeds.
   CUSTOM_SERVICE: 'PROVISION',
@@ -817,6 +824,14 @@ export class ProvisionerService {
         view !== null && this.deps.implementedProviderTypes.includes(view.panel.providerType),
     });
     if (!operable.ok) {
+      if (
+        operable.reason === 'PANEL_DISABLED' &&
+        operation.orderId === null &&
+        isIndependentAddon(operation.type)
+      ) {
+        const held = await this.holdPausedWheelOperation(scope, operation, now);
+        if (held !== null) return held;
+      }
       await this.refuse(scope, operation, service, operable.reason, now);
       return this.refused(operation, operable.reason);
     }
@@ -1104,6 +1119,34 @@ export class ProvisionerService {
       }
       return this.handleUnsentProviderCall(scope, operation, error);
     }
+  }
+
+  private async holdPausedWheelOperation(
+    scope: TenantContext,
+    operation: OperationRecord,
+    now: Date,
+  ): Promise<ExecutionResult | null> {
+    // Nothing reached the provider. Keep the same grant and return the unused attempt.
+    const held = await this.deps.uow.run(scope, async (tx) => {
+      if (!(await this.deps.isWheelDeliveryOperation?.(scope, operation.id, tx))) return null;
+      return this.deps.operations.holdOff(
+        scope,
+        operation.id,
+        new Date(now.getTime() + backoffMs(1)),
+        'PANEL_DISABLED',
+        now,
+        tx,
+        operation,
+        true,
+      );
+    });
+    if (held === null) return null;
+    return held
+      ? this.refusedAndHeld(
+          { ...operation, attempts: Math.max(0, operation.attempts - 1) },
+          'PANEL_DISABLED',
+        )
+      : this.refused(operation, 'LEASE_LOST');
   }
 
   private async checkProviderPreparation(
@@ -4382,10 +4425,11 @@ export class ProvisionerService {
      * refunder's own test, and the refunder declines a null payment for anything else.
      * Every other order keeps the rule below.
      */
-    const payment = isFreeTrial(order)
+    const uncharged = isFreeTrial(order) || isFreeWheelPrize(order);
+    const payment = uncharged
       ? null
       : await this.deps.payments.findConfirmedForOrder(scope, orderId, tx);
-    if (payment === null && !isFreeTrial(order)) return null;
+    if (payment === null && !uncharged) return null;
     return { order, payment };
   }
 

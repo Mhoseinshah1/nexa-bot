@@ -149,6 +149,7 @@ export const ORDER_PURPOSE_LABELS: Readonly<Record<CommercialOrderPurpose, WebKe
   ADD_DEVICES: 'web.purpose_add_devices',
   CHANGE_LOCATION: 'web.purpose_change_location',
   TRIAL: 'web.reseller_purchase_purpose_trial',
+  WHEEL_PRIZE: 'web.reseller_purchase_purpose_wheel_prize',
   CUSTOM_SERVICE: 'web.purpose_custom_service',
   DIGITAL_PRODUCT: 'web.purpose_digital_product',
 };
@@ -163,10 +164,16 @@ export const ORDER_PURPOSE_LABELS: Readonly<Record<CommercialOrderPurpose, WebKe
  * rather than the guard growing an exception that would also let the real mistake back
  * in.
  */
-function StateBadge({ value }: { value: OrderState }) {
+function orderStateLabel(value: OrderState, purpose: CommercialOrderPurpose): WebKey {
+  if (purpose === 'WHEEL_PRIZE' && value === 'PAID') return 'web.order_state_wheel_prize';
+  if (purpose === 'WHEEL_PRIZE' && value === 'REFUNDED') return 'web.order_state_wheel_undelivered';
+  return STATE_LABELS[value];
+}
+
+function StateBadge({ value, purpose }: { value: OrderState; purpose: CommercialOrderPurpose }) {
   return (
     <Badge tone={STATE_TONES[value]} dot>
-      {t(STATE_LABELS[value])}
+      {t(orderStateLabel(value, purpose))}
     </Badge>
   );
 }
@@ -269,7 +276,7 @@ export function OrdersPage({ route, denied }: { route: Route; denied: boolean })
   const exportColumns: readonly ExportColumn<OrderSummaryResponse>[] = [
     { header: t('web.record_code'), value: (row) => row.code ?? '' },
     { header: t('web.order_line'), value: (row) => row.lineTitle },
-    { header: t('web.status'), value: (row) => t(STATE_LABELS[row.state]) },
+    { header: t('web.status'), value: (row) => t(orderStateLabel(row.state, row.purpose)) },
     { header: t('web.order_total'), value: (row) => row.totalAmount },
     { header: t('web.payment_currency'), value: (row) => row.currency },
     { header: t('web.order_customer'), value: (row) => row.customerTelegramUserId ?? '' },
@@ -308,7 +315,11 @@ export function OrdersPage({ route, denied }: { route: Route; denied: boolean })
       header: t('web.record_code'),
       render: (row) => <RecordLink href={recordHref.order(row.id)} id={row.id} code={row.code} />,
     },
-    { key: 'state', header: t('web.status'), render: (row) => <StateBadge value={row.state} /> },
+    {
+      key: 'state',
+      header: t('web.status'),
+      render: (row) => <StateBadge value={row.state} purpose={row.purpose} />,
+    },
     {
       key: 'total',
       header: t('web.order_total'),
@@ -535,7 +546,7 @@ export function OrderDetailPage({
           // («خرید سرویس جدید», …) stays in the order's details card below.
           badge={
             <span className="ca-badges">
-              <StateBadge value={row.state} />
+              <StateBadge value={row.state} purpose={row.purpose} />
             </span>
           }
           meta={
@@ -592,7 +603,7 @@ export function OrderDetailPage({
               </AttentionStrip>
             )}
 
-            {row.state === 'REFUNDED' && (
+            {row.state === 'REFUNDED' && row.purpose !== 'WHEEL_PRIZE' && (
               /*
                * The other terminal outcome, said out loud: the money went back, and the
                * banner points at the two places the exact figure is recorded.

@@ -10,6 +10,11 @@ import type {
 } from '@nexa/contracts';
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 
+export type CommercialKind = Exclude<
+  OrderPurpose,
+  'NEW_SERVICE' | 'TRIAL' | 'WHEEL_PRIZE' | 'CUSTOM_SERVICE'
+>;
+
 /**
  * One commercial action, as the application layer sees it.
  *
@@ -28,7 +33,7 @@ export interface CommercialActionRecord {
   readonly customerId: UserId;
   readonly serviceId: string;
   readonly orderId: OrderId;
-  readonly kind: Exclude<OrderPurpose, 'NEW_SERVICE' | 'TRIAL' | 'CUSTOM_SERVICE'>;
+  readonly kind: CommercialKind;
   /** A renewal names the product it was quoted from; a quantity purchase the add-on. */
   readonly productId: ProductId | null;
   readonly addonId: ServiceAddonId | null;
@@ -51,7 +56,7 @@ export interface CommercialActionDraft {
   readonly customerId: UserId;
   readonly serviceId: string;
   readonly orderId: OrderId;
-  readonly kind: Exclude<OrderPurpose, 'NEW_SERVICE' | 'TRIAL' | 'CUSTOM_SERVICE'>;
+  readonly kind: CommercialKind;
   readonly productId: ProductId | null;
   readonly addonId: ServiceAddonId | null;
   readonly purchasedTrafficBytes: bigint;

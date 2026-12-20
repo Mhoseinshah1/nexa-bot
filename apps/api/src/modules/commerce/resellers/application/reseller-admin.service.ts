@@ -1024,8 +1024,7 @@ export class ResellerAdminService {
   // -- Round N: plan controls and the monthly minimum --------------------------------------
 
   /**
-   * A tier's monthly minimum (R2). Null or a zero amount: none. Tracking only — nothing this
-   * writes, or that reads it, charges, debits, settles, demotes or blocks anybody.
+   * A tier's monthly minimum and optional rank for automatic monthly progression.
    */
   async setTierMinimum(
     scope: TenantContext,
@@ -1034,11 +1033,16 @@ export class ResellerAdminService {
       readonly idempotencyKey: string;
       readonly tierId: string;
       readonly minimum: Money | null;
+      readonly progressionRank?: number | null;
     },
   ): Promise<ResellerTierListing> {
     const tierId = this.id(input.tierId, 'tier');
     const minimum = normaliseMinimum(input.minimum, 'TIER');
-    const requestHash = hashRequest({ tierId, minimum: serialisableMoney(minimum) });
+    const requestHash = hashRequest({
+      tierId,
+      minimum: serialisableMoney(minimum),
+      ...(input.progressionRank === undefined ? {} : { progressionRank: input.progressionRank }),
+    });
     const denial = {
       action: 'reseller_tier.monthly_minimum',
       entityType: 'ResellerTier',
@@ -1060,7 +1064,36 @@ export class ResellerAdminService {
         await this.assertScopeActive(scope, tx);
         const before = await this.deps.resellers.lockTier(scope, tierId, tx);
         if (before === null) throw tierNotFound();
-        const after = await this.deps.resellers.setTierMinimum(scope, tierId, minimum, now, tx);
+        const oldRank = before.progressionRank ?? null;
+        const rank = input.progressionRank === undefined ? oldRank : input.progressionRank;
+        if (
+          rank !== null &&
+          (!Number.isInteger(rank) || rank < 1 || rank > 100 || minimum === null)
+        ) {
+          throw errors.validation(
+            COMMERCE_ERROR_CODES.COMMERCE_REQUEST_INVALID,
+            'A ranked tier requires a positive monthly minimum and a rank from 1 to 100.',
+          );
+        }
+        const policyChanged =
+          oldRank !== rank ||
+          (rank !== null &&
+            (before.monthlyMinimum?.amountMinor !== minimum?.amountMinor ||
+              before.monthlyMinimum?.currency !== minimum?.currency));
+        const after = await this.deps.resellers.setTierMinimum(
+          scope,
+          tierId,
+          minimum,
+          now,
+          tx,
+          policyChanged ? { rank } : undefined,
+        );
+        if (after === 'RANK_TAKEN') {
+          throw errors.conflict(
+            COMMERCE_ERROR_CODES.COMMERCE_REQUEST_INVALID,
+            'Another tier already has this rank.',
+          );
+        }
         if (after === null) throw tierNotFound();
         await this.deps.audit.record(
           scope,
@@ -1069,8 +1102,14 @@ export class ResellerAdminService {
             action: 'reseller_tier.monthly_minimum',
             entityType: 'ResellerTier',
             entityId: tierId,
-            before: { monthlyMinimum: serialisableMoney(before.monthlyMinimum) },
-            after: { monthlyMinimum: serialisableMoney(after.monthlyMinimum) },
+            before: {
+              monthlyMinimum: serialisableMoney(before.monthlyMinimum),
+              progressionRank: oldRank,
+            },
+            after: {
+              monthlyMinimum: serialisableMoney(after.monthlyMinimum),
+              progressionRank: rank,
+            },
             result: 'SUCCESS',
           },
           tx,

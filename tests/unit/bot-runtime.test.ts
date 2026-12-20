@@ -279,6 +279,7 @@ describe('a Telegram turn, decided before any I/O', () => {
       'bot.menu.apps',
       'bot.menu.tickets',
       'bot.menu.reseller_request',
+      'bot.menu.lucky_wheel',
     ]);
     // The referral button names its flag; the trial button (F5) waits for a panel offering
     // a trial and names no flag; every other button is always drawn.
@@ -307,6 +308,13 @@ describe('a Telegram turn, decided before any I/O', () => {
       callbackQueryId: null,
     });
     expect(intentOf({ message: { text: '/catalog@nexa_bot' } }).intent).toBe('CATALOG');
+  });
+
+  it('routes both the official wheel button and the wheel command to the same intent', () => {
+    const label = CATALOGUE_FA['bot.menu.lucky_wheel'];
+    const command = intentOf({ message: { text: '/wheel' } });
+    expect(command.intent).toBe('LUCKY_WHEEL');
+    expect(intentOf({ message: { text: label } }, new Map([[label, '/wheel']]))).toEqual(command);
   });
 
   it('reads a tapped button, and VALIDATES the id it carries', () => {
@@ -1447,6 +1455,36 @@ describe('profile metadata, normalised before it is ever stored', () => {
       'bot.wallet.topup_none_available',
       'bot.wallet.topup_refused',
       'bot.wallet.topup_unavailable',
+      'bot.wheel.back_button',
+      'bot.wheel.choose_service',
+      'bot.wheel.delivered',
+      'bot.wheel.delivering',
+      'bot.wheel.disabled',
+      'bot.wheel.empty_history',
+      'bot.wheel.history',
+      'bot.wheel.history_button',
+      'bot.wheel.ineligible',
+      'bot.wheel.menu',
+      'bot.wheel.needs_attention',
+      'bot.wheel.next_button',
+      'bot.wheel.no_prize',
+      'bot.wheel.no_service',
+      'bot.wheel.odds',
+      'bot.wheel.odds_button',
+      'bot.wheel.plan_details',
+      'bot.wheel.points',
+      'bot.wheel.previous_button',
+      'bot.wheel.ready',
+      'bot.wheel.result',
+      'bot.wheel.spin_button',
+      'bot.wheel.table_changed',
+      'bot.wheel.test_button',
+      'bot.wheel.test_history',
+      'bot.wheel.test_menu',
+      'bot.wheel.test_result',
+      'bot.wheel.test_service',
+      'bot.wheel.unpublished',
+      'bot.wheel.wait',
     ]);
 
     /*
@@ -2473,6 +2511,7 @@ describe('what follows a settlement', () => {
      * for one fact.
      */
     expect(followUpForSettlement('TRIAL')).toEqual({});
+    expect(followUpForSettlement('WHEEL_PRIZE')).toEqual({});
   });
 
   it('covers every purpose the contract declares', () => {
@@ -2480,9 +2519,15 @@ describe('what follows a settlement', () => {
      * The three cases above between them must exhaust `ORDER_PURPOSES`. Without this a
      * purpose added to the contract would be silently untested by all of them.
      */
-    expect([...COMMERCIAL_ORDER_PURPOSES, 'NEW_SERVICE', 'TRIAL', 'CUSTOM_SERVICE'].sort()).toEqual(
-      [...ORDER_PURPOSES].sort(),
-    );
+    expect(
+      [
+        ...COMMERCIAL_ORDER_PURPOSES,
+        'NEW_SERVICE',
+        'TRIAL',
+        'WHEEL_PRIZE',
+        'CUSTOM_SERVICE',
+      ].sort(),
+    ).toEqual([...ORDER_PURPOSES].sort());
   });
 });
 
