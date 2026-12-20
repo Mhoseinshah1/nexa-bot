@@ -198,10 +198,28 @@ describe('live wheel fulfillment against PostgreSQL and a simulated VPN panel', 
     expect(first?.trafficLimitBytes).toBe(3n * gib);
     expect(first?.expiresAt).toEqual(initial.expiresAt);
 
-    expect(await container.luckyWheel.select(tenantA, winner, awardId, initial.id)).toMatchObject({
+    const setPanelStatus = (status: 'ACTIVE' | 'DISABLED') =>
+      container.database.db.execute(sql`
+        UPDATE panels SET status = ${status} WHERE id = ${panelId} AND tenant_id = ${tenantA.tenantId}
+      `);
+    await setPanelStatus('DISABLED');
+    const paused = await container.luckyWheel.select(tenantA, winner, awardId, initial.id);
+    expect(paused).toMatchObject({
       outcome: 'AWARD',
-      award: { status: 'DELIVERING', operationIds: [expect.any(String), expect.any(String)] },
+      award: { status: 'DELIVERING', serviceId: initial.id, operationIds: [expect.any(String)] },
     });
+    const pausedAward = await container.luckyWheel.liveAward(tenantA, winner, awardId);
+    await setPanelStatus('ACTIVE');
+    const retryClock = vi.mocked(container.clock.now);
+    retryClock.mockReturnValue(new Date(container.clock.now().getTime() + 6_000));
+    await container.luckyWheel.settleDue(tenantA, 10);
+    const resumed = await container.luckyWheel.liveAward(tenantA, winner, awardId);
+    expect(resumed?.award).toMatchObject({
+      status: 'DELIVERING',
+      serviceId: initial.id,
+      operationIds: [expect.any(String), expect.any(String)],
+    });
+    expect(resumed?.award.operationIds[0]).toBe(pausedAward?.award.operationIds[0]);
     await container.provisioner.runOnce(tenantA);
     const second = await services.findById(tenantA, initial.id);
     expect(second?.trafficLimitBytes).toBe(3n * gib);

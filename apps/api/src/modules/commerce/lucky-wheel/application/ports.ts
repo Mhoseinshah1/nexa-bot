@@ -121,6 +121,11 @@ export interface WheelStore {
     tx?: TransactionScope,
   ): Promise<boolean>;
   allocated(scope: TenantContext, prizeId: string, tx: TransactionScope): Promise<number>;
+  hasWalletDueOutside(
+    scope: TenantContext,
+    currency: string,
+    tx: TransactionScope,
+  ): Promise<boolean>;
   insertLive(scope: TenantContext, award: LiveWheelAward, tx: TransactionScope): Promise<void>;
   updateLive(
     scope: TenantContext,

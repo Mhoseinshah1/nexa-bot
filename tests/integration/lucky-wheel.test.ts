@@ -213,17 +213,25 @@ describe('wheel setup, isolation and replay', () => {
     expect(first.award.status).toBe('DELIVERED');
     expect(duplicate.award.status).toBe('DELIVERED');
     const clockStub = vi.spyOn(clock, 'now');
+    const waitingToken = ids.uuid();
     try {
       clockStub.mockReturnValue(
         new Date(first.award.createdAt.getTime() + LUCKY_WHEEL_COOLDOWN_MS - 1),
       );
-      expect(await wheel.spin(tenantA, input, version, ids.uuid())).toMatchObject({
+      expect(await wheel.spin(tenantA, input, version, waitingToken)).toMatchObject({
         outcome: 'WAIT',
         award: { id: first.award.id },
       });
       clockStub.mockReturnValue(
         new Date(first.award.createdAt.getTime() + LUCKY_WHEEL_COOLDOWN_MS),
       );
+      expect(await wheel.spin(tenantA, input, version, waitingToken)).toMatchObject({
+        outcome: 'WAIT',
+        award: { id: first.award.id },
+      });
+      expect(await wheel.spin(tenantA, input, version + 1, waitingToken)).toEqual({
+        outcome: 'TABLE_CHANGED',
+      });
       expect(await wheel.spin(tenantA, input, version, ids.uuid())).toMatchObject({
         outcome: 'AWARD',
       });
@@ -231,6 +239,84 @@ describe('wheel setup, isolation and replay', () => {
     } finally {
       clockStub.mockRestore();
     }
+  });
+
+  it('protects wallet prizes from a currency change until the wheel stops and its award is delivered', async () => {
+    const { luckyWheel, luckyWheelAdmin, settingsService, settingsResolver, ids, database } =
+      ctx.container;
+    const prize: LuckyWheelPrize = {
+      id: ids.uuid(),
+      title: 'اعتبار آزمایشی',
+      enabled: true,
+      chanceBps: 10000,
+      kind: 'WALLET',
+      amountMinor: '25000',
+      currency: 'IRT',
+    };
+    const version = await publish(prize, 'ALL', true);
+    const input = await customer(ordinary);
+    const key = 'sales.currency';
+    const currencySetting = await settingsResolver.resolve(tenantA, key);
+    expect(currencySetting.value).toBe('IRT');
+    const changeCurrency = () =>
+      settingsService.set(tenantA, owner, {
+        key,
+        value: 'IRR',
+        expectedVersion: currencySetting.version,
+        idempotencyKey: ids.uuid(),
+      });
+    await expect(changeCurrency()).rejects.toThrow('published wallet prizes');
+
+    await database.db.execute(sql`
+      CREATE FUNCTION wheel_test_refuse_credit() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF NEW.reason = 'LUCK_WHEEL_WIN' THEN RAISE EXCEPTION 'test credit interruption'; END IF;
+        RETURN NEW;
+      END $$`);
+    await database.db.execute(sql`
+      CREATE TRIGGER wheel_test_refuse_credit BEFORE INSERT ON wallet_entries
+      FOR EACH ROW EXECUTE FUNCTION wheel_test_refuse_credit()`);
+    const token = ids.uuid();
+    const setEnabled = async (enabled: boolean) => {
+      const current = await luckyWheelAdmin.read(tenantA, owner);
+      return luckyWheelAdmin.update(tenantA, owner, {
+        ...settings,
+        audience: 'ALL',
+        draft: [prize],
+        enabled,
+        version: current.version,
+        idempotencyKey: ids.uuid(),
+      });
+    };
+    try {
+      expect(await luckyWheel.spin(tenantA, input, version, token)).toMatchObject({
+        outcome: 'AWARD',
+        award: { status: 'DELIVERING' },
+      });
+      await setEnabled(false);
+      await expect(changeCurrency()).rejects.toThrow('outstanding wheel wallet prizes');
+    } finally {
+      await database.db.execute(sql`DROP TRIGGER wheel_test_refuse_credit ON wallet_entries`);
+      await database.db.execute(sql`DROP FUNCTION wheel_test_refuse_credit()`);
+    }
+
+    expect(await luckyWheel.spin(tenantA, input, version, token)).toMatchObject({
+      outcome: 'AWARD',
+      award: { status: 'DELIVERED' },
+    });
+    const [activation, change] = await Promise.allSettled([setEnabled(true), changeCurrency()]);
+    if (activation.status === 'fulfilled') {
+      expect(change.status).toBe('rejected');
+      await setEnabled(false);
+      await changeCurrency();
+    } else {
+      expect(change.status).toBe('fulfilled');
+    }
+    await expect(setEnabled(true)).rejects.toThrow('Wallet prize currency must match');
+    const credits = await database.db.execute(sql`
+      SELECT currency, amount::text FROM wallet_entries WHERE reason = 'LUCK_WHEEL_WIN'
+    `);
+    expect(credits.rows).toEqual([{ currency: 'IRT', amount: '25000' }]);
   });
 
   it('keeps the previous table when publication fails and lets the owner stop live spins', async () => {

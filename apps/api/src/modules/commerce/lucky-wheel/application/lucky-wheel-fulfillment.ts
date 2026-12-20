@@ -341,7 +341,11 @@ export class LuckyWheelFulfillment implements WheelFulfillment {
     if (planned.outcome === 'PLANNED') {
       return progress('DELIVERING', [...operationIds, planned.operation.id]);
     }
-    if (planned.reason === 'ACTION_IN_PROGRESS') {
+    if (
+      planned.reason === 'ACTION_IN_PROGRESS' ||
+      (operationIds.length > 0 &&
+        ['PANEL_DISABLED', 'REFUND_REQUESTED', 'TERMINATION_PENDING'].includes(planned.reason))
+    ) {
       return progress('DELIVERING', operationIds, planned.reason);
     }
     return progress(

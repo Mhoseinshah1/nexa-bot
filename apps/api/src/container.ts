@@ -1,5 +1,6 @@
 import { randomInt } from 'node:crypto';
 import { LuckyWheelAdminService } from './modules/commerce/lucky-wheel/application/lucky-wheel-admin.service.js';
+import { LuckyWheelCurrencyGuard } from './modules/commerce/lucky-wheel/application/lucky-wheel-currency.guard.js';
 import { LuckyWheelService } from './modules/commerce/lucky-wheel/application/lucky-wheel.service.js';
 import { LuckyWheelFulfillment } from './modules/commerce/lucky-wheel/application/lucky-wheel-fulfillment.js';
 import { DrizzleLuckyWheelStore } from './modules/commerce/lucky-wheel/infrastructure/drizzle-lucky-wheel.store.js';
@@ -5554,6 +5555,7 @@ export function createContainer(
     config.PANEL_MONITOR_TICK_MS,
   );
 
+  const wheelStore = new DrizzleLuckyWheelStore(database.db);
   const settingsService = new SettingsService(
     guard,
     uow,
@@ -5580,6 +5582,7 @@ export function createContainer(
      */
     [
       new SalesCurrencyChangeGuard(refundRepository),
+      new LuckyWheelCurrencyGuard(wheelStore),
       // Spec §8: the Stars pricing mode is retired (every change refused), and the ratio
       // cannot be cleared while the Stars route is switched on.
       new StarsPricingModeGuard(),
@@ -8317,7 +8320,6 @@ export function createContainer(
 
   const panelExchangeAllowanceMs =
     config.PANEL_HTTP_TIMEOUT_MS * (1 + PANEL_HTTP_RETRIES) * MAX_REQUESTS_PER_PROBE;
-  const wheelStore = new DrizzleLuckyWheelStore(database.db);
   const wheelFulfillment = new LuckyWheelFulfillment({
     clock,
     ids,
@@ -8336,6 +8338,7 @@ export function createContainer(
   });
   const luckyWheel = new LuckyWheelService({
     store: wheelStore,
+    idempotency,
     uow,
     guard,
     admins: telegramAdmins,

@@ -7,6 +7,7 @@ import {
   type ActorContext,
   type IdempotencyStore,
   type LuckyWheelConfig,
+  type LuckyWheelPrize,
   type SalesCurrencyCode,
   type TenantContext,
 } from '@nexa/contracts';
@@ -22,6 +23,7 @@ import type { ScopeActivityReader } from '../../../platform/system/application/r
 import type { OutboxWriter } from '../../../platform/eventing/infrastructure/outbox-writer.js';
 import type { WheelConfigRecord, WheelFulfillment, WheelStore } from './ports.js';
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
+import { SALES_CURRENCY_KEY } from '../../payments/application/sales-currency-change.guard.js';
 
 export const DEFAULT_WHEEL: WheelConfigRecord = {
   draft: [],
@@ -67,13 +69,14 @@ export class LuckyWheelAdminService {
       idempotencyKey,
       hashRequest({ version, ...draft }),
       false,
-      async (before) => {
+      async (before, tx) => {
         if (draft.enabled && before.publishedVersion === null) {
           throw errors.validation(
             CONTROL_ERROR_CODES.INVALID_VALUE,
             'Publish a prize table before enabling the wheel.',
           );
         }
+        if (draft.enabled) await this.checkWalletCurrency(scope, before.published, tx);
         return { ...before, ...draft, version: before.version + 1 };
       },
     );
@@ -96,20 +99,7 @@ export class LuckyWheelAdminService {
             'Published prize chances must sum to 100.00%, with a positive chance for each participating row.',
           );
         }
-        const salesCurrency = await this.deps.settings.valueOf<SalesCurrencyCode>(
-          scope,
-          'sales.currency',
-          tx,
-        );
-        for (const prize of published) {
-          if (prize.kind === 'WALLET' && prize.currency !== salesCurrency) {
-            throw errors.validation(
-              CONTROL_ERROR_CODES.INVALID_VALUE,
-              'Wallet prize currency must match the store currency.',
-              { prizeId: prize.id },
-            );
-          }
-        }
+        await this.checkWalletCurrency(scope, published, tx);
         const publishedPlans: WheelConfigRecord['publishedPlans'] = {};
         for (const prize of published) {
           if (!isPlanPrize(prize)) continue;
@@ -133,6 +123,28 @@ export class LuckyWheelAdminService {
         };
       },
     );
+  }
+
+  private async checkWalletCurrency(
+    scope: TenantContext,
+    prizes: readonly LuckyWheelPrize[],
+    tx: TransactionScope,
+  ) {
+    const salesCurrency = await this.deps.settings.valueOf<SalesCurrencyCode>(
+      scope,
+      SALES_CURRENCY_KEY,
+      tx,
+    );
+    const incompatible = prizes.find(
+      (prize) => prize.kind === 'WALLET' && prize.currency !== salesCurrency,
+    );
+    if (incompatible !== undefined) {
+      throw errors.validation(
+        CONTROL_ERROR_CODES.INVALID_VALUE,
+        'Wallet prize currency must match the store currency.',
+        { prizeId: incompatible.id },
+      );
+    }
   }
 
   private mutate(

@@ -174,6 +174,22 @@ export class DrizzleLuckyWheelStore implements WheelStore {
     return row?.total ?? 0;
   }
 
+  async hasWalletDueOutside(scope: TenantContext, currency: string, tx: TransactionScope) {
+    const [row] = await tx.tx
+      .select({ id: luckyWheelAwards.id })
+      .from(luckyWheelAwards)
+      .where(
+        and(
+          eq(luckyWheelAwards.tenantId, requireTenantId(scope)),
+          eq(luckyWheelAwards.status, 'DELIVERING'),
+          sql`${luckyWheelAwards.prize}->>'kind' = 'WALLET'`,
+          sql`${luckyWheelAwards.prize}->>'currency' <> ${currency}`,
+        ),
+      )
+      .limit(1);
+    return row !== undefined;
+  }
+
   async insertLive(scope: TenantContext, award: LiveWheelAward, tx: TransactionScope) {
     await tx.tx.insert(luckyWheelAwards).values({
       ...award,
