@@ -1,3 +1,4 @@
+import { DIGITAL_CATALOG_PAGES } from './pages/digital-catalog/paths';
 import type { PermissionKey } from '@nexa/contracts';
 import type { WebKey } from './i18n/web.fa';
 import type { IconName } from './ui/icons';
@@ -178,30 +179,6 @@ export const NAV: readonly NavEntry[] = [
     group: 'web.navgroup_finance',
   },
   {
-    id: 'digital-payment-settings',
-    path: '/virtual-services/payment-settings',
-    label: 'web.digital_payment_settings',
-    icon: 'wallet',
-    permission: 'digital.payment_settings.view',
-    group: 'web.navgroup_virtual_services',
-  },
-  {
-    id: 'digital-payments',
-    path: '/virtual-services/payments',
-    label: 'web.digital_payments',
-    icon: 'payments',
-    permission: 'digital.payments.view',
-    group: 'web.navgroup_virtual_services',
-  },
-  {
-    id: 'digital-payment-receipts',
-    path: '/virtual-services/payment-receipts',
-    label: 'web.digital_receipts',
-    icon: 'orders',
-    permission: 'digital.receipts.view',
-    group: 'web.navgroup_virtual_services',
-  },
-  {
     /*
      * WP-A7: the support ticket inbox. `tickets.view`, and only that — every write on the
      * page (reply, assign, status, categories) opens from a row the view key lists.
@@ -295,6 +272,14 @@ export const NAV: readonly NavEntry[] = [
     permission: 'support_ai.configure',
     group: 'web.navgroup_support_ai',
   },
+  ...DIGITAL_CATALOG_PAGES.map((page) => ({
+    id: `virtual-services-${page.resource}`,
+    path: page.path,
+    label: page.label,
+    icon: 'products' as const,
+    permission: 'digital.catalog.view' as const,
+    group: 'web.navgroup_virtual_services' as const,
+  })),
   {
     id: 'products',
     path: '/products',
@@ -431,6 +416,38 @@ export const NAV: readonly NavEntry[] = [
      */
     permission: 'referrals.view',
     group: 'web.navgroup_marketing',
+  },
+  {
+    id: 'digital-inventory',
+    path: '/virtual-services/inventory',
+    label: 'web.nav_digital_inventory',
+    icon: 'archive',
+    permission: 'digital.inventory.view',
+    group: 'web.navgroup_virtual_services',
+  },
+  {
+    id: 'digital-payment-settings',
+    path: '/virtual-services/payment-settings',
+    label: 'web.digital_payment_settings',
+    icon: 'wallet',
+    permission: 'digital.payment_settings.view',
+    group: 'web.navgroup_virtual_services',
+  },
+  {
+    id: 'digital-payments',
+    path: '/virtual-services/payments',
+    label: 'web.digital_payments',
+    icon: 'payments',
+    permission: 'digital.payments.view',
+    group: 'web.navgroup_virtual_services',
+  },
+  {
+    id: 'digital-payment-receipts',
+    path: '/virtual-services/payment-receipts',
+    label: 'web.digital_receipts',
+    icon: 'orders',
+    permission: 'digital.receipts.view',
+    group: 'web.navgroup_virtual_services',
   },
   {
     id: 'gift-cards',

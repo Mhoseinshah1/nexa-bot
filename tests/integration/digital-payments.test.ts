@@ -253,7 +253,7 @@ describe('virtual services payment admin', () => {
     const migration = readFileSync(
       fileURLToPath(
         new URL(
-          '../../apps/api/drizzle/0417_r1_digital_payment_permission_grant.sql',
+          '../../apps/api/drizzle/0421_r1_digital_payment_permission_grant.sql',
           import.meta.url,
         ),
       ),

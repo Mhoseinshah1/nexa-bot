@@ -310,6 +310,8 @@ export const PERMISSIONS = [
   // Catalog
   p('catalog.view', 'View products and categories', 'LOW'),
   p('catalog.edit', 'Create or edit products and categories'),
+  p('digital.catalog.view', 'View the digital catalogue and forms', 'LOW'),
+  p('digital.catalog.edit', 'Edit the digital catalogue and forms'),
   p('catalog.pricing.edit', 'Edit pricing rules', 'HIGH'),
   p('catalog.discounts.edit', 'Create or edit discount codes', 'HIGH'),
 
@@ -515,6 +517,10 @@ export const PERMISSIONS = [
    */
   p('campaigns.view', 'View campaigns, their preview and their results', 'LOW'),
   p('campaigns.manage', 'Create, schedule, pause, resume or cancel a campaign', 'HIGH'),
+
+  // Inventory counts are a tenant's commercial data. Intake adds custody over redeemable stock.
+  p('digital.inventory.view', 'View digital inventory stock counts', 'MEDIUM'),
+  p('digital.inventory.ingest', 'Preview and intake digital inventory stock', 'HIGH'),
 
   /*
    * R10 D4, gift cards (wallet top-up codes). Four keys, because the blast radii differ:
@@ -785,8 +791,7 @@ export interface RoleSeed {
 }
 
 const ALL: readonly PermissionKey[] = PERMISSION_KEYS;
-// The legacy observer can observe the existing VPN/installation surface. Digital authority is
-// explicitly delegated through roles, so adding a LOW digital key never expands that preset.
+// Virtual Services permissions must be assigned explicitly outside the owner role.
 const READ_ONLY: readonly PermissionKey[] = PERMISSIONS.filter(
   (d) => d.riskLevel === 'LOW' && d.resource !== 'digital',
 ).map((d) => d.key);
@@ -1126,6 +1131,7 @@ export interface PermissionOverride {
  * the read is genuinely unusable rather than merely unusual.
  */
 export const PERMISSION_REQUIRES: Readonly<Partial<Record<PermissionKey, PermissionKey>>> = {
+  'digital.catalog.edit': 'digital.catalog.view',
   'digital.payment_settings.edit': 'digital.payment_settings.view',
   /*
    * Approving or rejecting a receipt is a decision made ON a payment, and the
@@ -1233,6 +1239,7 @@ export const PERMISSION_REQUIRES: Readonly<Partial<Record<PermissionKey, Permiss
    * R10 D4. Every gift-card command is taken FROM the batch list, which `gift_cards.view`
    * reads, and answers with the batch as it now stands.
    */
+  'digital.inventory.ingest': 'digital.inventory.view',
   'gift_cards.create': 'gift_cards.view',
   'gift_cards.export': 'gift_cards.view',
   'gift_cards.disable': 'gift_cards.view',

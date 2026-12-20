@@ -72,6 +72,15 @@ describe('permission catalog', () => {
     expect(PERMISSION_REQUIRES['users.trial.edit']).toBe('users.view');
   });
 
+  it('keeps new catalog grants explicit and requires view for edit', () => {
+    const holders = ROLE_SEEDS.filter((role) => role.permissions.includes('digital.catalog.view'));
+    expect(holders.map((role) => role.key)).toEqual(['owner']);
+    expect(PERMISSION_REQUIRES['digital.catalog.edit']).toBe('digital.catalog.view');
+    expect(
+      resolveEffectivePermissions(['digital.catalog.edit'], [], NOW).has('digital.catalog.edit'),
+    ).toBe(false);
+  });
+
   it('gives the observer role read-only permissions only', () => {
     const observer = ROLE_SEEDS.find((r) => r.key === 'observer');
     expect(observer).toBeDefined();

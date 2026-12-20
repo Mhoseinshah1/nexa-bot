@@ -80,6 +80,7 @@ import {
   BulkOperationNewPage,
   BulkOperationsPage,
 } from './pages/bulk-operations';
+import { DIGITAL_CATALOG_PAGES, DigitalCatalogPage } from './pages/digital-catalog';
 import { ProductDetailPage, ProductsPage } from './pages/products';
 import { ProductCategoriesPage } from './pages/product-categories';
 import { ExtraPackagesPage } from './pages/extra-packages';
@@ -92,6 +93,7 @@ import { DiscountsPage } from './pages/discounts';
 import { CampaignDetailPage, CampaignNewPage, CampaignsPage } from './pages/campaigns';
 import { CustomServicePage } from './pages/custom-service';
 import { ReferralsPage } from './pages/referrals';
+import { DigitalInventoryPage } from './pages/digital-inventory';
 import { GiftCardsPage } from './pages/gift-cards';
 import { ReportsPage } from './pages/business';
 import { isSuperAdmin, mayExportReports } from './report-view';
@@ -200,6 +202,7 @@ export const ROUTE_PATTERNS: readonly string[] = [
   '/users',
   '/users/:id',
   '/trials',
+  ...DIGITAL_CATALOG_PAGES.map((page) => page.path),
   '/products',
   '/products/:id',
   '/product-categories',
@@ -250,6 +253,7 @@ export const ROUTE_PATTERNS: readonly string[] = [
   '/custom-service',
   '/referrals',
   '/gift-cards',
+  '/virtual-services/inventory',
   '/resellers',
   '/reseller-tiers',
   '/reseller-plans',
@@ -413,6 +417,28 @@ export function resolve(
       ),
       crumbs: [{ label: t('web.trials_title') }],
       title: t('web.trials_title'),
+    };
+  }
+
+  if (
+    route.path === '/virtual-services/categories' ||
+    route.path === '/virtual-services/products' ||
+    route.path === '/virtual-services/forms'
+  ) {
+    const digitalCatalogPage = DIGITAL_CATALOG_PAGES.find((page) => page.path === route.path)!;
+    const title = t(digitalCatalogPage.label);
+    return {
+      element: (
+        <DigitalCatalogPage
+          key={digitalCatalogPage.path}
+          resource={digitalCatalogPage.resource}
+          title={title}
+          mayEdit={may('digital.catalog.edit')}
+          denied={!may('digital.catalog.view')}
+        />
+      ),
+      crumbs: [{ label: title }],
+      title,
     };
   }
 
@@ -1042,6 +1068,18 @@ export function resolve(
     };
   }
 
+  if (route.path === '/virtual-services/inventory') {
+    return {
+      element: (
+        <DigitalInventoryPage
+          denied={!may('digital.inventory.view')}
+          mayIngest={may('digital.inventory.ingest')}
+        />
+      ),
+      crumbs: [{ label: t('web.digital_inventory_title') }],
+      title: t('web.digital_inventory_title'),
+    };
+  }
   if (route.path === '/gift-cards') {
     return {
       element: (

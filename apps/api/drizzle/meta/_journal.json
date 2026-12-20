@@ -2924,8 +2924,36 @@
     {
       "idx": 417,
       "version": "7",
-      "when": 1797713180006,
-      "tag": "0417_r1_digital_payment_permission_grant",
+      "when": 1797713189357,
+      "tag": "0417_r1_digital_catalog_permissions",
+      "breakpoints": true
+    },
+    {
+      "idx": 418,
+      "version": "7",
+      "when": 1797718439478,
+      "tag": "0418_r1_inventory_entitlements",
+      "breakpoints": true
+    },
+    {
+      "idx": 419,
+      "version": "7",
+      "when": 1797718439697,
+      "tag": "0419_digital_inventory_owner_permissions",
+      "breakpoints": true
+    },
+    {
+      "idx": 420,
+      "version": "7",
+      "when": 1797718458646,
+      "tag": "0420_r1_inventory_custody_policy",
+      "breakpoints": true
+    },
+    {
+      "idx": 421,
+      "version": "7",
+      "when": 1797743502467,
+      "tag": "0421_r1_digital_payment_permission_grant",
       "breakpoints": true
     }
   ]

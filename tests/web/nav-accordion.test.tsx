@@ -57,6 +57,14 @@ const BEFORE: readonly [
   // Phase 6B PR-3: «خروجی داده», a hosted bot's owner taking a plain copy of their data.
   ['data-export', '/data-export', 'web.nav_data_export', 'download', 'data.export', false],
   [
+    'digital-inventory',
+    '/virtual-services/inventory',
+    'web.nav_digital_inventory',
+    'archive',
+    'digital.inventory.view',
+    false,
+  ],
+  [
     'digital-payment-receipts',
     '/virtual-services/payment-receipts',
     'web.digital_receipts',
@@ -232,6 +240,30 @@ const BEFORE: readonly [
     false,
   ],
   ['users', '/users', 'web.nav_users', 'users', 'users.view', false],
+  [
+    'virtual-services-categories',
+    '/virtual-services/categories',
+    'web.digital_categories',
+    'products',
+    'digital.catalog.view',
+    false,
+  ],
+  [
+    'virtual-services-forms',
+    '/virtual-services/forms',
+    'web.digital_forms',
+    'products',
+    'digital.catalog.view',
+    false,
+  ],
+  [
+    'virtual-services-products',
+    '/virtual-services/products',
+    'web.digital_products',
+    'products',
+    'digital.catalog.view',
+    false,
+  ],
 ];
 
 const GROUPS: readonly [string, readonly string[]][] = [
@@ -264,7 +296,15 @@ const GROUPS: readonly [string, readonly string[]][] = [
   ],
   [
     'web.navgroup_virtual_services',
-    ['digital-payment-settings', 'digital-payments', 'digital-payment-receipts'],
+    [
+      'virtual-services-categories',
+      'virtual-services-products',
+      'virtual-services-forms',
+      'digital-inventory',
+      'digital-payment-settings',
+      'digital-payments',
+      'digital-payment-receipts',
+    ],
   ],
   [
     'web.navgroup_marketing',
@@ -344,7 +384,7 @@ const drawnHrefs = () =>
 const head = (group: string) => navGroupHeader(group) as HTMLButtonElement;
 
 describe('the navigation’s information architecture', () => {
-  it('keeps all entries exactly once, each with its path, label, icon and permission', () => {
+  it('keeps every entry exactly once, each with its path, label, icon and permission', () => {
     expect(NAV).toHaveLength(BEFORE.length);
     expect(new Set(NAV.map((entry) => entry.id)).size).toBe(BEFORE.length);
     expect(new Set(NAV.map((entry) => entry.path)).size).toBe(BEFORE.length);
@@ -362,7 +402,7 @@ describe('the navigation’s information architecture', () => {
     for (const entry of NAV) expect(ROUTE_PATTERNS, entry.path).toContain(entry.path);
   });
 
-  it('draws the groups in the owner’s order, each holding the owner’s entries in order', () => {
+  it('draws the eleven groups in the owner’s order, each holding the owner’s entries in order', () => {
     expect(GROUP_ORDER).toEqual(GROUPS.map(([group]) => group));
     for (const [group, ids] of GROUPS) {
       expect(

@@ -431,6 +431,8 @@ import { PNG_CAPTCHA_IMAGE_RENDERER } from './modules/commerce/customers/infrast
 import { DrizzleStartCaptchaRepository } from './modules/commerce/customers/infrastructure/drizzle-start-captcha.repository.js';
 import { DrizzleReferralSignupGiftRepository } from './modules/commerce/referrals/infrastructure/drizzle-referral-signup-gift.repository.js';
 import { TenantReferralDayCalendar } from './modules/commerce/referrals/infrastructure/tenant-referral-day.calendar.js';
+import { DigitalInventoryService } from './modules/commerce/digital-inventory/application/digital-inventory.service.js';
+import { DrizzleDigitalInventory } from './modules/commerce/digital-inventory/infrastructure/drizzle-digital-inventory.js';
 import { GiftCardAdminService } from './modules/commerce/gift-cards/application/gift-card-admin.service.js';
 import { GiftCardRedemptionService } from './modules/commerce/gift-cards/application/gift-card-redemption.service.js';
 import {
@@ -513,6 +515,8 @@ import { DrizzleLegacyMoneyHistoryReader } from './modules/platform/legacy-histo
 import { LegacyTrialEligibilityService } from './modules/commerce/trials/application/legacy-trial-eligibility.service.js';
 import { DrizzleLegacyTrialEligibilityRepository } from './modules/commerce/trials/infrastructure/drizzle-legacy-trial-eligibility.repository.js';
 import { DrizzleLegacyProductShapeRepository } from './modules/commerce/catalog/infrastructure/drizzle-legacy-product-shape.repository.js';
+import { DigitalCatalogService } from './modules/commerce/digital-catalog/application/digital-catalog.service.js';
+import { DrizzleDigitalCatalogRepository } from './modules/commerce/digital-catalog/infrastructure/drizzle-digital-catalog.repository.js';
 import { ProductCategoryService } from './modules/commerce/catalog/application/product-category.service.js';
 import { ServiceAddonService } from './modules/commerce/catalog/application/addon.service.js';
 import { CommercialActionService } from './modules/commerce/commercial/application/commercial-action.service.js';
@@ -1604,6 +1608,7 @@ export interface Container {
    */
   readonly legacyCutover: LegacyCutoverService;
   readonly productCategories: ProductCategoryService;
+  readonly digitalCatalog: DigitalCatalogService;
   readonly serviceAddons: ServiceAddonService;
   /** Discount rules, as an operator manages them (WP8). */
   readonly discounts: DiscountAdminService;
@@ -1658,6 +1663,7 @@ export interface Container {
   readonly startCaptcha: StartCaptchaService;
   /** R10 D4: gift cards — the operator's batches and the customer's redemption. */
   readonly giftCards: GiftCardAdminService;
+  readonly digitalInventory: DigitalInventoryService;
   readonly giftCardRedemption: GiftCardRedemptionService;
   readonly giftCardSweepLoop: GiftCardSweepLoop;
   readonly tenantMedia: TenantMediaService;
@@ -3417,6 +3423,20 @@ export function createContainer(
     ids,
   });
 
+  const digitalCatalog = new DigitalCatalogService({
+    repository: new DrizzleDigitalCatalogRepository(database.db),
+    guard,
+    audit,
+    outbox,
+    opsLog,
+    sessions,
+    scopeActivity: tenants,
+    uow,
+    idempotency,
+    clock,
+    ids,
+  });
+
   /**
    * Categories, under the SAME `catalog.*` permissions as products.
    *
@@ -4433,6 +4453,26 @@ export function createContainer(
    * the sealer is the only place a batch's plaintext codes are encrypted or opened.
    */
   const giftCardRepository = new DrizzleGiftCardRepository(database.db);
+  const digitalInventory = new DigitalInventoryService({
+    repository: new DrizzleDigitalInventory(),
+    cache: {
+      put: async (key, value, ttlSeconds) => {
+        await redis.client.set(key, value, 'EX', ttlSeconds);
+      },
+      get: (key) => redis.client.get(key),
+    },
+    cipher,
+    guard,
+    audit,
+    opsLog,
+    sessions,
+    scopeActivity: tenants,
+    uow,
+    idempotency,
+    outbox,
+    clock,
+    ids,
+  });
   const giftCardAdminService = new GiftCardAdminService({
     ownerAlerts,
     repository: giftCardRepository,
@@ -10912,6 +10952,7 @@ export function createContainer(
     legacyMaterializeHistory,
     legacyMoneyHistory,
     productCategories: productCategoryService,
+    digitalCatalog,
     serviceAddons: serviceAddonService,
     discounts: discountAdminService,
     cashbackRules: cashbackRuleAdminService,
@@ -10941,6 +10982,7 @@ export function createContainer(
     referralSignupGifts: referralSignupGiftService,
     startCaptcha: startCaptchaService,
     giftCards: giftCardAdminService,
+    digitalInventory,
     giftCardRedemption: giftCardRedemptionService,
     giftCardSweepLoop,
     tenantMedia: tenantMediaService,

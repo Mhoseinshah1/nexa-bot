@@ -6925,3 +6925,44 @@ export function savePanelBlock(panelId: string, command: PanelBlockAdminCommand)
     panelBlocksResponseSchema,
   );
 }
+
+import {
+  DIGITAL_INVENTORY_PATH,
+  digitalInventoryListResponseSchema,
+  digitalInventoryPreviewResponseSchema,
+  digitalInventoryReceiptSchema,
+} from '@nexa/contracts';
+
+export function fetchDigitalInventory() {
+  return authedGet(DIGITAL_INVENTORY_PATH, digitalInventoryListResponseSchema);
+}
+
+export function previewDigitalInventory(input: {
+  variantId: string;
+  codes: readonly string[];
+  expiresAt: string | null;
+}) {
+  return post(`${DIGITAL_INVENTORY_PATH}/preview`, input, digitalInventoryPreviewResponseSchema);
+}
+
+export function confirmDigitalInventory(input: { previewId: string; typedCount: number }) {
+  return post(`${DIGITAL_INVENTORY_PATH}/confirm`, input, digitalInventoryReceiptSchema);
+}
+
+import {
+  DIGITAL_CATALOG_ROUTES,
+  digitalCatalogEntitySchema,
+  digitalCatalogPageSchema,
+  type DigitalCatalogCommand,
+  type DigitalCatalogResource,
+} from '@nexa/contracts';
+
+export function fetchDigitalCatalog(resource: DigitalCatalogResource, after: string | null) {
+  const path = DIGITAL_CATALOG_ROUTES.list.replace(':resource', resource);
+  const query = after === null ? '' : '?' + new URLSearchParams({ after }).toString();
+  return authedGet(path + query, digitalCatalogPageSchema);
+}
+
+export function saveDigitalCatalog(command: DigitalCatalogCommand) {
+  return post(DIGITAL_CATALOG_ROUTES.mutate, command, digitalCatalogEntitySchema);
+}

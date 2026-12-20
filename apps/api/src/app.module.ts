@@ -17,12 +17,15 @@ import { CustomerCrmController } from './surfaces/web/customer-crm.controller.js
 import { TrialsController } from './surfaces/web/trials.controller.js';
 import { PanelSettingsController } from './surfaces/web/panel-settings.controller.js';
 import { ProductsController } from './surfaces/web/products.controller.js';
+import { DigitalCatalogController } from './surfaces/web/digital-catalog.controller.js';
 import { ProductCategoriesController } from './surfaces/web/product-categories.controller.js';
 import { ServiceAddonsController } from './surfaces/web/service-addons.controller.js';
 import { ServiceLocationsController } from './surfaces/web/service-locations.controller.js';
 import { PricingController } from './surfaces/web/pricing.controller.js';
 import { CustomServiceController } from './surfaces/web/custom-service.controller.js';
 import { ReferralsController } from './surfaces/web/referrals.controller.js';
+import { DigitalInventoryController } from './surfaces/web/digital-inventory.controller.js';
+import { MiniAppDigitalInventoryController } from './surfaces/miniapp/digital-inventory.controller.js';
 import { GiftCardsController } from './surfaces/web/gift-cards.controller.js';
 // Round N, C1.
 import { CampaignsController } from './surfaces/web/campaigns.controller.js';
@@ -153,6 +156,7 @@ export class AppModule implements NestModule {
         PanelSettingsController as never,
         ProductsController as never,
         ProductCategoriesController as never,
+        DigitalCatalogController as never,
         ServiceAddonsController as never,
         // WP-A6: the operator's service locations.
         ServiceLocationsController as never,
@@ -160,6 +164,7 @@ export class AppModule implements NestModule {
         CustomServiceController as never,
         ReferralsController as never,
         GiftCardsController as never,
+        DigitalInventoryController as never,
         CampaignsController as never,
         ReportsController as never,
         DashboardController as never,
@@ -256,6 +261,7 @@ export class AppModule implements NestModule {
       MiniAppPaymentsController as never,
       MiniAppServicesController as never,
       MiniAppAccountController as never,
+      MiniAppDigitalInventoryController as never,
       MiniAppNotificationsController as never,
       MiniAppStaticController as never,
     );
