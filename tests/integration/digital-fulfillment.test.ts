@@ -194,7 +194,9 @@ describe('paid digital fulfillment', () => {
     });
     const readAttempt = async () =>
       (
-        await owner.db.execute(sql`SELECT state, request_sent_at FROM refund_provider_attempts
+        await owner.db
+          .execute(sql`SELECT state, request_sent_at = ${now.toISOString()}::timestamptz AS stamped
+        FROM refund_provider_attempts
         WHERE tenant_id = ${scope.tenantId} AND refund_id = ${refundId}`)
       ).rows[0];
     return { ...fixture, refundId, chargeId, readAttempt };
@@ -232,9 +234,9 @@ describe('paid digital fulfillment', () => {
       expect.objectContaining({ attemptKey: fixture.refundId, state: 'IN_FLIGHT' }),
       expect.any(AbortSignal),
     );
-    expect(committedAtSend).toMatchObject({ state: 'IN_FLIGHT', request_sent_at: now });
+    expect(committedAtSend).toMatchObject({ state: 'IN_FLIGHT', stamped: true });
     expect(await command()).toBe('UNAVAILABLE');
-    expect(await fixture.readAttempt()).toMatchObject({ state: 'UNKNOWN', request_sent_at: now });
+    expect(await fixture.readAttempt()).toMatchObject({ state: 'UNKNOWN', stamped: true });
     expect(await counts(fixture)).toMatchObject({
       order_state: 'PAID',
       fulfillment: 'REFUND_REQUESTED',
@@ -305,7 +307,7 @@ describe('paid digital fulfillment', () => {
     );
     expect(transport.send).not.toHaveBeenCalled();
     expect(transport.read).not.toHaveBeenCalled();
-    expect(await fixture.readAttempt()).toMatchObject({ state: 'PLANNED', request_sent_at: null });
+    expect(await fixture.readAttempt()).toMatchObject({ state: 'PLANNED', stamped: null });
   });
 
   it('allocates the full quantity once on concurrent settlement and grants separate delivery entitlements', async () => {
