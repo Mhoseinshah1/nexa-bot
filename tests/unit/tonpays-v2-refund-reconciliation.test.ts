@@ -36,7 +36,7 @@ const claim = {
 } as const;
 
 function fixture() {
-  const tx = { scope } as TransactionScope;
+  const tx: TransactionScope = { scope, tx: {} as TransactionScope['tx'] };
   const clock = new FixedClock(start);
   const schedule = vi.fn(async () => true);
   const bindRegistered = vi.fn(async () => true);

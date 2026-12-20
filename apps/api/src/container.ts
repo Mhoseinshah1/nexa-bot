@@ -4243,13 +4243,9 @@ export function createContainer(
   const tonPaysV2Adapter = new TonPaysV2Adapter(options.tonPaysV2Fetch);
   const scopedTonPaysV2Adapter = (scope: TenantContext | undefined) => {
     if (scope === undefined) return tonPaysV2Adapter;
-    const fetch = options.tonPaysV2Fetch ?? globalThis.fetch;
-    return new TonPaysV2Adapter(async (url, init) => {
-      const started = performance.now();
-      const response = await fetch(url, init);
-      providerDiagnostics.recordTonPaysV2ResponseTime(scope.tenantId, performance.now() - started);
-      return response;
-    });
+    return new TonPaysV2Adapter(options.tonPaysV2Fetch, (elapsedMs) =>
+      providerDiagnostics.recordTonPaysV2ResponseTime(scope.tenantId, elapsedMs),
+    );
   };
   /*
    * TonPays Telegram (`docs/tonpays-telegram-gateway-audit.md`): a SEPARATE adapter for the

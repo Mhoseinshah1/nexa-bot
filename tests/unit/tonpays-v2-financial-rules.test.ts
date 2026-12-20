@@ -1,3 +1,4 @@
+import { money } from '@nexa/contracts';
 import { describe, expect, it } from 'vitest';
 import {
   parseTonPaysV2RefundDestination,
@@ -35,17 +36,13 @@ const approved: TonPaysV2InvoiceObservation = {
 describe('TonPays V2 evidence and amounts', () => {
   it('converts whole Toman to rial and preserves exact rial input', () => {
     const policy = { policy: 'SAME_UNIT' } as const;
-    expect(tonPaysV2AmountOf({ currency: 'IRT', amountMinor: 250_925n }, policy)).toBe(2_509_250n);
-    expect(tonPaysV2AmountOf({ currency: 'IRR', amountMinor: 2_509_251n }, policy)).toBe(
-      2_509_251n,
-    );
-    expect(tonPaysV2AmountOf({ currency: 'IRR', amountMinor: 100_000n }, policy)).toBe(100_000n);
-    expect(tonPaysV2AmountOf({ currency: 'IRR', amountMinor: 100_000_000n }, policy)).toBe(
-      100_000_000n,
-    );
-    expect(tonPaysV2AmountOf({ currency: 'IRR', amountMinor: 99_999n }, policy)).toBeNull();
-    expect(tonPaysV2AmountOf({ currency: 'IRR', amountMinor: 100_000_001n }, policy)).toBeNull();
-    expect(tonPaysV2AmountOf({ currency: 'USD', amountMinor: 500_000n }, policy)).toBeNull();
+    expect(tonPaysV2AmountOf(money(250_925n, 'IRT'), policy)).toBe(2_509_250n);
+    expect(tonPaysV2AmountOf(money(2_509_251n, 'IRR'), policy)).toBe(2_509_251n);
+    expect(tonPaysV2AmountOf(money(100_000n, 'IRR'), policy)).toBe(100_000n);
+    expect(tonPaysV2AmountOf(money(100_000_000n, 'IRR'), policy)).toBe(100_000_000n);
+    expect(tonPaysV2AmountOf(money(99_999n, 'IRR'), policy)).toBeNull();
+    expect(tonPaysV2AmountOf(money(100_000_001n, 'IRR'), policy)).toBeNull();
+    expect(tonPaysV2AmountOf(money(500_000n, 'USD'), policy)).toBeNull();
   });
 
   it('requires a frozen amount, a matched authenticated inquiry and signed approved evidence', () => {

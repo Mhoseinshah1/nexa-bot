@@ -19,8 +19,8 @@ export const WEB_FA_GATEWAYS = {
     'پس از تأیید دوبارهٔ درگاه، سرویس همان سفارش با همان مبلغ ثبت‌شدهٔ سفارش، مانند پرداخت به‌موقع، تحویل می‌شود؛ قیمت دوباره حساب نمی‌شود. اگر محصول دیگر فروخته نشود، مبلغ کافی نباشد، پنل ظرفیت نداشته باشد یا کاربر مسدود باشد، مبلغ به کیف پول مشتری واریز می‌شود و علت در گروه گزارش‌ها ثبت می‌شود.',
   'web.late_credit_switch_tonpays': 'سیاست پرداخت دیرهنگام تون‌پی (وب‌سایت)',
   'web.late_credit_switch_tonpays_telegram': 'سیاست پرداخت دیرهنگام تون‌پی تلگرام',
-  'web.late_credit_switch_tonpays_v2': 'سیاست پرداخت دیرهنگام تون‌پیز نسخهٔ ۲',
-  'web.payment_gateway_tonpays_v2_mode': 'شیوهٔ پرداخت تون‌پیز نسخهٔ ۲',
+  'web.late_credit_switch_tonpays_v2': 'سیاست پرداخت دیرهنگام تون‌پیز نسخهٔ 2',
+  'web.payment_gateway_tonpays_v2_mode': 'شیوهٔ پرداخت تون‌پیز نسخهٔ 2',
   'web.payment_gateway_tonpays_v2_hosted': 'صفحهٔ پرداخت تون‌پیز',
   'web.payment_gateway_tonpays_v2_custom': 'درگاه اختصاصی',
   'web.payment_gateway_tonpays_v2_source': 'کانال تأییدشدهٔ درگاه اختصاصی',
@@ -34,7 +34,7 @@ export const WEB_FA_GATEWAYS = {
   'web.payment_gateway_tonpays_v2_return': 'نشانی بازگشت مشتری (اختیاری)',
   'web.payment_gateway_tonpays_v2_return_invalid':
     'نشانی بازگشت باید HTTPS و بدون نام کاربری یا رمز باشد.',
-  'web.payment_gateway_tonpays_v2_secret_input': 'کلید امضای وب‌هوک جدید تون‌پیز نسخهٔ ۲',
+  'web.payment_gateway_tonpays_v2_secret_input': 'کلید امضای وب‌هوک جدید تون‌پیز نسخهٔ 2',
   'web.payment_gateway_tonpays_v2_secret_hint':
     'کلید امضای همین درگاه را از پنل تون‌پیز وارد کنید. مقدار ذخیره‌شده دوباره نمایش داده نمی‌شود.',
   'web.payment_gateway_tonpays_v2_secret_save': 'ذخیرهٔ کلید امضا',
@@ -42,11 +42,11 @@ export const WEB_FA_GATEWAYS = {
   'web.payment_gateway_tonpays_v2_secret_missing': 'کلید امضای وب‌هوک تنظیم نشده',
   'web.payment_gateway_tonpays_v2_secret_configured': 'کلید امضای وب‌هوک تنظیم شده ••••••••',
   'web.payment_gateway_tonpays_v2_not_ready':
-    'برای فعال‌کردن تون‌پیز نسخهٔ ۲، اتصال درگاه و نشانی وب‌هوک باید آماده باشند.',
+    'برای فعال‌کردن تون‌پیز نسخهٔ 2، اتصال درگاه و نشانی وب‌هوک باید آماده باشند.',
   'web.payment_gateway_tonpays_v2_key_change_blocked':
-    'تا تعیین تکلیف فاکتورها و عودت‌های باز تون‌پیز نسخهٔ ۲، کلید فعلی فروشگاه حفظ می‌شود.',
-  'web.secret_purpose_tonpays_v2_previous_webhook_secret': 'کلید امضای قبلی وب‌هوک تون‌پیز نسخهٔ ۲',
-  'web.gateway_health_tonpays_v2_authenticated_callbacks': 'اعلان‌های معتبر یکتای تون‌پیز نسخهٔ ۲',
+    'تا تعیین تکلیف فاکتورها و عودت‌های باز تون‌پیز نسخهٔ 2، کلید فعلی فروشگاه حفظ می‌شود.',
+  'web.secret_purpose_tonpays_v2_previous_webhook_secret': 'کلید امضای قبلی وب‌هوک تون‌پیز نسخهٔ 2',
+  'web.gateway_health_tonpays_v2_authenticated_callbacks': 'اعلان‌های معتبر یکتای تون‌پیز نسخهٔ 2',
   'web.gateway_health_tonpays_v2_last_callback': 'آخرین اعلان معتبر در این بازه',
   'web.gateway_health_tonpays_v2_callbacks_waiting': 'اعلان‌های در انتظار زمان‌بندی استعلام',
   'web.gateway_health_tonpays_v2_callbacks_review': 'اعلان‌های نیازمند بررسی',
@@ -108,7 +108,7 @@ export const WEB_FA_GATEWAYS = {
   'web.gateway_tab_config': 'تنظیمات',
   'web.gateway_tab_health': 'سلامت درگاه‌ها',
   'web.gateway_health_intro':
-    'وضعیت، کامل بودن تنظیمات، آخرین پاسخ‌های درگاه، خطاها، صف‌های پرداخت و شرایط باز. زمان پاسخ تون‌پیز نسخهٔ ۲ بر اساس نمونه‌های موجود در ساعت جاری نمایش داده می‌شود.',
+    'وضعیت، کامل بودن تنظیمات، آخرین پاسخ‌های درگاه، خطاها، صف‌های پرداخت و شرایط باز. زمان پاسخ تون‌پیز نسخهٔ 2 بر اساس نمونه‌های موجود در ساعت جاری نمایش داده می‌شود.',
   'web.gateway_health_empty': 'هیچ درگاهی تعریف نشده است.',
   'web.gateway_health_range': 'بازه',
   'web.gateway_health_range_all': 'از ابتدا',

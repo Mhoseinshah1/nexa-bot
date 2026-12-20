@@ -340,6 +340,29 @@ describe('TonPays V2 HTTP transport with provider fixtures', () => {
     expect(fetch).toHaveBeenCalledTimes(5);
   });
 
+  it('observes received headers without changing provider outcomes or sampling transport failures', async () => {
+    const fetch = vi
+      .fn<(url: string, init: RequestInit) => Promise<Response>>()
+      .mockResolvedValueOnce(success(hostedInvoice, 200))
+      .mockResolvedValueOnce(new Response('', { status: 429, headers: { 'Retry-After': '9' } }))
+      .mockRejectedValueOnce(new Error('connection lost'));
+    const onResponseTime = vi.fn<(elapsedMs: number) => void>(() => {
+      throw new Error('diagnostics unavailable');
+    });
+    const client = new TonPaysV2Client({ apiKey: API_KEY, fetch, onResponseTime });
+    await expect(client.getInvoice(INVOICE)).resolves.toMatchObject({ invoice_id: INVOICE });
+    await expect(client.getInvoice(INVOICE)).rejects.toMatchObject({
+      status: 429,
+      retryAfterSeconds: 9,
+    });
+    await expect(client.getInvoice(INVOICE)).rejects.toMatchObject({ code: 'transport_error' });
+    expect(onResponseTime).toHaveBeenCalledTimes(2);
+    for (const [elapsedMs] of onResponseTime.mock.calls) {
+      expect(elapsedMs).toBeGreaterThanOrEqual(0);
+      expect(Number.isFinite(elapsedMs)).toBe(true);
+    }
+  });
+
   it('aborts timed-out requests without replay or exception details', async () => {
     const fetch = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(
       (_url, init) =>

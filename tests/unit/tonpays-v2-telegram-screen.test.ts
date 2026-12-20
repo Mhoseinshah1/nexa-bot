@@ -103,7 +103,7 @@ describe('TonPays V2 Telegram payment presentation', () => {
     expect(reply.key).toBe('bot.payment.gateway_invoice');
     expect(reply.values?.['total']).toEqual(money(2_509_251n, 'IRR'));
     expect(reply.values).not.toHaveProperty('cardNumber');
-    expect(reply.buttons?.flatMap((button) => button.url ?? [])).toEqual([
+    expect(reply.buttons?.flatMap((button) => ('url' in button ? [button.url] : []))).toEqual([
       DOCUMENTED_WEB_LINK,
       DOCUMENTED_BOT_LINK,
     ]);
@@ -136,7 +136,9 @@ describe('TonPays V2 Telegram payment presentation', () => {
     });
     expect(reply.key).toBe('bot.payment.gateway_no_link');
     expect(reply.values).not.toHaveProperty('cardNumber');
-    expect(reply.buttons?.flatMap((button) => button.copyText ?? [])).toEqual([]);
+    expect(
+      reply.buttons?.flatMap((button) => ('copyText' in button ? [button.copyText] : [])),
+    ).toEqual([]);
   });
 
   it('does not schedule a check or reveal an owned invoice on a different bot', async () => {
@@ -175,7 +177,9 @@ describe('TonPays V2 Telegram payment presentation', () => {
     expect(reply.buttons).toEqual(
       expect.arrayContaining([expect.objectContaining({ data: `gf:${PAYMENT_ID}` })]),
     );
-    expect(reply.buttons?.flatMap((button) => button.copyText ?? [])).toEqual([]);
+    expect(
+      reply.buttons?.flatMap((button) => ('copyText' in button ? [button.copyText] : [])),
+    ).toEqual([]);
   });
 
   it('lets an owned, bot-bound hosted invoice register only an overpayment destination', () => {
@@ -192,7 +196,7 @@ describe('TonPays V2 Telegram payment presentation', () => {
       OVERPAYMENT_FACTS,
     );
     expect(reply.key).toBe('bot.payment.tonpays_v2_refund_destination_due');
-    expect(reply.buttons?.flatMap((button) => button.url ?? [])).toEqual([]);
+    expect(reply.buttons?.flatMap((button) => ('url' in button ? [button.url] : []))).toEqual([]);
     expect(reply.buttons).toEqual(
       expect.arrayContaining([expect.objectContaining({ data: `gf:${PAYMENT_ID}` })]),
     );
@@ -235,7 +239,9 @@ describe('TonPays V2 Telegram payment presentation', () => {
     expect(reply.buttons).toEqual(
       expect.arrayContaining([expect.objectContaining({ data: `gr:${PAYMENT_ID}` })]),
     );
-    expect(reply.buttons?.flatMap((button) => button.copyText ?? [])).toEqual([]);
+    expect(
+      reply.buttons?.flatMap((button) => ('copyText' in button ? [button.copyText] : [])),
+    ).toEqual([]);
     expect(render({ providerStatus: 'expired' }, { state: 'EXPIRED' }).buttons).not.toEqual(
       expect.arrayContaining([expect.objectContaining({ data: `gr:${PAYMENT_ID}` })]),
     );
@@ -244,8 +250,10 @@ describe('TonPays V2 Telegram payment presentation', () => {
   it('withholds payment confirmation and payment instructions when authenticated evidence is incomplete', () => {
     const reply = render({ providerStatus: 'approved', providerPaid: false });
     expect(reply.key).toBe('bot.payment.tonpays_v2_waiting_for_evidence');
-    expect(reply.buttons?.flatMap((button) => button.copyText ?? [])).toEqual([]);
-    expect(reply.buttons?.flatMap((button) => button.url ?? [])).toEqual([]);
+    expect(
+      reply.buttons?.flatMap((button) => ('copyText' in button ? [button.copyText] : [])),
+    ).toEqual([]);
+    expect(reply.buttons?.flatMap((button) => ('url' in button ? [button.url] : []))).toEqual([]);
   });
 
   it.each(['paid', 'rejected', 'cancelled'])(
@@ -261,7 +269,7 @@ describe('TonPays V2 Telegram payment presentation', () => {
       );
       expect(reply.key).toBe(`bot.payment.tonpays_v2_refund_${status}`);
       if (status === 'paid') expect(reply.values?.['amountRial']).toBe('۸۷٬۰۵۱');
-      expect(reply.buttons?.flatMap((button) => button.url ?? [])).toEqual([]);
+      expect(reply.buttons?.flatMap((button) => ('url' in button ? [button.url] : []))).toEqual([]);
     },
   );
 

@@ -17,6 +17,7 @@ import type {
 } from '../../payments/application/gateway-invoice-ports.js';
 import type { GatewayReceiptCaptureService } from '../../payments/application/gateway-receipt-capture.service.js';
 import type { PaymentRepository } from '../../payments/application/ports.js';
+import { gatewaySettlementDeadline } from '../../payments/domain/settlement.js';
 import type { TonPaysV2InvoiceObservation } from '../../payments/domain/tonpays-v2.js';
 import { checkReceiptImage } from '../domain/receipt-image.js';
 import { uploadMiniAppReceiptFile } from './miniapp-receipt.service.js';
@@ -58,7 +59,17 @@ export class TonPaysV2CustomerService {
         scope: TenantContext,
         paymentId: PaymentId,
       ) => Promise<RefundProjection | null>;
-      readonly captures: GatewayReceiptCaptureService;
+      readonly captures: Pick<
+        GatewayReceiptCaptureService,
+        | 'cancelOffered'
+        | 'refundCardOffered'
+        | 'tonPaysV2ReceiptOffered'
+        | 'requestCancel'
+        | 'requestCardChange'
+        | 'requestRefund'
+        | 'openReceiptCapture'
+        | 'receivePhoto'
+      >;
       readonly uploader: ReceiptImageUploader;
       readonly idempotency: IdempotencyStore;
       readonly clock: Clock;
@@ -118,19 +129,30 @@ export class TonPaysV2CustomerService {
     const botPayment = { ...input, botInstanceId: input.botInstanceId };
 
     const at = this.deps.clock.now();
-    const ready =
-      payment.state === 'PENDING' &&
-      invoice.creationState === 'CREATED' &&
-      payment.expiresAt !== null &&
-      payment.expiresAt > at;
+    const active = payment.state === 'PENDING' && invoice.creationState === 'CREATED';
     const beforeTransfer =
-      ready &&
+      active &&
+      payment.expiresAt !== null &&
+      payment.expiresAt > at &&
       (status === 'pending' || status === null) &&
       payment.providerReviewUntil === null &&
       (invoice.tonPaysV2PaidAmount ?? 0n) === 0n;
+    const reviewDeadline = gatewaySettlementDeadline(payment);
+    const remaining = invoice.tonPaysV2RemainingAmount;
+    const supplemental =
+      active &&
+      status === 'need_action_less' &&
+      reviewDeadline !== null &&
+      reviewDeadline > at &&
+      invoice.providerInvoiceId !== null &&
+      facts?.need === 'LESS' &&
+      facts.remainingInvoiceId === invoice.providerInvoiceId &&
+      remaining !== undefined &&
+      remaining > 0n &&
+      facts.remainingAmount === remaining &&
+      (facts.remainingCardNumber === null || facts.remainingCardNumber === invoice.cardNumber);
     const destination =
-      ready &&
-      (beforeTransfer || status === 'need_action_less') &&
+      (beforeTransfer || supplemental) &&
       invoice.cardNumber !== null &&
       invoice.cardName !== null &&
       invoice.tonPaysV2CardBankName !== undefined

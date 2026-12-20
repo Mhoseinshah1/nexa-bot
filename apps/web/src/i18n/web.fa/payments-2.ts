@@ -583,7 +583,7 @@ export const WEB_FA_PAYMENTS_2 = {
   'web.pay_provider_rejected': 'ردشده',
   'web.pay_provider_expired': 'منقضی',
   'web.pay_provider_canceled': 'لغوشده',
-  'web.payment_tonpays_v2_provider_facts': 'جزئیات ثبت‌شدهٔ تون‌پیز نسخهٔ ۲',
+  'web.payment_tonpays_v2_provider_facts': 'جزئیات ثبت‌شدهٔ تون‌پیز نسخهٔ 2',
   'web.payment_tonpays_v2_request': 'مبلغ درخواست‌شده از درگاه',
   'web.payment_tonpays_v2_final': 'مبلغ نهایی فاکتور درگاه',
   'web.payment_tonpays_v2_paid': 'مبلغ واریزشده طبق پاسخ درگاه',

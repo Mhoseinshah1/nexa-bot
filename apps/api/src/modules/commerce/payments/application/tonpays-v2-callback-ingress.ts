@@ -7,13 +7,15 @@ import type {
 } from './tonpays-v2-callback.ports.js';
 
 export const TONPAYS_V2_CALLBACK_SEGMENT = 'tonpays_v2';
-const TONPAYS_V2_CALLBACK_PATH = `/payments/webhook/${TONPAYS_V2_CALLBACK_SEGMENT}`;
+export const TONPAYS_V2_CALLBACK_ROUTE =
+  '/payments/webhook/tonpays_v2/:tenantId/:providerAccountId';
 
 export function tonPaysV2CallbackPath(tenantId: string, providerAccountId: string): string {
-  return `${TONPAYS_V2_CALLBACK_PATH}/${tenantId}/${providerAccountId}`;
+  return TONPAYS_V2_CALLBACK_ROUTE.replace(':tenantId', tenantId).replace(
+    ':providerAccountId',
+    providerAccountId,
+  );
 }
-
-export const TONPAYS_V2_CALLBACK_ROUTE = tonPaysV2CallbackPath(':tenantId', ':providerAccountId');
 
 export interface TonPaysV2CallbackKeys {
   readonly active: string;

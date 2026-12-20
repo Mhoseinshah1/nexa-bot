@@ -52,7 +52,7 @@ function request() {
 }
 
 function fixture(withMetrics = false) {
-  const tx = { scope } as TransactionScope;
+  const tx: TransactionScope = { scope, tx: {} as TransactionScope['tx'] };
   const commit = vi.fn(async () => {});
   const stored = vi.fn(async (): Promise<'STORED' | 'DUPLICATE' | 'CONFLICT'> => 'STORED');
   const active = vi.fn(async () => true);

@@ -1,3 +1,4 @@
+import { performance } from 'node:perf_hooks';
 import { z } from 'zod';
 import { PAYMENT_RECEIPT_MAX_BYTES } from '@nexa/contracts';
 import { assertOutsideTransaction } from '../../../../infrastructure/transaction-boundary.js';
@@ -258,6 +259,8 @@ interface TonPaysV2ClientOptions {
   /** Verified custom Web origin from the gateway configuration, never from an HTTP request. */
   readonly webOrigin?: string;
   readonly fetch?: FetchLike;
+  /** Best effort time to HTTP response headers. No sample if the transport rejects. */
+  readonly onResponseTime?: (elapsedMs: number) => void;
   readonly timeoutMs?: number;
   readonly now?: () => Date;
 }
@@ -482,6 +485,7 @@ export class TonPaysV2Client {
     const write = options.method === 'POST';
     let response: Response | null = null;
     try {
+      const started = performance.now();
       response = await this.fetch(`${TONPAYS_V2_BASE_URL}${path}`, {
         method: options.method,
         headers,
@@ -489,6 +493,11 @@ export class TonPaysV2Client {
         signal,
         redirect: 'error',
       });
+      try {
+        this.options.onResponseTime?.(performance.now() - started);
+      } catch {
+        // Diagnostics must not change the provider response or its error classification.
+      }
       const { status } = response;
       const raw = await readBounded(response, MAX_RESPONSE_BYTES);
       const envelope = raw === null ? null : parseJson(raw);

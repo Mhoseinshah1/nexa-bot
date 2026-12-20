@@ -55,7 +55,10 @@ export class TonPaysV2Adapter implements CardTransferGatewayAdapter {
   readonly inquiryBudgetPerMinute = 12;
   readonly receiptMaxBytes = RECEIPT_LIMIT_BYTES;
 
-  constructor(private readonly fetch?: ClientOptions['fetch']) {}
+  constructor(
+    private readonly fetch?: ClientOptions['fetch'],
+    private readonly onResponseTime?: ClientOptions['onResponseTime'],
+  ) {}
 
   providerAmountOf(amount: Money, conversion: ResolvedConversion): bigint | null {
     return tonPaysV2AmountOf(amount, conversion);
@@ -136,10 +139,13 @@ export class TonPaysV2Adapter implements CardTransferGatewayAdapter {
           ? { code: error.code }
           : { code: error.code, httpStatus: error.status };
       if (error.code === 'order_id_already_used') return { kind: 'AMBIGUOUS', ...details };
-      if (error.status === 429 || error.code === 'payment_card_unavailable') {
+      if (error.outcomeUnknown) return { kind: 'UNKNOWN', ...details };
+      if (
+        error.status === 429 ||
+        (error.status === 503 && error.code === 'payment_card_unavailable')
+      ) {
         return { kind: 'RATE_LIMITED', ...details, ...retryDelay(error) };
       }
-      if (error.outcomeUnknown) return { kind: 'UNKNOWN', ...details };
       return { kind: 'REFUSED', ...details, configuration: error.status === 403 };
     }
   }
@@ -415,6 +421,7 @@ export class TonPaysV2Adapter implements CardTransferGatewayAdapter {
     return new TonPaysV2Client({
       apiKey,
       ...(this.fetch === undefined ? {} : { fetch: this.fetch }),
+      ...(this.onResponseTime === undefined ? {} : { onResponseTime: this.onResponseTime }),
       ...(config.mode === 'custom' && config.source === 'web'
         ? { webOrigin: config.webOrigin }
         : {}),
