@@ -25,7 +25,6 @@ import {
   type Money,
   type OperationType,
   type OrderId,
-  type OrderPurpose,
   type PermissionKey,
   type SalesCurrencyCode,
   type ServiceAddonId,
@@ -106,7 +105,11 @@ import {
   addonDeliveryProblem,
   isIndependentAddon,
 } from '../../provisioning/domain/service-addons.js';
-import type { CommercialActionRecord, CommercialActionRepository } from './ports.js';
+import type {
+  CommercialActionRecord,
+  CommercialActionRepository,
+  CommercialKind,
+} from './ports.js';
 import {
   assertWalletNotNegative,
   type WalletBalanceReader,
@@ -182,7 +185,7 @@ function assertExtendable(
   }
 }
 
-export type CommercialKind = Exclude<OrderPurpose, 'NEW_SERVICE' | 'TRIAL' | 'CUSTOM_SERVICE'>;
+export type { CommercialKind } from './ports.js';
 
 /**
  * The panel-policy row each commercial kind is decided by (WP-A8).

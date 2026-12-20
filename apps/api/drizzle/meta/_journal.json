@@ -2959,29 +2959,57 @@
     {
       "idx": 422,
       "version": "7",
-      "when": 1797755503238,
-      "tag": "0422_pr7_digital_order_core",
+      "when": 1797755254480,
+      "tag": "0422_lucky_wheel_and_reseller_progression",
       "breakpoints": true
     },
     {
       "idx": 423,
       "version": "7",
-      "when": 1797755713326,
-      "tag": "0423_pr7_verified_stars_charge_time",
+      "when": 1797755309422,
+      "tag": "0423_lucky_wheel_ledger_guards",
       "breakpoints": true
     },
     {
       "idx": 424,
       "version": "7",
-      "when": 1797755815325,
-      "tag": "0424_pr7_digital_invoice_policy",
+      "when": 1797756387557,
+      "tag": "0424_lucky_wheel_plan_services",
       "breakpoints": true
     },
     {
       "idx": 425,
       "version": "7",
-      "when": 1797757325447,
-      "tag": "0425_pr7_digital_delivery_notice",
+      "when": 1797796665404,
+      "tag": "0425_lucky_wheel_wait_receipts",
+      "breakpoints": true
+    },
+    {
+      "idx": 426,
+      "version": "7",
+      "when": 1797803322609,
+      "tag": "0426_pr7_digital_order_core",
+      "breakpoints": true
+    },
+    {
+      "idx": 427,
+      "version": "7",
+      "when": 1797803346226,
+      "tag": "0427_pr7_verified_stars_charge_time",
+      "breakpoints": true
+    },
+    {
+      "idx": 428,
+      "version": "7",
+      "when": 1797803377201,
+      "tag": "0428_pr7_digital_invoice_policy",
+      "breakpoints": true
+    },
+    {
+      "idx": 429,
+      "version": "7",
+      "when": 1797803409866,
+      "tag": "0429_pr7_digital_delivery_notice",
       "breakpoints": true
     }
   ]

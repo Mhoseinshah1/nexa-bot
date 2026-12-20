@@ -1,6 +1,6 @@
 {
-  "id": "e6f1f5cc-25ff-4a4a-a456-fcb4e15af79b",
-  "prevId": "16d80394-cad0-4ff1-8f45-b7d0e28b762d",
+  "id": "a457e7e9-d46b-440a-a019-83d75e0ac376",
+  "prevId": "07b4cfc2-1f8e-435d-827c-7ecf8b76cdc5",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -13141,7 +13141,7 @@
         },
         "orders_purpose_check": {
           "name": "orders_purpose_check",
-          "value": "purpose IN ('NEW_SERVICE', 'RENEW', 'ADD_TRAFFIC', 'ADD_TIME', 'TRIAL', 'CUSTOM_SERVICE', 'ADD_DEVICES', 'CHANGE_LOCATION', 'DIGITAL_PRODUCT')"
+          "value": "purpose IN ('NEW_SERVICE', 'RENEW', 'ADD_TRAFFIC', 'ADD_TIME', 'TRIAL', 'WHEEL_PRIZE', 'CUSTOM_SERVICE', 'ADD_DEVICES', 'CHANGE_LOCATION', 'DIGITAL_PRODUCT')"
         },
         "orders_domain_line_shape_check": {
           "name": "orders_domain_line_shape_check",
@@ -13170,6 +13170,10 @@
         "orders_trial_is_free_check": {
           "name": "orders_trial_is_free_check",
           "value": "purpose <> 'TRIAL' OR total_amount = 0"
+        },
+        "orders_wheel_prize_is_free_check": {
+          "name": "orders_wheel_prize_is_free_check",
+          "value": "purpose <> 'WHEEL_PRIZE' OR total_amount = 0"
         },
         "orders_product_purpose_check": {
           "name": "orders_product_purpose_check",
@@ -19641,12 +19645,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "digital_policy_version": {
-          "name": "digital_policy_version",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
         "conversion_policy": {
           "name": "conversion_policy",
           "type": "text",
@@ -20121,10 +20119,6 @@
         "gateway_invoices_stars_snapshot_check": {
           "name": "gateway_invoices_stars_snapshot_check",
           "value": "provider <> 'TELEGRAM_STARS' OR (bot_instance_id IS NOT NULL AND conversion_policy IN ('FIXED_RATE', 'CENTRAL_FX', 'FIXED_STARS') AND provider_unit = 'XTR')"
-        },
-        "gateway_invoices_digital_policy_check": {
-          "name": "gateway_invoices_digital_policy_check",
-          "value": "(conversion_policy = 'FIXED_STARS') = (digital_policy_version IS NOT NULL)\n        AND (digital_policy_version IS NULL OR (digital_policy_version > 0 AND provider = 'TELEGRAM_STARS'))"
         },
         "gateway_invoices_sent_amount_check": {
           "name": "gateway_invoices_sent_amount_check",
@@ -30920,6 +30914,915 @@
       },
       "isRLSEnabled": false
     },
+    "public.lucky_wheel_awards": {
+      "name": "lucky_wheel_awards",
+      "schema": "",
+      "columns": {
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "customer_id": {
+          "name": "customer_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "token": {
+          "name": "token",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "prize_id": {
+          "name": "prize_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "published_version": {
+          "name": "published_version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "prize": {
+          "name": "prize",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "plan_snapshot": {
+          "name": "plan_snapshot",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "service_id": {
+          "name": "service_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "operation_ids": {
+          "name": "operation_ids",
+          "type": "uuid[]",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::uuid[]"
+        },
+        "reason": {
+          "name": "reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "checked_at": {
+          "name": "checked_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "lucky_wheel_awards_customer_idx": {
+          "name": "lucky_wheel_awards_customer_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "customer_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "lucky_wheel_awards_quota_idx": {
+          "name": "lucky_wheel_awards_quota_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "prize_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "lucky_wheel_awards_delivery_idx": {
+          "name": "lucky_wheel_awards_delivery_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "status",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "checked_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "lucky_wheel_awards_tenant_id_tenants_id_fk": {
+          "name": "lucky_wheel_awards_tenant_id_tenants_id_fk",
+          "tableFrom": "lucky_wheel_awards",
+          "tableTo": "tenants",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "lucky_wheel_awards_customer_fk": {
+          "name": "lucky_wheel_awards_customer_fk",
+          "tableFrom": "lucky_wheel_awards",
+          "tableTo": "customers",
+          "columnsFrom": [
+            "tenant_id",
+            "customer_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "lucky_wheel_awards_service_fk": {
+          "name": "lucky_wheel_awards_service_fk",
+          "tableFrom": "lucky_wheel_awards",
+          "tableTo": "services",
+          "columnsFrom": [
+            "tenant_id",
+            "service_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "lucky_wheel_awards_tenant_id_id_pk": {
+          "name": "lucky_wheel_awards_tenant_id_id_pk",
+          "columns": [
+            "tenant_id",
+            "id"
+          ]
+        }
+      },
+      "uniqueConstraints": {
+        "lucky_wheel_awards_token_key": {
+          "name": "lucky_wheel_awards_token_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "tenant_id",
+            "customer_id",
+            "token"
+          ]
+        }
+      },
+      "policies": {
+        "nexa_tenant_isolation": {
+          "name": "nexa_tenant_isolation",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": [
+            "public"
+          ],
+          "using": "(SELECT nexa_rls_system_path()) OR tenant_id = (SELECT nexa_current_tenant_id())",
+          "withCheck": "(SELECT nexa_rls_system_path()) OR tenant_id = (SELECT nexa_current_tenant_id())"
+        }
+      },
+      "checkConstraints": {
+        "lucky_wheel_awards_status_check": {
+          "name": "lucky_wheel_awards_status_check",
+          "value": "status IN ('AWAITING_SERVICE', 'DELIVERING', 'DELIVERED', 'NEEDS_ATTENTION')"
+        }
+      },
+      "isRLSEnabled": true
+    },
+    "public.lucky_wheel_configs": {
+      "name": "lucky_wheel_configs",
+      "schema": "",
+      "columns": {
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "version": {
+          "name": "version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "draft": {
+          "name": "draft",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
+        },
+        "disabled_kinds": {
+          "name": "disabled_kinds",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
+        },
+        "published": {
+          "name": "published",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
+        },
+        "published_plans": {
+          "name": "published_plans",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
+        },
+        "published_version": {
+          "name": "published_version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "enabled": {
+          "name": "enabled",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "audience": {
+          "name": "audience",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'ADMINS_ONLY'"
+        },
+        "show_prize_preview": {
+          "name": "show_prize_preview",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "show_points": {
+          "name": "show_points",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "lucky_wheel_configs_tenant_id_tenants_id_fk": {
+          "name": "lucky_wheel_configs_tenant_id_tenants_id_fk",
+          "tableFrom": "lucky_wheel_configs",
+          "tableTo": "tenants",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {
+        "nexa_tenant_isolation": {
+          "name": "nexa_tenant_isolation",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": [
+            "public"
+          ],
+          "using": "(SELECT nexa_rls_system_path()) OR tenant_id = (SELECT nexa_current_tenant_id())",
+          "withCheck": "(SELECT nexa_rls_system_path()) OR tenant_id = (SELECT nexa_current_tenant_id())"
+        }
+      },
+      "checkConstraints": {
+        "lucky_wheel_configs_audience_check": {
+          "name": "lucky_wheel_configs_audience_check",
+          "value": "audience IN ('ALL', 'ADMINS_ONLY')"
+        },
+        "lucky_wheel_configs_publication_check": {
+          "name": "lucky_wheel_configs_publication_check",
+          "value": "NOT enabled OR \"lucky_wheel_configs\".\"published_version\" IS NOT NULL"
+        }
+      },
+      "isRLSEnabled": true
+    },
+    "public.lucky_wheel_points": {
+      "name": "lucky_wheel_points",
+      "schema": "",
+      "columns": {
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "award_id": {
+          "name": "award_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "customer_id": {
+          "name": "customer_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "points": {
+          "name": "points",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "lucky_wheel_points_customer_idx": {
+          "name": "lucky_wheel_points_customer_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "customer_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "lucky_wheel_points_tenant_id_tenants_id_fk": {
+          "name": "lucky_wheel_points_tenant_id_tenants_id_fk",
+          "tableFrom": "lucky_wheel_points",
+          "tableTo": "tenants",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "lucky_wheel_points_award_fk": {
+          "name": "lucky_wheel_points_award_fk",
+          "tableFrom": "lucky_wheel_points",
+          "tableTo": "lucky_wheel_awards",
+          "columnsFrom": [
+            "tenant_id",
+            "award_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "lucky_wheel_points_customer_fk": {
+          "name": "lucky_wheel_points_customer_fk",
+          "tableFrom": "lucky_wheel_points",
+          "tableTo": "customers",
+          "columnsFrom": [
+            "tenant_id",
+            "customer_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "lucky_wheel_points_tenant_id_award_id_pk": {
+          "name": "lucky_wheel_points_tenant_id_award_id_pk",
+          "columns": [
+            "tenant_id",
+            "award_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {
+        "nexa_tenant_isolation": {
+          "name": "nexa_tenant_isolation",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": [
+            "public"
+          ],
+          "using": "(SELECT nexa_rls_system_path()) OR tenant_id = (SELECT nexa_current_tenant_id())",
+          "withCheck": "(SELECT nexa_rls_system_path()) OR tenant_id = (SELECT nexa_current_tenant_id())"
+        }
+      },
+      "checkConstraints": {
+        "lucky_wheel_points_positive": {
+          "name": "lucky_wheel_points_positive",
+          "value": "\"lucky_wheel_points\".\"points\" > 0"
+        }
+      },
+      "isRLSEnabled": true
+    },
+    "public.lucky_wheel_test_awards": {
+      "name": "lucky_wheel_test_awards",
+      "schema": "",
+      "columns": {
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "admin_id": {
+          "name": "admin_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "token": {
+          "name": "token",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "published_version": {
+          "name": "published_version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "prize": {
+          "name": "prize",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "plan_snapshot": {
+          "name": "plan_snapshot",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "service_id": {
+          "name": "service_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "lucky_wheel_test_awards_admin_idx": {
+          "name": "lucky_wheel_test_awards_admin_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "admin_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "lucky_wheel_test_awards_tenant_id_tenants_id_fk": {
+          "name": "lucky_wheel_test_awards_tenant_id_tenants_id_fk",
+          "tableFrom": "lucky_wheel_test_awards",
+          "tableTo": "tenants",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "lucky_wheel_test_awards_admin_fk": {
+          "name": "lucky_wheel_test_awards_admin_fk",
+          "tableFrom": "lucky_wheel_test_awards",
+          "tableTo": "admins",
+          "columnsFrom": [
+            "tenant_id",
+            "admin_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "lucky_wheel_test_awards_tenant_id_id_pk": {
+          "name": "lucky_wheel_test_awards_tenant_id_id_pk",
+          "columns": [
+            "tenant_id",
+            "id"
+          ]
+        }
+      },
+      "uniqueConstraints": {
+        "lucky_wheel_test_awards_token_key": {
+          "name": "lucky_wheel_test_awards_token_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "tenant_id",
+            "admin_id",
+            "token"
+          ]
+        }
+      },
+      "policies": {
+        "nexa_tenant_isolation": {
+          "name": "nexa_tenant_isolation",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": [
+            "public"
+          ],
+          "using": "(SELECT nexa_rls_system_path()) OR tenant_id = (SELECT nexa_current_tenant_id())",
+          "withCheck": "(SELECT nexa_rls_system_path()) OR tenant_id = (SELECT nexa_current_tenant_id())"
+        }
+      },
+      "checkConstraints": {
+        "lucky_wheel_test_awards_status_check": {
+          "name": "lucky_wheel_test_awards_status_check",
+          "value": "status IN ('AWAITING_SERVICE', 'DELIVERING', 'DELIVERED', 'NEEDS_ATTENTION')"
+        }
+      },
+      "isRLSEnabled": true
+    },
+    "public.lucky_wheel_test_effects": {
+      "name": "lucky_wheel_test_effects",
+      "schema": "",
+      "columns": {
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "award_id": {
+          "name": "award_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "component": {
+          "name": "component",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "value": {
+          "name": "value",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "lucky_wheel_test_effects_tenant_id_tenants_id_fk": {
+          "name": "lucky_wheel_test_effects_tenant_id_tenants_id_fk",
+          "tableFrom": "lucky_wheel_test_effects",
+          "tableTo": "tenants",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "lucky_wheel_test_effects_award_fk": {
+          "name": "lucky_wheel_test_effects_award_fk",
+          "tableFrom": "lucky_wheel_test_effects",
+          "tableTo": "lucky_wheel_test_awards",
+          "columnsFrom": [
+            "tenant_id",
+            "award_id"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "lucky_wheel_test_effects_tenant_id_award_id_component_pk": {
+          "name": "lucky_wheel_test_effects_tenant_id_award_id_component_pk",
+          "columns": [
+            "tenant_id",
+            "award_id",
+            "component"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {
+        "nexa_tenant_isolation": {
+          "name": "nexa_tenant_isolation",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": [
+            "public"
+          ],
+          "using": "(SELECT nexa_rls_system_path()) OR tenant_id = (SELECT nexa_current_tenant_id())",
+          "withCheck": "(SELECT nexa_rls_system_path()) OR tenant_id = (SELECT nexa_current_tenant_id())"
+        }
+      },
+      "checkConstraints": {},
+      "isRLSEnabled": true
+    },
+    "public.lucky_wheel_wait_receipts": {
+      "name": "lucky_wheel_wait_receipts",
+      "schema": "",
+      "columns": {
+        "tenant_id": {
+          "name": "tenant_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "customer_id": {
+          "name": "customer_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "token": {
+          "name": "token",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "published_version": {
+          "name": "published_version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "award_token": {
+          "name": "award_token",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "lucky_wheel_wait_receipts_award_idx": {
+          "name": "lucky_wheel_wait_receipts_award_idx",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "customer_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "award_token",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "lucky_wheel_wait_receipts_tenant_id_tenants_id_fk": {
+          "name": "lucky_wheel_wait_receipts_tenant_id_tenants_id_fk",
+          "tableFrom": "lucky_wheel_wait_receipts",
+          "tableTo": "tenants",
+          "columnsFrom": [
+            "tenant_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "lucky_wheel_wait_receipts_award_fk": {
+          "name": "lucky_wheel_wait_receipts_award_fk",
+          "tableFrom": "lucky_wheel_wait_receipts",
+          "tableTo": "lucky_wheel_awards",
+          "columnsFrom": [
+            "tenant_id",
+            "customer_id",
+            "award_token"
+          ],
+          "columnsTo": [
+            "tenant_id",
+            "customer_id",
+            "token"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "lucky_wheel_wait_receipts_tenant_id_customer_id_token_pk": {
+          "name": "lucky_wheel_wait_receipts_tenant_id_customer_id_token_pk",
+          "columns": [
+            "tenant_id",
+            "customer_id",
+            "token"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {
+        "nexa_tenant_isolation": {
+          "name": "nexa_tenant_isolation",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": [
+            "public"
+          ],
+          "using": "(SELECT nexa_rls_system_path()) OR tenant_id = (SELECT nexa_current_tenant_id())",
+          "withCheck": "(SELECT nexa_rls_system_path()) OR tenant_id = (SELECT nexa_current_tenant_id())"
+        }
+      },
+      "checkConstraints": {},
+      "isRLSEnabled": true
+    },
     "public.order_referral_commissions": {
       "name": "order_referral_commissions",
       "schema": "",
@@ -36245,6 +37148,18 @@
           "primaryKey": false,
           "notNull": false
         },
+        "progression_rank": {
+          "name": "progression_rank",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "progression_changed_at": {
+          "name": "progression_changed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
         "unpriced_list_fallback": {
           "name": "unpriced_list_fallback",
           "type": "boolean",
@@ -36310,6 +37225,28 @@
           "method": "btree",
           "with": {}
         },
+        "reseller_tiers_progression_rank_key": {
+          "name": "reseller_tiers_progression_rank_key",
+          "columns": [
+            {
+              "expression": "tenant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "progression_rank",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "progression_rank IS NOT NULL",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "reseller_tiers_tenant_created_idx": {
           "name": "reseller_tiers_tenant_created_idx",
           "columns": [
@@ -36368,6 +37305,10 @@
         "reseller_tiers_minimum_currency_check": {
           "name": "reseller_tiers_minimum_currency_check",
           "value": "monthly_minimum_currency IS NULL OR monthly_minimum_currency IN ('IRT', 'IRR', 'USD', 'EUR', 'USDT')"
+        },
+        "reseller_tiers_progression_check": {
+          "name": "reseller_tiers_progression_check",
+          "value": "(progression_rank IS NULL AND progression_changed_at IS NULL)\n        OR (progression_rank IS NOT NULL AND progression_rank BETWEEN 1 AND 100\n          AND progression_changed_at IS NOT NULL\n          AND monthly_minimum_amount IS NOT NULL AND monthly_minimum_amount > 0)"
         },
         "reseller_tiers_pricing_mode_check": {
           "name": "reseller_tiers_pricing_mode_check",
@@ -36473,6 +37414,18 @@
         },
         "expiry_suspended_at": {
           "name": "expiry_suspended_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "tier_assigned_at": {
+          "name": "tier_assigned_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "tier_evaluated_through": {
+          "name": "tier_evaluated_through",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false

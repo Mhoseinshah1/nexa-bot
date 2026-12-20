@@ -318,6 +318,7 @@ export const BOT_INTENTS = [
    * nothing: the handler asks the server again (flag, archive, bot, published layout).
    */
   'CUSTOM_MENU_BUTTON',
+  'LUCKY_WHEEL',
   'TICKET_NEW',
   'TICKET_CATEGORY',
   'TICKET_VIEW',

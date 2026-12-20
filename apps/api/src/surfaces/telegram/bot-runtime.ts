@@ -63,6 +63,8 @@ import {
   withBlockedSupportButton,
   inPlace,
 } from './runtime/replies.js';
+import * as wheelFlow from './runtime/lucky-wheel-flow.js';
+import { wheelActionOf } from './runtime/lucky-wheel-callback.js';
 import * as customButtonFlow from './runtime/custom-button-flow.js';
 import * as orderEndFlow from './runtime/order-end-flow.js';
 import { withWayOn } from './runtime/way-on.js';
@@ -496,6 +498,20 @@ export class BotRuntime {
      * `webhook.controller.ts` states it where the `return` is — named here too, because
      * "every intent" is the sentence a reader would otherwise take as complete.
      */
+    const wheelAction = wheelActionOf(input.update);
+    if (
+      wheelAction?.test === true &&
+      (counted === null ||
+        counted.verdict === 'ALLOWED' ||
+        (await this.deps.telegramAdmins?.resolve(
+          scope,
+          input.telegramUserId,
+          actor.correlationId,
+        )) != null)
+    ) {
+      return wheelFlow.isolatedTestTurn(this, scope, command, { ...input, actor }, wheelAction);
+    }
+
     const resolved = await this.deps.customers.resolveFromUpdate(scope, actor, {
       idempotencyKey: input.idempotencyKey,
       telegramUserId: input.telegramUserId,
@@ -1582,8 +1598,24 @@ export class BotRuntime {
     if (command.intent === 'UNSUPPORTED' && isCallbackQueryUpdate(input.update)) {
       return staleCallbackReply();
     }
+    if (command.intent === 'LUCKY_WHEEL') {
+      return wheelFlow.liveTurn(
+        this,
+        scope,
+        { actor, telegramUserId: input.telegramUserId },
+        customer,
+        input.update,
+      );
+    }
     if (command.intent === 'CUSTOM_MENU_BUTTON' && command.targetId !== null) {
-      return customButtonFlow.customButtonTap(this, scope, input.botInstanceId, command.targetId);
+      return customButtonFlow.customButtonTap(
+        this,
+        scope,
+        actor,
+        input.botInstanceId,
+        input.telegramUserId,
+        command.targetId,
+      );
     }
     // V099: the server step first while `sales.server_selection` is on; otherwise `catalogue`.
     if (command.intent === 'CATALOG') return serverStepFlow.buyEntry(this, scope, actor, customer);

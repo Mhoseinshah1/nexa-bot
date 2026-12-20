@@ -9,8 +9,11 @@ import {
   type OperationalEventInput,
   MAIN_MENU_BUTTON_IDS,
   MAIN_MENU_BUTTONS,
+  MAIN_MENU_ROWS,
+  LEGACY_MAIN_MENU_BUTTON_IDS,
   MAIN_MENU_TARGETS,
   MENU_APPEARANCE_SLOTS,
+  mainMenuAudienceOf,
   mainMenuButton,
   mainMenuButtonIsGated,
   mainMenuEntryOf,
@@ -53,6 +56,7 @@ function layoutWith(options: {
   readonly labels?: Partial<Record<TemplateKey, string>>;
   /** Counts the offer reads, so a test can see when the gate is asked. */
   readonly offerReads?: { count: number };
+  readonly activeResellerChatId?: string;
   /** Round T: the published-layout source; absent is the legacy path. */
   readonly source?: MainMenuSourceAnswer;
   /** PR-1: `bot.main_menu` has no stored row (the registry default is in force). */
@@ -64,6 +68,7 @@ function layoutWith(options: {
       ? ({ kind: 'LEGACY', superseded: false, publishedUnreadable: false } as const)
       : undefined);
   return new MainMenuLayout({
+    activeResellerFor: (_scope, chatId) => Promise.resolve(chatId === options.activeResellerChatId),
     ...(answer === undefined
       ? {}
       : {
@@ -98,10 +103,28 @@ function layoutWith(options: {
 }
 
 describe('the main-menu arrangement (bot.main_menu)', () => {
+  it('draws the panel title only for the active reseller and routes both generations of label', async () => {
+    const layout = layoutWith({
+      flags: { reseller_requests: true, reseller_web_panel: true },
+      activeResellerChatId: '4',
+    });
+    const panel = CATALOGUE_FA['bot.menu.reseller_panel'];
+    const request = CATALOGUE_FA['bot.menu.reseller_request'];
+    expect((await layout.rowsFor(scope, { customerChatId: '4' })).flat()).toContain(panel);
+    expect((await layout.rowsFor(scope, { customerChatId: '5' })).flat()).toContain(request);
+    const routes = await layout.routesFor(scope);
+    expect(routes.get(panel)).toEqual(routes.get(request));
+    expect(routes.get(panel)).toBe('/reseller_request');
+
+    const panelOnly = layoutWith({
+      flags: { reseller_web_panel: true },
+      activeResellerChatId: '4',
+    });
+    expect((await panelOnly.rowsFor(scope, { customerChatId: '4' })).flat()).toContain(panel);
+    expect((await panelOnly.rowsFor(scope, { customerChatId: '5' })).flat()).not.toContain(request);
+  });
   it('packs two to a row and puts a wide button alone', () => {
-    expect(
-      packMainMenuRows(MAIN_MENU_BUTTONS).map((row) => row.map((button) => button.id)),
-    ).toEqual([
+    expect(MAIN_MENU_ROWS.map((row) => row.map((button) => button.id))).toEqual([
       ['catalog', 'services'],
       ['wallet', 'help'],
       ['trial', 'referral'],
@@ -116,7 +139,7 @@ describe('the main-menu arrangement (bot.main_menu)', () => {
     expect(packMainMenuRows([catalog, apps, tickets]).map((row) => row.length)).toEqual([1, 1, 1]);
   });
 
-  it('completes a stored arrangement with every button it does not name, switched on', () => {
+  it('completes a stored arrangement with the legacy buttons it does not name', () => {
     const stored: MainMenuLayoutEntry[] = [
       { button: 'wallet', enabled: true },
       { button: 'trial', enabled: false },
@@ -134,7 +157,9 @@ describe('the main-menu arrangement (bot.main_menu)', () => {
       'reseller_request',
     ]);
     expect(resolved.find((entry) => entry.button === 'trial')?.enabled).toBe(false);
-    expect(resolved.filter((entry) => entry.enabled)).toHaveLength(MAIN_MENU_BUTTON_IDS.length - 1);
+    expect(resolved.filter((entry) => entry.enabled)).toHaveLength(
+      LEGACY_MAIN_MENU_BUTTON_IDS.length - 1,
+    );
   });
 
   it('refuses a duplicate, an unknown id, and an arrangement that could leave no button', () => {
@@ -150,9 +175,9 @@ describe('the main-menu arrangement (bot.main_menu)', () => {
     );
     // Only the gated buttons left on: a flag switched off, or no panel offering a trial,
     // would empty the keyboard.
-    const onlyGated = MAIN_MENU_BUTTONS.map((button) => ({
-      button: button.id,
-      enabled: mainMenuButtonIsGated(button),
+    const onlyGated = LEGACY_MAIN_MENU_BUTTON_IDS.map((button) => ({
+      button,
+      enabled: mainMenuButtonIsGated(mainMenuButton(button)),
     }));
     expect(onlyGated.filter((entry) => entry.enabled).map((entry) => entry.button)).toEqual([
       'trial',
@@ -163,9 +188,9 @@ describe('the main-menu arrangement (bot.main_menu)', () => {
     // F5: the trial button is gated by a panel offer, not by a flag — so a keyboard with
     // only the trial on is empty whenever no panel offers one, and is refused.
     expect(mainMenuButton('trial')).toMatchObject({ feature: null, needsTrialOffer: true });
-    const onlyTrial = MAIN_MENU_BUTTONS.map((button) => ({
-      button: button.id,
-      enabled: button.id === 'trial',
+    const onlyTrial = LEGACY_MAIN_MENU_BUTTON_IDS.map((button) => ({
+      button,
+      enabled: button === 'trial',
     }));
     expect(mainMenuLayoutSchema.safeParse(onlyTrial).success).toBe(false);
     // The registry holds it under this schema, with the default in force.
@@ -218,6 +243,7 @@ describe('the main-menu item model (round P: target and appearance slot)', () =>
     expect(resolved[0]).toEqual({
       button: 'wallet',
       enabled: true,
+      audience: 'ALL',
       target: 'wallet',
       appearanceSlot: 'payment',
       appearanceSlotOverridden: true,
@@ -225,6 +251,7 @@ describe('the main-menu item model (round P: target and appearance slot)', () =>
     expect(resolved[1]).toEqual({
       button: 'catalog',
       enabled: false,
+      audience: 'ALL',
       target: 'catalog',
       appearanceSlot: mainMenuButton('catalog').appearanceSlot,
       appearanceSlotOverridden: false,
@@ -346,7 +373,11 @@ describe('MainMenuLayout — the keyboard and the route table from one object', 
       ['tickets', null, null, true],
       // PR-2: its flag is off in this fixture, so it is not drawn.
       ['reseller_request', 'FEATURE', false, false],
+      ['lucky_wheel', null, null, false],
     ]);
+    expect(described.find((one) => one.item.button === 'lucky_wheel')?.item.audience).toBe(
+      'ADMINS_ONLY',
+    );
     expect(reads.count).toBe(0);
     // `buttonsFor` is exactly the shown subset of the same answer.
     expect((await layout.buttonsFor(scope)).map((button) => button.id)).toEqual(
@@ -497,6 +528,7 @@ describe('round T: the keyboard from a PUBLISHED explicit layout', () => {
       ['apps', false],
       ['tickets', false],
       ['reseller_request', false],
+      ['lucky_wheel', false],
     ]);
   });
 
@@ -535,7 +567,7 @@ describe('round T: the keyboard from a PUBLISHED explicit layout', () => {
       const expected = rows
         .map((row) =>
           row
-            .filter((id) => byId.get(id)?.enabled === true)
+            .filter((id) => byId.get(id)?.enabled === true && mainMenuAudienceOf(id) === 'ALL')
             .map((id) => ({
               text: CATALOGUE_FA[mainMenuButton(id).label],
               style: byId.get(id)?.style,

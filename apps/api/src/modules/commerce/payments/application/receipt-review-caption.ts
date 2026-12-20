@@ -96,6 +96,7 @@ const OPERATION_LABELS: Readonly<Record<OrderPurpose | 'TOPUP', TemplateKey>> = 
   CHANGE_LOCATION: 'bot.admin.operation_change_location',
   // A trial is a GRANT and never has a payment; the label exists so this table is total.
   TRIAL: 'bot.admin.operation_new_service',
+  WHEEL_PRIZE: 'bot.admin.operation_new_service',
   CUSTOM_SERVICE: 'bot.admin.operation_custom_service',
   TOPUP: 'bot.admin.operation_topup',
 };

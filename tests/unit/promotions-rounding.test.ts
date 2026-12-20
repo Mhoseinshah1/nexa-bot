@@ -4,6 +4,7 @@ import {
   cashbackTargetMinor,
   discountAmountMinor,
   isDiscountablePurpose,
+  discountablePurposeSchema,
   DISCOUNTABLE_PURPOSES,
   ORDER_PURPOSES,
 } from '@nexa/contracts';
@@ -73,10 +74,14 @@ describe('cashback rounding', () => {
 });
 
 describe('discountable purposes', () => {
-  it('are the order purposes minus TRIAL, and a trial is never discountable', () => {
-    expect(isDiscountablePurpose('TRIAL')).toBe(false);
+  it('allows discounts for every order purpose except the two uncharged grants', () => {
+    const grants = ['TRIAL', 'WHEEL_PRIZE'];
+    for (const purpose of grants) {
+      expect(isDiscountablePurpose(purpose)).toBe(false);
+      expect(discountablePurposeSchema.safeParse(purpose).success).toBe(false);
+    }
     expect([...DISCOUNTABLE_PURPOSES].sort()).toEqual(
-      ORDER_PURPOSES.filter((p) => p !== 'TRIAL').sort(),
+      ORDER_PURPOSES.filter((purpose) => !grants.includes(purpose)).sort(),
     );
   });
 });

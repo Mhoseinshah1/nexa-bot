@@ -405,6 +405,14 @@ export const NAV: readonly NavEntry[] = [
     group: 'web.navgroup_marketing',
   },
   {
+    id: 'lucky-wheel',
+    path: '/lucky-wheel',
+    label: 'web.nav_lucky_wheel',
+    icon: 'gift',
+    permission: 'settings.view',
+    group: 'web.navgroup_marketing',
+  },
+  {
     id: 'referrals',
     path: '/referrals',
     label: 'web.nav_referrals',

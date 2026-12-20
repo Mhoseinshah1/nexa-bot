@@ -93,6 +93,7 @@ import { DiscountsPage } from './pages/discounts';
 import { CampaignDetailPage, CampaignNewPage, CampaignsPage } from './pages/campaigns';
 import { CustomServicePage } from './pages/custom-service';
 import { ReferralsPage } from './pages/referrals';
+import { LuckyWheelPage } from './pages/lucky-wheel';
 import { DigitalInventoryPage } from './pages/digital-inventory';
 import { GiftCardsPage } from './pages/gift-cards';
 import { ReportsPage } from './pages/business';
@@ -252,6 +253,7 @@ export const ROUTE_PATTERNS: readonly string[] = [
   '/campaigns/:id',
   '/custom-service',
   '/referrals',
+  '/lucky-wheel',
   '/gift-cards',
   '/virtual-services/inventory',
   '/resellers',
@@ -1046,6 +1048,20 @@ export function resolve(
       ),
       crumbs: [{ label: t('web.custom_service_title') }],
       title: t('web.custom_service_title'),
+    };
+  }
+
+  if (route.path === '/lucky-wheel') {
+    return {
+      element: (
+        <LuckyWheelPage
+          denied={!may('settings.view')}
+          mayEdit={may('settings.edit')}
+          mayViewProducts={may('catalog.view')}
+        />
+      ),
+      crumbs: [{ label: t('web.lucky_wheel_title') }],
+      title: t('web.lucky_wheel_title'),
     };
   }
 

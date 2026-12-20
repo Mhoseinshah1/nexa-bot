@@ -7,11 +7,15 @@ import {
   explicitMainMenuV2Schema,
   defaultMainMenuButtonConfig,
   MAIN_MENU_BUTTON_IDS,
+  normalizeExplicitMainMenu,
+  type ActorContext,
+  type CorrelationId,
   type CustomMenuBotScope,
   type CustomMenuButtonKind,
   type FeatureFlagKey,
-  type ScopeContext,
   type TemplateKey,
+  type TenantContext,
+  type TenantId,
 } from '@nexa/contracts';
 import { CATALOGUE_FA } from '@nexa/i18n';
 import {
@@ -27,10 +31,17 @@ import type { StoredCustomMenuButton } from '../../apps/api/src/modules/control/
  * draws (flag, archive, bot), which labels route, and what a tap answers.
  */
 
-const scope = {
-  tenantId: '01900000-0000-7000-8000-0000000000aa',
+const scope: TenantContext = {
+  tenantId: '01900000-0000-7000-8000-0000000000aa' as TenantId,
   botInstanceId: null,
-} as unknown as ScopeContext;
+};
+const actor: ActorContext = {
+  type: 'SYSTEM_JOB',
+  id: null,
+  label: 'telegram-update:test',
+  surface: 'TELEGRAM',
+  correlationId: '01900000-0000-7000-8000-0000000000ab' as CorrelationId,
+};
 
 const BOT_A = '01900000-0000-7000-8000-00000000b0a1';
 const BOT_B = '01900000-0000-7000-8000-00000000b0b2';
@@ -100,6 +111,30 @@ function world(options: {
       isEnabled: (_scope, key) => Promise.resolve(options.flags?.[key] ?? false),
     },
     source: menuSource,
+    isTelegramAdmin: (_scope, telegramUserId) => Promise.resolve(telegramUserId === '7002'),
+    audit: { record: () => Promise.resolve() },
+    guard: {
+      denialEvent: (_actor, permission) => ({
+        code: 'access.permission_denied',
+        severity: 'WARN',
+        message: 'Access denied',
+        context: { permission },
+      }),
+    },
+    opsLog: {
+      record: (_scope, event) =>
+        Promise.resolve({
+          id: 'ops',
+          code: event.code,
+          severity: event.severity,
+          message: event.message,
+          occurrenceCount: 1,
+          firstSeenAt: new Date('2026-10-01T00:00:00Z'),
+          lastSeenAt: new Date('2026-10-01T00:00:00Z'),
+          isNew: true,
+          reopened: false,
+        }),
+    },
   });
   const menu = new MainMenuLayout({
     source: menuSource,
@@ -112,7 +147,9 @@ function world(options: {
         Promise.resolve((CATALOGUE_FA as Record<string, string>)[key] ?? ''),
     },
   });
-  return { runtime, menu };
+  const tap = (buttonId: string, botInstanceId: string, telegramUserId = '7001') =>
+    runtime.forTap(scope, { actor, buttonId, botInstanceId, telegramUserId });
+  return { tap, menu };
 }
 
 const ON = { custom_menu_buttons: true } as const;
@@ -242,14 +279,41 @@ describe('the answer to a tap', () => {
   const textButton = button(ID_ONE, 'کانال ما', { body: 'متن من' });
 
   it('answers the stored text of a button that is on, placed and shown on this bot', async () => {
-    const { runtime } = world({ buttons: [textButton], flags: ON });
-    expect(await runtime.forTap(scope, ID_ONE, BOT_A)).toEqual({ outcome: 'TEXT', text: 'متن من' });
+    const { tap } = world({ buttons: [textButton], flags: ON });
+    expect(await tap(ID_ONE, BOT_A)).toEqual({ outcome: 'TEXT', text: 'متن من' });
+  });
+
+  it('restricts both display and stale taps to admins and retains audience after normalization', async () => {
+    const layout = explicitMainMenuV2Schema.parse({
+      ...PLACED,
+      customButtons: PLACED.customButtons.map((config) =>
+        config.ref === REF_ONE ? { ...config, audience: 'ADMINS_ONLY' } : config,
+      ),
+    });
+    const { menu, tap } = world({
+      buttons: [textButton],
+      flags: ON,
+      source: { kind: 'EXPLICIT', layout: normalizeExplicitMainMenu(layout), revision: 4 },
+    });
+    const resolveAdmin = () => Promise.resolve(true);
+    expect(textsOf(await menu.keyboardFor(scope, { botInstanceId: BOT_A })).flat()).not.toContain(
+      'کانال ما',
+    );
+    expect(
+      textsOf(await menu.keyboardFor(scope, { botInstanceId: BOT_A, resolveAdmin })).flat(),
+    ).toContain('کانال ما');
+    expect((await menu.routesFor(scope)).get('کانال ما')).toBe(customMenuRouteValue(ID_ONE));
+    expect(await tap(ID_ONE, BOT_A)).toEqual({ outcome: 'UNAVAILABLE' });
+    expect(await tap(ID_ONE, BOT_A, '7002')).toEqual({
+      outcome: 'TEXT',
+      text: 'متن من',
+    });
   });
 
   it('answers a link with the stored https address and the optional note', async () => {
     const link = button(ID_ONE, 'کانال ما', { kind: 'LINK', body: 'یادداشت' });
-    const { runtime } = world({ buttons: [link], flags: ON });
-    expect(await runtime.forTap(scope, ID_ONE, BOT_A)).toEqual({
+    const { tap } = world({ buttons: [link], flags: ON });
+    expect(await tap(ID_ONE, BOT_A)).toEqual({
       outcome: 'LINK',
       url: 'https://example.com/a',
       note: 'یادداشت',
@@ -257,22 +321,22 @@ describe('the answer to a tap', () => {
   });
 
   it('is unavailable with the flag off', async () => {
-    const { runtime } = world({ buttons: [textButton] });
-    expect(await runtime.forTap(scope, ID_ONE, BOT_A)).toEqual({ outcome: 'UNAVAILABLE' });
+    const { tap } = world({ buttons: [textButton] });
+    expect(await tap(ID_ONE, BOT_A)).toEqual({ outcome: 'UNAVAILABLE' });
   });
 
   it('is unavailable from a bot the button is not shown on', async () => {
     const scoped = button(ID_ONE, 'کانال ما', { botScope: 'SELECTED', botInstanceIds: [BOT_A] });
-    const { runtime } = world({ buttons: [scoped], flags: ON });
-    expect((await runtime.forTap(scope, ID_ONE, BOT_A)).outcome).toBe('TEXT');
-    expect(await runtime.forTap(scope, ID_ONE, BOT_B)).toEqual({ outcome: 'UNAVAILABLE' });
+    const { tap } = world({ buttons: [scoped], flags: ON });
+    expect((await tap(ID_ONE, BOT_A)).outcome).toBe('TEXT');
+    expect(await tap(ID_ONE, BOT_B)).toEqual({ outcome: 'UNAVAILABLE' });
   });
 
   it('is unavailable for an archived or an unknown button', async () => {
     const archived = button(ID_ONE, 'کانال ما', { archivedAt: new Date('2026-10-02T00:00:00Z') });
-    const { runtime } = world({ buttons: [archived], flags: ON });
-    expect(await runtime.forTap(scope, ID_ONE, BOT_A)).toEqual({ outcome: 'UNAVAILABLE' });
-    expect(await runtime.forTap(scope, ID_TWO, BOT_A)).toEqual({ outcome: 'UNAVAILABLE' });
+    const { tap } = world({ buttons: [archived], flags: ON });
+    expect(await tap(ID_ONE, BOT_A)).toEqual({ outcome: 'UNAVAILABLE' });
+    expect(await tap(ID_TWO, BOT_A)).toEqual({ outcome: 'UNAVAILABLE' });
   });
 
   it('is unavailable unless the PUBLISHED layout places the button with its switch on', async () => {
@@ -288,7 +352,7 @@ describe('the answer to a tap', () => {
       flags: ON,
       source: { kind: 'EXPLICIT', layout: off, revision: 4 },
     });
-    expect(await switchedOff.runtime.forTap(scope, ID_ONE, BOT_A)).toEqual({
+    expect(await switchedOff.tap(ID_ONE, BOT_A)).toEqual({
       outcome: 'UNAVAILABLE',
     });
     // Not placed at all: a v2 layout that places only the other button, and a v1 layout.
@@ -302,7 +366,7 @@ describe('the answer to a tap', () => {
       flags: ON,
       source: { kind: 'EXPLICIT', layout: other, revision: 4 },
     });
-    expect(await unplaced.runtime.forTap(scope, ID_ONE, BOT_A)).toEqual({
+    expect(await unplaced.tap(ID_ONE, BOT_A)).toEqual({
       outcome: 'UNAVAILABLE',
     });
     // The keyboard fell back to the legacy path (superseded, unreadable): nothing custom is drawn.
@@ -311,6 +375,6 @@ describe('the answer to a tap', () => {
       flags: ON,
       source: { kind: 'LEGACY', superseded: true, publishedUnreadable: false },
     });
-    expect(await legacy.runtime.forTap(scope, ID_ONE, BOT_A)).toEqual({ outcome: 'UNAVAILABLE' });
+    expect(await legacy.tap(ID_ONE, BOT_A)).toEqual({ outcome: 'UNAVAILABLE' });
   });
 });

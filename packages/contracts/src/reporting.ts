@@ -91,6 +91,7 @@ export function orderPurposeIsSale(purpose: OrderPurpose): boolean {
     case 'CHANGE_LOCATION':
       return true;
     case 'TRIAL':
+    case 'WHEEL_PRIZE':
       return false;
     default: {
       const unreachable: never = purpose;

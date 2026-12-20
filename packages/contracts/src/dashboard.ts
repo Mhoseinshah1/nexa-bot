@@ -91,6 +91,7 @@ export function dashboardSaleKindOf(purpose: OrderPurpose): DashboardSaleKind | 
     case 'CHANGE_LOCATION':
       return 'ADDON';
     case 'TRIAL':
+    case 'WHEEL_PRIZE':
       return null;
     default: {
       const unreachable: never = purpose;

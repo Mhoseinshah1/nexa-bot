@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { formatRelativePast } from '@nexa/i18n';
 import { keepPageWhileTurning, listOf, useKeptTotal } from '../ui/paging';
 import {
   SERVICE_DELIVERY_STATES,
@@ -1532,8 +1533,12 @@ function ServiceIdentity({ row }: { row: ServiceDetail }) {
           [
             t('web.service_last_connection'),
             row.lastConnection?.kind === 'AT' ? (
-              <time key="lastConnection" dateTime={row.lastConnection.at}>
-                {formatTimestampNumeric(row.lastConnection.at)}
+              <time
+                key="lastConnection"
+                dateTime={row.lastConnection.at}
+                title={formatTimestampNumeric(row.lastConnection.at)}
+              >
+                {formatLastConnection(row.lastConnection.at)}
               </time>
             ) : row.lastConnection?.kind === 'NEVER' ? (
               t('web.service_last_connection_never')
@@ -1546,6 +1551,13 @@ function ServiceIdentity({ row }: { row: ServiceDetail }) {
       <p className="muted small">{t('web.service_username_hint')}</p>
     </Card>
   );
+}
+
+function formatLastConnection(iso: string): string {
+  const at = new Date(iso);
+  const now = new Date();
+  const age = now.getTime() - at.getTime();
+  return age >= 0 && age < 60_000 ? formatRelativePast(at, now) : formatTimestampNumeric(iso);
 }
 
 /** A record's own code with the copy-id action beside it — on its own page, so not a link. */

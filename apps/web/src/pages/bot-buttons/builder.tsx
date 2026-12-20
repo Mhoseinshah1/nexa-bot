@@ -124,6 +124,7 @@ const CHANGE_LABEL: Readonly<Record<ButtonChange, WebKey>> = {
   moved: 'web.bb_change_moved',
   enabled: 'web.bb_change_enabled',
   disabled: 'web.bb_change_disabled',
+  audience: 'web.bb_change_audience',
   look: 'web.bb_change_style',
   icon: 'web.bb_change_icon',
 };

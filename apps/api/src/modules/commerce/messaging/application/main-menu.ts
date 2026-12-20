@@ -1,17 +1,21 @@
 import {
+  RESELLER_PANEL_MENU_LABEL,
+  RESELLER_REQUEST_MENU_COMMAND,
   DEFAULT_EXPLICIT_MAIN_MENU,
   MAIN_MENU_BUTTONS,
+  botButtonVisibleTo,
   buttonEmojiLabel,
   customMenuIdOfRef,
   customMenuRouteValue,
   customerRowsOf,
   decorativeButtonEmojiSchema,
+  explicitMainMenuItems,
   isCustomMenuRef,
-  legacyProjectionOf,
   mainMenuButton,
   parseExplicitMainMenu,
   packMainMenuRows,
   resolveMainMenuLayout,
+  resolveMainMenuItem,
   removeDecorativeButtonEmoji,
   type AppearanceSlot,
   type BotMenuButton,
@@ -102,6 +106,8 @@ export interface MainMenuReadOptions {
    * and the bot filter is then ignored; the feature flag and the archive never are.
    */
   readonly botInstanceId?: string;
+  readonly resolveAdmin?: () => Promise<boolean>;
+  readonly customerChatId?: string;
 }
 
 export interface MainMenuRouteHistory {
@@ -163,6 +169,7 @@ function couldHaveRendered(label: string, ownership: MainMenuLabelOwnership): bo
 }
 
 export interface MainMenuDeps {
+  readonly activeResellerFor?: (scope: ScopeContext, chatId: string) => Promise<boolean>;
   /**
    * Round T: the published-layout source. Absent means the legacy path only — what a
    * stand-in without the builder draws; the container always wires it.
@@ -286,6 +293,8 @@ export class MainMenuLayout {
   ): Promise<{
     readonly source: MainMenuSourceAnswer;
     readonly described: readonly DescribedMainMenuItem[];
+    readonly isAdmin: boolean;
+    readonly isActiveReseller: boolean;
   }> {
     const ask = (enabled: boolean) => enabled || options.gatesForHidden === true;
     const snapshot = options.pinned ?? (await this.snapshotFor(scope));
@@ -299,11 +308,29 @@ export class MainMenuLayout {
       snapshot.source.kind === 'LEGACY' && snapshot.legacyIsDefault === true
         ? { kind: 'EXPLICIT', layout: DEFAULT_EXPLICIT_MAIN_MENU, revision: 0 }
         : snapshot.source;
-    const stored = source.kind === 'EXPLICIT' ? legacyProjectionOf(source.layout) : snapshot.legacy;
+    const items =
+      source.kind === 'EXPLICIT'
+        ? explicitMainMenuItems(source.layout)
+        : [
+            ...resolveMainMenuLayout(snapshot.legacy),
+            resolveMainMenuItem({ button: 'lucky_wheel', enabled: false }),
+          ];
+    const restricted =
+      items.some((item) => item.enabled && item.audience === 'ADMINS_ONLY') ||
+      (source.kind === 'EXPLICIT' &&
+        source.layout.v === 2 &&
+        source.layout.customButtons.some(
+          (config) => config.enabled && config.audience === 'ADMINS_ONLY',
+        ));
+    const isAdmin = restricted ? ((await options.resolveAdmin?.()) ?? false) : false;
+    const isActiveReseller =
+      options.customerChatId !== undefined &&
+      items.some((item) => item.button === 'reseller_request' && item.enabled) &&
+      ((await this.deps.activeResellerFor?.(scope, options.customerChatId)) ?? false);
     const flags = new Map<FeatureFlagKey, boolean>();
     let trialOffered: boolean | undefined;
     const described: DescribedMainMenuItem[] = [];
-    for (const item of resolveMainMenuLayout(stored)) {
+    for (const item of items) {
       const button = mainMenuButton(item.button);
       const gate: MainMenuGate | null = button.needsTrialOffer
         ? 'TRIAL_OFFER'
@@ -322,16 +349,22 @@ export class MainMenuLayout {
           flags.set(button.feature, on);
         }
         gateOpen = on;
+        if (!gateOpen && isActiveReseller && button.id === 'reseller_request') {
+          gateOpen = await this.deps.features.isEnabled(scope, 'reseller_web_panel');
+        }
       }
       described.push({
         item,
         button,
         gate,
         gateOpen,
-        shown: item.enabled && (gate === null || gateOpen === true),
+        shown:
+          item.enabled &&
+          botButtonVisibleTo(item.audience, isAdmin) &&
+          (gate === null || gateOpen === true),
       });
     }
-    return { source, described };
+    return { source, described, isAdmin, isActiveReseller };
   }
 
   /** One read of the menu state: the source's snapshot, or the legacy setting for a stand-in. */
@@ -381,8 +414,15 @@ export class MainMenuLayout {
     scope: ScopeContext,
     options: MainMenuReadOptions,
   ): Promise<MainMenuKeyboardButton[][]> {
-    const { source, described } = await this.decide(scope, options);
-    const label = (button: BotMenuButton) => this.deps.templates.render(scope, button.label, {});
+    const { source, described, isAdmin, isActiveReseller } = await this.decide(scope, options);
+    const label = (button: BotMenuButton) =>
+      this.deps.templates.render(
+        scope,
+        isActiveReseller && button.id === 'reseller_request'
+          ? RESELLER_PANEL_MENU_LABEL
+          : button.label,
+        {},
+      );
     if (source.kind === 'EXPLICIT') {
       const gateOpenById: Partial<Record<MainMenuButtonId, boolean | null>> = {};
       for (const one of described) gateOpenById[one.item.button] = one.gateOpen;
@@ -400,6 +440,7 @@ export class MainMenuLayout {
         source.layout,
         gateOpenById as MainMenuGateOpenById,
         customVisibleById as CustomMenuVisibleById,
+        isAdmin,
       );
       return Promise.all(
         rows.map((row) =>
@@ -447,7 +488,7 @@ export class MainMenuLayout {
     sharedTarget?: string,
   ): Promise<ReadonlyMap<string, string>> {
     // Rendered together: one round of lookups for the whole table, not eight in a row.
-    const [labels, snapshot, history, customs] = await Promise.all([
+    const [labels, snapshot, history, customs, resellerPanelLabel] = await Promise.all([
       Promise.all(
         MAIN_MENU_BUTTONS.map(async (button) =>
           (await this.deps.templates.render(scope, button.label, {})).trim(),
@@ -456,6 +497,7 @@ export class MainMenuLayout {
       this.deps.historyFor === undefined ? this.snapshotFor(scope) : null,
       this.deps.historyFor?.(scope, candidate) ?? { labels: [], layouts: [] },
       this.deps.customButtons?.routeLabels(scope) ?? [],
+      this.deps.templates.render(scope, RESELLER_PANEL_MENU_LABEL, {}),
     ]);
     const { labels: previousLabels, layouts: previousLayouts } = history;
     const routes = new Map<string, string>();
@@ -529,6 +571,9 @@ export class MainMenuLayout {
       currentLabels.push({ label: currentLabel, target, since });
       addVariants(currentLabel, target, { since, until: null });
     });
+    const resellerTarget = `/${RESELLER_REQUEST_MENU_COMMAND}`;
+    currentLabels.push({ label: resellerPanelLabel, target: resellerTarget, since: null });
+    addVariants(resellerPanelLabel, resellerTarget, { since: null, until: null });
     /*
      * The value for a custom label is `mb:<id>`. Archived buttons still resolve to their own
      * action, where the normal availability check explains why they can no longer be opened.

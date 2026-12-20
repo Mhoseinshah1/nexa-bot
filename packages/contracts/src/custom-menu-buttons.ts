@@ -162,6 +162,7 @@ export const CUSTOM_MENU_BUTTON_AUDIT_ACTIONS = {
   UPDATED: 'bot_menu.custom_button_updated',
   ARCHIVED: 'bot_menu.custom_button_archived',
   MEDIA_SET: 'bot_menu.custom_button_media_set',
+  TAPPED: 'bot_menu.custom_button_tapped',
 } as const;
 export const CUSTOM_MENU_BUTTON_AUDIT_ENTITY = 'CustomMenuButton';
 

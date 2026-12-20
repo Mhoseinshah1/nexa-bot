@@ -67,15 +67,14 @@ export async function menuEntry(
   const service = rt.deps.resellerRequests;
   if (service === undefined) return unavailable();
   try {
+    const buttons = await openButton(rt, scope, customer);
+    if (buttons.length > 0) return { ...entryReply({ kind: 'ALREADY_RESELLER' }), buttons };
     const outcome = await service.enter(scope, actor, {
       customerId: customer.id,
       botInstanceId: input.botInstanceId,
       idempotencyKey: input.idempotencyKey,
     });
-    const reply = entryReply(outcome);
-    // PR-4: the reseller section — an ACTIVE reseller is offered «ورود به پنل وب» here.
-    if (outcome.kind !== 'ALREADY_RESELLER') return reply;
-    return { ...reply, buttons: [...reply.buttons, ...(await openButton(rt, scope, customer))] };
+    return entryReply(outcome);
   } catch (error) {
     return refusal(error);
   }

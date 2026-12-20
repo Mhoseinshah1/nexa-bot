@@ -2,6 +2,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
+  CUSTOM_MENU_BUTTON_AUDIT_ACTIONS,
   customMenuRefOf,
   defaultMainMenuButtonConfig,
   MAIN_MENU_BUTTON_IDS,
@@ -16,6 +17,7 @@ import {
   createTestContext,
   SEED_IDS,
   tenantA,
+  tenantB,
   type TestContext,
 } from './harness';
 
@@ -170,7 +172,10 @@ describe('a tap on an owner-defined main-menu button', () => {
     });
   }
 
-  async function publishLayout(buttonIds: readonly string[]) {
+  async function publishLayout(
+    buttonIds: readonly string[],
+    restricted?: { readonly custom: string; readonly services: true },
+  ) {
     const version =
       (
         await db().execute<{ version: number }>(
@@ -186,11 +191,15 @@ describe('a tap on an owner-defined main-menu button', () => {
       layout: {
         v: 2,
         rows: [['catalog', 'services'], ...refs.map((ref) => [ref])],
-        buttons: MAIN_MENU_BUTTON_IDS.map((id) => defaultMainMenuButtonConfig(id)),
+        buttons: MAIN_MENU_BUTTON_IDS.map((id) => ({
+          ...defaultMainMenuButtonConfig(id),
+          ...(id === 'services' && restricted?.services ? { audience: 'ADMINS_ONLY' } : {}),
+        })),
         customButtons: refs.map((ref, index) => ({
           ref,
           enabled: true,
           style: index === 0 ? 'primary' : 'default',
+          ...(buttonIds[index] === restricted?.custom ? { audience: 'ADMINS_ONLY' } : {}),
         })),
       },
       legacyBaselineVersion: version,
@@ -203,7 +212,7 @@ describe('a tap on an owner-defined main-menu button', () => {
     });
   }
 
-  const say = (value: string, bot: BotInstanceId = BOT_A1) => {
+  const say = (value: string, bot: BotInstanceId = BOT_A1, telegramUserId = MARYAM) => {
     updateSeq += 1;
     return ctx.container.botRuntime.handle(tenantA, systemActor('bot'), {
       idempotencyKey: `custom-runtime-update-${String(updateSeq)}`,
@@ -213,13 +222,13 @@ describe('a tap on an owner-defined main-menu button', () => {
         message: {
           message_id: updateSeq,
           date: 0,
-          chat: { id: Number(MARYAM), type: 'private' },
-          from: { id: Number(MARYAM), is_bot: false, first_name: 'مریم' },
+          chat: { id: Number(telegramUserId), type: 'private' },
+          from: { id: Number(telegramUserId), is_bot: false, first_name: 'مریم' },
           text: value,
         },
       },
-      telegramUserId: MARYAM,
-      from: { id: Number(MARYAM), first_name: 'مریم' },
+      telegramUserId,
+      from: { id: Number(telegramUserId), first_name: 'مریم' },
     });
   };
   const messages = () => sent.filter((one) => one.url.includes('/sendMessage'));
@@ -248,6 +257,66 @@ describe('a tap on an owner-defined main-menu button', () => {
       ['راهنما'],
     ]);
     expect(keyboard[1]?.[0]).toEqual({ text: 'قوانین ما', style: 'primary' });
+  });
+
+  it('uses the verified same-tenant admin binding to show and answer restricted buttons', async () => {
+    const adminTelegramId = '910922';
+    const foreignAdminTelegramId = '910933';
+    await createAdmin(ctx.container, tenantB, {
+      username: 'foreign-admin',
+      roleKeys: ['owner'],
+      telegramUserId: foreignAdminTelegramId,
+    });
+    await createAdmin(ctx.container, tenantA, {
+      username: 'bound-admin',
+      roleKeys: ['owner'],
+      telegramUserId: adminTelegramId,
+    });
+    await publishLayout(Object.values(ids), { custom: ids.text, services: true });
+
+    for (const telegramId of [MARYAM, foreignAdminTelegramId]) {
+      await say('/start', BOT_A1, telegramId);
+      expect(keyboardTexts(lastMessage()).flat()).not.toContain('قوانین ما');
+      expect(keyboardTexts(lastMessage()).flat()).not.toContain(CATALOGUE_FA['bot.menu.services']);
+      expect((await say('قوانین ما', BOT_A1, telegramId)).replyKey).toBe(
+        'bot.custom_button.unavailable',
+      );
+    }
+    expect((await say('/services')).intent).toBe('SERVICES');
+
+    await say('/start', BOT_A1, adminTelegramId);
+    expect(keyboardTexts(lastMessage()).flat()).toContain('قوانین ما');
+    expect(keyboardTexts(lastMessage()).flat()).toContain(CATALOGUE_FA['bot.menu.services']);
+    expect((await say('قوانین ما', BOT_A1, adminTelegramId)).replyKey).toBe(
+      'bot.custom_button.text',
+    );
+
+    const action = CUSTOM_MENU_BUTTON_AUDIT_ACTIONS.TAPPED;
+    const denials = await db().execute(sql`
+      SELECT tenant_id, entity_id, result, "after"->>'telegramUserId' AS sender
+      FROM audit_logs WHERE action = ${action} ORDER BY sender
+    `);
+    expect(denials.rows).toEqual(
+      [MARYAM, foreignAdminTelegramId].map((sender) => ({
+        tenant_id: tenantA.tenantId,
+        entity_id: ids.text,
+        result: 'DENIED',
+        sender,
+      })),
+    );
+    const operational = await db().execute(sql`
+      SELECT tenant_id, context->>'buttonId' AS button_id, context->>'telegramUserId' AS sender
+      FROM operational_events WHERE code = 'access.permission_denied'
+        AND context->>'permission' = ${action}
+      ORDER BY sender
+    `);
+    expect(operational.rows).toEqual(
+      [MARYAM, foreignAdminTelegramId].map((sender) => ({
+        tenant_id: tenantA.tenantId,
+        button_id: ids.text,
+        sender,
+      })),
+    );
   });
 
   it('draws a button scoped to bot A1 there and not on bot A2', async () => {

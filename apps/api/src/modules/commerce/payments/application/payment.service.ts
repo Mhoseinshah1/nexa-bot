@@ -239,6 +239,14 @@ export interface PaymentServiceDeps {
   readonly wallet: WalletRepository;
   /** The allowance below zero, read under the wallet lock: zero since credit was removed. */
   readonly resellers: Pick<ResellerService, 'creditAllowance'>;
+  readonly resellerTiers?: {
+    orderSettled(
+      scope: TenantContext,
+      order: OrderRecord,
+      now: Date,
+      tx: TransactionScope,
+    ): Promise<boolean>;
+  };
   /**
    * Where an out-of-band transfer is to be sent, chosen inside the issuing transaction.
    *
@@ -6684,6 +6692,12 @@ export class PaymentService {
      * `UndeliverableOrderRefunder` in this same transaction.
      */
     if (!undeliverable && !lateRefund) {
+      const progressionDeferred = await this.deps.resellerTiers?.orderSettled(
+        scope,
+        settled,
+        now,
+        tx,
+      );
       await this.deps.outbox.write(tx, actor, {
         eventType: 'OrderSettled',
         aggregateType: 'Order',
@@ -6695,6 +6709,7 @@ export class PaymentService {
           paymentId: confirmed.id,
           totalMinor: settled.totals.total.amountMinor.toString(),
           currency: settled.totals.currency,
+          ...(progressionDeferred === true ? { resellerTierProgressionDeferred: true } : {}),
         },
       });
     }

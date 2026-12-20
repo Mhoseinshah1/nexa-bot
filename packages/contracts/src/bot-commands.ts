@@ -97,6 +97,15 @@ export const REFERRAL_MENU_COMMAND = 'referral';
  * `reseller_requests` flag, off by default) must not advertise one in the client's menu.
  */
 export const RESELLER_REQUEST_MENU_COMMAND = 'reseller_request';
+export const LUCKY_WHEEL_MENU_COMMAND = 'wheel';
+
+export const BOT_BUTTON_AUDIENCES = ['ALL', 'ADMINS_ONLY'] as const;
+export const botButtonAudienceSchema = z.enum(BOT_BUTTON_AUDIENCES);
+export type BotButtonAudience = z.infer<typeof botButtonAudienceSchema>;
+
+export function botButtonVisibleTo(audience: BotButtonAudience, isAdmin: boolean): boolean {
+  return audience === 'ALL' || isAdmin;
+}
 
 /**
  * Round P: what a main-menu item may DO — the closed set of real actions. Exactly the
@@ -106,7 +115,7 @@ export const RESELLER_REQUEST_MENU_COMMAND = 'reseller_request';
  * way to store an arbitrary callback payload: the keyboard carries text, the text is
  * matched to one of these, and the command's own branch decides.
  */
-export const MAIN_MENU_TARGETS = [
+export const LEGACY_MAIN_MENU_TARGETS = [
   'catalog',
   'services',
   'wallet',
@@ -117,23 +126,24 @@ export const MAIN_MENU_TARGETS = [
   'tickets',
   RESELLER_REQUEST_MENU_COMMAND,
 ] as const satisfies readonly MainMenuCommand[];
+export const MAIN_MENU_TARGETS = [...LEGACY_MAIN_MENU_TARGETS, LUCKY_WHEEL_MENU_COMMAND] as const;
 export type MainMenuTarget = (typeof MAIN_MENU_TARGETS)[number];
 
-/** What a main-menu button may stand for: a registered command, or one of the two above. */
+/** Registered commands and menu commands handled privately. */
 export type MainMenuCommand =
   | BotCommandName
   | typeof TRIAL_MENU_COMMAND
   | typeof REFERRAL_MENU_COMMAND
-  | typeof RESELLER_REQUEST_MENU_COMMAND;
+  | typeof RESELLER_REQUEST_MENU_COMMAND
+  | typeof LUCKY_WHEEL_MENU_COMMAND;
 
 /**
  * The stable identity of each main-menu button (R1, «دکمه‌های ربات»).
  *
- * What the Web Admin's bot-buttons page stores in `bot.main_menu` — never a label, which an
- * operator may rewrite, and never a position, which they may reorder. Closed, like every
- * other vocabulary a setting holds: an id nothing here declares fails at the schema.
+ * The legacy setting keeps its original registry. The explicit builder may add more items
+ * while retaining a compatible projection for a previous release.
  */
-export const MAIN_MENU_BUTTON_IDS = [
+export const LEGACY_MAIN_MENU_BUTTON_IDS = [
   'catalog',
   'services',
   'wallet',
@@ -144,7 +154,13 @@ export const MAIN_MENU_BUTTON_IDS = [
   'tickets',
   'reseller_request',
 ] as const;
+export const MAIN_MENU_BUTTON_IDS = [...LEGACY_MAIN_MENU_BUTTON_IDS, 'lucky_wheel'] as const;
 export type MainMenuButtonId = (typeof MAIN_MENU_BUTTON_IDS)[number];
+export type LegacyMainMenuButtonId = (typeof LEGACY_MAIN_MENU_BUTTON_IDS)[number];
+
+export function isLegacyMainMenuButton(id: MainMenuButtonId): id is LegacyMainMenuButtonId {
+  return LEGACY_MAIN_MENU_BUTTON_IDS.some((legacyId) => legacyId === id);
+}
 
 /** One button on the persistent main menu: a label, and the command it stands for. */
 export interface BotMenuButton {
@@ -185,6 +201,9 @@ export interface BotMenuButton {
    * means `default`. PR-2: «درخواست نمایندگی» is `danger` out of the box.
    */
   readonly defaultStyle?: 'default' | 'primary' | 'success' | 'danger';
+  /** Exclude this button from the shipped keyboard until an operator places it. */
+  readonly defaultEnabled?: false;
+  readonly defaultAudience?: BotButtonAudience;
 }
 
 /**
@@ -212,14 +231,8 @@ export function mainMenuButtonIsGated(button: BotMenuButton): boolean {
  * `/help` and lets the EXISTING branch decide. There is no parallel dispatch table to
  * drift, and `BotCommandName` is already the closed set of what this bot answers.
  *
- * ## What is deliberately NOT here
- *
- * A button for anything this release cannot do. Reseller, affiliate, promotions and a
- * wheel are not built, and a keyboard is a promise: a button that answers "not
- * available" is the legacy system's defect — a menu describing a product that does not
- * exist — reproduced deliberately. The list grows when a capability ships; the trial and
- * the referral program shipped (R1): the referral button is drawn only while its flag is on,
- * and the trial button only while a panel offers a trial (F5).
+ * The referral button is drawn only while its flag is on, and the trial button only while a
+ * panel offers a trial (F5). The wheel starts in the builder's Available pool.
  *
  * ## Labels are the tenant's, and so are the routes (R1)
  *
@@ -325,6 +338,18 @@ export const MAIN_MENU_BUTTONS: readonly BotMenuButton[] = [
     appearanceSlot: 'support',
     defaultStyle: 'danger',
   },
+  {
+    id: 'lucky_wheel',
+    label: 'bot.menu.lucky_wheel',
+    command: LUCKY_WHEEL_MENU_COMMAND,
+    wide: false,
+    feature: null,
+    needsTrialOffer: false,
+    appearanceSlot: 'support',
+    defaultStyle: 'primary',
+    defaultEnabled: false,
+    defaultAudience: 'ADMINS_ONLY',
+  },
 ];
 
 /**
@@ -382,22 +407,29 @@ export function packMainMenuRows<T extends Pick<BotMenuButton, 'wide'>>(
   return rows;
 }
 
-/** The default keyboard, every declared button in its declared order. */
-export const MAIN_MENU_ROWS: readonly (readonly BotMenuButton[])[] =
-  packMainMenuRows(MAIN_MENU_BUTTONS);
+/** The default keyboard, in registry order. */
+export const MAIN_MENU_ROWS: readonly (readonly BotMenuButton[])[] = packMainMenuRows(
+  MAIN_MENU_BUTTONS.filter((button) => button.defaultEnabled !== false),
+);
 
 /** The declared target of a button id. Total over `MAIN_MENU_BUTTON_IDS`. */
 export function mainMenuTargetOf(id: MainMenuButtonId): MainMenuTarget {
   return mainMenuButton(id).command;
 }
 
+export function mainMenuAudienceOf(
+  id: MainMenuButtonId,
+  audience?: BotButtonAudience,
+): BotButtonAudience {
+  return audience ?? mainMenuButton(id).defaultAudience ?? 'ALL';
+}
+
 /**
  * The operator's arrangement of the main menu (R1, `bot.main_menu`): the buttons in the
  * order they are drawn, each switched on or off.
  *
- * An id at most once. A declared button the stored value does not name — one a later
- * release added — is appended in its declared place, switched ON, so shipping a button
- * never needs a migration of anybody's arrangement (`resolveMainMenuLayout`).
+ * An id at most once. Missing legacy buttons are appended in registry order using their
+ * default visibility. The explicit builder controls the placement of new buttons.
  *
  * At least one button with no gate must be on: every gated button can be hidden by its
  * flag or, for the trial, by no panel offering one (`mainMenuButtonIsGated`), and a
@@ -406,14 +438,14 @@ export function mainMenuTargetOf(id: MainMenuButtonId): MainMenuTarget {
  */
 export const mainMenuLayoutEntrySchema = z
   .object({
-    button: z.enum(MAIN_MENU_BUTTON_IDS),
+    button: z.enum(LEGACY_MAIN_MENU_BUTTON_IDS),
     enabled: z.boolean(),
     /**
-     * Round P: the item's action, from `MAIN_MENU_TARGETS`. Optional in the STORED value
+     * Round P: the item's action, from `LEGACY_MAIN_MENU_TARGETS`. Optional in the STORED value
      * because R1 stored entries without it (migration 0142); `resolveMainMenuLayout` fills
      * the declared one. When present it must BE the declared one — refused below.
      */
-    target: z.enum(MAIN_MENU_TARGETS).optional(),
+    target: z.enum(LEGACY_MAIN_MENU_TARGETS).optional(),
     /** Round P: an appearance slot for the item's screen; null or absent is the button's default. */
     appearanceSlot: z.enum(MENU_APPEARANCE_SLOTS).nullable().optional(),
   })
@@ -434,6 +466,7 @@ export type MainMenuLayoutEntry = z.infer<typeof mainMenuLayoutEntrySchema>;
 export interface MainMenuItem {
   readonly button: MainMenuButtonId;
   readonly enabled: boolean;
+  readonly audience: BotButtonAudience;
   readonly target: MainMenuTarget;
   /** The stored slot, or the button's default when none was stored. */
   readonly appearanceSlot: MenuAppearanceSlot;
@@ -443,7 +476,7 @@ export interface MainMenuItem {
 
 export const mainMenuLayoutSchema = z
   .array(mainMenuLayoutEntrySchema)
-  .max(MAIN_MENU_BUTTON_IDS.length)
+  .max(LEGACY_MAIN_MENU_BUTTON_IDS.length)
   .refine((entries) => new Set(entries.map((entry) => entry.button)).size === entries.length, {
     message: 'Each button may appear once.',
   })
@@ -467,42 +500,55 @@ export const mainMenuLayoutSchema = z
     { message: 'At least one button that nothing else can hide must stay on.' },
   );
 
-/** Every declared button, in its declared order, switched on, at its declared action. */
-export const DEFAULT_MAIN_MENU_LAYOUT: readonly MainMenuLayoutEntry[] = MAIN_MENU_BUTTONS.map(
-  (button) => ({ button: button.id, enabled: true, target: button.command, appearanceSlot: null }),
-);
+/** The defaults representable by the legacy schema. New buttons are placed by the builder. */
+export const DEFAULT_MAIN_MENU_LAYOUT: readonly MainMenuLayoutEntry[] =
+  LEGACY_MAIN_MENU_BUTTON_IDS.map((id) =>
+    mainMenuLayoutEntrySchema.parse({
+      button: id,
+      enabled: true,
+      target: mainMenuTargetOf(id),
+      appearanceSlot: null,
+    }),
+  );
 
 /**
- * A stored arrangement, completed: its entries in its order, then every declared button it
- * does not name, in declared order and switched on — each with its target and slot filled.
+ * A stored arrangement, followed by any missing legacy entries in registry order.
  */
 export function resolveMainMenuLayout(
   stored: readonly MainMenuLayoutEntry[],
 ): readonly MainMenuItem[] {
   const named = new Set(stored.map((entry) => entry.button));
   return [...stored, ...DEFAULT_MAIN_MENU_LAYOUT.filter((entry) => !named.has(entry.button))].map(
-    (entry) => {
-      const button = mainMenuButton(entry.button);
-      const slot = entry.appearanceSlot ?? null;
-      return {
-        button: entry.button,
-        enabled: entry.enabled,
-        target: button.command,
-        appearanceSlot: slot ?? button.appearanceSlot,
-        appearanceSlotOverridden: slot !== null && slot !== button.appearanceSlot,
-      };
-    },
+    resolveMainMenuItem,
   );
 }
 
-/** A resolved item as it is STORED: the explicit target, and the slot only when chosen. */
-export function mainMenuEntryOf(item: MainMenuItem): MainMenuLayoutEntry {
+export function resolveMainMenuItem(entry: {
+  readonly button: MainMenuButtonId;
+  readonly enabled: boolean;
+  readonly audience?: BotButtonAudience | undefined;
+  readonly appearanceSlot?: MenuAppearanceSlot | null | undefined;
+}): MainMenuItem {
+  const button = mainMenuButton(entry.button);
+  const slot = entry.appearanceSlot ?? null;
   return {
+    button: entry.button,
+    enabled: entry.enabled,
+    audience: mainMenuAudienceOf(entry.button, entry.audience),
+    target: button.command,
+    appearanceSlot: slot ?? button.appearanceSlot,
+    appearanceSlotOverridden: slot !== null && slot !== button.appearanceSlot,
+  };
+}
+
+/** A legacy button as stored by the compatibility projection. */
+export function mainMenuEntryOf(item: MainMenuItem): MainMenuLayoutEntry {
+  return mainMenuLayoutEntrySchema.parse({
     button: item.button,
-    enabled: item.enabled,
+    enabled: item.enabled && item.audience === 'ALL',
     target: item.target,
     appearanceSlot: item.appearanceSlotOverridden ? item.appearanceSlot : null,
-  };
+  });
 }
 
 /**

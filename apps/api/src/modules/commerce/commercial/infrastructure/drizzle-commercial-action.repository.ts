@@ -3,7 +3,6 @@ import { money } from '@nexa/contracts';
 import type {
   CurrencyCode,
   OrderId,
-  OrderPurpose,
   ProductId,
   ServiceAddonId,
   ServiceLocationId,
@@ -24,6 +23,7 @@ import type {
   CommercialActionDraft,
   CommercialActionRecord,
   CommercialActionRepository,
+  CommercialKind,
 } from '../application/ports.js';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
 
@@ -233,7 +233,7 @@ function toRecord(row: typeof serviceCommercialActions.$inferSelect): Commercial
     customerId: row.customerId as UserId,
     serviceId: row.serviceId,
     orderId: row.orderId as OrderId,
-    kind: row.kind as Exclude<OrderPurpose, 'NEW_SERVICE' | 'TRIAL' | 'CUSTOM_SERVICE'>,
+    kind: row.kind as CommercialKind,
     productId: row.productId as ProductId | null,
     addonId: row.addonId as ServiceAddonId | null,
     purchasedTrafficBytes: row.purchasedTrafficBytes,

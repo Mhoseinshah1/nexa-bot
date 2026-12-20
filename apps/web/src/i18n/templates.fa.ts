@@ -70,6 +70,7 @@ export const TEMPLATE_GROUPS_FA: readonly TemplateGroupDefinition[] = [
   },
   { id: 'username', label: 'انتخاب یوزرنیم سرویس', prefixes: ['bot.username.'] },
   { id: 'discount', label: 'کد تخفیف', prefixes: ['bot.discount.'] },
+  { id: 'lucky_wheel', label: 'گردونه شانس', prefixes: ['bot.wheel.'] },
   { id: 'trial', label: 'سرویس آزمایشی', prefixes: ['bot.trial.'] },
   { id: 'appearance', label: 'ظاهر ربات و ایموجی سفارشی', prefixes: ['bot.appearance.'] },
   { id: 'custom_service', label: 'سرویس دلخواه', prefixes: ['bot.custom_service.'] },
@@ -424,6 +425,7 @@ export const PLACEHOLDER_LABELS_FA: Readonly<Record<string, string>> = {
   minimum: 'حداقل مبلغ',
   minimumOrder: 'حداقل مبلغ خریدی که پورسانت دارد',
   minutes: 'مهلت (دقیقه)',
+  points: 'امتیاز باشگاه',
   name: 'نام',
   noExpiry: 'خط بدون تاریخ انقضا',
   note: 'یادداشت',
@@ -494,6 +496,7 @@ export const PLACEHOLDER_LABELS_FA: Readonly<Record<string, string>> = {
   requestedBy: 'درخواست‌کننده',
   reservations: 'تعداد رزروها',
   roles: 'نقش‌ها',
+  rows: 'ردیف‌های فهرست',
   reviewUntil: 'پایان مهلت بررسی درگاه',
   rotateHint: 'راهنمای تغییر لینک',
   route: 'درگاه',
@@ -557,6 +560,7 @@ export const PLACEHOLDER_LABELS_FA: Readonly<Record<string, string>> = {
   usernameTemplate: 'الگوی یوزرنیم',
   value: 'مقدار',
   visibility: 'نمایش به مشتری',
+  volume: 'حجم',
   volumeBytes: 'حجم',
   minGb: 'کمترین حجم مجاز (گیگابایت)',
   maxGb: 'بیشترین حجم مجاز (گیگابایت)',
@@ -733,6 +737,24 @@ export const PLACEHOLDER_LABELS_FA: Readonly<Record<string, string>> = {
 export const PLACEHOLDER_LABEL_OVERRIDES_FA: Partial<
   Record<TemplateKey, Readonly<Record<string, string>>>
 > = {
+  'bot.wheel.menu': { status: 'وضعیت نوبت چرخش', points: 'خط موجودی امتیاز باشگاه' },
+  'bot.wheel.test_menu': { status: 'آمادگی گردونه برای چرخش آزمایشی' },
+  'bot.wheel.odds': { rows: 'عنوان هر جایزه و درصد احتمال واقعی آن' },
+  'bot.wheel.wait': {
+    hours: 'ساعت باقی‌مانده تا نوبت بعد',
+    minutes: 'دقیقهٔ باقی‌مانده تا نوبت بعد',
+  },
+  'bot.wheel.result': {
+    title: 'عنوان جایزه',
+    details: 'مقدار یا مشخصات جایزه',
+    status: 'وضعیت تحویل',
+  },
+  'bot.wheel.test_result': {
+    title: 'عنوان جایزهٔ آزمایشی',
+    details: 'مقدار یا مشخصات جایزهٔ آزمایشی',
+    status: 'وضعیت تحویل آزمایشی',
+  },
+  'bot.wheel.plan_details': { volume: 'حجم جایزه', days: 'مدت جایزه' },
   // B1: the product's own description, the one customer-facing text on the pre-invoice.
   'bot.order.preinvoice': { description: 'توضیح محصول برای مشتری' },
   // R10 D4: on the batch-created log, `expiry` is when the batch's codes stop being redeemable.
@@ -923,6 +945,122 @@ export const PLACEHOLDER_LABEL_OVERRIDES_FA: Partial<
  * on. Neither is ever sent to anybody.
  */
 export const TEMPLATE_COPY_FA: Partial<Record<TemplateKey, TemplateCopyEntry>> = {
+  // --- Lucky wheel ----------------------------------------------------------------
+  'bot.wheel.menu': [
+    'صفحهٔ گردونه شانس',
+    'شرایط شرکت، وضعیت نوبت چرخش و موجودی امتیاز قابل نمایش را به مشتری نشان می‌دهد.',
+  ],
+  'bot.wheel.test_menu': [
+    'صفحهٔ تست ادمین گردونه',
+    'گردونهٔ آزمایشی با چرخش‌های رایگان و بدون نوبت روزانه را برای ادمین مجاز باز می‌کند.',
+  ],
+  'bot.wheel.odds': [
+    'فهرست احتمال جوایز گردونه',
+    'عنوان و درصد واقعی ردیف‌های مجموعهٔ منتشرشده را پیش از چرخش نشان می‌دهد.',
+  ],
+  'bot.wheel.ready': ['آمادگی چرخش گردونه', 'وقتی این حساب اکنون می‌تواند گردونه را بچرخاند.'],
+  'bot.wheel.wait': [
+    'زمان نوبت بعدی گردونه',
+    'ساعت و دقیقهٔ باقی‌مانده تا پایان فاصلهٔ ۲۴ساعته از آخرین چرخش مشتری را نشان می‌دهد.',
+  ],
+  'bot.wheel.disabled': [
+    'توقف چرخش گردونه',
+    'گردونه چرخش تازه نمی‌پذیرد و مشتری می‌تواند نتیجه‌های قبلی‌اش را باز کند.',
+  ],
+  'bot.wheel.unpublished': [
+    'گردونه در انتظار انتشار جوایز',
+    'وقتی هنوز جدول معتبر جوایز منتشر نشده است.',
+  ],
+  'bot.wheel.table_changed': [
+    'تغییر مجموعهٔ جوایز هنگام چرخش',
+    'مشتری پیش از چرخش باید گردونه را دوباره باز کند تا جدول جدید را ببیند.',
+  ],
+  'bot.wheel.points': [
+    'نمایش امتیاز باشگاه در گردونه',
+    'خط نمایش تعداد امتیاز در موجودی یا جزئیات جایزه.',
+  ],
+  'bot.wheel.spin_button': [
+    'دکمهٔ چرخاندن گردونه',
+    'چرخش را با همان مجموعهٔ جوایز نمایش‌داده‌شده درخواست می‌کند.',
+  ],
+  'bot.wheel.test_button': [
+    'دکمهٔ ورود به تست ادمین گردونه',
+    'حالت آزمایشی جداگانه را برای ادمین مجاز باز می‌کند.',
+  ],
+  'bot.wheel.odds_button': [
+    'دکمهٔ مشاهدهٔ احتمال‌های گردونه',
+    'فهرست جوایز و احتمال‌های واقعی را پیش از چرخش باز می‌کند.',
+  ],
+  'bot.wheel.history_button': [
+    'دکمهٔ سابقهٔ جوایز گردونه',
+    'نتیجه‌های ثبت‌شده در حالت فعلی گردونه را باز می‌کند.',
+  ],
+  'bot.wheel.back_button': [
+    'دکمهٔ برگشت به صفحهٔ گردونه',
+    'از نتیجه یا سابقه به صفحهٔ اصلی همان حالت گردونه بازمی‌گردد.',
+  ],
+  'bot.wheel.next_button': [
+    'دکمهٔ صفحهٔ بعد گردونه',
+    'صفحهٔ بعدی سابقهٔ جوایز یا فهرست سرویس‌ها را باز می‌کند.',
+  ],
+  'bot.wheel.previous_button': [
+    'دکمهٔ صفحهٔ قبل گردونه',
+    'صفحهٔ قبلی سابقهٔ جوایز یا فهرست سرویس‌ها را باز می‌کند.',
+  ],
+  'bot.wheel.history': ['فهرست جوایز واقعی گردونه', 'پیام بالای فهرست نتیجه‌های قبلی مشتری.'],
+  'bot.wheel.test_history': [
+    'فهرست جوایز آزمایشی گردونه',
+    'پیام بالای سابقهٔ نتیجه‌های آزمایشی همان ادمین.',
+  ],
+  'bot.wheel.empty_history': [
+    'سابقهٔ خالی گردونه',
+    'وقتی گردونه هنوز برای این حساب در این حالت نتیجه‌ای ثبت نکرده است.',
+  ],
+  'bot.wheel.result': [
+    'رسید نتیجهٔ واقعی گردونه',
+    'عنوان، مقدار و وضعیت تحویل نتیجهٔ واقعی را نشان می‌دهد.',
+  ],
+  'bot.wheel.test_result': [
+    'رسید نتیجهٔ آزمایشی گردونه',
+    'عنوان، مقدار و وضعیت تحویل را با برچسب آزمایشی نشان می‌دهد.',
+  ],
+  'bot.wheel.no_prize': [
+    'نتیجهٔ بدون جایزهٔ گردونه',
+    'وقتی قرعه روی ردیف صریح بدون جایزه می‌ایستد.',
+  ],
+  'bot.wheel.delivered': [
+    'تأیید تحویل جایزهٔ گردونه',
+    'وقتی تحویل جایزه به نتیجهٔ موفق رسیده است.',
+  ],
+  'bot.wheel.delivering': [
+    'جایزهٔ گردونه در حال تحویل',
+    'وقتی جایزه ثبت شده و عملیات تحویل هنوز در جریان است.',
+  ],
+  'bot.wheel.choose_service': [
+    'راهنمای انتخاب سرویس برای جایزه',
+    'از برندهٔ جایزهٔ حجم یا زمان می‌خواهد سرویس مقصد را انتخاب کند.',
+  ],
+  'bot.wheel.no_service': [
+    'جایزهٔ گردونه در انتظار سرویس سازگار',
+    'وقتی مشتری فعلاً سرویس سازگار ندارد و جایزه در سابقه برای انتخاب بعدی می‌ماند.',
+  ],
+  'bot.wheel.needs_attention': [
+    'تحویل جایزهٔ گردونه نیازمند پیگیری',
+    'وقتی برد ثبت شده و تحویل برای ادامه نیاز به پیگیری دارد.',
+  ],
+  'bot.wheel.ineligible': [
+    'سرویس نامناسب برای دریافت جایزه',
+    'وقتی سرویس انتخاب‌شده با شرایط فعلی تحویل جایزه سازگار نیست.',
+  ],
+  'bot.wheel.test_service': [
+    'نام سرویس در تست ادمین گردونه',
+    'عنوان سرویس آزمایشی که برای تمرین انتخاب مقصد نمایش داده می‌شود.',
+  ],
+  'bot.wheel.plan_details': [
+    'نمایش حجم و مدت جایزهٔ گردونه',
+    'خط مشخصات جایزهٔ پلن یا جایزه‌ای که هم حجم و هم زمان دارد.',
+  ],
+
   // --- Start, main menu and commands ------------------------------------------------
   'bot.start.welcome': [
     'خوش‌آمد به مشتری تازه',
@@ -1075,6 +1213,10 @@ export const TEMPLATE_COPY_FA: Partial<Record<TemplateKey, TemplateCopyEntry>> =
   'bot.menu.reseller_request': [
     'دکمهٔ درخواست نمایندگی در منوی اصلی',
     'دکمهٔ منوی اصلی که درخواست نمایندگی را باز می‌کند؛ فقط وقتی ویژگی «درخواست نمایندگی» روشن است نمایش داده می‌شود. پیش‌فرض: رنگ قرمز.',
+  ],
+  'bot.menu.reseller_panel': [
+    'دکمهٔ پنل نمایندگی در منوی اصلی',
+    'برچسب دکمهٔ نمایندگی برای نمایندهٔ فعال. همان جایگاه دکمهٔ درخواست نمایندگی را دارد.',
   ],
   'bot.reseller_request.intro': [
     'معرفی درخواست نمایندگی',
@@ -1262,6 +1404,7 @@ export const TEMPLATE_COPY_FA: Partial<Record<TemplateKey, TemplateCopyEntry>> =
     'دکمهٔ تیکت‌ها در منوی اصلی',
     'دکمهٔ منوی اصلی که فهرست تیکت‌های پشتیبانی مشتری را باز می‌کند؛ همان کار دستور /tickets.',
   ],
+  'bot.menu.lucky_wheel': ['دکمهٔ گردونه شانس', 'دکمهٔ منوی اصلی که گردونه شانس را باز می‌کند.'],
   'bot.menu.miniapp_button': [
     'دکمهٔ منوی مینی‌اپ',
     'متن دکمه‌ای که مینی‌اپ را از منوی تلگرام یا پیام ربات باز می‌کند.',

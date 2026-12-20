@@ -30,6 +30,7 @@ import type {
 import { CustomerNotifier } from '../../apps/api/src/modules/commerce/messaging/application/customer-notifier';
 import { DrizzleCustomerRepository } from '../../apps/api/src/modules/commerce/customers/infrastructure/drizzle-customer.repository';
 import { DrizzlePaymentRepository } from '../../apps/api/src/modules/commerce/payments/infrastructure/drizzle-payment.repository';
+import { DrizzleOrderRepository } from '../../apps/api/src/modules/commerce/orders/infrastructure/drizzle-order.repository';
 import { DrizzleWalletRepository } from '../../apps/api/src/modules/commerce/wallet/infrastructure/drizzle-wallet.repository';
 import { DrizzleNotificationSubjectReader } from '../../apps/api/src/modules/commerce/messaging/infrastructure/drizzle-notification-subject.reader';
 import { DrizzleCustomerReminderFactsReader } from '../../apps/api/src/modules/commerce/messaging/infrastructure/drizzle-customer-reminder-facts.reader';
@@ -37,6 +38,8 @@ import { DrizzleServiceReminderSnapshotReader } from '../../apps/api/src/modules
 import { DrizzleReportingRepository } from '../../apps/api/src/modules/commerce/reporting/infrastructure/drizzle-reporting.repository';
 import { DrizzleResellerRepository } from '../../apps/api/src/modules/commerce/resellers/infrastructure/drizzle-reseller.repository';
 import { ResellerMinimumService } from '../../apps/api/src/modules/commerce/resellers/application/reseller-minimum.service';
+import { ResellerTierProgressionService } from '../../apps/api/src/modules/commerce/resellers/application/reseller-tier-progression.service';
+import { DrizzleResellerTierProgressionRepository } from '../../apps/api/src/modules/commerce/resellers/infrastructure/drizzle-reseller-tier-progression.repository';
 import { CachedTenantPresentationReader } from '../../apps/api/src/modules/control/templates/infrastructure/cached-tenant-presentation.reader';
 import { TenantMonthlyPeriods } from '../../apps/api/src/infrastructure/time/monthly-period';
 import {
@@ -476,6 +479,137 @@ describe('reseller plan controls and the monthly minimum (round N, package D)', 
       });
     const progress = (query: Parameters<typeof ctx.container.resellerMinimums.progress>[2] = {}) =>
       ctx.container.resellerMinimums.progress(tenantA, owner, query);
+
+    it('promotes on qualifying settlement and applies each monthly result once', async () => {
+      const base = await tier(EVERYTHING, 'Base');
+      const middle = await tier(EVERYTHING, 'Middle');
+      const upper = await tier(EVERYTHING, 'Upper');
+      for (const [tierId, progressionRank, threshold] of [
+        [base, 1, 25_000n],
+        [middle, 2, 60_000n],
+        [upper, 3, 120_000n],
+      ] as const) {
+        await ctx.container.resellersAdmin.setTierMinimum(tenantA, owner, {
+          idempotencyKey: key(),
+          tierId,
+          minimum: money(threshold, 'IRT'),
+          progressionRank,
+        });
+      }
+      await register(resellerOne, base);
+      const current = async () =>
+        (await ctx.container.resellersAdmin.get(tenantA, owner, resellerOne)).tier.id;
+      await sold(resellerOne, 40_000n);
+      expect(await current()).toBe(base);
+      const crossing = await sold(resellerOne, 20_000n);
+      expect(await current()).toBe(middle);
+      expect((await ctx.container.resellersAdmin.termsFor(tenantA, crossing.orderId))?.tierId).toBe(
+        base,
+      );
+      await sold(resellerOne, 60_000n);
+      expect(await current()).toBe(upper);
+
+      const { container } = ctx;
+      const repo = new DrizzleResellerRepository(container.database.db);
+      const periods = new TenantMonthlyPeriods();
+      const presentation = await container.uow.run(tenantA, (tx) =>
+        repo.presentationOf(tenantA, tx),
+      );
+      const month = (now: Date) => periods.month('THIS_MONTH', now, presentation);
+      const next = (end: Date) => new Date(end.getTime() + 1);
+      const when = next(month(container.clock.now()).end);
+      const then = next(month(when).end);
+      const sweep = (now: Date) =>
+        new ResellerTierProgressionService({
+          repository: new DrizzleResellerTierProgressionRepository(),
+          orders: new DrizzleOrderRepository(container.database.db),
+          resellers: repo,
+          sales: new DrizzleReportingRepository(container.database.db),
+          periods,
+          guard: container.guard,
+          scopeActivity: container.tenants,
+          uow: container.uow,
+          audit: container.audit,
+          outbox: container.outbox,
+          clock: { now: () => now },
+          ids: container.ids,
+        }).runOnce(tenantA);
+      expect(await sweep(when)).toBe(1);
+      expect(await current()).toBe(upper);
+      const concurrent = await Promise.all([sweep(then), sweep(then)]);
+      expect(concurrent[0]! + concurrent[1]!).toBe(1);
+      expect(await current()).toBe(middle);
+      expect(await sweep(then)).toBe(0);
+      expect(await current()).toBe(middle);
+      expect(await sweep(next(month(then).end))).toBe(1);
+      expect(await current()).toBe(base);
+      expect((await ctx.container.resellersAdmin.get(tenantA, owner, resellerOne)).status).toBe(
+        'ACTIVE',
+      );
+    });
+
+    it('settles while a concurrent checkout holds the reseller row and promotes through the relay', async () => {
+      const base = await tier(EVERYTHING, 'Base');
+      const upper = await tier(EVERYTHING, 'Upper');
+      for (const [tierId, progressionRank, threshold] of [
+        [base, 1, 25_000n],
+        [upper, 2, 60_000n],
+      ] as const) {
+        await ctx.container.resellersAdmin.setTierMinimum(tenantA, owner, {
+          idempotencyKey: key(),
+          tierId,
+          minimum: money(threshold, 'IRT'),
+          progressionRank,
+        });
+      }
+      await register(resellerOne, base);
+      await ctx.container.wallet.adjust(tenantA, owner, resellerOne, {
+        idempotencyKey: key(),
+        direction: 'CREDIT',
+        amountMinor: 60_000n,
+        currency: 'IRT',
+        note: 'شارژ آزمون',
+      });
+      const order = await draft(resellerOne, await product(60_000n));
+      await confirm(resellerOne, order.id);
+      const repo = new DrizzleResellerRepository(ctx.container.database.db);
+      let markAcquired!: () => void;
+      let unlock!: () => void;
+      const acquired = new Promise<void>((resolve) => {
+        markAcquired = resolve;
+      });
+      const release = new Promise<void>((resolve) => {
+        unlock = resolve;
+      });
+      const competing = ctx.container.uow.run(tenantA, async (tx) => {
+        await repo.shareByCustomer(tenantA, resellerOne, tx);
+        markAcquired();
+        await release;
+      });
+      try {
+        await Promise.race([acquired, competing]);
+        const { order: paid } = await ctx.container.payments.settleFromWallet(
+          viaBot,
+          customerActor(key()),
+          resellerOne,
+          { idempotencyKey: key(), orderId: order.id },
+        );
+        expect(paid.state).toBe('PAID');
+        expect((await ctx.container.resellersAdmin.get(tenantA, owner, resellerOne)).tier.id).toBe(
+          base,
+        );
+      } finally {
+        unlock();
+        await competing;
+      }
+      expect((await ctx.container.relay.processBatch()).failed).toBe(0);
+      expect((await ctx.container.resellersAdmin.get(tenantA, owner, resellerOne)).tier.id).toBe(
+        upper,
+      );
+      await ctx.container.relay.processBatch();
+      const history = await ctx.container.resellersAdmin.history(tenantA, owner, resellerOne);
+      expect(history.filter(({ action }) => action === 'reseller.tier_earned')).toHaveLength(1);
+    });
 
     it('tracks tier and own minimums against the reports’ own sales figure, per reseller', async () => {
       const resellerThree = await customer('960003');

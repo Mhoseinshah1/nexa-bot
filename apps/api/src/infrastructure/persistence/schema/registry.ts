@@ -81,6 +81,8 @@ export const schema = {
 /** Tables the database itself refuses to UPDATE or DELETE. */
 export const APPEND_ONLY_TABLES = [
   'audit_logs',
+  'lucky_wheel_points',
+  'lucky_wheel_test_effects',
   'processed_messages',
   'template_revisions',
   'notification_delivery_attempts',

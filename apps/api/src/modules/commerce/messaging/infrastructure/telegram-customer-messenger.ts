@@ -527,7 +527,11 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
     private readonly menu?: {
       keyboardFor(
         scope: ScopeContext,
-        options?: { readonly botInstanceId?: string },
+        options?: {
+          readonly botInstanceId?: string;
+          readonly resolveAdmin?: () => Promise<boolean>;
+          readonly customerChatId?: string;
+        },
       ): Promise<readonly (readonly MainMenuKeyboardButton[])[]>;
     },
     /**
@@ -564,6 +568,10 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
     private readonly persistentMenu?: {
       enabled(scope: ScopeContext): Promise<boolean>;
     },
+    private readonly mainMenuAdmin?: (
+      scope: TenantContext,
+      telegramUserId: string,
+    ) => Promise<boolean>,
   ) {}
 
   /**
@@ -660,9 +668,23 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
         ? undefined
         : this.menu !== undefined
           ? // R10 D2: the SENDING bot decides which custom buttons it draws.
-            await this.menu.keyboardFor(scope, { botInstanceId: message.botInstanceId })
+            await this.menu.keyboardFor(scope, {
+              botInstanceId: message.botInstanceId,
+              customerChatId: message.chatId,
+              resolveAdmin: () =>
+                this.bestEffort(
+                  'resolve the menu audience',
+                  false,
+                  () => this.mainMenuAdmin?.(scope, message.chatId) ?? Promise.resolve(false),
+                ),
+            })
           : packMainMenuRows(
-              MAIN_MENU_BUTTONS.filter((button) => !mainMenuButtonIsGated(button)),
+              MAIN_MENU_BUTTONS.filter(
+                (button) =>
+                  button.defaultEnabled !== false &&
+                  button.defaultAudience !== 'ADMINS_ONLY' &&
+                  !mainMenuButtonIsGated(button),
+              ),
             ).map((row) =>
               row.map((button) => ({
                 text: CATALOGUE_FA[button.label],

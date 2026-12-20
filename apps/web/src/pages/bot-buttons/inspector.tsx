@@ -2,9 +2,12 @@ import { useId } from 'react';
 import {
   APPEARANCE_SLOTS,
   APPEARANCE_SLOT_FALLBACKS,
+  BOT_BUTTON_AUDIENCES,
+  botButtonAudienceSchema,
   MAIN_MENU_BUTTON_STYLES,
   type AppearanceSlot,
   type AppearanceSlotView,
+  type BotButtonAudience,
   isCustomMenuRef,
   type AnyExplicitMainMenu,
   type CustomMenuButtonView,
@@ -25,6 +28,7 @@ import {
   configOf,
   lookOf,
   positionOf,
+  setAudience,
   setEnabled,
   setDirectIcon,
   setIconSlot,
@@ -48,6 +52,10 @@ const GATE_NOTE: Readonly<Record<MainMenuGate, WebKey>> = {
 const GATE_CLOSED: Readonly<Record<MainMenuGate, WebKey>> = {
   FEATURE: 'web.bot_buttons_feature_off',
   TRIAL_OFFER: 'web.bot_buttons_trial_not_offered',
+};
+const AUDIENCE_LABEL: Readonly<Record<BotButtonAudience, WebKey>> = {
+  ALL: 'web.bb_audience_all',
+  ADMINS_ONLY: 'web.bb_audience_admins',
 };
 
 type Op = (layout: AnyExplicitMainMenu) => AnyExplicitMainMenu;
@@ -279,6 +287,32 @@ export function Inspector({
               />
             </div>
             <p className="muted small">{t('web.bb_enabled_hint')}</p>
+          </div>
+
+          <div className="bb-field">
+            <label htmlFor={`${base}-audience`}>{t('web.bb_audience')}</label>
+            <select
+              id={`${base}-audience`}
+              className="input sm"
+              value={config.audience}
+              disabled={!editable || unplacedCustom}
+              onChange={(event) => {
+                const audience = botButtonAudienceSchema.parse(event.target.value);
+                onChange(
+                  (draft) => setAudience(draft, id, audience),
+                  fill(t('web.bb_announce_audience'), {
+                    label,
+                    audience: t(AUDIENCE_LABEL[audience]),
+                  }),
+                );
+              }}
+            >
+              {BOT_BUTTON_AUDIENCES.map((audience) => (
+                <option key={audience} value={audience}>
+                  {t(AUDIENCE_LABEL[audience])}
+                </option>
+              ))}
+            </select>
           </div>
 
           {isCustom && (

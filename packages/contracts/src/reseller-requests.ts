@@ -294,11 +294,14 @@ function tpl<const K extends string>(
 
 const NUMBER_PH = ph('number', 'NUMBER', 'The request number the customer and the operator quote.');
 
+export const RESELLER_PANEL_MENU_LABEL = 'bot.menu.reseller_panel';
+
 export const RESELLER_REQUEST_TEMPLATES = [
   tpl(
     'bot.menu.reseller_request',
     'PR-2: the main-menu button that opens the reseller request. Drawn only while the reseller_requests flag is on; the default label is «👨‍💻 درخواست نمایندگی» and the default style danger.',
   ),
+  tpl(RESELLER_PANEL_MENU_LABEL, 'The same menu entry, labelled for an active reseller.'),
   tpl(
     'bot.reseller_request.intro',
     'PR-2: the first screen of a reseller request, before the owner’s questions. Edited in place into the first question by «شروع».',
