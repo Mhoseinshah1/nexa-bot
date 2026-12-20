@@ -7926,6 +7926,8 @@ export function createContainer(
   const bulkRickpanelUsage = role === 'provisioner' && config.RICKPANEL_BULK_USAGE_SYNC_ENABLED;
   const provisioner = new ProvisionerService({
     bulkRickpanelUsage,
+    isWheelDeliveryOperation: (scope, operationId, tx) =>
+      wheelStore.ownsDeliveringOperation(scope, operationId, tx),
     // P0b (2026-12 audit): the automatic deletion's last check before any TERMINATE runs.
     autoDeleteGuard: serviceAutoDeleteService,
     autoDeleteDispatchLock: new PgAutoDeleteDispatchLock(applicationDatabaseUrl),
@@ -8338,7 +8340,6 @@ export function createContainer(
   });
   const luckyWheel = new LuckyWheelService({
     store: wheelStore,
-    idempotency,
     uow,
     guard,
     admins: telegramAdmins,

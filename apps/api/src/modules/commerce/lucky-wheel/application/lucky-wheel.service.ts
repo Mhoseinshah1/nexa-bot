@@ -9,7 +9,6 @@ import {
   type AuditWriter,
   type Clock,
   type IdGenerator,
-  type IdempotencyStore,
   type OperationalEventRecorder,
   type TenantContext,
   type UnitOfWork,
@@ -20,8 +19,6 @@ import type { PermissionGuard } from '../../../platform/access/application/permi
 import type { TelegramAdminService } from '../../../platform/identity/application/telegram-admin.service.js';
 import type { ScopeActivityReader } from '../../../platform/system/application/record-ping.service.js';
 import type { OutboxWriter } from '../../../platform/eventing/infrastructure/outbox-writer.js';
-import { rememberOnce } from '../../../platform/idempotency/application/remember-once.js';
-import { hashRequest } from '../../../platform/idempotency/infrastructure/drizzle-idempotency-store.js';
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 import { DEFAULT_WHEEL } from './lucky-wheel-admin.service.js';
 import { recordTestDelivery, WHEEL_TEST_SERVICE_ID } from './lucky-wheel-test-adapter.js';
@@ -48,18 +45,14 @@ type SelectResult<Award extends WheelAward = WheelAward> =
   | { readonly outcome: 'AWARD' | 'INELIGIBLE'; readonly award: Award }
   | { readonly outcome: 'DENIED' };
 type TurnAccess = { config: WheelConfigRecord; admin: ActorContext | null };
-type WaitReceipt = { readonly version: number; readonly awardToken: string };
 
 const HISTORY_SIZE = 8;
 const DELIVERY_RECHECK_MS = 5_000;
-// This receipt protects a callback past the interactive Telegram retention window.
-const WHEEL_WAIT_NAMESPACE = 'API';
 
 export class LuckyWheelService {
   constructor(
     private readonly deps: {
       store: WheelStore;
-      idempotency: IdempotencyStore;
       uow: UnitOfWork<TransactionScope>;
       guard: PermissionGuard;
       admins: Pick<TelegramAdminService, 'resolve'>;
@@ -154,21 +147,13 @@ export class LuckyWheelService {
           ? { outcome: 'AWARD', award: replay }
           : { outcome: 'TABLE_CHANGED' };
       }
-      const waitKey = `lucky_wheel.wait:${input.customerId}:${token}`;
-      const waitHash = hashRequest({ token });
-      const wait = await this.deps.idempotency.find<WaitReceipt>(
-        scope,
-        WHEEL_WAIT_NAMESPACE,
-        waitKey,
-        waitHash,
-        tx,
-      );
+      const wait = await this.deps.store.waitReceipt(scope, input.customerId, token, tx);
       if (wait !== null) {
-        if (wait.result.version !== version) return { outcome: 'TABLE_CHANGED' };
+        if (wait.publishedVersion !== version) return { outcome: 'TABLE_CHANGED' };
         const award = await this.deps.store.liveByToken(
           scope,
           input.customerId,
-          wait.result.awardToken,
+          wait.awardToken,
           tx,
         );
         return award === null ? { outcome: 'TABLE_CHANGED' } : { outcome: 'WAIT', award };
@@ -178,13 +163,11 @@ export class LuckyWheelService {
       if (config.publishedVersion !== version) return { outcome: 'TABLE_CHANGED' };
       const [latest] = await this.deps.store.liveHistory(scope, input.customerId, 1, 0, tx);
       if (latest !== undefined && this.waitMs(latest) > 0) {
-        await rememberOnce(
-          this.deps.idempotency,
+        await this.deps.store.recordWait(
           scope,
-          WHEEL_WAIT_NAMESPACE,
-          waitKey,
-          waitHash,
-          { version, awardToken: latest.token },
+          input.customerId,
+          token,
+          { publishedVersion: version, awardToken: latest.token },
           tx,
         );
         return { outcome: 'WAIT', award: latest };

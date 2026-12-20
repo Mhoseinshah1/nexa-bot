@@ -220,6 +220,32 @@ describe('live wheel fulfillment against PostgreSQL and a simulated VPN panel', 
       operationIds: [expect.any(String), expect.any(String)],
     });
     expect(resumed?.award.operationIds[0]).toBe(pausedAward?.award.operationIds[0]);
+    const timeOperationId = resumed?.award.operationIds[1];
+    if (timeOperationId === undefined) throw new Error('Expected the time operation.');
+    await setPanelStatus('DISABLED');
+    await container.provisioner.runOnce(tenantA);
+    const [held] = (
+      await container.database.db.execute<{
+        state: string;
+        attempts: number;
+        retry_at_ms: number;
+      }>(
+        sql`SELECT state, attempts, EXTRACT(EPOCH FROM next_attempt_at)::float8 * 1000 AS retry_at_ms
+            FROM provisioning_operations
+            WHERE tenant_id = ${tenantA.tenantId} AND id = ${timeOperationId}`,
+      )
+    ).rows;
+    expect(held).toMatchObject({
+      state: 'PLANNED',
+      attempts: 0,
+      retry_at_ms: expect.any(Number),
+    });
+    if (held === undefined) throw new Error('Expected the same operation to be held.');
+    expect(
+      (await container.luckyWheel.liveAward(tenantA, winner, awardId))?.award.operationIds,
+    ).toEqual(resumed?.award.operationIds);
+    await setPanelStatus('ACTIVE');
+    retryClock.mockReturnValue(new Date(held.retry_at_ms + 1));
     await container.provisioner.runOnce(tenantA);
     const second = await services.findById(tenantA, initial.id);
     expect(second?.trafficLimitBytes).toBe(3n * gib);

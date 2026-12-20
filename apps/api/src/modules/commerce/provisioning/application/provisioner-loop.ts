@@ -238,7 +238,13 @@ export class ProvisionerLoop {
              */
             await this.options.cards?.answer(scope, result.operationId);
             this.touch();
-            if (result.kind === 'REFUSED') break;
+            // A paused wheel grant was rescheduled. Other panels can still make progress.
+            if (
+              result.kind === 'REFUSED' &&
+              (result.reason !== 'PANEL_DISABLED' || result.terminal !== false)
+            ) {
+              break;
+            }
           }
           /*
            * Then the announcements, for the services the drain above just activated.

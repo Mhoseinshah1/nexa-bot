@@ -42,6 +42,11 @@ export interface TestWheelAward extends WheelAward {
   readonly adminId: string;
 }
 
+export interface WheelWaitReceipt {
+  readonly publishedVersion: number;
+  readonly awardToken: string;
+}
+
 export type WheelServiceOption = { readonly id: string; readonly title: string };
 export type WheelAdvance = {
   status: LuckyWheelAwardStatus;
@@ -101,6 +106,19 @@ export interface WheelStore {
     token: string,
     tx: TransactionScope,
   ): Promise<LiveWheelAward | null>;
+  waitReceipt(
+    scope: TenantContext,
+    customerId: string,
+    token: string,
+    tx: TransactionScope,
+  ): Promise<WheelWaitReceipt | null>;
+  recordWait(
+    scope: TenantContext,
+    customerId: string,
+    token: string,
+    receipt: WheelWaitReceipt,
+    tx: TransactionScope,
+  ): Promise<void>;
   liveById(
     scope: TenantContext,
     customerId: string,

@@ -321,6 +321,11 @@ export const SERVICE_PROVISION_CYCLE_LIMIT = 3;
 
 export interface ProvisionerDeps {
   readonly operations: OperationRepository;
+  readonly isWheelDeliveryOperation?: (
+    scope: TenantContext,
+    operationId: string,
+    tx: TransactionScope,
+  ) => Promise<boolean>;
   readonly services: ServiceRepository;
   readonly purchases: PurchaseSnapshotReader;
   /**
@@ -819,6 +824,14 @@ export class ProvisionerService {
         view !== null && this.deps.implementedProviderTypes.includes(view.panel.providerType),
     });
     if (!operable.ok) {
+      if (
+        operable.reason === 'PANEL_DISABLED' &&
+        operation.orderId === null &&
+        isIndependentAddon(operation.type)
+      ) {
+        const held = await this.holdPausedWheelOperation(scope, operation, now);
+        if (held !== null) return held;
+      }
       await this.refuse(scope, operation, service, operable.reason, now);
       return this.refused(operation, operable.reason);
     }
@@ -1106,6 +1119,34 @@ export class ProvisionerService {
       }
       return this.handleUnsentProviderCall(scope, operation, error);
     }
+  }
+
+  private async holdPausedWheelOperation(
+    scope: TenantContext,
+    operation: OperationRecord,
+    now: Date,
+  ): Promise<ExecutionResult | null> {
+    // Nothing reached the provider. Keep the same grant and return the unused attempt.
+    const held = await this.deps.uow.run(scope, async (tx) => {
+      if (!(await this.deps.isWheelDeliveryOperation?.(scope, operation.id, tx))) return null;
+      return this.deps.operations.holdOff(
+        scope,
+        operation.id,
+        new Date(now.getTime() + backoffMs(1)),
+        'PANEL_DISABLED',
+        now,
+        tx,
+        operation,
+        true,
+      );
+    });
+    if (held === null) return null;
+    return held
+      ? this.refusedAndHeld(
+          { ...operation, attempts: Math.max(0, operation.attempts - 1) },
+          'PANEL_DISABLED',
+        )
+      : this.refused(operation, 'LEASE_LOST');
   }
 
   private async checkProviderPreparation(

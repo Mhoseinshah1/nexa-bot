@@ -254,6 +254,7 @@ export const TENANT_TABLES: readonly string[] = [
   // lucky-wheel.ts
   'lucky_wheel_configs',
   'lucky_wheel_awards',
+  'lucky_wheel_wait_receipts',
   'lucky_wheel_points',
   'lucky_wheel_test_awards',
   'lucky_wheel_test_effects',

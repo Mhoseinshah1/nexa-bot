@@ -124,6 +124,36 @@ export const luckyWheelAwards = pgTable(
   ],
 ).enableRLS();
 
+/** A refused spin must still remember which earlier award its callback showed. */
+export const luckyWheelWaitReceipts = pgTable(
+  'lucky_wheel_wait_receipts',
+  {
+    tenantId: tenantId(),
+    customerId: uuid('customer_id').notNull(),
+    token: uuid('token').notNull(),
+    publishedVersion: integer('published_version').notNull(),
+    awardToken: uuid('award_token').notNull(),
+  },
+  (table) => [
+    tenantPolicy(),
+    primaryKey({ columns: [table.tenantId, table.customerId, table.token] }),
+    index('lucky_wheel_wait_receipts_award_idx').on(
+      table.tenantId,
+      table.customerId,
+      table.awardToken,
+    ),
+    foreignKey({
+      name: 'lucky_wheel_wait_receipts_award_fk',
+      columns: [table.tenantId, table.customerId, table.awardToken],
+      foreignColumns: [
+        luckyWheelAwards.tenantId,
+        luckyWheelAwards.customerId,
+        luckyWheelAwards.token,
+      ],
+    }),
+  ],
+).enableRLS();
+
 export const luckyWheelPoints = pgTable(
   'lucky_wheel_points',
   {

@@ -22,6 +22,7 @@ import {
   luckyWheelPoints,
   luckyWheelTestAwards,
   luckyWheelTestEffects,
+  luckyWheelWaitReceipts,
 } from '../../../../infrastructure/persistence/schema.js';
 import {
   requireTenantId,
@@ -32,6 +33,7 @@ import type {
   TestWheelAward,
   WheelConfigRecord,
   WheelStore,
+  WheelWaitReceipt,
 } from '../application/ports.js';
 
 const {
@@ -100,6 +102,53 @@ export class DrizzleLuckyWheelStore implements WheelStore {
         ),
       );
     return row ?? null;
+  }
+
+  async waitReceipt(scope: TenantContext, customerId: string, token: string, tx: TransactionScope) {
+    const [receipt] = await tx.tx
+      .select({
+        publishedVersion: luckyWheelWaitReceipts.publishedVersion,
+        awardToken: luckyWheelWaitReceipts.awardToken,
+      })
+      .from(luckyWheelWaitReceipts)
+      .where(
+        and(
+          eq(luckyWheelWaitReceipts.tenantId, requireTenantId(scope)),
+          eq(luckyWheelWaitReceipts.customerId, customerId),
+          eq(luckyWheelWaitReceipts.token, token),
+        ),
+      );
+    return receipt ?? null;
+  }
+
+  async recordWait(
+    scope: TenantContext,
+    customerId: string,
+    token: string,
+    receipt: WheelWaitReceipt,
+    tx: TransactionScope,
+  ) {
+    await tx.tx.insert(luckyWheelWaitReceipts).values({
+      tenantId: requireTenantId(scope),
+      customerId,
+      token,
+      ...receipt,
+    });
+  }
+
+  async ownsDeliveringOperation(scope: TenantContext, operationId: string, tx: TransactionScope) {
+    const [award] = await tx.tx
+      .select({ id: luckyWheelAwards.id })
+      .from(luckyWheelAwards)
+      .where(
+        and(
+          eq(luckyWheelAwards.tenantId, requireTenantId(scope)),
+          eq(luckyWheelAwards.status, 'DELIVERING'),
+          sql`${luckyWheelAwards.operationIds} @> ARRAY[${operationId}::uuid]`,
+        ),
+      )
+      .limit(1);
+    return award !== undefined;
   }
 
   async liveById(scope: TenantContext, customerId: string, id: string, tx?: TransactionScope) {
