@@ -620,7 +620,10 @@ import {
   DrizzlePaymentGatewayRepository,
 } from './modules/commerce/payments/infrastructure/drizzle-payment-gateway.repository.js';
 import { PaymentAccountService } from './modules/commerce/payments/application/payment-account.service.js';
-import { PaymentGatewayService } from './modules/commerce/payments/application/payment-gateway.service.js';
+import {
+  PAYMENT_GATEWAY_EDIT_PERMISSION,
+  PaymentGatewayService,
+} from './modules/commerce/payments/application/payment-gateway.service.js';
 import { DigitalPaymentsService } from './modules/commerce/payments/application/digital-payments.service.js';
 import { DrizzleDigitalPaymentsRepository } from './modules/commerce/payments/infrastructure/drizzle-digital-payments.repository.js';
 import type { PaymentGatewayRepository } from './modules/commerce/payments/application/gateway-ports.js';
@@ -4355,6 +4358,17 @@ export function createContainer(
   const paymentGatewayService = new PaymentGatewayService({
     repository: paymentGatewayRepository,
     audience: new DrizzleGatewayAudienceReader(database.db),
+    isAuthorizedPilotAdmin: async (scope, customerId, tx) => {
+      const buyer = await customerRepository.findById(scope, customerId, tx);
+      if (buyer?.status !== 'ACTIVE') return false;
+      const admin = await telegramAdmins.resolve(
+        scope,
+        buyer.telegramUserId,
+        newCorrelationId(ids.uuid()),
+        tx,
+      );
+      return admin?.permissions.has(PAYMENT_GATEWAY_EDIT_PERMISSION) === true;
+    },
     guard,
     uow,
     audit,

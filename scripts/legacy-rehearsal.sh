@@ -1571,7 +1571,7 @@ p_stop_sales() { # the runbook's step 1, the way its effects leave the destinati
                      true, true, now(), now(), now() FROM tenants t WHERE t.slug = '$TENANT'" >/dev/null
   pg_nexa -c "UPDATE panels p SET drained_at = now(), drain_reason = 'synthetic cutover window'
                 FROM tenants t WHERE t.id = p.tenant_id AND t.slug = '$TENANT' AND p.drained_at IS NULL" >/dev/null
-  pg_nexa -c "UPDATE payment_gateways g SET status = 'DISABLED'
+  pg_nexa -c "UPDATE payment_gateways g SET status = 'DISABLED', rollout_audience = 'ALL'
                 FROM tenants t WHERE t.id = g.tenant_id AND t.slug = '$TENANT'" >/dev/null
 }
 

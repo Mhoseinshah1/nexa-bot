@@ -649,7 +649,7 @@ import {
   type CreateClientAppRequest,
   type PaymentGatewayListResponse,
   type PaymentGatewayResponse,
-  type PaymentGatewayStatus,
+  type SetPaymentGatewayStatusRequest,
   REFUND_ROUTES,
   refundListResponseSchema,
   refundResponseSchema,
@@ -2711,12 +2711,10 @@ export function updatePaymentGateway(input: {
   return post(PAYMENT_GATEWAY_ROUTES.update(provider), body, paymentGatewayResponseSchema);
 }
 
-/** Switches one route on or off. A no-op when it is already there, and it says so. */
-export function setPaymentGatewayStatus(input: {
-  provider: string;
-  idempotencyKey: string;
-  status: PaymentGatewayStatus;
-}): Promise<PaymentGatewayResponse> {
+/** Changes the availability of one route for future payments. */
+export function setPaymentGatewayStatus(
+  input: SetPaymentGatewayStatusRequest & { provider: string },
+): Promise<PaymentGatewayResponse> {
   const { provider, ...body } = input;
   return post(PAYMENT_GATEWAY_ROUTES.status(provider), body, paymentGatewayResponseSchema);
 }

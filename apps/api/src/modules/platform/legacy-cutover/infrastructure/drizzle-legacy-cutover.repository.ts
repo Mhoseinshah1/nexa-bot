@@ -430,7 +430,7 @@ export class DrizzleLegacyCutoverRepository implements LegacyCutoverRepository {
             AND drained_at IS NULL)::text AS panels_open,
         (SELECT count(*) FROM payment_gateways WHERE tenant_id = ${tenantId})::text AS gateways,
         (SELECT count(*) FROM payment_gateways WHERE tenant_id = ${tenantId}
-            AND status = 'ACTIVE')::text AS gateways_active,
+            AND (status = 'ACTIVE' OR rollout_audience = 'AUTHORIZED_ADMINS'))::text AS gateways_active,
         (SELECT count(*) FROM legacy_nxpkg_imports WHERE tenant_id = ${tenantId}
             AND status = 'APPLYING')::text AS frozen
     `);
