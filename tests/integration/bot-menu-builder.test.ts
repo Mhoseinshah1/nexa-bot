@@ -25,6 +25,7 @@ import {
   type ExplicitMainMenu,
   type MainMenuBuilderMutationResponse,
   type MainMenuButtonId,
+  type LegacyMainMenuButtonId,
   type ScopeContext,
   type TemplateKey,
   type TenantContext,
@@ -579,8 +580,8 @@ describe('the button builder (round T, T1)', () => {
     });
 
     it('P-7 never publishes a draft over a legacy write made after the draft was seeded, even after a reload', async () => {
-      const legacy = (button: MainMenuButtonId) => [{ button, enabled: true }];
-      const writeLegacy = (button: MainMenuButtonId, expectedVersion: number | null) =>
+      const legacy = (button: LegacyMainMenuButtonId) => [{ button, enabled: true }];
+      const writeLegacy = (button: LegacyMainMenuButtonId, expectedVersion: number | null) =>
         container.settingsService.set(tenantA, owner, {
           idempotencyKey: key(),
           key: 'bot.main_menu',

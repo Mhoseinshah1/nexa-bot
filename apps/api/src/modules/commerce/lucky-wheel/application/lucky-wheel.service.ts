@@ -9,6 +9,7 @@ import {
   type AuditWriter,
   type Clock,
   type IdGenerator,
+  type OperationalEventRecorder,
   type TenantContext,
   type UnitOfWork,
   type UserId,
@@ -56,6 +57,7 @@ export class LuckyWheelService {
       guard: PermissionGuard;
       admins: Pick<TelegramAdminService, 'resolve'>;
       audit: AuditWriter;
+      opsLog: OperationalEventRecorder;
       outbox: OutboxWriter;
       clock: Clock;
       ids: IdGenerator;
@@ -68,7 +70,9 @@ export class LuckyWheelService {
 
   async screen(scope: TenantContext, input: LiveTurn) {
     const access = await this.access(scope, input);
-    if (access === null || !(await this.customerMatches(scope, input))) return null;
+    if (access === null || !(await this.customerMatches(scope, input))) {
+      return this.deny(scope, input, 'lucky_wheel.open');
+    }
     const [latest] = await this.deps.store.liveHistory(scope, input.customerId, 1);
     return {
       config: access.config,
@@ -82,13 +86,14 @@ export class LuckyWheelService {
 
   async testScreen(scope: TenantContext, input: WheelTurn) {
     const admin = await this.admin(scope, input);
-    if (admin === null) return null;
+    if (admin === null) return this.deny(scope, input, 'lucky_wheel.test.open');
     return (await this.deps.store.config(scope)) ?? DEFAULT_WHEEL;
   }
 
   async liveHistory(scope: TenantContext, input: LiveTurn, page: number) {
-    if ((await this.access(scope, input)) === null || !(await this.customerMatches(scope, input)))
-      return null;
+    if ((await this.access(scope, input)) === null || !(await this.customerMatches(scope, input))) {
+      return this.deny(scope, input, 'lucky_wheel.history');
+    }
     return this.deps.store.liveHistory(
       scope,
       input.customerId,
@@ -99,15 +104,16 @@ export class LuckyWheelService {
 
   async testHistory(scope: TenantContext, input: WheelTurn, page: number) {
     const admin = await this.admin(scope, input);
-    if (admin?.id == null) return null;
+    if (admin?.id == null) return this.deny(scope, input, 'lucky_wheel.test.history');
     return this.deps.store.testHistory(scope, admin.id, HISTORY_SIZE + 1, HISTORY_SIZE * page);
   }
 
   async liveAward(scope: TenantContext, input: LiveTurn, awardId: string) {
-    if ((await this.access(scope, input)) === null || !(await this.customerMatches(scope, input)))
-      return null;
+    if ((await this.access(scope, input)) === null || !(await this.customerMatches(scope, input))) {
+      return this.deny(scope, input, 'lucky_wheel.read', awardId);
+    }
     const award = await this.deps.store.liveById(scope, input.customerId, awardId);
-    if (award === null) return null;
+    if (award === null) return this.deny(scope, input, 'lucky_wheel.read', awardId);
     const services =
       award.status === 'AWAITING_SERVICE'
         ? await this.deps.fulfillment.eligibleServices(scope, input.customerId, award.prize)
@@ -117,9 +123,9 @@ export class LuckyWheelService {
 
   async testAward(scope: TenantContext, input: WheelTurn, awardId: string) {
     const admin = await this.admin(scope, input);
-    if (admin?.id == null) return null;
+    if (admin?.id == null) return this.deny(scope, input, 'lucky_wheel.test.read', awardId);
     const award = await this.deps.store.testById(scope, admin.id, awardId);
-    return award === null ? null : { award };
+    return award === null ? this.deny(scope, input, 'lucky_wheel.test.read', awardId) : { award };
   }
 
   async spin(
@@ -150,6 +156,7 @@ export class LuckyWheelService {
       const award = await this.createLive(scope, input, config, token, tx);
       return { outcome: 'AWARD', award };
     });
+    if (result.outcome === 'DENIED') await this.deny(scope, input, 'lucky_wheel.spin');
     if (result.outcome === 'AWARD' && result.award.status === 'DELIVERING') {
       return { outcome: 'AWARD', award: await this.tryDeliver(scope, input.actor, result.award) };
     }
@@ -162,7 +169,7 @@ export class LuckyWheelService {
     version: number,
     token: string,
   ): Promise<SpinResult> {
-    return this.deps.uow.run(scope, async (tx) => {
+    const result = await this.deps.uow.run<SpinResult>(scope, async (tx) => {
       const admin = await this.admin(scope, input, tx);
       if (admin?.id == null) return { outcome: 'DENIED' };
       await this.assertActive(scope, tx);
@@ -193,6 +200,8 @@ export class LuckyWheelService {
       await this.auditTest(scope, admin, null, recorded, tx);
       return { outcome: 'AWARD', award: recorded };
     });
+    if (result.outcome === 'DENIED') await this.deny(scope, input, 'lucky_wheel.test.spin');
+    return result;
   }
 
   async select(
@@ -223,6 +232,9 @@ export class LuckyWheelService {
       await this.update(scope, input.actor, award, selected, tx);
       return { outcome: 'AWARD', award: selected };
     });
+    if (result.outcome === 'DENIED' || result.outcome === 'INELIGIBLE') {
+      await this.deny(scope, input, 'lucky_wheel.choose', id);
+    }
     if (result.outcome === 'AWARD' && result.award.status === 'DELIVERING') {
       return { outcome: 'AWARD', award: await this.tryDeliver(scope, input.actor, result.award) };
     }
@@ -235,7 +247,7 @@ export class LuckyWheelService {
     id: string,
     serviceId: string,
   ): Promise<SelectResult> {
-    return this.deps.uow.run(scope, async (tx) => {
+    const result = await this.deps.uow.run<SelectResult>(scope, async (tx) => {
       const admin = await this.admin(scope, input, tx);
       if (admin?.id == null) return { outcome: 'DENIED' };
       await this.assertActive(scope, tx);
@@ -252,6 +264,10 @@ export class LuckyWheelService {
       await this.auditTest(scope, admin, award, delivered, tx);
       return { outcome: 'AWARD', award: delivered };
     });
+    if (result.outcome === 'DENIED' || result.outcome === 'INELIGIBLE') {
+      await this.deny(scope, input, 'lucky_wheel.test.choose', id);
+    }
+    return result;
   }
 
   async settleDue(scope: TenantContext, limit: number): Promise<number> {
@@ -350,6 +366,33 @@ export class LuckyWheelService {
       tx,
     );
     return identity?.actor ?? null;
+  }
+
+  /** Access refusals are recorded after any business transaction releases its locks. */
+  private async deny(
+    scope: TenantContext,
+    input: WheelTurn,
+    action: string,
+    awardId: string | null = null,
+  ): Promise<null> {
+    const { actor, telegramUserId } = input;
+    await this.deps.audit.record(scope, actor, {
+      action,
+      entityType: action.startsWith('lucky_wheel.test.')
+        ? 'LuckyWheelTestAward'
+        : 'LuckyWheelAward',
+      entityId: awardId,
+      before: null,
+      after: { telegramUserId },
+      result: 'DENIED',
+    });
+    const event = this.deps.guard.denialEvent(actor, action);
+    await this.deps.opsLog.record(scope, {
+      ...event,
+      dedupeKey: `access.permission_denied:${action}:${telegramUserId}`,
+      context: { ...event.context, telegramUserId },
+    });
+    return null;
   }
 
   private async assertActive(scope: TenantContext, tx: TransactionScope) {

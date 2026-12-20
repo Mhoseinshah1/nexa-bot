@@ -117,6 +117,26 @@ describe('wheel setup, isolation and replay', () => {
     const token = ctx.container.ids.uuid();
     expect(await wheel.spin(tenantA, live, version, token)).toEqual({ outcome: 'DENIED' });
     expect(await wheel.spinTest(tenantA, other, version, token)).toEqual({ outcome: 'DENIED' });
+    const denials = await ctx.container.database.db.execute(sql`
+      SELECT action, "after"->>'telegramUserId' AS sender FROM audit_logs
+      WHERE tenant_id = ${tenantA.tenantId} AND result = 'DENIED'
+        AND action IN ('lucky_wheel.spin', 'lucky_wheel.test.spin')
+      ORDER BY action
+    `);
+    expect(denials.rows).toEqual([
+      { action: 'lucky_wheel.spin', sender: ordinary },
+      { action: 'lucky_wheel.test.spin', sender: foreignAdmin },
+    ]);
+    const operational = await ctx.container.database.db.execute(sql`
+      SELECT context->>'permission' AS action FROM operational_events
+      WHERE tenant_id = ${tenantA.tenantId} AND code = 'access.permission_denied'
+        AND context->>'permission' IN ('lucky_wheel.spin', 'lucky_wheel.test.spin')
+      ORDER BY action
+    `);
+    expect(operational.rows).toEqual([
+      { action: 'lucky_wheel.spin' },
+      { action: 'lucky_wheel.test.spin' },
+    ]);
     const testInput = { actor, telegramUserId: admin };
     const first = await wheel.spinTest(tenantA, testInput, version, token);
     expect(first).toMatchObject({

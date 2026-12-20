@@ -8,6 +8,7 @@ import {
   type CorrelationId,
   type LuckyWheelPrize,
   type OrderId,
+  type PanelId,
   type ProductCategoryId,
   type ProductId,
 } from '@nexa/contracts';
@@ -57,7 +58,7 @@ describe('live wheel fulfillment against PostgreSQL and a simulated VPN panel', 
       activation: {},
       idempotencyKey: 'wheel-live-panel',
     });
-    const panelId = created.view.panel.id;
+    const panelId = created.view.panel.id as PanelId;
     await validatePanelConnection(container, tenantA, panelId);
 
     const products = new DrizzleProductRepository(container.database.db);

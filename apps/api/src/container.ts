@@ -8332,6 +8332,7 @@ export function createContainer(
     guard,
     admins: telegramAdmins,
     audit,
+    opsLog: opsLogWriter,
     outbox,
     clock,
     ids,
