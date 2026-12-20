@@ -264,12 +264,24 @@ describe('the customer Telegram turn', () => {
     // command-driven, which is the thing staging acceptance objected to.
     expect(markup?.one_time_keyboard).toBe(false);
 
-    // The six this release always draws (WP-A10's apps and WP-A7's tickets included),
-    // plus R1's trial and referral buttons, which a tenant with no panel offering a trial
-    // (F5) and the referral flag off — every tenant by default — does not see: the
-    // keyboard above is exactly the six. The ninth is the reseller request, its flag off by
-    // default, so it is not drawn either.
-    expect(MAIN_MENU_BUTTONS).toHaveLength(9);
+    // Trial, referral and reseller requests are gated. The wheel is available in
+    // the builder and starts unplaced and restricted to administrators.
+    expect(MAIN_MENU_BUTTONS.map(({ id }) => id)).toEqual([
+      'catalog',
+      'services',
+      'wallet',
+      'help',
+      'trial',
+      'referral',
+      'apps',
+      'tickets',
+      'reseller_request',
+      'lucky_wheel',
+    ]);
+    expect(MAIN_MENU_BUTTONS.find(({ id }) => id === 'lucky_wheel')).toMatchObject({
+      defaultEnabled: false,
+      defaultAudience: 'ADMINS_ONLY',
+    });
   });
 
   it('B3: with persistent_bottom_menu ON the menu keyboard is sent is_persistent, resize and not one-shot', async () => {
