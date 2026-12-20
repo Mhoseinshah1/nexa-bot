@@ -2,6 +2,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
+  CUSTOM_MENU_BUTTON_AUDIT_ACTIONS,
   customMenuRefOf,
   defaultMainMenuButtonConfig,
   MAIN_MENU_BUTTON_IDS,
@@ -259,29 +260,63 @@ describe('a tap on an owner-defined main-menu button', () => {
   });
 
   it('uses the verified same-tenant admin binding to show and answer restricted buttons', async () => {
-    const adminId = '910922';
+    const adminTelegramId = '910922';
+    const foreignAdminTelegramId = '910933';
     await createAdmin(ctx.container, tenantB, {
       username: 'foreign-admin',
       roleKeys: ['owner'],
-      telegramUserId: MARYAM,
+      telegramUserId: foreignAdminTelegramId,
     });
     await createAdmin(ctx.container, tenantA, {
       username: 'bound-admin',
       roleKeys: ['owner'],
-      telegramUserId: adminId,
+      telegramUserId: adminTelegramId,
     });
     await publishLayout(Object.values(ids), { custom: ids.text, services: true });
 
-    await say('/start');
-    expect(keyboardTexts(lastMessage()).flat()).not.toContain('قوانین ما');
-    expect(keyboardTexts(lastMessage()).flat()).not.toContain(CATALOGUE_FA['bot.menu.services']);
-    expect((await say('قوانین ما')).replyKey).toBe('bot.custom_button.unavailable');
+    for (const telegramId of [MARYAM, foreignAdminTelegramId]) {
+      await say('/start', BOT_A1, telegramId);
+      expect(keyboardTexts(lastMessage()).flat()).not.toContain('قوانین ما');
+      expect(keyboardTexts(lastMessage()).flat()).not.toContain(CATALOGUE_FA['bot.menu.services']);
+      expect((await say('قوانین ما', BOT_A1, telegramId)).replyKey).toBe(
+        'bot.custom_button.unavailable',
+      );
+    }
     expect((await say('/services')).intent).toBe('SERVICES');
 
-    await say('/start', BOT_A1, adminId);
+    await say('/start', BOT_A1, adminTelegramId);
     expect(keyboardTexts(lastMessage()).flat()).toContain('قوانین ما');
     expect(keyboardTexts(lastMessage()).flat()).toContain(CATALOGUE_FA['bot.menu.services']);
-    expect((await say('قوانین ما', BOT_A1, adminId)).replyKey).toBe('bot.custom_button.text');
+    expect((await say('قوانین ما', BOT_A1, adminTelegramId)).replyKey).toBe(
+      'bot.custom_button.text',
+    );
+
+    const action = CUSTOM_MENU_BUTTON_AUDIT_ACTIONS.TAPPED;
+    const denials = await db().execute(sql`
+      SELECT tenant_id, entity_id, result, "after"->>'telegramUserId' AS sender
+      FROM audit_logs WHERE action = ${action} ORDER BY sender
+    `);
+    expect(denials.rows).toEqual(
+      [MARYAM, foreignAdminTelegramId].map((sender) => ({
+        tenant_id: tenantA.tenantId,
+        entity_id: ids.text,
+        result: 'DENIED',
+        sender,
+      })),
+    );
+    const operational = await db().execute(sql`
+      SELECT tenant_id, context->>'buttonId' AS button_id, context->>'telegramUserId' AS sender
+      FROM operational_events WHERE code = 'access.permission_denied'
+        AND context->>'permission' = ${action}
+      ORDER BY sender
+    `);
+    expect(operational.rows).toEqual(
+      [MARYAM, foreignAdminTelegramId].map((sender) => ({
+        tenant_id: tenantA.tenantId,
+        button_id: ids.text,
+        sender,
+      })),
+    );
   });
 
   it('draws a button scoped to bot A1 there and not on bot A2', async () => {

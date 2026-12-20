@@ -118,6 +118,9 @@ import {
   restrictionCooldownFa,
   restrictionCopyFa,
   SUPPORT_HANDOFF_REASON_LABELS_FA,
+  formatMoney,
+  formatBytes,
+  formatDurationDays,
 } from '@nexa/i18n';
 import type {
   OperationType,
@@ -6868,6 +6871,11 @@ export function createContainer(
     repository: customMenuButtonRepository,
     features: featureFlagResolver,
     source: mainMenuSource,
+    isTelegramAdmin: async (scope, telegramUserId, correlationId) =>
+      (await telegramAdmins.resolve(scope, telegramUserId, correlationId)) !== null,
+    audit,
+    opsLog,
+    guard,
   });
   const mainMenuLayout = new MainMenuLayout({
     activeResellerFor: async (scope, chatId) => {
@@ -11177,6 +11185,12 @@ export function createContainer(
     resellerWeb,
     botRuntime: new BotRuntime({
       luckyWheel,
+      luckyWheelCopy: (scope) => ({
+        render: (key, values) => templateResolver.render(scope, key, values ?? {}),
+        money: formatMoney,
+        bytes: formatBytes,
+        days: formatDurationDays,
+      }),
       // PR-4: «ورود به پنل وب».
       resellerWeb: resellerWebAccess,
       // NEXA-OWNER-BATCH-1 PR-1: the services list's search row (two flags, default off).

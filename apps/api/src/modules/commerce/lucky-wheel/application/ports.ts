@@ -4,10 +4,20 @@ import type {
   LuckyWheelConfig,
   LuckyWheelPlanSnapshot,
   LuckyWheelPrize,
+  Money,
+  TemplateKey,
+  TemplateValues,
   TenantContext,
   UserId,
 } from '@nexa/contracts';
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
+
+export interface WheelCopy {
+  render(key: TemplateKey, values?: TemplateValues): Promise<string>;
+  money(value: Money): string;
+  bytes(value: bigint): string;
+  days(value: number): string;
+}
 
 export interface WheelConfigRecord extends LuckyWheelConfig {
   readonly publishedPlans: Record<string, LuckyWheelPlanSnapshot>;

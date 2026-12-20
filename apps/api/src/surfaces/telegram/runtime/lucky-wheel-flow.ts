@@ -7,12 +7,12 @@ import {
   type TemplateValues,
   type TenantContext,
 } from '@nexa/contracts';
-import { createTranslator, formatBytes, formatDurationDays, formatMoney } from '@nexa/i18n';
 import type { CustomerButton } from '../../../modules/commerce/messaging/application/ports.js';
 import type { CustomerRecord } from '../../../modules/commerce/customers/application/ports.js';
 import type {
   WheelAward,
   WheelConfigRecord,
+  WheelCopy,
   WheelServiceOption,
 } from '../../../modules/commerce/lucky-wheel/application/ports.js';
 import { WHEEL_TEST_SERVICE_ID } from '../../../modules/commerce/lucky-wheel/application/lucky-wheel-test-adapter.js';
@@ -24,7 +24,6 @@ import type { BotTurnResult, PendingReply } from './replies.js';
 
 const pageSize = 8;
 const rowsPerMessage = 12;
-const t = createTranslator();
 const num = new Intl.NumberFormat('fa-IR');
 const percent = new Intl.NumberFormat('fa-IR', {
   minimumFractionDigits: 2,
@@ -49,30 +48,33 @@ function menuAction(test: boolean): WheelAction {
   return { test, action: 'MENU', odds: test };
 }
 
-function details(award: Pick<WheelAward, 'prize' | 'planSnapshot'>): string {
+async function details(
+  copy: WheelCopy,
+  award: Pick<WheelAward, 'prize' | 'planSnapshot'>,
+): Promise<string> {
   const { prize, planSnapshot } = award;
   switch (prize.kind) {
     case 'WALLET':
-      return formatMoney(money(BigInt(prize.amountMinor), prize.currency));
+      return copy.money(money(BigInt(prize.amountMinor), prize.currency));
     case 'POINTS':
-      return t.translate('bot.wheel.points', { points: num.format(prize.points) });
+      return copy.render('bot.wheel.points', { points: num.format(prize.points) });
     case 'TIME':
-      return formatDurationDays(prize.days);
+      return copy.days(prize.days);
     case 'VOLUME':
-      return formatBytes(BigInt(prize.volumeBytes));
+      return copy.bytes(BigInt(prize.volumeBytes));
     case 'VOLUME_TIME':
-      return t.translate('bot.wheel.plan_details', {
-        volume: formatBytes(BigInt(prize.volumeBytes)),
-        days: formatDurationDays(prize.days),
+      return copy.render('bot.wheel.plan_details', {
+        volume: copy.bytes(BigInt(prize.volumeBytes)),
+        days: copy.days(prize.days),
       });
     case 'NONE':
-      return t.translate('bot.wheel.no_prize');
+      return copy.render('bot.wheel.no_prize');
     default:
       return planSnapshot === null
         ? ''
-        : t.translate('bot.wheel.plan_details', {
-            volume: formatBytes(BigInt(planSnapshot.trafficBytes)),
-            days: formatDurationDays(planSnapshot.durationDays),
+        : copy.render('bot.wheel.plan_details', {
+            volume: copy.bytes(BigInt(planSnapshot.trafficBytes)),
+            days: copy.days(planSnapshot.durationDays),
           });
   }
 }
@@ -90,26 +92,26 @@ function statusOf(award: WheelAward, services: readonly WheelServiceOption[]): T
   }
 }
 
-function menu(
+async function menu(
+  copy: WheelCopy,
   config: WheelConfigRecord,
   action: Extract<WheelAction, { action: 'MENU' }>,
   options: { canTest: boolean; availableInMs: number; points: string | null },
-): PendingReply {
+): Promise<PendingReply> {
   const { test, odds } = action;
   const { availableInMs, canTest, points } = options;
   const enabled = config.publishedVersion !== null && (test || config.enabled);
   const minutes = Math.ceil(availableInMs / 60_000);
-  const status =
-    config.publishedVersion === null
-      ? t.translate('bot.wheel.unpublished')
-      : !enabled
-        ? t.translate('bot.wheel.disabled')
-        : availableInMs > 0
-          ? t.translate('bot.wheel.wait', {
-              hours: num.format(Math.floor(minutes / 60)),
-              minutes: num.format(minutes % 60),
-            })
-          : t.translate('bot.wheel.ready');
+  const status = await (config.publishedVersion === null
+    ? copy.render('bot.wheel.unpublished')
+    : !enabled
+      ? copy.render('bot.wheel.disabled')
+      : availableInMs > 0
+        ? copy.render('bot.wheel.wait', {
+            hours: num.format(Math.floor(minutes / 60)),
+            minutes: num.format(minutes % 60),
+          })
+        : copy.render('bot.wheel.ready'));
   const buttons: CustomerButton[] = [];
   const showOdds = config.publishedVersion !== null && (test || odds || config.showPrizePreview);
   if (showOdds && enabled && availableInMs === 0 && config.publishedVersion !== null) {
@@ -147,7 +149,7 @@ function menu(
             points:
               points === null
                 ? ''
-                : t.translate('bot.wheel.points', { points: num.format(BigInt(points)) }),
+                : await copy.render('bot.wheel.points', { points: num.format(BigInt(points)) }),
           }),
     },
     buttons,
@@ -156,17 +158,20 @@ function menu(
 
   const lead: NonNullable<PendingReply['lead']>[number][] = [];
   for (let offset = 0; offset < config.published.length; offset += rowsPerMessage) {
-    const rows = config.published
-      .slice(offset, offset + rowsPerMessage)
-      .map(
-        (prize) =>
-          `${prize.title} · ${percent.format(prize.chanceBps / 10_000)}${
-            prize.kind === 'NONE'
-              ? ''
-              : ` · ${details({ prize, planSnapshot: config.publishedPlans[prize.id] ?? null })}`
-          }`,
+    const rows = (
+      await Promise.all(
+        config.published
+          .slice(offset, offset + rowsPerMessage)
+          .map(
+            async (prize) =>
+              `${prize.title} · ${percent.format(prize.chanceBps / 10_000)}${
+                prize.kind === 'NONE'
+                  ? ''
+                  : ` · ${await details(copy, { prize, planSnapshot: config.publishedPlans[prize.id] ?? null })}`
+              }`,
+          ),
       )
-      .join('\n');
+    ).join('\n');
     lead.push({ kind: 'TEXT', key: 'bot.wheel.odds', values: { rows } });
   }
   return { ...main, lead };
@@ -202,13 +207,14 @@ function history(awards: readonly WheelAward[], test: boolean, page: number): Pe
   );
 }
 
-function awardReply(
+async function awardReply(
+  copy: WheelCopy,
   award: WheelAward,
   services: readonly WheelServiceOption[],
   test: boolean,
   page: number,
   ineligible: boolean,
-): PendingReply {
+): Promise<PendingReply> {
   const buttons: CustomerButton[] = [];
   const from = page * pageSize;
   for (const service of services.slice(from, from + pageSize)) {
@@ -252,8 +258,8 @@ function awardReply(
     test ? 'bot.wheel.test_result' : 'bot.wheel.result',
     {
       title: award.prize.title,
-      details: award.prize.kind === 'NONE' ? '' : details(award),
-      status: t.translate(ineligible ? 'bot.wheel.ineligible' : statusOf(award, services)),
+      details: award.prize.kind === 'NONE' ? '' : await details(copy, award),
+      status: await copy.render(ineligible ? 'bot.wheel.ineligible' : statusOf(award, services)),
     },
     buttons,
   );
@@ -269,13 +275,14 @@ export async function liveTurn(
   update: unknown,
 ): Promise<PendingReply> {
   const wheel = rt.deps.luckyWheel;
-  if (wheel === undefined) return denied();
+  const copy = rt.deps.luckyWheelCopy?.(scope);
+  if (wheel === undefined || copy === undefined) return denied();
   const action = wheelActionOf(update) ?? { test: false, action: 'MENU', odds: false };
   if (action.test) return denied();
   const live = { ...input, customerId: customer.id };
   if (action.action === 'MENU') {
     const screen = await wheel.screen(scope, live);
-    return screen === null ? denied() : menu(screen.config, action, screen);
+    return screen === null ? denied() : menu(copy, screen.config, action, screen);
   }
   if (action.action === 'HISTORY') {
     const awards = await wheel.liveHistory(scope, live, action.page);
@@ -285,7 +292,7 @@ export async function liveTurn(
     const result = await wheel.liveAward(scope, live, action.awardId);
     return result === null
       ? denied()
-      : awardReply(result.award, result.services, false, action.page, false);
+      : awardReply(copy, result.award, result.services, false, action.page, false);
   }
   const result =
     action.action === 'SPIN'
@@ -294,7 +301,7 @@ export async function liveTurn(
   if (!('award' in result)) return refusedResult(result.outcome, false);
   const screen = await wheel.liveAward(scope, live, result.award.id);
   if (screen === null) return denied();
-  return awardReply(screen.award, screen.services, false, 0, result.outcome === 'INELIGIBLE');
+  return awardReply(copy, screen.award, screen.services, false, 0, result.outcome === 'INELIGIBLE');
 }
 
 function refusedResult(outcome: 'DENIED' | 'DISABLED' | 'TABLE_CHANGED', test: boolean) {
@@ -311,12 +318,13 @@ async function testReply(
   action: WheelAction,
 ): Promise<PendingReply> {
   const wheel = rt.deps.luckyWheel;
-  if (wheel === undefined) return denied();
+  const copy = rt.deps.luckyWheelCopy?.(scope);
+  if (wheel === undefined || copy === undefined) return denied();
   if (action.action === 'MENU') {
     const config = await wheel.testScreen(scope, input);
     return config === null
       ? denied()
-      : menu(config, action, { canTest: true, availableInMs: 0, points: null });
+      : menu(copy, config, action, { canTest: true, availableInMs: 0, points: null });
   }
   if (action.action === 'HISTORY') {
     const awards = await wheel.testHistory(scope, input, action.page);
@@ -332,9 +340,10 @@ async function testReply(
   if (!('award' in result)) return refusedResult(result.outcome, true);
   const services =
     result.award.status === 'AWAITING_SERVICE'
-      ? [{ id: WHEEL_TEST_SERVICE_ID, title: t.translate('bot.wheel.test_service') }]
+      ? [{ id: WHEEL_TEST_SERVICE_ID, title: await copy.render('bot.wheel.test_service') }]
       : [];
   return awardReply(
+    copy,
     result.award,
     services,
     true,

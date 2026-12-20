@@ -1,20 +1,28 @@
 import {
+  CUSTOM_MENU_BUTTON_AUDIT_ACTIONS,
+  CUSTOM_MENU_BUTTON_AUDIT_ENTITY,
   botButtonVisibleTo,
   customMenuButtonVisible,
   customMenuRefOf,
+  type ActorContext,
+  type AuditWriter,
+  type CorrelationId,
   type CustomMenuRef,
   type FeatureFlagKey,
+  type OperationalEventRecorder,
   type ScopeContext,
+  type TenantContext,
 } from '@nexa/contracts';
 import type { MainMenuSource } from '../../../commerce/messaging/application/main-menu.js';
+import type { PermissionGuard } from '../../../platform/access/application/permission-guard.js';
 import type { CustomMenuButtonRepository } from './custom-menu-button.ports.js';
 
 /**
  * R10 D2 — what the customer-facing side reads of the owner's main-menu buttons: which are
  * drawn on a keyboard, which labels route a tap, and what a tap answers.
  *
- * No actor and no permission: this is the bot reading state to answer a customer, like
- * `MainMenuLayout`. It writes nothing.
+ * The keyboard and route reads describe available buttons. A tap also checks the
+ * sender's audience and audits a denial when it reaches a restricted button.
  */
 
 /** What a tap on a custom button resolves to, decided now from state. */
@@ -31,6 +39,13 @@ export type CustomMenuTap =
       readonly caption: string | null;
     };
 
+export interface CustomMenuTapInput {
+  readonly actor: ActorContext;
+  readonly botInstanceId: string;
+  readonly buttonId: string;
+  readonly telegramUserId: string;
+}
+
 export interface CustomMenuButtonRuntimeDeps {
   readonly repository: Pick<CustomMenuButtonRepository, 'list' | 'find' | 'readMedia'>;
   readonly features: {
@@ -38,6 +53,14 @@ export interface CustomMenuButtonRuntimeDeps {
   };
   /** The runtime's own selection of what the keyboard is drawn from (published, never a draft). */
   readonly source: MainMenuSource;
+  readonly isTelegramAdmin: (
+    scope: TenantContext,
+    telegramUserId: string,
+    correlationId: CorrelationId,
+  ) => Promise<boolean>;
+  readonly audit: AuditWriter;
+  readonly opsLog: OperationalEventRecorder;
+  readonly guard: Pick<PermissionGuard, 'denialEvent'>;
 }
 
 export class CustomMenuButtonRuntime {
@@ -90,16 +113,12 @@ export class CustomMenuButtonRuntime {
    * it is shown on this bot, and the PUBLISHED layout (the one the keyboard is drawn from)
    * places it with its switch on.
    */
-  async forTap(
-    scope: ScopeContext,
-    id: string,
-    botInstanceId: string,
-    resolveAdmin?: () => Promise<boolean>,
-  ): Promise<CustomMenuTap> {
+  async forTap(scope: TenantContext, input: CustomMenuTapInput): Promise<CustomMenuTap> {
+    const { actor, botInstanceId, buttonId, telegramUserId } = input;
     const unavailable: CustomMenuTap = { outcome: 'UNAVAILABLE' };
     const featureEnabled = await this.enabled(scope);
     if (!featureEnabled) return unavailable;
-    const button = await this.deps.repository.find(scope, id);
+    const button = await this.deps.repository.find(scope, buttonId);
     if (button === null || !customMenuButtonVisible(button, featureEnabled, botInstanceId)) {
       return unavailable;
     }
@@ -112,8 +131,27 @@ export class CustomMenuButtonRuntime {
     const config = layout.customButtons.find((one) => one.ref === ref);
     if (!placed || config === undefined || !config.enabled) return unavailable;
     const audience = config.audience ?? 'ALL';
-    const isAdmin = audience === 'ADMINS_ONLY' && ((await resolveAdmin?.()) ?? false);
-    if (!botButtonVisibleTo(audience, isAdmin)) return unavailable;
+    const isAdmin =
+      audience === 'ADMINS_ONLY' &&
+      (await this.deps.isTelegramAdmin(scope, telegramUserId, actor.correlationId));
+    if (!botButtonVisibleTo(audience, isAdmin)) {
+      const action = CUSTOM_MENU_BUTTON_AUDIT_ACTIONS.TAPPED;
+      await this.deps.audit.record(scope, actor, {
+        action,
+        entityType: CUSTOM_MENU_BUTTON_AUDIT_ENTITY,
+        entityId: button.id,
+        before: null,
+        after: { telegramUserId },
+        result: 'DENIED',
+      });
+      const event = this.deps.guard.denialEvent(actor, action);
+      await this.deps.opsLog.record(scope, {
+        ...event,
+        dedupeKey: `access.permission_denied:${action}:${button.id}:${telegramUserId}`,
+        context: { ...event.context, buttonId: button.id, telegramUserId },
+      });
+      return unavailable;
+    }
 
     switch (button.kind) {
       case 'LINK':

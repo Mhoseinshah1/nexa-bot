@@ -22,7 +22,7 @@ function unavailable(): PendingReply {
  * state, for the SENDING bot — the feature is on, the button exists and is not archived, it is
  * shown on this bot and the published layout places it with its switch on. Whatever it says
  * no to is `bot.custom_button.unavailable` (a keyboard drawn before the change is still in
- * the chat). A tap reads and sends; it writes no order, ledger, wallet or notification row.
+ * the chat). Audience refusals are recorded in the audit and operational logs.
  *
  * - LINK: a message with ONE inline URL button holding the stored, normalised https address
  *   (a reply keyboard cannot open a URL itself).
@@ -42,10 +42,11 @@ export async function customButtonTap(
   buttonId: string,
 ): Promise<PendingReply> {
   if (rt.deps.customMenuButtons === undefined) return unavailable();
-  const tap = await rt.deps.customMenuButtons.forTap(scope, buttonId, botInstanceId, async () => {
-    return (
-      (await rt.deps.telegramAdmins?.resolve(scope, telegramUserId, actor.correlationId)) != null
-    );
+  const tap = await rt.deps.customMenuButtons.forTap(scope, {
+    actor,
+    botInstanceId,
+    buttonId,
+    telegramUserId,
   });
   switch (tap.outcome) {
     case 'UNAVAILABLE':

@@ -11,6 +11,7 @@ import {
   CONTROL_ROUTES,
   DEFAULT_EXPLICIT_MAIN_MENU,
   DEFAULT_MAIN_MENU_LAYOUT,
+  MAIN_MENU_BUTTON_IDS,
   PLATFORM_ERROR_CODES,
   SESSION_COOKIE_NAME,
   botMenuBuilderResponseSchema,
@@ -934,7 +935,7 @@ describe('the button builder (round T, T1)', () => {
   describe('H-2 permissions, audit and scope', () => {
     it('lets settings.view read and refuses every write without settings.edit, auditing each denial', async () => {
       const view = await builder().view(tenantA, observer);
-      expect(view.items.map((item) => item.id)).toHaveLength(9);
+      expect(view.items.map((item) => item.id)).toEqual([...MAIN_MENU_BUTTON_IDS]);
       await builder().revisions(tenantA, observer, {});
       // Thunks, run one at a time: the order of the DENIED rows is asserted below.
       const refusals = [

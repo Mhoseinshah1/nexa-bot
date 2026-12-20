@@ -1,3 +1,4 @@
+import type { WheelCopy } from '../../../modules/commerce/lucky-wheel/application/ports.js';
 import type { LuckyWheelService } from '../../../modules/commerce/lucky-wheel/application/lucky-wheel.service.js';
 // The ports the bot runtime is built from.
 // Moved verbatim out of bot-runtime.ts, which still re-exports every name it exported.
@@ -77,7 +78,7 @@ import type { TicketScreenComposer } from '../../../modules/commerce/tickets/app
 import type { ClientAppCatalog } from '../../../modules/control/client-apps/application/client-app-catalog.js';
 import type { ProductDescriptionCaptureService } from '../../../modules/commerce/catalog/application/product-description-capture.service.js';
 import type { ClientAppVideoService } from '../../../modules/control/client-apps/application/client-app-video.service.js';
-import type { CustomMenuTap } from '../../../modules/control/bot-menu-builder/application/custom-menu-button-runtime.js';
+import type { CustomMenuButtonRuntime } from '../../../modules/control/bot-menu-builder/application/custom-menu-button-runtime.js';
 import type { MainMenuRoutes } from './intent-of.js';
 
 /** What the runtime needs of the custom-service flow (Package D). */
@@ -563,6 +564,7 @@ export interface BotRuntimeDeps {
    */
   readonly telegramAdmins?: TelegramAdminPort;
   readonly luckyWheel?: LuckyWheelService;
+  readonly luckyWheelCopy?: (scope: TenantContext) => WheelCopy;
   /*
    * The customer UX completion (docs/customer-ux-completion-audit.md). Each is an
    * application service; the surface renders nothing itself.
@@ -614,14 +616,7 @@ export interface BotRuntimeDeps {
    * R10 D2: the answer to a tap on an owner-defined main-menu button, decided from state for
    * the sending bot. Absent, every such tap is answered as unavailable.
    */
-  readonly customMenuButtons?: {
-    forTap(
-      scope: TenantContext,
-      id: string,
-      botInstanceId: string,
-      resolveAdmin?: () => Promise<boolean>,
-    ): Promise<CustomMenuTap>;
-  };
+  readonly customMenuButtons?: Pick<CustomMenuButtonRuntime, 'forTap'>;
   /**
    * PR-4: the reseller web panel's way in («ورود به پنل وب»). Absent, the button is never
    * drawn and a tap answers that the panel is not available.
