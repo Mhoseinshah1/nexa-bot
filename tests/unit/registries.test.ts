@@ -80,6 +80,11 @@ const ZERO_STATES: readonly unknown[] = [
 ];
 
 describe('the settings registry', () => {
+  it('refuses a digital reservation duration above the checkout limit', () => {
+    expect(parseSettingValue('dp_reservation_minutes', 1440)).toMatchObject({ ok: true });
+    expect(parseSettingValue('dp_reservation_minutes', 1441)).toMatchObject({ ok: false });
+  });
+
   it('allows independently configured appearance for every registered method and the wallet', () => {
     const key = 'bot.payment_method_appearance';
     const overrides = Object.fromEntries(

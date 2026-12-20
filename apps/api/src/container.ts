@@ -4390,6 +4390,7 @@ export function createContainer(
   });
   const digitalOrderConfirm = new DigitalOrderConfirmService({
     repository: new DrizzleDigitalOrderConfirmRepository(),
+    wallet: walletRepository,
     uow,
     clock,
     ids,

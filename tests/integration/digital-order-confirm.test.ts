@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import {
   CHANNEL_PAYMENT_POLICY,
+  COMMERCE_ERROR_CODES,
   TELEGRAM_STARS_CHECKOUT_HOLD_MS,
   VIRTUAL_SERVICES_FLAG,
   type ActorContext,
@@ -16,6 +17,7 @@ import {
 } from '../../apps/api/src/modules/commerce/digital-orders/application/digital-order-confirm.service';
 import { DrizzleDigitalOrderConfirmRepository } from '../../apps/api/src/modules/commerce/digital-orders/infrastructure/drizzle-digital-order-confirm.repository';
 import { DrizzleDigitalOrderStock } from '../../apps/api/src/modules/commerce/digital-order-stock/stock.repository';
+import { DrizzleWalletRepository } from '../../apps/api/src/modules/commerce/wallet/infrastructure/drizzle-wallet.repository';
 import { payments } from '../../apps/api/src/infrastructure/persistence/schema';
 import {
   buildWorld,
@@ -165,6 +167,7 @@ describe('digital order confirmation on isolated RLS-bound PostgreSQL', () => {
     const stock = new DrizzleDigitalOrderStock();
     const service = new DigitalOrderConfirmService({
       repository: new DrizzleDigitalOrderConfirmRepository(),
+      wallet: new DrizzleWalletRepository(db),
       uow: container.uow,
       clock: container.clock,
       ids: container.ids,
@@ -371,6 +374,25 @@ describe('digital order confirmation on isolated RLS-bound PostgreSQL', () => {
       });
     }
     await setCheckout(true);
+    await db.execute(sql`
+      insert into wallet_entries (id, tenant_id, customer_id, direction, reason, amount,
+        currency, reference)
+      values (${container.ids.uuid()}, ${tenantId}, ${owner.customerId}, 'DEBIT',
+        'MIGRATION_OPENING_BALANCE', 9000000, 'IRT', ${`legacy:opening:${TWIN_TELEGRAM_USER_ID}`})
+    `);
+    await expect(
+      container.digitalOrderConfirm.confirm(scope, actor, owner.customerId, command),
+    ).rejects.toMatchObject({ code: COMMERCE_ERROR_CODES.WALLET_NEGATIVE_TOP_UP_REQUIRED });
+    const refused = await db.execute(sql`
+      select state, reserved_order_line_id from dp_inventory_items where id = ${stockId}
+    `);
+    expect(refused.rows).toEqual([{ state: 'AVAILABLE', reserved_order_line_id: null }]);
+    await db.execute(sql`
+      insert into wallet_entries (id, tenant_id, customer_id, direction, reason, amount,
+        currency, reference)
+      values (${container.ids.uuid()}, ${tenantId}, ${owner.customerId}, 'CREDIT',
+        'ADMIN_CREDIT', 9000000, 'IRT', ${`synthetic:credit:${randomUUID()}`})
+    `);
     const confirmed = await container.digitalOrderConfirm.confirm(
       scope,
       actor,

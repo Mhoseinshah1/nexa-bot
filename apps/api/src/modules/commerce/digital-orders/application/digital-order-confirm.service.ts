@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
   COMMERCE_ERROR_CODES,
+  DIGITAL_RESERVATION_MINUTES_MAX,
   MAX_MONEY_AMOUNT_MINOR,
   PLATFORM_ERROR_CODES,
   errors,
@@ -13,6 +14,7 @@ import {
   type Money,
   type SecretCipher,
   type TenantContext,
+  type UserId,
 } from '@nexa/contracts';
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 import {
@@ -21,6 +23,10 @@ import {
   type AuthorizedMutationDeps,
 } from '../../../platform/access/application/authorized-mutation.js';
 import { PAYMENT_PLACE_PERMISSION } from '../../payments/application/payment.service.js';
+import {
+  assertWalletNotNegative,
+  type WalletBalanceReader,
+} from '../../wallet/application/negative-balance-gate.js';
 import type { OutboxWriter } from '../../../platform/eventing/infrastructure/outbox-writer.js';
 import { rememberOnce } from '../../../platform/idempotency/application/remember-once.js';
 import { hashRequest } from '../../../platform/idempotency/infrastructure/drizzle-idempotency-store.js';
@@ -113,6 +119,7 @@ export interface DigitalOrderConfirmDeps extends AuthorizedMutationDeps {
   readonly cipher: SecretCipher;
   readonly idempotency: IdempotencyStore;
   readonly scopeActivity: ScopeActivityReader;
+  readonly wallet: WalletBalanceReader;
   readonly enabled: (scope: TenantContext, tx: TransactionScope) => Promise<boolean>;
   readonly reservationPolicy: (
     scope: TenantContext,
@@ -287,6 +294,13 @@ export class DigitalOrderConfirmService {
           const totalMinor = unitPrice.amountMinor * BigInt(quantity);
           if (totalMinor <= 0n || totalMinor > MAX_MONEY_AMOUNT_MINOR) throw conflict();
           const total = money(totalMinor, unitPrice.currency);
+          await assertWalletNotNegative(
+            this.deps.wallet,
+            scope,
+            customerId as UserId,
+            total.currency,
+            tx,
+          );
           if (
             !(await this.deps.starsEligible(
               scope,
@@ -314,7 +328,7 @@ export class DigitalOrderConfirmService {
           if (
             !Number.isSafeInteger(minutes) ||
             minutes < 1 ||
-            minutes > 1440 ||
+            minutes > DIGITAL_RESERVATION_MINUTES_MAX ||
             !Number.isSafeInteger(marginMs) ||
             marginMs < 0 ||
             marginMs > dayMs
