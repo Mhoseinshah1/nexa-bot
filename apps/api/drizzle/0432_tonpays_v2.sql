@@ -125,11 +125,10 @@ ALTER TABLE "tonpays_v2_refund_reconciliations" ADD CONSTRAINT "tonpays_v2_refun
 CREATE INDEX "tonpays_v2_callback_received_idx" ON "tonpays_v2_callback_inbox" USING btree ("tenant_id","received_at");--> statement-breakpoint
 CREATE INDEX "tonpays_v2_callback_due_idx" ON "tonpays_v2_callback_inbox" USING btree ("tenant_id","next_attempt_at","id") WHERE scheduled_at IS NULL AND review_at IS NULL;--> statement-breakpoint
 CREATE INDEX "tonpays_v2_refunds_due_idx" ON "tonpays_v2_refund_reconciliations" USING btree ("tenant_id","next_inquiry_at","payment_id") WHERE next_inquiry_at IS NOT NULL;--> statement-breakpoint
-ALTER TABLE "gateway_invoices" ADD CONSTRAINT "gateway_invoices_tonpays_v2_account_fk" FOREIGN KEY ("tenant_id","provider","tonpays_v2_account_id") REFERENCES "public"."payment_gateway_credentials"("tenant_id","provider","id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-CREATE UNIQUE INDEX "gateway_invoices_tonpays_v2_order_id_key" ON "gateway_invoices" USING btree ("provider_order_id") WHERE provider = 'TONPAYS_V2';--> statement-breakpoint
+ALTER TABLE "gateway_invoices" ADD CONSTRAINT "gateway_invoices_tonpays_v2_account_fk" FOREIGN KEY ("tenant_id","provider","tonpays_v2_account_id") REFERENCES "public"."payment_gateway_credentials"("tenant_id","provider","id") ON DELETE no action ON UPDATE no action NOT VALID;--> statement-breakpoint
 ALTER TABLE "secret_reentry_items" ADD CONSTRAINT "secret_reentry_items_purpose_check" CHECK (purpose IN ('bot_instance.token', 'panel.username', 'panel.password', 'panel.api_token', 'payment_gateway.api_key', 'payment_gateway.webhook_secret', 'payment_gateway.tonpays_v2_previous_webhook_secret', 'payment_gateway.verify_key', 'payment_gateway.refund_card', 'admin.totp_secret', 'support_ai_provider.api_key', 'legacy_migration.package_key', 'backup.archive_password', 'gift_card.batch_export', 'hosting.totp_secret', 'hosting.archive_password', 'hosting.reseller_bot_token', 'hosting.reseller_activation_link', 'reseller_web.totp_secret', 'digital_inventory.code', 'digital_order.input'));--> statement-breakpoint
-ALTER TABLE "payments" ADD CONSTRAINT "payments_gateway_provider_check" CHECK (gateway_provider IS NULL OR gateway_provider IN ('MANUAL_TRANSFER', 'TONPAYS', 'TELEGRAM_STARS', 'TONPAYS_TELEGRAM', 'TONPAYS_V2', 'NOWPAYMENTS', 'CENTRALPAY', 'TETRAPAY', 'RIALIT', 'CUSTOM'));--> statement-breakpoint
-ALTER TABLE "payments" ADD CONSTRAINT "payments_provider_review_check" CHECK ((provider_review_started_at IS NULL) = (provider_review_until IS NULL) AND (provider_review_until IS NULL OR (method = 'GATEWAY' AND gateway_provider IN ('TONPAYS_TELEGRAM', 'TONPAYS_V2', 'NOWPAYMENTS') AND expires_at IS NOT NULL AND provider_review_started_at < expires_at AND provider_review_until = provider_review_started_at + interval '24 hours')));--> statement-breakpoint
+ALTER TABLE "payments" ADD CONSTRAINT "payments_gateway_provider_check" CHECK (gateway_provider IS NULL OR gateway_provider IN ('MANUAL_TRANSFER', 'TONPAYS', 'TELEGRAM_STARS', 'TONPAYS_TELEGRAM', 'TONPAYS_V2', 'NOWPAYMENTS', 'CENTRALPAY', 'TETRAPAY', 'RIALIT', 'CUSTOM')) NOT VALID;--> statement-breakpoint
+ALTER TABLE "payments" ADD CONSTRAINT "payments_provider_review_check" CHECK ((provider_review_started_at IS NULL) = (provider_review_until IS NULL) AND (provider_review_until IS NULL OR (method = 'GATEWAY' AND gateway_provider IN ('TONPAYS_TELEGRAM', 'TONPAYS_V2', 'NOWPAYMENTS') AND expires_at IS NOT NULL AND provider_review_started_at < expires_at AND provider_review_until = provider_review_started_at + interval '24 hours'))) NOT VALID;--> statement-breakpoint
 ALTER TABLE "payment_gateway_domain_settings" ADD CONSTRAINT "payment_gateway_domain_settings_provider_check" CHECK (provider IN ('MANUAL_TRANSFER', 'TONPAYS', 'TELEGRAM_STARS', 'TONPAYS_TELEGRAM', 'TONPAYS_V2', 'NOWPAYMENTS', 'CENTRALPAY', 'TETRAPAY', 'RIALIT', 'CUSTOM', 'WALLET'));--> statement-breakpoint
 ALTER TABLE "gateway_invoices" ADD CONSTRAINT "gateway_invoices_tonpays_v2_scope_check" CHECK ((provider = 'TONPAYS_V2') = (tonpays_v2_account_id IS NOT NULL)
           AND (provider = 'TONPAYS_V2') = (tonpays_v2_mode IS NOT NULL)
@@ -139,9 +138,9 @@ ALTER TABLE "gateway_invoices" ADD CONSTRAINT "gateway_invoices_tonpays_v2_scope
              AND jsonb_typeof(tonpays_v2_mode) = 'object'
              AND COALESCE(tonpays_v2_mode->>'mode' IN ('hosted', 'custom'), false)
              AND (tonpays_v2_mode->>'mode' <> 'custom'
-                  OR COALESCE(tonpays_v2_mode->>'source' IN ('telegram', 'web'), false)))));--> statement-breakpoint
-ALTER TABLE "gateway_invoices" ADD CONSTRAINT "gateway_invoices_provider_check" CHECK (provider IN ('MANUAL_TRANSFER', 'TONPAYS', 'TELEGRAM_STARS', 'TONPAYS_TELEGRAM', 'TONPAYS_V2', 'NOWPAYMENTS', 'CENTRALPAY', 'TETRAPAY', 'RIALIT', 'CUSTOM'));--> statement-breakpoint
-ALTER TABLE "gateway_invoices" ADD CONSTRAINT "gateway_invoices_provider_user_id_check" CHECK (provider_user_id IS NULL OR (provider IN ('CENTRALPAY', 'CUSTOM', 'TONPAYS_V2') AND provider_user_id ~ '^[0-9]{10}$'));--> statement-breakpoint
+                  OR COALESCE(tonpays_v2_mode->>'source' IN ('telegram', 'web'), false))))) NOT VALID;--> statement-breakpoint
+ALTER TABLE "gateway_invoices" ADD CONSTRAINT "gateway_invoices_provider_check" CHECK (provider IN ('MANUAL_TRANSFER', 'TONPAYS', 'TELEGRAM_STARS', 'TONPAYS_TELEGRAM', 'TONPAYS_V2', 'NOWPAYMENTS', 'CENTRALPAY', 'TETRAPAY', 'RIALIT', 'CUSTOM')) NOT VALID;--> statement-breakpoint
+ALTER TABLE "gateway_invoices" ADD CONSTRAINT "gateway_invoices_provider_user_id_check" CHECK (provider_user_id IS NULL OR (provider IN ('CENTRALPAY', 'CUSTOM', 'TONPAYS_V2') AND provider_user_id ~ '^[0-9]{10}$')) NOT VALID;--> statement-breakpoint
 ALTER TABLE "gateway_invoices" ADD CONSTRAINT "gateway_invoices_card_check" CHECK ((card_seq IS NULL) = (card_number IS NULL)
           AND (card_seq IS NULL) = (card_received_at IS NULL)
           AND (card_name IS NULL OR card_number IS NOT NULL)
@@ -149,7 +148,7 @@ ALTER TABLE "gateway_invoices" ADD CONSTRAINT "gateway_invoices_card_check" CHEC
                OR (provider = 'TONPAYS_V2' AND tonpays_v2_mode->>'mode' = 'custom'))
           AND (card_seq IS NULL OR card_seq >= 1)
           AND (card_number IS NULL OR length(card_number) BETWEEN 1 AND 64)
-          AND (card_name IS NULL OR length(card_name) BETWEEN 1 AND 128));--> statement-breakpoint
+          AND (card_name IS NULL OR length(card_name) BETWEEN 1 AND 128)) NOT VALID;--> statement-breakpoint
 ALTER TABLE "gateway_receipt_captures" ADD CONSTRAINT "gateway_receipt_captures_provider_check" CHECK (provider IN ('TONPAYS_TELEGRAM', 'TONPAYS_V2'));--> statement-breakpoint
 ALTER TABLE "gateway_customer_numbers" ADD CONSTRAINT "gateway_customer_numbers_provider_check" CHECK (provider IN ('MANUAL_TRANSFER', 'TONPAYS', 'TELEGRAM_STARS', 'TONPAYS_TELEGRAM', 'TONPAYS_V2', 'NOWPAYMENTS', 'CENTRALPAY', 'TETRAPAY', 'RIALIT', 'CUSTOM'));--> statement-breakpoint
 ALTER TABLE "payment_gateway_call_budgets" ADD CONSTRAINT "payment_gateway_call_budgets_provider_check" CHECK (provider IN ('MANUAL_TRANSFER', 'TONPAYS', 'TELEGRAM_STARS', 'TONPAYS_TELEGRAM', 'TONPAYS_V2', 'NOWPAYMENTS', 'CENTRALPAY', 'TETRAPAY', 'RIALIT', 'CUSTOM'));--> statement-breakpoint

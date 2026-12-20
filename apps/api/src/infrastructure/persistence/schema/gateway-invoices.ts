@@ -525,9 +525,7 @@ export const gatewayInvoices = pgTable(
     uniqueIndex('gateway_invoices_centralpay_order_id_key')
       .on(table.providerOrderId)
       .where(sql`provider = 'CENTRALPAY'`),
-    uniqueIndex('gateway_invoices_tonpays_v2_order_id_key')
-      .on(table.providerOrderId)
-      .where(sql`provider = 'TONPAYS_V2'`),
+    // TonPays V2's global order-id index is built concurrently by online-indexes.ts.
     /** A current card is a whole card, only on a card-transfer route, bounded by length only. */
     check(
       'gateway_invoices_card_check',

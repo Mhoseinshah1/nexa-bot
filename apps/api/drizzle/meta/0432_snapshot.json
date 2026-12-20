@@ -1,5 +1,5 @@
 {
-  "id": "df0f26f3-1ad8-420a-acda-6bc43bc1ac82",
+  "id": "1f97faff-c831-49cc-b8d1-91bd95293dde",
   "prevId": "b8b69870-0bd1-4dcc-8c1b-97035f9a5c9d",
   "version": "7",
   "dialect": "postgresql",
@@ -20087,22 +20087,6 @@
           ],
           "isUnique": true,
           "where": "provider = 'CENTRALPAY'",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "gateway_invoices_tonpays_v2_order_id_key": {
-          "name": "gateway_invoices_tonpays_v2_order_id_key",
-          "columns": [
-            {
-              "expression": "provider_order_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "provider = 'TONPAYS_V2'",
           "concurrently": false,
           "method": "btree",
           "with": {}
