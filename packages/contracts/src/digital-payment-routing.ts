@@ -4,6 +4,7 @@ import { currencyCodeSchema, MAX_MONEY_AMOUNT_MINOR, moneySchema } from './money
 import {
   CUSTOMER_FEE_BASIS_POINTS_MAX,
   CUSTOMER_FEE_BASIS_POINTS_MIN,
+  paymentGatewayRolloutAudienceSchema,
 } from './payment-gateways.js';
 import { PAYMENT_RECEIPT_KINDS } from './payment-receipts.js';
 import {
@@ -33,6 +34,7 @@ export const digitalPaymentMethodSchema = z.enum(DIGITAL_PAYMENT_METHODS);
 export const digitalRouteSettingsSchema = z
   .strictObject({
     enabled: z.boolean(),
+    rolloutAudience: paymentGatewayRolloutAudienceSchema.optional(),
     minAmountMinor: nonnegativeMinorSchema,
     maxAmountMinor: nonnegativeMinorSchema,
     boundsCurrency: currencyCodeSchema,
@@ -49,6 +51,13 @@ export const digitalRouteSettingsSchema = z
     activateAfterAccountDays: thresholdSchema,
   })
   .superRefine((config, ctx) => {
+    if (!config.enabled && config.rolloutAudience !== undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['rolloutAudience'],
+        message: 'A rollout audience applies only to enabled digital payment routes.',
+      });
+    }
     const min = BigInt(config.minAmountMinor);
     const max = BigInt(config.maxAmountMinor);
     if (max !== 0n && max < min) {

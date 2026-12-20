@@ -2,6 +2,7 @@ import type {
   PaymentGatewayConfig,
   SalesCurrencyCode,
   PaymentGatewayProvider,
+  PaymentGatewayRolloutAudience,
   PaymentGatewayStatus,
   TenantContext,
   TonPaysPaymentLink,
@@ -26,6 +27,7 @@ export interface PaymentGatewayRecord {
   readonly tetraPayEnvironment?: 'PRODUCTION' | 'SANDBOX';
   readonly provider: PaymentGatewayProvider;
   readonly status: PaymentGatewayStatus;
+  readonly rolloutAudience?: PaymentGatewayRolloutAudience;
   readonly displayName: string | null;
   readonly instructions: string | null;
   readonly minAmountMinor: bigint;
@@ -163,7 +165,7 @@ export interface PaymentGatewayRepository {
   ): Promise<PaymentGatewayRecord | null>;
 
   /**
-   * Moves one route to a status, only FROM a status it is not already in.
+   * Moves one route to a new status and audience, conditional on both previous values.
    *
    * Conditional on the current value rather than a blind SET, which makes a
    * double-click and a replayed request both no-ops that report the truth: `null` says
@@ -174,7 +176,12 @@ export interface PaymentGatewayRepository {
   setStatus(
     scope: TenantContext,
     provider: PaymentGatewayProvider,
-    input: { readonly from: PaymentGatewayStatus; readonly to: PaymentGatewayStatus },
+    input: {
+      readonly from: PaymentGatewayStatus;
+      readonly to: PaymentGatewayStatus;
+      readonly previousAudience: PaymentGatewayRolloutAudience;
+      readonly rolloutAudience: PaymentGatewayRolloutAudience;
+    },
     now: Date,
     tx: unknown,
   ): Promise<PaymentGatewayRecord | null>;

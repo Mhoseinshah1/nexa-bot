@@ -216,8 +216,10 @@ describe('digital inventory against application-role RLS', () => {
     if (flag === undefined) throw new Error('Mini App flag is missing.');
     expect(VIRTUAL_SERVICES_FLAG.defaultEnabled).toBe(false);
     expect(
-      (await api.container.featureFlags.list(tenantA, owner)).map((item) => item.key),
-    ).not.toContain(VIRTUAL_SERVICES_FLAG.key);
+      (await api.container.featureFlags.list(tenantA, owner)).find(
+        (item) => item.key === VIRTUAL_SERVICES_FLAG.key,
+      ),
+    ).toMatchObject({ enabled: false, version: null });
     await api.container.featureFlags.set(tenantA, owner, {
       idempotencyKey: randomUUID(),
       key: 'mini_app',

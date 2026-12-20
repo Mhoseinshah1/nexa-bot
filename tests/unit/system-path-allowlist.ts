@@ -296,6 +296,13 @@ export const SYSTEM_PATH_ALLOWLIST: readonly string[] = [
   // The app role cannot write the two reserved digital tables. Restore uses the
   // system role only for allowlisted inserts after checking every row's tenant.
   'reason: tenant archive: copy reserved digital rows',
+  // Digital custody tables intentionally deny app-role writes. Confirmation validates
+  // tenant, bot and the parent order before sealing its terms. Stock locks the exact
+  // tenant/order/line/variant before changing custody. Fulfillment names the verified
+  // tenant, order, customer and confirmed payment; allocation delivery stays tenant-bound.
+  'reason: digital order: persist confirmed terms',
+  'reason: digital order: inventory custody',
+  'reason: digital fulfillment: record the paid order outcome',
   'reason: tenant archive: global key collisions before restore',
   // Phase 6B, replace (ADR-0039 § 4, § 10): restoring a hosted archive over the SAME hosted
   // bot. Installation work on a hosted tenant's rows: the dry run reads the bot it writes over

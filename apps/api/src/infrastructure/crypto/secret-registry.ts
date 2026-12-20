@@ -1260,7 +1260,6 @@ const digitalInventoryCode: SecretColumn = {
 
 const digitalOrderInput: SecretColumn = {
   purpose: 'digital_order.input',
-  reserved: true,
   table: 'dp_order_lines',
   ciphertextColumn: 'inputs_ciphertext',
   keyIdColumn: 'inputs_key_id',

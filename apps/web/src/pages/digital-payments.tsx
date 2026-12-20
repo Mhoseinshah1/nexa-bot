@@ -159,6 +159,16 @@ export function DigitalPaymentSettingsPage({
   );
 }
 
+const rolloutLabels = {
+  DISABLED: 'web.payment_gateway_disabled',
+  AUTHORIZED_ADMINS: 'web.payment_gateway_pilot',
+  ALL: 'web.payment_gateway_active_public',
+} as const;
+
+function rolloutOf(route: DigitalRouteStatus): keyof typeof rolloutLabels {
+  return route.enabled ? (route.settings?.rolloutAudience ?? 'ALL') : 'DISABLED';
+}
+
 function RouteTable({
   routes,
   mayEdit,
@@ -189,9 +199,8 @@ function RouteTable({
         },
         {
           key: 'activation',
-          header: t('web.digital_payment_enabled'),
-          render: (route) =>
-            t(route.enabled ? 'web.digital_payment_yes' : 'web.digital_payment_no'),
+          header: t('web.payment_gateway_state'),
+          render: (route) => t(rolloutLabels[rolloutOf(route)]),
         },
         {
           key: 'eligibility',
@@ -318,8 +327,14 @@ function DigitalSettingsEditor({
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
+    const rollout = form.get('rollout');
+    if (rollout !== 'DISABLED' && rollout !== 'AUTHORIZED_ADMINS' && rollout !== 'ALL') {
+      setInvalid(true);
+      return;
+    }
     const parsed = digitalRouteSettingsSchema.safeParse({
-      enabled: form.has('enabled'),
+      enabled: rollout !== 'DISABLED',
+      ...(rollout === 'DISABLED' ? {} : { rolloutAudience: rollout }),
       receiptRequired: form.has('receiptRequired'),
       boundsCurrency: form.get('boundsCurrency'),
       ...Object.fromEntries(
@@ -340,10 +355,19 @@ function DigitalSettingsEditor({
       <form className="gateways-form" onChange={() => setDirty(true)} onSubmit={submit}>
         <fieldset disabled={save.isPending}>
           <div className="form-grid">
-            <label className="check">
-              <input name="enabled" type="checkbox" defaultChecked={route.enabled} />
-              {t('web.digital_payment_enabled')}
-            </label>
+            <Field
+              label={t('web.payment_gateway_state')}
+              htmlFor="digital-payment-rollout"
+              hint={t('web.payment_gateway_pilot_hint')}
+            >
+              <Select id="digital-payment-rollout" name="rollout" defaultValue={rolloutOf(route)}>
+                {Object.entries(rolloutLabels).map(([value, label]) => (
+                  <option value={value} key={value}>
+                    {t(label)}
+                  </option>
+                ))}
+              </Select>
+            </Field>
             <label className="check">
               <input
                 name="receiptRequired"

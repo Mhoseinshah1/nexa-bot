@@ -20,6 +20,7 @@ import {
   type PaymentGatewayDescriptor,
   type PaymentMethod,
   type PaymentGatewayProvider,
+  type PaymentGatewayRolloutAudience,
   type PaymentGatewayStatus,
   type PaymentPurpose,
   type PaymentRouteUnofferableReason,
@@ -84,6 +85,11 @@ export const PAYMENT_GATEWAY_EDIT_PERMISSION = 'payments.gateways.edit' satisfie
 export interface PaymentGatewayServiceDeps {
   readonly repository: PaymentGatewayRepository;
   readonly audience: GatewayAudienceReader;
+  readonly isAuthorizedPilotAdmin: (
+    scope: TenantContext,
+    customerId: UserId,
+    tx?: unknown,
+  ) => Promise<boolean>;
   readonly guard: PermissionGuard;
   readonly uow: UnitOfWork<TransactionScope>;
   readonly audit: AuditWriter;
@@ -1160,9 +1166,9 @@ export class PaymentGatewayService {
   }
 
   /**
-   * Switches one route on or off.
+   * Changes the route's availability for new payments.
    *
-   * A no-op when the route is already in the requested status, and it says so by
+   * A no-op when the route is already in the requested state, and it says so by
    * returning the row unchanged with NO audit row: an audit entry for a change that did
    * not happen is the legacy activity feed, a sentence per button press with no way to
    * tell an action from a no-op. The transition itself is a conditional UPDATE naming
@@ -1176,6 +1182,7 @@ export class PaymentGatewayService {
       readonly idempotencyKey: string;
       readonly provider: string;
       readonly status: PaymentGatewayStatus;
+      readonly rolloutAudience?: PaymentGatewayRolloutAudience | undefined;
     },
   ): Promise<PaymentGatewayRecord> {
     const provider = this.provider(input.provider);
@@ -1186,7 +1193,11 @@ export class PaymentGatewayService {
     };
     await this.authorize(scope, actor, denial);
 
-    const requestHash = hashRequest({ provider, status: input.status });
+    const requestHash = hashRequest({
+      provider,
+      status: input.status,
+      rolloutAudience: input.rolloutAudience,
+    });
     const replayed = await this.replay(scope, input.idempotencyKey, requestHash);
     if (replayed !== null) return replayed;
 
@@ -1203,10 +1214,15 @@ export class PaymentGatewayService {
         if (provider === 'TONPAYS_V2')
           await this.deps.repository.lockForUpdate(scope, provider, tx);
         const before = await this.require(scope, provider, tx);
-        if (before.status === input.status) {
+        const previousAudience = before.rolloutAudience ?? 'ALL';
+        const rolloutAudience =
+          input.status === 'DISABLED' ? 'ALL' : (input.rolloutAudience ?? previousAudience);
+        if (before.status === input.status && previousAudience === rolloutAudience) {
           await this.remember(scope, input.idempotencyKey, requestHash, provider, tx);
           return before;
         }
+        const expandingAccess =
+          input.status === 'ACTIVE' && (before.status === 'DISABLED' || rolloutAudience === 'ALL');
         /*
          * A route that needs a credential cannot be switched ON without one (WP11A): an
          * active route with no key is one every customer who chooses it is refused by —
@@ -1214,7 +1230,7 @@ export class PaymentGatewayService {
          * Read inside the transaction, so a key and the enable are one decision.
          */
         if (
-          input.status === 'ACTIVE' &&
+          expandingAccess &&
           PAYMENT_GATEWAY_DESCRIPTORS[provider].requiresCredentials &&
           (await this.deps.credentials.setAt(scope, provider, tx)) === null
         ) {
@@ -1231,7 +1247,7 @@ export class PaymentGatewayService {
          * the bounded reconciliation to find a payment.
          */
         if (
-          input.status === 'ACTIVE' &&
+          expandingAccess &&
           PAYMENT_GATEWAY_DESCRIPTORS[provider].webhookSecret &&
           !PAYMENT_GATEWAY_DESCRIPTORS[provider].webhookSecretOptional &&
           (await this.deps.credentials.webhookSecretSetAt(scope, provider, tx)) === null
@@ -1261,7 +1277,7 @@ export class PaymentGatewayService {
          * cannot be switched ON without it: no payment through it could ever be verified.
          */
         if (
-          input.status === 'ACTIVE' &&
+          expandingAccess &&
           PAYMENT_GATEWAY_DESCRIPTORS[provider].verifyKey &&
           (await this.deps.credentials.verifyKeySetAt(scope, provider, tx)) === null
         ) {
@@ -1277,7 +1293,7 @@ export class PaymentGatewayService {
          * (Package A): an attempt could not say how many Stars to ask for.
          */
         if (
-          input.status === 'ACTIVE' &&
+          expandingAccess &&
           takesFixedRate(PAYMENT_GATEWAY_DESCRIPTORS[provider].conversion) &&
           before.providerUnitRateMinor === null
         ) {
@@ -1297,7 +1313,7 @@ export class PaymentGatewayService {
          * feed, which the attempt answers honestly, not a configuration.
          */
         const spec = PAYMENT_GATEWAY_DESCRIPTORS[provider].conversion;
-        if (input.status === 'ACTIVE' && pricedOnlyByCentralFx(spec)) {
+        if (expandingAccess && pricedOnlyByCentralFx(spec)) {
           /*
            * The route's row lock FIRST (Codex review of #143): `StarsPerUsdtGuard` takes the
            * same lock before it lets the ratio be cleared, so an enable and a clear cannot
@@ -1330,7 +1346,7 @@ export class PaymentGatewayService {
          * attempt through it could be created or asked about.
          */
         if (
-          input.status === 'ACTIVE' &&
+          expandingAccess &&
           PAYMENT_GATEWAY_DESCRIPTORS[provider].operatorEndpoint &&
           (before.endpointBaseUrl ?? null) === null
         ) {
@@ -1344,7 +1360,12 @@ export class PaymentGatewayService {
         const after = await this.deps.repository.setStatus(
           scope,
           provider,
-          { from: before.status, to: input.status },
+          {
+            from: before.status,
+            to: input.status,
+            previousAudience,
+            rolloutAudience,
+          },
           now,
           tx,
         );
@@ -1391,7 +1412,7 @@ export class PaymentGatewayService {
     const gateways = await this.deps.repository.list(scope);
     if (gateways.length === 0) return [];
 
-    const audience = await this.audienceFor(scope, customerId);
+    const audience = await this.audienceFor(scope, customerId, gateways);
     return gateways.map((gateway) => {
       const verdict = evaluateGatewayEligibility(gateway.status, gateway, audience);
       /*
@@ -1464,10 +1485,9 @@ export class PaymentGatewayService {
    * refuses this customer a payment now — the route requires a verified number, theirs is not
    * verified, and they are not exempt. Independent of `phone_verification`.
    *
-   * The route is SHOWN to everybody; this is asked where a payment would be opened, inside
-   * that payment's transaction and before any payment row is written (every gateway attempt,
-   * every transfer, order and top-up alike), and by the checkout before a draft is confirmed,
-   * so a refused tap holds no reservation. One predicate (`phoneRuleRefuses`) for all of them.
+   * Phone verification does not hide a route. The buyer is asked before a payment is opened
+   * and before checkout confirms a draft. A buyer excluded by the rollout does not get a
+   * verification prompt; the fresh-payment path refuses the unavailable route.
    */
   async phoneVerificationRequired(
     scope: TenantContext,
@@ -1477,6 +1497,11 @@ export class PaymentGatewayService {
   ): Promise<boolean> {
     const gateway = await this.deps.repository.find(scope, provider, tx);
     if (gateway === null || gateway.requiresVerifiedPhone !== true) return false;
+    if (
+      gateway.rolloutAudience === 'AUTHORIZED_ADMINS' &&
+      !(await this.deps.isAuthorizedPilotAdmin(scope, customerId, tx))
+    )
+      return false;
     return phoneRuleRefuses(gateway, await this.phoneStanding(scope, customerId, tx));
   }
 
@@ -1605,7 +1630,7 @@ export class PaymentGatewayService {
   }
 
   /**
-   * Whether an ACTIVE route settles through this method. STATUS only, nothing else.
+   * Whether a route for this method is available to the buyer under its rollout and purpose.
    *
    * The narrowest question a payment path can ask a route, and the narrowness is the
    * point. `offer` answers "which route may THIS customer use for THIS amount", which
@@ -1636,15 +1661,22 @@ export class PaymentGatewayService {
      * chooser asks `routesFor` directly and never comes through here.
      */
     purpose: PaymentPurpose = 'SERVICE_PURCHASE',
+    customerId?: UserId,
   ): Promise<boolean> {
     const gateways = await this.deps.repository.list(scope, tx);
     const now = this.deps.clock.now();
-    return gateways.some(
+    const routes = gateways.filter(
       (gateway) =>
         gateway.status === 'ACTIVE' &&
         (gateway.hiddenUntil === null || gateway.hiddenUntil.getTime() <= now.getTime()) &&
         allowsPurpose(gateway, purpose) &&
         this.settlementMethodFor(gateway.provider) === method,
+    );
+    if (routes.some((route) => route.rolloutAudience !== 'AUTHORIZED_ADMINS')) return true;
+    return (
+      customerId !== undefined &&
+      routes.length > 0 &&
+      (await this.deps.isAuthorizedPilotAdmin(scope, customerId, tx))
     );
   }
 
@@ -1704,7 +1736,7 @@ export class PaymentGatewayService {
     readonly routes: readonly OfferedRoute[];
   }> {
     const gateways = await this.deps.repository.list(scope, tx);
-    const actual = await this.audienceFor(scope, customerId, tx);
+    const actual = await this.audienceFor(scope, customerId, gateways, tx);
     const audience = as === undefined ? actual : as(actual);
     const blockersOf = await this.offerability(scope, gateways, purpose, tx);
     const routes: OfferedRoute[] = [];
@@ -1839,12 +1871,16 @@ export class PaymentGatewayService {
   private async audienceFor(
     scope: TenantContext,
     customerId: UserId,
+    gateways: readonly PaymentGatewayRecord[],
     tx?: unknown,
   ): Promise<GatewayAudience> {
-    const [confirmedPayments, firstSeenAt, phone] = await Promise.all([
+    const [confirmedPayments, firstSeenAt, phone, authorizedPilotAdmin] = await Promise.all([
       this.deps.audience.confirmedPaymentCount(scope, customerId, tx),
       this.deps.audience.firstSeenAt(scope, customerId, tx),
       this.phoneStanding(scope, customerId, tx),
+      gateways.some((route) => route.rolloutAudience === 'AUTHORIZED_ADMINS')
+        ? this.deps.isAuthorizedPilotAdmin(scope, customerId, tx)
+        : Promise.resolve(false),
     ]);
     /*
      * A customer this tenant does not have gets an age of ZERO, not an exception.
@@ -1856,6 +1892,7 @@ export class PaymentGatewayService {
      */
     return {
       confirmedPayments,
+      authorizedPilotAdmin,
       accountAgeDays:
         firstSeenAt === null ? 0 : accountAgeInDays(firstSeenAt, this.deps.clock.now()),
       phone,
@@ -2033,6 +2070,7 @@ function auditView(gateway: PaymentGatewayRecord): Record<string, unknown> {
   return {
     provider: gateway.provider,
     status: gateway.status,
+    rolloutAudience: gateway.rolloutAudience ?? 'ALL',
     displayName: gateway.displayName,
     instructions: gateway.instructions,
     minAmountMinor: gateway.minAmountMinor.toString(),

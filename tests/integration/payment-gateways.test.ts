@@ -4,6 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   COMMERCE_ERROR_CODES,
   PAYMENT_GATEWAY_PROVIDERS,
+  PLATFORM_ERROR_CODES,
   isNexaError,
   type ActorContext,
   type BotInstanceId,
@@ -565,6 +566,141 @@ describe('payment routes', () => {
            WHERE tenant_id = ${tenantA.tenantId} AND action = 'payment_gateway.set_status'`,
     )) as unknown as { rows: { total: number }[] };
     expect(rows[0]?.total).toBe(1);
+  });
+
+  it('restricts a pilot to an active admin of this tenant with permission to edit gateways', async () => {
+    const provider = 'MANUAL_TRANSFER';
+    const amount = money(500_000n, 'IRT');
+    const scope = { ...tenantA, botInstanceId: BOT_A };
+    const { gateways } = await ctx.container.paymentGateways.list(tenantA, ownerA);
+    const legacy = gateways.find((gateway) => gateway.provider === provider);
+    expect(legacy).toMatchObject({ status: 'ACTIVE', rolloutAudience: 'ALL' });
+    const beforeCutover = await ctx.container.legacyCutover.stopSalesFacts(tenantA);
+    const command = {
+      idempotencyKey: 'gw-start-pilot',
+      provider,
+      status: 'ACTIVE',
+      rolloutAudience: 'AUTHORIZED_ADMINS',
+    } as const;
+    await expect(
+      ctx.container.paymentGateways.setStatus(tenantA, viewerA, command),
+    ).rejects.toMatchObject({
+      code: PLATFORM_ERROR_CODES.PERMISSION_DENIED,
+      details: { permission: 'payments.gateways.edit' },
+    });
+    const activationStartedAt = ctx.container.clock.now().toISOString();
+    await expect(
+      ctx.container.paymentGateways.setStatus(tenantA, ownerA, command),
+    ).resolves.toMatchObject({
+      status: 'ACTIVE',
+      rolloutAudience: 'AUTHORIZED_ADMINS',
+    });
+    const activationFinishedAt = ctx.container.clock.now().toISOString();
+    const stored = await ctx.container.database.db.execute(
+      sql`SELECT status, rollout_audience FROM payment_gateways
+           WHERE tenant_id = ${tenantA.tenantId} AND provider = ${provider}`,
+    );
+    expect(stored.rows).toEqual([{ status: 'DISABLED', rollout_audience: 'AUTHORIZED_ADMINS' }]);
+    expect(await ctx.container.legacyCutover.stopSalesFacts(tenantA)).toMatchObject({
+      gatewaysActive: beforeCutover.gatewaysActive,
+    });
+    await expect(
+      ctx.container.paymentGateways.setStatus(tenantA, ownerA, {
+        idempotencyKey: 'gw-legacy-status',
+        provider,
+        status: 'ACTIVE',
+      }),
+    ).resolves.toMatchObject({ rolloutAudience: 'AUTHORIZED_ADMINS' });
+
+    const visible = async () =>
+      (
+        await ctx.container.paymentGateways.visibleRoutesFor(
+          scope,
+          customerA,
+          'WALLET_TOPUP',
+          amount,
+        )
+      ).map((route) => route.provider);
+    const manualOrderOffered = () =>
+      ctx.container.payments.manualTransferOffered(scope, 'SERVICE_PURCHASE', customerA);
+    const issue = (key: string) =>
+      ctx.container.payments.requestWalletTopupTyped(scope, systemActor(key), customerA, {
+        idempotencyKey: key,
+        provider,
+        amount,
+      });
+
+    // The exact same Telegram identity holding an owner role in another tenant is not eligible.
+    await createAdmin(ctx.container, tenantB, {
+      username: 'pilot-owner-elsewhere',
+      roleKeys: ['owner'],
+      telegramUserId: '880001',
+    });
+    expect(await visible()).not.toContain(provider);
+    expect(await manualOrderOffered()).toBe(false);
+    await expect(issue('gw-foreign-admin')).rejects.toMatchObject({
+      code: COMMERCE_ERROR_CODES.TOPUP_NOT_OFFERED,
+    });
+
+    const viewer = await createAdmin(ctx.container, tenantA, {
+      username: 'pilot-viewer',
+      roleKeys: ['operator'],
+      telegramUserId: '880001',
+    });
+    expect(await visible()).not.toContain(provider);
+    await expect(issue('gw-view-only')).rejects.toMatchObject({
+      code: COMMERCE_ERROR_CODES.TOPUP_NOT_OFFERED,
+    });
+
+    const roles = await ctx.container.roles.idsForKeys(tenantA, ['owner']);
+    const ownerRole = roles.found.get('owner');
+    if (ownerRole === undefined) throw new Error('Owner role not found');
+    await ctx.container.roles.setAdminRoles(tenantA, viewer.id, [ownerRole], null);
+    expect(await visible()).toContain(provider);
+    expect(await manualOrderOffered()).toBe(true);
+    const { payment } = await issue('gw-pilot-attempt');
+    expect(payment.state).toBe('PENDING');
+
+    await ctx.container.admins.setStatus(tenantA, viewer.id, 'DISABLED', ctx.container.clock.now());
+    expect(await visible()).not.toContain(provider);
+    expect(await manualOrderOffered()).toBe(false);
+    await expect(
+      ctx.container.paymentGateways.setStatus(tenantA, ownerA, {
+        idempotencyKey: 'gw-end-pilot',
+        provider,
+        status: 'DISABLED',
+      }),
+    ).resolves.toMatchObject({ status: 'DISABLED', rolloutAudience: 'ALL' });
+    await expect(issue('gw-pilot-attempt')).resolves.toMatchObject({ payment: { id: payment.id } });
+    expect(await ctx.container.legacyCutover.stopSalesFacts(tenantA)).toMatchObject({
+      gatewaysActive: beforeCutover.gatewaysActive - 1,
+    });
+
+    await ctx.container.paymentGateways.setStatus(tenantA, ownerA, {
+      idempotencyKey: 'gw-public-rollout',
+      provider,
+      status: 'ACTIVE',
+      rolloutAudience: 'ALL',
+    });
+    expect(await visible()).toContain(provider);
+    expect(await manualOrderOffered()).toBe(true);
+    const audit = await ctx.container.database.db.execute(
+      sql`SELECT actor_id, actor_label, before, after,
+                 occurred_at BETWEEN ${activationStartedAt}::timestamptz
+                                 AND ${activationFinishedAt}::timestamptz AS at_activation
+           FROM audit_logs WHERE tenant_id = ${tenantA.tenantId} AND action = 'payment_gateway.set_status'
+             AND result = 'SUCCESS'`,
+    );
+    expect(audit.rows).toHaveLength(3);
+    expect(audit.rows).toContainEqual(
+      expect.objectContaining({
+        actor_id: ownerA.id,
+        actor_label: ownerA.label,
+        at_activation: true,
+        before: expect.objectContaining({ status: 'ACTIVE', rolloutAudience: 'ALL' }),
+        after: expect.objectContaining({ status: 'ACTIVE', rolloutAudience: 'AUTHORIZED_ADMINS' }),
+      }),
+    );
   });
 
   it('audits a configuration change with a before and an after', async () => {

@@ -31,7 +31,7 @@ const ROOT = join(__dirname, '..', '..');
 const API = join(ROOT, 'apps', 'api', 'src');
 
 /** Each purpose → the service whose public entry refuses an entered session before sealing. */
-const RESERVED_PURPOSES = ['digital_order.input'] as const;
+const RESERVED_PURPOSES = [] as const;
 type ActiveSecretPurpose = Exclude<SecretPurpose, (typeof RESERVED_PURPOSES)[number]>;
 const WRITERS: Readonly<Record<ActiveSecretPurpose, string>> = {
   'bot_instance.token': 'modules/platform/tenancy/application/bot-management.service.ts',
@@ -54,6 +54,8 @@ const WRITERS: Readonly<Record<ActiveSecretPurpose, string>> = {
   'backup.archive_password': 'modules/platform/backup/application/backup-password.service.ts',
   'digital_inventory.code':
     'modules/commerce/digital-inventory/application/digital-inventory.service.ts',
+  'digital_order.input':
+    'modules/commerce/digital-orders/application/digital-order-confirm.service.ts',
   'gift_card.batch_export': 'modules/commerce/gift-cards/application/gift-card-admin.service.ts',
   'hosting.totp_secret': 'modules/platform/hosting/application/hosting-section.service.ts',
   'hosting.archive_password': 'modules/platform/hosting/application/hosted-backup.service.ts',
@@ -100,6 +102,8 @@ const ENCRYPT_SITES: Readonly<Record<string, string>> = {
     'reached from gateway-receipt-capture.service.ts requestRefund (refuses)',
   'modules/commerce/digital-inventory/application/digital-inventory.service.ts':
     'writer: digital_inventory.code',
+  'modules/commerce/digital-orders/application/digital-order-confirm.service.ts':
+    'writer: digital_order.input',
   'modules/commerce/gift-cards/infrastructure/secret-cipher-gift-card-sealer.ts':
     'reached from gift-card-admin.service.ts create (refuses)',
   'modules/platform/opslog/application/unreadable-secret-reporter.ts':

@@ -167,6 +167,8 @@ function toRecord(row: Row): GatewayInvoiceRecord {
     fx: fxSnapshotOf(row),
     botInstanceId: row.botInstanceId,
     providerChargeId: row.providerChargeId,
+    providerChargeAt: row.providerChargeAt,
+    digitalPolicyVersion: row.digitalPolicyVersion,
     requestAmount: row.requestAmount,
     finalAmount: row.finalAmount,
     creditAmount: row.creditAmount,
@@ -240,6 +242,7 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
       readonly sentAmount: bigint;
       readonly conversionRateMinor: bigint | null;
       readonly conversionPolicy: GatewayConversionPolicy;
+      readonly digitalPolicyVersion?: number;
       readonly fx: GatewayInvoiceFxSnapshot | null;
       readonly botInstanceId: string | null;
       readonly providerUserId?: string | null;
@@ -273,6 +276,7 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
         sentAmount: input.sentAmount,
         conversionRateMinor: input.conversionRateMinor,
         conversionPolicy: input.conversionPolicy,
+        digitalPolicyVersion: input.digitalPolicyVersion ?? null,
         ...(input.fx === null
           ? {}
           : {
@@ -494,7 +498,12 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
   async recordCharge(
     scope: TenantContext,
     paymentId: PaymentId,
-    charge: { readonly chargeId: string; readonly status: string; readonly dueAt: Date },
+    charge: {
+      readonly chargeId: string;
+      readonly status: string;
+      readonly dueAt: Date;
+      readonly providerChargeAt?: Date;
+    },
     now: Date,
     tx: unknown,
   ): Promise<boolean> {
@@ -503,6 +512,7 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
       .update(gatewayInvoices)
       .set({
         providerChargeId: charge.chargeId,
+        providerChargeAt: charge.providerChargeAt ?? null,
         providerPaid: true,
         providerStatus: charge.status,
         // Due now: the settlement is attempted at once by the caller, and this row is what
@@ -1658,6 +1668,7 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
         id: payments.id,
         customerId: payments.customerId,
         state: payments.state,
+        businessDomain: payments.businessDomain,
         expiresAt: payments.expiresAt,
         providerReviewUntil: payments.providerReviewUntil,
       })
@@ -1682,6 +1693,7 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
                 invoice: toRecord(row),
                 customerId: fact.customerId,
                 paymentState: fact.state,
+                paymentBusinessDomain: fact.businessDomain,
                 paymentExpiresAt: fact.expiresAt,
                 paymentReviewUntil: fact.providerReviewUntil,
               },

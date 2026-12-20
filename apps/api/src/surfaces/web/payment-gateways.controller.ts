@@ -193,9 +193,8 @@ export class PaymentGatewaysController {
     const { scope, actor } = await authenticateAdmin(this.container, request);
     const input = setPaymentGatewayStatusRequestSchema.parse(body);
     const gateway = await this.container.paymentGateways.setStatus(scope, actor, {
-      idempotencyKey: input.idempotencyKey,
+      ...input,
       provider,
-      status: input.status,
     });
     return this.respond(scope, gateway);
   }
@@ -423,6 +422,7 @@ function toView(
   return {
     provider: gateway.provider,
     status: gateway.status,
+    rolloutAudience: gateway.rolloutAudience ?? 'ALL',
     ...(gateway.provider === 'TETRAPAY'
       ? { tetraPayEnvironment: gateway.tetraPayEnvironment ?? 'PRODUCTION' }
       : {}),

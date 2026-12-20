@@ -28,6 +28,7 @@ import {
   type PaymentGatewayView,
   type PaymentRouteUnofferableReason,
   type SalesCurrencyCode,
+  type SetPaymentGatewayStatusRequest,
   type TonPaysPaymentLink,
 } from '@nexa/contracts';
 import {
@@ -681,11 +682,9 @@ export function PaymentGatewaysPage({
   });
 
   const toggle = useMutation({
-    mutationFn: (input: { provider: string; status: 'ACTIVE' | 'DISABLED' }) =>
-      setPaymentGatewayStatus({
-        ...input,
-        idempotencyKey: submission.current({ status: input.status, provider: input.provider }),
-      }),
+    mutationFn: (
+      input: Omit<SetPaymentGatewayStatusRequest, 'idempotencyKey'> & { provider: string },
+    ) => setPaymentGatewayStatus({ ...input, idempotencyKey: submission.current(input) }),
     onSuccess: () => {
       submission.settle();
       notify({ tone: 'ok', message: t('web.payment_gateway_status_done') });
@@ -926,21 +925,44 @@ export function PaymentGatewaysPage({
               )}
             </button>
           )}
-        <button
-          type="button"
-          className="btn sm"
-          disabled={busy}
-          onClick={() =>
-            toggle.mutate({
-              provider: row.provider,
-              status: row.status === 'ACTIVE' ? 'DISABLED' : 'ACTIVE',
-            })
-          }
-        >
-          {t(
-            row.status === 'ACTIVE' ? 'web.payment_gateway_disable' : 'web.payment_gateway_enable',
-          )}
-        </button>
+        {row.status === 'ACTIVE' && (
+          <button
+            type="button"
+            className="btn sm"
+            disabled={busy}
+            onClick={() => toggle.mutate({ provider: row.provider, status: 'DISABLED' })}
+          >
+            {t('web.payment_gateway_disable')}
+          </button>
+        )}
+        {(row.status === 'DISABLED' || row.rolloutAudience !== 'AUTHORIZED_ADMINS') && (
+          <button
+            type="button"
+            className="btn sm"
+            disabled={busy}
+            onClick={() =>
+              toggle.mutate({
+                provider: row.provider,
+                status: 'ACTIVE',
+                rolloutAudience: 'AUTHORIZED_ADMINS',
+              })
+            }
+          >
+            {t('web.payment_gateway_enable_pilot')}
+          </button>
+        )}
+        {(row.status === 'DISABLED' || row.rolloutAudience === 'AUTHORIZED_ADMINS') && (
+          <button
+            type="button"
+            className="btn sm"
+            disabled={busy}
+            onClick={() =>
+              toggle.mutate({ provider: row.provider, status: 'ACTIVE', rolloutAudience: 'ALL' })
+            }
+          >
+            {t('web.payment_gateway_enable_public')}
+          </button>
+        )}
       </>
     );
 
@@ -984,27 +1006,24 @@ export function PaymentGatewaysPage({
           row.allowServicePurchase ? t('web.gateway_allow_service_purchase') : null,
           row.allowWalletTopup ? t('web.gateway_allow_wallet_topup') : null,
         ].filter((label): label is string => label !== null);
+        const pilot = row.rolloutAudience === 'AUTHORIZED_ADMINS';
         return (
           <CellMain
             primary={
-              <Badge
-                tone={
-                  row.tetraPayEnvironment === 'SANDBOX'
-                    ? 'warn'
-                    : row.status === 'ACTIVE'
-                      ? 'ok'
-                      : 'neutral'
-                }
-                dot
-              >
-                {t(
-                  row.tetraPayEnvironment === 'SANDBOX'
-                    ? 'web.tetrapay_sandbox'
-                    : row.status === 'ACTIVE'
-                      ? 'web.payment_gateway_active'
-                      : 'web.payment_gateway_disabled',
+              <span className="gateways-lines">
+                <Badge tone={row.status === 'DISABLED' ? 'neutral' : pilot ? 'warn' : 'ok'} dot>
+                  {t(
+                    row.status === 'DISABLED'
+                      ? 'web.payment_gateway_disabled'
+                      : pilot
+                        ? 'web.payment_gateway_pilot'
+                        : 'web.payment_gateway_active_public',
+                  )}
+                </Badge>
+                {row.tetraPayEnvironment === 'SANDBOX' && (
+                  <Badge tone="warn">{t('web.tetrapay_sandbox')}</Badge>
                 )}
-              </Badge>
+              </span>
             }
             secondary={
               on.length === 0 ? (
@@ -1298,6 +1317,9 @@ export function PaymentGatewaysPage({
              */
             <Card title={t('web.payment_method_settings')}>
               <KV items={columns.map((column) => [column.header, column.render(only)])} />
+              {only.rolloutAudience === 'AUTHORIZED_ADMINS' && (
+                <p className="muted small">{t('web.payment_gateway_pilot_hint')}</p>
+              )}
               {(onlyActions !== null || extraActions !== undefined) && (
                 <div className="form-actions">
                   <RowActions wrap>

@@ -786,6 +786,11 @@ export const PAYMENT_GATEWAY_STATUSES = ['ACTIVE', 'DISABLED'] as const;
 export type PaymentGatewayStatus = (typeof PAYMENT_GATEWAY_STATUSES)[number];
 export const paymentGatewayStatusSchema = z.enum(PAYMENT_GATEWAY_STATUSES);
 
+/** Audience for an enabled payment route. Legacy routes keep their public audience. */
+export const PAYMENT_GATEWAY_ROLLOUT_AUDIENCES = ['ALL', 'AUTHORIZED_ADMINS'] as const;
+export type PaymentGatewayRolloutAudience = (typeof PAYMENT_GATEWAY_ROLLOUT_AUDIENCES)[number];
+export const paymentGatewayRolloutAudienceSchema = z.enum(PAYMENT_GATEWAY_ROLLOUT_AUDIENCES);
+
 /**
  * Operator-facing AND customer-facing: the name is the label the route is chosen by.
  *
@@ -988,6 +993,8 @@ export interface PaymentGatewayEligibility {
 export const PAYMENT_GATEWAY_INELIGIBILITY_REASONS = [
   /** The operator switched the route off. Not a fact about the customer at all. */
   'DISABLED',
+  /** The route is in a pilot and this buyer is not an authorized tenant administrator. */
+  'PILOT_RESTRICTED',
   /** Fewer confirmed payments than `activateAfterPayments` requires. */
   'TOO_FEW_PAYMENTS',
   /** At or past `deactivateAfterPayments`. */

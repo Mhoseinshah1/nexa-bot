@@ -80,6 +80,11 @@ const ZERO_STATES: readonly unknown[] = [
 ];
 
 describe('the settings registry', () => {
+  it('refuses a digital reservation duration above the checkout limit', () => {
+    expect(parseSettingValue('dp_reservation_minutes', 1440)).toMatchObject({ ok: true });
+    expect(parseSettingValue('dp_reservation_minutes', 1441)).toMatchObject({ ok: false });
+  });
+
   it('allows independently configured appearance for every registered method and the wallet', () => {
     const key = 'bot.payment_method_appearance';
     const overrides = Object.fromEntries(
@@ -427,6 +432,7 @@ describe('the feature flag registry', () => {
       // `trials` (WP6-A) left in F5: each panel's own trial is the switch.
       // Round 4 A5. On by default: a live operator credit or debit tells the customer; an
       // imported or system entry never does.
+      'virtual_services',
       'wallet_admin_credit_notice',
       'wallet_admin_debit_notice',
       // WP-A9. Off by default; the low-balance lane it switches on is reachable, and it

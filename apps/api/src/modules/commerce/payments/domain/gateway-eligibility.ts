@@ -1,6 +1,7 @@
 import {
   type PaymentGatewayEligibility,
   type PaymentGatewayIneligibilityReason,
+  type PaymentGatewayRolloutAudience,
   type PaymentGatewayStatus,
   type PhoneAllowedNumbers,
 } from '@nexa/contracts';
@@ -35,6 +36,8 @@ export function notAcceptedPhoneCounts(allowed: PhoneAllowedNumbers): boolean {
 
 /** What the evaluator is told about the customer, and nothing else. */
 export interface GatewayAudience {
+  /** The buyer has the tenant's payment gateway administration permission. */
+  readonly authorizedPilotAdmin?: boolean;
   /** Confirmed payments this customer has made. Never pending ones — see below. */
   readonly confirmedPayments: number;
   /** Whole days between the customer being first seen and now, floored. */
@@ -109,10 +112,18 @@ export type GatewayEligibility =
  */
 export function evaluateGatewayEligibility(
   status: PaymentGatewayStatus,
-  eligibility: PaymentGatewayEligibility,
+  eligibility: PaymentGatewayEligibility & {
+    readonly rolloutAudience?: PaymentGatewayRolloutAudience;
+  },
   audience: GatewayAudience,
 ): GatewayEligibility {
   if (status !== 'ACTIVE') return { eligible: false, reason: 'DISABLED' };
+  if (
+    eligibility.rolloutAudience === 'AUTHORIZED_ADMINS' &&
+    audience.authorizedPilotAdmin !== true
+  ) {
+    return { eligible: false, reason: 'PILOT_RESTRICTED' };
+  }
 
   const { activateAfterPayments, deactivateAfterPayments, activateAfterAccountDays } = eligibility;
 

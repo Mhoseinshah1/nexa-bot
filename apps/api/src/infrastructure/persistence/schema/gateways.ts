@@ -29,6 +29,8 @@ import {
   CUSTOM_GATEWAY_IP_ALLOWLIST_MAX,
   CENTRALPAY_INTEGER_MIN,
   PAYMENT_GATEWAY_STATUSES,
+  PAYMENT_GATEWAY_ROLLOUT_AUDIENCES,
+  type PaymentGatewayRolloutAudience,
   TONPAYS_PAYMENT_LINKS,
   TONPAYS_V2_MODES,
   TONPAYS_V2_SOURCES,
@@ -186,6 +188,11 @@ export const paymentGateways = pgTable(
     /** From `PAYMENT_GATEWAY_PROVIDERS`. Code, not data — the row cannot invent one. */
     provider: text('provider').notNull(),
     status: text('status').notNull(),
+    /** Pilot routes keep the legacy status disabled so older binaries refuse fresh attempts. */
+    rolloutAudience: text('rollout_audience')
+      .$type<PaymentGatewayRolloutAudience>()
+      .notNull()
+      .default('ALL'),
     /**
      * The label the route is chosen by, or NULL for the product's own name.
      *
@@ -342,6 +349,14 @@ export const paymentGateways = pgTable(
     index('payment_gateways_tenant_sort_idx').on(table.tenantId, table.sortOrder, table.provider),
     check('payment_gateways_provider_check', enumCheck('provider', PAYMENT_GATEWAY_PROVIDERS)),
     check('payment_gateways_status_check', enumCheck('status', PAYMENT_GATEWAY_STATUSES)),
+    check(
+      'payment_gateways_rollout_audience_check',
+      enumCheck('rollout_audience', PAYMENT_GATEWAY_ROLLOUT_AUDIENCES),
+    ),
+    check(
+      'payment_gateways_pilot_status_check',
+      sql`rollout_audience <> 'AUTHORIZED_ADMINS' OR status = 'DISABLED'`,
+    ),
     check(
       'payment_gateways_tonpays_payment_link_check',
       enumCheck('tonpays_payment_link', TONPAYS_PAYMENT_LINKS),

@@ -10,7 +10,6 @@ export const WEB_FA_DIGITAL_PAYMENTS = {
   'web.digital_payment_wallet': 'کیف پول',
   'web.digital_payment_policy_version': 'نسخهٔ سیاست کانال',
   'web.digital_payment_supported': 'پشتیبانی دیجیتال',
-  'web.digital_payment_enabled': 'فعال‌سازی در دامنهٔ دیجیتال',
   'web.digital_payment_eligible': 'مجاز طبق سیاست کانال',
   'web.digital_payment_eligible_yes': 'مجاز',
   'web.digital_payment_eligible_no': 'مسدود',

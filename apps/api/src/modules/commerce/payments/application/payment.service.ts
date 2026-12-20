@@ -1466,9 +1466,8 @@ export class PaymentService {
    * is what this method exists to stop — and asking one question rather than two keeps
    * the pair from drifting apart the next time a third condition appears.
    *
-   * STATUS only, never eligibility: `methodIsOffered` says why. The per-customer
-   * thresholds would make this answer differ per customer, and whether they apply to an
-   * order payment is `OQ-5C-01`.
+   * The operator's rollout applies to each buyer. The per-customer amount and payment
+   * thresholds for order transfers remain governed by `OQ-5C-01`.
    *
    * The answer can be stale by the time a customer taps — an operator can disable either
    * side in between — so `requestManualTransfer` refuses both cases again inside its
@@ -1483,8 +1482,17 @@ export class PaymentService {
      * told about the route's other switch.
      */
     purpose: PaymentPurpose = 'SERVICE_PURCHASE',
+    customerId?: UserId,
   ): Promise<boolean> {
-    if (!(await this.deps.gateways.methodIsOffered(scope, 'MANUAL_TRANSFER', undefined, purpose))) {
+    if (
+      !(await this.deps.gateways.methodIsOffered(
+        scope,
+        'MANUAL_TRANSFER',
+        undefined,
+        purpose,
+        customerId,
+      ))
+    ) {
       return false;
     }
     return this.deps.accounts.hasEnabled(scope);
@@ -1700,7 +1708,7 @@ export class PaymentService {
          * watch order payments keep arriving through it. A switch that does not switch
          * anything off is the write-only-setting class of defect with money attached.
          *
-         * `methodIsOffered` is STATUS alone, deliberately. The route's amount bounds and
+         * `methodIsOffered` enforces rollout and purpose. The route's amount bounds and
          * its eligibility thresholds are `OQ-5C-01`, an open product decision — a route
          * maximum below a product's price would make that product unbuyable with the
          * refusal landing on the customer at checkout — so this asks the one question
@@ -1711,7 +1719,13 @@ export class PaymentService {
          */
         if (
           already === undefined &&
-          !(await this.deps.gateways.methodIsOffered(scope, 'MANUAL_TRANSFER', tx))
+          !(await this.deps.gateways.methodIsOffered(
+            scope,
+            'MANUAL_TRANSFER',
+            tx,
+            'SERVICE_PURCHASE',
+            customerId,
+          ))
         ) {
           throw errors.conflict(
             COMMERCE_ERROR_CODES.PAYMENT_METHOD_UNAVAILABLE,

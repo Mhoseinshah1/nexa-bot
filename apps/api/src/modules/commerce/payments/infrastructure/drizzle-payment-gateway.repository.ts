@@ -3,6 +3,7 @@ import {
   PAYMENT_GATEWAY_DESCRIPTORS,
   PAYMENT_GATEWAY_PROVIDERS,
   type PaymentGatewayProvider,
+  type PaymentGatewayRolloutAudience,
   type PaymentGatewayStatus,
   type SalesCurrencyCode,
   type TenantContext,
@@ -33,6 +34,7 @@ import { ScopeBound } from '../../../../infrastructure/persistence/database-scop
 const COLUMNS = {
   provider: paymentGateways.provider,
   status: paymentGateways.status,
+  rolloutAudience: paymentGateways.rolloutAudience,
   tetraPayEnvironment: paymentGateways.tetraPayEnvironment,
   displayName: paymentGateways.displayName,
   instructions: paymentGateways.instructions,
@@ -65,6 +67,7 @@ const COLUMNS = {
 interface Row {
   readonly provider: string;
   readonly status: string;
+  readonly rolloutAudience: PaymentGatewayRolloutAudience;
   readonly tetraPayEnvironment: 'PRODUCTION' | 'SANDBOX';
   readonly displayName: string | null;
   readonly instructions: string | null;
@@ -102,7 +105,9 @@ function toRecord(row: Row): PaymentGatewayRecord {
      * `docs/conventions.md` states for reading a column an enum CHECK constrains.
      */
     provider: row.provider as PaymentGatewayProvider,
-    status: row.status as PaymentGatewayStatus,
+    status:
+      row.rolloutAudience === 'AUTHORIZED_ADMINS' ? 'ACTIVE' : (row.status as PaymentGatewayStatus),
+    rolloutAudience: row.rolloutAudience,
     ...(row.provider === 'TETRAPAY' ? { tetraPayEnvironment: row.tetraPayEnvironment } : {}),
     displayName: row.displayName,
     instructions: row.instructions,
@@ -337,19 +342,32 @@ export class DrizzlePaymentGatewayRepository implements PaymentGatewayRepository
   async setStatus(
     scope: TenantContext,
     provider: PaymentGatewayProvider,
-    input: { readonly from: PaymentGatewayStatus; readonly to: PaymentGatewayStatus },
+    input: {
+      readonly from: PaymentGatewayStatus;
+      readonly to: PaymentGatewayStatus;
+      readonly previousAudience: PaymentGatewayRolloutAudience;
+      readonly rolloutAudience: PaymentGatewayRolloutAudience;
+    },
     now: Date,
     tx: unknown,
   ): Promise<PaymentGatewayRecord | null> {
     const tenantId = requireTenantId(scope);
     const rows = await this.exec(tx)
       .update(paymentGateways)
-      .set({ status: input.to, updatedAt: now })
+      .set({
+        status: input.rolloutAudience === 'AUTHORIZED_ADMINS' ? 'DISABLED' : input.to,
+        rolloutAudience: input.rolloutAudience,
+        updatedAt: now,
+      })
       .where(
         and(
           eq(paymentGateways.tenantId, tenantId),
           eq(paymentGateways.provider, provider),
-          eq(paymentGateways.status, input.from),
+          eq(
+            paymentGateways.status,
+            input.previousAudience === 'AUTHORIZED_ADMINS' ? 'DISABLED' : input.from,
+          ),
+          eq(paymentGateways.rolloutAudience, input.previousAudience),
         ),
       )
       .returning(COLUMNS);
@@ -378,6 +396,7 @@ export class DrizzlePaymentGatewayRepository implements PaymentGatewayRepository
           eq(paymentGateways.tenantId, tenantId),
           eq(paymentGateways.provider, provider),
           eq(paymentGateways.status, 'DISABLED'),
+          eq(paymentGateways.rolloutAudience, 'ALL'),
         ),
       )
       .returning(COLUMNS);

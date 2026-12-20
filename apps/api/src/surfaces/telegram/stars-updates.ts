@@ -75,8 +75,9 @@ export function hasSuccessfulPayment(update: unknown): boolean {
 }
 
 export function starsSuccessfulPaymentOf(update: unknown): StarsSuccessfulPaymentUpdate | null {
-  const message = (update as { message?: { from?: unknown; successful_payment?: unknown } } | null)
-    ?.message;
+  const message = (
+    update as { message?: { from?: unknown; date?: unknown; successful_payment?: unknown } } | null
+  )?.message;
   if (!hasSuccessfulPayment(update) || message === undefined) return null;
   const payment = message.successful_payment as {
     currency?: unknown;
@@ -98,7 +99,18 @@ export function starsSuccessfulPaymentOf(update: unknown): StarsSuccessfulPaymen
   ) {
     return null;
   }
-  return { payerTelegramUserId: payer, currency, totalAmount, payload, chargeId };
+  const at =
+    typeof message.date === 'number' && Number.isSafeInteger(message.date) && message.date > 0
+      ? new Date(message.date * 1000)
+      : null;
+  return {
+    payerTelegramUserId: payer,
+    currency,
+    totalAmount,
+    payload,
+    chargeId,
+    ...(at !== null && Number.isFinite(at.getTime()) ? { providerChargeAt: at } : {}),
+  };
 }
 
 /**

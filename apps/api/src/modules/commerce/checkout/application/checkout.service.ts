@@ -91,7 +91,11 @@ export interface CheckoutDeps {
     ): Promise<boolean>;
   };
   readonly payments: {
-    manualTransferOffered(scope: TenantContext, purpose?: PaymentPurpose): Promise<boolean>;
+    manualTransferOffered(
+      scope: TenantContext,
+      purpose?: PaymentPurpose,
+      customerId?: UserId,
+    ): Promise<boolean>;
     settleFromWallet(
       scope: TenantContext,
       actor: ActorContext,
@@ -286,11 +290,11 @@ export class CheckoutService {
 
   /**
    * Card-to-card for an ORDER: `manualTransferOffered` (status, purpose, an enabled account).
-   * NEXA v095 PR-4 C: its verified-phone rule no longer hides it — it is shown to everybody,
-   * and an unverified customer is asked for their number when they pick it (`payByCard`).
+   * The rollout determines whether the buyer sees it. A buyer who sees it is asked for
+   * their phone when they choose it if the route requires verification (`payByCard`).
    */
-  private async manualOfferedTo(scope: TenantContext, _customerId: UserId): Promise<boolean> {
-    return this.deps.payments.manualTransferOffered(scope);
+  private async manualOfferedTo(scope: TenantContext, customerId: UserId): Promise<boolean> {
+    return this.deps.payments.manualTransferOffered(scope, 'SERVICE_PURCHASE', customerId);
   }
 
   /** A top-up's routes, in the order given, each with its name and its gift percent. */
@@ -445,7 +449,9 @@ export class CheckoutService {
       );
     }
     if (order.state === 'DRAFT') {
-      if (!(await this.deps.payments.manualTransferOffered(scope))) {
+      if (
+        !(await this.deps.payments.manualTransferOffered(scope, 'SERVICE_PURCHASE', customerId))
+      ) {
         throw errors.conflict(
           COMMERCE_ERROR_CODES.PAYMENT_METHOD_UNAVAILABLE,
           'Card to card is not offered for this order.',

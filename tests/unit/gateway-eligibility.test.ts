@@ -44,6 +44,24 @@ describe('gateway eligibility', () => {
     ).toEqual({ eligible: false, reason: 'DISABLED' });
   });
 
+  it('requires an explicitly authorized pilot buyer and still applies the existing thresholds', () => {
+    const pilot = { ...OFF, rolloutAudience: 'AUTHORIZED_ADMINS' } as const;
+    const buyer = { confirmedPayments: 1, accountAgeDays: 30 };
+    const administrator = { ...buyer, authorizedPilotAdmin: true };
+    expect(evaluateGatewayEligibility('ACTIVE', pilot, buyer)).toEqual({
+      eligible: false,
+      reason: 'PILOT_RESTRICTED',
+    });
+    expect(evaluateGatewayEligibility('ACTIVE', pilot, administrator)).toEqual({ eligible: true });
+    expect(
+      evaluateGatewayEligibility('ACTIVE', { ...pilot, activateAfterPayments: 2 }, administrator),
+    ).toEqual({ eligible: false, reason: 'TOO_FEW_PAYMENTS' });
+    expect(evaluateGatewayEligibility('DISABLED', pilot, administrator)).toEqual({
+      eligible: false,
+      reason: 'DISABLED',
+    });
+  });
+
   it('treats the show-after threshold as satisfied AT the threshold', () => {
     const eligibility = { ...OFF, activateAfterPayments: 3 };
     expect(
@@ -119,7 +137,7 @@ describe('gateway eligibility', () => {
     ).toEqual({ eligible: false, reason: 'TOO_FEW_PAYMENTS' });
   });
 
-  it('never keys off anything but payment count and account age', () => {
+  it('keeps the existing customer thresholds limited to payment count and account age', () => {
     /*
      * `FBR-011`'s negative, asserted rather than trusted to review: the legacy gateway
      * gating keys off payment count and days since joining and NEVER off the customer's

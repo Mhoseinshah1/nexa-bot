@@ -44,6 +44,43 @@ describe('digital route policy', () => {
     },
   );
 
+  it('keeps issued attempts subject to policy and amount rules while the route is off', () => {
+    const off = { ...enabled, enabled: false };
+    const facts = {
+      amount: money(9007199254740993n, 'IRT'),
+      confirmedPayments: 2,
+      accountAgeDays: 3,
+    };
+    const issued = { issuedAttempt: true };
+    expect(evaluateDigitalRoute('TELEGRAM_STARS', off, 'TELEGRAM_MINIAPP', facts).blockers).toEqual(
+      ['DOMAIN_DISABLED'],
+    );
+    expect(
+      evaluateDigitalRoute('TELEGRAM_STARS', off, 'TELEGRAM_MINIAPP', facts, issued),
+    ).toMatchObject({
+      enabled: false,
+      eligible: true,
+    });
+    expect(
+      evaluateDigitalRoute('TELEGRAM_STARS', null, 'TELEGRAM_MINIAPP', facts, issued).blockers,
+    ).toEqual(['DOMAIN_DISABLED']);
+    expect(
+      evaluateDigitalRoute('TELEGRAM_STARS', off, 'EXTERNAL_WEB', facts, issued).blockers,
+    ).toEqual(['CHANNEL_POLICY']);
+    expect(
+      evaluateDigitalRoute(
+        'TELEGRAM_STARS',
+        off,
+        'TELEGRAM_MINIAPP',
+        {
+          ...facts,
+          amount: money(9007199254740992n, 'IRT'),
+        },
+        issued,
+      ).blockers,
+    ).toEqual(['AMOUNT_BELOW_MINIMUM']);
+  });
+
   it('checks exact amount and audience boundaries without lossy numbers', () => {
     const base = { confirmedPayments: 2, accountAgeDays: 3 };
     const evaluate = (value: bigint) =>
