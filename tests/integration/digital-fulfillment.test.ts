@@ -479,9 +479,9 @@ describe('paid digital fulfillment', () => {
     expect(onEscalated).toHaveBeenCalledTimes(1);
     expect(send).not.toHaveBeenCalled();
     expect(read).not.toHaveBeenCalled();
-    expect(await fixture.history()).toMatchObject([
-      { state: 'UNKNOWN', escalated_at: atMinute(24 * 60), refund_state: 'AWAITING_EXTERNAL' },
-    ]);
+    const history = await fixture.history();
+    expect(history).toMatchObject([{ state: 'UNKNOWN', refund_state: 'AWAITING_EXTERNAL' }]);
+    expect(Date.parse(String(history[0]?.escalated_at))).toBe(atMinute(24 * 60).getTime());
     expect(await counts(fixture)).toMatchObject({
       order_state: 'PAID',
       fulfillment: 'REFUND_REQUESTED',
