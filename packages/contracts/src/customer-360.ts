@@ -22,7 +22,10 @@ import {
 import { PERSONAL_DISCOUNT_PERCENT_MAX, PERSONAL_DISCOUNT_PERCENT_MIN } from './pricing.js';
 import { customerTermsStandingSchema } from './terms.js';
 import { PROVIDER_ACCOUNT_STATUSES } from './provider.js';
-import { providerUsernameLookupSchema } from './service-username.js';
+import {
+  STORED_PROVIDER_USERNAME_MAX_LENGTH,
+  providerUsernameLookupSchema,
+} from './service-username.js';
 
 /**
  * Customer 360 — the operator's controls on one customer, and the reads the redesigned
@@ -681,7 +684,7 @@ export const customerVpnAttachmentPreviewRequestSchema = z.strictObject({
   username: z
     .string()
     .trim()
-    .max(34)
+    .max(STORED_PROVIDER_USERNAME_MAX_LENGTH)
     .refine((value) => providerUsernameLookupSchema.safeParse(value).success),
 });
 export type CustomerVpnAttachmentPreviewRequest = z.infer<
