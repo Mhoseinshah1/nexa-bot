@@ -227,7 +227,10 @@ export async function liveTenantDigest(
         const catalogue = await readCatalogue(executor);
         const named = manifest.tables.map((table) => table.name);
         const digests = await canonicalDigests(executor, catalogue, named, tenantId, cipher, {
-          columnsOf: (table) => columns.get(table),
+          archiveProjection: {
+            migrations: manifest.migrations,
+            columnsOf: (table) => columns.get(table),
+          },
         });
         for (const table of named) digests[table] ??= 'missing-table';
         const others = (await tenantLoadOrder(executor, catalogue)).filter(

@@ -394,7 +394,7 @@ export async function verifyScratch(
             actualRows: digest.rows,
           });
         }
-        const slots = secretSlots(table.name, columns);
+        const slots = secretSlots(table.name, columns, opened.manifest.migrations);
         if (slots.length === 0) continue;
         await readByCursor(
           tx,
@@ -483,8 +483,11 @@ export async function canonicalDigests(
      * nothing compared can change before it is deleted.
      */
     readonly lockRows?: boolean;
-    /** Phase 6B PR-4 (server move): read a table over this column list instead of its own. */
-    readonly columnsOf?: (table: string) => readonly string[] | undefined;
+    /** Phase 6B PR-4 (server move): compare a validated member archive's projection. */
+    readonly archiveProjection?: {
+      readonly migrations: TenantArchiveManifest['migrations'];
+      readonly columnsOf: (table: string) => readonly string[] | undefined;
+    };
   } = {},
 ): Promise<Record<string, string>> {
   const out: Record<string, string> = {};
@@ -492,12 +495,17 @@ export async function canonicalDigests(
     const shape = catalogue.get(table);
     if (shape === undefined) continue;
     const own = shape.columns.map((column) => column.name);
-    const columns = options.columnsOf?.(table) ?? own;
+    const projected = options.archiveProjection?.columnsOf(table);
+    const columns = projected ?? own;
     if (columns.some((column) => !own.includes(column))) {
       out[table] = 'missing-column';
       continue;
     }
-    const slots = secretSlots(table, columns);
+    const slots = secretSlots(
+      table,
+      columns,
+      projected === undefined ? undefined : options.archiveProjection?.migrations,
+    );
     const masked = canonicalMask(table, columns, options.ignoreRelayMarks === true);
     const digest = await digestTable(
       executor,
@@ -519,11 +527,13 @@ export async function canonicalDigests(
  */
 export async function archiveCanonicalDigests(
   opened: OpenedTenantArchive,
+  expected: readonly ExpectedMigration[],
 ): Promise<Record<string, string>> {
+  refuseHead(compareArchiveHead(opened.manifest.migrations, expected));
   const out: Record<string, string> = {};
   for (const table of opened.manifest.tables) {
     const columns = table.columns.map((column) => column.name);
-    const slots = secretSlots(table.name, columns);
+    const slots = secretSlots(table.name, columns, opened.manifest.migrations);
     const masked = canonicalMask(table.name, columns);
     const digest = new LineDigest();
     for await (const line of partLines(join(opened.directory, table.file))) {

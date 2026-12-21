@@ -241,7 +241,7 @@ export async function exportTenant(input: TenantExportInput): Promise<TenantArch
           const shape = catalogue.get(table);
           if (shape === undefined) continue;
           const columns = shape.columns.map((column) => column.name);
-          const slots = secretSlots(table, columns);
+          const slots = secretSlots(table, columns, migrations);
           position += 1;
           const file = `data/${String(position).padStart(4, '0')}-${table}.copy`;
           const digest = new LineDigest();

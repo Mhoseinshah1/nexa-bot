@@ -434,6 +434,7 @@ async function cmdImportHosted(
       });
     }
     const sevenZip = sevenZipOf(container.config);
+    const journal = expectedMigrations(migrationsFolder());
     const result = await verifyHostedMembers(
       {
         installationTenantId,
@@ -455,7 +456,7 @@ async function cmdImportHosted(
               },
             });
             try {
-              return await fn(opened.manifest, await archiveCanonicalDigests(opened));
+              return await fn(opened.manifest, await archiveCanonicalDigests(opened, journal));
             } finally {
               opened.keyMaterial.fill(0);
             }

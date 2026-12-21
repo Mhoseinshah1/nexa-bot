@@ -1445,6 +1445,16 @@ describe('tenant archive (Phase 6B PR-1) — export, verify, restore, as nexa_ap
       await ownerHandle.db.execute(sql`
         INSERT INTO payment_gateways (tenant_id, provider, status)
         VALUES (${tenantId}, 'TETRAPAY', 'DISABLED')`);
+      const credentialId = uuidv7Like();
+      const apiKey = cipher.encrypt('synthetic-legacy-gateway-key', {
+        purpose: 'payment_gateway.api_key',
+        tenantId,
+        entityId: credentialId,
+      });
+      await ownerHandle.db.execute(sql`
+        INSERT INTO payment_gateway_credentials (id, tenant_id, provider, api_key_ciphertext,
+                                                 api_key_key_id, api_key_set_at)
+        VALUES (${credentialId}, ${tenantId}, 'TETRAPAY', ${apiKey.ciphertext}, ${apiKey.keyId}, now())`);
       const appHandle = createDatabase(urlFor(name, 'nexa_app'), 2);
       const sourceEngine = engineFor({
         app: appHandle,
@@ -1469,7 +1479,7 @@ describe('tenant archive (Phase 6B PR-1) — export, verify, restore, as nexa_ap
       });
       await appHandle.close();
       await ownerHandle.close();
-      return { archive: ws.archivePath, manifest: dumped.manifest, botId };
+      return { archive: ws.archivePath, manifest: dumped.manifest, botId, credentialId };
     }
 
     it('an archive from an OLDER head restores onto this head, migrated up in scratch', async () => {
@@ -1553,6 +1563,29 @@ describe('tenant archive (Phase 6B PR-1) — export, verify, restore, as nexa_ap
       expect((await readBot(releasedTenant)).rows).toEqual([{ tenant_id: releasedTenant }]);
       expect((await readBot(olderTenant)).rows).toEqual([]);
       expect((await readBot(SEED_IDS.tenantA)).rows).toEqual([]);
+      const [gateway] = (
+        await target.owner.db.execute<{
+          ciphertext: string;
+          key_id: string;
+          previous: string | null;
+        }>(sql`
+          SELECT api_key_ciphertext AS ciphertext, api_key_key_id AS key_id,
+                 tonpays_v2_previous_webhook_secret_ciphertext AS previous
+          FROM payment_gateway_credentials
+          WHERE tenant_id = ${releasedTenant} AND id = ${source.credentialId}`)
+      ).rows;
+      expect(gateway?.key_id).toBe('target-key');
+      expect(gateway?.previous).toBeNull();
+      expect(
+        target.cipher.decrypt(
+          { ciphertext: gateway!.ciphertext, keyId: gateway!.key_id },
+          {
+            purpose: 'payment_gateway.api_key',
+            tenantId: releasedTenant,
+            entityId: source.credentialId,
+          },
+        ),
+      ).toBe('synthetic-legacy-gateway-key');
     }, 600_000);
 
     it('an archive from a NEWER head is refused: «اول نکسای مقصد را به‌روز کنید»', async () => {
