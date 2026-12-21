@@ -30,7 +30,8 @@ type ManualMutation = {
   | { readonly kind: 'CLAIM'; readonly expiresAt: Date }
   | { readonly kind: 'RELEASE'; readonly reason: string }
   | { readonly kind: 'LAPSE' }
-  | { readonly kind: 'RELEASE_UNSTARTED' }
+  | { readonly kind: 'LAPSE_NO_INTENT' }
+  | { readonly kind: 'CLOSE_NO_INTENT' }
   | { readonly kind: 'START'; readonly intentId: string }
   | { readonly kind: 'SIMULATE'; readonly outcome: 'EXECUTED' | 'UNCERTAIN' }
   | {

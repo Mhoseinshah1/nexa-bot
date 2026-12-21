@@ -284,20 +284,69 @@ describe('paid digital fulfillment', () => {
         leaseVersion: 1,
         idempotencyKey: 'fixture-expired-start',
       }),
-    ).toMatchObject({ state: 'QUEUED', leaseVersion: 1, intent: null });
+    ).toMatchObject({
+      state: 'QUEUED',
+      leaseVersion: 1,
+      intent: null,
+      noIntentOutcome: 'LAPSED_NO_INTENT',
+    });
     expect(
       (
         await owner.db.execute(sql`
       SELECT state, release_reason FROM dp_manual_claims
       WHERE tenant_id=${scope.tenantId} AND step_id=${stepId} AND version=1`)
       ).rows,
-    ).toEqual([{ state: 'RELEASED_SAFE', release_reason: 'NO_EXECUTION_INTENT_COMMITTED' }]);
+    ).toEqual([{ state: 'LAPSED', release_reason: null }]);
     expect(
       await lane.command(scope, holder, stepId, {
         action: 'CLAIM',
         idempotencyKey: 'fixture-claim-new',
       }),
     ).toMatchObject({ state: 'CLAIMED', leaseVersion: 2 });
+  });
+
+  it('PR 10 lets a reviewer close exact unstarted evidence after the deadline without financial effects', async () => {
+    const { lane, scope, holder, reviewer, stepId, fixture, advance } = await manualCase('MANUAL');
+    await lane.command(scope, holder, stepId, { action: 'CLAIM', idempotencyKey: 'fixture-claim' });
+    advance(60 * 60_000);
+    const cmd = {
+      action: 'RECONCILE_UNSTARTED',
+      leaseVersion: 1,
+      evidence: 'NO_COMMITTED_INTENT',
+      idempotencyKey: 'fixture-close',
+    };
+    expect(
+      await lane.command(scope, holder, stepId, {
+        action: 'START',
+        leaseVersion: 1,
+        idempotencyKey: 'fixture-expired-start',
+      }),
+    ).toMatchObject({ state: 'RECONCILING', noIntentOutcome: 'LAPSED_NO_INTENT' });
+    await expect(lane.command(scope, holder, stepId, cmd)).rejects.toMatchObject({
+      code: PLATFORM_ERROR_CODES.PERMISSION_DENIED,
+    });
+    await expect(
+      lane.command(scope, reviewer, stepId, { ...cmd, leaseVersion: 2 }),
+    ).rejects.toThrow('unavailable');
+    const closed = await lane.command(scope, reviewer, stepId, cmd);
+    expect(closed).toMatchObject({
+      state: 'RECONCILING',
+      noIntentOutcome: 'CLOSED_NO_INTENT',
+      intent: null,
+    });
+    expect(await lane.command(scope, reviewer, stepId, cmd)).toEqual(closed);
+    await expect(
+      lane.command(scope, holder, stepId, {
+        action: 'CLAIM',
+        idempotencyKey: 'fixture-reassign',
+      }),
+    ).rejects.toThrow('unavailable');
+    expect(
+      (
+        await owner.db.execute(sql`SELECT id FROM refunds
+      WHERE tenant_id=${scope.tenantId} AND payment_id=${fixture.paymentId}`)
+      ).rows,
+    ).toEqual([]);
   });
 
   it('PR 10 rejects a backdated live intent when the database clock has passed the deadline', async () => {

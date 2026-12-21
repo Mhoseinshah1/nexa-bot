@@ -186,16 +186,19 @@ export class DrizzleManualStagingRepository implements ManualStagingRepository {
       tx,
       'digital staging: write the authorized manual step and evidence',
       async () => {
-        const claim = and(
+        const claimId = and(
           eq(dpManualClaims.tenantId, tenantId),
           eq(dpManualClaims.stepId, step.id),
           eq(dpManualClaims.version, step.leaseVersion),
-          eq(dpManualClaims.state, 'ACTIVE'),
         );
+        const claim = and(claimId, eq(dpManualClaims.state, 'ACTIVE'));
         const intent = and(
           eq(dpExecutionIntents.tenantId, tenantId),
           eq(dpExecutionIntents.stepId, step.id),
           eq(dpExecutionIntents.claimVersion, step.leaseVersion),
+        );
+        const noIntent = notExists(
+          tx.select({ id: dpExecutionIntents.id }).from(dpExecutionIntents).where(intent),
         );
         let state: ManualStagingFacts['state'];
         let version = step.leaseVersion;
@@ -214,36 +217,37 @@ export class DrizzleManualStagingRepository implements ManualStagingRepository {
             state = 'CLAIMED';
             break;
           case 'RELEASE':
-          case 'RELEASE_UNSTARTED':
             checkOne(
               (
                 await tx
                   .update(dpManualClaims)
-                  .set({
-                    state: 'RELEASED_SAFE',
-                    closedAt: at,
-                    releaseReason:
-                      mutation.kind === 'RELEASE'
-                        ? mutation.reason
-                        : 'NO_EXECUTION_INTENT_COMMITTED',
-                  })
-                  .where(
-                    and(
-                      claim,
-                      notExists(
-                        tx
-                          .select({ id: dpExecutionIntents.id })
-                          .from(dpExecutionIntents)
-                          .where(intent),
-                      ),
-                    ),
-                  )
+                  .set({ state: 'RELEASED_SAFE', closedAt: at, releaseReason: mutation.reason })
+                  .where(and(claim, noIntent))
               ).rowCount,
             );
-            state =
-              mutation.kind === 'RELEASE_UNSTARTED' && at >= step.deadline
-                ? 'RECONCILING'
-                : 'QUEUED';
+            state = 'QUEUED';
+            break;
+          case 'LAPSE_NO_INTENT':
+            checkOne(
+              (
+                await tx
+                  .update(dpManualClaims)
+                  .set({ state: 'LAPSED', closedAt: at })
+                  .where(and(claim, noIntent))
+              ).rowCount,
+            );
+            state = at < step.deadline ? 'QUEUED' : 'RECONCILING';
+            break;
+          case 'CLOSE_NO_INTENT':
+            checkOne(
+              (
+                await tx
+                  .update(dpManualClaims)
+                  .set({ state: 'CONCLUDED' })
+                  .where(and(claimId, eq(dpManualClaims.state, 'LAPSED'), noIntent))
+              ).rowCount,
+            );
+            state = 'RECONCILING';
             break;
           case 'LAPSE':
             checkOne(

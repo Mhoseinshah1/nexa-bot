@@ -382,7 +382,7 @@ export async function applyRestore(input: {
   return withSystemScope('tenant archive: create the restored tenant and its register', () =>
     input.app.db.transaction(async (tx) => {
       await pinSession(tx);
-      if ((expected.counts['dp_execution_intents'] ?? 0) > 0) {
+      if ((expected.counts['dp_manual_steps'] ?? 0) > 0) {
         const claimed = await rowsOf<{ id: string }>(
           tx,
           sql`

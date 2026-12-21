@@ -61,7 +61,10 @@ export class ManualStagingService {
     await this.admit(scope, actor);
     const stepId = digitalManualStepIdSchema.parse(input);
     const command = digitalManualStagingCommandSchema.parse(body);
-    const permission = command.action === 'RECONCILE' ? RECONCILE : MANAGE;
+    const permission =
+      command.action === 'RECONCILE' || command.action === 'RECONCILE_UNSTARTED'
+        ? RECONCILE
+        : MANAGE;
     const action = `digital_manual_staging.${command.action.toLowerCase()}`;
     const denial = { action, entityType: 'DigitalManualStep', entityId: stepId };
     const adminId = adminIdSchema.parse(actor.id);
@@ -89,7 +92,12 @@ export class ManualStagingService {
         {
           ...denial,
           before: { state: before.state, version: before.leaseVersion },
-          after: { state: result.state, version: result.leaseVersion, action: mutation.kind },
+          after: {
+            state: result.state,
+            version: result.leaseVersion,
+            action: mutation.kind,
+            ...(result.noIntentOutcome === null ? {} : { evidence: 'NO_COMMITTED_INTENT' }),
+          },
           result: 'SUCCESS',
         },
         tx,
@@ -112,11 +120,9 @@ export class ManualStagingService {
       at >= claim.expiresAt &&
       (step.state === 'CLAIMED' || step.state === 'EXECUTING')
     ) {
-      // The locked claim never acquired the only durable authorization to act.
-      // An expired lease with any intent still requires independent reconciliation.
       return {
         ...base,
-        kind: step.state === 'CLAIMED' && step.intent === null ? 'RELEASE_UNSTARTED' : 'LAPSE',
+        kind: step.state === 'CLAIMED' && step.intent === null ? 'LAPSE_NO_INTENT' : 'LAPSE',
       };
     }
     const activeIntent =
@@ -190,6 +196,15 @@ export class ManualStagingService {
         if (resolution === 'KEEP_RECONCILING' || resolution === 'NO_ACTION') throw unavailable();
         return { ...base, kind: 'RECONCILE', outcome: command.outcome, reason: command.reason };
       }
+      case 'RECONCILE_UNSTARTED':
+        if (
+          step.state !== 'RECONCILING' ||
+          step.claim?.state !== 'LAPSED' ||
+          command.leaseVersion !== step.leaseVersion ||
+          step.intent !== null
+        )
+          throw unavailable();
+        return { ...base, kind: 'CLOSE_NO_INTENT' };
     }
   }
 
@@ -223,6 +238,10 @@ export class ManualStagingService {
 
 function statusOf(candidate: ManualStagingFacts | null) {
   const step = repositoryStatus(candidate);
+  let noIntentOutcome: 'LAPSED_NO_INTENT' | 'CLOSED_NO_INTENT' | null = null;
+  if (step.intent === null && step.claim?.state === 'LAPSED') noIntentOutcome = 'LAPSED_NO_INTENT';
+  if (step.intent === null && step.claim?.state === 'CONCLUDED')
+    noIntentOutcome = 'CLOSED_NO_INTENT';
   return {
     id: step.id,
     state: step.state,
@@ -230,6 +249,7 @@ function statusOf(candidate: ManualStagingFacts | null) {
     deadline: step.deadline.toISOString(),
     leaseVersion: step.leaseVersion,
     leaseExpiresAt: step.claim?.state === 'ACTIVE' ? step.claim.expiresAt.toISOString() : null,
+    noIntentOutcome,
     intent: step.intent,
   };
 }
