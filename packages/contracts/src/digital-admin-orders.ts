@@ -13,8 +13,9 @@ export const digitalAdminOrderPageQuerySchema = z.strictObject({
 });
 
 export const digitalAdminOrderFulfillmentSchema = z.enum(['DELIVERED', 'REFUND_REQUESTED']);
+export const digitalAdminOrderIdSchema = z.uuid();
 const digitalAdminOrderRowSchema = z.strictObject({
-  id: z.uuid(),
+  id: digitalAdminOrderIdSchema,
   code: z.string().nullable(),
   state: orderStateSchema,
   fulfillment: digitalAdminOrderFulfillmentSchema.nullable(),
