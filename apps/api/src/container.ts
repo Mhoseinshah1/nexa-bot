@@ -770,6 +770,7 @@ import {
   DigitalRefundReconciliationLoop,
 } from './modules/commerce/payments/application/digital-refund-reconciliation-loop.js';
 import { DrizzleDigitalRefundAttemptStore } from './modules/commerce/payments/infrastructure/drizzle-digital-refund-attempt.store.js';
+import { DrizzleDigitalRefundStatusReader } from './modules/commerce/payments/infrastructure/drizzle-digital-refund-status.reader.js';
 import { TelegramDigitalStarsRefundTransport } from './modules/commerce/payments/infrastructure/telegram-digital-stars-refund.transport.js';
 import { assertSessionStillLive } from './modules/platform/access/application/authorized-mutation.js';
 import { SalesCurrencyChangeGuard } from './modules/commerce/payments/application/sales-currency-change.guard.js';
@@ -4800,6 +4801,7 @@ export function createContainer(
     scopeActivity: tenants,
     ids,
     repository: digitalRefundStore,
+    statusReader: new DrizzleDigitalRefundStatusReader(),
     execution: digitalRefundExecution,
     idempotency,
   });
