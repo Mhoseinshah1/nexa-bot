@@ -40,14 +40,21 @@ export class DrizzleDigitalTelegramReader implements DigitalTelegramReader {
 
   categories(scope: TenantContext, parent: string | null, after: string | null) {
     const tenantId = requireTenantId(scope);
-    const cursor = after === null ? undefined : this.db
-      .select({ sortOrder: categoryCursor.sortOrder, id: categoryCursor.id })
-      .from(categoryCursor)
-      .where(and(
-        eq(categoryCursor.tenantId, tenantId),
-        parent === null ? isNull(categoryCursor.parentId) : eq(categoryCursor.parentId, parent),
-        eq(categoryCursor.id, after),
-      ));
+    const cursor =
+      after === null
+        ? undefined
+        : this.db
+            .select({ sortOrder: categoryCursor.sortOrder, id: categoryCursor.id })
+            .from(categoryCursor)
+            .where(
+              and(
+                eq(categoryCursor.tenantId, tenantId),
+                parent === null
+                  ? isNull(categoryCursor.parentId)
+                  : eq(categoryCursor.parentId, parent),
+                eq(categoryCursor.id, after),
+              ),
+            );
     return this.db
       .select({ id: dpCategories.id, title: dpCategories.titleFa })
       .from(dpCategories)
@@ -55,7 +62,9 @@ export class DrizzleDigitalTelegramReader implements DigitalTelegramReader {
         and(
           eq(dpCategories.tenantId, tenantId),
           parent === null ? isNull(dpCategories.parentId) : eq(dpCategories.parentId, parent),
-          cursor === undefined ? undefined : sql`(${dpCategories.sortOrder}, ${dpCategories.id}) > (${cursor})`,
+          cursor === undefined
+            ? undefined
+            : sql`(${dpCategories.sortOrder}, ${dpCategories.id}) > (${cursor})`,
         ),
       )
       .orderBy(asc(dpCategories.sortOrder), asc(dpCategories.id))
@@ -65,14 +74,19 @@ export class DrizzleDigitalTelegramReader implements DigitalTelegramReader {
 
   products(scope: TenantContext, category: string, after: string | null) {
     const tenantId = requireTenantId(scope);
-    const cursor = after === null ? undefined : this.db
-      .select({ sortOrder: productCursor.sortOrder, id: productCursor.id })
-      .from(productCursor)
-      .where(and(
-        eq(productCursor.tenantId, tenantId),
-        eq(productCursor.categoryId, category),
-        eq(productCursor.id, after),
-      ));
+    const cursor =
+      after === null
+        ? undefined
+        : this.db
+            .select({ sortOrder: productCursor.sortOrder, id: productCursor.id })
+            .from(productCursor)
+            .where(
+              and(
+                eq(productCursor.tenantId, tenantId),
+                eq(productCursor.categoryId, category),
+                eq(productCursor.id, after),
+              ),
+            );
     return this.db
       .select({ id: dpProducts.id, title: dpProducts.titleFa })
       .from(dpProducts)
@@ -80,7 +94,9 @@ export class DrizzleDigitalTelegramReader implements DigitalTelegramReader {
         and(
           eq(dpProducts.tenantId, tenantId),
           eq(dpProducts.categoryId, category),
-          cursor === undefined ? undefined : sql`(${dpProducts.sortOrder}, ${dpProducts.id}) > (${cursor})`,
+          cursor === undefined
+            ? undefined
+            : sql`(${dpProducts.sortOrder}, ${dpProducts.id}) > (${cursor})`,
           exists(
             this.db
               .select({ id: dpVariants.id })

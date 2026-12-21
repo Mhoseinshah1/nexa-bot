@@ -321,8 +321,7 @@ describe('the customer Telegram turn', () => {
         .filter(({ url }) => url.endsWith('/sendMessage') || url.endsWith('/editMessageText'))
         .at(-1);
       const markup = last?.body['reply_markup'] as
-        | { inline_keyboard: { text: string; callback_data: string }[][] }
-        | undefined;
+        { inline_keyboard: { text: string; callback_data: string }[][] } | undefined;
       return markup?.inline_keyboard.flat() ?? [];
     };
     const flag = (await api.container.featureFlags.list(tenantA, owner)).find(
@@ -356,8 +355,14 @@ describe('the customer Telegram turn', () => {
     sent = [];
     await start({ text: '/virtual_catalog' });
     const page = buttonLabels();
-    expect(page.filter(({ callback_data }) => callback_data.startsWith('d9:c:') && !callback_data.startsWith('d9:c:~'))
-      .map(({ text }) => text)).toEqual(Array.from({ length: 8 }, (_, i) => `دسته آزمایشی ${9 - i}`));
+    expect(
+      page
+        .filter(
+          ({ callback_data }) =>
+            callback_data.startsWith('d9:c:') && !callback_data.startsWith('d9:c:~'),
+        )
+        .map(({ text }) => text),
+    ).toEqual(Array.from({ length: 8 }, (_, i) => `دسته آزمایشی ${9 - i}`));
     const next = page.find(({ callback_data }) => callback_data.startsWith('d9:c:~'));
     expect(next).toBeDefined();
     sent = [];
@@ -369,7 +374,8 @@ describe('the customer Telegram turn', () => {
       payload: {
         update_id: id,
         callback_query: {
-          id: `cbq-${id}`, chat_instance: 'ci',
+          id: `cbq-${id}`,
+          chat_instance: 'ci',
           from: { id: 5551234567, is_bot: false, first_name: 'Ali' },
           message: { message_id: id, date: 0, chat: { id: 4242, type: 'private' }, text: 'page' },
           data: next?.callback_data,
@@ -378,8 +384,11 @@ describe('the customer Telegram turn', () => {
     });
     expect(response.statusCode).toBe(201);
     expect(sent.some(({ url }) => url.endsWith('/editMessageText'))).toBe(true);
-    expect(buttonLabels().filter(({ callback_data }) => callback_data.startsWith('d9:c:'))
-      .map(({ text }) => text)).toEqual(['دسته آزمایشی 1']);
+    expect(
+      buttonLabels()
+        .filter(({ callback_data }) => callback_data.startsWith('d9:c:'))
+        .map(({ text }) => text),
+    ).toEqual(['دسته آزمایشی 1']);
   });
 
   it('draws the tenant’s own main menu — order, switches, flags, labels — and routes a renamed button (R1)', async () => {

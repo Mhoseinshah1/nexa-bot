@@ -182,7 +182,12 @@ describe('C-1 legacy → explicit: identical keyboard with every gate open', () 
     }
     expect(explicit.buttons.find((one) => one.button === 'wallet')?.appearanceSlot).toBe('payment');
     // A legacy "off" is unplaced: in the pool, not on a row.
-    expect(unplacedMainMenuButtons(explicit)).toEqual(['catalog', 'lucky_wheel', 'virtual_catalog', 'virtual_orders']);
+    expect(unplacedMainMenuButtons(explicit)).toEqual([
+      'catalog',
+      'lucky_wheel',
+      'virtual_catalog',
+      'virtual_orders',
+    ]);
     expect(explicit.buttons.map((one) => one.button)).toEqual([...LEGACY_MAIN_MENU_BUTTON_IDS]);
   });
 
