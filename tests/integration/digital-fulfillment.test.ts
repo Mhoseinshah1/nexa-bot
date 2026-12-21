@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import type { TenantContext } from '@nexa/contracts';
+import type { TenantContext, UserId } from '@nexa/contracts';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { DigitalFulfillmentService } from '../../apps/api/src/modules/commerce/digital-fulfillment/application/digital-fulfillment.service';
 import { DrizzleDigitalFulfillmentRepository } from '../../apps/api/src/modules/commerce/digital-fulfillment/infrastructure/drizzle-digital-fulfillment.repository';
 import { DrizzleDigitalInventory } from '../../apps/api/src/modules/commerce/digital-inventory/infrastructure/drizzle-digital-inventory';
 import { DrizzleDigitalOrderStock } from '../../apps/api/src/modules/commerce/digital-order-stock/stock.repository';
+import { DigitalSupportService } from '../../apps/api/src/modules/control/support/application/digital-support.service';
+import { DrizzleDigitalSupportOrderReader } from '../../apps/api/src/modules/control/support/infrastructure/drizzle-digital-support-order.reader';
 import { withDatabaseScope } from '../../apps/api/src/infrastructure/persistence/database-scope';
 import {
   createDatabase,
@@ -104,6 +106,57 @@ describe('paid digital fulfillment', () => {
   }
 
   type Fixture = Awaited<ReturnType<typeof seed>>;
+
+  it('projects only owned digital support facts, using the database app role and a human route', async () => {
+    const fixture = await seed(1, 1);
+    const outsider = await seed(1, 0);
+    const result = await owner.db.execute<{ code: string }>(sql`
+      SELECT code FROM orders WHERE tenant_id = ${fixture.scope.tenantId} AND id = ${fixture.orderId}`);
+    const code = result.rows[0]?.code;
+    if (code === undefined) throw new Error('Synthetic order code is missing.');
+
+    await settle(fixture);
+    await owner.db.execute(sql`
+      INSERT INTO refunds (id, tenant_id, customer_id, payment_id, order_id, channel, amount, currency, reason)
+      VALUES (${randomUUID()}, ${fixture.scope.tenantId}, ${fixture.customerId},
+        ${fixture.paymentId}, ${fixture.orderId}, 'PROVIDER', 50, 'IRT', 'Synthetic reason')`);
+    let supportReads = 0;
+    const support = new DigitalSupportService(
+      new DrizzleDigitalSupportOrderReader(app.db),
+      async () => {
+        supportReads += 1;
+        return ['@digital_support'];
+      },
+    );
+    const customer = fixture.customerId as UserId;
+    expect(await support.forOrder(fixture.scope, customer, ` #${code.toLowerCase()} `)).toEqual({
+      businessDomain: 'DIGITAL',
+      mode: 'HUMAN_HANDOFF_ONLY',
+      orderCode: code,
+      order: {
+        productTitle: 'Synthetic',
+        variantTitle: 'Synthetic',
+        region: null,
+        quantity: 1,
+        orderState: 'PAID',
+        paymentStates: ['CONFIRMED'],
+        fulfillmentState: 'DELIVERED',
+        refundStates: ['REQUESTED'],
+      },
+      supportUrl: 'https://t.me/digital_support',
+    });
+    expect(await support.forOrder(fixture.scope, outsider.customerId as UserId, code)).toBeNull();
+    expect(await support.forOrder(outsider.scope, customer, code)).toBeNull();
+    expect(
+      await support.forOrder(
+        { ...fixture.scope, botInstanceId: outsider.scope.botInstanceId },
+        customer,
+        code,
+      ),
+    ).toBeNull();
+    expect(await support.forOrder(fixture.scope, customer, 'not a code')).toBeNull();
+    expect(supportReads).toBe(1);
+  });
 
   async function settle(
     fixture: Fixture,

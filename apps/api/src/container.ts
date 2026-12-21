@@ -674,6 +674,8 @@ import {
   SupportFaqSeeder,
   SupportScreenReader,
 } from './modules/control/support/application/support-screen.reader.js';
+import { DigitalSupportService } from './modules/control/support/application/digital-support.service.js';
+import { DrizzleDigitalSupportOrderReader } from './modules/control/support/infrastructure/drizzle-digital-support-order.reader.js';
 import type {
   CustomerContactReader,
   DeliveryQrRenderer,
@@ -1990,6 +1992,7 @@ export interface Container {
   readonly termsAcceptance: TermsAcceptanceService;
   /** The customer's support screen: active FAQ in order, and the first support account's URL. */
   readonly supportScreen: SupportScreenReader;
+  readonly digitalSupport: DigitalSupportService;
   /** WP-A10: the tenant's client apps as the operator maintains them. */
   readonly clientApps: ClientAppService;
   /** Spec §7: the tutorial videos set from Telegram. */
@@ -11779,6 +11782,10 @@ export function createContainer(
     terms: termsService,
     termsAcceptance: termsAcceptanceService,
     supportScreen: supportScreenReader,
+    digitalSupport: new DigitalSupportService(
+      new DrizzleDigitalSupportOrderReader(database.db),
+      (scope) => settingsResolver.valueOf<readonly string[]>(scope, 'support.accounts'),
+    ),
     clientApps: clientAppService,
     clientAppVideos: clientAppVideoService,
     clientAppVideoWeb: clientAppVideoWebService,
