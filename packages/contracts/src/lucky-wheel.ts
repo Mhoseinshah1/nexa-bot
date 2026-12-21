@@ -6,6 +6,9 @@ import { BULK_TRAFFIC_MAX_BYTES } from './bulk-operations.js';
 export const LUCKY_WHEEL_ROUTES = {
   config: '/lucky-wheel',
   publish: '/lucky-wheel/publish',
+  attention: '/lucky-wheel/attention',
+  attentionRetry: '/lucky-wheel/attention/retry',
+  attentionResolve: '/lucky-wheel/attention/resolve',
 } as const;
 
 export const LUCKY_WHEEL_AUDIENCES = BOT_BUTTON_AUDIENCES;
@@ -29,6 +32,31 @@ export const LUCKY_WHEEL_AWARD_STATUSES = [
   'NEEDS_ATTENTION',
 ] as const;
 export type LuckyWheelAwardStatus = (typeof LUCKY_WHEEL_AWARD_STATUSES)[number];
+
+/**
+ * How an operator ends the follow-up of a reward NEXA could not deliver by itself (F-04).
+ *
+ * - `DELIVERED_BY_HAND` — the customer has it, given outside the wheel; the note says how.
+ * - `CLOSED` — it will not be delivered; the note says why. The award row stays as it was won.
+ *
+ * Neither moves money, traffic or time: they record what a person did.
+ */
+export const LUCKY_WHEEL_RESOLUTIONS = ['DELIVERED_BY_HAND', 'CLOSED'] as const;
+export type LuckyWheelResolution = (typeof LUCKY_WHEEL_RESOLUTIONS)[number];
+
+/** Why a reward waits for an operator. Anything else a delivery answered is shown as it is. */
+export const LUCKY_WHEEL_ATTENTION_REASONS = [
+  'QUOTA_EXHAUSTED',
+  'CURRENCY_MISMATCH',
+  'CUSTOMER_NOT_FOUND',
+  'PLAN_UNAVAILABLE',
+  'PLAN_NOT_DELIVERED',
+  'PLAN_OUTCOME_UNKNOWN',
+  'ORDER_UNAVAILABLE',
+  'OPERATION_FAILED',
+  'OPERATION_UNAVAILABLE',
+] as const;
+export type LuckyWheelAttentionReason = (typeof LUCKY_WHEEL_ATTENTION_REASONS)[number];
 
 export const LUCKY_WHEEL_CHANCE_TOTAL = 10_000;
 export const LUCKY_WHEEL_MAX_PRIZES = 40;
@@ -127,6 +155,52 @@ export const luckyWheelConfigSchema = luckyWheelControlsSchema.extend({
   animationMs: luckyWheelAnimationMsSchema,
 });
 export type LuckyWheelConfig = z.infer<typeof luckyWheelConfigSchema>;
+
+export const LUCKY_WHEEL_ATTENTION_PAGE_MAX = 100;
+export const luckyWheelAttentionQuerySchema = z.object({
+  cursor: z.uuid().optional(),
+  limit: z.coerce.number().int().min(1).max(LUCKY_WHEEL_ATTENTION_PAGE_MAX).default(25),
+});
+export const luckyWheelAttentionItemSchema = z.object({
+  id: z.uuid(),
+  customerId: z.uuid(),
+  prize: luckyWheelPrizeSchema,
+  planTitle: z.string().nullable(),
+  serviceId: z.uuid().nullable(),
+  reason: z.string().nullable(),
+  /** The panel never answered: the reward may already be on the service. Look before giving it. */
+  outcomeUnknown: z.boolean(),
+  wonAt: z.iso.datetime(),
+  checkedAt: z.iso.datetime(),
+});
+export type LuckyWheelAttentionItem = z.infer<typeof luckyWheelAttentionItemSchema>;
+export const luckyWheelAttentionPageSchema = z.object({
+  items: z.array(luckyWheelAttentionItemSchema),
+  nextCursor: z.uuid().nullable(),
+});
+export type LuckyWheelAttentionPage = z.infer<typeof luckyWheelAttentionPageSchema>;
+
+/** Asks the ordinary delivery to look again. It never draws, and never gives a reward twice. */
+export const retryLuckyWheelAwardRequestSchema = z.strictObject({
+  idempotencyKey: z.string().min(8).max(255),
+  awardId: z.uuid(),
+});
+export const resolveLuckyWheelAwardRequestSchema = z.strictObject({
+  idempotencyKey: z.string().min(8).max(255),
+  awardId: z.uuid(),
+  resolution: z.enum(LUCKY_WHEEL_RESOLUTIONS),
+  note: z.string().trim().min(3).max(500),
+  /** Required when `outcomeUnknown`: the operator looked at the panel first. */
+  panelChecked: z.boolean().default(false),
+});
+export type RetryLuckyWheelAwardRequest = z.infer<typeof retryLuckyWheelAwardRequestSchema>;
+export type ResolveLuckyWheelAwardRequest = z.input<typeof resolveLuckyWheelAwardRequestSchema>;
+/** `BLOCKED`: nothing changed since; `reason` says what still stands in the way. */
+export const luckyWheelAttentionResultSchema = z.object({
+  outcome: z.enum(['DELIVERED', 'DELIVERING', 'AWAITING_SERVICE', 'BLOCKED', 'RESOLVED']),
+  reason: z.string().nullable(),
+});
+export type LuckyWheelAttentionResult = z.infer<typeof luckyWheelAttentionResultSchema>;
 
 export interface LuckyWheelPlanSnapshot {
   readonly productId: string;

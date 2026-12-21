@@ -151,6 +151,8 @@ export const OPS_LOG_TOPIC_ROUTES: readonly {
   { prefix: 'provisioning.', category: 'SERVICES' },
   { prefix: 'order.', category: 'SERVICES' },
   { prefix: 'service.', category: 'SERVICES' },
+  // A won reward is something the customer is owed, like an order.
+  { prefix: 'lucky_wheel.', category: 'SERVICES' },
   // Who may do what: refusals, lock-outs, administrator changes, spam protection.
   { prefix: 'access.', category: 'SECURITY' },
   { prefix: 'auth.', category: 'SECURITY' },
