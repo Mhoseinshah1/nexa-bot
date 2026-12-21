@@ -15243,7 +15243,7 @@ export const TEMPLATES = [
     placeholders: [
       {
         token: 'title',
-        type: 'TEXT',
+        type: 'STRING',
         description: 'Rendered order or catalog value.',
         required: true,
         repeatable: false,
@@ -15270,14 +15270,14 @@ export const TEMPLATES = [
     placeholders: [
       {
         token: 'title',
-        type: 'TEXT',
+        type: 'STRING',
         description: 'Rendered order or catalog value.',
         required: true,
         repeatable: false,
       },
       {
         token: 'quantity',
-        type: 'TEXT',
+        type: 'STRING',
         description: 'Rendered order or catalog value.',
         required: true,
         repeatable: false,
@@ -15291,7 +15291,7 @@ export const TEMPLATES = [
       },
       {
         token: 'status',
-        type: 'TEXT',
+        type: 'STRING',
         description: 'Rendered order or catalog value.',
         required: true,
         repeatable: false,
