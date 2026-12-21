@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -14,6 +15,15 @@ import {
 } from '@nexa/contracts';
 import { CATALOGUE_FA } from '@nexa/i18n';
 import type { ApiApp } from '../../apps/api/src/bootstrap';
+import { createDatabase } from '../../apps/api/src/infrastructure/persistence/database';
+import {
+  dpCategories,
+  dpOrderLines,
+  dpProducts,
+  dpVariants,
+  orders,
+} from '../../apps/api/src/infrastructure/persistence/schema';
+import { DrizzleDigitalTelegramReader } from '../../apps/api/src/modules/commerce/digital-catalog/infrastructure/drizzle-digital-telegram-reader';
 import {
   CUSTOMER_SEND_FAILED_CODE,
   CUSTOMER_SEND_OK_CODE,
@@ -27,6 +37,7 @@ import {
   migrateOnce,
   resetDatabase,
   tenantA,
+  testAppDatabaseUrl,
   testConfig,
 } from './harness';
 import { customerText } from '../support/customer-text';
@@ -389,6 +400,123 @@ describe('the customer Telegram turn', () => {
         .filter(({ callback_data }) => callback_data.startsWith('d9:c:'))
         .map(({ text }) => text),
     ).toEqual(['دسته آزمایشی 1']);
+  });
+
+  it('scopes digital history and details to both the customer and bot in the same tenant', async () => {
+    const purchaser = 5551234567;
+    const otherPurchaser = 5551234568;
+    await start();
+    await start({ from: { id: otherPurchaser, is_bot: false, first_name: 'Other fixture' } });
+    const customer = await customerIdOf(String(purchaser));
+    const otherCustomer = await customerIdOf(String(otherPurchaser));
+    const scope = { ...tenantA, botInstanceId: BOT_A as BotInstanceId };
+    const secondBot = { ...scope, botInstanceId: BOT_A2 as BotInstanceId };
+    const [categoryId, productId, variantId] = [randomUUID(), randomUUID(), randomUUID()];
+    const createdAt = new Date();
+    const tenantId = scope.tenantId;
+    const title = 'سفارش آزمایشی';
+    const plan = {
+      strategy: 'INVENTORY',
+      revealAfter: 'ALLOCATION',
+      steps: [{ kind: 'ALLOCATE_INVENTORY' }],
+    };
+    const first = { id: randomUUID(), customerId: customer, bot: scope.botInstanceId };
+    const anotherCustomer = {
+      id: randomUUID(),
+      customerId: otherCustomer,
+      bot: scope.botInstanceId,
+    };
+    const anotherBot = { id: randomUUID(), customerId: customer, bot: secondBot.botInstanceId };
+    const fixture = [first, anotherCustomer, anotherBot];
+    await api.container.database.db.transaction(async (tx) => {
+      await tx.insert(dpCategories).values({ tenantId, id: categoryId, titleFa: title, createdAt });
+      await tx.insert(dpProducts).values({
+        tenantId,
+        id: productId,
+        categoryId,
+        titleFa: title,
+        createdAt,
+      });
+      await tx.insert(dpVariants).values({
+        tenantId,
+        id: variantId,
+        productId,
+        titleFa: title,
+        priceAmount: 1000n,
+        currency: 'IRT',
+        fulfillmentPlan: plan,
+        createdAt,
+      });
+      await tx.insert(orders).values(
+        fixture.map(({ id, customerId }) => ({
+          tenantId,
+          id,
+          customerId,
+          businessDomain: 'DIGITAL' as const,
+          purpose: 'DIGITAL_PRODUCT',
+          state: 'PAID',
+          lineTitle: title,
+          lineUnitPriceAmount: 1000n,
+          subtotalAmount: 1000n,
+          totalAmount: 1000n,
+          currency: 'IRT',
+          quote: { businessDomain: 'DIGITAL', amountMinor: '1000', currency: 'IRT' },
+          confirmedAt: createdAt,
+          settledAt: createdAt,
+          createdAt,
+          updatedAt: createdAt,
+          sourceSurface: 'TELEGRAM',
+        })),
+      );
+      await tx.insert(dpOrderLines).values(
+        fixture.map(({ id, bot }) => ({
+          tenantId,
+          id: randomUUID(),
+          orderId: id,
+          variantId,
+          variantRevision: 1,
+          productTitle: title,
+          variantTitle: title,
+          quantity: 1,
+          unitPriceAmount: 1000n,
+          currency: 'IRT',
+          policy: {},
+          fulfillmentPlan: plan,
+          termsTextHash: '0'.repeat(64),
+          botInstanceId: bot,
+          salesChannel: 'TELEGRAM_BOT' as const,
+          createdAt,
+        })),
+      );
+    });
+
+    const appDatabase = createDatabase(testAppDatabaseUrl(), 1);
+    try {
+      expect(await appDatabase.scopeEnforcement()).toBe('enforcing');
+      const reader = new DrizzleDigitalTelegramReader(appDatabase.db, async () => false);
+      const history = await reader.orders(scope, customer, null);
+      expect(history.items.map(({ id }) => id)).toEqual([first.id]);
+      expect(await reader.order(scope, customer, first.id)).toMatchObject({
+        id: first.id,
+        title,
+        quantity: 1,
+        state: 'PAID',
+      });
+      expect(await reader.order(scope, customer, anotherCustomer.id)).toBeNull();
+      expect(await reader.order(scope, customer, anotherBot.id)).toBeNull();
+      const otherHistory = await reader.orders(scope, otherCustomer, null);
+      expect(otherHistory.items.map(({ id }) => id)).toEqual([anotherCustomer.id]);
+      const secondBotHistory = await reader.orders(secondBot, customer, null);
+      expect(secondBotHistory.items.map(({ id }) => id)).toEqual([anotherBot.id]);
+      expect(await reader.order(scope, otherCustomer, anotherCustomer.id)).toMatchObject({
+        id: anotherCustomer.id,
+      });
+      expect(await reader.order(secondBot, customer, anotherBot.id)).toMatchObject({
+        id: anotherBot.id,
+      });
+    } finally {
+      await appDatabase.close();
+    }
   });
 
   it('draws the tenant’s own main menu — order, switches, flags, labels — and routes a renamed button (R1)', async () => {
