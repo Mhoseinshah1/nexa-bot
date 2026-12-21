@@ -68,6 +68,7 @@ import {
   clearKeyboardBody,
   deleteMessageBody,
   editCaptionBody,
+  editMediaBody,
   type TelegramButton,
   type TelegramReplyKeyboardButton,
   type TelegramRequest,
@@ -125,6 +126,7 @@ import type {
   CustomerButton,
   CustomerButtonLabel,
   CustomerCaption,
+  CustomerMediaEditMessage,
   CustomerMediaGroupMessage,
   CustomerButtonRow,
   CustomerEditMessage,
@@ -1036,7 +1038,9 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
         ? 'sendPhoto'
         : message.kind === 'VIDEO'
           ? 'sendVideo'
-          : 'sendDocument';
+          : message.kind === 'ANIMATION'
+            ? 'sendAnimation'
+            : 'sendDocument';
     const content = (plain: boolean) => {
       const wire = plain ? rendered?.fallback : rendered;
       return {
@@ -1273,6 +1277,64 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
       iconed,
     );
     return this.classifyEdit(outcome);
+  }
+
+  async editMedia(
+    scope: TenantContext,
+    message: CustomerMediaEditMessage,
+  ): Promise<CustomerSendResult> {
+    const token = await this.bots.tokenForBotInstance(scope, message.botInstanceId);
+    if (token === null) return { outcome: 'REFUSED' };
+    const rendered = await this.renderCaption(
+      scope,
+      { templateKey: message.templateKey, values: message.values },
+      message.botInstanceId,
+    );
+    if (rendered.caption.length > TELEGRAM_CAPTION_MAX) {
+      return { outcome: 'REFUSED', reason: 'CAPTION_OVER_BOUND' };
+    }
+    const buttons = await this.labelButtons(
+      scope,
+      message.buttons,
+      await this.decorationFor(scope, message.botInstanceId),
+    );
+    const iconed = rawIconSource(message.buttons, buttons, this.categoryIconsDrawn.get(buttons));
+    const { raw: outcome } = await this.deliverDecorated(
+      scope,
+      message,
+      rendered.decorated,
+      (plain) => {
+        const wire = plain ? rendered.fallback : rendered;
+        return {
+          token,
+          apiBaseUrl: this.apiBaseUrl,
+          timeoutMs: this.timeoutMs,
+          method: 'editMessageMedia',
+          ...editMediaBody({
+            chatId: message.chatId,
+            messageId: message.messageId,
+            kind: message.kind,
+            source:
+              message.source.kind === 'FILE_ID'
+                ? { fileId: message.source.fileId }
+                : {
+                    bytes: message.source.bytes,
+                    fileName: message.source.fileName,
+                    mimeType: message.source.mimeType,
+                  },
+            caption: wire.caption,
+            html: rendered.html,
+            captionEntities: wire.entities,
+            buttons: plain ? withoutButtonIcons(buttons) : buttons,
+          }),
+        };
+      },
+      iconed,
+    );
+    const sent = this.classifyEdit(outcome);
+    return outcome.outcome === 'SUCCEEDED' && outcome.file !== undefined
+      ? { ...sent, file: outcome.file }
+      : sent;
   }
 
   /** R2: every button off a message this bot sent; its text stays. */

@@ -287,6 +287,9 @@ export const PLACEHOLDER_TYPE_LABELS_FA: Readonly<Record<PlaceholderType, string
  * here and the specific one is in `PLACEHOLDER_LABEL_OVERRIDES_FA` below.
  */
 export const PLACEHOLDER_LABELS_FA: Readonly<Record<string, string>> = {
+  target: 'محل دریافت جایزه',
+  progress: 'مرحلهٔ تحویل',
+  reward: 'مقدار جایزه',
   purchase: 'مبلغ خرید',
   // Phase 4 PR-1: the bot's start link an unlinked Business customer is sent.
   botLink: 'لینک شروع ربات',
@@ -738,9 +741,20 @@ export const PLACEHOLDER_LABELS_FA: Readonly<Record<string, string>> = {
 export const PLACEHOLDER_LABEL_OVERRIDES_FA: Partial<
   Record<TemplateKey, Readonly<Record<string, string>>>
 > = {
-  'bot.wheel.menu': { status: 'وضعیت نوبت چرخش', points: 'خط موجودی امتیاز باشگاه' },
-  'bot.wheel.test_menu': { status: 'آمادگی گردونه برای چرخش آزمایشی' },
-  'bot.wheel.odds': { rows: 'عنوان هر جایزه و درصد احتمال واقعی آن' },
+  'bot.wheel.menu': {
+    status: 'وضعیت نوبت چرخش',
+    points: 'خط موجودی امتیاز باشگاه',
+    preview: 'فهرست احتمال جوایز',
+  },
+  'bot.wheel.test_menu': {
+    status: 'آمادگی گردونه برای چرخش آزمایشی',
+    preview: 'فهرست احتمال جوایز',
+  },
+  'bot.wheel.odds': {
+    rows: 'عنوان هر جایزه و درصد احتمال واقعی آن',
+    note: 'توضیح ظرفیت جوایز پلن',
+    page: 'شمارهٔ صفحه',
+  },
   'bot.wheel.wait': {
     hours: 'ساعت باقی‌مانده تا نوبت بعد',
     minutes: 'دقیقهٔ باقی‌مانده تا نوبت بعد',
@@ -749,13 +763,32 @@ export const PLACEHOLDER_LABEL_OVERRIDES_FA: Partial<
     title: 'عنوان جایزه',
     details: 'مقدار یا مشخصات جایزه',
     status: 'وضعیت تحویل',
+    at: 'زمان ثبت چرخش',
   },
   'bot.wheel.test_result': {
     title: 'عنوان جایزهٔ آزمایشی',
     details: 'مقدار یا مشخصات جایزهٔ آزمایشی',
     status: 'وضعیت تحویل آزمایشی',
+    at: 'زمان ثبت چرخش',
   },
   'bot.wheel.plan_details': { volume: 'حجم جایزه', days: 'مدت جایزه' },
+  'bot.wheel.history': { rows: 'سطرهای جوایز برده‌شده' },
+  'bot.wheel.test_history': { rows: 'سطرهای جوایز آزمایشی' },
+  'bot.wheel.spins': { rows: 'سطرهای چرخش‌ها' },
+  'bot.wheel.test_spins': { rows: 'سطرهای چرخش‌های آزمایشی' },
+  'bot.wheel.spin_row': { at: 'زمان چرخش', title: 'نتیجهٔ چرخش' },
+  'bot.wheel.prize_row': { title: 'عنوان جایزه', status: 'وضعیت کوتاه تحویل', at: 'زمان برد' },
+  'bot.wheel.delivered': { target: 'جمله‌ای که می‌گوید جایزه کجا رفت' },
+  'bot.wheel.delivering': { progress: 'جمله‌ای که مرحلهٔ تحویل را می‌گوید' },
+  'bot.wheel.choose_service': { reward: 'مقدار جایزه' },
+  'bot.wheel.confirm_service': {
+    reward: 'مقدار جایزه',
+    service: 'سرویس انتخاب‌شده و باقی‌ماندهٔ آن',
+  },
+  'bot.wheel.target_service': { service: 'نام سرویس' },
+  'bot.wheel.test_service': { number: 'شمارهٔ سرویس آزمایشی' },
+  'bot.wheel.page': { page: 'شمارهٔ این صفحه', pages: 'تعداد صفحه‌ها' },
+  'bot.wheel.left': { amount: 'حجم یا تعداد روز باقی‌مانده' },
   // B1: the product's own description, the one customer-facing text on the pre-invoice.
   'bot.order.preinvoice': { description: 'توضیح محصول برای مشتری' },
   // R10 D4: on the batch-created log, `expiry` is when the batch's codes stop being redeemable.
@@ -1060,6 +1093,93 @@ export const TEMPLATE_COPY_FA: Partial<Record<TemplateKey, TemplateCopyEntry>> =
   'bot.wheel.plan_details': [
     'نمایش حجم و مدت جایزهٔ گردونه',
     'خط مشخصات جایزهٔ پلن یا جایزه‌ای که هم حجم و هم زمان دارد.',
+  ],
+  'bot.wheel.spinning': [
+    'پیام حین چرخش گردونه',
+    'تا پایان انیمیشن زیر تصویر گردونه نمایش داده می‌شود.',
+  ],
+  'bot.wheel.test_spinning': [
+    'پیام حین چرخش آزمایشی',
+    'تا پایان انیمیشن در تست ادمین نمایش داده می‌شود.',
+  ],
+  'bot.wheel.show_result_button': [
+    'دکمهٔ نمایش نتیجهٔ گردونه',
+    'نتیجهٔ ثبت‌شده را بدون انتظار برای پایان انیمیشن نشان می‌دهد.',
+  ],
+  'bot.wheel.spins_button': [
+    'دکمهٔ تاریخچهٔ چرخش‌ها',
+    'فهرست همهٔ چرخش‌ها، چه با جایزه و چه بدون جایزه، را باز می‌کند.',
+  ],
+  'bot.wheel.later_button': [
+    'دکمهٔ انتخاب سرویس در زمان دیگر',
+    'جایزه را در «جوایز من» نگه می‌دارد تا مشتری بعداً سرویس را انتخاب کند.',
+  ],
+  'bot.wheel.other_service_button': [
+    'دکمهٔ انتخاب سرویس دیگر برای جایزه',
+    'از صفحهٔ تأیید به فهرست سرویس‌ها برمی‌گردد.',
+  ],
+  'bot.wheel.confirm_button': [
+    'دکمهٔ تأیید سرویس گیرندهٔ جایزه',
+    'جایزه را به سرویس انتخاب‌شده می‌دهد.',
+  ],
+  'bot.wheel.spins': [
+    'تاریخچهٔ چرخش‌های مشتری',
+    'همهٔ چرخش‌ها با زمان و نتیجه، از جمله چرخش‌های بدون جایزه.',
+  ],
+  'bot.wheel.test_spins': ['تاریخچهٔ چرخش‌های آزمایشی', 'همهٔ چرخش‌های تست ادمین با زمان و نتیجه.'],
+  'bot.wheel.spin_row': ['یک سطر از تاریخچهٔ چرخش‌ها', 'زمان و نتیجهٔ یک چرخش.'],
+  'bot.wheel.prize_row': ['یک سطر از فهرست جوایز', 'عنوان، وضعیت کوتاه و زمان یک جایزه.'],
+  'bot.wheel.empty_prizes': ['فهرست خالی جوایز', 'وقتی مشتری هنوز جایزه‌ای نبرده است.'],
+  'bot.wheel.short_choose': [
+    'وضعیت کوتاه: انتخاب سرویس',
+    'در فهرست جوایز، وقتی مشتری باید سرویس را انتخاب کند.',
+  ],
+  'bot.wheel.short_delivering': [
+    'وضعیت کوتاه: در حال فعال‌سازی',
+    'در فهرست جوایز، وقتی تحویل هنوز تمام نشده است.',
+  ],
+  'bot.wheel.short_delivered': ['وضعیت کوتاه: تحویل‌شده', 'در فهرست جوایز، پس از تحویل قطعی.'],
+  'bot.wheel.short_attention': [
+    'وضعیت کوتاه: در حال پیگیری',
+    'در فهرست جوایز، وقتی تحویل به پیگیری پشتیبانی نیاز دارد.',
+  ],
+  'bot.wheel.short_closed': [
+    'وضعیت کوتاه: بسته‌شده',
+    'در فهرست جوایز، وقتی پشتیبانی پیگیری را بسته است.',
+  ],
+  'bot.wheel.confirm_service': [
+    'تأیید سرویس گیرندهٔ جایزه',
+    'پیش از افزودن حجم یا زمان، سرویس انتخاب‌شده را یک بار دیگر نشان می‌دهد.',
+  ],
+  'bot.wheel.target_service': [
+    'جایزه به سرویس اضافه شد',
+    'پس از تحویل قطعی حجم یا زمان به سرویس مشتری.',
+  ],
+  'bot.wheel.target_wallet': ['جایزه به کیف پول اضافه شد', 'پس از ثبت اعتبار جایزه در کیف پول.'],
+  'bot.wheel.target_points': ['امتیاز جایزه اضافه شد', 'پس از ثبت امتیاز باشگاه.'],
+  'bot.wheel.target_plan': ['سرویس جایزه ساخته شد', 'پس از ساخت سرویس جایزه و آماده‌شدن لینک آن.'],
+  'bot.wheel.progress_queued': ['تحویل جایزه در صف', 'وقتی فعال‌سازی هنوز شروع نشده است.'],
+  'bot.wheel.progress_working': [
+    'تحویل جایزه در حال انجام',
+    'وقتی فعال‌سازی روی سرور در حال انجام است.',
+  ],
+  'bot.wheel.progress_uncertain': [
+    'نتیجهٔ نامعلوم تحویل جایزه',
+    'وقتی سرور پاسخ قطعی نداده و وضعیت دوباره بررسی می‌شود.',
+  ],
+  'bot.wheel.closed': [
+    'پیگیری جایزه بسته شد',
+    'وقتی پشتیبانی رسیدگی به جایزه را بدون تحویل خودکار تمام کرده است.',
+  ],
+  'bot.wheel.odds_quota': [
+    'توضیح ظرفیت جوایز پلن',
+    'زیر فهرست احتمال‌ها، وقتی جدول جایزهٔ پلن با ظرفیت محدود دارد.',
+  ],
+  'bot.wheel.page': ['شمارهٔ صفحه در گردونه', 'زیر فهرستی که بیش از یک صفحه دارد.'],
+  'bot.wheel.points_won': ['مقدار جایزهٔ امتیاز', 'مقدار امتیازی که در یک چرخش برده شده است.'],
+  'bot.wheel.left': [
+    'مقدار باقی‌ماندهٔ سرویس',
+    'کنار نام هر سرویس در فهرست انتخاب، حجم یا روز باقی‌مانده را می‌گوید.',
   ],
 
   // --- Start, main menu and commands ------------------------------------------------

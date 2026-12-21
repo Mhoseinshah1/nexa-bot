@@ -1,10 +1,20 @@
 import { z } from 'zod';
 
 export type WheelAction =
-  | { test: boolean; action: 'MENU'; odds: boolean }
+  | {
+      test: boolean;
+      action: 'MENU';
+      odds: boolean;
+      /** Of the odds. Absent: the first. */ page?: number;
+    }
   | { test: boolean; action: 'SPIN'; version: number; token: string }
+  /** The rewards that were won. */
   | { test: boolean; action: 'HISTORY'; page: number }
+  /** Every spin, won or not. */
+  | { test: boolean; action: 'SPINS'; page: number }
   | { test: boolean; action: 'AWARD'; awardId: string; page: number }
+  /** Shows one service and asks; `SELECT` is the answer that gives it the reward. */
+  | { test: boolean; action: 'PICK'; awardId: string; serviceId: string }
   | { test: boolean; action: 'SELECT'; awardId: string; serviceId: string };
 
 const uuid = z.uuid();
@@ -29,13 +39,20 @@ export function wheelCallbackData(input: WheelAction): string {
   const prefix = input.test ? 'wlt' : 'wl';
   switch (input.action) {
     case 'MENU':
-      return `${prefix}:${input.odds ? 'o' : 'm'}`;
+      if (!input.odds) return `${prefix}:m`;
+      return input.page === undefined || input.page === 0
+        ? `${prefix}:o`
+        : `${prefix}:o:${input.page}`;
     case 'SPIN':
       return `${prefix}:s:${input.version}:${encodeId(input.token)}`;
     case 'HISTORY':
       return `${prefix}:h:${input.page}`;
+    case 'SPINS':
+      return `${prefix}:n:${input.page}`;
     case 'AWARD':
       return `${prefix}:a:${encodeId(input.awardId)}:${input.page}`;
+    case 'PICK':
+      return `${prefix}:p:${encodeId(input.awardId)}:${encodeId(input.serviceId)}`;
     case 'SELECT':
       return `${prefix}:c:${encodeId(input.awardId)}:${encodeId(input.serviceId)}`;
   }
@@ -48,9 +65,13 @@ export function parseWheelCallback(data: string): WheelAction | null {
   if ((code === 'm' || code === 'o') && first === undefined) {
     return { test, action: 'MENU', odds: code === 'o' };
   }
-  if (code === 'h' && second === undefined) {
+  if (code === 'o' && second === undefined) {
+    const page = numberOf(first, 1_000);
+    return page === null ? null : { test, action: 'MENU', odds: true, page };
+  }
+  if ((code === 'h' || code === 'n') && second === undefined) {
     const page = numberOf(first, 1_000_000);
-    return page === null ? null : { test, action: 'HISTORY', page };
+    return page === null ? null : { test, action: code === 'h' ? 'HISTORY' : 'SPINS', page };
   }
   if (code === 's') {
     const version = numberOf(first, 2_147_483_647);
@@ -63,9 +84,10 @@ export function parseWheelCallback(data: string): WheelAction | null {
     const page = numberOf(second, 1_000_000);
     return page === null ? null : { test, action: 'AWARD', awardId, page };
   }
-  if (code === 'c') {
+  if (code === 'c' || code === 'p') {
     const serviceId = decodeId(second);
-    return serviceId === null ? null : { test, action: 'SELECT', awardId, serviceId };
+    const action = code === 'c' ? 'SELECT' : 'PICK';
+    return serviceId === null ? null : { test, action, awardId, serviceId };
   }
   return null;
 }
@@ -79,6 +101,6 @@ export function wheelActionOf(update: unknown): WheelAction | null {
   if (typeof data === 'string') return parseWheelCallback(data);
   const text = shaped?.message?.text;
   return typeof text === 'string' && /^\/wheel_test(?:@[a-zA-Z0-9_]+)?\s*$/.test(text)
-    ? { test: true, action: 'MENU', odds: true }
+    ? { test: true, action: 'MENU', odds: false }
     : null;
 }

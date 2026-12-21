@@ -272,6 +272,11 @@ export const WEB_FA_BOT_2 = {
   'web.ib_button_wheel_back': 'بازگشت به گردونه',
   'web.ib_button_wheel_next': 'صفحهٔ بعد گردونه',
   'web.ib_button_wheel_previous': 'صفحهٔ قبل گردونه',
+  'web.ib_button_wheel_show_result': 'نمایش نتیجهٔ چرخش',
+  'web.ib_button_wheel_spins': 'تاریخچهٔ چرخش‌ها',
+  'web.ib_button_wheel_later': 'انتخاب سرویس در زمان دیگر',
+  'web.ib_button_wheel_confirm': 'تأیید سرویس گیرندهٔ جایزه',
+  'web.ib_button_wheel_other_service': 'انتخاب سرویس دیگر',
   'web.ib_button_wheel_award': 'عنوان جایزه در فهرست',
   'web.ib_button_wheel_service': 'نام سرویس در فهرست دریافت جایزه',
   // Round P: target, appearance slot, the Telegram command menu and its sync per bot.

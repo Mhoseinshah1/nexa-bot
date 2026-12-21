@@ -14,6 +14,7 @@ import {
 } from '@nexa/contracts';
 import { DrizzleProductRepository } from '../../apps/api/src/modules/commerce/catalog/infrastructure/drizzle-product.repository';
 import { DrizzleServiceRepository } from '../../apps/api/src/modules/commerce/provisioning/infrastructure/drizzle-service.repository';
+import { WheelChat } from '../support/wheel-chat';
 import { startFakeRickpanel, type FakeRickpanel } from '../support/fake-rickpanel';
 import {
   adminActorFor,
@@ -257,6 +258,30 @@ describe('live wheel fulfillment against PostgreSQL and a simulated VPN panel', 
       award: { status: 'DELIVERED' },
     });
     expect(panel.users.size).toBe(1);
+
+    // What the customer reads once the panel confirmed both halves, and where the plan went.
+    const phone = new WheelChat(
+      container,
+      tenantA,
+      SEED_IDS.botA1 as BotInstanceId,
+      actor,
+      winner.telegramUserId,
+    );
+    try {
+      await phone.type('/wheel');
+      await phone.tap('wheel.history');
+      await phone.tap('wheel.award');
+      expect(phone.only.text).toContain(`جایزه به سرویس «${initial.providerUsername}» اضافه شد`);
+      await phone.tap('wheel.history');
+      await phone.tap('wheel.award', 1);
+      expect(phone.only.text).toContain('سرویس جایزه ساخته شد');
+      await phone.tap('wheel.back');
+      await phone.tap('wheel.odds');
+      expect(phone.only.text).not.toContain('ظرفیت');
+      expect(phone.messages.size).toBe(1);
+    } finally {
+      phone.close();
+    }
 
     await container.cashback.settleDue(tenantA, 10);
     await container.referralCommissions.settleDue(tenantA, 10);

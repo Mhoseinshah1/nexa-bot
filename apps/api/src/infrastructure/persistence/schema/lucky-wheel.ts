@@ -1,4 +1,7 @@
 import {
+  LUCKY_WHEEL_ANIMATION_MS_DEFAULT,
+  LUCKY_WHEEL_ANIMATION_MS_MAX,
+  LUCKY_WHEEL_ANIMATION_MS_MIN,
   LUCKY_WHEEL_AUDIENCES,
   LUCKY_WHEEL_AWARD_STATUSES,
   type LuckyWheelPlanSnapshot,
@@ -61,9 +64,14 @@ export const luckyWheelConfigs = pgTable(
       .default('ADMINS_ONLY'),
     showPrizePreview: boolean('show_prize_preview').notNull().default(true),
     showPoints: boolean('show_points').notNull().default(true),
+    animationMs: integer('animation_ms').notNull().default(LUCKY_WHEEL_ANIMATION_MS_DEFAULT),
   },
   (table) => [
     tenantPolicy(),
+    check(
+      'lucky_wheel_configs_animation_check',
+      sql`${table.animationMs} = 0 OR ${table.animationMs} BETWEEN ${sql.raw(String(LUCKY_WHEEL_ANIMATION_MS_MIN))} AND ${sql.raw(String(LUCKY_WHEEL_ANIMATION_MS_MAX))}`,
+    ),
     check('lucky_wheel_configs_audience_check', enumCheck('audience', LUCKY_WHEEL_AUDIENCES)),
     check(
       'lucky_wheel_configs_publication_check',

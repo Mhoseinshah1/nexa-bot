@@ -47,7 +47,20 @@ export interface WheelWaitReceipt {
   readonly awardToken: string;
 }
 
-export type WheelServiceOption = { readonly id: string; readonly title: string };
+/** One of the customer's own services: what tells it apart from the others, and nothing secret. */
+export interface WheelServiceOption {
+  readonly id: string;
+  readonly title: string;
+  readonly expiresAt: Date | null;
+  /** Null: unlimited. */
+  readonly trafficLeftBytes: bigint | null;
+}
+
+/**
+ * How far a delivery that is still running has got, for the customer's screen. `UNCERTAIN` is the
+ * panel not having answered: the reward is neither delivered nor lost, and nothing is repeated.
+ */
+export type WheelDeliveryPhase = 'QUEUED' | 'WORKING' | 'UNCERTAIN';
 export type WheelAdvance = {
   status: LuckyWheelAwardStatus;
   operationIds: readonly string[];
@@ -64,6 +77,13 @@ export interface WheelFulfillment {
     customerId: UserId,
     prize: LuckyWheelPrize,
   ): Promise<readonly WheelServiceOption[]>;
+  deliveryPhase(scope: TenantContext, award: LiveWheelAward): Promise<WheelDeliveryPhase>;
+  /** One service of the customer's, whatever its state, or null. */
+  ownService(
+    scope: TenantContext,
+    customerId: UserId,
+    serviceId: string,
+  ): Promise<WheelServiceOption | null>;
   serviceRefusal(
     scope: TenantContext,
     customerId: UserId,
@@ -131,6 +151,8 @@ export interface WheelStore {
     limit: number,
     offset?: number,
     tx?: TransactionScope,
+    /** Leaves out the spins that won nothing. */
+    wonOnly?: boolean,
   ): Promise<LiveWheelAward[]>;
   activeCustomer(
     scope: TenantContext,
@@ -177,6 +199,7 @@ export interface WheelStore {
     adminId: string,
     limit: number,
     offset?: number,
+    wonOnly?: boolean,
   ): Promise<TestWheelAward[]>;
   insertTest(scope: TenantContext, award: TestWheelAward, tx: TransactionScope): Promise<void>;
   deliverTest(

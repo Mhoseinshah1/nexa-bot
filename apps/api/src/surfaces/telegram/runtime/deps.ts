@@ -4,6 +4,8 @@ import type { LuckyWheelService } from '../../../modules/commerce/lucky-wheel/ap
 // Moved verbatim out of bot-runtime.ts, which still re-exports every name it exported.
 import type { ResellerWebAccessService } from '../../../modules/commerce/reseller-panel/application/reseller-web-access.service.js';
 import type {
+  TenantMediaMimeType,
+  TenantMediaPurpose,
   ActorContext,
   BotInstanceId,
   Clock,
@@ -784,8 +786,8 @@ export interface ReferralGiftSource {
 export interface TenantMediaSource {
   bytesFor(
     scope: TenantContext,
-    purpose: 'REFERRAL_BANNER',
-  ): Promise<{ readonly bytes: Uint8Array; readonly mimeType: 'image/png' | 'image/jpeg' } | null>;
+    purpose: TenantMediaPurpose,
+  ): Promise<{ readonly bytes: Uint8Array; readonly mimeType: TenantMediaMimeType } | null>;
 }
 
 /**

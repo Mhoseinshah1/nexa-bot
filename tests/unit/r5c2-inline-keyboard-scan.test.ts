@@ -47,6 +47,8 @@ const KEYBOARD_WIRE =
 const ALLOWED_KEYBOARD_BUILDERS: Readonly<Record<string, string>> = {
   'infrastructure/telegram/send-message.ts': 'the body builders',
   'infrastructure/telegram/rich-message.ts': 'the rich body builders',
+  'surfaces/telegram/runtime/lucky-wheel-screen.ts':
+    'READS which buttons a tapped wheel message carries; it sends through the shared sender',
   'modules/commerce/messaging/infrastructure/telegram-customer-messenger.ts':
     'the shared sender of every customer screen',
   'modules/commerce/broadcasts/infrastructure/telegram-broadcast.transport.ts':
@@ -76,6 +78,8 @@ const MEDIA_SENDERS: Readonly<Record<string, string>> = {
     'a notification kind that carries a file',
   'modules/control/client-apps/application/delivery-tutorial-sender.ts':
     'the tutorial video: the guide is the caption, no keyboard',
+  'surfaces/telegram/runtime/lucky-wheel-screen.ts':
+    'the wheel: one picture whose caption and buttons are edited in place as it turns',
   'surfaces/telegram/bot-runtime.ts': 'a reply that carries media (welcome banner, tutorial video)',
 };
 

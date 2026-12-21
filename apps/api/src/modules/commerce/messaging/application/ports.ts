@@ -1,5 +1,6 @@
 import type { AppearanceSlot } from '@nexa/contracts';
 import type {
+  TenantMediaMimeType,
   AppearanceTestErrorCode,
   AppearanceTestOutcome,
   BotInstanceId,
@@ -289,7 +290,7 @@ export interface CustomerFileMessage {
   readonly chatId: string;
   readonly botInstanceId: BotInstanceId;
   /** Spec §7: `VIDEO` — a client app's tutorial, by the `file_id` the bot itself received. */
-  readonly kind: 'PHOTO' | 'DOCUMENT' | 'VIDEO';
+  readonly kind: 'PHOTO' | 'DOCUMENT' | 'VIDEO' | 'ANIMATION';
   /**
    * Where the bytes come from.
    *
@@ -388,8 +389,7 @@ export type CustomerFileSource =
        * string passed through.
        */
       readonly mimeType:
-        | 'image/png'
-        | 'image/jpeg'
+        | TenantMediaMimeType
         | SubscriptionFileMediaType
         // HF-A7: support's file on a ticket reply, from its own vetted allow-list.
         | TicketReplyFileMimeType;
@@ -499,6 +499,12 @@ export interface CustomerEditMessage {
   readonly whole?: true;
 }
 
+/** A message given another picture (`editMessageMedia`), its caption and its keyboard. */
+export interface CustomerMediaEditMessage extends CustomerEditMessage {
+  readonly kind: 'PHOTO' | 'ANIMATION';
+  readonly source: CustomerFileSource;
+}
+
 export interface CustomerMessenger {
   /**
    * Sends, and never throws for a send failure.
@@ -543,6 +549,13 @@ export interface CustomerMessenger {
    * for "not modified", REFUSED `NOT_EDITABLE` for every definite refusal.
    */
   editCaption?(scope: TenantContext, message: CustomerEditMessage): Promise<CustomerSendResult>;
+
+  /**
+   * Gives a message this bot sent another picture, whether or not it had one. `edit`'s outcomes,
+   * and `sendFile`'s `file`, so the caller can name the picture by `file_id` next time. The
+   * caption goes whole or not at all: over the bound is REFUSED `CAPTION_OVER_BOUND`, unsent.
+   */
+  editMedia?(scope: TenantContext, message: CustomerMediaEditMessage): Promise<CustomerSendResult>;
 
   /**
    * R5C-2 B3: whether this tenant has «دکمه‌های داخل پیام» on, so a one-part screen's inline

@@ -21,7 +21,7 @@ import type { ScopeActivityReader } from '../../../platform/system/application/r
 import type { OutboxWriter } from '../../../platform/eventing/infrastructure/outbox-writer.js';
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 import { DEFAULT_WHEEL } from './lucky-wheel-admin.service.js';
-import { recordTestDelivery, WHEEL_TEST_SERVICE_ID } from './lucky-wheel-test-adapter.js';
+import { isWheelTestService, recordTestDelivery } from './lucky-wheel-test-adapter.js';
 import type {
   LiveWheelAward,
   TestWheelAward,
@@ -39,14 +39,20 @@ interface LiveTurn extends WheelTurn {
   readonly customerId: UserId;
 }
 type SpinResult<Award extends WheelAward = WheelAward> =
-  | { readonly outcome: 'AWARD' | 'WAIT'; readonly award: Award }
+  | {
+      readonly outcome: 'AWARD' | 'WAIT';
+      readonly award: Award;
+      /** The award of an earlier delivery of the same tap: it was already revealed or is about to be. */
+      readonly replayed?: true;
+    }
   | { readonly outcome: 'DENIED' | 'DISABLED' | 'TABLE_CHANGED' };
 type SelectResult<Award extends WheelAward = WheelAward> =
   | { readonly outcome: 'AWARD' | 'INELIGIBLE'; readonly award: Award }
   | { readonly outcome: 'DENIED' };
 type TurnAccess = { config: WheelConfigRecord; admin: ActorContext | null };
 
-const HISTORY_SIZE = 8;
+/** Rows of a list screen. Few enough that the list also fits under a picture. */
+export const WHEEL_PAGE_SIZE = 6;
 const DELIVERY_RECHECK_MS = 5_000;
 
 export class LuckyWheelService {
@@ -90,22 +96,31 @@ export class LuckyWheelService {
     return (await this.deps.store.config(scope)) ?? DEFAULT_WHEEL;
   }
 
-  async liveHistory(scope: TenantContext, input: LiveTurn, page: number) {
+  /** `wonOnly` is "My prizes"; without it, every spin. */
+  async liveHistory(scope: TenantContext, input: LiveTurn, page: number, wonOnly = false) {
     if ((await this.access(scope, input)) === null || !(await this.customerMatches(scope, input))) {
       return this.deny(scope, input, 'lucky_wheel.history');
     }
     return this.deps.store.liveHistory(
       scope,
       input.customerId,
-      HISTORY_SIZE + 1,
-      HISTORY_SIZE * page,
+      WHEEL_PAGE_SIZE + 1,
+      WHEEL_PAGE_SIZE * page,
+      undefined,
+      wonOnly,
     );
   }
 
-  async testHistory(scope: TenantContext, input: WheelTurn, page: number) {
+  async testHistory(scope: TenantContext, input: WheelTurn, page: number, wonOnly = false) {
     const admin = await this.admin(scope, input);
     if (admin?.id == null) return this.deny(scope, input, 'lucky_wheel.test.history');
-    return this.deps.store.testHistory(scope, admin.id, HISTORY_SIZE + 1, HISTORY_SIZE * page);
+    return this.deps.store.testHistory(
+      scope,
+      admin.id,
+      WHEEL_PAGE_SIZE + 1,
+      WHEEL_PAGE_SIZE * page,
+      wonOnly,
+    );
   }
 
   async liveAward(scope: TenantContext, input: LiveTurn, awardId: string) {
@@ -118,7 +133,18 @@ export class LuckyWheelService {
       award.status === 'AWAITING_SERVICE'
         ? await this.deps.fulfillment.eligibleServices(scope, input.customerId, award.prize)
         : [];
-    return { award, services };
+    return {
+      award,
+      services,
+      service:
+        award.serviceId === null
+          ? null
+          : await this.deps.fulfillment.ownService(scope, input.customerId, award.serviceId),
+      phase:
+        award.status === 'DELIVERING'
+          ? await this.deps.fulfillment.deliveryPhase(scope, award)
+          : null,
+    };
   }
 
   async testAward(scope: TenantContext, input: WheelTurn, awardId: string) {
@@ -144,7 +170,7 @@ export class LuckyWheelService {
       const replay = await this.deps.store.liveByToken(scope, input.customerId, token, tx);
       if (replay !== null) {
         return replay.publishedVersion === version
-          ? { outcome: 'AWARD', award: replay }
+          ? { outcome: 'AWARD', award: replay, replayed: true }
           : { outcome: 'TABLE_CHANGED' };
       }
       const wait = await this.deps.store.waitReceipt(scope, input.customerId, token, tx);
@@ -177,7 +203,7 @@ export class LuckyWheelService {
     });
     if (result.outcome === 'DENIED') await this.deny(scope, input, 'lucky_wheel.spin');
     if (result.outcome === 'AWARD' && result.award.status === 'DELIVERING') {
-      return { outcome: 'AWARD', award: await this.tryDeliver(scope, input.actor, result.award) };
+      return { ...result, award: await this.tryDeliver(scope, input.actor, result.award) };
     }
     return result;
   }
@@ -198,7 +224,7 @@ export class LuckyWheelService {
       const replay = await this.deps.store.testByToken(scope, admin.id, token, tx);
       if (replay !== null) {
         return replay.publishedVersion === version
-          ? { outcome: 'AWARD', award: replay }
+          ? { outcome: 'AWARD', award: replay, replayed: true }
           : { outcome: 'TABLE_CHANGED' };
       }
       if (version !== config.publishedVersion) return { outcome: 'TABLE_CHANGED' };
@@ -275,7 +301,7 @@ export class LuckyWheelService {
       if (award.status !== 'AWAITING_SERVICE') {
         return { outcome: award.serviceId === serviceId ? 'AWARD' : 'INELIGIBLE', award };
       }
-      if (serviceId !== WHEEL_TEST_SERVICE_ID) return { outcome: 'INELIGIBLE', award };
+      if (!isWheelTestService(serviceId)) return { outcome: 'INELIGIBLE', award };
       const delivered: TestWheelAward = { ...award, serviceId, status: 'DELIVERED' };
       if (!(await this.deps.store.deliverTest(scope, award, serviceId, tx)))
         throw new Error('Test award changed under lock');

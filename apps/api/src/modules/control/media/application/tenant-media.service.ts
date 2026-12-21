@@ -40,9 +40,15 @@ export const MEDIA_EDIT: PermissionKey = 'settings.edit';
  * browser said; the magic number is what the file is. A JPEG labelled PNG is refused
  * rather than stored under a type Telegram will be told and may reject at send time.
  */
-const MAGIC: Readonly<Record<TenantMediaMimeType, readonly number[]>> = {
-  'image/png': [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
-  'image/jpeg': [0xff, 0xd8, 0xff],
+const MAGIC: Readonly<
+  Record<TenantMediaMimeType, { readonly at: number; readonly bytes: readonly number[] }>
+> = {
+  'image/png': { at: 0, bytes: [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] },
+  'image/jpeg': { at: 0, bytes: [0xff, 0xd8, 0xff] },
+  // "GIF8": the 87a and 89a versions both.
+  'image/gif': { at: 0, bytes: [0x47, 0x49, 0x46, 0x38] },
+  // An MP4 opens with a box length and then its type, `ftyp`.
+  'video/mp4': { at: 4, bytes: [0x66, 0x74, 0x79, 0x70] },
 };
 
 export interface TenantMediaServiceDeps {
@@ -338,14 +344,12 @@ export function decodeVerified(mimeType: TenantMediaMimeType, contentBase64: str
     );
   }
   const magic = MAGIC[mimeType];
-  const matches =
-    bytes.byteLength >= magic.length && magic.every((byte, index) => bytes[index] === byte);
+  const matches = magic.bytes.every((byte, index) => bytes[magic.at + index] === byte);
   if (!matches) {
-    throw errors.validation(
-      COMMERCE_ERROR_CODES.MEDIA_INVALID,
-      `The file is not a ${mimeType} image.`,
-      { reason: 'TYPE_MISMATCH', mimeType },
-    );
+    throw errors.validation(COMMERCE_ERROR_CODES.MEDIA_INVALID, `The file is not ${mimeType}.`, {
+      reason: 'TYPE_MISMATCH',
+      mimeType,
+    });
   }
   return new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 }

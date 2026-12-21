@@ -109,7 +109,14 @@ export interface TelegramUploadRequest {
    * Round N: `sendVideo` for a broadcast's video (B1), and (F2) `sendMediaGroup`, an album of
    * uploaded files.
    */
-  readonly method: 'sendPhoto' | 'sendDocument' | 'sendVideo' | 'sendMediaGroup';
+  readonly method:
+    | 'sendPhoto'
+    | 'sendDocument'
+    | 'sendVideo'
+    | 'sendMediaGroup'
+    // The lucky wheel: an animation of its own, and the picture of a message already sent.
+    | 'sendAnimation'
+    | 'editMessageMedia';
   readonly multipart: TelegramMultipartBody | TelegramAlbumBody;
 }
 
@@ -188,12 +195,17 @@ export function sentFileOf(
   result: unknown,
 ): { readonly fileId: string; readonly fileUniqueId: string } | null {
   if (typeof result !== 'object' || result === null) return null;
-  const message = result as { document?: unknown; photo?: unknown; video?: unknown };
+  const message = result as {
+    document?: unknown;
+    photo?: unknown;
+    video?: unknown;
+    animation?: unknown;
+  };
   // Round N: a broadcast's video is answered with `video`, and its handle is what lets every
   // later recipient of the same broadcast be sent it without a second upload.
   const candidate = Array.isArray(message.photo)
     ? message.photo.at(-1)
-    : (message.document ?? message.video);
+    : (message.document ?? message.video ?? message.animation);
   if (typeof candidate !== 'object' || candidate === null) return null;
   const { file_id: fileId, file_unique_id: fileUniqueId } = candidate as {
     file_id?: unknown;
@@ -733,9 +745,19 @@ export function boundCaption(caption: string): string {
  * empty `inline_keyboard`, and grouped by `telegramButtonMarkup`. A plain-text caption is
  * bounded by `boundCaption`; an HTML one is sent as rendered.
  */
+export type TelegramFileKind = 'PHOTO' | 'DOCUMENT' | 'VIDEO' | 'ANIMATION';
+
+/** The field that names the file, which is also `InputMedia`'s `type`. */
+const FILE_FIELD: Readonly<Record<TelegramFileKind, string>> = {
+  PHOTO: 'photo',
+  DOCUMENT: 'document',
+  VIDEO: 'video',
+  ANIMATION: 'animation',
+};
+
 export function fileMessageBody(input: {
   readonly chatId: string;
-  readonly kind: 'PHOTO' | 'DOCUMENT' | 'VIDEO';
+  readonly kind: TelegramFileKind;
   readonly fileId: string;
   readonly caption?: string;
   readonly html?: boolean;
@@ -743,11 +765,7 @@ export function fileMessageBody(input: {
 }): Record<string, unknown> {
   return {
     chat_id: input.chatId,
-    ...(input.kind === 'PHOTO'
-      ? { photo: input.fileId }
-      : input.kind === 'VIDEO'
-        ? { video: input.fileId }
-        : { document: input.fileId }),
+    [FILE_FIELD[input.kind]]: input.fileId,
     ...captionAndKeyboardFields(input),
   };
 }
@@ -810,6 +828,55 @@ export function editCaptionBody(input: {
   return body;
 }
 
+/**
+ * `editMessageMedia`: a message this bot sent, given another picture, caption and keyboard. The
+ * message may have been a text one. By `file_id` it is a JSON body; from bytes it is an upload
+ * whose `media` names the part by `attach://`, and every other field is JSON text.
+ *
+ * The keyboard is always sent, for the reason `editMessageBody` gives.
+ */
+export function editMediaBody(input: {
+  readonly chatId: string;
+  readonly messageId: number;
+  readonly kind: 'PHOTO' | 'ANIMATION';
+  readonly source:
+    | { readonly fileId: string }
+    | { readonly bytes: Uint8Array; readonly fileName: string; readonly mimeType: string };
+  readonly caption: string;
+  readonly html: boolean;
+  readonly captionEntities?: readonly TelegramMessageEntity[];
+  readonly buttons: readonly TelegramButton[];
+}): { readonly body: Record<string, unknown> } | { readonly multipart: TelegramMultipartBody } {
+  const { source, buttons, ...caption } = input;
+  const media = {
+    type: FILE_FIELD[input.kind],
+    media: 'fileId' in source ? source.fileId : 'attach://file',
+    ...captionAndKeyboardFields(caption),
+  };
+  const keyboard = { inline_keyboard: telegramButtonMarkup(buttons) };
+  if ('fileId' in source) {
+    return {
+      body: {
+        chat_id: input.chatId,
+        message_id: input.messageId,
+        media,
+        reply_markup: keyboard,
+      },
+    };
+  }
+  return {
+    multipart: {
+      fields: {
+        chat_id: input.chatId,
+        message_id: String(input.messageId),
+        media: JSON.stringify(media),
+        reply_markup: JSON.stringify(keyboard),
+      },
+      file: { field: 'file', ...source },
+    },
+  };
+}
+
 /** `editMessageReplyMarkup` with an EMPTY keyboard: the text stays, every button goes. */
 export function clearKeyboardBody(input: {
   readonly chatId: string;
@@ -842,7 +909,7 @@ export function deleteMessageBody(input: {
  */
 export function fileUploadBody(input: {
   readonly chatId: string;
-  readonly kind: 'PHOTO' | 'DOCUMENT' | 'VIDEO';
+  readonly kind: TelegramFileKind;
   readonly bytes: Uint8Array;
   readonly fileName: string;
   readonly mimeType: string;
@@ -858,7 +925,7 @@ export function fileUploadBody(input: {
   return {
     fields,
     file: {
-      field: input.kind === 'PHOTO' ? 'photo' : input.kind === 'VIDEO' ? 'video' : 'document',
+      field: FILE_FIELD[input.kind],
       fileName: input.fileName,
       mimeType: input.mimeType,
       bytes: input.bytes,

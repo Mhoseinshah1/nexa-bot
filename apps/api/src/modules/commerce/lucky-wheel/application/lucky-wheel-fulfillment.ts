@@ -49,7 +49,12 @@ import {
 import type { OrderUsernameLane } from '../../provisioning/application/username-lane.js';
 import { addonDeliveryProblem } from '../../provisioning/domain/service-addons.js';
 import type { WalletRepository } from '../../wallet/application/ports.js';
-import type { WheelFulfillment } from './ports.js';
+import type {
+  LiveWheelAward,
+  WheelDeliveryPhase,
+  WheelFulfillment,
+  WheelServiceOption,
+} from './ports.js';
 
 type ServiceComponent = 'ADD_TRAFFIC' | 'ADD_TIME';
 type ServicePrize = Extract<LuckyWheelPrize, { kind: 'VOLUME' | 'TIME' | 'VOLUME_TIME' }>;
@@ -127,6 +132,16 @@ function trafficOf(prize: ServicePrize): bigint {
   return 'volumeBytes' in prize ? BigInt(prize.volumeBytes) : 0n;
 }
 
+function serviceOption(service: ServiceRecord): WheelServiceOption {
+  const left = service.trafficLimitBytes - service.trafficUsedBytes;
+  return {
+    id: service.id,
+    title: service.providerUsername,
+    expiresAt: service.expiresAt,
+    trafficLeftBytes: service.trafficLimitBytes === 0n ? null : left < 0n ? 0n : left,
+  };
+}
+
 function progress(
   status: FulfillmentStatus,
   operationIds: readonly string[],
@@ -164,18 +179,41 @@ export class LuckyWheelFulfillment implements WheelFulfillment {
     scope: TenantContext,
     customerId: UserId,
     prize: LuckyWheelPrize,
-  ): Promise<readonly { id: string; title: string }[]> {
+  ): Promise<readonly WheelServiceOption[]> {
     if (!isServicePrize(prize)) return [];
-    const eligible: { id: string; title: string }[] = [];
+    const eligible: WheelServiceOption[] = [];
     const size = 50;
     for (let number = 1; ; number += 1) {
       const page = await this.deps.services.pageForCustomer(scope, customerId, { number, size });
       for (const service of page.items) {
         if (await this.canOfferService(scope, service, prize)) {
-          eligible.push({ id: service.id, title: service.providerUsername });
+          eligible.push(serviceOption(service));
         }
       }
       if (number * size >= page.count || page.items.length < size) return eligible;
+    }
+  }
+
+  async ownService(scope: TenantContext, customerId: UserId, serviceId: string) {
+    const service = await this.deps.services.findById(scope, serviceId);
+    return service?.customerId === customerId ? serviceOption(service) : null;
+  }
+
+  async deliveryPhase(scope: TenantContext, award: LiveWheelAward): Promise<WheelDeliveryPhase> {
+    const last = award.operationIds.at(-1);
+    if (last === undefined) return 'QUEUED';
+    if (award.planSnapshot !== null) {
+      const service = await this.deps.services.findByOrderId(scope, award.id as OrderId);
+      if (service?.state === 'UNRECONCILED') return 'UNCERTAIN';
+    }
+    const operation = await this.deps.operations.findById(scope, last);
+    switch (operation?.state) {
+      case 'PLANNED':
+        return operation.attempts === 0 ? 'QUEUED' : 'WORKING';
+      case 'UNKNOWN':
+        return 'UNCERTAIN';
+      default:
+        return 'WORKING';
     }
   }
 

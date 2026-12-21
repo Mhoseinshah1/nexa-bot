@@ -275,6 +275,11 @@ export const INLINE_BUTTON_NAME: Readonly<Record<InlineButtonKey, WebKey>> = {
   'wheel.back': 'web.ib_button_wheel_back',
   'wheel.next': 'web.ib_button_wheel_next',
   'wheel.previous': 'web.ib_button_wheel_previous',
+  'wheel.show_result': 'web.ib_button_wheel_show_result',
+  'wheel.spins': 'web.ib_button_wheel_spins',
+  'wheel.later': 'web.ib_button_wheel_later',
+  'wheel.confirm': 'web.ib_button_wheel_confirm',
+  'wheel.other_service': 'web.ib_button_wheel_other_service',
   'wheel.award': 'web.ib_button_wheel_award',
   'wheel.service': 'web.ib_button_wheel_service',
 };

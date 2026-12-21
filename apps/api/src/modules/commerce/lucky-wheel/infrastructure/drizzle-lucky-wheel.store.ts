@@ -172,6 +172,7 @@ export class DrizzleLuckyWheelStore implements WheelStore {
     limit: number,
     offset = 0,
     tx?: TransactionScope,
+    wonOnly = false,
   ) {
     return (tx?.tx ?? this.db)
       .select(liveAwardColumns)
@@ -180,6 +181,7 @@ export class DrizzleLuckyWheelStore implements WheelStore {
         and(
           eq(luckyWheelAwards.tenantId, requireTenantId(scope)),
           eq(luckyWheelAwards.customerId, customerId),
+          wonOnly ? sql`${luckyWheelAwards.prize}->>'kind' <> 'NONE'` : undefined,
         ),
       )
       .orderBy(desc(luckyWheelAwards.createdAt), desc(luckyWheelAwards.id))
@@ -346,7 +348,13 @@ export class DrizzleLuckyWheelStore implements WheelStore {
     return row ?? null;
   }
 
-  async testHistory(scope: TenantContext, adminId: string, limit: number, offset = 0) {
+  async testHistory(
+    scope: TenantContext,
+    adminId: string,
+    limit: number,
+    offset = 0,
+    wonOnly = false,
+  ) {
     return this.db
       .select(testAwardColumns)
       .from(luckyWheelTestAwards)
@@ -354,6 +362,7 @@ export class DrizzleLuckyWheelStore implements WheelStore {
         and(
           eq(luckyWheelTestAwards.tenantId, requireTenantId(scope)),
           eq(luckyWheelTestAwards.adminId, adminId),
+          wonOnly ? sql`${luckyWheelTestAwards.prize}->>'kind' <> 'NONE'` : undefined,
         ),
       )
       .orderBy(desc(luckyWheelTestAwards.createdAt), desc(luckyWheelTestAwards.id))

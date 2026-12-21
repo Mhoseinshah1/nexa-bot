@@ -1,0 +1,6 @@
+ALTER TABLE "tenant_media_assets" DROP CONSTRAINT "tenant_media_assets_purpose_check";--> statement-breakpoint
+ALTER TABLE "tenant_media_assets" DROP CONSTRAINT "tenant_media_assets_mime_check";--> statement-breakpoint
+ALTER TABLE "lucky_wheel_configs" ADD COLUMN "animation_ms" integer DEFAULT 2500 NOT NULL;--> statement-breakpoint
+ALTER TABLE "tenant_media_assets" ADD CONSTRAINT "tenant_media_assets_purpose_check" CHECK (purpose IN ('REFERRAL_BANNER', 'QR_BACKGROUND', 'WHEEL_HOME', 'WHEEL_ODDS', 'WHEEL_SPIN', 'WHEEL_WIN', 'WHEEL_NO_WIN', 'WHEEL_WIN_WALLET', 'WHEEL_WIN_POINTS', 'WHEEL_WIN_VOLUME', 'WHEEL_WIN_TIME', 'WHEEL_WIN_VOLUME_TIME', 'WHEEL_WIN_PLAN'));--> statement-breakpoint
+ALTER TABLE "tenant_media_assets" ADD CONSTRAINT "tenant_media_assets_mime_check" CHECK (mime_type IN ('image/png', 'image/jpeg', 'image/gif', 'video/mp4'));--> statement-breakpoint
+ALTER TABLE "lucky_wheel_configs" ADD CONSTRAINT "lucky_wheel_configs_animation_check" CHECK ("lucky_wheel_configs"."animation_ms" = 0 OR "lucky_wheel_configs"."animation_ms" BETWEEN 1000 AND 5000);

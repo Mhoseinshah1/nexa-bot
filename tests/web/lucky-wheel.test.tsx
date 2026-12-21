@@ -1,6 +1,11 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { API_PREFIX, LUCKY_WHEEL_ROUTES, type LuckyWheelConfig } from '@nexa/contracts';
+import {
+  API_PREFIX,
+  LUCKY_WHEEL_ROUTES,
+  TENANT_MEDIA_ROUTES,
+  type LuckyWheelConfig,
+} from '@nexa/contracts';
 import { t } from '../../apps/web/src/i18n/web.fa';
 import { LuckyWheelPage } from '../../apps/web/src/pages/lucky-wheel';
 import { renderPage, stubApi } from './harness';
@@ -44,7 +49,10 @@ const BASE: LuckyWheelConfig = {
     },
   ],
   publishedVersion: 2,
+  animationMs: 2_500,
 };
+const media = (slot: string) => `${API_PREFIX}${TENANT_MEDIA_ROUTES.detail(slot)}`;
+const HOME = { url: media('WHEEL_HOME'), method: 'GET', body: { media: null } };
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -59,6 +67,7 @@ describe('lucky wheel administration', () => {
   it('accepts multiple rows of one kind and excludes a kind without reweighting other rows', async () => {
     const api = stubApi([
       { url: URL, method: 'GET', body: BASE },
+      HOME,
       {
         url: URL,
         method: 'PUT',
@@ -92,6 +101,7 @@ describe('lucky wheel administration', () => {
   it('keeps unsaved draft edits out of the emergency stop and sends the current server version', async () => {
     const api = stubApi([
       { url: URL, method: 'GET', body: BASE },
+      HOME,
       { url: URL, method: 'PUT', body: { ...BASE, version: 4, enabled: false } },
     ]);
     renderPage(<LuckyWheelPage denied={false} mayEdit mayViewProducts={false} />);
@@ -118,6 +128,7 @@ describe('lucky wheel administration', () => {
   it('publishes the saved draft as one versioned command only after confirmation', async () => {
     const api = stubApi([
       { url: URL, method: 'GET', body: BASE },
+      HOME,
       {
         url: PUBLISH_URL,
         method: 'POST',
@@ -139,5 +150,92 @@ describe('lucky wheel administration', () => {
         body: { version: 3, idempotencyKey: expect.any(String) },
       });
     });
+  });
+
+  it('changes how long the wheel turns without touching the prizes', async () => {
+    const api = stubApi([
+      { url: URL, method: 'GET', body: BASE },
+      HOME,
+      { url: URL, method: 'PUT', body: { ...BASE, version: 4, animationMs: 0 } },
+    ]);
+    renderPage(<LuckyWheelPage denied={false} mayEdit mayViewProducts={false} />);
+    const duration = await screen.findByLabelText(t('web.lucky_wheel_animation'));
+    expect(duration).toHaveValue('2500');
+    fireEvent.change(duration, { target: { value: '0' } });
+    await waitFor(() => {
+      expect(api.calls.find((call) => call.method === 'PUT')?.body).toMatchObject({
+        animationMs: 0,
+        draft: BASE.draft,
+        version: 3,
+      });
+    });
+  });
+
+  it('uploads a picture to the chosen slot only, and refuses a still for the spin', async () => {
+    vi.stubGlobal(
+      'URL',
+      Object.assign(globalThis.URL, {
+        createObjectURL: () => 'blob:x',
+        revokeObjectURL: () => undefined,
+      }),
+    );
+    const stored = {
+      media: {
+        purpose: 'WHEEL_WIN',
+        mimeType: 'image/png',
+        byteLength: 4,
+        sha256: 'a'.repeat(64),
+        version: 1,
+        updatedAt: '2026-12-21T00:00:00.000Z',
+      },
+    };
+    const api = stubApi([
+      { url: URL, method: 'GET', body: BASE },
+      HOME,
+      { url: media('WHEEL_SPIN'), method: 'GET', body: { media: null } },
+      { url: media('WHEEL_WIN'), method: 'GET', body: { media: null } },
+      { url: media('WHEEL_WIN'), method: 'POST', body: stored },
+    ]);
+    renderPage(<LuckyWheelPage denied={false} mayEdit mayViewProducts={false} />);
+    const slot = await screen.findByLabelText(t('web.lucky_wheel_slot'));
+    const png = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], 'x.png', {
+      type: 'image/png',
+    });
+    const choose = async (name: string) => {
+      fireEvent.change(slot, { target: { value: name } });
+      fireEvent.change(await screen.findByLabelText(t('web.lucky_wheel_media_file')), {
+        target: { files: [png] },
+      });
+    };
+    const submit = () => screen.getByRole('button', { name: t('web.lucky_wheel_media_upload') });
+
+    await choose('WHEEL_SPIN');
+    expect(submit()).toBeDisabled();
+
+    await choose('WHEEL_WIN');
+    await waitFor(() => expect(submit()).toBeEnabled());
+    expect(screen.getByRole('img', { name: t('web.lucky_wheel_media_preview') })).toBeVisible();
+    fireEvent.click(submit());
+    await waitFor(() => {
+      expect(api.calls.filter((call) => call.method === 'POST')).toEqual([
+        {
+          url: media('WHEEL_WIN'),
+          method: 'POST',
+          body: {
+            mimeType: 'image/png',
+            contentBase64: 'iVBORw==',
+            idempotencyKey: expect.any(String),
+          },
+        },
+      ]);
+    });
+  });
+
+  it('shows the look to a viewer without the controls to change it', async () => {
+    stubApi([{ url: URL, method: 'GET', body: BASE }, HOME]);
+    renderPage(<LuckyWheelPage denied={false} mayEdit={false} mayViewProducts={false} />);
+    expect(await screen.findByLabelText(t('web.lucky_wheel_animation'))).toBeDisabled();
+    expect(await screen.findByText(t('web.lucky_wheel_media_empty'))).toBeInTheDocument();
+    expect(screen.queryByLabelText(t('web.lucky_wheel_media_file'))).toBeNull();
   });
 });

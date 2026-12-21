@@ -64,6 +64,7 @@ import {
   inPlace,
 } from './runtime/replies.js';
 import * as wheelFlow from './runtime/lucky-wheel-flow.js';
+import { deliverWheel, WheelReveals } from './runtime/lucky-wheel-screen.js';
 import { wheelActionOf } from './runtime/lucky-wheel-callback.js';
 import * as customButtonFlow from './runtime/custom-button-flow.js';
 import * as orderEndFlow from './runtime/order-end-flow.js';
@@ -391,6 +392,9 @@ export { RECEIPT_REVIEW_NOTE_MAX, reviewNoteOf };
  * failed reply is an unbounded loop that bumps `last_seen_at` for ever.
  */
 export class BotRuntime {
+  /** The lucky wheels turning on customers' screens right now. */
+  readonly wheelReveals = new WheelReveals();
+
   constructor(readonly deps: BotRuntimeDeps) {}
 
   /**
@@ -777,6 +781,24 @@ export class BotRuntime {
         replyKey: reply.key,
         orderId: reply.orderId,
         sent: 'NOT_ATTEMPTED',
+      };
+    }
+
+    // The lucky wheel is one message that changes; `lucky-wheel-screen.ts` says how.
+    if (reply.wheel !== undefined) {
+      const { key, sent } = await deliverWheel(this.deps, this.wheelReveals, scope, input, {
+        ...reply,
+        key: reply.key,
+        wheel: reply.wheel,
+      });
+      await this.stopSpinner(scope, command, input.botInstanceId);
+      return {
+        intent,
+        arrival,
+        customerId: customer.id,
+        replyKey: key,
+        orderId: reply.orderId,
+        sent,
       };
     }
 

@@ -49,6 +49,7 @@ export function callbackOriginOf(update: unknown): CallbackOrigin | null {
           photo?: unknown;
           document?: unknown;
           video?: unknown;
+          animation?: unknown;
           caption?: unknown;
         };
       };
@@ -64,6 +65,8 @@ export function callbackOriginOf(update: unknown): CallbackOrigin | null {
     (Array.isArray(message.photo) && message.photo.length > 0) ||
     (message.document !== undefined && message.document !== null) ||
     (message.video !== undefined && message.video !== null) ||
+    // Telegram repeats an animation as `document` for old clients; read under its own name too.
+    (message.animation !== undefined && message.animation !== null) ||
     typeof message.caption === 'string';
   return { chatId: String(chat.id), messageId: id, media };
 }
