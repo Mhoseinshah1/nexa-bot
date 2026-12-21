@@ -32,6 +32,14 @@ export const RESELLER_PANEL_TEMPLATES = [
     'Reseller panel: the inline button «ورود به پنل وب», shown to an ACTIVE reseller while the reseller_web_panel flag is on.',
   ),
   tpl(
+    'bot.reseller_web.home',
+    'Reseller panel: the reseller section of an ACTIVE reseller, above the secure sign-in button. Drawing it issues no link.',
+  ),
+  tpl(
+    'bot.reseller_web.renew_button',
+    'Reseller panel: the button under a sign-in link that issues a fresh one in its place.',
+  ),
+  tpl(
     'bot.reseller_web.link',
     'Reseller panel: the one-time sign-in link was issued; the message carries a button that opens it. Valid ten minutes, once.',
     [ph('minutes', 'NUMBER', 'How long the link stays valid, in minutes.')],

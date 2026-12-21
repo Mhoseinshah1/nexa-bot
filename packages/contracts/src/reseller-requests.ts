@@ -341,6 +341,10 @@ export const RESELLER_REQUEST_TEMPLATES = [
     ph('number', 'NUMBER', 'The request number.', { required: false }),
   ]),
   tpl(
+    'bot.reseller_request.suspended',
+    'Reseller requests: a reseller whose standing is not active opened the reseller section; no sign-in and no new application.',
+  ),
+  tpl(
     'bot.reseller_request.already_reseller',
     'PR-2: the customer already is a reseller; no request is created.',
   ),

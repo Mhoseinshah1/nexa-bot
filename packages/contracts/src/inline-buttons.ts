@@ -353,6 +353,7 @@ export const INLINE_BUTTONS = [
   // PR-4: an ACTIVE reseller's «ورود به پنل وب» and the link message's URL button.
   button('reseller_web.open', 'SUPPORT', 'bot.reseller_web.open_button'),
   button('reseller_web.link', 'SUPPORT', 'bot.reseller_web.link_button', 'URL'),
+  button('reseller_web.renew', 'SUPPORT', 'bot.reseller_web.renew_button'),
   // PR-2, «درخواست نمایندگی»: the edit-in-place steps and the applicant's «پاسخ».
   button('reseller_request.start', 'SUPPORT', 'bot.reseller_request.button_start'),
   button('reseller_request.skip', 'SUPPORT', 'bot.reseller_request.button_skip'),
