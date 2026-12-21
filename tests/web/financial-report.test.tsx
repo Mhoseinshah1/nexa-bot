@@ -154,8 +154,8 @@ describe('the financial statement tab', () => {
     expect(api.calls.some((call) => call.url.includes('/reports/digital-financial'))).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: t('web.finance_domain_digital') }));
     const figures = await screen.findByRole('table', { name: t('web.finance_digital_title') });
-    expect(within(figures).getByText('EUR')).toBeTruthy();
-    expect(within(figures).queryByText('IRT')).toBeNull();
+    expect(within(figures).getByRole('cell', { name: 'EUR' })).toBeTruthy();
+    expect(within(figures).queryByRole('cell', { name: 'IRT' })).toBeNull();
     expect(screen.queryByText(t('web.finance_def_topup'))).toBeNull();
     expect(screen.queryByRole('link', { name: 'خروجی CSV' })).toBeNull();
     const request = api.calls.find((call) => call.url.includes('/reports/digital-financial'));

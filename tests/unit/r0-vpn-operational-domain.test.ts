@@ -8,7 +8,8 @@ import { isFirstPaidPurchase } from '../../apps/api/src/modules/commerce/ops-log
 const commerce = new URL('../../apps/api/src/modules/commerce/', import.meta.url);
 
 const reportingReader = 'reporting/infrastructure/drizzle-reporting.repository.ts';
-const configurableFinancialReaders = /  async financial(?:Sales|Refunds)\(\n.*?(?=\n  async )/gsu;
+const configurableFinancialReaders =
+  / {2}async financial(?:Sales|Refunds)\(\n.*?(?=\n {2}async )/gsu;
 
 const vpnOperationalReaders = [
   'campaigns/infrastructure/drizzle-campaign.repository.ts',
