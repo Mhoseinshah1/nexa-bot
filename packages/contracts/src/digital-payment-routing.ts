@@ -17,7 +17,28 @@ export const DIGITAL_PAYMENT_ROUTES = {
   settings: '/virtual-services/payment-settings',
   payments: '/virtual-services/payments',
   receipts: '/virtual-services/payment-receipts',
+  refundPlan: '/virtual-services/refunds/plan',
+  refundDispatch: '/virtual-services/refunds/dispatch',
+  refundReconcile: '/virtual-services/refunds/reconcile',
 } as const;
+
+const refundCommandKeySchema = z.string().min(8).max(128);
+export const digitalRefundPlanRequestSchema = z.strictObject({
+  orderId: z.uuid(),
+  idempotencyKey: refundCommandKeySchema,
+});
+export const digitalRefundAttemptRequestSchema = z.strictObject({
+  refundId: z.uuid(),
+  attemptNumber: z.number().int().positive(),
+  idempotencyKey: refundCommandKeySchema,
+});
+export type DigitalRefundAttemptRequest = z.infer<typeof digitalRefundAttemptRequestSchema>;
+
+export type DigitalRefundPlanResult =
+  | { readonly status: 'UNAVAILABLE' }
+  | { readonly status: 'PLANNED' | 'EXISTING'; readonly refundId: string };
+/** ACCEPTED records an operator command, independent of the provider's final outcome. */
+export type DigitalRefundCommandResult = { readonly status: 'ACCEPTED' | 'UNAVAILABLE' };
 
 // A PostgreSQL bigint in minor units. Zero maximum keeps the existing no-limit convention.
 const nonnegativeMinorSchema = z
