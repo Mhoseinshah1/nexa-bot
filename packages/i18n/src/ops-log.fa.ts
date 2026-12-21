@@ -19,7 +19,7 @@ import type { OpsLogButtonKind } from '@nexa/contracts';
 export const OPS_LOG_BODIES_FA = {
   // --- Generic operational events and the error reports (ERRORS topic) --------------------
   'ops.notification.operational_event':
-    '{severity} — {heading}\n\n🔧 {technical}\n👤 نام کاربری سرویس: {serviceUsername}\n{details}\n🔁 تعداد رخداد: {occurrences}\n🕒 نخستین بار: {firstSeenAt}\n🕒 این بار: {lastSeenAt}',
+    '{severity} — {heading}\n\n🔧 {technical}\n👤 نام کاربری سرویس: {serviceUsername}\n{details}\n🔁 تعداد رخداد (مجموع از نخستین بار): {occurrences}\n🕒 نخستین بار: {firstSeenAt}\n🕒 این بار: {lastSeenAt}',
   'ops.notification.payment_link_failed':
     '🚨 خطای درگاه — لینک پرداخت ساخته نشد\n\n👤 {displayName} · {username} · {telegramId}\n💠 درگاه: {gateway}\n💰 مبلغ: {amount}\n❗ علت: {cause}\n🔧 کد: {technical}\n🔁 تلاش دوباره: {retry}\n👤 برای مشتری: {impact}\n🔖 کد پیگیری: {reference}\n📦 سفارش: {orderCode}\n👤 نام کاربری سرویس: {serviceUsername}\n🧾 فاکتور درگاه: {providerInvoiceId}\n🕒 {at}',
   'ops.log.error_provision':

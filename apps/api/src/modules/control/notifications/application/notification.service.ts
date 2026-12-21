@@ -29,6 +29,11 @@ import {
   opsLogTypeIsStorm,
   opsLogTypeTopic,
 } from '@nexa/contracts';
+import {
+  FLAPPING_REMINDER_MS,
+  OPS_CONDITION_PAYLOAD_KEY,
+  OPS_HELD_RECOVERY_PAYLOAD_KEY,
+} from './ops-condition.js';
 import type { PermissionGuard } from '../../../platform/access/application/permission-guard.js';
 import type { SessionRepository } from '../../../platform/identity/application/ports.js';
 import {
@@ -137,6 +142,10 @@ export class NotificationService {
       readonly logType?: OpsLogTypeId;
       /** Inline URL buttons under the message; resolved to Web Admin links at send time. */
       readonly buttons?: readonly OpsLogButton[];
+      /** OPS-07: the condition this message is about (`opsConditionOf`). */
+      readonly condition?: string;
+      /** OPS-07: a recovery held for this long, and taken back if the condition returns. */
+      readonly holdMs?: number;
       /**
        * The optional storm roll-up (default OFF, `ops.log.storm_rollup_enabled`): identical
        * errors share a `key`. Over the configured threshold in the window they are merged
@@ -236,7 +245,14 @@ export class NotificationService {
             ? {}
             : { [OPS_LOG_BUTTONS_PAYLOAD_KEY]: input.buttons }),
           ...(input.storm === undefined ? {} : { [OPS_LOG_STORM_PAYLOAD_KEY]: input.storm.key }),
+          ...(input.condition === undefined
+            ? {}
+            : { [OPS_CONDITION_PAYLOAD_KEY]: input.condition }),
+          ...(input.holdMs === undefined ? {} : { [OPS_HELD_RECOVERY_PAYLOAD_KEY]: true }),
         },
+        ...(input.holdMs === undefined
+          ? {}
+          : { notBefore: new Date(now.getTime() + input.holdMs) }),
         templateKey: input.templateKey,
         maxAttempts,
         correlationId: input.correlationId ?? null,
@@ -257,6 +273,17 @@ export class NotificationService {
    * messages of a storm. The roll-up waits for the end of its fixed window to be sent, so it
    * can say how many it stands for; the events themselves stay in the notification centre.
    */
+  /**
+   * OPS-07: whether the return of a flapping condition is ALREADY what the group believes: its
+   * recovery was still held, and is taken back here. The return is then said again only when
+   * nothing about the condition was said for `FLAPPING_REMINDER_MS`.
+   */
+  async absorbsReturn(scope: ScopeContext, condition: string, tx?: unknown): Promise<boolean> {
+    if (!(await this.notifications.withdrawHeldRecovery(scope, condition, tx))) return false;
+    const since = new Date(this.clock.now().getTime() - FLAPPING_REMINDER_MS);
+    return this.notifications.conditionToldSince(scope, condition, since, tx);
+  }
+
   private async stormSuppresses(
     scope: ScopeContext,
     input: {

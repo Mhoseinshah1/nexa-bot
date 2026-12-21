@@ -12,6 +12,7 @@ import {
 } from '@nexa/contracts';
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 import type { NotificationService } from './notification.service.js';
+import { FLAPPING_CONDITION_CODES, opsConditionOf, RECOVERY_CONFIRM_MS } from './ops-condition.js';
 import { cleanMessageOf, operationalEventDetails, technicalOf } from './event-details.js';
 import type { OpsEventPresenter } from './ports.js';
 
@@ -214,7 +215,22 @@ export class NotifyingOperationalEventRecorder implements OperationalEventRecord
     // kept it. That is the failure mode this whole subsystem exists to make
     // hard, written into its own error handling.
     if (this.presenter?.suppresses?.(event) === true) return;
+    // OPS-07: which condition this message is about; a flapping one's recovery is held.
+    const condition = opsConditionOf(event);
+    const flapping = condition !== null && FLAPPING_CONDITION_CODES.has(condition.code);
+    const lane = {
+      ...(condition === null ? {} : { condition: condition.ref }),
+      ...(flapping && condition.recovery ? { holdMs: RECOVERY_CONFIRM_MS } : {}),
+    };
     await this.uow.runNested(scope, tx, async (nested) => {
+      if (
+        flapping &&
+        !condition.recovery &&
+        recorded.reopened &&
+        (await this.notifications.absorbsReturn(scope, condition.ref, nested))
+      ) {
+        return;
+      }
       // No severity threshold (WP-A4): routing decides WHERE, never whether.
       const presented =
         this.presenter === null
@@ -233,6 +249,7 @@ export class NotifyingOperationalEventRecorder implements OperationalEventRecord
             ...(presented.logType === undefined ? {} : { logType: presented.logType }),
             ...(presented.buttons === undefined ? {} : { buttons: presented.buttons }),
             ...(presented.storm === undefined ? {} : { storm: presented.storm }),
+            ...lane,
             ...(event.correlationId ? { correlationId: event.correlationId } : {}),
             opsTopic: opsLogTopicForCode(recorded.code),
           },
@@ -277,6 +294,7 @@ export class NotifyingOperationalEventRecorder implements OperationalEventRecord
             ...(serviceUsername === null ? {} : { serviceUsername }),
           },
           ...(event.correlationId ? { correlationId: event.correlationId } : {}),
+          ...lane,
           opsTopic: opsLogTopicForCode(recorded.code),
         },
         nested,

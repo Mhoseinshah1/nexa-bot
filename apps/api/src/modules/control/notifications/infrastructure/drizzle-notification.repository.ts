@@ -273,6 +273,42 @@ export class DrizzleNotificationRepository implements NotificationRepository {
     return true;
   }
 
+  async withdrawHeldRecovery(
+    scope: ScopeContext,
+    condition: string,
+    tx?: unknown,
+  ): Promise<boolean> {
+    const tenantId = requireTenantId(scope);
+    // Unclaimed only, decided under the row lock: a claim that got there first has moved
+    // `attempt_count`, this DELETE re-reads it, and the recovery stands as told.
+    const withdrawn = await executorOf(this.db, tx).execute(sql`
+      DELETE FROM notifications
+       WHERE tenant_id = ${tenantId}
+         AND status = 'PENDING' AND attempt_count = 0
+         AND payload ->> '__condition' = ${condition}
+         AND payload ->> '__held' = 'true'
+      RETURNING id
+    `);
+    return withdrawn.rows.length > 0;
+  }
+
+  async conditionToldSince(
+    scope: ScopeContext,
+    condition: string,
+    since: Date,
+    tx?: unknown,
+  ): Promise<boolean> {
+    const tenantId = requireTenantId(scope);
+    const found = await executorOf(this.db, tx).execute(sql`
+      SELECT 1 FROM notifications
+       WHERE tenant_id = ${tenantId}
+         AND created_at >= ${since}
+         AND payload ->> '__condition' = ${condition}
+       LIMIT 1
+    `);
+    return found.rows.length > 0;
+  }
+
   async findById(
     scope: ScopeContext,
     id: string,
@@ -429,6 +465,20 @@ export class DrizzleNotificationRepository implements NotificationRepository {
         // directly meant a tenant stopped and restarted a few times could
         // exhaust a message that had never been sent once.
         sql`${spentAttempts} < ${notifications.maxAttempts}`,
+        /*
+         * OPS-07: ONE CONDITION'S MESSAGES LEAVE IN ORDER. A failed send waits out a back-off,
+         * and the recovery queued meanwhile was due at once: the group read "recovered" and,
+         * minutes later, the failure it had recovered from. So a message waits while an older
+         * one about the same condition is unsent. Bounded: the older one is sent, or spends
+         * its allowance and is swept to FAILED, and either ends the wait.
+         */
+        sql`NOT EXISTS (
+          SELECT 1 FROM notifications AS earlier
+           WHERE earlier.tenant_id = ${notifications.tenantId}
+             AND earlier.status = 'PENDING'
+             AND earlier.payload ->> '__condition' = ${notifications.payload} ->> '__condition'
+             AND (earlier.created_at, earlier.id) < (${notifications.createdAt}, ${notifications.id})
+        )`,
       );
 
       /*
