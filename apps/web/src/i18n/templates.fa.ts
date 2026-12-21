@@ -318,7 +318,9 @@ export const PLACEHOLDER_LABELS_FA: Readonly<Record<string, string>> = {
   answer: 'پاسخ',
   // R10 D5: the two numbers of the captcha's sum.
   first: 'عدد اول سؤال',
+  field: 'عنوان فیلد فرم سفارش',
   second: 'عدد دوم سؤال',
+  terms: 'شرایط خرید',
   words: 'عدد به حروف فارسی',
   app: 'نام برنامه (با نماد، اگر تعیین شده باشد)',
   at: 'زمان',
