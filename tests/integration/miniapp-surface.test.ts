@@ -1791,6 +1791,9 @@ describe('the mini-app surface', () => {
       const aliceUserId = 700405;
       const alice = await sessionFor(aliceUserId);
       const bob = await sessionFor(700406);
+      await ctx.container.database.db.execute(
+        sql`UPDATE bot_instances SET status = 'ACTIVE' WHERE id = ${BOT_A2}`,
+      );
       const otherBot = await mint(
         BOT_A2,
         initDataFor({ id: aliceUserId, first_name: 'Synthetic' }, { token: TOKEN_A2 }),

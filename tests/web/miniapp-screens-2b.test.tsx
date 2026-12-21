@@ -289,7 +289,7 @@ describe('a ticket', () => {
   });
 
   it('submits the selected order only on confirmation and reuses the retry key', async () => {
-    routes['GET /ticket-categories'] = () => categories;
+    routes['GET /ticket-categories'] = () => ({ body: { items: [{ id: 'c1', title: 'اتصال' }] } });
     const endpoint = 'POST /digital-orders/ABCD2345/support/tickets';
     routes[endpoint] = () => ({ status: 500, body: {} });
     render(<NewTicket orderCode="ABCD2345" />);
