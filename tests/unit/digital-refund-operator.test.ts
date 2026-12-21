@@ -51,8 +51,9 @@ function fixture() {
   const attemptKey = 'synthetic-internal-reference';
   let rows = new Map<string, { hash: string; result: unknown }>();
   const byTx = new Map<TransactionScope, typeof rows>();
+  const transactionModes: ('READ_COMMITTED' | 'REPEATABLE_READ')[] = [];
   let queue: Promise<unknown> = Promise.resolve();
-  function run<T>(s: ScopeContext, action: (transaction: TransactionScope) => Promise<T>) {
+  function transact<T>(s: ScopeContext, action: (transaction: TransactionScope) => Promise<T>) {
     const current = queue.then(async () => {
       const tx: TransactionScope = { scope: s, tx: {} as TransactionScope['tx'] };
       const staged = new Map(rows);
@@ -68,7 +69,17 @@ function fixture() {
     queue = current.catch(() => undefined);
     return current;
   }
-  const uow = { run, runSnapshot: run, runNested: vi.fn() };
+  const uow = {
+    run<T>(s: ScopeContext, action: (transaction: TransactionScope) => Promise<T>) {
+      transactionModes.push('READ_COMMITTED');
+      return transact(s, action);
+    },
+    runSnapshot<T>(s: ScopeContext, action: (transaction: TransactionScope) => Promise<T>) {
+      transactionModes.push('REPEATABLE_READ');
+      return transact(s, action);
+    },
+    runNested: vi.fn(),
+  };
   const idempotency: IdempotencyStore = {
     async find<T>(s, namespace, key, hash, tx) {
       const row = byTx.get(tx as TransactionScope)?.get(`${JSON.stringify(s)}|${namespace}|${key}`);
@@ -183,6 +194,7 @@ function fixture() {
     onEscalated: vi.fn(),
     onDefinitiveFailure: vi.fn(),
   });
+  const sessions = { isLive: vi.fn(async () => true) };
   const service = new DigitalRefundOperatorService({
     clock,
     uow,
@@ -208,13 +220,15 @@ function fixture() {
       denialEvent: vi.fn(() => ({ code: 'access.permission_denied' })),
     } as never,
     opsLog: { record: vi.fn() } as never,
-    sessions: { isLive: vi.fn(async () => true) } as never,
+    sessions: sessions as never,
     ids: { uuid: vi.fn(() => 'synthetic-generated-id'), callbackRef: vi.fn() },
   });
   return {
     service,
     repository,
     statusReader,
+    sessions,
+    transactionModes,
     audit,
     roles,
     store,
@@ -240,6 +254,21 @@ function fixture() {
 }
 
 describe('digital refund operator commands', () => {
+  it('uses the ordinary scoped transaction and still checks session liveness under its lock', async () => {
+    const f = fixture();
+    const withSession = { ...actor, sessionId: 'concurrently-touched-session' };
+    await expect(f.service.status(scope, withSession, refundId)).resolves.toMatchObject({
+      state: 'COMPLETED',
+    });
+    expect(f.transactionModes).toEqual(['READ_COMMITTED']);
+    expect(f.sessions.isLive).toHaveBeenCalledExactlyOnceWith(
+      scope,
+      withSession.sessionId,
+      now,
+      expect.objectContaining({ scope }),
+    );
+  });
+
   it.each(['digital.refunds.manage', 'digital.reconcile'] as const)(
     'lets %s see a terminal refund and its latest attempt without auditing a denial',
     async (permission) => {

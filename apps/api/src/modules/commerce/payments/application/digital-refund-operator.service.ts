@@ -63,7 +63,9 @@ export class DigitalRefundOperatorService {
     const permission = 'digital.refunds.manage';
     const { guard, statusReader, uow } = this.deps;
     try {
-      return await uow.runSnapshot(scope, async (tx) => {
+      // Session liveness locks the row that ordinary authentication updates.
+      // READ COMMITTED permits concurrent touches; the status is one SELECT.
+      return await uow.run(scope, async (tx) => {
         await assertSessionStillLive(this.deps, scope, actor, tx);
         const held = await guard.permissionsOf(scope, actor, tx);
         // Either operator role needs the attempt fence. Only emit a denial
