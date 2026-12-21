@@ -1173,15 +1173,20 @@ describe('profile metadata, normalised before it is ever stored', () => {
       'bot.reseller_request.status_pending',
       'bot.reseller_request.submitted',
       'bot.reseller_request.summary',
+      // No standing now: no login, no second application, and support is the way on.
+      'bot.reseller_request.suspended',
       'bot.reseller_request.thread_closed',
       'bot.reseller_request.unavailable',
       // PR-4: «ورود به پنل وب» — the button, the one-time link and its URL button, and the two
       // answers when no link is issued. Reviewed: the link message promises ten minutes and
       // one use, which `ResellerWebAccessService.issueLink` / `exchange` enforce.
+      // The active reseller's own page: it welcomes and promises a one-use login, nothing else.
+      'bot.reseller_web.home',
       'bot.reseller_web.link',
       'bot.reseller_web.link_button',
       'bot.reseller_web.link_rate_limited',
       'bot.reseller_web.open_button',
+      'bot.reseller_web.renew_button',
       'bot.reseller_web.unavailable',
       'bot.service.action_in_progress',
       'bot.service.action_not_allowed',

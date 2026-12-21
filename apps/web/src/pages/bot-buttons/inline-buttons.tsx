@@ -239,6 +239,7 @@ export const INLINE_BUTTON_NAME: Readonly<Record<InlineButtonKey, WebKey>> = {
   'reminders.opt_in': 'web.ib_button_reminders_opt_in',
   'reseller_web.open': 'web.ib_button_reseller_web_open',
   'reseller_web.link': 'web.ib_button_reseller_web_link',
+  'reseller_web.renew': 'web.ib_button_reseller_web_renew',
   'reseller_request.start': 'web.ib_button_reseller_request_start',
   'reseller_request.skip': 'web.ib_button_reseller_request_skip',
   'reseller_request.back': 'web.ib_button_reseller_request_back',

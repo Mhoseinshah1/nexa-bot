@@ -235,6 +235,7 @@ export const WEB_FA_BOT_2 = {
   'web.ib_button_reminders_opt_out': 'قطع یادآوری انقضا و حجم',
   'web.ib_button_reminders_opt_in': 'فعال‌سازی یادآوری انقضا و حجم',
   'web.ib_button_reseller_web_open': 'ورود نماینده به پنل وب',
+  'web.ib_button_reseller_web_renew': 'لینک ورود تازه به پنل نماینده',
   'web.ib_button_reseller_web_link': 'بازکردن لینک ورود پنل نماینده',
   'web.ib_button_reseller_request_start': 'شروع درخواست نمایندگی',
   'web.ib_button_reseller_request_skip': 'رد کردن سؤال اختیاری',

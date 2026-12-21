@@ -623,7 +623,10 @@ export interface BotRuntimeDeps {
    * PR-4: the reseller web panel's way in («ورود به پنل وب»). Absent, the button is never
    * drawn and a tap answers that the panel is not available.
    */
-  readonly resellerWeb?: Pick<ResellerWebAccessService, 'offered' | 'issueLink'>;
+  readonly resellerWeb?: Pick<
+    ResellerWebAccessService,
+    'offered' | 'isActiveReseller' | 'issueLink'
+  >;
   /** PR-2: the reseller request. Absent, the main-menu button answers «not available». */
   readonly resellerRequests?: ResellerRequestService;
   /** WP-A7: the customer's support tickets. Absent, the desk is not offered. */

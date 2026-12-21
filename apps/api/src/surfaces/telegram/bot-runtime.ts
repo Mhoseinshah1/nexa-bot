@@ -1934,7 +1934,14 @@ export class BotRuntime {
     }
     // PR-4: «ورود به پنل وب» — a fresh one-time link to the reseller web panel.
     if (command.intent === 'RESELLER_WEB_LINK') {
-      return resellerWebFlow.issueLink(this, scope, actor, customer, input.botInstanceId);
+      return resellerWebFlow.issueLink(
+        this,
+        scope,
+        actor,
+        customer,
+        input.botInstanceId,
+        input.update,
+      );
     }
     if (command.intent === 'GIFT_CARD') {
       return topupFlow.giftCardBegin(

@@ -57,6 +57,8 @@ const ALLOWED_KEYBOARD_BUILDERS: Readonly<Record<string, string>> = {
     "the mini app's receipt image, uploaded for its file_id and deleted (no keyboard)",
   'modules/control/notifications/infrastructure/telegram-transport.ts':
     'operations-group log lines (operator-facing, URL buttons in a forum topic)',
+  'surfaces/telegram/runtime/reseller-web-flow.ts':
+    'READS whether the tapped message is the panel’s own; it sends through the shared sender',
   'modules/control/ops-group/infrastructure/telegram-ops-group.ts':
     'the operations group test message (no keyboard)',
 };

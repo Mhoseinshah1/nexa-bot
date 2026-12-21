@@ -1974,6 +1974,9 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
     '📋 خلاصهٔ درخواست شما\n\n{answers}\n\nاگر درست است «ارسال» را بزنید، وگرنه «ویرایش».',
   'bot.reseller_request.submitted':
     '{icon:success} درخواست شما ثبت شد.\nشمارهٔ درخواست: {number}\nنتیجه و هر پیام مدیریت همین‌جا برایتان فرستاده می‌شود.',
+  'bot.reseller_web.home':
+    '👨‍💻 پنل نمایندگی\n\nخوش آمدید. نمایندگی شما فعال است.\nخرید برای مشتریان، سرویس‌ها و گزارش فروش در پنل وب است.\n\nبرای ورود دکمهٔ زیر را بزنید. لینک ورود فقط برای شما ساخته می‌شود و یک بار باز می‌شود.',
+  'bot.reseller_web.renew_button': '🔄 ساخت لینک تازه',
   'bot.reseller_web.open_button': '🌐 ورود به پنل وب',
   'bot.reseller_web.link':
     '🔐 لینک ورود به پنل نماینده آماده است.\n\nاین لینک فقط یک بار باز می‌شود و تا {minutes} دقیقه معتبر است. آن را برای کسی نفرستید.',
@@ -1986,7 +1989,10 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
   'bot.reseller_web.daily_sales': '📊 گزارش فروش {date}\n\nتعداد فروش: {count}\nمجموع: {amount}',
   'bot.reseller_web.new_device':
     '🔔 ورود تازه به پنل نماینده از یک دستگاه یا مرورگر جدید انجام شد.\nاگر این ورود کار شما نبود، از بخش «امنیت» پنل یا با پشتیبانی همهٔ ورودها را ببندید.',
-  'bot.reseller_request.already_reseller': 'شما هم‌اکنون نماینده هستید و نیازی به درخواست نیست.',
+  'bot.reseller_request.already_reseller':
+    '👨‍💻 پنل نمایندگی\n\nنمایندگی شما فعال است و قیمت نمایندگی هنگام خرید سرویس اعمال می‌شود.\nورود به پنل وب در حال حاضر باز نیست.',
+  'bot.reseller_request.suspended':
+    'نمایندگی شما در حال حاضر فعال نیست و ورود به پنل ممکن نیست.\nبرای پیگیری به پشتیبانی پیام دهید. نیازی به درخواست تازه نیست.',
   'bot.reseller_request.status_pending':
     '{icon:time} درخواست نمایندگی شما (شمارهٔ {number}) در انتظار بررسی است.',
   'bot.reseller_request.status_conversing':
