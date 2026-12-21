@@ -151,6 +151,8 @@ async function confirmFixture(world: World) {
     command,
     formId,
     syntheticContact,
+    category,
+    product,
     variant,
   };
 }
@@ -347,13 +349,30 @@ describe('digital order confirmation on isolated RLS-bound PostgreSQL', () => {
   }, 30_000);
 
   it('settles an authenticated fixed-Stars attempt exactly once after checkout is turned off', async () => {
-    const { actor, container, db, owner, scope, stockId, tenantId, command } =
-      await confirmFixture(world);
+    const {
+      actor,
+      container,
+      db,
+      owner,
+      scope,
+      stockId,
+      tenantId,
+      command,
+      category,
+      product,
+      variant,
+    } = await confirmFixture(world);
     const flag = await container.featureFlagResolver.resolve(
       owner.scope,
       VIRTUAL_SERVICES_FLAG.key,
     );
     expect(flag.enabled).toBe(false);
+    const reader = container.miniAppDigitalReader;
+    await expect(reader.catalog(scope, { kind: 'category' })).resolves.toEqual({
+      enabled: false,
+      items: [],
+      next: null,
+    });
     await expect(
       container.digitalOrderConfirm.confirm(scope, actor, owner.customerId, command),
     ).rejects.toMatchObject({ kind: 'CONFLICT' });
@@ -377,6 +396,23 @@ describe('digital order confirmation on isolated RLS-bound PostgreSQL', () => {
       });
     }
     await setCheckout(true);
+    const categories = await reader.catalog(scope, { kind: 'category' });
+    expect(categories.enabled).toBe(true);
+    expect(categories.items).toContainEqual({ id: category, title: 'دسته آزمایشی', price: null });
+    const products = await reader.catalog(scope, { kind: 'product', parentId: category });
+    expect(products.items).toContainEqual({ id: product, title: 'محصول آزمایشی', price: null });
+    const variants = await reader.catalog(scope, { kind: 'variant', parentId: product });
+    expect(variants.items).toContainEqual({
+      id: variant,
+      title: 'گونه آزمایشی',
+      price: { amountMinor: '1000', currency: 'IRT' },
+    });
+    // The catalog projects only public values and cannot use a category in another tenant.
+    expect(Object.keys(variants.items[0] ?? {}).sort()).toEqual(['id', 'price', 'title']);
+    const otherScope = world.tenants.HOSTED_2.scope;
+    expect(
+      (await reader.catalog(otherScope, { kind: 'product', parentId: category })).items,
+    ).toEqual([]);
     await db.execute(sql`
       insert into wallet_entries (id, tenant_id, customer_id, direction, reason, amount,
         currency, reference)
@@ -616,6 +652,47 @@ describe('digital order confirmation on isolated RLS-bound PostgreSQL', () => {
     const allocationId = entitlement?.['allocation_id'];
     if (typeof allocationId !== 'string')
       throw new Error('Missing delivered synthetic allocation.');
+    expect(await reader.catalog(scope, { kind: 'category' })).toEqual({
+      enabled: false,
+      items: [],
+      next: null,
+    });
+    const orders = await reader.orders(scope, owner.customerId);
+    expect(orders.items).toContainEqual(
+      expect.objectContaining({ id: confirmed.orderId, state: 'PAID' }),
+    );
+    const detail = await reader.order(scope, owner.customerId, confirmed.orderId);
+    expect(detail).toMatchObject({
+      id: confirmed.orderId,
+      state: 'PAID',
+      fulfillment: 'DELIVERED',
+      allocations: [allocationId],
+      nextAllocation: null,
+    });
+    expect(Object.keys(detail ?? {}).sort()).toEqual([
+      'allocations',
+      'createdAt',
+      'fulfillment',
+      'id',
+      'nextAllocation',
+      'orderCode',
+      'product',
+      'quantity',
+      'state',
+      'total',
+      'variant',
+    ]);
+    await expect(reader.order(scope, randomUUID(), confirmed.orderId)).resolves.toBeNull();
+    await expect(
+      reader.order(
+        { ...scope, botInstanceId: randomUUID() as BotInstanceId },
+        owner.customerId,
+        confirmed.orderId,
+      ),
+    ).resolves.toBeNull();
+    await expect(
+      reader.order(world.tenants.HOSTED_2.scope, owner.customerId, confirmed.orderId),
+    ).resolves.toBeNull();
     const customer = await container.customers.get(scope, owner.ownerActor, owner.customerId);
     const revealContext = {
       scope,

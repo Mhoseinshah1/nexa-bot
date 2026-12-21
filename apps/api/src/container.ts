@@ -637,6 +637,7 @@ import {
 } from '@nexa/contracts';
 import { DigitalOrderConfirmService } from './modules/commerce/digital-orders/application/digital-order-confirm.service.js';
 import { DrizzleDigitalOrderConfirmRepository } from './modules/commerce/digital-orders/infrastructure/drizzle-digital-order-confirm.repository.js';
+import { DrizzleMiniAppDigitalReader } from './modules/commerce/digital-orders/infrastructure/drizzle-miniapp-digital-reader.js';
 import { DrizzleDigitalOrderStock } from './modules/commerce/digital-order-stock/stock.repository.js';
 import { DigitalFulfillmentService } from './modules/commerce/digital-fulfillment/application/digital-fulfillment.service.js';
 import { DrizzleDigitalFulfillmentRepository } from './modules/commerce/digital-fulfillment/infrastructure/drizzle-digital-fulfillment.repository.js';
@@ -1827,6 +1828,7 @@ export interface Container {
   readonly paymentGateways: PaymentGatewayService;
   readonly digitalPayments: DigitalPaymentsService;
   readonly digitalOrderConfirm: DigitalOrderConfirmService;
+  readonly miniAppDigitalReader: DrizzleMiniAppDigitalReader;
   readonly digitalOrderCancellation: DigitalOrderCancellationService;
   readonly tetraPay: TetraPayService;
   /**
@@ -11402,6 +11404,7 @@ export function createContainer(
     paymentGateways: paymentGatewayService,
     digitalPayments,
     digitalOrderConfirm,
+    miniAppDigitalReader: new DrizzleMiniAppDigitalReader(uow, clock, digitalCheckoutEnabled),
     digitalOrderCancellation,
     tetraPay,
     refunds: refundService,

@@ -11,6 +11,7 @@ import { t } from './i18n/t.js';
 import { Gate } from './screens/gate.js';
 import { Home } from './screens/home.js';
 import { Store } from './screens/store.js';
+import { DigitalCatalog, DigitalOrderDetail, DigitalOrders } from './screens/digital-store.js';
 import { Services } from './screens/services.js';
 import { Checkout } from './screens/checkout.js';
 import { CardPay } from './screens/card-pay.js';
@@ -35,6 +36,9 @@ import { Message, TabBar } from './ui.js';
 export type Route =
   | { readonly name: 'home' }
   | { readonly name: 'store' }
+  | { readonly name: 'digital-catalog'; readonly category?: string; readonly product?: string }
+  | { readonly name: 'digital-orders' }
+  | { readonly name: 'digital-order'; readonly orderId: string }
   | { readonly name: 'services' }
   | { readonly name: 'checkout'; readonly orderId: string }
   | { readonly name: 'card'; readonly instruction: MiniAppCardInstruction }
@@ -196,6 +200,11 @@ export function App() {
           {tab !== null && <NotificationBell />}
           {route.name === 'home' && <Home />}
           {route.name === 'store' && <Store />}
+          {route.name === 'digital-catalog' && (
+            <DigitalCatalog category={route.category ?? null} product={route.product ?? null} />
+          )}
+          {route.name === 'digital-orders' && <DigitalOrders />}
+          {route.name === 'digital-order' && <DigitalOrderDetail orderId={route.orderId} />}
           {route.name === 'services' && <Services />}
           {route.name === 'checkout' && <Checkout orderId={route.orderId} />}
           {route.name === 'card' && <CardPay instruction={route.instruction} />}
