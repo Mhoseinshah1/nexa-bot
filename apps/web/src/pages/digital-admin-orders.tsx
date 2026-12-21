@@ -4,17 +4,8 @@ import type { DigitalAdminOrderRow, SalesChannel } from '@nexa/contracts';
 import { fetchDigitalAdminOrder, fetchDigitalAdminOrders } from '../api/client';
 import { formatTimestamp } from '../format';
 import { t, type WebKey } from '../i18n/web.fa';
-import { useLinkHandler } from '../router';
-import {
-  Button,
-  Card,
-  Empty,
-  Ltr,
-  Num,
-  PageHead,
-  PermissionDeniedState,
-  StateSwitch,
-} from '../ui/kit';
+import { Button, Card, Empty, Num, PageHead, PermissionDeniedState, StateSwitch } from '../ui/kit';
+import { CodeText, RecordLink } from '../ui/record-ref';
 import { STATE_LABELS } from './orders';
 
 export const DIGITAL_ADMIN_ORDERS_PATH = '/virtual-services/orders';
@@ -38,7 +29,6 @@ export function DigitalAdminOrdersPage({ denied }: { denied: boolean }) {
     queryFn: () => fetchDigitalAdminOrders(cursor),
     enabled: !denied,
   });
-  const followLink = useLinkHandler();
   if (denied) return <PermissionDeniedState />;
 
   const items = page.data?.items;
@@ -66,9 +56,12 @@ export function DigitalAdminOrdersPage({ denied }: { denied: boolean }) {
                 {items.map((order) => (
                   <tr key={order.id}>
                     <td>
-                      <a href={`${DIGITAL_ADMIN_ORDERS_PATH}/${order.id}`} onClick={followLink}>
-                        <Ltr>{order.code ?? order.id}</Ltr>
-                      </a>
+                      <RecordLink
+                        href={`${DIGITAL_ADMIN_ORDERS_PATH}/${encodeURIComponent(order.id)}`}
+                        id={order.id}
+                        code={order.code}
+                        copy={false}
+                      />
                     </td>
                     <td>{t(STATE_LABELS[order.state])}</td>
                     <td>{t(fulfillmentLabel(order.fulfillment))}</td>
@@ -115,7 +108,7 @@ export function DigitalAdminOrderDetailPage({ denied, id }: { denied: boolean; i
               <dl>
                 <dt>{t('web.digital_order_reference')}</dt>
                 <dd>
-                  <Ltr>{data.order.code ?? data.order.id}</Ltr>
+                  <CodeText code={data.order.code} />
                 </dd>
                 <dt>{t('web.status')}</dt>
                 <dd>{t(STATE_LABELS[data.order.state])}</dd>
