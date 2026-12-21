@@ -6,6 +6,7 @@ import { REFUND_STATES, refundStateSchema } from './refunds.js';
 import { DEFAULT_DIGITAL_SUPPORT_MODE, digitalSupportModeSchema } from './virtual-services.js';
 
 export const MINIAPP_DIGITAL_ORDER_SUPPORT_ROUTE = '/digital-orders/:orderCode/support';
+export const MINIAPP_DIGITAL_ORDER_TICKET_ROUTE = '/digital-orders/:orderCode/support/tickets';
 export const DIGITAL_SUPPORT_POLICY_SETTING_KEY = 'support.digital.policy';
 
 export const DIGITAL_SUPPORT_TOPICS = [
@@ -43,6 +44,7 @@ export const digitalSupportOrderFactsSchema = z.strictObject({
   variantTitle: z.string(),
   region: z.string().nullable(),
   quantity: z.number().int().positive(),
+  warrantyDays: z.number().int().positive().optional(),
   orderState: orderStateSchema,
   paymentStates: z.array(paymentStateSchema).max(PAYMENT_STATES.length),
   fulfillmentState: z.enum(['DELIVERED', 'REFUND_REQUESTED']).nullable(),
