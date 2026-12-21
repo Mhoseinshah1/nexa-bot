@@ -993,6 +993,20 @@ write_deploy_env() {
   local file="${NEXA_CONFIG_DIR}/deploy.env"
   nexa_step "recording the deployment settings"
   umask 077
+  # F-02: the operator's own memory limits survive a rerun of the installer, which rewrites
+  # this file whole, and a fresh install may be given them in its environment
+  # (`NEXA_OVERRIDE_MEM_ASSISTANT=512m ./install.sh ...`). The environment wins.
+  local key kept overrides=""
+  for key in NEXA_OVERRIDE_MEM_PROVISIONER NEXA_OVERRIDE_MEM_ASSISTANT \
+    NEXA_OVERRIDE_BACKUP_VERIFY_MEMORY NEXA_PILOT_ASSISTANT_MEMORY; do
+    kept="${!key:-}"
+    [ -n "$kept" ] || kept="$(nexa_env_value "$file" "$key" 2>/dev/null || true)"
+    [ -n "$kept" ] || continue
+    nexa_memory_size_mb "$kept" >/dev/null ||
+      nexa_die "${key}=${kept} is not a memory size; write it as 512m or 1g. Nothing was recorded."
+    overrides="${overrides}${key}=${kept}
+"
+  done
   # No secrets here. That is not because `docker compose config` would hide
   # them — it reads every env_file itself and prints their contents too — but
   # because this file is interpolated into the compose file, and a value that
@@ -1014,6 +1028,7 @@ write_deploy_env() {
     # so the first `botctl update` compares a real generation rather than the
     # `unset` default, which would recreate the edge for no reason.
     printf 'NEXA_EDGE_CONFIG=%s\n' "$(nexa_edge_config_fingerprint)"
+    printf '%s' "$overrides"
   } >"$file"
   chmod 0600 "$file"
   nexa_ok "deployment settings recorded"
