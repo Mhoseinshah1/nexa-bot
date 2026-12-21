@@ -313,30 +313,25 @@ export class DrizzleReferralCommissionRepository implements ReferralCommissionRe
     tx: unknown,
   ): Promise<boolean> {
     const tenantId = requireTenantId(scope);
-    const rows = await exec(this.db, tx)
-      .insert(orderReferralCommissions)
-      .values({
-        id: input.id,
-        tenantId,
-        orderId: input.orderId,
-        referralId: input.referralId,
-        referrerId: input.referrerId,
-        refereeId: input.refereeId,
-        scope: input.scope,
-        percent: input.percent,
-        basisAmount: input.basis.amountMinor,
-        notifyOnEarn: input.notifyOnEarn === true,
-        amount: input.amount.amountMinor,
-        currency: input.amount.currency,
-        state: 'PENDING',
-        createdAt: input.now,
-        updatedAt: input.now,
-      })
-      .onConflictDoNothing({
-        target: [orderReferralCommissions.tenantId, orderReferralCommissions.orderId],
-      })
-      .returning({ id: orderReferralCommissions.id });
-    return rows.length === 1;
+    const now = input.now.toISOString();
+    // Only the persisted VPN purchase can support the shared referral policy. The
+    // composite order foreign key alone would also accept a digital order.
+    const result = await exec(this.db, tx).execute(sql`
+      INSERT INTO ${orderReferralCommissions} (
+        id, tenant_id, order_id, referral_id, referrer_id, referee_id, scope, percent,
+        basis_amount, notify_on_earn, amount, currency, state, created_at, updated_at
+      )
+      SELECT ${input.id}, ${orders.tenantId}, ${orders.id}, ${input.referralId},
+        ${input.referrerId}, ${orders.customerId}, ${input.scope}, ${input.percent},
+        ${input.basis.amountMinor}, ${input.notifyOnEarn === true}, ${input.amount.amountMinor},
+        ${input.amount.currency}, 'PENDING', ${now}, ${now}
+      FROM ${orders}
+      WHERE ${orders.tenantId} = ${tenantId} AND ${orders.id} = ${input.orderId}
+        AND ${orders.customerId} = ${input.refereeId} AND ${orders.businessDomain} = 'VPN'
+      ON CONFLICT (tenant_id, order_id) DO NOTHING
+      RETURNING id
+    `);
+    return result.rows.length === 1;
   }
 
   async findByOrder(
@@ -454,6 +449,7 @@ export class DrizzleReferralCommissionRepository implements ReferralCommissionRe
         and(
           eq(orders.tenantId, orderReferralCommissions.tenantId),
           eq(orders.id, orderReferralCommissions.orderId),
+          eq(orders.businessDomain, 'VPN'),
         ),
       )
       .innerJoin(
