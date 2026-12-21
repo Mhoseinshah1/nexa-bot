@@ -3,6 +3,7 @@ import { orderStateSchema } from './commerce.js';
 import { PAYMENT_STATES, paymentStateSchema } from './payment.js';
 import { publicCodeSchema } from './public-code.js';
 import { REFUND_STATES, refundStateSchema } from './refunds.js';
+import { DEFAULT_DIGITAL_SUPPORT_MODE, digitalSupportModeSchema } from './virtual-services.js';
 
 export const MINIAPP_DIGITAL_ORDER_SUPPORT_ROUTE = '/digital-orders/:orderCode/support';
 export const DIGITAL_SUPPORT_POLICY_SETTING_KEY = 'support.digital.policy';
@@ -22,15 +23,18 @@ export const DIGITAL_SUPPORT_TOPICS = [
   'refundQuestions',
 ] as const;
 
-export const digitalSupportModeSchema = z.enum(['DISABLED', 'HUMAN_HANDOFF_ONLY']);
+export const digitalSupportPolicyModeSchema = digitalSupportModeSchema.extract([
+  'DISABLED',
+  'HUMAN_HANDOFF_ONLY',
+]);
 export const digitalSupportPolicySchema = z.strictObject({
-  mode: digitalSupportModeSchema,
+  mode: digitalSupportPolicyModeSchema,
   topics: z.record(z.enum(DIGITAL_SUPPORT_TOPICS), z.boolean()),
 });
 export type DigitalSupportPolicy = z.infer<typeof digitalSupportPolicySchema>;
 
 export const DEFAULT_DIGITAL_SUPPORT_POLICY = digitalSupportPolicySchema.parse({
-  mode: 'HUMAN_HANDOFF_ONLY',
+  mode: DEFAULT_DIGITAL_SUPPORT_MODE,
   topics: Object.fromEntries(DIGITAL_SUPPORT_TOPICS.map((topic) => [topic, false])),
 });
 

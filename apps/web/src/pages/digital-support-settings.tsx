@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   DIGITAL_SUPPORT_POLICY_SETTING_KEY,
   DIGITAL_SUPPORT_TOPICS,
-  digitalSupportModeSchema,
+  digitalSupportPolicyModeSchema,
   digitalSupportPolicySchema,
   type DigitalSupportPolicy,
   type ResolvedSettingResponse,
@@ -138,11 +138,11 @@ function PolicyForm({
             onChange={(event) =>
               change({
                 ...value,
-                mode: digitalSupportModeSchema.parse(event.target.value),
+                mode: digitalSupportPolicyModeSchema.parse(event.target.value),
               })
             }
           >
-            {digitalSupportModeSchema.options.map((mode) => (
+            {digitalSupportPolicyModeSchema.options.map((mode) => (
               <option key={mode} value={mode}>
                 {t(modeLabels[mode])}
               </option>
