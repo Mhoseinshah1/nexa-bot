@@ -900,10 +900,26 @@ export const reportFinancialResponseSchema = z.object({
 });
 export type ReportFinancialResponse = z.infer<typeof reportFinancialResponseSchema>;
 
+/** Settled digital sales and completed refunds for the selected period, split by currency. */
+export const reportDigitalFinancialResponseSchema = z.object({
+  period: reportPeriodSchema,
+  totals: z.array(
+    z.object({
+      currency: z.enum(CURRENCY_CODES),
+      orders: count,
+      sales: minorString,
+      refundCount: count,
+      refunds: minorString,
+    }),
+  ),
+});
+export type ReportDigitalFinancialResponse = z.infer<typeof reportDigitalFinancialResponseSchema>;
+
 // --- Routes ---------------------------------------------------------------------
 
 export const REPORT_ROUTES = {
   financial: '/reports/financial',
+  digitalFinancial: '/reports/digital-financial',
   summary: '/reports/summary',
   trend: '/reports/trend',
   products: '/reports/products',
