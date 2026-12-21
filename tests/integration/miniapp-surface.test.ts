@@ -1814,14 +1814,14 @@ describe('the mini-app surface', () => {
       const db = ctx.container.database.db;
       const orderCode = await db.transaction(async (tx) => {
         await tx.execute(sql`
-          INSERT INTO dp_categories (tenant_id, id, title_fa)
-          VALUES (${tenantId}, ${categoryId}, 'Synthetic')`);
+          INSERT INTO dp_categories (tenant_id, id, title_fa, created_at)
+          VALUES (${tenantId}, ${categoryId}, 'Synthetic', now())`);
         await tx.execute(sql`
-          INSERT INTO dp_products (tenant_id, id, category_id, title_fa)
-          VALUES (${tenantId}, ${productId}, ${categoryId}, 'Synthetic')`);
+          INSERT INTO dp_products (tenant_id, id, category_id, title_fa, created_at)
+          VALUES (${tenantId}, ${productId}, ${categoryId}, 'Synthetic', now())`);
         await tx.execute(sql`
-          INSERT INTO dp_variants (tenant_id, id, product_id, title_fa, price_amount, currency, fulfillment_plan)
-          VALUES (${tenantId}, ${variantId}, ${productId}, 'Synthetic', 100, 'IRT', ${fulfillment}::jsonb)`);
+          INSERT INTO dp_variants (tenant_id, id, product_id, title_fa, price_amount, currency, fulfillment_plan, created_at)
+          VALUES (${tenantId}, ${variantId}, ${productId}, 'Synthetic', 100, 'IRT', ${fulfillment}::jsonb, now())`);
         const inserted = await tx.execute<{ code: string }>(sql`
           INSERT INTO orders (id, tenant_id, customer_id, purpose, business_domain,
             state, confirmed_at, settled_at, line_title, line_unit_price_amount, line_quantity,
@@ -1832,10 +1832,10 @@ describe('the mini-app surface', () => {
         await tx.execute(sql`
           INSERT INTO dp_order_lines (tenant_id, id, order_id, variant_id, variant_revision, product_title,
             variant_title, quantity, unit_price_amount, currency, policy, fulfillment_plan,
-            terms_text_hash, bot_instance_id, sales_channel)
+            terms_text_hash, bot_instance_id, sales_channel, created_at)
           VALUES (${tenantId}, ${randomUUID()}, ${orderId}, ${variantId}, 1, 'Synthetic product',
             'Synthetic variant', 1, 100, 'IRT', '{"warrantyDays":14}', ${fulfillment}::jsonb,
-            repeat('a',64), ${BOT_A1}, 'TELEGRAM_MINIAPP')`);
+            repeat('a',64), ${BOT_A1}, 'TELEGRAM_MINIAPP', now())`);
         return inserted.rows[0]?.code;
       });
       if (orderCode === undefined) throw new Error('Missing synthetic order code.');
