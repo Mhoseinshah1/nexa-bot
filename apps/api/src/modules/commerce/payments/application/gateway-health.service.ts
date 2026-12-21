@@ -14,6 +14,10 @@ import {
   type PaymentOpsQueueCounts,
   type TenantContext,
   type TimePeriod,
+  type TonPaysV2CallbackHealth,
+  type TonPaysV2CallbackTraffic,
+  type TonPaysV2ResponseTime,
+  type TonPaysV2StatusCounts,
 } from '@nexa/contracts';
 import type { PermissionGuard } from '../../../platform/access/application/permission-guard.js';
 import {
@@ -36,9 +40,8 @@ import type {
  * set-at times and last check, the gateway invoices, the call budget, the operational
  * conditions, the audit log and the Payment Operations Center's queues. Nothing here calls a
  * provider (the operator's credential check is `PaymentGatewayService.checkCredential`,
- * unchanged), nothing writes, and nothing is estimated: no availability percentage, no
- * latency (a create's elapsed time is logged, never stored), and a route with no record says
- * so rather than reading as healthy.
+ * unchanged). All operations here are reads. Response timings come from observed TonPays V2
+ * HTTP responses. Routes without recorded activity are shown as such.
  */
 
 /** What the record holds about one route, beyond the route row and its readiness. */
@@ -72,6 +75,14 @@ export interface GatewayHealthReader {
     scope: TenantContext,
     window: TimePeriod | null,
   ): Promise<ReadonlyMap<PaymentGatewayProvider, GatewayRecordedFacts>>;
+  tonPaysV2CallbackHealth?(
+    scope: TenantContext,
+    window: TimePeriod | null,
+  ): Promise<TonPaysV2CallbackHealth>;
+  tonPaysV2StatusCounts?(
+    scope: TenantContext,
+    window: TimePeriod | null,
+  ): Promise<TonPaysV2StatusCounts>;
 }
 
 /** The routes and their readiness, from the route service — the same reads it enables by. */
@@ -89,6 +100,8 @@ export interface GatewayRouteSource {
 }
 
 export interface GatewayHealthServiceDeps {
+  readonly tonPaysV2Traffic?: (scope: TenantContext) => Promise<TonPaysV2CallbackTraffic | null>;
+  readonly tonPaysV2ResponseTime?: (scope: TenantContext) => Promise<TonPaysV2ResponseTime | null>;
   readonly guard: PermissionGuard;
   readonly routes: GatewayRouteSource;
   readonly reader: GatewayHealthReader;
@@ -110,6 +123,10 @@ export interface GatewayHealthEntry {
   /** Null when withheld (no `payments.view`). */
   readonly queues: PaymentOpsQueueCounts | null;
   readonly signals: readonly GatewayHealthSignal[];
+  readonly tonPaysV2Callbacks?: TonPaysV2CallbackHealth;
+  readonly tonPaysV2Traffic?: TonPaysV2CallbackTraffic;
+  readonly tonPaysV2StatusCounts?: TonPaysV2StatusCounts;
+  readonly tonPaysV2ResponseTime?: TonPaysV2ResponseTime;
 }
 
 export interface GatewayHealthReport {
@@ -274,7 +291,24 @@ export class GatewayHealthService {
     const held = await this.deps.guard.permissionsOf(scope, actor);
     const mayPayments = held.has(PAYMENT_VIEW_PERMISSION);
     const window = await this.deps.operations.windowFor(scope, input);
-    const gateways = await this.assemble(scope, window, mayPayments);
+    const [entries, callbacks, traffic, statusCounts, responseTime] = await Promise.all([
+      this.assemble(scope, window, mayPayments),
+      this.deps.reader.tonPaysV2CallbackHealth?.(scope, window),
+      this.deps.tonPaysV2Traffic?.(scope),
+      mayPayments ? this.deps.reader.tonPaysV2StatusCounts?.(scope, window) : undefined,
+      this.deps.tonPaysV2ResponseTime?.(scope),
+    ]);
+    const gateways = entries.map((entry) =>
+      entry.provider === 'TONPAYS_V2'
+        ? {
+            ...entry,
+            ...(callbacks === undefined ? {} : { tonPaysV2Callbacks: callbacks }),
+            ...(traffic == null ? {} : { tonPaysV2Traffic: traffic }),
+            ...(statusCounts === undefined ? {} : { tonPaysV2StatusCounts: statusCounts }),
+            ...(responseTime == null ? {} : { tonPaysV2ResponseTime: responseTime }),
+          }
+        : entry,
+    );
     return { window, gateways, withheld: mayPayments ? [] : ['PAYMENTS'] };
   }
 

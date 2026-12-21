@@ -6,6 +6,8 @@ import type {
   PaymentGatewayStatus,
   TenantContext,
   TonPaysPaymentLink,
+  TonPaysV2Mode,
+  TonPaysV2Source,
   UserId,
 } from '@nexa/contracts';
 
@@ -79,6 +81,10 @@ export interface PaymentGatewayRecord {
    * every other route.
    */
   readonly tonpaysPaymentLink?: TonPaysPaymentLink;
+  readonly tonpaysV2Mode?: TonPaysV2Mode;
+  readonly tonpaysV2Source?: TonPaysV2Source;
+  readonly tonpaysV2WebOrigin?: string | null;
+  readonly tonpaysV2ReturnUrl?: string | null;
   /**
    * Round 6 item 6: until when the PROVIDER's own daily limit hides this route (TetraPay), or
    * null. Not `status`: the operator's switch is untouched, and the route returns by itself
@@ -220,6 +226,9 @@ export interface PaymentGatewayRepository {
     baseUrl: string,
     tx: unknown,
   ): Promise<number>;
+
+  /** Existing V2 attempts and unsettled overpayments that still need this merchant key. */
+  hasTonPaysV2Obligation?(scope: TenantContext, accountId: string, tx: unknown): Promise<boolean>;
 }
 
 /**

@@ -80,7 +80,7 @@ describe('the policy values', () => {
     expect(latePolicyPolls(null)).toBe(false);
   });
 
-  it('keep each route’s old default meaning: TonPays routes WALLET, the newer ones REVIEW', () => {
+  it('preserves the legacy TonPays WALLET defaults and uses REVIEW for TonPays V2', () => {
     const defaults = Object.fromEntries(
       SETTINGS.filter(
         (d) => d.key.startsWith('payments.late_credit.') && d.key.endsWith('_enabled'),
@@ -89,6 +89,7 @@ describe('the policy values', () => {
     expect(defaults).toEqual({
       'payments.late_credit.tonpays_enabled': 'WALLET',
       'payments.late_credit.tonpays_telegram_enabled': 'WALLET',
+      'payments.late_credit.tonpays_v2_enabled': 'REVIEW',
       'payments.late_credit.tetrapay_enabled': 'REVIEW',
       'payments.late_credit.rialit_enabled': 'REVIEW',
       'payments.late_credit.custom_enabled': 'REVIEW',

@@ -2,6 +2,7 @@ import { is } from 'drizzle-orm';
 import { getTableConfig, PgTable } from 'drizzle-orm/pg-core';
 import { describe, expect, it } from 'vitest';
 import * as schema from '../../apps/api/src/infrastructure/persistence/schema';
+import { ONLINE_INDEXES } from '../../apps/api/src/infrastructure/persistence/online-indexes';
 import {
   GLOBAL_UNIQUE_KEYS,
   INSTALLATION_TABLES,
@@ -189,7 +190,15 @@ describe('the tenant archive inventory', () => {
 
   it('lists every unique key of a TENANT table that does not include tenant_id', () => {
     const listed = new Set(GLOBAL_UNIQUE_KEYS.map((key) => key.index));
-    const found = globalKeys(tables);
+    const tonPaysV2OrderKey = ONLINE_INDEXES.find(
+      (key) => key.name === 'gateway_invoices_tonpays_v2_order_id_key',
+    );
+    expect(tonPaysV2OrderKey).toMatchObject({
+      unique: true,
+      definition:
+        'ON "gateway_invoices" USING btree ("provider_order_id") WHERE provider = \'TONPAYS_V2\'',
+    });
+    const found = [...globalKeys(tables), tonPaysV2OrderKey!.name];
     expect(found.filter((key) => !listed.has(key)).sort()).toEqual([]);
     expect([...listed].filter((key) => !found.includes(key)).sort()).toEqual([]);
     // Falsified: a new global key on a TENANT table is not on the list.

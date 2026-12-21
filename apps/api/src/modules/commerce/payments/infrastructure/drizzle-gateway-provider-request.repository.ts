@@ -58,6 +58,9 @@ function recordOf(row: RequestRow): GatewayProviderRequestRecord {
     requestedAt: row.requestedAt,
     sentAt: row.sentAt,
     decidedAt: row.decidedAt,
+    ...(row.state === 'RATE_LIMITED' && row.claimedUntil !== null
+      ? { retryNotBefore: row.claimedUntil }
+      : {}),
     errorCode: row.errorCode,
     refundCardMasked: row.refundCardMasked,
     requestedByNexa:
@@ -190,6 +193,24 @@ export class DrizzleGatewayProviderRequestRepository implements GatewayProviderR
     tx?: unknown,
   ): Promise<GatewayProviderRequestRecord | null> {
     const tenantId = requireTenantId(scope);
+    // A prior unresolved or applied V2 registration always fences a new send, including
+    // when two replicas recorded requests in the same millisecond.
+    const refundFence =
+      kind === 'REFUND'
+        ? [
+            desc(sql<number>`CASE
+      WHEN EXISTS (
+        SELECT 1 FROM ${gatewayInvoices}
+        WHERE ${gatewayInvoices.tenantId} = ${tenantId}
+          AND ${gatewayInvoices.paymentId} = ${paymentId}
+          AND ${gatewayInvoices.provider} = 'TONPAYS_V2'
+      ) THEN CASE
+        WHEN ${gatewayProviderRequests.state} IN ('UNKNOWN', 'APPLIED') THEN 2
+        WHEN ${gatewayProviderRequests.state} IN ('REQUESTED', 'SENT') THEN 1
+        ELSE 0
+      END ELSE 0 END`),
+          ]
+        : [];
     const [row] = await this.exec(tx)
       .select()
       .from(gatewayProviderRequests)
@@ -200,7 +221,11 @@ export class DrizzleGatewayProviderRequestRepository implements GatewayProviderR
           eq(gatewayProviderRequests.kind, kind),
         ),
       )
-      .orderBy(desc(gatewayProviderRequests.requestedAt), desc(gatewayProviderRequests.id))
+      .orderBy(
+        ...refundFence,
+        desc(gatewayProviderRequests.requestedAt),
+        desc(gatewayProviderRequests.id),
+      )
       .limit(1);
     return row === undefined ? null : recordOf(row);
   }
@@ -312,6 +337,7 @@ export class DrizzleGatewayProviderRequestRepository implements GatewayProviderR
     errorCode: string | null,
     now: Date,
     tx: unknown,
+    options?: { readonly retryNotBefore: Date },
   ): Promise<boolean> {
     const tenantId = requireTenantId(scope);
     const rows = await this.exec(tx)
@@ -320,7 +346,7 @@ export class DrizzleGatewayProviderRequestRepository implements GatewayProviderR
         state: to,
         decidedAt: now,
         errorCode,
-        claimedUntil: null,
+        claimedUntil: to === 'RATE_LIMITED' ? (options?.retryNotBefore ?? null) : null,
         refundCardCiphertext: null,
         refundCardKeyId: null,
       })

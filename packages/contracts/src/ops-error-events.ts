@@ -425,6 +425,7 @@ export function unreadableSecretKindOf(purpose: SecretPurpose): UnreadableSecret
       return 'PANEL_CREDENTIALS';
     case 'payment_gateway.api_key':
     case 'payment_gateway.webhook_secret':
+    case 'payment_gateway.tonpays_v2_previous_webhook_secret':
     case 'payment_gateway.verify_key':
     case 'payment_gateway.refund_card':
       return 'GATEWAY_KEYS';
@@ -513,6 +514,7 @@ export const OPS_ERROR_EVENTS: readonly OpsErrorEventDefinition[] = [
   failure('payments.gateway_misconfigured', 'PAYMENTS', 'CONDITION'),
   recovery('payments.gateway_configured', 'PAYMENTS', 'payments.gateway_misconfigured'),
   failure('payments.gateway_late_completion', 'PAYMENTS', 'PER_SUBJECT'),
+  failure('payments.tonpays_v2_late_approval_unverified', 'PAYMENTS', 'PER_SUBJECT'),
   failure('payments.gateway_identity_mismatch', 'PAYMENTS', 'PER_SUBJECT'),
   failure('payments.gateway_charge_unmatched', 'PAYMENTS', 'PER_SUBJECT'),
   // R12 F1 item 6: Telegram refunded a Stars charge outside Nexa; the operator follows it up.

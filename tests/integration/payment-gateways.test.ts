@@ -187,6 +187,7 @@ describe('payment routes', () => {
       'TETRAPAY',
       'TONPAYS',
       'TONPAYS_TELEGRAM',
+      'TONPAYS_V2',
     ]);
     // NOWPayments needs a key and an IPN secret: seeded DISABLED like TonPays.
     expect(gateways.find((gateway) => gateway.provider === 'NOWPAYMENTS')?.status).toBe('DISABLED');
@@ -206,6 +207,11 @@ describe('payment routes', () => {
     expect(gateways.find((gateway) => gateway.provider === 'TONPAYS_TELEGRAM')?.status).toBe(
       'DISABLED',
     );
+    expect(gateways.find((gateway) => gateway.provider === 'TONPAYS_V2')).toMatchObject({
+      status: 'DISABLED',
+      tonpaysV2Mode: 'HOSTED',
+      tonpaysV2Source: 'TELEGRAM',
+    });
     // Package A: a route priced by an operator's rate is seeded DISABLED, with no rate.
     const stars = gateways.find((gateway) => gateway.provider === 'TELEGRAM_STARS');
     expect(stars?.status).toBe('DISABLED');
@@ -229,11 +235,30 @@ describe('payment routes', () => {
     ).rejects.toMatchObject({ code: COMMERCE_ERROR_CODES.COMMERCE_REQUEST_INVALID });
   });
 
+  it('replaces a V2 API key with no previous obligation and keeps the legacy routes untouched', async () => {
+    const service = ctx.container.paymentGateways;
+    await service.setCredential(tenantA, ownerA, {
+      idempotencyKey: 'gw-v2-initial-key',
+      provider: 'TONPAYS_V2',
+      apiKey: 'tpk_fixture_original',
+    });
+    const replaced = await service.setCredential(tenantA, ownerA, {
+      idempotencyKey: 'gw-v2-replace-key',
+      provider: 'TONPAYS_V2',
+      apiKey: 'tpk_fixture_replacement',
+    });
+    expect(replaced).toMatchObject({ provider: 'TONPAYS_V2', status: 'DISABLED' });
+    const records = await ctx.container.database.db.execute(sql`
+      SELECT provider FROM payment_gateway_credentials
+      WHERE tenant_id = ${tenantA.tenantId} AND provider IN ('TONPAYS', 'TONPAYS_TELEGRAM', 'TONPAYS_V2')
+      ORDER BY provider
+    `);
+    expect(records.rows).toEqual([{ provider: 'TONPAYS_V2' }]);
+  });
+
   it('lets a view-only role read and refuses its writes at the guard', async () => {
     const { gateways } = await ctx.container.paymentGateways.list(tenantA, viewerA);
-    // The whole roster: TonPays (WP11A), Telegram Stars (Package A), TonPays Telegram,
-    // NOWPayments, CentralPay, TetraPay, Rialit and the custom gateway.
-    expect(gateways).toHaveLength(9);
+    expect(gateways).toHaveLength(PAYMENT_GATEWAY_PROVIDERS.length);
 
     const refused = await ctx.container.paymentGateways
       .setStatus(tenantA, viewerA, {

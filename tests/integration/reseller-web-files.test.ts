@@ -21,7 +21,13 @@ import {
 } from '@nexa/contracts';
 import type { ApiApp } from '../../apps/api/src/bootstrap';
 import { seed } from '../../apps/api/src/infrastructure/persistence/seed';
-import { productCategories } from '../../apps/api/src/infrastructure/persistence/schema';
+import {
+  gatewayInvoices,
+  paymentGatewayCredentials,
+  paymentGateways,
+  payments,
+  productCategories,
+} from '../../apps/api/src/infrastructure/persistence/schema';
 import { DrizzleProductRepository } from '../../apps/api/src/modules/commerce/catalog/infrastructure/drizzle-product.repository';
 import { DrizzleServiceRepository } from '../../apps/api/src/modules/commerce/provisioning/infrastructure/drizzle-service.repository';
 import type { ServiceRecord } from '../../apps/api/src/modules/commerce/provisioning/application/ports';
@@ -604,6 +610,103 @@ describe('the reseller web panel — services and connection files (PR-4)', () =
     expect(codeOf(peek)).toBe('reseller_web.not_found');
     const missing = await call(cookie, 'GET', `/payments/${randomUUID()}`);
     expect(missing.statusCode).toBe(404);
+  });
+
+  it('projects only the reseller’s Hosted TonPays V2 attempt, privately and without card actions', async () => {
+    const now = api.container.clock.now();
+    const accountId = randomUUID();
+    await db()
+      .insert(paymentGateways)
+      .values({
+        tenantId: tenantA.tenantId,
+        provider: 'TONPAYS_V2',
+        status: 'DISABLED',
+      })
+      .onConflictDoNothing();
+    await db().insert(paymentGatewayCredentials).values({
+      id: accountId,
+      tenantId: tenantA.tenantId,
+      provider: 'TONPAYS_V2',
+      apiKeyCiphertext: 'unused-fixture-ciphertext',
+      apiKeyKeyId: 'unused-fixture-key-id',
+      apiKeySetAt: now,
+    });
+
+    const hosted = api.container.ids.uuid();
+    const custom = api.container.ids.uuid();
+    const webUrl = 'https://pay.tonpays.org/i/TP-RW-HOSTED';
+    const telegramUrl = 'https://t.me/TonPaysInvoiceApp?start=TP-RW-HOSTED';
+    const modes = [
+      { id: hosted, suffix: '1', mode: { mode: 'hosted', returnUrl: null } },
+      {
+        id: custom,
+        suffix: '2',
+        mode: {
+          mode: 'custom',
+          source: 'web',
+          webOrigin: 'https://store.example.test',
+          returnUrl: null,
+        },
+      },
+    ] as const;
+    for (const { id, suffix, mode } of modes) {
+      await db()
+        .insert(payments)
+        .values({
+          id,
+          tenantId: tenantA.tenantId,
+          customerId: reseller,
+          method: 'GATEWAY',
+          gatewayProvider: 'TONPAYS_V2',
+          amount: 250000n,
+          currency: 'IRT',
+          reference: `reseller-v2-fixture-${suffix}`,
+          expiresAt: new Date(now.getTime() + 60_000),
+        });
+      await db()
+        .insert(gatewayInvoices)
+        .values({
+          paymentId: id,
+          tenantId: tenantA.tenantId,
+          provider: 'TONPAYS_V2',
+          providerOrderId: `NX1234567890abcdef1${suffix}`,
+          providerInvoiceId: `TP-RW-${suffix}`,
+          providerUserId: '1234567890',
+          creationState: 'CREATED',
+          createdInvoiceAt: now,
+          invoiceUrl: telegramUrl,
+          webInvoiceUrl: webUrl,
+          providerStatus: 'pending',
+          sentAmount: 2500000n,
+          finalAmount: 2509251n,
+          providerUnit: 'IRR',
+          conversionPolicy: 'SAME_UNIT',
+          tonPaysV2AccountId: accountId,
+          tonPaysV2Mode: mode,
+        });
+    }
+
+    const cookie = await signedIn();
+    const read = await call(cookie, 'GET', `/payments/${hosted}`);
+    expect(read.statusCode, read.body).toBe(200);
+    expect(read.headers['cache-control']).toBe('no-store, private');
+    const hostedView = miniAppPaymentStatusSchema.parse(read.json());
+    expect(hostedView.gateway).toMatchObject({ provider: 'TONPAYS_V2', payUrl: null });
+    expect(hostedView.tonPaysV2).toMatchObject({
+      kind: 'HOSTED',
+      webUrl,
+      telegramUrl,
+      finalAmountRial: '2509251',
+    });
+    expect(hostedView.tonPaysV2).not.toHaveProperty('actions');
+
+    const unsupported = await call(cookie, 'GET', `/payments/${custom}`);
+    expect(unsupported.statusCode, unsupported.body).toBe(200);
+    expect(miniAppPaymentStatusSchema.parse(unsupported.json()).tonPaysV2).toBeUndefined();
+    expect(unsupported.body).not.toContain('pay.tonpays.org');
+    const foreign = await call(await signedIn(other), 'GET', `/payments/${hosted}`);
+    expect(foreign.statusCode).toBe(404);
+    expect(foreign.body).not.toContain('2509251');
   });
 
   it('the price list shows list price, the reseller’s price and the discount, by category', async () => {

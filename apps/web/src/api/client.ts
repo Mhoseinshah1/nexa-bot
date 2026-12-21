@@ -650,6 +650,7 @@ import {
   type PaymentGatewayListResponse,
   type PaymentGatewayResponse,
   type SetPaymentGatewayStatusRequest,
+  type UpdatePaymentGatewayRequest,
   REFUND_ROUTES,
   refundListResponseSchema,
   refundResponseSchema,
@@ -2691,22 +2692,9 @@ export function fetchPaymentGateways(): Promise<PaymentGatewayListResponse> {
  * It cannot switch a route on or off. That is the call below, so that "I changed the
  * limits" and "I stopped accepting this route" are two different audit rows.
  */
-export function updatePaymentGateway(input: {
-  provider: string;
-  idempotencyKey: string;
-  displayName: string | null;
-  instructions: string | null;
-  minAmountMinor: string;
-  maxAmountMinor: string;
-  eligibility: {
-    activateAfterPayments: number;
-    deactivateAfterPayments: number;
-    activateAfterAccountDays: number;
-  };
-  sortOrder: number;
-  /** The top-up gift, 0–100 (D5). Required by the route, like every field of this form. */
-  topupCashbackPercent: number;
-}): Promise<PaymentGatewayResponse> {
+export function updatePaymentGateway(
+  input: UpdatePaymentGatewayRequest & { readonly provider: string },
+): Promise<PaymentGatewayResponse> {
   const { provider, ...body } = input;
   return post(PAYMENT_GATEWAY_ROUTES.update(provider), body, paymentGatewayResponseSchema);
 }

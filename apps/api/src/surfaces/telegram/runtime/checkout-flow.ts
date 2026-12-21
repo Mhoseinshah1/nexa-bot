@@ -253,7 +253,7 @@ export async function orderRouteButtons(
   orderId: string,
   amount: Money,
 ): Promise<readonly CustomerButton[]> {
-  const routes = await rt.deps.checkout.orderRoutes(scope, customerId, amount);
+  const routes = await rt.deps.checkout.orderRoutes(scope, customerId, amount, 'TELEGRAM');
   return routes.map((route) =>
     routeButton(
       route.name,
@@ -459,6 +459,18 @@ export async function gatewayCheck(
   customer: CustomerRecord,
 ): Promise<PendingReply> {
   const view = await rt.deps.gateway.attemptFor(scope, customer.id, paymentId);
+  if (
+    view?.invoice.provider === 'TONPAYS_V2' &&
+    view.invoice.botInstanceId !== null &&
+    view.invoice.botInstanceId !== scope.botInstanceId
+  ) {
+    return {
+      key: 'bot.payment.gateway_closed',
+      values: {},
+      buttons: [mainMenuButton()],
+      orderId: null,
+    };
+  }
   if (view === null) {
     /*
      * R12 F3 (lead review): «🧾 مشاهدهٔ فاکتور باز» also names a card-to-card transfer (the
@@ -495,6 +507,18 @@ export async function gatewayAttemptReply(
   orderId: string | null,
   scope: TenantContext,
 ): Promise<PendingReply> {
+  if (
+    attempt.invoice.provider === 'TONPAYS_V2' &&
+    attempt.invoice.botInstanceId !== null &&
+    attempt.invoice.botInstanceId !== scope.botInstanceId
+  ) {
+    return {
+      key: 'bot.payment.gateway_closed',
+      values: {},
+      buttons: [mainMenuButton()],
+      orderId: null,
+    };
+  }
   const facts = await rt.deps.gateway.cardFactsFor(scope, attempt.invoice);
   const screen = gatewayAttemptScreen(attempt, orderId, rt.deps.clock.now(), facts);
   const editOnly =

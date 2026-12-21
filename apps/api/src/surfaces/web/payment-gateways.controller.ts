@@ -149,6 +149,10 @@ export class PaymentGatewaysController {
       allowWalletTopup: input.allowWalletTopup,
       requiresVerifiedPhone: input.requiresVerifiedPhone,
       tonpaysPaymentLink: input.tonpaysPaymentLink,
+      tonpaysV2Mode: input.tonpaysV2Mode,
+      tonpaysV2Source: input.tonpaysV2Source,
+      tonpaysV2WebOrigin: input.tonpaysV2WebOrigin,
+      tonpaysV2ReturnUrl: input.tonpaysV2ReturnUrl,
     });
     const gateway = await this.container.paymentGateways.configure(scope, actor, {
       idempotencyKey: input.idempotencyKey,
@@ -442,6 +446,14 @@ function toView(
     allowWalletTopup: gateway.allowWalletTopup,
     requiresVerifiedPhone: gateway.requiresVerifiedPhone ?? false,
     tonpaysPaymentLink: gateway.tonpaysPaymentLink ?? DEFAULT_TONPAYS_PAYMENT_LINK,
+    ...(gateway.provider === 'TONPAYS_V2'
+      ? {
+          tonpaysV2Mode: gateway.tonpaysV2Mode,
+          tonpaysV2Source: gateway.tonpaysV2Source,
+          tonpaysV2WebOrigin: gateway.tonpaysV2WebOrigin,
+          tonpaysV2ReturnUrl: gateway.tonpaysV2ReturnUrl,
+        }
+      : {}),
     credential: {
       required: PAYMENT_GATEWAY_DESCRIPTORS[gateway.provider].requiresCredentials,
       setAt: facts.credentialSetAt?.toISOString() ?? null,
@@ -511,6 +523,16 @@ export function toHealthView(entry: GatewayHealthEntry): GatewayHealthResponse['
       r.callBudget === null
         ? null
         : { windowStartedAt: r.callBudget.windowStartedAt.toISOString(), used: r.callBudget.used },
+    ...(entry.tonPaysV2Callbacks === undefined
+      ? {}
+      : { tonPaysV2Callbacks: entry.tonPaysV2Callbacks }),
+    ...(entry.tonPaysV2Traffic === undefined ? {} : { tonPaysV2Traffic: entry.tonPaysV2Traffic }),
+    ...(entry.tonPaysV2StatusCounts === undefined
+      ? {}
+      : { tonPaysV2StatusCounts: entry.tonPaysV2StatusCounts }),
+    ...(entry.tonPaysV2ResponseTime === undefined
+      ? {}
+      : { tonPaysV2ResponseTime: entry.tonPaysV2ResponseTime }),
     openConditions: r.openConditions.map((condition) => ({
       code: condition.code,
       severity: condition.severity,

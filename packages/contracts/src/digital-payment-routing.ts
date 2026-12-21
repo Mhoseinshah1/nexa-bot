@@ -111,6 +111,7 @@ export const DIGITAL_ADAPTER_CAPABILITIES: Readonly<
   TONPAYS: reviewCapability,
   TELEGRAM_STARS: { supportsDigitalPurchase: true, latePaymentPolicy: 'NATIVE_REFUND' },
   TONPAYS_TELEGRAM: reviewCapability,
+  TONPAYS_V2: { supportsDigitalPurchase: false, latePaymentPolicy: 'REVIEW' },
   NOWPAYMENTS: reviewCapability,
   CENTRALPAY: reviewCapability,
   TETRAPAY: reviewCapability,

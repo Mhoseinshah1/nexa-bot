@@ -7,6 +7,7 @@ import {
   type Money,
   type PaymentGatewayProvider,
   type PaymentPurpose,
+  type SourceSurface,
   type TenantContext,
   type UserId,
 } from '@nexa/contracts';
@@ -233,6 +234,7 @@ export class CheckoutService {
     scope: TenantContext,
     customerId: UserId,
     total: Money,
+    surface?: SourceSurface,
   ): Promise<readonly CheckoutRoute[]> {
     if (total.amountMinor === 0n) return [];
     const routes = await this.visibleOrderRoutes(scope, customerId, total);
@@ -240,6 +242,12 @@ export class CheckoutService {
     const offered: CheckoutRoute[] = [];
     let manualDrawn = false;
     for (const route of routes) {
+      if (
+        route.requiredSurface !== undefined &&
+        surface !== undefined &&
+        route.requiredSurface !== surface
+      )
+        continue;
       if (route.descriptor.settlesVia === 'GATEWAY') {
         offered.push({
           provider: route.provider,
@@ -298,9 +306,16 @@ export class CheckoutService {
   async topupRoutes(
     scope: TenantContext,
     routes: readonly TopupRoute[],
+    surface?: SourceSurface,
   ): Promise<readonly CheckoutRoute[]> {
     const offered: CheckoutRoute[] = [];
     for (const route of routes) {
+      if (
+        route.requiredSurface !== undefined &&
+        surface !== undefined &&
+        route.requiredSurface !== surface
+      )
+        continue;
       offered.push({
         provider: route.provider,
         kind: route.descriptor.settlesVia === 'GATEWAY' ? 'GATEWAY' : 'CARD_TO_CARD',
@@ -362,6 +377,7 @@ export class CheckoutService {
     customerId: UserId,
     total: Money,
     provider: PaymentGatewayProvider | null,
+    surface?: SourceSurface,
   ): Promise<PaymentGatewayProvider | null> {
     if (total.amountMinor === 0n) return null;
     const routes =
@@ -371,6 +387,9 @@ export class CheckoutService {
     const route = routes.find(
       (candidate) =>
         candidate.descriptor.settlesVia === 'GATEWAY' &&
+        (candidate.requiredSurface === undefined ||
+          surface === undefined ||
+          candidate.requiredSurface === surface) &&
         (provider === null || candidate.provider === provider),
     );
     if (route?.amountRestriction !== undefined) {
@@ -394,7 +413,13 @@ export class CheckoutService {
     /** The route the customer chose, or null for "the first one offered" (the bot's `g:`). */
     provider: PaymentGatewayProvider | null,
   ): Promise<GatewayPayment> {
-    const route = await this.gatewayRouteFor(scope, customerId, order.totals.total, provider);
+    const route = await this.gatewayRouteFor(
+      scope,
+      customerId,
+      order.totals.total,
+      provider,
+      actor.surface,
+    );
     if (route === null) return { outcome: 'NOT_OFFERED' };
     /*
      * NEXA v095 PR-4 C: the route's verified-phone rule, BEFORE a draft is confirmed — a

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { screen } from '@testing-library/react';
+import { fireEvent, screen, within } from '@testing-library/react';
 import { PaymentDetailPage } from '../../apps/web/src/pages/payments';
 import { formatMoneyText } from '../../apps/web/src/format';
 import { t } from '../../apps/web/src/i18n/web.fa';
@@ -160,6 +160,70 @@ describe('the payment’s money on the Web Admin', () => {
     // The rate is grouped like every other figure, exactly, with no trailing zeros.
     expect(screen.getByText('103,500')).toBeTruthy();
     expect(document.body.textContent).not.toContain('103500.0000');
+  });
+
+  it('shows TonPays V2 figures in provider rials and keeps its overpayment refund separate', async () => {
+    stubApi(
+      routes({
+        gatewayProvider: 'TONPAYS_V2',
+        gatewayInvoice: {
+          provider: 'TONPAYS_V2',
+          providerOrderId: 'v2-order',
+          providerInvoiceId: 'v2-invoice',
+          creationState: 'CREATED',
+          creationErrorCode: null,
+          providerStatus: 'need_action_more',
+          providerPaid: null,
+          lastInquiryAt: null,
+          lastInquiryErrorCode: null,
+          webhookStatusHint: null,
+          lastWebhookAt: null,
+          webhookCount: 0,
+          providerUnit: 'IRR',
+          sentAmount: '2500000',
+          conversionRateMinor: null,
+          providerChargeId: null,
+          requestAmount: '2500000',
+          finalAmount: '2509250',
+          creditAmount: null,
+          outcome: null,
+          lateCompletionObservedAt: null,
+          createdAt: '2026-10-07T08:00:00.000Z',
+          tonPaysV2: {
+            currency: 'IRR',
+            requestAmount: '2500000',
+            finalAmount: '2509250',
+            paidAmount: '2512250',
+            remainingAmount: '-3000',
+            payerFee: '0',
+            merchantFee: null,
+            uniqueAmountAdjustment: '9250',
+            overpaymentAmount: '3000',
+            refundStatus: 'processing',
+            creationAttempts: 1,
+            creationRetryAt: null,
+            inquiryAttempts: 3,
+            nextInquiryAt: null,
+          },
+        },
+      }),
+    );
+    renderPage(page());
+    const summary = await screen.findByText(t('web.payment_tonpays_v2_provider_facts'));
+    fireEvent.click(summary);
+    const details = summary.closest('details');
+    if (details === null) throw new Error('Expected the TonPays V2 details disclosure');
+    const diagnostics = within(details);
+    expect(diagnostics.getByText(t('web.payment_tonpays_v2_refund_processing'))).toBeTruthy();
+    expect(diagnostics.getByText(t('web.payment_tonpays_v2_unique_adjustment'))).toBeTruthy();
+    expect(diagnostics.getByText('—')).toBeTruthy();
+    expect(
+      diagnostics.getByTitle(formatMoneyText({ amountMinor: '2512250', currency: 'IRR' })),
+    ).toBeTruthy();
+    expect(
+      diagnostics.queryByTitle(formatMoneyText({ amountMinor: '2512250', currency: 'IRT' })),
+    ).toBeNull();
+    expect(await screen.findByText(t('web.refund_refusal_channel_unsupported'))).toBeTruthy();
   });
 
   it('says why a payment cannot be refunded, by the server’s reason, and offers nothing', async () => {

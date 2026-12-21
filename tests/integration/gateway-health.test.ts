@@ -129,7 +129,7 @@ describe('gateway health', () => {
 
   /** A gateway payment with its invoice, as the lane writes them. */
   async function attempt(options: {
-    provider: 'TONPAYS' | 'CENTRALPAY';
+    provider: 'TONPAYS' | 'CENTRALPAY' | 'TONPAYS_V2';
     scope?: TenantContext;
     state?: 'PENDING' | 'UNKNOWN';
     createdAt?: Date;
@@ -143,7 +143,7 @@ describe('gateway health', () => {
       (id, tenant_id, customer_id, method, state, amount, currency, reference, expires_at,
        gateway_provider, created_at, updated_at)
       VALUES (${id}, ${scope.tenantId}, ${scope === tenantB ? customerB : customerA}, 'GATEWAY',
-              ${options.state ?? 'PENDING'}, 250000, 'IRT', ${`gh-${String(seq)}`},
+              ${options.state ?? 'PENDING'}, 250000, ${options.provider === 'TONPAYS_V2' ? 'IRR' : 'IRT'}, ${`gh-${String(seq)}`},
               ${new Date(createdAt.getTime() + 70 * 60_000)}, ${options.provider}, ${createdAt}, ${createdAt})`);
     const row: Record<string, unknown> = {
       payment_id: id,
@@ -349,6 +349,108 @@ describe('gateway health', () => {
     expect((await reader.facts(tenantA, null)).get('TONPAYS')?.attemptsInWindow).toBe(4);
   });
 
+  it('counts unique TonPays V2 callbacks and grouped invoice and payout statuses per tenant and window', async () => {
+    const start = new Date('2026-09-01T00:00:00Z');
+    const end = new Date('2026-09-02T00:00:00Z');
+    const last = new Date(end.getTime() - 1);
+    const accountA = ctx.container.ids.uuid();
+    const accountB = ctx.container.ids.uuid();
+    await exec(sql`
+      INSERT INTO payment_gateway_credentials
+        (id, tenant_id, provider, api_key_ciphertext, api_key_key_id, api_key_set_at)
+      VALUES (${accountA}, ${tenantA.tenantId}, 'TONPAYS_V2', 'fixture', 'fixture', ${start}),
+             (${accountB}, ${tenantB.tenantId}, 'TONPAYS_V2', 'fixture', 'fixture', ${start})
+    `);
+    const insert = async (
+      scope: TenantContext,
+      accountId: string,
+      at: Date,
+      state: 'QUEUED' | 'REVIEW',
+    ) => {
+      const delivery = key();
+      await exec(sql`
+        INSERT INTO tonpays_v2_callback_inbox
+          (tenant_id, provider_account_id, delivery_id, event, invoice_id, order_id, payer,
+           currency, request_amount, final_amount, paid_amount, payer_fee_amount, merchant_fee_amount,
+           provider_created_at, provider_updated_at, evidence_digest, received_at, next_attempt_at,
+           review_at, review_reason)
+        VALUES (${scope.tenantId}, ${accountId}, ${delivery}, 'invoice.approved', ${delivery},
+                ${delivery}, 'fixture_payer', 'IRR', 100000, 100000, 100000, 0, 0,
+                ${at}, ${at}, ${'a'.repeat(64)}, ${at}, ${at},
+                ${state === 'REVIEW' ? at : null}, ${state === 'REVIEW' ? 'IDENTITY_MISMATCH' : null})
+      `);
+    };
+    await insert(tenantA, accountA, start, 'QUEUED');
+    await insert(tenantA, accountA, last, 'REVIEW');
+    await insert(tenantA, accountA, end, 'QUEUED');
+    await insert(tenantB, accountB, start, 'QUEUED');
+
+    async function invoiceFor(
+      scope: TenantContext,
+      accountId: string,
+      createdAt: Date,
+      status: string | null,
+    ) {
+      return attempt({
+        provider: 'TONPAYS_V2',
+        scope,
+        createdAt,
+        invoice: {
+          provider_unit: 'IRR',
+          conversion_policy: 'SAME_UNIT',
+          provider_order_id: `NX${seq.toString(16).padStart(18, '0')}`,
+          provider_user_id: String(4_000_000_000 + seq),
+          tonpays_v2_account_id: accountId,
+          tonpays_v2_mode: JSON.stringify({ mode: 'hosted' }),
+          provider_status: status,
+        },
+      });
+    }
+    const paid = await invoiceFor(tenantA, accountA, start, 'approved');
+    await invoiceFor(tenantA, accountA, last, null);
+    await invoiceFor(tenantA, accountA, last, 'unexpected-provider-value');
+    const outsideWindow = await invoiceFor(tenantA, accountA, end, 'approved');
+    const otherPaid = await invoiceFor(tenantB, accountB, start, 'approved');
+    await exec(sql`
+      INSERT INTO tonpays_v2_refund_reconciliations
+        (tenant_id, payment_id, provider_account_id, invoice_id, amount, currency, created_at)
+      SELECT tenant_id, payment_id, tonpays_v2_account_id, provider_invoice_id, 1000, 'IRR', created_at
+        FROM gateway_invoices WHERE payment_id IN (${paid}, ${otherPaid}, ${outsideWindow})
+    `);
+    await exec(sql`
+      UPDATE tonpays_v2_refund_reconciliations
+         SET status = 'paid', provider_status = 'paid', provider_updated_at = ${start}, provider_public_id = 1
+       WHERE payment_id = ${otherPaid}
+    `);
+
+    const reader = new DrizzleGatewayHealthReader(ctx.applicationDatabase.db);
+    expect(await reader.tonPaysV2StatusCounts(tenantA, { start, end })).toEqual({
+      invoices: [
+        { status: 'approved', count: 1 },
+        { status: 'unobserved', count: 2 },
+      ],
+      payouts: [{ status: 'unknown', count: 1 }],
+    });
+    expect(await reader.tonPaysV2StatusCounts(tenantB, { start, end })).toEqual({
+      invoices: [{ status: 'approved', count: 1 }],
+      payouts: [{ status: 'paid', count: 1 }],
+    });
+    expect(await reader.tonPaysV2CallbackHealth(tenantA, { start, end })).toEqual({
+      authenticatedUnique: 2,
+      awaitingInquiry: 1,
+      needsReview: 1,
+      lastAcceptedAt: last.toISOString(),
+    });
+    expect(await reader.tonPaysV2CallbackHealth(tenantB, { start, end })).toMatchObject({
+      authenticatedUnique: 1,
+      awaitingInquiry: 1,
+      needsReview: 0,
+    });
+    expect(toHealthView(await entryOf('TONPAYS_V2')).tonPaysV2Callbacks).toMatchObject({
+      authenticatedUnique: 3,
+    });
+  });
+
   it('raises a typed signal for each open gateway condition, and drops it when the condition recovers', async () => {
     await openCondition(tenantA, 'payments.gateway_misconfigured', 'TONPAYS');
     await openCondition(tenantA, 'payments.gateway_webhook_unverified', 'NOWPAYMENTS');
@@ -526,6 +628,11 @@ describe('gateway health', () => {
     expect(tonpays?.queues).toBeNull();
     expect(tonpays?.recorded.lastReconciliation).toBeNull();
     expect(tonpays?.signals.map((s) => s.kind)).not.toContain('PAYMENTS_UNKNOWN');
+    expect((await entryOf('TONPAYS_V2', operator)).tonPaysV2StatusCounts).toBeUndefined();
+    expect((await entryOf('TONPAYS_V2')).tonPaysV2StatusCounts).toEqual({
+      invoices: [],
+      payouts: [],
+    });
     expect((await report()).withheld).toEqual([]);
   });
 });

@@ -28,17 +28,21 @@ describe('digital route policy', () => {
     (method) => {
       for (const channel of SALES_CHANNELS) {
         const expectedEligibility = method === 'TELEGRAM_STARS' && channel !== 'EXTERNAL_WEB';
+        const expectedSupported = method !== 'TONPAYS_V2';
+        const capabilityBlockers = expectedSupported ? [] : ['NOT_SUPPORTED'];
+        const channelBlockers = expectedEligibility ? [] : ['CHANNEL_POLICY'];
         expect(evaluateDigitalRoute(method, enabled, channel)).toMatchObject({
-          supported: true,
+          supported: expectedSupported,
           enabled: true,
           eligible: expectedEligibility,
-          blockers: expectedEligibility ? [] : ['CHANNEL_POLICY'],
+          blockers: [...capabilityBlockers, ...channelBlockers],
           latePaymentPolicy: method === 'TELEGRAM_STARS' ? 'NATIVE_REFUND' : 'REVIEW',
         });
         expect(evaluateDigitalRoute(method, null, channel)).toMatchObject({
-          eligible: false,
+          supported: expectedSupported,
           enabled: false,
-          blockers: expect.arrayContaining(['DOMAIN_DISABLED']),
+          eligible: false,
+          blockers: [...capabilityBlockers, 'DOMAIN_DISABLED', ...channelBlockers],
         });
       }
     },

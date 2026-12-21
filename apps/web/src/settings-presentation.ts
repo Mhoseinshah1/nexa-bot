@@ -134,6 +134,7 @@ export const SETTINGS_MANAGED_ELSEWHERE: readonly SettingKey[] = [
   // that gateway's own page («پرداخت دیرهنگام»), beside the route they govern.
   LATE_CREDIT_SETTING_KEYS.TONPAYS,
   LATE_CREDIT_SETTING_KEYS.TONPAYS_TELEGRAM,
+  LATE_CREDIT_SETTING_KEYS.TONPAYS_V2,
   LATE_CREDIT_SETTING_KEYS.TETRAPAY,
   LATE_CREDIT_SETTING_KEYS.RIALIT,
   LATE_CREDIT_SETTING_KEYS.CUSTOM,
@@ -323,6 +324,12 @@ export const SETTING_PRESENTATION: Readonly<Record<SettingKey, SettingPresentati
   },
   [LATE_CREDIT_SETTING_KEYS.TONPAYS_TELEGRAM]: {
     title: 'web.late_credit_switch_tonpays_telegram',
+    description: 'web.late_credit_switch_hint',
+    group: 'sales',
+    control: { kind: 'select', options: options(LATE_PAYMENT_POLICY_LABELS) },
+  },
+  [LATE_CREDIT_SETTING_KEYS.TONPAYS_V2]: {
+    title: 'web.late_credit_switch_tonpays_v2',
     description: 'web.late_credit_switch_hint',
     group: 'sales',
     control: { kind: 'select', options: options(LATE_PAYMENT_POLICY_LABELS) },

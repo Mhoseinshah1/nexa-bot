@@ -1,3 +1,4 @@
+import { isTonPaysV2ApiKey, isTonPaysV2SigningSecret } from '../domain/tonpays-v2.js';
 import {
   COMMERCE_ERROR_CODES,
   CUSTOM_GATEWAY_IP_ALLOWLIST_MAX,
@@ -31,6 +32,8 @@ import {
   type UnitOfWork,
   type UserId,
   DEFAULT_TONPAYS_PAYMENT_LINK,
+  DEFAULT_TONPAYS_V2_MODE,
+  DEFAULT_TONPAYS_V2_SOURCE,
   isSettingKey,
   parseUnitRatio,
   takesFixedRate,
@@ -119,6 +122,7 @@ export interface PaymentGatewayServiceDeps {
   readonly credentials: Pick<
     GatewayCredentialStore,
     | 'setAt'
+    | 'lockTonPaysV2Account'
     | 'replace'
     | 'read'
     | 'webhookSecretSetAt'
@@ -145,6 +149,7 @@ export interface PaymentGatewayServiceDeps {
   readonly callbackUrlFor: (
     scope: TenantContext,
     provider: PaymentGatewayProvider,
+    tx?: TransactionScope,
   ) => Promise<string | null>;
   /**
    * Spec §8: whether the central exchange rate (`central_fx`) is switched on, read when a
@@ -264,6 +269,7 @@ export interface OfferedRoute {
   readonly topupCashbackPercent: number;
   readonly descriptor: PaymentGatewayDescriptor;
   readonly gateway: PaymentGatewayRecord;
+  readonly requiredSurface?: 'MINI_APP' | 'TELEGRAM';
   /** Present only on a method displayed with a payable amount outside its configured window. */
   readonly amountRestriction?: RouteAmountRestriction;
 }
@@ -464,6 +470,9 @@ export class PaymentGatewayService {
   ): Promise<PaymentGatewayRecord> {
     // Phase 6B «ورود به پنل»: an entered session never seals a secret (ADR-0039 § 9).
     refuseImpersonatedSecretWrite(actor, 'payment_gateway.webhook_secret');
+    if (input.provider === 'TONPAYS_V2') {
+      refuseImpersonatedSecretWrite(actor, 'payment_gateway.tonpays_v2_previous_webhook_secret');
+    }
     const provider = this.provider(input.provider);
     const denial = {
       action: 'payment_gateway.set_webhook_secret',
@@ -475,6 +484,13 @@ export class PaymentGatewayService {
       throw errors.validation(
         COMMERCE_ERROR_CODES.COMMERCE_REQUEST_INVALID,
         'This payment route takes no webhook secret.',
+      );
+    }
+    if (provider === 'TONPAYS_V2' && !isTonPaysV2SigningSecret(input.secret)) {
+      throw errors.validation(
+        COMMERCE_ERROR_CODES.COMMERCE_REQUEST_INVALID,
+        'Invalid TonPays V2 signing secret.',
+        { field: 'secret', reason: 'TONPAYS_V2_SECRET_FORMAT' },
       );
     }
     const requestHash = hashRequest({ provider, credential: 'WEBHOOK_SECRET' });
@@ -857,6 +873,13 @@ export class PaymentGatewayService {
         'This payment route takes no credential.',
       );
     }
+    if (provider === 'TONPAYS_V2' && !isTonPaysV2ApiKey(input.apiKey)) {
+      throw errors.validation(
+        COMMERCE_ERROR_CODES.COMMERCE_REQUEST_INVALID,
+        'Invalid TonPays V2 API key.',
+        { field: 'apiKey', reason: 'TONPAYS_V2_API_KEY_FORMAT' },
+      );
+    }
     /*
      * Round 10 C1: the custom gateway's ONE secret signs every request and verifies every
      * answer and callback, so it must carry real entropy (protocol §1: 32-512 characters).
@@ -884,8 +907,24 @@ export class PaymentGatewayService {
       denial,
       async (tx) => {
         await this.assertScopeActive(scope, tx);
+        if (provider === 'TONPAYS_V2') {
+          await this.deps.repository.lockForUpdate(scope, provider, tx);
+        }
         const gateway = await this.require(scope, provider, tx);
         const before = await this.deps.credentials.setAt(scope, provider, tx);
+        if (provider === 'TONPAYS_V2' && before !== null) {
+          const account = await this.deps.credentials.lockTonPaysV2Account?.(scope, tx);
+          if (
+            account == null ||
+            (await this.deps.repository.hasTonPaysV2Obligation?.(scope, account.id, tx)) !== false
+          ) {
+            throw errors.conflict(
+              COMMERCE_ERROR_CODES.PAYMENT_GATEWAY_UNAVAILABLE,
+              'Existing TonPays V2 obligations need the current merchant API key.',
+              { reason: 'TONPAYS_V2_KEY_CHANGE_WITH_OPEN_OBLIGATIONS' },
+            );
+          }
+        }
         const setAt = await this.deps.credentials.replace(scope, provider, input.apiKey, now, tx);
         await this.record(scope, actor, tx, {
           action: 'payment_gateway.set_credential',
@@ -975,6 +1014,18 @@ export class PaymentGatewayService {
       ...(input.config.tonpaysPaymentLink === undefined
         ? {}
         : { tonpaysPaymentLink: input.config.tonpaysPaymentLink }),
+      ...(input.config.tonpaysV2Mode === undefined
+        ? {}
+        : { tonpaysV2Mode: input.config.tonpaysV2Mode }),
+      ...(input.config.tonpaysV2Source === undefined
+        ? {}
+        : { tonpaysV2Source: input.config.tonpaysV2Source }),
+      ...(input.config.tonpaysV2WebOrigin === undefined
+        ? {}
+        : { tonpaysV2WebOrigin: input.config.tonpaysV2WebOrigin }),
+      ...(input.config.tonpaysV2ReturnUrl === undefined
+        ? {}
+        : { tonpaysV2ReturnUrl: input.config.tonpaysV2ReturnUrl }),
     });
     const replayed = await this.replay(scope, input.idempotencyKey, requestHash);
     if (replayed !== null) return replayed;
@@ -989,6 +1040,8 @@ export class PaymentGatewayService {
       denial,
       async (tx) => {
         await this.assertScopeActive(scope, tx);
+        if (provider === 'TONPAYS_V2')
+          await this.deps.repository.lockForUpdate(scope, provider, tx);
         const before = await this.require(scope, provider, tx);
         // The denomination these bounds are being written in, read inside the transaction.
         const currency = await this.deps.settings.valueOf<SalesCurrencyCode>(
@@ -1028,7 +1081,37 @@ export class PaymentGatewayService {
                 before.tonpaysPaymentLink ??
                 DEFAULT_TONPAYS_PAYMENT_LINK)
               : (before.tonpaysPaymentLink ?? DEFAULT_TONPAYS_PAYMENT_LINK),
+          ...(provider === 'TONPAYS_V2'
+            ? {
+                tonpaysV2Mode:
+                  input.config.tonpaysV2Mode ?? before.tonpaysV2Mode ?? DEFAULT_TONPAYS_V2_MODE,
+                tonpaysV2Source:
+                  input.config.tonpaysV2Source ??
+                  before.tonpaysV2Source ??
+                  DEFAULT_TONPAYS_V2_SOURCE,
+                tonpaysV2WebOrigin:
+                  input.config.tonpaysV2WebOrigin === undefined
+                    ? (before.tonpaysV2WebOrigin ?? null)
+                    : input.config.tonpaysV2WebOrigin,
+                tonpaysV2ReturnUrl:
+                  input.config.tonpaysV2ReturnUrl === undefined
+                    ? (before.tonpaysV2ReturnUrl ?? null)
+                    : input.config.tonpaysV2ReturnUrl,
+              }
+            : {}),
         };
+        if (
+          provider === 'TONPAYS_V2' &&
+          config.tonpaysV2Mode === 'CUSTOM' &&
+          config.tonpaysV2Source === 'WEB' &&
+          config.tonpaysV2WebOrigin == null
+        ) {
+          throw errors.validation(
+            COMMERCE_ERROR_CODES.COMMERCE_REQUEST_INVALID,
+            'TonPays V2 Custom Web requires the verified merchant HTTPS origin.',
+            { field: 'tonpaysV2WebOrigin' },
+          );
+        }
         /*
          * A conversion rate exists only on a `FIXED_RATE` route (Package A). Anywhere else
          * it is a number nothing reads, refused rather than stored for an operator to
@@ -1145,6 +1228,8 @@ export class PaymentGatewayService {
       denial,
       async (tx) => {
         await this.assertScopeActive(scope, tx);
+        if (provider === 'TONPAYS_V2')
+          await this.deps.repository.lockForUpdate(scope, provider, tx);
         const before = await this.require(scope, provider, tx);
         const previousAudience = before.rolloutAudience ?? 'ALL';
         const rolloutAudience =
@@ -1188,6 +1273,19 @@ export class PaymentGatewayService {
             COMMERCE_ERROR_CODES.PAYMENT_GATEWAY_UNAVAILABLE,
             'This payment route needs its webhook secret before it can be switched on.',
             { reason: 'WEBHOOK_SECRET_MISSING' },
+          );
+        }
+
+        if (
+          input.status === 'ACTIVE' &&
+          provider === 'TONPAYS_V2' &&
+          (this.deps.adapters(provider) === null ||
+            (await this.deps.callbackUrlFor(scope, provider, tx)) === null)
+        ) {
+          throw errors.conflict(
+            COMMERCE_ERROR_CODES.PAYMENT_GATEWAY_UNAVAILABLE,
+            'TonPays V2 needs its adapter and callback URL before it can be switched on.',
+            { reason: 'TONPAYS_V2_NOT_READY' },
           );
         }
 
@@ -1660,6 +1758,16 @@ export class PaymentGatewayService {
     const blockersOf = await this.offerability(scope, gateways, purpose, tx);
     const routes: OfferedRoute[] = [];
     for (const gateway of gateways) {
+      let requiredSurface: OfferedRoute['requiredSurface'];
+      if (gateway.provider === 'TONPAYS_V2') {
+        if (this.deps.adapters(gateway.provider) === null) continue;
+        if (gateway.tonpaysV2Mode === 'CUSTOM') {
+          const source = gateway.tonpaysV2Source ?? DEFAULT_TONPAYS_V2_SOURCE;
+          if (scope.botInstanceId === null) continue;
+          if (source === 'WEB' && gateway.tonpaysV2WebOrigin == null) continue;
+          requiredSurface = source === 'WEB' ? 'MINI_APP' : 'TELEGRAM';
+        }
+      }
       if (
         blockersOf(gateway).length !== 0 ||
         !evaluateGatewayEligibility(gateway.status, gateway, audience).eligible
@@ -1679,6 +1787,7 @@ export class PaymentGatewayService {
         topupCashbackPercent: gateway.topupCashbackPercent,
         descriptor: PAYMENT_GATEWAY_DESCRIPTORS[gateway.provider],
         gateway,
+        ...(requiredSurface === undefined ? {} : { requiredSurface }),
         ...(verdict?.admitted === false && 'bound' in verdict
           ? { amountRestriction: verdict }
           : {}),
@@ -1994,6 +2103,14 @@ function auditView(gateway: PaymentGatewayRecord): Record<string, unknown> {
     allowWalletTopup: gateway.allowWalletTopup,
     requiresVerifiedPhone: gateway.requiresVerifiedPhone ?? false,
     tonpaysPaymentLink: gateway.tonpaysPaymentLink ?? DEFAULT_TONPAYS_PAYMENT_LINK,
+    ...(gateway.provider === 'TONPAYS_V2'
+      ? {
+          tonpaysV2Mode: gateway.tonpaysV2Mode ?? DEFAULT_TONPAYS_V2_MODE,
+          tonpaysV2Source: gateway.tonpaysV2Source ?? DEFAULT_TONPAYS_V2_SOURCE,
+          tonpaysV2WebOrigin: gateway.tonpaysV2WebOrigin ?? null,
+          tonpaysV2ReturnUrl: gateway.tonpaysV2ReturnUrl ?? null,
+        }
+      : {}),
   };
 }
 

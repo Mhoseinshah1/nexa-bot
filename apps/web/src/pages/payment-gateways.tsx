@@ -8,7 +8,15 @@ import {
   PAYMENT_GATEWAY_TOPUP_CASHBACK_PERCENT_MAX,
   PAYMENT_GATEWAY_TOPUP_CASHBACK_PERCENT_MIN,
   TONPAYS_PAYMENT_LINKS,
+  TONPAYS_V2_MODES,
+  TONPAYS_V2_SOURCES,
+  DEFAULT_TONPAYS_V2_MODE,
+  DEFAULT_TONPAYS_V2_SOURCE,
   tonPaysPaymentLinkSchema,
+  tonPaysV2ModeSchema,
+  tonPaysV2SourceSchema,
+  tonPaysV2WebOriginSchema,
+  tonPaysV2ReturnUrlSchema,
   formatBasisPointsPercent,
   normaliseAllowlistEntry,
   normaliseCustomGatewayBaseUrl,
@@ -91,11 +99,15 @@ function secretKeyOf(
   | 'web.payment_gateway_tonpays_secret_input'
   | 'web.payment_gateway_tonpays_secret_hint'
   | 'web.payment_gateway_tonpays_secret_save'
+  | 'web.payment_gateway_tonpays_v2_secret_input'
+  | 'web.payment_gateway_tonpays_v2_secret_hint'
+  | 'web.payment_gateway_tonpays_v2_secret_save'
   | 'web.payment_gateway_webhook_secret_input'
   | 'web.payment_gateway_webhook_secret_hint'
   | 'web.payment_gateway_webhook_secret_save' {
   if (keying === 'TETRAPAY') return `web.payment_gateway_tetrapay_secret_${part}`;
   if (isTonPaysRoute(keying)) return `web.payment_gateway_tonpays_secret_${part}`;
+  if (keying === 'TONPAYS_V2') return `web.payment_gateway_tonpays_v2_secret_${part}`;
   return `web.payment_gateway_webhook_secret_${part}`;
 }
 
@@ -163,6 +175,10 @@ const EMPTY_FORM = {
   requiresVerifiedPhone: false,
   /** The TONPAYS (website) route's payment link: its Telegram bot by default. */
   tonpaysPaymentLink: 'TELEGRAM_BOT' as TonPaysPaymentLink,
+  tonpaysV2Mode: DEFAULT_TONPAYS_V2_MODE,
+  tonpaysV2Source: DEFAULT_TONPAYS_V2_SOURCE,
+  tonpaysV2WebOrigin: '',
+  tonpaysV2ReturnUrl: '',
 };
 
 type FormState = typeof EMPTY_FORM;
@@ -171,6 +187,16 @@ const TONPAYS_LINK_LABELS = {
   TELEGRAM_BOT: 'web.payment_gateway_tonpays_link_bot',
   WEB: 'web.payment_gateway_tonpays_link_web',
 } as const satisfies Record<TonPaysPaymentLink, string>;
+
+const TONPAYS_V2_MODE_LABELS = {
+  HOSTED: 'web.payment_gateway_tonpays_v2_hosted',
+  CUSTOM: 'web.payment_gateway_tonpays_v2_custom',
+} as const;
+
+const TONPAYS_V2_SOURCE_LABELS = {
+  TELEGRAM: 'web.payment_gateway_tonpays_v2_telegram',
+  WEB: 'web.payment_gateway_tonpays_v2_web',
+} as const;
 
 function formOf(gateway: PaymentGatewayView): FormState {
   return {
@@ -190,7 +216,108 @@ function formOf(gateway: PaymentGatewayView): FormState {
     allowWalletTopup: gateway.allowWalletTopup,
     requiresVerifiedPhone: gateway.requiresVerifiedPhone,
     tonpaysPaymentLink: gateway.tonpaysPaymentLink,
+    tonpaysV2Mode: gateway.tonpaysV2Mode ?? DEFAULT_TONPAYS_V2_MODE,
+    tonpaysV2Source: gateway.tonpaysV2Source ?? DEFAULT_TONPAYS_V2_SOURCE,
+    tonpaysV2WebOrigin: gateway.tonpaysV2WebOrigin ?? '',
+    tonpaysV2ReturnUrl: gateway.tonpaysV2ReturnUrl ?? '',
   };
+}
+
+function tonPaysV2ConfigOf(form: FormState) {
+  const { tonpaysV2Mode, tonpaysV2Source } = form;
+  const origin = form.tonpaysV2WebOrigin.trim();
+  const returnUrl = form.tonpaysV2ReturnUrl.trim();
+  const parsedOrigin = tonPaysV2WebOriginSchema.nullable().safeParse(origin || null);
+  if (
+    !parsedOrigin.success ||
+    (tonpaysV2Mode === 'CUSTOM' && tonpaysV2Source === 'WEB' && parsedOrigin.data === null)
+  ) {
+    throw new Error(t('web.payment_gateway_tonpays_v2_origin_invalid'));
+  }
+  const parsedReturnUrl = tonPaysV2ReturnUrlSchema.nullable().safeParse(returnUrl || null);
+  if (!parsedReturnUrl.success) {
+    throw new Error(t('web.payment_gateway_tonpays_v2_return_invalid'));
+  }
+  return {
+    tonpaysV2Mode,
+    tonpaysV2Source,
+    tonpaysV2WebOrigin: parsedOrigin.data,
+    tonpaysV2ReturnUrl: parsedReturnUrl.data,
+  };
+}
+
+function TonPaysV2ConfigFields({
+  form,
+  setForm,
+}: {
+  form: FormState;
+  setForm: (form: FormState) => void;
+}) {
+  return (
+    <>
+      <Field label={t('web.payment_gateway_tonpays_v2_mode')} htmlFor="pg-tonpays-v2-mode">
+        <select
+          id="pg-tonpays-v2-mode"
+          className="input"
+          value={form.tonpaysV2Mode}
+          onChange={(event) =>
+            setForm({ ...form, tonpaysV2Mode: tonPaysV2ModeSchema.parse(event.target.value) })
+          }
+        >
+          {TONPAYS_V2_MODES.map((value) => (
+            <option key={value} value={value}>
+              {t(TONPAYS_V2_MODE_LABELS[value])}
+            </option>
+          ))}
+        </select>
+      </Field>
+      {form.tonpaysV2Mode === 'CUSTOM' && (
+        <Field label={t('web.payment_gateway_tonpays_v2_source')} htmlFor="pg-tonpays-v2-source">
+          <select
+            id="pg-tonpays-v2-source"
+            className="input"
+            value={form.tonpaysV2Source}
+            onChange={(event) =>
+              setForm({ ...form, tonpaysV2Source: tonPaysV2SourceSchema.parse(event.target.value) })
+            }
+          >
+            {TONPAYS_V2_SOURCES.map((value) => (
+              <option key={value} value={value}>
+                {t(TONPAYS_V2_SOURCE_LABELS[value])}
+              </option>
+            ))}
+          </select>
+        </Field>
+      )}
+      {form.tonpaysV2Mode === 'CUSTOM' && form.tonpaysV2Source === 'WEB' && (
+        <Field
+          label={t('web.payment_gateway_tonpays_v2_origin')}
+          hint={t('web.payment_gateway_tonpays_v2_origin_hint')}
+          htmlFor="pg-tonpays-v2-origin"
+        >
+          <input
+            id="pg-tonpays-v2-origin"
+            className="input"
+            dir="ltr"
+            type="url"
+            required
+            value={form.tonpaysV2WebOrigin}
+            onChange={(event) => setForm({ ...form, tonpaysV2WebOrigin: event.target.value })}
+          />
+        </Field>
+      )}
+      <Field label={t('web.payment_gateway_tonpays_v2_return')} htmlFor="pg-tonpays-v2-return">
+        <input
+          id="pg-tonpays-v2-return"
+          className="input"
+          dir="ltr"
+          type="url"
+          value={form.tonpaysV2ReturnUrl}
+          onChange={(event) => setForm({ ...form, tonpaysV2ReturnUrl: event.target.value })}
+        />
+      </Field>
+    </>
+  );
 }
 
 /**
@@ -211,6 +338,8 @@ function nameOf(gateway: PaymentGatewayView): string {
       return t('web.payment_gateway_provider_telegram_stars');
     case 'TONPAYS_TELEGRAM':
       return t('web.payment_gateway_provider_tonpays_telegram');
+    case 'TONPAYS_V2':
+      return t('web.payment_gateway_provider_tonpays_v2');
     case 'NOWPAYMENTS':
       return t('web.payment_gateway_provider_nowpayments');
     case 'CENTRALPAY':
@@ -489,6 +618,7 @@ export function PaymentGatewaysPage({
       const pricedByRate = takesConversionRate(editing);
       const rate = pricedByRate ? conversionRateOf(form.providerUnitRate) : null;
       if (rate === undefined) throw new Error(t('web.payment_gateway_rate_invalid'));
+      const v2Config = editing === 'TONPAYS_V2' ? tonPaysV2ConfigOf(form) : {};
       const body = {
         provider: editing,
         displayName: form.displayName.trim() === '' ? null : form.displayName.trim(),
@@ -529,6 +659,7 @@ export function PaymentGatewaysPage({
         requiresVerifiedPhone: form.requiresVerifiedPhone,
         // The link choice exists on the TONPAYS (website) route only; no other form has it.
         ...(editing === 'TONPAYS' ? { tonpaysPaymentLink: form.tonpaysPaymentLink } : {}),
+        ...v2Config,
       };
       /*
        * The key is bound to the whole payload AND to which route is being written, so
@@ -598,7 +729,9 @@ export function PaymentGatewaysPage({
         message: t(
           keying === 'TETRAPAY'
             ? 'web.payment_gateway_tetrapay_secret_saved'
-            : 'web.payment_gateway_webhook_secret_saved',
+            : keying === 'TONPAYS_V2'
+              ? 'web.payment_gateway_tonpays_v2_secret_saved'
+              : 'web.payment_gateway_webhook_secret_saved',
         ),
       });
       refresh();
@@ -1028,7 +1161,9 @@ export function PaymentGatewaysPage({
                   >
                     {t(
                       row.credential.webhookSecretRequired
-                        ? 'web.payment_gateway_webhook_secret_missing'
+                        ? row.provider === 'TONPAYS_V2'
+                          ? 'web.payment_gateway_tonpays_v2_secret_missing'
+                          : 'web.payment_gateway_webhook_secret_missing'
                         : isTonPaysRoute(row.provider)
                           ? 'web.payment_gateway_tonpays_signature_off'
                           : 'web.payment_gateway_tetrapay_secret_optional',
@@ -1036,7 +1171,13 @@ export function PaymentGatewaysPage({
                   </Badge>
                 ) : (
                   <>
-                    <Badge tone="ok">{t('web.payment_gateway_webhook_secret_configured')}</Badge>
+                    <Badge tone="ok">
+                      {t(
+                        row.provider === 'TONPAYS_V2'
+                          ? 'web.payment_gateway_tonpays_v2_secret_configured'
+                          : 'web.payment_gateway_webhook_secret_configured',
+                      )}
+                    </Badge>
                     <span className="muted small">
                       {isTonPaysRoute(row.provider)
                         ? `${t('web.payment_gateway_tonpays_secret_set_at')} ${formatTimestamp(row.credential.webhookSecretSetAt)}`
@@ -1608,6 +1749,10 @@ export function PaymentGatewaysPage({
                         ))}
                       </select>
                     </Field>
+                  )}
+
+                  {editing === 'TONPAYS_V2' && (
+                    <TonPaysV2ConfigFields form={form} setForm={setForm} />
                   )}
 
                   {takesCustomerFee(editing) && (

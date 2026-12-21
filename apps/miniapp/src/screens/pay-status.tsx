@@ -12,6 +12,7 @@ import { trafficLimit } from '../format.js';
 import { t, type MiniAppKey } from '../i18n/t.js';
 import { openExternal, openStarsInvoice, openTelegram } from '../telegram.js';
 import { Button, Card, Loading, Ltr, errorText, useLoad } from '../ui.js';
+import { TonPaysV2Status, tonPaysV2Headline } from './tonpays-v2-status.js';
 
 /** How often an open payment is read again while this screen is up. */
 const POLL_MS = 5000;
@@ -45,7 +46,14 @@ export function PayStatus({
   const [busy, setBusy] = useState(false);
   const open =
     loaded.state === 'ready' &&
-    (loaded.data.state === 'PENDING' || loaded.data.renewal?.state === 'PENDING');
+    (loaded.data.state === 'PENDING' ||
+      loaded.data.renewal?.state === 'PENDING' ||
+      loaded.data.tonPaysV2?.status === 'processing' ||
+      (loaded.data.tonPaysV2?.kind === 'CUSTOM_WEB' &&
+        loaded.data.tonPaysV2.status === 'expired' &&
+        loaded.data.tonPaysV2.actions.canSubmitReceipt) ||
+      loaded.data.tonPaysV2?.refundStatus === 'pending' ||
+      loaded.data.tonPaysV2?.refundStatus === 'processing');
   useEffect(() => {
     if (!open) return;
     const timer = window.setInterval(reload, POLL_MS);
@@ -124,32 +132,37 @@ export function PayStatus({
                   {t(`miniapp.pay_order_state_${status.order.state}`)}
                 </p>
               )}
-              {status.gateway !== null && status.state === 'PENDING' && (
-                <>
-                  {status.gateway.inAppInvoice && !confirming && (
-                    <Button primary disabled={busy} onClick={() => void payWithStars()}>
-                      {t('miniapp.pay_stars_open')}
-                    </Button>
-                  )}
-                  {status.gateway.paysInChat ? (
-                    <>
-                      <p>{t('miniapp.pay_in_chat')}</p>
-                      {me.botLink !== null && (
-                        <Button onClick={() => openTelegram(me.botLink as string)}>
-                          {t('miniapp.pay_go_bot')}
-                        </Button>
-                      )}
-                    </>
-                  ) : status.gateway.payUrl !== null ? (
-                    <Button primary onClick={() => openExternal(status.gateway?.payUrl as string)}>
-                      {t('miniapp.pay_open_gateway')}
-                    </Button>
-                  ) : (
-                    <p className="muted">{t('miniapp.pay_preparing')}</p>
-                  )}
-                  <Button onClick={() => void check()}>{t('miniapp.pay_check')}</Button>
-                </>
-              )}
+              {status.gateway !== null &&
+                status.gateway.provider !== 'TONPAYS_V2' &&
+                status.state === 'PENDING' && (
+                  <>
+                    {status.gateway.inAppInvoice && !confirming && (
+                      <Button primary disabled={busy} onClick={() => void payWithStars()}>
+                        {t('miniapp.pay_stars_open')}
+                      </Button>
+                    )}
+                    {status.gateway.paysInChat ? (
+                      <>
+                        <p>{t('miniapp.pay_in_chat')}</p>
+                        {me.botLink !== null && (
+                          <Button onClick={() => openTelegram(me.botLink as string)}>
+                            {t('miniapp.pay_go_bot')}
+                          </Button>
+                        )}
+                      </>
+                    ) : status.gateway.payUrl !== null ? (
+                      <Button
+                        primary
+                        onClick={() => openExternal(status.gateway?.payUrl as string)}
+                      >
+                        {t('miniapp.pay_open_gateway')}
+                      </Button>
+                    ) : (
+                      <p className="muted">{t('miniapp.pay_preparing')}</p>
+                    )}
+                    <Button onClick={() => void check()}>{t('miniapp.pay_check')}</Button>
+                  </>
+                )}
               {status.renewal?.state === 'PENDING' && (
                 <p className="muted">{t('miniapp.pay_renewal_pending')}</p>
               )}
@@ -167,6 +180,19 @@ export function PayStatus({
                 )}
               {error !== null && <p className="error">{error}</p>}
             </Card>
+            {status.tonPaysV2 !== undefined && (
+              <TonPaysV2Status
+                key={paymentId}
+                paymentId={paymentId}
+                paymentState={status.state}
+                view={status.tonPaysV2}
+                reload={reload}
+                check={check}
+              />
+            )}
+            {status.gateway?.provider === 'TONPAYS_V2' &&
+              status.tonPaysV2 === undefined &&
+              status.state === 'PENDING' && <p className="muted">{t('miniapp.pay_preparing')}</p>}
             <Button onClick={() => replace({ name: 'home' })}>{t('miniapp.pay_home')}</Button>
           </>
         )}
@@ -177,6 +203,9 @@ export function PayStatus({
 
 function headline(status: MiniAppPaymentStatus, confirming: boolean): MiniAppKey {
   if (status.state === 'CONFIRMED') return 'miniapp.pay_confirmed';
+  if (status.tonPaysV2?.status !== undefined && status.tonPaysV2.status !== null) {
+    return tonPaysV2Headline(status.tonPaysV2.status);
+  }
   if (status.state !== 'PENDING') return 'miniapp.pay_closed';
   // R11 B5: the invoice said `paid`, the server has not settled it yet.
   if (confirming) return 'miniapp.pay_stars_confirming';

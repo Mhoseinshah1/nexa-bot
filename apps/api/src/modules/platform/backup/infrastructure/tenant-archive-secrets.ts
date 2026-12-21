@@ -1,4 +1,4 @@
-import type { SecretCipher, SecretPurpose } from '@nexa/contracts';
+import type { SecretCipher, SecretPurpose, TenantArchiveManifest } from '@nexa/contracts';
 import { AesGcmSecretCipher } from '../../../../infrastructure/crypto/secret-cipher.js';
 import { SECRET_COLUMNS } from '../../../../infrastructure/crypto/secret-registry.js';
 
@@ -36,7 +36,18 @@ export interface SecretSlot {
 }
 
 /** The encrypted columns of `table` among `columns` (positions), from the registry. */
-export function secretSlots(table: string, columns: readonly string[]): SecretSlot[] {
+export function secretSlots(
+  table: string,
+  columns: readonly string[],
+  archiveHead?: TenantArchiveManifest['migrations'],
+): SecretSlot[] {
+  // The number and journal index of 0432_tonpays_v2, which introduced the whole layout.
+  const tonPaysV2Revision = 432;
+  const revision = Number(/^(\d{4})_/.exec(archiveHead?.lastTag ?? '')?.[1]);
+  const beforeTonPaysV2 =
+    archiveHead !== undefined &&
+    archiveHead.count <= tonPaysV2Revision &&
+    revision < tonPaysV2Revision;
   const out: SecretSlot[] = [];
   for (const entry of SECRET_COLUMNS) {
     if (entry.table !== table) continue;
@@ -47,7 +58,25 @@ export function secretSlots(table: string, columns: readonly string[]): SecretSl
       entityId: columns.indexOf(entry.entityIdColumn),
       tenantId: columns.indexOf('tenant_id'),
     };
-    if (Object.values(slot).some((value) => value === -1)) {
+    const previousTonPaysV2 =
+      entry.purpose === 'payment_gateway.tonpays_v2_previous_webhook_secret';
+    const previousExpiryReadable = columns.includes('tonpays_v2_previous_webhook_secret_until');
+    // Only a known historical archive projection may lack the entire layout.
+    if (
+      previousTonPaysV2 &&
+      beforeTonPaysV2 &&
+      slot.ciphertext === -1 &&
+      slot.keyId === -1 &&
+      slot.entityId !== -1 &&
+      slot.tenantId !== -1 &&
+      !previousExpiryReadable
+    ) {
+      continue;
+    }
+    if (
+      Object.values(slot).some((value) => value === -1) ||
+      (previousTonPaysV2 && !previousExpiryReadable)
+    ) {
       throw new Error(`the secret column ${table}.${entry.ciphertextColumn} is not readable`);
     }
     out.push(slot);

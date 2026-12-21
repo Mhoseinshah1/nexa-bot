@@ -14,6 +14,7 @@ import {
   type PaymentMethod,
   type PaymentReceiptKind,
   type PaymentState,
+  type TonPaysV2RefundStatus,
 } from '@nexa/contracts';
 import type { WebKey } from './i18n/web.fa';
 import type { Tone } from './ui/kit';
@@ -56,6 +57,7 @@ export const PAYMENT_GATEWAY_LABELS: Readonly<Record<PaymentGatewayProvider, Web
   MANUAL_TRANSFER: 'web.payment_gateway_provider_manual_transfer',
   TONPAYS: 'web.payment_gateway_provider_tonpays',
   TONPAYS_TELEGRAM: 'web.payment_gateway_provider_tonpays_telegram',
+  TONPAYS_V2: 'web.payment_gateway_provider_tonpays_v2',
   TELEGRAM_STARS: 'web.payment_gateway_provider_telegram_stars',
   NOWPAYMENTS: 'web.payment_gateway_provider_nowpayments',
   CENTRALPAY: 'web.payment_gateway_provider_centralpay',
@@ -184,12 +186,16 @@ export const PROVIDER_STATUS_LABELS: Readonly<Record<string, WebKey>> = {
   pending: 'web.pay_provider_pending',
   processing: 'web.pay_provider_processing',
   completed: 'web.pay_provider_completed',
+  approved: 'web.pay_provider_verified',
   need_action: 'web.pay_provider_need_action',
   action_required_less: 'web.pay_provider_action_required_less',
   action_required_more: 'web.pay_provider_action_required_more',
+  need_action_less: 'web.pay_provider_action_required_less',
+  need_action_more: 'web.pay_provider_action_required_more',
   rejected: 'web.pay_provider_rejected',
   expired: 'web.pay_provider_expired',
   canceled: 'web.pay_provider_canceled',
+  cancelled: 'web.pay_provider_canceled',
   waiting: 'web.pay_provider_waiting',
   confirming: 'web.pay_provider_confirming',
   confirmed: 'web.pay_provider_confirmed',
@@ -201,6 +207,15 @@ export const PROVIDER_STATUS_LABELS: Readonly<Record<string, WebKey>> = {
   verified: 'web.pay_provider_verified',
   unverified: 'web.pay_provider_unverified',
 };
+
+export const TONPAYS_V2_REFUND_LABELS = {
+  pending: 'web.payment_tonpays_v2_refund_pending',
+  processing: 'web.payment_tonpays_v2_refund_processing',
+  paid: 'web.payment_tonpays_v2_refund_paid',
+  rejected: 'web.payment_tonpays_v2_refund_rejected',
+  cancelled: 'web.payment_tonpays_v2_refund_cancelled',
+  unknown: 'web.payment_tonpays_v2_refund_unknown',
+} as const satisfies Record<TonPaysV2RefundStatus, WebKey>;
 
 /** A card-transfer route's card-change request, by state (TonPays Telegram §7.3). */
 export const GATEWAY_CARD_CHANGE_STATE_LABELS: Readonly<Record<GatewayCardChangeState, WebKey>> = {

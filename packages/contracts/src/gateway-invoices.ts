@@ -2,6 +2,7 @@ import { tetraPayEvidenceSchema } from './tetrapay.js';
 import { z } from 'zod';
 import { CURRENCY_CODES, salesCurrencyCodeSchema } from './money.js';
 import { TELEGRAM_STARS_CURRENCY } from './telegram-stars.js';
+import { TONPAYS_V2_REFUND_STATES } from './tonpays-v2.js';
 import {
   GATEWAY_CARD_CHANGE_STATES,
   GATEWAY_PROVIDER_NEED_KINDS,
@@ -231,13 +232,39 @@ export function gatewayRateProvenanceOf(input: GatewayRateProvenanceInput): Gate
   return { authority: 'NONE', policy: input.policy, rate: null, ...none };
 }
 
+const providerRial = z
+  .string()
+  .regex(/^[0-9]{1,19}$/u)
+  .nullable();
+export const tonPaysV2RefundStatusSchema = z.enum(TONPAYS_V2_REFUND_STATES);
+
+const tonPaysV2InvoiceDiagnosticsSchema = z.object({
+  currency: z.literal('IRR'),
+  requestAmount: providerRial,
+  finalAmount: providerRial,
+  paidAmount: providerRial,
+  remainingAmount: z
+    .string()
+    .regex(/^-?[0-9]{1,19}$/u)
+    .nullable(),
+  payerFee: providerRial,
+  merchantFee: providerRial,
+  uniqueAmountAdjustment: providerRial,
+  overpaymentAmount: providerRial,
+  refundStatus: tonPaysV2RefundStatusSchema.nullable(),
+  creationAttempts: z.number().int().nonnegative(),
+  creationRetryAt: z.iso.datetime().nullable(),
+  inquiryAttempts: z.number().int().nonnegative(),
+  nextInquiryAt: z.iso.datetime().nullable(),
+});
+
+export type TonPaysV2InvoiceDiagnostics = z.infer<typeof tonPaysV2InvoiceDiagnosticsSchema>;
+
 /**
  * The gateway side of one payment, for the Web Admin's payment detail.
  *
- * The provider amounts are decimal STRINGS in the provider's own unit and are labelled
- * as provider metadata: they never decide approval and never replace the payment's own
- * amount. The links are omitted — a payment link is a capability, and an operator
- * diagnosing a payment needs the ids and the states, not a way to pay it.
+ * Amounts are decimal strings in the provider's unit. They do not decide approval or
+ * replace the payment's own amounts. The view omits capability-bearing payment links.
  */
 const gatewayInvoiceViewShape = z.object({
   provider: z.string(),
@@ -256,6 +283,8 @@ const gatewayInvoiceViewShape = z.object({
   lastWebhookAt: z.iso.datetime().nullable(),
   webhookCount: z.number().int(),
   tetraPay: tetraPayEvidenceSchema.nullable().optional(),
+  /** Read-only provider evidence and independent overpayment refund state. */
+  tonPaysV2: tonPaysV2InvoiceDiagnosticsSchema.optional(),
   providerUnit: z.string(),
   sentAmount: z.string(),
   /**

@@ -219,6 +219,8 @@ export const TENANT_TABLES: readonly string[] = [
   'payment_accounts',
   'payment_gateways',
   'payment_gateway_credentials',
+  'tonpays_v2_callback_inbox',
+  'tonpays_v2_refund_reconciliations',
   'gateway_customer_numbers',
   'payment_gateway_call_budgets',
   'fx_quotes',
@@ -497,6 +499,13 @@ export const GLOBAL_UNIQUE_KEYS: readonly GlobalUniqueKey[] = [
     index: 'gateway_invoices_centralpay_order_id_key',
     columns: ['provider_order_id'],
     where: "provider = 'CENTRALPAY'",
+    kind: 'GLOBAL',
+  },
+  {
+    table: 'gateway_invoices',
+    index: 'gateway_invoices_tonpays_v2_order_id_key',
+    columns: ['provider_order_id'],
+    where: "provider = 'TONPAYS_V2'",
     kind: 'GLOBAL',
   },
   {

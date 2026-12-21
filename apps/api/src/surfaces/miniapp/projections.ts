@@ -157,7 +157,11 @@ export function attemptWire(
   attempt: GatewayAttempt | GatewayAttemptView,
   inAppInvoice: boolean,
 ): MiniAppGatewayAttempt {
-  const inChat = paysInChat(attempt.invoice.provider);
+  const tonPaysV2 = attempt.invoice.provider === 'TONPAYS_V2';
+  const mode = attempt.invoice.tonPaysV2?.paymentMode;
+  const inChat = tonPaysV2
+    ? mode?.mode === 'custom' && mode.source === 'telegram'
+    : paysInChat(attempt.invoice.provider);
   const ready = attempt.invoice.creationState === 'CREATED';
   return {
     paymentId: attempt.payment.id,
@@ -165,7 +169,7 @@ export function attemptWire(
     provider: attempt.invoice.provider,
     invoiceReady: ready,
     payUrl:
-      inChat || !ready
+      tonPaysV2 || inChat || !ready
         ? null
         : (chooseTonPaysLink(attempt.invoice.paymentLink, attempt.invoice)?.url ?? null),
     paysInChat: inChat,

@@ -29,6 +29,7 @@ export interface TopupRoute {
   readonly topupCashbackPercent: number;
   readonly descriptor: PaymentGatewayDescriptor;
   readonly amountRestriction?: RouteAmountRestriction;
+  readonly requiredSurface?: 'MINI_APP' | 'TELEGRAM';
 }
 
 export interface TopupRouteSource {
@@ -284,7 +285,11 @@ export class WalletTopupFlowService {
     }
     const amount = capture.amount;
     const routes = await this.visibleRoutes(scope, input.customerId, amount);
-    const chosen = routes.find((route) => route.provider === input.provider);
+    const chosen = routes.find(
+      (route) =>
+        route.provider === input.provider &&
+        (route.requiredSurface === undefined || route.requiredSurface === actor.surface),
+    );
     if (chosen === undefined) return { outcome: 'NOT_OFFERED', amount, routes };
     /*
      * NEXA v095 PR-4 C: the route is shown to everybody; an unverified, non-exempt customer is
@@ -410,7 +415,11 @@ export class WalletTopupFlowService {
   > {
     const quoted = await this.quoteAmount(scope, input.customerId, input.amount);
     if (quoted.outcome !== 'ROUTES') return quoted;
-    const chosen = quoted.routes.find((route) => route.provider === input.provider);
+    const chosen = quoted.routes.find(
+      (route) =>
+        route.provider === input.provider &&
+        (route.requiredSurface === undefined || route.requiredSurface === actor.surface),
+    );
     if (chosen === undefined) return { outcome: 'NOT_OFFERED', routes: quoted.routes };
     if (chosen.amountRestriction !== undefined) {
       if (

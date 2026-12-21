@@ -567,6 +567,13 @@ export const ONLINE_INDEXES: readonly OnlineIndex[] = [
       "WHERE (result = 'DENIED'::text)",
   },
   {
+    // Tenants sharing a TonPays V2 merchant share its order-id namespace.
+    name: 'gateway_invoices_tonpays_v2_order_id_key',
+    definition:
+      'ON "gateway_invoices" USING btree ("provider_order_id") WHERE provider = \'TONPAYS_V2\'',
+    unique: true,
+  },
+  {
     /*
      * A payment by the one provider id no unique key already serves (Payment Operations
      * Center, program §10): NOWPayments' payment id a verified webhook named, which is what an

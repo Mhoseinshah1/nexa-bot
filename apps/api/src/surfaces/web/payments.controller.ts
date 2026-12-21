@@ -51,6 +51,7 @@ import { CONTAINER, type Container } from '../../container.js';
 import type { PublicLabels } from '../../modules/commerce/public-codes/application/public-labels.js';
 import { authenticateAdmin, type adminActor } from './authenticated-request.js';
 import { singleValued } from './query.js';
+import { tonPaysV2InvoiceDiagnosticsOf } from './tonpays-v2-invoice-diagnostics.js';
 import { decodeKeysetCursor, encodeKeysetCursor } from './keyset-cursor.js';
 import type {
   PaymentCursor,
@@ -625,12 +626,16 @@ function toGatewayInvoiceView(
 ): GatewayInvoiceView {
   const iso = (value: Date | null) => (value === null ? null : value.toISOString());
   const amount = (value: bigint | null) => (value === null ? null : value.toString());
+  const tonPaysV2 = tonPaysV2InvoiceDiagnosticsOf(
+    invoice,
+    cardFacts?.tonPaysV2RefundStatus ?? null,
+  );
   return {
     provider: invoice.provider,
     providerOrderId: invoice.providerOrderId,
     providerInvoiceId: invoice.providerInvoiceId,
     hintedPaymentId: invoice.hintedPaymentId,
-    providerUserId: invoice.providerUserId,
+    providerUserId: invoice.provider === 'TONPAYS_V2' ? null : invoice.providerUserId,
     creationState: invoice.creationState,
     creationErrorCode: invoice.creationErrorCode,
     providerStatus: invoice.providerStatus,
@@ -642,6 +647,7 @@ function toGatewayInvoiceView(
     webhookCount: invoice.webhookCount,
     providerUnit: invoice.providerUnit,
     ...(invoice.provider === 'TETRAPAY' ? { tetraPay: invoice.tetraPay ?? null } : {}),
+    ...(tonPaysV2 === undefined ? {} : { tonPaysV2 }),
     sentAmount: invoice.sentAmount.toString(),
     // Stars (Package A): the rate the Star figure was computed at, and the charge id
     // that paid it — an identifier an operator reconciles by, never a way to pay.
@@ -750,7 +756,8 @@ function toGatewayInvoiceView(
         : {
             state: cardFacts.latestRefund.state,
             errorCode: cardFacts.latestRefund.errorCode,
-            refundCardMasked: cardFacts.latestRefund.refundCardMasked,
+            refundCardMasked:
+              invoice.provider === 'TONPAYS_V2' ? null : cardFacts.latestRefund.refundCardMasked,
             requestedAt: cardFacts.latestRefund.requestedAt.toISOString(),
             decidedAt: iso(cardFacts.latestRefund.decidedAt),
           },

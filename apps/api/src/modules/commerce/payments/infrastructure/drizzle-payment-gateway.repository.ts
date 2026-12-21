@@ -21,6 +21,7 @@ import {
   gatewayInvoices,
   paymentGateways,
   payments,
+  tonPaysV2RefundReconciliations,
 } from '../../../../infrastructure/persistence/schema.js';
 import type {
   GatewayAudienceReader,
@@ -52,6 +53,10 @@ const COLUMNS = {
   allowWalletTopup: paymentGateways.allowWalletTopup,
   requiresVerifiedPhone: paymentGateways.requiresVerifiedPhone,
   tonpaysPaymentLink: paymentGateways.tonpaysPaymentLink,
+  tonpaysV2Mode: paymentGateways.tonpaysV2Mode,
+  tonpaysV2Source: paymentGateways.tonpaysV2Source,
+  tonpaysV2WebOrigin: paymentGateways.tonpaysV2WebOrigin,
+  tonpaysV2ReturnUrl: paymentGateways.tonpaysV2ReturnUrl,
   hiddenUntil: paymentGateways.hiddenUntil,
   endpointBaseUrl: paymentGateways.endpointBaseUrl,
   webhookIpAllowlist: paymentGateways.webhookIpAllowlist,
@@ -81,6 +86,10 @@ interface Row {
   readonly allowWalletTopup: boolean;
   readonly requiresVerifiedPhone: boolean;
   readonly tonpaysPaymentLink: string;
+  readonly tonpaysV2Mode: NonNullable<PaymentGatewayRecord['tonpaysV2Mode']>;
+  readonly tonpaysV2Source: NonNullable<PaymentGatewayRecord['tonpaysV2Source']>;
+  readonly tonpaysV2WebOrigin: string | null;
+  readonly tonpaysV2ReturnUrl: string | null;
   readonly hiddenUntil: Date | null;
   readonly endpointBaseUrl: string | null;
   readonly webhookIpAllowlist: string[] | null;
@@ -119,6 +128,14 @@ function toRecord(row: Row): PaymentGatewayRecord {
     requiresVerifiedPhone: row.requiresVerifiedPhone,
     // Constrained by a CHECK built from the contract enum.
     tonpaysPaymentLink: row.tonpaysPaymentLink as TonPaysPaymentLink,
+    ...(row.provider === 'TONPAYS_V2'
+      ? {
+          tonpaysV2Mode: row.tonpaysV2Mode,
+          tonpaysV2Source: row.tonpaysV2Source,
+          tonpaysV2WebOrigin: row.tonpaysV2WebOrigin,
+          tonpaysV2ReturnUrl: row.tonpaysV2ReturnUrl,
+        }
+      : {}),
     hiddenUntil: row.hiddenUntil,
     endpointBaseUrl: row.endpointBaseUrl,
     webhookIpAllowlist: row.webhookIpAllowlist ?? [],
@@ -298,6 +315,14 @@ export class DrizzlePaymentGatewayRepository implements PaymentGatewayRepository
         allowWalletTopup: config.allowWalletTopup,
         requiresVerifiedPhone: config.requiresVerifiedPhone,
         tonpaysPaymentLink: config.tonpaysPaymentLink,
+        ...(provider === 'TONPAYS_V2'
+          ? {
+              tonpaysV2Mode: config.tonpaysV2Mode,
+              tonpaysV2Source: config.tonpaysV2Source,
+              tonpaysV2WebOrigin: config.tonpaysV2WebOrigin,
+              tonpaysV2ReturnUrl: config.tonpaysV2ReturnUrl,
+            }
+          : {}),
         updatedAt: now,
       })
       .where(and(eq(paymentGateways.tenantId, tenantId), eq(paymentGateways.provider, provider)))
@@ -408,6 +433,37 @@ export class DrizzlePaymentGatewayRepository implements PaymentGatewayRepository
         ),
       );
     return Number(rows[0]?.open ?? 0);
+  }
+
+  async hasTonPaysV2Obligation(
+    scope: TenantContext,
+    accountId: string,
+    tx: unknown,
+  ): Promise<boolean> {
+    const tenantId = requireTenantId(scope);
+    const [row] = await this.exec(tx)
+      .select({ paymentId: gatewayInvoices.paymentId })
+      .from(gatewayInvoices)
+      .leftJoin(
+        tonPaysV2RefundReconciliations,
+        and(
+          eq(tonPaysV2RefundReconciliations.tenantId, gatewayInvoices.tenantId),
+          eq(tonPaysV2RefundReconciliations.paymentId, gatewayInvoices.paymentId),
+        ),
+      )
+      .where(
+        and(
+          eq(gatewayInvoices.tenantId, tenantId),
+          eq(gatewayInvoices.provider, 'TONPAYS_V2'),
+          eq(gatewayInvoices.tonPaysV2AccountId, accountId),
+          sql`((${gatewayInvoices.outcome} IS NULL AND ${gatewayInvoices.creationState} <> 'CREATE_FAILED')
+          OR ${tonPaysV2RefundReconciliations.status} <> 'paid'
+          OR (${gatewayInvoices.tonPaysV2OverpaymentAmount} > 0
+            AND ${tonPaysV2RefundReconciliations.status} IS NULL))`,
+        ),
+      )
+      .limit(1);
+    return row !== undefined;
   }
 
   /** Only LATER: `hidden_until` never moves backwards. `updated_at` is deliberately not touched. */

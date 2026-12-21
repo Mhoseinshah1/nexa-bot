@@ -28,9 +28,16 @@ const constraints = [
   ['payments', 'payments_business_domain_check'],
   ['payments', 'payments_digital_order_required_check'],
   ['payments', 'payments_order_business_domain_fk'],
+  ['payments', 'payments_gateway_provider_check'],
+  ['payments', 'payments_provider_review_check'],
   ['gateway_invoices', 'gateway_invoices_conversion_policy_check'],
   ['gateway_invoices', 'gateway_invoices_stars_snapshot_check'],
   ['gateway_invoices', 'gateway_invoices_digital_policy_check'],
+  ['gateway_invoices', 'gateway_invoices_tonpays_v2_account_fk'],
+  ['gateway_invoices', 'gateway_invoices_tonpays_v2_scope_check'],
+  ['gateway_invoices', 'gateway_invoices_provider_check'],
+  ['gateway_invoices', 'gateway_invoices_provider_user_id_check'],
+  ['gateway_invoices', 'gateway_invoices_card_check'],
   ['customer_notifications', 'customer_notifications_kind_check'],
 ] as const;
 

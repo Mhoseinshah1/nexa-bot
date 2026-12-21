@@ -202,11 +202,18 @@ describe('the late poll schedule', () => {
 });
 
 describe('which routes may be credited', () => {
-  it('only an inquiry route names a switch — TonPays, TonPays Telegram, TetraPay, Rialit and the custom gateway today', () => {
+  it('only inquiry routes name late-payment settings', () => {
     const named = PAYMENT_GATEWAY_PROVIDERS.filter(
       (provider) => PAYMENT_GATEWAY_DESCRIPTORS[provider].lateCreditSetting !== null,
     );
-    expect(named).toEqual(['TONPAYS', 'TONPAYS_TELEGRAM', 'TETRAPAY', 'RIALIT', 'CUSTOM']);
+    expect(named).toEqual([
+      'TONPAYS',
+      'TONPAYS_TELEGRAM',
+      'TONPAYS_V2',
+      'TETRAPAY',
+      'RIALIT',
+      'CUSTOM',
+    ]);
     for (const provider of named) {
       expect(PAYMENT_GATEWAY_DESCRIPTORS[provider].approval).toBe('INQUIRY');
     }

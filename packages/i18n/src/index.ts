@@ -58,7 +58,11 @@ export {
   SUPPORT_REFUND_STATE_LABELS_FA,
   SUPPORT_PAYMENT_UNDER_REVIEW_FA,
 } from './support-payment-states.fa.js';
-export { TONPAYS_REJECT_REASONS_FA, rejectReasonFa } from './gateway-reject-reasons.fa.js';
+export {
+  TONPAYS_REJECT_REASONS_FA,
+  rejectReasonFa,
+  tonPaysV2RejectReasonFa,
+} from './gateway-reject-reasons.fa.js';
 import { clipEntities, parseCaptionMarkup, type CaptionMarkup } from './caption-markup.js';
 
 /**

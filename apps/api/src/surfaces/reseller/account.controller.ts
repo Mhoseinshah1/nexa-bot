@@ -1,4 +1,15 @@
-import { Body, Controller, Get, HttpCode, Inject, Param, Post, Query, Req } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Header,
+  HttpCode,
+  Inject,
+  Param,
+  Post,
+  Query,
+  Req,
+} from '@nestjs/common';
 import type { FastifyRequest } from 'fastify';
 import {
   MINIAPP_ERROR_CODES,
@@ -12,6 +23,7 @@ import {
   miniAppReceiptRequestSchema,
   miniAppTicketCreateRequestSchema,
   miniAppTicketReplyRequestSchema,
+  miniAppTonPaysV2PaymentSchema,
   miniAppTopupQuoteRequestSchema,
   miniAppTopupRequestSchema,
   money,
@@ -133,7 +145,11 @@ export class ResellerAccountController {
     if (quoted.outcome === 'ABOVE_MAXIMUM') {
       return { outcome: 'ABOVE_MAXIMUM', maximum: wire(quoted.maximum) };
     }
-    const routes = await this.container.miniApp.checkout.topupRoutes(context.scope, quoted.routes);
+    const routes = await this.container.miniApp.checkout.topupRoutes(
+      context.scope,
+      quoted.routes,
+      context.actor.surface,
+    );
     const appearance = await this.container.miniApp.paymentMethodAppearancesFor(context.scope);
     return {
       outcome: 'ROUTES',
@@ -181,6 +197,7 @@ export class ResellerAccountController {
    * same "not found" as a missing one. Read-only.
    */
   @Get(RESELLER_PANEL_ROUTES.payment)
+  @Header('Cache-Control', 'no-store, private')
   async payment(
     @Req() request: FastifyRequest,
     @Param('paymentId') paymentId: string,
@@ -194,6 +211,17 @@ export class ResellerAccountController {
     const attempt =
       payment.method === 'GATEWAY'
         ? await this.container.gatewayPayments.attemptFor(scope, customerId, payment.id)
+        : null;
+    // The reseller session identifies its issuing bot. This Web read uses the tenant and
+    // verified payment owner, without borrowing that bot's receipt or mutation authority.
+    const tonPaysV2 =
+      attempt?.invoice.provider === 'TONPAYS_V2' &&
+      attempt.invoice.tonPaysV2?.paymentMode.mode === 'hosted'
+        ? await this.container.tonPaysV2Customer.view(
+            { tenantId: scope.tenantId, botInstanceId: null },
+            actor,
+            { paymentId: payment.id, customerId, botInstanceId: null },
+          )
         : null;
     const receiptFiled =
       payment.method === 'MANUAL_TRANSFER'
@@ -219,6 +247,9 @@ export class ResellerAccountController {
       receiptFiled,
       // The panel has no in-app invoice: a Stars attempt is paid in the chat.
       gateway: attempt === null ? null : attemptWire(attempt, false),
+      ...(tonPaysV2?.kind === 'HOSTED'
+        ? { tonPaysV2: miniAppTonPaysV2PaymentSchema.parse({ ...tonPaysV2, actions: undefined }) }
+        : {}),
       order:
         order === null
           ? null

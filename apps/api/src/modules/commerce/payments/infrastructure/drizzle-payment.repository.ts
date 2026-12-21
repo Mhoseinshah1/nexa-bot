@@ -1075,6 +1075,17 @@ export class DrizzlePaymentRepository implements PaymentRepository {
             eq(payments.state, 'UNKNOWN'),
             // A receipt already sent to the provider and not yet answered (review F3).
             and(eq(payments.state, 'PENDING'), receiptInFlight()),
+            sql`EXISTS (
+              SELECT 1 FROM ${gatewayInvoices} AS v2_invoice
+              WHERE v2_invoice.tenant_id = ${payments.tenantId}
+                AND v2_invoice.payment_id = ${payments.id}
+                AND v2_invoice.provider = 'TONPAYS_V2'
+                AND v2_invoice.outcome IS NULL
+                AND (
+                  (${payments.state} = 'PENDING' AND v2_invoice.creation_state = 'CREATE_UNKNOWN')
+                  OR COALESCE(v2_invoice.tonpays_v2_paid_amount, 0) > 0
+                )
+            )`,
           ),
         ),
       )

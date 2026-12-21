@@ -90,6 +90,7 @@ import type {
   GatewayInvoiceFxSnapshot,
   GatewayInvoiceRecord,
   GatewayInvoiceRepository,
+  TonPaysV2Attempt,
 } from './gateway-invoice-ports.js';
 import type { ReceiptCreditRepository } from './receipt-credit-ports.js';
 import { hashRequest } from '../../../platform/idempotency/infrastructure/drizzle-idempotency-store.js';
@@ -430,7 +431,7 @@ export interface PaymentServiceDeps {
     'unit' | 'providerAmountOf' | 'newOrderId' | 'newCustomerNumber' | 'attemptLifetimeMs'
   > | null;
   /** Whether a route's API key is stored — READ only; never the key. */
-  readonly gatewayCredentials: Pick<GatewayCredentialStore, 'setAt'>;
+  readonly gatewayCredentials: Pick<GatewayCredentialStore, 'setAt' | 'lockTonPaysV2Account'>;
   /**
    * The central exchange rate (package FX), for a route whose conversion resolves to
    * `CENTRAL_FX`: the quote is READ inside the attempt's transaction and snapshotted
@@ -3922,6 +3923,7 @@ export class PaymentService {
           resolveConversion: route.resolveConversion,
           endpointBaseUrl: route.gateway.endpointBaseUrl ?? null,
           paymentLink: route.gateway.tonpaysPaymentLink ?? DEFAULT_TONPAYS_PAYMENT_LINK,
+          gateway: route.gateway,
           paymentId,
           reference,
           now,
@@ -4002,6 +4004,7 @@ export class PaymentService {
           resolveConversion: route.resolveConversion,
           endpointBaseUrl: route.gateway.endpointBaseUrl ?? null,
           paymentLink: route.gateway.tonpaysPaymentLink ?? DEFAULT_TONPAYS_PAYMENT_LINK,
+          gateway: route.gateway,
           paymentId,
           reference,
           now,
@@ -5937,6 +5940,53 @@ export class PaymentService {
     }
   }
 
+  private async tonPaysV2Attempt(
+    scope: TenantContext,
+    surface: ActorContext['surface'],
+    gateway: PaymentGatewayRecord,
+    tx: TransactionScope,
+  ): Promise<TonPaysV2Attempt> {
+    const credential = await this.deps.gatewayCredentials.lockTonPaysV2Account?.(scope, tx);
+    if (credential == null) {
+      throw errors.conflict(
+        COMMERCE_ERROR_CODES.PAYMENT_GATEWAY_UNAVAILABLE,
+        'TonPays V2 account is unavailable.',
+      );
+    }
+    const account = { accountId: credential.id, credentialSetAt: credential.setAt.toISOString() };
+    const returnUrl = gateway.tonpaysV2ReturnUrl ?? null;
+    if (gateway.tonpaysV2Mode !== 'CUSTOM') {
+      return { ...account, paymentMode: { mode: 'hosted', returnUrl } };
+    }
+    if (
+      scope.botInstanceId !== null &&
+      surface === 'MINI_APP' &&
+      gateway.tonpaysV2Source === 'WEB' &&
+      gateway.tonpaysV2WebOrigin != null
+    ) {
+      return {
+        ...account,
+        paymentMode: {
+          mode: 'custom',
+          source: 'web',
+          webOrigin: gateway.tonpaysV2WebOrigin,
+          returnUrl,
+        },
+      };
+    }
+    if (
+      gateway.tonpaysV2Source === 'TELEGRAM' &&
+      scope.botInstanceId !== null &&
+      surface === 'TELEGRAM'
+    ) {
+      return { ...account, paymentMode: { mode: 'custom', source: 'telegram', returnUrl } };
+    }
+    throw errors.conflict(
+      COMMERCE_ERROR_CODES.PAYMENT_GATEWAY_UNAVAILABLE,
+      'TonPays V2 is unavailable for this channel.',
+    );
+  }
+
   /** The shared body of the two gateway requests: hand back an open attempt, or open one. */
   private async openGatewayAttempt(
     scope: TenantContext,
@@ -5964,6 +6014,7 @@ export class PaymentService {
       readonly endpointBaseUrl: string | null;
       /** The route's TonPays link choice, frozen onto a new attempt. */
       readonly paymentLink: TonPaysPaymentLink;
+      readonly gateway: PaymentGatewayRecord;
       readonly paymentId: PaymentId;
       readonly reference: string;
       readonly now: Date;
@@ -5980,8 +6031,9 @@ export class PaymentService {
     }
     const descriptor = PAYMENT_GATEWAY_DESCRIPTORS[input.provider];
     // Preserve the initiating bot for bot-bound invoices and Telegram return links.
+    const tonPaysV2 = input.provider === 'TONPAYS_V2';
     const botInstanceId =
-      descriptor.boundToBot || descriptor.returnToBot ? scope.botInstanceId : null;
+      descriptor.boundToBot || descriptor.returnToBot || tonPaysV2 ? scope.botInstanceId : null;
     const open = await this.deps.gatewayInvoices.findOpenAttempt(
       scope,
       {
@@ -5993,11 +6045,13 @@ export class PaymentService {
         now: input.now,
         // What makes a created invoice payable, by the route's own invoice form (§5.3).
         payableForm:
-          descriptor.invoiceForm === 'LINK'
-            ? 'LINK'
-            : descriptor.invoiceForm === 'CARD_TRANSFER'
-              ? 'CARD'
-              : 'ANY',
+          input.provider === 'TONPAYS_V2'
+            ? 'ANY'
+            : descriptor.invoiceForm === 'LINK'
+              ? 'LINK'
+              : descriptor.invoiceForm === 'CARD_TRANSFER'
+                ? 'CARD'
+                : 'ANY',
       },
       tx,
     );
@@ -6148,6 +6202,10 @@ export class PaymentService {
           );
         }
       }
+      const tonPaysV2 =
+        input.provider === 'TONPAYS_V2'
+          ? await this.tonPaysV2Attempt(scope, actor.surface, input.gateway, tx)
+          : undefined;
       invoice = await this.deps.gatewayInvoices.open(
         scope,
         {
@@ -6164,6 +6222,7 @@ export class PaymentService {
           // Round 10 C1: the bridge every inquiry of this attempt will ask, frozen here.
           endpointBaseUrl: descriptor.operatorEndpoint ? input.endpointBaseUrl : null,
           paymentLink: input.paymentLink,
+          ...(tonPaysV2 === undefined ? {} : { tonPaysV2 }),
           now: input.now,
         },
         tx,

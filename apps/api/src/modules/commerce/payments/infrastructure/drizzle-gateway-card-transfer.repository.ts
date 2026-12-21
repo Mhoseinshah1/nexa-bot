@@ -317,6 +317,7 @@ export class DrizzleGatewayCardTransferRepository implements GatewayCardTransfer
       readonly customerId: string;
       readonly paymentId: PaymentId;
       readonly providerInvoiceId: string;
+      readonly provider?: 'TONPAYS_TELEGRAM' | 'TONPAYS_V2';
       readonly openedAt: Date;
       readonly expiresAt: Date;
     },
@@ -368,7 +369,7 @@ export class DrizzleGatewayCardTransferRepository implements GatewayCardTransfer
         botInstanceId: input.botInstanceId,
         customerId: input.customerId,
         paymentId: input.paymentId,
-        provider: 'TONPAYS_TELEGRAM',
+        provider: input.provider ?? 'TONPAYS_TELEGRAM',
         providerInvoiceId: input.providerInvoiceId,
         openedAt: input.openedAt,
         expiresAt: input.expiresAt,

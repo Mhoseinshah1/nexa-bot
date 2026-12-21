@@ -26,6 +26,7 @@ const EXPECTED: Readonly<Record<string, OpsLogTopicCategory>> = {
   'payments.gateway_misconfigured': 'PAYMENTS',
   'payments.gateway_configured': 'PAYMENTS',
   'payments.gateway_late_completion': 'PAYMENTS',
+  'payments.tonpays_v2_late_approval_unverified': 'PAYMENTS',
   'payments.gateway_identity_mismatch': 'PAYMENTS',
   'payments.gateway_charge_unmatched': 'PAYMENTS',
   'payments.gateway_charge_refunded': 'PAYMENTS',
