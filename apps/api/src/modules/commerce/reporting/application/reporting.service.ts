@@ -802,8 +802,8 @@ export class ReportingService {
     request: ReportRangeRequest,
   ): Promise<ReportDigitalFinancialResponse> {
     const r = await this.prepare(scope, actor, request, REPORTS_VIEW_PERMISSION);
-    if (r.current.start >= r.current.end) return { period: r.wire, totals: [] };
-    const bounds = [r.current.start, r.current.end];
+    if (r.current.from >= r.current.to) return { period: r.wire, totals: [] };
+    const bounds = [r.current.from, r.current.to];
     const repository = this.deps.repository;
     const [sales, refunds] = await Promise.all([
       repository.financialSales(scope, bounds, 'DIGITAL'),
