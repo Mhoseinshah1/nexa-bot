@@ -522,7 +522,7 @@ describe('the customer Telegram turn', () => {
     }
   });
 
-  it('creates one fixed-Stars digital attempt only after the customer accepts the in-chat preview', async () => {
+  it('creates one fixed-Stars digital attempt after in-chat confirmation and fulfills the paid order once', async () => {
     const admin = await createAdmin(api.container, tenantA, {
       username: 'virtual-checkout-owner',
       roleKeys: ['owner'],
@@ -717,6 +717,78 @@ describe('the customer Telegram turn', () => {
       and payment.business_domain = 'DIGITAL'
     `);
     expect(attempt.rows).toEqual([{ provider: 'TELEGRAM_STARS', sent_amount: '5' }]);
+
+    sent = [];
+    await api.container.gatewayPayments.runOnce(tenantA);
+    const invoices = sent.filter(({ url }) => url.endsWith('/sendInvoice'));
+    expect(invoices).toHaveLength(1);
+    const payload = invoices[0]?.body['payload'];
+    if (typeof payload !== 'string') throw new Error('Missing synthetic invoice reference');
+    const from = { id: 5551234567, is_bot: false, first_name: 'Ali' };
+    const webhook = (update: Record<string, unknown>) =>
+      inject({
+        method: 'POST',
+        url: `/telegram/webhook/${BOT_A}`,
+        headers: { [TELEGRAM_SECRET_TOKEN_HEADER]: WEBHOOK_SECRET },
+        payload: { update_id: ++updateId, ...update },
+      });
+    const precheckout = await webhook({
+      pre_checkout_query: {
+        id: 'synthetic-virtual-precheckout',
+        from,
+        currency: 'XTR',
+        total_amount: 5,
+        invoice_payload: payload,
+      },
+    });
+    expect(precheckout.statusCode).toBe(201);
+    expect(sent.find(({ url }) => url.endsWith('/answerPreCheckoutQuery'))?.body['ok']).toBe(true);
+
+    const charge = {
+      currency: 'XTR',
+      total_amount: 5,
+      invoice_payload: payload,
+      telegram_payment_charge_id: randomUUID(),
+      provider_payment_charge_id: '',
+    };
+    for (const messageId of [750_001, 750_002]) {
+      const callback = await webhook({
+        message: {
+          message_id: messageId,
+          date: Math.floor(Date.now() / 1000),
+          chat: { id: 4242, type: 'private' },
+          from,
+          successful_payment: charge,
+        },
+      });
+      expect(callback.statusCode).toBe(201);
+    }
+    const delivered = await db.execute(sql`
+      select o.id, o.state, p.state as payment, f.state as fulfillment, a.item_id
+      from orders o
+      join payments p on p.tenant_id = o.tenant_id and p.order_id = o.id
+      join dp_order_fulfillments f on f.tenant_id = o.tenant_id and f.order_id = o.id
+      join dp_order_lines l on l.tenant_id = o.tenant_id and l.order_id = o.id
+      join dp_allocations a on a.tenant_id = l.tenant_id and a.order_line_id = l.id
+      where o.tenant_id = ${tenantId} and o.customer_id = ${customer} and o.business_domain = 'DIGITAL'
+    `);
+    expect(delivered.rows).toEqual([
+      {
+        id: expect.any(String),
+        state: 'PAID',
+        payment: 'CONFIRMED',
+        fulfillment: 'DELIVERED',
+        item_id: stockId,
+      },
+    ]);
+    await setCheckout(false);
+    sent = [];
+    await start({ text: '/virtual_orders' });
+    const history = sent.find(({ url }) => url.endsWith('/sendMessage'))?.body;
+    const orderId = delivered.rows[0]?.['id'];
+    const paid = await tap(action(history, (data) => data.startsWith(`d9:o:${String(orderId)}:`)));
+    expect(paid?.['text']).toContain(CATALOGUE_FA['bot.order.digital_delivered']);
+    expect(paid?.['text']).not.toContain('synthetic-checkout-stock');
   });
 
   it('draws the tenant’s own main menu — order, switches, flags, labels — and routes a renamed button (R1)', async () => {
