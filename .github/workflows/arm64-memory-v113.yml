@@ -22,6 +22,7 @@ jobs:
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
         with:
           node-version: '22'
+          package-manager-cache: false
       - name: Confirm native runner and configure kernel memory envelope
         run: bash scripts/arm64-memory-acceptance/hosted-cgroup.sh
       - name: Run existing mixed synthetic workload under the envelope
