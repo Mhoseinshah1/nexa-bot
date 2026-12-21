@@ -146,7 +146,7 @@ export class DrizzleDigitalTelegramReader implements DigitalTelegramReader {
     product: string | null,
     id: string | null,
     after: string | null,
-    amount: number,
+    rowLimit: number,
   ) {
     const tenantId = requireTenantId(scope);
     const rows = await this.db
@@ -167,7 +167,7 @@ export class DrizzleDigitalTelegramReader implements DigitalTelegramReader {
         ),
       )
       .orderBy(asc(dpVariants.id))
-      .limit(amount);
+      .limit(rowLimit);
     return rows.map(({ amount: raw, currency, ...row }) => ({
       ...row,
       price: money(raw, currencyCodeSchema.parse(currency)),
@@ -188,7 +188,7 @@ export class DrizzleDigitalTelegramReader implements DigitalTelegramReader {
     customerId: string,
     id: string | null,
     after: string | null,
-    amount: number,
+    rowLimit: number,
   ) {
     const tenantId = requireTenantId(scope);
     if (scope.botInstanceId === null) return [];
@@ -228,7 +228,7 @@ export class DrizzleDigitalTelegramReader implements DigitalTelegramReader {
         ),
       )
       .orderBy(desc(orders.id))
-      .limit(amount);
+      .limit(rowLimit);
     return rows.map(({ amount: raw, currency, updatedAt, state, ...row }) => ({
       ...row,
       revision: updatedAt.getTime(),
