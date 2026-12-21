@@ -46,6 +46,7 @@ export const miniAppDigitalOrdersSchema = z.strictObject({
 
 export const miniAppDigitalOrderSchema = orderSummary.extend({
   allocations: z.array(z.uuid()),
+  nextAllocation: z.uuid().nullable(),
 });
 
 export type MiniAppDigitalCatalogQuery = z.infer<typeof miniAppDigitalCatalogQuerySchema>;
