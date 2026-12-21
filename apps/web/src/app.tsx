@@ -95,6 +95,7 @@ import { CustomServicePage } from './pages/custom-service';
 import { ReferralsPage } from './pages/referrals';
 import { LuckyWheelPage } from './pages/lucky-wheel';
 import { DigitalInventoryPage } from './pages/digital-inventory';
+import { DigitalOverviewPage } from './pages/digital-overview';
 import { GiftCardsPage } from './pages/gift-cards';
 import { ReportsPage } from './pages/business';
 import { isSuperAdmin, mayExportReports } from './report-view';
@@ -255,6 +256,7 @@ export const ROUTE_PATTERNS: readonly string[] = [
   '/referrals',
   '/lucky-wheel',
   '/gift-cards',
+  '/virtual-services/overview',
   '/virtual-services/inventory',
   '/resellers',
   '/reseller-tiers',
@@ -1081,6 +1083,23 @@ export function resolve(
       ),
       crumbs: [{ label: t('web.referrals_title') }],
       title: t('web.referrals_title'),
+    };
+  }
+
+  if (route.path === '/virtual-services/overview') {
+    const title = t('web.digital_overview');
+    const links = NAV.filter(
+      (entry) =>
+        entry.group === 'web.navgroup_virtual_services' &&
+        entry.path !== route.path &&
+        navPermitted(entry, permissions, roleKeys),
+    );
+    return {
+      element: (
+        <DigitalOverviewPage links={links} mayViewInventory={may('digital.inventory.view')} />
+      ),
+      crumbs: [{ label: title }],
+      title,
     };
   }
 

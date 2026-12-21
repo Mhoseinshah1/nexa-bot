@@ -1,4 +1,6 @@
 export const WEB_FA_DIGITAL_INVENTORY = {
+  'web.digital_overview': 'نمای کلی خدمات مجازی',
+  'web.digital_overview_inventory_preview': 'پیش‌نمایش موجودی قابل فروش',
   'web.nav_digital_inventory': 'موجودی',
   'web.digital_inventory_title': 'موجودی خدمات مجازی',
   'web.digital_inventory_product': 'محصول',

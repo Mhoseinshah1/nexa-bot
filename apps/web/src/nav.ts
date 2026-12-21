@@ -272,6 +272,20 @@ export const NAV: readonly NavEntry[] = [
     permission: 'support_ai.configure',
     group: 'web.navgroup_support_ai',
   },
+  {
+    id: 'digital-overview',
+    path: '/virtual-services/overview',
+    label: 'web.digital_overview',
+    icon: 'dashboard',
+    permission: [
+      'digital.catalog.view',
+      'digital.inventory.view',
+      'digital.payments.view',
+      'digital.receipts.view',
+      'digital.payment_settings.view',
+    ],
+    group: 'web.navgroup_virtual_services',
+  },
   ...DIGITAL_CATALOG_PAGES.map((page) => ({
     id: `virtual-services-${page.resource}`,
     path: page.path,
