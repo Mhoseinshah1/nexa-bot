@@ -279,11 +279,34 @@ export function faqNumberMarker(position: number): string {
  * and a bot-scoped Telegram `file_id` is never the source of truth. Grows a member when a
  * screen needs one — never a generic CMS.
  */
-export const TENANT_MEDIA_PURPOSES = ['REFERRAL_BANNER', 'QR_BACKGROUND'] as const;
+export const TENANT_MEDIA_PURPOSES = [
+  'REFERRAL_BANNER',
+  'QR_BACKGROUND',
+  // The lucky wheel's own pictures. Every one is optional: an empty result slot falls back to
+  // the general win slot, and an empty slot after that to a plain message or, for the spin
+  // itself, to the neutral animation the application ships.
+  'WHEEL_HOME',
+  'WHEEL_ODDS',
+  'WHEEL_SPIN',
+  'WHEEL_WIN',
+  'WHEEL_NO_WIN',
+  'WHEEL_WIN_WALLET',
+  'WHEEL_WIN_POINTS',
+  'WHEEL_WIN_VOLUME',
+  'WHEEL_WIN_TIME',
+  'WHEEL_WIN_VOLUME_TIME',
+  'WHEEL_WIN_PLAN',
+] as const;
 export type TenantMediaPurpose = (typeof TENANT_MEDIA_PURPOSES)[number];
 export const tenantMediaPurposeSchema = z.enum(TENANT_MEDIA_PURPOSES);
 
-export const TENANT_MEDIA_MIME_TYPES = ['image/png', 'image/jpeg'] as const;
+export const TENANT_MEDIA_MIME_TYPES = [
+  'image/png',
+  'image/jpeg',
+  // An animation, for the wheel's slots only (`TENANT_MEDIA_PURPOSE_MIME_TYPES`).
+  'image/gif',
+  'video/mp4',
+] as const;
 export type TenantMediaMimeType = (typeof TENANT_MEDIA_MIME_TYPES)[number];
 export const tenantMediaMimeTypeSchema = z.enum(TENANT_MEDIA_MIME_TYPES);
 
@@ -295,11 +318,25 @@ export const TENANT_MEDIA_MAX_BYTES = 1024 * 1024;
  * PNG only: it is DECODED and composed with the code on the server, and this release ships
  * a PNG decoder and no JPEG one (no new dependency in a process that holds bot tokens).
  */
+const WHEEL_ART = ['image/png', 'image/jpeg', 'image/gif', 'video/mp4'] as const;
+
 export const TENANT_MEDIA_PURPOSE_MIME_TYPES: Readonly<
   Record<TenantMediaPurpose, readonly TenantMediaMimeType[]>
 > = {
   REFERRAL_BANNER: ['image/png', 'image/jpeg'],
   QR_BACKGROUND: ['image/png'],
+  WHEEL_HOME: WHEEL_ART,
+  WHEEL_ODDS: WHEEL_ART,
+  // Shown while the wheel spins, so it has to move.
+  WHEEL_SPIN: ['image/gif', 'video/mp4'],
+  WHEEL_WIN: WHEEL_ART,
+  WHEEL_NO_WIN: WHEEL_ART,
+  WHEEL_WIN_WALLET: WHEEL_ART,
+  WHEEL_WIN_POINTS: WHEEL_ART,
+  WHEEL_WIN_VOLUME: WHEEL_ART,
+  WHEEL_WIN_TIME: WHEEL_ART,
+  WHEEL_WIN_VOLUME_TIME: WHEEL_ART,
+  WHEEL_WIN_PLAN: WHEEL_ART,
 };
 
 // --- Referral signup gift --------------------------------------------------------

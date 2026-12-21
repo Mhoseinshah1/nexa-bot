@@ -142,6 +142,8 @@ const INLINE_BUTTON_SUGGESTED_STYLES: Readonly<
   'tickets.new': 'primary',
   'channels.check': 'primary',
   'wheel.spin': 'primary',
+  'wheel.show_result': 'primary',
+  'wheel.confirm': 'success',
 };
 
 /**
@@ -403,6 +405,11 @@ export const INLINE_BUTTONS = [
   button('wheel.back', 'LUCKY_WHEEL', 'bot.wheel.back_button'),
   button('wheel.next', 'LUCKY_WHEEL', 'bot.wheel.next_button'),
   button('wheel.previous', 'LUCKY_WHEEL', 'bot.wheel.previous_button'),
+  button('wheel.show_result', 'LUCKY_WHEEL', 'bot.wheel.show_result_button'),
+  button('wheel.spins', 'LUCKY_WHEEL', 'bot.wheel.spins_button'),
+  button('wheel.later', 'LUCKY_WHEEL', 'bot.wheel.later_button'),
+  button('wheel.confirm', 'LUCKY_WHEEL', 'bot.wheel.confirm_button'),
+  button('wheel.other_service', 'LUCKY_WHEEL', 'bot.wheel.other_service_button'),
   button('wheel.award', 'LUCKY_WHEEL', null),
   button('wheel.service', 'LUCKY_WHEEL', null),
 ] as const satisfies readonly InlineButtonDefinition[];

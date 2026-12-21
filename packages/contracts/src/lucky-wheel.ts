@@ -34,6 +34,18 @@ export const LUCKY_WHEEL_CHANCE_TOTAL = 10_000;
 export const LUCKY_WHEEL_MAX_PRIZES = 40;
 export const LUCKY_WHEEL_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 
+/**
+ * How long the wheel spins on screen before the recorded result is shown. `0` shows it at once.
+ * Presentation only: the result is drawn and stored before the animation starts.
+ */
+export const LUCKY_WHEEL_ANIMATION_MS_DEFAULT = 2_500;
+export const LUCKY_WHEEL_ANIMATION_MS_MIN = 1_000;
+export const LUCKY_WHEEL_ANIMATION_MS_MAX = 5_000;
+export const luckyWheelAnimationMsSchema = z.union([
+  z.literal(0),
+  z.number().int().min(LUCKY_WHEEL_ANIMATION_MS_MIN).max(LUCKY_WHEEL_ANIMATION_MS_MAX),
+]);
+
 const prizeFields = {
   id: z.uuid(),
   title: z
@@ -95,6 +107,8 @@ export const updateLuckyWheelRequestSchema = luckyWheelControlsSchema.extend({
   idempotencyKey: z.string().min(8).max(255),
   draft: luckyWheelDraftSchema,
   disabledKinds: luckyWheelDisabledKindsSchema,
+  /** Absent keeps the stored duration: a page loaded before this field existed. */
+  animationMs: luckyWheelAnimationMsSchema.optional(),
 });
 export const publishLuckyWheelRequestSchema = updateLuckyWheelRequestSchema.pick({
   version: true,
@@ -110,6 +124,7 @@ export const luckyWheelConfigSchema = luckyWheelControlsSchema.extend({
   disabledKinds: luckyWheelDisabledKindsSchema,
   published: luckyWheelDraftSchema,
   publishedVersion: z.number().int().positive().nullable(),
+  animationMs: luckyWheelAnimationMsSchema,
 });
 export type LuckyWheelConfig = z.infer<typeof luckyWheelConfigSchema>;
 
