@@ -25,7 +25,7 @@ sock=${DOCKER_HOST:-$(docker context inspect --format '{{.Endpoints.docker.Host}
 [[ "$sock" == unix:///* && -S "${sock#unix://}" ]]
 # The VM must be reserved for this phase, with no unrelated running containers.
 [[ -z $(docker ps -q) ]]
-node -e 'const [major,minor]=process.versions.node.split(".").map(Number);process.exit(!(major===22&&minor>=11))'
+node -e 'const [major,minor]=process.versions.node.split(".").map(Number);process.exit(major===22&&minor>=11 ? 0 : 1)'
 if command -v pnpm >/dev/null && [[ $(pnpm --version) == 10.33.0 ]]; then
   npm_command=(pnpm)
 else
