@@ -34,7 +34,13 @@ describe('digital admin orders', () => {
   });
 
   it('links a paid digital order and pages the allow-listed order records only', async () => {
-    const later = { ...ORDER, code: '23ABCD79', state: 'AWAITING_PAYMENT', fulfillment: null };
+    const later = {
+      ...ORDER,
+      id: '01900000-0000-7000-8000-000000000002',
+      code: null,
+      state: 'AWAITING_PAYMENT',
+      fulfillment: null,
+    };
     const api = stubApi([
       { url: URL, body: { businessDomain: 'DIGITAL', items: [ORDER], nextCursor: 'next-page' } },
       {
@@ -50,7 +56,11 @@ describe('digital admin orders', () => {
     expect(screen.getByText(t('web.order_state_paid'))).toBeInTheDocument();
     expect(screen.getByText(t('web.digital_order_refund_requested'))).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: t('web.digital_payment_next_page') }));
-    expect(await screen.findByText(later.code)).toBeInTheDocument();
+    expect(await screen.findByRole('link', { name: t('web.record_open') })).toHaveAttribute(
+      'href',
+      `${PATH}/${later.id}`,
+    );
+    expect(screen.queryByText(later.id)).not.toBeInTheDocument();
     expect(screen.getByText(t('web.digital_order_no_fulfillment'))).toBeInTheDocument();
     expect(api.calls.map((call) => call.method)).toEqual(['GET', 'GET']);
   });
@@ -61,7 +71,7 @@ describe('digital admin orders', () => {
         url: `${URL}/${ORDER.id}`,
         body: {
           businessDomain: 'DIGITAL',
-          order: ORDER,
+          order: { ...ORDER, code: null },
           lines: [
             {
               productTitle: 'محصول آزمایشی',
@@ -76,6 +86,7 @@ describe('digital admin orders', () => {
     renderRoute(`${PATH}/${ORDER.id}`);
     expect(await screen.findByText('محصول آزمایشی')).toBeInTheDocument();
     expect(screen.getByText('گونهٔ آزمایشی')).toBeInTheDocument();
+    expect(screen.queryByText(ORDER.id)).not.toBeInTheDocument();
     expect(screen.getByText(t('web.digital_payment_channel_bot'))).toBeInTheDocument();
     expect(screen.queryAllByRole('button')).toHaveLength(0);
   });
