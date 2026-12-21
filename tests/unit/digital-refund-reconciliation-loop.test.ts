@@ -12,7 +12,9 @@ const scope = {
 };
 const now = new Date('2026-02-01T10:00:00Z');
 const correlationId = 'synthetic-reconcile' as CorrelationId;
-type ReconcileDue = ConstructorParameters<typeof DigitalRefundReconciliationLoop>[0]['reconcileDue'];
+type ReconcileDue = ConstructorParameters<
+  typeof DigitalRefundReconciliationLoop
+>[0]['reconcileDue'];
 
 function loop(
   reconcileDue: ReconcileDue,
