@@ -21,11 +21,17 @@ import {
   type DigitalWarrantySubmissionRepository,
 } from '../../apps/api/src/modules/commerce/digital-warranty/application/digital-warranty-submit.service.js';
 
-const scope: TenantContext = {
+const scope = {
   tenantId: '01900000-0000-7000-8000-000000000001' as TenantId,
   botInstanceId: '01900000-0000-7000-8000-000000000002' as BotInstanceId,
-};
+} satisfies TenantContext;
 const customer = '01900000-0000-7000-8000-000000000003' as UserId;
+const context = {
+  scope,
+  botInstanceId: scope.botInstanceId,
+  sessionId: 'synthetic-session',
+  customer: { id: customer },
+};
 const actor: ActorContext = {
   type: 'SYSTEM_JOB',
   id: 'miniapp:synthetic-session',
@@ -174,7 +180,7 @@ function fixture() {
 describe('digital warranty claim submission', () => {
   it('records only the authorized investigation request, with a safe receipt and event', async () => {
     const f = fixture();
-    await expect(f.service.submit(scope, actor, customer, request)).resolves.toEqual({
+    await expect(f.service.submit(context, actor, request)).resolves.toEqual({
       claimId,
       state: 'SUBMITTED',
     });
@@ -202,10 +208,10 @@ describe('digital warranty claim submission', () => {
 
   it('replays the original receipt for the still-owned line after the window closes', async () => {
     const f = fixture();
-    const first = await f.service.submit(scope, actor, customer, request);
+    const first = await f.service.submit(context, actor, request);
     f.now.mockReturnValue(new Date('2026-12-24T00:00:00Z'));
     await expect(
-      f.service.submit(scope, actor, customer, { ...request, lineId: lineId.toUpperCase() }),
+      f.service.submit(context, actor, { ...request, lineId: lineId.toUpperCase() }),
     ).resolves.toEqual(first);
     expect(f.claims).toHaveLength(1);
     expect(f.auditRows).toHaveLength(1);
@@ -214,12 +220,12 @@ describe('digital warranty claim submission', () => {
 
   it('refuses a different owned line using the same idempotency key and a second open claim', async () => {
     const f = fixture();
-    await f.service.submit(scope, actor, customer, request);
+    await f.service.submit(context, actor, request);
     await expect(
-      f.service.submit(scope, actor, customer, { ...request, lineId: otherLineId }),
+      f.service.submit(context, actor, { ...request, lineId: otherLineId }),
     ).rejects.toMatchObject({ code: PLATFORM_ERROR_CODES.IDEMPOTENCY_PAYLOAD_MISMATCH });
     await expect(
-      f.service.submit(scope, actor, customer, { ...request, idempotencyKey: 'second-request' }),
+      f.service.submit(context, actor, { ...request, idempotencyKey: 'second-request' }),
     ).rejects.toMatchObject({ code: COMMERCE_ERROR_CODES.COMMERCE_REQUEST_INVALID });
     expect(f.insertIfNoOpenClaim).toHaveBeenCalledTimes(1);
   });
@@ -235,7 +241,13 @@ describe('digital warranty claim submission', () => {
     'checks purchase ownership before consulting idempotency (%j, %s)',
     async (requestScope, userId) => {
       const f = fixture();
-      await expect(f.service.submit(requestScope, actor, userId, request)).rejects.toMatchObject({
+      const requestContext = {
+        ...context,
+        scope: requestScope,
+        botInstanceId: requestScope.botInstanceId,
+        customer: { id: userId },
+      };
+      await expect(f.service.submit(requestContext, actor, request)).rejects.toMatchObject({
         code: MINIAPP_ERROR_CODES.MINIAPP_NOT_FOUND,
       });
       expect(f.find).not.toHaveBeenCalled();
@@ -243,6 +255,15 @@ describe('digital warranty claim submission', () => {
       expect(f.auditRows).toEqual([expect.objectContaining({ entityId: null, result: 'DENIED' })]);
     },
   );
+
+  it('refuses another Mini App session even if its actor is a system job', async () => {
+    const f = fixture();
+    await expect(
+      f.service.submit(context, { ...actor, id: 'miniapp:another-session' }, request),
+    ).rejects.toMatchObject({ code: MINIAPP_ERROR_CODES.MINIAPP_NOT_FOUND });
+    expect(f.lockOwnedLine).not.toHaveBeenCalled();
+    expect(f.auditRows).toEqual([expect.objectContaining({ entityId: null, result: 'DENIED' })]);
+  });
 
   it('audits a permission denial before parsing an invalid request', async () => {
     const f = fixture();
@@ -252,7 +273,7 @@ describe('digital warranty claim submission', () => {
       }),
     );
     await expect(
-      f.service.submit(scope, actor, customer, { owner: customer }),
+      f.service.submit(context, actor, { owner: customer }),
     ).rejects.toMatchObject({
       code: PLATFORM_ERROR_CODES.PERMISSION_DENIED,
     });
@@ -263,7 +284,7 @@ describe('digital warranty claim submission', () => {
   it('rejects customer IDs and evidence supplied in the claim body', async () => {
     const f = fixture();
     await expect(
-      f.service.submit(scope, actor, customer, { ...request, customerId: customer, evidence: 'input' }),
+      f.service.submit(context, actor, { ...request, customerId: customer, evidence: 'input' }),
     ).rejects.toMatchObject({ kind: 'VALIDATION' });
     expect(f.lockOwnedLine).not.toHaveBeenCalled();
     expect(f.claims).toEqual([]);
@@ -275,18 +296,19 @@ describe('digital warranty claim submission', () => {
     const expired = fixture();
     expired.now.mockReturnValue(new Date('2026-12-23T15:00:00Z'));
     for (const f of [stopped, expired]) {
-      await expect(f.service.submit(scope, actor, customer, request)).rejects.toMatchObject({
+      await expect(f.service.submit(context, actor, request)).rejects.toMatchObject({
         code: COMMERCE_ERROR_CODES.COMMERCE_REQUEST_INVALID,
       });
       expect(f.insertIfNoOpenClaim).not.toHaveBeenCalled();
       expect(f.remember).not.toHaveBeenCalled();
     }
+    expect(stopped.lockOwnedLine).not.toHaveBeenCalled();
   });
 
   it('does not acknowledge or publish when the repository loses the open-claim fence', async () => {
     const f = fixture();
     f.insertIfNoOpenClaim.mockResolvedValue(false);
-    await expect(f.service.submit(scope, actor, customer, request)).rejects.toMatchObject({
+    await expect(f.service.submit(context, actor, request)).rejects.toMatchObject({
       code: COMMERCE_ERROR_CODES.COMMERCE_REQUEST_INVALID,
     });
     expect(f.auditRows).toEqual([]);
@@ -297,7 +319,7 @@ describe('digital warranty claim submission', () => {
   it('rolls back the claim, audit and event when idempotency completion loses a race', async () => {
     const f = fixture();
     f.remember.mockResolvedValueOnce(false);
-    await expect(f.service.submit(scope, actor, customer, request)).rejects.toMatchObject({
+    await expect(f.service.submit(context, actor, request)).rejects.toMatchObject({
       code: PLATFORM_ERROR_CODES.IDEMPOTENCY_IN_FLIGHT,
     });
     expect(f.claims).toEqual([]);

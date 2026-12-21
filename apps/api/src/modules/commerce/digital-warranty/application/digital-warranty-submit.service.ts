@@ -20,6 +20,7 @@ import type { OutboxWriter } from '../../../platform/eventing/infrastructure/out
 import { rememberOnce } from '../../../platform/idempotency/application/remember-once.js';
 import { hashRequest } from '../../../platform/idempotency/infrastructure/drizzle-idempotency-store.js';
 import type { ScopeActivityReader } from '../../../platform/system/application/record-ping.service.js';
+import type { MiniAppContext } from '../../miniapp/application/miniapp-session.service.js';
 import { warrantyClaimBlock, type WarrantyClaimFacts } from '../domain/warranty-eligibility.js';
 
 const submitSchema = z.strictObject({
@@ -81,6 +82,10 @@ interface DigitalWarrantySubmissionDeps extends AuthorizedMutationDeps {
   readonly outbox: Pick<OutboxWriter, 'write'>;
 }
 
+type WarrantyCustomerContext = Pick<MiniAppContext, 'scope' | 'sessionId' | 'botInstanceId'> & {
+  readonly customer: Pick<MiniAppContext['customer'], 'id'>;
+};
+
 class WarrantyScopeDenied extends Error {}
 
 function submissionConflict() {
@@ -93,21 +98,22 @@ function submissionConflict() {
 export class DigitalWarrantySubmitService {
   constructor(private readonly deps: DigitalWarrantySubmissionDeps) {}
 
-  /** The authenticated Mini App adapter supplies both the delegated actor and verified customer. */
+  /** The authenticated Mini App adapter supplies the verified context and its delegated actor. */
   async submit(
-    scope: TenantContext,
+    context: WarrantyCustomerContext,
     actor: ActorContext,
-    customerId: UserId,
     input: unknown,
   ): Promise<WarrantyClaimReceipt> {
+    const { scope, botInstanceId, sessionId, customer } = context;
+    const customerId = customer.id;
     try {
-      const { botInstanceId } = scope;
       if (
         actor.type !== 'SYSTEM_JOB' ||
         actor.surface !== namespace ||
-        !actor.id ||
+        sessionId.length === 0 ||
+        actor.id !== `miniapp:${sessionId}` ||
         actor.impersonation !== undefined ||
-        botInstanceId === null ||
+        scope.botInstanceId !== botInstanceId ||
         !z.uuid().safeParse(botInstanceId).success ||
         !z.uuid().safeParse(customerId).success
       ) {
@@ -129,6 +135,7 @@ export class DigitalWarrantySubmitService {
             );
           }
           const { lineId, idempotencyKey } = parsed.data;
+          if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) throw submissionConflict();
           const line = await this.deps.repository.lockOwnedLine(scope, customerId, lineId, tx);
           if (line === null) throw new WarrantyScopeDenied();
 
@@ -143,7 +150,6 @@ export class DigitalWarrantySubmitService {
           );
           if (replay !== null) return replay.result;
 
-          if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) throw submissionConflict();
           const submittedAt = this.deps.clock.now();
           if (warrantyClaimBlock(line, submittedAt) !== null) throw submissionConflict();
 
