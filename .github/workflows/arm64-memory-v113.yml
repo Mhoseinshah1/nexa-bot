@@ -1,0 +1,43 @@
+name: One-off v1.13 ARM64 memory acceptance
+
+on:
+  push:
+    branches: [test/arm64-memory-v113-20261221]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nexa-arm64-memory-v113
+  cancel-in-progress: false
+
+jobs:
+  synthetic-memory:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '22'
+      - name: Confirm native runner and configure kernel memory envelope
+        run: bash scripts/arm64-memory-acceptance/hosted-cgroup.sh
+      - name: Run existing mixed synthetic workload under the envelope
+        run: bash scripts/arm64-memory-acceptance/run-hosted.sh
+      - name: Upload passing synthetic evidence only
+        if: success()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: nexa-v113-native-arm64-memory
+          path: ${{ runner.temp }}/nexa-arm64-passing/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Explain any unsuccessful synthetic run in the job log
+        if: failure()
+        run: |
+          for f in toolchain.log pilot.log backup-memory.log cgroup-placement.log; do
+            p="$RUNNER_TEMP/nexa-arm64-report/$f"
+            if [[ -f "$p" ]]; then printf '%s\n' "$f"; tail -120 "$p"; fi
+          done
