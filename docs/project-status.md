@@ -478,6 +478,14 @@ The owner approved M-2 and M-1 independently. The policy decisions are closed. I
 
 Acceptance exercises a successful exact-attempt response, correct and mismatched outgoing evidence, loss of a response after external execution, crash after committing intent, paging errors and no-match inquiries, the time and attempt bounds, the 24-hour escalation, and consent, permission, tenant isolation and races between finalization and compensation. Use masked synthetic records and mocked providers. [Owner decision record](https://github.com/Mhoseinshah1/nexa-bot/issues/623#issuecomment-7908958603)
 
+#### M-2 — Independent manual wallet valuation decision
+
+The owner approved credit for the authoritative, immutable original NEXA payment amount and currency recorded at purchase. The customer's wallet must support that exact currency. An unavailable original amount or currency, or an unsupported wallet currency, makes compensation unavailable. The amount is the original principal. New conversion, current or invented FX rates, markup and additional fees are prohibited. XTR requires a separately approved valuation rule before any conversion to another wallet currency.
+
+This decision applies only after definitive external refund failure and confirmation that no external refund remains unresolved or in flight. Require explicit recorded customer consent, `digital.refunds.manage`, audit, and transactional duplicate-compensation protection. An unknown outcome never becomes automatic wallet credit.
+
+Acceptance exercises a successful exact original principal credit, unsupported wallet and missing snapshot refusal, no XTR conversion or fee override, unresolved and in-flight refund refusal, bound consent and cross-tenant refusal, and concurrent duplicate prevention on synthetic data. [Owner decision record](https://github.com/Mhoseinshah1/nexa-bot/issues/623#issuecomment-7910027120)
+
 ### M-1 — Manual and hybrid digital fulfillment (logical PR 10)
 
 - Before an external action, commit a durable execution intent after checking payment, eligibility, the valid operator claim and the authoritative deadline. Intent at or after the deadline is invalid. Claims must be tenant-scoped, time-bounded, auditable and protected against concurrent ownership, stale execution and duplicate fulfillment.
