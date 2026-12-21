@@ -38,7 +38,7 @@ jobs:
       - name: Explain any unsuccessful synthetic run in the job log
         if: failure()
         run: |
-          for f in toolchain.log pilot.log backup-memory.log cgroup-placement.log; do
+          for f in toolchain.log pilot.log assistant.log api.log worker.log backup-memory.log cgroup-placement.log; do
             p="$RUNNER_TEMP/nexa-arm64-report/$f"
             if [[ -f "$p" ]]; then printf '%s\n' "$f"; tail -120 "$p"; fi
           done
