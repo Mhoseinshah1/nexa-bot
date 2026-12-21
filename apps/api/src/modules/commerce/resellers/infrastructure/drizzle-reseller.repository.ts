@@ -1354,6 +1354,7 @@ export class DrizzleResellerRepository implements ResellerRepository {
     const conditions: (SQL | undefined)[] = [
       eq(orderResellerTerms.tenantId, tenantId),
       eq(orderResellerTerms.resellerCustomerId, resellerCustomerId),
+      eq(orders.businessDomain, 'VPN'),
     ];
     if (cursor !== null) {
       conditions.push(

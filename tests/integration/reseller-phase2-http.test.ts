@@ -508,6 +508,38 @@ describe('reseller phase 2 HTTP surface (WP14)', () => {
     expect(response.body).not.toContain('margin');
   });
 
+  it('excludes digital orders from reseller history even when an old terms row is present', async () => {
+    const { orderId } = await purchased();
+    await api.container.database.db.execute(sql`
+      WITH digital_order AS (
+        INSERT INTO orders (
+          id, tenant_id, customer_id, business_domain, purpose, line_title,
+          line_unit_price_amount, subtotal_amount, total_amount, currency, quote
+        )
+        VALUES (
+          gen_random_uuid(), ${tenantA.tenantId}, ${customerA}, 'DIGITAL', 'DIGITAL_PRODUCT',
+          'محصول آزمایشی', 100000, 100000, 100000, 'IRT', '{}'::jsonb
+        )
+        RETURNING id
+      )
+      INSERT INTO order_reseller_terms (
+        tenant_id, order_id, reseller_customer_id, tier_id, tier_name, layer, percent,
+        list_amount, cost_amount, promotion_amount, sale_amount, margin_amount, currency,
+        bot_instance_id, fixed_price
+      )
+      SELECT t.tenant_id, digital_order.id, t.reseller_customer_id, t.tier_id, t.tier_name,
+        t.layer, t.percent, t.list_amount, t.cost_amount, t.promotion_amount, t.sale_amount,
+        t.margin_amount, t.currency, t.bot_instance_id, t.fixed_price
+      FROM order_reseller_terms t CROSS JOIN digital_order
+      WHERE t.tenant_id = ${tenantA.tenantId} AND t.order_id = ${orderId}
+    `);
+
+    const response = await get(RESELLER_ROUTES.purchases(customerA));
+    expect(response.statusCode, response.body).toBe(200);
+    const page = resellerPurchasePageSchema.parse(response.json());
+    expect(page.purchases.map((purchase) => purchase.orderId)).toEqual([orderId]);
+  });
+
   it('pages purchases newest first with a keyset cursor, and refuses a cursor it did not write', async () => {
     const { tierId } = await purchased();
     await post(
