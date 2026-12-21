@@ -20,6 +20,7 @@ import {
   type UserId,
 } from '@nexa/contracts';
 import type { ApiApp } from '../../apps/api/src/bootstrap';
+import { createDatabase } from '../../apps/api/src/infrastructure/persistence/database';
 import { seed } from '../../apps/api/src/infrastructure/persistence/seed';
 import { DrizzleProductRepository } from '../../apps/api/src/modules/commerce/catalog/infrastructure/drizzle-product.repository';
 import { DrizzleServiceRepository } from '../../apps/api/src/modules/commerce/provisioning/infrastructure/drizzle-service.repository';
@@ -126,6 +127,14 @@ export function useSellingHarness(tag: string): () => SellingHarness {
       TELEGRAM_API_BASE_URL: `http://127.0.0.1:${String(bound.port)}`,
     });
     await migrateOnce(config.DATABASE_URL);
+    // A previous suite in this shard can leave a synthetic import APPLYING. The
+    // per-test reset is too late for bootstrap, which correctly honors that write freeze.
+    const fixtures = createDatabase(config.DATABASE_URL, 1);
+    try {
+      await resetDatabase(fixtures.db);
+    } finally {
+      await fixtures.close();
+    }
     api = await createApiApp(config);
   }, 120_000);
 
