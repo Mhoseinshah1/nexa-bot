@@ -1,6 +1,7 @@
 import type {
   ActorContext,
   CorrelationId,
+  DigitalRefundStatus,
   IdempotencyStore,
   PermissionKey,
   ScopeContext,
@@ -51,26 +52,23 @@ function fixture() {
   let rows = new Map<string, { hash: string; result: unknown }>();
   const byTx = new Map<TransactionScope, typeof rows>();
   let queue: Promise<unknown> = Promise.resolve();
-  const uow = {
-    run<T>(s: ScopeContext, action: (transaction: TransactionScope) => Promise<T>) {
-      const current = queue.then(async () => {
-        const tx: TransactionScope = { scope: s, tx: {} as TransactionScope['tx'] };
-        const staged = new Map(rows);
-        byTx.set(tx, staged);
-        try {
-          const result = await action(tx);
-          rows = staged;
-          return result;
-        } finally {
-          byTx.delete(tx);
-        }
-      });
-      queue = current.catch(() => undefined);
-      return current;
-    },
-    runSnapshot: vi.fn(),
-    runNested: vi.fn(),
-  };
+  function run<T>(s: ScopeContext, action: (transaction: TransactionScope) => Promise<T>) {
+    const current = queue.then(async () => {
+      const tx: TransactionScope = { scope: s, tx: {} as TransactionScope['tx'] };
+      const staged = new Map(rows);
+      byTx.set(tx, staged);
+      try {
+        const result = await action(tx);
+        rows = staged;
+        return result;
+      } finally {
+        byTx.delete(tx);
+      }
+    });
+    queue = current.catch(() => undefined);
+    return current;
+  }
+  const uow = { run, runSnapshot: run, runNested: vi.fn() };
   const idempotency: IdempotencyStore = {
     async find<T>(s, namespace, key, hash, tx) {
       const row = byTx.get(tx as TransactionScope)?.get(`${JSON.stringify(s)}|${namespace}|${key}`);
@@ -90,6 +88,24 @@ function fixture() {
     plan: vi.fn(async (s: TenantContext, inputOrderId: string) =>
       s.tenantId === scope.tenantId && inputOrderId === orderId
         ? { refundId, created: true }
+        : null,
+    ),
+  };
+  const statusReader = {
+    read: vi.fn(async (s: TenantContext, id: string): Promise<DigitalRefundStatus | null> =>
+      s.tenantId === scope.tenantId && id === refundId
+        ? {
+            state: 'COMPLETED',
+            completedAt: now.toISOString(),
+            attempt: {
+              number: 2,
+              state: 'SUCCEEDED',
+              requestSentAt: now.toISOString(),
+              nextActionAt: null,
+              resolvedAt: now.toISOString(),
+              escalatedAt: null,
+            },
+          }
         : null,
     ),
   };
@@ -172,10 +188,12 @@ function fixture() {
     uow,
     idempotency,
     repository,
+    statusReader,
     audit,
     execution,
     scopeActivity,
     guard: {
+      permissionsOf: vi.fn(async () => new Set(roles)),
       check: vi.fn(async (_s, _a, permission: PermissionKey) => {
         if (!roles.has(permission)) {
           throw errors.permissionDenied(
@@ -196,6 +214,7 @@ function fixture() {
   return {
     service,
     repository,
+    statusReader,
     audit,
     roles,
     store,
@@ -221,6 +240,53 @@ function fixture() {
 }
 
 describe('digital refund operator commands', () => {
+  it.each(['digital.refunds.manage', 'digital.reconcile'] as const)(
+    'lets %s see a terminal refund and its latest attempt without auditing a denial',
+    async (permission) => {
+      const f = fixture();
+      f.roles.clear();
+      f.roles.add(permission);
+      expect(await f.service.status(scope, actor, refundId)).toEqual({
+        state: 'COMPLETED',
+        completedAt: now.toISOString(),
+        attempt: {
+          number: 2,
+          state: 'SUCCEEDED',
+          requestSentAt: now.toISOString(),
+          nextActionAt: null,
+          resolvedAt: now.toISOString(),
+          escalatedAt: null,
+        },
+      });
+      expect(f.statusReader.read).toHaveBeenCalledTimes(1);
+      expect(f.audit.record).not.toHaveBeenCalled();
+      expect(f.store.lock).not.toHaveBeenCalled();
+    },
+  );
+
+  it('denies payment-view-only access before parsing and does not probe a refund', async () => {
+    const f = fixture();
+    f.roles.clear();
+    f.roles.add('digital.payments.view');
+    await expect(f.service.status(scope, actor, 'not-a-uuid')).rejects.toMatchObject({
+      code: PLATFORM_ERROR_CODES.PERMISSION_DENIED,
+    });
+    expect(f.statusReader.read).not.toHaveBeenCalled();
+    expect(f.audit.record).toHaveBeenCalledTimes(1);
+  });
+
+  it('validates the target after authorization and masks unavailable or cross-tenant refunds', async () => {
+    const f = fixture();
+    await expect(f.service.status(scope, actor, 'not-a-uuid')).rejects.toThrow();
+    expect(f.statusReader.read).not.toHaveBeenCalled();
+    await expect(f.service.status(scope, actor, orderId)).rejects.toMatchObject({
+      code: 'commerce.refund_not_found',
+    });
+    await expect(f.service.status(otherScope, actor, refundId)).rejects.toMatchObject({
+      code: 'commerce.refund_not_found',
+    });
+  });
+
   it('creates one authorized plan, replays its narrow result and audits no secrets', async () => {
     const f = fixture();
     const planned = { status: 'PLANNED', refundId };

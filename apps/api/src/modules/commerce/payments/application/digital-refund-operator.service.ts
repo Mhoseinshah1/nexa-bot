@@ -2,11 +2,13 @@ import {
   COMMERCE_ERROR_CODES,
   digitalRefundAttemptRequestSchema,
   digitalRefundPlanRequestSchema,
+  digitalRefundStatusIdSchema,
   errors,
   type ActorContext,
   type DigitalRefundAttemptRequest,
   type DigitalRefundCommandResult,
   type DigitalRefundPlanResult,
+  type DigitalRefundStatus,
   type IdempotencyStore,
   type IdGenerator,
   type PermissionKey,
@@ -14,6 +16,7 @@ import {
 } from '@nexa/contracts';
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 import {
+  assertSessionStillLive,
   recordMutationDenial,
   runAuthorizedMutation,
   type AuthorizedMutationDeps,
@@ -39,10 +42,47 @@ interface DigitalRefundOperatorDeps extends AuthorizedMutationDeps {
     ): Promise<{ refundId: string; created: boolean } | null>;
   };
   readonly execution: Pick<DigitalRefundAttemptExecution, OperatorCommand>;
+  readonly statusReader: {
+    read(
+      scope: TenantContext,
+      refundId: string,
+      tx: TransactionScope,
+    ): Promise<DigitalRefundStatus | null>;
+  };
 }
 
 export class DigitalRefundOperatorService {
   constructor(private readonly deps: DigitalRefundOperatorDeps) {}
+
+  async status(
+    scope: TenantContext,
+    actor: ActorContext,
+    input: unknown,
+  ): Promise<DigitalRefundStatus> {
+    const deny = { action: 'digital_refund.status', entityType: 'Refund', entityId: null };
+    const permission = 'digital.refunds.manage';
+    const { guard, statusReader, uow } = this.deps;
+    try {
+      return await uow.runSnapshot(scope, async (tx) => {
+        await assertSessionStillLive(this.deps, scope, actor, tx);
+        const held = await guard.permissionsOf(scope, actor, tx);
+        // Either operator role needs the attempt fence. Only emit a denial
+        // when neither holds, so a valid reconcile-only reader is not audited as denied.
+        if (!held.has(permission) && !held.has('digital.reconcile')) {
+          await guard.check(scope, actor, permission, tx);
+        }
+        const refundId = digitalRefundStatusIdSchema.parse(input);
+        const status = await statusReader.read(scope, refundId, tx);
+        if (status === null) {
+          throw errors.notFound(COMMERCE_ERROR_CODES.REFUND_NOT_FOUND, 'Digital refund not found.');
+        }
+        return status;
+      });
+    } catch (error) {
+      await recordMutationDenial(this.deps, scope, actor, permission, deny, error);
+      throw error;
+    }
+  }
 
   async plan(
     scope: TenantContext,
