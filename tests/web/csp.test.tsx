@@ -4,12 +4,16 @@ import { dirname, join, resolve as resolvePath } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ReactElement } from 'react';
 import { screen, waitFor } from '@testing-library/react';
-import { PERMISSION_KEYS } from '@nexa/contracts';
+import {
+  DEFAULT_DIGITAL_SUPPORT_POLICY,
+  DIGITAL_SUPPORT_POLICY_SETTING_KEY,
+  PERMISSION_KEYS,
+} from '@nexa/contracts';
 import { NAV, resolve } from '../../apps/web/src/app';
 import { t } from '../../apps/web/src/i18n/web.fa';
 import { DashboardPage } from '../../apps/web/src/pages/dashboard';
 import { PanelsPage } from '../../apps/web/src/pages/panels';
-import { panel, renderPage, stubApi } from './harness';
+import { panel, renderPage, setting, stubApi } from './harness';
 
 /** The panels list reads its archive filter from the URL, as `/system` does. */
 const LIVE_ROUTE = { path: '/panels', query: new URLSearchParams() };
@@ -68,7 +72,17 @@ const GENEROUS_ROUTES = [
   { url: '/providers', body: { providers: [] } },
   { url: '/ops-log', body: { events: [], nextCursor: null } },
   { url: '/notifications', body: { notifications: [], nextCursor: null } },
-  { url: '/settings', body: { settings: [] } },
+  {
+    url: '/settings',
+    body: {
+      settings: [
+        setting({
+          key: DIGITAL_SUPPORT_POLICY_SETTING_KEY,
+          value: DEFAULT_DIGITAL_SUPPORT_POLICY,
+        }),
+      ],
+    },
+  },
   { url: '/features', body: { flags: [] } },
   { url: '/templates', body: { templates: [] } },
   { url: '/admins', body: { admins: [] } },
@@ -316,6 +330,11 @@ describe('the production content-security policy', () => {
     // And no card fell back to its error state, which a drifted fixture
     // produces and which would make the assertion below meaningless.
     expect(screen.queryByText(t('web.error'))).toBeNull();
+    if (path === '/virtual-services/support') {
+      expect(screen.getByRole('combobox', { name: t('web.digital_support_mode') })).toHaveValue(
+        'HUMAN_HANDOFF_ONLY',
+      );
+    }
 
     expect(Array.from(container.querySelectorAll('[style]')).map((node) => node.outerHTML)).toEqual(
       [],
