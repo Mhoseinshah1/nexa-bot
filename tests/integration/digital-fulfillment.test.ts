@@ -16,7 +16,11 @@ import { DrizzleDigitalFulfillmentRepository } from '../../apps/api/src/modules/
 import { DrizzleManualStagingRepository } from '../../apps/api/src/modules/commerce/digital-fulfillment/infrastructure/drizzle-manual-staging.repository';
 import { DrizzleDigitalInventory } from '../../apps/api/src/modules/commerce/digital-inventory/infrastructure/drizzle-digital-inventory';
 import { DrizzleDigitalOrderStock } from '../../apps/api/src/modules/commerce/digital-order-stock/stock.repository';
-import { withDatabaseScope } from '../../apps/api/src/infrastructure/persistence/database-scope';
+import {
+  withDatabaseScope,
+  withSystemScope,
+  withSystemScopeIn,
+} from '../../apps/api/src/infrastructure/persistence/database-scope';
 import {
   createDatabase,
   type DatabaseHandle,
@@ -30,6 +34,7 @@ import {
 import { DrizzleDigitalRefundAttemptStore } from '../../apps/api/src/modules/commerce/payments/infrastructure/drizzle-digital-refund-attempt.store';
 import { DrizzleIdempotencyStore } from '../../apps/api/src/modules/platform/idempotency/infrastructure/drizzle-idempotency-store';
 import { Uuidv7IdGenerator } from '../../apps/api/src/infrastructure/ids';
+import { TENANT_REPLACE_REASON } from '../../apps/api/src/modules/platform/backup/infrastructure/tenant-archive-apply';
 import { migrateOnce, testAppDatabaseUrl, testOwnerDatabaseUrl } from './harness';
 
 const now = new Date('2026-01-01T10:00:00Z');
@@ -129,7 +134,7 @@ describe('paid digital fulfillment', () => {
 
   type Fixture = Awaited<ReturnType<typeof seed>>;
 
-  async function manualCase(strategy: 'MANUAL' | 'INVENTORY_THEN_MANUAL') {
+  async function manualCase(strategy: 'MANUAL' | 'INVENTORY_THEN_MANUAL', startedAt = new Date()) {
     const steps = strategy === 'MANUAL' ? [] : [{ kind: 'ALLOCATE_INVENTORY' }];
     const fixture = await seed(
       1,
@@ -144,7 +149,7 @@ describe('paid digital fulfillment', () => {
     const stepId = ids.uuid();
     const holder = ids.uuid();
     const reviewer = ids.uuid();
-    let instant = now;
+    let instant = startedAt;
     await owner.db.transaction(async (tx) => {
       for (const id of [holder, reviewer]) {
         await tx.execute(sql`INSERT INTO admins
@@ -165,8 +170,8 @@ describe('paid digital fulfillment', () => {
       await tx.execute(sql`INSERT INTO dp_manual_steps
         (tenant_id, id, order_id, line_id, payment_id, deadline, created_at, updated_at)
         VALUES (${fixture.scope.tenantId}, ${stepId}, ${fixture.orderId}, ${fixture.lineId},
-          ${fixture.paymentId}, ${new Date(now.getTime() + 60 * 60_000).toISOString()},
-          ${now.toISOString()}, ${now.toISOString()})`);
+          ${fixture.paymentId}, ${new Date(startedAt.getTime() + 60 * 60_000).toISOString()},
+          ${startedAt.toISOString()}, ${startedAt.toISOString()})`);
     });
     const actor = (id: string): ActorContext => ({
       type: 'WEB_ADMIN',
@@ -210,7 +215,7 @@ describe('paid digital fulfillment', () => {
       stepId,
       fixture,
       advance(ms: number) {
-        instant = new Date(now.getTime() + ms);
+        instant = new Date(startedAt.getTime() + ms);
       },
     };
   }
@@ -218,7 +223,11 @@ describe('paid digital fulfillment', () => {
   it('PR 10 commits a leased manual execution intent before a separate synthetic completion', async () => {
     const { lane, scope, holder, stepId, fixture } = await manualCase('MANUAL');
     await expect(
-      lane.status({ ...scope, tenantId: randomUUID() as TenantContext['tenantId'] }, holder, stepId),
+      lane.status(
+        { ...scope, tenantId: randomUUID() as TenantContext['tenantId'] },
+        holder,
+        stepId,
+      ),
     ).rejects.toThrow('unavailable');
     const claim = { action: 'CLAIM', idempotencyKey: 'fixture-claim' };
     const [claimed, replayed] = await Promise.all([
@@ -248,9 +257,9 @@ describe('paid digital fulfillment', () => {
       outcome: 'EXECUTED',
       idempotencyKey: 'fixture-simulate',
     };
-    await expect(lane.command(scope, holder, stepId, { ...simulate, leaseVersion: 2 })).rejects.toThrow(
-      'unavailable',
-    );
+    await expect(
+      lane.command(scope, holder, stepId, { ...simulate, leaseVersion: 2 }),
+    ).rejects.toThrow('unavailable');
     const delivered = await lane.command(scope, holder, stepId, simulate);
     expect(delivered).toMatchObject({
       state: 'DELIVERED',
@@ -263,6 +272,112 @@ describe('paid digital fulfillment', () => {
       AND id=${fixture.orderId}`)
       ).rows,
     ).toEqual([{ state: 'PAID' }]);
+  });
+
+  it('PR 10 releases an expired claim only with a locked absence of durable intent', async () => {
+    const { lane, scope, holder, stepId, advance } = await manualCase('MANUAL');
+    await lane.command(scope, holder, stepId, { action: 'CLAIM', idempotencyKey: 'fixture-claim' });
+    advance(30 * 60_000);
+    expect(
+      await lane.command(scope, holder, stepId, {
+        action: 'START',
+        leaseVersion: 1,
+        idempotencyKey: 'fixture-expired-start',
+      }),
+    ).toMatchObject({ state: 'QUEUED', leaseVersion: 1, intent: null });
+    expect(
+      (
+        await owner.db.execute(sql`
+      SELECT state, release_reason FROM dp_manual_claims
+      WHERE tenant_id=${scope.tenantId} AND step_id=${stepId} AND version=1`)
+      ).rows,
+    ).toEqual([{ state: 'RELEASED_SAFE', release_reason: 'NO_EXECUTION_INTENT_COMMITTED' }]);
+    expect(
+      await lane.command(scope, holder, stepId, {
+        action: 'CLAIM',
+        idempotencyKey: 'fixture-claim-new',
+      }),
+    ).toMatchObject({ state: 'CLAIMED', leaseVersion: 2 });
+  });
+
+  it('PR 10 rejects a backdated live intent when the database clock has passed the deadline', async () => {
+    const { lane, scope, holder, stepId } = await manualCase(
+      'MANUAL',
+      new Date(Date.now() - 2 * 60 * 60_000),
+    );
+    await lane.command(scope, holder, stepId, { action: 'CLAIM', idempotencyKey: 'fixture-claim' });
+    await expect(
+      lane.command(scope, holder, stepId, {
+        action: 'START',
+        leaseVersion: 1,
+        idempotencyKey: 'fixture-backdated',
+      }),
+    ).rejects.toMatchObject({ cause: { code: '23514' } });
+    expect(await lane.status(scope, holder, stepId)).toMatchObject({
+      state: 'CLAIMED',
+      intent: null,
+    });
+  });
+
+  it('PR 10 restores terminal evidence only under a confirmed tenant rewrite', async () => {
+    const { lane, scope, holder, stepId } = await manualCase('MANUAL');
+    await lane.command(scope, holder, stepId, { action: 'CLAIM', idempotencyKey: 'fixture-claim' });
+    const started = await lane.command(scope, holder, stepId, {
+      action: 'START',
+      leaseVersion: 1,
+      idempotencyKey: 'fixture-start',
+    });
+    await lane.command(scope, holder, stepId, {
+      action: 'SIMULATE',
+      leaseVersion: 1,
+      intentId: started.intent?.id,
+      outcome: 'EXECUTED',
+      idempotencyKey: 'fixture-preserve',
+    });
+    const historyOf = () =>
+      owner.db.execute(sql`
+      SELECT to_jsonb(i) AS history FROM dp_execution_intents i
+      WHERE tenant_id=${scope.tenantId} AND step_id=${stepId}`);
+    const original = (await historyOf()).rows;
+    expect(original).toMatchObject([{ history: { state: 'EXECUTED' } }]);
+    const history = JSON.stringify(original[0]?.['history']);
+    const remove = sql`DELETE FROM dp_execution_intents WHERE tenant_id=${scope.tenantId} AND step_id=${stepId}`;
+    const restore = sql`
+      INSERT INTO dp_execution_intents
+      SELECT * FROM jsonb_populate_record(NULL::dp_execution_intents, ${history}::jsonb)`;
+    const requestId = randomUUID();
+    const installationAdmin = new Uuidv7IdGenerator().uuid();
+    await owner.db.transaction(async (tx) => {
+      await tx.execute(sql`INSERT INTO admins (id, tenant_id, username, display_name, password_hash,
+        password_updated_at) VALUES (${installationAdmin}, ${primary}, ${installationAdmin},
+        'Synthetic archive owner', 'fixture', now())`);
+      await tx.execute(sql`INSERT INTO tenant_restores (id, tenant_id, hosted_tenant_id, mode,
+        state, stage, artifact_sha256, requested_by_admin_id, confirm_requested_at, created_at,
+        updated_at) VALUES (${requestId}, ${primary}, ${scope.tenantId}, 'REPLACE', 'APPLYING',
+        'APPLY', ${'a'.repeat(64)}, ${installationAdmin}, now(), now(), now())`);
+    });
+    const copyReason = 'tenant archive: copy reserved digital rows';
+    await expect(
+      withSystemScope(TENANT_REPLACE_REASON, () => app.db.execute(remove)),
+    ).rejects.toMatchObject({ cause: { code: '23514' } });
+    await expect(
+      withSystemScope(copyReason, () =>
+        app.db.transaction(async (tx) => {
+          await tx.execute(sql`SELECT set_config('nexa.tenant_rewrite', ${requestId}, true)`);
+          await tx.execute(restore);
+        }),
+      ),
+    ).rejects.toMatchObject({ cause: { code: '23514' } });
+    await withSystemScope(TENANT_REPLACE_REASON, () =>
+      app.db.transaction(async (tx) => {
+        await tx.execute(sql`UPDATE tenant_restores
+        SET rewrite_xact_id = (pg_current_xact_id()::text)::bigint WHERE id=${requestId}`);
+        await tx.execute(sql`SELECT set_config('nexa.tenant_rewrite', ${requestId}, true)`);
+        expect((await tx.execute(remove)).rowCount).toBe(1);
+        await withSystemScopeIn(tx, copyReason, () => tx.execute(restore));
+      }),
+    );
+    expect((await historyOf()).rows).toEqual(original);
   });
 
   it('PR 10 holds an expired hybrid execution for separate reconciliation and preserves its stock', async () => {

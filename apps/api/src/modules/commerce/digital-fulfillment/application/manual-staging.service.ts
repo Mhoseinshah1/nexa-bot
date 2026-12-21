@@ -112,7 +112,12 @@ export class ManualStagingService {
       at >= claim.expiresAt &&
       (step.state === 'CLAIMED' || step.state === 'EXECUTING')
     ) {
-      return { ...base, kind: 'LAPSE' };
+      // The locked claim never acquired the only durable authorization to act.
+      // An expired lease with any intent still requires independent reconciliation.
+      return {
+        ...base,
+        kind: step.state === 'CLAIMED' && step.intent === null ? 'RELEASE_UNSTARTED' : 'LAPSE',
+      };
     }
     const activeIntent =
       claim !== null && step.intent?.state === 'COMMITTED'

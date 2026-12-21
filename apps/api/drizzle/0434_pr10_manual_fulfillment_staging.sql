@@ -88,20 +88,76 @@ FROM "roles"
 WHERE "key" = 'owner' AND "is_system" = true
 ON CONFLICT DO NOTHING;
 --> statement-breakpoint
+-- The verified live copy can insert history only in its confirmed request's transaction.
+-- The ordinary application and other system paths cannot activate this branch.
+CREATE FUNCTION nexa_manual_archive_copy_allowed(p_tenant uuid) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM public.tenant_restores AS r
+    WHERE r.id = CASE WHEN current_setting('nexa.tenant_rewrite', true)
+                            ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+                      THEN current_setting('nexa.tenant_rewrite', true)::uuid END
+      AND r.hosted_tenant_id = p_tenant AND r.mode IN ('NEW', 'REPLACE')
+      AND r.state = 'APPLYING' AND r.confirm_requested_at IS NOT NULL
+      AND r.rewrite_xact_id = (pg_current_xact_id()::text)::bigint
+  );
+$$;
+--> statement-breakpoint
+REVOKE ALL ON FUNCTION nexa_manual_archive_copy_allowed(uuid) FROM PUBLIC;
+--> statement-breakpoint
+GRANT EXECUTE ON FUNCTION nexa_manual_archive_copy_allowed(uuid) TO nexa_system;
+--> statement-breakpoint
 CREATE FUNCTION nexa_manual_staging_evidence_guard() RETURNS trigger
-LANGUAGE plpgsql AS $$
+LANGUAGE plpgsql SET search_path = pg_catalog, public AS $$
+DECLARE
+  archive_copy boolean := false;
+  checked_at timestamptz;
 BEGIN
   IF TG_OP = 'INSERT' THEN
+    IF current_user = 'nexa_system' AND current_setting('app.system_reason', true)
+         = 'tenant archive: copy reserved digital rows' THEN
+      archive_copy := nexa_manual_archive_copy_allowed(NEW.tenant_id);
+    ELSIF current_database() ~ '^nexa_tarc_[0-9a-f]{16}$'
+      AND current_setting('nexa.tenant_archive_scratch', true) = NEW.tenant_id::text
+      AND current_user = (SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = TG_RELID) THEN
+      -- Only the owner of the verified, isolated scratch may load archived history here.
+      archive_copy := true;
+    END IF;
+    PERFORM 1 FROM public.dp_manual_steps
+    WHERE tenant_id = NEW.tenant_id AND id = NEW.step_id FOR UPDATE;
+    PERFORM 1 FROM public.dp_manual_claims
+    WHERE tenant_id = NEW.tenant_id AND step_id = NEW.step_id AND version = NEW.claim_version
+    FOR UPDATE;
+    checked_at := clock_timestamp();
     IF NOT EXISTS (
-      SELECT 1 FROM "dp_manual_steps"
-      WHERE tenant_id = NEW.tenant_id AND id = NEW.step_id
-        AND state = 'CLAIMED' AND lease_version = NEW.claim_version AND NEW.created_at < deadline
+      SELECT 1
+      FROM public.dp_manual_steps AS step
+      JOIN public.dp_manual_claims AS claim ON claim.tenant_id = step.tenant_id
+        AND claim.step_id = step.id AND claim.version = NEW.claim_version
+      WHERE step.tenant_id = NEW.tenant_id AND step.id = NEW.step_id
+        AND step.lease_version = NEW.claim_version
+        AND NEW.created_at >= claim.created_at AND NEW.created_at < LEAST(step.deadline, claim.expires_at)
+        AND (
+          (archive_copy AND (
+            (NEW.state = 'COMMITTED' AND step.state = 'EXECUTING' AND claim.state = 'ACTIVE')
+            OR (NEW.state IN ('UNCERTAIN', 'NOT_EXECUTED') AND step.state = 'RECONCILING'
+                AND claim.state IN ('LAPSED', 'CONCLUDED'))
+            OR (NEW.state = 'EXECUTED' AND step.state = 'DELIVERED'
+                AND claim.state IN ('LAPSED', 'CONCLUDED'))
+          ))
+          OR (NOT archive_copy AND NEW.state = 'COMMITTED' AND step.state = 'CLAIMED'
+              AND claim.state = 'ACTIVE' AND NEW.created_at <= checked_at
+              AND checked_at < LEAST(step.deadline, claim.expires_at))
+        )
     ) THEN
       RAISE EXCEPTION 'execution intent violates the step deadline or lease fence' USING ERRCODE = '23514';
     END IF;
     RETURN NEW;
   END IF;
   IF TG_OP = 'DELETE' THEN
+    IF nexa_tenant_rewrite_permits(OLD.tenant_id) THEN
+      RETURN OLD;
+    END IF;
     RAISE EXCEPTION 'manual staging evidence cannot be deleted' USING ERRCODE = '23514';
   END IF;
   IF TG_TABLE_NAME = 'dp_manual_steps' THEN

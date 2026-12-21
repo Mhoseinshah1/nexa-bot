@@ -203,28 +203,47 @@ export class DrizzleManualStagingRepository implements ManualStagingRepository {
         switch (mutation.kind) {
           case 'CLAIM':
             version += 1;
-            await tx
-              .insert(dpManualClaims)
-              .values({
-                tenantId,
-                stepId: step.id,
-                version,
-                operatorId: adminId,
-                createdAt: at,
-                expiresAt: mutation.expiresAt,
-              });
+            await tx.insert(dpManualClaims).values({
+              tenantId,
+              stepId: step.id,
+              version,
+              operatorId: adminId,
+              createdAt: at,
+              expiresAt: mutation.expiresAt,
+            });
             state = 'CLAIMED';
             break;
           case 'RELEASE':
+          case 'RELEASE_UNSTARTED':
             checkOne(
               (
                 await tx
                   .update(dpManualClaims)
-                  .set({ state: 'RELEASED_SAFE', closedAt: at, releaseReason: mutation.reason })
-                  .where(claim)
+                  .set({
+                    state: 'RELEASED_SAFE',
+                    closedAt: at,
+                    releaseReason:
+                      mutation.kind === 'RELEASE'
+                        ? mutation.reason
+                        : 'NO_EXECUTION_INTENT_COMMITTED',
+                  })
+                  .where(
+                    and(
+                      claim,
+                      notExists(
+                        tx
+                          .select({ id: dpExecutionIntents.id })
+                          .from(dpExecutionIntents)
+                          .where(intent),
+                      ),
+                    ),
+                  )
               ).rowCount,
             );
-            state = 'QUEUED';
+            state =
+              mutation.kind === 'RELEASE_UNSTARTED' && at >= step.deadline
+                ? 'RECONCILING'
+                : 'QUEUED';
             break;
           case 'LAPSE':
             checkOne(
@@ -240,15 +259,13 @@ export class DrizzleManualStagingRepository implements ManualStagingRepository {
             state = 'RECONCILING';
             break;
           case 'START':
-            await tx
-              .insert(dpExecutionIntents)
-              .values({
-                tenantId,
-                id: mutation.intentId,
-                stepId: step.id,
-                claimVersion: version,
-                createdAt: at,
-              });
+            await tx.insert(dpExecutionIntents).values({
+              tenantId,
+              id: mutation.intentId,
+              stepId: step.id,
+              claimVersion: version,
+              createdAt: at,
+            });
             state = 'EXECUTING';
             break;
           case 'SIMULATE':
