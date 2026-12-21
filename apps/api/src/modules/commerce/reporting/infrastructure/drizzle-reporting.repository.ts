@@ -1196,7 +1196,8 @@ export class DrizzleReportingRepository implements ReportingRepository {
     const ts = sql`r.completed_at`;
     const recognizedPayment =
       domain === 'DIGITAL'
-        ? sql`p.state = 'CONFIRMED' AND p.order_id = r.order_id AND p.customer_id = r.customer_id`
+        ? sql`p.state = 'CONFIRMED' AND p.order_id = r.order_id
+              AND p.customer_id = r.customer_id AND p.currency = r.currency`
         : sql`true`;
     const rows = await this.rows<{
       bucket: number;

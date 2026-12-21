@@ -851,7 +851,9 @@ describe('Phase E2: the financial statement', () => {
         (${uuid()}, ${tenantA.tenantId}, ${first.paymentId}, ${ids.c1}, ${second.orderId},
           'COMPLETED', 'PROVIDER', 100, 'IRT', 'UNDELIVERABLE', ${at(2)}, ${at(2)}),
         (${uuid()}, ${tenantA.tenantId}, ${first.paymentId}, ${ids.c2}, ${first.orderId},
-          'COMPLETED', 'PROVIDER', 100, 'IRT', 'UNDELIVERABLE', ${at(2)}, ${at(2)})`);
+          'COMPLETED', 'PROVIDER', 100, 'IRT', 'UNDELIVERABLE', ${at(2)}, ${at(2)}),
+        (${uuid()}, ${tenantA.tenantId}, ${first.paymentId}, ${ids.c1}, ${first.orderId},
+          'COMPLETED', 'PROVIDER', 100, 'EUR', 'UNDELIVERABLE', ${at(2)}, ${at(2)})`);
 
     const digitalSales = await repository.financialSales(tenantA, boundaries, 'DIGITAL');
     expect([...digitalSales].sort((a, b) => a.bucket - b.bucket)).toEqual([
