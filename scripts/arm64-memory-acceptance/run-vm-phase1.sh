@@ -67,6 +67,8 @@ cd "$scratch/source"
 git fetch --depth 1 https://github.com/Mhoseinshah1/nexa-bot.git "$commit"
 git checkout -q --detach FETCH_HEAD
 python3 "$here/prepare-vm-workload.py"
+# Docker bind-mounts this synthetic stub for the image's non-root UID.
+chmod a+r scripts/load/support-assistant-stub.mjs
 "${npm_command[@]}" install --frozen-lockfile >"$report/toolchain.log" 2>&1
 "${npm_command[@]}" -r --filter '@nexa/api...' build >>"$report/toolchain.log" 2>&1
 signal="$scratch/restore"
