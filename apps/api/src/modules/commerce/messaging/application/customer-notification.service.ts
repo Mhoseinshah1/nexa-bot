@@ -732,6 +732,22 @@ export interface CustomerNotificationDeps {
 }
 
 /**
+ * OPS-03: how often a message that provably never left this host is tried, the first send
+ * included, and how long it waits in between: 1, 2, 4, 8, 16, then 30 minutes. About ninety
+ * minutes in all — longer than a network interruption, shorter than the news stays useful.
+ */
+export const NEVER_SENT_MAX_ATTEMPTS = 8;
+const NEVER_SENT_BACKOFF_MAX_MS = 30 * 60_000;
+
+/** The wait after `attempts` sends that never connected (1-based). */
+export function neverSentBackoffMs(attempts: number): number {
+  return Math.min(
+    CUSTOMER_NOTIFICATION_BACKOFF_MS * 2 ** Math.max(0, attempts - 1),
+    NEVER_SENT_BACKOFF_MAX_MS,
+  );
+}
+
+/**
  * The dispatcher: claims what is due, sends it, records what happened.
  *
  * NOTHING here holds a transaction while it sends. The three durable writes — the
@@ -1972,11 +1988,22 @@ export class CustomerNotificationService {
       }
 
       const attemptsAfter = row.attempts + 1;
+      /*
+       * OPS-03: the transport proved that no connection to Telegram was made, so the customer
+       * has nothing and a later send cannot duplicate. Asked again by itself, later each time,
+       * at most `NEVER_SENT_MAX_ATTEMPTS` times; after that it is FAILED, which is definite.
+       * Only for a fresh send: an edited order screen has already been changed.
+       */
+      const neverSent = answered === null && result.neverSent === true;
       const to =
         result.outcome === 'DELIVERED'
           ? 'DELIVERED'
           : result.outcome === 'UNKNOWN'
-            ? 'UNCONFIRMED'
+            ? !neverSent
+              ? 'UNCONFIRMED'
+              : attemptsAfter >= NEVER_SENT_MAX_ATTEMPTS
+                ? 'FAILED'
+                : 'PENDING'
             : result.reason === 'RECIPIENT_UNAVAILABLE' ||
                 attemptsAfter >= CUSTOMER_NOTIFICATION_MAX_ATTEMPTS
               ? 'FAILED'
@@ -2002,7 +2029,14 @@ export class CustomerNotificationService {
           {
             resolvedAt: to === 'PENDING' ? null : at,
             nextAttemptAt:
-              to === 'PENDING' ? new Date(at.getTime() + CUSTOMER_NOTIFICATION_BACKOFF_MS) : null,
+              to === 'PENDING'
+                ? new Date(
+                    at.getTime() +
+                      (neverSent
+                        ? neverSentBackoffMs(attemptsAfter)
+                        : CUSTOMER_NOTIFICATION_BACKOFF_MS),
+                  )
+                : null,
             ...(renderedText === null ? {} : { renderedText }),
           },
           at,
