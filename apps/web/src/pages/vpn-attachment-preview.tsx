@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import {
+  STORED_PROVIDER_USERNAME_MAX_LENGTH,
   customerVpnAttachmentPreviewRequestSchema,
   type CustomerVpnAttachmentPreviewResponse,
   type ProviderAccountStatus,
@@ -121,7 +122,7 @@ export function VpnAttachmentPreviewModal({
             name="username"
             dir="ltr"
             autoComplete="off"
-            maxLength={128}
+            maxLength={STORED_PROVIDER_USERNAME_MAX_LENGTH}
             required
             disabled={preview.isPending}
           />

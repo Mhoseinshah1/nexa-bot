@@ -167,7 +167,7 @@ describe('existing VPN attachment preview', () => {
   it('refuses denied permissions, bot scope, missing customer and already claimed accounts before the panel call', async () => {
     const { deps, service } = harness();
     deps.guard.check.mockRejectedValueOnce(new Error('synthetic denial'));
-    await expect(service.preview(scope, actor, customer, input)).rejects.toThrow(
+    await expect(service.preview(scope, actor, customer, { username: '../other' })).rejects.toThrow(
       'synthetic denial',
     );
     await expect(

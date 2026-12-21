@@ -1,9 +1,9 @@
 import {
+  customerVpnAttachmentPreviewRequestSchema,
   productIdSchema,
   userIdSchema,
   type ActorContext,
   type Clock,
-  type CustomerVpnAttachmentPreviewRequest,
   type CustomerVpnAttachmentPreviewResponse,
   type TenantContext,
 } from '@nexa/contracts';
@@ -28,12 +28,13 @@ export class VpnAttachmentPreviewService {
     scope: TenantContext,
     actor: ActorContext,
     customerId: string,
-    input: CustomerVpnAttachmentPreviewRequest,
+    body: unknown,
   ): Promise<CustomerVpnAttachmentPreviewResponse> {
     await this.deps.guard.check(scope, actor, 'users.view');
     await this.deps.guard.check(scope, actor, 'services.edit');
     await this.deps.guard.check(scope, actor, 'catalog.view');
     await this.deps.guard.check(scope, actor, 'panels.view');
+    const input = customerVpnAttachmentPreviewRequestSchema.parse(body);
 
     // Unmanaged provider accounts have no bot custody to prove in a bot-scoped desk.
     if (scope.botInstanceId !== null) return { outcome: 'UNAVAILABLE' };

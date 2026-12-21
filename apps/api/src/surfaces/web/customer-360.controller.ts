@@ -14,7 +14,6 @@ import {
   customerServicesToggleRequestSchema,
   customerTransferPreviewRequestSchema,
   customerTransferRequestSchema,
-  customerVpnAttachmentPreviewRequestSchema,
   type CurrencyCode,
   type CustomerFinancialSummaryResponse,
   type CustomerManualOrderResponse,
@@ -270,12 +269,7 @@ export class Customer360Controller {
     @Body() body: unknown,
   ): Promise<CustomerVpnAttachmentPreviewResponse> {
     const { scope, actor } = await authenticateAdmin(this.container, request);
-    return this.container.vpnAttachmentPreview.preview(
-      scope,
-      actor,
-      id,
-      customerVpnAttachmentPreviewRequestSchema.parse(body),
-    );
+    return this.container.vpnAttachmentPreview.preview(scope, actor, id, body);
   }
 
   /**
