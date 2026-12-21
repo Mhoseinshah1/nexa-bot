@@ -14,6 +14,7 @@ import {
   reportTrendQuerySchema,
   type ReportFailuresResponse,
   type ReportFinancialResponse,
+  type ReportDigitalFinancialResponse,
   type ReportInfrastructureResponse,
   type ReportOperationsResponse,
   type ReportOrdersResponse,
@@ -74,6 +75,17 @@ export class ReportsController {
     const { scope, actor } = await authenticateAdmin(this.container, request);
     const query = reportFinancialQuerySchema.parse(pick(raw, ['granularity']));
     return this.container.reports.financial(scope, actor, rangeOf(raw), query.granularity);
+  }
+
+  @Get(REPORT_ROUTES.digitalFinancial)
+  async digitalFinancial(
+    @Req() request: FastifyRequest,
+    @Query() raw: Record<string, unknown>,
+    @Res({ passthrough: true }) reply: FastifyReply,
+  ): Promise<ReportDigitalFinancialResponse> {
+    reply.header('Cache-Control', 'no-store');
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    return this.container.reports.digitalFinancial(scope, actor, rangeOf(raw));
   }
 
   @Get(REPORT_ROUTES.products)

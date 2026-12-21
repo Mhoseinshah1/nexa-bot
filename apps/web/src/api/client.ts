@@ -181,6 +181,7 @@ import {
   reportTrendResponseSchema,
   reportWalletResponseSchema,
   reportFinancialResponseSchema,
+  reportDigitalFinancialResponseSchema,
   type OrderPurpose as ReportOrderPurpose,
   type ReportExportFormat,
   type ReportExportKind,
@@ -201,6 +202,7 @@ import {
   type ReportWalletResponse,
   type FinancialGranularity,
   type ReportFinancialResponse,
+  type ReportDigitalFinancialResponse,
   COMMERCE_ERROR_CODES,
   RESELLER_MINIMUM_ROUTES,
   RESELLER_ROUTES,
@@ -4325,6 +4327,16 @@ export function fetchReportFinancial(
     REPORT_ROUTES.financial,
     reportFinancialResponseSchema,
     reportParams(s, { granularity }),
+  );
+}
+
+export function fetchReportDigitalFinancial(
+  s: ReportRangeSelection,
+): Promise<ReportDigitalFinancialResponse> {
+  return reportGet(
+    REPORT_ROUTES.digitalFinancial,
+    reportDigitalFinancialResponseSchema,
+    reportParams(s),
   );
 }
 

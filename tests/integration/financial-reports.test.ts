@@ -6,6 +6,7 @@ import {
   REPORT_ROUTES,
   SESSION_COOKIE_NAME,
   reportFinancialResponseSchema,
+  reportDigitalFinancialResponseSchema,
   type FinancialLines,
   type ReportFinancialResponse,
 } from '@nexa/contracts';
@@ -850,6 +851,21 @@ describe('Phase E2: the financial statement', () => {
     ]);
     expect(await repository.financialSales(tenantA, boundaries)).toEqual(originalVpnSales);
     expect(await repository.financialRefunds(tenantA, boundaries)).toEqual(originalVpnRefunds);
+
+    const digitalRoute = `${REPORT_ROUTES.digitalFinancial}?${RANGE}`;
+    const response = await get(digitalRoute);
+    expect(response.statusCode, response.body).toBe(200);
+    expect(response.headers['cache-control']).toBe('no-store');
+    const report = reportDigitalFinancialResponseSchema.parse(response.json());
+    expect(report.totals).toEqual([
+      { currency: 'IRT', orders: 2, sales: '300', refundCount: 1, refunds: '100' },
+    ]);
+    const foreign = await get(digitalRoute, foreignCookie);
+    expect(foreign.statusCode).toBe(200);
+    expect(reportDigitalFinancialResponseSchema.parse(foreign.json()).totals).toEqual([
+      { currency: 'IRT', orders: 1, sales: '800', refundCount: 1, refunds: '800' },
+    ]);
+    expect((await get(digitalRoute, observerCookie)).statusCode).toBe(403);
   });
 
   it('exports exactly the displayed statement: its columns sum to the totals', async () => {
