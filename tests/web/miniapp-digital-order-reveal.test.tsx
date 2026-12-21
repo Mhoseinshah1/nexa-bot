@@ -85,6 +85,50 @@ describe('digital order reveal card', () => {
     hidden.mockRestore();
   });
 
+  it('discards an old in-flight reveal when the API instance changes for the same allocation', async () => {
+    let finish!: (response: Response) => void;
+    const fetch = vi.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    vi.stubGlobal('fetch', fetch);
+    const { rerender } = render(<DigitalOrderReveal api={signedIn()} {...target} />);
+    open();
+    expect(fetch).toHaveBeenCalledTimes(1);
+
+    sessionStorage.setItem(`nexa.miniapp.session.${bot}`, 'replacement-session');
+    rerender(<DigitalOrderReveal api={new MiniAppApi(bot)} {...target} />);
+    await act(async () => {
+      finish(Response.json({ code: syntheticDelivery }));
+    });
+    expect(screen.queryByText(syntheticDelivery)).toBeNull();
+    expect(
+      screen.getByRole('button', { name: t('miniapp.digital_delivery_reveal') }),
+    ).toBeEnabled();
+  });
+
+  it('clears revealed content when the mounted API signs in to a new session', async () => {
+    const fetch = vi
+      .fn<() => Promise<Response>>()
+      .mockResolvedValueOnce(Response.json({ code: syntheticDelivery }))
+      .mockResolvedValueOnce(
+        Response.json({ token: 'replacement-session', expiresAt: '2026-12-22T00:00:00Z' }),
+      );
+    vi.stubGlobal('fetch', fetch);
+    const api = signedIn();
+    render(<DigitalOrderReveal api={api} {...target} />);
+    open();
+    expect(await screen.findByText(syntheticDelivery)).toBeInTheDocument();
+
+    await act(async () => api.signIn('synthetic-login'));
+    expect(screen.queryByText(syntheticDelivery)).toBeNull();
+    expect(
+      screen.getByRole('button', { name: t('miniapp.digital_delivery_reveal') }),
+    ).toBeEnabled();
+  });
+
   it('renders no affordance for a missing session or invalid allocation', () => {
     const fetch = vi.fn();
     vi.stubGlobal('fetch', fetch);

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { digitalInventoryRevealSchema } from '@nexa/contracts';
 import type { MiniAppApi } from '../api.js';
 import { t } from '../i18n/t.js';
@@ -17,14 +17,28 @@ type View =
  * its authenticated customer projection. The reveal endpoint verifies entitlement.
  */
 export function DigitalOrderReveal({ api, ...target }: RevealTarget & { api: MiniAppApi }) {
+  const context = useSyncExternalStore(api.subscribeSession, api.getSessionContext);
   const valid = digitalInventoryRevealSchema.safeParse(target);
-  if (!api.hasSession() || !valid.success) return null;
+  if (context === null || !valid.success) return null;
   return (
-    <RevealCard key={`${target.orderId}/${target.allocationId}`} api={api} target={valid.data} />
+    <RevealCard
+      key={`${context}/${target.orderId}/${target.allocationId}`}
+      api={api}
+      context={context}
+      target={valid.data}
+    />
   );
 }
 
-function RevealCard({ api, target }: { api: MiniAppApi; target: RevealTarget }) {
+function RevealCard({
+  api,
+  context,
+  target,
+}: {
+  api: MiniAppApi;
+  context: number;
+  target: RevealTarget;
+}) {
   const [view, setView] = useState<View>({ kind: 'closed' });
   const sequence = useRef(0);
   const pending = useRef(false);
@@ -50,13 +64,15 @@ function RevealCard({ api, target }: { api: MiniAppApi; target: RevealTarget }) 
   }, [view.kind]);
 
   async function reveal() {
-    if (pending.current || document.hidden || !api.hasSession()) return;
+    if (pending.current || document.hidden || api.getSessionContext() !== context) return;
     pending.current = true;
     const attempt = ++sequence.current;
     setView({ kind: 'loading' });
     try {
       const { code } = await api.revealDigitalInventory(target);
-      if (attempt === sequence.current && !document.hidden) setView({ kind: 'revealed', code });
+      if (attempt === sequence.current && api.getSessionContext() === context && !document.hidden) {
+        setView({ kind: 'revealed', code });
+      }
     } catch {
       if (attempt === sequence.current) setView({ kind: 'failed' });
     } finally {
