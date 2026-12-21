@@ -31,6 +31,7 @@ import type { Container } from '../../apps/api/src/container';
 import { DrizzleProductRepository } from '../../apps/api/src/modules/commerce/catalog/infrastructure/drizzle-product.repository';
 import type { OrderRecord } from '../../apps/api/src/modules/commerce/orders/application/ports';
 import type { ReferralInvite } from '../../apps/api/src/modules/commerce/referrals/application/referral-program';
+import { DrizzleReferralCommissionRepository } from '../../apps/api/src/modules/commerce/referrals/infrastructure/drizzle-referral.repository';
 import { seed } from '../../apps/api/src/infrastructure/persistence/seed';
 import {
   createApiApp,
@@ -1126,6 +1127,68 @@ describe('the referral program: attribution, the promise, the credit and its rev
       const { referrer } = await f.referred();
       const order = await f.confirmed(referrer, 100_000n);
       expect(await f.commission(order.id)).toBeUndefined();
+    });
+
+    it('does not promise or process a VPN commission for a digital order', async () => {
+      await f.program({ scope: 'EVERY_PAID_ORDER' });
+      const { referrer, referee } = await f.referred();
+      const vpn = await f.confirmed(referee, 100_000n);
+      const container = ctx.container;
+      const db = container.database.db;
+      const repository = new DrizzleReferralCommissionRepository(db);
+      const source = await repository.findByOrder(tenantA, vpn.id);
+      if (source === null) throw new Error('Expected the VPN commission');
+
+      const digitalOrderId = container.ids.uuid();
+      const digitalCommissionId = container.ids.uuid();
+      const now = container.clock.now();
+      await db.execute(sql`
+        INSERT INTO orders (
+          id, tenant_id, customer_id, business_domain, purpose, state, line_title,
+          line_unit_price_amount, subtotal_amount, total_amount, currency, quote, cancelled_at
+        ) VALUES (
+          ${digitalOrderId}, ${tenantA.tenantId}, ${referee}, 'DIGITAL', 'DIGITAL_PRODUCT',
+          'CANCELLED', 'محصول آزمایشی', 100000, 100000, 100000, 'IRT', '{}'::jsonb, ${now.toISOString()}
+        )
+      `);
+      await expect(
+        container.uow.run(tenantA, (tx) =>
+          repository.promise(
+            tenantA,
+            {
+              id: digitalCommissionId,
+              orderId: digitalOrderId,
+              referralId: source.referralId,
+              referrerId: referrer,
+              refereeId: referee,
+              scope: source.scope,
+              percent: source.percent,
+              basis: source.basis,
+              amount: source.amount,
+              now,
+            },
+            tx,
+          ),
+        ),
+      ).resolves.toBe(false);
+
+      await db.execute(sql`
+        INSERT INTO order_referral_commissions (
+          id, tenant_id, order_id, referral_id, referrer_id, referee_id,
+          scope, percent, basis_amount, amount, currency
+        )
+        SELECT ${digitalCommissionId}, tenant_id, ${digitalOrderId}, referral_id, referrer_id,
+          referee_id, scope, percent, basis_amount, amount, currency
+        FROM order_referral_commissions WHERE tenant_id = ${tenantA.tenantId} AND order_id = ${vpn.id}
+      `);
+      await expect(repository.dueFor(tenantA, digitalOrderId)).resolves.toBeNull();
+
+      await f.paidFromWallet(vpn);
+      await f.deliver(vpn.id);
+      await expect(container.referralCommissions.settleDue(tenantA, 50)).resolves.toBe(1);
+      expect((await f.commission(vpn.id))?.state).toBe('EARNED');
+      expect((await f.commission(digitalOrderId))?.state).toBe('PENDING');
+      expect(await f.balance(referrer)).toBe(10_000n);
     });
 
     it('promises nothing while the program is off at confirmation, and a promise already made still settles after it is switched off', async () => {
