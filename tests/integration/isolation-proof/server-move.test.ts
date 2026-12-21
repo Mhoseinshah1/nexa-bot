@@ -302,6 +302,7 @@ describe('server move (Phase 6B PR-4) — export two hosted bots and the install
   it('verifies both hosted bots against the restored installation by counts and canonical SHA-256', async () => {
     const container = world.api.container;
     const db = target!.app;
+    const journal = expectedMigrations(migrationsFolder());
     const verify = () =>
       verifyHostedMembers(
         {
@@ -333,7 +334,7 @@ describe('server move (Phase 6B PR-4) — export two hosted bots and the install
                 },
               });
               try {
-                return await fn(opened.manifest, await archiveCanonicalDigests(opened));
+                return await fn(opened.manifest, await archiveCanonicalDigests(opened, journal));
               } finally {
                 opened.keyMaterial.fill(0);
               }

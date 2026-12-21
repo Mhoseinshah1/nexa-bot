@@ -790,7 +790,10 @@ describe('tenant archive (Phase 6B PR-1) — export, verify, restore, as nexa_ap
         freeBytes: async () => null,
       },
     });
-    const archiveDigests = await archiveCanonicalDigests(opened);
+    const archiveDigests = await archiveCanonicalDigests(
+      opened,
+      expectedMigrations(migrationsFolder()),
+    );
     expect(archiveDigests.support_ai_ticket_jobs).toMatch(/^1:[a-f0-9]{64}$/u);
     expect(restored).toEqual({
       ...source,
