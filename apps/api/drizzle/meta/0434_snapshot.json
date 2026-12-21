@@ -18987,13 +18987,11 @@
           "tableTo": "payments",
           "columnsFrom": [
             "tenant_id",
-            "payment_id",
-            "business_domain"
+            "payment_id"
           ],
           "columnsTo": [
             "tenant_id",
-            "id",
-            "business_domain"
+            "id"
           ],
           "onDelete": "no action",
           "onUpdate": "no action"

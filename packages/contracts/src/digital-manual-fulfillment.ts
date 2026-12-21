@@ -45,5 +45,11 @@ export const digitalManualStagingCommandSchema = z.discriminatedUnion('action', 
     reason: note,
     idempotencyKey: key,
   }),
+  z.strictObject({
+    action: z.literal('RECONCILE_UNSTARTED'),
+    leaseVersion,
+    evidence: z.literal('NO_COMMITTED_INTENT'),
+    idempotencyKey: key,
+  }),
 ]);
 export type DigitalManualStagingCommand = z.infer<typeof digitalManualStagingCommandSchema>;

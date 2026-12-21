@@ -186,16 +186,19 @@ export class DrizzleManualStagingRepository implements ManualStagingRepository {
       tx,
       'digital staging: write the authorized manual step and evidence',
       async () => {
-        const claim = and(
+        const claimId = and(
           eq(dpManualClaims.tenantId, tenantId),
           eq(dpManualClaims.stepId, step.id),
           eq(dpManualClaims.version, step.leaseVersion),
-          eq(dpManualClaims.state, 'ACTIVE'),
         );
+        const claim = and(claimId, eq(dpManualClaims.state, 'ACTIVE'));
         const intent = and(
           eq(dpExecutionIntents.tenantId, tenantId),
           eq(dpExecutionIntents.stepId, step.id),
           eq(dpExecutionIntents.claimVersion, step.leaseVersion),
+        );
+        const noIntent = notExists(
+          tx.select({ id: dpExecutionIntents.id }).from(dpExecutionIntents).where(intent),
         );
         let state: ManualStagingFacts['state'];
         let version = step.leaseVersion;
@@ -203,16 +206,14 @@ export class DrizzleManualStagingRepository implements ManualStagingRepository {
         switch (mutation.kind) {
           case 'CLAIM':
             version += 1;
-            await tx
-              .insert(dpManualClaims)
-              .values({
-                tenantId,
-                stepId: step.id,
-                version,
-                operatorId: adminId,
-                createdAt: at,
-                expiresAt: mutation.expiresAt,
-              });
+            await tx.insert(dpManualClaims).values({
+              tenantId,
+              stepId: step.id,
+              version,
+              operatorId: adminId,
+              createdAt: at,
+              expiresAt: mutation.expiresAt,
+            });
             state = 'CLAIMED';
             break;
           case 'RELEASE':
@@ -221,10 +222,32 @@ export class DrizzleManualStagingRepository implements ManualStagingRepository {
                 await tx
                   .update(dpManualClaims)
                   .set({ state: 'RELEASED_SAFE', closedAt: at, releaseReason: mutation.reason })
-                  .where(claim)
+                  .where(and(claim, noIntent))
               ).rowCount,
             );
             state = 'QUEUED';
+            break;
+          case 'LAPSE_NO_INTENT':
+            checkOne(
+              (
+                await tx
+                  .update(dpManualClaims)
+                  .set({ state: 'LAPSED', closedAt: at })
+                  .where(and(claim, noIntent))
+              ).rowCount,
+            );
+            state = at < step.deadline ? 'QUEUED' : 'RECONCILING';
+            break;
+          case 'CLOSE_NO_INTENT':
+            checkOne(
+              (
+                await tx
+                  .update(dpManualClaims)
+                  .set({ state: 'CONCLUDED' })
+                  .where(and(claimId, eq(dpManualClaims.state, 'LAPSED'), noIntent))
+              ).rowCount,
+            );
+            state = 'RECONCILING';
             break;
           case 'LAPSE':
             checkOne(
@@ -240,15 +263,13 @@ export class DrizzleManualStagingRepository implements ManualStagingRepository {
             state = 'RECONCILING';
             break;
           case 'START':
-            await tx
-              .insert(dpExecutionIntents)
-              .values({
-                tenantId,
-                id: mutation.intentId,
-                stepId: step.id,
-                claimVersion: version,
-                createdAt: at,
-              });
+            await tx.insert(dpExecutionIntents).values({
+              tenantId,
+              id: mutation.intentId,
+              stepId: step.id,
+              claimVersion: version,
+              createdAt: at,
+            });
             state = 'EXECUTING';
             break;
           case 'SIMULATE':

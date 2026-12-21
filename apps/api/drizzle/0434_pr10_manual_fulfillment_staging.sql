@@ -62,7 +62,7 @@ ALTER TABLE "dp_manual_claims" ADD CONSTRAINT "dp_manual_claims_step_fk" FOREIGN
 ALTER TABLE "dp_manual_claims" ADD CONSTRAINT "dp_manual_claims_operator_fk" FOREIGN KEY ("tenant_id","operator_id") REFERENCES "public"."admins"("tenant_id","id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "dp_manual_steps" ADD CONSTRAINT "dp_manual_steps_order_fk" FOREIGN KEY ("tenant_id","order_id","business_domain") REFERENCES "public"."orders"("tenant_id","id","business_domain") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "dp_manual_steps" ADD CONSTRAINT "dp_manual_steps_line_fk" FOREIGN KEY ("tenant_id","line_id") REFERENCES "public"."dp_order_lines"("tenant_id","id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "dp_manual_steps" ADD CONSTRAINT "dp_manual_steps_payment_fk" FOREIGN KEY ("tenant_id","payment_id","business_domain") REFERENCES "public"."payments"("tenant_id","id","business_domain") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "dp_manual_steps" ADD CONSTRAINT "dp_manual_steps_payment_fk" FOREIGN KEY ("tenant_id","payment_id") REFERENCES "public"."payments"("tenant_id","id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 CREATE UNIQUE INDEX "dp_manual_claims_one_active" ON "dp_manual_claims" USING btree ("tenant_id","step_id") WHERE state = 'ACTIVE';--> statement-breakpoint
 CREATE INDEX "dp_manual_steps_order_idx" ON "dp_manual_steps" USING btree ("tenant_id","order_id");--> statement-breakpoint
 CREATE INDEX "dp_manual_steps_window_idx" ON "dp_manual_steps" USING btree ("tenant_id","state","deadline");--> statement-breakpoint
@@ -88,20 +88,100 @@ FROM "roles"
 WHERE "key" = 'owner' AND "is_system" = true
 ON CONFLICT DO NOTHING;
 --> statement-breakpoint
+-- The verified live copy can insert history only in its confirmed request's transaction.
+-- The ordinary application and other system paths cannot activate this branch.
+CREATE FUNCTION nexa_manual_archive_copy_allowed(p_tenant uuid) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM public.tenant_restores AS r
+    WHERE r.id = CASE WHEN current_setting('nexa.tenant_rewrite', true)
+                            ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+                      THEN current_setting('nexa.tenant_rewrite', true)::uuid END
+      AND r.hosted_tenant_id = p_tenant AND r.mode IN ('NEW', 'REPLACE')
+      AND r.state = 'APPLYING' AND r.confirm_requested_at IS NOT NULL
+      AND r.rewrite_xact_id = (pg_current_xact_id()::text)::bigint
+  );
+$$;
+--> statement-breakpoint
+REVOKE ALL ON FUNCTION nexa_manual_archive_copy_allowed(uuid) FROM PUBLIC;
+--> statement-breakpoint
+GRANT EXECUTE ON FUNCTION nexa_manual_archive_copy_allowed(uuid) TO nexa_system;
+--> statement-breakpoint
 CREATE FUNCTION nexa_manual_staging_evidence_guard() RETURNS trigger
-LANGUAGE plpgsql AS $$
+LANGUAGE plpgsql SET search_path = pg_catalog, public AS $$
+DECLARE
+  archive_copy boolean := false;
+  checked_at timestamptz;
+  subject public.dp_manual_steps%ROWTYPE;
 BEGIN
   IF TG_OP = 'INSERT' THEN
+    IF current_user = 'nexa_system' AND current_setting('app.system_reason', true)
+         = 'tenant archive: copy reserved digital rows' THEN
+      archive_copy := nexa_manual_archive_copy_allowed(NEW.tenant_id);
+    ELSIF current_database() ~ '^nexa_tarc_[0-9a-f]{16}$'
+      AND current_setting('nexa.tenant_archive_scratch', true) = NEW.tenant_id::text
+      AND current_user = (SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = TG_RELID) THEN
+      -- Only the owner of the verified, isolated scratch may load archived history here.
+      archive_copy := true;
+    END IF;
+  END IF;
+  IF TG_TABLE_NAME = 'dp_manual_steps' AND TG_OP IN ('INSERT', 'UPDATE') THEN
+    subject := NEW;
+  ELSIF TG_TABLE_NAME = 'dp_execution_intents' AND TG_OP = 'INSERT' THEN
+    SELECT * INTO subject FROM public.dp_manual_steps
+    WHERE tenant_id = NEW.tenant_id AND id = NEW.step_id FOR UPDATE;
+    PERFORM 1 FROM public.dp_manual_claims
+    WHERE tenant_id = NEW.tenant_id AND step_id = NEW.step_id AND version = NEW.claim_version
+    FOR UPDATE;
+  END IF;
+  IF subject.tenant_id IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM public.orders AS o
+    JOIN public.payments AS p ON p.tenant_id = o.tenant_id AND p.order_id = o.id
+      AND p.customer_id = o.customer_id AND p.currency = o.currency AND p.amount = o.total_amount
+    JOIN public.dp_order_lines AS l ON l.tenant_id = o.tenant_id AND l.order_id = o.id
+    WHERE o.tenant_id = subject.tenant_id AND o.id = subject.order_id AND o.purpose = 'DIGITAL_PRODUCT'
+      AND o.business_domain = 'DIGITAL' AND p.id = subject.payment_id AND p.business_domain = 'DIGITAL'
+      AND l.id = subject.line_id
+      AND (archive_copy OR (o.state = 'PAID' AND p.state = 'CONFIRMED' AND NOT EXISTS (
+        SELECT 1 FROM public.refunds AS r WHERE r.tenant_id = p.tenant_id AND r.payment_id = p.id
+      )))
+  ) THEN
+    RAISE EXCEPTION 'manual step lacks matching digital payment, order and line' USING ERRCODE = '23514';
+  END IF;
+  IF TG_OP = 'INSERT' THEN
+    IF TG_TABLE_NAME = 'dp_manual_steps' THEN
+      RETURN NEW;
+    END IF;
+    checked_at := clock_timestamp();
     IF NOT EXISTS (
-      SELECT 1 FROM "dp_manual_steps"
-      WHERE tenant_id = NEW.tenant_id AND id = NEW.step_id
-        AND state = 'CLAIMED' AND lease_version = NEW.claim_version AND NEW.created_at < deadline
+      SELECT 1
+      FROM public.dp_manual_steps AS step
+      JOIN public.dp_manual_claims AS claim ON claim.tenant_id = step.tenant_id
+        AND claim.step_id = step.id AND claim.version = NEW.claim_version
+      WHERE step.tenant_id = NEW.tenant_id AND step.id = NEW.step_id
+        AND step.lease_version = NEW.claim_version
+        AND NEW.created_at >= claim.created_at AND NEW.created_at < LEAST(step.deadline, claim.expires_at)
+        AND (
+          (archive_copy AND (
+            (NEW.state = 'COMMITTED' AND step.state = 'EXECUTING' AND claim.state = 'ACTIVE')
+            OR (NEW.state IN ('UNCERTAIN', 'NOT_EXECUTED') AND step.state = 'RECONCILING'
+                AND claim.state IN ('LAPSED', 'CONCLUDED'))
+            OR (NEW.state = 'EXECUTED' AND step.state = 'DELIVERED'
+                AND claim.state IN ('LAPSED', 'CONCLUDED'))
+          ))
+          OR (NOT archive_copy AND NEW.state = 'COMMITTED' AND step.state = 'CLAIMED'
+              AND claim.state = 'ACTIVE' AND NEW.created_at <= checked_at
+              AND checked_at < LEAST(step.deadline, claim.expires_at))
+        )
     ) THEN
       RAISE EXCEPTION 'execution intent violates the step deadline or lease fence' USING ERRCODE = '23514';
     END IF;
     RETURN NEW;
   END IF;
   IF TG_OP = 'DELETE' THEN
+    IF nexa_tenant_rewrite_permits(OLD.tenant_id) THEN
+      RETURN OLD;
+    END IF;
     RAISE EXCEPTION 'manual staging evidence cannot be deleted' USING ERRCODE = '23514';
   END IF;
   IF TG_TABLE_NAME = 'dp_manual_steps' THEN
@@ -119,7 +199,18 @@ BEGIN
   ELSIF TG_TABLE_NAME = 'dp_manual_claims' THEN
     IF to_jsonb(NEW) - ARRAY['state', 'closed_at', 'release_reason'] <>
        to_jsonb(OLD) - ARRAY['state', 'closed_at', 'release_reason']
-       OR OLD.state <> 'ACTIVE' OR NEW.state NOT IN ('RELEASED_SAFE', 'LAPSED', 'CONCLUDED') THEN
+       OR NOT (
+         (OLD.state = 'ACTIVE' AND NEW.state IN ('RELEASED_SAFE', 'LAPSED', 'CONCLUDED'))
+         OR (OLD.state = 'LAPSED' AND NEW.state = 'CONCLUDED'
+             AND NEW.closed_at = OLD.closed_at AND EXISTS (
+               SELECT 1 FROM public.dp_manual_steps
+               WHERE tenant_id = OLD.tenant_id AND id = OLD.step_id
+                 AND lease_version = OLD.version AND state = 'RECONCILING'
+             ) AND NOT EXISTS (
+               SELECT 1 FROM public.dp_execution_intents
+               WHERE tenant_id = OLD.tenant_id AND step_id = OLD.step_id AND claim_version = OLD.version
+             ))
+       ) THEN
       RAISE EXCEPTION 'manual claim identity or transition is invalid' USING ERRCODE = '23514';
     END IF;
   ELSE
@@ -135,7 +226,7 @@ BEGIN
 END;
 $$;
 --> statement-breakpoint
-CREATE TRIGGER nexa_dp_manual_step_evidence_guard BEFORE UPDATE OR DELETE ON "dp_manual_steps"
+CREATE TRIGGER nexa_dp_manual_step_evidence_guard BEFORE INSERT OR UPDATE OR DELETE ON "dp_manual_steps"
 FOR EACH ROW EXECUTE FUNCTION nexa_manual_staging_evidence_guard();
 --> statement-breakpoint
 CREATE TRIGGER nexa_dp_manual_claim_evidence_guard BEFORE UPDATE OR DELETE ON "dp_manual_claims"

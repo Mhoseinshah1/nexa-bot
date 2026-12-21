@@ -64,8 +64,8 @@ export const dpManualSteps = pgTable(
     }),
     foreignKey({
       name: 'dp_manual_steps_payment_fk',
-      columns: [table.tenantId, table.paymentId, table.businessDomain],
-      foreignColumns: [payments.tenantId, payments.id, payments.businessDomain],
+      columns: [table.tenantId, table.paymentId],
+      foreignColumns: [payments.tenantId, payments.id],
     }),
     index('dp_manual_steps_order_idx').on(table.tenantId, table.orderId),
     index('dp_manual_steps_window_idx').on(table.tenantId, table.state, table.deadline),
