@@ -369,7 +369,7 @@ export function notificationKindOf(templateKey: string): string | null {
   return NOTIFICATION_KIND_OF_TEMPLATE.get(templateKey) ?? null;
 }
 
-type SendFailureReason = 'NO_BOT' | 'UNCERTAIN' | 'REFUSED' | 'TOKEN_REJECTED';
+type SendFailureReason = 'NO_BOT' | 'UNCERTAIN' | 'NOT_SENT' | 'REFUSED' | 'TOKEN_REJECTED';
 
 /**
  * Telegram's answers to a token it does not accept: 401 for a revoked or unknown token, and
@@ -873,7 +873,7 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
       if (attempt.decorationRefused) decorationRefused = true;
       const raw = attempt.raw;
       if (last && raw.outcome === 'SUCCEEDED') lastMessageId = raw.messageId;
-      const answer = this.classify(raw);
+      const answer = afterPart(index, this.classify(raw));
       if (worstOutcome(worst.sent.outcome, answer.sent.outcome) !== worst.sent.outcome) {
         worst = answer;
       }
@@ -897,7 +897,9 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
       scope,
       message,
       worst.sent.outcome === 'UNKNOWN'
-        ? 'UNCERTAIN'
+        ? worst.sent.neverSent === true
+          ? 'NOT_SENT'
+          : 'UNCERTAIN'
         : worst.errorCode !== null && TELEGRAM_TOKEN_REJECTED_CODES.includes(worst.errorCode)
           ? 'TOKEN_REJECTED'
           : 'REFUSED',
@@ -944,6 +946,10 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
       sent: {
         outcome: result.outcome === 'FAILED_RETRYABLE' ? 'UNKNOWN' : 'REFUSED',
         ...(isUnavailableRecipient(result) ? { reason: 'RECIPIENT_UNAVAILABLE' } : {}),
+        ...(result.outcome === 'FAILED_RETRYABLE' &&
+        result.transportObservation?.neverConnected === true
+          ? { neverSent: true as const }
+          : {}),
       },
       errorCode: result.errorCode,
       ...(result.outcome === 'FAILED_RETRYABLE' && result.transportObservation !== undefined
@@ -2516,6 +2522,16 @@ ${rendered}`;
 }
 
 /**
+ * A part after the first is sent only once the ones before it were delivered, so a later part
+ * that never left this host is still a message the customer partly HAS: not `neverSent`.
+ */
+function afterPart(index: number, answer: ClassifiedOutcome): ClassifiedOutcome {
+  if (index === 0 || answer.sent.neverSent === undefined) return answer;
+  const { neverSent: _partly, ...sent } = answer.sent;
+  return { ...answer, sent };
+}
+
+/**
  * What the operator reads. One sentence per reason, all under one code.
  *
  * Separate from the context so the row's `message` stays a sentence about the
@@ -2525,6 +2541,7 @@ ${rendered}`;
 const MESSAGE_FOR: Readonly<Record<SendFailureReason, string>> = {
   NO_BOT: 'A customer reply could not be sent: the bot instance has no usable token.',
   UNCERTAIN: 'A customer reply may or may not have been delivered; it was not retried.',
+  NOT_SENT: 'No connection to Telegram could be made, so a customer reply was not sent.',
   REFUSED: 'Telegram refused a customer reply.',
   TOKEN_REJECTED:
     'Telegram rejected this bot\u2019s token (revoked or reissued in BotFather), so customer ' +

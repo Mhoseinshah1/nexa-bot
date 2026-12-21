@@ -435,6 +435,13 @@ export interface CustomerSendResult {
    */
   readonly reason?: CustomerSendRefusal;
   /**
+   * OPS-03. Present only with `UNKNOWN`, and only when the transport PROVED that no
+   * connection to Telegram was made and no earlier part of the message was delivered: the
+   * customer has nothing, and sending again cannot duplicate. A caller that does not read it
+   * keeps treating the send as UNKNOWN, which is safe.
+   */
+  readonly neverSent?: true;
+  /**
    * HF-A7: Telegram's handle for the file an upload delivered, read from its answer —
    * present only with `DELIVERED`, from `sendFile`, and only when the answer named one. It
    * is what lets the staged bytes be cleared once Telegram holds them.
