@@ -553,6 +553,11 @@ describe('the customer Telegram turn', () => {
     });
     const { db } = api.container.database;
     await db.transaction(async (tx) => {
+      // The seed's second bot is stopped. Make it reachable so the same-tenant
+      // request exercises inventory entitlement after the webhook gate.
+      await tx.execute(sql`
+        UPDATE bot_instances SET status = 'ACTIVE' WHERE tenant_id = ${tenantId} AND id = ${BOT_A2}
+      `);
       await tx.insert(dpCategories).values({ tenantId, id: categoryId, titleFa: title, createdAt });
       await tx.insert(dpProducts).values({
         tenantId,
@@ -848,6 +853,7 @@ describe('the customer Telegram turn', () => {
       select result, source_surface, "before", "after" from audit_logs
       where action = 'digital_inventory.reveal' and tenant_id = ${tenantId}
     `);
+    expect(revealAudit.rows.filter((row) => row['result'] === 'DENIED')).toHaveLength(2);
     expect(revealAudit.rows).toContainEqual({
       result: 'SUCCESS',
       source_surface: 'TELEGRAM',
