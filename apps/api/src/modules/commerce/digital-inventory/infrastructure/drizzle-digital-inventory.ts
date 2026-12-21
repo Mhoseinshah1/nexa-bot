@@ -1,5 +1,4 @@
 import { and, asc, count, eq, gt, gte, isNull, lte, or, sql } from 'drizzle-orm';
-import type { SelectedFields } from 'drizzle-orm/pg-core';
 import {
   dpAllocations,
   dpInventoryDeliveries,
@@ -108,11 +107,7 @@ export class DrizzleDigitalInventory implements InventoryRepository {
     input: DeliveredInventoryOwner & { allocationId: string },
     tx: TransactionScope,
   ) {
-    const [item] = await this.deliveredInventory(input, tx, {
-      id: dpInventoryItems.id,
-      ciphertext: dpInventoryItems.codeCiphertext,
-      keyId: dpInventoryItems.codeKeyId,
-    })
+    const [item] = await this.deliveredInventory(input, tx)
       .where(
         and(eq(dpAllocations.tenantId, input.tenantId), eq(dpAllocations.id, input.allocationId)),
       )
@@ -126,25 +121,30 @@ export class DrizzleDigitalInventory implements InventoryRepository {
     limit: number,
     tx: TransactionScope,
   ) {
-    return this.deliveredInventory(input, tx, { id: dpAllocations.id })
+    const delivered = this.deliveredInventory(input, tx)
       .where(
         and(
           eq(dpAllocations.tenantId, input.tenantId),
           after === null ? undefined : gt(dpAllocations.id, after),
         ),
       )
-      .orderBy(asc(dpAllocations.id))
+      .as('delivered_inventory');
+    return tx.tx
+      .select({ id: delivered.allocationId })
+      .from(delivered)
+      .orderBy(asc(delivered.allocationId))
       .limit(limit);
   }
 
-  private deliveredInventory<T extends SelectedFields>(
-    input: DeliveredInventoryOwner,
-    tx: TransactionScope,
-    fields: T,
-  ) {
+  private deliveredInventory(input: DeliveredInventoryOwner, tx: TransactionScope) {
     const { tenantId, customerId, botInstanceId, orderId, now } = input;
     return tx.tx
-      .select(fields)
+      .select({
+        allocationId: sql<string>`${dpAllocations.id}`.as('allocation_id'),
+        id: dpInventoryItems.id,
+        ciphertext: dpInventoryItems.codeCiphertext,
+        keyId: dpInventoryItems.codeKeyId,
+      })
       .from(dpAllocations)
       .innerJoin(
         dpInventoryDeliveries,
