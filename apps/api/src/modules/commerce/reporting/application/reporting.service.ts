@@ -811,18 +811,19 @@ export class ReportingService {
     ]);
     const totals = new Map<
       CurrencyCode,
-      { orders: number; sales: bigint; refundCount: number; refunds: bigint }
+      { orders: number; grossSales: bigint; sales: bigint; refundCount: number; refunds: bigint }
     >();
     const total = (currency: CurrencyCode) => {
       const existing = totals.get(currency);
       if (existing !== undefined) return existing;
-      const created = { orders: 0, sales: 0n, refundCount: 0, refunds: 0n };
+      const created = { orders: 0, grossSales: 0n, sales: 0n, refundCount: 0, refunds: 0n };
       totals.set(currency, created);
       return created;
     };
     for (const row of sales) {
       const currency = total(row.currency);
       currency.orders += row.count;
+      currency.grossSales += row.gross;
       currency.sales += row.total;
     }
     for (const row of refunds) {
@@ -837,9 +838,11 @@ export class ReportingService {
         .map(([currency, row]) => ({
           currency,
           orders: row.orders,
+          grossSales: row.grossSales.toString(),
           sales: row.sales.toString(),
           refundCount: row.refundCount,
           refunds: row.refunds.toString(),
+          netSales: (row.sales - row.refunds).toString(),
         })),
     };
   }

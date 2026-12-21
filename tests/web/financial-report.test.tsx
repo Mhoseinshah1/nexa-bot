@@ -141,7 +141,17 @@ describe('the financial statement tab', () => {
   it('switches to the distinct digital sales and completed-refund report', async () => {
     const digital = reportDigitalFinancialResponseSchema.parse({
       period: PERIOD,
-      totals: [{ currency: 'EUR', orders: 3, sales: '1250', refundCount: 1, refunds: '200' }],
+      totals: [
+        {
+          currency: 'EUR',
+          orders: 3,
+          grossSales: '1500',
+          sales: '1250',
+          refundCount: 1,
+          refunds: '200',
+          netSales: '1050',
+        },
+      ],
     });
     const api = stubApi([
       { url: '/reports/financial', body: REPORT },
@@ -155,6 +165,13 @@ describe('the financial statement tab', () => {
     fireEvent.click(screen.getByRole('button', { name: t('web.finance_domain_digital') }));
     const figures = await screen.findByRole('table', { name: t('web.finance_digital_title') });
     expect(within(figures).getByRole('cell', { name: 'EUR' })).toBeTruthy();
+    expect(
+      within(figures).getByRole('columnheader', { name: t('web.finance_gross_sales') }),
+    ).toBeTruthy();
+    expect(
+      within(figures).getByRole('columnheader', { name: t('web.finance_net_sales') }),
+    ).toBeTruthy();
+    expect(screen.getByText(t('web.finance_digital_cost_unavailable'))).toBeTruthy();
     expect(within(figures).queryByRole('cell', { name: 'IRT' })).toBeNull();
     expect(screen.queryByText(t('web.finance_def_topup'))).toBeNull();
     expect(screen.queryByRole('link', { name: 'خروجی CSV' })).toBeNull();

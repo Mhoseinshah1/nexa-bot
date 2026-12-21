@@ -1864,6 +1864,11 @@ function DigitalFinancialReport({ selection }: { selection: ReportRangeSelection
       render: (row) => <Num value={row.orders} />,
     },
     {
+      key: 'grossSales',
+      header: t('web.finance_gross_sales'),
+      render: (row) => <Money value={{ amountMinor: row.grossSales, currency: row.currency }} />,
+    },
+    {
       key: 'sales',
       header: t('web.finance_digital_sales'),
       render: (row) => <Money value={{ amountMinor: row.sales, currency: row.currency }} />,
@@ -1877,6 +1882,11 @@ function DigitalFinancialReport({ selection }: { selection: ReportRangeSelection
       key: 'refunds',
       header: t('web.finance_digital_refunds'),
       render: (row) => <Money value={{ amountMinor: row.refunds, currency: row.currency }} />,
+    },
+    {
+      key: 'netSales',
+      header: t('web.finance_net_sales'),
+      render: (row) => <Money value={{ amountMinor: row.netSales, currency: row.currency }} />,
     },
   ];
   const title = t('web.finance_digital_title');
@@ -1894,6 +1904,7 @@ function DigitalFinancialReport({ selection }: { selection: ReportRangeSelection
           rows={rows}
           rowKey={(row) => row.currency}
         />
+        <p>{t('web.finance_digital_cost_unavailable')}</p>
       </StateSwitch>
     </Card>
   );

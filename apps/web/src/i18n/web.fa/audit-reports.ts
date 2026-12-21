@@ -175,6 +175,8 @@ export const WEB_FA_AUDIT_REPORTS = {
   'web.finance_digital_refund_count': 'تعداد بازپرداخت‌های قطعی',
   'web.finance_digital_refunds': 'مبلغ بازپرداخت قطعی',
   'web.finance_digital_currency': 'ارز',
+  'web.finance_digital_cost_unavailable':
+    'هزینهٔ تأمین و سود تا زمان ثبت هزینهٔ معتبر برای سفارش‌ها در دسترس نیستند.',
   'web.report_tab_wallet': 'کیف پول',
   'web.report_top_referrers': 'معرف‌های برتر',
   'web.report_traffic_sold': 'ترافیک فروخته‌شده',
