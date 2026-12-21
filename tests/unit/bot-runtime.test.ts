@@ -279,6 +279,8 @@ describe('a Telegram turn, decided before any I/O', () => {
       'bot.menu.apps',
       'bot.menu.tickets',
       'bot.menu.reseller_request',
+      'bot.menu.virtual_catalog',
+      'bot.menu.virtual_orders',
       'bot.menu.lucky_wheel',
     ]);
     // The referral button names its flag; the trial button (F5) waits for a panel offering
@@ -291,6 +293,7 @@ describe('a Telegram turn, decided before any I/O', () => {
     ).toEqual([
       ['referral', 'referrals'],
       ['reseller_request', 'reseller_requests'],
+      ['virtual_catalog', 'virtual_services'],
     ]);
     expect(
       MAIN_MENU_BUTTONS.filter((button) => button.needsTrialOffer).map((button) => button.id),

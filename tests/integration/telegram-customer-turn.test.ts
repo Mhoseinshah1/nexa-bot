@@ -276,6 +276,8 @@ describe('the customer Telegram turn', () => {
       'apps',
       'tickets',
       'reseller_request',
+      'virtual_catalog',
+      'virtual_orders',
       'lucky_wheel',
     ]);
     expect(MAIN_MENU_BUTTONS.find(({ id }) => id === 'lucky_wheel')).toMatchObject({
@@ -306,6 +308,78 @@ describe('the customer Telegram turn', () => {
     expect(markup?.is_persistent).toBe(true);
     expect(markup?.resize_keyboard).toBe(true);
     expect(markup?.one_time_keyboard).toBe(false);
+  });
+
+  it('keeps the virtual catalog closed by default and pages eight ordered tenant categories when enabled', async () => {
+    const owner = adminActorFor(
+      await createAdmin(api.container, tenantA, { username: 'virtual-owner', roleKeys: ['owner'] }),
+    );
+    const turnText = () =>
+      sent.filter(({ url }) => url.endsWith('/sendMessage')).at(-1)?.body['text'];
+    const buttonLabels = () => {
+      const last = sent
+        .filter(({ url }) => url.endsWith('/sendMessage') || url.endsWith('/editMessageText'))
+        .at(-1);
+      const markup = last?.body['reply_markup'] as
+        | { inline_keyboard: { text: string; callback_data: string }[][] }
+        | undefined;
+      return markup?.inline_keyboard.flat() ?? [];
+    };
+    const flag = (await api.container.featureFlags.list(tenantA, owner)).find(
+      ({ key }) => key === 'virtual_services',
+    );
+    expect(flag?.enabled).toBe(false);
+    await start({ text: '/virtual_catalog' });
+    expect(turnText()).toBe(customerText(CATALOGUE_FA['bot.virtual.closed']));
+    sent = [];
+    await start({ text: '/virtual_orders' });
+    expect(turnText()).toBe(customerText(CATALOGUE_FA['bot.virtual.empty']));
+
+    await api.container.database.db.execute(sql`
+      insert into dp_categories (tenant_id, id, sort_order, title_fa, created_at)
+      select ${tenantA.tenantId}, cast('018f1140-740a-7000-8000-00000000000' || n as uuid),
+             10 - n, 'دسته آزمایشی ' || n, now()
+      from generate_series(1, 9) n
+    `);
+    await api.container.database.db.execute(sql`
+      insert into dp_categories (tenant_id, id, sort_order, title_fa, created_at)
+      values (${SEED_IDS.tenantB}, '018f1140-740a-7000-8000-000000000001', 0, 'دسته مستأجر دیگر', now())
+    `);
+    await api.container.featureFlags.set(tenantA, owner, {
+      key: 'virtual_services',
+      enabled: true,
+      expectedVersion: flag?.version ?? null,
+      reason: 'virtual catalog test',
+      idempotencyKey: 'virtual-catalog-flag-on',
+    });
+
+    sent = [];
+    await start({ text: '/virtual_catalog' });
+    const page = buttonLabels();
+    expect(page.filter(({ callback_data }) => callback_data.startsWith('d9:c:') && !callback_data.startsWith('d9:c:~'))
+      .map(({ text }) => text)).toEqual(Array.from({ length: 8 }, (_, i) => `دسته آزمایشی ${9 - i}`));
+    const next = page.find(({ callback_data }) => callback_data.startsWith('d9:c:~'));
+    expect(next).toBeDefined();
+    sent = [];
+    const id = (updateId += 1);
+    const response = await inject({
+      method: 'POST',
+      url: `/telegram/webhook/${BOT_A}`,
+      headers: { [TELEGRAM_SECRET_TOKEN_HEADER]: WEBHOOK_SECRET },
+      payload: {
+        update_id: id,
+        callback_query: {
+          id: `cbq-${id}`, chat_instance: 'ci',
+          from: { id: 5551234567, is_bot: false, first_name: 'Ali' },
+          message: { message_id: id, date: 0, chat: { id: 4242, type: 'private' }, text: 'page' },
+          data: next?.callback_data,
+        },
+      },
+    });
+    expect(response.statusCode).toBe(201);
+    expect(sent.some(({ url }) => url.endsWith('/editMessageText'))).toBe(true);
+    expect(buttonLabels().filter(({ callback_data }) => callback_data.startsWith('d9:c:'))
+      .map(({ text }) => text)).toEqual(['دسته آزمایشی 1']);
   });
 
   it('draws the tenant’s own main menu — order, switches, flags, labels — and routes a renamed button (R1)', async () => {

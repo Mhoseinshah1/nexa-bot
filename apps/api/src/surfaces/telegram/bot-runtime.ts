@@ -1,3 +1,4 @@
+import { digitalBrowse } from './runtime/digital-browse-flow.js';
 import {
   APPEARANCE_TEST_REPLY_PREFIX,
   COMMERCE_ERROR_CODES,
@@ -1597,6 +1598,9 @@ export class BotRuntime {
      */
     if (command.intent === 'UNSUPPORTED' && isCallbackQueryUpdate(input.update)) {
       return staleCallbackReply();
+    }
+    if (command.intent === 'DIGITAL_BROWSE' && command.digital !== undefined) {
+      return digitalBrowse(this, scope, customer.id, command.digital);
     }
     if (command.intent === 'LUCKY_WHEEL') {
       return wheelFlow.liveTurn(

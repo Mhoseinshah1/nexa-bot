@@ -530,6 +530,7 @@ import { DrizzleLegacyTrialEligibilityRepository } from './modules/commerce/tria
 import { DrizzleLegacyProductShapeRepository } from './modules/commerce/catalog/infrastructure/drizzle-legacy-product-shape.repository.js';
 import { DigitalCatalogService } from './modules/commerce/digital-catalog/application/digital-catalog.service.js';
 import { DrizzleDigitalCatalogRepository } from './modules/commerce/digital-catalog/infrastructure/drizzle-digital-catalog.repository.js';
+import { DrizzleDigitalTelegramReader } from './modules/commerce/digital-catalog/infrastructure/drizzle-digital-telegram-reader.js';
 import { ProductCategoryService } from './modules/commerce/catalog/application/product-category.service.js';
 import { ServiceAddonService } from './modules/commerce/catalog/application/addon.service.js';
 import { CommercialActionService } from './modules/commerce/commercial/application/commercial-action.service.js';
@@ -11448,6 +11449,10 @@ export function createContainer(
     miniApp,
     resellerWeb,
     botRuntime: new BotRuntime({
+      digitalTelegramReader: new DrizzleDigitalTelegramReader(database.db, (scope) =>
+        featureFlagResolver.isEnabled(scope, VIRTUAL_SERVICES_FLAG.key),
+      ),
+      digitalBrowseText: (scope, key) => templateResolver.render(scope, key, {}),
       luckyWheel,
       luckyWheelCopy: (scope) => ({
         render: (key, values) => templateResolver.render(scope, key, values ?? {}),
