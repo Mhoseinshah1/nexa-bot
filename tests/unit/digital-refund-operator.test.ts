@@ -46,6 +46,7 @@ function fixture() {
   let attemptNumber = 1;
   let state: DigitalRefundAttempt['state'] = 'PLANNED';
   let claimWriteSucceeds = true;
+  let revokeAtExecution = false;
   const attemptKey = 'synthetic-internal-reference';
   let rows = new Map<string, { hash: string; result: unknown }>();
   const byTx = new Map<TransactionScope, typeof rows>();
@@ -154,7 +155,14 @@ function fixture() {
     transport,
     uow,
     scopeActivity,
-    authorize: vi.fn(async (_scope, _actor, permission) => roles.has(permission)),
+    authorize: vi.fn(async (_scope, _actor, permission) => {
+      if (revokeAtExecution) {
+        throw errors.permissionDenied(PLATFORM_ERROR_CODES.PERMISSION_DENIED, 'permission denied', {
+          permission,
+        });
+      }
+      return roles.has(permission);
+    }),
     onCompleted: vi.fn(),
     onEscalated: vi.fn(),
     onDefinitiveFailure: vi.fn(),
@@ -195,6 +203,9 @@ function fixture() {
     clock,
     makeInactive: () => {
       active = false;
+    },
+    revokeAtExecution: () => {
+      revokeAtExecution = true;
     },
     setRetry: () => {
       attemptNumber = 2;
@@ -305,6 +316,32 @@ describe('digital refund operator commands', () => {
       'conflicting idempotency payload',
     );
   });
+
+  it.each([
+    ['dispatch', 'digital.refunds.manage'],
+    ['reconcile', 'digital.reconcile'],
+  ] as const)(
+    'audits a %s denial from the authoritative transaction',
+    async (command, permission) => {
+      const f = fixture();
+      f.revokeAtExecution();
+      await expect(f.service[command](scope, actor, dispatchInput)).rejects.toMatchObject({
+        kind: 'PERMISSION_DENIED',
+        code: PLATFORM_ERROR_CODES.PERMISSION_DENIED,
+      });
+      expect(f.audit.record).toHaveBeenCalledExactlyOnceWith(scope, actor, {
+        action: `digital_refund.${command}`,
+        entityType: 'Refund',
+        entityId: refundId,
+        before: null,
+        after: { deniedPermission: permission, reason: PLATFORM_ERROR_CODES.PERMISSION_DENIED },
+        result: 'DENIED',
+      });
+      expect(f.store.lock).not.toHaveBeenCalled();
+      expect(f.transport.send).not.toHaveBeenCalled();
+      expect(f.transport.read).not.toHaveBeenCalled();
+    },
+  );
 
   it('rolls back the accepted idempotency receipt if the durable attempt stamp loses', async () => {
     const f = fixture();

@@ -156,32 +156,37 @@ export class DigitalRefundOperatorService {
 
     // The effect lane authorizes again. It runs this admission inside the same
     // transaction as the locked attempt stamp, before any provider I/O.
-    await execution[command](scope, actor, refundId, {
-      expectedAttemptNumber: attemptNumber,
-      claim: async (tx) => {
-        const existing = await idempotency.find<typeof accepted>(
-          scope,
-          'WEB',
-          key,
-          requestHash,
-          tx,
-        );
-        if (existing !== null) return false;
-        await rememberOnce(idempotency, scope, 'WEB', key, requestHash, accepted, tx);
-        await audit.record(
-          scope,
-          actor,
-          {
-            ...deny,
-            before: null,
-            after: { businessDomain: 'DIGITAL', attemptNumber },
-            result: 'SUCCESS',
-          },
-          tx,
-        );
-        return true;
-      },
-    });
+    try {
+      await execution[command](scope, actor, refundId, {
+        expectedAttemptNumber: attemptNumber,
+        claim: async (tx) => {
+          const existing = await idempotency.find<typeof accepted>(
+            scope,
+            'WEB',
+            key,
+            requestHash,
+            tx,
+          );
+          if (existing !== null) return false;
+          await rememberOnce(idempotency, scope, 'WEB', key, requestHash, accepted, tx);
+          await audit.record(
+            scope,
+            actor,
+            {
+              ...deny,
+              before: null,
+              after: { businessDomain: 'DIGITAL', attemptNumber },
+              result: 'SUCCESS',
+            },
+            tx,
+          );
+          return true;
+        },
+      });
+    } catch (error) {
+      await recordMutationDenial(this.deps, scope, actor, permission, deny, error);
+      throw error;
+    }
 
     // The attempt may be finished by the same execution or by a concurrent
     // delivery. Its receipt remains replayable even after the eligibility changes.
