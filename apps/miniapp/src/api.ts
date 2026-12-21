@@ -1,4 +1,6 @@
 import {
+  digitalInventoryRevealSchema,
+  type DigitalInventoryReveal,
   MINIAPP_API_PREFIX,
   MINIAPP_IDEMPOTENCY_HEADER,
   MINIAPP_ROUTES,
@@ -82,6 +84,27 @@ export class MiniAppApi {
     idempotencyKey?: string,
   ) {
     return this.send('POST', route, params, schema, body ?? {}, undefined, idempotencyKey);
+  }
+
+  revealDigitalInventory(target: ReturnType<typeof digitalInventoryRevealSchema.parse>) {
+    return this.post(
+      '/digital-orders/:orderId/allocations/:allocationId/reveal',
+      digitalInventoryRevealSchema.parse(target),
+      {
+        parse(value: unknown): DigitalInventoryReveal {
+          if (
+            typeof value !== 'object' ||
+            value === null ||
+            !('code' in value) ||
+            typeof value.code !== 'string' ||
+            value.code.length === 0
+          ) {
+            throw new TypeError('Invalid digital delivery response.');
+          }
+          return { code: value.code };
+        },
+      },
+    );
   }
 
   put<T>(route: string, params: Record<string, string>, schema: Schema<T>, body: unknown) {
