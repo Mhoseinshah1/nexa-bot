@@ -5,6 +5,7 @@ import {
   withDatabaseScope,
   withSystemScope,
 } from '../../../../infrastructure/persistence/database-scope.js';
+import type { ExpectedMigration } from '../../../../infrastructure/persistence/migration-state.js';
 import {
   pinSession,
   readCatalogue,
@@ -12,7 +13,14 @@ import {
   tenantLoadOrder,
   type SqlExecutor,
 } from './tenant-archive-copy.js';
-import { canonicalDigests, tenantCounts } from './tenant-archive-restore.js';
+import {
+  archivePredatesTonPaysV2,
+  canonicalDigests,
+  compareArchiveHead,
+  hasDefaultTonPaysV2Seed,
+  refuseHead,
+  tenantCounts,
+} from './tenant-archive-restore.js';
 
 /**
  * Phase 6B PR-4 (ADR-0039 § 8): the server move's database statements.
@@ -212,10 +220,12 @@ export interface LiveTenantDigest {
  */
 export async function liveTenantDigest(
   app: DatabaseHandle,
-  tenantId: string,
   manifest: TenantArchiveManifest,
   cipher: SecretCipher,
+  expected: readonly ExpectedMigration[],
 ): Promise<LiveTenantDigest> {
+  refuseHead(compareArchiveHead(manifest.migrations, expected));
+  const tenantId = manifest.tenant.id;
   const columns = new Map(
     manifest.tables.map((table) => [table.name, table.columns.map((column) => column.name)]),
   );
@@ -226,10 +236,14 @@ export async function liveTenantDigest(
         await pinSession(executor);
         const catalogue = await readCatalogue(executor);
         const named = manifest.tables.map((table) => table.name);
+        const omitVerifiedTonPaysV2Seed =
+          archivePredatesTonPaysV2(manifest, expected) &&
+          (await hasDefaultTonPaysV2Seed(executor, tenantId));
         const digests = await canonicalDigests(executor, catalogue, named, tenantId, cipher, {
           archiveProjection: {
             migrations: manifest.migrations,
             columnsOf: (table) => columns.get(table),
+            omitVerifiedTonPaysV2Seed,
           },
         });
         for (const table of named) digests[table] ??= 'missing-table';
@@ -238,7 +252,10 @@ export async function liveTenantDigest(
         );
         const counts = await tenantCounts(executor, catalogue, others, tenantId);
         const extraTables = Object.entries(counts)
-          .filter(([, rows]) => rows > 0)
+          .filter(
+            ([table, rows]) =>
+              rows > Number(table === 'payment_gateways' && omitVerifiedTonPaysV2Seed),
+          )
           .map(([table]) => table);
         return { digests, extraTables };
       },

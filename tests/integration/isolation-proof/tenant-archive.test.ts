@@ -27,6 +27,7 @@ import { ensureRowLevelSecurity } from '../../../apps/api/src/infrastructure/per
 import { seed, SEED_IDS } from '../../../apps/api/src/infrastructure/persistence/seed';
 import { DrizzleBackupRunRepository } from '../../../apps/api/src/modules/platform/backup/infrastructure/drizzle-backup-run.repository';
 import { DrizzleTenantRestoreRepository } from '../../../apps/api/src/modules/platform/backup/infrastructure/drizzle-tenant-restore.repository';
+import { liveTenantDigest } from '../../../apps/api/src/modules/platform/backup/infrastructure/move-queries';
 import { PostgresDatabaseTools } from '../../../apps/api/src/modules/platform/backup/infrastructure/pg-tools';
 import {
   PostgresTenantArchiveEngine,
@@ -1509,6 +1510,8 @@ describe('tenant archive (Phase 6B PR-1) — export, verify, restore, as nexa_ap
         confirmRequestId: dry!.requestId,
       });
       expect(applied?.summary.counts['bot_instances']).toBe(1);
+      expect(applied?.summary.counts['payment_gateways']).toBe(2);
+      expect(applied?.summary.counts['payment_gateway_credentials']).toBe(1);
       const gateway = await target.owner.db.execute(sql`
         SELECT tetrapay_environment, tetrapay_webhook_override
         FROM payment_gateways WHERE tenant_id = ${olderTenant} AND provider = 'TETRAPAY'`);
@@ -1557,6 +1560,15 @@ describe('tenant archive (Phase 6B PR-1) — export, verify, restore, as nexa_ap
         confirmRequestId: dry!.requestId,
       });
       expect(applied?.summary.counts['bot_instances']).toBe(1);
+      expect(applied?.summary.counts['payment_gateways']).toBe(2);
+      expect(applied?.summary.counts['payment_gateway_credentials']).toBe(1);
+      const routes = await target.owner.db.execute(sql`
+        SELECT provider, status, rollout_audience
+        FROM payment_gateways WHERE tenant_id = ${releasedTenant} ORDER BY provider`);
+      expect(routes.rows).toEqual([
+        { provider: 'TETRAPAY', status: 'DISABLED', rollout_audience: 'ALL' },
+        { provider: 'TONPAYS_V2', status: 'DISABLED', rollout_audience: 'ALL' },
+      ]);
       const readBot = (tenantId: string) =>
         withDatabaseScope({ tenantId: tenantId as never, botInstanceId: null }, () =>
           target.app.db.execute(sql`
@@ -1589,6 +1601,42 @@ describe('tenant archive (Phase 6B PR-1) — export, verify, restore, as nexa_ap
           },
         ),
       ).toBe('synthetic-legacy-gateway-key');
+
+      const opened = await openTenantArchive({
+        archivePath: source.archive,
+        password: PASSWORD,
+        directory: join(root, 'v170-move-verify'),
+        sevenZip: SEVEN_ZIP,
+        limits: {
+          maxExtractedBytes: 64 * 1024 * 1024,
+          headroomBytes: 0,
+          freeBytes: async () => null,
+        },
+      });
+      try {
+        const archived = await archiveCanonicalDigests(opened, expected);
+        const live = () => liveTenantDigest(target.app, opened.manifest, target.cipher, expected);
+        const before = await live();
+        expect(before.digests.payment_gateways).toBe(archived.payment_gateways);
+        expect(before.digests.payment_gateway_credentials).toBe(
+          archived.payment_gateway_credentials,
+        );
+
+        const setStatus = (status: 'ACTIVE' | 'DISABLED') =>
+          withDatabaseScope({ tenantId: releasedTenant as never, botInstanceId: null }, () =>
+            target.app.db.execute(sql`
+              UPDATE payment_gateways SET status = ${status}
+              WHERE tenant_id = ${releasedTenant} AND provider = 'TONPAYS_V2' RETURNING status`),
+          );
+        try {
+          expect((await setStatus('ACTIVE')).rows).toEqual([{ status: 'ACTIVE' }]);
+          expect((await live()).digests.payment_gateways).toMatch(/^2:[a-f0-9]{64}$/u);
+        } finally {
+          await setStatus('DISABLED');
+        }
+      } finally {
+        opened.keyMaterial.fill(0);
+      }
     }, 600_000);
 
     it('an archive from a NEWER head is refused: «اول نکسای مقصد را به‌روز کنید»', async () => {

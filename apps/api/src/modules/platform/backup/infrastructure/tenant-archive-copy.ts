@@ -268,12 +268,15 @@ export function selectTenantRows(
   columns: readonly string[],
   tenantId: string,
   columnProjections?: ReadonlyMap<string, 'NULL' | 'JSON_NULL_IF_PRESENT'>,
+  additionalWhere?: SQL,
 ): SQL {
   const predicate = tenantRowPredicate(shape.name).split('$1');
   const where = sql.join(
     predicate.map((part) => sql.raw(part)),
     sql`${tenantId}::uuid`,
   );
+  const scopedWhere =
+    additionalWhere === undefined ? where : sql`(${where}) AND (${additionalWhere})`;
   return sql`SELECT ${sql.join(
     columns.map((column, index) => {
       const field = ident(column);
@@ -287,7 +290,7 @@ export function selectTenantRows(
       return sql`${value}::text AS ${sql.raw(`c${String(index)}`)}`;
     }),
     sql`, `,
-  )} FROM ${ident(shape.name)} WHERE ${where} ORDER BY ${sql.join(
+  )} FROM ${ident(shape.name)} WHERE ${scopedWhere} ORDER BY ${sql.join(
     shape.orderBy.map((column) => ident(column)),
     sql`, `,
   )}`;

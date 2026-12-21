@@ -464,8 +464,8 @@ async function cmdImportHosted(
             await rm(directory, { recursive: true, force: true });
           }
         },
-        live: (tenantId, manifest) =>
-          liveTenantDigest(container.database, tenantId, manifest, container.cipher),
+        live: (_tenantId, manifest) =>
+          liveTenantDigest(container.database, manifest, container.cipher, journal),
         progress: say,
       },
       bundle,
