@@ -23,6 +23,7 @@ export const DIGITAL_PAYMENT_ROUTES = {
   refundPlan: '/virtual-services/refunds/plan',
   refundDispatch: '/virtual-services/refunds/dispatch',
   refundReconcile: '/virtual-services/refunds/reconcile',
+  closeUncertain: '/virtual-services/payments/close-uncertain',
 } as const;
 
 const refundCommandKeySchema = z.string().min(8).max(128);
@@ -58,6 +59,22 @@ export const digitalRefundStatusSchema = z.strictObject({
   }),
 });
 export type DigitalRefundStatus = z.infer<typeof digitalRefundStatusSchema>;
+
+/**
+ * F-03: an operator closing a digital Stars attempt that is `UNKNOWN` — Telegram was allowed to
+ * charge and no charge was reported. `confirm` states that the bot's own Star transactions were
+ * checked and show none; the note says how. Nothing here can mark an attempt PAID: only a charge
+ * Telegram reports does that.
+ */
+export const closeUncertainDigitalPaymentRequestSchema = z.strictObject({
+  idempotencyKey: z.string().min(8).max(255),
+  paymentId: z.uuid(),
+  note: z.string().trim().min(3).max(500),
+  confirm: z.literal('NO_CHARGE_FOUND'),
+});
+export type CloseUncertainDigitalPaymentRequest = z.infer<
+  typeof closeUncertainDigitalPaymentRequestSchema
+>;
 
 // A PostgreSQL bigint in minor units. Zero maximum keeps the existing no-limit convention.
 const nonnegativeMinorSchema = z
