@@ -3046,6 +3046,13 @@
       "when": 1797853405152,
       "tag": "0434_pr10_manual_fulfillment_staging",
       "breakpoints": true
+    },
+    {
+      "idx": 435,
+      "version": "7",
+      "when": 1797855645867,
+      "tag": "0435_digital_orders_owner_permissions",
+      "breakpoints": true
     }
   ]
 }

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { Client } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -218,5 +219,30 @@ describe('digital administration order reads', () => {
     expect((await get(route, observerCookie)).statusCode).toBe(403);
     expect((await get(`${route}/${paid}`, observerCookie)).statusCode).toBe(403);
     expect((await get(route, '')).statusCode).toBe(401);
+  });
+
+  it('backfills pre-existing system owners once without granting other roles', async () => {
+    const migration = readFileSync(
+      new URL('../../apps/api/drizzle/0435_digital_orders_owner_permissions.sql', import.meta.url),
+      'utf8',
+    );
+    await db.query('BEGIN');
+    try {
+      const ownerRoles = await db.query(
+        `SELECT tenant_id, id AS role_id FROM roles
+         WHERE key = 'owner' AND is_system = true ORDER BY tenant_id, role_id`,
+      );
+      expect(ownerRoles.rows.length).toBeGreaterThan(0);
+      await db.query(`DELETE FROM role_permissions WHERE permission_key = 'digital.orders.view'`);
+      await db.query(migration);
+      await db.query(migration);
+      const after = await db.query(
+        `SELECT tenant_id, role_id FROM role_permissions
+         WHERE permission_key = 'digital.orders.view' ORDER BY tenant_id, role_id`,
+      );
+      expect(after.rows).toEqual(ownerRoles.rows);
+    } finally {
+      await db.query('ROLLBACK');
+    }
   });
 });
