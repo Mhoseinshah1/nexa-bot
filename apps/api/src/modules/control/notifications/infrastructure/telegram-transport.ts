@@ -164,6 +164,7 @@ export class TelegramNotificationTransport implements NotificationTransport {
             }),
       });
       if (topicId !== null) body.message_thread_id = topicId;
+      if (message.protectContent === true) body.protect_content = true;
       return { token, apiBaseUrl: this.apiBaseUrl, timeoutMs: this.timeoutMs, body };
     };
     const send = async (request: Parameters<typeof telegramSend>[0]) => {

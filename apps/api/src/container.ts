@@ -742,6 +742,7 @@ import { TicketScreenComposer } from './modules/commerce/tickets/application/tic
 import { TicketSupportNotifyConsumer } from './modules/commerce/tickets/application/ticket-support-notify.consumer.js';
 import { ResellerRequestService } from './modules/commerce/reseller-requests/application/reseller-request.service.js';
 import { ResellerRequestLogConsumer } from './modules/commerce/reseller-requests/application/reseller-request-log.consumer.js';
+import { ResellerReviewNotice } from './modules/commerce/reseller-requests/application/reseller-review-notice.js';
 import { DrizzleResellerRequestRepository } from './modules/commerce/reseller-requests/infrastructure/drizzle-reseller-request.repository.js';
 import { DrizzleTicketRepository } from './modules/commerce/tickets/infrastructure/drizzle-ticket.repository.js';
 import { DrizzleTicketCategoryRepository } from './modules/commerce/tickets/infrastructure/drizzle-ticket-category.repository.js';
@@ -3050,12 +3051,12 @@ export function createContainer(
       new AdminLogConsumer({ lane: opsLogLane, facts: opsLogFacts, words: i18nOpsLogWords }),
       new FailureLogConsumer({ lane: opsLogLane, facts: opsLogFacts, words: i18nOpsLogWords }),
       /*
-       * PR-2: «درخواست نمایندگی» — a request filed, the applicant's reply and the decision →
-       * the operations log group, with the approve / reject / message buttons.
+       * Reseller requests: a minimal group notice and private review for authorized administrators.
        */
       new ResellerRequestLogConsumer({
         lane: { queue: (scope, input, tx) => notifications.queue(scope, input, tx) },
         requests: new DrizzleResellerRequestRepository(database.db),
+        reviewers: telegramAdmins,
         tierName: async (scope, tierId, tx) =>
           (await new DrizzleResellerRepository(database.db).findTier(scope, tierId, tx))?.name ??
           null,
@@ -9543,6 +9544,11 @@ export function createContainer(
       defaultOrigin: config.WEB_ADMIN_ORIGINS[0] ?? null,
       labelOf: (kind) => OPS_LOG_BUTTON_LABELS_FA[kind],
     }),
+    new ResellerReviewNotice(
+      telegramAdmins,
+      new DrizzleResellerRequestRepository(database.db),
+      i18nOpsLogWords.none,
+    ),
   );
 
   const opsLogService = new OpsLogService(guard, new DrizzleOperationalEventReader(database.db));

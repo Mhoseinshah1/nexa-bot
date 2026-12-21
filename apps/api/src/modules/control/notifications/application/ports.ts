@@ -353,6 +353,7 @@ export interface NotificationRepository {
 
 /** A message, rendered and addressed, ready to leave the process. */
 export interface OutboundMessage {
+  readonly protectContent?: true;
   readonly destination: NotificationDestination;
   readonly text: string;
   /** Decides the parse mode. Declared per template key (UNK-TXT-002). */

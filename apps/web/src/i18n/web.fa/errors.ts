@@ -27,7 +27,7 @@ export const WEB_FA_ERRORS = {
   'web.rr_col_last': 'آخرین پیام',
   'web.rr_col_created': 'زمان ثبت',
   'web.rr_status_pending': 'در انتظار بررسی',
-  'web.rr_status_conversing': 'در حال گفتگو',
+  'web.rr_status_conversing': 'در انتظار پاسخ متقاضی',
   'web.rr_status_approved': 'تأیید شد',
   'web.rr_status_rejected': 'رد شد',
   'web.rr_empty_title': 'درخواستی نیست',

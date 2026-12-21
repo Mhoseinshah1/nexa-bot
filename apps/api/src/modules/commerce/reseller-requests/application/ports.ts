@@ -80,7 +80,7 @@ export interface RequestListItem {
   readonly request: RequestRecord;
   readonly customerName: string | null;
   readonly customerUsername: string | null;
-  /** A PENDING request in which an operator has written. */
+  /** A pending request waiting for the applicant because the operator wrote last. */
   readonly conversing: boolean;
 }
 

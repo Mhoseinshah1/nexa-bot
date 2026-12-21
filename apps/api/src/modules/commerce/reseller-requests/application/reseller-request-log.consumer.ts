@@ -1,5 +1,7 @@
 import {
   EVENT_PAYLOAD_SCHEMAS,
+  GROUP_RESELLER_REVIEW_TEMPLATE,
+  PRIVATE_RESELLER_REVIEW_TEMPLATE,
   toPersianDigits,
   type CorrelationId,
   type DomainEvent,
@@ -15,9 +17,11 @@ import {
 } from '@nexa/contracts';
 import type { EventConsumer } from '../../../platform/eventing/application/event-consumer.js';
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
-import { firstTwoLines, identityOf, oneLine } from '../../ops-log/application/presenters.js';
+import type { TelegramAdminService } from '../../../platform/identity/application/telegram-admin.service.js';
+import { identityOf } from '../../ops-log/application/presenters.js';
 import type { OpsLogFacts, OpsLogWords } from '../../ops-log/application/ports.js';
 import type { ResellerRequestRepository } from './ports.js';
+import { resellerReviewPages } from './reseller-review-notice.js';
 
 /** The operator notification lane, as this consumer needs it. `NotificationService` is it. */
 export interface ResellerRequestNotificationLane {
@@ -37,22 +41,9 @@ export interface ResellerRequestNotificationLane {
   ): Promise<unknown>;
 }
 
-/** One answer is cut here, and the whole block at `QA_MAX`, so the message stays under Telegram's bound. */
-const ANSWER_MAX = 300;
-const QA_MAX = 2800;
-
 /**
- * A reseller request filed, an applicant's reply, and the decision → the operations log group
- * (log type «درخواست نمایندگی»).
- *
- * A CONSUMER of the three events, so it runs in the relay's transaction after the fact
- * committed and never inside it. Database work only: it writes an intent into the existing
- * operator notification lane, whose dispatcher sends it. The new request and every reply carry
- * the three action buttons (approve, reject, message the applicant) and the page link; the
- * decision carries the links only — nothing is left to act on.
- *
- * An operator's OWN message is not logged: the group does not need to be told what one of its
- * members just wrote, and the thread in the Web Admin is the record.
+ * The operations group gets a review reference. The same durable lane queues a
+ * private review for each bound administrator, without applicant data in its payload.
  */
 export class ResellerRequestLogConsumer implements EventConsumer {
   /** Stable: it is the key in `processed_messages`. */
@@ -67,6 +58,7 @@ export class ResellerRequestLogConsumer implements EventConsumer {
     private readonly deps: {
       readonly lane: ResellerRequestNotificationLane;
       readonly requests: ResellerRequestRepository;
+      readonly reviewers: Pick<TelegramAdminService, 'reviewers'>;
       readonly tierName: (
         scope: TenantContext,
         tierId: string,
@@ -101,6 +93,82 @@ export class ResellerRequestLogConsumer implements EventConsumer {
 
     const request = await this.deps.requests.findById(scope, requestId, tx);
     if (request === null) return;
+    if (kind !== 'DECIDED') {
+      if (request.status !== 'PENDING') return;
+      const thread = await this.deps.requests.listMessages(scope, request.id, tx);
+      if (thread.at(-1)?.senderType === 'ADMIN') return;
+      if (
+        messageId !== null &&
+        !thread.some((one) => one.id === messageId && one.senderType === 'CUSTOMER')
+      )
+        return;
+      const link = { kind: 'RESELLER_REQUEST', ref: request.id } as const;
+      await this.deps.lane.queue(
+        scope,
+        {
+          kind: 'OPERATIONAL_EVENT',
+          dedupeKey: `reseller-request:${event.eventId}`,
+          templateKey: GROUP_RESELLER_REVIEW_TEMPLATE,
+          values: {
+            requestNumber: toPersianDigits(request.number.toString()),
+            at: request.createdAt,
+          },
+          correlationId: event.correlationId,
+          logType: 'RESELLER_REQUEST',
+          buttons: [link],
+        },
+        tx,
+      );
+
+      const reviewers = await this.deps.reviewers.reviewers(
+        scope,
+        'resellers.edit',
+        event.correlationId as CorrelationId,
+        tx,
+      );
+      const pages = resellerReviewPages(request, thread, messageId, words.none);
+      for (const reviewer of reviewers) {
+        const chatId = reviewer.admin.telegramUserId;
+        if (
+          chatId === null ||
+          !/^[1-9]\d{0,19}$/u.test(chatId) ||
+          !reviewer.permissions.has('resellers.view')
+        )
+          continue;
+        for (const [page] of pages.entries()) {
+          await this.deps.lane.queue(
+            scope,
+            {
+              kind: 'OPERATIONAL_EVENT',
+              dedupeKey: `reseller-request-private:${event.eventId}:${reviewer.admin.id}:${String(page)}`,
+              templateKey: PRIVATE_RESELLER_REVIEW_TEMPLATE,
+              values: {
+                requestId: request.id,
+                recipientId: reviewer.admin.id,
+                page,
+                ...(messageId === null ? {} : { replyId: messageId }),
+              },
+              correlationId: event.correlationId,
+              destination: { transport: 'TELEGRAM', chatId, topicId: null },
+              ...(page === 0
+                ? {
+                    buttons: [
+                      { kind: 'RESELLER_REQUEST_APPROVE', ref: request.id },
+                      { kind: 'RESELLER_REQUEST_REJECT', ref: request.id },
+                      { kind: 'RESELLER_REQUEST_MESSAGE', ref: request.id },
+                      link,
+                    ],
+                  }
+                : {}),
+            },
+            tx,
+          );
+        }
+      }
+      return;
+    }
+
+    if (request.status === 'PENDING') return;
     const customer = await this.deps.facts.customer(scope, request.customerId, tx);
     if (customer === null) return;
     const who = identityOf(customer, words);
@@ -109,73 +177,33 @@ export class ResellerRequestLogConsumer implements EventConsumer {
       requestNumber: number,
       ...who,
     };
-    const actions: readonly OpsLogButton[] = [
-      { kind: 'RESELLER_REQUEST_APPROVE', ref: request.id },
-      { kind: 'RESELLER_REQUEST_REJECT', ref: request.id },
-      { kind: 'RESELLER_REQUEST_MESSAGE', ref: request.id },
-    ];
     const links: readonly OpsLogButton[] = [
       { kind: 'RESELLER_REQUEST', ref: request.id },
       { kind: 'USER', ref: request.customerId },
     ];
-    let templateKey: TemplateKey;
-    let buttons: readonly OpsLogButton[];
-
-    if (kind === 'NEW') {
-      templateKey = 'ops.reseller_request.new' as TemplateKey;
-      values['at'] = request.createdAt;
-      const facts = await this.deps.requests.customerFacts(scope, request.customerId, tx);
-      if (facts !== null) {
-        values['servicesCount'] = facts.servicesCount;
-        if (facts.totalPaid !== null) values['totalPaid'] = facts.totalPaid;
-      }
-      const lines: string[] = [];
-      for (const [index, one] of request.answers.entries()) {
-        const answer = oneLine(one.answer, ANSWER_MAX) ?? words.none;
-        lines.push(
-          `${toPersianDigits(String(index + 1))}. ${oneLine(one.text, ANSWER_MAX) ?? ''}\n↪️ ${answer}`,
-        );
-      }
-      const qa = lines.join('\n\n');
-      if (qa !== '') values['qa'] = qa.length > QA_MAX ? `${qa.slice(0, QA_MAX - 1)}…` : qa;
-      buttons = [...actions, ...links];
-    } else if (kind === 'REPLY') {
-      templateKey = 'ops.reseller_request.reply' as TemplateKey;
-      const message =
-        messageId === null ? null : await this.deps.requests.findMessageById(scope, messageId, tx);
-      values['at'] = message?.createdAt ?? new Date(event.occurredAt);
-      // A photo has no words: the line is dropped rather than printed empty.
-      const snippet = firstTwoLines(message?.body ?? null);
-      if (snippet !== null) values['snippet'] = snippet;
-      buttons = [...actions, ...links];
-    } else {
-      templateKey = 'ops.reseller_request.decided' as TemplateKey;
-      if (request.status === 'PENDING') return;
-      values['outcome'] = words.resellerRequestOutcome(request.status);
-      values['at'] = request.decidedAt ?? new Date(event.occurredAt);
-      if (request.tierId !== null) {
-        const name = await this.deps.tierName(scope, request.tierId, tx);
-        if (name !== null) values['tierName'] = name;
-      }
-      if (request.decidedByAdminId !== null) {
-        const names = await this.deps.requests.adminNames(scope, [request.decidedByAdminId], tx);
-        const name = names.get(request.decidedByAdminId);
-        if (name !== undefined) values['adminName'] = name;
-      }
-      if (request.reason !== null) values['reason'] = request.reason;
-      buttons = links;
+    values['outcome'] = words.resellerRequestOutcome(request.status);
+    values['at'] = request.decidedAt ?? new Date(event.occurredAt);
+    if (request.tierId !== null) {
+      const name = await this.deps.tierName(scope, request.tierId, tx);
+      if (name !== null) values['tierName'] = name;
     }
+    if (request.decidedByAdminId !== null) {
+      const names = await this.deps.requests.adminNames(scope, [request.decidedByAdminId], tx);
+      const name = names.get(request.decidedByAdminId);
+      if (name !== undefined) values['adminName'] = name;
+    }
+    if (request.reason !== null) values['reason'] = request.reason;
 
     await this.deps.lane.queue(
       scope,
       {
         kind: 'OPERATIONAL_EVENT',
         dedupeKey: `reseller-request:${event.eventId}`,
-        templateKey,
+        templateKey: 'ops.reseller_request.decided',
         values,
         correlationId: event.correlationId as CorrelationId,
         logType: 'RESELLER_REQUEST',
-        buttons,
+        buttons: links,
       },
       tx,
     );

@@ -3,6 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { CATALOGUE_FA } from '@nexa/i18n';
 import {
   RESELLER_REQUEST_ERROR_CODES,
+  RESELLER_REQUEST_CALLBACKS,
   money,
   type DomainEvent,
   type UserId,
@@ -501,6 +502,16 @@ describe('reseller requests (PR-2)', () => {
 
       const detail = await c().resellerRequests.get(tenantA, f.owner, request);
       expect(detail.request.status).toBe('PENDING');
+      expect(detail.conversing).toBe(false);
+      expect(
+        (await c().resellerRequests.list(tenantA, f.owner, { filter: 'PENDING' })).items.map(
+          ({ request: item }) => item.id,
+        ),
+      ).toContain(request);
+      expect(await c().resellerRequests.counts(tenantA, f.owner)).toMatchObject({
+        pending: 1,
+        conversing: 0,
+      });
       expect(
         detail.messages.map((one) => [one.senderType, one.body, one.attachment?.kind]),
       ).toEqual([
@@ -529,6 +540,7 @@ describe('reseller requests (PR-2)', () => {
       await expect(
         c().resellerRequests.customerReply(tenantA, systemActor('reply'), {
           customerId: f.customer as UserId,
+          botInstanceId: BOT_A,
           requestId: request,
           text: 'دیر شد',
           attachment: null,
@@ -1053,6 +1065,7 @@ describe('reseller requests (PR-2)', () => {
           },
         },
         requests: new DrizzleResellerRequestRepository(c().database.db),
+        reviewers: { reviewers: async () => [] },
         tierName: async () => null,
         facts: new DrizzleOpsLogFacts(c().database.db),
         words: i18nOpsLogWords,
@@ -1074,7 +1087,7 @@ describe('reseller requests (PR-2)', () => {
         payload,
       }) as unknown as DomainEvent;
 
-    it('logs a new request with the customer, the services, every question and answer, and the three action buttons', async () => {
+    it('keeps the group queue notice free of applicant details and private action buttons', async () => {
       const request = await fileRequest();
       const queued: {
         templateKey: string;
@@ -1092,16 +1105,9 @@ describe('reseller requests (PR-2)', () => {
         ),
       );
       expect(queued).toHaveLength(1);
-      expect(queued[0]?.templateKey).toBe('ops.reseller_request.new');
-      expect(String(queued[0]?.values['qa'])).toContain('فروشگاه زهرا');
-      expect(queued[0]?.values['servicesCount']).toBe(0);
-      expect(queued[0]?.buttons.map((one) => one.kind)).toEqual([
-        'RESELLER_REQUEST_APPROVE',
-        'RESELLER_REQUEST_REJECT',
-        'RESELLER_REQUEST_MESSAGE',
-        'RESELLER_REQUEST',
-        'USER',
-      ]);
+      expect(queued[0]?.templateKey).toBe('ops.reseller_request.review');
+      expect(Object.keys(queued[0]?.values ?? {}).sort()).toEqual(['at', 'requestNumber']);
+      expect(queued[0]?.buttons.map((one) => one.kind)).toEqual(['RESELLER_REQUEST']);
     });
 
     it('logs the applicant’s reply as a new message and the decision without action buttons; an operator’s own message is not logged', async () => {
@@ -1139,9 +1145,9 @@ describe('reseller requests (PR-2)', () => {
           tx as never,
         );
       });
-      expect(queued.map((one) => one.templateKey)).toEqual(['ops.reseller_request.reply']);
-      expect(String(queued[0]?.values['snippet'])).toContain('پاسخ من');
-      expect(queued[0]?.buttons.map((one) => one.kind)).toContain('RESELLER_REQUEST_MESSAGE');
+      expect(queued.map((one) => one.templateKey)).toEqual(['ops.reseller_request.review']);
+      expect(JSON.stringify(queued)).not.toContain('پاسخ من');
+      expect(queued[0]?.buttons.map((one) => one.kind)).toEqual(['RESELLER_REQUEST']);
 
       await c().resellerRequests.reject(tenantA, f.owner, {
         requestId: request,
@@ -1160,6 +1166,77 @@ describe('reseller requests (PR-2)', () => {
       );
       expect(queued[0]?.templateKey).toBe('ops.reseller_request.decided');
       expect(queued[0]?.buttons.map((one) => one.kind)).toEqual(['RESELLER_REQUEST', 'USER']);
+    });
+
+    it('sends protected applications and replies privately to current authorized reviewers only', async () => {
+      await bindNewAdmin(f, 'rr-view-only', TG.observer, ['resellers.view']);
+      const revoked = await bindNewAdmin(f, 'rr-review-revoked', TG.reviewer, [
+        'resellers.view',
+        'resellers.edit',
+      ]);
+      const request = await fileRequest();
+      const drainRelay = async () => {
+        for (let pass = 0; pass < 5; pass += 1) {
+          if ((await c().relay.processBatch()).claimed === 0) break;
+        }
+      };
+      await drainRelay();
+      const intents = await c().database.db.execute(sql`
+        SELECT destination, payload FROM notifications
+        WHERE tenant_id = ${tenantA.tenantId} AND template_key = 'ops.reseller_request.private_review'
+      `);
+      expect(intents.rows).toHaveLength(2);
+      expect(JSON.stringify(intents.rows)).not.toContain('فروشگاه زهرا');
+      expect(JSON.stringify(intents.rows)).not.toContain('نام فروشگاه شما چیست؟');
+      await c().adminManagement.setTelegramBinding(tenantA, f.owner, revoked, {
+        telegramUserId: null,
+        reason: 'Synthetic permission change before delivery',
+      });
+
+      f.sent = [];
+      await c().notificationDispatcher.tick();
+      const privateSends = () => f.sent.filter((one) => one.body['protect_content'] === true);
+      expect(privateSends()).toHaveLength(1);
+      const ownerMessage = privateSends()[0];
+      expect(ownerMessage?.body['chat_id']).toBe(TG.owner);
+      expect(ownerMessage?.body['text']).toContain('نام فروشگاه شما چیست؟');
+      expect(ownerMessage?.body['text']).toContain('فروشگاه زهرا');
+      const controls = keyboardOf(ownerMessage?.body ?? {}).map((button) => button.callback_data);
+      expect(controls).toEqual(
+        expect.arrayContaining([
+          `${RESELLER_REQUEST_CALLBACKS.approve}${request}`,
+          `${RESELLER_REQUEST_CALLBACKS.reject}${request}`,
+          `${RESELLER_REQUEST_CALLBACKS.message}${request}`,
+        ]),
+      );
+      expect(
+        f.sent.some(
+          (one) => one.body['chat_id'] === TG.reviewer || one.body['chat_id'] === TG.observer,
+        ),
+      ).toBe(false);
+
+      await tap(f, `${RESELLER_REQUEST_CALLBACKS.message}${request}`, TG.owner);
+      await say(f, 'لطفاً اطلاعات فروشگاه را تکمیل کنید', TG.owner);
+      expect(await c().resellerRequests.counts(tenantA, f.owner)).toMatchObject({
+        pending: 0,
+        conversing: 1,
+      });
+      await tap(f, `rqr:${request}`, TG.customer);
+      await say(f, 'اطلاعات تکمیلی فروشگاه', TG.customer);
+      expect(await c().resellerRequests.counts(tenantA, f.owner)).toMatchObject({
+        pending: 1,
+        conversing: 0,
+      });
+      await drainRelay();
+      f.sent = [];
+      await c().notificationDispatcher.tick();
+      expect(privateSends()).toHaveLength(1);
+      expect(privateSends()[0]?.body['chat_id']).toBe(TG.owner);
+      expect(privateSends()[0]?.body['text']).toContain('اطلاعات تکمیلی فروشگاه');
+      expect(privateSends()[0]?.body['text']).toContain('لطفاً اطلاعات فروشگاه را تکمیل کنید');
+      expect(
+        keyboardOf(privateSends()[0]?.body ?? {}).map((button) => button.callback_data),
+      ).toContain(`${RESELLER_REQUEST_CALLBACKS.approve}${request}`);
     });
 
     it('answers a permitted administrator’s tap in their PRIVATE chat only, and a stranger’s not at all', async () => {

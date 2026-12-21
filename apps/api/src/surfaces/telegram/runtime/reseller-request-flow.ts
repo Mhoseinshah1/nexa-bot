@@ -333,7 +333,11 @@ export async function replyOpen(
   if (service === undefined) return unavailable();
   try {
     const open = await service.openRequestOf(scope, customer.id);
-    if (open === null || open.request.id !== requestId) {
+    if (
+      open === null ||
+      open.request.id !== requestId ||
+      open.request.botInstanceId !== input.botInstanceId
+    ) {
       return { key: 'bot.reseller_request.thread_closed', values: {}, buttons: [], orderId: null };
     }
     const updateId = updateIdOf(input.update);
@@ -391,6 +395,7 @@ export async function replySubmit(
   try {
     await service.customerReply(scope, actor, {
       customerId: customer.id,
+      botInstanceId: input.botInstanceId,
       requestId,
       text: text !== null && text.trim() !== '' ? text : null,
       attachment:
