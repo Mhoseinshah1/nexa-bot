@@ -54,6 +54,51 @@ describe('the Telegram notification transport', () => {
     expect(await transport.send(message)).toEqual({ outcome: 'SUCCEEDED' });
   });
 
+  it.each([true, false])(
+    'checks private authorization again after a rejected URL (%s)',
+    async (canRetry) => {
+      const fetch = vi
+        .fn<typeof globalThis.fetch>()
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ ok: false, description: 'BUTTON_URL_INVALID' }), {
+            status: 400,
+          }),
+        )
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ ok: true, result: { message_id: 1 } })),
+        );
+      vi.stubGlobal('fetch', fetch);
+      const authorizePrivateSend = vi
+        .fn<() => Promise<boolean>>()
+        .mockResolvedValueOnce(true)
+        .mockResolvedValueOnce(canRetry);
+      const result = await transport.send({
+        ...message,
+        destination: { transport: 'TELEGRAM', chatId: '750001', topicId: null },
+        authorizePrivateSend,
+        buttons: [
+          { text: 'Review', data: 'test-review', row: 0 },
+          { text: 'Web', url: 'https://admin.example.test', row: 1 },
+        ],
+      });
+      expect(authorizePrivateSend).toHaveBeenCalledTimes(2);
+      expect(fetch).toHaveBeenCalledTimes(canRetry ? 2 : 1);
+      const bodies = fetch.mock.calls.map((call) => JSON.parse(call[1]?.body as string));
+      expect(bodies.every((body) => body.protect_content === true)).toBe(true);
+      if (canRetry) {
+        expect(bodies[1]?.reply_markup.inline_keyboard).toEqual([
+          [{ text: 'Review', callback_data: 'test-review' }],
+        ]);
+        expect(result.outcome).toBe('SUCCEEDED');
+      } else {
+        expect(result).toMatchObject({
+          outcome: 'FAILED_PERMANENT',
+          errorCode: 'notification.private_recipient_revoked',
+        });
+      }
+    },
+  );
+
   it('decorates legacy messages with the same bot row that supplied their token', async () => {
     const fetch = vi
       .fn<typeof globalThis.fetch>()

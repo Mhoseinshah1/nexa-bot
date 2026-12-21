@@ -823,6 +823,7 @@ export class NotificationDispatcher {
       if (privateReview) {
         if (
           this.privateResellerReview === null ||
+          this.transport.kind !== 'TELEGRAM' ||
           destination.transport !== 'TELEGRAM' ||
           destination.chatId === null ||
           destination.topicId !== null ||
@@ -968,7 +969,20 @@ export class NotificationDispatcher {
       }
       if (!(await this.stillActive(intent))) return { result: 'RELEASED', reachedTransport: false };
     }
-    let result = await this.sendOnce(intent, destination, text, html, botInstanceId, buttons);
+    const authorizeRecipient = restrictedReview?.stillAuthorized;
+    const authorizePrivateSend =
+      authorizeRecipient === undefined
+        ? undefined
+        : async () => (await this.stillActive(intent)) && authorizeRecipient();
+    let result = await this.sendOnce(
+      intent,
+      destination,
+      text,
+      html,
+      botInstanceId,
+      buttons,
+      authorizePrivateSend,
+    );
     if (privateReview && result.outcome !== 'SUCCEEDED') {
       result = { ...result, errorMessage: 'Could not deliver a private reseller review.' };
     }
@@ -1128,6 +1142,7 @@ export class NotificationDispatcher {
     html: boolean,
     botInstanceId: string | undefined,
     buttons: OutboundMessage['buttons'],
+    authorizePrivateSend?: OutboundMessage['authorizePrivateSend'],
   ): Promise<TransportResult> {
     try {
       const result = await this.transport.send(
@@ -1136,9 +1151,7 @@ export class NotificationDispatcher {
           text,
           html,
           tenantId: intent.tenantId,
-          ...(intent.templateKey === PRIVATE_RESELLER_REVIEW_TEMPLATE
-            ? { protectContent: true }
-            : {}),
+          ...(authorizePrivateSend === undefined ? {} : { authorizePrivateSend }),
           ...(botInstanceId !== undefined ? { botInstanceId } : {}),
           ...(buttons !== undefined && buttons.length > 0 ? { buttons } : {}),
         },
@@ -1191,8 +1204,14 @@ export class NotificationDispatcher {
     if (this.opsButtons === null || !Array.isArray(stored) || stored.length === 0) return undefined;
     const parsed = opsLogButtonSchema.array().safeParse(stored);
     if (!parsed.success) return undefined;
+    const legacy =
+      intent.templateKey === 'ops.reseller_request.new' ||
+      intent.templateKey === 'ops.reseller_request.reply';
+    const buttons = legacy
+      ? parsed.data.filter((one) => one.kind === 'RESELLER_REQUEST')
+      : parsed.data;
     try {
-      return await this.opsButtons.resolve(scope, parsed.data);
+      return await this.opsButtons.resolve(scope, buttons);
     } catch (error) {
       this.logger.warn(
         { err: error instanceof Error ? error.message : String(error), notificationId: intent.id },
