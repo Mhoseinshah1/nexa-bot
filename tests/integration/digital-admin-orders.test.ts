@@ -1,0 +1,222 @@
+import { randomUUID } from 'node:crypto';
+import { Client } from 'pg';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  API_PREFIX,
+  AUTH_ROUTES,
+  DIGITAL_ADMIN_ORDER_ROUTES,
+  SESSION_COOKIE_NAME,
+  digitalAdminOrderDetailSchema,
+  digitalAdminOrderPageSchema,
+} from '@nexa/contracts';
+import type { ApiApp } from '../../apps/api/src/bootstrap';
+import { seed } from '../../apps/api/src/infrastructure/persistence/seed';
+import {
+  createAdmin,
+  createApiApp,
+  migrateOnce,
+  resetDatabase,
+  SEED_IDS,
+  tenantA,
+  testConfig,
+} from './harness';
+
+const origin = 'https://admin.example.test';
+const paidAt = '2026-12-20T12:00:00.123456Z';
+const waitingAt = '2026-12-20T12:00:00.123455Z';
+const plan =
+  '{"strategy":"INVENTORY","steps":[{"kind":"ALLOCATE_INVENTORY"}],"revealAfter":"COMPLETION"}';
+const route = `${API_PREFIX}${DIGITAL_ADMIN_ORDER_ROUTES.list}`;
+
+describe('digital administration order reads', () => {
+  let api: ApiApp;
+  let db: Client;
+  let ownerCookie: string;
+  let observerCookie: string;
+  let paid: string;
+  let pending: string;
+  let foreign: string;
+  let vpn: string;
+
+  const inject = (input: Record<string, unknown>) =>
+    api.app
+      .getHttpAdapter()
+      .getInstance()
+      .inject(input as never);
+  const get = (url: string, cookie: string = ownerCookie) =>
+    inject({ method: 'GET', url, headers: { cookie } });
+
+  async function login(username: string, role: string) {
+    const admin = await createAdmin(api.container, tenantA, { username, roleKeys: [role] });
+    const response = await inject({
+      method: 'POST',
+      url: `${API_PREFIX}${AUTH_ROUTES.login}`,
+      headers: { origin },
+      payload: { username, password: admin.password },
+    });
+    expect(response.statusCode).toBe(201);
+    const token = new RegExp(`${SESSION_COOKIE_NAME}=([^;]+)`).exec(
+      String(response.headers['set-cookie'] ?? ''),
+    )?.[1];
+    if (token === undefined) throw new Error('Missing fixture cookie');
+    return `${SESSION_COOKIE_NAME}=${token}`;
+  }
+
+  async function customer(tenantId: string) {
+    const id = randomUUID();
+    await db.query(
+      'INSERT INTO customers (id, tenant_id, telegram_user_id) VALUES ($1, $2, 66601)',
+      [id, tenantId],
+    );
+    return id;
+  }
+
+  async function digitalOrder(tenantId: string, customerId: string, at: string, settled: boolean) {
+    const id = randomUUID();
+    await db.query(
+      `INSERT INTO orders (id, tenant_id, customer_id, purpose, business_domain,
+       state, confirmed_at, settled_at, line_title, line_unit_price_amount, subtotal_amount,
+       total_amount, currency, quote, created_at)
+       VALUES ($1, $2, $3, 'DIGITAL_PRODUCT', 'DIGITAL', $4, $5, $5,
+         'Synthetic', 100, 100, 100, 'IRT', '{}', $6)`,
+      [id, tenantId, customerId, settled ? 'PAID' : 'AWAITING_PAYMENT', settled ? at : null, at],
+    );
+    return id;
+  }
+
+  async function paidDetail(customerId: string) {
+    const category = randomUUID();
+    const product = randomUUID();
+    const variant = randomUUID();
+    const line = randomUUID();
+    const payment = randomUUID();
+    const tenant = tenantA.tenantId;
+    await db.query(
+      `INSERT INTO dp_categories (tenant_id, id, title_fa, created_at) VALUES ($1, $2, 'Synthetic', $3)`,
+      [tenant, category, paidAt],
+    );
+    await db.query(
+      `INSERT INTO dp_products (tenant_id, id, category_id, title_fa, created_at) VALUES ($1, $2, $3, 'Synthetic', $4)`,
+      [tenant, product, category, paidAt],
+    );
+    await db.query(
+      `INSERT INTO dp_variants (tenant_id, id, product_id, title_fa, price_amount, currency, fulfillment_plan, created_at)
+      VALUES ($1, $2, $3, 'Synthetic', 100, 'IRT', $4::jsonb, $5)`,
+      [tenant, variant, product, plan, paidAt],
+    );
+    await db.query(
+      `INSERT INTO dp_order_lines (tenant_id, id, order_id, variant_id,
+      variant_revision, product_title, variant_title, quantity, unit_price_amount, currency, policy,
+      fulfillment_plan, terms_text_hash, bot_instance_id, sales_channel, created_at, public_identifiers,
+      inputs_ciphertext, inputs_key_id, cost_amount, cost_currency)
+      VALUES ($1, $2, $3, $4, 1, 'Frozen synthetic title', 'Frozen variant', 1, 100, 'IRT', '{}',
+        $5::jsonb, repeat('a',64), $6, 'TELEGRAM_BOT', $7,
+        '{"reference":"synthetic-private-reference"}', 'synthetic-form-envelope', 'fixture', 9, 'IRT')`,
+      [tenant, line, paid, variant, plan, SEED_IDS.botA1, paidAt],
+    );
+    await db.query(
+      `INSERT INTO payments (id, tenant_id, customer_id, order_id, method, state, amount,
+      currency, reference, expires_at, gateway_provider, evidence_kind, confirmed_at, business_domain)
+      VALUES ($1, $2, $3, $4, 'GATEWAY', 'CONFIRMED', 100, 'IRT', $5, $6, 'TELEGRAM_STARS',
+        'GATEWAY_CALLBACK', $6, 'DIGITAL')`,
+      [payment, tenant, customerId, paid, payment, paidAt],
+    );
+    await db.query(
+      `INSERT INTO dp_order_fulfillments (tenant_id, order_id, customer_id, order_line_id, payment_id, state, settled_at)
+      VALUES ($1, $2, $3, $4, $5, 'REFUND_REQUESTED', $6)`,
+      [tenant, paid, customerId, line, payment, paidAt],
+    );
+    return payment;
+  }
+
+  async function vpnOrder(customerId: string) {
+    const [order, panel, product] = [randomUUID(), randomUUID(), randomUUID()];
+    await db.query(
+      `INSERT INTO panels (id, tenant_id, name, provider_type, base_url, status)
+      VALUES ($1, $2, 'Fixture', 'sanaei', 'https://panel.example.test', 'ACTIVE')`,
+      [panel, tenantA.tenantId],
+    );
+    await db.query(
+      `INSERT INTO products (id, tenant_id, title, status, duration_days, traffic_bytes, panel_id, price_amount, price_currency)
+      VALUES ($1, $2, 'VPN fixture', 'ACTIVE', 30, 1024, $3, 100, 'IRT')`,
+      [product, tenantA.tenantId, panel],
+    );
+    await db.query(
+      `INSERT INTO orders (id, tenant_id, customer_id, purpose, product_id, panel_id, line_title,
+      line_duration_days, line_traffic_bytes, line_unit_price_amount, subtotal_amount, total_amount, currency, quote)
+      VALUES ($1, $2, $3, 'NEW_SERVICE', $4, $5, 'VPN fixture', 30, 1024, 100, 100, 100, 'IRT', '{}')`,
+      [order, tenantA.tenantId, customerId, product, panel],
+    );
+    return order;
+  }
+
+  let sourcePayment: string;
+  beforeAll(async () => {
+    const config = testConfig({ WEB_ADMIN_ORIGINS: origin });
+    await migrateOnce(config.DATABASE_URL);
+    db = new Client(config.DATABASE_URL);
+    await db.connect();
+    api = await createApiApp(config);
+    await resetDatabase(api.container.database.db);
+    await seed(api.container.database.db, api.container.cipher);
+    api.container.setInstallationTenant(tenantA.tenantId);
+    const ownerCustomer = await customer(tenantA.tenantId);
+    paid = await digitalOrder(tenantA.tenantId, ownerCustomer, paidAt, true);
+    pending = await digitalOrder(tenantA.tenantId, ownerCustomer, waitingAt, false);
+    foreign = await digitalOrder(SEED_IDS.tenantB, await customer(SEED_IDS.tenantB), paidAt, false);
+    vpn = await vpnOrder(ownerCustomer);
+    sourcePayment = await paidDetail(ownerCustomer);
+    ownerCookie = await login('digitalordersowner', 'owner');
+    observerCookie = await login('digitalordersobserver', 'observer');
+  }, 240_000);
+
+  afterAll(async () => {
+    await api?.close();
+    await db?.end();
+  });
+
+  it('only reads tenant-local digital orders and keeps the paid refund-required status with sales default-off', async () => {
+    const response = await get(`${route}?limit=1`);
+    expect(response.statusCode).toBe(200);
+    expect(response.headers['cache-control']).toMatch(/\bno-store\b/);
+    expect(response.headers['cache-control']).toMatch(/\bprivate\b/);
+    const first = digitalAdminOrderPageSchema.parse(response.json());
+    expect(first.items).toMatchObject([
+      { id: paid, state: 'PAID', fulfillment: 'REFUND_REQUESTED' },
+    ]);
+    expect(first.nextCursor).not.toBeNull();
+    const next = await get(`${route}?limit=1&cursor=${encodeURIComponent(first.nextCursor ?? '')}`);
+    expect(next.statusCode).toBe(200);
+    const final = digitalAdminOrderPageSchema.parse(next.json());
+    expect(final.items).toMatchObject([{ id: pending, fulfillment: null }]);
+    expect(final.nextCursor).toBeNull();
+    expect((await get(`${route}?cursor=invalid`)).statusCode).toBe(400);
+    expect((await get(`${route}/${foreign}`)).statusCode).toBe(404);
+    expect((await get(`${route}/${vpn}`)).statusCode).toBe(404);
+  });
+
+  it('returns the frozen line projection, without customer inputs, costs or payment references', async () => {
+    const response = await get(`${route}/${paid}`);
+    expect(response.statusCode).toBe(200);
+    expect(response.headers['cache-control']).toMatch(/\bno-store\b/);
+    expect(response.headers['cache-control']).toMatch(/\bprivate\b/);
+    const detail = digitalAdminOrderDetailSchema.parse(response.json());
+    expect(detail.lines).toEqual([
+      {
+        productTitle: 'Frozen synthetic title',
+        variantTitle: 'Frozen variant',
+        quantity: 1,
+        channel: 'TELEGRAM_BOT',
+      },
+    ]);
+    expect(response.body).not.toContain('synthetic-form-envelope');
+    expect(response.body).not.toContain('synthetic-private-reference');
+    expect(response.body).not.toContain(sourcePayment);
+  });
+
+  it('does not grant legacy VPN readers or unauthenticated callers digital order access', async () => {
+    expect((await get(route, observerCookie)).statusCode).toBe(403);
+    expect((await get(`${route}/${paid}`, observerCookie)).statusCode).toBe(403);
+    expect((await get(route, '')).statusCode).toBe(401);
+  });
+});

@@ -321,6 +321,7 @@ export const PERMISSIONS = [
   // Catalog
   p('catalog.view', 'View products and categories', 'LOW'),
   p('catalog.edit', 'Create or edit products and categories'),
+  p('digital.orders.view', 'View digital order and fulfillment status', 'LOW'),
   p('digital.catalog.view', 'View the digital catalogue and forms', 'LOW'),
   p('digital.catalog.edit', 'Edit the digital catalogue and forms'),
   p('catalog.pricing.edit', 'Edit pricing rules', 'HIGH'),
