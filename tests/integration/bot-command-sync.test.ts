@@ -563,6 +563,8 @@ describe('round P — the Telegram command-menu sync lane', () => {
         ['tickets', 7, true, 'tickets'],
         ['reseller_request', 8, true, 'reseller_request'],
         ['lucky_wheel', 9, false, 'wheel'],
+        ['virtual_catalog', 10, false, 'virtual_catalog'],
+        ['virtual_orders', 11, false, 'virtual_orders'],
       ]);
       const wallet = body.layout.items[0];
       expect(wallet).toMatchObject({
