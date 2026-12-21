@@ -1,11 +1,14 @@
 import {
   currencyCodeSchema,
+  digitalVariantSchema,
+  miniAppDigitalCheckoutPreviewSchema,
   money,
   orderStateSchema,
   toWire,
   type Clock,
   type MiniAppDigitalCatalog,
   type MiniAppDigitalCatalogQuery,
+  type MiniAppDigitalCheckoutPreview,
   type MiniAppDigitalOrder,
   type MiniAppDigitalOrders,
   type TenantContext,
@@ -29,6 +32,11 @@ import {
   requireTenantId,
   type TransactionScope,
 } from '../../../../infrastructure/persistence/unit-of-work.js';
+import { supportsDigitalCheckoutPlan } from '../../digital-fulfillment/domain/checkout-plan.js';
+import {
+  digitalTermsTextHash,
+  type DigitalOrderConfirmRepository,
+} from '../application/digital-order-confirm.service.js';
 
 const pageSize = 12;
 const childCategory = alias(dpCategories, 'catalog_child_category');
@@ -39,11 +47,34 @@ function page<T extends { id: string }>(rows: readonly T[]) {
   return { items, next: rows.length > pageSize ? (items.at(-1)?.id ?? null) : null };
 }
 
+function publishedVariants(tenantId: string, now: Date, { tx }: TransactionScope) {
+  return and(
+    eq(dpVariants.tenantId, tenantId),
+    eq(dpVariants.status, 'PUBLISHED'),
+    eq(dpVariants.publishable, true),
+    sql`coalesce((${dpVariants.availability}->>'startsAt')::timestamptz, '-infinity') <= ${now.toISOString()}::timestamptz`,
+    sql`coalesce((${dpVariants.availability}->>'endsAt')::timestamptz, 'infinity') > ${now.toISOString()}::timestamptz`,
+    exists(
+      tx
+        .select({ id: dpActivationRecords.variantId })
+        .from(dpActivationRecords)
+        .where(
+          and(
+            eq(dpActivationRecords.tenantId, tenantId),
+            eq(dpActivationRecords.variantId, dpVariants.id),
+            eq(dpActivationRecords.revision, dpVariants.revision),
+          ),
+        ),
+    ),
+  );
+}
+
 export class DrizzleMiniAppDigitalReader {
   constructor(
     private readonly uow: Pick<UnitOfWork<TransactionScope>, 'runSnapshot'>,
     private readonly clock: Clock,
     private readonly salesEnabled: (scope: TenantContext, tx: TransactionScope) => Promise<boolean>,
+    private readonly forms: Pick<DigitalOrderConfirmRepository, 'form'>,
   ) {}
 
   catalog(scope: TenantContext, query: MiniAppDigitalCatalogQuery): Promise<MiniAppDigitalCatalog> {
@@ -55,25 +86,7 @@ export class DrizzleMiniAppDigitalReader {
       const { tx } = context;
       const { kind, parentId, after } = query;
       const now = this.clock.now();
-      const published = and(
-        eq(dpVariants.tenantId, tenantId),
-        eq(dpVariants.status, 'PUBLISHED'),
-        eq(dpVariants.publishable, true),
-        sql`coalesce((${dpVariants.availability}->>'startsAt')::timestamptz, '-infinity') <= ${now.toISOString()}::timestamptz`,
-        sql`coalesce((${dpVariants.availability}->>'endsAt')::timestamptz, 'infinity') > ${now.toISOString()}::timestamptz`,
-        exists(
-          tx
-            .select({ id: dpActivationRecords.variantId })
-            .from(dpActivationRecords)
-            .where(
-              and(
-                eq(dpActivationRecords.tenantId, tenantId),
-                eq(dpActivationRecords.variantId, dpVariants.id),
-                eq(dpActivationRecords.revision, dpVariants.revision),
-              ),
-            ),
-        ),
-      );
+      const published = publishedVariants(tenantId, now, context);
       const sellableProduct = exists(
         tx
           .select({ id: dpVariants.id })
@@ -180,6 +193,68 @@ export class DrizzleMiniAppDigitalReader {
           })),
         ),
       };
+    });
+  }
+
+  checkoutPreview(
+    scope: TenantContext,
+    variantId: string,
+  ): Promise<MiniAppDigitalCheckoutPreview | null> {
+    return this.uow.runSnapshot(scope, async (context) => {
+      if (!(await this.salesEnabled(scope, context))) return null;
+      const tenantId = requireTenantId(scope);
+      const { tx } = context;
+      const [row] = await tx
+        .select({
+          variantId: dpVariants.id,
+          product: dpProducts.titleFa,
+          variant: dpVariants.titleFa,
+          revision: dpVariants.revision,
+          minQuantity: dpVariants.minQuantity,
+          maxQuantity: dpVariants.maxQuantity,
+          price: dpVariants.priceAmount,
+          currency: dpVariants.currency,
+          fixedStars: dpVariants.fixedStars,
+          formId: dpVariants.formId,
+          formVersion: dpVariants.formVersion,
+          policy: dpVariants.policy,
+          fulfillmentPlan: dpVariants.fulfillmentPlan,
+        })
+        .from(dpVariants)
+        .innerJoin(
+          dpProducts,
+          and(eq(dpProducts.tenantId, tenantId), eq(dpProducts.id, dpVariants.productId)),
+        )
+        .where(
+          and(publishedVariants(tenantId, this.clock.now(), context), eq(dpVariants.id, variantId)),
+        )
+        .limit(1);
+      if (row === undefined || !supportsDigitalCheckoutPlan(row.fulfillmentPlan)) return null;
+      const policy = digitalVariantSchema.shape.policy.safeParse(row.policy);
+      if (!policy.success) return null;
+      let form: MiniAppDigitalCheckoutPreview['form'] = null;
+      if (row.formId !== null) {
+        if (row.formVersion === null) return null;
+        const reference = { id: row.formId, version: row.formVersion };
+        const fields = await this.forms.form(scope, reference, context);
+        if (fields === null) return null;
+        form = { ...reference, fields: [...fields] };
+      }
+      const maxQuantity = Math.min(row.maxQuantity, 100_000);
+      if (row.minQuantity > maxQuantity) return null;
+      const terms = policy.data.termsFa;
+      return miniAppDigitalCheckoutPreviewSchema.parse({
+        variantId: row.variantId,
+        product: row.product,
+        variant: row.variant,
+        expectedRevision: row.revision,
+        minQuantity: row.minQuantity,
+        maxQuantity,
+        unitPrice: toWire(money(row.price, currencyCodeSchema.parse(row.currency))),
+        fixedStarsPerUnit: row.fixedStars?.toString() ?? null,
+        terms: { text: terms, hash: digitalTermsTextHash(terms) },
+        form,
+      });
     });
   }
 

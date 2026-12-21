@@ -7,6 +7,7 @@ import {
   miniAppDigitalCatalogQuerySchema,
   miniAppDigitalOrderIdSchema,
   miniAppDigitalOrdersQuerySchema,
+  miniAppDigitalVariantIdSchema,
   MINIAPP_ERROR_CODES,
   MINIAPP_IDEMPOTENCY_HEADER,
   miniAppIdempotencyKeySchema,
@@ -31,6 +32,22 @@ export class MiniAppDigitalOrdersController {
     const { context } = await miniAppCall(this.container, request, { gated: true });
     const parsed = parseWith(miniAppDigitalCatalogQuerySchema, query);
     await reply.send(await this.container.miniAppDigitalReader.catalog(context.scope, parsed));
+  }
+
+  @Get(MINIAPP_DIGITAL_ROUTES.checkoutPreview)
+  async checkoutPreview(
+    @Req() request: FastifyRequest,
+    @Param() params: unknown,
+    @Res() reply: FastifyReply,
+  ) {
+    reply.header('cache-control', 'no-store');
+    const { context } = await miniAppCall(this.container, request, { gated: true });
+    const { variantId } = parseWith(miniAppDigitalVariantIdSchema, params);
+    await reply.send(
+      await owned(() =>
+        this.container.miniAppDigitalReader.checkoutPreview(context.scope, variantId),
+      ),
+    );
   }
 
   @Get(MINIAPP_DIGITAL_ROUTES.orders)

@@ -373,6 +373,7 @@ describe('digital order confirmation on isolated RLS-bound PostgreSQL', () => {
       items: [],
       next: null,
     });
+    await expect(reader.checkoutPreview(scope, variant)).resolves.toBeNull();
     await expect(
       container.digitalOrderConfirm.confirm(scope, actor, owner.customerId, command),
     ).rejects.toMatchObject({ kind: 'CONFLICT' });
@@ -407,6 +408,20 @@ describe('digital order confirmation on isolated RLS-bound PostgreSQL', () => {
       title: 'گونه آزمایشی',
       price: { amountMinor: '1000', currency: 'IRT' },
     });
+    const preview = await reader.checkoutPreview(scope, variant);
+    expect(preview).toEqual({
+      variantId: variant,
+      product: 'محصول آزمایشی',
+      variant: 'گونه آزمایشی',
+      expectedRevision: command.expectedRevision,
+      minQuantity: 1,
+      maxQuantity: 2,
+      unitPrice: { amountMinor: '1000', currency: 'IRT' },
+      fixedStarsPerUnit: '15',
+      terms: { text: terms, hash: command.termsTextHash },
+      form: { ...command.expectedForm, fields: formFields },
+    });
+    expect(JSON.stringify(preview)).not.toContain(command.inputs.contact_email);
     // The catalog projects only public values and cannot use a category in another tenant.
     expect(Object.keys(variants.items[0] ?? {}).sort()).toEqual(['id', 'price', 'title']);
     const otherScope = world.tenants.HOSTED_2.scope;
@@ -657,6 +672,7 @@ describe('digital order confirmation on isolated RLS-bound PostgreSQL', () => {
       items: [],
       next: null,
     });
+    await expect(reader.checkoutPreview(scope, variant)).resolves.toBeNull();
     const orders = await reader.orders(scope, owner.customerId);
     expect(orders.items).toContainEqual(
       expect.objectContaining({ id: confirmed.orderId, state: 'PAID' }),

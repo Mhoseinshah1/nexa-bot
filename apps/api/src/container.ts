@@ -4528,8 +4528,9 @@ export function createContainer(
       (await eligibleDigitalStarsSettings(scope, channel, facts, tx, { issuedAttempt: true })) !==
       null,
   });
+  const digitalOrderConfirmRepository = new DrizzleDigitalOrderConfirmRepository();
   const digitalOrderConfirm = new DigitalOrderConfirmService({
-    repository: new DrizzleDigitalOrderConfirmRepository(),
+    repository: digitalOrderConfirmRepository,
     wallet: walletRepository,
     uow,
     clock,
@@ -11404,7 +11405,12 @@ export function createContainer(
     paymentGateways: paymentGatewayService,
     digitalPayments,
     digitalOrderConfirm,
-    miniAppDigitalReader: new DrizzleMiniAppDigitalReader(uow, clock, digitalCheckoutEnabled),
+    miniAppDigitalReader: new DrizzleMiniAppDigitalReader(
+      uow,
+      clock,
+      digitalCheckoutEnabled,
+      digitalOrderConfirmRepository,
+    ),
     digitalOrderCancellation,
     tetraPay,
     refunds: refundService,
