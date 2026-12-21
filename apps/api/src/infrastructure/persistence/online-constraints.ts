@@ -39,6 +39,9 @@ const constraints = [
   ['gateway_invoices', 'gateway_invoices_provider_user_id_check'],
   ['gateway_invoices', 'gateway_invoices_card_check'],
   ['customer_notifications', 'customer_notifications_kind_check'],
+  ['refund_provider_attempts', 'refund_provider_attempts_inquiries_check'],
+  ['refund_provider_attempts', 'refund_provider_attempts_evidence_check'],
+  ['refund_provider_attempts', 'refund_provider_attempts_execution_check'],
 ] as const;
 
 /** Validate after the migration commits and releases its stronger DDL locks. */
