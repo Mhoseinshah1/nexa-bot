@@ -5,6 +5,34 @@ import { publicCodeSchema } from './public-code.js';
 import { REFUND_STATES, refundStateSchema } from './refunds.js';
 
 export const MINIAPP_DIGITAL_ORDER_SUPPORT_ROUTE = '/digital-orders/:orderCode/support';
+export const DIGITAL_SUPPORT_POLICY_SETTING_KEY = 'support.digital.policy';
+
+export const DIGITAL_SUPPORT_TOPICS = [
+  'productInfo',
+  'recommendations',
+  'purchaseGuidance',
+  'orderTracking',
+  'deliveryStatus',
+  'activationInstructions',
+  'troubleshooting',
+  'warrantyInfo',
+  'replacementRequests',
+  'paymentQuestions',
+  'cancellationRequests',
+  'refundQuestions',
+] as const;
+
+export const digitalSupportModeSchema = z.enum(['DISABLED', 'HUMAN_HANDOFF_ONLY']);
+export const digitalSupportPolicySchema = z.strictObject({
+  mode: digitalSupportModeSchema,
+  topics: z.record(z.enum(DIGITAL_SUPPORT_TOPICS), z.boolean()),
+});
+export type DigitalSupportPolicy = z.infer<typeof digitalSupportPolicySchema>;
+
+export const DEFAULT_DIGITAL_SUPPORT_POLICY = digitalSupportPolicySchema.parse({
+  mode: 'HUMAN_HANDOFF_ONLY',
+  topics: Object.fromEntries(DIGITAL_SUPPORT_TOPICS.map((topic) => [topic, false])),
+});
 
 export const digitalSupportOrderFactsSchema = z.strictObject({
   productTitle: z.string(),
@@ -17,16 +45,25 @@ export const digitalSupportOrderFactsSchema = z.strictObject({
   refundStates: z.array(refundStateSchema).max(REFUND_STATES.length),
 });
 
-export const miniAppDigitalOrderSupportSchema = z.strictObject({
+const digitalOrderSupportBaseSchema = z.strictObject({
   businessDomain: z.literal('DIGITAL'),
-  mode: z.literal('HUMAN_HANDOFF_ONLY'),
   orderCode: publicCodeSchema,
   order: digitalSupportOrderFactsSchema,
-  supportUrl: z
-    .string()
-    .regex(/^https:\/\/t\.me\/[A-Za-z][A-Za-z0-9_]{4,31}$/u)
-    .nullable(),
 });
+
+export const miniAppDigitalOrderSupportSchema = z.discriminatedUnion('mode', [
+  digitalOrderSupportBaseSchema.extend({
+    mode: z.literal('HUMAN_HANDOFF_ONLY'),
+    supportUrl: z
+      .string()
+      .regex(/^https:\/\/t\.me\/[A-Za-z][A-Za-z0-9_]{4,31}$/u)
+      .nullable(),
+  }),
+  digitalOrderSupportBaseSchema.extend({
+    mode: z.literal('DISABLED'),
+    supportUrl: z.null(),
+  }),
+]);
 
 export type DigitalSupportOrderFacts = z.infer<typeof digitalSupportOrderFactsSchema>;
 export type MiniAppDigitalOrderSupport = z.infer<typeof miniAppDigitalOrderSupportSchema>;
