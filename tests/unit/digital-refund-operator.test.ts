@@ -170,9 +170,13 @@ function fixture() {
     guard: {
       check: vi.fn(async (_s, _a, permission: PermissionKey) => {
         if (!roles.has(permission)) {
-          throw errors.permissionDenied(PLATFORM_ERROR_CODES.PERMISSION_DENIED, 'permission denied', {
-            permission,
-          });
+          throw errors.permissionDenied(
+            PLATFORM_ERROR_CODES.PERMISSION_DENIED,
+            'permission denied',
+            {
+              permission,
+            },
+          );
         }
       }),
       denialEvent: vi.fn(() => ({ code: 'access.permission_denied' })),
@@ -255,22 +259,29 @@ describe('digital refund operator commands', () => {
     ['plan', 'digital.refunds.manage', 'Order'],
     ['dispatch', 'digital.refunds.manage', 'Refund'],
     ['reconcile', 'digital.reconcile', 'Refund'],
-  ] as const)('audits a %s denial before validating malformed body fields', async (command, permission, entityType) => {
-    const f = fixture();
-    f.roles.delete(permission);
-    await expect(f.service[command](scope, actor, { untrusted: 'raw-request-marker' }))
-      .rejects.toMatchObject({ kind: 'PERMISSION_DENIED', code: PLATFORM_ERROR_CODES.PERMISSION_DENIED });
-    expect(f.audit.record).toHaveBeenCalledExactlyOnceWith(scope, actor, {
-      action: `digital_refund.${command}`,
-      entityType,
-      entityId: null,
-      before: null,
-      after: { deniedPermission: permission, reason: PLATFORM_ERROR_CODES.PERMISSION_DENIED },
-      result: 'DENIED',
-    });
-    expect(f.repository.plan).not.toHaveBeenCalled();
-    expect(f.store.lock).not.toHaveBeenCalled();
-  });
+  ] as const)(
+    'audits a %s denial before validating malformed body fields',
+    async (command, permission, entityType) => {
+      const f = fixture();
+      f.roles.delete(permission);
+      await expect(
+        f.service[command](scope, actor, { untrusted: 'raw-request-marker' }),
+      ).rejects.toMatchObject({
+        kind: 'PERMISSION_DENIED',
+        code: PLATFORM_ERROR_CODES.PERMISSION_DENIED,
+      });
+      expect(f.audit.record).toHaveBeenCalledExactlyOnceWith(scope, actor, {
+        action: `digital_refund.${command}`,
+        entityType,
+        entityId: null,
+        before: null,
+        after: { deniedPermission: permission, reason: PLATFORM_ERROR_CODES.PERMISSION_DENIED },
+        result: 'DENIED',
+      });
+      expect(f.repository.plan).not.toHaveBeenCalled();
+      expect(f.store.lock).not.toHaveBeenCalled();
+    },
+  );
 
   it('fences stale browser submissions, stamps one accepted send and replays its receipt', async () => {
     const f = fixture();
