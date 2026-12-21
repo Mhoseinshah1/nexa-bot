@@ -1501,6 +1501,7 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
   'bot.payment.stars_price_label': 'مبلغ قابل پرداخت',
   'bot.payment.stars_precheckout_refused':
     'این فاکتور دیگر قابل پرداخت نیست. لطفاً از داخل ربات دوباره پرداخت را آغاز کنید.',
+  'bot.refund.digital_stars_completed': 'بازپرداخت سفارش دیجیتال شما در تلگرام تأیید شد و استارز به حساب تلگرام شما برگشت.',
   'bot.order.digital_delivered': 'تحویل سفارش دیجیتال شما ثبت شد.',
   'bot.payment.digital_stars_out_of_stock':
     'موجودی برای تعداد انتخاب‌شده کافی نیست. پرداخت انجام نشد.',
