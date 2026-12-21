@@ -608,6 +608,7 @@ export const PLACEHOLDER_LABELS_FA: Readonly<Record<string, string>> = {
   adminName: 'نام ادمین',
   ticketNumber: 'شمارهٔ تیکت',
   requestNumber: 'شمارهٔ درخواست نمایندگی',
+  requestCustomerId: 'شناسهٔ مشتریِ متقاضی',
   servicesCount: 'تعداد سرویس‌های مشتری',
   totalPaid: 'مجموع پرداختی مشتری',
   qa: 'سؤال‌ها با پاسخ‌ها',
