@@ -94,8 +94,8 @@ export interface NotificationRepository {
       readonly correlationId: string | null;
       readonly now: Date;
       /**
-       * Round 4 PR-D: hold the intent until this instant. Absent is "now". Only the storm
-       * roll-up uses it — a roll-up waits for the end of its window so that it can say how
+       * Round 4 PR-D: hold the intent until this instant. Absent is "now". The storm
+       * roll-up and a flapping condition's recovery (OPS-07) use it — a roll-up waits for the end of its window so that it can say how
        * many errors it stands for.
        */
       readonly notBefore?: Date;
@@ -124,6 +124,21 @@ export interface NotificationRepository {
     scope: ScopeContext,
     dedupeKey: string,
     customerKey: string | null,
+    tx?: unknown,
+  ): Promise<boolean>;
+
+  /**
+   * OPS-07: takes back the recovery message of this condition that is still waiting out its
+   * confirmation window, because the condition came back. False when there is none, or when
+   * the dispatcher has already claimed it: then the recovery was told and the return is news.
+   */
+  withdrawHeldRecovery(scope: ScopeContext, condition: string, tx?: unknown): Promise<boolean>;
+
+  /** OPS-07: whether a message about this condition was queued since `since`. */
+  conditionToldSince(
+    scope: ScopeContext,
+    condition: string,
+    since: Date,
     tx?: unknown,
   ): Promise<boolean>;
 

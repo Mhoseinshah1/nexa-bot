@@ -97,7 +97,12 @@ export function withoutIds(text: string): string {
  */
 export function cleanMessageOf(message: string): string {
   const cleaned = withoutIds(message).replace(/<[^>]*>/g, '');
-  return cleaned.length > 120 ? `${cleaned.slice(0, 119)}…` : cleaned;
+  const bounded = boundedForTelegram(cleaned, TECHNICAL_MESSAGE_BUDGET);
+  if (bounded === cleaned) return cleaned;
+  // Cut between words: half a word, or half a number, reads as a different one.
+  const kept = bounded.replace(/…$/, '');
+  const space = kept.lastIndexOf(' ');
+  return `${(space > kept.length / 2 ? kept.slice(0, space) : kept).trimEnd()}…`;
 }
 
 export function technicalOf(code: string, message: string): string {
@@ -122,6 +127,11 @@ const VALUE_MAX = 160;
 export const TELEGRAM_MESSAGE_MAX = 4096;
 export const OPERATIONAL_DETAILS_BUDGET = 1600;
 export const OPERATIONAL_MESSAGE_BUDGET = 1500;
+/**
+ * The one-line server message beside the code (OPS-07). It was 120 characters, which cut the
+ * remedy off the end of ordinary sentences («… Make the bot an administrato…»).
+ */
+export const TECHNICAL_MESSAGE_BUDGET = 480;
 /** An id-like value printed beside the detail (correlation, tenant, bot). */
 export const OPERATIONAL_ID_MAX = 100;
 
