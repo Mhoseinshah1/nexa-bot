@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { availableParallelism } from 'node:os';
+import { cgroupReclaimableFileBytes } from '../../capacity/domain/memory.js';
 
 /**
  * What the container is ALLOWED to use, as the kernel states it (cgroup v2 or v1).
@@ -84,22 +85,12 @@ function statBytes(stat: string, name: string): number | undefined {
   return local === null ? undefined : Number(local[1]);
 }
 
-function reclaimableFileBytes(stat: string): number {
-  // Dirty and writeback counters cover both active and inactive pages. Charge both
-  // conservatively: neither can be reclaimed as clean cache while I/O is outstanding.
-  return Math.max(
-    0,
-    parseInactiveFileBytes(stat) -
-      (statBytes(stat, 'file_dirty') ?? statBytes(stat, 'dirty') ?? 0) -
-      (statBytes(stat, 'file_writeback') ?? statBytes(stat, 'writeback') ?? 0),
-  );
-}
-
 /**
  * Memory the container may still allocate, MiB: its limit less what it holds that is NOT
- * readily reclaimable. Only clean inactive file cache is credited to the compression
- * budget. Null when there is no readable limit. A readable limit with no valid
- * usage sample gives zero available headroom.
+ * readily reclaimable: clean, unmapped file cache on either LRU list
+ * (`cgroupReclaimableFileBytes`, the heavy-job gate's own rule, so a backup the gate admits
+ * is not refused here over the page cache of the previous archive). Null when there is no
+ * readable limit. A readable limit with no valid usage sample gives zero available headroom.
  */
 export async function readCgroupAvailableMb(
   read: TextReader = defaultReader,
@@ -121,7 +112,7 @@ export async function readCgroupAvailableMb(
     const usage = usageText === null ? null : parseCgroupBytes(usageText);
     if (usage === null) return 0;
     const statText = await read(statPath);
-    const reclaimable = statText === null ? 0 : reclaimableFileBytes(statText);
+    const reclaimable = cgroupReclaimableFileBytes(statText);
     return Math.max(0, Math.floor((limit - Math.max(0, usage - reclaimable)) / (1024 * 1024)));
   }
   return null;
