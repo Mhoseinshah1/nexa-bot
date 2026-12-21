@@ -132,6 +132,8 @@ export const NO_WAY_ON_ALLOWED: Readonly<Partial<Record<TemplateKey, string>>> =
   'bot.blocked_with_reason': 'a blocked account is given no way on',
   'bot.captcha.locked': 'the customer must wait before /start; there is nothing to tap',
   'bot.custom_button.text': 'the operator’s own content; the operator decides its buttons',
+  'bot.virtual.delivery_content':
+    'a protected private message; the delivery selector in the preceding message still works',
   'bot.payment.receipt_received':
     'the confirmation edited into the closed payment message; the review result follows from the notification lane',
   'bot.payment.received_for_review':

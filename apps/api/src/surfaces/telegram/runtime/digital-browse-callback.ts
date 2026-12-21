@@ -5,11 +5,15 @@ export const DIGITAL_BROWSE_PREFIX = 'd9:';
 export type DigitalCheckoutTarget =
   | { kind: 'checkout-start'; id: string; revision: number }
   | { kind: 'checkout-turn'; token: string; revision: number; action: string };
+export type DigitalDeliveryTarget =
+  | { kind: 'deliveries'; orderId: string; after: string | null }
+  | { kind: 'reveal'; orderId: string; allocationId: string };
 export type DigitalBrowseTarget =
   | { kind: 'categories' | 'products' | 'variants'; parent: string | null; after: string | null }
   | { kind: 'orders'; after: string | null }
   | { kind: 'variant' | 'order'; id: string; revision: number }
-  | DigitalCheckoutTarget;
+  | DigitalCheckoutTarget
+  | DigitalDeliveryTarget;
 
 const uuid = z.uuid();
 const listKinds = { c: 'categories', p: 'products', v: 'variants' } as const;
@@ -40,6 +44,15 @@ export function browseRecord(kind: 'i' | 'o' | 'b', id: string, revision: number
 
 export function checkoutTurn(token: string, revision: number, action: string): string {
   return `${DIGITAL_BROWSE_PREFIX}x:${token}:${String(revision)}:${action}`;
+}
+
+export function browseDelivery(
+  kind: 'd' | 'r',
+  orderId: string,
+  allocation: string | null,
+): string {
+  const part = allocation === null ? orderId : encodeIdPair(orderId, allocation);
+  return `${DIGITAL_BROWSE_PREFIX}${kind}:${part}`;
 }
 
 export function parseDigitalBrowse(data: string): DigitalBrowseTarget | null {
@@ -77,6 +90,22 @@ export function parseDigitalBrowse(data: string): DigitalBrowseTarget | null {
     return part === '' || uuid.safeParse(part).success
       ? { kind: 'orders', after: part || null }
       : null;
+  if (kind === 'd' || kind === 'r') {
+    if (kind === 'd' && uuid.safeParse(part).success) {
+      return { kind: 'deliveries', orderId: part, after: null };
+    }
+    const pair = decodeIdPair(part);
+    if (
+      pair === null ||
+      encodeIdPair(pair.first, pair.second) !== part ||
+      !uuid.safeParse(pair.first).success ||
+      !uuid.safeParse(pair.second).success
+    )
+      return null;
+    return kind === 'd'
+      ? { kind: 'deliveries', orderId: pair.first, after: pair.second }
+      : { kind: 'reveal', orderId: pair.first, allocationId: pair.second };
+  }
   if (kind !== 'c' && kind !== 'p' && kind !== 'v') return null;
   if (
     kind === 'c' &&

@@ -1,4 +1,4 @@
-import { digitalBrowse } from './runtime/digital-browse-flow.js';
+import { digitalBrowse, digitalDelivery } from './runtime/digital-browse-flow.js';
 import { digitalCheckout } from './runtime/digital-checkout-flow.js';
 import {
   APPEARANCE_TEST_REPLY_PREFIX,
@@ -1604,6 +1604,9 @@ export class BotRuntime {
       const target = command.digital;
       if (target.kind === 'checkout-start' || target.kind === 'checkout-turn') {
         return digitalCheckout(this, scope, actor, customer.id, target, input);
+      }
+      if (target.kind === 'deliveries' || target.kind === 'reveal') {
+        return digitalDelivery(this, scope, actor, customer, target, input);
       }
       return digitalBrowse(this, scope, customer.id, target);
     }

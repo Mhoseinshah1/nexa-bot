@@ -545,7 +545,8 @@ describe('the customer Telegram turn', () => {
       revealAfter: 'ALLOCATION',
       steps: [{ kind: 'ALLOCATE_INVENTORY' }],
     };
-    const stock = api.container.cipher.encrypt('synthetic-checkout-stock', {
+    const stockContent = 'synthetic-checkout-stock <gift>&{icon:star}';
+    const stock = api.container.cipher.encrypt(stockContent, {
       tenantId,
       entityId: stockId,
       purpose: 'digital_inventory.code',
@@ -634,25 +635,37 @@ describe('the customer Telegram turn', () => {
       },
     });
 
-    const tap = async (data: string) => {
+    const submitTap = async (
+      data: string,
+      options: { bot?: string; user?: number; chatId?: number; chatType?: string } = {},
+    ) => {
       const id = (updateId += 1);
+      const user = options.user ?? 5551234567;
       sent = [];
       const result = await inject({
         method: 'POST',
-        url: `/telegram/webhook/${BOT_A}`,
+        url: `/telegram/webhook/${options.bot ?? BOT_A}`,
         headers: { [TELEGRAM_SECRET_TOKEN_HEADER]: WEBHOOK_SECRET },
         payload: {
           update_id: id,
           callback_query: {
             id: `virtual-checkout-${id}`,
             chat_instance: 'ci',
-            from: { id: 5551234567, is_bot: false, first_name: 'Ali' },
-            message: { message_id: 11, date: 0, chat: { id: 4242, type: 'private' }, text: title },
+            from: { id: user, is_bot: false, first_name: 'Ali' },
+            message: {
+              message_id: 11,
+              date: 0,
+              chat: { id: options.chatId ?? user, type: options.chatType ?? 'private' },
+              text: title,
+            },
             data,
           },
         },
       });
       expect(result.statusCode).toBe(201);
+    };
+    const tap = async (data: string) => {
+      await submitTap(data);
       const body = sent.find(({ url }) => url.endsWith('/editMessageText'))?.body;
       expect(body).toBeDefined();
       return body;
@@ -789,6 +802,59 @@ describe('the customer Telegram turn', () => {
     const paid = await tap(action(history, (data) => data.startsWith(`d9:o:${String(orderId)}:`)));
     expect(paid?.['text']).toContain(CATALOGUE_FA['bot.order.digital_delivered']);
     expect(paid?.['text']).not.toContain('synthetic-checkout-stock');
+    const delivery = await tap(action(paid, (data) => data.startsWith('d9:d:')));
+    const reveal = action(delivery, (data) => data.startsWith('d9:r:'));
+    expect(delivery?.['text']).not.toContain('synthetic-checkout-stock');
+    expect(reveal).not.toContain('synthetic-checkout-stock');
+    expect(Buffer.byteLength(reveal)).toBeLessThanOrEqual(64);
+
+    for (const invalid of [
+      { user: 5551234568 },
+      { bot: BOT_A2 },
+      { bot: BOT_B },
+      { chatId: 5551234568 },
+      { chatId: -4567, chatType: 'group' },
+    ]) {
+      await submitTap(reveal, invalid);
+      expect(JSON.stringify(sent.map(({ body }) => body))).not.toContain(
+        'synthetic-checkout-stock',
+      );
+    }
+
+    await submitTap(reveal);
+    const protectedMessages = sent.filter(
+      ({ url, body }) => url.endsWith('/sendMessage') && body['protect_content'] === true,
+    );
+    expect(protectedMessages).toHaveLength(1);
+    expect(protectedMessages[0]?.body).toMatchObject({
+      chat_id: '5551234567',
+      parse_mode: 'HTML',
+      link_preview_options: { is_disabled: true },
+    });
+    expect(protectedMessages[0]?.body['text']).toContain(
+      '<pre>synthetic-checkout-stock &lt;gift&gt;&amp;{icon:star}</pre>',
+    );
+    expect(protectedMessages[0]?.body['reply_markup']).toBeUndefined();
+    const receipts = await db.execute(sql`
+      select customer_id, allocation_id, request_key
+      from dp_reveal_audits where tenant_id = ${tenantId}
+    `);
+    expect(receipts.rows).toHaveLength(1);
+    expect(receipts.rows[0]).toMatchObject({
+      customer_id: customer,
+      allocation_id: expect.any(String),
+    });
+    const revealAudit = await db.execute(sql`
+      select result, source_surface, "before", "after" from audit_logs
+      where action = 'digital_inventory.reveal' and tenant_id = ${tenantId}
+    `);
+    expect(revealAudit.rows).toContainEqual({
+      result: 'SUCCESS',
+      source_surface: 'TELEGRAM',
+      before: null,
+      after: { orderId },
+    });
+    expect(JSON.stringify([...receipts.rows, ...revealAudit.rows])).not.toContain(stockContent);
   });
 
   it('draws the tenant’s own main menu — order, switches, flags, labels — and routes a renamed button (R1)', async () => {

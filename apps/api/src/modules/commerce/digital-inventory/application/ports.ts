@@ -24,6 +24,14 @@ export interface RevealReceipt {
   viewedAt: Date;
 }
 
+export interface DeliveredInventoryOwner {
+  tenantId: string;
+  customerId: string;
+  botInstanceId: string;
+  orderId: string;
+  now: Date;
+}
+
 export interface InventoryRepository {
   lock(tx: TransactionScope, key: string): Promise<void>;
   list(
@@ -46,15 +54,14 @@ export interface InventoryRepository {
     tx: TransactionScope,
   ): Promise<StockCode[]>;
   insert(rows: NewStockItem[], tx: TransactionScope): Promise<void>;
+  deliveredAllocationIds(
+    input: DeliveredInventoryOwner,
+    after: string | null,
+    limit: number,
+    tx: TransactionScope,
+  ): Promise<{ id: string }[]>;
   findDelivered(
-    input: {
-      tenantId: string;
-      customerId: string;
-      botInstanceId: string;
-      orderId: string;
-      allocationId: string;
-      now: Date;
-    },
+    input: DeliveredInventoryOwner & { allocationId: string },
     tx: TransactionScope,
   ): Promise<StockCode | undefined>;
   revealReplay(

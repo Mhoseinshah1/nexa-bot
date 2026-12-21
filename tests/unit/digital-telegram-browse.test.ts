@@ -12,6 +12,7 @@ import {
 } from '../../apps/api/src/modules/commerce/digital-catalog/application/digital-telegram-checkout';
 import type { BotRuntime } from '../../apps/api/src/surfaces/telegram/bot-runtime';
 import {
+  browseDelivery,
   browseList,
   browseOrders,
   browseRecord,
@@ -121,6 +122,23 @@ describe('digital Telegram browse', () => {
       expect(parseDigitalBrowse(cursor)).toEqual({ kind, parent: first, after: second });
     }
     expect(parseDigitalBrowse(browseOrders(first))).toEqual({ kind: 'orders', after: first });
+    expect(parseDigitalBrowse(browseDelivery('d', first, null))).toEqual({
+      kind: 'deliveries',
+      orderId: first,
+      after: null,
+    });
+    expect(parseDigitalBrowse(browseDelivery('d', first, second))).toEqual({
+      kind: 'deliveries',
+      orderId: first,
+      after: second,
+    });
+    const reveal = browseDelivery('r', first, second);
+    expect(Buffer.byteLength(reveal)).toBeLessThanOrEqual(64);
+    expect(parseDigitalBrowse(reveal)).toEqual({
+      kind: 'reveal',
+      orderId: first,
+      allocationId: second,
+    });
     expect(parseDigitalBrowse(browseRecord('o', first, 2147483647))).toEqual({
       kind: 'order',
       id: first,
@@ -131,6 +149,8 @@ describe('digital Telegram browse', () => {
       `d9:i:${first}:2147483648`,
       'd9:v:invalid',
       'd9:p:',
+      `d9:r:${first}`,
+      `${reveal}:extra`,
       'd9:h:' + 'a'.repeat(65),
     ]) {
       expect(intentOf({ callback_query: { id: 'fixture', data: bad } })).toMatchObject({

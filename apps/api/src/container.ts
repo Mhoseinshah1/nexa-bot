@@ -11511,6 +11511,7 @@ export function createContainer(
           digitalOrderConfirm.confirm(scope, actor, customerId, input),
       },
       digitalBrowseText: (scope, key) => templateResolver.render(scope, key, {}),
+      digitalTelegramDelivery: digitalInventory,
       luckyWheel,
       luckyWheelCopy: (scope) => ({
         render: (key, values) => templateResolver.render(scope, key, values ?? {}),

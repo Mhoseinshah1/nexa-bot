@@ -1,18 +1,30 @@
-import type { InlineButtonKey, OrderState, TemplateKey, TenantContext } from '@nexa/contracts';
+import {
+  MINIAPP_ERROR_CODES,
+  isNexaError,
+  type ActorContext,
+  type InlineButtonKey,
+  type OrderState,
+  type TemplateKey,
+  type TenantContext,
+} from '@nexa/contracts';
 import {
   inlineDataLabel,
   inlineLabel,
 } from '../../../modules/commerce/messaging/application/inline-buttons.js';
 import type { CustomerButton } from '../../../modules/commerce/messaging/application/ports.js';
 import type { DigitalPage } from '../../../modules/commerce/digital-catalog/application/digital-telegram-reader.js';
+import type { CustomerRecord } from '../../../modules/commerce/customers/application/ports.js';
 import type { BotRuntime } from '../bot-runtime.js';
 import {
+  browseDelivery,
   browseList,
   browseOrders,
   browseRecord,
   type DigitalBrowseTarget,
   type DigitalCheckoutTarget,
+  type DigitalDeliveryTarget,
 } from './digital-browse-callback.js';
+import { privateChatIdOf } from './intent-of.js';
 import { mainMenuButton } from './keyboards.js';
 import type { PendingReply } from './replies.js';
 
@@ -53,7 +65,7 @@ export async function digitalBrowse(
   rt: BotRuntime,
   scope: TenantContext,
   customerId: string,
-  target: Exclude<DigitalBrowseTarget, DigitalCheckoutTarget>,
+  target: Exclude<DigitalBrowseTarget, DigitalCheckoutTarget | DigitalDeliveryTarget>,
 ): Promise<PendingReply> {
   const reader = rt.deps.digitalTelegramReader;
   if (reader === undefined || scope.botInstanceId === null) return screen('bot.virtual.closed');
@@ -145,8 +157,16 @@ export async function digitalBrowse(
             : labels[current.state];
       const status = await rt.deps.digitalBrowseText?.(scope, statusKey);
       if (status === undefined) return screen('bot.virtual.stale', [back]);
+      const buttons = [back];
+      if (
+        current.state === 'PAID' &&
+        current.fulfillment === 'DELIVERED' &&
+        rt.deps.digitalTelegramDelivery !== undefined
+      ) {
+        buttons.unshift(navigation('virtual.deliveries', browseDelivery('d', current.id, null)));
+      }
       return {
-        ...screen('bot.virtual.order', [back]),
+        ...screen('bot.virtual.order', buttons),
         values: {
           title: current.title,
           quantity: String(current.quantity),
@@ -155,5 +175,54 @@ export async function digitalBrowse(
         },
       };
     }
+  }
+}
+
+export async function digitalDelivery(
+  rt: BotRuntime,
+  scope: TenantContext,
+  actor: ActorContext,
+  customer: CustomerRecord,
+  target: DigitalDeliveryTarget,
+  input: { update: unknown; idempotencyKey: string; telegramUserId: string },
+): Promise<PendingReply> {
+  const back = navigation('virtual.history', browseOrders());
+  const delivery = rt.deps.digitalTelegramDelivery;
+  const privateChatId = privateChatIdOf(input.update);
+  if (delivery === undefined || privateChatId === null || privateChatId !== input.telegramUserId) {
+    return screen('bot.virtual.stale', [back]);
+  }
+  const context = { scope, customer, privateChatId, updateKey: input.idempotencyKey };
+  const telegramActor = { ...actor, surface: 'TELEGRAM' } as const;
+  try {
+    if (target.kind === 'reveal') {
+      const { code } = await delivery.revealForTelegram(context, telegramActor, {
+        orderId: target.orderId,
+        allocationId: target.allocationId,
+      });
+      // Send as a separate protected message; preserve the still-usable selector.
+      return { key: 'bot.virtual.delivery_content', values: { code }, buttons: [], orderId: null };
+    }
+
+    const page = await delivery.telegramDeliveryPage(context, telegramActor, {
+      orderId: target.orderId,
+      after: target.after,
+    });
+    if (page.items.length === 0) return screen('bot.virtual.stale', [back]);
+    const buttons: CustomerButton[] = page.items.map(({ id }, index) => ({
+      ...inlineLabel('virtual.delivery_item', { count: index + 1 }),
+      data: browseDelivery('r', target.orderId, id),
+    }));
+    if (page.next !== null) {
+      buttons.push(navigation('catalog.next_page', browseDelivery('d', target.orderId, page.next)));
+    }
+    return screen('bot.virtual.deliveries', [...buttons, back]);
+  } catch (error) {
+    if (isNexaError(error) && error.code === MINIAPP_ERROR_CODES.MINIAPP_NOT_FOUND)
+      return screen('bot.virtual.stale', [back]);
+    if (isNexaError(error) && error.code === MINIAPP_ERROR_CODES.MINIAPP_RATE_LIMITED) {
+      return screen('bot.virtual.delivery_rate_limited', [back]);
+    }
+    throw error;
   }
 }

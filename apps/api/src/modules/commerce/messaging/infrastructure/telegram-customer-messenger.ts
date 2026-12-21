@@ -45,6 +45,7 @@ import {
 import { telegramFetchFile } from '../../../../infrastructure/telegram/fetch-file.js';
 import {
   CATALOGUE_FA,
+  escapeTelegramHtml,
   formatMoney,
   formatMoneyIsolated,
   renderAppearancePreview,
@@ -616,6 +617,9 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
   }
 
   async send(scope: TenantContext, message: CustomerMessage): Promise<CustomerSendResult> {
+    if (message.templateKey === 'bot.virtual.delivery_content') {
+      return this.sendProtectedDelivery(scope, message);
+    }
     const token = await this.bots.tokenForBotInstance(scope, message.botInstanceId);
     if (token === null) {
       // Not an exception: a bot an operator disabled between the update arriving and
@@ -905,6 +909,38 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
       worst.transportObservation,
     );
     return worst.sent;
+  }
+
+  private async sendProtectedDelivery(
+    scope: TenantContext,
+    message: CustomerMessage,
+  ): Promise<CustomerSendResult> {
+    const code = message.values['code'];
+    if (
+      message.botInstanceId !== scope.botInstanceId ||
+      typeof code !== 'string' ||
+      !/^\d{1,20}$/u.test(message.chatId)
+    ) {
+      return { outcome: 'REFUSED' };
+    }
+    const token = await this.bots.tokenForBotInstance(scope, message.botInstanceId);
+    if (token === null) return { outcome: 'REFUSED' };
+    // Opaque stock content bypasses decoration and tenant template overrides. Copy it
+    // verbatim after Telegram HTML escaping, with forwarding and link previews disabled.
+    const text = CATALOGUE_FA['bot.virtual.delivery_content'].replace('{code}', () =>
+      escapeTelegramHtml(code),
+    );
+    const sent = await telegramSend({
+      token,
+      apiBaseUrl: this.apiBaseUrl,
+      timeoutMs: this.timeoutMs,
+      body: {
+        ...textMessageBody({ chatId: message.chatId, text, html: true }),
+        protect_content: true,
+      },
+    });
+    // Never queue sensitive content or record a provider error that might echo it.
+    return this.classify(sent).sent;
   }
 
   /**
@@ -1401,6 +1437,8 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
    * that could not land is followed by a send that records its own outcome.
    */
   async edit(scope: TenantContext, message: CustomerEditMessage): Promise<CustomerSendResult> {
+    // Telegram can protect a new message, but cannot add protection through an edit.
+    if (message.templateKey === 'bot.virtual.delivery_content') return { outcome: 'REFUSED' };
     const token = await this.bots.tokenForBotInstance(scope, message.botInstanceId);
     if (token === null) return { outcome: 'REFUSED' };
     const rendered = plainTableText(

@@ -1,4 +1,5 @@
 import type { DigitalTelegramReader } from '../../../modules/commerce/digital-catalog/application/digital-telegram-reader.js';
+import type { DigitalInventoryService } from '../../../modules/commerce/digital-inventory/application/digital-inventory.service.js';
 import type { DigitalTelegramOffer } from '../../../modules/commerce/digital-catalog/application/digital-telegram-checkout.js';
 import type { DigitalOrderConfirmService } from '../../../modules/commerce/digital-orders/application/digital-order-confirm.service.js';
 import type { WheelCopy } from '../../../modules/commerce/lucky-wheel/application/ports.js';
@@ -568,6 +569,10 @@ export interface BotRuntimeDeps {
    */
   readonly telegramAdmins?: TelegramAdminPort;
   readonly digitalTelegramReader?: DigitalTelegramReader;
+  readonly digitalTelegramDelivery?: Pick<
+    DigitalInventoryService,
+    'telegramDeliveryPage' | 'revealForTelegram'
+  >;
   readonly digitalTelegramCheckout?: {
     readonly offer: (
       scope: TenantContext,
