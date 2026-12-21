@@ -9,10 +9,12 @@ import {
   type DigitalRefundPlanResult,
   type IdempotencyStore,
   type IdGenerator,
+  type PermissionKey,
   type TenantContext,
 } from '@nexa/contracts';
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 import {
+  recordMutationDenial,
   runAuthorizedMutation,
   type AuthorizedMutationDeps,
 } from '../../../platform/access/application/authorized-mutation.js';
@@ -47,8 +49,9 @@ export class DigitalRefundOperatorService {
     actor: ActorContext,
     input: unknown,
   ): Promise<DigitalRefundPlanResult> {
-    const { orderId, idempotencyKey } = digitalRefundPlanRequestSchema.parse(input);
     const action = 'digital_refund.plan';
+    await this.authorizeInput(scope, actor, 'digital.refunds.manage', action, 'Order');
+    const { orderId, idempotencyKey } = digitalRefundPlanRequestSchema.parse(input);
     const key = `digital-refunds:plan:${idempotencyKey}`;
     const requestHash = hashRequest({ orderId });
     return runAuthorizedMutation(
@@ -116,7 +119,7 @@ export class DigitalRefundOperatorService {
     actor: ActorContext,
     input: unknown,
   ): Promise<DigitalRefundCommandResult> {
-    return this.run(scope, actor, 'dispatch', digitalRefundAttemptRequestSchema.parse(input));
+    return this.run(scope, actor, 'dispatch', input);
   }
 
   reconcile(
@@ -124,17 +127,20 @@ export class DigitalRefundOperatorService {
     actor: ActorContext,
     input: unknown,
   ): Promise<DigitalRefundCommandResult> {
-    return this.run(scope, actor, 'reconcile', digitalRefundAttemptRequestSchema.parse(input));
+    return this.run(scope, actor, 'reconcile', input);
   }
 
   private async run(
     scope: TenantContext,
     actor: ActorContext,
     command: OperatorCommand,
-    { refundId, attemptNumber, idempotencyKey }: DigitalRefundAttemptRequest,
+    input: unknown,
   ): Promise<DigitalRefundCommandResult> {
     const permission = command === 'dispatch' ? 'digital.refunds.manage' : 'digital.reconcile';
     const action = `digital_refund.${command}`;
+    await this.authorizeInput(scope, actor, permission, action, 'Refund');
+    const { refundId, attemptNumber, idempotencyKey }: DigitalRefundAttemptRequest =
+      digitalRefundAttemptRequestSchema.parse(input);
     const key = `digital-refunds:${command}:${idempotencyKey}`;
     const requestHash = hashRequest({ refundId, attemptNumber });
     const deny = { action, entityType: 'Refund', entityId: refundId };
@@ -180,5 +186,27 @@ export class DigitalRefundOperatorService {
     // The attempt may be finished by the same execution or by a concurrent
     // delivery. Its receipt remains replayable even after the eligibility changes.
     return (await readAccepted())?.result ?? { status: 'UNAVAILABLE' };
+  }
+
+  private async authorizeInput(
+    scope: TenantContext,
+    actor: ActorContext,
+    permission: PermissionKey,
+    action: string,
+    entityType: 'Order' | 'Refund',
+  ): Promise<void> {
+    try {
+      await this.deps.guard.check(scope, actor, permission);
+    } catch (error) {
+      await recordMutationDenial(
+        this.deps,
+        scope,
+        actor,
+        permission,
+        { action, entityType, entityId: null },
+        error,
+      );
+      throw error;
+    }
   }
 }

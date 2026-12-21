@@ -6,6 +6,7 @@ import type {
   ScopeContext,
   TenantContext,
 } from '@nexa/contracts';
+import { errors, PLATFORM_ERROR_CODES } from '@nexa/contracts';
 import { describe, expect, it, vi } from 'vitest';
 import { FixedClock } from '../../apps/api/src/infrastructure/clock';
 import type { TransactionScope } from '../../apps/api/src/infrastructure/persistence/unit-of-work';
@@ -168,8 +169,13 @@ function fixture() {
     scopeActivity,
     guard: {
       check: vi.fn(async (_s, _a, permission: PermissionKey) => {
-        if (!roles.has(permission)) throw new Error('permission denied');
+        if (!roles.has(permission)) {
+          throw errors.permissionDenied(PLATFORM_ERROR_CODES.PERMISSION_DENIED, 'permission denied', {
+            permission,
+          });
+        }
       }),
+      denialEvent: vi.fn(() => ({ code: 'access.permission_denied' })),
     } as never,
     opsLog: { record: vi.fn() } as never,
     sessions: { isLive: vi.fn(async () => true) } as never,
@@ -243,6 +249,27 @@ describe('digital refund operator commands', () => {
     expect(f.repository.plan).not.toHaveBeenCalled();
     expect(f.transport.send).not.toHaveBeenCalled();
     expect(f.transport.read).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['plan', 'digital.refunds.manage', 'Order'],
+    ['dispatch', 'digital.refunds.manage', 'Refund'],
+    ['reconcile', 'digital.reconcile', 'Refund'],
+  ] as const)('audits a %s denial before validating malformed body fields', async (command, permission, entityType) => {
+    const f = fixture();
+    f.roles.delete(permission);
+    await expect(f.service[command](scope, actor, { untrusted: 'raw-request-marker' }))
+      .rejects.toMatchObject({ kind: 'PERMISSION_DENIED', code: PLATFORM_ERROR_CODES.PERMISSION_DENIED });
+    expect(f.audit.record).toHaveBeenCalledExactlyOnceWith(scope, actor, {
+      action: `digital_refund.${command}`,
+      entityType,
+      entityId: null,
+      before: null,
+      after: { deniedPermission: permission, reason: PLATFORM_ERROR_CODES.PERMISSION_DENIED },
+      result: 'DENIED',
+    });
+    expect(f.repository.plan).not.toHaveBeenCalled();
+    expect(f.store.lock).not.toHaveBeenCalled();
   });
 
   it('fences stale browser submissions, stamps one accepted send and replays its receipt', async () => {
