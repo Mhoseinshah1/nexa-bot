@@ -83,9 +83,11 @@ CREATE POLICY "nexa_dp_manual_step_delete" ON "dp_manual_steps" AS RESTRICTIVE F
 REVOKE INSERT, UPDATE, DELETE ON "dp_manual_steps", "dp_manual_claims", "dp_execution_intents" FROM nexa_app;
 --> statement-breakpoint
 INSERT INTO "role_permissions" ("tenant_id", "role_id", "permission_key")
-SELECT "tenant_id", "id", 'digital.fulfillment.manage'
-FROM "roles"
-WHERE "key" = 'owner' AND "is_system" = true
+SELECT r."tenant_id", r."id", p."key"
+FROM "roles" r
+JOIN (VALUES ('owner', 'digital.fulfillment.manage')) AS p("role_key", "key")
+  ON p."role_key" = r."key"
+WHERE r."is_system" = true
 ON CONFLICT DO NOTHING;
 --> statement-breakpoint
 -- The verified live copy can insert history only in its confirmed request's transaction.
@@ -182,7 +184,7 @@ BEGIN
     IF nexa_tenant_rewrite_permits(OLD.tenant_id) THEN
       RETURN OLD;
     END IF;
-    RAISE EXCEPTION 'manual staging evidence cannot be deleted' USING ERRCODE = '23514';
+    RAISE EXCEPTION 'manual staging evidence cannot be deleted' USING ERRCODE = 'restrict_violation';
   END IF;
   IF TG_TABLE_NAME = 'dp_manual_steps' THEN
     IF to_jsonb(NEW) - ARRAY['state', 'lease_version', 'updated_at'] <>

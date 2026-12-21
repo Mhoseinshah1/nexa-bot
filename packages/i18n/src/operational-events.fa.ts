@@ -125,6 +125,8 @@ export const OPERATIONAL_EVENT_LABELS_FA: Readonly<Record<string, string>> = {
   'payments.gateway_misconfigured': 'درگاه پرداخت درست تنظیم نشده است',
   'payments.gateway_receipt_unknown': 'نتیجهٔ ارسال رسید به درگاه نامعلوم است',
   'payments.gateway_review_reconciled': 'بررسی پرداخت درگاه روشن شد',
+  'digital_refund.review_required': 'بازپرداخت دیجیتال نیازمند بررسی',
+  'digital_refund.review_resolved': 'نتیجهٔ بازپرداخت دیجیتال مشخص شد',
   'payments.gateway_review_unresolved': 'بررسی پرداخت درگاه هنوز روشن نیست',
   'payments.gateway_row_failing': 'درگاه پرداخت پشت‌سرهم خطا می‌دهد',
   'payments.gateway_row_recovered': 'درگاه پرداخت دوباره کار می‌کند',

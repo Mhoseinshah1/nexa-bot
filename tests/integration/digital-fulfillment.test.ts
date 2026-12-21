@@ -408,7 +408,7 @@ describe('paid digital fulfillment', () => {
     const copyReason = 'tenant archive: copy reserved digital rows';
     await expect(
       withSystemScope(TENANT_REPLACE_REASON, () => app.db.execute(remove)),
-    ).rejects.toMatchObject({ cause: { code: '23514' } });
+    ).rejects.toMatchObject({ cause: { code: '23001' } });
     await expect(
       withSystemScope(copyReason, () =>
         app.db.transaction(async (tx) => {
