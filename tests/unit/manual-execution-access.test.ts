@@ -5,6 +5,8 @@ const at = new Date('2026-12-20T08:00:00Z');
 const lease = { operatorId: 'original-operator', version: 4, expiresAt: new Date(+at + 500) };
 const claimed = {
   state: 'CLAIMED',
+  verifiedPayment: true,
+  fulfillmentEligible: true,
   deadline: new Date(+at + 1000),
   lease,
   activeIntent: null,
@@ -25,6 +27,15 @@ const read = { ...start, action: 'READ_INPUTS', intentId: intent.id } as const;
 describe('manual execution access prerequisites', () => {
   it('passes the locked CLAIMED facts for the current unexpired holder before the deadline', () => {
     expect(manualExecutionBlock(claimed, start, at)).toBeNull();
+  });
+
+  it('requires verified payment and eligibility before starting or exposing any inputs', () => {
+    expect(manualExecutionBlock({ ...claimed, verifiedPayment: false }, start, at)).toBe(
+      'PAYMENT_OR_FULFILLMENT_INELIGIBLE',
+    );
+    expect(manualExecutionBlock({ ...executing, fulfillmentEligible: false }, read, at)).toBe(
+      'PAYMENT_OR_FULFILLMENT_INELIGIBLE',
+    );
   });
 
   it.each([0, -1])('blocks at or after the order deadline (%d ms remaining)', (remainingMs) => {
