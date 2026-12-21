@@ -7,7 +7,7 @@ import {
   type ProviderAccountStatus,
 } from '@nexa/contracts';
 import { fetchPanels, previewCustomerVpnAttachment } from '../api/client';
-import { formatNumber, formatTimestamp, formatTrafficGbText } from '../format';
+import { formatNumber, formatTimestamp, splitBytes } from '../format';
 import { t, type WebKey } from '../i18n/web.fa';
 import { Banner, Button, ErrorRef, Field, Input, KV, Modal, Select, StateSwitch } from '../ui/kit';
 import { allActiveProducts } from './customer-360-sections';
@@ -158,8 +158,12 @@ export function VpnAttachmentPreviewModal({
 function VpnPreviewResult({ result }: { readonly result: Found }) {
   const unknown = t('web.c360_vpn_attach_unknown');
   const unlimited = t('web.c360_vpn_attach_unlimited');
-  const traffic = (value: string | null, known: boolean) =>
-    !known ? unknown : value === null ? unlimited : formatTrafficGbText(BigInt(value));
+  const traffic = (value: string | null, known: boolean) => {
+    if (!known) return unknown;
+    if (value === null) return unlimited;
+    const formatted = splitBytes(BigInt(value));
+    return `${formatted.value} ${t(formatted.unit)}`;
+  };
   return (
     <>
       <KV
