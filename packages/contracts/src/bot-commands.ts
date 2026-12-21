@@ -98,6 +98,8 @@ export const REFERRAL_MENU_COMMAND = 'referral';
  */
 export const RESELLER_REQUEST_MENU_COMMAND = 'reseller_request';
 export const LUCKY_WHEEL_MENU_COMMAND = 'wheel';
+export const VIRTUAL_CATALOG_MENU_COMMAND = 'virtual_catalog';
+export const VIRTUAL_ORDERS_MENU_COMMAND = 'virtual_orders';
 
 export const BOT_BUTTON_AUDIENCES = ['ALL', 'ADMINS_ONLY'] as const;
 export const botButtonAudienceSchema = z.enum(BOT_BUTTON_AUDIENCES);
@@ -126,7 +128,12 @@ export const LEGACY_MAIN_MENU_TARGETS = [
   'tickets',
   RESELLER_REQUEST_MENU_COMMAND,
 ] as const satisfies readonly MainMenuCommand[];
-export const MAIN_MENU_TARGETS = [...LEGACY_MAIN_MENU_TARGETS, LUCKY_WHEEL_MENU_COMMAND] as const;
+export const MAIN_MENU_TARGETS = [
+  ...LEGACY_MAIN_MENU_TARGETS,
+  LUCKY_WHEEL_MENU_COMMAND,
+  VIRTUAL_CATALOG_MENU_COMMAND,
+  VIRTUAL_ORDERS_MENU_COMMAND,
+] as const;
 export type MainMenuTarget = (typeof MAIN_MENU_TARGETS)[number];
 
 /** Registered commands and menu commands handled privately. */
@@ -135,7 +142,9 @@ export type MainMenuCommand =
   | typeof TRIAL_MENU_COMMAND
   | typeof REFERRAL_MENU_COMMAND
   | typeof RESELLER_REQUEST_MENU_COMMAND
-  | typeof LUCKY_WHEEL_MENU_COMMAND;
+  | typeof LUCKY_WHEEL_MENU_COMMAND
+  | typeof VIRTUAL_CATALOG_MENU_COMMAND
+  | typeof VIRTUAL_ORDERS_MENU_COMMAND;
 
 /**
  * The stable identity of each main-menu button (R1, «دکمه‌های ربات»).
@@ -154,7 +163,12 @@ export const LEGACY_MAIN_MENU_BUTTON_IDS = [
   'tickets',
   'reseller_request',
 ] as const;
-export const MAIN_MENU_BUTTON_IDS = [...LEGACY_MAIN_MENU_BUTTON_IDS, 'lucky_wheel'] as const;
+export const MAIN_MENU_BUTTON_IDS = [
+  ...LEGACY_MAIN_MENU_BUTTON_IDS,
+  'lucky_wheel',
+  'virtual_catalog',
+  'virtual_orders',
+] as const;
 export type MainMenuButtonId = (typeof MAIN_MENU_BUTTON_IDS)[number];
 export type LegacyMainMenuButtonId = (typeof LEGACY_MAIN_MENU_BUTTON_IDS)[number];
 
@@ -181,7 +195,7 @@ export interface BotMenuButton {
    * A keyboard is a promise, so a button for a feature a tenant has switched off is not
    * drawn at all — whatever the bot-buttons page says.
    */
-  readonly feature: 'referrals' | 'reseller_requests' | null;
+  readonly feature: 'referrals' | 'reseller_requests' | 'virtual_services' | null;
   /**
    * F5: drawn only while at least one panel offers a trial NOW — `trialOffersFor`, the one
    * answer the claim, the overview and this keyboard share. The trial has no flag since
@@ -337,6 +351,26 @@ export const MAIN_MENU_BUTTONS: readonly BotMenuButton[] = [
     needsTrialOffer: false,
     appearanceSlot: 'support',
     defaultStyle: 'danger',
+  },
+  {
+    id: 'virtual_catalog',
+    label: 'bot.menu.virtual_catalog',
+    command: VIRTUAL_CATALOG_MENU_COMMAND,
+    wide: false,
+    feature: 'virtual_services',
+    needsTrialOffer: false,
+    appearanceSlot: 'purchase',
+    defaultEnabled: false,
+  },
+  {
+    id: 'virtual_orders',
+    label: 'bot.menu.virtual_orders',
+    command: VIRTUAL_ORDERS_MENU_COMMAND,
+    wide: false,
+    feature: null,
+    needsTrialOffer: false,
+    appearanceSlot: 'service',
+    defaultEnabled: false,
   },
   {
     id: 'lucky_wheel',
