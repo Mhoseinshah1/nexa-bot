@@ -907,9 +907,13 @@ export const reportDigitalFinancialResponseSchema = z.object({
     z.object({
       currency: z.enum(CURRENCY_CODES),
       orders: count,
+      /** Settled order subtotals before discounts. */
+      grossSales: minorString,
       sales: minorString,
       refundCount: count,
       refunds: minorString,
+      /** Settled order totals less completed refunds in this currency and period. */
+      netSales: minorString,
     }),
   ),
 });
