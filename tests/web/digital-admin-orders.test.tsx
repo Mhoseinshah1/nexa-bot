@@ -1,4 +1,4 @@
-import { fireEvent, screen } from '@testing-library/react';
+import { fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { API_PREFIX, type PermissionKey } from '@nexa/contracts';
 import { resolve } from '../../apps/web/src/app';
@@ -53,15 +53,18 @@ describe('digital admin orders', () => {
       'href',
       `${PATH}/${ORDER.id}`,
     );
-    expect(screen.getByText(t('web.order_state_paid'))).toBeInTheDocument();
-    expect(screen.getByText(t('web.digital_order_refund_requested'))).toBeInTheDocument();
+    const orders = within(screen.getByRole('table'));
+    expect(orders.getByText(t('web.order_state_paid'))).toBeInTheDocument();
+    expect(orders.getByText(t('web.digital_order_refund_requested'))).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: t('web.digital_payment_next_page') }));
     expect(await screen.findByRole('link', { name: t('web.record_open') })).toHaveAttribute(
       'href',
       `${PATH}/${later.id}`,
     );
     expect(screen.queryByText(later.id)).not.toBeInTheDocument();
-    expect(screen.getByText(t('web.digital_order_no_fulfillment'))).toBeInTheDocument();
+    expect(
+      within(screen.getByRole('table')).getByText(t('web.digital_order_no_fulfillment')),
+    ).toBeInTheDocument();
     expect(api.calls.map((call) => call.method)).toEqual(['GET', 'GET']);
   });
 
