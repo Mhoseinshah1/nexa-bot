@@ -17,7 +17,7 @@ import { RickpanelAdapter } from '../../apps/api/src/modules/platform/providers/
 
 const customer = '01900000-0000-7000-8000-000000000001';
 const product = '01900000-0000-7000-8000-000000000002';
-const panel = '01900000-0000-7000-8000-000000000003';
+const panel = '01900000-0000-4000-8000-000000000003';
 const scope = {
   tenantId: '01900000-0000-7000-8000-000000000004',
   botInstanceId: null,
