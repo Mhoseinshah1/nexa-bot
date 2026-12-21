@@ -8,6 +8,7 @@
  * cannot reach the group under its English key.
  */
 export const LOOP_LABELS_FA: Readonly<Record<string, string>> = {
+  'digital-refund-reconciliation': 'تطبیق بازپرداخت سفارش دیجیتال',
   // The worker.
   relay: 'انتشار رویدادها',
   'throttle-sweeper': 'پاک‌سازی محدودیت‌های ورود',

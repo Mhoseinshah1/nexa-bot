@@ -2242,6 +2242,10 @@ export const TEMPLATE_COPY_FA: Partial<Record<TemplateKey, TemplateCopyEntry>> =
     'بازپرداخت انجام شد',
     'به مشتری اعلام می‌کند بازپرداخت مدیر انجام شده است؛ به کیف پول یا خارج از ربات.',
   ],
+  'bot.refund.digital_stars_completed': [
+    'بازپرداخت استارز سفارش دیجیتال',
+    'پس از تأیید بازپرداخت استارز به مشتری اطلاع می‌دهد.',
+  ],
 
   // --- Online gateway and Telegram Stars --------------------------------------------
   'bot.payment.gateway_button': [
