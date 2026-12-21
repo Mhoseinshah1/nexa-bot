@@ -3,7 +3,7 @@ import { digitalVariantSchema, type BusinessDomain, type OrderState } from '@nex
 const warrantyPolicy = digitalVariantSchema.shape.policy;
 const UTC_DAY_MS = 86_400_000;
 
-interface WarrantyClaimFacts {
+export interface WarrantyClaimFacts {
   readonly businessDomain: BusinessDomain;
   readonly orderState: OrderState;
   readonly deliveredAt: Date | null;
