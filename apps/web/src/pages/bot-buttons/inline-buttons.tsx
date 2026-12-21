@@ -134,6 +134,8 @@ export const INLINE_BUTTON_NAME: Readonly<Record<InlineButtonKey, WebKey>> = {
   'virtual.checkout_skip': 'web.ib_button_virtual_checkout_skip',
   'virtual.checkout_confirm': 'web.ib_button_virtual_checkout_confirm',
   'virtual.checkout_order': 'web.ib_button_virtual_checkout_order',
+  'virtual.deliveries': 'web.ib_button_virtual_deliveries',
+  'virtual.delivery_item': 'web.ib_button_virtual_delivery_item',
   'custom_service.location': 'web.ib_button_custom_service_location',
   'trial.panel': 'web.ib_button_trial_panel',
   'username.custom': 'web.ib_button_username_custom',

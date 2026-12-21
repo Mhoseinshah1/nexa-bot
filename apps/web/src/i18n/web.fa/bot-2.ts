@@ -137,6 +137,8 @@ export const WEB_FA_BOT_2 = {
   'web.ib_button_virtual_checkout_skip': 'رد گزینهٔ اختیاری فرم',
   'web.ib_button_virtual_checkout_confirm': 'درخواست صورت‌حساب خرید مجازی',
   'web.ib_button_virtual_checkout_order': 'جزئیات سفارش مجازی',
+  'web.ib_button_virtual_deliveries': 'تحویل‌های سفارش مجازی',
+  'web.ib_button_virtual_delivery_item': 'مشاهدهٔ محتوای تحویل مجازی',
   'web.ib_button_custom_service_location': 'لوکیشن‌های سرویس دلخواه',
   'web.ib_button_trial_panel': 'انتخاب سرور سرویس تست',
   'web.ib_button_username_custom': 'نام کاربری دلخواه',
