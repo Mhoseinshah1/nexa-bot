@@ -1,10 +1,29 @@
-import { useState } from 'react';
+import { useState, type FormEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import type { DigitalAdminOrderRow, SalesChannel } from '@nexa/contracts';
+import {
+  ORDER_STATES,
+  digitalAdminOrderFiltersSchema,
+  type DigitalAdminOrderFilters,
+  type DigitalAdminOrderRow,
+  type SalesChannel,
+} from '@nexa/contracts';
 import { fetchDigitalAdminOrder, fetchDigitalAdminOrders } from '../api/client';
 import { formatTimestamp } from '../format';
 import { t, type WebKey } from '../i18n/web.fa';
-import { Button, Card, Empty, Num, PageHead, PermissionDeniedState, StateSwitch } from '../ui/kit';
+import { DateField } from '../ui/date-field';
+import {
+  Banner,
+  Button,
+  Card,
+  Empty,
+  Field,
+  Input,
+  Num,
+  PageHead,
+  PermissionDeniedState,
+  Select,
+  StateSwitch,
+} from '../ui/kit';
 import { CodeText, RecordLink } from '../ui/record-ref';
 import { STATE_LABELS } from './orders';
 
@@ -21,12 +40,24 @@ function fulfillmentLabel(fulfillment: DigitalAdminOrderRow['fulfillment']): Web
   return 'web.digital_order_no_fulfillment';
 }
 
-export function DigitalAdminOrdersPage({ denied }: { denied: boolean }) {
+export function DigitalAdminOrdersPage({
+  denied,
+  mayFilterCustomer,
+}: {
+  denied: boolean;
+  mayFilterCustomer: boolean;
+}) {
+  const [submitted, setSubmitted] = useState<DigitalAdminOrderFilters>({});
+  const filters = mayFilterCustomer ? submitted : { ...submitted, customerTelegramId: undefined };
+  const submitFilters = (next: DigitalAdminOrderFilters) => {
+    setSubmitted(next);
+    setHistory([]);
+  };
   const [history, setHistory] = useState<string[]>([]);
   const cursor = history.at(-1) ?? null;
   const page = useQuery({
-    queryKey: ['digital-admin-orders', cursor],
-    queryFn: () => fetchDigitalAdminOrders(cursor),
+    queryKey: ['digital-admin-orders', filters, cursor],
+    queryFn: () => fetchDigitalAdminOrders(cursor, filters),
     enabled: !denied,
   });
   if (denied) return <PermissionDeniedState />;
@@ -36,6 +67,7 @@ export function DigitalAdminOrdersPage({ denied }: { denied: boolean }) {
   return (
     <>
       <PageHead title={t('web.digital_orders_title')} />
+      <OrderFilters mayFilterCustomer={mayFilterCustomer} onApply={submitFilters} />
       <StateSwitch
         query={page}
         isEmpty={items?.length === 0}
@@ -86,6 +118,109 @@ export function DigitalAdminOrdersPage({ denied }: { denied: boolean }) {
         )}
       </div>
     </>
+  );
+}
+
+function OrderFilters({
+  mayFilterCustomer,
+  onApply,
+}: {
+  mayFilterCustomer: boolean;
+  onApply: (filters: DigitalAdminOrderFilters) => void;
+}) {
+  const [from, setFrom] = useState('');
+  const [through, setThrough] = useState('');
+  const [invalid, setInvalid] = useState(false);
+
+  function apply(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const text = Object.fromEntries(
+      Array.from(new FormData(event.currentTarget).entries()).filter(([, value]) => value !== ''),
+    );
+    const result = digitalAdminOrderFiltersSchema.safeParse({
+      ...text,
+      ...(from === '' ? {} : { from }),
+      ...(through === '' ? {} : { through }),
+    });
+    setInvalid(!result.success);
+    if (result.success) onApply(result.data);
+  }
+
+  return (
+    <Card>
+      <form
+        onSubmit={apply}
+        onReset={() => {
+          setFrom('');
+          setThrough('');
+          setInvalid(false);
+          onApply({});
+        }}
+      >
+        <div className="row">
+          <Field label={t('web.digital_order_reference')} htmlFor="digital-orders-code">
+            <Input id="digital-orders-code" name="code" dir="ltr" maxLength={8} />
+          </Field>
+          <Field label={t('web.digital_inventory_product')} htmlFor="digital-orders-product">
+            <Input id="digital-orders-product" name="product" maxLength={120} />
+          </Field>
+          <Field label={t('web.status')} htmlFor="digital-orders-state">
+            <Select id="digital-orders-state" name="state">
+              <option value="">{t('web.all')}</option>
+              {ORDER_STATES.map((state) => (
+                <option key={state} value={state}>
+                  {t(STATE_LABELS[state])}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label={t('web.digital_order_fulfillment')} htmlFor="digital-orders-fulfillment">
+            <Select id="digital-orders-fulfillment" name="fulfillment">
+              <option value="">{t('web.all')}</option>
+              <option value="DELIVERED">{t('web.digital_order_delivered')}</option>
+              <option value="REFUND_REQUESTED">{t('web.digital_order_refund_requested')}</option>
+              <option value="UNRECORDED">{t('web.digital_order_no_fulfillment')}</option>
+            </Select>
+          </Field>
+          {mayFilterCustomer ? (
+            <Field label={t('web.digital_order_customer_filter')} htmlFor="digital-orders-customer">
+              <Input
+                id="digital-orders-customer"
+                name="customerTelegramId"
+                dir="ltr"
+                inputMode="numeric"
+                maxLength={19}
+              />
+            </Field>
+          ) : null}
+          <Field label={t('web.digital_orders_from_utc')} htmlFor="digital-orders-from">
+            <DateField
+              id="digital-orders-from"
+              value={from}
+              onChange={setFrom}
+              label={t('web.digital_orders_from_utc')}
+            />
+          </Field>
+          <Field label={t('web.digital_orders_through_utc')} htmlFor="digital-orders-through">
+            <DateField
+              id="digital-orders-through"
+              value={through}
+              onChange={setThrough}
+              label={t('web.digital_orders_through_utc')}
+            />
+          </Field>
+        </div>
+        {invalid ? (
+          <Banner tone="warn" role="alert">
+            {t('web.digital_orders_filter_invalid')}
+          </Banner>
+        ) : null}
+        <div className="row">
+          <Button type="submit">{t('web.filters_show_result')}</Button>
+          <Button type="reset">{t('web.filters_clear_all')}</Button>
+        </div>
+      </form>
+    </Card>
   );
 }
 

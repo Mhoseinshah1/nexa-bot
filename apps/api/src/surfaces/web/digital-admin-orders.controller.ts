@@ -21,9 +21,19 @@ export class DigitalAdminOrdersController {
     @Query() query: Record<string, unknown>,
   ): Promise<DigitalAdminOrderPage> {
     const { scope, actor } = await authenticateAdmin(this.container, request);
-    const page = digitalAdminOrderPageQuerySchema.parse(singleValued(query));
-    const cursor = page.cursor === undefined ? null : decodeKeysetCursor(page.cursor);
-    const result = await this.container.digitalAdminOrders.list(scope, actor, page.limit, cursor);
+    const {
+      cursor: rawCursor,
+      limit,
+      ...filters
+    } = digitalAdminOrderPageQuerySchema.parse(singleValued(query));
+    const cursor = rawCursor === undefined ? null : decodeKeysetCursor(rawCursor);
+    const result = await this.container.digitalAdminOrders.list(
+      scope,
+      actor,
+      limit,
+      cursor,
+      filters,
+    );
     return {
       businessDomain: 'DIGITAL',
       items: result.items,

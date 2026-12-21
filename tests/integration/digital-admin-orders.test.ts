@@ -33,6 +33,7 @@ describe('digital administration order reads', () => {
   let db: Client;
   let ownerCookie: string;
   let observerCookie: string;
+  let ordersOnlyCookie: string;
   let paid: string;
   let pending: string;
   let foreign: string;
@@ -168,6 +169,16 @@ describe('digital administration order reads', () => {
     sourcePayment = await paidDetail(ownerCustomer);
     ownerCookie = await login('digitalordersowner', 'owner');
     observerCookie = await login('digitalordersobserver', 'observer');
+    const role = randomUUID();
+    await db.query(
+      "INSERT INTO roles (id, tenant_id, key, name, is_system) VALUES ($1, $2, 'digital_orders_only', 'Synthetic digital order reader', false)",
+      [role, tenantA.tenantId],
+    );
+    await db.query(
+      "INSERT INTO role_permissions (tenant_id, role_id, permission_key) VALUES ($1, $2, 'digital.orders.view')",
+      [tenantA.tenantId, role],
+    );
+    ordersOnlyCookie = await login('digitalordersonly', 'digital_orders_only');
   }, 240_000);
 
   afterAll(async () => {
@@ -219,6 +230,31 @@ describe('digital administration order reads', () => {
     expect((await get(route, observerCookie)).statusCode).toBe(403);
     expect((await get(`${route}/${paid}`, observerCookie)).statusCode).toBe(403);
     expect((await get(route, '')).statusCode).toBe(401);
+  });
+
+  it('filters within the authenticated tenant by exact code and customer, state, fulfillment, product and UTC days', async () => {
+    const ids = async (filters: string) => {
+      const response = await get(`${route}?${filters}`);
+      expect(response.statusCode).toBe(200);
+      return digitalAdminOrderPageSchema.parse(response.json()).items.map((item) => item.id);
+    };
+    const detail = await get(`${route}/${paid}`);
+    const code = digitalAdminOrderDetailSchema.parse(detail.json()).order.code;
+    expect(code).not.toBeNull();
+    expect(await ids(`code=${code?.toLowerCase()}`)).toEqual([paid]);
+    expect(
+      await ids(
+        'state=PAID&fulfillment=REFUND_REQUESTED&product=Frozen&customerTelegramId=66601&from=2026-12-20&through=2026-12-20',
+      ),
+    ).toEqual([paid]);
+    expect(await ids('fulfillment=UNRECORDED')).toEqual([pending]);
+    expect(await ids('product=%25')).toEqual([]);
+    expect(await ids('through=2026-12-19')).toEqual([]);
+    expect((await get(`${route}?tenantId=${SEED_IDS.tenantB}`)).statusCode).toBe(400);
+    expect((await get(`${route}?from=2026-12-21&through=2026-12-20`)).statusCode).toBe(400);
+    expect((await get(`${route}?customerTelegramId=99999999999999999999`)).statusCode).toBe(400);
+    expect((await get(`${route}?state=PAID`, ordersOnlyCookie)).statusCode).toBe(200);
+    expect((await get(`${route}?customerTelegramId=66601`, ordersOnlyCookie)).statusCode).toBe(403);
   });
 
   it('backfills pre-existing system owners once without granting other roles', async () => {

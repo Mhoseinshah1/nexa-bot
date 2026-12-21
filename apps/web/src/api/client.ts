@@ -6916,10 +6916,16 @@ import {
   DIGITAL_ADMIN_ORDER_ROUTES,
   digitalAdminOrderDetailSchema,
   digitalAdminOrderPageSchema,
+  type DigitalAdminOrderFilters,
 } from '@nexa/contracts';
 
-export function fetchDigitalAdminOrders(cursor: string | null) {
-  const query = cursor === null ? '' : `?${new URLSearchParams({ cursor }).toString()}`;
+export function fetchDigitalAdminOrders(cursor: string | null, filters: DigitalAdminOrderFilters) {
+  const params = new URLSearchParams();
+  for (const [field, value] of Object.entries(filters)) {
+    if (value !== undefined) params.set(field, value);
+  }
+  if (cursor !== null) params.set('cursor', cursor);
+  const query = params.size === 0 ? '' : `?${params.toString()}`;
   return authedGet(DIGITAL_ADMIN_ORDER_ROUTES.list + query, digitalAdminOrderPageSchema);
 }
 

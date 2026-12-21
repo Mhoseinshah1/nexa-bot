@@ -1,7 +1,14 @@
-import { and, asc, desc, eq, sql } from 'drizzle-orm';
-import { orderStateSchema, type DigitalAdminOrderRow, type TenantContext } from '@nexa/contracts';
+import { and, asc, desc, eq, isNull, sql } from 'drizzle-orm';
+import {
+  orderStateSchema,
+  type DigitalAdminOrderRow,
+  type DigitalAdminOrderFilters,
+  type TenantContext,
+} from '@nexa/contracts';
 import { dpOrderFulfillments as fulfillment } from '../../../../infrastructure/persistence/schema/digital-fulfillment.js';
 import { dpOrderLines as lines } from '../../../../infrastructure/persistence/schema/digital-products.js';
+import { escapeLike } from '../../../../infrastructure/persistence/list-search.js';
+import { customers } from '../../../../infrastructure/persistence/schema/customers.js';
 import { orders } from '../../../../infrastructure/persistence/schema/orders.js';
 import {
   requireTenantId,
@@ -57,12 +64,41 @@ export class DrizzleDigitalAdminOrdersRepository implements DigitalAdminOrdersRe
     scope: TenantContext,
     limit: number,
     cursor: DigitalOrderPosition | null,
+    filters: DigitalAdminOrderFilters,
     tx: TransactionScope,
   ) {
     const rows = await digitalRows(tx)
       .where(
         and(
           digitalScope(scope),
+          filters.code === undefined ? undefined : eq(orders.code, filters.code),
+          filters.state === undefined ? undefined : eq(orders.state, filters.state),
+          filters.fulfillment === undefined
+            ? undefined
+            : filters.fulfillment === 'UNRECORDED'
+              ? isNull(fulfillment.state)
+              : eq(fulfillment.state, filters.fulfillment),
+          filters.product === undefined
+            ? undefined
+            : sql`EXISTS (
+            SELECT 1 FROM ${lines}
+            WHERE ${lines.tenantId} = ${orders.tenantId} AND ${lines.orderId} = ${orders.id}
+              AND ${lines.productTitle} ILIKE ${`%${escapeLike(filters.product)}%`}
+          )`,
+          filters.customerTelegramId === undefined
+            ? undefined
+            : sql`EXISTS (
+            SELECT 1 FROM ${customers}
+            WHERE ${customers.tenantId} = ${orders.tenantId}
+              AND ${customers.id} = ${orders.customerId}
+              AND ${customers.telegramUserId} = ${filters.customerTelegramId}
+          )`,
+          filters.from === undefined
+            ? undefined
+            : sql`${orders.createdAt} >= ${`${filters.from}T00:00:00Z`}::timestamptz`,
+          filters.through === undefined
+            ? undefined
+            : sql`${orders.createdAt} < (${`${filters.through}T00:00:00Z`}::timestamptz + interval '24 hours')`,
           cursor === null
             ? undefined
             : sql`(${orders.createdAt}, ${orders.id}) < (${cursor.createdAt}::timestamptz, ${cursor.id}::uuid)`,

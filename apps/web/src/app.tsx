@@ -1109,7 +1109,12 @@ export function resolve(
   if (route.path === '/virtual-services/orders') {
     const title = t('web.digital_orders_title');
     return {
-      element: <DigitalAdminOrdersPage denied={!may('digital.orders.view')} />,
+      element: (
+        <DigitalAdminOrdersPage
+          denied={!may('digital.orders.view')}
+          mayFilterCustomer={may('users.view')}
+        />
+      ),
       crumbs: [{ label: title }],
       title,
     };

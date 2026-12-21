@@ -65,6 +65,27 @@ describe('digital admin orders', () => {
     expect(api.calls.map((call) => call.method)).toEqual(['GET', 'GET']);
   });
 
+  it('applies scoped filters on the first page, clears them, and hides the customer field without permission', async () => {
+    const page = { businessDomain: 'DIGITAL', items: [ORDER], nextCursor: null };
+    const api = stubApi([
+      { url: `${URL}?state=PAID&product=Frozen`, body: { ...page, items: [] } },
+      { url: URL, body: page },
+    ]);
+    renderRoute(PATH);
+    await screen.findByRole('link', { name: ORDER.code });
+    expect(screen.queryByLabelText(t('web.digital_order_customer_filter'))).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(t('web.status')), { target: { value: 'PAID' } });
+    fireEvent.change(screen.getByLabelText(t('web.digital_inventory_product')), {
+      target: { value: 'Frozen' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: t('web.filters_show_result') }));
+    expect(await screen.findByText(t('web.digital_orders_empty'))).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: t('web.filters_clear_all') }));
+    expect(screen.getByLabelText(t('web.status'))).toHaveValue('');
+    expect(await screen.findByRole('link', { name: ORDER.code })).toBeInTheDocument();
+    expect(api.calls.some(({ url }) => url === `${URL}?state=PAID&product=Frozen`)).toBe(true);
+  });
+
   it('renders the actual frozen line and leaves settlement and fulfillment actions absent', async () => {
     stubApi([
       {
