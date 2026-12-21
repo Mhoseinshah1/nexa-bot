@@ -680,7 +680,7 @@ export const customerWorkspaceResponseSchema = z.object({ workspace: customerWor
 
 export const customerVpnAttachmentPreviewRequestSchema = z.strictObject({
   productId: uuidV7Schema,
-  panelId: uuidV7Schema,
+  panelId: z.uuid(),
   username: z
     .string()
     .trim()
