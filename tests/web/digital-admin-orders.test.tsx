@@ -1,6 +1,6 @@
 import { fireEvent, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { API_PREFIX, DIGITAL_ADMIN_ORDER_ROUTES, type PermissionKey } from '@nexa/contracts';
+import { API_PREFIX, type PermissionKey } from '@nexa/contracts';
 import { resolve } from '../../apps/web/src/app';
 import { t } from '../../apps/web/src/i18n/web.fa';
 import { renderPage, stubApi } from './harness';
@@ -14,7 +14,7 @@ const ORDER = {
   settledAt: '2026-12-20T13:00:00.000Z',
 };
 const PATH = '/virtual-services/orders';
-const URL = `${API_PREFIX}${DIGITAL_ADMIN_ORDER_ROUTES.list}`;
+const URL = `${API_PREFIX}/virtual-services/orders`;
 
 function renderRoute(
   path: string,

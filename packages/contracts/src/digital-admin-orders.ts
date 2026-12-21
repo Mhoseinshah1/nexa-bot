@@ -3,8 +3,8 @@ import { orderStateSchema } from './commerce.js';
 import { salesChannelSchema } from './virtual-services.js';
 
 export const DIGITAL_ADMIN_ORDER_ROUTES = {
-  list: 'digital/orders',
-  detail: 'digital/orders/:id',
+  list: '/virtual-services/orders',
+  detail: '/virtual-services/orders/:id',
 } as const;
 
 export const digitalAdminOrderPageQuerySchema = z.strictObject({
