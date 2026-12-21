@@ -280,6 +280,7 @@ export const NAV: readonly NavEntry[] = [
     permission: [
       'digital.catalog.view',
       'digital.inventory.view',
+      'digital.orders.view',
       'digital.payments.view',
       'digital.receipts.view',
       'digital.payment_settings.view',
@@ -445,6 +446,14 @@ export const NAV: readonly NavEntry[] = [
     label: 'web.nav_digital_inventory',
     icon: 'archive',
     permission: 'digital.inventory.view',
+    group: 'web.navgroup_virtual_services',
+  },
+  {
+    id: 'digital-orders',
+    path: '/virtual-services/orders',
+    label: 'web.nav_digital_orders',
+    icon: 'orders',
+    permission: 'digital.orders.view',
     group: 'web.navgroup_virtual_services',
   },
   {

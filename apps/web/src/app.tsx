@@ -94,6 +94,7 @@ import { CampaignDetailPage, CampaignNewPage, CampaignsPage } from './pages/camp
 import { CustomServicePage } from './pages/custom-service';
 import { ReferralsPage } from './pages/referrals';
 import { LuckyWheelPage } from './pages/lucky-wheel';
+import { DigitalAdminOrderDetailPage, DigitalAdminOrdersPage } from './pages/digital-admin-orders';
 import { DigitalInventoryPage } from './pages/digital-inventory';
 import { DigitalOverviewPage } from './pages/digital-overview';
 import { GiftCardsPage } from './pages/gift-cards';
@@ -257,6 +258,8 @@ export const ROUTE_PATTERNS: readonly string[] = [
   '/lucky-wheel',
   '/gift-cards',
   '/virtual-services/overview',
+  '/virtual-services/orders',
+  '/virtual-services/orders/:id',
   '/virtual-services/inventory',
   '/resellers',
   '/reseller-tiers',
@@ -1099,6 +1102,29 @@ export function resolve(
         <DigitalOverviewPage links={links} mayViewInventory={may('digital.inventory.view')} />
       ),
       crumbs: [{ label: title }],
+      title,
+    };
+  }
+
+  if (route.path === '/virtual-services/orders') {
+    const title = t('web.digital_orders_title');
+    return {
+      element: <DigitalAdminOrdersPage denied={!may('digital.orders.view')} />,
+      crumbs: [{ label: title }],
+      title,
+    };
+  }
+  const digitalAdminOrder = match('/virtual-services/orders/:id', route.path);
+  if (digitalAdminOrder !== null) {
+    const title = t('web.order_detail');
+    return {
+      element: (
+        <DigitalAdminOrderDetailPage
+          denied={!may('digital.orders.view')}
+          id={digitalAdminOrder['id'] ?? ''}
+        />
+      ),
+      crumbs: [nav('digital-orders'), { label: title }],
       title,
     };
   }

@@ -6913,6 +6913,22 @@ export function savePanelBlock(panelId: string, command: PanelBlockAdminCommand)
 }
 
 import {
+  DIGITAL_ADMIN_ORDER_ROUTES,
+  digitalAdminOrderDetailSchema,
+  digitalAdminOrderPageSchema,
+} from '@nexa/contracts';
+
+export function fetchDigitalAdminOrders(cursor: string | null) {
+  const query = cursor === null ? '' : `?${new URLSearchParams({ cursor }).toString()}`;
+  return authedGet(DIGITAL_ADMIN_ORDER_ROUTES.list + query, digitalAdminOrderPageSchema);
+}
+
+export function fetchDigitalAdminOrder(id: string) {
+  const path = DIGITAL_ADMIN_ORDER_ROUTES.detail.replace(':id', encodeURIComponent(id));
+  return authedGet(path, digitalAdminOrderDetailSchema);
+}
+
+import {
   DIGITAL_INVENTORY_PATH,
   digitalInventoryListResponseSchema,
   digitalInventoryPreviewResponseSchema,

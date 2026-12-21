@@ -1,0 +1,82 @@
+import { fireEvent, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { API_PREFIX, DIGITAL_ADMIN_ORDER_ROUTES, type PermissionKey } from '@nexa/contracts';
+import { resolve } from '../../apps/web/src/app';
+import { t } from '../../apps/web/src/i18n/web.fa';
+import { renderPage, stubApi } from './harness';
+
+const ORDER = {
+  id: '01900000-0000-7000-8000-000000000001',
+  code: '23ABCD78',
+  state: 'PAID',
+  fulfillment: 'REFUND_REQUESTED',
+  createdAt: '2026-12-20T12:00:00.123456Z',
+  settledAt: '2026-12-20T13:00:00.000Z',
+};
+const PATH = '/virtual-services/orders';
+const URL = `${API_PREFIX}${DIGITAL_ADMIN_ORDER_ROUTES.list}`;
+
+function renderRoute(
+  path: string,
+  permissions: readonly PermissionKey[] = ['digital.orders.view'],
+) {
+  return renderPage(<>{resolve({ path, query: new URLSearchParams() }, permissions).element}</>);
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe('digital admin orders', () => {
+  it.each([PATH, `${PATH}/${ORDER.id}`])('denies VPN-only administrators at %s', (path) => {
+    const api = stubApi([]);
+    renderRoute(path, ['orders.view']);
+    expect(screen.getByText(t('web.no_permission'))).toBeInTheDocument();
+    expect(api.calls).toEqual([]);
+  });
+
+  it('links a paid digital order and pages the allow-listed order records only', async () => {
+    const later = { ...ORDER, code: '23ABCD79', state: 'AWAITING_PAYMENT', fulfillment: null };
+    const api = stubApi([
+      { url: URL, body: { businessDomain: 'DIGITAL', items: [ORDER], nextCursor: 'next-page' } },
+      {
+        url: `${URL}?cursor=next-page`,
+        body: { businessDomain: 'DIGITAL', items: [later], nextCursor: null },
+      },
+    ]);
+    renderRoute(PATH);
+    expect(await screen.findByRole('link', { name: ORDER.code })).toHaveAttribute(
+      'href',
+      `${PATH}/${ORDER.id}`,
+    );
+    expect(screen.getByText(t('web.order_state_paid'))).toBeInTheDocument();
+    expect(screen.getByText(t('web.digital_order_refund_requested'))).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: t('web.digital_payment_next_page') }));
+    expect(await screen.findByText(later.code)).toBeInTheDocument();
+    expect(screen.getByText(t('web.digital_order_no_fulfillment'))).toBeInTheDocument();
+    expect(api.calls.map((call) => call.method)).toEqual(['GET', 'GET']);
+  });
+
+  it('renders the actual frozen line and leaves settlement and fulfillment actions absent', async () => {
+    stubApi([
+      {
+        url: `${URL}/${ORDER.id}`,
+        body: {
+          businessDomain: 'DIGITAL',
+          order: ORDER,
+          lines: [
+            {
+              productTitle: 'محصول آزمایشی',
+              variantTitle: 'گونهٔ آزمایشی',
+              quantity: 3,
+              channel: 'TELEGRAM_BOT',
+            },
+          ],
+        },
+      },
+    ]);
+    renderRoute(`${PATH}/${ORDER.id}`);
+    expect(await screen.findByText('محصول آزمایشی')).toBeInTheDocument();
+    expect(screen.getByText('گونهٔ آزمایشی')).toBeInTheDocument();
+    expect(screen.getByText(t('web.digital_payment_channel_bot'))).toBeInTheDocument();
+    expect(screen.queryAllByRole('button')).toHaveLength(0);
+  });
+});
