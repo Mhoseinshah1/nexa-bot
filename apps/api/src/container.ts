@@ -4538,9 +4538,22 @@ export function createContainer(
     clock,
     uow,
     enabled: digitalCheckoutEnabled,
-    eligible: async (scope, channel, facts, tx) =>
-      (await eligibleDigitalStarsSettings(scope, channel, facts, tx, { issuedAttempt: true })) !==
-      null,
+    eligible: async (scope, channel, facts, tx, issuedAttempt) => {
+      const settings = await eligibleDigitalStarsSettings(scope, channel, facts, tx, {
+        issuedAttempt,
+      });
+      if (settings === null) return false;
+      return (
+        issuedAttempt ||
+        settings.rolloutAudience !== 'AUTHORIZED_ADMINS' ||
+        (await isAuthorizedGatewayPilotAdmin(
+          scope,
+          facts.customerId,
+          DIGITAL_PAYMENT_SETTINGS_EDIT_PERMISSION,
+          tx,
+        ))
+      );
+    },
   });
   const digitalOrderConfirm = new DigitalOrderConfirmService({
     repository: new DrizzleDigitalOrderConfirmRepository(),
