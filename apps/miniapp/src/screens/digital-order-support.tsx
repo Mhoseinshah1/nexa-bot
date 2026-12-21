@@ -115,7 +115,7 @@ function OrderSupport({ code }: { readonly code: string }) {
                 label={t('miniapp.digital_support_payment_status')}
                 value={order.paymentStates
                   .map((state) => SUPPORT_PAYMENT_STATE_LABELS_FA[state])
-                  .join('، ')}
+                  .join(t('miniapp.list_separator'))}
               />
             )}
             {order.fulfillmentState !== null && (
@@ -133,7 +133,7 @@ function OrderSupport({ code }: { readonly code: string }) {
                 label={t('miniapp.digital_support_refund_status')}
                 value={order.refundStates
                   .map((state) => SUPPORT_REFUND_STATE_LABELS_FA[state])
-                  .join('، ')}
+                  .join(t('miniapp.list_separator'))}
               />
             )}
             {supportUrl === null ? (
