@@ -93,6 +93,7 @@ interface World {
   /** Each stamp, with whether the directory was already gone at that moment. */
   stampedAfterRemoval: boolean[];
   lastSucceededAt: Date | null;
+  waiting?: { reason: 'LOW_MEMORY' | 'QUEUED'; since: Date } | null;
   open: Set<string>;
   recorded: OperationalEventInput[];
   /** Delivered runs the query offers for local-copy removal; `localCopies` wired when set. */
@@ -178,6 +179,7 @@ function housekeeping(w: World, scoped = true): BackupHousekeeping {
     quiesced: async () => w.quiesced,
     leftoverExists: async (item) => w.existing.has(item),
     schedule: async () => w.schedule,
+    waiting: () => w.waiting ?? null,
     retention: async () => w.retention,
     protectedByRecovery: async () => w.protectedIds,
     ...(w.delivered === undefined ? {} : { localCopies: async () => 1 }),
@@ -428,6 +430,24 @@ describe('backup housekeeping: the overdue condition', () => {
     await housekeeping(w).checkOverdue();
     expect(codes(w)).toEqual(['backup.interval_exceeded']);
     expect(w.recorded[0]?.dedupeKey).toBe('backup.interval');
+  });
+
+  it('OPS-01: says when that backup STARTED, in Tehran time, and why the next one waits', async () => {
+    const w = world();
+    // The reported instant: 21:12:34Z is 00:42 in Tehran on the next Jalali day.
+    w.lastSucceededAt = new Date('2026-12-21T21:12:34.443Z');
+    w.now = w.lastSucceededAt.getTime() + 2 * DAY + 1;
+    w.waiting = { reason: 'LOW_MEMORY', since: new Date('2026-12-21T22:17:00.000Z') };
+    await housekeeping(w).checkOverdue();
+    const event = w.recorded[0];
+    expect(event?.message).toContain('۱۴۰۵/۱۰/۰۱ ۰۰:۴۲ (وقت تهران) شروع شده');
+    expect(event?.message).toContain('بکاپ بعدی از ۱۴۰۵/۱۰/۰۱ ۰۱:۴۷ به‌خاطر کمبود حافظه منتظر است');
+    expect(event?.message).not.toMatch(/\d{4}-\d{2}-\d{2}T/);
+    expect(event?.context).toMatchObject({
+      lastVerifiedAt: '2026-12-21T21:12:34.443Z',
+      reason: 'LOW_MEMORY',
+      waitingSince: '2026-12-21T22:17:00.000Z',
+    });
   });
 
   it('is not overdue at exactly the tolerance, nor when the schedule is off', async () => {
