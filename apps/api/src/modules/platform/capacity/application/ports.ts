@@ -55,7 +55,7 @@ export interface SystemProbe {
    * Memory, two separate answers (Codex P1 on #410): what the HOST still has
    * (`/proc/meminfo` MemAvailable — the reserve that keeps PostgreSQL and every other role out
    * of the OOM killer) and what THIS container may still grow by before its own cgroup limit
-   * (`memory.max - memory.current`). They are different questions with different thresholds
+   * (that limit less the usage that is not readily reclaimable page cache). They are different questions with different thresholds
    * and must never be folded into one number: a worker capped at 819 MB has under 768 MB of
    * headroom by construction, whatever the host has free.
    */
