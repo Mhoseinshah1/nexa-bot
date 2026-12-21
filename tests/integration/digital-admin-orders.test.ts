@@ -4,7 +4,6 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   API_PREFIX,
   AUTH_ROUTES,
-  DIGITAL_ADMIN_ORDER_ROUTES,
   SESSION_COOKIE_NAME,
   digitalAdminOrderDetailSchema,
   digitalAdminOrderPageSchema,
@@ -26,7 +25,7 @@ const paidAt = '2026-12-20T12:00:00.123456Z';
 const waitingAt = '2026-12-20T12:00:00.123455Z';
 const plan =
   '{"strategy":"INVENTORY","steps":[{"kind":"ALLOCATE_INVENTORY"}],"revealAfter":"COMPLETION"}';
-const route = `${API_PREFIX}${DIGITAL_ADMIN_ORDER_ROUTES.list}`;
+const route = `${API_PREFIX}/virtual-services/orders`;
 
 describe('digital administration order reads', () => {
   let api: ApiApp;
