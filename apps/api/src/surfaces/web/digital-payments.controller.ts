@@ -35,6 +35,13 @@ export class DigitalPaymentsController {
     return this.container.digitalPayments.payments(scope, actor, page);
   }
 
+  @Post(DIGITAL_PAYMENT_ROUTES.closeUncertain)
+  @HttpCode(200)
+  async closeUncertain(@Req() request: FastifyRequest, @Body() body: unknown) {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    return this.container.digitalCheckoutReview.close(scope, actor, body);
+  }
+
   @Get(DIGITAL_PAYMENT_ROUTES.receipts)
   async receipts(@Req() request: FastifyRequest, @Query() query: Record<string, unknown>) {
     const { scope, actor } = await authenticateAdmin(this.container, request);

@@ -646,6 +646,7 @@ import { DrizzleDigitalOrderStock } from './modules/commerce/digital-order-stock
 import { DigitalFulfillmentService } from './modules/commerce/digital-fulfillment/application/digital-fulfillment.service.js';
 import { DrizzleDigitalFulfillmentRepository } from './modules/commerce/digital-fulfillment/infrastructure/drizzle-digital-fulfillment.repository.js';
 import { DigitalOrderCancellationService } from './modules/commerce/payments/application/digital-order-cancellation.service.js';
+import { DigitalCheckoutReviewService } from './modules/commerce/payments/application/digital-checkout-review.service.js';
 import { DigitalStarsLifecycle } from './modules/commerce/payments/application/digital-stars-lifecycle.js';
 import { DrizzleDigitalStarsRepository } from './modules/commerce/payments/infrastructure/drizzle-digital-stars.repository.js';
 import { evaluateDigitalRoute } from './modules/commerce/payments/domain/digital-payment-routes.js';
@@ -1853,6 +1854,7 @@ export interface Container {
   readonly digitalPayments: DigitalPaymentsService;
   readonly digitalOrderConfirm: DigitalOrderConfirmService;
   readonly digitalOrderCancellation: DigitalOrderCancellationService;
+  readonly digitalCheckoutReview: DigitalCheckoutReviewService;
   readonly tetraPay: TetraPayService;
   /**
    * Money going back (Phase 5E).
@@ -4546,6 +4548,8 @@ export function createContainer(
     ids,
     clock,
     uow,
+    scopeActivity: tenants,
+    opsLog: opsLogWriter,
     enabled: digitalCheckoutEnabled,
     eligible: async (scope, channel, facts, tx, issuedAttempt) => {
       const settings = await eligibleDigitalStarsSettings(scope, channel, facts, tx, {
@@ -4606,6 +4610,17 @@ export function createContainer(
     openAttempt: (scope, order, tx) => digitalStars.open(scope, order, tx),
   });
 
+  const digitalCheckoutReview = new DigitalCheckoutReviewService({
+    stars: digitalStars,
+    idempotency,
+    uow,
+    guard,
+    audit,
+    opsLog: opsLogWriter,
+    sessions,
+    clock,
+    scopeActivity: tenants,
+  });
   const digitalOrderCancellation = new DigitalOrderCancellationService({
     stars: digitalStars,
     idempotency,
@@ -5663,6 +5678,7 @@ export function createContainer(
    * has to stop.
    */
   const paymentExpirySweep = new PaymentExpiryService({
+    digitalStars,
     panelSales: panelSalesGate,
     usernames: usernameLane,
     payments: paymentRepository,
@@ -11649,6 +11665,7 @@ export function createContainer(
     commandMenu,
     paymentGateways: paymentGatewayService,
     digitalPayments,
+    digitalCheckoutReview,
     digitalOrderConfirm,
     digitalOrderCancellation,
     tetraPay,

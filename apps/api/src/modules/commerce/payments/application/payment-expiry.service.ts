@@ -13,6 +13,10 @@ import type { PanelSalesGate } from '../../../platform/panels/application/panel-
 import type { ScopeActivityReader } from '../../../platform/system/application/record-ping.service.js';
 import type { OrderRepository } from '../../orders/application/ports.js';
 import type { OrderUsernameLane } from '../../provisioning/application/username-lane.js';
+import type {
+  DigitalCheckoutSweepReport,
+  DigitalStarsLifecycle,
+} from './digital-stars-lifecycle.js';
 import type { CustomerNotifier } from '../../messaging/application/customer-notifier.js';
 import type { PaymentRepository } from './ports.js';
 import type { GatewayExpiryCancels } from './gateway-provider-request.lane.js';
@@ -33,6 +37,8 @@ export interface PaymentExpiryReport {
   readonly orders: number;
   /** Username holds removed: the ones this pass expired, plus abandoned drafts. */
   readonly usernameHolds: number;
+  /** F-03. Present only when the digital half moved something. */
+  readonly digital?: DigitalCheckoutSweepReport;
 }
 
 export interface PaymentExpiryServiceDeps {
@@ -71,6 +77,8 @@ export interface PaymentExpiryServiceDeps {
    * lane sends it later. Absent (a test double, an older wiring): nothing is asked.
    */
   readonly gatewayCancels?: Pick<GatewayExpiryCancels, 'requestOnExpiry'>;
+  /** F-03: the digital Stars attempts, which the VPN-only statements here never see. */
+  readonly digitalStars?: Pick<DigitalStarsLifecycle, 'sweep'>;
 }
 
 /**
@@ -179,6 +187,15 @@ export class PaymentExpiryService {
    * A stopped tenant's rows simply wait; nothing about them decays.
    */
   async runOnce(scope: TenantContext): Promise<PaymentExpiryReport> {
+    const report = await this.expireVpn(scope);
+    // After it and in its own transactions: a failing digital attempt must not undo the VPN pass.
+    const digital = await this.deps.digitalStars?.sweep(scope, PAYMENT_EXPIRY_SWEEP_LIMIT);
+    return digital === undefined || digital.expired + digital.review === 0
+      ? report
+      : { ...report, digital };
+  }
+
+  private async expireVpn(scope: TenantContext): Promise<PaymentExpiryReport> {
     const now = this.deps.clock.now();
     const actor = this.actor();
 
