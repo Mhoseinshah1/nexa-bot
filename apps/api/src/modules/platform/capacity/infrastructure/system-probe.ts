@@ -35,11 +35,13 @@ export class ProcSystemProbe implements SystemProbe {
     let headroom = cgroupHeadroomBytes(
       await readOrNull(`${root}/memory.max`),
       await readOrNull(`${root}/memory.current`),
+      await readOrNull(`${root}/memory.stat`),
     );
     if (headroom === null) {
       headroom = cgroupHeadroomBytes(
         await readOrNull(`${root}/memory/memory.limit_in_bytes`),
         await readOrNull(`${root}/memory/memory.usage_in_bytes`),
+        await readOrNull(`${root}/memory/memory.stat`),
       );
     }
     return { hostAvailableBytes: host, containerHeadroomBytes: headroom };
