@@ -389,6 +389,9 @@ export function resolve(
           mayMessage={may('users.message.send')}
           mayViewMessages={may('users.message.view')}
           mayManualOrder={may('orders.manual.create')}
+          mayPreviewVpnAttachment={
+            may('users.view') && may('services.edit') && may('catalog.view') && may('panels.view')
+          }
           mayEditServices={may('services.edit')}
           mayViewAudit={may('audit.view')}
           mayViewNotes={may('users.notes.view')}

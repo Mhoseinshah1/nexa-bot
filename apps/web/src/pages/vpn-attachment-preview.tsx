@@ -1,0 +1,200 @@
+import { useState, type FormEvent } from 'react';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import {
+  customerVpnAttachmentPreviewRequestSchema,
+  type CustomerVpnAttachmentPreviewResponse,
+  type ProviderAccountStatus,
+} from '@nexa/contracts';
+import { fetchPanels, previewCustomerVpnAttachment } from '../api/client';
+import { formatNumber, formatTimestamp, formatTrafficGbText } from '../format';
+import { t, type WebKey } from '../i18n/web.fa';
+import { Banner, Button, ErrorRef, Field, Input, KV, Modal, Select, StateSwitch } from '../ui/kit';
+import { allActiveProducts } from './customer-360-sections';
+import { messageFor } from './settings';
+
+type Found = Extract<CustomerVpnAttachmentPreviewResponse, { outcome: 'FOUND' }>;
+const statusLabels: Record<ProviderAccountStatus, WebKey> = {
+  ACTIVE: 'web.c360_vpn_attach_active',
+  DISABLED: 'web.c360_vpn_attach_disabled',
+  EXPIRED: 'web.c360_vpn_attach_expired',
+  LIMITED: 'web.c360_vpn_attach_limited',
+  ON_HOLD: 'web.c360_vpn_attach_on_hold',
+};
+const differenceLabels: Record<Found['differences'][number], WebKey> = {
+  PANEL: 'web.c360_vpn_attach_panel_difference',
+  TRAFFIC: 'web.c360_vpn_attach_traffic_difference',
+  EXPIRY: 'web.c360_vpn_attach_expiry_difference',
+  DEVICE_LIMIT_UNVERIFIED: 'web.c360_vpn_attach_device_difference',
+};
+const outcomeLabels: Record<
+  Exclude<CustomerVpnAttachmentPreviewResponse['outcome'], 'FOUND'>,
+  WebKey
+> = {
+  NOT_FOUND: 'web.c360_vpn_attach_not_found',
+  UNAVAILABLE: 'web.c360_vpn_attach_unavailable',
+  UNSUPPORTED: 'web.c360_vpn_attach_unsupported',
+};
+
+async function activeLookupPanels() {
+  const panels: Awaited<ReturnType<typeof fetchPanels>>['panels'] = [];
+  let cursor: string | undefined;
+  for (;;) {
+    const page = await fetchPanels({ limit: 100, ...(cursor === undefined ? {} : { cursor }) });
+    panels.push(
+      ...page.panels.filter(
+        (panel) =>
+          panel.status === 'ACTIVE' &&
+          (panel.providerType === 'rickpanel' || panel.providerType === 'marzban'),
+      ),
+    );
+    if (page.nextCursor === null) return panels;
+    cursor = page.nextCursor;
+  }
+}
+
+export function VpnAttachmentPreviewModal({
+  customerId,
+  onClose,
+}: {
+  readonly customerId: string;
+  readonly onClose: () => void;
+}) {
+  const plans = useQuery({ queryKey: ['manual-order-products'], queryFn: allActiveProducts });
+  const panels = useQuery({
+    queryKey: ['vpn-attachment-preview-panels'],
+    queryFn: activeLookupPanels,
+  });
+  const [invalid, setInvalid] = useState(false);
+  const preview = useMutation({
+    mutationFn: (body: Parameters<typeof previewCustomerVpnAttachment>[1]) =>
+      previewCustomerVpnAttachment(customerId, body),
+  });
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (preview.isPending) return;
+    preview.reset();
+    const input = customerVpnAttachmentPreviewRequestSchema.safeParse(
+      Object.fromEntries(new FormData(event.currentTarget)),
+    );
+    setInvalid(!input.success);
+    if (input.success) preview.mutate(input.data);
+  }
+
+  return (
+    <Modal open onClose={onClose} title={t('web.c360_vpn_attachment_preview')}>
+      <form
+        className="form-grid"
+        onSubmit={submit}
+        onChange={() => {
+          preview.reset();
+          setInvalid(false);
+        }}
+      >
+        <StateSwitch query={plans}>
+          <Field label={t('web.c360_manual_order_product')} htmlFor="vpn-preview-plan">
+            <Select id="vpn-preview-plan" name="productId" required disabled={preview.isPending}>
+              <option value="">{t('web.c360_manual_order_pick')}</option>
+              {plans.data?.products.map((plan) => (
+                <option key={plan.id} value={plan.id}>
+                  {plan.title}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        </StateSwitch>
+        <StateSwitch query={panels}>
+          <Field label={t('web.c360_vpn_attach_panel')} htmlFor="vpn-preview-panel">
+            <Select id="vpn-preview-panel" name="panelId" required disabled={preview.isPending}>
+              <option value="">{t('web.c360_vpn_attach_select_panel')}</option>
+              {panels.data?.map((panel) => (
+                <option key={panel.id} value={panel.id}>
+                  {panel.name}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        </StateSwitch>
+        <Field label={t('web.c360_manual_order_username')} htmlFor="vpn-preview-username">
+          <Input
+            id="vpn-preview-username"
+            name="username"
+            dir="ltr"
+            autoComplete="off"
+            maxLength={128}
+            required
+            disabled={preview.isPending}
+          />
+        </Field>
+        <Button
+          type="submit"
+          variant="primary"
+          disabled={preview.isPending || !plans.data?.products.length || !panels.data?.length}
+        >
+          {t('web.c360_vpn_attach_lookup')}
+        </Button>
+      </form>
+      {invalid && (
+        <Banner tone="warn" role="alert">
+          {t('web.c360_vpn_attach_invalid')}
+        </Banner>
+      )}
+      {preview.isError && (
+        <Banner tone="danger">
+          {messageFor(preview.error)} <ErrorRef error={preview.error} />
+        </Banner>
+      )}
+      {preview.data?.outcome === 'FOUND' && <VpnPreviewResult result={preview.data} />}
+      {preview.data !== undefined && preview.data.outcome !== 'FOUND' && (
+        <Banner tone="warn" role="status">
+          {t(outcomeLabels[preview.data.outcome])}
+        </Banner>
+      )}
+    </Modal>
+  );
+}
+
+function VpnPreviewResult({ result }: { readonly result: Found }) {
+  const unknown = t('web.c360_vpn_attach_unknown');
+  const unlimited = t('web.c360_vpn_attach_unlimited');
+  const traffic = (value: string | null, known: boolean) =>
+    !known ? unknown : value === null ? unlimited : formatTrafficGbText(BigInt(value));
+  return (
+    <>
+      <KV
+        items={[
+          [t('web.status'), result.status === null ? unknown : t(statusLabels[result.status])],
+          [t('web.c360_vpn_attach_used'), traffic(result.usedBytes, true)],
+          [t('web.c360_vpn_attach_total'), traffic(result.totalBytes, result.trafficKnown)],
+          [t('web.c360_vpn_attach_remaining'), traffic(result.remainingBytes, result.trafficKnown)],
+          [
+            t('web.c360_vpn_attach_expiry'),
+            !result.expiryKnown
+              ? unknown
+              : result.expiresAt === null
+                ? unlimited
+                : formatTimestamp(result.expiresAt),
+          ],
+          [
+            t('web.c360_vpn_attach_plan_traffic'),
+            traffic(result.planTrafficBytes === '0' ? null : result.planTrafficBytes, true),
+          ],
+          [
+            t('web.c360_vpn_attach_plan_days'),
+            result.planDurationDays === 0 ? unlimited : formatNumber(result.planDurationDays),
+          ],
+          [t('web.c360_vpn_attach_observed'), formatTimestamp(result.observedAt)],
+        ]}
+      />
+      {result.differences.length > 0 && (
+        <Banner tone="warn">
+          <ul>
+            {result.differences.map((difference) => (
+              <li key={difference}>{t(differenceLabels[difference])}</li>
+            ))}
+          </ul>
+        </Banner>
+      )}
+    </>
+  );
+}

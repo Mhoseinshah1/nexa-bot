@@ -6,7 +6,7 @@ import {
   TOGGLE_REFUSAL_LABELS,
   parsePersonalDiscountPercent,
 } from '../../apps/web/src/pages/customer-360-sections';
-import { customer, product, renderPage, stubApi } from './harness';
+import { customer, panel, product, renderPage, stubApi } from './harness';
 import { openC360Tab } from './c360-helpers';
 import { t, type WebKey } from '../../apps/web/src/i18n/web.fa';
 
@@ -704,6 +704,77 @@ describe('Customer 360 — the customer page', () => {
     renderPage(<UserDetailPage id={ID} {...OFF} mayViewAudit denied={false} />);
     await openC360Tab('timeline');
     expect(await screen.findByText('owner — تأخیر در تسویه')).toBeTruthy();
+  });
+
+  it('runs the VPN preview for the chosen plan and panel through an explicit customer action', async () => {
+    const planId = '019220ab-cdef-7012-8345-6789abcdef01';
+    const panelId = '019220ab-cdef-7012-8345-6789abcdef02';
+    const path = `/users/${ID}/services/attach-preview`;
+    const api = stubApi(
+      routes([
+        {
+          url: '/products',
+          body: { products: [product({ id: planId, title: 'Synthetic Plan' })], nextCursor: null },
+        },
+        {
+          url: '/panels',
+          body: {
+            panels: [panel({ id: panelId, providerType: 'rickpanel', name: 'Synthetic Panel' })],
+            nextCursor: null,
+          },
+        },
+        {
+          url: path,
+          body: {
+            outcome: 'FOUND',
+            status: 'ACTIVE',
+            observedAt: '2026-01-01T00:00:00.000Z',
+            usedBytes: '1',
+            totalBytes: '5',
+            remainingBytes: '4',
+            trafficKnown: true,
+            expiresAt: null,
+            expiryKnown: true,
+            planTrafficBytes: '10',
+            planDurationDays: 30,
+            differences: ['TRAFFIC', 'EXPIRY'],
+          },
+        },
+      ]),
+    );
+    const { unmount } = renderPage(<UserDetailPage id={ID} {...OFF} denied={false} />);
+    await screen.findByRole('tablist');
+    expect(screen.queryByRole('button', { name: t('web.c360_vpn_attachment_preview') })).toBeNull();
+    expect(api.calls.some((call) => call.url.includes('/panels'))).toBe(false);
+    unmount();
+
+    renderPage(<UserDetailPage id={ID} {...OFF} mayPreviewVpnAttachment denied={false} />);
+    fireEvent.click(
+      await screen.findByRole('button', { name: t('web.c360_vpn_attachment_preview') }),
+    );
+    const dialog = within(screen.getByRole('dialog'));
+    await dialog.findByRole('option', { name: 'Synthetic Plan' });
+    await dialog.findByRole('option', { name: 'Synthetic Panel' });
+    fireEvent.change(dialog.getByLabelText(t('web.c360_manual_order_product')), {
+      target: { value: planId },
+    });
+    fireEvent.change(dialog.getByLabelText(t('web.c360_vpn_attach_panel')), {
+      target: { value: panelId },
+    });
+    fireEvent.change(dialog.getByLabelText(t('web.c360_manual_order_username')), {
+      target: { value: 'synthetic01' },
+    });
+    expect(api.calls.some((call) => call.method === 'POST')).toBe(false);
+    fireEvent.click(dialog.getByRole('button', { name: t('web.c360_vpn_attach_lookup') }));
+    expect(
+      await dialog.findByText(t('web.c360_vpn_attach_traffic_difference')),
+    ).toBeInTheDocument();
+    expect(api.calls.filter((call) => call.method === 'POST')).toEqual([
+      expect.objectContaining({
+        url: expect.stringContaining(path),
+        body: { productId: planId, panelId, username: 'synthetic01' },
+      }),
+    ]);
   });
 
   it('offers a manual order only with the wallet-debit key too, and lists every product page', async () => {
