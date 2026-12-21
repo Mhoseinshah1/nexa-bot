@@ -125,7 +125,12 @@ describe('existing VPN attachment preview', () => {
         accountStatus: 'ACTIVE',
         usage: { usedBytes: 20n, totalBytes: 100n },
       });
-      expect(send.mock.calls.map(([request]) => [request.method, request.path])).toEqual([
+      expect(
+        send.mock.calls.map(([request]) => [
+          request.method,
+          '/' + request.path.replace(/^\//u, ''),
+        ]),
+      ).toEqual([
         ['POST', '/api/admin/token'],
         ['GET', '/api/user/Synthetic01'],
       ]);
