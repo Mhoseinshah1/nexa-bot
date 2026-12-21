@@ -529,6 +529,7 @@ import { LegacyTrialEligibilityService } from './modules/commerce/trials/applica
 import { DrizzleLegacyTrialEligibilityRepository } from './modules/commerce/trials/infrastructure/drizzle-legacy-trial-eligibility.repository.js';
 import { DrizzleLegacyProductShapeRepository } from './modules/commerce/catalog/infrastructure/drizzle-legacy-product-shape.repository.js';
 import { DigitalCatalogService } from './modules/commerce/digital-catalog/application/digital-catalog.service.js';
+import { digitalTelegramOffer } from './modules/commerce/digital-catalog/application/digital-telegram-checkout.js';
 import { DrizzleDigitalCatalogRepository } from './modules/commerce/digital-catalog/infrastructure/drizzle-digital-catalog.repository.js';
 import { DrizzleDigitalTelegramReader } from './modules/commerce/digital-catalog/infrastructure/drizzle-digital-telegram-reader.js';
 import { ProductCategoryService } from './modules/commerce/catalog/application/product-category.service.js';
@@ -636,7 +637,10 @@ import {
   type SalesChannel,
   type UserId,
 } from '@nexa/contracts';
-import { DigitalOrderConfirmService } from './modules/commerce/digital-orders/application/digital-order-confirm.service.js';
+import {
+  DigitalOrderConfirmService,
+  type DigitalOrderConfirmDeps,
+} from './modules/commerce/digital-orders/application/digital-order-confirm.service.js';
 import { DrizzleDigitalOrderConfirmRepository } from './modules/commerce/digital-orders/infrastructure/drizzle-digital-order-confirm.repository.js';
 import { DrizzleDigitalOrderStock } from './modules/commerce/digital-order-stock/stock.repository.js';
 import { DigitalFulfillmentService } from './modules/commerce/digital-fulfillment/application/digital-fulfillment.service.js';
@@ -4527,8 +4531,27 @@ export function createContainer(
       (await eligibleDigitalStarsSettings(scope, channel, facts, tx, { issuedAttempt: true })) !==
       null,
   });
+  const digitalOrderConfirmRepository = new DrizzleDigitalOrderConfirmRepository();
+  const digitalStarsEligible: DigitalOrderConfirmDeps['starsEligible'] = async (
+    scope,
+    channel,
+    facts,
+    tx,
+  ) => {
+    const settings = await eligibleDigitalStarsSettings(scope, channel, facts, tx);
+    if (settings === null) return false;
+    return (
+      settings.rolloutAudience !== 'AUTHORIZED_ADMINS' ||
+      (await isAuthorizedGatewayPilotAdmin(
+        scope,
+        facts.customerId,
+        DIGITAL_PAYMENT_SETTINGS_EDIT_PERMISSION,
+        tx,
+      ))
+    );
+  };
   const digitalOrderConfirm = new DigitalOrderConfirmService({
-    repository: new DrizzleDigitalOrderConfirmRepository(),
+    repository: digitalOrderConfirmRepository,
     wallet: walletRepository,
     uow,
     clock,
@@ -4553,19 +4576,7 @@ export function createContainer(
       return { minutes: setting.value, marginMs: TELEGRAM_STARS_PRE_CHECKOUT_MARGIN_MS };
     },
     reserve: (scope, claim, tx) => digitalStock.reserve(scope, claim, tx),
-    starsEligible: async (scope, channel, facts, tx) => {
-      const settings = await eligibleDigitalStarsSettings(scope, channel, facts, tx);
-      if (settings === null) return false;
-      return (
-        settings.rolloutAudience !== 'AUTHORIZED_ADMINS' ||
-        (await isAuthorizedGatewayPilotAdmin(
-          scope,
-          facts.customerId,
-          DIGITAL_PAYMENT_SETTINGS_EDIT_PERMISSION,
-          tx,
-        ))
-      );
-    },
+    starsEligible: digitalStarsEligible,
     openAttempt: (scope, order, tx) => digitalStars.open(scope, order, tx),
   });
 
@@ -11452,6 +11463,53 @@ export function createContainer(
       digitalTelegramReader: new DrizzleDigitalTelegramReader(database.db, (scope) =>
         featureFlagResolver.isEnabled(scope, VIRTUAL_SERVICES_FLAG.key),
       ),
+      digitalTelegramCheckout: {
+        offer: (scope, customerId, variantId, quantity) =>
+          uow.run(scope, async (tx) => {
+            const { botInstanceId } = scope;
+            if (
+              botInstanceId === null ||
+              !(await tenants.scopeIsActive(scope, tx)) ||
+              !(await digitalCheckoutEnabled(scope, tx))
+            )
+              return null;
+            const buyer = await digitalOrderConfirmRepository.buyer(
+              scope,
+              customerId,
+              botInstanceId,
+              tx,
+            );
+            if (buyer === null) return null;
+            const selection = await digitalOrderConfirmRepository.variant(scope, variantId, tx);
+            if (selection === null) return null;
+            const { variant } = selection;
+            const fields =
+              variant.form === null
+                ? []
+                : await digitalOrderConfirmRepository.form(scope, variant.form, tx);
+            if (fields === null) return null;
+            const now = clock.now();
+            const offer = digitalTelegramOffer(variant, fields, now, quantity);
+            if (offer === null) return null;
+            const eligible = await digitalStarsEligible(
+              scope,
+              'TELEGRAM_BOT',
+              {
+                customerId: customerId as UserId,
+                amount: offer.total,
+                accountAgeDays: Math.max(
+                  0,
+                  Math.floor((now.getTime() - buyer.firstSeenAt.getTime()) / 86_400_000),
+                ),
+                confirmedPayments: buyer.confirmedPayments,
+              },
+              tx,
+            );
+            return eligible ? offer : null;
+          }),
+        confirm: (scope, actor, customerId, input) =>
+          digitalOrderConfirm.confirm(scope, actor, customerId, input),
+      },
       digitalBrowseText: (scope, key) => templateResolver.render(scope, key, {}),
       luckyWheel,
       luckyWheelCopy: (scope) => ({

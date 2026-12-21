@@ -1,4 +1,6 @@
 import type { DigitalTelegramReader } from '../../../modules/commerce/digital-catalog/application/digital-telegram-reader.js';
+import type { DigitalTelegramOffer } from '../../../modules/commerce/digital-catalog/application/digital-telegram-checkout.js';
+import type { DigitalOrderConfirmService } from '../../../modules/commerce/digital-orders/application/digital-order-confirm.service.js';
 import type { WheelCopy } from '../../../modules/commerce/lucky-wheel/application/ports.js';
 import type { LuckyWheelService } from '../../../modules/commerce/lucky-wheel/application/lucky-wheel.service.js';
 // The ports the bot runtime is built from.
@@ -566,6 +568,15 @@ export interface BotRuntimeDeps {
    */
   readonly telegramAdmins?: TelegramAdminPort;
   readonly digitalTelegramReader?: DigitalTelegramReader;
+  readonly digitalTelegramCheckout?: {
+    readonly offer: (
+      scope: TenantContext,
+      customerId: string,
+      variantId: string,
+      quantity: number | null,
+    ) => Promise<DigitalTelegramOffer | null>;
+    readonly confirm: DigitalOrderConfirmService['confirm'];
+  };
   readonly digitalBrowseText?: (scope: TenantContext, key: TemplateKey) => Promise<string>;
   readonly luckyWheel?: LuckyWheelService;
   readonly luckyWheelCopy?: (scope: TenantContext) => WheelCopy;

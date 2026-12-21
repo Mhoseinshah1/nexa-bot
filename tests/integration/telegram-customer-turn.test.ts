@@ -18,6 +18,9 @@ import type { ApiApp } from '../../apps/api/src/bootstrap';
 import { createDatabase } from '../../apps/api/src/infrastructure/persistence/database';
 import {
   dpCategories,
+  dpActivationRecords,
+  dpInputSchemas,
+  dpInventoryItems,
   dpOrderLines,
   dpProducts,
   dpVariants,
@@ -517,6 +520,203 @@ describe('the customer Telegram turn', () => {
     } finally {
       await appDatabase.close();
     }
+  });
+
+  it('creates one fixed-Stars digital attempt only after the customer accepts the in-chat preview', async () => {
+    const admin = await createAdmin(api.container, tenantA, {
+      username: 'virtual-checkout-owner',
+      roleKeys: ['owner'],
+    });
+    const actor = adminActorFor(admin);
+    await start();
+    const customer = await customerIdOf('5551234567');
+    const [categoryId, productId, variantId, formId, stockId] = [
+      randomUUID(),
+      randomUUID(),
+      randomUUID(),
+      randomUUID(),
+      randomUUID(),
+    ];
+    const tenantId = tenantA.tenantId;
+    const createdAt = new Date();
+    const title = 'خرید دیجیتال آزمایشی';
+    const plan = {
+      strategy: 'INVENTORY',
+      revealAfter: 'ALLOCATION',
+      steps: [{ kind: 'ALLOCATE_INVENTORY' }],
+    };
+    const stock = api.container.cipher.encrypt('synthetic-checkout-stock', {
+      tenantId,
+      entityId: stockId,
+      purpose: 'digital_inventory.code',
+    });
+    const { db } = api.container.database;
+    await db.transaction(async (tx) => {
+      await tx.insert(dpCategories).values({ tenantId, id: categoryId, titleFa: title, createdAt });
+      await tx.insert(dpProducts).values({
+        tenantId,
+        id: productId,
+        categoryId,
+        titleFa: title,
+        createdAt,
+      });
+      await tx.insert(dpInputSchemas).values({
+        tenantId,
+        id: formId,
+        version: 1,
+        createdAt,
+        fields: [
+          {
+            key: 'accept',
+            titleFa: 'دریافت آزمایشی',
+            titleEn: null,
+            helpFa: null,
+            helpEn: null,
+            kind: 'ACKNOWLEDGMENT',
+            classification: 'PUBLIC_IDENTIFIER',
+            required: true,
+            requiresWhen: null,
+            options: [],
+            playerId: null,
+          },
+        ],
+      });
+      await tx.insert(dpVariants).values({
+        tenantId,
+        id: variantId,
+        productId,
+        titleFa: title,
+        priceAmount: 1000n,
+        currency: 'IRT',
+        fixedStars: 5n,
+        fulfillmentPlan: plan,
+        stockSource: 'INVENTORY',
+        status: 'PUBLISHED',
+        publishable: true,
+        formId,
+        formVersion: 1,
+        policy: { termsFa: 'شرایط خرید آزمایشی', warrantyDays: null },
+        availability: { startsAt: null, endsAt: null },
+        purchaseLimits: { perCustomer: null },
+        createdAt,
+      });
+      await tx.insert(dpActivationRecords).values({
+        tenantId,
+        variantId,
+        revision: 1,
+        adminId: admin.id,
+        activatedAt: createdAt,
+      });
+      await tx.insert(dpInventoryItems).values({
+        tenantId,
+        id: stockId,
+        variantId,
+        codeCiphertext: stock.ciphertext,
+        codeKeyId: stock.keyId,
+        createdAt,
+      });
+    });
+    await api.container.digitalPayments.configure(tenantA, actor, {
+      provider: 'TELEGRAM_STARS',
+      idempotencyKey: randomUUID(),
+      settings: {
+        enabled: true,
+        minAmountMinor: '0',
+        maxAmountMinor: '0',
+        boundsCurrency: 'IRT',
+        customerFeeBps: 0,
+        sortOrder: 0,
+        pendingLifetimeMinutes: 15,
+        receiptRequired: false,
+        activateAfterPayments: 0,
+        deactivateAfterPayments: 0,
+        activateAfterAccountDays: 0,
+      },
+    });
+
+    const tap = async (data: string) => {
+      const id = (updateId += 1);
+      sent = [];
+      const result = await inject({
+        method: 'POST',
+        url: `/telegram/webhook/${BOT_A}`,
+        headers: { [TELEGRAM_SECRET_TOKEN_HEADER]: WEBHOOK_SECRET },
+        payload: {
+          update_id: id,
+          callback_query: {
+            id: `virtual-checkout-${id}`,
+            chat_instance: 'ci',
+            from: { id: 5551234567, is_bot: false, first_name: 'Ali' },
+            message: { message_id: 11, date: 0, chat: { id: 4242, type: 'private' }, text: title },
+            data,
+          },
+        },
+      });
+      expect(result.statusCode).toBe(201);
+      const body = sent.find(({ url }) => url.endsWith('/editMessageText'))?.body;
+      expect(body).toBeDefined();
+      return body;
+    };
+    const action = (
+      body: Record<string, unknown> | undefined,
+      match: (data: string) => boolean,
+    ) => {
+      const markup = body?.['reply_markup'] as
+        { inline_keyboard: { callback_data: string }[][] } | undefined;
+      const button = markup?.inline_keyboard
+        .flat()
+        .find(({ callback_data }) => match(callback_data));
+      if (button === undefined) throw new Error('Missing synthetic checkout button');
+      return button.callback_data;
+    };
+    async function setCheckout(enabled: boolean) {
+      const current = await api.container.featureFlagResolver.resolve(tenantA, 'virtual_services');
+      await api.container.featureFlags.set(tenantA, actor, {
+        key: 'virtual_services',
+        enabled,
+        expectedVersion: current.version,
+        reason: 'Synthetic checkout fixture',
+        idempotencyKey: randomUUID(),
+      });
+    }
+    const flag = await api.container.featureFlagResolver.resolve(tenantA, 'virtual_services');
+    expect(flag.enabled).toBe(false);
+    const detail = `d9:i:${variantId}:1`;
+    expect((await tap(detail))?.['text']).toBe(customerText(CATALOGUE_FA['bot.virtual.closed']));
+    await setCheckout(true);
+    sent = [];
+    await start({ text: '/virtual_catalog' });
+    const catalog = sent.find(({ url }) => url.endsWith('/sendMessage'))?.body;
+    const products = await tap(action(catalog, (data) => data === `d9:c:${categoryId}`));
+    const variants = await tap(action(products, (data) => data === `d9:v:${productId}`));
+    const variant = await tap(action(variants, (data) => data === detail));
+    const form = await tap(action(variant, (data) => data.startsWith('d9:b:')));
+    const preview = await tap(action(form, (data) => data.endsWith(':ack')));
+    expect(preview?.['text']).toContain('شرایط خرید آزمایشی');
+    const orderCount = () =>
+      db.execute(sql`
+      select id from orders where tenant_id = ${tenantId} and customer_id = ${customer}
+      and business_domain = 'DIGITAL'
+    `);
+    expect((await orderCount()).rows).toHaveLength(0);
+    const confirm = action(preview, (data) => data.endsWith(':buy'));
+    await setCheckout(false);
+    expect((await tap(confirm))?.['text']).toBe(
+      customerText(CATALOGUE_FA['bot.virtual.checkout_unavailable']),
+    );
+    expect((await orderCount()).rows).toHaveLength(0);
+    await setCheckout(true);
+    expect((await tap(confirm))?.['text']).toContain('سفارش ثبت شد');
+    expect((await tap(confirm))?.['text']).toContain('سفارش ثبت شد');
+    expect((await orderCount()).rows).toHaveLength(1);
+    const attempt = await db.execute(sql`
+      select invoice.provider, invoice.sent_amount::text
+      from gateway_invoices invoice
+      join payments payment on payment.tenant_id = invoice.tenant_id and payment.id = invoice.payment_id
+      where payment.tenant_id = ${tenantId} and payment.customer_id = ${customer}
+      and payment.business_domain = 'DIGITAL'
+    `);
+    expect(attempt.rows).toEqual([{ provider: 'TELEGRAM_STARS', sent_amount: '5' }]);
   });
 
   it('draws the tenant’s own main menu — order, switches, flags, labels — and routes a renamed button (R1)', async () => {

@@ -2,10 +2,14 @@ import { z } from 'zod';
 import { decodeIdPair, encodeIdPair } from './callbacks.js';
 
 export const DIGITAL_BROWSE_PREFIX = 'd9:';
+export type DigitalCheckoutTarget =
+  | { kind: 'checkout-start'; id: string; revision: number }
+  | { kind: 'checkout-turn'; token: string; revision: number; action: string };
 export type DigitalBrowseTarget =
   | { kind: 'categories' | 'products' | 'variants'; parent: string | null; after: string | null }
   | { kind: 'orders'; after: string | null }
-  | { kind: 'variant' | 'order'; id: string; revision: number };
+  | { kind: 'variant' | 'order'; id: string; revision: number }
+  | DigitalCheckoutTarget;
 
 const uuid = z.uuid();
 const listKinds = { c: 'categories', p: 'products', v: 'variants' } as const;
@@ -30,15 +34,33 @@ export function browseOrders(after: string | null = null): string {
   return `${DIGITAL_BROWSE_PREFIX}h:${after ?? ''}`;
 }
 
-export function browseRecord(kind: 'i' | 'o', id: string, revision: number): string {
+export function browseRecord(kind: 'i' | 'o' | 'b', id: string, revision: number): string {
   return `${DIGITAL_BROWSE_PREFIX}${kind}:${id}:${String(revision)}`;
+}
+
+export function checkoutTurn(token: string, revision: number, action: string): string {
+  return `${DIGITAL_BROWSE_PREFIX}x:${token}:${String(revision)}:${action}`;
 }
 
 export function parseDigitalBrowse(data: string): DigitalBrowseTarget | null {
   if (!data.startsWith(DIGITAL_BROWSE_PREFIX) || Buffer.byteLength(data) > 64) return null;
   const [kind, part, revision, ...extra] = data.slice(DIGITAL_BROWSE_PREFIX.length).split(':');
-  if (part === undefined || extra.length !== 0) return null;
-  if (kind === 'i' || kind === 'o') {
+  if (part === undefined) return null;
+  if (kind === 'x') {
+    const [action] = extra;
+    if (
+      !/^[A-Za-z0-9_-]{16}$/u.test(part) ||
+      revision === undefined ||
+      !/^[1-9]\d{0,7}$/u.test(revision) ||
+      extra.length !== 1 ||
+      action === undefined ||
+      !/^(?:up|down|up10|down10|buy|skip|ack|opt\d{1,2})$/u.test(action)
+    )
+      return null;
+    return { kind: 'checkout-turn', token: part, revision: Number(revision), action };
+  }
+  if (extra.length !== 0) return null;
+  if (kind === 'i' || kind === 'o' || kind === 'b') {
     if (
       !uuid.safeParse(part).success ||
       revision === undefined ||
@@ -46,8 +68,9 @@ export function parseDigitalBrowse(data: string): DigitalBrowseTarget | null {
     )
       return null;
     const value = Number(revision);
-    if (!Number.isSafeInteger(value) || (kind === 'i' && value > 2147483647)) return null;
-    return { kind: kind === 'i' ? 'variant' : 'order', id: part, revision: value };
+    if (!Number.isSafeInteger(value) || (kind !== 'o' && value > 2147483647)) return null;
+    const record = kind === 'b' ? 'checkout-start' : kind === 'i' ? 'variant' : 'order';
+    return { kind: record, id: part, revision: value };
   }
   if (revision !== undefined) return null;
   if (kind === 'h')
