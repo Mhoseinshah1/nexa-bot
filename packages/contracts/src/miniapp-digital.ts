@@ -1,9 +1,11 @@
 import { z } from 'zod';
 import { orderStateSchema } from './commerce.js';
+import { digitalFormFieldsSchema } from './digital-catalog.js';
 import { moneySchema } from './money.js';
 
 export const MINIAPP_DIGITAL_ROUTES = {
   catalog: '/digital-catalog',
+  checkoutPreview: '/digital-catalog/variants/:variantId/checkout-preview',
   orders: '/digital-orders',
   order: '/digital-orders/:orderId',
 } as const;
@@ -48,6 +50,34 @@ export const miniAppDigitalOrderSchema = orderSummary.extend({
   allocations: z.array(z.uuid()),
   nextAllocation: z.uuid().nullable(),
 });
+
+const positiveQuantity = z.number().int().min(1).max(100_000);
+export const miniAppDigitalVariantIdSchema = z.strictObject({ variantId: z.uuid() });
+export const miniAppDigitalCheckoutPreviewSchema = z.strictObject({
+  variantId: z.uuid(),
+  product: z.string(),
+  variant: z.string(),
+  expectedRevision: z.number().int().positive(),
+  minQuantity: positiveQuantity,
+  maxQuantity: positiveQuantity,
+  unitPrice: moneySchema,
+  fixedStarsPerUnit: z
+    .string()
+    .regex(/^[1-9]\d*$/u)
+    .nullable(),
+  terms: z.strictObject({
+    text: z.string().min(1).max(3000),
+    hash: z.string().regex(/^[a-f0-9]{64}$/u),
+  }),
+  form: z
+    .strictObject({
+      id: z.uuid(),
+      version: z.number().int().positive(),
+      fields: digitalFormFieldsSchema,
+    })
+    .nullable(),
+});
+export type MiniAppDigitalCheckoutPreview = z.infer<typeof miniAppDigitalCheckoutPreviewSchema>;
 
 export type MiniAppDigitalCatalogQuery = z.infer<typeof miniAppDigitalCatalogQuerySchema>;
 export type MiniAppDigitalCatalog = z.infer<typeof miniAppDigitalCatalogSchema>;
