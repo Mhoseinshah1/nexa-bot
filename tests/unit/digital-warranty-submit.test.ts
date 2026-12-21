@@ -33,7 +33,7 @@ const actor: ActorContext = {
   surface: 'MINI_APP',
   correlationId: 'synthetic-request' as CorrelationId,
 };
-const lineId = '01900000-0000-7000-8000-000000000004';
+const lineId = '01900000-0000-7000-8000-00000000a004';
 const otherLineId = '01900000-0000-7000-8000-000000000005';
 const orderId = '01900000-0000-7000-8000-000000000006';
 const claimId = '01900000-0000-7000-8000-000000000007';
@@ -204,7 +204,9 @@ describe('digital warranty claim submission', () => {
     const f = fixture();
     const first = await f.service.submit(scope, actor, customer, request);
     f.now.mockReturnValue(new Date('2026-12-24T00:00:00Z'));
-    await expect(f.service.submit(scope, actor, customer, request)).resolves.toEqual(first);
+    await expect(
+      f.service.submit(scope, actor, customer, { ...request, lineId: lineId.toUpperCase() }),
+    ).resolves.toEqual(first);
     expect(f.claims).toHaveLength(1);
     expect(f.auditRows).toHaveLength(1);
     expect(f.events).toHaveLength(1);
