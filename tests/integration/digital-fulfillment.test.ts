@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { TenantContext, UserId } from '@nexa/contracts';
+import { miniAppDigitalOrderSupportSchema, type TenantContext, type UserId } from '@nexa/contracts';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { DigitalFulfillmentService } from '../../apps/api/src/modules/commerce/digital-fulfillment/application/digital-fulfillment.service';
@@ -129,7 +129,8 @@ describe('paid digital fulfillment', () => {
       },
     );
     const customer = fixture.customerId as UserId;
-    expect(await support.forOrder(fixture.scope, customer, ` #${code.toLowerCase()} `)).toEqual({
+    const response = await support.forOrder(fixture.scope, customer, ` #${code.toLowerCase()} `);
+    expect(miniAppDigitalOrderSupportSchema.parse(response)).toEqual({
       businessDomain: 'DIGITAL',
       mode: 'HUMAN_HANDOFF_ONLY',
       orderCode: code,

@@ -1,23 +1,11 @@
 import {
   publicCodeFromSearch,
-  type OrderState,
-  type PaymentState,
-  type RefundState,
+  type DigitalSupportOrderFacts,
+  type MiniAppDigitalOrderSupport,
   type TenantContext,
   type UserId,
 } from '@nexa/contracts';
 import { supportUrlFor } from './support-screen.reader.js';
-
-export interface DigitalSupportOrderFacts {
-  readonly productTitle: string;
-  readonly variantTitle: string;
-  readonly region: string | null;
-  readonly quantity: number;
-  readonly orderState: OrderState;
-  readonly paymentStates: readonly PaymentState[];
-  readonly fulfillmentState: 'DELIVERED' | 'REFUND_REQUESTED' | null;
-  readonly refundStates: readonly RefundState[];
-}
 
 export interface DigitalSupportOrderReader {
   ownOrderByCode(
@@ -33,7 +21,11 @@ export class DigitalSupportService {
     private readonly supportAccounts: (scope: TenantContext) => Promise<readonly string[]>,
   ) {}
 
-  async forOrder(scope: TenantContext, customerId: UserId, orderCode: string) {
+  async forOrder(
+    scope: TenantContext,
+    customerId: UserId,
+    orderCode: string,
+  ): Promise<MiniAppDigitalOrderSupport | null> {
     if (scope.botInstanceId === null || orderCode.length > 32) return null;
     const code = publicCodeFromSearch(orderCode);
     if (code === null) return null;
@@ -45,6 +37,6 @@ export class DigitalSupportService {
       orderCode: code,
       order,
       supportUrl: supportUrlFor(await this.supportAccounts(scope)),
-    } as const;
+    };
   }
 }

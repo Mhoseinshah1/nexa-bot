@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MINIAPP_FA } from '../../apps/miniapp/src/i18n/miniapp.fa';
 import { MiniAppApi } from '../../apps/miniapp/src/api';
 import { applyTheme, type TelegramWebApp } from '../../apps/miniapp/src/telegram';
+import { DigitalOrderSupportPanel } from '../../apps/miniapp/src/screens/digital-order-support';
 import { Support } from '../../apps/miniapp/src/screens/support';
 import { NewTicket, Ticket } from '../../apps/miniapp/src/screens/ticket';
 import { Apps } from '../../apps/miniapp/src/screens/apps';
@@ -104,6 +105,90 @@ const ticket = (overrides: Record<string, unknown> = {}) => ({
 
 describe('Support', () => {
   const categories = { body: { items: [{ id: 'c1', title: 'اتصال' }] } };
+
+  const digitalSupport = {
+    businessDomain: 'DIGITAL',
+    mode: 'HUMAN_HANDOFF_ONLY',
+    orderCode: 'ABCD2345',
+    order: {
+      productTitle: 'کارت هدیه آزمایشی',
+      variantTitle: 'اعتبار ۲۰',
+      region: 'آلمان',
+      quantity: 1,
+      orderState: 'PAID',
+      paymentStates: ['CONFIRMED'],
+      fulfillmentState: 'DELIVERED',
+      refundStates: ['REQUESTED'],
+    },
+    supportUrl: 'https://t.me/support_nx',
+  };
+
+  it('looks up an order from the Support tab using the customer session and shows the human contact', async () => {
+    sessionStorage.setItem(`nexa.miniapp.session.${BOT}`, 'synthetic-session');
+    mountApi();
+    routes['GET /ticket-categories'] = () => categories;
+    routes['GET /tickets'] = () => ({ body: { items: [] } });
+    routes['GET /digital-orders/ABCD2345/support'] = () => ({ body: digitalSupport });
+    const open = vi.spyOn(window, 'open').mockImplementation(() => null);
+    render(<Support />);
+
+    expect(
+      await screen.findByRole('button', { name: fa('miniapp.support_new_ticket') }),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole('tab', { name: fa('miniapp.support_tab_digital') }));
+    expect(screen.queryByRole('button', { name: fa('miniapp.support_new_ticket') })).toBeNull();
+    const input = screen.getByRole('textbox', { name: fa('miniapp.digital_support_code') });
+    const lookup = screen.getByRole('button', { name: fa('miniapp.digital_support_lookup') });
+    fireEvent.change(input, { target: { value: 'not an order' } });
+    fireEvent.click(lookup);
+    expect(screen.getByRole('alert').textContent).toBe(fa('miniapp.digital_support_invalid_code'));
+    expect(calls.some(({ key }) => key.includes('/digital-orders/'))).toBe(false);
+
+    fireEvent.change(input, { target: { value: ' #abcd2345 ' } });
+    fireEvent.click(lookup);
+    expect(await screen.findByText('کارت هدیه آزمایشی')).toBeTruthy();
+    expect(screen.getByText('ABCD2345')).toBeTruthy();
+    expect(screen.getByText(fa('miniapp.digital_support_delivered'))).toBeTruthy();
+    expect(calls).toContainEqual({
+      key: 'GET /digital-orders/ABCD2345/support',
+      body: undefined,
+      headers: { authorization: 'Bearer synthetic-session' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: fa('miniapp.support_contact') }));
+    expect(open).toHaveBeenCalledWith('https://t.me/support_nx', '_blank', 'noopener');
+
+    routes['GET /digital-orders/ABCD2345/support'] = () => ({
+      body: {
+        ...digitalSupport,
+        order: { ...digitalSupport.order, fulfillmentState: 'REFUND_REQUESTED' },
+      },
+    });
+    fireEvent.click(lookup);
+    expect(await screen.findByText(fa('miniapp.digital_support_refund_requested'))).toBeTruthy();
+    expect(screen.queryByText(fa('miniapp.digital_support_delivered'))).toBeNull();
+
+    fireEvent.change(input, { target: { value: 'WXYZ6789' } });
+    fireEvent.click(lookup);
+    expect(await screen.findByText(fa('miniapp.digital_support_not_found'))).toBeTruthy();
+    expect(screen.queryByText('کارت هدیه آزمایشی')).toBeNull();
+    expect(screen.queryByRole('button', { name: fa('miniapp.support_contact') })).toBeNull();
+  });
+
+  it('loads a prefilled order, rejects malformed contact and retries without inventing a human contact', async () => {
+    const endpoint = 'GET /digital-orders/ABCD2345/support';
+    routes[endpoint] = () => ({
+      body: { ...digitalSupport, supportUrl: 'https://t.me.invalid/a' },
+    });
+    render(<DigitalOrderSupportPanel orderCode="ABCD2345" />);
+    expect(screen.queryByRole('textbox')).toBeNull();
+    const retry = await screen.findByRole('button', { name: fa('miniapp.retry') });
+    expect(screen.queryByRole('button', { name: fa('miniapp.support_contact') })).toBeNull();
+
+    routes[endpoint] = () => ({ body: { ...digitalSupport, supportUrl: null } });
+    fireEvent.click(retry);
+    expect(await screen.findByText(fa('miniapp.digital_support_no_contact'))).toBeTruthy();
+    expect(screen.queryByRole('button', { name: fa('miniapp.support_contact') })).toBeNull();
+  });
 
   it('lists the customer’s tickets with the bot’s status words, and opens one', async () => {
     routes['GET /ticket-categories'] = () => categories;
