@@ -28,6 +28,9 @@ import { DrizzleDirectMessageRepository } from './modules/commerce/direct-messag
 import { fileURLToPath } from 'node:url';
 import {
   BROADCAST_RETRY_FLOOR_MS,
+  DIGITAL_REFUND_REVIEW_REQUIRED_CODE,
+  DIGITAL_REFUND_REVIEW_RESOLVED_CODE,
+  refundIdSchema,
   SUPPORT_AI_SCREENSHOT_TRANSFER_CONSENT_KEY,
   type ConnectionFileCaptionMode,
   type ConnectionFileCaptionPlacement,
@@ -217,9 +220,6 @@ import { blocksReadiness } from './modules/platform/system/application/readiness
 import {
   createLogger,
   newCorrelationId,
-  refundIdSchema,
-  DIGITAL_REFUND_REVIEW_REQUIRED_CODE,
-  DIGITAL_REFUND_REVIEW_RESOLVED_CODE,
   stderrLogDestination,
 } from './infrastructure/logging/logger.js';
 import {

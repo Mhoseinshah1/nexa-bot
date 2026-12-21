@@ -549,7 +549,7 @@ export class DigitalStarsLifecycle {
         current.digitalPolicyVersion !== CHANNEL_PAYMENT_POLICY.version ||
         line === undefined ||
         buyer === undefined ||
-        !(await this.eligible(scope, order, line, buyer, payment.customerId, now, tx));
+        !(await this.eligible(scope, order, line, buyer, payment.customerId, now, tx, true));
       await this.deps.repository.settle(scope, current.paymentId, order.id, now, tx);
       const fulfillment = await this.deps.fulfillment.settle(
         scope,

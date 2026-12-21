@@ -43,7 +43,7 @@ export class TelegramDigitalStarsRefundTransport implements DigitalRefundAttempt
 
   async send(attempt: DigitalRefundAttempt, signal: AbortSignal) {
     const request = await this.requestFor(attempt, signal);
-    if (request === null) return;
+    if (request === null) return undefined;
     const { attemptKey, charge } = attempt;
     if (
       await telegramRefundStarPayment({
@@ -53,6 +53,7 @@ export class TelegramDigitalStarsRefundTransport implements DigitalRefundAttempt
       })
     )
       return { kind: 'EXACT_TRUE' as const, attemptKey, charge };
+    return undefined;
   }
 
   async read(attempt: DigitalRefundAttempt, signal: AbortSignal) {
