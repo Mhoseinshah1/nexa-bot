@@ -26,6 +26,7 @@ import {
 import type { ApiApp } from '../../apps/api/src/bootstrap';
 import { hashRequest } from '../../apps/api/src/modules/platform/idempotency/infrastructure/drizzle-idempotency-store';
 import { DrizzleProductRepository } from '../../apps/api/src/modules/commerce/catalog/infrastructure/drizzle-product.repository';
+import { DrizzleReportingRepository } from '../../apps/api/src/modules/commerce/reporting/infrastructure/drizzle-reporting.repository';
 import { DrizzleResellerRepository } from '../../apps/api/src/modules/commerce/resellers/infrastructure/drizzle-reseller.repository';
 import { seed, SEED_IDS } from '../../apps/api/src/infrastructure/persistence/seed';
 import {
@@ -509,38 +510,49 @@ describe('reseller phase 2 HTTP surface (WP14)', () => {
     expect(response.body).not.toContain('margin');
   });
 
-  it('excludes digital orders from reseller history even when an old terms row is present', async () => {
+  it('refuses digital reseller terms and keeps old digital rows out of reseller history and sales', async () => {
     const { orderId } = await purchased();
     const db = api.container.database.db;
-    const inserted = await db.execute<{ order_id: string }>(sql`
-      WITH digital_order AS (
-        INSERT INTO orders (
-          id, tenant_id, customer_id, business_domain, purpose, line_title,
-          line_unit_price_amount, subtotal_amount, total_amount, currency, quote
-        )
-        VALUES (
-          gen_random_uuid(), ${tenantA.tenantId}, ${customerA}, 'DIGITAL', 'DIGITAL_PRODUCT',
-          'محصول آزمایشی', 100000, 100000, 100000, 'IRT', '{}'::jsonb
-        )
-        RETURNING id
+    const repository = new DrizzleResellerRepository(db);
+    const snapshot = await repository.findTerms(tenantA, orderId);
+    if (snapshot === null) throw new Error('Expected the VPN purchase terms');
+    const digitalOrderId = api.container.ids.uuid();
+    const now = api.container.clock.now();
+    await db.execute(sql`
+      INSERT INTO orders (
+        id, tenant_id, customer_id, business_domain, purpose, state, line_title,
+        line_unit_price_amount, subtotal_amount, total_amount, currency, quote, confirmed_at, settled_at
+      ) VALUES (
+        ${digitalOrderId}, ${tenantA.tenantId}, ${customerA}, 'DIGITAL', 'DIGITAL_PRODUCT', 'PAID',
+        'محصول آزمایشی', 100000, 100000, 100000, 'IRT', '{}'::jsonb, ${now.toISOString()}, ${now.toISOString()}
       )
+    `);
+    const { createdAt: _createdAt, ...terms } = snapshot;
+    await expect(
+      api.container.uow.run(tenantA, (tx) =>
+        repository.recordTerms(tenantA, { ...terms, orderId: digitalOrderId, now }, tx),
+      ),
+    ).resolves.toBe(false);
+
+    await db.execute(sql`
       INSERT INTO order_reseller_terms (
         tenant_id, order_id, reseller_customer_id, tier_id, tier_name, layer, percent,
         list_amount, cost_amount, promotion_amount, sale_amount, margin_amount, currency,
         bot_instance_id, fixed_price
       )
-      SELECT t.tenant_id, digital_order.id, t.reseller_customer_id, t.tier_id, t.tier_name,
+      SELECT t.tenant_id, ${digitalOrderId}, t.reseller_customer_id, t.tier_id, t.tier_name,
         t.layer, t.percent, t.list_amount, t.cost_amount, t.promotion_amount, t.sale_amount,
         t.margin_amount, t.currency, t.bot_instance_id, t.fixed_price
-      FROM order_reseller_terms t CROSS JOIN digital_order
+      FROM order_reseller_terms t
       WHERE t.tenant_id = ${tenantA.tenantId} AND t.order_id = ${orderId}
-      RETURNING order_id
     `);
-    const [digitalOrder] = inserted.rows;
-    if (digitalOrder === undefined) throw new Error('Expected the legacy fixture terms row');
-    const repository = new DrizzleResellerRepository(db);
-    await expect(repository.findTerms(tenantA, digitalOrder.order_id)).resolves.toBeNull();
-    await expect(repository.findTerms(tenantA, orderId)).resolves.toMatchObject({ orderId });
+    await expect(repository.findTerms(tenantA, digitalOrderId)).resolves.toBeNull();
+    await expect(
+      new DrizzleReportingRepository(db).resellerSalesOf(tenantA, customerA, {
+        from: new Date('2000-01-01T00:00:00Z'),
+        to: new Date('2100-01-01T00:00:00Z'),
+      }),
+    ).resolves.toEqual([{ currency: 'IRT', count: 1, amount: 80_000n }]);
 
     const response = await get(RESELLER_ROUTES.purchases(customerA));
     expect(response.statusCode, response.body).toBe(200);
