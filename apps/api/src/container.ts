@@ -628,8 +628,10 @@ import {
 } from './modules/commerce/payments/application/payment-gateway.service.js';
 import {
   DIGITAL_RESERVATION_MINUTES_SETTING,
+  DIGITAL_SUPPORT_POLICY_SETTING_KEY,
   TELEGRAM_STARS_PRE_CHECKOUT_MARGIN_MS,
   VIRTUAL_SERVICES_FLAG,
+  type DigitalSupportPolicy,
   type Money,
   type PermissionKey,
   type SalesChannel,
@@ -11785,6 +11787,8 @@ export function createContainer(
     digitalSupport: new DigitalSupportService(
       new DrizzleDigitalSupportOrderReader(database.db),
       (scope) => settingsResolver.valueOf<readonly string[]>(scope, 'support.accounts'),
+      (scope) =>
+        settingsResolver.valueOf<DigitalSupportPolicy>(scope, DIGITAL_SUPPORT_POLICY_SETTING_KEY),
     ),
     clientApps: clientAppService,
     clientAppVideos: clientAppVideoService,

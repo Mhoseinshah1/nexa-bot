@@ -96,7 +96,7 @@ function OrderSupport({ code }: { readonly code: string }) {
             </p>
           );
         }
-        const { order, supportUrl } = support;
+        const { mode, order, supportUrl } = support;
         return (
           <Card>
             <Row label={t('miniapp.digital_support_code')} value={<Ltr>{support.orderCode}</Ltr>} />
@@ -137,7 +137,13 @@ function OrderSupport({ code }: { readonly code: string }) {
               />
             )}
             {supportUrl === null ? (
-              <p className="muted">{t('miniapp.digital_support_no_contact')}</p>
+              <p className="muted">
+                {t(
+                  mode === 'DISABLED'
+                    ? 'miniapp.digital_support_disabled'
+                    : 'miniapp.digital_support_no_contact',
+                )}
+              </p>
             ) : (
               <>
                 <p className="muted">{t('miniapp.digital_support_contact_hint')}</p>

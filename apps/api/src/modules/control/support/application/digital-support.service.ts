@@ -1,6 +1,7 @@
 import {
   publicCodeFromSearch,
   type DigitalSupportOrderFacts,
+  type DigitalSupportPolicy,
   type MiniAppDigitalOrderSupport,
   type TenantContext,
   type UserId,
@@ -19,6 +20,7 @@ export class DigitalSupportService {
   constructor(
     private readonly reader: DigitalSupportOrderReader,
     private readonly supportAccounts: (scope: TenantContext) => Promise<readonly string[]>,
+    private readonly supportPolicy: (scope: TenantContext) => Promise<DigitalSupportPolicy>,
   ) {}
 
   async forOrder(
@@ -31,12 +33,9 @@ export class DigitalSupportService {
     if (code === null) return null;
     const order = await this.reader.ownOrderByCode(scope, customerId, code);
     if (order === null) return null;
-    return {
-      businessDomain: 'DIGITAL',
-      mode: 'HUMAN_HANDOFF_ONLY',
-      orderCode: code,
-      order,
-      supportUrl: supportUrlFor(await this.supportAccounts(scope)),
-    };
+    const facts = { businessDomain: 'DIGITAL' as const, orderCode: code, order };
+    const { mode } = await this.supportPolicy(scope);
+    if (mode === 'DISABLED') return { ...facts, mode, supportUrl: null };
+    return { ...facts, mode, supportUrl: supportUrlFor(await this.supportAccounts(scope)) };
   }
 }

@@ -329,6 +329,7 @@ export const MINIAPP_FA = {
   'miniapp.digital_support_delivered': 'تحویل داده شده',
   'miniapp.digital_support_refund_requested': 'بازپرداخت در انتظار رسیدگی',
   'miniapp.digital_support_contact_hint': 'برای پیگیری، کد سفارش را به پشتیبانی بدهید.',
+  'miniapp.digital_support_disabled': 'ارتباط با پشتیبانی این سفارش غیرفعال است.',
   'miniapp.digital_support_no_contact':
     'حساب پشتیبانی مستقیم فعال نیست. بخش تیکت‌ها را بررسی کنید.',
   'miniapp.support_no_tickets': 'هنوز تیکتی ثبت نکرده‌اید.',

@@ -1,6 +1,12 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { and, eq, sql } from 'drizzle-orm';
-import { SUPPORT_AI_SCREENSHOT_TRANSFER_CONSENT_KEY, type ActorContext } from '@nexa/contracts';
+import {
+  CONTROL_ERROR_CODES,
+  DEFAULT_DIGITAL_SUPPORT_POLICY,
+  DIGITAL_SUPPORT_POLICY_SETTING_KEY,
+  SUPPORT_AI_SCREENSHOT_TRANSFER_CONSENT_KEY,
+  type ActorContext,
+} from '@nexa/contracts';
 import {
   auditLogs,
   notifications,
@@ -74,6 +80,56 @@ describe('control plane, third review round', () => {
       expectedRevision,
       idempotencyKey: `tpl-${Math.random()}`,
     });
+
+  it('audits a versioned digital support policy for its tenant and refuses unbuilt modes', async () => {
+    const key = DIGITAL_SUPPORT_POLICY_SETTING_KEY;
+    const read = (scope: typeof tenantA) => ctx.container.settingsResolver.resolve(scope, key);
+    const set = (actor: ActorContext, value: unknown, expectedVersion: number | null) =>
+      ctx.container.settingsService.set(tenantA, actor, {
+        key,
+        value,
+        expectedVersion,
+        idempotencyKey: crypto.randomUUID(),
+      });
+    const restricted = await createAdmin(ctx.container, tenantA, {
+      username: 'digital-support-settings-operator',
+      roleKeys: ['owner'],
+    });
+    await db().execute(sql`
+      INSERT INTO admin_permission_overrides
+        (tenant_id, admin_id, permission_key, effect, reason, created_by_admin_id)
+      VALUES (${SEED_IDS.tenantA}, ${restricted.id}, 'settings.destructive', 'DENY',
+              'test', ${restricted.id})
+    `);
+    const defaultPolicy = DEFAULT_DIGITAL_SUPPORT_POLICY;
+    const disabled = {
+      mode: 'DISABLED',
+      topics: { ...defaultPolicy.topics, orderTracking: true },
+    };
+    expect(await read(tenantA)).toMatchObject({ value: defaultPolicy, version: null });
+    expect(defaultPolicy.mode).toBe('HUMAN_HANDOFF_ONLY');
+    expect(Object.values(defaultPolicy.topics)).toEqual(Array(12).fill(false));
+    await expect(set(adminActorFor(restricted), disabled, null)).rejects.toMatchObject({
+      kind: 'PERMISSION_DENIED',
+    });
+    await expect(set(owner, { ...disabled, mode: 'AI_TOPICS' }, null)).rejects.toMatchObject({
+      code: CONTROL_ERROR_CODES.INVALID_VALUE,
+    });
+    const { setting } = await set(owner, disabled, null);
+    expect(setting).toMatchObject({ value: disabled, version: 1 });
+    await expect(set(owner, defaultPolicy, null)).rejects.toMatchObject({
+      code: CONTROL_ERROR_CODES.VERSION_CONFLICT,
+    });
+    expect(await read(tenantA)).toMatchObject({ value: disabled, version: 1 });
+    expect(await read(tenantB)).toMatchObject({ value: defaultPolicy, version: null });
+    expect((await auditFor('settings.set')).filter(({ result }) => result === 'SUCCESS')).toEqual([
+      expect.objectContaining({
+        entityId: key,
+        before: expect.objectContaining({ value: defaultPolicy }),
+        after: expect.objectContaining({ value: disabled }),
+      }),
+    ]);
+  });
 
   // -------------------------------------------------------------------------
 

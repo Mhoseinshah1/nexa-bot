@@ -1,5 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { miniAppDigitalOrderSupportSchema, type TenantContext, type UserId } from '@nexa/contracts';
+import {
+  DEFAULT_DIGITAL_SUPPORT_POLICY,
+  miniAppDigitalOrderSupportSchema,
+  type DigitalSupportPolicy,
+  type TenantContext,
+  type UserId,
+} from '@nexa/contracts';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { DigitalFulfillmentService } from '../../apps/api/src/modules/commerce/digital-fulfillment/application/digital-fulfillment.service';
@@ -121,12 +127,14 @@ describe('paid digital fulfillment', () => {
       VALUES (${randomUUID()}, ${fixture.scope.tenantId}, ${fixture.customerId},
         ${fixture.paymentId}, ${fixture.orderId}, 'PROVIDER', 50, 'IRT', 'Synthetic reason')`);
     let supportReads = 0;
+    let policy: DigitalSupportPolicy = DEFAULT_DIGITAL_SUPPORT_POLICY;
     const support = new DigitalSupportService(
       new DrizzleDigitalSupportOrderReader(app.db),
       async () => {
         supportReads += 1;
         return ['@digital_support'];
       },
+      async () => policy,
     );
     const customer = fixture.customerId as UserId;
     const response = await support.forOrder(fixture.scope, customer, ` #${code.toLowerCase()} `);
@@ -156,6 +164,20 @@ describe('paid digital fulfillment', () => {
       ),
     ).toBeNull();
     expect(await support.forOrder(fixture.scope, customer, 'not a code')).toBeNull();
+    policy = {
+      mode: 'DISABLED',
+      topics: { ...policy.topics, orderTracking: true, paymentQuestions: true },
+    };
+    const disabled = miniAppDigitalOrderSupportSchema.parse(
+      await support.forOrder(fixture.scope, customer, code),
+    );
+    expect(disabled).toEqual({ ...response, mode: 'DISABLED', supportUrl: null });
+    expect(
+      miniAppDigitalOrderSupportSchema.safeParse({
+        ...disabled,
+        supportUrl: 'https://t.me/digital_support',
+      }).success,
+    ).toBe(false);
     expect(supportReads).toBe(1);
   });
 

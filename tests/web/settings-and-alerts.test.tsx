@@ -1,16 +1,55 @@
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { SettingsPage } from '../../apps/web/src/pages/settings';
+import { DigitalSupportSettingsPage } from '../../apps/web/src/pages/digital-support-settings';
 import { AlertsPage } from '../../apps/web/src/pages/alerts';
 import { SystemPage } from '../../apps/web/src/pages/system';
 import { event, renderPage, setting, stubApi } from './harness';
 import { openFilterPanel } from './ui-helpers';
 import { openSettingsGroupOf } from './settings-tabs';
-import { MANAGEMENT_EVENT_CODES } from '@nexa/contracts';
+import {
+  DEFAULT_DIGITAL_SUPPORT_POLICY,
+  DIGITAL_SUPPORT_POLICY_SETTING_KEY,
+  MANAGEMENT_EVENT_CODES,
+} from '@nexa/contracts';
 import { t } from '../../apps/web/src/i18n/web.fa';
 import { operationalEventLabelFa } from '@nexa/i18n';
 
 const settings = (rows: unknown[]) => [{ url: '/settings', body: { settings: rows } }];
+
+it('saves the digital support mode and selected topics with the loaded version', async () => {
+  const key = DIGITAL_SUPPORT_POLICY_SETTING_KEY;
+  const current = setting({
+    key,
+    value: DEFAULT_DIGITAL_SUPPORT_POLICY,
+    version: 3,
+    source: 'TENANT',
+  });
+  const updated = {
+    mode: 'DISABLED',
+    topics: { ...DEFAULT_DIGITAL_SUPPORT_POLICY.topics, orderTracking: true },
+  };
+  const api = stubApi([
+    ...settings([current]),
+    {
+      url: `/settings/${key}`,
+      body: { setting: { ...current, value: updated, version: 4 }, changed: true },
+    },
+  ]);
+  renderPage(<DigitalSupportSettingsPage denied={false} mayEdit />);
+
+  const mode = await screen.findByRole('combobox', { name: t('web.digital_support_mode') });
+  expect(mode).toHaveValue('HUMAN_HANDOFF_ONLY');
+  expect(screen.getAllByRole('checkbox')).toHaveLength(12);
+  fireEvent.change(mode, { target: { value: 'DISABLED' } });
+  fireEvent.click(screen.getByRole('checkbox', { name: t('web.digital_support_order_tracking') }));
+  fireEvent.click(screen.getByRole('button', { name: t('web.save') }));
+
+  await waitFor(() => {
+    const write = api.calls.find((call) => call.method === 'POST');
+    expect(write?.body).toMatchObject({ value: updated, expectedVersion: 3 });
+  });
+});
 
 describe('the settings screen', () => {
   /**

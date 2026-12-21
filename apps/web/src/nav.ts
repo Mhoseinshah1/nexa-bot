@@ -434,6 +434,14 @@ export const NAV: readonly NavEntry[] = [
     group: 'web.navgroup_virtual_services',
   },
   {
+    id: 'digital-support-settings',
+    path: '/virtual-services/support',
+    label: 'web.digital_support_settings',
+    icon: 'settings',
+    permission: 'settings.view',
+    group: 'web.navgroup_virtual_services',
+  },
+  {
     id: 'digital-payment-settings',
     path: '/virtual-services/payment-settings',
     label: 'web.digital_payment_settings',

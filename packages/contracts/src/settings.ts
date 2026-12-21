@@ -1,5 +1,10 @@
 import { z } from 'zod';
 import {
+  DEFAULT_DIGITAL_SUPPORT_POLICY,
+  DIGITAL_SUPPORT_POLICY_SETTING_KEY,
+  digitalSupportPolicySchema,
+} from './digital-order-support.js';
+import {
   DIGITAL_RESERVATION_MINUTES_DEFAULT,
   DIGITAL_RESERVATION_MINUTES_MAX,
   DIGITAL_RESERVATION_MINUTES_SETTING,
@@ -569,6 +574,7 @@ export const SUPPORT_AI_SCREENSHOT_TRANSFER_CONSENT_KEY = 'support.ai.screenshot
 export const SUPPORT_AI_HANDOFF_QUALITY_KEY = 'support.ai.handoff_quality_enabled';
 
 export const OWNER_ONLY_SETTING_KEYS: readonly string[] = [
+  DIGITAL_SUPPORT_POLICY_SETTING_KEY,
   'support.ai.payment_selection_enabled',
   SUPPORT_AI_SERVICE_DISPATCH_KEY,
   SUPPORT_AI_TROUBLESHOOTING_DISPATCH_KEY,
@@ -1259,6 +1265,18 @@ export const SETTINGS = [
     schema: z.number().int().min(0).max(30),
     defaultValue: 7,
     zeroMeaning: 'DISABLES',
+    mutability: 'RUNTIME',
+    classification: 'PUBLIC',
+    configures: null,
+    consumer: 'ACTIVE',
+  },
+  {
+    key: DIGITAL_SUPPORT_POLICY_SETTING_KEY,
+    description:
+      'Digital-order support mode and the per-topic preferences for digital support. Topic preferences have no automated consumer in the supported modes.',
+    schema: digitalSupportPolicySchema,
+    defaultValue: DEFAULT_DIGITAL_SUPPORT_POLICY,
+    zeroMeaning: 'NOT_APPLICABLE',
     mutability: 'RUNTIME',
     classification: 'PUBLIC',
     configures: null,
