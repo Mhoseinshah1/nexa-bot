@@ -1,7 +1,7 @@
 import {
   COMMERCE_ERROR_CODES,
+  digitalAdminOrderIdSchema,
   errors,
-  orderIdSchema,
   type ActorContext,
   type DigitalAdminOrderDetail,
   type DigitalAdminOrderRow,
@@ -53,7 +53,7 @@ export class DigitalAdminOrdersService {
 
   async detail(scope: TenantContext, actor: ActorContext, input: unknown) {
     await this.guard.check(scope, actor, 'digital.orders.view');
-    const id = orderIdSchema.parse(input);
+    const id = digitalAdminOrderIdSchema.parse(input);
     const result = await this.uow.runSnapshot(scope, (tx) => this.repository.detail(scope, id, tx));
     if (result === null)
       throw errors.notFound(COMMERCE_ERROR_CODES.ORDER_NOT_FOUND, 'Unknown order.');

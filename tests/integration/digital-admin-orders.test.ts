@@ -190,6 +190,7 @@ describe('digital administration order reads', () => {
     expect(final.items).toMatchObject([{ id: pending, fulfillment: null }]);
     expect(final.nextCursor).toBeNull();
     expect((await get(`${route}?cursor=invalid`)).statusCode).toBe(400);
+    expect((await get(`${route}/invalid`)).statusCode).toBe(400);
     expect((await get(`${route}/${foreign}`)).statusCode).toBe(404);
     expect((await get(`${route}/${vpn}`)).statusCode).toBe(404);
   });
