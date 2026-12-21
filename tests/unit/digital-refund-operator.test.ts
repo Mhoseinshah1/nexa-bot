@@ -2,6 +2,7 @@ import type {
   ActorContext,
   CorrelationId,
   DigitalRefundStatus,
+  IdempotencyNamespace,
   IdempotencyStore,
   PermissionKey,
   ScopeContext,
@@ -81,7 +82,13 @@ function fixture() {
     runNested: vi.fn(),
   };
   const idempotency: IdempotencyStore = {
-    async find<T>(s, namespace, key, hash, tx) {
+    async find<T>(
+      s: ScopeContext,
+      namespace: IdempotencyNamespace,
+      key: string,
+      hash: string,
+      tx?: unknown,
+    ) {
       const row = byTx.get(tx as TransactionScope)?.get(`${JSON.stringify(s)}|${namespace}|${key}`);
       if (row === undefined) return null;
       if (row.hash !== hash) throw new Error('conflicting idempotency payload');
