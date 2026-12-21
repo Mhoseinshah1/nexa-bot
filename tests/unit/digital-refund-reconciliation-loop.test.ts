@@ -12,9 +12,10 @@ const scope = {
 };
 const now = new Date('2026-02-01T10:00:00Z');
 const correlationId = 'synthetic-reconcile' as CorrelationId;
+type ReconcileDue = ConstructorParameters<typeof DigitalRefundReconciliationLoop>[0]['reconcileDue'];
 
 function loop(
-  reconcileDue: ReturnType<typeof vi.fn>,
+  reconcileDue: ReconcileDue,
   rows: readonly { refundId: string; state: 'PLANNED' | 'IN_FLIGHT' | 'UNKNOWN' }[],
 ) {
   const findDue = vi.fn(async () => rows);
@@ -33,7 +34,7 @@ function loop(
 
 describe('digital refund read reconciliation loop', () => {
   it('uses the pinned system job and only calls read-reconciliation for eligible attempts', async () => {
-    const reconcileDue = vi.fn().mockResolvedValue('UNVERIFIED');
+    const reconcileDue = vi.fn<ReconcileDue>().mockResolvedValue('UNVERIFIED');
     const { runner, findDue } = loop(reconcileDue, [
       { refundId: 'not-an-operator-dispatch', state: 'PLANNED' },
       { refundId: 'past-due-send', state: 'IN_FLIGHT' },
@@ -52,8 +53,8 @@ describe('digital refund read reconciliation loop', () => {
   });
 
   it('does not start a second pass while a read awaits renewal or shutdown', async () => {
-    let finish!: (value: string) => void;
-    const read = new Promise<string>((resolve) => {
+    let finish!: (value: 'UNVERIFIED') => void;
+    const read = new Promise<'UNVERIFIED'>((resolve) => {
       finish = resolve;
     });
     const reconcileDue = vi.fn(() => read);
