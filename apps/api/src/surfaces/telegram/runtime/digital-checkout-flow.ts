@@ -314,7 +314,7 @@ export async function digitalCheckout(
           ? field.options[Number(target.action.slice(3))]?.value
           : undefined;
   if (answer === undefined) return render(offer, current);
-  const next = {
+  const next: Draft = {
     ...current,
     revision: current.revision + 1,
     answers: { ...current.answers, [field.key]: answer },
