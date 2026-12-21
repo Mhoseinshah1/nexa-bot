@@ -21,6 +21,8 @@ import {
 } from './service-location.js';
 import { PERSONAL_DISCOUNT_PERCENT_MAX, PERSONAL_DISCOUNT_PERCENT_MIN } from './pricing.js';
 import { customerTermsStandingSchema } from './terms.js';
+import { PROVIDER_ACCOUNT_STATUSES } from './provider.js';
+import { providerUsernameLookupSchema } from './service-username.js';
 
 /**
  * Customer 360 — the operator's controls on one customer, and the reads the redesigned
@@ -673,6 +675,43 @@ export type CustomerWorkspaceResponse = z.infer<typeof customerWorkspaceSchema>;
 
 export const customerWorkspaceResponseSchema = z.object({ workspace: customerWorkspaceSchema });
 
+export const customerVpnAttachmentPreviewRequestSchema = z.strictObject({
+  productId: uuidV7Schema,
+  panelId: uuidV7Schema,
+  username: z
+    .string()
+    .trim()
+    .max(34)
+    .refine((value) => providerUsernameLookupSchema.safeParse(value).success),
+});
+export type CustomerVpnAttachmentPreviewRequest = z.infer<
+  typeof customerVpnAttachmentPreviewRequestSchema
+>;
+
+const vpnByteCount = z.string().regex(/^\d+$/u);
+export const customerVpnAttachmentPreviewResponseSchema = z.discriminatedUnion('outcome', [
+  z.strictObject({
+    outcome: z.literal('FOUND'),
+    observedAt: z.iso.datetime(),
+    status: z.enum(PROVIDER_ACCOUNT_STATUSES).nullable(),
+    usedBytes: vpnByteCount,
+    totalBytes: vpnByteCount.nullable(),
+    remainingBytes: vpnByteCount.nullable(),
+    trafficKnown: z.boolean(),
+    expiresAt: z.iso.datetime().nullable(),
+    expiryKnown: z.boolean(),
+    planTrafficBytes: vpnByteCount,
+    planDurationDays: z.number().int().nonnegative(),
+    differences: z.array(z.enum(['PANEL', 'TRAFFIC', 'EXPIRY', 'DEVICE_LIMIT_UNVERIFIED'])),
+  }),
+  z.strictObject({ outcome: z.literal('NOT_FOUND') }),
+  z.strictObject({ outcome: z.literal('UNAVAILABLE') }),
+  z.strictObject({ outcome: z.literal('UNSUPPORTED') }),
+]);
+export type CustomerVpnAttachmentPreviewResponse = z.infer<
+  typeof customerVpnAttachmentPreviewResponseSchema
+>;
+
 export const CUSTOMER_360_ROUTES = {
   overview: (id: string) => `/users/${encodeURIComponent(id)}/overview`,
   channelExemption: (id: string) => `/users/${encodeURIComponent(id)}/channel-exemption`,
@@ -689,6 +728,7 @@ export const CUSTOMER_360_ROUTES = {
   transferPreview: (id: string) => `/users/${encodeURIComponent(id)}/transfer/preview`,
   transfer: (id: string) => `/users/${encodeURIComponent(id)}/transfer`,
   manualOrder: (id: string) => `/users/${encodeURIComponent(id)}/manual-order`,
+  vpnAttachmentPreview: (id: string) => `/users/${encodeURIComponent(id)}/services/attach-preview`,
   financialSummary: (id: string) => `/users/${encodeURIComponent(id)}/financial-summary`,
   timeline: (id: string) => `/users/${encodeURIComponent(id)}/timeline`,
   /** Roadmap B5: the workspace summary. */
