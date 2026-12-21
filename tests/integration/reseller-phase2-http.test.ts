@@ -26,6 +26,7 @@ import {
 import type { ApiApp } from '../../apps/api/src/bootstrap';
 import { hashRequest } from '../../apps/api/src/modules/platform/idempotency/infrastructure/drizzle-idempotency-store';
 import { DrizzleProductRepository } from '../../apps/api/src/modules/commerce/catalog/infrastructure/drizzle-product.repository';
+import { DrizzleResellerRepository } from '../../apps/api/src/modules/commerce/resellers/infrastructure/drizzle-reseller.repository';
 import { seed, SEED_IDS } from '../../apps/api/src/infrastructure/persistence/seed';
 import {
   createApiApp,
@@ -510,7 +511,8 @@ describe('reseller phase 2 HTTP surface (WP14)', () => {
 
   it('excludes digital orders from reseller history even when an old terms row is present', async () => {
     const { orderId } = await purchased();
-    await api.container.database.db.execute(sql`
+    const db = api.container.database.db;
+    const inserted = await db.execute<{ order_id: string }>(sql`
       WITH digital_order AS (
         INSERT INTO orders (
           id, tenant_id, customer_id, business_domain, purpose, line_title,
@@ -532,7 +534,13 @@ describe('reseller phase 2 HTTP surface (WP14)', () => {
         t.margin_amount, t.currency, t.bot_instance_id, t.fixed_price
       FROM order_reseller_terms t CROSS JOIN digital_order
       WHERE t.tenant_id = ${tenantA.tenantId} AND t.order_id = ${orderId}
+      RETURNING order_id
     `);
+    const [digitalOrder] = inserted.rows;
+    if (digitalOrder === undefined) throw new Error('Expected the legacy fixture terms row');
+    const repository = new DrizzleResellerRepository(db);
+    await expect(repository.findTerms(tenantA, digitalOrder.order_id)).resolves.toBeNull();
+    await expect(repository.findTerms(tenantA, orderId)).resolves.toMatchObject({ orderId });
 
     const response = await get(RESELLER_ROUTES.purchases(customerA));
     expect(response.statusCode, response.body).toBe(200);

@@ -1315,13 +1315,23 @@ export class DrizzleResellerRepository implements ResellerRepository {
     tx?: unknown,
   ): Promise<OrderResellerTermsRecord | null> {
     const tenantId = requireTenantId(scope);
-    const [row] = await exec(this.db, tx)
-      .select()
+    const [result] = await exec(this.db, tx)
+      .select({ terms: orderResellerTerms })
       .from(orderResellerTerms)
+      .innerJoin(
+        orders,
+        and(
+          eq(orders.tenantId, orderResellerTerms.tenantId),
+          eq(orders.id, orderResellerTerms.orderId),
+          eq(orders.customerId, orderResellerTerms.resellerCustomerId),
+          eq(orders.businessDomain, 'VPN'),
+        ),
+      )
       .where(
         and(eq(orderResellerTerms.tenantId, tenantId), eq(orderResellerTerms.orderId, orderId)),
       );
-    if (row === undefined) return null;
+    if (result === undefined) return null;
+    const row = result.terms;
     return {
       orderId: row.orderId,
       resellerCustomerId: row.resellerCustomerId,
