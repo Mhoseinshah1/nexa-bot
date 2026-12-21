@@ -272,9 +272,7 @@ describe('digital warranty claim submission', () => {
         permission: 'maintenance.run',
       }),
     );
-    await expect(
-      f.service.submit(context, actor, { owner: customer }),
-    ).rejects.toMatchObject({
+    await expect(f.service.submit(context, actor, { owner: customer })).rejects.toMatchObject({
       code: PLATFORM_ERROR_CODES.PERMISSION_DENIED,
     });
     expect(f.lockOwnedLine).not.toHaveBeenCalled();
