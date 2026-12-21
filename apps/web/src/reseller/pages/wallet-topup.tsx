@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   MINIAPP_RECEIPT_MAX_BYTES,
@@ -8,7 +8,7 @@ import {
 } from '@nexa/contracts';
 import { errorText } from '../../error-text';
 import { currencyLabel, formatMoneyText, formatNumber } from '../../format';
-import { t } from '../../i18n/web.fa';
+import { t, type WebKey } from '../../i18n/web.fa';
 import {
   Badge,
   Banner,
@@ -248,14 +248,51 @@ function TopupResult({ outcome }: { outcome: TopupOutcome }) {
  * instead of leaving the reseller at «در حال ساخت» until they press pay again.
  */
 function GatewayResult({ attempt: first }: { attempt: MiniAppGatewayAttempt }) {
+  const client = useQueryClient();
+  const v2 = first.provider === 'TONPAYS_V2';
   const waiting = !first.paysInChat && !first.invoiceReady;
   const status = useQuery({
     queryKey: ['reseller', 'payment', first.paymentId],
     queryFn: () => fetchPayment(first.paymentId),
-    enabled: waiting,
-    refetchInterval: (query) => (stillCreating(query.state.data) ? GATEWAY_ATTEMPT_POLL_MS : false),
+    enabled: waiting || v2,
+    refetchInterval: (query) =>
+      (!v2 || query.state.status !== 'error') && stillCreating(query.state.data)
+        ? GATEWAY_ATTEMPT_POLL_MS
+        : false,
   });
+  const paymentState = status.data?.state ?? null;
+  useEffect(() => {
+    if (v2 && paymentState === 'CONFIRMED') {
+      void client.invalidateQueries({ queryKey: WALLET_KEY });
+    }
+  }, [client, paymentState, v2]);
+
   const attempt = status.data?.gateway ?? first;
+  if (v2) {
+    const view = status.data?.tonPaysV2;
+    return (
+      <div className="rp-stack">
+        {view?.kind === 'HOSTED' ? (
+          <HostedTonPaysDetails view={view} paymentState={paymentState} />
+        ) : status.isError ? (
+          <Banner tone="warn">{errorText(status.error)}</Banner>
+        ) : status.data === undefined && attempt.invoiceReady ? (
+          <Banner tone="info">{t('web.rp_topup_v2_loading')}</Banner>
+        ) : !attempt.invoiceReady && (status.data === undefined || paymentState === 'PENDING') ? (
+          <Banner tone="info">{t('web.rp_topup_gateway_waiting')}</Banner>
+        ) : (
+          <Banner tone="info">{t('web.rp_topup_v2_unavailable')}</Banner>
+        )}
+        {paymentState !== 'CONFIRMED' && (
+          <div>
+            <Button disabled={status.isFetching} onClick={() => void status.refetch()}>
+              {t('web.rp_topup_v2_refresh')}
+            </Button>
+          </div>
+        )}
+      </div>
+    );
+  }
   if (attempt.paysInChat) return <Banner tone="info">{t('web.rp_topup_gateway_chat')}</Banner>;
   if (attempt.invoiceReady && attempt.payUrl !== null) {
     return (
@@ -271,6 +308,100 @@ function GatewayResult({ attempt: first }: { attempt: MiniAppGatewayAttempt }) {
     return <Banner tone="warn">{t('web.rp_topup_gateway_closed')}</Banner>;
   }
   return <Banner tone="info">{t('web.rp_topup_gateway_waiting')}</Banner>;
+}
+
+type HostedTonPaysView = Extract<
+  NonNullable<MiniAppPaymentStatus['tonPaysV2']>,
+  { kind: 'HOSTED' }
+>;
+
+const HOSTED_STATUS_LABELS = {
+  pending: 'web.rp_topup_v2_pending',
+  processing: 'web.rp_topup_v2_processing',
+  need_action_less: 'web.rp_topup_v2_need_action_less',
+  need_action_more: 'web.rp_topup_v2_need_action_more',
+  approved: 'web.rp_topup_v2_approved',
+  rejected: 'web.rp_topup_v2_rejected',
+  cancelled: 'web.rp_topup_v2_cancelled',
+  expired: 'web.rp_topup_v2_expired',
+} as const satisfies Record<NonNullable<HostedTonPaysView['status']>, WebKey>;
+
+const HOSTED_REFUND_LABELS = {
+  pending: 'web.rp_topup_v2_refund_pending',
+  processing: 'web.rp_topup_v2_refund_processing',
+  paid: 'web.rp_topup_v2_refund_paid',
+  rejected: 'web.rp_topup_v2_refund_rejected',
+  cancelled: 'web.rp_topup_v2_refund_cancelled',
+  unknown: 'web.rp_topup_v2_refund_unknown',
+} as const satisfies Record<NonNullable<HostedTonPaysView['refundStatus']>, WebKey>;
+
+function HostedTonPaysDetails({
+  view,
+  paymentState,
+}: {
+  view: HostedTonPaysView;
+  paymentState: MiniAppPaymentStatus['state'];
+}) {
+  const confirmed = paymentState === 'CONFIRMED';
+  const expired = view.status === 'expired';
+  const payable =
+    paymentState === 'PENDING' &&
+    view.status !== 'approved' &&
+    view.status !== 'rejected' &&
+    view.status !== 'cancelled';
+  const showProviderLinks = payable || (expired && !confirmed);
+  const rial = (amountMinor: string) => formatMoneyText({ amountMinor, currency: 'IRR' });
+  const amounts = [
+    ['web.rp_topup_v2_exact_rial', view.finalAmountRial],
+    ['web.rp_topup_v2_received_rial', view.paidAmountRial],
+    [
+      'web.rp_topup_v2_remaining_rial',
+      view.status === 'need_action_less' ? view.remainingAmountRial : null,
+    ],
+  ] as const;
+  return (
+    <>
+      {confirmed ? (
+        <Banner tone="ok">{t('web.rp_topup_v2_confirmed')}</Banner>
+      ) : view.status !== null ? (
+        <Banner tone="info">{t(HOSTED_STATUS_LABELS[view.status])}</Banner>
+      ) : (
+        <Banner tone="info">{t('web.rp_topup_gateway_waiting')}</Banner>
+      )}
+      {(amounts.some(([, amount]) => amount !== null) || view.refundStatus !== null) && (
+        <dl className="rp-kv">
+          {amounts.map(([label, amount]) =>
+            amount === null ? null : (
+              <Fragment key={label}>
+                <dt>{t(label)}</dt>
+                <dd dir="ltr">{rial(amount)}</dd>
+              </Fragment>
+            ),
+          )}
+          {view.refundStatus !== null && (
+            <>
+              <dt>{t('web.rp_topup_v2_refund')}</dt>
+              <dd>{t(HOSTED_REFUND_LABELS[view.refundStatus])}</dd>
+            </>
+          )}
+        </dl>
+      )}
+      {showProviderLinks && (view.webUrl !== null || view.telegramUrl !== null) && (
+        <div className="rp-actions">
+          {view.webUrl !== null && (
+            <a className="btn primary" href={view.webUrl} target="_blank" rel="noopener noreferrer">
+              {t(expired ? 'web.rp_topup_v2_late_web' : 'web.rp_topup_gateway_open')}
+            </a>
+          )}
+          {view.telegramUrl !== null && (
+            <a className="btn" href={view.telegramUrl} target="_blank" rel="noopener noreferrer">
+              {t(expired ? 'web.rp_topup_v2_late_telegram' : 'web.rp_topup_v2_open_telegram')}
+            </a>
+          )}
+        </div>
+      )}
+    </>
+  );
 }
 
 function CardInstruction({

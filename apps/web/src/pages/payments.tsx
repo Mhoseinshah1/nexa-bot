@@ -34,6 +34,7 @@ import {
   type GatewayRateAuthority,
   type GatewayRateProvenance,
   type GatewayProviderRequestState,
+  type TonPaysV2InvoiceDiagnostics,
   paymentTrackingCode,
 } from '@nexa/contracts';
 import {
@@ -117,6 +118,7 @@ import {
   PAYMENT_METHOD_LABELS as METHOD_LABELS,
   PAYMENT_STATE_LABELS as STATE_LABELS,
   PAYMENT_STATE_TONES as STATE_TONES,
+  TONPAYS_V2_REFUND_LABELS,
 } from '../payment-labels';
 import { ErrorCodeLabel, ErrorRef } from '../ui/technical-details';
 import { useListClearAll } from './commerce-parts';
@@ -2601,6 +2603,9 @@ export function PaymentDetailPage({
                           <TetraPaySettlementFacts evidence={row.gatewayInvoice.tetraPay} />
                         </Disclosure>
                       )}
+                      {row.gatewayInvoice.tonPaysV2 !== undefined && (
+                        <TonPaysV2InvoiceFacts invoice={row.gatewayInvoice.tonPaysV2} />
+                      )}
                       {row.gatewayInvoice.provider === 'TETRAPAY' &&
                         mayReconcile &&
                         row.gatewayInvoice.providerInvoiceId !== null && (
@@ -2765,6 +2770,7 @@ export function PaymentDetailPage({
                               ),
                             ],
                             ...reviewFacts(row),
+                            ...tonPaysV2RetryFacts(row.gatewayInvoice.tonPaysV2),
                             ...cardTransferFacts(row.gatewayInvoice),
                             ...providerNextStepFacts(row.gatewayInvoice),
                           ]}
@@ -2845,6 +2851,50 @@ export function PaymentDetailPage({
 
 type PaymentDetail = PaymentDetailResponse;
 type GatewayInvoiceDetail = NonNullable<PaymentDetail['gatewayInvoice']>;
+
+function TonPaysV2InvoiceFacts({ invoice }: { invoice: TonPaysV2InvoiceDiagnostics }) {
+  const amounts = [
+    ['web.payment_tonpays_v2_request', invoice.requestAmount],
+    ['web.payment_tonpays_v2_final', invoice.finalAmount],
+    ['web.payment_tonpays_v2_paid', invoice.paidAmount],
+    ['web.payment_tonpays_v2_remaining', invoice.remainingAmount],
+    ['web.payment_tonpays_v2_payer_fee', invoice.payerFee],
+    ['web.payment_tonpays_v2_merchant_fee', invoice.merchantFee],
+    ['web.payment_tonpays_v2_unique_adjustment', invoice.uniqueAmountAdjustment],
+    ['web.payment_tonpays_v2_overpayment', invoice.overpaymentAmount],
+  ] as const;
+  const items: [ReactNode, ReactNode][] = amounts.map(([label, amountMinor]) => [
+    t(label),
+    amountMinor === null ? <Dash /> : <Money value={{ amountMinor, currency: invoice.currency }} />,
+  ]);
+  items.push([
+    t('web.payment_tonpays_v2_refund_status'),
+    invoice.refundStatus === null ? <Dash /> : t(TONPAYS_V2_REFUND_LABELS[invoice.refundStatus]),
+  ]);
+  return (
+    <Disclosure size="sm" summary={t('web.payment_tonpays_v2_provider_facts')}>
+      <KV items={items} />
+    </Disclosure>
+  );
+}
+
+function tonPaysV2RetryFacts(
+  invoice: TonPaysV2InvoiceDiagnostics | undefined,
+): [string, ReactNode][] {
+  if (invoice === undefined) return [];
+  return [
+    [t('web.payment_tonpays_v2_creation_attempts'), <Num value={invoice.creationAttempts} />],
+    [
+      t('web.payment_tonpays_v2_creation_retry'),
+      invoice.creationRetryAt === null ? <Dash /> : formatTimestamp(invoice.creationRetryAt),
+    ],
+    [t('web.payment_tonpays_v2_inquiry_attempts'), <Num value={invoice.inquiryAttempts} />],
+    [
+      t('web.payment_tonpays_v2_next_inquiry'),
+      invoice.nextInquiryAt === null ? <Dash /> : formatTimestamp(invoice.nextInquiryAt),
+    ],
+  ];
+}
 
 /** When the provider's review opened and when it ends (§9.6). Absent for any other payment. */
 function reviewFacts(row: PaymentDetail): [string, ReactNode][] {

@@ -3,6 +3,7 @@ import {
   PAYMENT_GATEWAY_DESCRIPTORS,
   PAYMENT_GATEWAY_PROVIDERS,
   type PaymentGatewayProvider,
+  type PaymentGatewayRolloutAudience,
   type PaymentGatewayStatus,
   type SalesCurrencyCode,
   type TenantContext,
@@ -20,6 +21,7 @@ import {
   gatewayInvoices,
   paymentGateways,
   payments,
+  tonPaysV2RefundReconciliations,
 } from '../../../../infrastructure/persistence/schema.js';
 import type {
   GatewayAudienceReader,
@@ -33,6 +35,7 @@ import { ScopeBound } from '../../../../infrastructure/persistence/database-scop
 const COLUMNS = {
   provider: paymentGateways.provider,
   status: paymentGateways.status,
+  rolloutAudience: paymentGateways.rolloutAudience,
   tetraPayEnvironment: paymentGateways.tetraPayEnvironment,
   displayName: paymentGateways.displayName,
   instructions: paymentGateways.instructions,
@@ -50,6 +53,10 @@ const COLUMNS = {
   allowWalletTopup: paymentGateways.allowWalletTopup,
   requiresVerifiedPhone: paymentGateways.requiresVerifiedPhone,
   tonpaysPaymentLink: paymentGateways.tonpaysPaymentLink,
+  tonpaysV2Mode: paymentGateways.tonpaysV2Mode,
+  tonpaysV2Source: paymentGateways.tonpaysV2Source,
+  tonpaysV2WebOrigin: paymentGateways.tonpaysV2WebOrigin,
+  tonpaysV2ReturnUrl: paymentGateways.tonpaysV2ReturnUrl,
   hiddenUntil: paymentGateways.hiddenUntil,
   endpointBaseUrl: paymentGateways.endpointBaseUrl,
   webhookIpAllowlist: paymentGateways.webhookIpAllowlist,
@@ -61,6 +68,7 @@ const COLUMNS = {
 interface Row {
   readonly provider: string;
   readonly status: string;
+  readonly rolloutAudience: PaymentGatewayRolloutAudience;
   readonly tetraPayEnvironment: 'PRODUCTION' | 'SANDBOX';
   readonly displayName: string | null;
   readonly instructions: string | null;
@@ -78,6 +86,10 @@ interface Row {
   readonly allowWalletTopup: boolean;
   readonly requiresVerifiedPhone: boolean;
   readonly tonpaysPaymentLink: string;
+  readonly tonpaysV2Mode: NonNullable<PaymentGatewayRecord['tonpaysV2Mode']>;
+  readonly tonpaysV2Source: NonNullable<PaymentGatewayRecord['tonpaysV2Source']>;
+  readonly tonpaysV2WebOrigin: string | null;
+  readonly tonpaysV2ReturnUrl: string | null;
   readonly hiddenUntil: Date | null;
   readonly endpointBaseUrl: string | null;
   readonly webhookIpAllowlist: string[] | null;
@@ -94,7 +106,9 @@ function toRecord(row: Row): PaymentGatewayRecord {
      * `docs/conventions.md` states for reading a column an enum CHECK constrains.
      */
     provider: row.provider as PaymentGatewayProvider,
-    status: row.status as PaymentGatewayStatus,
+    status:
+      row.rolloutAudience === 'AUTHORIZED_ADMINS' ? 'ACTIVE' : (row.status as PaymentGatewayStatus),
+    rolloutAudience: row.rolloutAudience,
     ...(row.provider === 'TETRAPAY' ? { tetraPayEnvironment: row.tetraPayEnvironment } : {}),
     displayName: row.displayName,
     instructions: row.instructions,
@@ -114,6 +128,14 @@ function toRecord(row: Row): PaymentGatewayRecord {
     requiresVerifiedPhone: row.requiresVerifiedPhone,
     // Constrained by a CHECK built from the contract enum.
     tonpaysPaymentLink: row.tonpaysPaymentLink as TonPaysPaymentLink,
+    ...(row.provider === 'TONPAYS_V2'
+      ? {
+          tonpaysV2Mode: row.tonpaysV2Mode,
+          tonpaysV2Source: row.tonpaysV2Source,
+          tonpaysV2WebOrigin: row.tonpaysV2WebOrigin,
+          tonpaysV2ReturnUrl: row.tonpaysV2ReturnUrl,
+        }
+      : {}),
     hiddenUntil: row.hiddenUntil,
     endpointBaseUrl: row.endpointBaseUrl,
     webhookIpAllowlist: row.webhookIpAllowlist ?? [],
@@ -293,6 +315,14 @@ export class DrizzlePaymentGatewayRepository implements PaymentGatewayRepository
         allowWalletTopup: config.allowWalletTopup,
         requiresVerifiedPhone: config.requiresVerifiedPhone,
         tonpaysPaymentLink: config.tonpaysPaymentLink,
+        ...(provider === 'TONPAYS_V2'
+          ? {
+              tonpaysV2Mode: config.tonpaysV2Mode,
+              tonpaysV2Source: config.tonpaysV2Source,
+              tonpaysV2WebOrigin: config.tonpaysV2WebOrigin,
+              tonpaysV2ReturnUrl: config.tonpaysV2ReturnUrl,
+            }
+          : {}),
         updatedAt: now,
       })
       .where(and(eq(paymentGateways.tenantId, tenantId), eq(paymentGateways.provider, provider)))
@@ -313,19 +343,32 @@ export class DrizzlePaymentGatewayRepository implements PaymentGatewayRepository
   async setStatus(
     scope: TenantContext,
     provider: PaymentGatewayProvider,
-    input: { readonly from: PaymentGatewayStatus; readonly to: PaymentGatewayStatus },
+    input: {
+      readonly from: PaymentGatewayStatus;
+      readonly to: PaymentGatewayStatus;
+      readonly previousAudience: PaymentGatewayRolloutAudience;
+      readonly rolloutAudience: PaymentGatewayRolloutAudience;
+    },
     now: Date,
     tx: unknown,
   ): Promise<PaymentGatewayRecord | null> {
     const tenantId = requireTenantId(scope);
     const rows = await this.exec(tx)
       .update(paymentGateways)
-      .set({ status: input.to, updatedAt: now })
+      .set({
+        status: input.rolloutAudience === 'AUTHORIZED_ADMINS' ? 'DISABLED' : input.to,
+        rolloutAudience: input.rolloutAudience,
+        updatedAt: now,
+      })
       .where(
         and(
           eq(paymentGateways.tenantId, tenantId),
           eq(paymentGateways.provider, provider),
-          eq(paymentGateways.status, input.from),
+          eq(
+            paymentGateways.status,
+            input.previousAudience === 'AUTHORIZED_ADMINS' ? 'DISABLED' : input.from,
+          ),
+          eq(paymentGateways.rolloutAudience, input.previousAudience),
         ),
       )
       .returning(COLUMNS);
@@ -354,6 +397,7 @@ export class DrizzlePaymentGatewayRepository implements PaymentGatewayRepository
           eq(paymentGateways.tenantId, tenantId),
           eq(paymentGateways.provider, provider),
           eq(paymentGateways.status, 'DISABLED'),
+          eq(paymentGateways.rolloutAudience, 'ALL'),
         ),
       )
       .returning(COLUMNS);
@@ -389,6 +433,37 @@ export class DrizzlePaymentGatewayRepository implements PaymentGatewayRepository
         ),
       );
     return Number(rows[0]?.open ?? 0);
+  }
+
+  async hasTonPaysV2Obligation(
+    scope: TenantContext,
+    accountId: string,
+    tx: unknown,
+  ): Promise<boolean> {
+    const tenantId = requireTenantId(scope);
+    const [row] = await this.exec(tx)
+      .select({ paymentId: gatewayInvoices.paymentId })
+      .from(gatewayInvoices)
+      .leftJoin(
+        tonPaysV2RefundReconciliations,
+        and(
+          eq(tonPaysV2RefundReconciliations.tenantId, gatewayInvoices.tenantId),
+          eq(tonPaysV2RefundReconciliations.paymentId, gatewayInvoices.paymentId),
+        ),
+      )
+      .where(
+        and(
+          eq(gatewayInvoices.tenantId, tenantId),
+          eq(gatewayInvoices.provider, 'TONPAYS_V2'),
+          eq(gatewayInvoices.tonPaysV2AccountId, accountId),
+          sql`((${gatewayInvoices.outcome} IS NULL AND ${gatewayInvoices.creationState} <> 'CREATE_FAILED')
+          OR ${tonPaysV2RefundReconciliations.status} <> 'paid'
+          OR (${gatewayInvoices.tonPaysV2OverpaymentAmount} > 0
+            AND ${tonPaysV2RefundReconciliations.status} IS NULL))`,
+        ),
+      )
+      .limit(1);
+    return row !== undefined;
   }
 
   /** Only LATER: `hidden_until` never moves backwards. `updated_at` is deliberately not touched. */

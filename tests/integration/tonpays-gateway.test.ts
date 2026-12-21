@@ -606,6 +606,54 @@ describe('TonPays, through the one settlement path', () => {
 
   // =====================================================================================
 
+  it('admits only a pilot administrator to a new attempt and settles the issued invoice after shutoff', async () => {
+    await enableTonPays();
+    await ctx.container.paymentGateways.setStatus(tenantA, owner, {
+      idempotencyKey: 'tonpays-pilot-start',
+      provider: 'TONPAYS',
+      status: 'ACTIVE',
+      rolloutAudience: 'AUTHORIZED_ADMINS',
+    });
+    const orderId = await draftOrder();
+    await tap(`g:${orderId}`);
+    expect(await orderState(orderId)).toBe('DRAFT');
+    const scope = { ...tenantA, botInstanceId: BOT_A };
+    await expect(
+      ctx.container.payments.requestGatewayTopup(
+        scope,
+        systemActor('tonpays-pilot-denial'),
+        maryam,
+        {
+          idempotencyKey: 'tonpays-pilot-denial',
+          provider: 'TONPAYS',
+          amount: money(250_000n, 'IRT'),
+        },
+      ),
+    ).rejects.toMatchObject({ code: COMMERCE_ERROR_CODES.TOPUP_NOT_OFFERED });
+    expect(tonpays.creates).toHaveLength(0);
+
+    await createAdmin(ctx.container, tenantA, {
+      username: 'tonpays-pilot-admin',
+      roleKeys: ['owner'],
+      telegramUserId: MARYAM,
+    });
+    const { paymentId } = await payWithGateway(orderId);
+    await ctx.container.paymentGateways.setStatus(tenantA, owner, {
+      idempotencyKey: 'tonpays-pilot-stop',
+      provider: 'TONPAYS',
+      status: 'DISABLED',
+    });
+    await pass();
+    const invoice = await invoiceOf(paymentId);
+    expect(tonpays.creates).toHaveLength(1);
+    expect(invoice.provider_invoice_id).not.toBeNull();
+    tonpays.set(invoice.provider_invoice_id!, 'completed', true);
+    await webhook(invoice, 'completed', 'tonpays-pilot-paid');
+    await inquireNow();
+    expect((await paymentOf(paymentId)).state).toBe('CONFIRMED');
+    expect(await orderState(orderId)).toBe('PAID');
+  });
+
   describe('creating an attempt', () => {
     it('is a database write while Telegram waits, and the worker creates the invoice with the documented request', async () => {
       await enableTonPays();

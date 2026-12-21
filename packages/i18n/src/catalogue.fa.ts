@@ -1457,6 +1457,7 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
   'bot.payment.route_name_manual_transfer': 'کارت به کارت',
   'bot.payment.route_name_tonpays': 'درگاه پرداخت تون پی وبسایت',
   'bot.payment.route_name_tonpays_telegram': 'درگاه پرداخت تون پی تلگرام',
+  'bot.payment.route_name_tonpays_v2': 'درگاه پرداخت تون‌پیز نسخهٔ ۲',
   'bot.payment.route_name_nowpayments': 'پرداخت با ارز دیجیتال',
   'bot.payment.tonpays_bot_pay_button': '💳 پرداخت در ربات تون‌پیز',
   'bot.payment.nowpayments_pay_button': '💳 پرداخت با ارز دیجیتال',
@@ -1535,6 +1536,22 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
     'درگاه ساخت این فاکتور را اعلام کرد اما لینک پرداختی برای آن نفرستاد، بنابراین از اینجا قابل پرداخت نیست. از این فاکتور مبلغی ثبت نشده است؛ می‌توانید دوباره پرداخت را آغاز کنید یا روش دیگری انتخاب کنید.\n\nکد پیگیری پرداخت: {reference}',
   'bot.payment.gateway_closed':
     'این فاکتور دیگر قابل پرداخت نیست (مهلت آن تمام شده یا بسته شده است). برای پرداخت می‌توانید دوباره اقدام کنید.\n\nکد پیگیری پرداخت: {reference}',
+  'bot.payment.tonpays_v2_card_invoice':
+    '{icon:invoice} فاکتور کارت‌به‌کارت تون‌پیز نسخهٔ ۲\nمبلغ دقیق قابل واریز:\n<b>{amountRial} ریال</b>\n(معادل {amountToman} تومان)\n{icon:payment} کارت مقصد: {cardGrouped}\n{icon:user} به نام: {cardName}\nبانک: {bankName}\n{icon:time} مهلت واریز: ساعت {expiresTime}\n\nدقیقاً همین مبلغ را واریز کنید و تصویر رسید را بفرستید. پرداخت پس از دریافت تأیید معتبر ثبت می‌شود.\n\nکد پیگیری پرداخت: {reference}',
+  'bot.payment.tonpays_v2_waiting_for_evidence':
+    '{icon:time} تأیید معتبر پرداخت هنوز دریافت نشده است. سفارش با این فاکتور پرداخت نشده و اعتباری به کیف پول اضافه نشده است. لطفاً دوباره پرداخت نکنید و وضعیت همین فاکتور را بررسی کنید.\n\nکد پیگیری پرداخت: {reference}',
+  'bot.payment.tonpays_v2_refund_card_prompt':
+    '{icon:payment} قبل از ثبت کارت بازگشت وجه، شماره و نام صاحب کارت را بررسی کنید. پس از ثبت، کارت قابل تغییر نیست.\n\nدر یک پیام، خط اول شمارهٔ ۱۶ رقمی کارت، خط دوم نام صاحب کارت و خط سوم این عبارت را بنویسید: تأیید می‌کنم\n\nاین تأیید فقط برای ثبت مقصد عودت اضافه‌پرداخت است. نتیجهٔ واریز جداگانه بررسی می‌شود.\n\nکد پیگیری پرداخت: {reference}',
+  'bot.payment.tonpays_v2_refund_destination_due':
+    '{icon:warning} تون‌پیز مبلغی بیشتر از فاکتور ثبت کرده است.\nمبلغ اضافه: {amountRial} ریال\n\nبرای پیگیری عودت این مبلغ، کارت مقصد را با دکمهٔ «ثبت کارت بازگشت وجه» وارد و تأیید کنید. وضعیت پرداخت فاکتور جداگانه بررسی می‌شود.\n\nکد پیگیری پرداخت: {reference}',
+  'bot.payment.tonpays_v2_refund_pending':
+    '{icon:time} درخواست عودت مبلغ اضافه در انتظار پردازش است.\nمبلغ عودت: {amountRial} ریال\nکارت ثبت‌شده: {maskedCard}\n\nپس از تأیید تون‌پیز، نتیجهٔ واریز قابل مشاهده است.\n\nکد پیگیری پرداخت: {reference}',
+  'bot.payment.tonpays_v2_refund_paid':
+    '{icon:success} تون‌پیز واریز مبلغ اضافه به کارت مقصد ثبت‌شده را تأیید کرد.\nمبلغ عودت: {amountRial} ریال\n\nکد پیگیری پرداخت: {reference}',
+  'bot.payment.tonpays_v2_refund_rejected':
+    '{icon:warning} تون‌پیز درخواست عودت مبلغ اضافه را رد کرد. برای پیگیری با پشتیبانی تماس بگیرید.\n\nکد پیگیری پرداخت: {reference}',
+  'bot.payment.tonpays_v2_refund_cancelled':
+    '{icon:warning} درخواست عودت مبلغ اضافه در تون‌پیز لغو شد. برای پیگیری با پشتیبانی تماس بگیرید.\n\nکد پیگیری پرداخت: {reference}',
   'bot.payment.gateway_card_invoice':
     '{icon:invoice} فاکتور کارت‌به‌کارت تون‌پی\nمبلغ قابل واریز:\n<b>{amountRial} ریال</b>\n(معادل {amountToman} تومان)\n{icon:warning} این مبلغ مخصوص پرداخت شماست؛ دقیقاً همین را واریز کنید تا خودکار تأیید شود.\n{icon:payment} کارت مقصد:\n{cardGrouped}\n{icon:user} {cardName}\n{icon:time} مهلت واریز: ساعت {expiresTime}\nکد پیگیری پرداخت: {reference}',
   'bot.payment.gateway_card_receipt_sent':

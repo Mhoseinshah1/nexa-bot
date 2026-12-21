@@ -253,6 +253,7 @@ export class MiniAppShopController {
       call.context.scope,
       call.context.customer.id,
       order.totals.total,
+      'MINI_APP',
     );
     const appearance = await this.container.miniApp.paymentMethodAppearancesFor(call.context.scope);
     return {

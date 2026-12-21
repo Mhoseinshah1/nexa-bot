@@ -43,6 +43,13 @@ const RECONCILIATION_EVIDENCE: Readonly<
     failed: ['rejected', 'expired', 'canceled'],
     failsUnpaidApproval: false,
   },
+  // V2 records paid only after a matching signed approval and authenticated inquiry.
+  // An expiry or incomplete approval carries no evidence of a failed payment.
+  TONPAYS_V2: {
+    confirmed: ['approved'],
+    failed: [],
+    failsUnpaidApproval: false,
+  },
   NOWPAYMENTS: {
     confirmed: ['finished'],
     failed: ['failed', 'expired', 'refunded', 'partially_paid'],

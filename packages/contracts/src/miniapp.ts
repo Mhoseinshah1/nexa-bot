@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { TONPAYS_V2_REFUND_STATES } from './tonpays-v2.js';
 import { INLINE_BUTTON_STYLES } from './inline-buttons.js';
 import { moneySchema } from './money.js';
 import {
@@ -127,6 +128,8 @@ export const MINIAPP_ROUTES = {
   paymentTransferSent: '/payments/:paymentId/transfer-sent',
   paymentCheck: '/payments/:paymentId/check',
   paymentReceipt: '/payments/:paymentId/receipt',
+  paymentTonPaysV2Action: '/payments/:paymentId/tonpays-v2/action',
+  paymentTonPaysV2Receipt: '/payments/:paymentId/tonpays-v2/receipt',
   /**
    * R11 B5: the Stars invoice LINK of one open order attempt, for `Telegram.WebApp.openInvoice`.
    * The same payload and Stars as the attempt's chat invoice; one link per attempt.
@@ -622,6 +625,99 @@ export const miniAppStarsInvoiceSchema = z.object({
 });
 export type MiniAppStarsInvoice = z.infer<typeof miniAppStarsInvoiceSchema>;
 
+const tonPaysV2RialSchema = z
+  .string()
+  .regex(/^[0-9]{1,18}$/u)
+  .nullable();
+
+const miniAppTonPaysV2StatusFields = {
+  status: z
+    .enum([
+      'pending',
+      'processing',
+      'need_action_less',
+      'need_action_more',
+      'approved',
+      'rejected',
+      'cancelled',
+      'expired',
+    ])
+    .nullable(),
+  finalAmountRial: tonPaysV2RialSchema,
+  paidAmountRial: tonPaysV2RialSchema,
+  remainingAmountRial: z
+    .string()
+    .regex(/^-?[0-9]{1,18}$/u)
+    .nullable(),
+  overpaymentAmountRial: tonPaysV2RialSchema,
+  rejectionCode: z
+    .enum([
+      'receipt_amount_mismatch',
+      'duplicate_receipt',
+      'amount_not_received',
+      'fake_receipt',
+      'invalid_receipt',
+      'destination_mismatch',
+      'other',
+    ])
+    .nullable(),
+  refundStatus: z.enum(TONPAYS_V2_REFUND_STATES).nullable(),
+} as const;
+
+/** Exclusive projections for the payment's owner on the snapshotted TonPays V2 route. */
+export const miniAppTonPaysV2PaymentSchema = z.discriminatedUnion('kind', [
+  z.object({
+    ...miniAppTonPaysV2StatusFields,
+    kind: z.literal('HOSTED'),
+    webUrl: z.url({ protocol: /^https$/u, hostname: /^pay\.tonpays\.org$/u }).nullable(),
+    telegramUrl: z.url({ protocol: /^https$/u, hostname: /^t\.me$/u }).nullable(),
+    actions: z
+      .object({
+        canCancel: z.boolean().optional(),
+        canSetRefundDestination: z.boolean().optional(),
+      })
+      .optional(),
+  }),
+  z.object({
+    ...miniAppTonPaysV2StatusFields,
+    kind: z.literal('CUSTOM_WEB'),
+    destination: z
+      .object({
+        cardNumber: z.string().regex(/^[0-9]{16}$/u),
+        holderName: z.string().max(255).nullable(),
+        bankName: z.string().max(255).nullable(),
+      })
+      .nullable(),
+    cardChangeAvailableAt: isoSchema.nullable(),
+    actions: z.object({
+      canCancel: z.boolean(),
+      canChangeCard: z.boolean(),
+      canSubmitReceipt: z.boolean(),
+      canSetRefundDestination: z.boolean(),
+    }),
+  }),
+  z.object({
+    ...miniAppTonPaysV2StatusFields,
+    kind: z.literal('CUSTOM_TELEGRAM'),
+  }),
+]);
+export type MiniAppTonPaysV2Payment = z.infer<typeof miniAppTonPaysV2PaymentSchema>;
+
+export const miniAppTonPaysV2ActionSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('CANCEL') }),
+  z.object({ kind: z.literal('CHANGE_CARD') }),
+  z.object({
+    kind: z.literal('REFUND_DESTINATION'),
+    cardNumber: z.string().regex(/^[0-9]{16}$/u),
+    cardName: z.string().trim().min(1).max(255),
+    confirmed: z.literal(true),
+  }),
+]);
+export type MiniAppTonPaysV2Action = z.infer<typeof miniAppTonPaysV2ActionSchema>;
+
+export const miniAppTonPaysV2ActionResultSchema = z.object({ accepted: z.boolean() });
+export type MiniAppTonPaysV2ActionResult = z.infer<typeof miniAppTonPaysV2ActionResultSchema>;
+
 /**
  * What a customer may know about their own payment, from the reads the bot already has:
  * the gateway attempt, the pending transfer, whether a receipt was filed, and the order.
@@ -636,6 +732,7 @@ export const miniAppPaymentStatusSchema = z.object({
   transferPending: z.boolean(),
   receiptFiled: z.boolean(),
   gateway: miniAppGatewayAttemptSchema.nullable(),
+  tonPaysV2: miniAppTonPaysV2PaymentSchema.optional(),
   renewal: z
     .discriminatedUnion('state', [
       z.object({ state: z.literal('PENDING') }),

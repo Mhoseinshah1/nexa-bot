@@ -770,6 +770,18 @@ describe('creator panel «میزبانی‌ها» (phase 6A PR-3)', () => {
         .where(eq(productCategories.tenantId, tenantA.tenantId))
         .orderBy(productCategories.id);
       const migration = readFileSync('apps/api/drizzle/0347_hosted_tenant_defaults.sql', 'utf8');
+      // Replaying the historical migration repairs the roster it originally shipped.
+      const historicalProviders = [
+        'CENTRALPAY',
+        'CUSTOM',
+        'MANUAL_TRANSFER',
+        'NOWPAYMENTS',
+        'RIALIT',
+        'TELEGRAM_STARS',
+        'TETRAPAY',
+        'TONPAYS',
+        'TONPAYS_TELEGRAM',
+      ];
       const apply = () =>
         api.container.database.db.transaction(async (tx) => {
           for (const statement of migration.split('--> statement-breakpoint'))
@@ -780,7 +792,7 @@ describe('creator panel «میزبانی‌ها» (phase 6A PR-3)', () => {
         .select()
         .from(paymentGateways)
         .where(eq(paymentGateways.tenantId, a));
-      expect(repaired.map((g) => g.provider).sort()).toEqual([...PAYMENT_GATEWAY_PROVIDERS].sort());
+      expect(repaired.map((g) => g.provider).sort()).toEqual(historicalProviders);
       for (const row of repaired)
         expect(row).toMatchObject({
           boundsCurrency: 'IRR',
@@ -808,12 +820,15 @@ describe('creator panel «میزبانی‌ها» (phase 6A PR-3)', () => {
         .select()
         .from(paymentGateways)
         .where(eq(paymentGateways.tenantId, c));
+      expect(invalid.map((row) => row.provider).sort()).toEqual(historicalProviders);
       expect(invalid.every((row) => row.boundsCurrency === 'IRT')).toBe(true);
       const routesB = await db
         .select()
         .from(paymentGateways)
         .where(eq(paymentGateways.tenantId, b));
-      expect(routesB).toHaveLength(PAYMENT_GATEWAY_PROVIDERS.length);
+      expect(routesB.map((row) => row.provider).sort()).toEqual(
+        [...PAYMENT_GATEWAY_PROVIDERS].sort(),
+      );
       for (const row of preservedRoutes) expect(routesB).toContainEqual(row);
       expect(
         await db

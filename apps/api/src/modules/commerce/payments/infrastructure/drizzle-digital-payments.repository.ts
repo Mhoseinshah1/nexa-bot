@@ -34,8 +34,10 @@ const settingsDomain = (scope: TenantContext) =>
   );
 
 function settingsView(row: typeof settingsRows.$inferSelect): DigitalRouteSettings {
+  const pilot = row.rolloutAudience === 'AUTHORIZED_ADMINS';
   return digitalRouteSettingsSchema.parse({
-    enabled: row.enabled,
+    enabled: row.enabled || pilot,
+    ...(pilot ? { rolloutAudience: 'AUTHORIZED_ADMINS' } : {}),
     minAmountMinor: row.minAmount.toString(),
     maxAmountMinor: row.maxAmount.toString(),
     boundsCurrency: row.boundsCurrency,
@@ -104,9 +106,11 @@ export class DrizzleDigitalPaymentsRepository implements DigitalPaymentsReposito
     now: Date,
     tx: TransactionScope,
   ): Promise<void> {
-    const { minAmountMinor, maxAmountMinor, ...rest } = settings;
+    const { minAmountMinor, maxAmountMinor, rolloutAudience = 'ALL', ...rest } = settings;
     const values = {
       ...rest,
+      enabled: rest.enabled && rolloutAudience === 'ALL',
+      rolloutAudience,
       minAmount: BigInt(minAmountMinor),
       maxAmount: BigInt(maxAmountMinor),
       latePaymentPolicy: DIGITAL_ADAPTER_CAPABILITIES[provider].latePaymentPolicy,

@@ -1097,6 +1097,16 @@ describe('profile metadata, normalised before it is ever stored', () => {
       'bot.payment.tetrapay_daily_limit',
       'bot.payment.tetrapay_review_unresolved',
       'bot.payment.tonpays_bot_pay_button',
+      // V2 custom invoices expose bound transfer instructions. Refund notices track the
+      // separate overpayment and only its confirmed payout says the excess was returned.
+      'bot.payment.tonpays_v2_card_invoice',
+      'bot.payment.tonpays_v2_refund_cancelled',
+      'bot.payment.tonpays_v2_refund_card_prompt',
+      'bot.payment.tonpays_v2_refund_destination_due',
+      'bot.payment.tonpays_v2_refund_paid',
+      'bot.payment.tonpays_v2_refund_pending',
+      'bot.payment.tonpays_v2_refund_rejected',
+      'bot.payment.tonpays_v2_waiting_for_evidence',
       'bot.payment.transfer_instructions',
       'bot.payment.transfer_under_review',
       'bot.payment.unconfigured',

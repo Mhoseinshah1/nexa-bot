@@ -1,5 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import type { ProviderDiagnostics } from '@nexa/contracts';
+import type {
+  ProviderDiagnostics,
+  TonPaysV2CallbackOutcome,
+  TonPaysV2CallbackTraffic,
+  TonPaysV2ResponseTime,
+} from '@nexa/contracts';
 import type { Redis } from 'ioredis';
 
 const HOUR_MS = 3_600_000;
@@ -20,7 +25,12 @@ const COUNTERS = {
 };
 
 export type ProviderDiagnosticCounter = keyof typeof COUNTERS;
-type CounterValues = Partial<typeof COUNTERS>;
+type CounterValues = Partial<
+  Record<
+    ProviderDiagnosticCounter | TonPaysV2CallbackOutcome | 'responses' | 'totalMs' | 'maximumMs',
+    number
+  >
+>;
 
 const FINISH_CYCLE = `
 redis.call('ZREM', KEYS[1], ARGV[1])
@@ -33,7 +43,17 @@ if ARGV[4] == '1' and at >= tonumber(redis.call('HGET', KEYS[2], 'usageAt') or '
 end
 redis.call('EXPIRE', KEYS[2], ARGV[5])`;
 
+const RECORD_RESPONSE_TIMES = `
+redis.call('HINCRBY', KEYS[1], 'responses', ARGV[1])
+redis.call('HINCRBY', KEYS[1], 'totalMs', ARGV[2])
+if tonumber(ARGV[3]) > tonumber(redis.call('HGET', KEYS[1], 'maximumMs') or '-1') then
+  redis.call('HSET', KEYS[1], 'maximumMs', ARGV[3])
+end
+redis.call('EXPIRE', KEYS[1], ARGV[4])`;
+
 const prefixFor = (tenantId: string) => `nexa:provider-diagnostics:v1:{${tenantId}}`;
+const callbackPrefixFor = (tenantId: string) => `${prefixFor(tenantId)}:callbacks:tonpays_v2`;
+const responsePrefixFor = (tenantId: string) => `${prefixFor(tenantId)}:responses:tonpays_v2`;
 const hourOf = (timestamp: number) => Math.floor(timestamp / HOUR_MS) * HOUR_MS;
 
 function numberOrNull(value: string | undefined): number | null {
@@ -53,19 +73,85 @@ export class RedisProviderDiagnostics {
   ) {}
 
   count(tenantId: string, metric: ProviderDiagnosticCounter, by = 1): void {
+    this.countAt(prefixFor(tenantId), metric, by);
+  }
+
+  countTonPaysV2Callback(tenantId: string, outcome: TonPaysV2CallbackOutcome): void {
+    this.countAt(callbackPrefixFor(tenantId), outcome, 1);
+  }
+
+  async readTonPaysV2CallbackTraffic(tenantId: string): Promise<TonPaysV2CallbackTraffic | null> {
+    const windowStartedAt = hourOf(this.now());
+    try {
+      const stored = await this.redis.hgetall(
+        `${callbackPrefixFor(tenantId)}:hour:${windowStartedAt}`,
+      );
+      const accepted = numberOrNull(stored.accepted);
+      const invalid = numberOrNull(stored.invalid);
+      const duplicate = numberOrNull(stored.duplicate);
+      if (accepted === null && invalid === null && duplicate === null) return null;
+      return {
+        windowStartedAt: new Date(windowStartedAt).toISOString(),
+        accepted: accepted ?? 0,
+        invalid: invalid ?? 0,
+        duplicate: duplicate ?? 0,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  recordTonPaysV2ResponseTime(tenantId: string, elapsedMs: number): void {
+    if (!Number.isFinite(elapsedMs) || elapsedMs < 0 || elapsedMs >= HOUR_MS) return;
+    const bucket = this.bucketFor(responsePrefixFor(tenantId));
+    if (bucket === undefined) return;
+    const ms = Math.round(elapsedMs);
+    bucket.responses = (bucket.responses ?? 0) + 1;
+    bucket.totalMs = (bucket.totalMs ?? 0) + ms;
+    bucket.maximumMs = Math.max(bucket.maximumMs ?? 0, ms);
+  }
+
+  async readTonPaysV2ResponseTime(tenantId: string): Promise<TonPaysV2ResponseTime | null> {
+    const windowStartedAt = hourOf(this.now());
+    try {
+      const stored = await this.redis.hgetall(
+        `${responsePrefixFor(tenantId)}:hour:${windowStartedAt}`,
+      );
+      const responses = numberOrNull(stored.responses);
+      const totalMs = numberOrNull(stored.totalMs);
+      const maximumMs = numberOrNull(stored.maximumMs);
+      if (responses === null || responses === 0 || totalMs === null || maximumMs === null)
+        return null;
+      return {
+        windowStartedAt: new Date(windowStartedAt).toISOString(),
+        responses,
+        averageMs: Math.round(totalMs / responses),
+        maximumMs,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  private countAt(prefix: string, metric: keyof CounterValues, by: number): void {
     if (by <= 0) return;
-    const key = `${prefixFor(tenantId)}:hour:${hourOf(this.now())}`;
+    const bucket = this.bucketFor(prefix);
+    if (bucket !== undefined) bucket[metric] = (bucket[metric] ?? 0) + by;
+  }
+
+  private bucketFor(prefix: string): CounterValues | undefined {
+    const key = `${prefix}:hour:${hourOf(this.now())}`;
     let bucket = this.pending.get(key);
     if (bucket === undefined) {
       if (this.pending.size >= MAX_PENDING_KEYS) return;
       bucket = {};
       this.pending.set(key, bucket);
     }
-    bucket[metric] = (bucket[metric] ?? 0) + by;
     this.timer ??= setTimeout(() => {
       this.timer = undefined;
       void this.flush();
     }, 1_000).unref();
+    return bucket;
   }
 
   async flush(): Promise<void> {
@@ -75,6 +161,18 @@ export class RedisProviderDiagnostics {
     this.pending = new Map();
     const pipeline = this.redis.pipeline();
     for (const [key, counters] of pending) {
+      if (counters.responses !== undefined) {
+        pipeline.eval(
+          RECORD_RESPONSE_TIMES,
+          1,
+          key,
+          counters.responses,
+          counters.totalMs ?? 0,
+          counters.maximumMs ?? 0,
+          RETENTION_SECONDS,
+        );
+        continue;
+      }
       for (const [metric, by] of Object.entries(counters)) pipeline.hincrby(key, metric, by);
       pipeline.expire(key, RETENTION_SECONDS);
     }

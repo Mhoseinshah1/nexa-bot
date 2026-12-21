@@ -142,6 +142,7 @@ export const PAYMENT_GATEWAY_PROVIDERS = [
   'TONPAYS',
   'TELEGRAM_STARS',
   'TONPAYS_TELEGRAM',
+  'TONPAYS_V2',
   'NOWPAYMENTS',
   'CENTRALPAY',
   'TETRAPAY',
@@ -166,6 +167,7 @@ export const PAYMENT_METHOD_SLUGS: Readonly<Record<PaymentGatewayProvider, strin
   MANUAL_TRANSFER: 'card-to-card',
   TONPAYS: 'tonpays',
   TONPAYS_TELEGRAM: 'tonpays-telegram',
+  TONPAYS_V2: 'tonpays-v2',
   TELEGRAM_STARS: 'telegram-stars',
   NOWPAYMENTS: 'nowpayments',
   CENTRALPAY: 'centralpay',
@@ -194,6 +196,7 @@ export function paymentMethodSlugOf(provider: string): string | null {
 export const LATE_CREDIT_SETTING_KEYS = {
   TONPAYS: 'payments.late_credit.tonpays_enabled',
   TONPAYS_TELEGRAM: 'payments.late_credit.tonpays_telegram_enabled',
+  TONPAYS_V2: 'payments.late_credit.tonpays_v2_enabled',
   TETRAPAY: 'payments.late_credit.tetrapay_enabled',
   RIALIT: 'payments.late_credit.rialit_enabled',
   CUSTOM: 'payments.late_credit.custom_enabled',
@@ -530,6 +533,28 @@ export const PAYMENT_GATEWAY_DESCRIPTORS: {
     webhookSignedByCredential: false,
     lateCreditSetting: LATE_CREDIT_SETTING_KEYS.TONPAYS_TELEGRAM,
   },
+  TONPAYS_V2: {
+    provider: 'TONPAYS_V2',
+    settlesVia: 'GATEWAY',
+    requiresCredentials: true,
+    invoiceCredential: 'GATEWAY_KEY',
+    approval: 'INQUIRY',
+    conversion: SAME_UNIT_CONVERSION,
+    invoiceForm: 'LINK',
+    boundToBot: false,
+    requiresBuyerChatId: false,
+    providerReview: true,
+    webhookSecret: true,
+    webhookSecretOptional: false,
+    returnToBot: false,
+    verifyKey: false,
+    browserReturn: false,
+    numericIdentity: true,
+    operatorEndpoint: false,
+    inquiresByOrderId: true,
+    webhookSignedByCredential: false,
+    lateCreditSetting: LATE_CREDIT_SETTING_KEYS.TONPAYS_V2,
+  },
   NOWPAYMENTS: {
     provider: 'NOWPAYMENTS',
     settlesVia: 'GATEWAY',
@@ -732,9 +757,39 @@ export type TonPaysPaymentLink = (typeof TONPAYS_PAYMENT_LINKS)[number];
 export const tonPaysPaymentLinkSchema = z.enum(TONPAYS_PAYMENT_LINKS);
 export const DEFAULT_TONPAYS_PAYMENT_LINK: TonPaysPaymentLink = 'TELEGRAM_BOT';
 
+export const TONPAYS_V2_MODES = ['HOSTED', 'CUSTOM'] as const;
+export type TonPaysV2Mode = (typeof TONPAYS_V2_MODES)[number];
+export const tonPaysV2ModeSchema = z.enum(TONPAYS_V2_MODES);
+export const DEFAULT_TONPAYS_V2_MODE: TonPaysV2Mode = 'HOSTED';
+
+export const TONPAYS_V2_SOURCES = ['TELEGRAM', 'WEB'] as const;
+export type TonPaysV2Source = (typeof TONPAYS_V2_SOURCES)[number];
+export const tonPaysV2SourceSchema = z.enum(TONPAYS_V2_SOURCES);
+export const DEFAULT_TONPAYS_V2_SOURCE: TonPaysV2Source = 'TELEGRAM';
+
+export const tonPaysV2WebOriginSchema = z
+  .string()
+  .trim()
+  .max(500)
+  .regex(/^https:\/\/[^/?#@\s\\]+\/?$/u)
+  .pipe(z.url({ protocol: /^https$/u, normalize: true }))
+  .transform((value) => value.replace(/\/$/u, ''));
+
+export const tonPaysV2ReturnUrlSchema = z
+  .string()
+  .trim()
+  .max(500)
+  .regex(/^https:\/\/[^/?#@\s\\]+(?:[/?#][^\s\\]*)?$/u)
+  .pipe(z.url({ protocol: /^https$/u }));
+
 export const PAYMENT_GATEWAY_STATUSES = ['ACTIVE', 'DISABLED'] as const;
 export type PaymentGatewayStatus = (typeof PAYMENT_GATEWAY_STATUSES)[number];
 export const paymentGatewayStatusSchema = z.enum(PAYMENT_GATEWAY_STATUSES);
+
+/** Audience for an enabled payment route. Legacy routes keep their public audience. */
+export const PAYMENT_GATEWAY_ROLLOUT_AUDIENCES = ['ALL', 'AUTHORIZED_ADMINS'] as const;
+export type PaymentGatewayRolloutAudience = (typeof PAYMENT_GATEWAY_ROLLOUT_AUDIENCES)[number];
+export const paymentGatewayRolloutAudienceSchema = z.enum(PAYMENT_GATEWAY_ROLLOUT_AUDIENCES);
 
 /**
  * Operator-facing AND customer-facing: the name is the label the route is chosen by.
@@ -938,6 +993,8 @@ export interface PaymentGatewayEligibility {
 export const PAYMENT_GATEWAY_INELIGIBILITY_REASONS = [
   /** The operator switched the route off. Not a fact about the customer at all. */
   'DISABLED',
+  /** The route is in a pilot and this buyer is not an authorized tenant administrator. */
+  'PILOT_RESTRICTED',
   /** Fewer confirmed payments than `activateAfterPayments` requires. */
   'TOO_FEW_PAYMENTS',
   /** At or past `deactivateAfterPayments`. */
@@ -1087,6 +1144,10 @@ export const paymentGatewayConfigSchema = z
      * client on the previous release must not reset it by saving. Meaningful for TONPAYS only.
      */
     tonpaysPaymentLink: tonPaysPaymentLinkSchema.optional(),
+    tonpaysV2Mode: tonPaysV2ModeSchema.optional(),
+    tonpaysV2Source: tonPaysV2SourceSchema.optional(),
+    tonpaysV2WebOrigin: tonPaysV2WebOriginSchema.nullable().optional(),
+    tonpaysV2ReturnUrl: tonPaysV2ReturnUrlSchema.nullable().optional(),
     /**
      * A `FIXED_RATE` route's conversion rate (Package A). OPTIONAL, and absent means
      * "leave the stored rate as it is", for the same reason as the fee: a client that

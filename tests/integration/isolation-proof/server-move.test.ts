@@ -302,6 +302,7 @@ describe('server move (Phase 6B PR-4) — export two hosted bots and the install
   it('verifies both hosted bots against the restored installation by counts and canonical SHA-256', async () => {
     const container = world.api.container;
     const db = target!.app;
+    const journal = expectedMigrations(migrationsFolder());
     const verify = () =>
       verifyHostedMembers(
         {
@@ -333,7 +334,7 @@ describe('server move (Phase 6B PR-4) — export two hosted bots and the install
                 },
               });
               try {
-                return await fn(opened.manifest, await archiveCanonicalDigests(opened));
+                return await fn(opened.manifest, await archiveCanonicalDigests(opened, journal));
               } finally {
                 opened.keyMaterial.fill(0);
               }
@@ -341,7 +342,7 @@ describe('server move (Phase 6B PR-4) — export two hosted bots and the install
               await rm(directory, { recursive: true, force: true });
             }
           },
-          live: (tenantId, manifest) => liveTenantDigest(db, tenantId, manifest, container.cipher),
+          live: (_tenantId, manifest) => liveTenantDigest(db, manifest, container.cipher, journal),
           progress: () => undefined,
         },
         bundle,
@@ -353,9 +354,13 @@ describe('server move (Phase 6B PR-4) — export two hosted bots and the install
     for (const entry of verified.verified) expect(entry.tables).toBeGreaterThan(10);
 
     // One changed row of ONE hosted tenant stops it, naming that tenant and table.
-    await target!.owner.db.execute(
-      sql`UPDATE customers SET last_name = 'Changed' WHERE tenant_id = ${HOSTED_2}`,
+    const changed = await withDatabaseScope(world.tenants.HOSTED_2.scope, () =>
+      db.db.execute(sql`
+        UPDATE customers SET last_name = 'Changed'
+        WHERE tenant_id = ${HOSTED_2} AND id = ${world.tenants.HOSTED_2.customerId}
+        RETURNING id, last_name`),
     );
+    expect(changed.rows).toEqual([{ id: world.tenants.HOSTED_2.customerId, last_name: 'Changed' }]);
     await expect(verify()).rejects.toMatchObject({
       code: MOVE_ERROR_CODES.HOSTED_MISMATCH,
       details: { tenantId: HOSTED_2, table: 'customers' },

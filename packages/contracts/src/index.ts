@@ -88,6 +88,7 @@ export * from './public-code.js';
 export * from './gateway-invoices.js';
 export * from './tonpays.js';
 export * from './tonpays-telegram.js';
+export * from './tonpays-v2.js';
 export * from './nowpayments.js';
 export * from './centralpay.js';
 export * from './tetrapay.js';

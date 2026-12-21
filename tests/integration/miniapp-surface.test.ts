@@ -1683,6 +1683,51 @@ describe('the mini-app surface', () => {
       expect(otherLedger.items.map((entry) => entry.amount.amountMinor)).toEqual(['5000']);
     });
 
+    it('offers the pilot only to the same-tenant admin session and refuses a stale customer selection', async () => {
+      const customer = await sessionFor(700309);
+      await createAdmin(ctx.container, tenantA, {
+        username: 'mini-payment-pilot-admin',
+        roleKeys: ['owner'],
+        telegramUserId: '700310',
+      });
+      const administrator = await sessionFor(700310);
+      const amount = { amountMinor: '100000', currency: 'IRT' };
+      const provider = 'MANUAL_TRANSFER';
+      const methods = async (token: string) => {
+        const response = await call(token, 'POST', MINIAPP_ROUTES.walletTopupQuote, {}, { amount });
+        expect(response.statusCode, response.body).toBe(201);
+        const quote = JSON.parse(response.body) as { routes: { provider: string }[] };
+        return quote.routes.map((route) => route.provider);
+      };
+      expect(await methods(customer)).toContain(provider);
+      await ctx.container.paymentGateways.setStatus(tenantA, owner, {
+        idempotencyKey: key(),
+        provider,
+        status: 'ACTIVE',
+        rolloutAudience: 'AUTHORIZED_ADMINS',
+      });
+      expect(await methods(customer)).not.toContain(provider);
+      expect(await methods(administrator)).toContain(provider);
+      const denied = await call(
+        customer,
+        'POST',
+        MINIAPP_ROUTES.walletTopup,
+        {},
+        { amount, provider },
+      );
+      expect(denied.statusCode, denied.body).toBe(409);
+      expect(denied.body).toContain('miniapp.route_unavailable');
+      const issued = await call(
+        administrator,
+        'POST',
+        MINIAPP_ROUTES.walletTopup,
+        {},
+        { amount, provider },
+      );
+      expect(issued.statusCode, issued.body).toBe(201);
+      expect(JSON.parse(issued.body)).toMatchObject({ kind: 'CARD_TO_CARD' });
+    });
+
     it('starts a card-to-card top-up through the same request, recorded as the mini app', async () => {
       const token = await sessionFor(700308);
       const quote = await call(

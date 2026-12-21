@@ -116,6 +116,31 @@ describe('digital payment admin', () => {
     });
   });
 
+  it('offers the separate admin-only rollout mode for a digital payment route', async () => {
+    const api = stubApi([
+      { url: DIGITAL_PAYMENT_ROUTES.settings, method: 'GET', body: bot },
+      { url: DIGITAL_PAYMENT_ROUTES.settings, method: 'POST', body: { changed: true } },
+    ]);
+    renderPage(<DigitalPaymentSettingsPage denied={false} mayEdit />);
+    const starsName = t('web.payment_gateway_provider_telegram_stars');
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: `${t('web.digital_payment_settings_edit')} ${starsName}`,
+      }),
+    );
+    fireEvent.change(screen.getByRole('combobox', { name: t('web.payment_gateway_state') }), {
+      target: { value: 'AUTHORIZED_ADMINS' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: t('web.save') }));
+    await screen.findByText(t('web.saved'));
+    expect(api.calls.find(({ method }) => method === 'POST')).toMatchObject({
+      body: {
+        provider: 'TELEGRAM_STARS',
+        settings: { enabled: true, rolloutAudience: 'AUTHORIZED_ADMINS' },
+      },
+    });
+  });
+
   it('renders only the two safe projections and follows the financial cursor', async () => {
     const id = 'a7d61c73-4f4a-453c-af41-6ee7d9d36ce2';
     const orderId = 'c952d624-f107-4888-beab-4259c86808c3';

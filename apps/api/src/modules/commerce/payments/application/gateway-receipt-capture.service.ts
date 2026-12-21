@@ -1,6 +1,6 @@
 import {
   COMMERCE_ERROR_CODES,
-  PAYMENT_GATEWAY_DESCRIPTORS,
+  LATE_CREDIT_WINDOW_SETTING_KEY,
   TONPAYS_TELEGRAM_RECEIPT_CAPTURE_MINUTES,
   TONPAYS_TELEGRAM_RECEIPT_MAX_BYTES,
   TONPAYS_TELEGRAM_RECEIPT_MIME_TYPES,
@@ -25,6 +25,11 @@ import type { ScopeActivityReader } from '../../../platform/system/application/r
 import type { SettingsResolver } from '../../../control/settings/application/settings-resolver.js';
 import { gatewaySettlementDeadline } from '../domain/settlement.js';
 import {
+  parseTonPaysV2RefundDestination,
+  tonPaysV2ReceiptAvailable,
+  tonPaysV2ReceiptDeadline,
+} from '../domain/tonpays-v2.js';
+import {
   cancelAvailable,
   cancelRetryNotBefore,
   cardChangeAvailable,
@@ -39,14 +44,36 @@ import type {
   GatewayCardTransferRepository,
   GatewayInvoiceRecord,
   GatewayInvoiceRepository,
+  GatewayProviderFacts,
+  GatewayProviderRequestRecord,
   GatewayProviderRequestRepository,
   GatewayReceiptCaptureRecord,
   RefundCardSealer,
 } from './gateway-invoice-ports.js';
+import { gatewayInvoiceHasCardTransfer, tonPaysV2HasPaymentNeed } from './gateway-invoice-ports.js';
 import type { PaymentRecord, PaymentRepository } from './ports.js';
 import { PAYMENT_PLACE_PERMISSION } from './payment.service.js';
 import type { InboundReceiptFile } from './receipt-ports.js';
 import { readCardSwitchLimits } from './card-switch-limits.js';
+import {
+  tonPaysV2RefundMayRequest,
+  tonPaysV2VerifiedOverpayment,
+} from './tonpays-v2-refund.ports.js';
+
+function v2RefundOffered(
+  invoice: GatewayInvoiceRecord,
+  facts: GatewayProviderFacts | null,
+  latest: GatewayProviderRequestRecord | null,
+): boolean {
+  const amount = tonPaysV2VerifiedOverpayment(invoice);
+  return (
+    amount !== null &&
+    facts?.need === 'MORE' &&
+    facts.refundAmount === amount &&
+    facts.refundPending !== true &&
+    tonPaysV2RefundMayRequest(latest)
+  );
+}
 
 /** What a customer's receipt photo became. Never anything a caller could turn into money. */
 export type GatewayReceiptPhotoResult =
@@ -141,6 +168,12 @@ export class GatewayReceiptCaptureService {
     return this.mutate(scope, actor, denial, async (tx, now) => {
       const open = await this.openAttempt(scope, input, now, tx);
       if (open === null) return false;
+      if (
+        open.invoice.tonPaysV2 !== undefined &&
+        !(await this.canChangeV2Card(scope, open.invoice, tx))
+      ) {
+        return false;
+      }
       const latest = await this.deps.cardTransfer.latestCardChange(scope, open.payment.id, tx);
       // R8 A2: the owner's limits are read under the payment's lock, with what it has used.
       const allowance: CardChangeAllowance = {
@@ -200,7 +233,7 @@ export class GatewayReceiptCaptureService {
       entityId: input.paymentId,
     };
     return this.mutate(scope, actor, denial, async (tx, now) => {
-      const open = await this.openAttempt(scope, input, now, tx, 'SETTLEMENT');
+      const open = await this.openAttempt(scope, input, now, tx, 'RECEIPT');
       if (open === null || open.payment.expiresAt === null) return null;
       const invoiceId = open.invoice.providerInvoiceId;
       if (invoiceId === null) return null;
@@ -211,13 +244,43 @@ export class GatewayReceiptCaptureService {
        * window. Any other invoice takes the ordinary receipt: pending, customer window only.
        */
       const facts =
-        open.invoice.providerStatus === TONPAYS_TELEGRAM_STATUS_LESS
+        open.invoice.providerStatus === TONPAYS_TELEGRAM_STATUS_LESS ||
+        tonPaysV2HasPaymentNeed(open.invoice, 'less')
           ? ((await this.deps.providerRequests?.factsFor(scope, open.payment.id, tx)) ?? null)
           : null;
       let providerInvoiceId: string;
       let deadline: Date;
-      if (facts !== null && facts.need === 'LESS') {
-        if (!remainderReceiptAvailable(open.invoice, facts, submissions)) return null;
+      if (open.invoice.tonPaysV2 !== undefined) {
+        const v2Deadline = await this.v2ReceiptDeadline(scope, open.payment, tx);
+        if (
+          v2Deadline === null ||
+          v2Deadline <= now ||
+          !tonPaysV2ReceiptAvailable(open.invoice.providerStatus, submissions)
+        )
+          return null;
+        if (
+          open.payment.orderId !== null &&
+          (await this.deps.payments.hasOtherLivePaymentForOrder(
+            scope,
+            open.payment.orderId,
+            open.payment.id,
+            tx,
+          ))
+        )
+          return null;
+        providerInvoiceId = invoiceId;
+        deadline = v2Deadline;
+      } else if (facts !== null && facts.need === 'LESS') {
+        if (
+          !remainderReceiptAvailable(
+            tonPaysV2HasPaymentNeed(open.invoice, 'less')
+              ? { ...open.invoice, providerStatus: TONPAYS_TELEGRAM_STATUS_LESS }
+              : open.invoice,
+            facts,
+            submissions,
+          )
+        )
+          return null;
         if (facts.remainingInvoiceId === null) return null;
         providerInvoiceId = facts.remainingInvoiceId;
         deadline = gatewaySettlementDeadline(open.payment) ?? open.payment.expiresAt;
@@ -241,6 +304,7 @@ export class GatewayReceiptCaptureService {
           customerId: input.customerId,
           paymentId: open.payment.id,
           providerInvoiceId,
+          ...(open.invoice.tonPaysV2 === undefined ? {} : { provider: 'TONPAYS_V2' as const }),
           openedAt: now,
           expiresAt,
         },
@@ -286,6 +350,7 @@ export class GatewayReceiptCaptureService {
       readonly customerId: UserId;
       readonly botInstanceId: string;
       readonly file: InboundReceiptFile;
+      readonly expectedPaymentId?: PaymentId;
     },
   ): Promise<GatewayReceiptPhotoResult> {
     const capture = await this.deps.cardTransfer.findOpenCapture(
@@ -293,7 +358,12 @@ export class GatewayReceiptCaptureService {
       input.botInstanceId,
       input.customerId,
     );
-    if (capture === null) return 'NO_WINDOW';
+    if (
+      capture === null ||
+      (input.expectedPaymentId !== undefined && capture.paymentId !== input.expectedPaymentId)
+    ) {
+      return 'NO_WINDOW';
+    }
     /*
      * Round 6: a photo, or a document whose declared type is one of the provider's four image
      * types (JPEG, PNG, WebP, GIF — Telegram only delivers WebP and GIF as documents). A video,
@@ -365,28 +435,34 @@ export class GatewayReceiptCaptureService {
        * the underpayment, and only inside the settlement deadline (the review window included).
        */
       const facts =
-        invoice !== null && invoice.providerStatus === TONPAYS_TELEGRAM_STATUS_LESS
+        invoice !== null &&
+        (invoice.providerStatus === TONPAYS_TELEGRAM_STATUS_LESS ||
+          tonPaysV2HasPaymentNeed(invoice, 'less'))
           ? ((await this.deps.providerRequests?.factsFor(scope, capture.paymentId, tx)) ?? null)
           : null;
       const remainder =
         invoice !== null &&
-        invoice.providerInvoiceId !== capture.providerInvoiceId &&
+        (invoice.providerInvoiceId !== capture.providerInvoiceId ||
+          tonPaysV2HasPaymentNeed(invoice, 'less')) &&
         facts !== null &&
         facts.need === 'LESS' &&
         facts.remainingInvoiceId === capture.providerInvoiceId;
+      const v2 = invoice?.tonPaysV2 !== undefined;
       const deadline =
         payment === null
           ? null
-          : remainder
-            ? gatewaySettlementDeadline(payment)
-            : payment.providerReviewUntil === null
-              ? payment.expiresAt
-              : null;
+          : v2
+            ? await this.v2ReceiptDeadline(scope, payment, tx)
+            : remainder
+              ? gatewaySettlementDeadline(payment)
+              : payment.providerReviewUntil === null
+                ? payment.expiresAt
+                : null;
       const usable =
         !otherLive &&
         payment !== null &&
         payment.customerId === input.customerId &&
-        payment.state === 'PENDING' &&
+        (payment.state === 'PENDING' || (v2 && payment.state === 'EXPIRED')) &&
         deadline !== null &&
         now.getTime() < deadline.getTime() &&
         now.getTime() < capture.expiresAt.getTime() &&
@@ -406,9 +482,17 @@ export class GatewayReceiptCaptureService {
         return 'CLOSED';
       }
       if (
-        remainder
-          ? !remainderReceiptAvailable(invoice, facts, submissions)
-          : !receiptUploadAvailable(invoice, submissions)
+        v2
+          ? !tonPaysV2ReceiptAvailable(invoice.providerStatus, submissions)
+          : remainder
+            ? !remainderReceiptAvailable(
+                tonPaysV2HasPaymentNeed(invoice, 'less')
+                  ? { ...invoice, providerStatus: TONPAYS_TELEGRAM_STATUS_LESS }
+                  : invoice,
+                facts,
+                submissions,
+              )
+            : !receiptUploadAvailable(invoice, submissions)
       ) {
         return 'DUPLICATE';
       }
@@ -493,7 +577,7 @@ export class GatewayReceiptCaptureService {
       entityId: input.paymentId,
     };
     return this.mutate(scope, actor, denial, async (tx, now) => {
-      const open = await this.openAttempt(scope, input, now, tx);
+      const open = await this.openAttempt(scope, input, now, tx, 'CANCEL');
       if (open === null) return false;
       const latest = await requests.latest(scope, open.payment.id, 'CANCEL', tx);
       const submissions = await this.deps.cardTransfer.submissionsFor(scope, open.payment.id, tx);
@@ -600,22 +684,36 @@ export class GatewayReceiptCaptureService {
     }
     const now = this.deps.clock.now();
     const payment = await this.deps.payments.findById(scope, input.paymentId as PaymentId);
-    if (
-      payment === null ||
-      payment.customerId !== input.customerId ||
-      payment.state !== 'PENDING' ||
-      payment.expiresAt === null ||
-      now.getTime() >= (gatewaySettlementDeadline(payment) ?? payment.expiresAt).getTime()
-    ) {
+    if (payment === null || payment.customerId !== input.customerId) {
       return false;
     }
     const invoice = await this.deps.invoices.findByPayment(scope, payment.id);
     if (invoice === null || invoice.botInstanceId !== input.botInstanceId) return false;
+    const isV2 = invoice.provider === 'TONPAYS_V2';
+    if (isV2) {
+      if (
+        payment.method !== 'GATEWAY' ||
+        payment.gatewayProvider !== 'TONPAYS_V2' ||
+        (scope.botInstanceId !== null && scope.botInstanceId !== input.botInstanceId)
+      )
+        return false;
+    } else {
+      const deadline = gatewaySettlementDeadline(payment);
+      if (
+        payment.state !== 'PENDING' ||
+        payment.expiresAt === null ||
+        deadline === null ||
+        now >= deadline
+      )
+        return false;
+    }
     const [facts, latest] = await Promise.all([
       requests.factsFor(scope, payment.id),
       requests.latest(scope, payment.id, 'REFUND'),
     ]);
-    return refundCardAvailable(invoice, facts, latest);
+    return isV2
+      ? v2RefundOffered(invoice, facts, latest)
+      : refundCardAvailable(invoice, facts, latest);
   }
 
   /**
@@ -635,14 +733,16 @@ export class GatewayReceiptCaptureService {
       readonly botInstanceId: string;
       readonly idempotencyKey: string;
       readonly text: string;
+      readonly confirmed?: true;
     },
   ): Promise<GatewayRefundCardResult> {
     // Phase 6B «ورود به پنل»: an entered session never seals a secret (ADR-0039 § 9).
     refuseImpersonatedSecretWrite(actor, 'payment_gateway.refund_card');
     const requests = this.deps.providerRequests;
     const sealer = this.deps.refundCards;
-    const card = parseRefundCardInput(input.text);
-    if (card === null) return 'INVALID';
+    const legacy = parseRefundCardInput(input.text);
+    const v2 = parseTonPaysV2RefundDestination(input.text);
+    if (legacy === null && v2 === null) return 'INVALID';
     if (requests === undefined || sealer === undefined) return 'REFUSED';
     const denial = {
       action: 'gateway_invoice.refund_requested',
@@ -650,13 +750,22 @@ export class GatewayReceiptCaptureService {
       entityId: input.paymentId,
     };
     return this.mutate(scope, actor, denial, async (tx, now) => {
-      const open = await this.openAttempt(scope, input, now, tx, 'SETTLEMENT');
+      const open = await this.openAttempt(scope, input, now, tx, 'REFUND');
       if (open === null) return 'REFUSED' as const;
+      if (open.invoice.tonPaysV2 !== undefined && input.confirmed !== true)
+        return 'REFUSED' as const;
+      const card = open.invoice.tonPaysV2 === undefined ? legacy : v2;
+      if (card === null) return 'INVALID' as const;
       const [facts, latest] = await Promise.all([
         requests.factsFor(scope, open.payment.id, tx),
         requests.latest(scope, open.payment.id, 'REFUND', tx),
       ]);
-      if (!refundCardAvailable(open.invoice, facts, latest)) return 'REFUSED' as const;
+      const isV2 = open.invoice.provider === 'TONPAYS_V2';
+      const offered = isV2
+        ? v2RefundOffered(open.invoice, facts, latest)
+        : refundCardAvailable(open.invoice, facts, latest);
+      if (!offered) return 'REFUSED' as const;
+      const notBefore = isV2 ? (latest?.retryNotBefore ?? null) : null;
       const id = this.deps.ids.uuid();
       const requested = await requests.request(
         scope,
@@ -668,7 +777,7 @@ export class GatewayReceiptCaptureService {
           kind: 'REFUND',
           idempotencyKey: input.idempotencyKey,
           now,
-          claimedUntil: null,
+          claimedUntil: notBefore !== null && notBefore > now ? notBefore : null,
           refund: {
             masked: maskRefundCard(card.cardNumber),
             sealed: sealer.seal(scope, id, card),
@@ -716,7 +825,7 @@ export class GatewayReceiptCaptureService {
      * (Round 6): the payment's settlement deadline — the review window included — for the
      * actions an under- or overpayment makes possible; the caller narrows it again.
      */
-    window: 'CUSTOMER' | 'SETTLEMENT' = 'CUSTOMER',
+    window: 'CUSTOMER' | 'CANCEL' | 'REFUND' | 'RECEIPT' = 'CUSTOMER',
   ): Promise<{ readonly payment: PaymentRecord; readonly invoice: GatewayInvoiceRecord } | null> {
     if (!/^[0-9a-f-]{36}$/u.test(input.paymentId)) return null;
     const payment = await this.deps.payments.findByIdForUpdate(
@@ -724,18 +833,19 @@ export class GatewayReceiptCaptureService {
       input.paymentId as PaymentId,
       tx,
     );
+    const standaloneRefund = window === 'REFUND' && payment?.gatewayProvider === 'TONPAYS_V2';
+    const deadline = payment === null ? null : gatewaySettlementDeadline(payment);
     if (
       payment === null ||
       payment.customerId !== input.customerId ||
       payment.method !== 'GATEWAY' ||
       payment.gatewayProvider === null ||
-      PAYMENT_GATEWAY_DESCRIPTORS[payment.gatewayProvider].invoiceForm !== 'CARD_TRANSFER' ||
-      payment.state !== 'PENDING' ||
-      (window === 'CUSTOMER' && payment.providerReviewUntil !== null) ||
-      payment.expiresAt === null ||
-      (window === 'CUSTOMER' && now.getTime() >= payment.expiresAt.getTime()) ||
-      (window === 'SETTLEMENT' &&
-        now.getTime() >= (gatewaySettlementDeadline(payment) ?? payment.expiresAt).getTime())
+      (window !== 'RECEIPT' && !standaloneRefund && payment.state !== 'PENDING') ||
+      ((window === 'CUSTOMER' || window === 'CANCEL') && payment.providerReviewUntil !== null) ||
+      (payment.expiresAt === null && !standaloneRefund) ||
+      ((window === 'CUSTOMER' || window === 'CANCEL') &&
+        (payment.expiresAt === null || now >= payment.expiresAt)) ||
+      (window === 'REFUND' && !standaloneRefund && (deadline === null || now >= deadline))
     ) {
       return null;
     }
@@ -743,11 +853,69 @@ export class GatewayReceiptCaptureService {
     if (
       invoice === null ||
       invoice.creationState !== 'CREATED' ||
+      (standaloneRefund &&
+        (invoice.provider !== 'TONPAYS_V2' ||
+          (scope.botInstanceId !== null && scope.botInstanceId !== input.botInstanceId))) ||
+      (!gatewayInvoiceHasCardTransfer(invoice) &&
+        !(
+          invoice.tonPaysV2?.paymentMode.mode === 'hosted' &&
+          (window === 'CANCEL' || window === 'REFUND')
+        )) ||
       invoice.botInstanceId !== input.botInstanceId
     ) {
       return null;
     }
+    if (
+      window === 'RECEIPT' &&
+      invoice.tonPaysV2 === undefined &&
+      (payment.state !== 'PENDING' || deadline === null || now >= deadline)
+    ) {
+      return null;
+    }
     return { payment, invoice };
+  }
+
+  private async v2ReceiptDeadline(
+    scope: TenantContext,
+    payment: PaymentRecord,
+    tx?: TransactionScope,
+  ): Promise<Date | null> {
+    const hours =
+      payment.state === 'EXPIRED'
+        ? Number(await this.deps.settings.valueOf(scope, LATE_CREDIT_WINDOW_SETTING_KEY, tx))
+        : 0;
+    return tonPaysV2ReceiptDeadline(payment, hours * 3_600_000);
+  }
+
+  async tonPaysV2ReceiptOffered(
+    scope: TenantContext,
+    payment: PaymentRecord,
+    invoice: GatewayInvoiceRecord,
+  ): Promise<boolean> {
+    if (invoice.tonPaysV2?.paymentMode.mode !== 'custom' || invoice.creationState !== 'CREATED')
+      return false;
+    const deadline = await this.v2ReceiptDeadline(scope, payment);
+    if (deadline === null || deadline <= this.deps.clock.now()) return false;
+    const submissions = await this.deps.cardTransfer.submissionsFor(scope, payment.id);
+    return tonPaysV2ReceiptAvailable(invoice.providerStatus, submissions);
+  }
+
+  private async canChangeV2Card(
+    scope: TenantContext,
+    invoice: GatewayInvoiceRecord,
+    tx: TransactionScope,
+  ): Promise<boolean> {
+    if (
+      (invoice.providerStatus !== null && invoice.providerStatus !== 'pending') ||
+      invoice.cardChangeShown !== true ||
+      invoice.cardNumber === null ||
+      (invoice.tonPaysV2PaidAmount ?? 0n) > 0n
+    )
+      return false;
+    return !(await this.deps.cardTransfer.submissionsFor(scope, invoice.paymentId, tx)).some(
+      ({ state }) =>
+        state === 'QUEUED' || state === 'SENDING' || state === 'ACCEPTED' || state === 'UNKNOWN',
+    );
   }
 
   private mutate<T>(

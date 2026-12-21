@@ -32,6 +32,7 @@ import {
   migrateScratchTo,
   openTenantArchive,
   refuseHead,
+  verifyRestoredCounts,
   verifyScratch,
   withScratchHandle,
   type OpenedTenantArchive,
@@ -362,16 +363,18 @@ export class PostgresTenantArchiveEngine implements TenantArchiveEngine, TenantR
       input.onStage,
       (opened) => input.onOpened(opened.manifest),
       async (opened, scratch, scratchUrl, head) => {
+        const upgradeJournal =
+          head === 'OLDER' ? expectedMigrations(this.deps.migrationsFolder) : [];
         if (head === 'OLDER') {
-          // Migrate the verified scratch UP to this release's head; compare counts only — a
-          // migration may legitimately rewrite values (ADR-0039 § 5).
+          // Migrate the verified scratch UP to this release's head; migrations can rewrite values
+          // or seed a version-specific default (ADR-0039 § 5).
           await input.onStage('MIGRATE_SCRATCH');
           await migrateScratchTo({
             databaseUrl: scratchUrl,
             liveDatabase: this.deps.scratch.databaseName,
             folder: this.deps.migrationsFolder,
-            expected: expectedMigrations(this.deps.migrationsFolder),
-            count: expectedMigrations(this.deps.migrationsFolder).length,
+            expected: upgradeJournal,
+            count: upgradeJournal.length,
             workDirectory: input.directory,
           });
         }
@@ -384,16 +387,7 @@ export class PostgresTenantArchiveEngine implements TenantArchiveEngine, TenantR
           mode: input.mode ?? 'NEW',
           installationTenantId: input.installationTenantId,
         });
-        for (const table of opened.manifest.tables) {
-          if (preflight.counts[table.name] !== table.rows) {
-            throw new NexaError({
-              kind: 'INTERNAL',
-              code: TENANT_ARCHIVE_ERROR_CODES.VERIFICATION_FAILED,
-              message: 'The migrated scratch lost or gained rows.',
-              details: { table: table.name },
-            });
-          }
-        }
+        await verifyRestoredCounts(scratch, opened.manifest, preflight.counts, upgradeJournal);
         const summary = {
           hostedTenantId: opened.manifest.tenant.id,
           archiveId: opened.manifest.archiveId,

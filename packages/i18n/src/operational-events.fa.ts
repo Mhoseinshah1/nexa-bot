@@ -120,6 +120,7 @@ export const OPERATIONAL_EVENT_LABELS_FA: Readonly<Record<string, string>> = {
   'payments.gateway_inquiry_failing': 'استعلام از درگاه انجام نمی‌شود',
   'payments.gateway_inquiry_ok': 'استعلام از درگاه برگشت',
   'payments.gateway_late_completion': 'تأیید دیرهنگام پرداخت از درگاه',
+  'payments.tonpays_v2_late_approval_unverified': 'شواهد تأیید دیرهنگام TonPays V2 کامل نیست',
   'payments.gateway_link_create_failed': 'ساخت پیوند پرداخت انجام نشد',
   'payments.gateway_misconfigured': 'درگاه پرداخت درست تنظیم نشده است',
   'payments.gateway_receipt_unknown': 'نتیجهٔ ارسال رسید به درگاه نامعلوم است',

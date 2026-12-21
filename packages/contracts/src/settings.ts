@@ -1826,6 +1826,20 @@ export const SETTINGS = [
     consumer: 'ACTIVE',
   },
   {
+    key: LATE_CREDIT_SETTING_KEYS.TONPAYS_V2,
+    description:
+      'Policy for a TonPays V2 payment verified after its deadline. REVIEW retains it for an ' +
+      'operator, WALLET credits the confirmed principal once, and DELIVER uses the shared late ' +
+      'delivery policy. This setting is independent of the two legacy TonPays routes.',
+    schema: latePaymentPolicySchema,
+    defaultValue: 'REVIEW',
+    zeroMeaning: 'NOT_APPLICABLE',
+    mutability: 'RUNTIME',
+    classification: 'PUBLIC',
+    configures: null,
+    consumer: 'ACTIVE',
+  },
+  {
     key: LATE_CREDIT_SETTING_KEYS.TETRAPAY,
     description:
       'NEXA-OWNER-BATCH-1 PR-5: what happens to a TetraPay approval that arrives AFTER the ' +

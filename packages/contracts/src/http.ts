@@ -41,8 +41,13 @@ import {
   PAYMENT_GATEWAY_THRESHOLD_MAX,
   PAYMENT_ROUTE_UNOFFERABLE_REASONS,
   paymentGatewayProviderSchema,
+  paymentGatewayRolloutAudienceSchema,
   paymentGatewayStatusSchema,
   tonPaysPaymentLinkSchema,
+  tonPaysV2ModeSchema,
+  tonPaysV2SourceSchema,
+  tonPaysV2WebOriginSchema,
+  tonPaysV2ReturnUrlSchema,
   topupCashbackPercentSchema,
   customerFeeBasisPointsSchema,
 } from './payment-gateways.js';
@@ -5825,6 +5830,7 @@ export const REFUND_ROUTES = {
 export const paymentGatewaySchema = z.object({
   provider: paymentGatewayProviderSchema,
   status: paymentGatewayStatusSchema,
+  rolloutAudience: paymentGatewayRolloutAudienceSchema.optional(),
   tetraPayEnvironment: z.enum(TETRAPAY_ENVIRONMENTS).optional(),
   /** `null` means the product's own name for this route, which is what a fresh row holds. */
   displayName: z.string().nullable(),
@@ -5878,6 +5884,10 @@ export const paymentGatewaySchema = z.object({
   requiresVerifiedPhone: z.boolean().default(false),
   /** The TONPAYS route's payment link (bot or web); `TELEGRAM_BOT` on every other route and on a response from the previous release. */
   tonpaysPaymentLink: tonPaysPaymentLinkSchema.default('TELEGRAM_BOT'),
+  tonpaysV2Mode: tonPaysV2ModeSchema.optional(),
+  tonpaysV2Source: tonPaysV2SourceSchema.optional(),
+  tonpaysV2WebOrigin: tonPaysV2WebOriginSchema.nullable().optional(),
+  tonpaysV2ReturnUrl: tonPaysV2ReturnUrlSchema.nullable().optional(),
   /**
    * The route's credential STATE (WP11A), never its value.
    *
@@ -6076,6 +6086,10 @@ export const updatePaymentGatewayRequestSchema = z.object({
   requiresVerifiedPhone: z.boolean().optional(),
   /** The TONPAYS route's payment link. Absent keeps the stored choice. */
   tonpaysPaymentLink: tonPaysPaymentLinkSchema.optional(),
+  tonpaysV2Mode: tonPaysV2ModeSchema.optional(),
+  tonpaysV2Source: tonPaysV2SourceSchema.optional(),
+  tonpaysV2WebOrigin: tonPaysV2WebOriginSchema.nullable().optional(),
+  tonpaysV2ReturnUrl: tonPaysV2ReturnUrlSchema.nullable().optional(),
   /**
    * A `FIXED_RATE` route's rate (Package A): sales-currency minor units per provider unit,
    * a positive whole number as a decimal string, or null to clear. Absent keeps the
@@ -6086,16 +6100,20 @@ export const updatePaymentGatewayRequestSchema = z.object({
 export type UpdatePaymentGatewayRequest = z.infer<typeof updatePaymentGatewayRequestSchema>;
 
 /**
- * Switching one route on or off.
- *
- * `DISABLED` is the operator saying stop using this for now, and it is the one gateway
- * change a customer notices immediately — so it is its own command with its own audit
- * row, never a field inside an edit.
+ * Change who may start new payments through a route. Existing attempts use their own lifecycle.
+ * Omit the audience to keep compatibility with status-only clients. Such clients cannot promote
+ * an active pilot to public availability with an ACTIVE request.
  */
-export const setPaymentGatewayStatusRequestSchema = z.object({
-  idempotencyKey: z.string().min(8).max(255),
-  status: paymentGatewayStatusSchema,
-});
+export const setPaymentGatewayStatusRequestSchema = z
+  .object({
+    idempotencyKey: z.string().min(8).max(255),
+    status: paymentGatewayStatusSchema,
+    rolloutAudience: paymentGatewayRolloutAudienceSchema.optional(),
+  })
+  .refine((value) => value.status === 'ACTIVE' || value.rolloutAudience === undefined, {
+    path: ['rolloutAudience'],
+    message: 'A rollout audience applies only to active payment gateways.',
+  });
 export type SetPaymentGatewayStatusRequest = z.infer<typeof setPaymentGatewayStatusRequestSchema>;
 
 /**

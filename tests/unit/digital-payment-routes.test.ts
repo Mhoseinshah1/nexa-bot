@@ -28,21 +28,62 @@ describe('digital route policy', () => {
     (method) => {
       for (const channel of SALES_CHANNELS) {
         const expectedEligibility = method === 'TELEGRAM_STARS' && channel !== 'EXTERNAL_WEB';
+        const expectedSupported = method !== 'TONPAYS_V2';
+        const capabilityBlockers = expectedSupported ? [] : ['NOT_SUPPORTED'];
+        const channelBlockers = expectedEligibility ? [] : ['CHANNEL_POLICY'];
         expect(evaluateDigitalRoute(method, enabled, channel)).toMatchObject({
-          supported: true,
+          supported: expectedSupported,
           enabled: true,
           eligible: expectedEligibility,
-          blockers: expectedEligibility ? [] : ['CHANNEL_POLICY'],
+          blockers: [...capabilityBlockers, ...channelBlockers],
           latePaymentPolicy: method === 'TELEGRAM_STARS' ? 'NATIVE_REFUND' : 'REVIEW',
         });
         expect(evaluateDigitalRoute(method, null, channel)).toMatchObject({
-          eligible: false,
+          supported: expectedSupported,
           enabled: false,
-          blockers: expect.arrayContaining(['DOMAIN_DISABLED']),
+          eligible: false,
+          blockers: [...capabilityBlockers, 'DOMAIN_DISABLED', ...channelBlockers],
         });
       }
     },
   );
+
+  it('keeps issued attempts subject to policy and amount rules while the route is off', () => {
+    const off = { ...enabled, enabled: false };
+    const facts = {
+      amount: money(9007199254740993n, 'IRT'),
+      confirmedPayments: 2,
+      accountAgeDays: 3,
+    };
+    const issued = { issuedAttempt: true };
+    expect(evaluateDigitalRoute('TELEGRAM_STARS', off, 'TELEGRAM_MINIAPP', facts).blockers).toEqual(
+      ['DOMAIN_DISABLED'],
+    );
+    expect(
+      evaluateDigitalRoute('TELEGRAM_STARS', off, 'TELEGRAM_MINIAPP', facts, issued),
+    ).toMatchObject({
+      enabled: false,
+      eligible: true,
+    });
+    expect(
+      evaluateDigitalRoute('TELEGRAM_STARS', null, 'TELEGRAM_MINIAPP', facts, issued).blockers,
+    ).toEqual(['DOMAIN_DISABLED']);
+    expect(
+      evaluateDigitalRoute('TELEGRAM_STARS', off, 'EXTERNAL_WEB', facts, issued).blockers,
+    ).toEqual(['CHANNEL_POLICY']);
+    expect(
+      evaluateDigitalRoute(
+        'TELEGRAM_STARS',
+        off,
+        'TELEGRAM_MINIAPP',
+        {
+          ...facts,
+          amount: money(9007199254740992n, 'IRT'),
+        },
+        issued,
+      ).blockers,
+    ).toEqual(['AMOUNT_BELOW_MINIMUM']);
+  });
 
   it('checks exact amount and audience boundaries without lossy numbers', () => {
     const base = { confirmedPayments: 2, accountAgeDays: 3 };

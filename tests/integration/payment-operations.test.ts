@@ -173,6 +173,14 @@ describe('the Payment Operations Center', () => {
     };
     if (provider === 'CENTRALPAY') base.provider_user_id = String(2_000_000_000 + seq);
     if (provider === 'TONPAYS_TELEGRAM') base.bot_instance_id = BOT_A;
+    if (provider === 'TONPAYS_V2') {
+      Object.assign(base, {
+        provider_unit: 'IRR',
+        provider_order_id: `NX${seq.toString(16).padStart(18, '0')}`,
+        provider_user_id: String(2_000_000_000 + seq),
+        tonpays_v2_mode: { mode: 'hosted' },
+      });
+    }
     // A TetraPay attempt is billed in RIAL with no bot (`gateway_invoices_tetrapay_check`).
     if (provider === 'TETRAPAY') base.provider_unit = 'IRR';
     // A custom attempt is billed in RIAL to the bridge it was created against, under Nexa's own
@@ -242,6 +250,19 @@ describe('the Payment Operations Center', () => {
   // -----------------------------------------------------------------------------------
 
   it('NEEDS_RECONCILIATION in SQL gives exactly the answer reconcileGatewayPayment’s evidence rules give, over every provider, status, paid and reference', async () => {
+    await exec(sql`INSERT INTO payment_gateways (tenant_id, provider, status)
+      VALUES (${tenantA.tenantId}, 'TONPAYS_V2', 'DISABLED') ON CONFLICT DO NOTHING`);
+    await ctx.container.paymentGateways.setCredential(tenantA, owner, {
+      idempotencyKey: 'ops-matrix-tonpays-v2-account',
+      provider: 'TONPAYS_V2',
+      apiKey: 'tpk_fixture_ops_matrix',
+    });
+    const [v2Account] = (
+      await exec(sql`SELECT id FROM payment_gateway_credentials
+        WHERE tenant_id = ${tenantA.tenantId} AND provider = 'TONPAYS_V2'`)
+    ).rows;
+    if (v2Account === undefined) throw new Error('Expected the synthetic TonPays V2 account.');
+
     const statuses = [
       ...new Set(reconciliationVocabularies().flatMap((v) => [...v.confirmed, ...v.failed])),
       'waiting',
@@ -257,6 +278,9 @@ describe('the Payment Operations Center', () => {
               provider_status: status,
               provider_paid: paid,
               provider_charge_id: charge ? `ch-${id}` : null,
+              ...(vocabulary.provider === 'TONPAYS_V2'
+                ? { tonpays_v2_account_id: v2Account.id }
+                : {}),
             });
             if (
               reconcilableNow(vocabulary.provider, {

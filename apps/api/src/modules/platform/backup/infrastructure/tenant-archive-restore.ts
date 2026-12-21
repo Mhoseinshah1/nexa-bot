@@ -2,7 +2,7 @@ import { createReadStream } from 'node:fs';
 import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { sql } from 'drizzle-orm';
+import { sql, type SQL } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import {
   NexaError,
@@ -352,9 +352,10 @@ async function digestTable(
   tenantId: string,
   transform?: (row: (string | null)[]) => (string | null)[],
   lockRows = false,
+  additionalWhere?: SQL,
 ): Promise<LineDigest> {
   const digest = new LineDigest();
-  const select = selectTenantRows(shape, columns, tenantId);
+  const select = selectTenantRows(shape, columns, tenantId, undefined, additionalWhere);
   await readByCursor(
     executor,
     lockRows ? sql`${select} FOR UPDATE` : select,
@@ -394,7 +395,7 @@ export async function verifyScratch(
             actualRows: digest.rows,
           });
         }
-        const slots = secretSlots(table.name, columns);
+        const slots = secretSlots(table.name, columns, opened.manifest.migrations);
         if (slots.length === 0) continue;
         await readByCursor(
           tx,
@@ -408,6 +409,77 @@ export async function verifyScratch(
     },
     { isolationLevel: 'repeatable read', accessMode: 'read only' },
   );
+}
+
+export function archivePredatesTonPaysV2(
+  manifest: TenantArchiveManifest,
+  journal: readonly ExpectedMigration[],
+): boolean {
+  return journal.findIndex(({ tag }) => tag === '0432_tonpays_v2') >= manifest.migrations.count;
+}
+
+/** The exact uncredentialed route inserted by 0432, in the tenant being restored or moved. */
+export async function hasDefaultTonPaysV2Seed(
+  executor: SqlExecutor,
+  tenantId: string,
+): Promise<boolean> {
+  const [seed] = await rowsOf<{ n: number }>(
+    executor,
+    sql`SELECT count(*)::int AS n FROM payment_gateways AS gateway
+        LEFT JOIN setting_values AS settings
+          ON settings.tenant_id = gateway.tenant_id AND settings.setting_key = 'sales.currency'
+        WHERE gateway.tenant_id = ${tenantId}::uuid AND gateway.provider = 'TONPAYS_V2'
+          AND gateway.status = 'DISABLED' AND gateway.rollout_audience = 'ALL'
+          AND gateway.bounds_currency = CASE WHEN settings.value IN ('"IRT"'::jsonb, '"IRR"'::jsonb)
+                                             THEN settings.value #>> '{}' ELSE 'IRT' END
+          AND gateway.allow_service_purchase AND gateway.allow_wallet_topup
+          AND gateway.display_name IS NULL AND gateway.instructions IS NULL
+          AND gateway.min_amount_minor = 0 AND gateway.max_amount_minor = 0
+          AND gateway.activate_after_payments = 0 AND gateway.deactivate_after_payments = 0
+          AND gateway.activate_after_account_days = 0 AND gateway.sort_order = 0
+          AND gateway.topup_cashback_percent = 0 AND gateway.customer_fee_basis_points = 0
+          AND NOT gateway.requires_verified_phone AND gateway.tonpays_payment_link = 'TELEGRAM_BOT'
+          AND gateway.tonpays_v2_mode = 'HOSTED' AND gateway.tonpays_v2_source = 'TELEGRAM'
+          AND gateway.tonpays_v2_web_origin IS NULL AND gateway.tonpays_v2_return_url IS NULL
+          AND gateway.tetrapay_environment = 'PRODUCTION' AND NOT gateway.tetrapay_webhook_override
+          AND gateway.provider_unit_rate_minor IS NULL AND gateway.hidden_until IS NULL
+          AND gateway.endpoint_base_url IS NULL AND gateway.webhook_ip_allowlist IS NULL
+          AND NOT EXISTS (
+            SELECT 1 FROM payment_gateway_credentials AS credential
+            WHERE credential.tenant_id = gateway.tenant_id AND credential.provider = gateway.provider
+          )`,
+  );
+  return seed?.n === 1;
+}
+
+/** Checks the verified archive's row counts after upgrading scratch to the target schema. */
+export async function verifyRestoredCounts(
+  scratch: DatabaseHandle,
+  manifest: TenantArchiveManifest,
+  counts: Readonly<Record<string, number>>,
+  upgradeJournal: readonly ExpectedMigration[],
+): Promise<void> {
+  const crossesTonPaysV2 = archivePredatesTonPaysV2(manifest, upgradeJournal);
+  const expected = manifest.tables.map(({ name, rows }) => ({
+    name,
+    rows: rows + Number(crossesTonPaysV2 && name === 'payment_gateways'),
+  }));
+  // 0432 adds exactly one disabled route, no credentials, to every tenant from an older head.
+  if (crossesTonPaysV2) {
+    if (!(await hasDefaultTonPaysV2Seed(scratch.db, manifest.tenant.id))) {
+      throw verificationFailed('the migrated scratch does not have the disabled TonPays V2 route', {
+        table: 'payment_gateways',
+      });
+    }
+    if (!expected.some(({ name }) => name === 'payment_gateways')) {
+      expected.push({ name: 'payment_gateways', rows: 1 });
+    }
+  }
+  for (const { name, rows } of expected) {
+    if (counts[name] !== rows) {
+      throw verificationFailed('the migrated scratch lost or gained rows', { table: name });
+    }
+  }
 }
 
 /** The tenant's row count of every TENANT table in `tables`, read with their selectors. */
@@ -483,8 +555,12 @@ export async function canonicalDigests(
      * nothing compared can change before it is deleted.
      */
     readonly lockRows?: boolean;
-    /** Phase 6B PR-4 (server move): read a table over this column list instead of its own. */
-    readonly columnsOf?: (table: string) => readonly string[] | undefined;
+    /** Phase 6B PR-4 (server move): compare a validated member archive's projection. */
+    readonly archiveProjection?: {
+      readonly migrations: TenantArchiveManifest['migrations'];
+      readonly columnsOf: (table: string) => readonly string[] | undefined;
+      readonly omitVerifiedTonPaysV2Seed?: boolean;
+    };
   } = {},
 ): Promise<Record<string, string>> {
   const out: Record<string, string> = {};
@@ -492,12 +568,17 @@ export async function canonicalDigests(
     const shape = catalogue.get(table);
     if (shape === undefined) continue;
     const own = shape.columns.map((column) => column.name);
-    const columns = options.columnsOf?.(table) ?? own;
+    const projected = options.archiveProjection?.columnsOf(table);
+    const columns = projected ?? own;
     if (columns.some((column) => !own.includes(column))) {
       out[table] = 'missing-column';
       continue;
     }
-    const slots = secretSlots(table, columns);
+    const slots = secretSlots(
+      table,
+      columns,
+      projected === undefined ? undefined : options.archiveProjection?.migrations,
+    );
     const masked = canonicalMask(table, columns, options.ignoreRelayMarks === true);
     const digest = await digestTable(
       executor,
@@ -506,6 +587,9 @@ export async function canonicalDigests(
       tenantId,
       (row) => masked(canonicalRow(row, slots, cipher)),
       options.lockRows === true,
+      table === 'payment_gateways' && options.archiveProjection?.omitVerifiedTonPaysV2Seed === true
+        ? sql`provider <> 'TONPAYS_V2'`
+        : undefined,
     );
     out[table] = `${String(digest.rows)}:${digest.hex()}`;
   }
@@ -519,11 +603,13 @@ export async function canonicalDigests(
  */
 export async function archiveCanonicalDigests(
   opened: OpenedTenantArchive,
+  expected: readonly ExpectedMigration[],
 ): Promise<Record<string, string>> {
+  refuseHead(compareArchiveHead(opened.manifest.migrations, expected));
   const out: Record<string, string> = {};
   for (const table of opened.manifest.tables) {
     const columns = table.columns.map((column) => column.name);
-    const slots = secretSlots(table.name, columns);
+    const slots = secretSlots(table.name, columns, opened.manifest.migrations);
     const masked = canonicalMask(table.name, columns);
     const digest = new LineDigest();
     for await (const line of partLines(join(opened.directory, table.file))) {

@@ -89,6 +89,15 @@ const NULLABLE_COLUMNS: Readonly<
     entity: 'id',
     columns: ['webhook_secret_ciphertext', 'webhook_secret_key_id', 'webhook_secret_set_at'],
   },
+  'payment_gateway.tonpays_v2_previous_webhook_secret': {
+    table: 'payment_gateway_credentials',
+    entity: 'id',
+    columns: [
+      'tonpays_v2_previous_webhook_secret_ciphertext',
+      'tonpays_v2_previous_webhook_secret_key_id',
+      'tonpays_v2_previous_webhook_secret_until',
+    ],
+  },
   'payment_gateway.verify_key': {
     table: 'payment_gateway_credentials',
     entity: 'id',
@@ -202,6 +211,10 @@ export async function clearUnreadableSecrets(
           );
           const found = siblings.rows[0];
           if (found === undefined) break;
+          // V2 attempts and callback records name this persistent provider account.
+          if (found.provider === 'TONPAYS_V2') {
+            throw new SecretClearingRefused(row.purpose, 'money_bound');
+          }
           for (const sibling of GATEWAY_SIBLINGS) {
             if (
               found[sibling.column] !== null &&

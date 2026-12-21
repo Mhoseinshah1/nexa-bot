@@ -158,6 +158,7 @@ export class MiniAppAccountController {
     const routes = await this.container.miniApp.checkout.topupRoutes(
       call.context.scope,
       quoted.routes,
+      'MINI_APP',
     );
     const appearance = await this.container.miniApp.paymentMethodAppearancesFor(call.context.scope);
     return {

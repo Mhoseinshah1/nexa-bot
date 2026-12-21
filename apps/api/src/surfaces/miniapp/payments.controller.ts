@@ -1,24 +1,36 @@
-import { Body, Controller, Get, Inject, Param, Post, Query, Req } from '@nestjs/common';
+import { Body, Controller, Get, Header, Inject, Param, Post, Query, Req } from '@nestjs/common';
 import type { FastifyRequest } from 'fastify';
 import {
   MINIAPP_API_PREFIX,
   MINIAPP_ERROR_CODES,
   MINIAPP_ROUTES,
+  MINIAPP_RECEIPT_MAX_BYTES,
   errors,
   miniAppCursorQuerySchema,
   miniAppReceiptRequestSchema,
+  miniAppTonPaysV2ActionSchema,
+  miniAppTonPaysV2PaymentSchema,
   orderCodeOf,
   paymentTrackingCode,
   type MiniAppGatewayAttempt,
   type MiniAppPaymentList,
   type MiniAppPaymentStatus,
   type MiniAppStarsInvoice,
+  type MiniAppTonPaysV2ActionResult,
   type PaymentId,
 } from '@nexa/contracts';
 import { CONTAINER, type Container } from '../../container.js';
+import { checkReceiptImage } from '../../modules/commerce/miniapp/domain/receipt-image.js';
 import type { PaymentCursor } from '../../modules/commerce/payments/application/ports.js';
 import { decodeKeysetCursor, encodeKeysetCursor } from '../web/keyset-cursor.js';
-import { miniAppCall, miniAppKey, notFound, owned, parseWith } from './miniapp-request.js';
+import {
+  miniAppCall,
+  miniAppKey,
+  notFound,
+  owned,
+  parseWith,
+  type MiniAppCall,
+} from './miniapp-request.js';
 import { attemptWire, wire } from './projections.js';
 
 /**
@@ -36,6 +48,7 @@ export class MiniAppPaymentsController {
    * For a paid renewal, the same fulfilment and purchase facts used by the bot's receipt.
    */
   @Get(MINIAPP_ROUTES.payment)
+  @Header('Cache-Control', 'no-store')
   async status(
     @Req() request: FastifyRequest,
     @Param('paymentId') paymentId: string,
@@ -48,6 +61,14 @@ export class MiniAppPaymentsController {
     const attempt =
       payment.method === 'GATEWAY'
         ? await this.container.gatewayPayments.attemptFor(scope, customer.id, payment.id)
+        : null;
+    const tonPaysV2 =
+      attempt?.invoice.provider === 'TONPAYS_V2'
+        ? await this.container.tonPaysV2Customer.view(scope, call.actor, {
+            paymentId: payment.id,
+            customerId: customer.id,
+            botInstanceId: call.context.botInstanceId,
+          })
         : null;
     const receiptFiled =
       payment.method === 'MANUAL_TRANSFER'
@@ -76,6 +97,7 @@ export class MiniAppPaymentsController {
       transferPending: payment.method === 'MANUAL_TRANSFER' && payment.state === 'PENDING',
       receiptFiled,
       ...(renewal === null ? {} : { renewal }),
+      ...(tonPaysV2 === null ? {} : { tonPaysV2: miniAppTonPaysV2PaymentSchema.parse(tonPaysV2) }),
       gateway:
         attempt === null
           ? null
@@ -133,19 +155,65 @@ export class MiniAppPaymentsController {
     @Body() body: unknown,
   ) {
     const call = await miniAppCall(this.container, request, { gated: true });
-    const input = parseWith(miniAppReceiptRequestSchema, body);
-    if (!/^[A-Za-z0-9+/]+={0,2}$/u.test(input.imageBase64) || input.imageBase64.length % 4 !== 0) {
-      throw errors.validation(MINIAPP_ERROR_CODES.MINIAPP_RECEIPT_REFUSED, 'Not base64.', {
-        reason: 'NOT_AN_IMAGE',
-      });
-    }
-    const bytes = new Uint8Array(Buffer.from(input.imageBase64, 'base64'));
+    const input = receiptInput(body);
     return this.container.miniApp.receipts.submit(call.context, call.actor, {
       paymentId,
-      bytes,
-      declaredMimeType: input.mimeType,
+      ...input,
       idempotencyKey: miniAppKey(request, call, 'receipt'),
     });
+  }
+
+  @Post(MINIAPP_ROUTES.paymentTonPaysV2Action)
+  @Header('Cache-Control', 'no-store')
+  async tonPaysV2Action(
+    @Req() request: FastifyRequest,
+    @Param('paymentId') paymentId: string,
+    @Body() body: unknown,
+  ): Promise<MiniAppTonPaysV2ActionResult> {
+    const call = await miniAppCall(this.container, request, { gated: true });
+    const attempt = await this.ownTonPaysV2Attempt(call, paymentId);
+    const action = parseWith(miniAppTonPaysV2ActionSchema, body);
+    const result = await this.container.tonPaysV2Customer.action(call.context.scope, call.actor, {
+      ...attempt,
+      idempotencyKey: miniAppKey(request, call, `tonpays-v2-${action.kind}`),
+      action,
+    });
+    return { accepted: result.accepted };
+  }
+
+  @Post(MINIAPP_ROUTES.paymentTonPaysV2Receipt)
+  @Header('Cache-Control', 'no-store')
+  async tonPaysV2Receipt(
+    @Req() request: FastifyRequest,
+    @Param('paymentId') paymentId: string,
+    @Body() body: unknown,
+  ): Promise<MiniAppTonPaysV2ActionResult> {
+    const call = await miniAppCall(this.container, request, { gated: true });
+    const attempt = await this.ownTonPaysV2Attempt(call, paymentId);
+    const input = receiptInput(body);
+    const image = checkReceiptImage({ ...input, maxBytes: MINIAPP_RECEIPT_MAX_BYTES });
+    if (image.outcome === 'REFUSED') {
+      throw errors.validation(
+        MINIAPP_ERROR_CODES.MINIAPP_RECEIPT_REFUSED,
+        'Receipt image refused.',
+        {
+          reason: image.reason,
+        },
+      );
+    }
+    const result = await this.container.tonPaysV2Customer.action(call.context.scope, call.actor, {
+      ...attempt,
+      idempotencyKey: miniAppKey(request, call, 'tonpays-v2-receipt'),
+      action: { kind: 'RECEIPT', bytes: input.bytes, declaredMimeType: image.mimeType },
+    });
+    return { accepted: result.accepted };
+  }
+
+  private async ownTonPaysV2Attempt(call: MiniAppCall, paymentId: string) {
+    const { scope, customer, botInstanceId } = call.context;
+    const attempt = await this.container.gatewayPayments.attemptFor(scope, customer.id, paymentId);
+    if (attempt?.invoice.provider !== 'TONPAYS_V2') throw notFound();
+    return { paymentId: attempt.payment.id, customerId: customer.id, botInstanceId };
   }
 
   /** A gateway's check button: brings the next inquiry forward; the worker asks the provider. */
@@ -208,4 +276,17 @@ export class MiniAppPaymentsController {
       nextCursor: page.nextCursor === null ? null : encodeKeysetCursor(page.nextCursor),
     };
   }
+}
+
+function receiptInput(body: unknown): { bytes: Uint8Array; declaredMimeType: string } {
+  const input = parseWith(miniAppReceiptRequestSchema, body);
+  if (!/^[A-Za-z0-9+/]+={0,2}$/u.test(input.imageBase64) || input.imageBase64.length % 4 !== 0) {
+    throw errors.validation(MINIAPP_ERROR_CODES.MINIAPP_RECEIPT_REFUSED, 'Not base64.', {
+      reason: 'NOT_AN_IMAGE',
+    });
+  }
+  return {
+    bytes: new Uint8Array(Buffer.from(input.imageBase64, 'base64')),
+    declaredMimeType: input.mimeType,
+  };
 }

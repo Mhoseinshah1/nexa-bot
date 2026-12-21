@@ -634,9 +634,10 @@ describe('the production Caddy routing', () => {
       join(contractsSrc, 'centralpay.ts'),
       join(contractsSrc, 'http.ts'),
       join(apiSrc, 'modules/commerce/payments/application/gateway-payment.service.ts'),
+      join(apiSrc, 'modules/commerce/payments/application/tonpays-v2-callback-ingress.ts'),
     ]) {
       for (const m of readFileSync(file, 'utf8').matchAll(
-        /export const ([A-Z_]+) = '(\/[^']*)';/g,
+        /export const ([A-Z][A-Z_0-9]*)\s*=\s*'(\/[^']*)';/g,
       )) {
         constants.set(m[1]!, m[2]!);
       }
@@ -668,9 +669,9 @@ describe('the production Caddy routing', () => {
         const arg = m[1]!.trim();
         const literal = /^(['`])(.+)\1$/.exec(arg);
         const health = /^HEALTH_ROUTES\.(\w+)$/.exec(arg);
-        const raw = literal ? literal[2]! : health ? healthRoutes[health[1]!] : undefined;
+        const raw = literal ? literal[2]! : health ? healthRoutes[health[1]!] : constants.get(arg);
         expect(raw, `cannot read the route ${arg} in ${file}`).toBeDefined();
-        const resolved = raw!.replace(/\$\{([A-Z_]+)\}/g, (_, name: string) => {
+        const resolved = raw!.replace(/\$\{([A-Z][A-Z_0-9]*)\}/g, (_, name: string) => {
           const value = constants.get(name);
           expect(value, `unresolved route constant ${name} in ${file}`).toBeDefined();
           return value!;
@@ -680,6 +681,7 @@ describe('the production Caddy routing', () => {
     }
     expect(paths).toContain('/payments/return/:provider/:tenantId');
     expect(paths).toContain('/payments/webhook/:provider/:tenantId');
+    expect(paths).toContain('/payments/webhook/tonpays_v2/:tenantId/:providerAccountId');
     expect(paths).toContain('/telegram/webhook/:botInstanceId');
     expect(paths).toContain('/health/ready');
 

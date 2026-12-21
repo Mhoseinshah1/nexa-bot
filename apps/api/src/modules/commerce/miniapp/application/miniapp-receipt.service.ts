@@ -173,51 +173,53 @@ export class MiniAppReceiptService {
     input: { readonly bytes: Uint8Array; readonly idempotencyKey: string },
     mimeType: 'image/jpeg' | 'image/png' | 'image/webp',
   ): Promise<InboundReceiptFile> {
-    const key = `${input.idempotencyKey}:receipt-upload`;
-    const requestHash = createHash('sha256').update(input.bytes).digest('hex');
-    const stored = await this.deps.idempotency.find<{ fileId: string; fileUniqueId: string }>(
-      context.scope,
-      'MINI_APP',
-      key,
-      requestHash,
-    );
-    let handle = stored?.result ?? null;
-    if (handle === null) {
-      const uploaded = await this.deps.uploader.upload(context.scope, {
-        botInstanceId: context.botInstanceId,
-        chatId: context.telegramUserId,
-        bytes: input.bytes,
-        mimeType,
-      });
-      if (uploaded.outcome !== 'UPLOADED') {
-        throw errors.preconditionFailed(
-          MINIAPP_ERROR_CODES.MINIAPP_RECEIPT_UPLOAD_FAILED,
-          'Telegram did not accept the receipt image.',
-          { code: uploaded.code },
-        );
-      }
-      handle = { fileId: uploaded.fileId, fileUniqueId: uploaded.fileUniqueId };
-      await rememberOnce(
-        this.deps.idempotency,
-        context.scope,
-        'MINI_APP',
-        key,
-        requestHash,
-        handle,
+    return uploadMiniAppReceiptFile(this.deps, context, input, mimeType);
+  }
+}
+
+export async function uploadMiniAppReceiptFile(
+  deps: Pick<MiniAppReceiptServiceDeps, 'uploader' | 'idempotency'>,
+  context: Pick<MiniAppContext, 'scope' | 'botInstanceId' | 'telegramUserId'>,
+  input: { readonly bytes: Uint8Array; readonly idempotencyKey: string },
+  mimeType: 'image/jpeg' | 'image/png' | 'image/webp',
+): Promise<InboundReceiptFile> {
+  const key = `${input.idempotencyKey}:receipt-upload`;
+  const requestHash = createHash('sha256').update(input.bytes).digest('hex');
+  const stored = await deps.idempotency.find<{ fileId: string; fileUniqueId: string }>(
+    context.scope,
+    'MINI_APP',
+    key,
+    requestHash,
+  );
+  let handle = stored?.result ?? null;
+  if (handle === null) {
+    const uploaded = await deps.uploader.upload(context.scope, {
+      botInstanceId: context.botInstanceId,
+      chatId: context.telegramUserId,
+      bytes: input.bytes,
+      mimeType,
+    });
+    if (uploaded.outcome !== 'UPLOADED') {
+      throw errors.preconditionFailed(
+        MINIAPP_ERROR_CODES.MINIAPP_RECEIPT_UPLOAD_FAILED,
+        'Telegram did not accept the receipt image.',
+        { code: uploaded.code },
       );
     }
-    // The bot path's shape for a photo exactly: Telegram re-encodes a photo, so its type is
-    // not claimed; no caption (the mini app asks for none); the upload message is deleted,
-    // so there is no message id to point at.
-    return {
-      kind: 'PHOTO',
-      fileId: handle.fileId,
-      fileUniqueId: handle.fileUniqueId,
-      mimeType: null,
-      fileName: null,
-      fileSize: null,
-      telegramMessageId: null,
-      caption: null,
-    };
+    handle = { fileId: uploaded.fileId, fileUniqueId: uploaded.fileUniqueId };
+    await rememberOnce(deps.idempotency, context.scope, 'MINI_APP', key, requestHash, handle);
   }
+  // The bot path's shape for a photo exactly: Telegram re-encodes a photo, so its type is
+  // not claimed; no caption (the mini app asks for none); the upload message is deleted,
+  // so there is no message id to point at.
+  return {
+    kind: 'PHOTO',
+    fileId: handle.fileId,
+    fileUniqueId: handle.fileUniqueId,
+    mimeType: null,
+    fileName: null,
+    fileSize: null,
+    telegramMessageId: null,
+    caption: null,
+  };
 }

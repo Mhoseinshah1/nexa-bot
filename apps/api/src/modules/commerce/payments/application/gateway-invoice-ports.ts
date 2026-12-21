@@ -25,6 +25,62 @@ import type {
   TonPaysPaymentLink,
   TonPaysTelegramReceiptMimeType,
 } from '@nexa/contracts';
+import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
+import type { TonPaysV2InvoiceObservation } from '../domain/tonpays-v2.js';
+
+/** The provider mode and approved origin are frozen with the attempt. */
+export type TonPaysV2PaymentMode =
+  | { readonly mode: 'hosted'; readonly returnUrl: string | null }
+  | { readonly mode: 'custom'; readonly source: 'telegram'; readonly returnUrl: string | null }
+  | {
+      readonly mode: 'custom';
+      readonly source: 'web';
+      readonly webOrigin: string;
+      readonly returnUrl: string | null;
+    };
+
+export interface TonPaysV2Attempt {
+  readonly accountId: string;
+  readonly paymentMode: TonPaysV2PaymentMode;
+  readonly credentialSetAt?: string;
+}
+
+export interface TonPaysV2WriteContext extends TonPaysV2Attempt {
+  readonly finalAmount: bigint | null;
+  readonly orderId: string;
+  readonly payer: string;
+  readonly sentAmount: bigint;
+  readonly overpaymentAmount: bigint | null;
+}
+
+export function tonPaysV2WriteContext(
+  invoice: GatewayInvoiceRecord,
+): TonPaysV2WriteContext | undefined {
+  if (invoice.tonPaysV2 === undefined || invoice.providerUserId == null) return undefined;
+  return {
+    ...invoice.tonPaysV2,
+    finalAmount: invoice.finalAmount,
+    orderId: invoice.providerOrderId,
+    payer: invoice.providerUserId,
+    sentAmount: invoice.sentAmount,
+    overpaymentAmount: invoice.tonPaysV2OverpaymentAmount ?? null,
+  };
+}
+
+export function gatewayInvoiceHasCardTransfer(
+  invoice: Pick<GatewayInvoiceRecord, 'provider' | 'tonPaysV2'>,
+): boolean {
+  return (
+    invoice.provider === 'TONPAYS_TELEGRAM' || invoice.tonPaysV2?.paymentMode.mode === 'custom'
+  );
+}
+
+export function tonPaysV2HasPaymentNeed(
+  invoice: GatewayInvoiceRecord,
+  need: 'less' | 'more',
+): boolean {
+  return invoice.tonPaysV2 !== undefined && invoice.providerStatus === `need_action_${need}`;
+}
 
 /**
  * What a `CENTRAL_FX` attempt snapshots (package FX, `docs/fx-audit.md` §3.5): the quote
@@ -98,6 +154,7 @@ export interface GatewayCreateRequest {
     readonly notifyUnderpaid: boolean;
     readonly webhookUrl: string | null;
   };
+  readonly tonPaysV2?: TonPaysV2Attempt;
 }
 
 /** The title, description and price label of an invoice this installation sends itself. */
@@ -130,6 +187,7 @@ export type GatewayCreateOutcome =
       readonly requestAmount: bigint | null;
       readonly finalAmount: bigint | null;
       readonly tetraPay?: TetraPayEvidence | null;
+      readonly tonPaysV2?: TonPaysV2InvoiceObservation;
       readonly botPaymentUrl?: string | null;
       /**
        * A card-transfer provider's payee card (`TONPAYS_TELEGRAM`, audit §5.2): what the
@@ -192,6 +250,7 @@ export type GatewayRouteEffect = 'HIDE_UNTIL_TEHRAN_MIDNIGHT';
 export interface GatewayCardInstructions {
   readonly cardNumber: string;
   readonly cardName: string | null;
+  readonly bankName?: string;
 }
 
 /** The provider's own word on changing the card. Null fields: it did not say. */
@@ -279,8 +338,13 @@ export interface GatewayRefundCard {
  * every other write.
  */
 export type GatewayRefundOutcome =
-  | { readonly kind: 'ACCEPTED' }
-  | { readonly kind: 'REFUSED'; readonly code: string; readonly configuration: boolean }
+  | { readonly kind: 'ACCEPTED'; readonly tonPaysV2RefundId?: bigint }
+  | {
+      readonly kind: 'REFUSED';
+      readonly code: string;
+      readonly configuration: boolean;
+      readonly notSent?: true;
+    }
   | GatewayRateLimitedOutcome
   | { readonly kind: 'NOT_FOUND'; readonly code: string }
   | { readonly kind: 'UNKNOWN'; readonly code: string };
@@ -321,19 +385,29 @@ export interface GatewayReceiptFile {
 export interface CardTransferGatewayAdapter extends ExternalGatewayAdapter {
   /** The largest receipt the provider documents, in bytes. */
   readonly receiptMaxBytes: number;
-  changeCard(apiKey: string, invoiceId: string): Promise<GatewayCardChangeOutcome>;
+  changeCard(
+    apiKey: string,
+    invoiceId: string,
+    context?: TonPaysV2WriteContext,
+  ): Promise<GatewayCardChangeOutcome>;
   uploadReceipt(
     apiKey: string,
     invoiceId: string,
     file: GatewayReceiptFile,
+    context?: TonPaysV2WriteContext,
   ): Promise<GatewayReceiptOutcome>;
   /** Round 6: only a `pending` invoice can be cancelled; the provider decides. */
-  cancelInvoice(apiKey: string, invoiceId: string): Promise<GatewayCancelOutcome>;
+  cancelInvoice(
+    apiKey: string,
+    invoiceId: string,
+    context?: TonPaysV2WriteContext,
+  ): Promise<GatewayCancelOutcome>;
   /** Round 6: an overpayment's refund, to the customer's card. No amount is ever sent. */
   refundInvoice(
     apiKey: string,
     invoiceId: string,
     card: GatewayRefundCard,
+    context?: TonPaysV2WriteContext,
   ): Promise<GatewayRefundOutcome>;
 }
 
@@ -362,6 +436,15 @@ export type GatewayInquiryOutcome =
       readonly requestAmount: bigint | null;
       readonly finalAmount: bigint | null;
       readonly tetraPay?: TetraPayEvidence | null;
+      readonly tonPaysV2?: TonPaysV2InvoiceObservation;
+      readonly tonPaysV2Payable?: {
+        readonly invoiceUrl: string | null;
+        readonly webInvoiceUrl: string | null;
+        readonly card: {
+          readonly instructions: GatewayCardInstructions;
+          readonly policy: GatewayCardChangePolicy | null;
+        } | null;
+      };
       /**
        * The provider's own id for the payment this answer describes, when an invoice can
        * carry several (NOWPayments' `payment_id`). Recorded as the hint the next inquiry
@@ -444,6 +527,11 @@ export interface GatewayInquiryContext {
    * is then the order id, and the answer's own reference is what the lane adopts.
    */
   readonly byOrderId?: boolean;
+  readonly tonPaysV2?: TonPaysV2Attempt & {
+    readonly finalAmount: bigint | null;
+    readonly signedApproval: TonPaysV2InvoiceObservation | null;
+    readonly customerFeeCharged: boolean | null;
+  };
 }
 
 /**
@@ -592,6 +680,13 @@ export interface GatewayInvoiceRecord {
   readonly digitalPolicyVersion?: number | null;
   readonly requestAmount: bigint | null;
   readonly finalAmount: bigint | null;
+  readonly tonPaysV2?: TonPaysV2Attempt;
+  readonly tonPaysV2OverpaymentAmount?: bigint;
+  readonly tonPaysV2CardBankName?: string;
+  readonly tonPaysV2PaidAmount?: bigint;
+  readonly tonPaysV2RemainingAmount?: bigint;
+  readonly tonPaysV2PayerFee?: bigint;
+  readonly tonPaysV2MerchantFee?: bigint;
   readonly tetraPay?: TetraPayEvidence | null;
   readonly tetraPayEnvironment?: TetraPayEnvironment | null;
   readonly tetraPayBotPaymentUrl?: string | null;
@@ -699,6 +794,7 @@ export interface GatewayInvoiceRepository {
       readonly endpointBaseUrl?: string | null;
       /** The route's TonPays link choice, frozen here; the default for every other route. */
       readonly paymentLink?: TonPaysPaymentLink;
+      readonly tonPaysV2?: TonPaysV2Attempt;
       readonly now: Date;
     },
     tx: unknown,
@@ -857,6 +953,8 @@ export interface GatewayInvoiceRepository {
       readonly requestAmount: bigint | null;
       readonly finalAmount: bigint | null;
       readonly tetraPay?: TetraPayEvidence | null;
+      readonly tonPaysV2?: TonPaysV2InvoiceObservation;
+      readonly recoverTonPaysV2?: true;
       readonly botPaymentUrl?: string | null;
       readonly buyerChatIdSent: boolean;
       readonly callbackUrlSent: boolean;
@@ -880,6 +978,17 @@ export interface GatewayInvoiceRepository {
       } | null;
     },
     now: Date,
+    tx: unknown,
+  ): Promise<boolean>;
+
+  /** Retry a V2 lost create after an authenticated not-found inquiry, keeping its order ID. */
+  retryMissingTonPaysV2Create?(
+    scope: TenantContext,
+    paymentId: PaymentId,
+    leaseUntil: Date,
+    retryAt: Date,
+    at: Date,
+    maxAttempts: number,
     tx: unknown,
   ): Promise<boolean>;
 
@@ -1020,9 +1129,12 @@ export interface GatewayInvoiceRepository {
       readonly requestAmount: bigint | null;
       readonly finalAmount: bigint | null;
       readonly tetraPay?: TetraPayEvidence | null;
+      readonly tonPaysV2?: TonPaysV2InvoiceObservation;
       readonly errorCode: string | null;
       /** A decision reserved during this TetraPay call still needs a later verify. */
       readonly tetraPayReadStartedAt?: Date;
+      /** Preserve a V2 callback scheduled after this inquiry's claim when the read stays open. */
+      readonly tonPaysV2WebhookCountAtClaim?: number;
       readonly adoptInvoiceId: string | null;
       readonly nextInquiryAt: Date | null;
       readonly postDeadline: boolean;
@@ -1082,6 +1194,26 @@ export interface GatewayInvoiceRepository {
      */
     finalAmount?: bigint | null,
   ): Promise<number>;
+
+  /** A verified read restored the last card without recording another switch. */
+  restoreTonPaysV2Card(
+    scope: TenantContext,
+    paymentId: PaymentId,
+    card: GatewayCardInstructions,
+    previous: GatewayCardRecord,
+    policy: GatewayCardChangePolicy | null,
+    now: Date,
+    tx: unknown,
+  ): Promise<boolean>;
+
+  /** Extend the V2 card-change cooldown after a definite rate limit. */
+  holdTonPaysV2CardChangeUntil(
+    scope: TenantContext,
+    paymentId: PaymentId,
+    until: Date,
+    now: Date,
+    tx: unknown,
+  ): Promise<void>;
 
   /** The current card is no longer shown (a card change whose answer was lost). History stays. */
   hideCard(scope: TenantContext, paymentId: PaymentId, now: Date, tx: unknown): Promise<boolean>;
@@ -1201,6 +1333,22 @@ export interface GatewayInvoiceRepository {
  * return value, handed to the one caller that sends it as a header.
  */
 export interface GatewayCredentialStore {
+  /** A bound account and the exact version of the decrypted API key, from one row read. */
+  readVersioned?(
+    scope: TenantContext,
+    provider: PaymentGatewayProvider,
+  ): Promise<{ readonly id: string; readonly apiKey: string; readonly setAt: Date } | null>;
+  /** Stable ciphertext-row identity, separate from the provider's rotating key. */
+  accountIdFor?(
+    scope: TenantContext,
+    provider: PaymentGatewayProvider,
+    tx?: unknown,
+  ): Promise<string | null>;
+  /** Locks the V2 account across attempt issuance or an API-key change. */
+  lockTonPaysV2Account?(
+    scope: TenantContext,
+    tx: TransactionScope,
+  ): Promise<{ readonly id: string; readonly setAt: Date } | null>;
   /** When the key was last replaced, or null. Never the key. */
   setAt(scope: TenantContext, provider: PaymentGatewayProvider, tx?: unknown): Promise<Date | null>;
   /** The key, decrypted, or null. For the adapter call only; never logged or returned. */
@@ -1286,7 +1434,7 @@ export interface GatewayCallBudget {
  * webhook's origin — for the gateway callback URL. Null when none is registered.
  */
 export interface PublicOriginReader {
-  originFor(scope: TenantContext): Promise<string | null>;
+  originFor(scope: TenantContext, tx?: unknown): Promise<string | null>;
 }
 
 /** One card in an attempt's history. */
@@ -1435,6 +1583,7 @@ export interface GatewayCardTransferRepository {
       readonly customerId: string;
       readonly paymentId: PaymentId;
       readonly providerInvoiceId: string;
+      readonly provider?: 'TONPAYS_TELEGRAM' | 'TONPAYS_V2';
       readonly openedAt: Date;
       readonly expiresAt: Date;
     },
@@ -1597,6 +1746,8 @@ export interface GatewayProviderRequestRecord {
   readonly requestedAt: Date;
   readonly sentAt: Date | null;
   readonly decidedAt: Date | null;
+  /** An answered rate limit can delay a new explicitly confirmed request. */
+  readonly retryNotBefore?: Date | null;
   readonly errorCode: string | null;
   /** A refund's card as shown to anyone (`603799******1234`); null for a cancel. */
   readonly refundCardMasked: string | null;
@@ -1730,6 +1881,7 @@ export interface GatewayProviderRequestRepository {
     errorCode: string | null,
     now: Date,
     tx: unknown,
+    options?: { readonly retryNotBefore: Date },
   ): Promise<boolean>;
   releaseClaims(
     scope: TenantContext,

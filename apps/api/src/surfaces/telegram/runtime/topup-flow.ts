@@ -132,7 +132,7 @@ export async function topupChooser(
   }
   // The routes as `CheckoutService.topupRoutes` names them — the mini app's list too.
   const buttons: CustomerButton[] = [];
-  for (const route of await rt.deps.checkout.topupRoutes(scope, routes)) {
+  for (const route of await rt.deps.checkout.topupRoutes(scope, routes, 'TELEGRAM')) {
     buttons.push({
       ...(route.giftPercent > 0
         ? inlineLabel('payment.route_gift', { name: route.name, percent: route.giftPercent })
