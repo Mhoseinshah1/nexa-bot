@@ -42,10 +42,14 @@ describe('Telegram Stars refund transport', () => {
   it('does not send for an invalid payer or an already aborted attempt', async () => {
     const request = vi.fn<typeof fetch>();
     vi.stubGlobal('fetch', request);
-    expect(await telegramRefundStarPayment({ ...telegram, ...charge, telegramUserId: '01' })).toBe(false);
+    expect(await telegramRefundStarPayment({ ...telegram, ...charge, telegramUserId: '01' })).toBe(
+      false,
+    );
     const controller = new AbortController();
     controller.abort();
-    expect(await telegramRefundStarPayment({ ...telegram, ...charge, signal: controller.signal })).toBe(false);
+    expect(
+      await telegramRefundStarPayment({ ...telegram, ...charge, signal: controller.signal }),
+    ).toBe(false);
     expect(request).not.toHaveBeenCalled();
   });
 
@@ -57,7 +61,14 @@ describe('Telegram Stars refund transport', () => {
       throw new DOMException('Aborted', 'AbortError');
     });
     vi.stubGlobal('fetch', request);
-    expect(await telegramGetStarTransactions({ ...telegram, offset: 100, limit: 100, signal: controller.signal })).toBeNull();
+    expect(
+      await telegramGetStarTransactions({
+        ...telegram,
+        offset: 100,
+        limit: 100,
+        signal: controller.signal,
+      }),
+    ).toBeNull();
     const [url, options] = request.mock.calls[0] ?? [];
     expect(url).toBe('https://telegram.example.test/botsynthetic-token/getStarTransactions');
     expect(JSON.parse(String(options?.body))).toEqual({ offset: 100, limit: 100 });
