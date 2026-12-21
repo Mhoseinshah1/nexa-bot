@@ -69,6 +69,14 @@ export interface BackupHousekeepingDeps {
   readonly quiesced: () => Promise<boolean>;
   /** `BackupSchedulePolicy.effective`, the value the scheduler acts on. */
   readonly schedule: () => Promise<{ readonly enabled: boolean; readonly intervalMs: number }>;
+  /**
+   * Why a due backup has not started (`BackupScheduler.waiting`), so the overdue alert names
+   * the cause instead of only the symptom. Absent: not known here.
+   */
+  readonly waiting?: () => {
+    readonly reason: 'LOW_MEMORY' | 'QUEUED';
+    readonly since: Date;
+  } | null;
   /** The archive retention settings in force now. */
   readonly retention: () => Promise<{ readonly keepCount: number; readonly keepDays: number }>;
   /**
@@ -109,6 +117,26 @@ const KEYS = {
   cleanup: 'backup.cleanup',
   disk: 'backup.disk',
   interval: 'backup.interval',
+} as const;
+
+/** An instant as the owner reads it: Jalali date and Tehran time, Persian digits. */
+function tehranText(at: Date): string {
+  const parts = new Intl.DateTimeFormat('fa-IR-u-ca-persian-nu-latn', {
+    timeZone: 'Asia/Tehran',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(at);
+  const of = (type: string): string => parts.find((part) => part.type === type)?.value ?? '';
+  return toPersianDigits(`${of('year')}/${of('month')}/${of('day')} ${of('hour')}:${of('minute')}`);
+}
+
+const WAIT_TEXT = {
+  LOW_MEMORY: 'به‌خاطر کمبود حافظه',
+  QUEUED: 'پشت یک کار سنگین دیگر',
 } as const;
 
 /** A batch bound, so one pass is never an unbounded walk over a decade of runs. */
@@ -493,18 +521,27 @@ export class BackupHousekeeping {
     // condition saying otherwise would be about a schedule that no longer exists.
     const overdue = schedule.enabled && now - since > limitMs;
     if (overdue) {
+      const wait = this.deps.waiting?.() ?? null;
+      const why =
+        wait === null
+          ? ''
+          : ` بکاپ بعدی از ${tehranText(wait.since)} ${WAIT_TEXT[wait.reason]} منتظر است.`;
       await this.record({
         code: 'backup.interval_exceeded',
         severity: 'ERROR',
+        // `lastSucceededAt` is when that run STARTED (what the schedule is measured from),
+        // so the text says so: its verification finished minutes later.
         message:
-          last === null
+          (last === null
             ? 'بکاپ خودکار روشن است و از زمان شروع پایش، هیچ بکاپ تأییدشده‌ای کامل نشده است.'
-            : `بکاپ خودکار روشن است و آخرین بکاپ تأییدشده در ${last.toISOString()} کامل شده، ` +
-              `بیش از ${toPersianDigits(String(BACKUP_OVERDUE_TOLERANCE))} برابر فاصلهٔ برنامه پیش.`,
+            : `بکاپ خودکار روشن است و آخرین بکاپ تأییدشده در ${tehranText(last)} (وقت تهران) شروع شده، ` +
+              `بیش از ${toPersianDigits(String(BACKUP_OVERDUE_TOLERANCE))} برابر فاصلهٔ برنامه پیش.`) +
+          why,
         context: {
           lastVerifiedAt: last === null ? null : last.toISOString(),
           intervalMs: schedule.intervalMs,
           tolerance: BACKUP_OVERDUE_TOLERANCE,
+          ...(wait === null ? {} : { reason: wait.reason, waitingSince: wait.since.toISOString() }),
         },
         dedupeKey: KEYS.interval,
       });

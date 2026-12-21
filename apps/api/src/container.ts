@@ -10930,6 +10930,7 @@ export function createContainer(
       return false;
     },
     schedule: () => backupSchedule.effective(),
+    waiting: () => backupScheduler.waiting(),
     retention: async () => {
       // The registry's defaults apply when nothing is stored, and with no tenant
       // provisioned yet; the resolver validates a stored value against the schema.
