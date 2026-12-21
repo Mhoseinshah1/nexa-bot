@@ -131,6 +131,10 @@ export const OPS_LOG_BODIES_FA = {
     '👨‍💻 درخواست نمایندگی #{requestNumber}\n\n👤 {displayName} · {username} · {telegramId}\n🔑 تعداد سرویس: {servicesCount}\n💰 مجموع پرداختی: {totalPaid}\n\n{qa}\n\n🕒 {at}',
   'ops.reseller_request.reply':
     '💬 پاسخ متقاضی — درخواست نمایندگی #{requestNumber}\n\n👤 {displayName} · {username} · {telegramId}\n💬 «{snippet}»\n🕒 {at}',
+  'ops.reseller_request.review':
+    'درخواست نمایندگی #{requestNumber} در صف بررسی است.\nزمان ثبت درخواست: {at}',
+  'ops.reseller_request.private_review':
+    'درخواست نمایندگی #{requestNumber}\nوضعیت: در صف بررسی\nمتقاضی: {displayName} · {username}\nشناسهٔ مشتری: {requestCustomerId}\nشناسهٔ تلگرام: {telegramId}\nزمان ثبت درخواست: {at}\n\n{qa}',
   'ops.reseller_request.decided':
     '👨‍💻 درخواست نمایندگی #{requestNumber} — {outcome}\n\n👤 {displayName} · {username} · {telegramId}\n🧑‍💼 سطح: {tierName}\n🙋 توسط: {adminName}\n📝 دلیل: {reason}\n🕒 {at}',
 

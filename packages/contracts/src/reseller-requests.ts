@@ -35,6 +35,8 @@ import type { PlaceholderDefinition, TemplateDefinition } from './templates.js';
  */
 
 export const RESELLER_REQUEST_STATUSES = ['PENDING', 'APPROVED', 'REJECTED'] as const;
+export const PRIVATE_RESELLER_REVIEW_TEMPLATE = 'ops.reseller_request.private_review';
+export const GROUP_RESELLER_REVIEW_TEMPLATE = 'ops.reseller_request.review';
 export type ResellerRequestStatus = (typeof RESELLER_REQUEST_STATUSES)[number];
 
 export const RESELLER_REQUEST_MESSAGE_SENDERS = ['CUSTOMER', 'ADMIN'] as const;
@@ -45,9 +47,9 @@ export const RESELLER_REQUEST_ATTACHMENT_KINDS = ['PHOTO'] as const;
 export type ResellerRequestAttachmentKind = (typeof RESELLER_REQUEST_ATTACHMENT_KINDS)[number];
 
 /**
- * The list's four chips. `CONVERSING` is a PENDING request in which an operator has written
- * at least once — the owner's «در حال گفتگو». It is derived, never stored: the status stays
- * `PENDING` while people talk.
+ * The list's four chips. `CONVERSING` means the operator wrote the latest message on
+ * a pending request and is waiting for the applicant. An applicant reply sends it back
+ * to the pending review queue. This does not change the stored request status.
  */
 export const RESELLER_REQUEST_LIST_FILTERS = [
   'PENDING',
