@@ -1,9 +1,19 @@
 import { randomUUID } from 'node:crypto';
-import { systemJobActor, type CorrelationId, type TenantContext } from '@nexa/contracts';
+import {
+  errors,
+  PLATFORM_ERROR_CODES,
+  systemJobActor,
+  type ActorContext,
+  type CorrelationId,
+  type PermissionKey,
+  type TenantContext,
+} from '@nexa/contracts';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { DigitalFulfillmentService } from '../../apps/api/src/modules/commerce/digital-fulfillment/application/digital-fulfillment.service';
+import { ManualStagingService } from '../../apps/api/src/modules/commerce/digital-fulfillment/application/manual-staging.service';
 import { DrizzleDigitalFulfillmentRepository } from '../../apps/api/src/modules/commerce/digital-fulfillment/infrastructure/drizzle-digital-fulfillment.repository';
+import { DrizzleManualStagingRepository } from '../../apps/api/src/modules/commerce/digital-fulfillment/infrastructure/drizzle-manual-staging.repository';
 import { DrizzleDigitalInventory } from '../../apps/api/src/modules/commerce/digital-inventory/infrastructure/drizzle-digital-inventory';
 import { DrizzleDigitalOrderStock } from '../../apps/api/src/modules/commerce/digital-order-stock/stock.repository';
 import { withDatabaseScope } from '../../apps/api/src/infrastructure/persistence/database-scope';
@@ -18,6 +28,8 @@ import {
   type DigitalRefundAttemptTransport,
 } from '../../apps/api/src/modules/commerce/payments/application/digital-refund-attempt';
 import { DrizzleDigitalRefundAttemptStore } from '../../apps/api/src/modules/commerce/payments/infrastructure/drizzle-digital-refund-attempt.store';
+import { DrizzleIdempotencyStore } from '../../apps/api/src/modules/platform/idempotency/infrastructure/drizzle-idempotency-store';
+import { Uuidv7IdGenerator } from '../../apps/api/src/infrastructure/ids';
 import { migrateOnce, testAppDatabaseUrl, testOwnerDatabaseUrl } from './harness';
 
 const now = new Date('2026-01-01T10:00:00Z');
@@ -116,6 +128,193 @@ describe('paid digital fulfillment', () => {
   }
 
   type Fixture = Awaited<ReturnType<typeof seed>>;
+
+  async function manualCase(strategy: 'MANUAL' | 'INVENTORY_THEN_MANUAL') {
+    const steps = strategy === 'MANUAL' ? [] : [{ kind: 'ALLOCATE_INVENTORY' }];
+    const fixture = await seed(
+      1,
+      strategy === 'MANUAL' ? 0 : 1,
+      JSON.stringify({
+        strategy,
+        revealAfter: 'COMPLETION',
+        steps: [...steps, { kind: 'MANUAL_ACTION', instructionsFa: 'مرحلهٔ آزمایشی' }],
+      }),
+    );
+    const ids = new Uuidv7IdGenerator();
+    const stepId = ids.uuid();
+    const holder = ids.uuid();
+    const reviewer = ids.uuid();
+    let instant = now;
+    await owner.db.transaction(async (tx) => {
+      for (const id of [holder, reviewer]) {
+        await tx.execute(sql`INSERT INTO admins
+          (id, tenant_id, username, display_name, password_hash, password_updated_at)
+          VALUES (${id}, ${fixture.scope.tenantId}, ${id}, 'Synthetic reviewer', 'fixture',
+            ${now.toISOString()})`);
+      }
+      if (strategy === 'INVENTORY_THEN_MANUAL') {
+        await tx.execute(sql`UPDATE dp_inventory_items
+          SET state='ALLOCATED', reserved_until=NULL, reserved_order_line_id=NULL
+          WHERE tenant_id=${fixture.scope.tenantId} AND id=${fixture.firstItem}`);
+        await tx.execute(sql`INSERT INTO dp_allocations
+          (tenant_id, id, order_line_id, item_id, variant_id, seq, reason, created_at)
+          SELECT ${fixture.scope.tenantId}, ${ids.uuid()}, ${fixture.lineId}, id, variant_id, 1, 'SALE',
+            ${now.toISOString()} FROM dp_inventory_items WHERE tenant_id=${fixture.scope.tenantId}
+            AND id=${fixture.firstItem}`);
+      }
+      await tx.execute(sql`INSERT INTO dp_manual_steps
+        (tenant_id, id, order_id, line_id, payment_id, deadline, created_at, updated_at)
+        VALUES (${fixture.scope.tenantId}, ${stepId}, ${fixture.orderId}, ${fixture.lineId},
+          ${fixture.paymentId}, ${new Date(now.getTime() + 60 * 60_000).toISOString()},
+          ${now.toISOString()}, ${now.toISOString()})`);
+    });
+    const actor = (id: string): ActorContext => ({
+      type: 'WEB_ADMIN',
+      id,
+      surface: 'WEB',
+      label: 'Synthetic operator',
+      correlationId: randomUUID() as CorrelationId,
+    });
+    const permissions = (a: ActorContext) =>
+      new Set<PermissionKey>([
+        a.id === reviewer ? 'digital.reconcile' : 'digital.fulfillment.manage',
+      ]);
+    const lane = new ManualStagingService({
+      clock: { now: () => instant },
+      ids,
+      scopeActivity: { scopeIsActive: async () => true },
+      uow: new DrizzleUnitOfWork(app.db, UNGATED),
+      idempotency: new DrizzleIdempotencyStore(app.db, ids),
+      repository: new DrizzleManualStagingRepository(),
+      audit: { record: vi.fn() },
+      opsLog: { record: vi.fn() } as never,
+      sessions: { isLive: vi.fn(async () => true) } as never,
+      guard: {
+        permissionsOf: vi.fn(async (_scope, a: ActorContext) => permissions(a)),
+        check: vi.fn(async (_scope, a: ActorContext, permission: PermissionKey) => {
+          if (!permissions(a).has(permission))
+            throw errors.permissionDenied(
+              PLATFORM_ERROR_CODES.PERMISSION_DENIED,
+              'Synthetic permission denied',
+              { permission },
+            );
+        }),
+        denialEvent: vi.fn(() => ({ code: 'access.permission_denied' })),
+      } as never,
+    });
+    return {
+      lane,
+      scope: fixture.scope,
+      holder: actor(holder),
+      reviewer: actor(reviewer),
+      stepId,
+      fixture,
+      advance(ms: number) {
+        instant = new Date(now.getTime() + ms);
+      },
+    };
+  }
+
+  it('PR 10 commits a leased manual execution intent before a separate synthetic completion', async () => {
+    const { lane, scope, holder, stepId, fixture } = await manualCase('MANUAL');
+    await expect(
+      lane.status({ ...scope, tenantId: randomUUID() as TenantContext['tenantId'] }, holder, stepId),
+    ).rejects.toThrow('unavailable');
+    const claim = { action: 'CLAIM', idempotencyKey: 'fixture-claim' };
+    const [claimed, replayed] = await Promise.all([
+      lane.command(scope, holder, stepId, claim),
+      lane.command(scope, holder, stepId, claim),
+    ]);
+    expect(claimed).toMatchObject({ state: 'CLAIMED', leaseVersion: 1 });
+    expect(replayed).toEqual(claimed);
+    const started = await lane.command(scope, holder, stepId, {
+      action: 'START',
+      leaseVersion: 1,
+      idempotencyKey: 'fixture-start',
+    });
+    expect(started).toMatchObject({ state: 'EXECUTING', intent: { state: 'COMMITTED' } });
+    expect(
+      (
+        await owner.db.execute(sql`SELECT state FROM dp_execution_intents
+      WHERE tenant_id=${scope.tenantId} AND step_id=${stepId}`)
+      ).rows,
+    ).toEqual([{ state: 'COMMITTED' }]);
+    const intentId = started.intent?.id;
+    expect(intentId).toBeDefined();
+    const simulate = {
+      action: 'SIMULATE',
+      leaseVersion: 1,
+      intentId,
+      outcome: 'EXECUTED',
+      idempotencyKey: 'fixture-simulate',
+    };
+    await expect(lane.command(scope, holder, stepId, { ...simulate, leaseVersion: 2 })).rejects.toThrow(
+      'unavailable',
+    );
+    const delivered = await lane.command(scope, holder, stepId, simulate);
+    expect(delivered).toMatchObject({
+      state: 'DELIVERED',
+      intent: { id: intentId, state: 'EXECUTED' },
+    });
+    expect(await lane.command(scope, holder, stepId, simulate)).toEqual(delivered);
+    expect(
+      (
+        await owner.db.execute(sql`SELECT state FROM orders WHERE tenant_id=${scope.tenantId}
+      AND id=${fixture.orderId}`)
+      ).rows,
+    ).toEqual([{ state: 'PAID' }]);
+  });
+
+  it('PR 10 holds an expired hybrid execution for separate reconciliation and preserves its stock', async () => {
+    const { lane, scope, holder, reviewer, stepId, fixture, advance } =
+      await manualCase('INVENTORY_THEN_MANUAL');
+    await lane.command(scope, holder, stepId, { action: 'CLAIM', idempotencyKey: 'fixture-claim' });
+    const started = await lane.command(scope, holder, stepId, {
+      action: 'START',
+      leaseVersion: 1,
+      idempotencyKey: 'fixture-start',
+    });
+    const intentId = started.intent?.id;
+    advance(30 * 60_000);
+    expect(
+      await lane.command(scope, holder, stepId, {
+        action: 'SIMULATE',
+        leaseVersion: 1,
+        intentId,
+        outcome: 'EXECUTED',
+        idempotencyKey: 'fixture-late',
+      }),
+    ).toMatchObject({
+      state: 'RECONCILING',
+      intent: { id: intentId, state: 'UNCERTAIN' },
+    });
+    const reconcile = {
+      action: 'RECONCILE',
+      intentId,
+      outcome: 'EXECUTED',
+      reason: 'شاهد ساختگی معتبر',
+      idempotencyKey: 'fixture-reconcile',
+    };
+    await expect(lane.command(scope, holder, stepId, reconcile)).rejects.toMatchObject({
+      code: PLATFORM_ERROR_CODES.PERMISSION_DENIED,
+    });
+    expect(await lane.command(scope, reviewer, stepId, reconcile)).toMatchObject({
+      state: 'DELIVERED',
+      intent: { id: intentId, state: 'EXECUTED' },
+    });
+    expect(
+      (
+        await owner.db.execute(sql`SELECT state FROM dp_inventory_items
+      WHERE tenant_id=${scope.tenantId} AND id=${fixture.firstItem}`)
+      ).rows,
+    ).toEqual([{ state: 'ALLOCATED' }]);
+    expect(
+      (
+        await owner.db.execute(sql`SELECT id FROM refunds
+      WHERE tenant_id=${scope.tenantId} AND payment_id=${fixture.paymentId}`)
+      ).rows,
+    ).toEqual([]);
+  });
 
   async function settle(
     fixture: Fixture,

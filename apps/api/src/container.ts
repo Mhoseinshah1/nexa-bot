@@ -764,6 +764,8 @@ import { DrizzleReceiptCreditRepository } from './modules/commerce/payments/infr
 import { DrizzleRefundRepository } from './modules/commerce/payments/infrastructure/drizzle-refund.repository.js';
 import { DigitalRefundAttemptExecution } from './modules/commerce/payments/application/digital-refund-attempt.js';
 import { DigitalRefundOperatorService } from './modules/commerce/payments/application/digital-refund-operator.service.js';
+import { ManualStagingService } from './modules/commerce/digital-fulfillment/application/manual-staging.service.js';
+import { DrizzleManualStagingRepository } from './modules/commerce/digital-fulfillment/infrastructure/drizzle-manual-staging.repository.js';
 import {
   DIGITAL_REFUND_RECONCILIATION_INTERVAL_MS,
   DIGITAL_REFUND_RECONCILIATION_JOB,
@@ -1459,6 +1461,7 @@ export interface Container {
   readonly gatewayReceiptCaptures: GatewayReceiptCaptureService;
   readonly gatewayPaymentLoop: GatewayPaymentLoop;
   readonly digitalRefundOperator: DigitalRefundOperatorService;
+  readonly manualStaging: ManualStagingService;
   readonly digitalRefundReconciliationLoop: DigitalRefundReconciliationLoop;
   /** Package FX: the central exchange rate, and the worker's lane that keeps it fresh. */
   readonly fx: FxService;
@@ -4816,6 +4819,18 @@ export function createContainer(
     repository: digitalRefundStore,
     statusReader: new DrizzleDigitalRefundStatusReader(),
     execution: digitalRefundExecution,
+    idempotency,
+  });
+  const manualStaging = new ManualStagingService({
+    uow,
+    guard,
+    audit,
+    opsLog: opsLogWriter,
+    sessions,
+    clock,
+    scopeActivity: tenants,
+    ids,
+    repository: new DrizzleManualStagingRepository(),
     idempotency,
   });
   const digitalRefundReconciliationLoop = new DigitalRefundReconciliationLoop(
@@ -11442,6 +11457,7 @@ export function createContainer(
     gatewayReceiptCaptures,
     gatewayPaymentLoop,
     digitalRefundOperator,
+    manualStaging,
     digitalRefundReconciliationLoop,
     fx: fxService,
     fxRefreshLoop,
