@@ -178,6 +178,8 @@ describe('digital administration order reads', () => {
   it('only reads tenant-local digital orders and keeps the paid refund-required status with sales default-off', async () => {
     const response = await get(`${route}?limit=1`);
     expect(response.statusCode).toBe(200);
+    expect(response.headers['cache-control']).toMatch(/\bno-store\b/);
+    expect(response.headers['cache-control']).toMatch(/\bprivate\b/);
     const first = digitalAdminOrderPageSchema.parse(response.json());
     expect(first.items).toMatchObject([
       { id: paid, state: 'PAID', fulfillment: 'REFUND_REQUESTED' },
@@ -196,6 +198,8 @@ describe('digital administration order reads', () => {
   it('returns the frozen line projection, without customer inputs, costs or payment references', async () => {
     const response = await get(`${route}/${paid}`);
     expect(response.statusCode).toBe(200);
+    expect(response.headers['cache-control']).toMatch(/\bno-store\b/);
+    expect(response.headers['cache-control']).toMatch(/\bprivate\b/);
     const detail = digitalAdminOrderDetailSchema.parse(response.json());
     expect(detail.lines).toEqual([
       {
