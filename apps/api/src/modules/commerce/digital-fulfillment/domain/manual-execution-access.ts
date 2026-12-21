@@ -4,6 +4,8 @@ type ManualState = (typeof DIGITAL_MANUAL_FULFILLMENT_STATES)[number];
 
 interface ManualExecutionFacts {
   readonly state: ManualState;
+  readonly verifiedPayment: boolean;
+  readonly fulfillmentEligible: boolean;
   readonly deadline: Date;
   readonly lease: {
     operatorId: string;
@@ -24,6 +26,7 @@ type ManualExecutionAccess = {
 } & ({ readonly action: 'START' } | { readonly action: 'READ_INPUTS'; readonly intentId: string });
 
 type ManualExecutionBlock =
+  | 'PAYMENT_OR_FULFILLMENT_INELIGIBLE'
   | 'DEADLINE_CLOSED'
   | 'LEASE_NOT_HELD'
   | 'STEP_STATE_MISMATCH'
@@ -39,6 +42,9 @@ export function manualExecutionBlock(
   request: ManualExecutionAccess,
   now: Date,
 ): ManualExecutionBlock | null {
+  if (!step.verifiedPayment || !step.fulfillmentEligible) {
+    return 'PAYMENT_OR_FULFILLMENT_INELIGIBLE';
+  }
   const at = now.getTime();
   const deadline = step.deadline.getTime();
   if (!Number.isFinite(at) || !Number.isFinite(deadline) || at >= deadline) {
