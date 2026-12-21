@@ -6843,6 +6843,7 @@ export function createContainer(
    * through the same notifier every other producer uses.
    */
   const ticketRepository = new DrizzleTicketRepository(database.db);
+  const ticketContext = new DrizzleTicketContextReader(database.db);
   const ticketCategoryRepository = new DrizzleTicketCategoryRepository(database.db);
   const ticketCategoryService = new TicketCategoryService({
     categories: ticketCategoryRepository,
@@ -6897,7 +6898,17 @@ export function createContainer(
     escalations: businessEscalationRepository,
     categorySeeder: ticketCategoryService,
     customers: customerRepository,
-    context: new DrizzleTicketContextReader(database.db),
+    context: ticketContext,
+    digitalOrderForOpening: async (scope, customerId, code, tx) => {
+      const { mode } = await settingsResolver.valueOf<DigitalSupportPolicy>(
+        scope,
+        DIGITAL_SUPPORT_POLICY_SETTING_KEY,
+        tx,
+      );
+      return mode === 'DISABLED'
+        ? null
+        : ticketContext.ownDigitalOrderId(scope, customerId, code, tx);
+    },
     admins,
     permissions: permissionResolver,
     notifier: customerNotifier,

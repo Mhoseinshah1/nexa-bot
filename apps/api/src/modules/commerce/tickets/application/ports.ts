@@ -258,6 +258,7 @@ export interface TicketRepository {
       readonly subject: string | null;
       readonly openingKey: string;
       readonly previousTicketId?: string;
+      readonly orderId?: string;
       /** Defaults to `BOT`. */
       readonly origin?: TicketOrigin;
       /** Round 9, C5: the creating actor's surface; absent writes null (unknown). */

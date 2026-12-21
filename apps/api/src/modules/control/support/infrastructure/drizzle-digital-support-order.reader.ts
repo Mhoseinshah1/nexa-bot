@@ -16,7 +16,7 @@ import type { DigitalSupportOrderReader } from '../application/digital-support.s
 export class DrizzleDigitalSupportOrderReader implements DigitalSupportOrderReader {
   constructor(private readonly db: Database) {}
 
-  async ownOrderByCode(scope: TenantContext, customerId: UserId, code: string) {
+  async ownOrderByCode(scope: TenantContext, customerId: UserId, code: string, orderId?: string) {
     const tenantId = requireTenantId(scope);
     if (scope.botInstanceId === null) return null;
     const rows = await this.db
@@ -25,6 +25,7 @@ export class DrizzleDigitalSupportOrderReader implements DigitalSupportOrderRead
         variantTitle: dpOrderLines.variantTitle,
         region: dpOrderLines.region,
         quantity: dpOrderLines.quantity,
+        warrantyDays: sql<unknown>`${dpOrderLines.policy}->'warrantyDays'`,
         orderState: sql<OrderState>`${orders.state}`,
         paymentStates: sql<PaymentState[]>`ARRAY(
           SELECT DISTINCT p.state FROM ${payments} AS p
@@ -68,10 +69,18 @@ export class DrizzleDigitalSupportOrderReader implements DigitalSupportOrderRead
           eq(orders.customerId, customerId),
           eq(orders.businessDomain, 'DIGITAL'),
           eq(orders.code, code),
+          orderId === undefined ? undefined : eq(orders.id, orderId),
           eq(dpOrderLines.botInstanceId, scope.botInstanceId),
         ),
       )
       .limit(2);
-    return rows.length === 1 ? (rows[0] ?? null) : null;
+    const row = rows.length === 1 ? rows[0] : undefined;
+    if (row === undefined) return null;
+    const { warrantyDays, ...facts } = row;
+    return typeof warrantyDays === 'number' &&
+      Number.isSafeInteger(warrantyDays) &&
+      warrantyDays > 0
+      ? { ...facts, warrantyDays }
+      : facts;
   }
 }

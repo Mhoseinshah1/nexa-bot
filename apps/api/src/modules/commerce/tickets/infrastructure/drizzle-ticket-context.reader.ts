@@ -7,6 +7,7 @@ import {
 } from '../../../../infrastructure/persistence/unit-of-work.js';
 import {
   orders,
+  dpOrderLines,
   payments,
   refunds,
   services,
@@ -26,6 +27,38 @@ export class DrizzleTicketContextReader implements TicketContextReader {
 
   private exec(tx?: unknown): Executor {
     return (tx as TransactionScope | undefined)?.tx ?? this.db;
+  }
+
+  async ownDigitalOrderId(
+    scope: TenantContext,
+    customerId: UserId,
+    code: string,
+    tx: TransactionScope,
+  ): Promise<string | null> {
+    if (scope.botInstanceId === null) return null;
+    const [order] = await this.exec(tx)
+      .select({ id: orders.id })
+      .from(orders)
+      .innerJoin(
+        dpOrderLines,
+        and(
+          eq(dpOrderLines.tenantId, orders.tenantId),
+          eq(dpOrderLines.orderId, orders.id),
+          eq(dpOrderLines.businessDomain, orders.businessDomain),
+          eq(dpOrderLines.botInstanceId, scope.botInstanceId),
+        ),
+      )
+      .where(
+        and(
+          eq(orders.tenantId, requireTenantId(scope)),
+          eq(orders.customerId, customerId),
+          eq(orders.businessDomain, 'DIGITAL'),
+          eq(orders.code, code),
+        ),
+      )
+      .limit(1)
+      .for('share', { of: orders });
+    return order?.id ?? null;
   }
 
   async hasOpenCommerceWork(

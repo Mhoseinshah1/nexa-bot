@@ -3,6 +3,7 @@ import { SupportTroubleshootingView } from './support-troubleshooting-view';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { keepPageWhileTurning } from '../ui/paging';
+import { PAYMENT_STATE_LABELS } from '../payment-labels';
 import {
   TICKET_CATEGORY_TITLE_MAX_LENGTH,
   businessHandoffReasonOf,
@@ -1464,7 +1465,7 @@ function TicketContextCard({
   mayAssign: boolean;
 }) {
   const onLink = useLinkHandler();
-  const { ticket, customer } = detail;
+  const { ticket, customer, digitalOrder } = detail;
   // PR-C: a linked record by its short code, with «کپی شناسه»; never its uuid.
   const link = (path: string, value: string | null, code: string | null) =>
     value === null ? (
@@ -1511,10 +1512,55 @@ function TicketContextCard({
             </Badge>,
           ],
           [t('web.ticket_link_service'), link('services', ticket.serviceId, ticket.serviceCode)],
-          [t('web.ticket_link_order'), link('orders', ticket.orderId, ticket.orderCode)],
+          [
+            t('web.ticket_link_order'),
+            digitalOrder === undefined ? (
+              link('orders', ticket.orderId, ticket.orderCode)
+            ) : (
+              <Ltr>{ticket.orderCode}</Ltr>
+            ),
+          ],
           [t('web.ticket_link_payment'), link('payments', ticket.paymentId, ticket.paymentCode)],
         ]}
       />
+      {digitalOrder !== undefined && (
+        <KV
+          items={[
+            [t('web.digital_product'), digitalOrder.productTitle],
+            [t('web.ticket_digital_variant'), digitalOrder.variantTitle],
+            [
+              t('web.ticket_digital_warranty_days'),
+              digitalOrder.warrantyDays === undefined ? (
+                <Dash />
+              ) : (
+                digitalOrder.warrantyDays.toLocaleString('fa-IR')
+              ),
+            ],
+            [
+              t('web.ticket_digital_payment_status'),
+              digitalOrder.paymentStates.length === 0 ? (
+                <Dash />
+              ) : (
+                new Intl.ListFormat('fa').format(
+                  digitalOrder.paymentStates.map((state) => t(PAYMENT_STATE_LABELS[state])),
+                )
+              ),
+            ],
+            [
+              t('web.ticket_digital_delivery_status'),
+              digitalOrder.fulfillmentState === null ? (
+                <Dash />
+              ) : (
+                t(
+                  digitalOrder.fulfillmentState === 'DELIVERED'
+                    ? 'web.ticket_digital_delivered'
+                    : 'web.ticket_digital_refund_requested',
+                )
+              ),
+            ],
+          ]}
+        />
+      )}
       {mayAssign && editingLinks && (
         <TicketLinksForm ticket={ticket} onClose={() => setEditingLinks(false)} />
       )}

@@ -1,5 +1,6 @@
 import { Body, Controller, Get, Inject, Param, Post, Query, Req, Res } from '@nestjs/common';
 import type { FastifyReply, FastifyRequest } from 'fastify';
+import { isDigitalOrderTicket } from '../../modules/commerce/tickets/application/ticket.service.js';
 import {
   API_PREFIX,
   TICKET_ERROR_CODES,
@@ -112,18 +113,31 @@ export class TicketsController {
   ): Promise<TicketDetailResponse> {
     const { scope, actor } = await authenticateAdmin(this.container, request);
     const found = await this.container.tickets.detail(scope, actor, ticketId);
-    const troubleshooting = await this.container.supportTroubleshootingView.read(
-      scope,
-      actor,
-      'TICKET',
-      ticketId,
-    );
     const customer = found.customer;
+    const ticket = found.item.ticket;
+    const digital = isDigitalOrderTicket(ticket);
+    const troubleshooting = digital
+      ? {}
+      : await this.container.supportTroubleshootingView.read(scope, actor, 'TICKET', ticketId);
+    const handoffQuality = digital
+      ? {}
+      : await this.container.supportHandoffQuality.forTicket(scope, ticket.id);
+    const summary = toSummary(found.item, await this.labels(scope, actor, [ticket]));
+    const digitalOrder =
+      !digital || ticket.orderId === null || summary.orderCode === null
+        ? null
+        : await this.container.digitalSupport.forLinkedOrder(
+            { ...scope, botInstanceId: ticket.botInstanceId },
+            ticket.customerId,
+            summary.orderCode,
+            ticket.orderId,
+          );
     return {
       ...troubleshooting,
-      ...(await this.container.supportHandoffQuality.forTicket(scope, found.item.ticket.id)),
+      ...handoffQuality,
+      ...(digitalOrder === null ? {} : { digitalOrder }),
       ticket: {
-        ...toSummary(found.item, await this.labels(scope, actor, [found.item.ticket])),
+        ...summary,
         origin: found.item.ticket.origin,
         ...(found.previousTicketId === undefined
           ? {}

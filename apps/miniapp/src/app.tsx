@@ -46,7 +46,7 @@ export type Route =
   | { readonly name: 'referral' }
   | { readonly name: 'trial' }
   | { readonly name: 'support' }
-  | { readonly name: 'ticket-new'; readonly previousTicketId?: string }
+  | { readonly name: 'ticket-new'; readonly previousTicketId?: string; readonly orderCode?: string }
   | { readonly name: 'ticket'; readonly ticketId: string }
   | { readonly name: 'apps' }
   | { readonly name: 'notifications' };
@@ -213,6 +213,7 @@ export function App() {
               {...(route.previousTicketId === undefined
                 ? {}
                 : { previousTicketId: route.previousTicketId })}
+              {...(route.orderCode === undefined ? {} : { orderCode: route.orderCode })}
             />
           )}
           {route.name === 'ticket' && <Ticket ticketId={route.ticketId} />}

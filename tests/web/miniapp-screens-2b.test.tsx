@@ -156,6 +156,9 @@ describe('Support', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: fa('miniapp.support_contact') }));
     expect(open).toHaveBeenCalledWith('https://t.me/support_nx', '_blank', 'noopener');
+    fireEvent.click(screen.getByRole('button', { name: fa('miniapp.support_new_ticket') }));
+    expect(navigate).toHaveBeenCalledWith({ name: 'ticket-new', orderCode: 'ABCD2345' });
+    expect(calls.some(({ key }) => key.startsWith('POST /digital-orders/'))).toBe(false);
 
     routes['GET /digital-orders/ABCD2345/support'] = () => ({
       body: {
@@ -283,6 +286,35 @@ describe('a ticket', () => {
       },
     ],
     ...overrides,
+  });
+
+  it('submits the selected order only on confirmation and reuses the retry key', async () => {
+    routes['GET /ticket-categories'] = () => categories;
+    const endpoint = 'POST /digital-orders/ABCD2345/support/tickets';
+    routes[endpoint] = () => ({ status: 500, body: {} });
+    render(<NewTicket orderCode="ABCD2345" />);
+    const category = await screen.findByRole('combobox', { name: fa('miniapp.ticket_category') });
+    const choice = within(category).getAllByRole('option')[1];
+    expect(choice).toBeDefined();
+    fireEvent.change(category, { target: { value: (choice as HTMLOptionElement).value } });
+    fireEvent.change(screen.getByRole('textbox', { name: fa('miniapp.ticket_text') }), {
+      target: { value: 'Synthetic request' },
+    });
+    const submit = screen.getByRole('button', { name: fa('miniapp.ticket_submit') });
+    expect(calls.some(({ key }) => key === endpoint)).toBe(false);
+    fireEvent.click(submit);
+    await waitFor(() => {
+      expect(calls.filter(({ key }) => key === endpoint)).toHaveLength(1);
+      expect(submit).not.toBeDisabled();
+    });
+    routes[endpoint] = () => ({ status: 201, body: detail() });
+    fireEvent.click(submit);
+    await waitFor(() => expect(replace).toHaveBeenCalledWith({ name: 'ticket', ticketId: 't1' }));
+    const posted = calls.filter(({ key }) => key === endpoint);
+    expect(posted).toHaveLength(2);
+    expect(posted[0]?.headers['idempotency-key']).toBeTruthy();
+    expect(posted[1]?.headers['idempotency-key']).toBe(posted[0]?.headers['idempotency-key']);
+    expect(posted[0]?.body).toMatchObject({ text: 'Synthetic request' });
   });
 
   it('shows the conversation, says an attachment is in the bot, and sends a reply', async () => {

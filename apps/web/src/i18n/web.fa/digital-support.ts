@@ -1,4 +1,10 @@
 export const WEB_FA_DIGITAL_SUPPORT = {
+  'web.ticket_digital_variant': 'گزینهٔ خرید',
+  'web.ticket_digital_warranty_days': 'مدت ضمانت خرید (روز)',
+  'web.ticket_digital_payment_status': 'وضعیت پرداخت سفارش مجازی',
+  'web.ticket_digital_delivery_status': 'وضعیت تحویل سفارش مجازی',
+  'web.ticket_digital_delivered': 'تحویل داده شده',
+  'web.ticket_digital_refund_requested': 'بازپرداخت درخواست شده',
   'web.digital_support_settings': 'پشتیبانی خدمات مجازی',
   'web.digital_support_mode': 'حالت پشتیبانی',
   'web.digital_support_disabled': 'غیرفعال',

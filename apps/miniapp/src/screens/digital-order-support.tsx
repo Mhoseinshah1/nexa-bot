@@ -72,7 +72,7 @@ function OrderCodeLookup() {
 }
 
 function OrderSupport({ code }: { readonly code: string }) {
-  const { api } = useApp();
+  const { api, navigate } = useApp();
   const { loaded, reload } = useLoad(async () => {
     try {
       return await api.get(
@@ -151,6 +151,11 @@ function OrderSupport({ code }: { readonly code: string }) {
                   {t('miniapp.support_contact')}
                 </Button>
               </>
+            )}
+            {mode === 'HUMAN_HANDOFF_ONLY' && (
+              <Button primary onClick={() => navigate({ name: 'ticket-new', orderCode: code })}>
+                {t('miniapp.support_new_ticket')}
+              </Button>
             )}
           </Card>
         );

@@ -976,6 +976,42 @@ describe('one ticket', () => {
     );
   });
 
+  it('shows the scoped digital purchase snapshot inside the ticket case', async () => {
+    stubApi([
+      {
+        url: `/tickets/${TICKET_ID}`,
+        body: {
+          ...detail({ orderId: '019350ab-cdef-7012-8345-6789abcdef01', orderCode: 'K7M2P9QA' }),
+          digitalOrder: {
+            productTitle: 'Synthetic digital order',
+            variantTitle: 'Synthetic variant',
+            region: null,
+            quantity: 1,
+            warrantyDays: 14,
+            orderState: 'PAID',
+            paymentStates: ['CONFIRMED'],
+            fulfillmentState: 'DELIVERED',
+            refundStates: [],
+          },
+        },
+      },
+    ]);
+    renderPage(
+      <TicketDetailPage
+        id={TICKET_ID}
+        denied={false}
+        mayReply={false}
+        mayAssign={false}
+        mayClose={false}
+      />,
+    );
+    expect(await screen.findByText('Synthetic digital order')).toBeInTheDocument();
+    expect(screen.getByText('K7M2P9QA')).toBeInTheDocument();
+    expect(screen.getByText(t('web.ticket_digital_delivered'))).toBeInTheDocument();
+    expect(screen.getByText(t('web.ticket_digital_warranty_days'))).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'K7M2P9QA' })).toBeNull();
+  });
+
   it('W3: edits the linked items in a drawer that asks before throwing a typed draft away', async () => {
     const api = stubApi([
       { url: `/tickets/${TICKET_ID}`, body: detail({}) },

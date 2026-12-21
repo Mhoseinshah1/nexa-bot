@@ -13,6 +13,7 @@ export interface DigitalSupportOrderReader {
     scope: TenantContext,
     customerId: UserId,
     code: string,
+    orderId?: string,
   ): Promise<DigitalSupportOrderFacts | null>;
 }
 
@@ -22,6 +23,15 @@ export class DigitalSupportService {
     private readonly supportAccounts: (scope: TenantContext) => Promise<readonly string[]>,
     private readonly supportPolicy: (scope: TenantContext) => Promise<DigitalSupportPolicy>,
   ) {}
+
+  async forLinkedOrder(
+    scope: TenantContext,
+    customerId: UserId,
+    code: string,
+    orderId: string,
+  ): Promise<DigitalSupportOrderFacts | null> {
+    return this.reader.ownOrderByCode(scope, customerId, code, orderId);
+  }
 
   async forOrder(
     scope: TenantContext,
