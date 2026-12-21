@@ -15386,6 +15386,52 @@ export const TEMPLATES = [
     placeholders: [],
   },
   {
+    key: 'bot.virtual.deliveries_button',
+    description: 'Open the delivered items of the customer’s order.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.virtual.deliveries',
+    description: 'List the delivered items without exposing their content.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.virtual.delivery_rate_limited',
+    description: 'Ask the customer to wait after exhausting their protected reveal budget.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.virtual.delivery_item_button',
+    description: 'Open one delivery item in an authenticated private chat.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'count',
+        type: 'NUMBER',
+        description: 'Item position on the current page.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.virtual.delivery_content',
+    description: 'Private, protected delivery content read on explicit customer request.',
+    format: 'TELEGRAM_HTML',
+    placeholders: [
+      {
+        token: 'code',
+        type: 'STRING',
+        description: 'Delivered content for the authenticated order owner only.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
     key: 'bot.virtual.checkout_start',
     description: 'Enter the digital checkout steps for the selected offer.',
     format: 'PLAIN_TEXT',

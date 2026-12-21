@@ -182,6 +182,8 @@ export const INLINE_BUTTONS = [
   button('virtual.catalog_home', 'PURCHASE', 'bot.virtual.catalog_home_button'),
   button('virtual.products', 'PURCHASE', 'bot.virtual.products_button'),
   button('virtual.history', 'PURCHASE', 'bot.virtual.history_button'),
+  button('virtual.deliveries', 'PURCHASE', 'bot.virtual.deliveries_button'),
+  button('virtual.delivery_item', 'PURCHASE', 'bot.virtual.delivery_item_button'),
   button('virtual.choice', 'PURCHASE', null),
   button('virtual.checkout_start', 'PURCHASE', 'bot.virtual.checkout_start'),
   button('virtual.checkout_back', 'PURCHASE', 'bot.virtual.checkout_back'),
