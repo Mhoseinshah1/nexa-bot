@@ -79,6 +79,7 @@ export const TEMPLATE_CATEGORY_PREFIXES: Readonly<Record<TemplateCategory, reado
   ],
   purchase: [
     'bot.catalog.',
+    'bot.virtual.',
     'bot.order.',
     'bot.username.',
     'bot.discount.',
