@@ -970,10 +970,13 @@ export class NotificationDispatcher {
       if (!(await this.stillActive(intent))) return { result: 'RELEASED', reachedTransport: false };
     }
     const authorizeRecipient = restrictedReview?.stillAuthorized;
-    const authorizePrivateSend =
+    const authorizePrivateSend: OutboundMessage['authorizePrivateSend'] =
       authorizeRecipient === undefined
         ? undefined
-        : async () => (await this.stillActive(intent)) && authorizeRecipient();
+        : async () => {
+            if (!(await this.stillActive(intent))) return 'TENANT_INACTIVE';
+            return (await authorizeRecipient()) ? 'AUTHORIZED' : 'REVOKED';
+          };
     let result = await this.sendOnce(
       intent,
       destination,
@@ -984,6 +987,9 @@ export class NotificationDispatcher {
       authorizePrivateSend,
     );
     if (privateReview && result.outcome !== 'SUCCEEDED') {
+      if (result.errorCode === 'notification.private_tenant_inactive') {
+        return { result: 'RELEASED', reachedTransport: false };
+      }
       result = { ...result, errorMessage: 'Could not deliver a private reseller review.' };
     }
 

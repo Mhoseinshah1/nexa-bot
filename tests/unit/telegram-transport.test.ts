@@ -69,9 +69,9 @@ describe('the Telegram notification transport', () => {
         );
       vi.stubGlobal('fetch', fetch);
       const authorizePrivateSend = vi
-        .fn<() => Promise<boolean>>()
-        .mockResolvedValueOnce(true)
-        .mockResolvedValueOnce(canRetry);
+        .fn<NonNullable<OutboundMessage['authorizePrivateSend']>>()
+        .mockResolvedValueOnce('AUTHORIZED')
+        .mockResolvedValueOnce(canRetry ? 'AUTHORIZED' : 'REVOKED');
       const result = await transport.send({
         ...message,
         destination: { transport: 'TELEGRAM', chatId: '750001', topicId: null },
@@ -98,6 +98,18 @@ describe('the Telegram notification transport', () => {
       }
     },
   );
+
+  it('distinguishes a stopped tenant from a revoked private reviewer', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>();
+    vi.stubGlobal('fetch', fetch);
+    expect(
+      await transport.send({ ...message, authorizePrivateSend: async () => 'TENANT_INACTIVE' }),
+    ).toMatchObject({
+      outcome: 'FAILED_RETRYABLE',
+      errorCode: 'notification.private_tenant_inactive',
+    });
+    expect(fetch).not.toHaveBeenCalled();
+  });
 
   it('decorates legacy messages with the same bot row that supplied their token', async () => {
     const fetch = vi

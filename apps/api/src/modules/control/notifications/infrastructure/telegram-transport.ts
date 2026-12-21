@@ -173,7 +173,15 @@ export class TelegramNotificationTransport implements NotificationTransport {
     ): Promise<TelegramSendOutcome> => {
       if (message.authorizePrivateSend !== undefined) {
         try {
-          if (!(await message.authorizePrivateSend())) {
+          const decision = await message.authorizePrivateSend();
+          if (decision === 'TENANT_INACTIVE') {
+            return {
+              outcome: 'FAILED_RETRYABLE',
+              errorCode: 'notification.private_tenant_inactive',
+              errorMessage: 'The tenant is currently inactive.',
+            };
+          }
+          if (decision !== 'AUTHORIZED') {
             return {
               outcome: 'FAILED_PERMANENT',
               errorCode: 'notification.private_recipient_revoked',
