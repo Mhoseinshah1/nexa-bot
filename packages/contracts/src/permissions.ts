@@ -274,6 +274,11 @@ export const PERMISSIONS = [
   p('digital.receipts.view', 'View digital payment receipt metadata', 'LOW'),
   p('digital.refunds.manage', 'Plan and dispatch authorized digital refunds', 'CRITICAL'),
   p(
+    'digital.fulfillment.manage',
+    'Claim and execute authorized manual digital fulfillment work',
+    'CRITICAL',
+  ),
+  p(
     'digital.reconcile',
     'Reconcile uncertain digital financial or fulfillment outcomes',
     'CRITICAL',
@@ -1091,6 +1096,7 @@ export const IMPERSONATION_DENIED_PERMISSIONS = [
   ...INSTALLATION_ONLY_PERMISSIONS,
   'data.export',
   'digital.refunds.manage',
+  'digital.fulfillment.manage',
   'digital.reconcile',
 ] as const satisfies readonly PermissionKey[];
 
@@ -1142,6 +1148,7 @@ export const PERMISSION_REQUIRES: Readonly<Partial<Record<PermissionKey, Permiss
   'digital.catalog.edit': 'digital.catalog.view',
   'digital.payment_settings.edit': 'digital.payment_settings.view',
   'digital.refunds.manage': 'digital.payments.view',
+  'digital.fulfillment.manage': 'digital.payments.view',
   'digital.reconcile': 'digital.payments.view',
   /*
    * Approving or rejecting a receipt is a decision made ON a payment, and the

@@ -44,6 +44,7 @@ export const PERMISSION_LABELS: Readonly<Record<PermissionKey, WebKey>> = {
   'digital.payments.view': 'web.perm_digital_payments_view',
   'digital.receipts.view': 'web.perm_digital_receipts_view',
   'digital.refunds.manage': 'web.perm_digital_refunds_manage',
+  'digital.fulfillment.manage': 'web.perm_digital_fulfillment_manage',
   'digital.reconcile': 'web.perm_digital_reconcile',
   'payments.gateways.view': 'web.perm_payments_gateways_view',
   'payments.gateways.edit': 'web.perm_payments_gateways_edit',
