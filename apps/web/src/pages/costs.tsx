@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from 'react';
+import { useId, useRef, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   COST_BASES,
@@ -261,12 +261,22 @@ function RuleForm({ onSaved }: { onSaved: () => void }) {
   const [withdraw, setWithdraw] = useState(false);
   const subjects = useQuery({
     queryKey: ['costs', 'subjects', subject],
-    queryFn: async () =>
-      subject === 'PRODUCT'
-        ? (await fetchProducts({ limit: PRODUCT_PAGE_MAX })).products.map(
-            ({ id, title }) => [id, title] as const,
-          )
-        : (await fetchPanels()).panels.map(({ id, name }) => [id, name] as const),
+    queryFn: async () => {
+      if (subject === 'PANEL') {
+        return (await fetchPanels()).panels.map(({ id, name }) => [id, name] as const);
+      }
+      const options: (readonly [string, string])[] = [];
+      let cursor: string | null = null;
+      do {
+        const page = await fetchProducts({
+          limit: PRODUCT_PAGE_MAX,
+          ...(cursor === null ? {} : { cursor }),
+        });
+        options.push(...page.products.map(({ id, title }) => [id, title] as const));
+        cursor = page.nextCursor;
+      } while (cursor !== null);
+      return options;
+    },
   });
   const amountMinor = withdraw ? null : minorOf(amount, currency);
   const ready = subjectId !== '' && (withdraw || amountMinor !== null);
@@ -507,6 +517,7 @@ function ObservationForm({
   const queries = useQueryClient();
   const notify = useToast();
   const key = useSubmissionKey();
+  const observation = useRef<{ idempotencyKey: string; observedAt: string } | null>(null);
   const [component, setComponent] = useState<CostComponent>(correcting?.component ?? 'PROCUREMENT');
   const [evidence, setEvidence] = useState<CostEvidenceKind>(correcting?.evidence ?? 'INVOICE');
   const [currency, setCurrency] = useState<CurrencyCode>(correcting?.currency ?? 'IRT');
@@ -525,11 +536,11 @@ function ObservationForm({
         reference: reference.trim(),
         ...(correcting === null ? {} : { supersedesId: correcting.id }),
       };
-      return recordCostObservation(orderId, {
-        ...body,
-        observedAt: new Date().toISOString(),
-        idempotencyKey: key.current(body),
-      });
+      const idempotencyKey = key.current({ orderId, ...body });
+      if (observation.current?.idempotencyKey !== idempotencyKey) {
+        observation.current = { idempotencyKey, observedAt: new Date().toISOString() };
+      }
+      return recordCostObservation(orderId, { ...body, ...observation.current });
     },
     onSuccess: () => {
       key.settle();

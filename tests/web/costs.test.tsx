@@ -45,7 +45,10 @@ const cost = (patch: Partial<OrderCost>): OrderCost => ({
   ...patch,
 });
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
 describe('what a sale cost, in the Web Admin', () => {
   it('says that a cost nobody stated is unknown, and shows no form without the authority', async () => {
@@ -91,6 +94,11 @@ describe('what a sale cost, in the Web Admin', () => {
       {
         url: `${API_PREFIX}/products?limit=100`,
         method: 'GET',
+        body: { products: [], nextCursor: 'second-page' },
+      },
+      {
+        url: `${API_PREFIX}/products?limit=100&cursor=second-page`,
+        method: 'GET',
         body: { products: [product({ id: PRODUCT, title: 'پلن آزمایشی' })], nextCursor: null },
       },
       { url: API_PREFIX + COST_ROUTES.rules, method: 'POST', body: { id: observation.id } },
@@ -114,6 +122,44 @@ describe('what a sale cost, in the Web Admin', () => {
         amountMinor: '250',
         currency: 'USD',
       });
+    });
+  });
+
+  it('keeps the timestamp and key for an unanswered observation, and changes both for a new one', async () => {
+    const api = stubApi([
+      { url, method: 'GET', body: cost({}) },
+      { url: observe, method: 'POST', status: 502, body: { error: { code: 'test.unanswered' } } },
+    ]);
+    vi.setSystemTime(new Date('2026-12-20T10:00:00.000Z'));
+    renderPage(<OrderCostCard orderId={ORDER} mayEdit />);
+    const form = within(await screen.findByRole('form', { name: t('web.cost_observe') }));
+    const submit = form.getByRole('button', { name: t('web.cost_observe') });
+    const reference = form.getByLabelText(t('web.cost_reference'));
+    fireEvent.change(reference, { target: { value: 'INV-1' } });
+    fireEvent.change(form.getByLabelText(t('web.cost_amount')), { target: { value: '250' } });
+    const observations = () => api.calls.filter(({ method }) => method === 'POST');
+    fireEvent.click(submit);
+    await waitFor(() => {
+      expect(observations()).toHaveLength(1);
+      expect(submit).toBeEnabled();
+    });
+    vi.setSystemTime(new Date('2026-12-20T11:00:00.000Z'));
+    fireEvent.click(submit);
+    await waitFor(() => {
+      expect(observations()).toHaveLength(2);
+      expect(submit).toBeEnabled();
+    });
+    expect(observations()[1]?.body).toEqual(observations()[0]?.body);
+
+    fireEvent.change(reference, { target: { value: 'INV-2' } });
+    fireEvent.click(submit);
+    await waitFor(() => expect(observations()).toHaveLength(3));
+    expect(observations()[2]?.body).toMatchObject({
+      reference: 'INV-2',
+      observedAt: '2026-12-20T11:00:00.000Z',
+    });
+    expect(observations()[2]?.body).not.toMatchObject({
+      idempotencyKey: (observations()[0]?.body as { idempotencyKey: string }).idempotencyKey,
     });
   });
 });
