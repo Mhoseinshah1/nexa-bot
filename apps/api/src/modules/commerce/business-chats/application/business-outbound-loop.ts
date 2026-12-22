@@ -1,3 +1,4 @@
+import { loggableError } from '../../../../infrastructure/logging/loggable-error.js';
 import { LoopProgress } from '../../../../infrastructure/lifecycle/loop-progress.js';
 import type { BusinessOutboundService } from './business-outbound.service.js';
 import { guardedTick } from '../../../../infrastructure/lifecycle/loop-guard.js';
@@ -80,7 +81,10 @@ export class BusinessOutboundLoop {
       });
       this.progress.record(this.options.now());
     } catch (error: unknown) {
-      this.options.logger.error({ err: error }, 'business outbound lane pass failed');
+      this.options.logger.error(
+        { err: loggableError(error) },
+        'business outbound lane pass failed',
+      );
     } finally {
       this.running = false;
     }
