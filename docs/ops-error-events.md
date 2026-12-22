@@ -66,6 +66,24 @@ Telegram 429 on the log group itself is the dispatcher's existing rate ceiling a
 message's allowance; a message that spends its allowance on group-side failures is
 **preserved**, not dropped, and re-queued when the group is healthy again (HF-A4).
 
+### One condition's messages (OPS-07)
+
+`ops-condition.ts` names the condition a queued message is about. Three rules follow; none of
+them changes what is recorded, counted or shown in the notification centre.
+
+- **In order.** A message waits while an older one about the same condition is unsent, so a
+  recovery never arrives before the failure it closes. The wait ends when the older message is
+  sent or spends its allowance.
+- **A recovery that lasts.** The conditions one lost request opens and the next one closes
+  (`FLAPPING_CONDITION_CODES`) have their recovery held for `RECOVERY_CONFIRM_MS` (10 minutes).
+  If the condition returns in that time the held message is withdrawn and the return is not
+  announced: the group already reads it as failing. After `FLAPPING_REMINDER_MS` (6 hours) of
+  flapping it is said again.
+- **CRITICAL first**, within its own tenant's queue, so a backlog under the per-minute ceiling
+  cannot hold it.
+
+The number on a message is the total since the condition was FIRST seen, over every episode.
+
 ## Routing and resilience
 
 - **Per tenant and bot**: the event is recorded in the tenant's scope; the dispatcher sends
