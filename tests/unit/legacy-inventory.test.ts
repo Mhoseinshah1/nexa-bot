@@ -434,8 +434,12 @@ describe('scripts/legacy-freeze-checksum-verify.sh (no file is a freeze proof by
   const GOOD =
     'base_tables\n3\nTable\tChecksum\noldbot.invoice\t11\noldbot.product\t0\noldbot.user\t42\n';
 
-  function verify(...contents: (string | null)[]): { status: number | null; out: string } {
-    const dir = mkdtempSync(join(tmpdir(), 'nexa-freeze-'));
+  function verify(...contents: (string | null)[]): {
+    status: number | null;
+    out: string;
+    files: string[];
+  } {
+    const dir = mkdtempSync(join(tmpdir(), 'nexa-freeze-43-'));
     try {
       const files = contents.map((content, i) => {
         const file = join(dir, `run-${String(i)}.tsv`);
@@ -445,7 +449,7 @@ describe('scripts/legacy-freeze-checksum-verify.sh (no file is a freeze proof by
       const run = spawnSync('bash', ['scripts/legacy-freeze-checksum-verify.sh', ...files], {
         encoding: 'utf8',
       });
-      return { status: run.status, out: `${run.stdout}${run.stderr}` };
+      return { status: run.status, out: `${run.stdout}${run.stderr}`, files };
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -482,8 +486,11 @@ describe('scripts/legacy-freeze-checksum-verify.sh (no file is a freeze proof by
   it('refuses two well-formed runs that differ, naming the table and no value', () => {
     const changed = verify(GOOD, GOOD.replace('oldbot.user\t42', 'oldbot.user\t43'));
     expect(changed.status).toBe(1);
-    expect(changed.out).toMatch(/DIFFERENT[\s\S]*\buser\b/u);
-    expect(changed.out).not.toContain('43');
+    expect(changed.out.trimEnd().split('\n')).toEqual([
+      ...changed.files.map((file) => `accepted: ${file} (3 base tables)`),
+      'DIFFERENT: the restored copy is not the frozen database. Tables that differ:',
+      '  user',
+    ]);
     expect(verify(GOOD, GOOD.replace('oldbot.product', 'oldbot.products')).status).toBe(1);
   });
 
