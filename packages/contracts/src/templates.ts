@@ -8216,6 +8216,64 @@ export const TEMPLATES = [
     ],
   },
   {
+    key: 'bot.recovery.selection',
+    description:
+      'Marketing. Sent once for a plan the customer chose and did not confirm, while it is still sold.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'title',
+        type: 'STRING',
+        description: 'What the order was for, as it was named when it was made.',
+        required: false,
+        repeatable: true,
+      },
+    ],
+  },
+  {
+    key: 'bot.recovery.checkout',
+    description: 'Marketing. Sent once for an order that is still waiting to be paid.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'title',
+        type: 'STRING',
+        description: 'What the order was for, as it was named when it was made.',
+        required: false,
+        repeatable: true,
+      },
+      {
+        token: 'total',
+        type: 'MONEY',
+        description: 'The order total, as quoted.',
+        required: false,
+        repeatable: true,
+      },
+    ],
+  },
+  {
+    key: 'bot.recovery.expired',
+    description:
+      'Marketing. Sent once for an unpaid order that expired, while its plan is still sold.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'title',
+        type: 'STRING',
+        description: 'What the order was for, as it was named when it was made.',
+        required: false,
+        repeatable: true,
+      },
+    ],
+  },
+  {
+    key: 'bot.recovery.inactive',
+    description:
+      'Marketing. Sent once to a customer who has not bought anything since their last paid order.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
     key: 'bot.order.pending_reminder',
     description:
       'Sent once, reminders.payment_pending_minutes before an unpaid order\u2019s own ' +
@@ -16836,6 +16894,10 @@ const CUSTOMER_DIRECT_EMOJI_TEMPLATES = new Set<TemplateKey>([
   'bot.order.settled',
   'bot.order.refunded_to_wallet',
   'bot.order.pending_reminder',
+  'bot.recovery.selection',
+  'bot.recovery.checkout',
+  'bot.recovery.expired',
+  'bot.recovery.inactive',
   'bot.wallet.balance',
   'bot.wallet.summary',
   'bot.wallet.history',

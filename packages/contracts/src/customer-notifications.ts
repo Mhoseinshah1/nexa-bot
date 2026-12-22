@@ -472,6 +472,15 @@ export const CUSTOMER_NOTIFICATION_KINDS = [
    * Only while the reseller's preference is on (off by default).
    */
   'RESELLER_WEB_DAILY_SALES',
+  /*
+   * W10: a purchase the customer began and did not finish, or a customer who stopped buying. An
+   * `orders.id` is the subject of each — the draft, the unpaid order, the expired order, the last
+   * paid one — so each is told about once. Marketing: every condition is asked again at send time.
+   */
+  'RECOVERY_SELECTION',
+  'RECOVERY_CHECKOUT',
+  'RECOVERY_EXPIRED',
+  'RECOVERY_INACTIVE',
 ] as const;
 export type CustomerNotificationKind = (typeof CUSTOMER_NOTIFICATION_KINDS)[number];
 export const customerNotificationKindSchema = z.enum(CUSTOMER_NOTIFICATION_KINDS);
@@ -570,6 +579,10 @@ export const CUSTOMER_NOTIFICATION_AUTOMATED: Readonly<Record<CustomerNotificati
     // PR-5: the daily sweeps' own clock, nobody acted then.
     RESELLER_WEB_EXPIRING_DIGEST: true,
     RESELLER_WEB_DAILY_SALES: true,
+    RECOVERY_SELECTION: true,
+    RECOVERY_CHECKOUT: true,
+    RECOVERY_EXPIRED: true,
+    RECOVERY_INACTIVE: true,
   };
 
 /**
@@ -811,6 +824,10 @@ export const CUSTOMER_NOTIFICATION_PRECONDITIONS: Readonly<
   // PR-5: a frozen daily snapshot; it stays the day's report.
   RESELLER_WEB_EXPIRING_DIGEST: false,
   RESELLER_WEB_DAILY_SALES: false,
+  RECOVERY_SELECTION: true,
+  RECOVERY_CHECKOUT: true,
+  RECOVERY_EXPIRED: true,
+  RECOVERY_INACTIVE: true,
 };
 
 /**
@@ -925,6 +942,10 @@ export const CUSTOMER_NOTIFICATION_QUIET_HOURS: Readonly<
   // PR-5: a frozen daily snapshot; it stays the day's report.
   RESELLER_WEB_EXPIRING_DIGEST: false,
   RESELLER_WEB_DAILY_SALES: false,
+  RECOVERY_SELECTION: true,
+  RECOVERY_CHECKOUT: true,
+  RECOVERY_EXPIRED: true,
+  RECOVERY_INACTIVE: true,
 };
 
 /**
@@ -1040,6 +1061,10 @@ export const CUSTOMER_NOTIFICATION_TEMPLATES: Readonly<
   // PR-5: values read at send time from the day's report row.
   RESELLER_WEB_EXPIRING_DIGEST: 'bot.reseller_web.expiring_digest',
   RESELLER_WEB_DAILY_SALES: 'bot.reseller_web.daily_sales',
+  RECOVERY_SELECTION: 'bot.recovery.selection',
+  RECOVERY_CHECKOUT: 'bot.recovery.checkout',
+  RECOVERY_EXPIRED: 'bot.recovery.expired',
+  RECOVERY_INACTIVE: 'bot.recovery.inactive',
 };
 
 /**
