@@ -379,10 +379,25 @@ export const resellerTierTargetResponseSchema = z.object({
   target: resellerTierTargetSchema.nullable(),
 });
 
-/** Display only: no tier changes because of it. `shown` false hides the card. */
+/**
+ * Display only: no tier changes because of it. `shown` false hides the card.
+ *
+ * Two different figures, never to be merged: `promotion` is the threshold that REALLY moves the
+ * reseller up; `target` is the owner's optional goal for the month and moves nobody.
+ */
 export const resellerTierProgressSchema = z.object({
   shown: z.boolean(),
   tierName: z.string().nullable(),
+  /** The nearest tier automatic movement can reach, or null when there is none. */
+  promotion: z
+    .object({
+      tierName: z.string(),
+      threshold: moneySchema,
+      achieved: moneySchema,
+      remaining: moneySchema,
+    })
+    .nullable()
+    .default(null),
   target: resellerTierTargetSchema.nullable(),
   /** This calendar month's sales so far (the tenant's calendar). */
   count: z.number().int(),

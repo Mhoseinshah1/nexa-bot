@@ -35,6 +35,7 @@ import {
   type ResellerListResponse,
   type ResellerMinimumReport,
   type ResellerPolicyResponse,
+  type ResellerPromotionResponse,
   type ResellerPurchasePage,
   type ResellerResponse,
   type ResellerSummaryResponse,
@@ -65,6 +66,10 @@ import type {
   ResellerCreditStandingRecord,
   ResellerPolicyRecord,
 } from '../../modules/commerce/resellers/application/reseller-admin.service.js';
+import type {
+  PromotionTier,
+  ResellerPromotionStanding,
+} from '../../modules/commerce/resellers/application/reseller-tier-progression.service.js';
 import type { ResellerMinimumReportRecord } from '../../modules/commerce/resellers/application/reseller-minimum.service.js';
 import { effectiveLimitOf } from '../../modules/commerce/resellers/domain/reseller-credit.js';
 import type { AuditHistoryRecord } from '../../modules/platform/audit/application/ports.js';
@@ -602,6 +607,22 @@ export class ResellersController {
     };
   }
 
+  /** W03: read-only — where the reseller stands on the way to the next tier, and why. */
+  @Get('resellers/:customerId/promotion')
+  async promotion(
+    @Req() request: FastifyRequest,
+    @Param('customerId') customerId: string,
+  ): Promise<ResellerPromotionResponse> {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    return toPromotion(
+      await this.container.resellerTierProgression.explain(
+        scope,
+        actor,
+        z.uuid().parse(customerId),
+      ),
+    );
+  }
+
   @Get(RESELLER_MINIMUM_ROUTES.progress)
   async minimums(
     @Req() request: FastifyRequest,
@@ -748,6 +769,31 @@ function toResellerSummary(reseller: ResellerListing): ResellerSummaryResponse {
 
 function wireMoney(value: Money | null): { amount: string; currency: CurrencyCode } | null {
   return value === null ? null : { amount: value.amountMinor.toString(), currency: value.currency };
+}
+
+function toPromotion(standing: ResellerPromotionStanding): ResellerPromotionResponse {
+  const tier = (value: PromotionTier) => ({ ...value, threshold: wireMoney(value.threshold) });
+  return {
+    customerId: standing.customerId,
+    status: standing.status,
+    state: standing.state,
+    tier: tier(standing.tier),
+    next: standing.next === null ? null : tier(standing.next),
+    achieved: wireMoney(standing.achieved),
+    remaining: wireMoney(standing.remaining),
+    monthAchieved: wireMoney(standing.monthAchieved),
+    otherCurrencySales: standing.otherCurrencySales.map((value) => ({
+      amount: value.amountMinor.toString(),
+      currency: value.currency,
+    })),
+    periodStart: standing.periodStart.toISOString(),
+    periodEnd: standing.periodEnd.toISOString(),
+    countedFrom: standing.countedFrom.toISOString(),
+    assignedAt: standing.assignedAt.toISOString(),
+    evaluatedThrough: standing.evaluatedThrough?.toISOString() ?? null,
+    unrankedTiers: standing.unrankedTiers.map(({ id, name }) => ({ id, name })),
+    mixedCurrencies: standing.mixedCurrencies,
+  };
 }
 
 function toPolicy(policy: ResellerPolicyRecord): ResellerPolicyResponse['policy'] {

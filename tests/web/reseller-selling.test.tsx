@@ -973,6 +973,42 @@ describe('the dashboard’s trial and tier-progress cards', () => {
     expect(screen.getByText(/12 سرویس دیگر تا آخر آبان/u)).toBeInTheDocument();
   });
 
+  it('W03: draws the real promotion threshold apart from the month’s goal', async () => {
+    mount('/r/dashboard', [
+      await dashboardRoute(),
+      {
+        url: `${API}/tier-progress`,
+        body: {
+          shown: true,
+          tierName: 'نقره‌ای',
+          promotion: {
+            tierName: 'طلایی',
+            threshold: { amountMinor: '100000', currency: 'IRT' },
+            achieved: { amountMinor: '40000', currency: 'IRT' },
+            remaining: { amountMinor: '60000', currency: 'IRT' },
+          },
+          target: { kind: 'COUNT', count: 2 },
+          count: 2,
+          amount: null,
+          remainingCount: 0,
+          remainingAmount: null,
+          monthEnd: '2026-11-21T20:30:00.000Z',
+        },
+      },
+    ]);
+    expect(
+      await screen.findByText(t('web.rp_promotion_title').replace('{tier}', 'طلایی')),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('progressbar', { name: t('web.rp_promotion_bar') })).toHaveAttribute(
+      'aria-valuenow',
+      '40',
+    );
+    // The goal is reached, the promotion is not, and the page never says otherwise.
+    expect(screen.getByText(t('web.rp_progress_title'))).toBeInTheDocument();
+    expect(screen.getByText(t('web.rp_progress_reached'))).toBeInTheDocument();
+    expect(screen.queryByText(t('web.rp_promotion_reached'))).toBeNull();
+  });
+
   it('draws no progress card when the API returns none (flag off or no target)', async () => {
     mount('/r/dashboard', [
       await dashboardRoute(),

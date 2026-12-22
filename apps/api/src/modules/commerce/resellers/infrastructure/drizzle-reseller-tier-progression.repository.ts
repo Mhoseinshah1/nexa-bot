@@ -1,5 +1,5 @@
 import { and, asc, eq, sql } from 'drizzle-orm';
-import { money, type CurrencyCode, type TenantContext } from '@nexa/contracts';
+import { money, type CurrencyCode, type ResellerStatus, type TenantContext } from '@nexa/contracts';
 import { resellerTiers, resellers } from '../../../../infrastructure/persistence/schema.js';
 import {
   requireTenantId,
@@ -7,6 +7,7 @@ import {
 } from '../../../../infrastructure/persistence/unit-of-work.js';
 import type { MonthlyPeriod } from '../../../../infrastructure/time/monthly-period.js';
 import type {
+  ResellerTierListEntry,
   ResellerTierProgressionRepository,
   ResellerTierStanding,
 } from '../application/reseller-tier-progression.service.js';
@@ -138,6 +139,41 @@ export class DrizzleResellerTierProgressionRepository implements ResellerTierPro
             ],
       )
       .sort((left, right) => left.rank - right.rank);
+  }
+
+  async readStanding(
+    scope: TenantContext,
+    customerId: string,
+    tx: TransactionScope,
+  ): Promise<(ResellerTierStanding & { readonly status: ResellerStatus }) | null> {
+    const [row] = await tx.tx
+      .select()
+      .from(resellers)
+      .where(
+        and(eq(resellers.tenantId, requireTenantId(scope)), eq(resellers.customerId, customerId)),
+      );
+    return row === undefined ? null : { ...standingOf(row), status: row.status as ResellerStatus };
+  }
+
+  async readTiers(
+    scope: TenantContext,
+    tx: TransactionScope,
+  ): Promise<readonly ResellerTierListEntry[]> {
+    const rows = await tx.tx
+      .select()
+      .from(resellerTiers)
+      .where(eq(resellerTiers.tenantId, requireTenantId(scope)))
+      .orderBy(asc(resellerTiers.progressionRank), asc(resellerTiers.name));
+    return rows.map((row) => ({
+      id: row.id,
+      name: row.name,
+      rank: row.progressionRank,
+      changedAt: row.progressionChangedAt,
+      minimum:
+        row.monthlyMinimumAmount === null || row.monthlyMinimumCurrency === null
+          ? null
+          : money(row.monthlyMinimumAmount, row.monthlyMinimumCurrency as CurrencyCode),
+    }));
   }
 
   async apply(

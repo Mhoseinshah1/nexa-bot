@@ -320,6 +320,7 @@ export const NOTIFICATION_RULES: readonly NotificationRule[] = [
   { code: 'auth.login_locked_out', category: 'SECURITY', link: 'ADMINS', minSeverity: 'INFO' },
   { code: 'admin.created', category: 'SECURITY', link: 'ADMINS', minSeverity: 'INFO' },
   { code: 'admin.roles_changed', category: 'SECURITY', link: 'ADMINS', minSeverity: 'INFO' },
+  { code: 'admin.permissions_changed', category: 'SECURITY', link: 'ADMINS', minSeverity: 'INFO' },
   { code: 'admin.status_changed', category: 'SECURITY', link: 'ADMINS', minSeverity: 'INFO' },
   { code: 'admin.password_reset', category: 'SECURITY', link: 'ADMINS', minSeverity: 'INFO' },
   { code: 'admin.sessions_revoked', category: 'SECURITY', link: 'ADMINS', minSeverity: 'INFO' },

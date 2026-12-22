@@ -488,6 +488,9 @@ export const IDENTITY_ERROR_CODES = {
   ADMIN_SELF_MODIFICATION: 'admin.self_modification_denied',
   ADMIN_LAST_OWNER: 'admin.last_owner_protected',
   ADMIN_PRIVILEGE_ESCALATION: 'admin.privilege_escalation_denied',
+  /** W16: an owner holds everything by definition; no override may add to or cut from it. */
+  OVERRIDE_EXPIRY_INVALID: 'admin.override_expiry_invalid',
+  ADMIN_OWNER_OVERRIDE_REFUSED: 'admin.owner_override_refused',
   ADMIN_PASSWORD_REUSED: 'admin.password_reused',
   ADMIN_PASSWORD_STALE: 'admin.password_stale',
   ROLE_NOT_FOUND: 'role.not_found',
@@ -531,6 +534,11 @@ export const IDENTITY_ERROR_CODES = {
    * no code was sent, so the page can ask for one.
    */
   AUTH_STEP_UP_FAILED: 'auth.step_up_failed',
+  /**
+   * W16: the act needs the operator's own password (and code, when their two-step sign-in is
+   * on) and none was sent. Nothing was done; the page asks and sends the same command again.
+   */
+  AUTH_STEP_UP_REQUIRED: 'auth.step_up_required',
   AUTH_STEP_UP_FACTOR_REQUIRED: 'auth.step_up_factor_required',
   ADMIN_SECOND_FACTOR_ACTIVE: 'admin.second_factor_already_active',
   ADMIN_SECOND_FACTOR_NOT_ACTIVE: 'admin.second_factor_not_active',

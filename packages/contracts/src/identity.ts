@@ -119,6 +119,13 @@ export const stepUpSchema = z
   });
 export type StepUp = z.infer<typeof stepUpSchema>;
 
+/**
+ * W16: how a sensitive command carries its step-up: beside its own fields, in the body, never
+ * in the URL or a header. Read apart from the command itself, so a command's own schema and
+ * its idempotency hash never see a password.
+ */
+export const stepUpEnvelopeSchema = z.object({ stepUp: stepUpSchema.optional() });
+
 export interface Admin {
   readonly id: AdminId;
   readonly tenantId: TenantId;

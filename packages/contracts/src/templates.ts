@@ -6385,6 +6385,14 @@ export const TEMPLATES = [
     ],
   },
   {
+    key: 'bot.admin.role_web_only',
+    description:
+      'W16: roles are changed in the Web Admin only, where the administrator proves who they ' +
+      'are first. Answers `/role` and changes nothing.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
     key: 'bot.admin.usage',
     description:
       'The command was not in the shape it accepts. Reprints the syntax rather than ' +

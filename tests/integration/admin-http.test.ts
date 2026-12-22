@@ -515,6 +515,7 @@ describe('admin HTTP surface', () => {
           displayName: 'Newcomer',
           password: 'a-perfectly-fine-password',
           roleKeys: ['support'],
+          stepUp: { password: 'the-owners-real-password' },
         },
       });
       expect(response.statusCode).toBe(201);
@@ -959,6 +960,7 @@ describe('admin HTTP surface', () => {
         password: 'the-retried-password',
         roleKeys: ['support'],
         idempotencyKey: 'create-retry-0001',
+        stepUp: { password: 'the-owners-real-password' },
       };
       const create = (payload: Record<string, unknown>) =>
         inject({

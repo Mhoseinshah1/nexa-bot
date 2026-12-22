@@ -19,6 +19,7 @@ import {
   resetDatabase,
   tenantA,
   testConfig,
+  withStepUp,
 } from './harness';
 
 /**
@@ -83,7 +84,7 @@ describe('TonPays over HTTP', () => {
       method: 'POST',
       url: `${API_PREFIX}${path}`,
       headers: { cookie: ownerCookie, origin: ORIGIN },
-      payload,
+      payload: withStepUp(path, payload, 'the-owners-real-password'),
     });
   const get = (path: string) =>
     inject({

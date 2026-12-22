@@ -99,6 +99,7 @@ describe('role management over HTTP', () => {
         permissions: ['users.view', 'tickets.view', 'tickets.reply'],
         reason: 'new desk',
         idempotencyKey: 'http-role-create-1',
+        stepUp: { password: 'the-owners-real-password' },
       },
     });
     expect(created.statusCode).toBe(201);
@@ -128,6 +129,7 @@ describe('role management over HTTP', () => {
         expectedVersion: 1,
         reason: 'x',
         confirmation: 'owner',
+        stepUp: { password: 'the-owners-real-password' },
       },
     });
     expect(ownerEdit.statusCode).toBe(409);

@@ -659,6 +659,7 @@ export const WEB_FA_SYSTEM = {
   'web.nc_t_recovery_failed': 'بازیابی ناموفق بود',
   'web.nc_t_login_locked_out': 'ورود به‌دلیل تلاش‌های ناموفق قفل شد',
   'web.nc_t_admin_created': 'مدیر جدیدی ساخته شد',
+  'web.nc_t_admin_permissions': 'دسترسی اختصاصی یک مدیر تغییر کرد',
   'web.nc_t_admin_roles': 'نقش‌های یک مدیر تغییر کرد',
   'web.nc_t_admin_status': 'وضعیت یک مدیر تغییر کرد',
   'web.nc_t_admin_password_reset': 'رمز عبور یک مدیر بازنشانی شد',

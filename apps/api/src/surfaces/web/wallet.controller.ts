@@ -2,6 +2,7 @@ import { Body, Controller, Get, Inject, Param, Post, Query, Req } from '@nestjs/
 import type { FastifyRequest } from 'fastify';
 import {
   API_PREFIX,
+  userIdSchema,
   walletAdjustRequestSchema,
   walletEntryListQuerySchema,
   CONTROL_ERROR_CODES,
@@ -14,6 +15,7 @@ import {
 } from '@nexa/contracts';
 import { CONTAINER, type Container } from '../../container.js';
 import { authenticateAdmin } from './authenticated-request.js';
+import { requireStepUp } from './step-up.js';
 import { singleValued } from './query.js';
 import { decodeKeysetCursor, encodeKeysetCursor } from './keyset-cursor.js';
 import type {
@@ -142,6 +144,12 @@ export class WalletController {
   ): Promise<WalletEntryResponse> {
     const { scope, actor } = await authenticateAdmin(this.container, request);
     const input = walletAdjustRequestSchema.parse(body);
+    await requireStepUp(this.container, request, scope, actor, body, {
+      action: input.direction === 'CREDIT' ? 'wallet.credit' : 'wallet.debit',
+      entityType: 'Wallet',
+      entityId: userIdSchema.safeParse(customerId).data ?? null,
+      permission: input.direction === 'CREDIT' ? 'users.wallet.credit' : 'users.wallet.debit',
+    });
     const entry = await this.container.wallet.adjust(scope, actor, customerId, {
       idempotencyKey: input.idempotencyKey,
       direction: input.direction,

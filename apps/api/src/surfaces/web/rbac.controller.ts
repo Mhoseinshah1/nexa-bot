@@ -9,6 +9,7 @@ import {
 } from '@nexa/contracts';
 import { CONTAINER, type Container } from '../../container.js';
 import { authenticateAdmin } from './authenticated-request.js';
+import { requireStepUp } from './step-up.js';
 
 /**
  * Role management over HTTP (Phase D3). Routes in `RBAC_ROUTES`.
@@ -34,6 +35,12 @@ export class RbacController {
     @Body() body: unknown,
   ): Promise<RoleMutationResponse> {
     const { scope, actor } = await authenticateAdmin(this.container, request);
+    await requireStepUp(this.container, request, scope, actor, body, {
+      action: 'role.create',
+      entityType: 'Role',
+      entityId: null,
+      permission: 'admins.permissions.edit',
+    });
     return { role: await this.container.adminManagement.createRole(scope, actor, body) };
   }
 
@@ -45,6 +52,12 @@ export class RbacController {
     @Body() body: unknown,
   ): Promise<RoleMutationResponse> {
     const { scope, actor } = await authenticateAdmin(this.container, request);
+    await requireStepUp(this.container, request, scope, actor, body, {
+      action: 'role.update',
+      entityType: 'Role',
+      entityId: roleKeySchema.safeParse(key).data ?? null,
+      permission: 'admins.permissions.edit',
+    });
     const roleKey = roleKeySchema.parse(key);
     return { role: await this.container.adminManagement.updateRole(scope, actor, roleKey, body) };
   }
@@ -57,6 +70,12 @@ export class RbacController {
     @Body() body: unknown,
   ): Promise<DeleteRoleResponse> {
     const { scope, actor } = await authenticateAdmin(this.container, request);
+    await requireStepUp(this.container, request, scope, actor, body, {
+      action: 'role.delete',
+      entityType: 'Role',
+      entityId: roleKeySchema.safeParse(key).data ?? null,
+      permission: 'admins.permissions.edit',
+    });
     const roleKey = roleKeySchema.parse(key);
     return this.container.adminManagement.deleteRole(scope, actor, roleKey, body);
   }

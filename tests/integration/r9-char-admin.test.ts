@@ -183,20 +183,19 @@ describe('the administrator surface of the Telegram bot, as it answers today', (
     pin('link.no_permission_refused', await send(`/link 750779 plain-two`, ADMINS_VIEWER));
   });
 
-  it('sets an administrator to one Nexa role preset with /role', async () => {
+  it('W16: /role changes nothing and says where roles are changed', async () => {
     const plain = await bindNewAdmin(f, 'plain-two', null, ['receipts.view']);
-    pin('role.done', await send('/role plain-two support'));
-    const roles = (
-      await f.ctx.container.database.db.execute(
-        sql`SELECT r.key FROM admin_roles ar JOIN roles r ON r.id = ar.role_id
-             WHERE ar.admin_id = ${plain} ORDER BY r.key`,
-      )
-    ).rows.map((row) => (row as { key: string }).key);
-    expect(roles).toEqual(['support']);
-    pin('role.usage', await send('/role plain-two'));
-    pin('role.unknown_role_refused', await send('/role plain-two nosuchrole'));
-    await bindNewAdmin(f, 'admins-viewer', ADMINS_VIEWER, ['admins.view']);
-    pin('role.no_permission_refused', await send('/role plain-two owner', ADMINS_VIEWER));
+    const rolesNow = async () =>
+      (
+        await f.ctx.container.database.db.execute(
+          sql`SELECT role_id FROM admin_roles WHERE admin_id = ${plain} ORDER BY role_id`,
+        )
+      ).rows;
+    const before = await rolesNow();
+    pin('role.web_only', await send('/role plain-two support'));
+    pin('role.web_only', await send('/role plain-two owner'));
+    pin('role.web_only', await send('/role'));
+    expect(await rolesNow()).toEqual(before);
   });
 
   // =========================================================================
@@ -370,13 +369,13 @@ function expectedViews(): Record<string, View> {
     'section.owner_only': {
       intent: 'ADMIN_SECTION',
       key: 'bot.admin.section',
-      text: 'فهرست ادمین\u200cهای این نصب (1 از 1). برای دیدن جزئیات و تغییر وضعیت، روی نام هرکدام بزنید.\n\nبرای دادن دسترسی تلگرام به یک ادمین موجود:\n/link <شناسهٔ عددی تلگرام> <نام کاربری ادمین>\n\nبرای تعیین نقش یک ادمین:\n/role <نام کاربری ادمین> <کلید نقش>',
+      text: 'فهرست ادمین\u200cهای این نصب (1 از 1). برای دیدن جزئیات و تغییر وضعیت، روی نام هرکدام بزنید.\n\nبرای دادن دسترسی تلگرام به یک ادمین موجود:\n/link <شناسهٔ عددی تلگرام> <نام کاربری ادمین>\n\nنقش ادمین\u200cها فقط در پنل مدیریت وب تغییر می\u200cکند.',
       buttons: [[['owner-receipts — ACTIVE', '6:<id>']]],
     },
     'section.two_admins': {
       intent: 'ADMIN_SECTION',
       key: 'bot.admin.section',
-      text: 'فهرست ادمین\u200cهای این نصب (2 از 2). برای دیدن جزئیات و تغییر وضعیت، روی نام هرکدام بزنید.\n\nبرای دادن دسترسی تلگرام به یک ادمین موجود:\n/link <شناسهٔ عددی تلگرام> <نام کاربری ادمین>\n\nبرای تعیین نقش یک ادمین:\n/role <نام کاربری ادمین> <کلید نقش>',
+      text: 'فهرست ادمین\u200cهای این نصب (2 از 2). برای دیدن جزئیات و تغییر وضعیت، روی نام هرکدام بزنید.\n\nبرای دادن دسترسی تلگرام به یک ادمین موجود:\n/link <شناسهٔ عددی تلگرام> <نام کاربری ادمین>\n\nنقش ادمین\u200cها فقط در پنل مدیریت وب تغییر می\u200cکند.',
       buttons: [[['owner-receipts — ACTIVE', '6:<id>']], [['rev-one — ACTIVE', '6:<id>']]],
     },
     'admin.detail_other': {
@@ -516,7 +515,7 @@ function expectedViews(): Record<string, View> {
     'link.usage': {
       intent: 'ADMIN_LINK',
       key: 'bot.admin.usage',
-      text: 'دستور ناقص یا نامعتبر است.\n\n/link <شناسهٔ عددی تلگرام> <نام کاربری ادمین>\n/role <نام کاربری ادمین> <کلید نقش>',
+      text: 'دستور ناقص یا نامعتبر است.\n\n/link <شناسهٔ عددی تلگرام> <نام کاربری ادمین>',
       buttons: [],
     },
     'link.unknown_username_refused': {
@@ -531,28 +530,10 @@ function expectedViews(): Record<string, View> {
       text: 'این درخواست انجام نشد. دسترسی یا اطلاعات وارد\u200cشده اجازهٔ این کار را نمی\u200cدهد.',
       buttons: [],
     },
-    'role.done': {
+    'role.web_only': {
       intent: 'ADMIN_ROLE',
-      key: 'bot.admin.roles_set',
-      text: 'نقش\u200cهای plain-two به support تغییر یافت.',
-      buttons: [],
-    },
-    'role.usage': {
-      intent: 'ADMIN_ROLE',
-      key: 'bot.admin.usage',
-      text: 'دستور ناقص یا نامعتبر است.\n\n/link <شناسهٔ عددی تلگرام> <نام کاربری ادمین>\n/role <نام کاربری ادمین> <کلید نقش>',
-      buttons: [],
-    },
-    'role.unknown_role_refused': {
-      intent: 'ADMIN_ROLE',
-      key: 'bot.admin.refused',
-      text: 'این درخواست انجام نشد. دسترسی یا اطلاعات وارد\u200cشده اجازهٔ این کار را نمی\u200cدهد.',
-      buttons: [],
-    },
-    'role.no_permission_refused': {
-      intent: 'ADMIN_ROLE',
-      key: 'bot.admin.refused',
-      text: 'این درخواست انجام نشد. دسترسی یا اطلاعات وارد\u200cشده اجازهٔ این کار را نمی\u200cدهد.',
+      key: 'bot.admin.role_web_only',
+      text: 'تغییر نقش از تلگرام انجام نمی\u200cشود، چون به تأیید هویت شما نیاز دارد.\n\nپنل مدیریت وب را باز کنید و در بخش «ادمین\u200cها» نقش را تغییر دهید.',
       buttons: [],
     },
     'username.section': {

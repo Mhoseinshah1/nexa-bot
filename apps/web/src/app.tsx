@@ -22,6 +22,7 @@ import {
 } from './router';
 import { useTheme } from './theme';
 import { Icon } from './ui/icons';
+import { StepUpHost } from './ui/step-up-host';
 import { Banner, Empty, LeaveGuardHost, Ltr, PageTrailContext, ToastProvider } from './ui/kit';
 import { pageTrail } from './page-trail';
 import { NAV, navPermitted } from './nav';
@@ -1861,6 +1862,7 @@ export function App() {
         <SavedViewsScope.Provider
           value={savedViewsScopeOf(session.data.admin.id, window.location.host)}
         >
+          <StepUpHost />
           <SignedIn
             permissions={session.data.permissions}
             admin={session.data.admin}

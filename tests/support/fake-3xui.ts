@@ -179,7 +179,17 @@ export type Behaviour =
    * and never `UNKNOWN`, so a usage sync that hits this must leave its service exactly
    * where it was. A fake with no way to fail a read cannot test that.
    */
-  | 'traffic-500';
+  | 'traffic-500'
+  /** W15: another panel release than the one the management writes were read against. */
+  | 'version-3.8.0'
+  /** The second of two inbounds fails: reported as skipped, the client's record unchanged. */
+  | 'manage-partial'
+  /** The write happens and its answer never arrives. */
+  | 'manage-lost-reply'
+  /** The panel says yes and does nothing. */
+  | 'manage-lies'
+  /** `clients/get` fails for a client that exists. */
+  | 'get-fails';
 
 export interface Fake3xUi {
   readonly baseUrl: string;
@@ -213,6 +223,8 @@ export interface Fake3xUi {
    * (OQ-LC-01); here so a test can show the adapter ignores it.
    */
   setLastOnline(email: string, epochMs: number): void;
+  /** Puts a client on the panel that this installation did not make. */
+  putClient(client: FakeClient): void;
   /**
    * Changes what the panel does, without changing its address.
    *
@@ -240,6 +252,8 @@ export interface FakeClient {
   readonly expiryTime: number;
   readonly up: number;
   readonly down: number;
+  /** Absent is enabled, as a create leaves it. */
+  readonly enable?: boolean;
 }
 
 export interface RecordedRequest {
@@ -659,7 +673,7 @@ export async function startFake3xUi(options: Fake3xUiOptions = {}): Promise<Fake
           envelope(true, {
             id: 1,
             inboundId: 1,
-            enable: true,
+            enable: client.enable ?? true,
             email: client.email,
             up: client.up,
             down: client.down,
@@ -670,6 +684,75 @@ export async function startFake3xUi(options: Fake3xUiOptions = {}): Promise<Fake
             // epoch MILLISECONDS). Served so a test can prove the adapter does NOT read
             // it while OQ-LC-01 is open; its real presence and unit are unverified.
             lastOnline: lastOnline.get(client.email) ?? 0,
+          }),
+        );
+      }
+
+      // --- W15: clients/get, bulkEnable, bulkDisable, del (v3.7.0 client.go) ---
+      //
+      // Reproduced from `client_bulk.go` and `client_crud.go` at the pinned commit: an unknown
+      // email is `skipped` under `success: true` for the bulk pair and `success: false` for the
+      // other two; a partial change leaves the record as it was; a partial delete keeps it.
+      if (route.startsWith('panel/api/clients/get/')) {
+        if (apiRefused()) return;
+        const client = clients.get(
+          decodeURIComponent(route.slice('panel/api/clients/get/'.length)),
+        );
+        if (client === undefined || behaviour === 'get-fails') {
+          return void json(200, envelope(false, null, 'Obtain (record not found)'));
+        }
+        const { id, up, down, enable, ...rest } = client;
+        return void json(
+          200,
+          envelope(true, {
+            client: { ...rest, id: 7, uuid: id, enable: enable ?? true },
+            inboundIds: [1, 2],
+            usedTraffic: up + down,
+          }),
+        );
+      }
+      const deleting = route.startsWith('panel/api/clients/del/');
+      if (
+        deleting ||
+        route === 'panel/api/clients/bulkEnable' ||
+        route === 'panel/api/clients/bulkDisable'
+      ) {
+        if (request.method !== 'POST') return void json(404, envelope(false, null));
+        if (apiRefused()) return;
+        const emails = deleting
+          ? [decodeURIComponent(route.slice('panel/api/clients/del/'.length))]
+          : ((JSON.parse(body) as { emails?: string[] }).emails ?? []);
+        const known = emails.filter((email) => clients.has(email));
+        const unknown = emails.filter((email) => !clients.has(email));
+        const applied = behaviour !== 'manage-partial' && behaviour !== 'manage-lies';
+        if (applied) {
+          for (const email of known) {
+            if (deleting) clients.delete(email);
+            else {
+              const client = clients.get(email) as FakeClient;
+              clients.set(email, { ...client, enable: route.endsWith('bulkEnable') });
+            }
+          }
+        }
+        if (behaviour === 'manage-lost-reply') {
+          request.socket.destroy();
+          return;
+        }
+        if (deleting) {
+          const failed = unknown.length > 0 || behaviour === 'manage-partial';
+          return void json(200, envelope(!failed, null, failed ? 'Something went wrong' : 'ok'));
+        }
+        const skipped = [
+          ...unknown.map((email) => ({ email, reason: 'client not found' })),
+          ...(behaviour === 'manage-partial'
+            ? known.map((email) => ({ email, reason: 'inbound 2: locked' }))
+            : []),
+        ];
+        return void json(
+          200,
+          envelope(true, {
+            changed: emails.length - skipped.length,
+            ...(skipped.length === 0 ? {} : { skipped }),
           }),
         );
       }
@@ -759,6 +842,8 @@ export async function startFake3xUi(options: Fake3xUiOptions = {}): Promise<Fake
               location: `${options.redirectTo ?? 'https://attacker.example'}/x?t=${bearer ?? ''}`,
             });
             return void response.end();
+          case 'version-3.8.0':
+            return void json(200, envelope(true, { ...STATUS_OBJ, panelVersion: '3.8.0' }));
           default:
             return void json(200, envelope(true, STATUS_OBJ));
         }
@@ -794,6 +879,9 @@ export async function startFake3xUi(options: Fake3xUiOptions = {}): Promise<Fake
       const client = clients.get(email);
       if (client === undefined) throw new Error(`the fake panel has no client ${email}`);
       clients.set(email, { ...client, up: client.up + bytes.up, down: client.down + bytes.down });
+    },
+    putClient(client: FakeClient): void {
+      clients.set(client.email, client);
     },
     setLastOnline(email: string, epochMs: number): void {
       if (!clients.has(email)) throw new Error(`the fake panel has no client ${email}`);

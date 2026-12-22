@@ -220,6 +220,7 @@ export const TEMPLATE_GROUPS_FA: readonly TemplateGroupDefinition[] = [
       'bot.admin.revoke',
       'bot.admin.linked',
       'bot.admin.roles_set',
+      'bot.admin.role_web_only',
       'bot.admin.usage',
       'bot.admin.refused',
     ],
@@ -5014,6 +5015,10 @@ export const TEMPLATE_COPY_FA: Partial<Record<TemplateKey, TemplateCopyEntry>> =
   'bot.admin.linked': ['دسترسی تلگرام ادمین ثبت شد', 'یک حساب تلگرام به ادمین متصل شد.'],
   'bot.admin.revoked': ['دسترسی تلگرام ادمین حذف شد', 'ادمین دیگر دسترسی تلگرام ندارد.'],
   'bot.admin.roles_set': ['نقش‌های ادمین تغییر کرد', 'نقش‌های تازهٔ ادمین را نام می‌برد.'],
+  'bot.admin.role_web_only': [
+    'تغییر نقش فقط در پنل وب',
+    'پاسخ دستور /role: تغییر نقش به تأیید هویت نیاز دارد و فقط در پنل مدیریت وب انجام می‌شود.',
+  ],
   'bot.admin.usage': [
     'راهنمای دستورهای بخش ادمین‌ها',
     'دستور به شکل پذیرفته‌شده نیست؛ شکل درست را تکرار می‌کند.',

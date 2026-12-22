@@ -814,7 +814,7 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
   'bot.admin.category_moved': 'محصول «{product}» به دستهٔ «{category}» منتقل شد.',
   'bot.admin.product_gone': 'چنین محصولی یافت نشد.',
   'bot.admin.section':
-    'فهرست ادمین‌های این نصب ({shown} از {total}). برای دیدن جزئیات و تغییر وضعیت، روی نام هرکدام بزنید.\n\nبرای دادن دسترسی تلگرام به یک ادمین موجود:\n/link <شناسهٔ عددی تلگرام> <نام کاربری ادمین>\n\nبرای تعیین نقش یک ادمین:\n/role <نام کاربری ادمین> <کلید نقش>',
+    'فهرست ادمین‌های این نصب ({shown} از {total}). برای دیدن جزئیات و تغییر وضعیت، روی نام هرکدام بزنید.\n\nبرای دادن دسترسی تلگرام به یک ادمین موجود:\n/link <شناسهٔ عددی تلگرام> <نام کاربری ادمین>\n\nنقش ادمین‌ها فقط در پنل مدیریت وب تغییر می‌کند.',
   'bot.admin.admins_none':
     'هیچ ادمینی دسترسی تلگرام ندارد. ادمین‌ها در پنل وب ساخته می‌شوند و سپس با /link به تلگرام متصل می‌شوند.',
   'bot.admin.admin_detail':
@@ -828,8 +828,9 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
   'bot.admin.linked': 'دسترسی تلگرام برای {username} ثبت شد.',
   'bot.admin.revoked': 'دسترسی تلگرام {username} حذف شد.',
   'bot.admin.roles_set': 'نقش‌های {username} به {roles} تغییر یافت.',
-  'bot.admin.usage':
-    'دستور ناقص یا نامعتبر است.\n\n/link <شناسهٔ عددی تلگرام> <نام کاربری ادمین>\n/role <نام کاربری ادمین> <کلید نقش>',
+  'bot.admin.role_web_only':
+    'تغییر نقش از تلگرام انجام نمی‌شود، چون به تأیید هویت شما نیاز دارد.\n\nپنل مدیریت وب را باز کنید و در بخش «ادمین‌ها» نقش را تغییر دهید.',
+  'bot.admin.usage': 'دستور ناقص یا نامعتبر است.\n\n/link <شناسهٔ عددی تلگرام> <نام کاربری ادمین>',
   /*
    * ONE refusal for every case, on purpose. Which refusal it was belongs to the audit
    * row and the error code; spelling it out here would tell whoever holds the chat

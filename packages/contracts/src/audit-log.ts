@@ -75,6 +75,8 @@ export const AUDIT_CRITICAL_ACTIONS: Readonly<Record<string, readonly Permission
   'admin.create': ['admins.edit'],
   'admin.status_change': ['admins.edit'],
   'admin.roles_change': ['admins.edit'],
+  'admin.permission_override_set': ['admins.permissions.edit'],
+  'admin.permission_override_removed': ['admins.permissions.edit'],
   'admin.telegram_binding': ['admins.edit'],
   'admin.password_reset': ['admins.edit'],
   'admin.sessions_revoked': ['admins.edit'],

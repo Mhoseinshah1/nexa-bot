@@ -835,17 +835,6 @@ export interface TelegramAdminPort {
     targetId: string,
     reason: string,
   ): Promise<{ readonly username: string }>;
-  setRoles(
-    scope: TenantContext,
-    actor: ActorContext,
-    input: {
-      readonly username: string;
-      readonly roleKeys: readonly string[];
-      readonly reason: string;
-      /** The update's key, so a redelivered command is replayed rather than run twice. */
-      readonly idempotencyKey: string;
-    },
-  ): Promise<{ readonly admin: { readonly username: string }; readonly roleKeys: string[] }>;
   /**
    * The roster: every administrator on this tenant, with their role keys.
    *

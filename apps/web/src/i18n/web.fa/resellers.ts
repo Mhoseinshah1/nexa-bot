@@ -293,6 +293,34 @@ export const WEB_FA_RESELLERS = {
   'web.reseller_tier_progression_problem':
     'سطح رتبه‌دار به رتبهٔ یکتا از 1 تا 100 و مبلغی بزرگ‌تر از صفر نیاز دارد.',
   'web.reseller_tier_progression_suggested': 'استفاده از آستانهٔ پیشنهادی',
+  'web.reseller_promotion_title': 'وضعیت ارتقای سطح',
+  'web.reseller_promotion_hint':
+    'آستانهٔ واقعی ارتقا از «حداقل فروش ماهانهٔ سطح» می‌آید. این بخش فقط خواندنی است و سطحی را تغییر نمی‌دهد.',
+  'web.reseller_promotion_not_active': 'این نماینده معلق است و سطح او خودکار جابه‌جا نمی‌شود.',
+  'web.reseller_promotion_tier_unranked':
+    'سطح فعلی این نماینده رتبه ندارد، پس خودکار ارتقا یا کاهش پیدا نمی‌کند. در تنظیمات همان سطح رتبه و آستانه بگذارید.',
+  'web.reseller_promotion_highest_tier': 'سطح رتبه‌دار بالاتری وجود ندارد.',
+  'web.reseller_promotion_month_pending':
+    'ارزیابی ماه گذشته هنوز انجام نشده است. ارتقای این ماه پس از آن بررسی می‌شود.',
+  'web.reseller_promotion_due': 'به آستانهٔ سطح بالاتر رسیده است و در بررسی بعدی ارتقا می‌یابد.',
+  'web.reseller_promotion_before_assignment':
+    'فروش کل ماه به آستانه می‌رسد، اما بخشی از آن پیش از آخرین تعیین دستی سطح یا فعال‌سازی دوباره بوده و برای ارتقا حساب نمی‌شود.',
+  'web.reseller_promotion_other_currency':
+    'این نماینده در این ماه فروش داشته، اما نه با ارز آستانهٔ سطح بالاتر. فروش با ارز دیگر حساب نمی‌شود.',
+  'web.reseller_promotion_below': 'فروش این ماه هنوز به آستانهٔ سطح بالاتر نرسیده است.',
+  'web.reseller_promotion_none': 'ندارد',
+  'web.reseller_promotion_tier': 'سطح فعلی',
+  'web.reseller_promotion_next': 'سطح بعدی',
+  'web.reseller_promotion_threshold': 'آستانهٔ ارتقا',
+  'web.reseller_promotion_achieved': 'فروش حساب‌شدهٔ این ماه',
+  'web.reseller_promotion_remaining': 'باقی‌مانده تا ارتقا',
+  'web.reseller_promotion_month': 'فروش کل این ماه',
+  'web.reseller_promotion_counted_from': 'فروش از این زمان حساب می‌شود',
+  'web.reseller_promotion_other_sales': 'فروش این ماه با ارز دیگر',
+  'web.reseller_promotion_bar': 'پیشرفت تا آستانهٔ ارتقا',
+  'web.reseller_promotion_unranked_tiers': 'سطح‌های بدون رتبه (بیرون از جابه‌جایی خودکار): {tiers}',
+  'web.reseller_promotion_mixed_currencies':
+    'آستانهٔ سطح‌های رتبه‌دار ارز یکسانی ندارند. فروش با یک ارز برای آستانهٔ ارز دیگر حساب نمی‌شود.',
   'web.reseller_minimum_amount': 'مبلغ حداقل (واحد خرد)',
   'web.reseller_minimum_amount_hint': 'فقط فروش با همین ارز حساب می‌شود. صفر یعنی بدون حداقل.',
   'web.reseller_minimum_problem': 'مبلغ باید عددی صحیح و نامنفی به واحد خرد و در بازهٔ مجاز باشد.',

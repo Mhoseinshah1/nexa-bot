@@ -548,6 +548,157 @@ describe('reseller plan controls and the monthly minimum (round N, package D)', 
       );
     });
 
+    /** The three ranked tiers of a test, lowest first. */
+    async function ladder(...thresholds: readonly bigint[]): Promise<string[]> {
+      const ids: string[] = [];
+      for (const [index, threshold] of thresholds.entries()) {
+        const id = await tier(EVERYTHING, `Rank ${index + 1}`);
+        await rankTier(id, index + 1, threshold);
+        ids.push(id);
+      }
+      return ids;
+    }
+    const rankTier = (
+      tierId: string,
+      progressionRank: number | null,
+      threshold: bigint,
+      currency: 'IRT' | 'IRR' = 'IRT',
+    ) =>
+      ctx.container.resellersAdmin.setTierMinimum(tenantA, owner, {
+        idempotencyKey: key(),
+        tierId,
+        minimum: money(threshold, currency),
+        progressionRank,
+      });
+    const tierOf = async (customerId: UserId) =>
+      (await ctx.container.resellersAdmin.get(tenantA, owner, customerId)).tier.id;
+    const assign = (customerId: UserId, tierId: string) =>
+      ctx.container.resellersAdmin.update(tenantA, owner, {
+        idempotencyKey: key(),
+        customerId,
+        write: {
+          tierId,
+          status: 'ACTIVE',
+          pricingMode: 'TIER',
+          discountPercentage: null,
+          creditLimit: null,
+        },
+        reason: 'تصمیم مدیر در آزمون',
+      });
+    const progression = () => ctx.container.resellerTierProgression;
+
+    it('W03: promotes from this month’s earlier sales once a threshold is set, with no new order', async () => {
+      const base = await tier(EVERYTHING, 'Base');
+      const upper = await tier(EVERYTHING, 'Upper');
+      await register(resellerOne, base);
+      await sold(resellerOne, 70_000n);
+      await rankTier(base, 1, 25_000n);
+      await rankTier(upper, 2, 60_000n);
+      expect(await tierOf(resellerOne), 'saving a threshold moves nobody by itself').toBe(base);
+
+      // Two replicas at once: one promotion, one audit row, one announcement.
+      await Promise.all([progression().runOnce(tenantA), progression().runOnce(tenantA)]);
+      expect(await tierOf(resellerOne)).toBe(upper);
+      await progression().runOnce(tenantA);
+      const history = await ctx.container.resellersAdmin.history(tenantA, owner, resellerOne);
+      expect(history.filter(({ action }) => action === 'reseller.tier_earned')).toHaveLength(1);
+      expect(
+        await rows(sql`SELECT 1 FROM outbox_messages
+          WHERE event_type = 'ResellerStandingChanged' AND payload->>'change' = 'TIER_CHANGED'`),
+      ).toHaveLength(1);
+    });
+
+    it('W03: promotes when a threshold is lowered, and leaves a reseller below it alone', async () => {
+      const [base, upper] = (await ladder(25_000n, 100_000n)) as [string, string];
+      await register(resellerOne, base);
+      await register(resellerTwo, base);
+      await sold(resellerOne, 70_000n);
+      await sold(resellerTwo, 40_000n);
+      expect(await progression().runOnce(tenantA)).toBe(0);
+      await rankTier(upper, 2, 60_000n);
+      expect(await progression().runOnce(tenantA)).toBe(1);
+      expect(await tierOf(resellerOne)).toBe(upper);
+      expect(await tierOf(resellerTwo)).toBe(base);
+    });
+
+    it('W03: never undoes a manual assignment with sales made before it', async () => {
+      const [base, upper] = (await ladder(25_000n, 60_000n)) as [string, string];
+      await register(resellerOne, base);
+      await sold(resellerOne, 70_000n);
+      expect(await tierOf(resellerOne)).toBe(upper);
+      await assign(resellerOne, base);
+      await progression().runOnce(tenantA);
+      expect(await tierOf(resellerOne), 'the sweep').toBe(base);
+      await sold(resellerOne, 10_000n);
+      expect(await tierOf(resellerOne), 'the next small order').toBe(base);
+      // What is sold AFTER the decision still earns the tier.
+      await sold(resellerOne, 50_000n);
+      expect(await tierOf(resellerOne)).toBe(upper);
+    });
+
+    it('W03: skips a suspended reseller, a stopped tenant and a fully refunded sale', async () => {
+      const [base, upper] = (await ladder(25_000n, 200_000n)) as [string, string];
+      await register(resellerOne, base);
+      await register(resellerTwo, base);
+      await sold(resellerOne, 70_000n);
+      const { orderId } = await sold(resellerTwo, 70_000n);
+      await rows(
+        sql`UPDATE orders SET state = 'REFUNDED', refunded_at = now() WHERE id = ${orderId}`,
+      );
+      await rows(sql`UPDATE resellers SET status = 'SUSPENDED' WHERE customer_id = ${resellerOne}`);
+      await rankTier(upper, 2, 60_000n);
+      expect(await progression().runOnce(tenantA)).toBe(0);
+      await rows(sql`UPDATE resellers SET status = 'ACTIVE' WHERE customer_id = ${resellerOne}`);
+      await rows(sql`UPDATE tenants SET status = 'STOPPED' WHERE id = ${tenantA.tenantId}`);
+      expect(await progression().runOnce(tenantA)).toBe(0);
+      expect(await tierOf(resellerOne)).toBe(base);
+    });
+
+    it('W03: explains, read-only, why a reseller has not advanced', async () => {
+      const base = await tier(EVERYTHING, 'Base');
+      const upper = await tier(EVERYTHING, 'Upper');
+      await register(resellerOne, base);
+      const explain = () => progression().explain(tenantA, owner, resellerOne);
+      expect(await explain()).toMatchObject({
+        state: 'TIER_UNRANKED',
+        unrankedTiers: [{ name: 'Base' }, { name: 'Upper' }],
+      });
+      await rankTier(base, 1, 25_000n);
+      expect((await explain()).state).toBe('HIGHEST_TIER');
+      await rankTier(upper, 2, 60_000n, 'IRR');
+      await sold(resellerOne, 70_000n);
+      expect(await explain()).toMatchObject({
+        state: 'SALES_IN_OTHER_CURRENCY',
+        mixedCurrencies: true,
+        otherCurrencySales: [money(70_000n, 'IRT')],
+      });
+      await rankTier(upper, 2, 60_000n);
+      expect(await explain()).toMatchObject({
+        state: 'PROMOTION_DUE',
+        next: { id: upper, threshold: money(60_000n, 'IRT') },
+        achieved: money(70_000n, 'IRT'),
+        remaining: money(0n, 'IRT'),
+      });
+      expect(await tierOf(resellerOne), 'reading moved nobody').toBe(base);
+      await assign(resellerOne, upper);
+      await assign(resellerOne, base);
+      expect(await explain()).toMatchObject({
+        state: 'SALES_BEFORE_ASSIGNMENT',
+        achieved: money(0n, 'IRT'),
+        monthAchieved: money(70_000n, 'IRT'),
+      });
+      await sold(resellerOne, 10_000n);
+      expect((await explain()).state).toBe('SALES_BEFORE_ASSIGNMENT');
+
+      const support = adminActorFor(
+        await createAdmin(ctx.container, tenantA, { username: 'nobody-w03', roleKeys: [] }),
+      );
+      await expect(progression().explain(tenantA, support, resellerOne)).rejects.toMatchObject({
+        code: PLATFORM_ERROR_CODES.PERMISSION_DENIED,
+      });
+      await expect(progression().explain(tenantB, owner, resellerOne)).rejects.toBeDefined();
+    });
+
     it('settles while a concurrent checkout holds the reseller row and promotes through the relay', async () => {
       const base = await tier(EVERYTHING, 'Base');
       const upper = await tier(EVERYTHING, 'Upper');

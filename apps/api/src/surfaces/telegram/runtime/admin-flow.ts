@@ -692,7 +692,7 @@ export async function adminTurn(
       case 'ADMIN_LINK':
         return await adminLink(rt, scope, adminActor, command.args ?? []);
       case 'ADMIN_ROLE':
-        return await adminRole(rt, scope, adminActor, command.args ?? [], input.idempotencyKey);
+        return adminRole();
       default:
         return null;
     }
@@ -993,41 +993,13 @@ async function adminLink(
 }
 
 /**
- * `/role <username> <role key>` — sets an administrator's roles to one Nexa preset.
+ * `/role` — answered, never performed (W16).
  *
- * Nexa's roles, not a second enum. The four labels the Mirza research observed are
- * expressible as presets that already exist (`owner`, `sales`, `support`,
- * `receipt_reviewer`), and `setRoles` carries the escalation rule, the last-owner
- * protection and the audit row that a Telegram-side enum would not.
- *
- * ONE role, because a keyboard-free command that took a list would be a list a
- * reviewer cannot see; the Web Admin is where a multi-role composition is edited.
+ * Changing an administrator's roles needs the acting administrator's own password, and their
+ * code when two-step sign-in is on. A chat is no place to type either: the message stays in
+ * the history of a device that may be somebody else's. So the bot sends them to the Web
+ * Admin, which asks for both.
  */
-async function adminRole(
-  rt: BotRuntime,
-  scope: TenantContext,
-  actor: ActorContext,
-  args: readonly string[],
-  idempotencyKey: string,
-): Promise<PendingReply> {
-  const admins = rt.deps.telegramAdmins;
-  const username = args[0];
-  const roleKey = args[1];
-  if (admins === undefined || username === undefined || roleKey === undefined) {
-    return { key: 'bot.admin.usage', values: {}, buttons: [], orderId: null };
-  }
-  const result = await admins.setRoles(scope, actor, {
-    username,
-    roleKeys: [roleKey],
-    reason: 'Roles set from the Telegram management panel.',
-    // The update's own key, as the payment decisions pass theirs: a redelivered
-    // command is answered from the store, never run twice.
-    idempotencyKey,
-  });
-  return {
-    key: 'bot.admin.roles_set',
-    values: { username: result.admin.username, roles: result.roleKeys.join(', ') },
-    buttons: [],
-    orderId: null,
-  };
+function adminRole(): PendingReply {
+  return { key: 'bot.admin.role_web_only', values: {}, buttons: [], orderId: null };
 }

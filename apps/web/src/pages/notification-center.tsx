@@ -120,6 +120,7 @@ const TITLES: Readonly<Record<string, WebKey>> = {
   'auth.login_locked_out': 'web.nc_t_login_locked_out',
   'admin.created': 'web.nc_t_admin_created',
   'admin.roles_changed': 'web.nc_t_admin_roles',
+  'admin.permissions_changed': 'web.nc_t_admin_permissions',
   'admin.status_changed': 'web.nc_t_admin_status',
   'admin.password_reset': 'web.nc_t_admin_password_reset',
   'admin.sessions_revoked': 'web.nc_t_admin_sessions',

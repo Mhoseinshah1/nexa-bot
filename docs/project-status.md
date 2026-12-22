@@ -89,6 +89,22 @@ Authentication and authorization are real. Every new write path takes a
 `ScopeContext` and an `ActorContext` and checks a permission through the guard —
 never by inspecting an actor's type, and never by not drawing a button.
 
+**Step-up before a sensitive write** (owner, 2026-12-22, W16). The acting administrator proves
+who they are before: a payment route's key, webhook secret, verify key or bridge address; a
+manual wallet adjustment, and a mass wallet credit; creating an administrator, changing their
+roles, and creating, editing or deleting a role; a permission override. The password always,
+and a code or backup code when THEIR two-step sign-in is on. Two-step sign-in stays optional.
+The check is the server's (`requireStepUp`, `surfaces/web/step-up.ts`): without a proof the
+answer is `auth.step_up_required` and nothing is done. An entered session is checked against
+the installation owner's own account. No other surface reaches these writes
+(`tests/unit/step-up-routes.test.ts`); Telegram's `/role` only says where to go.
+
+**Permission overrides** (W16). One exception per permission and administrator, GRANT or DENY,
+with a written reason and an optional expiry that needs no job to take effect. Never on oneself
+and never on an owner. The actor must hold everything the target gains, including what comes
+back when a DENY is lifted or will lapse. A CRITICAL permission needs the target's username
+typed. Audited as `admin.permission_override_set` and `_removed`.
+
 ## Payments and gateways (TonPays)
 
 **TonPays (WP11A) is the first external payment gateway, built and NOT yet accepted
@@ -462,6 +478,14 @@ Four reseller rules, each a way to sell below cost or on credit nobody granted:
   the sales definition, including the treatment of full and partial refunds. A manual
   change applies prospectively, and each automatic decision records its reason and
   leaves orders on their original terms.
+- **Catch-up promotion** (owner, 2026-12-22, W03). Sales already made in the running month
+  count when a rank or threshold is saved later in that month: the worker's
+  `reseller-tier-progression` pass promotes without waiting for another order. Closed months
+  are never reopened. A manual assignment is prospective on every path: only sales made after
+  it (or after a reactivation) earn a promotion, so neither the pass nor the next small order
+  undoes an administrator's decision. `GET /resellers/:id/promotion` (`resellers.view` and
+  `orders.view`) says why a reseller has not moved. The dashboard shows the real threshold
+  apart from the optional monthly goal, which moves nobody.
 
 ## Virtual Services decisions
 
