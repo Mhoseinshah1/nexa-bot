@@ -60,6 +60,8 @@ export const OUTBOX_EVENT_LABELS: Readonly<Record<EventType, WebKey>> = {
   BotInstanceStatusChanged: 'web.outbox_event_bot_instance_status_changed',
   SettingChanged: 'web.outbox_event_setting_changed',
   LuckyWheelConfigChanged: 'web.outbox_event_lucky_wheel_config_changed',
+  CostRuleRecorded: 'web.outbox_event_cost_rule',
+  OrderCostObserved: 'web.outbox_event_cost_observed',
   LuckyWheelAwardChanged: 'web.outbox_event_lucky_wheel_award_changed',
   DigitalCatalogChanged: 'web.outbox_event_digital_catalog_changed',
   PermissionDenied: 'web.outbox_event_permission_denied',

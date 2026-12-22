@@ -66,7 +66,10 @@ const digitalStarsSettings = {
   activateAfterAccountDays: 0,
 } as const;
 
-async function confirmFixture(world: World) {
+async function confirmFixture(
+  world: World,
+  cost: { readonly amountMinor: bigint; readonly currency: string } | null,
+) {
   const { container } = world.api;
   const owner = world.tenants.HOSTED_1;
   const scope = { ...owner.scope, botInstanceId: owner.botId as BotInstanceId };
@@ -98,11 +101,11 @@ async function confirmFixture(world: World) {
     await tx.execute(sql`
         insert into dp_variants (tenant_id, id, product_id, title_fa, price_amount, currency,
           fixed_stars, max_quantity, availability, purchase_limits, form_id, form_version, policy,
-          fulfillment_plan, stock_source, publishable, status, created_at)
+          fulfillment_plan, stock_source, publishable, status, cost_amount, cost_currency, created_at)
         values (${tenantId}, ${variant}, ${product}, 'گونه آزمایشی', 1000, 'IRT', 15, 2,
           '{"startsAt":null,"endsAt":null}', '{"perCustomer":2}', ${formId}, 1,
           ${JSON.stringify({ termsFa: terms, warrantyDays: null })}::jsonb, ${JSON.stringify(plan)}::jsonb,
-          'INVENTORY', true, 'PUBLISHED', now())
+          'INVENTORY', true, 'PUBLISHED', ${cost?.amountMinor ?? null}, ${cost?.currency ?? null}, now())
       `);
     await tx.execute(sql`
         insert into dp_activation_records (tenant_id, variant_id, revision, admin_id, activated_at)
@@ -150,8 +153,11 @@ async function confirmFixture(world: World) {
  * it, and the Telegram updates that pay for it. Nothing leaves the process: Telegram is the
  * world's recorder.
  */
-export async function digitalCheckout(world: World) {
-  const f = await confirmFixture(world);
+export async function digitalCheckout(
+  world: World,
+  cost: Parameters<typeof confirmFixture>[1] = null,
+) {
+  const f = await confirmFixture(world, cost);
   const { container, owner } = f;
   await container.digitalPayments.configure(owner.scope, owner.ownerActor, {
     provider: 'TELEGRAM_STARS',

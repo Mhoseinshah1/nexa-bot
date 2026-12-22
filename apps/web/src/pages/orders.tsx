@@ -64,6 +64,7 @@ import {
 } from './services';
 import { PRICE_LAYER_LABELS, PRICE_LAYER_STEPS } from './resellers';
 import { CUSTOM_SERVICE_LEVEL_LABELS } from './custom-service';
+import { OrderCostCard } from './costs';
 import { OrderPlacement } from './order-placement';
 import { ChipGroup, useListClearAll } from './commerce-parts';
 import {
@@ -516,16 +517,26 @@ function stateFromQuery(raw: string | null): OrderState | null {
 // Detail
 // ---------------------------------------------------------------------------
 
+/** A trial and a prize were never sold, so they have no cost of sale. */
+function isSale({ purpose }: { readonly purpose: CommercialOrderPurpose }): boolean {
+  return purpose !== 'TRIAL' && purpose !== 'WHEEL_PRIZE';
+}
+
 export function OrderDetailPage({
   id,
   denied,
   mayViewPayments,
   mayViewServices,
+  mayViewCosts = false,
+  mayEditCosts = false,
 }: {
   id: string;
   denied: boolean;
   mayViewPayments: boolean;
   mayViewServices: boolean;
+  /** What a sale cost the shop is the owner's to read. */
+  mayViewCosts?: boolean;
+  mayEditCosts?: boolean;
 }) {
   const onLink = useLinkHandler();
   const order = useQuery({
@@ -841,6 +852,9 @@ export function OrderDetailPage({
                           <OrderPricing orderId={row.id} />
                           <OrderService orderId={row.id} mayView={mayViewServices} />
                         </>
+                      )}
+                      {mayViewCosts && row.settledAt !== null && isSale(row) && (
+                        <OrderCostCard orderId={row.id} mayEdit={mayEditCosts} />
                       )}
                     </div>
                   ),

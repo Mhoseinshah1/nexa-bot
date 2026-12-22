@@ -1,0 +1,146 @@
+import type {
+  CommercialOrderPurpose,
+  CostBasis,
+  CostComponent,
+  CostEvidenceKind,
+  CostFx,
+  CostLineBasis,
+  CostSubject,
+  CurrencyCode,
+  OrderCostStatus,
+  RuleCostComponent,
+  TenantContext,
+} from '@nexa/contracts';
+import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
+
+export interface CostRuleRecord {
+  readonly id: string;
+  readonly subject: CostSubject;
+  readonly subjectId: string;
+  readonly component: RuleCostComponent;
+  readonly basis: CostBasis;
+  readonly amount: bigint | null;
+  readonly currency: CurrencyCode;
+  readonly effectiveFrom: Date;
+  readonly note: string | null;
+  readonly recordedAt: Date;
+  readonly recordedByAdminId: string;
+}
+export interface CostRuleRow extends CostRuleRecord {
+  readonly subjectTitle: string | null;
+  readonly inForce: boolean;
+}
+
+export interface CostLineRecord {
+  readonly component: RuleCostComponent;
+  readonly source: 'RULE' | 'DIGITAL_VARIANT';
+  readonly ruleId: string | null;
+  readonly basis: CostLineBasis;
+  readonly unitAmount: bigint;
+  readonly currency: CurrencyCode;
+  readonly amount: bigint | null;
+  readonly converted: bigint | null;
+  readonly fx: CostFx | null;
+}
+export interface CostSnapshotRecord {
+  readonly status: Exclude<OrderCostStatus, 'NOT_CAPTURED'>;
+  readonly capturedAt: Date;
+  readonly lines: readonly CostLineRecord[];
+}
+
+export interface CostObservationRecord {
+  readonly id: string;
+  readonly orderId: string;
+  readonly component: CostComponent;
+  readonly amount: bigint | null;
+  readonly currency: CurrencyCode;
+  readonly converted: bigint | null;
+  readonly fx: CostFx | null;
+  readonly evidence: CostEvidenceKind;
+  readonly reference: string;
+  readonly note: string | null;
+  readonly observedAt: Date;
+  readonly recordedAt: Date;
+  readonly recordedByAdminId: string;
+  readonly supersedesId: string | null;
+}
+
+/** One settled sale, as far as its cost is concerned. */
+export interface CostedOrder {
+  readonly id: string;
+  readonly purpose: CommercialOrderPurpose;
+  readonly currency: CurrencyCode;
+  readonly settledAt: Date | null;
+  readonly productId: string | null;
+  readonly panelId: string | null;
+  readonly trafficBytes: bigint | null;
+  readonly days: number | null;
+  readonly listed: bigint;
+  readonly discount: bigint;
+  readonly paid: bigint;
+  /** The variants' own costs, copied when the order was confirmed. Empty for a VPN order. */
+  readonly digitalLines: readonly {
+    readonly quantity: number;
+    readonly unitCost: { readonly amount: bigint; readonly currency: CurrencyCode } | null;
+  }[];
+}
+
+export interface OrderMoneyMovements {
+  readonly refunded: bigint;
+  readonly cashback: bigint;
+  readonly commission: bigint;
+  readonly customerFee: bigint;
+}
+
+export interface CostRepository {
+  subjectExists(
+    scope: TenantContext,
+    subject: CostSubject,
+    subjectId: string,
+    tx: TransactionScope,
+  ): Promise<boolean>;
+  insertRule(scope: TenantContext, rule: CostRuleRecord, tx: TransactionScope): Promise<void>;
+  rules(
+    scope: TenantContext,
+    query: {
+      readonly subject?: CostSubject | undefined;
+      readonly subjectId?: string | undefined;
+      readonly cursor?: string | undefined;
+      readonly limit: number;
+    },
+    now: Date,
+  ): Promise<CostRuleRow[]>;
+  /** The newest statement of each component for each of these, as of `at`. Withdrawn ones too. */
+  rulesInForce(
+    scope: TenantContext,
+    subjects: { readonly productId: string | null; readonly panelId: string | null },
+    at: Date,
+    tx: TransactionScope,
+  ): Promise<CostRuleRecord[]>;
+  /** Only an order of a sale: never a trial, a prize, an adopted or an attached service. */
+  soldOrder(
+    scope: TenantContext,
+    orderId: string,
+    tx?: TransactionScope,
+  ): Promise<CostedOrder | null>;
+  /** False when the order already has one: the first stands. */
+  insertSnapshot(
+    scope: TenantContext,
+    orderId: string,
+    snapshot: CostSnapshotRecord,
+    tx: TransactionScope,
+  ): Promise<boolean>;
+  snapshot(scope: TenantContext, orderId: string): Promise<CostSnapshotRecord | null>;
+  observations(
+    scope: TenantContext,
+    orderId: string,
+    tx?: TransactionScope,
+  ): Promise<CostObservationRecord[]>;
+  insertObservation(
+    scope: TenantContext,
+    observation: CostObservationRecord,
+    tx: TransactionScope,
+  ): Promise<boolean>;
+  lockOrder(scope: TenantContext, orderId: string, tx: TransactionScope): Promise<void>;
+  movements(scope: TenantContext, orderId: string): Promise<OrderMoneyMovements>;
+}

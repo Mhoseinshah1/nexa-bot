@@ -7095,3 +7095,29 @@ export function resolveLuckyWheelAward(command: ResolveLuckyWheelAwardRequest) {
 export function publishLuckyWheel(command: PublishLuckyWheelRequest) {
   return post(LUCKY_WHEEL_ROUTES.publish, command, luckyWheelConfigSchema);
 }
+
+import {
+  COST_ROUTES,
+  costRulesPageSchema,
+  orderCostSchema,
+  recordedCostSchema,
+  type RecordCostObservationRequest,
+  type RecordCostRuleRequest,
+} from '@nexa/contracts';
+
+export function fetchCostRules(cursor?: string) {
+  const query = cursor === undefined ? '' : `?cursor=${encodeURIComponent(cursor)}`;
+  return authedGet(`${COST_ROUTES.rules}${query}`, costRulesPageSchema);
+}
+
+export function recordCostRule(command: RecordCostRuleRequest) {
+  return post(COST_ROUTES.rules, command, recordedCostSchema);
+}
+
+export function fetchOrderCost(orderId: string) {
+  return authedGet(COST_ROUTES.order.replace(':orderId', orderId), orderCostSchema);
+}
+
+export function recordCostObservation(orderId: string, command: RecordCostObservationRequest) {
+  return post(COST_ROUTES.observations.replace(':orderId', orderId), command, recordedCostSchema);
+}

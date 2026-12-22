@@ -271,6 +271,9 @@ export class DrizzleDigitalOrderConfirmRepository implements DigitalOrderConfirm
         productTitle: snapshot.productTitle,
         variantTitle: variant.titleFa,
         region: variant.region,
+        // W12: the variant's cost as it stood at the sale; a later edit is not this order's.
+        costAmount: variant.cost === null ? null : BigInt(variant.cost.amountMinor),
+        costCurrency: variant.cost?.currency ?? null,
         quantity: snapshot.quantity,
         unitPriceAmount: unitPrice.amountMinor,
         currency: unitPrice.currency,

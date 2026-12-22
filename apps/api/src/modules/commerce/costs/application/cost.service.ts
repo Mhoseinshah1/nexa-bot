@@ -1,0 +1,324 @@
+import {
+  COMMERCE_ERROR_CODES,
+  PLATFORM_ERROR_CODES,
+  costRulesQuerySchema,
+  errors,
+  recordCostObservationRequestSchema,
+  recordCostRuleRequestSchema,
+  type ActorContext,
+  type CostRule,
+  type CostRulesPage,
+  type IdGenerator,
+  type IdempotencyStore,
+  type OrderCost,
+  type OrderCostObservation,
+  type TenantContext,
+} from '@nexa/contracts';
+import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
+import {
+  runAuthorizedMutation,
+  type AuthorizedMutationDeps,
+} from '../../../platform/access/application/authorized-mutation.js';
+import type { OutboxWriter } from '../../../platform/eventing/infrastructure/outbox-writer.js';
+import { rememberOnce } from '../../../platform/idempotency/application/remember-once.js';
+import { hashRequest } from '../../../platform/idempotency/infrastructure/drizzle-idempotency-store.js';
+import type { ScopeActivityReader } from '../../../platform/system/application/record-ping.service.js';
+import type { FxService } from '../../fx/application/fx.service.js';
+import type { ReportAccess } from '../../reporting/application/report-access.js';
+import { convert, effectiveCosts } from '../domain/cost.js';
+import { costQuote } from './cost-capture.service.js';
+import type { CostObservationRecord, CostRepository, CostRuleRow } from './ports.js';
+
+interface CostDeps extends AuthorizedMutationDeps {
+  readonly repository: CostRepository;
+  readonly access: Pick<ReportAccess, 'authorize'>;
+  readonly fx: Pick<FxService, 'quoteFor'>;
+  readonly ids: IdGenerator;
+  readonly idempotency: IdempotencyStore;
+  readonly outbox: Pick<OutboxWriter, 'write'>;
+  readonly scopeActivity: ScopeActivityReader;
+}
+
+/**
+ * The owner's cost statements and the evidence of what was really charged.
+ *
+ * The owner role on top of a permission, as every business figure here requires: what a shop pays
+ * its suppliers is not its staff's to read. Both writes append; neither changes a row.
+ */
+export class CostService {
+  constructor(private readonly deps: CostDeps) {}
+
+  async rules(scope: TenantContext, actor: ActorContext, query: unknown): Promise<CostRulesPage> {
+    await this.deps.access.authorize(scope, actor, 'reports.view');
+    const { limit, ...filter } = costRulesQuerySchema.parse(query);
+    const rows = await this.deps.repository.rules(
+      scope,
+      { ...filter, limit: limit + 1 },
+      this.deps.clock.now(),
+    );
+    const items = rows.slice(0, limit).map(ruleView);
+    return { items, nextCursor: rows.length > limit ? (items.at(-1)?.id ?? null) : null };
+  }
+
+  recordRule(scope: TenantContext, actor: ActorContext, body: unknown): Promise<{ id: string }> {
+    const { idempotencyKey, ...input } = recordCostRuleRequestSchema.parse(body);
+    return this.append(scope, actor, 'cost.rule', 'CostRule', null, idempotencyKey, input, {
+      write: async (id, adminId, now, tx) => {
+        const effectiveFrom =
+          input.effectiveFrom === undefined ? now : new Date(input.effectiveFrom);
+        if (effectiveFrom < now) {
+          throw invalid('A cost starts now or later: sales already made keep theirs.', 'PAST_DATE');
+        }
+        const { repository } = this.deps;
+        if (!(await repository.subjectExists(scope, input.subject, input.subjectId, tx))) {
+          throw errors.notFound(
+            COMMERCE_ERROR_CODES.COMMERCE_REQUEST_INVALID,
+            'There is no such product or panel.',
+          );
+        }
+        await repository.insertRule(
+          scope,
+          {
+            id,
+            subject: input.subject,
+            subjectId: input.subjectId,
+            component: input.component,
+            basis: input.basis,
+            amount: input.amountMinor === null ? null : BigInt(input.amountMinor),
+            currency: input.currency,
+            effectiveFrom,
+            note: input.note ?? null,
+            recordedAt: now,
+            recordedByAdminId: adminId,
+          },
+          tx,
+        );
+        await this.deps.outbox.write(tx, actor, {
+          eventType: 'CostRuleRecorded',
+          aggregateType: 'CostRule',
+          aggregateId: id,
+          payload: {
+            subject: input.subject,
+            subjectId: input.subjectId,
+            component: input.component,
+          },
+        });
+        return { ...input, effectiveFrom: effectiveFrom.toISOString() };
+      },
+    });
+  }
+
+  async order(scope: TenantContext, actor: ActorContext, orderId: string): Promise<OrderCost> {
+    await this.deps.access.authorize(scope, actor, 'reports.view');
+    const { repository } = this.deps;
+    const order = await repository.soldOrder(scope, orderId);
+    if (order === null) throw noSale();
+    const [snapshot, observations, movements] = await Promise.all([
+      repository.snapshot(scope, orderId),
+      repository.observations(scope, orderId),
+      repository.movements(scope, orderId),
+    ]);
+    const replaced = new Set(observations.map(({ supersedesId }) => supersedesId));
+    const lines = snapshot?.lines ?? [];
+    return {
+      orderId,
+      status: snapshot?.status ?? 'NOT_CAPTURED',
+      capturedAt: snapshot?.capturedAt.toISOString() ?? null,
+      currency: order.currency,
+      lines: lines.map(({ unitAmount, amount, converted, ...line }) => ({
+        ...line,
+        unitMinor: unitAmount.toString(),
+        amountMinor: amount?.toString() ?? null,
+        convertedMinor: converted?.toString() ?? null,
+      })),
+      observations: observations.map((row) => observationView(row, !replaced.has(row.id))),
+      effective: effectiveCosts(
+        lines,
+        observations.filter(({ id }) => !replaced.has(id)),
+      ).map(({ converted, ...row }) => ({ ...row, convertedMinor: converted?.toString() ?? null })),
+      movements: {
+        listedMinor: order.listed.toString(),
+        discountMinor: order.discount.toString(),
+        paidMinor: order.paid.toString(),
+        refundedMinor: movements.refunded.toString(),
+        cashbackMinor: movements.cashback.toString(),
+        commissionMinor: movements.commission.toString(),
+        customerFeeMinor: movements.customerFee.toString(),
+      },
+    };
+  }
+
+  observe(
+    scope: TenantContext,
+    actor: ActorContext,
+    orderId: string,
+    body: unknown,
+  ): Promise<{ id: string }> {
+    const { idempotencyKey, ...input } = recordCostObservationRequestSchema.parse(body);
+    const request = { orderId, ...input };
+    return this.append(
+      scope,
+      actor,
+      'cost.observation',
+      'Order',
+      orderId,
+      idempotencyKey,
+      request,
+      {
+        write: async (id, adminId, now, tx) => {
+          const { repository } = this.deps;
+          await repository.lockOrder(scope, orderId, tx);
+          const order = await repository.soldOrder(scope, orderId, tx);
+          if (order?.settledAt == null) throw noSale();
+          const observedAt = new Date(input.observedAt);
+          if (observedAt > now)
+            throw invalid('A charge is observed after it happened.', 'FUTURE_DATE');
+          if (input.supersedesId !== undefined) {
+            const earlier = await repository.observations(scope, orderId, tx);
+            const target = earlier.find((row) => row.id === input.supersedesId);
+            if (
+              target?.component !== input.component ||
+              earlier.some((row) => row.supersedesId === target.id)
+            ) {
+              throw errors.conflict(
+                COMMERCE_ERROR_CODES.COMMERCE_REQUEST_INVALID,
+                'That charge was already corrected, or is of another kind.',
+              );
+            }
+          }
+          const amount = input.amountMinor === null ? null : BigInt(input.amountMinor);
+          const converted =
+            amount === null
+              ? { amount: null, fx: null }
+              : convert(
+                  amount,
+                  input.currency,
+                  order.currency,
+                  input.currency === 'USDT' ? await costQuote(this.deps.fx, scope, now, tx) : null,
+                );
+          const inserted = await repository.insertObservation(
+            scope,
+            {
+              id,
+              orderId,
+              component: input.component,
+              amount,
+              currency: input.currency,
+              converted: converted.amount,
+              fx: converted.fx,
+              evidence: input.evidence,
+              reference: input.reference,
+              note: input.note ?? null,
+              observedAt,
+              recordedAt: now,
+              recordedByAdminId: adminId,
+              supersedesId: input.supersedesId ?? null,
+            },
+            tx,
+          );
+          if (!inserted) {
+            throw errors.conflict(
+              COMMERCE_ERROR_CODES.COMMERCE_REQUEST_INVALID,
+              'This charge is already recorded for the order. Correct it instead.',
+            );
+          }
+          await this.deps.outbox.write(tx, actor, {
+            eventType: 'OrderCostObserved',
+            aggregateType: 'Order',
+            aggregateId: orderId,
+            payload: { observationId: id, component: input.component },
+          });
+          return { observationId: id, ...input };
+        },
+      },
+    );
+  }
+
+  /** One appended row: authority, one answer per key, the audit row, all in one transaction. */
+  private async append(
+    scope: TenantContext,
+    actor: ActorContext,
+    action: 'cost.rule' | 'cost.observation',
+    entityType: 'CostRule' | 'Order',
+    entityId: string | null,
+    idempotencyKey: string,
+    request: object,
+    {
+      write,
+    }: {
+      write: (id: string, adminId: string, now: Date, tx: TransactionScope) => Promise<object>;
+    },
+  ): Promise<{ id: string }> {
+    await this.deps.access.authorize(scope, actor, 'settings.edit');
+    const key = `${action}:${actor.id}:${idempotencyKey}`;
+    const hash = hashRequest(request);
+    const { idempotency, audit, clock, ids } = this.deps;
+    return runAuthorizedMutation(
+      this.deps,
+      scope,
+      actor,
+      'settings.edit',
+      { action, entityType, entityId },
+      async (tx) => {
+        if (actor.id === null || !(await this.deps.scopeActivity.scopeIsActive(scope, tx))) {
+          throw errors.notFound(
+            PLATFORM_ERROR_CODES.TENANT_NOT_FOUND,
+            'This scope is not accepting work.',
+          );
+        }
+        const replay = await idempotency.find<{ id: string }>(scope, 'WEB', key, hash, tx);
+        if (replay !== null) return replay.result;
+        const id = ids.uuid();
+        const after = await write(id, actor.id, clock.now(), tx);
+        await audit.record(
+          scope,
+          actor,
+          {
+            action,
+            entityType,
+            entityId: entityId ?? id,
+            before: null,
+            after: { ...after },
+            result: 'SUCCESS',
+          },
+          tx,
+        );
+        await rememberOnce(idempotency, scope, 'WEB', key, hash, { id }, tx);
+        return { id };
+      },
+    );
+  }
+}
+
+function ruleView({ amount, recordedByAdminId, ...rule }: CostRuleRow): CostRule {
+  return {
+    ...rule,
+    amountMinor: amount?.toString() ?? null,
+    effectiveFrom: rule.effectiveFrom.toISOString(),
+    recordedAt: rule.recordedAt.toISOString(),
+    recordedBy: recordedByAdminId,
+  };
+}
+
+function observationView(
+  { amount, converted, orderId: _orderId, recordedByAdminId, ...row }: CostObservationRecord,
+  current: boolean,
+): OrderCostObservation {
+  return {
+    ...row,
+    amountMinor: amount?.toString() ?? null,
+    convertedMinor: converted?.toString() ?? null,
+    observedAt: row.observedAt.toISOString(),
+    recordedAt: row.recordedAt.toISOString(),
+    recordedBy: recordedByAdminId,
+    current,
+  };
+}
+
+function invalid(message: string, reason: string) {
+  return errors.validation(COMMERCE_ERROR_CODES.COMMERCE_REQUEST_INVALID, message, { reason });
+}
+
+function noSale() {
+  return errors.notFound(COMMERCE_ERROR_CODES.ORDER_NOT_FOUND, 'There is no such sale.');
+}

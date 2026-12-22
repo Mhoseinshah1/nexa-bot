@@ -1331,6 +1331,8 @@ export function resolve(
           mayViewPayments={may('payments.view')}
           /* Same rule, same reason: `services.view` is its own grant. */
           mayViewServices={may('services.view')}
+          mayViewCosts={superAdmin}
+          mayEditCosts={superAdmin && may('settings.edit')}
         />
       ),
       crumbs: [nav('orders'), { label: t('web.order_detail') }],
@@ -1694,6 +1696,7 @@ export function resolve(
           route={route}
           denied={!superAdmin}
           mayExport={mayExportReports(roleKeys, permissions)}
+          mayEditCosts={superAdmin && may('settings.edit')}
         />
       ),
       crumbs: [{ label: t('web.nav_reports') }],

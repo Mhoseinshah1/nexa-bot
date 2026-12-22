@@ -30,8 +30,8 @@ This document is the definition. Each figure below is registered by name in
   are diagnostics only and no deduction is stored anywhere. So the _fee borne by the
   platform_ and _net received after provider fees_ are not computed. The response carries
   `providerFeeRecorded: false` and the page says so in a sentence.
-- **Cost.** Products carry a price and nothing else; no server, panel or purchase cost is
-  attributable to a sale. `order_reseller_terms.cost_amount` is the reseller's price, not the
+- **Cost.** Stated costs are captured on new sales (`docs/order-costs.md`), but older sales have
+  none and no figure here is made from them. `order_reseller_terms.cost_amount` is the reseller's price, not the
   installation's cost, and is never read. So there is **no profit**: `profitSupported: false`
   and a sentence on the page. No metric is named profit, margin or cost
   (`contracts-invariants.test.ts`).

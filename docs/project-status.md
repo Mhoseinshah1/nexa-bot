@@ -98,6 +98,11 @@ award, no cooldown, odds unchanged. Budgets, quotas and accounting values are th
 default, and an unstated value is shown as unknown, never as zero. The test card in the Web Admin
 tries one published prize and one outcome without reading or writing anything real.
 
+**What a sale cost** (owner, 2026-12-22, W12 first part). The owner states procurement, supplier and
+provider costs per product or panel, from a moment on; both settlement paths copy the ones in force
+onto the order once, and what was really charged is appended later with its evidence. Unknown is
+never zero, nothing is backfilled, and no profit is computed. `docs/order-costs.md`.
+
 **Step-up before a sensitive write** (owner, 2026-12-22, W16). The acting administrator proves
 who they are before: a payment route's key, webhook secret, verify key or bridge address; a
 manual wallet adjustment, and a mass wallet credit; creating an administrator, changing their

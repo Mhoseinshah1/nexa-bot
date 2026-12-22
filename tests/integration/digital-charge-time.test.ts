@@ -106,4 +106,35 @@ describe('the charge time of a digital Stars payment', () => {
     // Its stock hold has lapsed but the code is still there, so the timely charge is delivered.
     expect(await timely.state()).toMatchObject({ order: 'PAID', fulfillment: 'DELIVERED' });
   }, 40_000);
+
+  it('copies the variant’s own cost at the sale, once, and none onto an order it refunds', async () => {
+    const cost = async (paidAt: (at: Date) => Date | null) => {
+      const checkout = await digitalCheckout(world, { amountMinor: 700n, currency: 'IRT' });
+      // Edited after the customer confirmed: not this order's cost.
+      await checkout.db.execute(
+        sql`update dp_variants set cost_amount = 900 where id = ${checkout.variant}`,
+      );
+      await checkout.send();
+      await checkout.preCheckout();
+      const stated = paidAt(now());
+      const chargeId = await checkout.charge(stated);
+      await checkout.charge(stated, chargeId);
+      return (
+        await checkout.db.execute(sql`
+          select s.status, l.source, l.component, l.amount::text, l.converted_amount::text as converted
+          from order_cost_snapshots s left join order_cost_lines l using (tenant_id, order_id)
+          where s.order_id = ${checkout.confirmed.orderId}`)
+      ).rows;
+    };
+    expect(await cost((at) => at)).toEqual([
+      {
+        status: 'RECORDED',
+        source: 'DIGITAL_VARIANT',
+        component: 'PROCUREMENT',
+        amount: '700',
+        converted: '700',
+      },
+    ]);
+    expect(await cost(() => null)).toEqual([]);
+  }, 40_000);
 });

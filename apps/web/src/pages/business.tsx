@@ -88,6 +88,7 @@ import { Icon } from '../ui/icons';
 import { QuickFilters } from '../ui/redesign';
 import { ListFilterBar } from '../ui/filter-bar';
 import { TrendChart } from '../ui/trend-chart';
+import { CostRules } from './costs';
 import { STATE_LABELS as SERVICE_STATE_LABELS } from './services';
 import { STATUS_LABELS as PRODUCT_STATUS_LABELS } from './products';
 import { RESELLER_STATUS_LABELS } from './resellers';
@@ -860,6 +861,7 @@ const REPORT_TABS = [
   'services',
   'payments',
   'wallet',
+  'costs',
   'infrastructure',
   'resellers',
   'failures',
@@ -873,6 +875,7 @@ const TAB_LABELS: Readonly<Record<ReportTab, WebKey>> = {
   services: 'web.report_tab_services',
   payments: 'web.report_tab_payments',
   wallet: 'web.report_tab_wallet',
+  costs: 'web.report_tab_costs',
   infrastructure: 'web.report_tab_infrastructure',
   resellers: 'web.report_tab_resellers',
   failures: 'web.report_tab_failures',
@@ -886,10 +889,13 @@ export function ReportsPage({
   route,
   denied,
   mayExport = false,
+  mayEditCosts = false,
 }: {
   route: Route;
   denied: boolean;
   mayExport?: boolean;
+  /** The owner's, with the permission every setting takes. */
+  mayEditCosts?: boolean;
 }) {
   const selection = rangeFromRoute(route, 'THIS_MONTH');
   const raw = route.query.get('tab') ?? 'sales';
@@ -939,6 +945,7 @@ export function ReportsPage({
           {tab === 'services' && <ServicesReport selection={selection} />}
           {tab === 'payments' && <PaymentsReport selection={selection} />}
           {tab === 'wallet' && <WalletReport selection={selection} />}
+          {tab === 'costs' && <CostRules mayEdit={mayEditCosts} />}
           {tab === 'infrastructure' && <InfrastructureReport selection={selection} />}
           {tab === 'resellers' && <ResellersReport selection={selection} />}
           {tab === 'failures' && <FailureSummary selection={selection} />}

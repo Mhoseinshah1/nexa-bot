@@ -27,6 +27,7 @@ import type { CustomerNotifier } from '../../messaging/application/customer-noti
 import type { DigitalCheckoutOrder } from '../../digital-orders/application/digital-order-confirm.service.js';
 import type { ScopeActivityReader } from '../../../platform/system/application/record-ping.service.js';
 import type { DigitalOrderStock } from '../../digital-order-stock/ports.js';
+import type { OrderCostCapture } from '../../costs/application/cost-capture.service.js';
 import type { DigitalFulfillmentService } from '../../digital-fulfillment/application/digital-fulfillment.service.js';
 import {
   starsIdentityMismatch,
@@ -162,6 +163,7 @@ interface DigitalStarsDeps extends AuthorizedMutationDeps {
   >;
   stock: Pick<DigitalOrderStock, 'renew' | 'release'>;
   fulfillment: Pick<DigitalFulfillmentService, 'settle'>;
+  costs?: OrderCostCapture;
   outbox: Pick<OutboxWriter, 'write'>;
   notifier: Pick<CustomerNotifier, 'notifyThrough'>;
   ids: IdGenerator;
@@ -819,6 +821,10 @@ export class DigitalStarsLifecycle {
         },
         tx,
       );
+      // An order that goes straight to a refund was given nothing, so it cost nothing to supply.
+      if (fulfillment === 'DELIVERED') {
+        await this.deps.costs?.orderSettled(scope, order.id, now, tx);
+      }
       if (fulfillment === 'DELIVERED' && line !== undefined) {
         await this.deps.notifier.notifyThrough(
           scope,

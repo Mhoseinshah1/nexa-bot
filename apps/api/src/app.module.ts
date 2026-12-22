@@ -41,6 +41,7 @@ import { PaymentsController } from './surfaces/web/payments.controller.js';
 import { PaymentAccountsController } from './surfaces/web/payment-accounts.controller.js';
 import { BotsController } from './surfaces/web/bots.controller.js';
 import { BotMenuController } from './surfaces/web/bot-menu.controller.js';
+import { CostsController } from './surfaces/web/costs.controller.js';
 import { LuckyWheelController } from './surfaces/web/lucky-wheel.controller.js';
 import { BotMenuBuilderController } from './surfaces/web/bot-menu-builder.controller.js';
 import { CustomMenuButtonsController } from './surfaces/web/custom-menu-buttons.controller.js';
@@ -184,6 +185,7 @@ export class AppModule implements NestModule {
         BotsController as never,
         // Round P: the bot's menu and its command-menu sync.
         BotMenuController as never,
+        CostsController as never,
         LuckyWheelController as never,
         BotMenuBuilderController as never,
         CustomMenuButtonsController as never,
