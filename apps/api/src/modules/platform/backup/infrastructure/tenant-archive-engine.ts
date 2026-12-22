@@ -426,6 +426,7 @@ export class PostgresTenantArchiveEngine implements TenantArchiveEngine, TenantR
           slug: preflight.slug,
           installationTenantId: input.installationTenantId,
           actorAdminId: input.actorAdminId,
+          ...(input.requestId === undefined ? {} : { requestId: input.requestId }),
           now: this.deps.now(),
           archiveCipher: opened.cipher,
           targetCipher: this.deps.cipher,

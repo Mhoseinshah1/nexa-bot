@@ -28,6 +28,9 @@ import { DrizzleDirectMessageRepository } from './modules/commerce/direct-messag
 import { fileURLToPath } from 'node:url';
 import {
   BROADCAST_RETRY_FLOOR_MS,
+  DIGITAL_REFUND_REVIEW_REQUIRED_CODE,
+  DIGITAL_REFUND_REVIEW_RESOLVED_CODE,
+  refundIdSchema,
   SUPPORT_AI_SCREENSHOT_TRANSFER_CONSENT_KEY,
   type ConnectionFileCaptionMode,
   type ConnectionFileCaptionPlacement,
@@ -760,6 +763,22 @@ import {
 import { DrizzleAdminAmountCaptureRepository } from './modules/commerce/payments/infrastructure/drizzle-admin-amount-capture.repository.js';
 import { DrizzleReceiptCreditRepository } from './modules/commerce/payments/infrastructure/drizzle-receipt-credit.repository.js';
 import { DrizzleRefundRepository } from './modules/commerce/payments/infrastructure/drizzle-refund.repository.js';
+import { DigitalRefundAttemptExecution } from './modules/commerce/payments/application/digital-refund-attempt.js';
+import { DigitalRefundOperatorService } from './modules/commerce/payments/application/digital-refund-operator.service.js';
+import { ManualStagingService } from './modules/commerce/digital-fulfillment/application/manual-staging.service.js';
+import { DrizzleManualStagingRepository } from './modules/commerce/digital-fulfillment/infrastructure/drizzle-manual-staging.repository.js';
+import {
+  DIGITAL_REFUND_RECONCILIATION_INTERVAL_MS,
+  DIGITAL_REFUND_RECONCILIATION_JOB,
+  DigitalRefundReconciliationLoop,
+} from './modules/commerce/payments/application/digital-refund-reconciliation-loop.js';
+import { DrizzleDigitalRefundAttemptStore } from './modules/commerce/payments/infrastructure/drizzle-digital-refund-attempt.store.js';
+import { DrizzleDigitalRefundStatusReader } from './modules/commerce/payments/infrastructure/drizzle-digital-refund-status.reader.js';
+import { TelegramDigitalStarsRefundTransport } from './modules/commerce/payments/infrastructure/telegram-digital-stars-refund.transport.js';
+import {
+  assertSessionStillLive,
+  recordMutationDenial,
+} from './modules/platform/access/application/authorized-mutation.js';
 import { SalesCurrencyChangeGuard } from './modules/commerce/payments/application/sales-currency-change.guard.js';
 import { PaymentExpiryService } from './modules/commerce/payments/application/payment-expiry.service.js';
 import {
@@ -1445,6 +1464,9 @@ export interface Container {
   /** TonPays Telegram: the customer's card-change and receipt commands (database writes). */
   readonly gatewayReceiptCaptures: GatewayReceiptCaptureService;
   readonly gatewayPaymentLoop: GatewayPaymentLoop;
+  readonly digitalRefundOperator: DigitalRefundOperatorService;
+  readonly manualStaging: ManualStagingService;
+  readonly digitalRefundReconciliationLoop: DigitalRefundReconciliationLoop;
   /** Package FX: the central exchange rate, and the worker's lane that keeps it fresh. */
   readonly fx: FxService;
   readonly fxRefreshLoop: FxRefreshLoop;
@@ -4523,9 +4545,22 @@ export function createContainer(
     clock,
     uow,
     enabled: digitalCheckoutEnabled,
-    eligible: async (scope, channel, facts, tx) =>
-      (await eligibleDigitalStarsSettings(scope, channel, facts, tx, { issuedAttempt: true })) !==
-      null,
+    eligible: async (scope, channel, facts, tx, issuedAttempt) => {
+      const settings = await eligibleDigitalStarsSettings(scope, channel, facts, tx, {
+        issuedAttempt,
+      });
+      if (settings === null) return false;
+      return (
+        issuedAttempt ||
+        settings.rolloutAudience !== 'AUTHORIZED_ADMINS' ||
+        (await isAuthorizedGatewayPilotAdmin(
+          scope,
+          facts.customerId,
+          DIGITAL_PAYMENT_SETTINGS_EDIT_PERMISSION,
+          tx,
+        ))
+      );
+    },
   });
   const digitalOrderConfirm = new DigitalOrderConfirmService({
     repository: new DrizzleDigitalOrderConfirmRepository(),
@@ -4631,6 +4666,206 @@ export function createContainer(
    * same answer.
    */
   const refundRepository = new DrizzleRefundRepository(database.db);
+  const digitalRefundStore = new DrizzleDigitalRefundAttemptStore();
+  const refundReviewKey = (refundId: string) =>
+    `${DIGITAL_REFUND_REVIEW_REQUIRED_CODE}:${refundId}`;
+  const digitalRefundExecution = new DigitalRefundAttemptExecution({
+    uow,
+    store: digitalRefundStore,
+    transport: new TelegramDigitalStarsRefundTransport(
+      {
+        tokenForBotInstance: (scope, botInstanceId) =>
+          botInstances.tokenForBotInstance(scope, botInstanceId as BotInstanceId),
+      },
+      clock,
+      config.TELEGRAM_API_BASE_URL,
+      config.NOTIFICATION_SEND_TIMEOUT_MS,
+    ),
+    clock,
+    scopeActivity: tenants,
+    authorize: async (scope, actor, permission, tx) => {
+      if (actor.type === 'WEB_ADMIN') {
+        await assertSessionStillLive({ sessions, clock }, scope, actor, tx);
+      } else if (actor.type !== 'SYSTEM_JOB') {
+        return false;
+      }
+      await guard.check(scope, actor, permission, tx);
+      return true;
+    },
+    onCompleted: async (scope, actor, attempt, evidence, at, tx) => {
+      const refund = await refundRepository.findById(
+        scope,
+        refundIdSchema.parse(attempt.refundId),
+        tx,
+      );
+      if (refund === null || refund.orderId === null || refund.state !== 'COMPLETED') {
+        throw new Error('Locked digital refund was not completed.');
+      }
+      await audit.record(
+        scope,
+        actor,
+        {
+          action: 'digital_refund.complete',
+          entityType: 'Refund',
+          entityId: refund.id,
+          before: { refundState: 'AWAITING_EXTERNAL' },
+          after: { refundState: 'COMPLETED', attemptNumber: attempt.n, evidence },
+          result: 'SUCCESS',
+        },
+        tx,
+      );
+      await customerNotifier.notifyThrough(
+        scope,
+        refund.customerId,
+        attempt.charge.botInstanceId as BotInstanceId,
+        'DIGITAL_STARS_REFUND_COMPLETED',
+        refund.id,
+        at,
+        tx,
+      );
+      await outbox.write(tx, actor, {
+        eventType: 'RefundCompleted',
+        aggregateType: 'Payment',
+        aggregateId: refund.paymentId,
+        payload: {
+          refundId: refund.id,
+          paymentId: refund.paymentId,
+          orderId: refund.orderId,
+          customerId: refund.customerId,
+          channel: refund.channel,
+          amountMinor: refund.amount.amountMinor.toString(),
+          currency: refund.amount.currency,
+        },
+      });
+      if (attempt.escalatedAt !== null) {
+        await opsLogWriter.record(
+          scope,
+          {
+            code: DIGITAL_REFUND_REVIEW_RESOLVED_CODE,
+            severity: 'INFO',
+            message: 'نتیجهٔ بازپرداخت سفارش دیجیتال با شاهد معتبر مشخص شد.',
+            recoversCode: DIGITAL_REFUND_REVIEW_REQUIRED_CODE,
+            recoversDedupeKey: refundReviewKey(refund.id),
+            correlationId: actor.correlationId,
+          },
+          tx,
+        );
+      }
+    },
+    onEscalated: async (scope, actor, attempt, _at, tx) => {
+      await audit.record(
+        scope,
+        actor,
+        {
+          action: 'digital_refund.review',
+          entityType: 'Refund',
+          entityId: attempt.refundId,
+          before: null,
+          after: { status: 'UNKNOWN', attemptNumber: attempt.n },
+          result: 'SUCCESS',
+        },
+        tx,
+      );
+      await opsLogWriter.record(
+        scope,
+        {
+          code: DIGITAL_REFUND_REVIEW_REQUIRED_CODE,
+          severity: 'WARN',
+          message: 'نتیجهٔ بازپرداخت سفارش دیجیتال هنوز مشخص نیست و به بررسی مجاز نیاز دارد.',
+          context: { refundId: attempt.refundId },
+          dedupeKey: refundReviewKey(attempt.refundId),
+          correlationId: actor.correlationId,
+        },
+        tx,
+      );
+    },
+    onDefinitiveFailure: async (scope, actor, attempt, _at, tx) => {
+      await audit.record(
+        scope,
+        actor,
+        {
+          action: 'digital_refund.fail',
+          entityType: 'Refund',
+          entityId: attempt.refundId,
+          before: { refundState: 'AWAITING_EXTERNAL' },
+          after: {
+            refundState: 'FAILED',
+            attemptNumber: attempt.n,
+            evidence: 'PROVEN_NOT_EXECUTED',
+          },
+          result: 'SUCCESS',
+        },
+        tx,
+      );
+      await opsLogWriter.record(
+        scope,
+        {
+          code: DIGITAL_REFUND_REVIEW_REQUIRED_CODE,
+          severity: 'WARN',
+          message: 'شکست بازپرداخت سفارش دیجیتال تأیید شد و پرونده به بررسی مجاز نیاز دارد.',
+          context: { refundId: attempt.refundId },
+          dedupeKey: refundReviewKey(attempt.refundId),
+          correlationId: actor.correlationId,
+        },
+        tx,
+      );
+    },
+  });
+  const digitalRefundOperator = new DigitalRefundOperatorService({
+    uow,
+    guard,
+    audit,
+    opsLog: opsLogWriter,
+    sessions,
+    clock,
+    scopeActivity: tenants,
+    ids,
+    repository: digitalRefundStore,
+    statusReader: new DrizzleDigitalRefundStatusReader(),
+    execution: digitalRefundExecution,
+    idempotency,
+  });
+  const manualStaging = new ManualStagingService({
+    uow,
+    guard,
+    audit,
+    opsLog: opsLogWriter,
+    sessions,
+    clock,
+    scopeActivity: tenants,
+    ids,
+    repository: new DrizzleManualStagingRepository(),
+    idempotency,
+  });
+  const digitalRefundReconciliationLoop = new DigitalRefundReconciliationLoop(
+    {
+      reconcileDue: async (scope, actor, refundId) => {
+        try {
+          return await digitalRefundExecution.reconcileDue(scope, actor, refundId);
+        } catch (error) {
+          await recordMutationDenial(
+            { guard, audit, opsLog: opsLogWriter },
+            scope,
+            actor,
+            'digital.reconcile',
+            { action: 'digital_refund.reconcile', entityType: 'Refund', entityId: refundId },
+            error,
+          );
+          throw error;
+        }
+      },
+    },
+    {
+      scope: tenantFanOut.pass(DIGITAL_REFUND_RECONCILIATION_JOB, {
+        budgetMs: DIGITAL_REFUND_RECONCILIATION_INTERVAL_MS,
+      }),
+      now: () => clock.now(),
+      correlationId: () => newCorrelationId(ids.uuid()),
+      findDue: (scope, at, limit) =>
+        uow.run(scope, (tx) => digitalRefundStore.findDue(scope, at, limit, tx)),
+      logger,
+    },
+  );
 
   /*
    * The cashback lane (WP8 P9): earned by the provisioner loop on delivery, reversed by
@@ -11246,6 +11481,9 @@ export function createContainer(
     tonPaysV2Customer,
     gatewayReceiptCaptures,
     gatewayPaymentLoop,
+    digitalRefundOperator,
+    manualStaging,
+    digitalRefundReconciliationLoop,
     fx: fxService,
     fxRefreshLoop,
     starsPayments,
@@ -11975,6 +12213,7 @@ export function createContainer(
       await directMessageFileSweeper.stop();
       await paymentExpiryLoop.stop();
       await gatewayPaymentLoop.stop();
+      await digitalRefundReconciliationLoop.stop();
       await serviceReminderLoop.stop();
       await nightlyReportLoop.stop();
       await supportSessionOutcomeLoop.stop();

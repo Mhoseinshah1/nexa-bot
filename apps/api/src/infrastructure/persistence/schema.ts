@@ -18,6 +18,7 @@ export * from './schema/payments.js';
 export * from './schema/refunds.js';
 export * from './schema/digital-products.js';
 export * from './schema/digital-fulfillment.js';
+export * from './schema/digital-manual-fulfillment.js';
 export * from './schema/digital-payments.js';
 export * from './schema/gateway-invoices.js';
 export * from './schema/gateways.js';

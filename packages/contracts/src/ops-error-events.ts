@@ -302,6 +302,9 @@ export const SERVICE_PANEL_ACCOUNT_FOUND_CODE = 'service.panel_account_found';
 export const RICKPANEL_RESTRICTION_LOCK_LOST_CODE = 'panel.rickpanel_restriction_lock_lost';
 
 /** The original per-service paid provisioning condition. */
+export const DIGITAL_REFUND_REVIEW_REQUIRED_CODE = 'digital_refund.review_required';
+export const DIGITAL_REFUND_REVIEW_RESOLVED_CODE = 'digital_refund.review_resolved';
+
 export const PROVISIONING_STALLED_CODE = 'provisioning.stalled';
 /** One usage-read condition per service, recovered by a fresh successful usage read. */
 export const USAGE_SYNC_FAILED_CODE = 'provisioning.usage_sync_failed';
@@ -671,6 +674,9 @@ export const OPS_ERROR_EVENTS: readonly OpsErrorEventDefinition[] = [
   failure(PROCESS_RESTART_STORM_CODE, 'JOBS', 'CONDITION'),
   recovery(PROCESS_RESTART_STORM_ENDED_CODE, 'JOBS', PROCESS_RESTART_STORM_CODE),
   failure(INTERNAL_UNHANDLED_CODE, 'SYSTEM', 'WINDOW'),
+
+  failure(DIGITAL_REFUND_REVIEW_REQUIRED_CODE, 'PAYMENTS', 'CONDITION'),
+  recovery(DIGITAL_REFUND_REVIEW_RESOLVED_CODE, 'PAYMENTS', DIGITAL_REFUND_REVIEW_REQUIRED_CODE),
 
   // --- Backups and recovery ---------------------------------------------------------------
   failure('backup.run_failed', 'BACKUPS', 'CONDITION'),

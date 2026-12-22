@@ -1488,8 +1488,10 @@ describe('tenant archive (Phase 6B PR-1) — export, verify, restore, as nexa_ap
 
     it('an archive from an OLDER head restores onto this head, migrated up in scratch', async () => {
       const expected = expectedMigrations(migrationsFolder());
-      const older = await sourceAt(olderName, olderTenant, expected.length - 2, migrationsFolder());
-      expect(older.manifest.migrations.count).toBe(expected.length - 2);
+      const tonPaysV2 = expected.findIndex(({ tag }) => tag === '0432_tonpays_v2');
+      expect(tonPaysV2).toBeGreaterThan(0);
+      const older = await sourceAt(olderName, olderTenant, tonPaysV2, migrationsFolder());
+      expect(older.manifest.migrations.count).toBe(tonPaysV2);
       const service = restoreService(targetEngine(), target.app);
       const dry = await service.restore({
         installationTenantId: SEED_IDS.tenantA,
