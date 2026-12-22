@@ -37,7 +37,10 @@ describe('the messages of one operational condition', () => {
         scope === tenantA
           ? owner
           : adminActorFor(
-              await createAdmin(ctx.container, tenantB, { username: 'owner-b', roleKeys: ['owner'] }),
+              await createAdmin(ctx.container, tenantB, {
+                username: 'owner-b',
+                roleKeys: ['owner'],
+              }),
             );
       await ctx.container.settingsService.set(scope, actor, {
         key: 'ops.notifications.telegram_chat_id',
@@ -198,6 +201,25 @@ describe('the messages of one operational condition', () => {
     expect(
       await sql(`SELECT 1 FROM notifications WHERE payload ->> '__held' = 'true'`),
     ).toHaveLength(1);
+  });
+
+  it('a CRITICAL alert is not held behind a backlog under the per-minute ceiling', async () => {
+    for (let i = 0; i < 60; i += 1) await fail('panel.unreachable', `panel-${String(i)}`);
+    await ctx.container.opsLog.record(tenantA, {
+      code: 'backup.synthetic_critical',
+      severity: 'CRITICAL',
+      message: 'synthetic',
+      dedupeKey: 'backup.synthetic_critical',
+    });
+    await tick();
+    expect(told()[0]).toBe('backup.synthetic_critical');
+    // And the backlog still moves in its own order behind it.
+    expect(
+      told()
+        .slice(1)
+        .every((code) => code === 'panel.unreachable'),
+    ).toBe(true);
+    expect(told().length).toBeGreaterThan(1);
   });
 
   it('prints the whole explanation, not its first 120 characters', async () => {
