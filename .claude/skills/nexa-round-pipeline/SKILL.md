@@ -54,10 +54,8 @@ background command blindly (3 min of empty output: `pgrep -af`).
 `pnpm test:integration <files>` trap); the **full integration suite runs on CI
 only**. A money PR keeps `pnpm verify` once at the end and its guard suites.
 
-Scope of a local integration run: only the test files the PR added or changed,
-plus the suites the selector names for the touched modules. Everything else is
-CI's job. A mutation check runs only for money, guard or policy code, and on a
-unit test whenever the rule can be reached from one.
+Scope of a local integration run and of a mutation check: `nexa-test-selection`
+§ Local integration scope.
 
 ## 2. Lead review
 

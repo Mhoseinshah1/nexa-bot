@@ -55,7 +55,7 @@ Skills load progressively: only each `description` is in context until a task
 matches it; the body and any `references/` file are read on demand. Keep
 descriptions specific and bodies short, and point at `docs/` rather than
 copying it. The scripts under `skills/*/scripts/` (`trace.sh`,
-`select-tests.sh`, `branch-check.sh`, `handoff-facts.sh`) are read-only helpers;
+`select-tests.sh`, `branch-check.sh`, `patch-check.sh`, `handoff-facts.sh`, `handoff-check.sh`) are read-only helpers;
 each has a `*.test.sh` beside it (run by hand — not part of `pnpm verify`).
 
 ### `scripts/claude/`
@@ -71,13 +71,17 @@ Repository-level helpers the skills call (outside `.claude/`):
   resume by themselves, `--hold`/`--release` raise a TTL'd priority marker
   instead of a pause, exit 75 after `--max-wait`; prints the test-summary digest.
 - **`module-map.sh`** — a module's services, tables it writes, contracts and
-  tests; also `--who-writes` and `--who-calls`.
+  tests; also `--who-writes`, `--who-calls` (text, all production code) and
+  `--big` (files over 800 lines, counted now).
+- **`refs.mjs`** — exact references to a symbol from the installed TypeScript
+  compiler; no index and no extra dependency.
+- **`doc-section.sh`** — a document's headings with sizes, or one section verbatim.
+- **`test-helpers.sh`** — runs every helper's self-test, one line each.
 - **`check-claude-md-moves.mjs`** — checks that every heading and bold span of the old
   `CLAUDE.md` still exists in the new one, `docs/project-status.md` or a skill.
 
-Tests: `bash scripts/claude/<name>.test.sh` for the shell scripts (`for t in scripts/claude/*.test.sh; do bash "$t"; done`) and
-`node --test scripts/claude/check-claude-md-moves.test.mjs`. Run by hand — not
-part of `pnpm verify`.
+Tests: `bash scripts/claude/test-helpers.sh` runs them all, the skills' own
+scripts included. Run by hand — not part of `pnpm verify`.
 
 ### `agents/`
 
@@ -92,7 +96,8 @@ Subagents in `.claude/agents/` are picked up automatically in cloud sessions.
 
 ## Plugins
 
-`enabledPlugins` declares two from the official Anthropic marketplace:
+`enabledPlugins` names two from the official Anthropic marketplace; only the
+first is set to `true` in `settings.json`:
 
 - **`security-guidance`** — reviews each change as it is written and fixes what
   it finds in the same session, with support for project-specific rules. This

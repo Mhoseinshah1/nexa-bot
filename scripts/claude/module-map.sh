@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # module-map.sh --all | <module> | --who-writes <table> | --who-calls <symbol>
-#               | --bot [<handler>] | -h
+#               | --bot [<handler>] | --big [<path-part>] | -h
 #
 # A compact map of apps/api/src/modules, built from grep/find/awk alone (no
 # LLM, no node), so "what does this module own" costs tens of lines, not a tree
@@ -19,6 +19,10 @@
 #            that is not a schema table (a Map.delete(key)) is dropped.
 # tests    = files under tests/ that import modules/<key>/..., or whose file
 #            name contains the module name as a whole -/./_-delimited word.
+#
+# --who-writes / --who-calls search all production code (surfaces, infrastructure, the
+#            composition root, web, contracts), not only modules/, and say what they cut.
+#            They are text searches: scripts/claude/refs.mjs gives exact references.
 #
 # --bot    = the Telegram surface since the R9 split: the router
 #            (surfaces/telegram/bot-runtime.ts) and every surfaces/telegram/runtime/
@@ -42,6 +46,7 @@ usage: module-map.sh --all
        module-map.sh --who-calls <symbol>
        module-map.sh --bot               (the Telegram router and runtime/ files)
        module-map.sh --bot <handler>     (where a bot handler is defined, who calls it)
+       module-map.sh --big [<path-part>] (files over 800 lines, live, largest first)
        module-map.sh -h
 env:   MODULE_MAP_ROOT  repository root (default: git toplevel)
 USAGE
@@ -50,13 +55,11 @@ USAGE
 if [[ $# -lt 1 ]]; then usage >&2; exit 2; fi
 case "$1" in -h|--help) usage; exit 0 ;; esac
 
-here="$(cd "$(dirname "$0")" && pwd)"
 root="${MODULE_MAP_ROOT:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
 cd "$root"
 mods=apps/api/src/modules
 schema=apps/api/src/infrastructure/persistence/schema.ts
 schema_dir=apps/api/src/infrastructure/persistence/schema
-trace="$here/../../.claude/skills/nexa-code-navigation/scripts/trace.sh"
 if [[ ! -d "$mods" ]]; then echo "module-map: no $mods under $root" >&2; exit 2; fi
 
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
@@ -170,33 +173,61 @@ one() {
   if (( total > TESTS_CAP )); then printf '  … %s more\n' "$((total - TESTS_CAP))"; fi
 }
 
-# Both wrappers narrow trace.sh's file list; they add no search of their own
-# beyond a match inside those files.
-trace_files() { # term -> source files under modules/ (not tests)
-  bash "$trace" "$1" 500 | grep -E "^$mods/" || true
+src_dirs() { # every place production code lives, not only modules/
+  local d
+  for d in apps/api/src apps/web/src apps/miniapp/src packages/contracts/src packages/i18n/src; do
+    [[ -d "$d" ]] && printf '%s\n' "$d"
+  done
 }
 
+# Writers of a table anywhere under apps/api/src: drizzle calls and raw SQL
+# (`UPDATE ${table}`, `INSERT INTO table`). The schema files define, they do not write.
 who_writes() {
   build_tables
-  local term="$1" ident
-  ident="$(awk -F'\t' -v t="$term" '$1 == t || $2 == t { print $1; exit }' "$tmp/tables")"
-  ident="${ident:-$term}"
-  local f hits=0
+  local term="$1" ident sql
+  read -r ident sql < <(awk -F'\t' -v t="$term" '$1 == t || $2 == t { print $1, $2; exit }' "$tmp/tables") || true
+  if [[ -z "${ident:-}" ]]; then echo "module-map: no table '$term' in the schema" >&2; exit 2; fi
+  local f flat hits=0
+  local orm="\\.(insert|update|delete)\\( *([A-Za-z_]+\\.)?${ident} *[,)]"
+  local raw="(insert +into|update|delete +from) +(only +)?(\\$\\{ *([A-Za-z_]+\\.)?${ident} *\\}|\"?${sql}\"?([^A-Za-z0-9_]|\$))"
   while IFS= read -r f; do
-    [[ -f "$f" ]] || continue
-    if [[ "$(tr '\n' ' ' <"$f" | grep -cE "\.(insert|update|delete)\( *([A-Za-z_]+\.)?${ident}[ ,)]" || true)" != 0 ]]; then
+    [[ "$f" == "$schema" || "$f" == "$schema_dir"/* ]] && continue
+    flat="$(tr '\n' ' ' <"$f")"
+    if grep -qE "$orm" <<<"$flat"; then
       printf '%s\n' "$f"; hits=$((hits + 1))
+    elif grep -qiE "$raw" <<<"$flat"; then
+      printf '%s  (raw SQL)\n' "$f"; hits=$((hits + 1))
     fi
-  done < <(trace_files "$ident")
-  (( hits > 0 )) || echo "no module writes '$term'" >&2
+  done < <(grep -rlwE --include='*.ts' "$ident|$sql" apps/api/src 2>/dev/null | sort)
+  (( hits > 0 )) || echo "no file under apps/api/src writes '$term'" >&2
 }
 
+CALLS_CAP=40
+CALLS_PER_FILE=5
+
+# Text search for `symbol(` in all production code, comments dropped. Every cut is counted:
+# a caller this leaves out must never look like a caller that does not exist.
 who_calls() {
-  local sym="$1" f
-  while IFS= read -r f; do
-    [[ -f "$f" ]] || continue
-    grep -nE "(^|[^A-Za-z0-9_])${sym}\(" "$f" | sed "s|^|$f:|" | sed -n '1,3p' || true
-  done < <(trace_files "$sym") | sed -n '1,40p'
+  local sym="$1" dirs all files total shown tests
+  if [[ ! "$sym" =~ ^[A-Za-z_$][A-Za-z0-9_$]*$ ]]; then usage >&2; exit 2; fi
+  mapfile -t dirs < <(src_dirs)
+  all="$(grep -rnE --include='*.ts' --include='*.tsx' "(^|[^A-Za-z0-9_\$])${sym//\$/\\$}(<[^()]*>)?\\(" "${dirs[@]}" 2>/dev/null \
+    | grep -vE '^[^:]+:[0-9]+: *(\*|//|/\*)' | sort -t: -k1,1 -k2,2n || true)"
+  tests="$(grep -rlE --include='*.ts' --include='*.tsx' "(^|[^A-Za-z0-9_\$])${sym//\$/\\$}\\(" tests 2>/dev/null | grep -c . || true)"
+  if [[ -z "$all" ]]; then
+    echo "no '$sym(' in production code; $tests test file(s) call it" >&2
+    return 0
+  fi
+  total="$(grep -c . <<<"$all")"
+  files="$(cut -d: -f1 <<<"$all" | sort -u | grep -c .)"
+  shown="$(awk -F: -v per="$CALLS_PER_FILE" -v cap="$CALLS_CAP" '++n[$1] <= per && ++k <= cap' <<<"$all")"
+  cut -c1-200 <<<"$shown"
+  printf '# %s line(s) in %s file(s), %s test file(s)' "$total" "$files" "$tests"
+  shown="$(grep -c . <<<"$shown")"
+  (( shown == total )) || printf '; %s not shown' "$((total - shown))"
+  # The same name on several classes is the case text cannot decide.
+  (( files <= 6 )) || printf '; common name: use scripts/claude/refs.mjs <Class>.%s' "$sym"
+  printf '\n'
 }
 
 tg=apps/api/src/surfaces/telegram
@@ -232,8 +263,22 @@ bot_handler() {
     | sed -n '1,12p' | cut -c1-160 | sed 's/^/  /' || true
 }
 
+# Files nobody reads whole (the 800-line rule), counted now instead of from a snapshot.
+big_files() {
+  local part="${1:-}" cap=40 list total
+  list="$(git ls-files -- apps packages tests scripts deploy docs 2>/dev/null \
+    | grep -vE '^docs/research/|/meta/[0-9]+_snapshot\.json$|\.(png|jpe?g|webp|gif|ico|woff2?|ttf|zip|gz)$' \
+    | awk -v p="$part" 'p == "" || index($0, p)' | tr '\n' '\0' | xargs -0 -r wc -l 2>/dev/null \
+    | awk '$2 != "total" && $1 > 800 { printf "%7d %s\n", $1, $2 }' | sort -k1,1nr -k2,2)"
+  [[ -n "$list" ]] || { echo "no file over 800 lines${part:+ under '$part'}"; return 0; }
+  total="$(grep -c . <<<"$list")"
+  sed -n "1,${cap}p" <<<"$list"
+  (( total <= cap )) || printf '# %s files over 800 lines, %s not shown (add a path part)\n' "$total" "$((total - cap))"
+}
+
 case "$1" in
   --all) all ;;
+  --big) big_files "${2:-}" ;;
   --bot) if [[ $# -ge 2 ]]; then bot_handler "$2"; else bot_map; fi ;;
   --who-writes) [[ $# -ge 2 && -n "$2" ]] || { usage >&2; exit 2; }; who_writes "$2" ;;
   --who-calls)  [[ $# -ge 2 && -n "$2" ]] || { usage >&2; exit 2; }; who_calls "$2" ;;

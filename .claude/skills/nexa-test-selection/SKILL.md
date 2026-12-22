@@ -20,7 +20,9 @@ bash .claude/skills/nexa-test-selection/scripts/select-tests.sh --files <path>..
 Prints commands, runs nothing: changed tests, one-hop importers, the whole
 project when a `tests/` helper changes, the change's guard suites. Blind beyond
 one hop and to `@nexa/contracts` consumers; typecheck and the full gate catch
-the rest. A bad `--base` is exit 2.
+the rest. It names each changed file that no test imports: for those, find the
+suite that drives the behaviour (`trace.sh <module>`, tests layers) or write one.
+A bad `--base` is exit 2.
 
 ## Step 2 — the three tiers
 
