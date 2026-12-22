@@ -1,15 +1,18 @@
 import { useState, type FormEvent } from 'react';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   STORED_PROVIDER_USERNAME_MAX_LENGTH,
   customerVpnAttachmentPreviewRequestSchema,
+  type CustomerVpnAttachResponse,
+  type CustomerVpnAttachmentPreviewRequest,
   type CustomerVpnAttachmentPreviewResponse,
   type ProviderAccountStatus,
 } from '@nexa/contracts';
-import { fetchPanels, previewCustomerVpnAttachment } from '../api/client';
+import { attachCustomerVpnService, fetchPanels, previewCustomerVpnAttachment } from '../api/client';
 import { formatNumber, formatTimestamp, splitBytes } from '../format';
 import { t, type WebKey } from '../i18n/web.fa';
 import { Banner, Button, ErrorRef, Field, Input, KV, Modal, Select, StateSwitch } from '../ui/kit';
+import { useSubmissionKey } from '../submission-key';
 import { allActiveProducts } from './customer-360-sections';
 import { messageFor } from './settings';
 
@@ -36,6 +39,14 @@ const outcomeLabels: Record<
   UNSUPPORTED: 'web.c360_vpn_attach_unsupported',
 };
 
+const attachLabels: Record<Exclude<CustomerVpnAttachResponse['outcome'], 'ATTACHED'>, WebKey> = {
+  NOT_FOUND: 'web.c360_vpn_attach_not_found',
+  UNAVAILABLE: 'web.c360_vpn_attach_refused',
+  UNSUPPORTED: 'web.c360_vpn_attach_unsupported',
+  CHANGED: 'web.c360_vpn_attach_changed',
+  INCOMPLETE: 'web.c360_vpn_attach_not_exact',
+};
+
 async function activeLookupPanels() {
   const panels: Awaited<ReturnType<typeof fetchPanels>>['panels'] = [];
   let cursor: string | undefined;
@@ -55,9 +66,11 @@ async function activeLookupPanels() {
 
 export function VpnAttachmentPreviewModal({
   customerId,
+  mayAttach = false,
   onClose,
 }: {
   readonly customerId: string;
+  readonly mayAttach?: boolean;
   readonly onClose: () => void;
 }) {
   const plans = useQuery({ queryKey: ['manual-order-products'], queryFn: allActiveProducts });
@@ -145,13 +158,112 @@ export function VpnAttachmentPreviewModal({
           {messageFor(preview.error)} <ErrorRef error={preview.error} />
         </Banner>
       )}
-      {preview.data?.outcome === 'FOUND' && <VpnPreviewResult result={preview.data} />}
+      {preview.data?.outcome === 'FOUND' && (
+        <>
+          <VpnPreviewResult result={preview.data} />
+          {mayAttach && preview.variables !== undefined && (
+            <VpnAttachStep
+              key={preview.data.observedAt}
+              customerId={customerId}
+              asked={preview.variables}
+              found={preview.data}
+            />
+          )}
+        </>
+      )}
       {preview.data !== undefined && preview.data.outcome !== 'FOUND' && (
         <Banner tone="warn" role="status">
           {t(outcomeLabels[preview.data.outcome])}
         </Banner>
       )}
     </Modal>
+  );
+}
+
+/**
+ * The confirmation. It sends back what is on the screen, and the server attaches only if the
+ * panel still says exactly that; every other answer wrote nothing.
+ */
+function VpnAttachStep({
+  customerId,
+  asked,
+  found,
+}: {
+  readonly customerId: string;
+  readonly asked: CustomerVpnAttachmentPreviewRequest;
+  readonly found: Found;
+}) {
+  const [reason, setReason] = useState('');
+  const submission = useSubmissionKey();
+  const client = useQueryClient();
+  const attach = useMutation({
+    mutationFn: (body: Parameters<typeof attachCustomerVpnService>[1]) =>
+      attachCustomerVpnService(customerId, body),
+    onSuccess: () => {
+      submission.settle();
+      void client.invalidateQueries();
+    },
+    onError: (error) => submission.settleOn(error),
+  });
+  if (
+    found.status === null ||
+    found.status === 'ON_HOLD' ||
+    !found.trafficKnown ||
+    !found.expiryKnown
+  ) {
+    return <Banner tone="warn">{t('web.c360_vpn_attach_not_exact')}</Banner>;
+  }
+  if (attach.data?.outcome === 'ATTACHED') {
+    return (
+      <Banner tone="ok" role="status">
+        <p>{t('web.c360_vpn_attach_done')}</p>
+        {!attach.data.hasLink && <p>{t('web.c360_vpn_attach_done_no_link')}</p>}
+        {attach.data.overCapacity && <p>{t('web.c360_vpn_attach_done_over_capacity')}</p>}
+      </Banner>
+    );
+  }
+  const command = {
+    ...asked,
+    confirmed: {
+      status: found.status,
+      totalBytes: found.totalBytes,
+      expiresAt: found.expiresAt,
+    },
+    reason: reason.trim(),
+  };
+  return (
+    <form
+      className="form-grid"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (attach.isPending || command.reason === '') return;
+        attach.mutate({ ...command, idempotencyKey: submission.current(command) });
+      }}
+    >
+      <Banner tone="info">{t('web.c360_vpn_attach_confirm_note')}</Banner>
+      <Field label={t('web.c360_reason_label')} htmlFor="vpn-attach-reason">
+        <Input
+          id="vpn-attach-reason"
+          value={reason}
+          required
+          disabled={attach.isPending}
+          onChange={(event) => setReason(event.target.value)}
+        />
+      </Field>
+      <Button type="submit" variant="primary" disabled={attach.isPending || command.reason === ''}>
+        {t('web.c360_vpn_attach_confirm')}
+      </Button>
+      {attach.isError && (
+        <Banner tone="danger">
+          {messageFor(attach.error)} <ErrorRef error={attach.error} />
+        </Banner>
+      )}
+      {attach.data !== undefined && (
+        <Banner tone="warn" role="status">
+          {t(attachLabels[attach.data.outcome])}
+        </Banner>
+      )}
+    </form>
   );
 }
 

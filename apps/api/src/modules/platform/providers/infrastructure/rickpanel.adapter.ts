@@ -614,8 +614,9 @@ export class RickpanelAdapter implements ProviderAdapter {
     target: ProviderServiceTarget,
     http: ProviderHttpClient,
     username: string,
+    options: { readonly withDelivery?: boolean } = {},
   ): Promise<ProviderLookupOutcome> {
-    return this.lookupByName(target, http, username, true);
+    return this.lookupByName(target, http, username, true, options.withDelivery === true);
   }
 
   private async lookupByName(
@@ -623,6 +624,7 @@ export class RickpanelAdapter implements ProviderAdapter {
     http: ProviderHttpClient,
     username: string,
     insistOnIdentity: boolean,
+    withDelivery = !insistOnIdentity,
   ): Promise<ProviderLookupOutcome> {
     const auth = await this.authenticate(target, http);
     if (!auth.ok) return auth;
@@ -646,7 +648,7 @@ export class RickpanelAdapter implements ProviderAdapter {
     if (!usage.ok) {
       return { ok: false, failure: 'MALFORMED_RESPONSE', status: null, detail: usage.detail };
     }
-    const url = insistOnIdentity ? null : subscriptionFrom(target.baseUrl, read.record);
+    const url = withDelivery ? subscriptionFrom(target.baseUrl, read.record) : null;
     const accountStatus = insistOnIdentity
       ? observedAccountStatus(read.record['status'])
       : undefined;

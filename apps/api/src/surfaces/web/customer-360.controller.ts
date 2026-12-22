@@ -23,6 +23,7 @@ import {
   type CustomerWorkspaceResponse,
   type CustomerTransferPreviewResponse,
   type CustomerTransferResultResponse,
+  type CustomerVpnAttachResponse,
   type CustomerVpnAttachmentPreviewResponse,
   type LedgerDirection,
   type LedgerReason,
@@ -270,6 +271,17 @@ export class Customer360Controller {
   ): Promise<CustomerVpnAttachmentPreviewResponse> {
     const { scope, actor } = await authenticateAdmin(this.container, request);
     return this.container.vpnAttachmentPreview.preview(scope, actor, id, body);
+  }
+
+  @Post('users/:id/services/attach')
+  @Header('Cache-Control', 'no-store')
+  async attachVpnService(
+    @Req() request: FastifyRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ): Promise<CustomerVpnAttachResponse> {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    return this.container.vpnAttachments.attach(scope, actor, id, body);
   }
 
   /**

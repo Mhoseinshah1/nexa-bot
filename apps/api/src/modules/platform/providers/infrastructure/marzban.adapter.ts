@@ -410,8 +410,9 @@ export class MarzbanAdapter implements ProviderAdapter {
     target: ProviderServiceTarget,
     http: ProviderHttpClient,
     username: string,
+    options: { readonly withDelivery?: boolean } = {},
   ): Promise<ProviderLookupOutcome> {
-    return this.lookupByName(target, http, username, true);
+    return this.lookupByName(target, http, username, true, options.withDelivery === true);
   }
 
   private async lookupByName(
@@ -419,6 +420,7 @@ export class MarzbanAdapter implements ProviderAdapter {
     http: ProviderHttpClient,
     username: string,
     insistOnIdentity: boolean,
+    withDelivery = !insistOnIdentity,
   ): Promise<ProviderLookupOutcome> {
     const auth = await this.authenticate(target, http);
     if (!auth.ok) return auth;
@@ -449,9 +451,9 @@ export class MarzbanAdapter implements ProviderAdapter {
         detail: usage.detail,
       };
     }
-    const url = insistOnIdentity
-      ? null
-      : absoluteSubscription(target.baseUrl, record['subscription_url']);
+    const url = withDelivery
+      ? absoluteSubscription(target.baseUrl, record['subscription_url'])
+      : null;
     const accountStatus = insistOnIdentity ? observedAccountStatus(record['status']) : undefined;
     return {
       ok: true,

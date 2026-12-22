@@ -195,6 +195,7 @@ export function UserDetailPage({
   mayTransfer = false,
   mayManualOrder = false,
   mayPreviewVpnAttachment = false,
+  mayAttachVpnService = false,
   mayEditServices = false,
   mayViewAudit = false,
   mayMessage = false,
@@ -259,6 +260,8 @@ export function UserDetailPage({
   /** `orders.manual.create` */
   mayManualOrder?: boolean;
   mayPreviewVpnAttachment?: boolean;
+  /** `services.grant`, beside the preview's four — attach the account the preview found. */
+  mayAttachVpnService?: boolean;
   /** `services.edit` — enable or disable all of the customer's configurations. */
   mayEditServices?: boolean;
   /** `audit.view` — the management timeline. */
@@ -693,6 +696,7 @@ export function UserDetailPage({
               <VpnAttachmentPreviewModal
                 key={id}
                 customerId={id}
+                mayAttach={mayAttachVpnService}
                 onClose={() => setVpnAttachmentOpen(false)}
               />
             )}

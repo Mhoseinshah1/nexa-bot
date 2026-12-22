@@ -71,6 +71,8 @@ export type ExistingPanelAccountRead =
       readonly outcome: 'FOUND';
       readonly usage: ProviderUsage;
       readonly status: ProviderAccountStatus | null;
+      /** The panel's own link, asked for only by the caller that stores it. A bearer secret. */
+      readonly subscriptionUrl?: string | null;
     }
   | { readonly outcome: 'NOT_FOUND' }
   | { readonly outcome: 'UNAVAILABLE' }
@@ -525,6 +527,7 @@ export class ServiceRefreshService {
     scope: TenantContext,
     panelId: string,
     username: string,
+    options: { readonly withDelivery?: boolean } = {},
   ): Promise<ExistingPanelAccountRead> {
     const view = await this.deps.panels.find(scope, panelId);
     const now = this.deps.clock.now();
@@ -550,7 +553,7 @@ export class ServiceRefreshService {
       baseUrl: prepared.baseUrl,
       activation: prepared.target.activation,
     });
-    const call = prepared.adapter.lookupExistingUser?.(prepared.target, http, username);
+    const call = prepared.adapter.lookupExistingUser?.(prepared.target, http, username, options);
     if (call === undefined) return { outcome: 'UNSUPPORTED' };
     const lookup = await withinDeadline(
       call,
@@ -559,7 +562,17 @@ export class ServiceRefreshService {
     if (lookup === DEADLINE_PASSED || !lookup.ok) return { outcome: 'UNAVAILABLE' };
     if (!lookup.found) return { outcome: 'NOT_FOUND' };
     if (lookup.usage === null) return { outcome: 'UNAVAILABLE' };
-    return { outcome: 'FOUND', usage: lookup.usage, status: lookup.accountStatus ?? null };
+    return {
+      outcome: 'FOUND',
+      usage: lookup.usage,
+      status: lookup.accountStatus ?? null,
+      ...(options.withDelivery === true
+        ? {
+            subscriptionUrl:
+              lookup.delivery.kind === 'SUBSCRIPTION_LINK' ? lookup.delivery.url : null,
+          }
+        : {}),
+    };
   }
 
   private async ownService(

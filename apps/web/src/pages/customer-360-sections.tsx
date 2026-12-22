@@ -898,6 +898,7 @@ const ACTION_LABELS: Readonly<Record<string, WebKey>> = {
   'customer.account_transfer': 'web.c360_action_transfer_out',
   'customer.account_transfer.received': 'web.c360_action_transfer_in',
   'customer.manual_order': 'web.c360_action_manual_order',
+  'service.attach': 'web.outbox_event_service_attached',
   'customer.services.suspend_all': 'web.c360_action_suspend_all',
   'customer.services.resume_all': 'web.c360_action_resume_all',
   'customer.registered': 'web.c360_action_registered',

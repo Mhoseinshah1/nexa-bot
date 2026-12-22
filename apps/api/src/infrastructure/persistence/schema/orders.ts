@@ -505,6 +505,16 @@ export const orders = pgTable(
           AND discount_code IS NULL)`,
     ),
     /**
+     * The row behind an attached VPN account: PAID at birth, free, code-less, this
+     * installation's own. No amount can surface in a total and it can never become REFUNDED.
+     */
+    check(
+      'orders_service_attachment_shape_check',
+      sql`origin <> 'SERVICE_ATTACHMENT' OR (purpose = 'NEW_SERVICE' AND state = 'PAID'
+          AND source = 'NEXA' AND subtotal_amount = 0 AND discount_amount = 0
+          AND total_amount = 0 AND discount_code IS NULL)`,
+    ),
+    /**
      * A Mirza invoice carried as history (owner decision 2026-10-17) is a Mirza row, with no
      * NEXA code, and ended (PAID, CANCELLED, EXPIRED or REFUNDED), so no lane ever settles,
      * expires or refunds it.

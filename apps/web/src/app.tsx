@@ -411,6 +411,7 @@ export function resolve(
           mayPreviewVpnAttachment={
             may('users.view') && may('services.edit') && may('catalog.view') && may('panels.view')
           }
+          mayAttachVpnService={may('services.grant')}
           mayEditServices={may('services.edit')}
           mayViewAudit={may('audit.view')}
           mayViewNotes={may('users.notes.view')}

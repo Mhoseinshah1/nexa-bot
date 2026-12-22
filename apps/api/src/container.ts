@@ -1013,6 +1013,8 @@ import {
   ServiceRefreshService,
   SERVICE_LIVE_CHECK_TIMEOUT_MS,
 } from './modules/commerce/provisioning/application/service-refresh.service.js';
+import { VpnAttachmentService } from './modules/commerce/provisioning/application/vpn-attachment.service.js';
+import { DrizzleVpnAttachmentStore } from './modules/commerce/provisioning/infrastructure/drizzle-vpn-attachment.store.js';
 import { VpnAttachmentPreviewService } from './modules/commerce/provisioning/application/vpn-attachment-preview.service.js';
 import { DrizzlePanelSettingRepository } from './modules/control/settings/infrastructure/drizzle-panel-settings.repository.js';
 import { systemContext } from '@nexa/contracts';
@@ -1629,6 +1631,8 @@ export interface Container {
   /** Customer 360 (§11.6): an operator's order for a customer, through the customer's path. */
   readonly manualOrders: ManualOrderService;
   readonly vpnAttachmentPreview: VpnAttachmentPreviewService;
+  /** Customer 360: attach an account that already exists on the panel. No money, no panel write. */
+  readonly vpnAttachments: VpnAttachmentService;
   /** Customer 360 (§11.4): suspend or resume all of one customer's configurations. */
   readonly customerServicesToggle: CustomerServicesToggleService;
   readonly products: ProductService;
@@ -11632,6 +11636,25 @@ export function createContainer(
         ),
       account: serviceRefresh,
       clock,
+    }),
+    vpnAttachments: new VpnAttachmentService({
+      store: new DrizzleVpnAttachmentStore(),
+      products: productRepository,
+      account: serviceRefresh,
+      capacity: panelCapacity,
+      reminders: serviceReminderSweep,
+      settings: settingsResolver,
+      secrets: serviceSecrets,
+      guard,
+      uow,
+      audit,
+      opsLog,
+      sessions,
+      scopeActivity: tenants,
+      outbox,
+      idempotency,
+      clock,
+      ids,
     }),
     customerServicesToggle: customerServicesToggleService,
     products: productService,
