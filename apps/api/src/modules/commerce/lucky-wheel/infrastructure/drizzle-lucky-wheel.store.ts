@@ -1,19 +1,17 @@
 import {
   and,
-  count,
   desc,
   eq,
   getTableColumns,
   gt,
-  isNotNull,
+  gte,
+  inArray,
   isNull,
   lt,
-  ne,
-  or,
   sql,
   sum,
 } from 'drizzle-orm';
-import type { TenantContext } from '@nexa/contracts';
+import type { Calendar, LuckyWheelPrize, TenantContext } from '@nexa/contracts';
 import type { Database } from '../../../../infrastructure/persistence/database.js';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
 import {
@@ -24,15 +22,19 @@ import {
   luckyWheelTestAwards,
   luckyWheelTestEffects,
   luckyWheelWaitReceipts,
+  tenants,
 } from '../../../../infrastructure/persistence/schema.js';
 import {
   requireTenantId,
   type TransactionScope,
 } from '../../../../infrastructure/persistence/unit-of-work.js';
+import { IntlTimePeriodResolver } from '../../../../infrastructure/time/report-calendar.js';
+import type { Held, WheelUsage } from '../domain/economics.js';
 import type {
   LiveWheelAward,
   TestWheelAward,
   WheelConfigRecord,
+  WheelPeriods,
   WheelStore,
   WheelWaitReceipt,
 } from '../application/ports.js';
@@ -42,6 +44,21 @@ const {
   prizeId: _prizeId,
   ...liveAwardColumns
 } = getTableColumns(luckyWheelAwards);
+/**
+ * What one award holds. A confirmed non-delivery gives it back; an award recorded over an exhausted
+ * quota never held anything, unless somebody then gave it by hand.
+ */
+const HOLDING = sql<'NONE' | 'RELEASED' | 'DELIVERED' | 'RESERVED'>`CASE
+  WHEN ${luckyWheelAwards.nonDeliveryConfirmed} THEN 'RELEASED'
+  WHEN ${luckyWheelAwards.status} = 'DELIVERED'
+    OR ${luckyWheelAwards.resolution} = 'DELIVERED_BY_HAND' THEN 'DELIVERED'
+  WHEN ${luckyWheelAwards.reason} = 'QUOTA_EXHAUSTED' THEN 'NONE'
+  ELSE 'RESERVED' END`;
+const WON_SOMETHING = sql`${luckyWheelAwards.prize}->>'kind' <> 'NONE'`;
+/** A wallet prize is worth its amount; anything else what the owner said, or nothing known. */
+const VALUE = sql`CASE WHEN ${luckyWheelAwards.prize}->>'kind' = 'WALLET'
+  THEN ${luckyWheelAwards.prize} ELSE ${luckyWheelAwards.prize}->'accountingValue' END`;
+
 const { tenantId: _testTenantId, ...testAwardColumns } = getTableColumns(luckyWheelTestAwards);
 
 @ScopeBound()
@@ -55,8 +72,24 @@ export class DrizzleLuckyWheelStore implements WheelStore {
       .where(eq(luckyWheelConfigs.tenantId, requireTenantId(scope)));
     const [row] = await (lock === undefined ? query : query.for(lock));
     if (row === undefined) return null;
-    const { tenantId: _tenantId, ...config } = row;
-    return config;
+    const {
+      tenantId: _tenantId,
+      budgetDailyMinor,
+      budgetMonthlyMinor,
+      budgetCurrency,
+      ...config
+    } = row;
+    return {
+      ...config,
+      budget:
+        budgetCurrency === null
+          ? null
+          : {
+              dailyMinor: budgetDailyMinor?.toString() ?? null,
+              monthlyMinor: budgetMonthlyMinor?.toString() ?? null,
+              currency: budgetCurrency,
+            },
+    };
   }
 
   async initializeConfig(scope: TenantContext, tx: TransactionScope) {
@@ -68,13 +101,19 @@ export class DrizzleLuckyWheelStore implements WheelStore {
 
   async saveConfig(
     scope: TenantContext,
-    config: WheelConfigRecord,
+    { budget, ...config }: WheelConfigRecord,
     expectedVersion: number,
     tx: TransactionScope,
   ) {
+    const minor = (value: string | null | undefined) => (value == null ? null : BigInt(value));
     const rows = await tx.tx
       .update(luckyWheelConfigs)
-      .set(config)
+      .set({
+        ...config,
+        budgetDailyMinor: minor(budget?.dailyMinor),
+        budgetMonthlyMinor: minor(budget?.monthlyMinor),
+        budgetCurrency: budget?.currency ?? null,
+      })
       .where(
         and(
           eq(luckyWheelConfigs.tenantId, requireTenantId(scope)),
@@ -211,19 +250,101 @@ export class DrizzleLuckyWheelStore implements WheelStore {
     return row !== undefined;
   }
 
-  async allocated(scope: TenantContext, prizeId: string, tx: TransactionScope) {
-    const [row] = await tx.tx
-      .select({ total: count() })
+  async periodsAt(scope: TenantContext, at: Date, tx?: TransactionScope): Promise<WheelPeriods> {
+    const tenantId = requireTenantId(scope);
+    const [row] = await (tx?.tx ?? this.db)
+      .select({ timezone: tenants.displayTimezone, calendar: tenants.calendar })
+      .from(tenants)
+      .where(eq(tenants.id, tenantId));
+    if (row === undefined) throw new Error(`tenant ${tenantId} not found`);
+    const presentation = { timezone: row.timezone, calendar: row.calendar as Calendar };
+    const resolver = new IntlTimePeriodResolver({ now: () => at });
+    const day = resolver.resolve('TODAY', presentation);
+    const month = resolver.resolve('THIS_MONTH', presentation);
+    return { dayStart: day.start, dayEnd: day.end, monthStart: month.start, monthEnd: month.end };
+  }
+
+  async usage(
+    scope: TenantContext,
+    { dayStart, dayEnd, monthStart, monthEnd }: WheelPeriods,
+    currency: string | null,
+    prizes: readonly LuckyWheelPrize[],
+    tx?: TransactionScope,
+  ): Promise<WheelUsage> {
+    const tenantId = requireTenantId(scope);
+    const db = tx?.tx ?? this.db;
+    const { createdAt } = luckyWheelAwards;
+    const inDay = sql`${createdAt} >= ${dayStart.toISOString()} AND ${createdAt} < ${dayEnd.toISOString()}`;
+    const inMonth = sql`${createdAt} >= ${monthStart.toISOString()} AND ${createdAt} < ${monthEnd.toISOString()}`;
+    const ids = prizes.filter(({ kind }) => kind !== 'NONE').map(({ id }) => id);
+    const counted =
+      ids.length === 0
+        ? []
+        : await db
+            .select({
+              prizeId: luckyWheelAwards.prizeId,
+              holding: HOLDING,
+              total: sql<number>`count(*)::int`,
+              today: sql<number>`(count(*) FILTER (WHERE ${inDay}))::int`,
+              month: sql<number>`(count(*) FILTER (WHERE ${inMonth}))::int`,
+            })
+            .from(luckyWheelAwards)
+            .where(
+              and(eq(luckyWheelAwards.tenantId, tenantId), inArray(luckyWheelAwards.prizeId, ids)),
+            )
+            .groupBy(luckyWheelAwards.prizeId, sql`2`);
+    // The money of the period is everybody's, so that a prize since removed still counts.
+    const amount = sql`(${VALUE}->>'amountMinor')::numeric`;
+    const valued = sql`${VALUE}->>'currency' = ${currency}`;
+    const money = await db
+      .select({
+        holding: HOLDING,
+        today: sql<string>`coalesce(sum(${amount}) FILTER (WHERE ${valued} AND ${inDay}), 0)::text`,
+        month: sql<string>`coalesce(sum(${amount}) FILTER (WHERE ${valued}), 0)::text`,
+        unvalued: sql<number>`(count(*) FILTER (WHERE (${valued}) IS NOT TRUE))::int`,
+      })
       .from(luckyWheelAwards)
       .where(
         and(
-          eq(luckyWheelAwards.tenantId, requireTenantId(scope)),
-          eq(luckyWheelAwards.prizeId, prizeId),
-          isNotNull(luckyWheelAwards.planSnapshot),
-          or(isNull(luckyWheelAwards.reason), ne(luckyWheelAwards.reason, 'QUOTA_EXHAUSTED')),
+          eq(luckyWheelAwards.tenantId, tenantId),
+          WON_SOMETHING,
+          gte(createdAt, monthStart),
+          lt(createdAt, monthEnd),
         ),
-      );
-    return row?.total ?? 0;
+      )
+      .groupBy(sql`1`);
+
+    const held = <Row extends { holding: string }, Amount>(
+      rows: readonly Row[],
+      read: (row: Row) => Amount,
+      nothing: Amount,
+    ): Held<Amount> => {
+      const of = (holding: string) => {
+        const row = rows.find((one) => one.holding === holding);
+        return row === undefined ? nothing : read(row);
+      };
+      return { reserved: of('RESERVED'), delivered: of('DELIVERED'), released: of('RELEASED') };
+    };
+    return {
+      prizes: new Map(
+        ids.map((id) => {
+          const own = counted.filter(({ prizeId }) => prizeId === id);
+          return [
+            id,
+            {
+              total: held(own, (row) => row.total, 0),
+              today: held(own, (row) => row.today, 0),
+              month: held(own, (row) => row.month, 0),
+            },
+          ];
+        }),
+      ),
+      today: held(money, (row) => BigInt(row.today), 0n),
+      month: held(money, (row) => BigInt(row.month), 0n),
+      unvaluedThisMonth: money
+        .filter(({ holding }) => holding === 'RESERVED' || holding === 'DELIVERED')
+        .reduce((sum, row) => sum + row.unvalued, 0),
+    };
   }
 
   async hasWalletDueOutside(scope: TenantContext, currency: string, tx: TransactionScope) {
@@ -265,6 +386,7 @@ export class DrizzleLuckyWheelStore implements WheelStore {
         reason: after.reason,
         checkedAt: after.checkedAt,
         resolution: after.resolution,
+        nonDeliveryConfirmed: after.nonDeliveryConfirmed,
         resolutionNote: after.resolutionNote,
         resolvedAt: after.resolvedAt,
         resolvedByAdminId: after.resolvedByAdminId,

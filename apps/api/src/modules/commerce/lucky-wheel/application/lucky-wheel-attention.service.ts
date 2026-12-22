@@ -9,6 +9,7 @@ import {
   type LuckyWheelAttentionItem,
   type LuckyWheelAttentionPage,
   type LuckyWheelAttentionResult,
+  type LuckyWheelResolution,
   type PermissionKey,
   type TenantContext,
 } from '@nexa/contracts';
@@ -22,9 +23,12 @@ import type { OperationalConditionReader } from '../../../platform/opslog/applic
 import { rememberOnce } from '../../../platform/idempotency/application/remember-once.js';
 import { hashRequest } from '../../../platform/idempotency/infrastructure/drizzle-idempotency-store.js';
 import type { ScopeActivityReader } from '../../../platform/system/application/record-ping.service.js';
-import { isPlanPrize } from '../domain/draw.js';
 import { reportAttention, type LuckyWheelService } from './lucky-wheel.service.js';
-import type { LiveWheelAward, WheelStore } from './ports.js';
+import {
+  WHEEL_ECONOMICS_LOCK,
+  type LuckyWheelEconomicsService,
+} from './lucky-wheel-economics.service.js';
+import type { LiveWheelAward, WheelFulfillment, WheelStore } from './ports.js';
 
 export const WHEEL_ATTENTION_VIEW: PermissionKey = 'services.view';
 /** Giving a customer something free: the same authority as a free grant on one service. */
@@ -43,6 +47,8 @@ interface AttentionDeps extends AuthorizedMutationDeps {
   readonly store: WheelStore;
   readonly wheel: Pick<LuckyWheelService, 'retryDelivery'>;
   readonly conditions: Pick<OperationalConditionReader, 'openConditions'>;
+  readonly economics: Pick<LuckyWheelEconomicsService, 'hasRoom'>;
+  readonly fulfillment: Pick<WheelFulfillment, 'releaseRefusal'>;
   readonly idempotency: IdempotencyStore;
   readonly outbox: Pick<OutboxWriter, 'write'>;
   readonly scopeActivity: ScopeActivityReader;
@@ -55,7 +61,7 @@ interface AttentionDeps extends AuthorizedMutationDeps {
  * the ordinary delivery, whose own guards make a second reward impossible: a wallet credit is one
  * ledger reference per award, a plan is one order whose id IS the award's, and a service component
  * is asked for again only when the panel definitively refused it. A resolution only records what a
- * person did. Stopping the wheel stops spins; it does not touch this queue.
+ * person did; closing one gives its quota and budget back only with a confirmed non-delivery. Stopping the wheel stops spins; it does not touch this queue.
  */
 export class LuckyWheelAttentionService {
   constructor(private readonly deps: AttentionDeps) {}
@@ -93,7 +99,10 @@ export class LuckyWheelAttentionService {
       'lucky_wheel.retry',
       retryLuckyWheelAwardRequestSchema.parse(request),
       async (current, tx) => {
-        if (current.reason === 'QUOTA_EXHAUSTED' && !(await this.hasRoom(scope, current, tx))) {
+        if (
+          current.reason === 'QUOTA_EXHAUSTED' &&
+          !(await this.deps.economics.hasRoom(scope, current, tx))
+        ) {
           return null;
         }
         return this.deps.wheel.retryDelivery(scope, current, tx);
@@ -107,7 +116,7 @@ export class LuckyWheelAttentionService {
     request: unknown,
   ): Promise<LuckyWheelAttentionResult> {
     const input = resolveLuckyWheelAwardRequestSchema.parse(request);
-    return this.mutate(scope, actor, 'lucky_wheel.resolve', input, async (current) => {
+    return this.mutate(scope, actor, 'lucky_wheel.resolve', input, async (current, tx) => {
       if (outcomeUnknown(current) && !input.panelChecked) {
         throw errors.validation(
           COMMERCE_ERROR_CODES.COMMERCE_REQUEST_INVALID,
@@ -115,8 +124,10 @@ export class LuckyWheelAttentionService {
           { reason: 'PANEL_NOT_CHECKED' },
         );
       }
+      if (input.nonDeliveryConfirmed) await this.assertReleasable(scope, current, input, tx);
       return {
         ...current,
+        nonDeliveryConfirmed: input.nonDeliveryConfirmed,
         resolution: input.resolution,
         resolutionNote: input.note,
         resolvedAt: this.now(),
@@ -130,17 +141,26 @@ export class LuckyWheelAttentionService {
   }
 
   /**
-   * The quota the owner has published NOW for this prize row, since raising it is how an exhausted
-   * one is put right. `allocated` leaves out the awards still waiting for room, this one included.
+   * Giving quota and budget back takes more than closing the follow-up: the operator states that
+   * nothing was given, and the records must agree and hold nothing that could still give it.
    */
-  private async hasRoom(scope: TenantContext, award: LiveWheelAward, tx: TransactionScope) {
-    if (!isPlanPrize(award.prize)) return true;
-    const published = (await this.deps.store.config(scope, tx, 'share'))?.published.find(
-      ({ id }) => id === award.prize.id,
-    );
-    const quota =
-      published !== undefined && isPlanPrize(published) ? published.quota : award.prize.quota;
-    return (await this.deps.store.allocated(scope, award.prize.id, tx)) < quota;
+  private async assertReleasable(
+    scope: TenantContext,
+    award: LiveWheelAward,
+    { resolution }: { readonly resolution: LuckyWheelResolution },
+    tx: TransactionScope,
+  ) {
+    const reason =
+      resolution !== 'CLOSED'
+        ? 'NOT_CLOSED'
+        : await this.deps.fulfillment.releaseRefusal(scope, award, tx);
+    if (reason !== null) {
+      throw errors.validation(
+        COMMERCE_ERROR_CODES.COMMERCE_REQUEST_INVALID,
+        'This reward was given, or may still be given, so its quota and budget stay taken.',
+        { reason },
+      );
+    }
   }
 
   private mutate(
@@ -176,10 +196,9 @@ export class LuckyWheelAttentionService {
         if (actor.id === null || !(await this.deps.scopeActivity.scopeIsActive(scope, tx))) {
           throw missing();
         }
-        // The spin takes the quota lock before it writes an award; so does this.
-        const seen = await store.liveAwardOf(scope, body.awardId, tx);
-        if (seen === null) throw missing();
-        if (isPlanPrize(seen.prize)) await store.lock(scope, `quota:${seen.prize.id}`, tx);
+        // The spin's own order: the table, then what may be promised, then the award.
+        await store.config(scope, tx, 'share');
+        await store.lock(scope, WHEEL_ECONOMICS_LOCK, tx);
         const before = await store.liveAwardOf(scope, body.awardId, tx, 'update');
         const completed = await idempotency.find<LuckyWheelAttentionResult>(
           scope,
@@ -217,7 +236,11 @@ export class LuckyWheelAttentionService {
                     reason: after.reason,
                     ...(after.resolution === null
                       ? {}
-                      : { resolution: after.resolution, note: after.resolutionNote }),
+                      : {
+                          resolution: after.resolution,
+                          nonDeliveryConfirmed: after.nonDeliveryConfirmed,
+                          note: after.resolutionNote,
+                        }),
                   },
             result: 'SUCCESS',
           },

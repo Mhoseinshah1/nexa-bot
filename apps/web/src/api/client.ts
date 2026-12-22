@@ -7057,6 +7057,9 @@ import {
   type PublishLuckyWheelRequest,
   type ResolveLuckyWheelAwardRequest,
   type RetryLuckyWheelAwardRequest,
+  luckyWheelEconomicsSchema,
+  luckyWheelTestResultSchema,
+  type TestLuckyWheelRequest,
   type UpdateLuckyWheelRequest,
 } from '@nexa/contracts';
 
@@ -7071,6 +7074,14 @@ export function saveLuckyWheel(command: UpdateLuckyWheelRequest) {
 export function fetchLuckyWheelAttention(cursor?: string) {
   const query = cursor === undefined ? '' : `?cursor=${encodeURIComponent(cursor)}`;
   return authedGet(`${LUCKY_WHEEL_ROUTES.attention}${query}`, luckyWheelAttentionPageSchema);
+}
+
+export function fetchLuckyWheelEconomics() {
+  return authedGet(LUCKY_WHEEL_ROUTES.economics, luckyWheelEconomicsSchema);
+}
+
+export function testLuckyWheel(command: TestLuckyWheelRequest) {
+  return post(LUCKY_WHEEL_ROUTES.test, command, luckyWheelTestResultSchema);
 }
 
 export function retryLuckyWheelAward(command: RetryLuckyWheelAwardRequest) {

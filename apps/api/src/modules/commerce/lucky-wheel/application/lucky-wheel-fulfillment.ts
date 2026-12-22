@@ -176,6 +176,28 @@ export class LuckyWheelFulfillment implements WheelFulfillment {
     };
   }
 
+  async releaseRefusal(scope: TenantContext, award: LiveWheelAward, tx: TransactionScope) {
+    if (award.status === 'DELIVERED') return 'PART_DELIVERED';
+    if (isServicePrize(award.prize)) {
+      for (const id of award.operationIds) {
+        const operation = await this.deps.operations.findById(scope, id, tx);
+        if (operation === null) return 'STILL_OPEN';
+        if (operation.state === 'SUCCEEDED') return 'PART_DELIVERED';
+        if (!operationHasEnded(operation)) return 'STILL_OPEN';
+      }
+      return null;
+    }
+    const orderId = award.id as OrderId;
+    const order = await this.deps.orders.findById(scope, orderId, tx);
+    if (order === null || order.state === 'REFUNDED') return null;
+    const service = await this.deps.services.findByOrderId(scope, orderId, tx);
+    // A service that was never confirmed can still be found on the panel and handed over later.
+    if (service === null || service.state === 'TERMINATED') {
+      return service?.subscriptionUrl == null ? null : 'PART_DELIVERED';
+    }
+    return service.subscriptionUrl == null ? 'STILL_OPEN' : 'PART_DELIVERED';
+  }
+
   async eligibleServices(
     scope: TenantContext,
     customerId: UserId,

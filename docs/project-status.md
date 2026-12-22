@@ -89,6 +89,15 @@ Authentication and authorization are real. Every new write path takes a
 `ScopeContext` and an `ActorContext` and checks a permission through the guard —
 never by inspecting an actor's type, and never by not drawing a button.
 
+**What the lucky wheel may promise** (owner, 2026-12-22, W04 and W05). A won award is its own
+reservation: from the spin on it holds its prize's quota and its value, in the shop's day and month
+of the spin. It is spent when delivered or settled by hand, and given back only by an operator's
+confirmed non-delivery that the records do not contradict; closing the follow-up releases nothing.
+When any prize that could be drawn has no room, the wheel answers "paused" before the draw: no
+award, no cooldown, odds unchanged. Budgets, quotas and accounting values are the owner's, empty by
+default, and an unstated value is shown as unknown, never as zero. The test card in the Web Admin
+tries one published prize and one outcome without reading or writing anything real.
+
 **Step-up before a sensitive write** (owner, 2026-12-22, W16). The acting administrator proves
 who they are before: a payment route's key, webhook secret, verify key or bridge address; a
 manual wallet adjustment, and a mass wallet credit; creating an administrator, changing their

@@ -7,12 +7,14 @@ import {
   updateLuckyWheelRequestSchema,
   type ActorContext,
   type IdempotencyStore,
+  type LuckyWheelBudget,
   type LuckyWheelConfig,
   type LuckyWheelPrize,
   type SalesCurrencyCode,
   type TenantContext,
 } from '@nexa/contracts';
 import { isPlanPrize, participatingPrizes, validPrizeTable } from '../domain/draw.js';
+import { prizeValue } from '../domain/economics.js';
 import {
   runAuthorizedMutation,
   type AuthorizedMutationDeps,
@@ -38,6 +40,7 @@ export const DEFAULT_WHEEL: WheelConfigRecord = {
   publishedVersion: null,
   publishedPlans: {},
   animationMs: LUCKY_WHEEL_ANIMATION_MS_DEFAULT,
+  budget: null,
 };
 
 function project(row: WheelConfigRecord): LuckyWheelConfig {
@@ -63,14 +66,24 @@ export class LuckyWheelAdminService {
   }
 
   update(scope: TenantContext, actor: ActorContext, input: unknown) {
-    const { idempotencyKey, version, animationMs, ...draft } =
-      updateLuckyWheelRequestSchema.parse(input);
+    const {
+      idempotencyKey,
+      version,
+      animationMs,
+      budget: requested,
+      ...draft
+    } = updateLuckyWheelRequestSchema.parse(input);
     return this.mutate(
       scope,
       actor,
       version,
       idempotencyKey,
-      hashRequest({ version, ...draft, ...(animationMs === undefined ? {} : { animationMs }) }),
+      hashRequest({
+        version,
+        ...draft,
+        ...(animationMs === undefined ? {} : { animationMs }),
+        ...(requested === undefined ? {} : { budget: requested }),
+      }),
       false,
       async (before, tx) => {
         if (draft.enabled && before.publishedVersion === null) {
@@ -79,10 +92,14 @@ export class LuckyWheelAdminService {
             'Publish a prize table before enabling the wheel.',
           );
         }
-        if (draft.enabled) await this.checkWalletCurrency(scope, before.published, tx);
+        const budget = requested === undefined ? before.budget : requested;
+        if (draft.enabled || requested !== undefined) {
+          await this.checkMoney(scope, before.published, budget, tx);
+        }
         return {
           ...before,
           ...draft,
+          budget,
           animationMs: animationMs ?? before.animationMs,
           version: before.version + 1,
         };
@@ -107,7 +124,7 @@ export class LuckyWheelAdminService {
             'Published prize chances must sum to 100.00%, with a positive chance for each participating row.',
           );
         }
-        await this.checkWalletCurrency(scope, published, tx);
+        await this.checkMoney(scope, published, before.budget, tx);
         const publishedPlans: WheelConfigRecord['publishedPlans'] = {};
         for (const prize of published) {
           if (!isPlanPrize(prize)) continue;
@@ -133,9 +150,14 @@ export class LuckyWheelAdminService {
     );
   }
 
-  private async checkWalletCurrency(
+  /**
+   * One currency for the shop, its wallet prizes and the wheel's budget; and, once there is a
+   * budget, a value for every prize, because what costs an unknown amount cannot be held to one.
+   */
+  private async checkMoney(
     scope: TenantContext,
     prizes: readonly LuckyWheelPrize[],
+    budget: LuckyWheelBudget | null,
     tx: TransactionScope,
   ) {
     const salesCurrency = await this.deps.settings.valueOf<SalesCurrencyCode>(
@@ -151,6 +173,22 @@ export class LuckyWheelAdminService {
         CONTROL_ERROR_CODES.INVALID_VALUE,
         'Wallet prize currency must match the store currency.',
         { prizeId: incompatible.id },
+      );
+    }
+    if (budget === null) return;
+    if (budget.currency !== salesCurrency) {
+      throw errors.validation(
+        CONTROL_ERROR_CODES.INVALID_VALUE,
+        'The wheel budget must be in the store currency.',
+        { reason: 'BUDGET_CURRENCY' },
+      );
+    }
+    const unvalued = prizes.find((prize) => prizeValue(prize, budget.currency) === null);
+    if (unvalued !== undefined) {
+      throw errors.validation(
+        CONTROL_ERROR_CODES.INVALID_VALUE,
+        'With a budget set, every prize needs an accounting value in the store currency.',
+        { prizeId: unvalued.id, reason: 'VALUE_MISSING' },
       );
     }
   }

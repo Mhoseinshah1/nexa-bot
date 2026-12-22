@@ -26,7 +26,7 @@ export function isWheelTestService(id: string | null): id is string {
 }
 
 export async function recordTestDelivery(
-  store: WheelStore,
+  store: Pick<WheelStore, 'addTestEffect'>,
   scope: TenantContext,
   award: TestWheelAward,
   now: Date,

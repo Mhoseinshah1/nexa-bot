@@ -1503,6 +1503,7 @@ describe('profile metadata, normalised before it is ever stored', () => {
       'bot.wheel.odds_quota',
       'bot.wheel.other_service_button',
       'bot.wheel.page',
+      'bot.wheel.paused',
       'bot.wheel.plan_details',
       'bot.wheel.points',
       'bot.wheel.points_won',

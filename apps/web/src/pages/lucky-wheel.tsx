@@ -5,6 +5,7 @@ import {
   LUCKY_WHEEL_MAX_PRIZES,
   LUCKY_WHEEL_PRIZE_KINDS,
   type LuckyWheelConfig,
+  type LuckyWheelEconomics as LuckyWheelEconomicsReport,
   type LuckyWheelPrize,
   type LuckyWheelPrizeKind,
 } from '@nexa/contracts';
@@ -41,6 +42,8 @@ import {
 import { ProductLink } from '../ui/record-ref';
 import { useUnsavedChanges } from '../ui/unsaved';
 import { LuckyWheelAttention } from './lucky-wheel-attention';
+import { ECONOMICS_KEY, LuckyWheelEconomics } from './lucky-wheel-economics';
+import { LuckyWheelTry } from './lucky-wheel-try';
 import { LuckyWheelMedia } from './lucky-wheel-media';
 import { LuckyWheelPrizeEditor, WHEEL_PRIZE_LABELS } from './lucky-wheel-prize';
 
@@ -78,7 +81,7 @@ export function LuckyWheelPage({
 type Draft = Pick<LuckyWheelConfig, 'draft' | 'disabledKinds'> & { baseVersion: number };
 type Controls = Pick<
   LuckyWheelConfig,
-  'enabled' | 'audience' | 'showPrizePreview' | 'showPoints' | 'animationMs'
+  'enabled' | 'audience' | 'showPrizePreview' | 'showPoints' | 'animationMs' | 'budget'
 >;
 const CONFIRM_QUESTIONS = {
   enable: 'web.lucky_wheel_confirm_start',
@@ -172,6 +175,7 @@ function WheelSettings({
       onSaved(result);
       notify({ tone: 'ok', message: t(success) });
       await client.invalidateQueries({ queryKey: QUERY_KEY });
+      await client.invalidateQueries({ queryKey: ECONOMICS_KEY });
     } catch (error) {
       key.settleOn(error, {
         onConflict: () => void client.invalidateQueries({ queryKey: QUERY_KEY }),
@@ -304,6 +308,13 @@ function WheelSettings({
         </Banner>
       </Card>
 
+      <LuckyWheelEconomics
+        config={config}
+        mayEdit={mayEdit}
+        busy={busy}
+        onSave={(budget) => void updateControls({ budget })}
+      />
+
       <LuckyWheelMedia
         animationMs={config.animationMs}
         mayEdit={mayEdit}
@@ -407,9 +418,13 @@ function WheelSettings({
         )}
         <PrizeTable rows={config.published} mode="published" mayViewProducts={mayViewProducts} />
       </Card>
+      {mayEdit && config.publishedVersion !== null && (
+        <LuckyWheelTry prizes={config.published} version={config.publishedVersion} />
+      )}
       {editing !== null && (
         <LuckyWheelPrizeEditor
           row={editing === 'new' ? null : editing}
+          currency={client.getQueryData<LuckyWheelEconomicsReport>(ECONOMICS_KEY)?.currency}
           mayViewProducts={mayViewProducts}
           onClose={() => setEditing(null)}
           onSave={(prize) => {

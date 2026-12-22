@@ -1,7 +1,8 @@
 import { Body, Controller, Get, HttpCode, Inject, Post, Put, Query, Req } from '@nestjs/common';
 import type { FastifyRequest } from 'fastify';
-import { API_PREFIX, LUCKY_WHEEL_ROUTES } from '@nexa/contracts';
+import { API_PREFIX, LUCKY_WHEEL_ROUTES, type LuckyWheelTestResult } from '@nexa/contracts';
 import { CONTAINER, type Container } from '../../container.js';
+import { testedCustomerText } from '../telegram/runtime/lucky-wheel-test-text.js';
 import { authenticateAdmin } from './authenticated-request.js';
 import { singleValued } from './query.js';
 
@@ -25,6 +26,22 @@ export class LuckyWheelController {
   async publish(@Req() request: FastifyRequest, @Body() body: unknown) {
     const { scope, actor } = await authenticateAdmin(this.container, request);
     return this.container.luckyWheelAdmin.publish(scope, actor, body);
+  }
+
+  @Get(LUCKY_WHEEL_ROUTES.economics)
+  async economics(@Req() request: FastifyRequest) {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    return this.container.luckyWheelEconomics.report(scope, actor);
+  }
+
+  @Post(LUCKY_WHEEL_ROUTES.test)
+  @HttpCode(200)
+  async test(@Req() request: FastifyRequest, @Body() body: unknown): Promise<LuckyWheelTestResult> {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    const { award, ...result } = await this.container.luckyWheelTest.run(scope, actor, body);
+    const copy = this.container.luckyWheelCopy(scope);
+    const customerText = await testedCustomerText(copy, award, this.container.clock.now());
+    return { ...result, customerText };
   }
 
   @Get(LUCKY_WHEEL_ROUTES.attention)

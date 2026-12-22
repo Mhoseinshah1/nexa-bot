@@ -12,6 +12,7 @@ import {
 } from '../../../modules/commerce/messaging/application/inline-buttons.js';
 import type { CustomerButton } from '../../../modules/commerce/messaging/application/ports.js';
 import { isPlanPrize } from '../../../modules/commerce/lucky-wheel/domain/draw.js';
+import { hasLimits } from '../../../modules/commerce/lucky-wheel/domain/economics.js';
 import { WHEEL_PAGE_SIZE } from '../../../modules/commerce/lucky-wheel/application/lucky-wheel.service.js';
 import type {
   WheelAward,
@@ -152,6 +153,8 @@ export interface MenuFacts {
   readonly canTest: boolean;
   readonly availableInMs: number;
   readonly points: string | null;
+  /** A prize of the table cannot be given just now, so the wheel takes no spin. */
+  readonly paused: boolean;
 }
 
 /** The wheel's own page, or one page of its odds. */
@@ -159,12 +162,12 @@ export async function menuScreen(
   copy: WheelCopy,
   config: WheelConfigRecord,
   action: Extract<WheelAction, { action: 'MENU' }>,
-  { canTest, availableInMs, points }: MenuFacts,
+  { canTest, availableInMs, points, paused }: MenuFacts,
 ): Promise<WheelReply> {
   const { test } = action;
   const version = config.publishedVersion;
   const pages = version === null ? [] : await oddsPages(copy, config);
-  const maySpin = version !== null && (test || config.enabled) && availableInMs === 0;
+  const maySpin = version !== null && (test || config.enabled) && availableInMs === 0 && !paused;
   const keys = keyboard();
   const spin = () => {
     if (maySpin) keys.add('wheel.spin', { test, action: 'SPIN', version, token: randomUUID() });
@@ -181,7 +184,7 @@ export async function menuScreen(
       'bot.wheel.odds',
       {
         rows: pages[page] ?? '',
-        ...(config.published.some(isPlanPrize)
+        ...(config.budget !== null || config.published.some(hasLimits)
           ? { note: await copy.render('bot.wheel.odds_quota') }
           : {}),
         ...(pages.length === 1
@@ -220,7 +223,7 @@ export async function menuScreen(
               hours: num.format(Math.floor(minutes / 60)),
               minutes: num.format(minutes % 60),
             })
-          : await copy.render('bot.wheel.ready');
+          : await copy.render(paused ? 'bot.wheel.paused' : 'bot.wheel.ready');
   return screen(
     test ? 'bot.wheel.test_menu' : 'bot.wheel.menu',
     {
