@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { asId } from '@nexa/contracts';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { DIGITAL_CHECKOUT_REVIEW_AFTER_MS } from '../../apps/api/src/modules/commerce/payments/application/digital-stars-lifecycle';
@@ -180,7 +181,10 @@ describe('the end of an unpaid digital Stars order', () => {
       outcome: 'LATE_COMPLETION',
     });
     expect(
-      await container.gatewayPayments.settleRecorded(owner.scope, checkout.confirmed.paymentId),
+      await container.gatewayPayments.settleRecorded(
+        owner.scope,
+        asId<'PaymentId'>(checkout.confirmed.paymentId),
+      ),
     ).toBe('LATE');
     expect(
       await checkout.count(sql`
