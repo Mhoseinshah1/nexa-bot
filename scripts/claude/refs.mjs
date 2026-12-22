@@ -16,8 +16,8 @@
 // Use module-map.sh --who-calls first (instant, text); use this when the name is common,
 // when a caller goes through a port or a `Pick<...>`, or before changing a signature.
 //
-// How it stays affordable: a reference has to contain the name, so `git grep -lw` picks the
-// files to load and the compiler follows only their imports.
+// How it stays affordable: `git grep -lw` picks files mentioning the name or its named
+// import/export aliases. TypeScript resolves which of those mentions refer to the symbol.
 //
 // Limits: TypeScript only (no SQL, templates or strings), apps/miniapp and apps/web are
 // searched for shared-package symbols, and a call made by a computed name is invisible.
@@ -55,16 +55,11 @@ export function parseArgs(argv) {
   return opts;
 }
 
-/** Tracked and untracked source files that contain any of the names as a whole word. */
-function candidateFiles(root, names, tests) {
-  // Source globs only: apps/api/drizzle/meta alone is hundreds of megabytes of JSON.
-  const globs = ['apps', 'packages', ...(tests ? ['tests'] : [])].flatMap((d) =>
-    ['ts', 'tsx', 'mts'].map((x) => `:(glob)${d}/**/*.${x}`),
-  );
+function filesMentioning(root, globs, names) {
   const patterns = names.flatMap((n) => ['-e', n]);
   let out = '';
   try {
-    out = execFileSync('git', ['grep', '-lwF', '--untracked', ...patterns, '--', ...globs], {
+    out = execFileSync('git', ['grep', '-zlwF', '--untracked', ...patterns, '--', ...globs], {
       cwd: root,
       encoding: 'utf8',
       maxBuffer: 1 << 26,
@@ -73,9 +68,52 @@ function candidateFiles(root, names, tests) {
     if (error.status !== 1) throw error; // 1 = no match
   }
   return out
-    .split('\n')
+    .split('\0')
     .filter((f) => f !== '' && !f.endsWith('.d.ts'))
     .map((f) => path.join(root, f));
+}
+
+function recordAliases(ts, file, aliases) {
+  const text = ts.sys.readFile(file);
+  if (text === undefined) return;
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest);
+  for (const statement of source.statements) {
+    let clause;
+    if (ts.isImportDeclaration(statement)) clause = statement.importClause?.namedBindings;
+    if (ts.isExportDeclaration(statement)) clause = statement.exportClause;
+    if (!clause || (!ts.isNamedImports(clause) && !ts.isNamedExports(clause))) continue;
+    for (const { propertyName, name } of clause.elements) {
+      if (!propertyName || propertyName.text === name.text) continue;
+      if (!aliases.has(propertyName.text)) aliases.set(propertyName.text, new Set());
+      aliases.get(propertyName.text).add(name.text);
+    }
+  }
+}
+
+/** Include alias-only consumers across named re-export chains. */
+function candidateFiles(ts, root, names, tests) {
+  const globs = ['apps', 'packages', ...(tests ? ['tests'] : [])].flatMap((d) =>
+    ['ts', 'tsx', 'mts'].map((x) => `:(glob)${d}/**/*.${x}`),
+  );
+  const files = new Set();
+  const aliases = new Map();
+  const known = new Set(names);
+  const searched = new Set();
+  let pending = [...known];
+  while (pending.length > 0) {
+    for (const file of filesMentioning(root, globs, pending)) {
+      if (files.has(file)) continue;
+      files.add(file);
+      recordAliases(ts, file, aliases);
+    }
+    for (const name of pending) searched.add(name);
+    // A previously read file can contain the next link in a chain.
+    for (const name of known) {
+      for (const alias of aliases.get(name) ?? []) known.add(alias);
+    }
+    pending = [...known].filter((name) => !searched.has(name));
+  }
+  return [...files];
 }
 
 export function createService(ts, root, files) {
@@ -318,7 +356,7 @@ function main() {
     fail(2, 'refs: typescript is not installed here (pnpm install --frozen-lockfile)');
   }
   const words = opts.names.map((n) => n.split('.').pop());
-  const files = candidateFiles(root, words, opts.tests);
+  const files = candidateFiles(ts, root, words, opts.tests);
   const service = createService(ts, root, files);
   let code = 0;
   const all = [];

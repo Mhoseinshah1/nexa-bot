@@ -27,7 +27,7 @@ if ! git cat-file -e "$sha^{commit}" 2>/dev/null; then
 fi
 
 # Backticked repository paths, with or without :line.
-mapfile -t paths < <(grep -oE '`[A-Za-z0-9_.][A-Za-z0-9_./-]*/[A-Za-z0-9_./-]+(:[0-9]+(-[0-9]+)?)?`' <<<"$text" \
+mapfile -t paths < <(grep -oE '`[A-Za-z0-9_.][A-Za-z0-9_./-]*(:[0-9]+(-[0-9]+)?)?`' <<<"$text" \
   | tr -d '`' | sed -E 's/:[0-9]+(-[0-9]+)?$//' | sort -u)
 same=0 moved=0 unknown=0
 for p in "${paths[@]}"; do
@@ -40,8 +40,9 @@ for p in "${paths[@]}"; do
       hunks="$(git diff -U0 "$sha" -- "$p" | sed -nE 's/^@@ -([0-9]+)(,[0-9]+)? \+.*/\1/p' | sed -n '1,8p' | paste -sd, -)"
       echo "CHANGED  $p  (old lines ${hunks:-?})"; moved=$((moved + 1))
     fi
-  else
-    unknown=$((unknown + 1)) # a branch name, a URL part, or a file created later
+  elif [[ "$p" == */* || "$p" == *.* ]]; then
+    # Keep path-like misses while ignoring bare words and the handoff commit ID.
+    unknown=$((unknown + 1))
   fi
 done
 echo "since $sha: $same unchanged, $moved changed or gone, $unknown not a file at that commit"

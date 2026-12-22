@@ -20,6 +20,13 @@ const FILES = {
   'packages/contracts/src/index.ts': 'export interface Sender { send(to: string): void }\n',
   [`${M}/a/domain/pick.ts`]:
     'export function choose(n: number): number {\n  return n;\n}\nexport const twice = [1].map(choose);\n',
+  [`${M}/a/domain/review.ts`]:
+    'function validateChange(n: number): number { return n; }\nexport { validateChange as reviewChange };\n',
+  [`${M}/a/domain/index.ts`]: "export { reviewChange as approveChange } from './review.js';\n",
+  'apps/web/src/alias-consumer.ts':
+    "import { approveChange as approve } from '../../api/src/modules/a/domain/index.js';\napprove(1);\n",
+  'apps/web/src/unrelated.ts':
+    'function approveChange(n: number) { return n; }\napproveChange(1);\n',
   [`${M}/a/application/ports.ts`]: 'export interface Store {\n  save(id: string): void;\n}\n',
   [`${M}/a/infrastructure/sql.store.ts`]:
     "import type { Store } from '../application/ports.js';\nexport class SqlStore implements Store {\n  save(id: string): void {\n    void id;\n  }\n}\n",
@@ -58,6 +65,14 @@ test('a function: calls and uses by reference, no imports, no definition', () =>
 
 test('--tests adds the test files', () => {
   assert.match(run('choose', '--tests').out, /tests\/unit\/a\.test\.ts:2/);
+});
+
+test('consumers of chained named aliases are found without matching unrelated symbols', () => {
+  const r = run('validateChange');
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /^validateChange: 1 references\n/);
+  assert.match(r.out, /apps\/web\/src\/alias-consumer\.ts:2/);
+  assert.doesNotMatch(r.out, /unrelated\.ts|domain\/index\.ts/);
 });
 
 test('an implementation is found through its port, and not confused with a namesake', () => {
