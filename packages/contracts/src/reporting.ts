@@ -86,6 +86,7 @@ export function orderPurposeIsSale(purpose: OrderPurpose): boolean {
     case 'RENEW':
     case 'ADD_TRAFFIC':
     case 'ADD_TIME':
+    case 'ADD_TRAFFIC_TIME':
     case 'CUSTOM_SERVICE':
     case 'ADD_DEVICES':
     case 'CHANGE_LOCATION':
@@ -251,6 +252,7 @@ export const REPORT_COMMERCIAL_OPERATION_TYPES = [
   'RENEW',
   'ADD_TRAFFIC',
   'ADD_TIME',
+  'ADD_TRAFFIC_TIME',
   'ADD_DEVICES',
   'CHANGE_LOCATION',
 ] as const;

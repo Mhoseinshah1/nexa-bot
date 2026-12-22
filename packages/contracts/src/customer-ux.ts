@@ -58,6 +58,15 @@ export const CUSTOMER_CAPTURE_PURPOSES = [
   /** WP-A7: a reply to one of the customer's tickets. `subject_id` names the TICKET. */
   'TICKET_REPLY',
   /**
+   * W01, W02: how much extra traffic (GB) or time (days) a customer types for one service.
+   * `subject_id` names the SERVICE. The two `BOTH` windows are the steps of one purchase of
+   * both; the second carries the traffic the first one read.
+   */
+  'SERVICE_ADDON_TRAFFIC',
+  'SERVICE_ADDON_TIME',
+  'SERVICE_ADDON_BOTH_TRAFFIC',
+  'SERVICE_ADDON_BOTH_TIME',
+  /**
    * PR-2: a typed answer to one of the owner's reseller-request questions. `subject_id` names
    * the customer's DRAFT; which question is asked is the draft's own position.
    */

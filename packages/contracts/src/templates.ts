@@ -3530,6 +3530,13 @@ export const TEMPLATES = [
     placeholders: [],
   },
   {
+    key: 'bot.admin.operation_add_traffic_time',
+    description:
+      'W02: the operation label inside `bot.admin.receipt` for extra traffic and time together.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
     key: 'bot.admin.operation_add_devices',
     description:
       'The operation label inside `bot.admin.receipt` for extra users / devices on an ' +
@@ -8672,6 +8679,169 @@ export const TEMPLATES = [
       '— a callback is an intent and an identifier, never a quantity or a price.',
     format: 'PLAIN_TEXT',
     placeholders: [],
+  },
+  {
+    key: 'bot.service.addon_custom_button',
+    description:
+      'W01: the button that asks for an amount of traffic or time of the customer’s own.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.service.addon_both_button',
+    description: 'W02: the button that buys traffic and time for one service together.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.service.addon_ask_traffic',
+    description:
+      'W01: asks how many GB to add. The next message is read as the amount, for ten minutes.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'min',
+        type: 'NUMBER',
+        description: 'The smallest amount this service is sold at once.',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'max',
+        type: 'NUMBER',
+        description: 'The largest amount this service is sold at once.',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'step',
+        type: 'NUMBER',
+        description: 'The increment between two amounts that may be chosen.',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'unitPrice',
+        type: 'MONEY',
+        description: 'The price of one GB or one day.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.service.addon_ask_time',
+    description: 'W01, W02: asks how many days to add, after the traffic when both are bought.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'trafficBytes',
+        type: 'BYTES',
+        description: 'The traffic already chosen, when both are bought.',
+        required: false,
+        repeatable: false,
+      },
+      {
+        token: 'min',
+        type: 'NUMBER',
+        description: 'The smallest amount this service is sold at once.',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'max',
+        type: 'NUMBER',
+        description: 'The largest amount this service is sold at once.',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'step',
+        type: 'NUMBER',
+        description: 'The increment between two amounts that may be chosen.',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'unitPrice',
+        type: 'MONEY',
+        description: 'The price of one GB or one day.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.service.addon_invalid_traffic',
+    description:
+      'W01: the amount of traffic typed is not one that may be chosen. It is asked for again.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'min',
+        type: 'NUMBER',
+        description: 'The smallest amount this service is sold at once.',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'max',
+        type: 'NUMBER',
+        description: 'The largest amount this service is sold at once.',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'step',
+        type: 'NUMBER',
+        description: 'The increment between two amounts that may be chosen.',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'unitPrice',
+        type: 'MONEY',
+        description: 'The price of one GB or one day.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.service.addon_invalid_time',
+    description:
+      'W01: the number of days typed is not one that may be chosen. It is asked for again.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'min',
+        type: 'NUMBER',
+        description: 'The smallest amount this service is sold at once.',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'max',
+        type: 'NUMBER',
+        description: 'The largest amount this service is sold at once.',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'step',
+        type: 'NUMBER',
+        description: 'The increment between two amounts that may be chosen.',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'unitPrice',
+        type: 'MONEY',
+        description: 'The price of one GB or one day.',
+        required: true,
+        repeatable: false,
+      },
+    ],
   },
   {
     key: 'bot.service.addon_option',

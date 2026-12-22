@@ -87,6 +87,7 @@ export function dashboardSaleKindOf(purpose: OrderPurpose): DashboardSaleKind | 
       return 'RENEWAL';
     case 'ADD_TRAFFIC':
     case 'ADD_TIME':
+    case 'ADD_TRAFFIC_TIME':
     case 'ADD_DEVICES':
     case 'CHANGE_LOCATION':
       return 'ADDON';

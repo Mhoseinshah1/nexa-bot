@@ -1,3 +1,5 @@
+import { ADDON_RATE_MAX_TRAFFIC_GB, customAddonRangeSchema } from './addon-rates.js';
+import { MAX_DURATION_DAYS } from './catalog.js';
 import { z } from 'zod';
 import { TONPAYS_V2_REFUND_STATES } from './tonpays-v2.js';
 import { INLINE_BUTTON_STYLES } from './inline-buttons.js';
@@ -773,7 +775,12 @@ export const miniAppCursorQuerySchema = z.object({
 // Services
 // ---------------------------------------------------------------------------
 
-export const MINIAPP_SERVICE_ACTIONS = ['RENEW', 'ADD_TRAFFIC', 'ADD_TIME'] as const;
+export const MINIAPP_SERVICE_ACTIONS = [
+  'RENEW',
+  'ADD_TRAFFIC',
+  'ADD_TIME',
+  'ADD_TRAFFIC_TIME',
+] as const;
 export type MiniAppServiceAction = (typeof MINIAPP_SERVICE_ACTIONS)[number];
 
 export const miniAppServiceSearchRequestSchema = miniAppPageQuerySchema
@@ -972,6 +979,16 @@ export const miniAppServiceOfferSchema = z.object({
       personalDiscount: miniAppListedPersonalDiscountSchema.nullable().default(null),
     }),
   ),
+  /**
+   * W01, W02: the amounts the customer may name instead of a package. Both are set for
+   * `ADD_TRAFFIC_TIME`. Absent from an older server, which reads as none.
+   */
+  custom: z
+    .object({
+      traffic: customAddonRangeSchema.nullable(),
+      time: customAddonRangeSchema.nullable(),
+    })
+    .optional(),
 });
 export type MiniAppServiceOffer = z.infer<typeof miniAppServiceOfferSchema>;
 
@@ -979,6 +996,13 @@ export const miniAppServiceQuoteRequestSchema = z.object({
   kind: z.enum(MINIAPP_SERVICE_ACTIONS),
   addonId: idSchema.nullable().default(null),
   planId: idSchema.nullable().default(null),
+  /** Whole GB and whole days, never a price: the server quotes them. */
+  custom: z
+    .strictObject({
+      trafficGb: z.number().int().positive().max(ADDON_RATE_MAX_TRAFFIC_GB).optional(),
+      days: z.number().int().positive().max(MAX_DURATION_DAYS).optional(),
+    })
+    .optional(),
 });
 
 /**
