@@ -1107,6 +1107,8 @@ describe('profile metadata, normalised before it is ever stored', () => {
       'bot.payment.tonpays_v2_refund_pending',
       'bot.payment.tonpays_v2_refund_rejected',
       'bot.payment.tonpays_v2_waiting_for_evidence',
+      // Beside the bot's link: which place each one opens, for the same invoice.
+      'bot.payment.tonpays_web_pay_button',
       'bot.payment.transfer_instructions',
       'bot.payment.transfer_under_review',
       'bot.payment.unconfigured',

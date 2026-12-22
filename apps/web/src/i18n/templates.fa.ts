@@ -449,6 +449,8 @@ export const PLACEHOLDER_LABELS_FA: Readonly<Record<string, string>> = {
   paidInvoiceCount: 'تعداد پرداخت‌های موفق',
   panel: 'نام پنل',
   payable: 'مبلغ قابل پرداخت',
+  providerFee: 'کارمزد سمت درگاه',
+  ways: 'تعداد راه‌های پرداخت',
   paymentId: 'شناسهٔ پرداخت',
   percent: 'درصد',
   phoneState: 'وضعیت شمارهٔ تلفن',
@@ -807,6 +809,12 @@ export const PLACEHOLDER_LABEL_OVERRIDES_FA: Partial<
   // R6 item 4: on the card-to-card invoice the total is what must be TRANSFERRED.
   'bot.payment.transfer_instructions': { total: 'مبلغ قابل پرداخت (اصل + کارمزد)' },
   // R10 B6: on the overpaid screens the rial figure is the amount TonPays returns.
+  'bot.payment.gateway_invoice': {
+    principal: 'مبلغ خرید یا شارژ، وقتی کارمزدی روی آن آمده است',
+    fee: 'کارمزد درگاه فروشگاه',
+    providerFee: 'مبلغی که تون‌پیز به فاکتور اضافه می‌کند',
+    ways: 'تعداد راه‌های پرداخت همین فاکتور',
+  },
   'bot.payment.gateway_card_overpaid': {
     amountRial: 'مبلغ بازگشتی به ریال (ارقام فارسی)',
     amountToman: 'همان مبلغ بازگشتی به تومان (ارقام فارسی)',
@@ -2407,6 +2415,10 @@ export const TEMPLATE_COPY_FA: Partial<Record<TemplateKey, TemplateCopyEntry>> =
   'bot.payment.route_name_nowpayments': [
     'نام پیش‌فرض درگاه ارز دیجیتال',
     'نامی که برای درگاه ارز دیجیتال NOWPayments نمایش داده می‌شود اگر مدیر نام دیگری برایش نگذاشته باشد.',
+  ],
+  'bot.payment.tonpays_web_pay_button': [
+    'دکمهٔ پرداخت در سایت تون‌پیز',
+    'وقتی فاکتور هم لینک سایت دارد و هم لینک ربات، کنار دکمهٔ ربات نمایش داده می‌شود.',
   ],
   'bot.payment.tonpays_bot_pay_button': [
     'دکمهٔ پرداخت در ربات تون‌پیز',

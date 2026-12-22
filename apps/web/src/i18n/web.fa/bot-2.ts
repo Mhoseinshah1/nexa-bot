@@ -157,6 +157,7 @@ export const WEB_FA_BOT_2 = {
   'web.ib_button_payment_gateway_pay': 'پرداخت آنلاین (لینک درگاه)',
   'web.ib_button_payment_nowpayments_open': 'پرداخت با ارز دیجیتال (NOWPayments)',
   'web.ib_button_payment_tonpays_bot_open': 'پرداخت در ربات تون‌پیز',
+  'web.ib_button_payment_tonpays_web_open': 'پرداخت در سایت تون‌پیز',
   'web.ib_button_payment_centralpay_open': 'پرداخت با CentralPay',
   'web.ib_button_payment_gateway_check': 'بررسی وضعیت پرداخت',
   'web.ib_button_payment_gateway_card_check': 'بررسی وضعیت (کارت‌به‌کارت درگاه)',
