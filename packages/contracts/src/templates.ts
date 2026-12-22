@@ -11127,6 +11127,12 @@ export const TEMPLATES = [
     placeholders: [],
   },
   {
+    key: 'bot.refund.digital_stars_completed',
+    description: 'Reports a confirmed Telegram Stars refund of a digital order.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
     key: 'bot.order.digital_delivered',
     description:
       'The purchased digital stock was delivered to the authorized order. This notice carries no stock or private customer inputs.',

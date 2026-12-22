@@ -37,6 +37,9 @@ export const SYSTEM_WRITABLE_DIGITAL_TABLES: ReadonlySet<string> = new Set([
   'dp_allocations',
   'dp_inventory_deliveries',
   'dp_order_fulfillments',
+  'dp_manual_steps',
+  'dp_manual_claims',
+  'dp_execution_intents',
   'dp_reveal_audits',
   'dp_order_lines',
 ]);

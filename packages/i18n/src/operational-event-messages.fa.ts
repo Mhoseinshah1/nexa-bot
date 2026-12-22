@@ -63,6 +63,9 @@ export const OPERATIONAL_EVENT_MESSAGES_FA: Readonly<Record<string, string>> = {
   'payments.gateway_request_unknown':
     'پاسخ درگاه به درخواست لغو یا بازگشت وجه مشتری گم شد؛ دوباره ارسال نمی‌شود.',
   'payments.gateway_review_reconciled': 'اپراتور پرداخت درگاهی با نتیجهٔ نامعلوم را تطبیق داد.',
+  'digital_refund.review_required':
+    'نتیجهٔ بازپرداخت سفارش دیجیتال هنوز مشخص نیست و نیاز به بررسی دارد.',
+  'digital_refund.review_resolved': 'نتیجهٔ بازپرداخت سفارش دیجیتال با شاهد معتبر مشخص شد.',
   'payments.gateway_review_unresolved':
     'بررسی درگاه به نتیجهٔ قطعی نرسید؛ چیزی تسویه نشد و بررسی دستی لازم است.',
   'payments.gateway_row_failing':

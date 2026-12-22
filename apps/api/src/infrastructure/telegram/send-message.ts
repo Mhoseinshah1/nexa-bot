@@ -79,6 +79,7 @@ export interface TelegramSendRequest {
   readonly apiBaseUrl: string;
   readonly timeoutMs: number;
   readonly body: Record<string, unknown>;
+  readonly signal?: AbortSignal;
   /**
    * Which Telegram method. `sendMessage` for everything in this release; named rather
    * than hard-coded so a later caller does not fork the whole function to send a
@@ -262,6 +263,10 @@ type TelegramCallOutcome =
 
 async function telegramCall(request: TelegramRequest): Promise<TelegramCallOutcome> {
   const controller = new AbortController();
+  const signal =
+    'signal' in request && request.signal !== undefined
+      ? AbortSignal.any([controller.signal, request.signal])
+      : controller.signal;
   const startedAt = performance.now();
   let stage: TelegramTransportObservation['stage'] = 'PREPARE';
   const timer = setTimeout(() => controller.abort(), request.timeoutMs);
@@ -287,7 +292,7 @@ async function telegramCall(request: TelegramRequest): Promise<TelegramCallOutco
         method: 'POST',
         headers: { 'content-type': wire.contentType },
         body: wire.body,
-        signal: controller.signal,
+        signal,
         redirect: 'error',
       },
     );
@@ -309,7 +314,7 @@ async function telegramCall(request: TelegramRequest): Promise<TelegramCallOutco
         error,
         'RESPONSE_BODY',
         performance.now() - startedAt,
-        controller.signal.aborted,
+        signal.aborted,
       );
       payload = null;
     }
@@ -373,14 +378,14 @@ async function telegramCall(request: TelegramRequest): Promise<TelegramCallOutco
     return {
       outcome: 'FAILED_RETRYABLE',
       errorCode: 'telegram.unreachable',
-      errorMessage: controller.signal.aborted
+      errorMessage: signal.aborted
         ? 'The Telegram request was aborted.'
         : 'Telegram transport could not complete the request.',
       transportObservation: observeTelegramTransportFailure(
         error,
         stage,
         performance.now() - startedAt,
-        controller.signal.aborted,
+        signal.aborted,
       ),
     };
   } finally {
@@ -1718,6 +1723,58 @@ export async function telegramCreateInvoiceLink(
     };
   }
   return { outcome: 'SUCCEEDED', link: call.result };
+}
+
+/** Sends one refund request. Only Telegram's explicit boolean result confirms it. */
+export async function telegramRefundStarPayment(
+  request: Omit<TelegramSendRequest, 'body' | 'method'> & {
+    readonly telegramUserId: string;
+    readonly telegramPaymentChargeId: string;
+  },
+): Promise<boolean> {
+  assertOutsideTransaction('A Telegram refundStarPayment');
+  const { telegramUserId, telegramPaymentChargeId, ...transport } = request;
+  const userId = Number(telegramUserId);
+  if (
+    !Number.isSafeInteger(userId) ||
+    userId <= 0 ||
+    String(userId) !== telegramUserId ||
+    telegramPaymentChargeId.length === 0 ||
+    transport.signal?.aborted === true
+  )
+    return false;
+  const call = await telegramCall({
+    ...transport,
+    method: 'refundStarPayment',
+    body: { user_id: userId, telegram_payment_charge_id: telegramPaymentChargeId },
+  });
+  return call.outcome === 'SUCCEEDED' && call.result === true;
+}
+
+/** A successful page is returned raw for the scoped refund evidence parser. */
+export async function telegramGetStarTransactions(
+  request: Omit<TelegramSendRequest, 'body' | 'method'> & {
+    readonly offset: number;
+    readonly limit: number;
+  },
+): Promise<unknown> {
+  assertOutsideTransaction('A Telegram getStarTransactions');
+  const { offset, limit, ...transport } = request;
+  if (
+    !Number.isSafeInteger(offset) ||
+    offset < 0 ||
+    !Number.isSafeInteger(limit) ||
+    limit < 1 ||
+    limit > 100 ||
+    transport.signal?.aborted === true
+  )
+    return null;
+  const call = await telegramCall({
+    ...transport,
+    method: 'getStarTransactions',
+    body: { offset, limit },
+  });
+  return call.outcome === 'SUCCEEDED' ? call.result : null;
 }
 
 /**

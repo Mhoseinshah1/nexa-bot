@@ -125,6 +125,7 @@ export const CUSTOMER_NOTIFICATION_KIND_NAMES: Readonly<Record<CustomerNotificat
     PAYMENT_TRANSFER_RECORDED: 'web.pay_notice_payment_transfer_recorded',
     ORDER_CANCELLED: 'web.pay_notice_order_cancelled',
     DIGITAL_ORDER_DELIVERED: 'web.pay_notice_digital_order_delivered',
+    DIGITAL_STARS_REFUND_COMPLETED: 'web.pay_notice_digital_stars_refund_completed',
     WALLET_TOPUP_CREDITED: 'web.pay_notice_wallet_topup_credited',
     ORDER_REFUNDED_TO_WALLET: 'web.pay_notice_order_refunded_to_wallet',
     SERVICE_EXPIRY_FIRST: 'web.pay_notice_service_expiry_first',

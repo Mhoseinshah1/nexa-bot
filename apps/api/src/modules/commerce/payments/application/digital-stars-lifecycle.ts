@@ -129,8 +129,10 @@ interface DigitalStarsDeps {
       amount: Money;
       accountAgeDays: number;
       confirmedPayments: number;
+      customerId: UserId;
     },
     tx: TransactionScope,
+    issuedAttempt: boolean,
   ): Promise<boolean>;
 }
 
@@ -176,6 +178,12 @@ export class DigitalStarsLifecycle {
   }
 
   async open(scope: TenantContext, order: DigitalCheckoutOrder, tx: TransactionScope) {
+    if (!(await this.deps.enabled(scope, tx))) {
+      throw errors.conflict(
+        COMMERCE_ERROR_CODES.COMMERCE_REQUEST_INVALID,
+        'Digital checkout is unavailable.',
+      );
+    }
     // PR7 uses the variant's explicit fixed Stars amount. A conversion quote
     // needs its complete invoice snapshot; it must never be treated as fixed.
     if (order.fxSnapshot !== null) {
@@ -266,6 +274,7 @@ export class DigitalStarsLifecycle {
       rows.payment.customerId,
       now,
       tx,
+      false,
     );
   }
 
@@ -277,6 +286,7 @@ export class DigitalStarsLifecycle {
     customerId: string,
     now: Date,
     tx: TransactionScope,
+    issuedAttempt: boolean,
   ): Promise<boolean> {
     const currency = salesCurrencyCodeSchema.safeParse(order.currency);
     if (!currency.success) return false;
@@ -285,6 +295,7 @@ export class DigitalStarsLifecycle {
       line.salesChannel,
       {
         amount: money(order.amount, currency.data),
+        customerId: customerId as UserId,
         accountAgeDays: Math.max(
           0,
           Math.floor((now.getTime() - buyer.firstSeenAt.getTime()) / 86_400_000),
@@ -292,6 +303,7 @@ export class DigitalStarsLifecycle {
         confirmedPayments: await this.deps.repository.previousPayments(scope, customerId, tx),
       },
       tx,
+      issuedAttempt,
     );
   }
 
@@ -337,14 +349,23 @@ export class DigitalStarsLifecycle {
     const now = this.deps.clock.now();
     const refusal = starsPreCheckoutRefusal(this.facts(rows, invoice, botInstanceId, update, now));
     if (refusal !== null) return { refusal };
+    // An authenticated, matching query from Telegram witnesses issuance even if
+    // the already-stamped send's answer was lost or has yet to be recorded.
+    if (
+      invoice.creationSentAt === null ||
+      invoice.creationState === 'CREATE_FAILED' ||
+      invoice.providerChargeId !== null ||
+      invoice.outcome !== null
+    ) {
+      return { refusal: 'DIGITAL_CHECKOUT_CLOSED' };
+    }
     const until = new Date(now.getTime() + TELEGRAM_STARS_CHECKOUT_HOLD_MS);
     if (order.expiresAt === null || order.expiresAt < until || payment.checkoutHeldUntil !== null) {
       return { refusal: 'DIGITAL_CHECKOUT_CLOSED' };
     }
     if (
       invoice.digitalPolicyVersion !== CHANNEL_PAYMENT_POLICY.version ||
-      !(await this.deps.enabled(scope, tx)) ||
-      !(await this.eligible(scope, order, line, buyer, payment.customerId, now, tx))
+      !(await this.eligible(scope, order, line, buyer, payment.customerId, now, tx, true))
     ) {
       return { refusal: 'DIGITAL_ROUTE_DISABLED' };
     }
@@ -528,7 +549,7 @@ export class DigitalStarsLifecycle {
         current.digitalPolicyVersion !== CHANNEL_PAYMENT_POLICY.version ||
         line === undefined ||
         buyer === undefined ||
-        !(await this.eligible(scope, order, line, buyer, payment.customerId, now, tx));
+        !(await this.eligible(scope, order, line, buyer, payment.customerId, now, tx, true));
       await this.deps.repository.settle(scope, current.paymentId, order.id, now, tx);
       const fulfillment = await this.deps.fulfillment.settle(
         scope,

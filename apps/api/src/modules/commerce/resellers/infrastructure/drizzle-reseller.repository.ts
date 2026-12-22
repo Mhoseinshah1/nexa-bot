@@ -1284,29 +1284,25 @@ export class DrizzleResellerRepository implements ResellerRepository {
     tx: unknown,
   ): Promise<boolean> {
     const tenantId = requireTenantId(scope);
-    const inserted = await exec(this.db, tx)
-      .insert(orderResellerTerms)
-      .values({
-        tenantId,
-        orderId: input.orderId,
-        resellerCustomerId: input.resellerCustomerId,
-        tierId: input.tierId,
-        tierName: input.tierName,
-        layer: input.layer,
-        percent: input.percent,
-        listAmount: input.listAmount,
-        costAmount: input.costAmount,
-        promotionAmount: input.promotionAmount,
-        saleAmount: input.saleAmount,
-        marginAmount: input.marginAmount,
-        currency: input.currency,
-        botInstanceId: input.botInstanceId,
-        fixedPrice: input.fixedPrice,
-        createdAt: input.now,
-      })
-      .onConflictDoNothing()
-      .returning({ orderId: orderResellerTerms.orderId });
-    return inserted.length === 1;
+    // Bind the snapshot to an owned VPN order in the insert itself. A composite FK
+    // proves ownership but does not distinguish an ordinary digital purchase.
+    const inserted = await exec(this.db, tx).execute(sql`
+      INSERT INTO ${orderResellerTerms} (
+        tenant_id, order_id, reseller_customer_id, tier_id, tier_name, layer,
+        percent, list_amount, cost_amount, promotion_amount, sale_amount, margin_amount,
+        currency, bot_instance_id, fixed_price, created_at
+      )
+      SELECT ${orders.tenantId}, ${orders.id}, ${orders.customerId}, ${input.tierId},
+        ${input.tierName}, ${input.layer}, ${input.percent}, ${input.listAmount},
+        ${input.costAmount}, ${input.promotionAmount}, ${input.saleAmount}, ${input.marginAmount},
+        ${input.currency}, ${input.botInstanceId}, ${input.fixedPrice}, ${input.now.toISOString()}
+      FROM ${orders}
+      WHERE ${orders.tenantId} = ${tenantId} AND ${orders.id} = ${input.orderId}
+        AND ${orders.customerId} = ${input.resellerCustomerId} AND ${orders.businessDomain} = 'VPN'
+      ON CONFLICT DO NOTHING
+      RETURNING order_id
+    `);
+    return inserted.rows.length === 1;
   }
 
   async findTerms(
@@ -1315,13 +1311,23 @@ export class DrizzleResellerRepository implements ResellerRepository {
     tx?: unknown,
   ): Promise<OrderResellerTermsRecord | null> {
     const tenantId = requireTenantId(scope);
-    const [row] = await exec(this.db, tx)
-      .select()
+    const [result] = await exec(this.db, tx)
+      .select({ terms: orderResellerTerms })
       .from(orderResellerTerms)
+      .innerJoin(
+        orders,
+        and(
+          eq(orders.tenantId, orderResellerTerms.tenantId),
+          eq(orders.id, orderResellerTerms.orderId),
+          eq(orders.customerId, orderResellerTerms.resellerCustomerId),
+          eq(orders.businessDomain, 'VPN'),
+        ),
+      )
       .where(
         and(eq(orderResellerTerms.tenantId, tenantId), eq(orderResellerTerms.orderId, orderId)),
       );
-    if (row === undefined) return null;
+    if (result === undefined) return null;
+    const row = result.terms;
     return {
       orderId: row.orderId,
       resellerCustomerId: row.resellerCustomerId,
@@ -1354,6 +1360,7 @@ export class DrizzleResellerRepository implements ResellerRepository {
     const conditions: (SQL | undefined)[] = [
       eq(orderResellerTerms.tenantId, tenantId),
       eq(orderResellerTerms.resellerCustomerId, resellerCustomerId),
+      eq(orders.businessDomain, 'VPN'),
     ];
     if (cursor !== null) {
       conditions.push(

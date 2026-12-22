@@ -129,6 +129,7 @@ export const OPS_LOG_TOPIC_ROUTES: readonly {
   // Money. Listed first, and `order.refunded_undeliverable` before the `order.` prefix
   // below: a refund is the payments log's even though its code names the order.
   { prefix: 'payments.', category: 'PAYMENTS' },
+  { prefix: 'digital_refund.', category: 'PAYMENTS' },
   { prefix: 'payment.', category: 'PAYMENTS' },
   { prefix: 'refunds.', category: 'PAYMENTS' },
   { prefix: 'refund.', category: 'PAYMENTS' },

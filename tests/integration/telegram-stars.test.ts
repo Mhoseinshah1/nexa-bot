@@ -1719,22 +1719,29 @@ describe('Telegram Stars (Package A)', () => {
   });
 
   describe('refunds (A6)', () => {
-    it('has no code path that asks Telegram to refund Stars', () => {
-      const offenders: string[] = [];
+    it('keeps the Telegram refund request behind the dedicated Digital refund transport', () => {
+      const sourceRoot = join(__dirname, '../../apps/api/src');
+      const requestFiles: string[] = [];
+      const helperFiles: string[] = [];
       const walk = (dir: string) => {
         for (const entry of readdirSync(dir)) {
           const path = join(dir, entry);
           if (statSync(path).isDirectory()) walk(path);
-          else if (
-            path.endsWith('.ts') &&
-            /['"`/]refundStarPayment['"`]/u.test(readFileSync(path, 'utf8'))
-          ) {
-            offenders.push(path);
+          else if (path.endsWith('.ts')) {
+            const source = readFileSync(path, 'utf8');
+            if (/['"`/]refundStarPayment['"`]/u.test(source)) requestFiles.push(path);
+            if (/\btelegramRefundStarPayment\b/u.test(source)) helperFiles.push(path);
           }
         }
       };
-      walk(join(__dirname, '../../apps/api/src'));
-      expect(offenders).toEqual([]);
+      walk(sourceRoot);
+      const helper = join(sourceRoot, 'infrastructure/telegram/send-message.ts');
+      const transport = join(
+        sourceRoot,
+        'modules/commerce/payments/infrastructure/telegram-digital-stars-refund.transport.ts',
+      );
+      expect(requestFiles).toEqual([helper]);
+      expect(helperFiles.sort()).toEqual([helper, transport]);
     });
   });
 
