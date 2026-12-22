@@ -296,6 +296,7 @@ describe('the support notifications', () => {
       'support.handoff_resolved',
       'support.business_connection.usable',
       'support.ai_provider.credential_accepted',
+      'support.ai_provider.credential_changed',
       'support.ai_provider.available',
       'support.assistant.running',
       'support.something_new',
