@@ -84,6 +84,7 @@ const BEFORE: readonly [
       'digital.payments.view',
       'digital.receipts.view',
       'digital.payment_settings.view',
+      'settings.view',
     ],
     false,
   ],

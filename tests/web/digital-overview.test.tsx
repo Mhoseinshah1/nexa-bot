@@ -1,7 +1,7 @@
 import { screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { API_PREFIX, DIGITAL_INVENTORY_PATH, type PermissionKey } from '@nexa/contracts';
-import { resolve } from '../../apps/web/src/app';
+import { NAV, navPermitted, resolve } from '../../apps/web/src/app';
 import { t } from '../../apps/web/src/i18n/web.fa';
 import { renderPage, stubApi } from './harness';
 
@@ -38,6 +38,21 @@ describe('digital administration overview', () => {
       '/virtual-services/forms',
       '/virtual-services/payment-receipts',
     ]);
+    expect(api.calls).toEqual([]);
+  });
+
+  it('lets operators with settings access navigate to the support shortcut without reading orders or stock', () => {
+    const api = stubApi([]);
+    const permissions = ['settings.view'] as const;
+    const overviewEntry = NAV.find(({ id }) => id === 'digital-overview');
+    expect(overviewEntry && navPermitted(overviewEntry, permissions)).toBe(true);
+
+    overview(permissions);
+    const shortcuts = within(
+      screen.getByRole('navigation', { name: t('web.navgroup_virtual_services') }),
+    );
+    expect(shortcuts.getAllByRole('link')).toHaveLength(1);
+    expect(shortcuts.getByRole('link')).toHaveAttribute('href', '/virtual-services/support');
     expect(api.calls).toEqual([]);
   });
 
