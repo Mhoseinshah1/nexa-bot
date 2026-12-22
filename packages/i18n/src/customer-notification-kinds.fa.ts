@@ -19,6 +19,7 @@ export const CUSTOMER_NOTIFICATION_KIND_NAMES_FA: Readonly<
   SERVICE_PROVISION_DELAYED: 'تأخیر در ساخت سرویس',
   PAYMENT_TRANSFER_RECORDED: 'ثبت اعلام واریز',
   DIGITAL_ORDER_DELIVERED: 'تحویل سفارش دیجیتال',
+  DIGITAL_STARS_REFUND_COMPLETED: 'بازپرداخت استارز سفارش دیجیتال',
   ORDER_CANCELLED: 'لغو سفارش',
   WALLET_TOPUP_CREDITED: 'شارژ کیف پول',
   ORDER_REFUNDED_TO_WALLET: 'بازگشت مبلغ سفارش به کیف پول',

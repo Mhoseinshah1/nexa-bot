@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  DIGITAL_REFUND_RECONCILIATION_JOB,
   isPermissionKey,
   SYSTEM_JOB_PERMISSIONS,
   systemContext,
@@ -11,6 +12,7 @@ import {
   type PermissionKey,
   type RecordedOperationalEvent,
   type ScopeContext,
+  type TenantContext,
 } from '@nexa/contracts';
 import {
   denialEventRecorded,
@@ -114,6 +116,25 @@ describe('SYSTEM_JOB is no longer a bypass', () => {
     // A growing list here should be loud. If this fails, the diff that widened
     // background work's powers is the thing to look at.
     expect([...SYSTEM_JOB_PERMISSIONS]).toEqual(['maintenance.run']);
+  });
+
+  it('grants refund reconciliation only to the named worker in tenant scope', async () => {
+    const { guard: g } = guard();
+    const tenantScope: TenantContext = {
+      tenantId: '01900000-0000-7000-8000-000000000001' as TenantContext['tenantId'],
+      botInstanceId: null,
+    };
+    const reconciler = systemJobActor(DIGITAL_REFUND_RECONCILIATION_JOB, CORRELATION);
+
+    await expect(g.check(tenantScope, reconciler, 'digital.reconcile')).resolves.toBeUndefined();
+    await expect(g.check(scope, reconciler, 'digital.reconcile')).rejects.toThrow();
+    await expect(g.check(tenantScope, reconciler, 'digital.refunds.manage')).rejects.toThrow();
+    await expect(
+      g.check(tenantScope, systemJobActor('nightly', CORRELATION), 'digital.reconcile'),
+    ).rejects.toThrow();
+    await expect(
+      g.check(tenantScope, { ...reconciler, surface: 'TELEGRAM' }, 'digital.reconcile'),
+    ).rejects.toThrow();
   });
 });
 

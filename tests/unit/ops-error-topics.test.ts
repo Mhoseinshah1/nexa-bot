@@ -35,6 +35,8 @@ const EXPECTED: Readonly<Record<string, OpsLogTopicCategory>> = {
   'payments.gateway_request_unknown': 'PAYMENTS',
   'payments.gateway_review_unresolved': 'PAYMENTS',
   'payments.gateway_review_reconciled': 'PAYMENTS',
+  'digital_refund.review_required': 'PAYMENTS',
+  'digital_refund.review_resolved': 'PAYMENTS',
   'payments.gateway_settlement_failed': 'PAYMENTS',
   'payments.gateway_settlement_decided': 'PAYMENTS',
   'payments.gateway_inquiry_failing': 'PAYMENTS',

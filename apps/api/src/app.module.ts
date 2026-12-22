@@ -49,6 +49,7 @@ import { OpsGroupController } from './surfaces/web/ops-group.controller.js';
 import { AppearanceController } from './surfaces/web/appearance.controller.js';
 import { PaymentGatewaysController } from './surfaces/web/payment-gateways.controller.js';
 import { DigitalPaymentsController } from './surfaces/web/digital-payments.controller.js';
+import { DigitalRefundsController } from './surfaces/web/digital-refunds.controller.js';
 import { FxController } from './surfaces/web/fx.controller.js';
 import { CapacityController } from './surfaces/web/capacity.controller.js';
 import { HostingController } from './surfaces/web/hosting.controller.js';
@@ -188,6 +189,7 @@ export class AppModule implements NestModule {
         AppearanceController as never,
         PaymentGatewaysController as never,
         DigitalPaymentsController as never,
+        DigitalRefundsController as never,
         // Package FX: the central exchange rate's status and manual refresh.
         FxController as never,
         CapacityController as never,
