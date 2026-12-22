@@ -715,6 +715,44 @@ export type CustomerVpnAttachmentPreviewResponse = z.infer<
   typeof customerVpnAttachmentPreviewResponseSchema
 >;
 
+/**
+ * Attaching the account the preview found. `confirmed` is what the operator had on the screen
+ * when they agreed: the server reads the panel again and writes nothing if the state, the
+ * allowance or the expiry has moved since. Usage is not in it, because usage only grows.
+ */
+export const customerVpnAttachRequestSchema = customerVpnAttachmentPreviewRequestSchema.extend({
+  idempotencyKey: idempotencyKeySchema,
+  confirmed: z.strictObject({
+    status: z.enum(PROVIDER_ACCOUNT_STATUSES),
+    /** Null: the panel says unlimited. */
+    totalBytes: vpnByteCount.nullable(),
+    /** Null: the panel says it never expires. */
+    expiresAt: z.iso.datetime().nullable(),
+  }),
+  reason: reasonSchema.min(1),
+});
+export type CustomerVpnAttachRequest = z.infer<typeof customerVpnAttachRequestSchema>;
+
+export const customerVpnAttachResponseSchema = z.discriminatedUnion('outcome', [
+  z.strictObject({
+    outcome: z.literal('ATTACHED'),
+    serviceId: z.string(),
+    state: z.enum(['ACTIVE', 'SUSPENDED', 'EXPIRED']),
+    /** Whether the panel gave its own subscription link, so the customer can open it. */
+    hasLink: z.boolean(),
+    /** The panel already carries the account; this only says its sales cap is now exceeded. */
+    overCapacity: z.boolean(),
+  }),
+  z.strictObject({ outcome: z.literal('NOT_FOUND') }),
+  z.strictObject({ outcome: z.literal('UNAVAILABLE') }),
+  z.strictObject({ outcome: z.literal('UNSUPPORTED') }),
+  /** The panel's answer is no longer what the operator confirmed. */
+  z.strictObject({ outcome: z.literal('CHANGED') }),
+  /** The panel did not state the status, allowance or expiry, so none can be preserved. */
+  z.strictObject({ outcome: z.literal('INCOMPLETE') }),
+]);
+export type CustomerVpnAttachResponse = z.infer<typeof customerVpnAttachResponseSchema>;
+
 export const CUSTOMER_360_ROUTES = {
   overview: (id: string) => `/users/${encodeURIComponent(id)}/overview`,
   channelExemption: (id: string) => `/users/${encodeURIComponent(id)}/channel-exemption`,
@@ -732,6 +770,7 @@ export const CUSTOMER_360_ROUTES = {
   transfer: (id: string) => `/users/${encodeURIComponent(id)}/transfer`,
   manualOrder: (id: string) => `/users/${encodeURIComponent(id)}/manual-order`,
   vpnAttachmentPreview: (id: string) => `/users/${encodeURIComponent(id)}/services/attach-preview`,
+  vpnAttach: (id: string) => `/users/${encodeURIComponent(id)}/services/attach`,
   financialSummary: (id: string) => `/users/${encodeURIComponent(id)}/financial-summary`,
   timeline: (id: string) => `/users/${encodeURIComponent(id)}/timeline`,
   /** Roadmap B5: the workspace summary. */

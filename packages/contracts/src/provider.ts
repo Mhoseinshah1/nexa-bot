@@ -1264,6 +1264,8 @@ export interface ProviderAdapter extends ProviderConnectionAdapter {
     target: ProviderServiceTarget,
     http: ProviderHttpClient,
     username: string,
+    /** The account's own subscription link, only for a caller about to store it. */
+    options?: { readonly withDelivery?: boolean },
   ): Promise<ProviderLookupOutcome>;
   readUsage(
     target: ProviderServiceTarget,

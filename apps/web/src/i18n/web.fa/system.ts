@@ -965,6 +965,7 @@ export const WEB_FA_SYSTEM = {
   'web.outbox_event_incident_state_changed': 'تغییر وضعیت رخداد',
   'web.outbox_event_legacy_import_review_state_changed': 'تغییر بررسی دادهٔ قدیمی',
   'web.outbox_event_service_adopted': 'پذیرش سرویس قدیمی',
+  'web.outbox_event_service_attached': 'اتصال سرویس موجود',
   'web.outbox_event_reseller_standing_changed': 'تغییر وضعیت نماینده',
   'web.outbox_event_gift_card_batch_created': 'ساخت دستهٔ کارت هدیه',
   'web.outbox_event_gift_card_redeemed': 'استفاده از کارت هدیه',

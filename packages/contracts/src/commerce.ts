@@ -283,8 +283,20 @@ export function commercialOrderDomainMatchesPurpose(order: {
  * is never a NEXA sale, never revenue of this installation, never refundable, and it starts
  * nothing — no provisioning, no settlement, no cashback, no commission, no message. Reports
  * show it apart, as Mirza history.
+ *
+ * `SERVICE_ATTACHMENT` is the row behind a VPN account that already existed on the panel and
+ * that an administrator attached to a customer. It exists only because `services.order_id`
+ * is NOT NULL. Nobody bought anything here: like an adoption it is PAID at birth, free and
+ * code-less (`orders_service_attachment_shape_check`), never a sale, never revenue, never
+ * refundable, and it starts nothing. It has its own name, and not `LEGACY_ADOPTION`, so the
+ * migration's own counts of what it adopted stay exact.
  */
-export const ORDER_ORIGINS = ['STANDARD', 'LEGACY_ADOPTION', 'LEGACY_HISTORY'] as const;
+export const ORDER_ORIGINS = [
+  'STANDARD',
+  'LEGACY_ADOPTION',
+  'LEGACY_HISTORY',
+  'SERVICE_ATTACHMENT',
+] as const;
 export type OrderOrigin = (typeof ORDER_ORIGINS)[number];
 export const orderOriginSchema = z.enum(ORDER_ORIGINS);
 export const DEFAULT_ORDER_ORIGIN: OrderOrigin = 'STANDARD';
