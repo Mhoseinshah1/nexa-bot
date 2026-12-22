@@ -175,6 +175,13 @@ const PAYMENT_TIMELINE: CustomerNotificationCompaction = {
   compact: 'NEVER',
   reason: 'A money fact the payment timeline shows (what the customer was told about it).',
 };
+/** W10: these rows are what says a customer was told, and how often lately. */
+const RECOVERY = {
+  compact: 'NEVER',
+  reason:
+    'The recovery sweep and its frequency limit read these rows; without them it tells twice.',
+} as const;
+
 const MONEY: CustomerNotificationCompaction = {
   compact: 'NEVER',
   reason: 'A money fact (an order, a refund or a wallet entry); kept with the money history.',
@@ -219,6 +226,10 @@ export const CUSTOMER_NOTIFICATION_COMPACTION: Readonly<
       'Its sweep dedupes by NOT EXISTS over this table, not by a subject row of its own; a ' +
       'payment kept pending by a receipt under review could be reminded again.',
   },
+  RECOVERY_SELECTION: RECOVERY,
+  RECOVERY_CHECKOUT: RECOVERY,
+  RECOVERY_EXPIRED: RECOVERY,
+  RECOVERY_INACTIVE: RECOVERY,
   ORDER_PENDING_REMINDER: {
     compact: 'NEVER',
     reason: 'Its sweep dedupes by NOT EXISTS over this table (see PAYMENT_PENDING_REMINDER).',

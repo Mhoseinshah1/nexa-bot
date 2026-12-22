@@ -36,6 +36,7 @@ import { WEB_FA_REDESIGN_KIT } from './web.fa/redesign-kit';
 import { WEB_FA_RESELLER_PANEL } from './web.fa/reseller-panel';
 import { WEB_FA_DIGITAL_INVENTORY } from './web.fa/digital-inventory';
 import { WEB_FA_COSTS } from './web.fa/costs';
+import { WEB_FA_GROWTH } from './web.fa/growth';
 import { WEB_FA_LUCKY_WHEEL } from './web.fa/lucky-wheel';
 
 /*
@@ -72,6 +73,7 @@ export const WEB_FA = {
   ...WEB_FA_RESELLER_PANEL,
   ...WEB_FA_DIGITAL_INVENTORY,
   ...WEB_FA_COSTS,
+  ...WEB_FA_GROWTH,
   ...WEB_FA_LUCKY_WHEEL,
 } as const;
 

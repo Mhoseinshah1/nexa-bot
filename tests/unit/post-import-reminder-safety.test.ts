@@ -22,6 +22,7 @@ import {
   reminderRaisesSince,
   rollReminderWindow,
 } from '../../apps/api/src/modules/commerce/messaging/application/reminder-rate';
+import { recoveryKindOf } from '../../apps/api/src/modules/commerce/growth/application/ports';
 
 /**
  * Round 4 PR-H — the pure decisions behind post-import safety: which kinds an import
@@ -179,7 +180,10 @@ describe('the reminder ceiling', () => {
     const quiet = CUSTOMER_NOTIFICATION_KINDS.filter(
       (kind) => CUSTOMER_NOTIFICATION_QUIET_HOURS[kind],
     );
-    expect(Object.keys(REMINDER_KIND_FLAGS).sort()).toEqual([...quiet].sort());
+    // W10: purchase recovery is switched in its owner's settings, not by a flag. The rule asked
+    // before each send reads that switch, so a queued one is dropped rather than held.
+    const switched = quiet.filter((kind) => recoveryKindOf(kind) === null);
+    expect(Object.keys(REMINDER_KIND_FLAGS).sort()).toEqual([...switched].sort());
     for (const flag of Object.values(REMINDER_KIND_FLAGS)) {
       expect(() => featureFlagDefinition(flag as FeatureFlagKey)).not.toThrow();
     }

@@ -116,6 +116,8 @@ export const TEMPLATE_GROUPS_FA: readonly TemplateGroupDefinition[] = [
       'bot.wallet.low_balance',
       'bot.payment.pending_reminder',
       'bot.order.pending_reminder',
+      // W10: the owner's purchase-recovery messages.
+      'bot.recovery.',
       // Round N, package D: the reseller monthly minimum.
       'bot.reseller.minimum_',
       // Round 11, C2: told once when the expiry sweep suspends a reseller.
@@ -3539,6 +3541,22 @@ export const TEMPLATE_COPY_FA: Partial<Record<TemplateKey, TemplateCopyEntry>> =
   'bot.payment.pending_reminder': [
     'یادآور مهلت پرداخت کارت‌به‌کارت',
     'کمی پیش از پایان مهلت پرداخت، اگر مشتری هنوز واریز نکرده و رسیدی نفرستاده باشد.',
+  ],
+  'bot.recovery.selection': [
+    'بازیابی خرید: انتخاب نیمه‌کاره',
+    'پیام تبلیغاتی؛ یک بار برای پلنی که مشتری انتخاب کرده و تأیید نکرده است.',
+  ],
+  'bot.recovery.checkout': [
+    'بازیابی خرید: سفارش پرداخت‌نشده',
+    'پیام تبلیغاتی؛ یک بار برای سفارشی که هنوز در انتظار پرداخت است.',
+  ],
+  'bot.recovery.expired': [
+    'بازیابی خرید: سفارش منقضی‌شده',
+    'پیام تبلیغاتی؛ یک بار برای سفارش پرداخت‌نشده‌ای که مهلتش تمام شده و پلنش هنوز فروخته می‌شود.',
+  ],
+  'bot.recovery.inactive': [
+    'بازیابی خرید: مشتری بدون خرید',
+    'پیام تبلیغاتی؛ یک بار پس از آخرین خرید، برای مشتری‌ای که مدتی خرید نکرده است.',
   ],
   'bot.order.pending_reminder': [
     'یادآور سفارش پرداخت‌نشده',

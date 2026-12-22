@@ -537,6 +537,16 @@ import {
   serviceAddonListResponseSchema,
   serviceAddonResponseSchema,
   ADDON_RATE_ROUTES,
+  GROWTH_ROUTES,
+  campaignLinkListSchema,
+  campaignLinkSchema,
+  growthReportSchema,
+  growthSettingsSchema,
+  type CampaignLink,
+  type CampaignLinkList,
+  type GrowthReport,
+  type GrowthSettings,
+  type SaveGrowthSettingsRequest,
   addonRateListSchema,
   addonRateSchema,
   type AddonRate,
@@ -7119,6 +7129,33 @@ import {
   type RecordCostObservationRequest,
   type RecordCostRuleRequest,
 } from '@nexa/contracts';
+
+/** W09, W10, W11: the growth tab of the reports page. */
+export function fetchGrowthReport(s: ReportRangeSelection): Promise<GrowthReport> {
+  return reportGet(GROWTH_ROUTES.report, growthReportSchema, reportParams(s));
+}
+export function fetchGrowthSettings(): Promise<GrowthSettings> {
+  return authedGet(GROWTH_ROUTES.settings, growthSettingsSchema);
+}
+export function saveGrowthSettings(input: SaveGrowthSettingsRequest): Promise<GrowthSettings> {
+  return post(GROWTH_ROUTES.settings, input, growthSettingsSchema);
+}
+export function fetchCampaignLinks(): Promise<CampaignLinkList> {
+  return authedGet(GROWTH_ROUTES.links, campaignLinkListSchema);
+}
+export function createCampaignLink(input: {
+  botInstanceId: string;
+  name: string;
+  idempotencyKey: string;
+}): Promise<CampaignLink> {
+  return post(GROWTH_ROUTES.links, input, campaignLinkSchema);
+}
+export function setCampaignLink(
+  id: string,
+  input: { active: boolean; idempotencyKey: string },
+): Promise<CampaignLink> {
+  return post(GROWTH_ROUTES.link.replace(':linkId', id), input, campaignLinkSchema);
+}
 
 export function fetchCostRules(cursor?: string) {
   const query = cursor === undefined ? '' : `?cursor=${encodeURIComponent(cursor)}`;

@@ -65,6 +65,7 @@ import {
 } from '@nexa/contracts';
 import type { FxService } from '../../fx/application/fx.service.js';
 import type { OrderCostCapture } from '../../costs/application/cost-capture.service.js';
+import type { GrowthRecorder } from '../../growth/application/growth-recorder.js';
 import type { ResellerService } from '../../resellers/application/reseller.service.js';
 import type { CustomerNotifier } from '../../messaging/application/customer-notifier.js';
 import type { PermissionGuard } from '../../../platform/access/application/permission-guard.js';
@@ -251,6 +252,8 @@ export interface PaymentServiceDeps {
   };
   /** W12: copies the stated costs onto the settled order. It never fails the settlement. */
   readonly costs?: OrderCostCapture;
+  /** W11: which campaign link this sale counts for. It never fails the settlement either. */
+  readonly attribution?: Pick<GrowthRecorder, 'orderSettled'>;
   /**
    * Where an out-of-band transfer is to be sent, chosen inside the issuing transaction.
    *
@@ -6769,6 +6772,7 @@ export class PaymentService {
      */
     if (!undeliverable && !lateRefund) {
       await this.deps.costs?.orderSettled(scope, settled.id, now, tx);
+      await this.deps.attribution?.orderSettled(scope, settled.id, now, tx);
       const progressionDeferred = await this.deps.resellerTiers?.orderSettled(
         scope,
         settled,

@@ -91,6 +91,7 @@ import {
 } from './runtime/service-card-flow.js';
 import * as serviceRequestsFlow from './runtime/service-requests-flow.js';
 import * as autoRenewFlow from './runtime/auto-renew-flow.js';
+import { observeGrowth } from './runtime/growth-observation.js';
 import * as customAddonFlow from './runtime/custom-addon-flow.js';
 import * as serviceActionsFlow from './runtime/service-actions-flow.js';
 import * as supportFlow from './runtime/support-flow.js';
@@ -528,6 +529,7 @@ export class BotRuntime {
       intake: 'TELEGRAM',
     });
     let { customer, arrival } = resolved;
+    if (arrival !== 'BLOCKED') await observeGrowth(this, scope, customer, command, input);
 
     /*
      * A bound administrator is staff, not a customer, and anti-spam is a rule about

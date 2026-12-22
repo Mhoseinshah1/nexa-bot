@@ -1,0 +1,78 @@
+import {
+  RECOVERY_KINDS,
+  type Clock,
+  type UnitOfWork,
+  type CustomerNotificationKind,
+  type TenantContext,
+} from '@nexa/contracts';
+import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
+import type { ScopeActivityReader } from '../../../platform/system/application/record-ping.service.js';
+import type { CustomerNotifier } from '../../messaging/application/customer-notifier.js';
+import { RECOVERY_NOTIFICATIONS, recoveryKindOf, type GrowthRepository } from './ports.js';
+
+/** Customers told per kind and pass; the rest wait for the next one. */
+export const RECOVERY_SWEEP_LIMIT = 100;
+export const RECOVERY_SWEEP_INTERVAL_MS = 5 * 60_000;
+export const GROWTH_PURGE_INTERVAL_MS = 60 * 60_000;
+const PURGE_LIMIT = 5_000;
+
+/**
+ * W10: finds the purchases worth a reminder and queues one message about each on the ordinary
+ * customer notification lane.
+ *
+ * It sends nothing itself. The lane keeps its own rules: one message per kind and order for ever,
+ * quiet hours, the owner's emergency pause, the per-minute ceiling, and never a second send after
+ * an unclear one. Whether the message is still due is asked again before each attempt (`holds`),
+ * by the same rule that found it.
+ */
+export class PurchaseRecoveryService {
+  constructor(
+    private readonly deps: {
+      readonly repository: Pick<GrowthRepository, 'recoverable' | 'purge'>;
+      readonly notifier: Pick<CustomerNotifier, 'notify'>;
+      readonly scopeActivity: ScopeActivityReader;
+      readonly uow: UnitOfWork<TransactionScope>;
+      readonly clock: Clock;
+    },
+  ) {}
+
+  async runOnce(scope: TenantContext): Promise<number> {
+    let queued = 0;
+    for (const kind of RECOVERY_KINDS) {
+      queued += await this.deps.uow.run(scope, async (tx) => {
+        if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) return 0;
+        const now = this.deps.clock.now();
+        const due = await this.deps.repository.recoverable(scope, kind, now, RECOVERY_SWEEP_LIMIT, {
+          tx,
+        });
+        let told = 0;
+        for (const { orderId, customerId } of due) {
+          const type = RECOVERY_NOTIFICATIONS[kind];
+          if (await this.deps.notifier.notify(scope, customerId, type, orderId, now, tx)) told += 1;
+        }
+        return told;
+      });
+    }
+    return queued;
+  }
+
+  /** Whether a queued message may still be sent. False drops it; it is never queued again. */
+  async holds(
+    scope: TenantContext,
+    kind: CustomerNotificationKind,
+    orderId: string,
+    now: Date,
+  ): Promise<boolean> {
+    const recovery = recoveryKindOf(kind);
+    if (recovery === null) return false;
+    return (
+      (await this.deps.repository.recoverable(scope, recovery, now, 1, { orderId })).length === 1
+    );
+  }
+
+  purge(scope: TenantContext): Promise<number> {
+    return this.deps.uow.run(scope, (tx) =>
+      this.deps.repository.purge(scope, this.deps.clock.now(), PURGE_LIMIT, tx),
+    );
+  }
+}

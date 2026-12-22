@@ -259,6 +259,13 @@ export const TENANT_TABLES: readonly string[] = [
   'order_cost_snapshots',
   'order_cost_lines',
   'order_cost_observations',
+  // growth.ts: the parents before the rows that name them.
+  'growth_settings',
+  'purchase_recovery_rules',
+  'funnel_observations',
+  'campaign_links',
+  'campaign_touches',
+  'order_attributions',
   // lucky-wheel.ts
   'lucky_wheel_configs',
   'lucky_wheel_awards',

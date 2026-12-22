@@ -1,3 +1,4 @@
+import { recoveryKindOf } from '../../growth/application/ports.js';
 import { sql } from 'drizzle-orm';
 import {
   minutesLeft,
@@ -49,6 +50,23 @@ export class DrizzleCustomerReminderFactsReader {
         reference: paymentTrackingCode(row),
         expiresAt,
         minutes: minutesLeft(expiresAt, now),
+      };
+    }
+    // W10: what the order was for and what it came to, as they were quoted.
+    if (kind === 'RECOVERY_INACTIVE') return {};
+    if (recoveryKindOf(kind) !== null) {
+      const result = await this.db.execute(sql`
+        SELECT line_title, total_amount, currency
+        FROM (SELECT * FROM orders WHERE business_domain = 'VPN') orders
+        WHERE tenant_id = ${tenantId} AND id = ${subjectId} LIMIT 1`);
+      const row = result.rows[0] as
+        { line_title: string; total_amount: string; currency: string } | undefined;
+      if (row === undefined) return null;
+      return {
+        title: row.line_title,
+        ...(kind === 'RECOVERY_CHECKOUT'
+          ? { total: money(BigInt(row.total_amount), row.currency as CurrencyCode) }
+          : {}),
       };
     }
     if (kind === 'ORDER_PENDING_REMINDER') {

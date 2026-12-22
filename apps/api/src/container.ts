@@ -6,6 +6,14 @@ import { DrizzleAddonRateRepository } from './modules/commerce/catalog/infrastru
 import { CustomAddonFlowService } from './modules/commerce/commercial/application/custom-addon-flow.service.js';
 import { CustomAddonPolicy } from './modules/commerce/commercial/application/custom-addon-policy.js';
 import { CostCaptureService } from './modules/commerce/costs/application/cost-capture.service.js';
+import { GrowthRecorder } from './modules/commerce/growth/application/growth-recorder.js';
+import { GrowthService } from './modules/commerce/growth/application/growth.service.js';
+import {
+  GROWTH_PURGE_INTERVAL_MS,
+  PurchaseRecoveryService,
+  RECOVERY_SWEEP_INTERVAL_MS,
+} from './modules/commerce/growth/application/purchase-recovery.service.js';
+import { DrizzleGrowthRepository } from './modules/commerce/growth/infrastructure/drizzle-growth.repository.js';
 import { CostService } from './modules/commerce/costs/application/cost.service.js';
 import { DrizzleCostRepository } from './modules/commerce/costs/infrastructure/drizzle-cost.repository.js';
 import { LuckyWheelEconomicsService } from './modules/commerce/lucky-wheel/application/lucky-wheel-economics.service.js';
@@ -1847,6 +1855,10 @@ export interface Container {
   readonly luckyWheelEconomics: LuckyWheelEconomicsService;
   readonly luckyWheelTest: LuckyWheelTestService;
   readonly costs: CostService;
+  /** W09, W10, W11: the funnel, campaign links and purchase recovery, for their owner. */
+  readonly growth: GrowthService;
+  readonly growthRecorder: GrowthRecorder;
+  readonly purchaseRecovery: PurchaseRecoveryService;
   readonly addonRates: AddonRateService;
   readonly luckyWheelCopy: (scope: TenantContext) => WheelCopy;
   /**
@@ -4587,6 +4599,9 @@ export function createContainer(
   };
   // W12: both settlement paths copy the stated costs through this one.
   const costRepository = new DrizzleCostRepository(database.db);
+  // W09, W11: what is watched, and the campaign link a paid order counts for.
+  const growthRepository = new DrizzleGrowthRepository(database.db);
+  const growthRecorder = new GrowthRecorder({ repository: growthRepository, uow, clock, logger });
   const costCapture = new CostCaptureService({
     repository: costRepository,
     fx: { quoteFor: (...args) => fxService.quoteFor(...args) },
@@ -4595,6 +4610,7 @@ export function createContainer(
   });
   const digitalStars = new DigitalStarsLifecycle({
     costs: costCapture,
+    attribution: growthRecorder,
     repository: new DrizzleDigitalStarsRepository(),
     invoices: gatewayInvoiceRepository,
     stock: digitalStock,
@@ -5313,6 +5329,7 @@ export function createContainer(
     resellers: resellerService,
     resellerTiers: resellerTierProgression,
     costs: costCapture,
+    attribution: growthRecorder,
     /*
      * NEXA-OWNER-BATCH-1 PR-5: whether a late approval's order is still sellable to its
      * customer — the catalogue's own rule (`unorderableReason`), the audience as the reseller
@@ -6644,8 +6661,30 @@ export function createContainer(
     clock,
     ids,
   });
+  const purchaseRecovery = new PurchaseRecoveryService({
+    repository: growthRepository,
+    notifier: customerNotifier,
+    scopeActivity: tenants,
+    uow,
+    clock,
+  });
   const customerReminderLoop = new CustomerReminderLoop(
     [
+      {
+        // W10: queues nothing until the owner has configured it and switched it on.
+        name: 'purchase-recovery',
+        everyMs: RECOVERY_SWEEP_INTERVAL_MS,
+        runOnce: async (scope) => purchaseRecovery.runOnce(scope),
+      },
+      {
+        // W09: what is older than the owner keeps it. It tells nobody anything.
+        name: 'growth-retention',
+        everyMs: GROWTH_PURGE_INTERVAL_MS,
+        runOnce: async (scope) => {
+          await purchaseRecovery.purge(scope);
+          return 0;
+        },
+      },
       {
         name: 'pending-payments',
         everyMs: 0,
@@ -6803,6 +6842,22 @@ export function createContainer(
     ids,
     idempotency,
     outbox,
+    scopeActivity: tenants,
+  });
+  const growthService = new GrowthService({
+    repository: growthRepository,
+    access: reportAccess,
+    periods: new IntlReportPeriodResolver(),
+    presentation: templatePresentation,
+    miniApp: { enabled: (scope) => featureFlagResolver.isEnabled(scope, 'mini_app') },
+    uow,
+    guard,
+    audit,
+    opsLog: opsLogWriter,
+    sessions,
+    clock,
+    ids,
+    idempotency,
     scopeActivity: tenants,
   });
   const reportingService = new ReportingService({
@@ -8000,7 +8055,7 @@ export function createContainer(
           return { kind: 'CONTACT', contact: { chatId: customer.telegramUserId } };
         },
       },
-      subjects: new DrizzleNotificationSubjectReader(database.db),
+      subjects: new DrizzleNotificationSubjectReader(database.db, purchaseRecovery),
       messenger: customerMessenger,
       uow,
       clock,
@@ -11337,6 +11392,7 @@ export function createContainer(
     },
   };
   const miniAppSessions = new MiniAppSessionService({
+    growth: growthRecorder,
     bots: botInstances,
     tenants,
     features: featureFlagResolver,
@@ -11846,6 +11902,9 @@ export function createContainer(
     luckyWheelEconomics,
     luckyWheelTest,
     costs: costService,
+    growth: growthService,
+    growthRecorder,
+    purchaseRecovery,
     addonRates: addonRateService,
     luckyWheelCopy,
     botMenuBuilder,
@@ -12062,6 +12121,7 @@ export function createContainer(
       trials: trialService,
       customService: customServiceFlowService,
       customAddons: customAddonFlowService,
+      growth: growthRecorder,
       subscriptionFiles: subscriptionFileService,
       serviceBlocks,
       /*
