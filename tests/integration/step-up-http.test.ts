@@ -11,6 +11,7 @@ import {
   type EffectivePermissionsResponse,
 } from '@nexa/contracts';
 import type { ApiApp } from '../../apps/api/src/bootstrap';
+import { PermissionGuard } from '../../apps/api/src/modules/platform/access/application/permission-guard';
 import { requireStepUp } from '../../apps/api/src/surfaces/web/step-up';
 import { seed } from '../../apps/api/src/infrastructure/persistence/seed';
 import {
@@ -309,6 +310,26 @@ describe('W16: step-up and permission overrides', () => {
     expect((await permissionsOf(target.id)).has('gift_cards.create')).toBe(false);
     await remove(target.username);
     expect((await permissionsOf(target.id)).has('gift_cards.create')).toBe(true);
+
+    await service.setPermissionOverride(
+      tenantA,
+      actor,
+      target.id,
+      override({
+        permissionKey: 'gift_cards.create',
+        effect: 'GRANT',
+        confirmation: target.username,
+      }),
+    );
+    await api.container.roles.setAdminRoles(tenantA, target.id, [], null);
+    expect((await permissionsOf(target.id)).has('gift_cards.create')).toBe(false);
+    await deny({
+      effect: 'GRANT',
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      confirmation: target.username,
+    });
+    expect((await permissionsOf(target.id)).has('gift_cards.create')).toBe(true);
+    await expect(deny({ effect: 'GRANT' })).rejects.toMatchObject(missingConfirmation);
   });
 
   it('never confers what the operator lacks: not by a grant, nor by lifting or shortening a denial', async () => {
@@ -390,10 +411,13 @@ describe('W16: step-up and permission overrides', () => {
 
   it('checks an entered session against the installation owner’s own password', async () => {
     const seen: unknown[] = [];
+    const resolve = async () => new Set(['tickets.view'] as const);
     await requireStepUp(
       {
         config: api.container.config,
-        guard: { permissionsOf: async () => new Set(['users.wallet.credit'] as const) },
+        audit: api.container.audit,
+        opsLog: api.container.opsLog,
+        guard: new PermissionGuard({ resolve, permissionsIfActive: resolve }, api.container.opsLog),
         adminManagement: {
           verifyStepUp: async (scope, actor) => {
             seen.push(['tenantId' in scope ? scope.tenantId : null, actor.id, actor.impersonation]);
@@ -412,7 +436,7 @@ describe('W16: step-up and permission overrides', () => {
         },
       },
       proof,
-      { action: 'wallet.adjust', anyOf: ['users.wallet.credit'] },
+      { action: 'test.step_up', entityType: 'Admin', entityId: null, permission: 'tickets.view' },
     );
     expect(seen).toEqual([[tenantA.tenantId, owner.id, undefined]]);
   });

@@ -63,7 +63,9 @@ export class AdminsController {
     const { scope, actor } = await authenticateAdmin(this.container, request);
     await requireStepUp(this.container, request, scope, actor, body, {
       action: 'admin.create',
-      anyOf: ['admins.edit'],
+      entityType: 'Admin',
+      entityId: null,
+      permission: 'admins.edit',
     });
     const created = await this.container.adminManagement.create(scope, actor, body);
     return toSummary(created.admin, created.roleKeys);
@@ -90,7 +92,9 @@ export class AdminsController {
     const { scope, actor } = await authenticateAdmin(this.container, request);
     await requireStepUp(this.container, request, scope, actor, body, {
       action: 'admin.roles_change',
-      anyOf: ['admins.edit'],
+      entityType: 'Admin',
+      entityId: uuidV7Schema.safeParse(id).data ?? null,
+      permission: 'admins.edit',
     });
     const targetId = uuidV7Schema.parse(id) as AdminId;
     const updated = await this.container.adminManagement.setRoles(scope, actor, targetId, body);
@@ -212,7 +216,9 @@ export class AdminsController {
     const { scope, actor } = await authenticateAdmin(this.container, request);
     await requireStepUp(this.container, request, scope, actor, body, {
       action: 'admin.permission_override_set',
-      anyOf: ['admins.permissions.edit'],
+      entityType: 'Admin',
+      entityId: uuidV7Schema.safeParse(id).data ?? null,
+      permission: 'admins.permissions.edit',
     });
     const targetId = uuidV7Schema.parse(id) as AdminId;
     return this.container.adminManagement.setPermissionOverride(scope, actor, targetId, body);
@@ -228,7 +234,9 @@ export class AdminsController {
     const { scope, actor } = await authenticateAdmin(this.container, request);
     await requireStepUp(this.container, request, scope, actor, body, {
       action: 'admin.permission_override_removed',
-      anyOf: ['admins.permissions.edit'],
+      entityType: 'Admin',
+      entityId: uuidV7Schema.safeParse(id).data ?? null,
+      permission: 'admins.permissions.edit',
     });
     const targetId = uuidV7Schema.parse(id) as AdminId;
     return this.container.adminManagement.removePermissionOverride(scope, actor, targetId, body);

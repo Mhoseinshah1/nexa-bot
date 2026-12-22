@@ -101,7 +101,9 @@ export class BulkOperationsController {
     if (command.grant.kind === 'WALLET_CREDIT') {
       await requireStepUp(this.container, request, scope, actor, body, {
         action: 'bulk.create',
-        anyOf: ['users.wallet.mass'],
+        entityType: 'BulkOperation',
+        entityId: null,
+        permission: 'users.wallet.mass',
       });
     }
     const record = await this.container.bulkOperations.create(scope, actor, {
@@ -184,7 +186,9 @@ export class BulkOperationsController {
     if ((await this.container.bulkOperations.get(scope, actor, id)).kind === 'WALLET_CREDIT') {
       await requireStepUp(this.container, request, scope, actor, body, {
         action: 'bulk.retry',
-        anyOf: ['users.wallet.mass'],
+        entityType: 'BulkOperation',
+        entityId: id,
+        permission: 'users.wallet.mass',
       });
     }
     return this.respond(

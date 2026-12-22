@@ -37,7 +37,9 @@ export class RbacController {
     const { scope, actor } = await authenticateAdmin(this.container, request);
     await requireStepUp(this.container, request, scope, actor, body, {
       action: 'role.create',
-      anyOf: ['admins.permissions.edit'],
+      entityType: 'Role',
+      entityId: null,
+      permission: 'admins.permissions.edit',
     });
     return { role: await this.container.adminManagement.createRole(scope, actor, body) };
   }
@@ -52,7 +54,9 @@ export class RbacController {
     const { scope, actor } = await authenticateAdmin(this.container, request);
     await requireStepUp(this.container, request, scope, actor, body, {
       action: 'role.update',
-      anyOf: ['admins.permissions.edit'],
+      entityType: 'Role',
+      entityId: roleKeySchema.safeParse(key).data ?? null,
+      permission: 'admins.permissions.edit',
     });
     const roleKey = roleKeySchema.parse(key);
     return { role: await this.container.adminManagement.updateRole(scope, actor, roleKey, body) };
@@ -68,7 +72,9 @@ export class RbacController {
     const { scope, actor } = await authenticateAdmin(this.container, request);
     await requireStepUp(this.container, request, scope, actor, body, {
       action: 'role.delete',
-      anyOf: ['admins.permissions.edit'],
+      entityType: 'Role',
+      entityId: roleKeySchema.safeParse(key).data ?? null,
+      permission: 'admins.permissions.edit',
     });
     const roleKey = roleKeySchema.parse(key);
     return this.container.adminManagement.deleteRole(scope, actor, roleKey, body);

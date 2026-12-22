@@ -104,7 +104,7 @@ export function OverrideDialog({
           <Select
             id="override-permission"
             value={permissionKey}
-            disabled={removing !== null}
+            disabled={removing !== null || save.isPending}
             onChange={(event) => setPermissionKey(event.target.value)}
           >
             <option value="">{t('web.rbac_override_choose')}</option>

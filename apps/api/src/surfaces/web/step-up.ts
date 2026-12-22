@@ -11,13 +11,15 @@ import {
 } from '@nexa/contracts';
 import type { FastifyRequest } from 'fastify';
 import { ipThrottleSubject } from '../../infrastructure/trusted-proxy.js';
+import {
+  recordMutationDenial,
+  type AuthorizedMutationDeps,
+  type MutationDenial,
+} from '../../modules/platform/access/application/authorized-mutation.js';
 
 /** What this needs from the container, named so the file does not import it. */
-export interface StepUpVerifier {
+export interface StepUpVerifier extends Pick<AuthorizedMutationDeps, 'audit' | 'guard' | 'opsLog'> {
   readonly config: { readonly TRUSTED_PROXY_IPS: Parameters<typeof ipThrottleSubject>[1] };
-  readonly guard: {
-    permissionsOf(scope: ScopeContext, actor: ActorContext): Promise<ReadonlySet<PermissionKey>>;
-  };
   readonly adminManagement: {
     verifyStepUp(
       scope: ScopeContext,
@@ -37,9 +39,8 @@ export interface StepUpVerifier {
  * optional: without it the password is the whole proof, with it the code is needed too
  * (`AdminManagementService.verifyStepUp`).
  *
- * An administrator without the permission is let through to the service, which refuses them
- * and leaves the denial record it always left. Asking for their password first would only spend
- * their attempts on something they may not do.
+ * An administrator without the permission is refused and audited before their password is
+ * requested. The application service still authorizes the write inside its transaction.
  *
  * An ENTERED session (`ActorImpersonation`) acts as a principal that has no password. The
  * person is the installation's owner, so it is the owner's own password and code that count,
@@ -51,10 +52,14 @@ export async function requireStepUp(
   scope: TenantContext,
   actor: ActorContext,
   body: unknown,
-  need: { readonly action: string; readonly anyOf: readonly PermissionKey[] },
+  need: MutationDenial & { readonly permission: PermissionKey },
 ): Promise<void> {
-  const held = await container.guard.permissionsOf(scope, actor);
-  if (!need.anyOf.some((permission) => held.has(permission))) return;
+  try {
+    await container.guard.check(scope, actor, need.permission);
+  } catch (error) {
+    await recordMutationDenial(container, scope, actor, need.permission, need, error);
+    throw error;
+  }
   const { stepUp } = stepUpEnvelopeSchema.parse(body ?? {});
   if (stepUp === undefined) {
     throw errors.validation(

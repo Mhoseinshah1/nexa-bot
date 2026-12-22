@@ -2,6 +2,7 @@ import { Body, Controller, Get, Inject, Param, Post, Query, Req } from '@nestjs/
 import type { FastifyRequest } from 'fastify';
 import {
   API_PREFIX,
+  userIdSchema,
   walletAdjustRequestSchema,
   walletEntryListQuerySchema,
   CONTROL_ERROR_CODES,
@@ -144,8 +145,10 @@ export class WalletController {
     const { scope, actor } = await authenticateAdmin(this.container, request);
     const input = walletAdjustRequestSchema.parse(body);
     await requireStepUp(this.container, request, scope, actor, body, {
-      action: 'wallet.adjust',
-      anyOf: [input.direction === 'CREDIT' ? 'users.wallet.credit' : 'users.wallet.debit'],
+      action: input.direction === 'CREDIT' ? 'wallet.credit' : 'wallet.debit',
+      entityType: 'Wallet',
+      entityId: userIdSchema.safeParse(customerId).data ?? null,
+      permission: input.direction === 'CREDIT' ? 'users.wallet.credit' : 'users.wallet.debit',
     });
     const entry = await this.container.wallet.adjust(scope, actor, customerId, {
       idempotencyKey: input.idempotencyKey,
