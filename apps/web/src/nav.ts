@@ -424,7 +424,7 @@ export const NAV: readonly NavEntry[] = [
     path: '/lucky-wheel',
     label: 'web.nav_lucky_wheel',
     icon: 'gift',
-    permission: 'settings.view',
+    permission: ['settings.view', 'services.view'],
     group: 'web.navgroup_marketing',
   },
   {
