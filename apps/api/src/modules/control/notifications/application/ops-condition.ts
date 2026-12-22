@@ -17,6 +17,12 @@ export const OPS_CONDITION_PAYLOAD_KEY = '__condition';
 /** `true` on a recovery that is waiting out `RECOVERY_CONFIRM_MS`. */
 export const OPS_HELD_RECOVERY_PAYLOAD_KEY = '__held';
 
+/**
+ * `true` on a CRITICAL event's message: money or data at risk, or the installation stopped. It
+ * leaves its tenant's queue first, so a backlog under the per-minute ceiling cannot hold it.
+ */
+export const OPS_URGENT_PAYLOAD_KEY = '__urgent';
+
 /** How long a condition that is known to flap must stay closed before its recovery is told. */
 export const RECOVERY_CONFIRM_MS = 10 * 60_000;
 /** A condition that keeps flapping is announced again after this long, so it is not forgotten. */

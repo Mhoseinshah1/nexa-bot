@@ -220,6 +220,7 @@ export class NotifyingOperationalEventRecorder implements OperationalEventRecord
     const flapping = condition !== null && FLAPPING_CONDITION_CODES.has(condition.code);
     const lane = {
       ...(condition === null ? {} : { condition: condition.ref }),
+      ...(event.severity === 'CRITICAL' ? { urgent: true } : {}),
       ...(flapping && condition.recovery ? { holdMs: RECOVERY_CONFIRM_MS } : {}),
     };
     await this.uow.runNested(scope, tx, async (nested) => {

@@ -487,11 +487,13 @@ export class DrizzleNotificationRepository implements NotificationRepository {
        * (`weightedRoundRobin`), so one bot's storm of alerts cannot hold every other bot's
        * behind it; and only the picked rows are locked, re-checked by the same predicates.
        */
+      // 0 for a CRITICAL event's message, 1 for the rest: within ONE tenant's turn only.
+      const urgentLast = sql`(CASE WHEN ${notifications.payload} ->> '__urgent' = 'true' THEN 0 ELSE 1 END)`;
       const ranked = tx
         .select({
           id: notifications.id,
           tenantId: notifications.tenantId,
-          rank: sql<number>`row_number() OVER (PARTITION BY ${notifications.tenantId} ORDER BY ${notifications.nextAttemptAt}, ${notifications.createdAt}, ${notifications.id})`.as(
+          rank: sql<number>`row_number() OVER (PARTITION BY ${notifications.tenantId} ORDER BY ${urgentLast}, ${notifications.nextAttemptAt}, ${notifications.createdAt}, ${notifications.id})`.as(
             'rank',
           ),
         })
@@ -525,6 +527,7 @@ export class DrizzleNotificationRepository implements NotificationRepository {
         // Oldest first among intents due together (HF-A4): a requeue makes a whole backlog
         // due at one instant, and without the tie-break it would go out in arbitrary order.
         .orderBy(
+          asc(urgentLast),
           asc(notifications.nextAttemptAt),
           asc(notifications.createdAt),
           asc(notifications.id),

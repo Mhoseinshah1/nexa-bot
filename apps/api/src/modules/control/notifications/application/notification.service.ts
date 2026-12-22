@@ -33,6 +33,7 @@ import {
   FLAPPING_REMINDER_MS,
   OPS_CONDITION_PAYLOAD_KEY,
   OPS_HELD_RECOVERY_PAYLOAD_KEY,
+  OPS_URGENT_PAYLOAD_KEY,
 } from './ops-condition.js';
 import type { PermissionGuard } from '../../../platform/access/application/permission-guard.js';
 import type { SessionRepository } from '../../../platform/identity/application/ports.js';
@@ -144,6 +145,8 @@ export class NotificationService {
       readonly buttons?: readonly OpsLogButton[];
       /** OPS-07: the condition this message is about (`opsConditionOf`). */
       readonly condition?: string;
+      /** A CRITICAL event's message: first out of its tenant's queue. */
+      readonly urgent?: boolean;
       /** OPS-07: a recovery held for this long, and taken back if the condition returns. */
       readonly holdMs?: number;
       /**
@@ -248,6 +251,7 @@ export class NotificationService {
           ...(input.condition === undefined
             ? {}
             : { [OPS_CONDITION_PAYLOAD_KEY]: input.condition }),
+          ...(input.urgent === true ? { [OPS_URGENT_PAYLOAD_KEY]: true } : {}),
           ...(input.holdMs === undefined ? {} : { [OPS_HELD_RECOVERY_PAYLOAD_KEY]: true }),
         },
         ...(input.holdMs === undefined
