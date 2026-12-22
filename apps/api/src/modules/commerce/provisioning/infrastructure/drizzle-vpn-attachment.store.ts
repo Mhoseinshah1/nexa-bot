@@ -6,7 +6,6 @@ import {
 } from '../../../../infrastructure/persistence/unit-of-work.js';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
 import type {
-  AttachmentPanel,
   VpnAttachmentInsert,
   VpnAttachmentStore,
 } from '../application/vpn-attachment.service.js';
@@ -41,21 +40,6 @@ export class DrizzleVpnAttachmentStore implements VpnAttachmentStore {
        WHERE tenant_id = ${requireTenantId(scope)} AND id = ${customerId} AND status = 'ACTIVE'
        FOR SHARE`);
     return result.rows.length === 1;
-  }
-
-  async lockPanel(
-    scope: TenantContext,
-    panelId: string,
-    tx: TransactionScope,
-  ): Promise<AttachmentPanel | null> {
-    const result = await tx.tx.execute<{ id: string; provider_type: string; base_url: string }>(sql`
-      SELECT id, provider_type, base_url FROM panels
-       WHERE tenant_id = ${requireTenantId(scope)} AND id = ${panelId} AND status = 'ACTIVE'
-       FOR UPDATE`);
-    const row = result.rows[0];
-    return row === undefined
-      ? null
-      : { id: row.id, providerType: row.provider_type, baseUrl: row.base_url };
   }
 
   /**

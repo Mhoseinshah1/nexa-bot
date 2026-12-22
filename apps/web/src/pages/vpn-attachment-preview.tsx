@@ -225,6 +225,7 @@ function VpnAttachStep({
   const command = {
     ...asked,
     confirmed: {
+      panelRevision: found.panelRevision,
       status: found.status,
       totalBytes: found.totalBytes,
       expiresAt: found.expiresAt,

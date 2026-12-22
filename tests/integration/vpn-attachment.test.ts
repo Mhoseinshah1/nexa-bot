@@ -21,6 +21,7 @@ import {
   VpnAttachmentService,
   type VpnAttachmentDeps,
 } from '../../apps/api/src/modules/commerce/provisioning/application/vpn-attachment.service';
+import { configurationFingerprint } from '../../apps/api/src/modules/platform/panels/application/probe-core';
 import { AudienceFixtures } from './audience-fixtures';
 import {
   adminActorFor,
@@ -50,6 +51,10 @@ describe('attaching an existing VPN account', () => {
   let product: ProductId;
   let answer: ExistingPanelAccountRead;
   let reads: number;
+  let afterPanelRead: (() => Promise<void>) | undefined;
+  const revisions = new Map<string, string>();
+  const panelRepo = () =>
+    (ctx.container.vpnAttachments as unknown as { deps: VpnAttachmentDeps }).deps.panels;
   let service: VpnAttachmentService;
   let n = 0;
   const next = () => (n += 1);
@@ -75,6 +80,9 @@ describe('attaching an existing VPN account', () => {
     await ctx.container.database.db.execute(sql`
       INSERT INTO panels (id, tenant_id, name, provider_type, base_url, status, max_services)
       VALUES (${id}, ${scope.tenantId}, ${`rp-${id.slice(-6)}`}, 'rickpanel', ${baseUrl}, 'ACTIVE', NULL)`);
+    const view = await panelRepo().find(scope, id);
+    if (view === null) throw new Error('Missing fixture panel');
+    revisions.set(id, configurationFingerprint(view));
     return id;
   }
 
@@ -101,6 +109,8 @@ describe('attaching an existing VPN account', () => {
 
   beforeEach(async () => {
     await ctx.reset();
+    revisions.clear();
+    afterPanelRead = undefined;
     fx = new AudienceFixtures(ctx, tenantA.tenantId as string);
     owner = adminActorFor(
       await createAdmin(ctx.container, tenantA, { username: 'owner-att', roleKeys: ['owner'] }),
@@ -111,6 +121,7 @@ describe('attaching an existing VPN account', () => {
     reads = 0;
     answer = {
       outcome: 'FOUND',
+      panelRevision: '0'.repeat(64),
       status: 'ACTIVE',
       usage: { usedBytes: 41n * GB, totalBytes: 80n * GB, expiresAt, lastSeen: UNSEEN },
       subscriptionUrl: LINK,
@@ -119,9 +130,14 @@ describe('attaching an existing VPN account', () => {
     service = new VpnAttachmentService({
       ...deps,
       account: {
-        readExistingPanelAccount: async () => {
+        readExistingPanelAccount: async (scope, panelId) => {
           reads += 1;
-          return answer;
+          if (answer.outcome !== 'FOUND') return answer;
+          const view = await deps.panels.find(scope, panelId);
+          if (view === null) return { outcome: 'UNAVAILABLE' };
+          const read = { ...answer, panelRevision: configurationFingerprint(view) };
+          await afterPanelRead?.();
+          return read;
         },
       },
     });
@@ -133,6 +149,9 @@ describe('attaching an existing VPN account', () => {
     username: 'Existing_Ali7',
     idempotencyKey: `attach-${next()}-key`,
     confirmed: {
+      panelRevision:
+        revisions.get(typeof over['panelId'] === 'string' ? over['panelId'] : panel) ??
+        '0'.repeat(64),
       status: 'ACTIVE',
       totalBytes: (80n * GB).toString(),
       expiresAt: expiresAt.toISOString(),
@@ -270,12 +289,67 @@ describe('attaching an existing VPN account', () => {
     // More usage since the preview is the account being used, not a different account.
     answer = {
       outcome: 'FOUND',
+      panelRevision: '0'.repeat(64),
       status: 'ACTIVE',
       usage: { usedBytes: 42n * GB, totalBytes: 80n * GB, expiresAt, lastSeen: UNSEEN },
       subscriptionUrl: LINK,
     };
     expect(await written()).toEqual(nothing);
     expect(await attach()).toMatchObject({ outcome: 'ATTACHED' });
+  });
+
+  it.each(['before', 'during'])(
+    'requires a new preview when the panel changes %s the read',
+    async (when) => {
+      const request = body();
+      const changePanel = async () => {
+        await ctx.container.database.db.execute(sql`
+        UPDATE panels SET base_url = 'https://other.example.test', updated_at = clock_timestamp()
+        WHERE id = ${panel}
+      `);
+      };
+      if (when === 'before') await changePanel();
+      else afterPanelRead = changePanel;
+      expect(await attach(request)).toEqual({ outcome: 'CHANGED' });
+      expect(await written()).toEqual(nothing);
+    },
+  );
+
+  it('audits a required permission revoked while the panel is being read', async () => {
+    const role = ctx.container.ids.uuid();
+    await ctx.container.database.db.execute(sql`
+      INSERT INTO roles (id, tenant_id, key, name, is_system)
+      VALUES (${role}, ${tenantA.tenantId}, 'attachment-operator', 'Attachment operator', false)
+    `);
+    await ctx.container.database.db.execute(sql`
+      INSERT INTO role_permissions (tenant_id, role_id, permission_key)
+      SELECT ${tenantA.tenantId}, ${role}, unnest(ARRAY[
+        'users.view', 'services.view', 'services.edit', 'catalog.view', 'panels.view', 'services.grant'
+      ])
+    `);
+    const operator = adminActorFor(
+      await createAdmin(ctx.container, tenantA, {
+        username: 'operator-att',
+        roleKeys: ['attachment-operator'],
+      }),
+    );
+    afterPanelRead = async () => {
+      await ctx.container.database.db.execute(sql`
+        DELETE FROM role_permissions WHERE role_id = ${role} AND permission_key = 'panels.view'
+      `);
+    };
+    await expect(attach(body(), customer, tenantA, operator)).rejects.toMatchObject({
+      kind: 'PERMISSION_DENIED',
+      details: { permission: 'panels.view' },
+    });
+    expect(reads).toBe(1);
+    expect(await written()).toEqual(nothing);
+    expect(
+      await rows(sql`
+      SELECT after->>'deniedPermission' AS permission FROM audit_logs
+      WHERE action = 'service.attach' AND result = 'DENIED'
+    `),
+    ).toEqual([{ permission: 'panels.view' }]);
   });
 
   it('writes nothing when the panel is away, has no such account, or says too little', async () => {
@@ -306,6 +380,7 @@ describe('attaching an existing VPN account', () => {
     ] as const) {
       answer = {
         outcome: 'FOUND',
+        panelRevision: '0'.repeat(64),
         status,
         usage: { usedBytes: GB, totalBytes, expiresAt: ends, lastSeen: UNSEEN },
         subscriptionUrl: null,
@@ -315,6 +390,7 @@ describe('attaching an existing VPN account', () => {
         body({
           username,
           confirmed: {
+            panelRevision: revisions.get(panel),
             status,
             totalBytes: totalBytes?.toString() ?? null,
             expiresAt: ends?.toISOString() ?? null,

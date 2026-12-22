@@ -11639,6 +11639,7 @@ export function createContainer(
     }),
     vpnAttachments: new VpnAttachmentService({
       store: new DrizzleVpnAttachmentStore(),
+      panels: panelRepository,
       products: productRepository,
       account: serviceRefresh,
       capacity: panelCapacity,

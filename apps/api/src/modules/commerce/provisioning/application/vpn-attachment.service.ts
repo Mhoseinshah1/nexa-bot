@@ -22,14 +22,16 @@ import {
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 import type { PermissionGuard } from '../../../platform/access/application/permission-guard.js';
 import {
+  assertSessionStillLive,
   recordMutationDenial,
-  runAuthorizedMutation,
 } from '../../../platform/access/application/authorized-mutation.js';
 import type { OutboxWriter } from '../../../platform/eventing/infrastructure/outbox-writer.js';
 import { hashRequest } from '../../../platform/idempotency/infrastructure/drizzle-idempotency-store.js';
 import { rememberOnce } from '../../../platform/idempotency/application/remember-once.js';
 import type { SessionRepository } from '../../../platform/identity/application/ports.js';
 import type { PanelCapacityRepository } from '../../../platform/panels/application/capacity-ports.js';
+import type { PanelRepository } from '../../../platform/panels/application/ports.js';
+import { configurationFingerprint } from '../../../platform/panels/application/probe-core.js';
 import type { ScopeActivityReader } from '../../../platform/system/application/record-ping.service.js';
 import type { ProductRepository } from '../../catalog/application/ports.js';
 import type { ServiceSecretSource } from './ports.js';
@@ -41,22 +43,17 @@ import { namespaceKeyFor } from './username-allocator.js';
  * What the preview reads, and what giving a customer a service without a payment already
  * takes (`services.grant`). All five, every time.
  */
-const READS: readonly PermissionKey[] = [
+export const VPN_ATTACH_PERMISSION: PermissionKey = 'services.grant';
+const PERMISSIONS: readonly PermissionKey[] = [
   'users.view',
   'services.edit',
   'catalog.view',
   'panels.view',
+  VPN_ATTACH_PERMISSION,
 ];
-export const VPN_ATTACH_PERMISSION: PermissionKey = 'services.grant';
 
 const AUDIT_ATTACH = 'service.attach';
 const SUBSCRIPTION_URL_MAX = 2048;
-
-export interface AttachmentPanel {
-  readonly id: string;
-  readonly providerType: string;
-  readonly baseUrl: string;
-}
 
 export interface VpnAttachmentInsert {
   readonly orderId: string;
@@ -91,11 +88,6 @@ export interface VpnAttachmentInsert {
 export interface VpnAttachmentStore {
   lockUsername(scope: TenantContext, canonical: string, tx: TransactionScope): Promise<void>;
   activeCustomer(scope: TenantContext, customerId: string, tx: TransactionScope): Promise<boolean>;
-  lockPanel(
-    scope: TenantContext,
-    panelId: string,
-    tx: TransactionScope,
-  ): Promise<AttachmentPanel | null>;
   usernameClaimed(
     scope: TenantContext,
     input: { readonly panelId: string; readonly namespaceKey: string; readonly canonical: string },
@@ -109,6 +101,7 @@ export interface VpnAttachmentDeps {
   readonly products: Pick<ProductRepository, 'findById'>;
   readonly account: Pick<ServiceRefreshService, 'readExistingPanelAccount'>;
   readonly capacity: Pick<PanelCapacityRepository, 'read'>;
+  readonly panels: Pick<PanelRepository, 'find' | 'lockPanel'>;
   readonly reminders: Pick<ServiceReminderService, 'seedPassedThresholds'>;
   readonly settings: {
     valueOf<T>(scope: TenantContext, key: 'sales.currency', tx?: unknown): Promise<T>;
@@ -176,14 +169,23 @@ export class VpnAttachmentService {
     body: unknown,
   ): Promise<CustomerVpnAttachResponse> {
     const denial = { action: AUDIT_ATTACH, entityType: 'Customer', entityId: customerId };
-    for (const permission of READS.concat(VPN_ATTACH_PERMISSION)) {
-      try {
-        await this.deps.guard.check(scope, actor, permission);
-      } catch (error) {
-        await recordMutationDenial(this.mutationDeps(), scope, actor, permission, denial, error);
-        throw error;
+    try {
+      return await this.attachAuthorized(scope, actor, customerId, body);
+    } catch (error) {
+      for (const permission of PERMISSIONS) {
+        await recordMutationDenial(this.deps, scope, actor, permission, denial, error);
       }
+      throw error;
     }
+  }
+
+  private async attachAuthorized(
+    scope: TenantContext,
+    actor: ActorContext,
+    customerId: string,
+    body: unknown,
+  ): Promise<CustomerVpnAttachResponse> {
+    for (const permission of PERMISSIONS) await this.deps.guard.check(scope, actor, permission);
     const input = customerVpnAttachRequestSchema.parse(body);
     const customer = userIdSchema.safeParse(customerId);
     if (!customer.success) return { outcome: 'NOT_FOUND' };
@@ -209,6 +211,7 @@ export class VpnAttachmentService {
     );
     const observedAt = this.deps.clock.now();
     if (read.outcome !== 'FOUND') return { outcome: read.outcome };
+    if (input.confirmed.panelRevision !== read.panelRevision) return { outcome: 'CHANGED' };
     const state = attachedState(read.status);
     const omitted = read.usage.omittedAllowanceFields ?? [];
     if (state === null || omitted.length > 0 || read.usage.usedBytes < 0n) {
@@ -217,156 +220,147 @@ export class VpnAttachmentService {
     if (!sameAsConfirmed(input.confirmed, read)) return { outcome: 'CHANGED' };
     const subscriptionUrl = acceptableLink(read.subscriptionUrl);
 
-    return runAuthorizedMutation(
-      this.mutationDeps(),
-      scope,
-      actor,
-      VPN_ATTACH_PERMISSION,
-      denial,
-      async (tx): Promise<CustomerVpnAttachResponse> => {
-        if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) {
-          throw errors.conflict(
-            COMMERCE_ERROR_CODES.COMMERCE_REQUEST_INVALID,
-            'This installation has stopped accepting work.',
-          );
-        }
-        const canonical = input.username.toLowerCase();
-        // The name first, then the panel: two operators attaching one account queue here.
-        await this.deps.store.lockUsername(scope, canonical, tx);
-        const again = await this.deps.idempotency.find<CustomerVpnAttachResponse>(
-          scope,
-          actor.surface,
-          idempotencyKey,
-          hash,
-          tx,
+    return this.deps.uow.run(scope, async (tx): Promise<CustomerVpnAttachResponse> => {
+      await assertSessionStillLive(this.deps, scope, actor, tx);
+      for (const permission of PERMISSIONS)
+        await this.deps.guard.check(scope, actor, permission, tx);
+      if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) {
+        throw errors.conflict(
+          COMMERCE_ERROR_CODES.COMMERCE_REQUEST_INVALID,
+          'This installation has stopped accepting work.',
         );
-        if (again !== null) return again.result;
-        const product = await this.deps.products.findById(
-          scope,
-          productIdSchema.parse(input.productId),
-          tx,
-        );
-        if (!(await this.deps.store.activeCustomer(scope, customer.data, tx))) {
-          return { outcome: 'UNAVAILABLE' };
-        }
-        if (product === null || product.status !== 'ACTIVE') return { outcome: 'UNAVAILABLE' };
-        const panel = await this.deps.store.lockPanel(scope, input.panelId, tx);
-        if (panel === null) return { outcome: 'UNAVAILABLE' };
-        const namespaceKey = namespaceKeyFor(panel.providerType, panel.baseUrl);
-        const name = { panelId: panel.id, namespaceKey, canonical };
-        // One answer for "yours", "another customer's" and "another shop's".
-        if (await this.deps.store.usernameClaimed(scope, name, tx)) {
-          return { outcome: 'UNAVAILABLE' };
-        }
+      }
+      const canonical = input.username.toLowerCase();
+      // The name first, then the panel: two operators attaching one account queue here.
+      await this.deps.store.lockUsername(scope, canonical, tx);
+      const again = await this.deps.idempotency.find<CustomerVpnAttachResponse>(
+        scope,
+        actor.surface,
+        idempotencyKey,
+        hash,
+        tx,
+      );
+      if (again !== null) return again.result;
+      const product = await this.deps.products.findById(
+        scope,
+        productIdSchema.parse(input.productId),
+        tx,
+      );
+      if (!(await this.deps.store.activeCustomer(scope, customer.data, tx))) {
+        return { outcome: 'UNAVAILABLE' };
+      }
+      if (product === null || product.status !== 'ACTIVE') return { outcome: 'UNAVAILABLE' };
+      if (!(await this.deps.panels.lockPanel(scope, input.panelId, tx))) {
+        return { outcome: 'UNAVAILABLE' };
+      }
+      const view = await this.deps.panels.find(scope, input.panelId, tx);
+      if (view === null) return { outcome: 'UNAVAILABLE' };
+      if (configurationFingerprint(view) !== read.panelRevision) return { outcome: 'CHANGED' };
+      const { panel } = view;
+      if (panel.status !== 'ACTIVE') return { outcome: 'UNAVAILABLE' };
+      const namespaceKey = namespaceKeyFor(panel.providerType, panel.baseUrl);
+      const name = { panelId: panel.id, namespaceKey, canonical };
+      // One answer for "yours", "another customer's" and "another shop's".
+      if (await this.deps.store.usernameClaimed(scope, name, tx)) {
+        return { outcome: 'UNAVAILABLE' };
+      }
 
-        const now = this.deps.clock.now();
-        const orderId = this.deps.ids.uuid();
-        const serviceId = this.deps.ids.uuid();
-        await this.deps.store.insert(
-          scope,
-          {
-            orderId,
-            serviceId,
-            reservationId: this.deps.ids.uuid(),
+      const now = this.deps.clock.now();
+      const orderId = this.deps.ids.uuid();
+      const serviceId = this.deps.ids.uuid();
+      await this.deps.store.insert(
+        scope,
+        {
+          orderId,
+          serviceId,
+          reservationId: this.deps.ids.uuid(),
+          customerId: customer.data,
+          panelId: panel.id,
+          productId: product.id,
+          currency: await this.deps.settings.valueOf<SalesCurrencyCode>(
+            scope,
+            'sales.currency',
+            tx,
+          ),
+          line: {
+            title: product.title,
+            durationDays: product.specification.durationDays,
+            trafficBytes: product.specification.trafficBytes,
+            deviceLimit: product.specification.deviceLimit,
+          },
+          service: {
+            state,
+            providerUsername: input.username,
+            subscriptionRef: this.deps.secrets.hex(SUBSCRIPTION_REF_BYTES),
+            providerClientId: this.deps.secrets.clientId(),
+            subscriptionUrl,
+            expiresAt: read.usage.expiresAt,
+            trafficLimitBytes: read.usage.totalBytes ?? 0n,
+            trafficUsedBytes: read.usage.usedBytes,
+            usageSyncedAt: observedAt,
+          },
+          namespaceKey,
+          canonical,
+          now,
+        },
+        tx,
+      );
+      // Nothing that was already behind the account is announced as news.
+      await this.deps.reminders.seedPassedThresholds(scope, serviceId, tx);
+      const counted = await this.deps.capacity.read(scope, panel.id, now, tx);
+      const overCapacity =
+        counted !== null && counted.maxServices !== null && counted.used > counted.maxServices;
+      await this.deps.audit.record(
+        scope,
+        actor,
+        {
+          action: AUDIT_ATTACH,
+          entityType: 'Service',
+          entityId: serviceId,
+          before: null,
+          after: {
             customerId: customer.data,
+            orderId,
             panelId: panel.id,
             productId: product.id,
-            currency: await this.deps.settings.valueOf<SalesCurrencyCode>(
-              scope,
-              'sales.currency',
-              tx,
-            ),
-            line: {
-              title: product.title,
-              durationDays: product.specification.durationDays,
-              trafficBytes: product.specification.trafficBytes,
-              deviceLimit: product.specification.deviceLimit,
-            },
-            service: {
-              state,
-              providerUsername: input.username,
-              subscriptionRef: this.deps.secrets.hex(SUBSCRIPTION_REF_BYTES),
-              providerClientId: this.deps.secrets.clientId(),
-              subscriptionUrl,
-              expiresAt: read.usage.expiresAt,
-              trafficLimitBytes: read.usage.totalBytes ?? 0n,
-              trafficUsedBytes: read.usage.usedBytes,
-              usageSyncedAt: observedAt,
-            },
-            namespaceKey,
-            canonical,
-            now,
+            origin: 'SERVICE_ATTACHMENT',
+            state,
+            totalBytes: read.usage.totalBytes?.toString() ?? null,
+            usedBytes: read.usage.usedBytes.toString(),
+            expiresAt: read.usage.expiresAt?.toISOString() ?? null,
+            // Whether there is a link, never the link: it is a bearer capability.
+            hasLink: subscriptionUrl !== null,
+            overCapacity,
+            reason: input.reason,
           },
-          tx,
-        );
-        // Nothing that was already behind the account is announced as news.
-        await this.deps.reminders.seedPassedThresholds(scope, serviceId, tx);
-        const counted = await this.deps.capacity.read(scope, panel.id, now, tx);
-        const overCapacity =
-          counted !== null && counted.maxServices !== null && counted.used > counted.maxServices;
-        await this.deps.audit.record(
-          scope,
-          actor,
-          {
-            action: AUDIT_ATTACH,
-            entityType: 'Service',
-            entityId: serviceId,
-            before: null,
-            after: {
-              customerId: customer.data,
-              orderId,
-              panelId: panel.id,
-              productId: product.id,
-              origin: 'SERVICE_ATTACHMENT',
-              state,
-              totalBytes: read.usage.totalBytes?.toString() ?? null,
-              usedBytes: read.usage.usedBytes.toString(),
-              expiresAt: read.usage.expiresAt?.toISOString() ?? null,
-              // Whether there is a link, never the link: it is a bearer capability.
-              hasLink: subscriptionUrl !== null,
-              overCapacity,
-              reason: input.reason,
-            },
-            result: 'SUCCESS',
-          },
-          tx,
-        );
-        await this.deps.outbox.write(tx, actor, {
-          eventType: 'ServiceAttached',
-          aggregateType: 'Service',
-          aggregateId: serviceId,
-          payload: { customerId: customer.data, orderId, panelId: panel.id, state },
-        });
-        const result: CustomerVpnAttachResponse = {
-          outcome: 'ATTACHED',
-          serviceId,
-          state,
-          hasLink: subscriptionUrl !== null,
-          overCapacity,
-        };
-        await rememberOnce(
-          this.deps.idempotency,
-          scope,
-          actor.surface,
-          idempotencyKey,
-          hash,
-          result,
-          tx,
-        );
-        return result;
-      },
-    );
-  }
-
-  private mutationDeps() {
-    return {
-      uow: this.deps.uow,
-      guard: this.deps.guard,
-      audit: this.deps.audit,
-      opsLog: this.deps.opsLog,
-      sessions: this.deps.sessions,
-      clock: this.deps.clock,
-    };
+          result: 'SUCCESS',
+        },
+        tx,
+      );
+      await this.deps.outbox.write(tx, actor, {
+        eventType: 'ServiceAttached',
+        aggregateType: 'Service',
+        aggregateId: serviceId,
+        payload: { customerId: customer.data, orderId, panelId: panel.id, state },
+      });
+      const result: CustomerVpnAttachResponse = {
+        outcome: 'ATTACHED',
+        serviceId,
+        state,
+        hasLink: subscriptionUrl !== null,
+        overCapacity,
+      };
+      await rememberOnce(
+        this.deps.idempotency,
+        scope,
+        actor.surface,
+        idempotencyKey,
+        hash,
+        result,
+        tx,
+      );
+      return result;
+    });
   }
 }
 

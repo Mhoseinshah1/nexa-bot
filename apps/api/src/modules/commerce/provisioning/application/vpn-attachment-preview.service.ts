@@ -86,6 +86,7 @@ export class VpnAttachmentPreviewService {
     if (plan.deviceLimit !== null) differences.push('DEVICE_LIMIT_UNVERIFIED');
     return {
       outcome: 'FOUND',
+      panelRevision: result.panelRevision,
       observedAt: observedAt.toISOString(),
       status: result.status,
       usedBytes: usage.usedBytes.toString(),

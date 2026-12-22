@@ -727,6 +727,7 @@ describe('Customer 360 — the customer page', () => {
           url: path,
           body: {
             outcome: 'FOUND',
+            panelRevision: '0'.repeat(64),
             status: 'ACTIVE',
             observedAt: '2026-01-01T00:00:00.000Z',
             usedBytes: '1',
@@ -782,6 +783,7 @@ describe('Customer 360 — the customer page', () => {
     const panelId = '019220ab-cdef-7012-8345-6789abcdef02';
     const found = {
       outcome: 'FOUND',
+      panelRevision: '0'.repeat(64),
       status: 'ACTIVE',
       observedAt: '2026-01-01T00:00:00.000Z',
       usedBytes: '1',
@@ -865,7 +867,12 @@ describe('Customer 360 — the customer page', () => {
         productId: planId,
         panelId,
         username: 'synthetic01',
-        confirmed: { status: 'ACTIVE', totalBytes: '5', expiresAt: '2026-02-01T00:00:00.000Z' },
+        confirmed: {
+          panelRevision: found.panelRevision,
+          status: 'ACTIVE',
+          totalBytes: '5',
+          expiresAt: '2026-02-01T00:00:00.000Z',
+        },
         reason: 'moved from the old bot',
         idempotencyKey: expect.any(String),
       });

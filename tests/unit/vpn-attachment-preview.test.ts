@@ -50,6 +50,7 @@ function harness() {
     account: {
       readExistingPanelAccount: vi.fn().mockResolvedValue({
         outcome: 'FOUND',
+        panelRevision: '0'.repeat(64),
         status: 'DISABLED',
         usage: { usedBytes: 37n, totalBytes: 80n, expiresAt: new Date('2026-01-15T00:00:00Z') },
         secret: 'Synthetic data that must never travel',
@@ -155,6 +156,7 @@ describe('existing VPN attachment preview', () => {
     expect(deps.account.readExistingPanelAccount).toHaveBeenCalledWith(scope, panel, 'synthetic01');
     expect(customerVpnAttachmentPreviewResponseSchema.parse(result)).toEqual({
       outcome: 'FOUND',
+      panelRevision: '0'.repeat(64),
       status: 'DISABLED',
       observedAt: '2026-01-01T00:00:00.000Z',
       usedBytes: '37',
@@ -196,11 +198,13 @@ describe('existing VPN attachment preview', () => {
     const emptyAllowance = { usedBytes: 12n, totalBytes: null, expiresAt: null };
     deps.account.readExistingPanelAccount.mockResolvedValueOnce({
       outcome: 'FOUND',
+      panelRevision: '0'.repeat(64),
       status: null,
       usage: { ...emptyAllowance, omittedAllowanceFields: ['totalBytes', 'expiresAt'] },
     });
     deps.account.readExistingPanelAccount.mockResolvedValueOnce({
       outcome: 'FOUND',
+      panelRevision: '0'.repeat(64),
       status: null,
       usage: emptyAllowance,
     });

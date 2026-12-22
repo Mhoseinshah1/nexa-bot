@@ -28,6 +28,7 @@ import type {
   ProbeBudget,
 } from '../../../platform/panels/application/ports.js';
 import {
+  configurationFingerprint,
   panelAuthenticationScope,
   toProviderCredentials,
 } from '../../../platform/panels/application/probe-core.js';
@@ -69,6 +70,7 @@ export type ServiceRefreshResult =
 export type ExistingPanelAccountRead =
   | {
       readonly outcome: 'FOUND';
+      readonly panelRevision: string;
       readonly usage: ProviderUsage;
       readonly status: ProviderAccountStatus | null;
       /** The panel's own link, asked for only by the caller that stores it. A bearer secret. */
@@ -564,6 +566,7 @@ export class ServiceRefreshService {
     if (lookup.usage === null) return { outcome: 'UNAVAILABLE' };
     return {
       outcome: 'FOUND',
+      panelRevision: configurationFingerprint(view),
       usage: lookup.usage,
       status: lookup.accountStatus ?? null,
       ...(options.withDelivery === true
