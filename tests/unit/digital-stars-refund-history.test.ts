@@ -69,6 +69,18 @@ describe('authoritative Stars refund history scan', () => {
     expect(read.mock.calls.map(([offset]) => offset)).toEqual([0, 100, 0, 100, 0]);
   });
 
+  it('tolerates a host clock up to 30 s behind Telegram, and no more', async () => {
+    const read = (occurredAtSeconds: number) =>
+      readDigitalStarsRefundHistory(
+        attempt,
+        async () => page([{ ...witness, occurredAtSeconds }]),
+        readAt,
+        signal(),
+      );
+    expect(await read(150)).toMatchObject({ kind: 'OUTGOING_TRANSACTION' });
+    expect(await read(151)).toBeNull();
+  });
+
   it('covers an oldest-first provider history through its final page', async () => {
     const first = page(fillers(0, 95));
     const second = page([witness, { ...witness, id: 'later', occurredAtSeconds: 115 }]);
@@ -95,7 +107,7 @@ describe('authoritative Stars refund history scan', () => {
     { mismatch: { recipientTelegramUserId: 'other-user' } },
     { mismatch: { amountXtr: 41n } },
     { mismatch: { nanostarAmount: 1 } },
-    { mismatch: { occurredAtSeconds: 121 } },
+    { mismatch: { occurredAtSeconds: 151 } },
   ])('does not accept an inconsistent matching charge (%o)', async ({ mismatch }) => {
     const read = vi.fn(async () => page([{ ...witness, ...mismatch }]));
     await expect(

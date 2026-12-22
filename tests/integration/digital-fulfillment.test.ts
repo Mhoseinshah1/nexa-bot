@@ -916,6 +916,41 @@ describe('paid digital fulfillment', () => {
     });
   });
 
+  it('plans, sends and verifies the refund of a charge that has no recorded date', async () => {
+    const fixture = await seedRefundAttempt('PLANNED', { unplanned: true });
+    await owner.db.execute(sql`UPDATE payments SET created_at = ${now.toISOString()}
+      WHERE id = ${fixture.paymentId}`);
+    await owner.db.execute(sql`ALTER TABLE gateway_invoices DISABLE TRIGGER USER`);
+    await owner.db.execute(sql`UPDATE gateway_invoices SET provider_charge_at = NULL
+      WHERE payment_id = ${fixture.paymentId}`);
+    await owner.db.execute(sql`ALTER TABLE gateway_invoices ENABLE TRIGGER USER`);
+    const planned = await new DrizzleUnitOfWork(app.db, UNGATED).run(fixture.scope, (tx) =>
+      new DrizzleDigitalRefundAttemptStore().plan(
+        fixture.scope,
+        fixture.orderId,
+        { refundId: fixture.refundId, attemptKey: randomUUID() },
+        now,
+        tx,
+      ),
+    );
+    expect(planned).toEqual({ refundId: fixture.refundId, created: true });
+    const send = vi.fn<DigitalRefundAttemptTransport['send']>(async () => undefined);
+    const read = vi.fn<DigitalRefundAttemptTransport['read']>(async ({ charge }) => ({
+      kind: 'OUTGOING_TRANSACTION',
+      charge,
+    }));
+    let minutes = 0;
+    const service = refundExecution({ send, read }, () => atMinute(minutes));
+    const actor = systemJobActor('synthetic-refund', randomUUID() as CorrelationId);
+    expect(await service.dispatch(fixture.scope, actor, fixture.refundId)).toBe('HELD');
+    const charge = send.mock.calls[0]?.[0].charge;
+    expect(charge?.chargeId).toBe(fixture.chargeId);
+    expect(charge?.chargeAt.getTime()).toBeLessThan(now.getTime());
+    minutes = 5;
+    expect(await service.reconcileDue(fixture.scope, actor, fixture.refundId)).toBe('COMPLETED');
+    expect(await counts(fixture)).toMatchObject({ order_state: 'REFUNDED', wallet: 0 });
+  });
+
   it('lists only due read work, retaining a read-only route for a pre-send refunded hint', async () => {
     const planned = await seedRefundAttempt();
     const interrupted = await seedRefundAttempt('IN_FLIGHT');
