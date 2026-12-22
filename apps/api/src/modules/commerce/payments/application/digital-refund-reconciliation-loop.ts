@@ -1,4 +1,9 @@
-import { systemJobActor, type CorrelationId, type TenantContext } from '@nexa/contracts';
+import {
+  DIGITAL_REFUND_RECONCILIATION_JOB,
+  systemJobActor,
+  type CorrelationId,
+  type TenantContext,
+} from '@nexa/contracts';
 import {
   guardedTick,
   type LoopGuardLogger,
@@ -11,7 +16,7 @@ import {
 } from '../../../../infrastructure/lifecycle/tenant-pass.js';
 import type { DigitalRefundAttemptExecution } from './digital-refund-attempt.js';
 
-export const DIGITAL_REFUND_RECONCILIATION_JOB = 'digital-refund-reconciliation';
+export { DIGITAL_REFUND_RECONCILIATION_JOB };
 export const DIGITAL_REFUND_RECONCILIATION_INTERVAL_MS = 60_000;
 export const DIGITAL_REFUND_RECONCILIATION_BATCH = 4;
 const MAX_INQUIRY_MS = 15_000;

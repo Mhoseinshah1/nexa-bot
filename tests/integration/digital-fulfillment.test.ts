@@ -7,6 +7,7 @@ import {
   type CorrelationId,
   type PermissionKey,
   type TenantContext,
+  type UserId,
 } from '@nexa/contracts';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -16,10 +17,13 @@ import { DrizzleDigitalFulfillmentRepository } from '../../apps/api/src/modules/
 import { DrizzleManualStagingRepository } from '../../apps/api/src/modules/commerce/digital-fulfillment/infrastructure/drizzle-manual-staging.repository';
 import { DrizzleDigitalInventory } from '../../apps/api/src/modules/commerce/digital-inventory/infrastructure/drizzle-digital-inventory';
 import { DrizzleDigitalOrderStock } from '../../apps/api/src/modules/commerce/digital-order-stock/stock.repository';
+import { DrizzleDigitalWarrantySubmissionRepository } from '../../apps/api/src/modules/commerce/digital-warranty/infrastructure/drizzle-digital-warranty-submission.repository';
+import { warrantyClaimBlock } from '../../apps/api/src/modules/commerce/digital-warranty/domain/warranty-eligibility';
 import {
   withDatabaseScope,
   withSystemScope,
   withSystemScopeIn,
+  withTenantScopeIn,
 } from '../../apps/api/src/infrastructure/persistence/database-scope';
 import {
   createDatabase,
@@ -76,6 +80,7 @@ describe('paid digital fulfillment', () => {
     stock: number,
     fulfillmentPlan = plan,
     starsAmount: bigint | null = null,
+    policy = '{}',
   ) {
     const tenantId = randomUUID();
     const customerId = randomUUID();
@@ -116,7 +121,7 @@ describe('paid digital fulfillment', () => {
         variant_revision, product_title, variant_title, quantity, unit_price_amount, currency,
         policy, fulfillment_plan, terms_text_hash, bot_instance_id, sales_channel, created_at, stars_amount)
         VALUES (${tenantId}, ${line}, ${orderId}, ${variant}, 1, 'Synthetic', 'Synthetic', ${quantity},
-          100, 'IRT', '{}', ${fulfillmentPlan}::jsonb, repeat('a',64), ${bot}, 'TELEGRAM_BOT', ${now.toISOString()}, ${starsAmount})`);
+          100, 'IRT', ${policy}::jsonb, ${fulfillmentPlan}::jsonb, repeat('a',64), ${bot}, 'TELEGRAM_BOT', ${now.toISOString()}, ${starsAmount})`);
       for (let index = 0; index < stock; index += 1) {
         const item = index === 0 ? firstItem : randomUUID();
         await tx.execute(sql`INSERT INTO dp_inventory_items (tenant_id, id, variant_id, state,
@@ -394,17 +399,7 @@ describe('paid digital fulfillment', () => {
     const restore = sql`
       INSERT INTO dp_execution_intents
       SELECT * FROM jsonb_populate_record(NULL::dp_execution_intents, ${history}::jsonb)`;
-    const requestId = randomUUID();
-    const installationAdmin = new Uuidv7IdGenerator().uuid();
-    await owner.db.transaction(async (tx) => {
-      await tx.execute(sql`INSERT INTO admins (id, tenant_id, username, display_name, password_hash,
-        password_updated_at) VALUES (${installationAdmin}, ${primary}, ${installationAdmin},
-        'Synthetic archive owner', 'fixture', now())`);
-      await tx.execute(sql`INSERT INTO tenant_restores (id, tenant_id, hosted_tenant_id, mode,
-        state, stage, artifact_sha256, requested_by_admin_id, confirm_requested_at, created_at,
-        updated_at) VALUES (${requestId}, ${primary}, ${scope.tenantId}, 'REPLACE', 'APPLYING',
-        'APPLY', ${'a'.repeat(64)}, ${installationAdmin}, now(), now(), now())`);
-    });
+    const requestId = await confirmedTenantReplace(scope);
     const copyReason = 'tenant archive: copy reserved digital rows';
     await expect(
       withSystemScope(TENANT_REPLACE_REASON, () => app.db.execute(remove)),
@@ -427,7 +422,32 @@ describe('paid digital fulfillment', () => {
       }),
     );
     expect((await historyOf()).rows).toEqual(original);
+    await finishConfirmedTenantReplace(requestId);
   });
+
+  async function confirmedTenantReplace(scope: TenantContext) {
+    const requestId = randomUUID();
+    const installationAdmin = new Uuidv7IdGenerator().uuid();
+    await owner.db.transaction(async (tx) => {
+      await tx.execute(sql`INSERT INTO admins (id, tenant_id, username, display_name, password_hash,
+        password_updated_at) VALUES (${installationAdmin}, ${primary}, ${installationAdmin},
+        'Synthetic archive owner', 'fixture', now())`);
+      await tx.execute(sql`INSERT INTO tenant_restores (id, tenant_id, hosted_tenant_id, mode,
+        state, stage, artifact_sha256, requested_by_admin_id, confirm_requested_at, created_at,
+        updated_at) VALUES (${requestId}, ${primary}, ${scope.tenantId}, 'REPLACE', 'APPLYING',
+        'APPLY', ${'a'.repeat(64)}, ${installationAdmin}, now(), now(), now())`);
+    });
+    return requestId;
+  }
+
+  async function finishConfirmedTenantReplace(requestId: string) {
+    const finished = await owner.db.execute(sql`
+      UPDATE tenant_restores
+      SET state = 'SUCCEEDED', stage = 'DONE', finished_at = now(), updated_at = now()
+      WHERE id = ${requestId} AND tenant_id = ${primary} AND state = 'APPLYING'
+    `);
+    expect(finished.rowCount).toBe(1);
+  }
 
   it('PR 10 holds an expired hybrid execution for separate reconciliation and preserves its stock', async () => {
     const { lane, scope, holder, reviewer, stepId, fixture, advance } =
@@ -501,6 +521,88 @@ describe('paid digital fulfillment', () => {
       }),
     );
   }
+
+  it('persists one warranty claim for a delivered digital line and isolates it from other tenants', async () => {
+    const fixture = await seed(2, 2, plan, null, '{"termsFa":"ضمانت کالا","warrantyDays":2}');
+    const other = await seed(1, 0);
+    const { scope, lineId } = fixture;
+    const customerId = fixture.customerId as UserId;
+    const repo = new DrizzleDigitalWarrantySubmissionRepository();
+    const uow = new DrizzleUnitOfWork(app.db, UNGATED);
+    const read = (requestScope: TenantContext, buyer = customerId) =>
+      uow.run(requestScope, (tx) => repo.lockOwnedLine(requestScope, buyer, lineId, tx));
+    expect((await read(scope))?.deliveredAt).toBeNull();
+    expect(await read(other.scope)).toBeNull();
+    expect(await read(scope, other.customerId as UserId)).toBeNull();
+    expect(await read({ ...scope, botInstanceId: other.scope.botInstanceId })).toBeNull();
+    await settle(fixture);
+    const facts = await read(scope);
+    expect(facts?.deliveredAt).toEqual(now);
+    expect(facts && warrantyClaimBlock(facts, now)).toBeNull();
+
+    const insert = (requestScope: TenantContext) =>
+      uow.run(requestScope, (tx) =>
+        repo.insertIfNoOpenClaim(
+          requestScope,
+          {
+            claimId: randomUUID(),
+            state: 'SUBMITTED',
+            lineId,
+            customerId,
+            submittedAt: now,
+          },
+          tx,
+        ),
+      );
+    expect((await Promise.all([insert(scope), insert(scope)])).sort()).toEqual([false, true]);
+    expect((await read(scope))?.hasOpenClaimForLine).toBe(true);
+    await expect(insert(other.scope)).rejects.toMatchObject({
+      cause: { code: '23503', constraint: 'dp_warranty_claims_line_fk' },
+    });
+    const countClaims = (requestScope: TenantContext) =>
+      uow.run(requestScope, ({ tx }) =>
+        tx.execute<{ count: number }>(
+          sql`SELECT count(*)::int AS count FROM dp_warranty_claims WHERE order_line_id = ${lineId}`,
+        ),
+      );
+    expect((await countClaims(scope)).rows).toEqual([{ count: 1 }]);
+    expect((await countClaims(other.scope)).rows).toEqual([{ count: 0 }]);
+    await expect(
+      uow.run(scope, ({ tx }) =>
+        tx.execute(sql`DELETE FROM dp_warranty_claims WHERE order_line_id = ${lineId}`),
+      ),
+    ).rejects.toMatchObject({ cause: { code: '23001' } });
+
+    const saved = () =>
+      uow.run(scope, ({ tx }) =>
+        tx.execute<{ claim: unknown }>(sql`
+      SELECT to_jsonb(c) AS claim FROM dp_warranty_claims c
+      WHERE tenant_id = ${scope.tenantId} AND order_line_id = ${lineId}`),
+      );
+    const original = (await saved()).rows;
+    expect(original).toHaveLength(1);
+    const archived = JSON.stringify(original[0]?.claim);
+    const remove = sql`DELETE FROM dp_warranty_claims WHERE tenant_id = ${scope.tenantId} AND order_line_id = ${lineId}`;
+    await expect(
+      withSystemScope(TENANT_REPLACE_REASON, () => app.db.execute(remove)),
+    ).rejects.toMatchObject({ cause: { code: '23001' } });
+    const requestId = await confirmedTenantReplace(scope);
+    await withSystemScope(TENANT_REPLACE_REASON, () =>
+      app.db.transaction(async (tx) => {
+        await tx.execute(
+          sql`UPDATE tenant_restores SET rewrite_xact_id = (pg_current_xact_id()::text)::bigint WHERE id = ${requestId}`,
+        );
+        await tx.execute(sql`SELECT set_config('nexa.tenant_rewrite', ${requestId}, true)`);
+        expect((await tx.execute(remove)).rowCount).toBe(1);
+        await withTenantScopeIn(tx, scope, () =>
+          tx.execute(sql`INSERT INTO dp_warranty_claims
+        SELECT * FROM jsonb_populate_record(NULL::dp_warranty_claims, ${archived}::jsonb)`),
+        );
+      }),
+    );
+    expect((await saved()).rows).toEqual(original);
+    await finishConfirmedTenantReplace(requestId);
+  });
 
   async function revealItem(
     fixture: Fixture,

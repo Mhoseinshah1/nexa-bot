@@ -259,7 +259,7 @@ describe('digital administration order reads', () => {
 
   it('backfills pre-existing system owners once without granting other roles', async () => {
     const migration = readFileSync(
-      new URL('../../apps/api/drizzle/0435_digital_orders_owner_permissions.sql', import.meta.url),
+      new URL('../../apps/api/drizzle/0436_digital_orders_owner_permissions.sql', import.meta.url),
       'utf8',
     );
     await db.query('BEGIN');
