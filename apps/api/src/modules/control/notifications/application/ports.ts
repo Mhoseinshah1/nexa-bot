@@ -134,7 +134,7 @@ export interface NotificationRepository {
    */
   withdrawHeldRecovery(scope: ScopeContext, condition: string, tx?: unknown): Promise<boolean>;
 
-  /** OPS-07: whether a message about this condition was queued since `since`. */
+  /** OPS-07: whether a message queued since `since` was sent or is still pending. */
   conditionToldSince(
     scope: ScopeContext,
     condition: string,

@@ -303,6 +303,7 @@ export class DrizzleNotificationRepository implements NotificationRepository {
       SELECT 1 FROM notifications
        WHERE tenant_id = ${tenantId}
          AND created_at >= ${since}
+         AND status <> 'FAILED'
          AND payload ->> '__condition' = ${condition}
        LIMIT 1
     `);
