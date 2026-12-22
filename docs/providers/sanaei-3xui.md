@@ -388,31 +388,34 @@ panel built from this commit. It is what caught the CSRF rule above and the dupl
 semantics here, neither of which any amount of re-reading had. `docs/real-panel-acceptance.md`
 is how to run it.
 
-## Service management is DEFERRED for this provider
+## Service management is WRITTEN and NOT OFFERED for this provider
 
-This adapter creates users, looks them up and reads their traffic. It does **not**
-disable, re-enable or delete one, and the `sanaei` descriptor does not carry
-`DISABLE_USER`, `ENABLE_USER` or `DELETE_USER`.
+`sanaei.adapter.ts` implements suspend, resume and terminate (W15, 2026-12-22). The `sanaei`
+descriptor still declares none of `DISABLE_USER`, `ENABLE_USER` and `DELETE_USER`, so
+`decideOperability` refuses such an operation with `CAPABILITY_UNSUPPORTED` before any request
+leaves this installation. The product does not offer an action nobody has seen work.
 
-That is a scope decision the owner took part-way through Phase 4E — Marzban is the
-supported service-management provider for now — and not an assessment that 3X-UI
-cannot do these things. It plainly can; nobody here has established **how**.
+Read from upstream at the pinned commit, and reproduced by the fake panel:
 
-Specifically, this repository holds no evidence for any of:
+| Question                              | Answer at v3.7.0                                                                                                                              |
+| ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| How one client is disabled or enabled | `POST panel/api/clients/bulkDisable` and `bulkEnable`, body `{"emails": [...]}`. Only those entries change, on every inbound the client is on |
+| An unknown client                     | `success: true`, listed under `skipped`                                                                                                       |
+| One inbound of several fails          | Listed under `skipped`; the client's own record and traffic row keep the old state                                                            |
+| How one client is deleted             | `POST panel/api/clients/del/:email`. A client that is not there answers `success: false`; so does a partial failure, which keeps the client   |
+| CSRF                                  | Needed in session mode, not with a bearer token (`security.go`)                                                                               |
 
-- whether v3.7.0 disables one client through a field on an update call or a dedicated
-  route, and what that does to the inbound's other clients;
-- how it deletes one, and what it answers when the client is already gone — which is
-  what decides whether a replayed terminate is idempotent or an error;
-- whether either operation needs the CSRF token in session mode, as the create path
-  turned out to.
+What the adapter therefore does: refuses any release but 3.7.0 before writing; requires the
+client's `subId` and `uuid` to be the ones this installation drew; reads the client back after
+every write and believes the read; takes absence only from `clients/traffic` answering a null
+`obj` together with `clients/get` refusing.
 
-None of those three was read out of the upstream source and none was run against a
-panel. The table above is verified; anything about suspend, resume or terminate would
-not be, and must not be written from the shape of the routes that are.
+**Before declaring the three capabilities:**
 
-A `SUSPEND`, `RESUME` or `TERMINATE` planned against a 3X-UI-backed service is refused
-with `CAPABILITY_UNSUPPORTED` by `decideOperability`, before any request leaves this
-installation, because the descriptor does not claim the capability the operation
-requires. That refusal is the whole point of the capability list: the product does not
-offer an action it cannot perform.
+1. `tests/acceptance/real-panel-sanaei.test.ts` extended to them and passed on an isolated real
+   v3.7.0 panel, with a client on two inbounds.
+2. PR #647 merged, since it changes the same provider contract.
+3. The owner's approval. Declaring them makes the actions available on every existing 3X-UI
+   service at once, and to every automatic job that ends or suspends one.
+
+Renewal, added traffic and added time stay unsupported on this provider.

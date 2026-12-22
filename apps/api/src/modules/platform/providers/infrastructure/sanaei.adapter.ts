@@ -9,7 +9,9 @@ import {
   type ProviderFailureResult,
   type ProviderLookupOutcome,
   type ProviderProbeOutcome,
+  type ProviderRemovalOutcome,
   type ProviderServiceTarget,
+  type ProviderStateChangeOutcome,
   type ProviderTarget,
   type ProviderUsage,
   type ProviderUsageOutcome,
@@ -116,6 +118,18 @@ const LOGIN_PATH = 'login';
  */
 export const ADD_CLIENT_PATH = 'panel/api/clients/add';
 export const CLIENT_TRAFFICS_PATH = 'panel/api/clients/traffic';
+/** W15. Read from the same router at the same commit (`internal/web/controller/client.go`). */
+export const CLIENT_GET_PATH = 'panel/api/clients/get';
+export const CLIENT_ENABLE_PATH = 'panel/api/clients/bulkEnable';
+export const CLIENT_DISABLE_PATH = 'panel/api/clients/bulkDisable';
+export const CLIENT_DELETE_PATH = 'panel/api/clients/del';
+
+/**
+ * W15: the panel releases the management writes were read against. Another release is refused
+ * before anything is written: these routes did not exist before the client API, and what a
+ * later one does with them has not been read.
+ */
+const MANAGED_VERSIONS: ReadonlySet<string> = new Set(['3.7.0', 'v3.7.0']);
 
 /**
  * v3.7.0's `checkAPIAuth` answers an unauthenticated `/panel/api` request 401
@@ -473,6 +487,43 @@ type SanaeiAuth =
       readonly viaLogin: boolean;
     }
   | ProviderFailureResult;
+
+type AuthenticatedSanaei = Extract<SanaeiAuth, { ok: true }>;
+
+/** A client this installation made, as the panel holds it now. */
+interface ManagedClient {
+  readonly ok: true;
+  readonly found: true;
+  /** Null when the panel's own two records of it disagree: a change that is not finished. */
+  readonly enabled: boolean | null;
+  readonly usage: ProviderUsage | null;
+}
+
+/** `clients/get`'s `client`, reduced to what identifies it and whether it is on. */
+function clientRecordOf(obj: unknown): {
+  readonly email: string;
+  readonly subId: string;
+  readonly uuid: string;
+  readonly enabled: boolean;
+} | null {
+  if (typeof obj !== 'object' || obj === null) return null;
+  const client = (obj as Record<string, unknown>)['client'];
+  if (typeof client !== 'object' || client === null) return null;
+  const { email, subId, uuid, enable } = client as Record<string, unknown>;
+  return typeof email === 'string' &&
+    typeof subId === 'string' &&
+    typeof uuid === 'string' &&
+    typeof enable === 'boolean'
+    ? { email, subId, uuid, enabled: enable }
+    : null;
+}
+
+/** `BulkSetEnableResult`: the one client asked for was changed, and nothing was skipped. */
+function wholeChange(obj: unknown): boolean {
+  if (typeof obj !== 'object' || obj === null) return false;
+  const { changed, skipped } = obj as Record<string, unknown>;
+  return changed === 1 && (skipped === undefined || (Array.isArray(skipped) && !skipped.length));
+}
 
 export class SanaeiAdapter implements ProviderAdapter {
   readonly descriptor = DESCRIPTOR;
@@ -908,6 +959,197 @@ export class SanaeiAdapter implements ProviderAdapter {
       },
       usage,
     };
+  }
+
+  /**
+   * W15: disable, enable and delete one client. WRITTEN AND TESTED, NOT OFFERED.
+   *
+   * The `sanaei` descriptor does not declare `DISABLE_USER`, `ENABLE_USER` or `DELETE_USER`,
+   * so `canDisableUser` and its siblings answer false and `decideOperability` refuses before a
+   * request is made. Declaring them is a separate act, after acceptance on a real isolated
+   * panel and the owner's approval (`docs/providers/sanaei-3xui.md`).
+   *
+   * What v3.7.0 does, read at the pinned commit:
+   *
+   * - `bulkEnable` and `bulkDisable` take a list of emails and touch only those entries, on
+   *   every inbound the client is attached to. An unknown email is reported under `skipped`
+   *   with `success: true`. The client's own record changes only when EVERY inbound did, so a
+   *   half-applied change reads back as the old state, and sending it again finishes it.
+   * - `del/:email` answers `success: false` for a client that is not there, and also when one
+   *   of several inbounds failed, in which case the client is kept. The message tells them
+   *   apart in a language this adapter does not read; the read afterwards does.
+   */
+  suspendUser(
+    target: ProviderServiceTarget,
+    http: ProviderHttpClient,
+    ref: ProviderUserRef,
+  ): Promise<ProviderStateChangeOutcome> {
+    return this.setEnabled(target, http, ref, false);
+  }
+
+  resumeUser(
+    target: ProviderServiceTarget,
+    http: ProviderHttpClient,
+    ref: ProviderUserRef,
+  ): Promise<ProviderStateChangeOutcome> {
+    return this.setEnabled(target, http, ref, true);
+  }
+
+  private async setEnabled(
+    target: ProviderServiceTarget,
+    http: ProviderHttpClient,
+    ref: ProviderUserRef,
+    enabled: boolean,
+  ): Promise<ProviderStateChangeOutcome> {
+    const ready = await this.managedClient(target, http, ref);
+    if (!ready.ok) return ready;
+    if (!ready.found) return { ok: true, found: false };
+    // Sent even when the client already reads as asked: a no-op on the panel, and the only way
+    // to repair an inbound that drifted from the client's record.
+    const written = await this.call(http, ready.auth, {
+      method: 'POST',
+      path: enabled ? CLIENT_ENABLE_PATH : CLIENT_DISABLE_PATH,
+      headers: ready.auth.headers,
+      body: { kind: 'json', value: { emails: [ref.username] } },
+    });
+    if (!written.ok) return written;
+    const after = await this.readClient(http, ready.auth, ref);
+    if (!after.ok) return after;
+    if (!after.found) return { ok: true, found: false };
+    if (!written.success || !wholeChange(written.obj) || after.enabled !== enabled) {
+      return { ok: false, failure: 'PROVIDER_ERROR', status: written.status };
+    }
+    return { ok: true, found: true, usage: after.usage };
+  }
+
+  async terminateUser(
+    target: ProviderServiceTarget,
+    http: ProviderHttpClient,
+    ref: ProviderUserRef,
+  ): Promise<ProviderRemovalOutcome> {
+    const ready = await this.managedClient(target, http, ref);
+    if (!ready.ok) return ready;
+    if (!ready.found) return { ok: true, wasPresent: false };
+    const written = await this.call(http, ready.auth, {
+      method: 'POST',
+      path: `${CLIENT_DELETE_PATH}/${encodeURIComponent(ref.username)}`,
+      headers: ready.auth.headers,
+    });
+    if (!written.ok) return written;
+    // The read decides, whatever the envelope said: gone is gone, and a client that is still
+    // there was not deleted however the panel phrased it.
+    const after = await this.readClient(http, ready.auth, ref);
+    if (!after.ok) return after;
+    return after.found
+      ? { ok: false, failure: 'PROVIDER_ERROR', status: written.status }
+      : { ok: true, wasPresent: true };
+  }
+
+  /** Everything that must hold before a management write: the session, the version, the client. */
+  private async managedClient(
+    target: ProviderServiceTarget,
+    http: ProviderHttpClient,
+    ref: ProviderUserRef,
+  ): Promise<
+    | (ManagedClient & { readonly auth: AuthenticatedSanaei })
+    | { readonly ok: true; readonly found: false; readonly auth: AuthenticatedSanaei }
+    | ProviderFailureResult
+  > {
+    // Our own defect if it ever fails, and it costs no request (`createUser`).
+    assertSendableProviderUsername(ref.username);
+    const auth = await this.authenticate(target, http);
+    if (!auth.ok) return auth;
+    const status = this.readStatus(
+      await http.send({ method: 'GET', path: STATUS_PATH, headers: auth.headers }),
+      auth.viaLogin,
+    );
+    if (!status.ok) return status;
+    if (status.providerVersion === null) {
+      return { ok: false, failure: 'MALFORMED_RESPONSE', status: null };
+    }
+    if (!MANAGED_VERSIONS.has(status.providerVersion)) {
+      return { ok: false, failure: 'UNSUPPORTED_CAPABILITY', status: null };
+    }
+    const client = await this.readClient(http, auth, ref);
+    return client.ok ? { ...client, auth } : client;
+  }
+
+  /**
+   * One client's state, or its confirmed absence.
+   *
+   * Absence needs TWO answers. `clients/get` refuses an unknown email in the words it uses for
+   * a database error, so alone it proves nothing. `clients/traffic` answers an unknown email
+   * with `success: true` and a null `obj`, which is a statement (`lookupUser`). Any other
+   * combination is not knowing.
+   *
+   * The client must also be OURS: its `subId` and `uuid` are the two this installation drew
+   * for the service. An operator can delete a client and make another with the same name, and
+   * disabling that one would cut off a stranger.
+   */
+  private async readClient(
+    http: ProviderHttpClient,
+    auth: AuthenticatedSanaei,
+    ref: ProviderUserRef,
+  ): Promise<ManagedClient | { readonly ok: true; readonly found: false } | ProviderFailureResult> {
+    const email = encodeURIComponent(ref.username);
+    const traffic = await this.call(http, auth, {
+      method: 'GET',
+      path: `${CLIENT_TRAFFICS_PATH}/${email}`,
+      headers: auth.headers,
+    });
+    if (!traffic.ok) return traffic;
+    const record = await this.call(http, auth, {
+      method: 'GET',
+      path: `${CLIENT_GET_PATH}/${email}`,
+      headers: auth.headers,
+    });
+    if (!record.ok) return record;
+    if (!traffic.success) return { ok: false, failure: 'PROVIDER_ERROR', status: traffic.status };
+    const noTraffic = traffic.obj === null || traffic.obj === undefined;
+    if (!record.success) {
+      return noTraffic
+        ? { ok: true, found: false }
+        : { ok: false, failure: 'PROVIDER_ERROR', status: record.status };
+    }
+    const client = clientRecordOf(record.obj);
+    const usage = noTraffic ? null : usageFromClient(traffic.obj);
+    const running = noTraffic ? null : (traffic.obj as Record<string, unknown>)['enable'];
+    if (client === null || (!noTraffic && (usage === null || typeof running !== 'boolean'))) {
+      return { ok: false, failure: 'MALFORMED_RESPONSE', status: record.status };
+    }
+    if (
+      client.email !== ref.username ||
+      client.subId !== ref.subscriptionRef ||
+      client.uuid !== ref.clientId
+    ) {
+      return { ok: false, failure: 'PROVIDER_REFUSED', status: record.status };
+    }
+    // The record and the running counter are written together; apart, the change is unfinished.
+    if (running !== null && running !== client.enabled) {
+      return { ok: true, found: true, enabled: null, usage };
+    }
+    return { ok: true, found: true, enabled: client.enabled, usage };
+  }
+
+  /** One authenticated call to the client API, down to its envelope. */
+  private async call(
+    http: ProviderHttpClient,
+    auth: AuthenticatedSanaei,
+    request: Parameters<ProviderHttpClient['send']>[0],
+  ): Promise<(Envelope & { readonly ok: true; readonly status: number }) | ProviderFailureResult> {
+    const answer = await http.send(request);
+    if (!answer.ok) return fromTransport(answer);
+    const limited = rateLimited(answer.status);
+    if (limited !== null) return limited;
+    if (answer.status < 200 || answer.status >= 300) {
+      return auth.viaLogin
+        ? { ok: false, failure: 'PROVIDER_ERROR', status: answer.status }
+        : fromApiStatus(answer.status);
+    }
+    const body = parseEnvelope(answer.bodyText);
+    return body === null
+      ? { ok: false, failure: 'MALFORMED_RESPONSE', status: answer.status }
+      : { ...body, ok: true, status: answer.status };
   }
 
   /** One client's traffic. A read, so a failure is never `UNKNOWN`. */
