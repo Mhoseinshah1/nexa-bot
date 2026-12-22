@@ -16,6 +16,7 @@ import {
   type FinancialLines,
   type ReportExportKind,
   type ReportFinancialResponse,
+  type ReportDigitalFinancialResponse,
   type ReportProductRanking,
   type ReportRange,
   type ReportReferrerRanking,
@@ -25,6 +26,7 @@ import {
 import {
   fetchReportFailures,
   fetchReportFinancial,
+  fetchReportDigitalFinancial,
   fetchReportInfrastructure,
   fetchReportOrders,
   fetchReportPayments,
@@ -1819,6 +1821,102 @@ function SectionTable({
  * on the page because a number whose meaning has to be guessed is not a financial figure.
  */
 function FinancialReport({ selection, route }: { selection: ReportRangeSelection; route: Route }) {
+  const [domain, setDomain] = useState<'VPN' | 'DIGITAL'>('VPN');
+  return (
+    <>
+      <div className="finance-controls">
+        <Pills
+          value={domain}
+          onChange={setDomain}
+          items={[
+            { id: 'VPN', label: t('web.finance_domain_vpn') },
+            { id: 'DIGITAL', label: t('web.finance_domain_digital') },
+          ]}
+        />
+      </div>
+      {domain === 'DIGITAL' ? (
+        <DigitalFinancialReport selection={selection} />
+      ) : (
+        <VpnFinancialReport selection={selection} route={route} />
+      )}
+    </>
+  );
+}
+
+type DigitalFinancialTotal = ReportDigitalFinancialResponse['totals'][number];
+
+function DigitalFinancialReport({ selection }: { selection: ReportRangeSelection }) {
+  const report = useReport(
+    ['digital-financial', selection],
+    () => fetchReportDigitalFinancial(selection),
+    rangeIsComplete(selection),
+  );
+  const rows = report.data?.totals ?? [];
+  const columns: Column<DigitalFinancialTotal>[] = [
+    {
+      key: 'currency',
+      header: t('web.finance_digital_currency'),
+      render: (row) => <Ltr>{row.currency}</Ltr>,
+    },
+    {
+      key: 'orders',
+      header: t('web.finance_digital_orders'),
+      render: (row) => <Num value={row.orders} />,
+    },
+    {
+      key: 'grossSales',
+      header: t('web.finance_gross_sales'),
+      render: (row) => <Money value={{ amountMinor: row.grossSales, currency: row.currency }} />,
+    },
+    {
+      key: 'sales',
+      header: t('web.finance_digital_sales'),
+      render: (row) => <Money value={{ amountMinor: row.sales, currency: row.currency }} />,
+    },
+    {
+      key: 'refundCount',
+      header: t('web.finance_digital_refund_count'),
+      render: (row) => <Num value={row.refundCount} />,
+    },
+    {
+      key: 'refunds',
+      header: t('web.finance_digital_refunds'),
+      render: (row) => <Money value={{ amountMinor: row.refunds, currency: row.currency }} />,
+    },
+    {
+      key: 'netSales',
+      header: t('web.finance_net_sales'),
+      render: (row) => <Money value={{ amountMinor: row.netSales, currency: row.currency }} />,
+    },
+  ];
+  const title = t('web.finance_digital_title');
+  return (
+    <Card title={title}>
+      <StateSwitch
+        query={report}
+        isEmpty={rows.length === 0}
+        empty={<Empty title={t('web.finance_empty')} icon="inbox" />}
+      >
+        <DataTable
+          dense
+          caption={title}
+          columns={columns}
+          rows={rows}
+          rowKey={(row) => row.currency}
+        />
+        <p>{t('web.finance_digital_cost_unavailable')}</p>
+      </StateSwitch>
+    </Card>
+  );
+}
+
+function VpnFinancialReport({
+  selection,
+  route,
+}: {
+  selection: ReportRangeSelection;
+  route: Route;
+}) {
   const granularity = financialGranularityOf(route);
   const report = useReport(
     ['financial', selection, granularity ?? 'AUTO'],

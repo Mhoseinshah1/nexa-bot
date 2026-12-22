@@ -1,5 +1,6 @@
 import type {
   AdminId,
+  BusinessDomain,
   Calendar,
   CurrencyCode,
   LedgerDirection,
@@ -416,11 +417,13 @@ export interface ReportingRepository {
   financialSales(
     scope: TenantContext,
     boundaries: readonly Date[],
+    domain?: BusinessDomain,
   ): Promise<readonly FinancialSalesRow[]>;
   /** `finance.refunds`: COMPLETED refunds by `completed_at`, per channel. */
   financialRefunds(
     scope: TenantContext,
     boundaries: readonly Date[],
+    domain?: BusinessDomain,
   ): Promise<readonly FinancialRefundRow[]>;
   /** `finance.customer_paid`: CONFIRMED non-wallet payments by `confirmed_at`, per route and kind. */
   financialCash(

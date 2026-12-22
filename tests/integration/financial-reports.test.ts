@@ -6,11 +6,13 @@ import {
   REPORT_ROUTES,
   SESSION_COOKIE_NAME,
   reportFinancialResponseSchema,
+  reportDigitalFinancialResponseSchema,
   type FinancialLines,
   type ReportFinancialResponse,
 } from '@nexa/contracts';
 import type { ApiApp } from '../../apps/api/src/bootstrap';
 import { seed } from '../../apps/api/src/infrastructure/persistence/seed';
+import { DrizzleReportingRepository } from '../../apps/api/src/modules/commerce/reporting/infrastructure/drizzle-reporting.repository';
 import {
   createApiApp,
   createAdmin,
@@ -763,6 +765,148 @@ describe('Phase E2: the financial statement', () => {
     expect((await get(`${REPORT_ROUTES.financial}?${RANGE}&granularity=HOUR`)).statusCode).toBe(
       400,
     );
+  });
+
+  it('separates digital sales and completed refunds from VPN and other tenants', async () => {
+    const repository = new DrizzleReportingRepository(api.container.database.db);
+    const boundaries = [new Date(at(0)), new Date(at(1)), new Date(at(3))];
+    const originalVpnSales = await repository.financialSales(tenantA, boundaries);
+    const originalVpnRefunds = await repository.financialRefunds(tenantA, boundaries);
+
+    const fixtures = [
+      {
+        tenantId: tenantA.tenantId,
+        customerId: ids.c1,
+        amount: 100,
+        discount: 25,
+        date: at(0),
+        refundAt: at(2),
+        state: 'COMPLETED',
+      },
+      {
+        tenantId: tenantA.tenantId,
+        customerId: ids.c2,
+        amount: 200,
+        date: at(1),
+        state: 'AWAITING_EXTERNAL',
+      },
+      {
+        tenantId: tenantA.tenantId,
+        customerId: ids.c2,
+        amount: 400,
+        date: at(3),
+        state: 'COMPLETED',
+      },
+      {
+        tenantId: tenantB.tenantId,
+        customerId: ids.b1,
+        amount: 800,
+        date: at(2),
+        state: 'COMPLETED',
+      },
+      {
+        tenantId: tenantA.tenantId,
+        customerId: ids.c1,
+        amount: 50,
+        currency: 'IRR',
+        date: at(-1),
+        refundAt: at(2),
+        state: 'COMPLETED',
+      },
+    ];
+    const insertedFixtures: { orderId: string; paymentId: string }[] = [];
+    for (const fixture of fixtures) {
+      const { tenantId, customerId, amount, date, state, discount = 0, currency = 'IRT' } = fixture;
+      const subtotal = amount + discount;
+      const orderId = uuid();
+      const paymentId = uuid();
+      insertedFixtures.push({ orderId, paymentId });
+      await run(sql`INSERT INTO orders (id, tenant_id, customer_id, purpose, business_domain,
+        state, confirmed_at, settled_at, line_title, line_unit_price_amount, line_quantity,
+        subtotal_amount, discount_amount, total_amount, currency, quote)
+        VALUES (${orderId}, ${tenantId}, ${customerId}, 'DIGITAL_PRODUCT', 'DIGITAL', 'PAID',
+          ${date}, ${date}, 'Synthetic digital order', ${subtotal}, 1, ${subtotal}, ${discount}, ${amount}, ${currency}, '{}')`);
+      await run(sql`INSERT INTO payments (id, tenant_id, customer_id, order_id, method,
+        state, amount, currency, reference, gateway_provider, evidence_kind, confirmed_at, business_domain)
+        VALUES (${paymentId}, ${tenantId}, ${customerId}, ${orderId}, 'GATEWAY', 'CONFIRMED',
+          ${amount}, ${currency}, ${paymentId}, 'TELEGRAM_STARS', 'GATEWAY_CALLBACK', ${date}, 'DIGITAL')`);
+      await run(sql`INSERT INTO refunds (id, tenant_id, payment_id, customer_id, order_id,
+        state, channel, amount, currency, reason, completed_at, created_at)
+        VALUES (${uuid()}, ${tenantId}, ${paymentId}, ${customerId}, ${orderId}, ${state}, 'PROVIDER',
+          ${amount}, ${currency}, 'UNDELIVERABLE', ${state === 'COMPLETED' ? (fixture.refundAt ?? date) : null}, ${date})`);
+    }
+
+    const unknownPayment = uuid();
+    const [first, second] = insertedFixtures;
+    if (first === undefined || second === undefined) throw new Error('Missing refund fixtures');
+    await run(sql`INSERT INTO payments (id, tenant_id, customer_id, order_id, method,
+      state, amount, currency, reference, gateway_provider, business_domain)
+      VALUES (${unknownPayment}, ${tenantA.tenantId}, ${ids.c1}, ${first.orderId}, 'GATEWAY',
+        'UNKNOWN', 100, 'IRT', ${unknownPayment}, 'TELEGRAM_STARS', 'DIGITAL')`);
+    await run(sql`INSERT INTO refunds (id, tenant_id, payment_id, customer_id, order_id,
+      state, channel, amount, currency, reason, completed_at, created_at)
+      VALUES
+        (${uuid()}, ${tenantA.tenantId}, ${unknownPayment}, ${ids.c1}, ${first.orderId},
+          'COMPLETED', 'PROVIDER', 100, 'IRT', 'UNDELIVERABLE', ${at(2)}, ${at(2)}),
+        (${uuid()}, ${tenantA.tenantId}, ${first.paymentId}, ${ids.c1}, ${second.orderId},
+          'COMPLETED', 'PROVIDER', 100, 'IRT', 'UNDELIVERABLE', ${at(2)}, ${at(2)}),
+        (${uuid()}, ${tenantA.tenantId}, ${first.paymentId}, ${ids.c2}, ${first.orderId},
+          'COMPLETED', 'PROVIDER', 100, 'IRT', 'UNDELIVERABLE', ${at(2)}, ${at(2)}),
+        (${uuid()}, ${tenantA.tenantId}, ${first.paymentId}, ${ids.c1}, ${first.orderId},
+          'COMPLETED', 'PROVIDER', 100, 'EUR', 'UNDELIVERABLE', ${at(2)}, ${at(2)})`);
+
+    const digitalSales = await repository.financialSales(tenantA, boundaries, 'DIGITAL');
+    expect([...digitalSales].sort((a, b) => a.bucket - b.bucket)).toEqual([
+      { bucket: 0, currency: 'IRT', count: 1, gross: 125n, discount: 25n, total: 100n },
+      { bucket: 1, currency: 'IRT', count: 1, gross: 200n, discount: 0n, total: 200n },
+    ]);
+    const digitalRefunds = await repository.financialRefunds(tenantA, boundaries, 'DIGITAL');
+    expect([...digitalRefunds].sort((a, b) => a.currency.localeCompare(b.currency))).toEqual([
+      { bucket: 1, currency: 'IRR', channel: 'PROVIDER', count: 1, amount: 50n },
+      { bucket: 1, currency: 'IRT', channel: 'PROVIDER', count: 1, amount: 100n },
+    ]);
+    expect(await repository.financialSales(tenantA, boundaries)).toEqual(originalVpnSales);
+    expect(await repository.financialRefunds(tenantA, boundaries)).toEqual(originalVpnRefunds);
+
+    const digitalRoute = `${REPORT_ROUTES.digitalFinancial}?${RANGE}`;
+    const response = await get(digitalRoute);
+    expect(response.statusCode, response.body).toBe(200);
+    expect(response.headers['cache-control']).toBe('no-store');
+    const report = reportDigitalFinancialResponseSchema.parse(response.json());
+    expect(report.totals).toEqual([
+      {
+        currency: 'IRR',
+        orders: 0,
+        grossSales: '0',
+        sales: '0',
+        refundCount: 1,
+        refunds: '50',
+        netSales: '-50',
+      },
+      {
+        currency: 'IRT',
+        orders: 2,
+        grossSales: '325',
+        sales: '300',
+        refundCount: 1,
+        refunds: '100',
+        netSales: '200',
+      },
+    ]);
+    const foreign = await get(digitalRoute, foreignCookie);
+    expect(foreign.statusCode).toBe(200);
+    expect(reportDigitalFinancialResponseSchema.parse(foreign.json()).totals).toEqual([
+      {
+        currency: 'IRT',
+        orders: 1,
+        grossSales: '800',
+        sales: '800',
+        refundCount: 1,
+        refunds: '800',
+        netSales: '0',
+      },
+    ]);
+    expect((await get(digitalRoute, observerCookie)).statusCode).toBe(403);
   });
 
   it('exports exactly the displayed statement: its columns sum to the totals', async () => {

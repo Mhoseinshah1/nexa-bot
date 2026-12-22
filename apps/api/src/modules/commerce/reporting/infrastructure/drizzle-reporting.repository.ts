@@ -11,6 +11,7 @@ import {
   SERVICE_STATES,
   TRAFFIC_SELLING_PURPOSES,
   ledgerReasonsIn,
+  type BusinessDomain,
   type CurrencyCode,
   type LedgerDirection,
   type LedgerReason,
@@ -1153,9 +1154,12 @@ export class DrizzleReportingRepository implements ReportingRepository {
   async financialSales(
     scope: TenantContext,
     boundaries: readonly Date[],
+    domain: BusinessDomain = 'VPN',
   ): Promise<readonly FinancialSalesRow[]> {
     if (boundaries.length < 2) return [];
     const ts = sql`o.settled_at`;
+    const salePurposes =
+      domain === 'DIGITAL' ? (['DIGITAL_PRODUCT'] as const) : SALE_ORDER_PURPOSES;
     const rows = await this.rows<{
       bucket: number;
       currency: CurrencyCode;
@@ -1167,10 +1171,10 @@ export class DrizzleReportingRepository implements ReportingRepository {
       SELECT ${bucketOf(ts, boundaries)} AS bucket, o.currency, count(*)::int AS n,
              sum(o.subtotal_amount)::text AS gross, sum(o.discount_amount)::text AS discount,
              sum(o.total_amount)::text AS total
-        FROM (SELECT * FROM orders WHERE business_domain = 'VPN') o
+        FROM (SELECT * FROM orders WHERE business_domain = ${domain}) o
        WHERE o.tenant_id = ${tenant(scope)}
          AND o.state = ANY(${text(FINANCIAL_SETTLED_ORDER_STATES)})
-         AND ${saleOrigin} AND o.purpose = ANY(${purposes(SALE_ORDER_PURPOSES)})
+         AND ${saleOrigin} AND o.purpose = ANY(${text(salePurposes)})
          AND ${within(ts, windowOf(boundaries))}
        GROUP BY 1, 2`);
     return rows.map((row) => ({
@@ -1186,9 +1190,15 @@ export class DrizzleReportingRepository implements ReportingRepository {
   async financialRefunds(
     scope: TenantContext,
     boundaries: readonly Date[],
+    domain: BusinessDomain = 'VPN',
   ): Promise<readonly FinancialRefundRow[]> {
     if (boundaries.length < 2) return [];
     const ts = sql`r.completed_at`;
+    const recognizedPayment =
+      domain === 'DIGITAL'
+        ? sql`p.state = 'CONFIRMED' AND p.order_id = r.order_id
+              AND p.customer_id = r.customer_id AND p.currency = r.currency`
+        : sql`true`;
     const rows = await this.rows<{
       bucket: number;
       currency: CurrencyCode;
@@ -1199,10 +1209,11 @@ export class DrizzleReportingRepository implements ReportingRepository {
       SELECT ${bucketOf(ts, boundaries)} AS bucket, r.currency, r.channel, count(*)::int AS n,
              sum(r.amount)::text AS amount
         FROM refunds r
-       JOIN (SELECT * FROM payments WHERE business_domain = 'VPN') p
+       JOIN (SELECT * FROM payments WHERE business_domain = ${domain}) p
           ON p.tenant_id = r.tenant_id AND p.id = r.payment_id
        WHERE r.tenant_id = ${tenant(scope)}
          AND r.state = 'COMPLETED'
+         AND ${recognizedPayment}
          AND ${within(ts, windowOf(boundaries))}
        GROUP BY 1, 2, 3`);
     return rows.map((row) => ({

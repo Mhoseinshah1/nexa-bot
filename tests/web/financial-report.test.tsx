@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
-import { reportFinancialResponseSchema } from '@nexa/contracts';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import {
+  reportDigitalFinancialResponseSchema,
+  reportFinancialResponseSchema,
+} from '@nexa/contracts';
 import { ReportsPage, financialGranularityOf } from '../../apps/web/src/pages/business';
 import { t } from '../../apps/web/src/i18n/web.fa';
 import { renderPage, stubApi } from './harness';
@@ -135,6 +138,47 @@ const REPORT = reportFinancialResponseSchema.parse({
 const route = (query: string) => ({ path: '/reports', query: new URLSearchParams(query) });
 
 describe('the financial statement tab', () => {
+  it('switches to the distinct digital sales and completed-refund report', async () => {
+    const digital = reportDigitalFinancialResponseSchema.parse({
+      period: PERIOD,
+      totals: [
+        {
+          currency: 'EUR',
+          orders: 3,
+          grossSales: '1500',
+          sales: '1250',
+          refundCount: 1,
+          refunds: '200',
+          netSales: '1050',
+        },
+      ],
+    });
+    const api = stubApi([
+      { url: '/reports/financial', body: REPORT },
+      { url: '/reports/digital-financial', body: digital },
+    ]);
+    renderPage(
+      <ReportsPage route={route('tab=finance&range=THIS_MONTH')} denied={false} mayExport />,
+    );
+    await screen.findByText(t('web.finance_def_topup'));
+    expect(api.calls.some((call) => call.url.includes('/reports/digital-financial'))).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: t('web.finance_domain_digital') }));
+    const figures = await screen.findByRole('table', { name: t('web.finance_digital_title') });
+    expect(within(figures).getByRole('cell', { name: 'EUR' })).toBeTruthy();
+    expect(
+      within(figures).getByRole('columnheader', { name: t('web.finance_gross_sales') }),
+    ).toBeTruthy();
+    expect(
+      within(figures).getByRole('columnheader', { name: t('web.finance_net_sales') }),
+    ).toBeTruthy();
+    expect(screen.getByText(t('web.finance_digital_cost_unavailable'))).toBeTruthy();
+    expect(within(figures).queryByRole('cell', { name: 'IRT' })).toBeNull();
+    expect(screen.queryByText(t('web.finance_def_topup'))).toBeNull();
+    expect(screen.queryByRole('link', { name: 'خروجی CSV' })).toBeNull();
+    const request = api.calls.find((call) => call.url.includes('/reports/digital-financial'));
+    expect(request?.url).toContain('range=THIS_MONTH');
+  });
+
   it('shows the definitions, the three sections per currency, and no meta notes', async () => {
     stubApi([{ url: '/reports/financial', body: REPORT }]);
     renderPage(<ReportsPage route={route('tab=finance&range=THIS_MONTH')} denied={false} />);

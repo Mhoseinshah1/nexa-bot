@@ -32,6 +32,7 @@ import {
   type ReportExportFormat,
   type ReportExportKind,
   type ReportFinancialResponse,
+  type ReportDigitalFinancialResponse,
   type ReportFailuresResponse,
   type ReportInfrastructureResponse,
   type ReportOperationGroup,
@@ -792,6 +793,57 @@ export class ReportingService {
       })),
       providerFeeRecorded: false,
       profitSupported: false,
+    };
+  }
+
+  async digitalFinancial(
+    scope: TenantContext,
+    actor: ActorContext,
+    request: ReportRangeRequest,
+  ): Promise<ReportDigitalFinancialResponse> {
+    const r = await this.prepare(scope, actor, request, REPORTS_VIEW_PERMISSION);
+    if (r.current.from >= r.current.to) return { period: r.wire, totals: [] };
+    const bounds = [r.current.from, r.current.to];
+    const repository = this.deps.repository;
+    const [sales, refunds] = await Promise.all([
+      repository.financialSales(scope, bounds, 'DIGITAL'),
+      repository.financialRefunds(scope, bounds, 'DIGITAL'),
+    ]);
+    const totals = new Map<
+      CurrencyCode,
+      { orders: number; grossSales: bigint; sales: bigint; refundCount: number; refunds: bigint }
+    >();
+    const total = (currency: CurrencyCode) => {
+      const existing = totals.get(currency);
+      if (existing !== undefined) return existing;
+      const created = { orders: 0, grossSales: 0n, sales: 0n, refundCount: 0, refunds: 0n };
+      totals.set(currency, created);
+      return created;
+    };
+    for (const row of sales) {
+      const currency = total(row.currency);
+      currency.orders += row.count;
+      currency.grossSales += row.gross;
+      currency.sales += row.total;
+    }
+    for (const row of refunds) {
+      const currency = total(row.currency);
+      currency.refundCount += row.count;
+      currency.refunds += row.amount;
+    }
+    return {
+      period: r.wire,
+      totals: [...totals]
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([currency, row]) => ({
+          currency,
+          orders: row.orders,
+          grossSales: row.grossSales.toString(),
+          sales: row.sales.toString(),
+          refundCount: row.refundCount,
+          refunds: row.refunds.toString(),
+          netSales: (row.sales - row.refunds).toString(),
+        })),
     };
   }
 

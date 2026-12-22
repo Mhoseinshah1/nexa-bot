@@ -7,6 +7,10 @@ import { isFirstPaidPurchase } from '../../apps/api/src/modules/commerce/ops-log
 
 const commerce = new URL('../../apps/api/src/modules/commerce/', import.meta.url);
 
+const reportingReader = 'reporting/infrastructure/drizzle-reporting.repository.ts';
+const configurableFinancialReaders =
+  / {2}async financial(?:Sales|Refunds)\(\n.*?(?=\n {2}async )/gsu;
+
 const vpnOperationalReaders = [
   'campaigns/infrastructure/drizzle-campaign.repository.ts',
   'messaging/infrastructure/drizzle-customer-reminder-facts.reader.ts',
@@ -17,18 +21,33 @@ const vpnOperationalReaders = [
   'provisioning/infrastructure/drizzle-service-auto-delete.repository.ts',
   'provisioning/infrastructure/drizzle-service-auto-renew.repository.ts',
   'referrals/infrastructure/referral-reconciliation-evidence.ts',
-  'reporting/infrastructure/drizzle-reporting.repository.ts',
+  reportingReader,
 ];
 
 describe('R0 VPN operational SQL', () => {
   it.each(vpnOperationalReaders)('scopes every order and payment source in %s', (path) => {
     const source = readFileSync(new URL(path, commerce), 'utf8');
+    const vpnSource =
+      path === reportingReader ? source.replace(configurableFinancialReaders, '') : source;
     const orderAndPaymentSources = [
-      ...source.matchAll(/\b(?:FROM|JOIN) (?:orders|payments)\b([^\r\n]*)/gu),
+      ...vpnSource.matchAll(/\b(?:FROM|JOIN) (?:orders|payments)\b([^\r\n]*)/gu),
     ];
     expect(orderAndPaymentSources.length).toBeGreaterThan(0);
     for (const [, suffix] of orderAndPaymentSources) {
       expect(suffix).toMatch(/^ WHERE business_domain = 'VPN'\)/u);
+    }
+  });
+
+  it('keeps the two explicit financial domain readers VPN by default and tenant-bounded', () => {
+    const source = readFileSync(new URL(reportingReader, commerce), 'utf8');
+    const methods = [...source.matchAll(configurableFinancialReaders)];
+    expect(methods).toHaveLength(2);
+    for (const [method] of methods) {
+      expect(method).toContain("domain: BusinessDomain = 'VPN'");
+      const sources = [...method.matchAll(/\b(?:FROM|JOIN) (?:orders|payments)\b([^\r\n]*)/gu)];
+      expect(sources).toHaveLength(1);
+      expect(sources[0]?.[1]).toMatch(/^ WHERE business_domain = \$\{domain\}\)/u);
+      expect(method).toContain('tenant_id = ${tenant(scope)}');
     }
   });
 
