@@ -1,4 +1,6 @@
 import {
+  DIGITAL_REFUND_RECONCILIATION_JOB,
+  DIGITAL_REFUND_RECONCILIATION_JOB_PERMISSION,
   errors,
   IMPERSONATION_DENIED_PERMISSIONS,
   INSTALLATION_ONLY_PERMISSIONS,
@@ -232,7 +234,15 @@ export class PermissionGuard {
     tx?: unknown,
   ): Promise<ReadonlySet<PermissionKey>> {
     if (actor.type === 'SYSTEM_JOB') {
-      return new Set<PermissionKey>(SYSTEM_JOB_PERMISSIONS);
+      const held = new Set<PermissionKey>(SYSTEM_JOB_PERMISSIONS);
+      if (
+        actor.id === DIGITAL_REFUND_RECONCILIATION_JOB &&
+        actor.surface === 'WORKER' &&
+        !isSystemContext(scope)
+      ) {
+        held.add(DIGITAL_REFUND_RECONCILIATION_JOB_PERMISSION);
+      }
+      return held;
     }
     const held = this.withoutForeignInstallationKeys(
       scope,
