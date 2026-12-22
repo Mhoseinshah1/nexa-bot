@@ -1,4 +1,4 @@
-import { type TenantContext, type UserId } from '@nexa/contracts';
+import { ORDER_STATES, type TenantContext, type UserId } from '@nexa/contracts';
 import { and, count, eq, max, sql } from 'drizzle-orm';
 import {
   dpAllocations,
@@ -55,6 +55,8 @@ export class DrizzleDigitalWarrantySubmissionRepository implements DigitalWarran
       )
       .for('update', { of: orders });
     if (line === undefined) return null;
+    const orderState = ORDER_STATES.find((state) => state === line.orderState);
+    if (orderState === undefined) return null;
 
     const [openClaim] = await tx
       .select({ id: dpWarrantyClaims.id })
@@ -115,7 +117,14 @@ export class DrizzleDigitalWarrantySubmissionRepository implements DigitalWarran
         deliveredAt = delivery.lastDelivery;
       }
     }
-    return { ...line, deliveredAt, hasOpenClaimForLine: openClaim !== undefined };
+    return {
+      orderId: line.orderId,
+      businessDomain: line.businessDomain,
+      orderState,
+      orderLinePolicy: line.orderLinePolicy,
+      deliveredAt,
+      hasOpenClaimForLine: openClaim !== undefined,
+    };
   }
 
   async insertIfNoOpenClaim(
