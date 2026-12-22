@@ -319,7 +319,7 @@ describe('attaching an existing VPN account', () => {
     const role = ctx.container.ids.uuid();
     await ctx.container.database.db.execute(sql`
       INSERT INTO roles (id, tenant_id, key, name, is_system)
-      VALUES (${role}, ${tenantA.tenantId}, 'attachment-operator', 'Attachment operator', false)
+      VALUES (${role}, ${tenantA.tenantId}, 'attachment_operator', 'Attachment operator', false)
     `);
     await ctx.container.database.db.execute(sql`
       INSERT INTO role_permissions (tenant_id, role_id, permission_key)
@@ -330,7 +330,7 @@ describe('attaching an existing VPN account', () => {
     const operator = adminActorFor(
       await createAdmin(ctx.container, tenantA, {
         username: 'operator-att',
-        roleKeys: ['attachment-operator'],
+        roleKeys: ['attachment_operator'],
       }),
     );
     afterPanelRead = async () => {
@@ -448,6 +448,7 @@ describe('attaching an existing VPN account', () => {
       idempotencyKey: 'panel-attach-renew',
     });
     panel = created.view.panel.id;
+    revisions.set(panel, configurationFingerprint(created.view));
     product = await newProduct();
     const result = await attach(body({ productId: product, panelId: panel }));
     if (result.outcome !== 'ATTACHED') throw new Error(result.outcome);
