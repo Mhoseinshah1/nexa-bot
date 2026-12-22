@@ -11,6 +11,7 @@ import {
   type TelegramSendOutcome,
 } from '../../../../infrastructure/telegram/send-message.js';
 import type { BotInstanceRepository } from '../../../platform/tenancy/application/ports.js';
+import type { NetworkWaitObserver } from '../../notifications/application/ports.js';
 import type { OpsGroupBots, OpsGroupTelegram, OpsTelegramFailure } from '../application/ports.js';
 
 /** A shared-taxonomy failure, as the ops group reads it: retryable, or an answer. */
@@ -70,8 +71,15 @@ export class TelegramOpsGroup implements OpsGroupTelegram {
       : failure(result);
   }
 
-  async createTopic(token: string, chatId: string, name: string) {
-    const result = await telegramCreateForumTopic({ ...this.base(token), chatId, name });
+  async createTopic(
+    token: string,
+    chatId: string,
+    name: string,
+    onNetworkWait?: NetworkWaitObserver,
+  ) {
+    const request = { ...this.base(token), chatId, name };
+    const done = onNetworkWait?.(request.timeoutMs);
+    const result = await telegramCreateForumTopic(request).finally(() => done?.());
     return result.outcome === 'SUCCEEDED'
       ? { outcome: 'OK' as const, threadId: result.messageThreadId }
       : failure(result);

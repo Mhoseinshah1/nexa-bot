@@ -428,9 +428,20 @@ export type OpsTopicRoute =
  * housekeeping in the dispatcher's own sense — no actor, one tenant named per call — and
  * does its own work through the ops group service, which audits what it changes.
  */
+/**
+ * Told that ONE network request of at most `timeoutMs` starts now; the answer is called when it
+ * has ended. The dispatcher's health reads it: waiting on Telegram until the request's own
+ * deadline is work, waiting past it is a stall.
+ */
+export type NetworkWaitObserver = (timeoutMs: number) => () => void;
+
 export interface OpsTopicRouter {
   /** The group's current chat and the category's thread, creating the topic if owed. */
-  resolve(tenantId: string, category: OpsLogTopicCategory): Promise<OpsTopicRoute>;
+  resolve(
+    tenantId: string,
+    category: OpsLogTopicCategory,
+    onNetworkWait?: NetworkWaitObserver,
+  ): Promise<OpsTopicRoute>;
   /**
    * Telegram said `staleTopicId` is gone. Recreates the topic ONCE for that thread id —
    * a second sender that met the same missing thread finds it already recreated — and
@@ -440,6 +451,7 @@ export interface OpsTopicRouter {
     tenantId: string,
     category: OpsLogTopicCategory,
     staleTopicId: number,
+    onNetworkWait?: NetworkWaitObserver,
   ): Promise<OpsTopicRoute>;
   /** A message reached the topic. Best-effort bookkeeping for the status panel. */
   delivered(
@@ -506,7 +518,7 @@ export interface NotificationTransport {
   send(
     message: OutboundMessage,
     /** Observe one network request, excluding token lookup, rendering and database work. */
-    onNetworkWait?: (timeoutMs: number) => () => void,
+    onNetworkWait?: NetworkWaitObserver,
   ): Promise<TransportResult>;
 }
 
