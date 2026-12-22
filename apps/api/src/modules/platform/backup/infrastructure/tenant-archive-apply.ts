@@ -361,6 +361,7 @@ export async function applyRestore(input: {
   readonly slug: string;
   readonly installationTenantId: string;
   readonly actorAdminId: string;
+  readonly requestId?: string;
   readonly now: Date;
   /** The archive key's cipher (opens the scratch's secrets). */
   readonly archiveCipher: SecretCipher;
@@ -381,6 +382,24 @@ export async function applyRestore(input: {
   return withSystemScope('tenant archive: create the restored tenant and its register', () =>
     input.app.db.transaction(async (tx) => {
       await pinSession(tx);
+      if ((expected.counts['dp_manual_steps'] ?? 0) > 0) {
+        const claimed = await rowsOf<{ id: string }>(
+          tx,
+          sql`
+          UPDATE tenant_restores SET rewrite_xact_id = (pg_current_xact_id()::text)::bigint
+          WHERE id = ${input.requestId ?? null}::uuid AND tenant_id = ${input.installationTenantId}::uuid
+            AND hosted_tenant_id = ${tenantId}::uuid AND mode = 'NEW' AND state = 'APPLYING'
+            AND confirm_requested_at IS NOT NULL AND archive_id = ${input.manifest.archiveId}
+          RETURNING id::text AS id`,
+        );
+        if (claimed[0] === undefined) {
+          throw refuse(
+            TENANT_ARCHIVE_ERROR_CODES.VERIFICATION_FAILED,
+            'The manual execution history has no confirmed restore request.',
+          );
+        }
+        await tx.execute(sql`SELECT set_config('nexa.tenant_rewrite', ${claimed[0].id}, true)`);
+      }
       const liveCatalogue = await readCatalogue(tx);
       const tenantShape = liveCatalogue.get('tenants');
       if (tenantShape === undefined) throw new Error('the live database has no tenants table');

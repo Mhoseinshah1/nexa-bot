@@ -237,6 +237,7 @@ export const WEB_FA_ACCESS = {
   'web.perm_digital_payments_view': 'دیدن پرداخت‌های دیجیتال',
   'web.perm_digital_receipts_view': 'دیدن فرادادهٔ رسیدهای دیجیتال',
   'web.perm_digital_refunds_manage': 'برنامه‌ریزی و اجرای بازپرداخت دیجیتال',
+  'web.perm_digital_fulfillment_manage': 'پذیرش و اجرای تحویل دستی سفارش دیجیتال',
   'web.perm_digital_reconcile': 'تعیین تکلیف نتیجهٔ نامعلوم پرداخت یا تحویل دیجیتال',
   'web.perm_payments_gateways_view': 'دیدن درگاه‌های پرداخت',
   'web.perm_payments_gateways_edit': 'پیکربندی، فعال‌سازی یا ترتیب درگاه پرداخت',
