@@ -6,6 +6,7 @@ import type {
   OpsLogTopicState,
   ScopeContext,
 } from '@nexa/contracts';
+import type { NetworkWaitObserver } from '../../notifications/application/ports.js';
 
 /** The tenant's operations log group, as stored. */
 export interface OpsGroupRecord {
@@ -248,10 +249,12 @@ export interface OpsGroupTelegram {
       }
     | OpsTelegramFailure
   >;
+  /** `onNetworkWait` observes the one request this makes, as `NotificationTransport.send`'s does. */
   createTopic(
     token: string,
     chatId: string,
     name: string,
+    onNetworkWait?: NetworkWaitObserver,
   ): Promise<{ readonly outcome: 'OK'; readonly threadId: number } | OpsTelegramFailure>;
   send(
     token: string,

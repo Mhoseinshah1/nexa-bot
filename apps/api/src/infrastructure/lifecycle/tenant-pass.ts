@@ -1,3 +1,4 @@
+import { loggableError } from '../logging/loggable-error.js';
 import type { TenantContext, TenantId } from '@nexa/contracts';
 import { isUnreadableSecretError } from './unreadable-secret.js';
 
@@ -204,7 +205,7 @@ export class TenantFanOut {
         nextPassPrioritizesDue = !nextPassPrioritizesDue;
         const priority = await rank?.(eligible).catch((error: unknown) => {
           this.deps.logger.error(
-            { loop: name, err: String(error) },
+            { loop: name, err: String(loggableError(error)) },
             'background pass could not prioritize due work',
           );
           return undefined;
@@ -256,7 +257,7 @@ export class TenantFanOut {
               // (one log line, one Web Admin alert per kind), never once per tenant per tick.
               if (!isReportedTenantFailure(error) && !isUnreadableSecretError(error)) {
                 this.deps.logger.error(
-                  { loop: name, tenantId, err: String(error) },
+                  { loop: name, tenantId, err: String(loggableError(error)) },
                   'background pass failed for one tenant; the others are still served',
                 );
               }

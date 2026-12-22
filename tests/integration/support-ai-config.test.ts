@@ -625,6 +625,15 @@ describe('the support AI configuration (TB4)', () => {
       apiKey: `${KEY}-new`,
     });
     expect((await open()).n).toBe(0);
+    // OPS-05: replacing a key is not the provider accepting one, and the event says which.
+    const said = await ctx.container.database.db.execute(sql`
+      SELECT code, context ->> 'reason' AS reason FROM operational_events
+       WHERE code LIKE 'support.ai_provider.credential_%' ORDER BY first_seen_at, id
+    `);
+    expect(said.rows).toEqual([
+      { code: SUPPORT_AI_CREDENTIAL_REJECTED_CODE, reason: null },
+      { code: 'support.ai_provider.credential_changed', reason: 'KEY_REPLACED' },
+    ]);
   });
 
   it('deleting a key deletes the row and its breaker state', async () => {

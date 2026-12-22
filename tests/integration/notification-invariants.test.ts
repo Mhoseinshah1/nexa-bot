@@ -469,6 +469,67 @@ describe('notification state machine invariants', () => {
     expect((await tick).sent).toBe(1);
   });
 
+  it('OPS-02: creating the group topic a message is owed waits on Telegram without reading as a stall', async () => {
+    await raiseOnly('watchdog-topic-creation');
+    // Addressed to the group's topic, as it is once a group is connected.
+    await sql(`UPDATE notifications SET destination = destination || '{"opsTopic":"ERRORS"}'`);
+    let time = ctx.container.clock.now().getTime();
+    let entered: () => void = () => undefined;
+    const reached = new Promise<void>((resolve) => (entered = resolve));
+    let release: () => void = () => undefined;
+    const answered = new Promise<void>((resolve) => (release = resolve));
+    const dispatcher = new NotificationDispatcher(
+      ctx.container.notificationRepository,
+      transport,
+      ctx.container.templateResolver,
+      ctx.container.settingsResolver,
+      { now: () => new Date(time) },
+      ctx.container.ids,
+      ctx.container.logger,
+      ctx.container.opsLogWriter,
+      {
+        pollIntervalMs: 2_000,
+        batchSize: 10,
+        leaseMs: 60_000,
+        baseBackoffMs: 1_000,
+        maxBackoffMs: 60_000,
+      },
+      {
+        // The real router's shape: one `createForumTopic` under the 10-second send timeout.
+        async resolve(_tenant, _category, onNetworkWait) {
+          const done = onNetworkWait?.(10_000);
+          entered();
+          await answered;
+          done?.();
+          return { kind: 'ROUTED', chatId: '-100999', topicId: 7, botInstanceId: 'b' };
+        },
+        recover: async () => {
+          throw new Error('not reached');
+        },
+        delivered: async () => undefined,
+        problem: async () => undefined,
+        exhausted: async () => undefined,
+      },
+    );
+    dispatcher.setRateLimitScope(tenantA);
+    dispatcher.start();
+    const tick = dispatcher.tick();
+    try {
+      await reached;
+      // Past the 6-second poll window, inside the request's own deadline: working.
+      time += 9_000;
+      expect(dispatcher.isFresh(time)).toBe(true);
+      // Past the deadline: a real stall is still one.
+      time += 1_001;
+      expect(dispatcher.isFresh(time)).toBe(false);
+    } finally {
+      release();
+      await tick;
+      await dispatcher.stop();
+    }
+    expect((await tick).sent).toBe(1);
+  });
+
   it('does not send when the tenant stops while the message is being rendered', async () => {
     const intent = await begin('render-window');
 

@@ -47,6 +47,7 @@ import type { FeatureFlagResolver } from '../../features/application/feature-fla
 import type { SettingsResolver } from '../../settings/application/settings-resolver.js';
 import type { TemplateResolver } from '../../templates/application/template-resolver.js';
 import type {
+  NetworkWaitObserver,
   NotificationRepository,
   OpsGroupDestinationReader,
   OpsTopicRoute,
@@ -1029,6 +1030,7 @@ export class OpsGroupService {
     actor: ActorContext,
     category: OpsLogTopicCategory,
     staleThreadId: number | null,
+    onNetworkWait?: NetworkWaitObserver,
   ): Promise<OpsTopicRoute> {
     await this.deps.guard.check(scope, actor, OPS_GROUP_SYSTEM_PERMISSION);
     const group = await this.deps.repository.findGroup(scope);
@@ -1072,6 +1074,7 @@ export class OpsGroupService {
       category,
       token,
       staleThreadId,
+      onNetworkWait,
     );
     if (ensured.kind === 'READY') {
       return {
@@ -1652,16 +1655,27 @@ export class OpsGroupRouter implements OpsTopicRouter, OpsGroupDestinationReader
     return this.service.currentDestination(scope, category, tx);
   }
 
-  resolve(tenantId: string, category: OpsLogTopicCategory): Promise<OpsTopicRoute> {
-    return this.service.route(scopeOf(tenantId), this.systemActor(), category, null);
+  resolve(
+    tenantId: string,
+    category: OpsLogTopicCategory,
+    onNetworkWait?: NetworkWaitObserver,
+  ): Promise<OpsTopicRoute> {
+    return this.service.route(scopeOf(tenantId), this.systemActor(), category, null, onNetworkWait);
   }
 
   recover(
     tenantId: string,
     category: OpsLogTopicCategory,
     staleTopicId: number,
+    onNetworkWait?: NetworkWaitObserver,
   ): Promise<OpsTopicRoute> {
-    return this.service.route(scopeOf(tenantId), this.systemActor(), category, staleTopicId);
+    return this.service.route(
+      scopeOf(tenantId),
+      this.systemActor(),
+      category,
+      staleTopicId,
+      onNetworkWait,
+    );
   }
 
   delivered(

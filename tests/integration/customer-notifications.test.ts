@@ -17,6 +17,7 @@ import { DrizzleBroadcastRepository } from '../../apps/api/src/modules/commerce/
 import { DrizzleCustomerNotificationRepository } from '../../apps/api/src/modules/commerce/messaging/infrastructure/drizzle-customer-notification.repository';
 import {
   CustomerNotificationService,
+  NEVER_SENT_MAX_ATTEMPTS,
   type NotificationSweepReport,
 } from '../../apps/api/src/modules/commerce/messaging/application/customer-notification.service';
 import type {
@@ -638,6 +639,43 @@ describe('the customer notification lane', () => {
       sql`UPDATE customer_notifications SET next_attempt_at = NULL WHERE tenant_id = ${tenantA.tenantId}`,
     );
     expect((await sweep(lane())).claimed).toBe(0);
+  });
+
+  it('OPS-03: a send that provably never connected is tried again, later each time, and delivered once', async () => {
+    const id = await customer(tenantA, '5106');
+    await enqueue(tenantA, id, 'PAYMENT_EXPIRED', ctx.container.ids.uuid());
+    const waits: number[] = [];
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      outcomes = [{ outcome: 'UNKNOWN', neverSent: true }];
+      const before = ctx.container.clock.now().getTime();
+      expect(await sweep(lane())).toMatchObject({ pending: 1 });
+      const [row] = await rows(tenantA);
+      expect(row).toMatchObject({ state: 'PENDING', attempts: attempt, send_started_at: null });
+      waits.push(new Date(String(row?.next_attempt_at)).getTime() - before);
+      // Held by the durable row, so a restart neither forgets it nor sends it early.
+      expect((await sweep(lane())).claimed).toBe(0);
+      await ctx.container.database.db.execute(
+        sql`UPDATE customer_notifications SET next_attempt_at = NULL WHERE tenant_id = ${tenantA.tenantId}`,
+      );
+    }
+    for (const [index, wait] of waits.entries()) {
+      expect(wait).toBeGreaterThanOrEqual(CUSTOMER_NOTIFICATION_BACKOFF_MS * 2 ** index);
+    }
+    outcomes = [{ outcome: 'DELIVERED' }];
+    expect(await sweep(lane())).toMatchObject({ delivered: 1 });
+    expect((await sweep(lane())).claimed).toBe(0);
+    expect(sends).toHaveLength(4);
+  });
+
+  it('OPS-03: it stops at its own ceiling as FAILED, never as an unknown outcome', async () => {
+    const id = await customer(tenantA, '5107');
+    await enqueue(tenantA, id, 'PAYMENT_EXPIRED', ctx.container.ids.uuid());
+    await ctx.container.database.db.execute(
+      sql`UPDATE customer_notifications SET attempts = ${NEVER_SENT_MAX_ATTEMPTS - 1} WHERE tenant_id = ${tenantA.tenantId}`,
+    );
+    outcomes = [{ outcome: 'UNKNOWN', neverSent: true }];
+    expect(await sweep(lane())).toMatchObject({ failed: 1 });
+    expect((await rows(tenantA))[0]).toMatchObject({ state: 'FAILED' });
   });
 
   it('an UNKNOWN outcome is never retried automatically', async () => {

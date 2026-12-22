@@ -25,6 +25,7 @@ import type { SettingsResolver } from '../../settings/application/settings-resol
 import type { TemplateResolver } from '../../templates/application/template-resolver.js';
 import { DEFAULT_TEMPLATE_LOCALE } from '../../templates/application/template-resolver.js';
 import type {
+  NetworkWaitObserver,
   NotificationIntent,
   NotificationRepository,
   NotificationTransport,
@@ -866,7 +867,7 @@ export class NotificationDispatcher {
     let botInstanceId: string | undefined;
     if (category !== null && this.opsRouter !== null && destination.transport === 'TELEGRAM') {
       const route = await this.routeOrUnavailable(() =>
-        (this.opsRouter as OpsTopicRouter).resolve(intent.tenantId, category),
+        (this.opsRouter as OpsTopicRouter).resolve(intent.tenantId, category, this.onNetworkWait),
       );
       if (route.kind === 'UNAVAILABLE') {
         // RETRYABLE, never permanent: a group that is disconnected or mid-setup is a
@@ -922,7 +923,7 @@ export class NotificationDispatcher {
         // the allowance decides when to stop: never a loop, never a lost event.
         const staleTopicId = destination.topicId;
         const recovered = await this.routeOrUnavailable(() =>
-          router.recover(intent.tenantId, category, staleTopicId),
+          router.recover(intent.tenantId, category, staleTopicId, this.onNetworkWait),
         );
         // The resend is a second call to Telegram and pays the per-minute ceiling like any
         // other (Codex review #1 of PR #99). The refused first send is charged by the batch
@@ -1040,6 +1041,24 @@ export class NotificationDispatcher {
    * stop, exactly as it does for a transport that returns a failure instead of raising
    * one.
    */
+  /**
+   * One Telegram request is on the wire: healthy until ITS deadline, not the poll window's.
+   * A topic the group is owed is created on the same path (OPS-02), so it is told here too.
+   */
+  private readonly onNetworkWait: NetworkWaitObserver = (timeoutMs) => {
+    const now = this.clock.now().getTime();
+    if (this.running && this.progress.isFresh(now)) {
+      this.networkWaitUntil = now + timeoutMs;
+    }
+    return () => {
+      const endedAt = this.clock.now().getTime();
+      if (this.running && this.networkWaitUntil !== null && endedAt <= this.networkWaitUntil) {
+        this.progress.record(endedAt);
+      }
+      this.networkWaitUntil = null;
+    };
+  };
+
   private async sendOnce(
     intent: NotificationIntent,
     destination: NotificationDestination,
@@ -1058,23 +1077,7 @@ export class NotificationDispatcher {
           ...(botInstanceId !== undefined ? { botInstanceId } : {}),
           ...(buttons !== undefined && buttons.length > 0 ? { buttons } : {}),
         },
-        (timeoutMs) => {
-          const now = this.clock.now().getTime();
-          if (this.running && this.progress.isFresh(now)) {
-            this.networkWaitUntil = now + timeoutMs;
-          }
-          return () => {
-            const endedAt = this.clock.now().getTime();
-            if (
-              this.running &&
-              this.networkWaitUntil !== null &&
-              endedAt <= this.networkWaitUntil
-            ) {
-              this.progress.record(endedAt);
-            }
-            this.networkWaitUntil = null;
-          };
-        },
+        this.onNetworkWait,
       );
       if (result.outcome === 'FAILED_RETRYABLE' && result.rateLimited === true) {
         // Nothing more leaves this process until Telegram's wait is over — or, when it named

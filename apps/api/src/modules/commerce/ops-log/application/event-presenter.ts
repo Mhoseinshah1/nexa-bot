@@ -1,4 +1,5 @@
 import {
+  CHANNEL_MEMBERSHIP_UNAVAILABLE_CODE,
   JOB_LOOP_RECOVERED_CODE,
   JOB_LOOP_STALLED_CODE,
   PROCESS_RESTART_STORM_CODE,
@@ -39,6 +40,8 @@ import type {
 const GATEWAY_CREATE_UNKNOWN = 'payments.gateway_create_unknown';
 /** `CUSTOMER_SEND_FAILED_CODE` of the messenger, which the application layer does not import. */
 const CUSTOMER_SEND_FAILED = 'telegram.customer_send_failed';
+/** How many channels one message lists; a bot rarely requires more than two. */
+const CHANNEL_LINES_MAX = 5;
 const PANEL_DOWN_PREFIX = 'panel.health.';
 /** The `panel.health.*` codes that are not a panel going out of reach. */
 const PANEL_NOT_DOWN = new Set([
@@ -165,6 +168,9 @@ export class OperationalEventPresenter implements OpsEventPresenter {
     }
     if (recorded.code === CUSTOMER_SEND_FAILED) {
       return this.customerSendFailed(scope, input, recorded, scoped);
+    }
+    if (recorded.code === CHANNEL_MEMBERSHIP_UNAVAILABLE_CODE) {
+      return this.channelCheckFailed(input, recorded);
     }
     if (recorded.code === JOB_LOOP_STALLED_CODE || recorded.code === JOB_LOOP_RECOVERED_CODE) {
       return this.loopStall(input, recorded);
@@ -370,6 +376,49 @@ export class OperationalEventPresenter implements OpsEventPresenter {
    * another kind on the same bot is counted on the row and announced when the condition
    * reopens. The number is read when the message is made.
    */
+  /**
+   * OPS-04: WHICH required channel could not be checked and what to do about each. The channel
+   * is the tenant's own setting, shown in the tenant's own group. Null for a context this
+   * build cannot read, which keeps the generic layout.
+   */
+  private channelCheckFailed(
+    input: OperationalEventInput,
+    recorded: RecordedOperationalEvent,
+  ): PresentedOpsEvent | null {
+    const { words } = this.deps;
+    const channels = input.context?.['channels'];
+    const causes = input.context?.['causes'];
+    const reasons = input.context?.['reasons'];
+    if (!Array.isArray(channels) || !Array.isArray(causes) || channels.length === 0) return null;
+    const lines = channels.slice(0, CHANNEL_LINES_MAX).flatMap((channel: unknown, index) => {
+      if (typeof channel !== 'string' || !/^(?:@[A-Za-z0-9_]{4,64}|-?\d{4,20})$/.test(channel)) {
+        return [];
+      }
+      const cause: unknown = causes[index];
+      return [`📣 ${channel}: ${words.channelCheck.cause(typeof cause === 'string' ? cause : '')}`];
+    });
+    if (lines.length === 0) return null;
+    const first: unknown = Array.isArray(reasons) ? reasons[0] : undefined;
+    const heading = words.eventTitle(recorded.code);
+    return {
+      templateKey: 'ops.notification.operational_event' as TemplateKey,
+      values: {
+        severity: words.severity(opsErrorClassOf(recorded.code, recorded.severity)),
+        heading,
+        technical: technicalLine(
+          recorded.code,
+          typeof first === 'string' ? sanitizedErrorCode(first) : null,
+        ),
+        code: recorded.code,
+        message: heading,
+        occurrences: recorded.occurrenceCount,
+        firstSeenAt: recorded.firstSeenAt,
+        lastSeenAt: recorded.lastSeenAt,
+        details: [...lines, words.channelCheck.notEnforced].join('\n'),
+      },
+    };
+  }
+
   private async customerSendFailed(
     scope: TenantContext,
     input: OperationalEventInput,

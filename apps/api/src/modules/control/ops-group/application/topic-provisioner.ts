@@ -10,6 +10,7 @@ import {
   type ScopeContext,
   type TemplateKey,
 } from '@nexa/contracts';
+import type { NetworkWaitObserver } from '../../notifications/application/ports.js';
 import type { TemplateResolver } from '../../templates/application/template-resolver.js';
 import type { OpsGroupRecord, OpsGroupRepository, OpsGroupTelegram } from './ports.js';
 
@@ -66,6 +67,7 @@ export class OpsTopicProvisioner {
     category: OpsLogTopicCategory,
     token: string,
     staleThreadId: number | null = null,
+    onNetworkWait?: NetworkWaitObserver,
   ): Promise<EnsuredTopic> {
     const { repository } = this.deps;
     let row = await repository.ensureTopicRow(scope, {
@@ -116,7 +118,7 @@ export class OpsTopicProvisioner {
       OPS_LOG_TOPIC_NAME_TEMPLATES[category] as TemplateKey,
       {},
     );
-    const created = await this.deps.telegram.createTopic(token, group.chatId, name);
+    const created = await this.deps.telegram.createTopic(token, group.chatId, name, onNetworkWait);
     if (created.outcome !== 'OK') {
       await repository.releaseTopicClaim(scope, {
         topicId: row.id,

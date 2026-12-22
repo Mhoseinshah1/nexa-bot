@@ -19,7 +19,7 @@ import type { OpsLogButtonKind } from '@nexa/contracts';
 export const OPS_LOG_BODIES_FA = {
   // --- Generic operational events and the error reports (ERRORS topic) --------------------
   'ops.notification.operational_event':
-    '{severity} — {heading}\n\n🔧 {technical}\n👤 نام کاربری سرویس: {serviceUsername}\n{details}\n🔁 تعداد رخداد: {occurrences}\n🕒 نخستین بار: {firstSeenAt}\n🕒 این بار: {lastSeenAt}',
+    '{severity} — {heading}\n\n🔧 {technical}\n👤 نام کاربری سرویس: {serviceUsername}\n{details}\n🔁 تعداد رخداد (مجموع از نخستین بار): {occurrences}\n🕒 نخستین بار: {firstSeenAt}\n🕒 این بار: {lastSeenAt}',
   'ops.notification.payment_link_failed':
     '🚨 خطای درگاه — لینک پرداخت ساخته نشد\n\n👤 {displayName} · {username} · {telegramId}\n💠 درگاه: {gateway}\n💰 مبلغ: {amount}\n❗ علت: {cause}\n🔧 کد: {technical}\n🔁 تلاش دوباره: {retry}\n👤 برای مشتری: {impact}\n🔖 کد پیگیری: {reference}\n📦 سفارش: {orderCode}\n👤 نام کاربری سرویس: {serviceUsername}\n🧾 فاکتور درگاه: {providerInvoiceId}\n🕒 {at}',
   'ops.log.error_provision':
@@ -441,12 +441,28 @@ export const OPS_LOG_WORDS_FA = {
       REFUSED:
         'تلگرام ارسال پیام را نپذیرفت (معمولاً مشتری ربات را شروع نکرده یا آن را مسدود کرده است)',
       UNCERTAIN: 'معلوم نیست پیام به مشتری رسیده یا نه؛ دوباره ارسال نمی‌شود',
+      NOT_SENT: 'ارتباط با تلگرام برقرار نشد و پیام فرستاده نشد',
       NO_BOT: 'ربات فرستنده توکن قابل استفاده ندارد',
       TOKEN_REJECTED: 'تلگرام توکن ربات را نپذیرفت؛ توکن را در صفحهٔ ربات عوض کنید',
     },
     kindLabel: 'نوع پیام',
     customersLabel: 'تعداد مشتریان در انتظار یا ناموفق',
     unknownKind: 'پیام غیر از اعلان‌های مشتری',
+  },
+  /** OPS-04: why a required channel could not be checked, and what to do about it. */
+  channelCheck: {
+    causes: {
+      BOT_NOT_ADMIN: 'ربات مدیر کانال نیست یا به فهرست اعضا دسترسی ندارد؛ ربات را مدیر کانال کنید',
+      CHAT_NOT_FOUND:
+        'تلگرام چنین کانالی نمی‌شناسد؛ شناسه یا نام کاربری کانال را در تنظیمات اصلاح کنید',
+      BOT_TOKEN: 'توکن ربات ثبت نشده یا تلگرام آن را نپذیرفت؛ توکن را در صفحهٔ ربات بررسی کنید',
+      CUSTOMER_UNRESOLVED:
+        'تلگرام یک مشتری را نشناخت؛ اگر بقیه بررسی می‌شوند، لازم نیست چیزی را عوض کنید',
+      TELEGRAM_UNAVAILABLE:
+        'تلگرام به‌موقع پاسخ نداد؛ تنظیم کانال مشکلی ندارد. اگر ادامه داشت، ارتباط سرور با تلگرام را بررسی کنید',
+      OTHER: 'علت معلوم نیست؛ مدیر بودن ربات و شناسهٔ کانال را بررسی کنید',
+    },
+    notEnforced: 'تا رفع مشکل، عضویت در این کانال از مشتری خواسته نمی‌شود.',
   },
   time: { unlimited: 'نامحدود', expired: 'تمام شده', daysLeft: 'روز', hoursLeft: 'ساعت' },
 
