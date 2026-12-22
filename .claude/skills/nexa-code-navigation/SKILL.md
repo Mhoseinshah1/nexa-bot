@@ -7,25 +7,29 @@ description: How to find the files behind a NEXA feature without reading the rep
 
 Search first, then open the one file the search names, at the lines it names.
 Read `references/navigation-detail.md` for rationale, planes and docs/research
-lookup tips; `references/big-files.md` is the full >800-line list.
+lookup tips.
 
 **Never read a file over 800 lines whole** — `grep -n`, then `Read` with
-`offset`/`limit`; `wc -l <file>` when unsure. Biggest (2026-10-26):
+`offset`/`limit`. Which files those are, counted now:
 
-- `packages/contracts/src/templates.ts` ~13.6k; `apps/api/src/container.ts` ~8.8k;
-  `packages/contracts/src/http.ts` ~7k
-- `apps/api/src/modules/commerce/payments/application/payment.service.ts` ~6k;
-  `apps/web/src/api/client.ts` ~5.5k; `apps/web/src/i18n/templates.fa.ts` ~4k;
-  `apps/web/src/pages/panels.tsx`, `apps/web/src/pages/payments.tsx` ~3.2k
-- `apps/api/src/surfaces/telegram/bot-runtime.ts` ~2.5k (router);
-  `packages/contracts/src/settings.ts` ~2.3k; `apps/web/src/app.tsx` ~2k;
-  `apps/api/src/surfaces/telegram/runtime/intent-of.ts`,
-  `packages/i18n/src/catalogue.fa.ts` ~1.6k
-- Under `apps/api/src/surfaces/telegram/runtime/` (~1–1.6k each):
-  `admin-services-flow.ts`, `admin-review-flow.ts`, `admin-customers-flow.ts`,
-  `card-receipt-flow.ts`, `service-card-flow.ts`, `purchase-flow.ts`,
-  `payment-screens.ts`, `admin-flow.ts`, `callbacks.ts`
-- Never open `apps/api/drizzle/meta/<NNNN>_snapshot.json` (37k+ lines).
+```bash
+bash scripts/claude/module-map.sh --big [<path-part>]   # e.g. --big payments
+```
+
+- The ones met most often: `packages/contracts/src/templates.ts`,
+  `packages/contracts/src/http.ts`, `apps/api/src/container.ts`,
+  `apps/api/src/modules/commerce/payments/application/payment.service.ts`,
+  `apps/web/src/api/client.ts`, `apps/web/src/app.tsx`,
+  `apps/api/src/surfaces/telegram/bot-runtime.ts` (router) and most of
+  `apps/api/src/surfaces/telegram/runtime/`.
+- Never open `apps/api/drizzle/meta/<NNNN>_snapshot.json` (37k+ lines each).
+- Never read `docs/project-status.md` whole to apply one rule; it is binding, so
+  read every section the change touches, verbatim:
+
+```bash
+bash scripts/claude/doc-section.sh docs/project-status.md             # headings, sizes
+bash scripts/claude/doc-section.sh docs/project-status.md "Backup"    # one section
+```
 
 `bot-runtime.ts` must stop growing: a new bot screen is a free function
 `fn(rt: BotRuntime, …)` in `apps/api/src/surfaces/telegram/runtime/<flow>-flow.ts`,
@@ -52,8 +56,8 @@ apps/web             React admin shell; may import @nexa/contracts and @nexa/i18
 ```bash
 bash scripts/claude/module-map.sh --all               # one line per module
 bash scripts/claude/module-map.sh <module>            # services, tables written, contracts, tests
-bash scripts/claude/module-map.sh --who-writes <table>
-bash scripts/claude/module-map.sh --who-calls <symbol>
+bash scripts/claude/module-map.sh --who-writes <table>    # drizzle and raw SQL
+bash scripts/claude/module-map.sh --who-calls <symbol>    # text search, all production code
 bash scripts/claude/module-map.sh --bot               # router and runtime/ files, sizes
 bash scripts/claude/module-map.sh --bot <handler>     # where a handler is defined, who calls it
 ```
@@ -66,9 +70,20 @@ bash scripts/claude/module-map.sh --bot <handler>     # where a handler is defin
 bash .claude/skills/nexa-code-navigation/scripts/trace.sh <term> [max-per-layer]
 ```
 
-Read-only; file names by layer, in request order. Good terms survive renames
-(enum value, permission, route segment, table, template key, error code); a
-generic word (`payment`) returns noise.
+Read-only; file names by layer, in request order, most mentions first. Any
+spelling finds them all (`lucky wheel` = `LuckyWheel` = `lucky_wheel`). Good terms
+survive renames (enum value, permission, route segment, table, template key, error
+code); a generic word (`payment`) returns noise.
+
+## Exact callers — before changing a signature or a port
+
+```bash
+node scripts/claude/refs.mjs <symbol | Class.method> [--tests] [--in <path-part>]
+```
+
+The compiler's answer (about 4–20 s, no index): it separates same-named methods and
+follows ports and `Pick<…>`. Use it when `--who-calls` says "common name", or when a
+missed caller would be a bug. Strings, SQL and templates still need `trace.sh`.
 
 ## Step 2 — open the right layer, not all of them
 

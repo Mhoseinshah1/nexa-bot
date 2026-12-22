@@ -24,6 +24,20 @@ else
   echo "FAIL a layer larger than a pipe buffer ended the trace (exit $rc)"; fail=1
 fi
 
+# One spelling finds every spelling, and the busiest file comes first.
+mkdir -p "$tmp/apps/web/src/pages"
+echo 'luckyWheel' >"$tmp/apps/web/src/pages/a-mention.tsx"
+printf 'LuckyWheel\nlucky_wheel\nLUCKY_WHEEL\nlucky-wheel\n' >"$tmp/apps/web/src/pages/the-page.tsx"
+echo 'unluckyx wheel' >"$tmp/apps/web/src/pages/other.tsx"
+want=$'## web page (2)\napps/web/src/pages/the-page.tsx (4)\napps/web/src/pages/a-mention.tsx (1)'
+for q in "lucky wheel" LuckyWheel lucky_wheel lucky-wheel; do
+  if [[ "$(cd "$tmp" && bash "$here/trace.sh" "$q")" == "$want" ]]; then echo "ok   '$q' finds every spelling, busiest first"; else echo "FAIL '$q' missed a spelling"; fail=1; fi
+done
+one="$(cd "$tmp" && bash "$here/trace.sh" lucky-wheel --exact)"
+if [[ "$one" == $'## web page (1)\napps/web/src/pages/the-page.tsx (1)' ]]; then echo "ok   --exact keeps the one spelling"; else echo "FAIL --exact: $one"; fail=1; fi
+printf 'a.b(c)\n' >"$tmp/apps/web/src/pages/dots.tsx"; echo 'axb(c)' >"$tmp/apps/web/src/pages/decoy.tsx"
+if [[ "$(cd "$tmp" && bash "$here/trace.sh" 'a.b(c)')" == $'## web page (1)\napps/web/src/pages/dots.tsx (1)' ]]; then echo "ok   punctuation is literal"; else echo "FAIL punctuation is a pattern"; fail=1; fi
+
 set +e; bash "$here/trace.sh" >/dev/null 2>&1; rc=$?; set -e
 if [[ "$rc" == 2 ]]; then echo "ok   no term is a usage error"; else echo "FAIL no term exits $rc"; fail=1; fi
 exit "$fail"

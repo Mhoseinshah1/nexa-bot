@@ -23,15 +23,18 @@ verbatim — it is binding, not history to skim.**
 | Deployment, `botctl`, releases; backup and restore                                                                        | `docs/deployment.md` (ADR-0022); `docs/backup.md` (ADR-0025, ADR-0028)    |
 | Open owner questions                                                                                                      | `docs/open-questions.md`                                                  |
 
+The 11 project skills live in `.claude/skills/`. Codex loads the same skills and
+helpers through the relative symlinks in `.agents/skills/`.
+
 Never read a file over 800 lines whole: `grep -n`, then read a range. The
 biggest: `packages/contracts/src/templates.ts` (~13.6k lines), the Telegram
 router `apps/api/src/surfaces/telegram/bot-runtime.ts` and its flows under
 `apps/api/src/surfaces/telegram/runtime/`. The schema is one file per module
 under `apps/api/src/infrastructure/persistence/schema/` and the Web Admin's text
 one slice per page group under `apps/web/src/i18n/web.fa/`; `schema.ts` and
-`web.fa.ts` only merge them. The full list in
-`nexa-code-navigation` is a snapshot; the 800-line rule binds. A bot handler's
-file: `bash scripts/claude/module-map.sh --bot <handler>`; `docs/telegram-runtime.md`.
+`web.fa.ts` only merge them. Use `bash scripts/claude/module-map.sh --big` to
+find current files over 800 lines. For a bot handler, run
+`bash scripts/claude/module-map.sh --bot <handler>` and see `docs/telegram-runtime.md`.
 
 ## Before you change anything
 

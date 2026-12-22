@@ -2,18 +2,16 @@
 # Self-test for module-map.sh against a small fixture tree.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
-repo="$(cd "$here/../.." && pwd)"
 script="${MODULE_MAP_SCRIPT:-$here/module-map.sh}"
 fail=0
 ok() { echo "ok   $1"; }
 bad() { echo "FAIL $1"; fail=1; }
 has() { if grep -qxF -- "$2" <<<"$1"; then ok "$3"; else bad "$3 (missing line: $2)"; fi; }
 
-# A throwaway git repo, so trace.sh roots there and not in the real repository.
+# A throwaway git repo, so the script roots there and not in the real repository.
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 cp -R "$here/fixtures/module-map/." "$tmp/"
-mkdir -p "$tmp/.claude/skills/nexa-code-navigation/scripts" "$tmp/scripts/claude"
-cp "$repo/.claude/skills/nexa-code-navigation/scripts/trace.sh" "$tmp/.claude/skills/nexa-code-navigation/scripts/"
+mkdir -p "$tmp/scripts/claude"
 cp "$script" "$tmp/scripts/claude/module-map.sh"
 git -C "$tmp" init -q
 run() { (cd "$tmp" && MODULE_MAP_ROOT="$tmp" bash scripts/claude/module-map.sh "$@"); }
@@ -43,6 +41,35 @@ has "$ww" "$m/beta/application/beta.service.ts" "who-writes finds beta"
 if grep -q repository <<<"$ww"; then bad "who-writes matched a non-writer"; else ok "who-writes skips non-writers"; fi
 has "$(run --who-writes sprockets)" "$m/alpha/infrastructure/alpha.repository.ts" "who-writes by identifier, schema.-qualified multi-line"
 has "$(run --who-calls run)" "$m/beta/application/beta.service.ts:2:  run(db: any) {" "who-calls lists call/def lines"
+
+# Outside modules/: the composition root, a surface, a raw-SQL writer. The first version
+# searched modules/ only and printed nothing at all for a handler the router calls.
+api="$tmp/apps/api/src"
+printf 'launch(1);\n// launch(2) in a comment\n' >"$api/container.ts"
+mkdir -p "$api/infrastructure/jobs"
+printf 'export function launch(n: number) {}\nawait db.execute(sql`DELETE FROM ${sprockets} WHERE 1`);\n' >"$api/infrastructure/jobs/sweep.ts"
+printf "import { launch } from 'x';\nlaunch(3);\n" >"$tmp/tests/unit/launch.test.ts"
+wc="$(run --who-calls launch)"
+has "$wc" "apps/api/src/container.ts:1:launch(1);" "who-calls reaches the composition root"
+if grep -q 'in a comment' <<<"$wc"; then bad "who-calls lists a comment"; else ok "who-calls drops comments"; fi
+has "$wc" "# 2 line(s) in 2 file(s), 1 test file(s)" "who-calls ends with its totals"
+none="$(run --who-calls neverCalled 2>&1)"
+has "$none" "no 'neverCalled(' in production code; 0 test file(s) call it" "who-calls says when there is no caller"
+for i in $(seq 1 9); do echo "launch($i);" >>"$api/container.ts"; done
+if grep -q '5 not shown' <<<"$(run --who-calls launch)"; then ok "who-calls counts what it cuts"; else bad "who-calls cut lines silently"; fi
+has "$(run --who-writes sprockets)" "apps/api/src/infrastructure/jobs/sweep.ts  (raw SQL)" "who-writes finds raw SQL outside modules/"
+set +e; run --who-writes no_such_table >/dev/null 2>&1; rc=$?; set -e
+[[ "$rc" == 2 ]] && ok "who-writes: an unknown table is an error" || bad "who-writes unknown table exits $rc"
+rm -rf "$api/container.ts" "$api/infrastructure/jobs" "$tmp/tests/unit/launch.test.ts"
+
+# --big counts now, from tracked files.
+seq 1 900 >"$tmp/tests/unit/long.test.ts"; seq 1 10 >"$tmp/tests/unit/short.test.ts"
+git -C "$tmp" add tests
+has "$(run --big)" "    900 tests/unit/long.test.ts" "--big lists a file over 800 lines"
+if grep -q short <<<"$(run --big)"; then bad "--big lists a short file"; else ok "--big leaves short files out"; fi
+has "$(run --big nowhere)" "no file over 800 lines under 'nowhere'" "--big with a path part"
+git -C "$tmp" rm -q --cached tests/unit/long.test.ts tests/unit/short.test.ts
+rm "$tmp/tests/unit/long.test.ts" "$tmp/tests/unit/short.test.ts"
 
 # The line cap: 12 tests -> 8 listed plus the overflow line.
 for i in $(seq 1 11); do echo "export {};" >"$tmp/tests/unit/alpha-extra-$i.test.ts"; done
