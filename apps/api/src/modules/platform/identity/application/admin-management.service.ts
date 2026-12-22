@@ -1997,6 +1997,11 @@ export class AdminManagementService {
         await this.roles.replaceOverride(scope, target.id, next, adminIdOf(actor), now, tx);
       }
       const heldAfter = await this.guard.permissionsIfActive(scope, target.id, tx);
+      const criticalChanged = criticalPermissionChanges([...heldBefore], [...heldAfter]);
+      if (next?.effect === 'DENY' && next.expiresAt !== null) {
+        criticalChanged.push(...criticalPermissionChanges([...heldAfter], [...lifted]));
+      }
+      assertConfirmed(target.username, [...new Set(criticalChanged)].sort(), confirmation);
       if (next?.effect === 'GRANT' && !heldAfter.has(permissionKey)) {
         throw errors.validation(
           IDENTITY_ERROR_CODES.ROLE_PERMISSIONS_INCOHERENT,

@@ -2,11 +2,12 @@ import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   criticalPermissionChanges,
+  IDENTITY_ERROR_CODES,
   PERMISSIONS,
   type EffectivePermissionsResponse,
   type PermissionOverrideEffect,
 } from '@nexa/contracts';
-import { removePermissionOverride, setPermissionOverride } from '../api/client';
+import { ApiError, removePermissionOverride, setPermissionOverride } from '../api/client';
 import { t } from '../i18n/web.fa';
 import { PERMISSION_LABELS } from '../rbac-labels';
 import { useSubmissionKey } from '../submission-key';
@@ -48,7 +49,10 @@ export function OverrideDialog({
   const [reason, setReason] = useState('');
   const [expiry, setExpiry] = useState('');
   const [confirmation, setConfirmation] = useState('');
-  const critical = criticalPermissionChanges([], [permissionKey]).length > 0;
+  const [confirmationRequiredFor, setConfirmationRequiredFor] = useState<string | null>(null);
+  const critical =
+    confirmationRequiredFor === permissionKey ||
+    criticalPermissionChanges([], [permissionKey]).length > 0;
 
   const save = useMutation({
     mutationFn: (): Promise<EffectivePermissionsResponse> => {
@@ -73,7 +77,15 @@ export function OverrideDialog({
       });
       onClose();
     },
-    onError: (error) => submission.settleOn(error),
+    onError: (error) => {
+      submission.settleOn(error);
+      if (
+        error instanceof ApiError &&
+        error.code === IDENTITY_ERROR_CODES.ROLE_CONFIRMATION_REQUIRED
+      ) {
+        setConfirmationRequiredFor(permissionKey);
+      }
+    },
   });
 
   const ready =

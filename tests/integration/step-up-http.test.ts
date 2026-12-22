@@ -269,6 +269,48 @@ describe('W16: step-up and permission overrides', () => {
     expect(answer.code).toBe(IDENTITY_ERROR_CODES.ROLE_UNKNOWN_PERMISSION);
   });
 
+  it('requires confirmation when a prerequisite override changes a critical permission', async () => {
+    const service = api.container.adminManagement;
+    const actor = adminActorFor(owner);
+    await service.createRole(tenantA, actor, {
+      key: 'gift_operator',
+      name: 'Gift operator',
+      permissions: ['gift_cards.view', 'gift_cards.create'],
+      reason: 'test prerequisite confirmation',
+      confirmation: 'gift_operator',
+    });
+    const target = await createAdmin(api.container, tenantA, {
+      username: 'gift-helper',
+      roleKeys: ['gift_operator'],
+    });
+    const deny = (extra: Record<string, unknown> = {}) =>
+      service.setPermissionOverride(
+        tenantA,
+        actor,
+        target.id,
+        override({ permissionKey: 'gift_cards.view', ...extra }),
+      );
+    const remove = (confirmation?: string) =>
+      service.removePermissionOverride(tenantA, actor, target.id, {
+        permissionKey: 'gift_cards.view',
+        reason: 'test prerequisite confirmation',
+        idempotencyKey: key(),
+        confirmation,
+      });
+    const missingConfirmation = { code: IDENTITY_ERROR_CODES.ROLE_CONFIRMATION_REQUIRED };
+    await expect(deny()).rejects.toMatchObject(missingConfirmation);
+    expect((await permissionsOf(target.id)).has('gift_cards.create')).toBe(true);
+    await deny({ confirmation: target.username });
+    expect((await permissionsOf(target.id)).has('gift_cards.create')).toBe(false);
+    await expect(
+      deny({ expiresAt: new Date(Date.now() + 60_000).toISOString() }),
+    ).rejects.toMatchObject(missingConfirmation);
+    await expect(remove()).rejects.toMatchObject(missingConfirmation);
+    expect((await permissionsOf(target.id)).has('gift_cards.create')).toBe(false);
+    await remove(target.username);
+    expect((await permissionsOf(target.id)).has('gift_cards.create')).toBe(true);
+  });
+
   it('never confers what the operator lacks: not by a grant, nor by lifting or shortening a denial', async () => {
     const manager = await createAdmin(api.container, tenantA, { username: 'manager' });
     const service = api.container.adminManagement;

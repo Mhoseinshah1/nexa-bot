@@ -100,6 +100,30 @@ describe('W16: the step-up prompt', () => {
 describe('W16: the override editor', () => {
   afterEach(() => vi.unstubAllGlobals());
 
+  it('collects confirmation when the server detects an affected critical permission', async () => {
+    const bodies = server(IDENTITY_ERROR_CODES.ROLE_CONFIRMATION_REQUIRED);
+    const onClose = vi.fn();
+    renderPage(
+      <OverrideDialog
+        target={{ id: 'a1', username: 'helper' }}
+        removing="gift_cards.view"
+        onClose={onClose}
+        messageOf={String}
+      />,
+    );
+    const remove = screen.getByText(t('web.rbac_override_remove'));
+    type(t('web.admin_reason_label'), 'دلیل');
+    fireEvent.click(remove);
+    const confirmation = await screen.findByLabelText(
+      t('web.rbac_override_confirm_field').replace('{username}', 'helper'),
+    );
+    expect(remove).toBeDisabled();
+    fireEvent.change(confirmation, { target: { value: 'helper' } });
+    fireEvent.click(remove);
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(bodies.map(({ confirmation }) => confirmation)).toEqual([undefined, 'helper']);
+  });
+
   it('needs a reason, and the username typed for a critical permission', async () => {
     const bodies = server();
     const onClose = vi.fn();
