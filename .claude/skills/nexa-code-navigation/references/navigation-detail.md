@@ -18,9 +18,8 @@ Under `apps/api/src/surfaces/telegram/runtime/`, `admin-services-flow.ts`,
 
 Never open an `apps/api/drizzle/meta/<NNNN>_snapshot.json` (37–41k lines each).
 Most application services, repositories, web pages and integration suites are
-800–4k lines too. The full list (about 340 source, test and script files, plus
-docs) is a snapshot in `references/big-files.md`, with the command that
-regenerates it.
+800–4k lines too. `bash scripts/claude/module-map.sh --big` counts them now; a
+committed list went out of date within weeks and was removed.
 
 `bot-runtime.ts` must stop growing: a new bot screen is a free function
 `fn(rt: BotRuntime, …)` in `apps/api/src/surfaces/telegram/runtime/<flow>-flow.ts`

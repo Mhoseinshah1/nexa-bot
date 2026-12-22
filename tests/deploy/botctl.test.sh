@@ -6764,6 +6764,68 @@ assert_contains 'restart did not recompute the recovery limit' "$(cat "${NEXA_CO
 assert_contains 'restart did not recompute the recovery heap' "$(cat "${NEXA_CONFIG_DIR}/deploy.env")" 'NEXA_HEAP_RECOVERY_MB=1200'
 assert_contains 'restart did not record the sizing' "$(cat "${NEXA_CONFIG_DIR}/deploy.env")" 'NEXA_PG_SHARED_BUFFERS=1000MB'
 
+test_case 'F-02: the accepted 512/512/1280 limits survive a restart and an update'
+printf 'MemTotal:       8024000 kB\n' >"$MEMINFO_FIXTURE"
+nexa_set_deploy_values 'NEXA_HOST_MEMORY_MB=7835'
+run_botctl restart
+assert_equals 'the restart failed' 0 "$BOTCTL_STATUS"
+deploy_env="$(cat "${NEXA_CONFIG_DIR}/deploy.env")"
+assert_contains 'no override: the provisioner follows the host' "$deploy_env" 'NEXA_MEM_PROVISIONER=313m'
+assert_contains 'no override: backup-verify follows the host' "$deploy_env" 'NEXA_BACKUP_VERIFY_MEMORY=979m'
+nexa_set_deploy_values 'NEXA_OVERRIDE_MEM_PROVISIONER=512m' 'NEXA_OVERRIDE_MEM_ASSISTANT=512m' \
+  'NEXA_OVERRIDE_BACKUP_VERIFY_MEMORY=1280m'
+for command in restart 'update v2.0.0' restart; do
+  # shellcheck disable=SC2086 # the command and its argument, on purpose.
+  run_botctl $command
+  assert_equals "${command} failed" 0 "$BOTCTL_STATUS"
+  deploy_env="$(cat "${NEXA_CONFIG_DIR}/deploy.env")"
+  for kept in NEXA_OVERRIDE_MEM_PROVISIONER=512m NEXA_OVERRIDE_MEM_ASSISTANT=512m \
+    NEXA_OVERRIDE_BACKUP_VERIFY_MEMORY=1280m NEXA_MEM_PROVISIONER=512m NEXA_MEM_ASSISTANT=512m \
+    NEXA_BACKUP_VERIFY_MEMORY=1280m; do
+    assert_contains "${command} lost ${kept}" "$deploy_env" "$kept"
+  done
+  assert_contains "${command} stopped sizing the other roles" "$deploy_env" 'NEXA_MEM_MONITOR=313m'
+done
+run_botctl status
+assert_contains 'status has no override heading' "$BOTCTL_OUTPUT" 'memory limits with operator overrides'
+assert_contains 'status does not name the override' "$BOTCTL_OUTPUT" \
+  'provisioner    512m    override NEXA_OVERRIDE_MEM_PROVISIONER'
+assert_contains 'status does not show backup-verify' "$BOTCTL_OUTPUT" \
+  'backup-verify  1280m   override NEXA_OVERRIDE_BACKUP_VERIFY_MEMORY'
+
+test_case 'F-02: the pilot limit still wins for the assistant'
+nexa_set_deploy_values 'NEXA_PILOT_ASSISTANT_MEMORY=1g'
+run_botctl status
+assert_contains 'status hides the pilot limit' "$BOTCTL_OUTPUT" \
+  'assistant      1g      override NEXA_PILOT_ASSISTANT_MEMORY'
+
+test_case 'F-02: an unusable override is refused before anything moves'
+for wrong in 512 banana 0m 64m -1g; do
+  nexa_set_deploy_values "NEXA_OVERRIDE_MEM_PROVISIONER=${wrong}"
+  before="$(cat "${NEXA_CONFIG_DIR}/deploy.env")"
+  for command in restart 'update v2.0.0' rollback; do
+    # shellcheck disable=SC2086
+    run_botctl $command
+    assert_equals "${command} accepted ${wrong}" 1 "$([ "$BOTCTL_STATUS" -ne 0 ] && echo 1 || echo 0)"
+    assert_contains "${command} does not name the key" "$BOTCTL_OUTPUT" 'NEXA_OVERRIDE_MEM_PROVISIONER'
+  done
+  assert_equals "${wrong} changed deploy.env" "$before" "$(cat "${NEXA_CONFIG_DIR}/deploy.env")"
+done
+assert_equals 'an unusable override never replaces the generated limit' 'NEXA_MEM_PROVISIONER=313m' \
+  "$(printf 'NEXA_MEM_PROVISIONER=313m\n' | nexa_apply_memory_overrides)"
+assert_equals 'gigabytes are megabytes' 2048 "$(nexa_memory_size_mb 2G)"
+
+test_case 'F-02: compose reads the override itself, so an outgoing botctl cannot lose it'
+compose_text="$(cat "${REPO}/deploy/compose.yml")"
+assert_contains 'provisioner' "$compose_text" \
+  'mem_limit: ${NEXA_OVERRIDE_MEM_PROVISIONER:-${NEXA_MEM_PROVISIONER:-327m}}'
+assert_contains 'assistant' "$compose_text" \
+  'mem_limit: ${NEXA_PILOT_ASSISTANT_MEMORY:-${NEXA_OVERRIDE_MEM_ASSISTANT:-${NEXA_MEM_ASSISTANT:-327m}}}'
+assert_contains 'backup-verify swap' "$compose_text" \
+  'memswap_limit: ${NEXA_OVERRIDE_BACKUP_VERIFY_MEMORY:-${NEXA_BACKUP_VERIFY_MEMORY:-512m}}'
+grep -v '^NEXA_OVERRIDE_\|^NEXA_PILOT_' "${NEXA_CONFIG_DIR}/deploy.env" >"${NEXA_CONFIG_DIR}/deploy.env.clean"
+mv "${NEXA_CONFIG_DIR}/deploy.env.clean" "${NEXA_CONFIG_DIR}/deploy.env"
+
 test_case 'db tuning: a host whose memory cannot be read keeps what deploy.env has'
 printf 'nothing useful\n' >"$MEMINFO_FIXTURE"
 before="$(cat "${NEXA_CONFIG_DIR}/deploy.env")"

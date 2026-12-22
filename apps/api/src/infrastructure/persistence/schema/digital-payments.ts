@@ -13,6 +13,7 @@ import {
   boolean,
   check,
   foreignKey,
+  index,
   integer,
   pgPolicy,
   pgTable,
@@ -117,8 +118,8 @@ export const paymentGatewayDomainSettings = pgTable(
 
 /**
  * A durable provider execution attempt belonging to a shared refund.
- * Only request timing and the response status are stored here. The provider
- * request, its credentials, and its raw response belong outside this table.
+ * Only timing, reconciliation progress and the normalized evidence kind are stored here.
+ * The provider request, its credentials, and its raw response belong outside this table.
  */
 export const refundProviderAttempts = pgTable(
   'refund_provider_attempts',
@@ -134,6 +135,10 @@ export const refundProviderAttempts = pgTable(
     responseReceivedAt: timestamptz('response_received_at'),
     responseHttpStatus: integer('response_http_status'),
     resolvedAt: timestamptz('resolved_at'),
+    nextActionAt: timestamptz('next_action_at'),
+    inquiryCount: integer('inquiry_count').notNull().default(0),
+    escalatedAt: timestamptz('escalated_at'),
+    evidenceKind: text('evidence_kind'),
     createdAt: timestamptz('created_at').notNull().defaultNow(),
     updatedAt: timestamptz('updated_at').notNull().defaultNow(),
   },
@@ -151,7 +156,16 @@ export const refundProviderAttempts = pgTable(
     uniqueIndex('refund_provider_attempts_open_or_succeeded_key')
       .on(table.tenantId, table.refundId)
       .where(sql`state IN ('PLANNED', 'IN_FLIGHT', 'SUCCEEDED', 'UNKNOWN')`),
+    index('refund_provider_attempts_due_idx')
+      .on(table.tenantId, table.nextActionAt, table.refundId)
+      .where(sql`next_action_at IS NOT NULL AND state IN ('PLANNED', 'IN_FLIGHT', 'UNKNOWN')`),
     check('refund_provider_attempts_number_check', sql`n > 0`),
+    check('refund_provider_attempts_inquiries_check', sql`inquiry_count >= 0`),
+    check(
+      'refund_provider_attempts_evidence_check',
+      sql`evidence_kind IS NULL OR (state = 'SUCCEEDED' AND evidence_kind IN ('EXACT_TRUE', 'OUTGOING_TRANSACTION'))
+          OR (state = 'FAILED' AND evidence_kind = 'PROVEN_NOT_EXECUTED')`,
+    ),
     check(
       'refund_provider_attempts_key_check',
       sql`char_length(btrim(attempt_key)) BETWEEN 1 AND 160`,
@@ -168,7 +182,8 @@ export const refundProviderAttempts = pgTable(
     ),
     check(
       'refund_provider_attempts_execution_check',
-      sql`(state NOT IN ('IN_FLIGHT', 'SUCCEEDED', 'UNKNOWN') OR request_sent_at IS NOT NULL)
+      sql`(state NOT IN ('IN_FLIGHT', 'SUCCEEDED', 'UNKNOWN') OR request_sent_at IS NOT NULL
+            OR (state = 'SUCCEEDED' AND evidence_kind IS NOT DISTINCT FROM 'OUTGOING_TRANSACTION'))
           AND (state <> 'PLANNED' OR request_sent_at IS NULL)
           AND ((state IN ('SUCCEEDED', 'FAILED')) = (resolved_at IS NOT NULL))`,
     ),

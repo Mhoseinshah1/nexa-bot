@@ -256,6 +256,8 @@ export const MINIAPP_FA = {
   'miniapp.tonpays_refund_cancelled': 'عودت لغو شده است.',
   'miniapp.tonpays_refund_unknown': 'نتیجه عودت هنوز مشخص نیست.',
   'miniapp.tonpays_refund_refresh': 'به‌روزرسانی وضعیت عودت',
+  'miniapp.tonpays_open_web': 'پرداخت در سایت TonPays',
+  'miniapp.tonpays_one_invoice': 'هر دو دکمه برای همین فاکتور است. فقط از یکی پرداخت کنید.',
   'miniapp.tonpays_open_telegram': 'پرداخت در ربات TonPays',
   'miniapp.tonpays_open_late_web': 'ارسال رسید واریز قبلی از وب',
   'miniapp.tonpays_open_late_telegram': 'ارسال رسید واریز قبلی از تلگرام',

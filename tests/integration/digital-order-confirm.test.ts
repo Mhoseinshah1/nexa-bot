@@ -346,6 +346,74 @@ describe('digital order confirmation on isolated RLS-bound PostgreSQL', () => {
     expect(JSON.stringify(audit.rows).includes(syntheticContact)).toBe(false);
   }, 30_000);
 
+  it.each(['storefront', 'route', 'pilot'] as const)(
+    'never sends a pending, unissued invoice after %s shutdown',
+    async (stop) => {
+      const { actor, container, db, owner, scope, stockId, tenantId, command } =
+        await confirmFixture(world);
+      async function setCheckout(enabled: boolean) {
+        const current = await container.featureFlagResolver.resolve(
+          owner.scope,
+          VIRTUAL_SERVICES_FLAG.key,
+        );
+        await container.featureFlags.set(owner.scope, owner.ownerActor, {
+          key: VIRTUAL_SERVICES_FLAG.key,
+          enabled,
+          expectedVersion: current.version,
+          idempotencyKey: randomUUID(),
+          reason: 'Synthetic digital issuance stop',
+        });
+      }
+      await setCheckout(true);
+      await container.digitalPayments.configure(owner.scope, owner.ownerActor, {
+        provider: 'TELEGRAM_STARS',
+        idempotencyKey: randomUUID(),
+        settings: { ...digitalStarsSettings, rolloutAudience: 'ALL' },
+      });
+      const opened = await container.digitalOrderConfirm.confirm(
+        scope,
+        actor,
+        owner.customerId,
+        command,
+      );
+      if (stop === 'storefront') await setCheckout(false);
+      else
+        await container.digitalPayments.configure(owner.scope, owner.ownerActor, {
+          provider: 'TELEGRAM_STARS',
+          idempotencyKey: randomUUID(),
+          settings:
+            stop === 'route'
+              ? { ...digitalStarsSettings, enabled: false }
+              : { ...digitalStarsSettings, rolloutAudience: 'AUTHORIZED_ADMINS' },
+        });
+
+      const sentBefore = world.telegram.calls.filter(
+        (call) => call.method === 'sendInvoice',
+      ).length;
+      await container.gatewayPayments.runOnce(owner.scope);
+      expect(world.telegram.calls.filter((call) => call.method === 'sendInvoice')).toHaveLength(
+        sentBefore,
+      );
+      const result = await db.execute(sql`
+      select i.creation_state, i.creation_sent_at, p.state as payment_state, s.state as stock_state
+      from gateway_invoices i
+      join payments p on p.tenant_id = i.tenant_id and p.id = i.payment_id
+      join dp_inventory_items s on s.tenant_id = i.tenant_id and s.id = ${stockId}
+      where i.tenant_id = ${tenantId} and i.payment_id = ${opened.paymentId}
+    `);
+      expect(result.rows).toEqual([
+        {
+          creation_state: 'CREATE_FAILED',
+          creation_sent_at: null,
+          payment_state: 'FAILED',
+          stock_state: 'AVAILABLE',
+        },
+      ]);
+      if (stop !== 'storefront') await setCheckout(false);
+    },
+    30_000,
+  );
+
   it('settles an authenticated fixed-Stars attempt exactly once after checkout is turned off', async () => {
     const { actor, container, db, owner, scope, stockId, tenantId, command } =
       await confirmFixture(world);
@@ -361,7 +429,7 @@ describe('digital order confirmation on isolated RLS-bound PostgreSQL', () => {
     await container.digitalPayments.configure(owner.scope, owner.ownerActor, {
       provider: 'TELEGRAM_STARS',
       idempotencyKey: randomUUID(),
-      settings: digitalStarsSettings,
+      settings: { ...digitalStarsSettings, rolloutAudience: 'ALL' },
     });
     async function setCheckout(enabled: boolean) {
       const current = await container.featureFlagResolver.resolve(
@@ -415,26 +483,6 @@ describe('digital order confirmation on isolated RLS-bound PostgreSQL', () => {
     });
     const payload = invoice?.['provider_order_id'];
     if (typeof payload !== 'string') throw new Error('Missing synthetic invoice reference.');
-    await container.digitalPayments.configure(owner.scope, owner.ownerActor, {
-      provider: 'TELEGRAM_STARS',
-      idempotencyKey: randomUUID(),
-      settings: { ...digitalStarsSettings, rolloutAudience: 'AUTHORIZED_ADMINS' },
-    });
-    // The ordinary buyer's attempt is already committed. A lost invoice response remains
-    // recoverable through the known payload, even after the route is switched off.
-    world.telegram.failNext('sendInvoice', { kind: 'ok_without_applying' });
-    await container.gatewayPayments.runOnce(owner.scope);
-    expect(
-      world.telegram.calls.filter(
-        (call) => call.method === 'sendInvoice' && call.body['payload'] === payload,
-      ),
-    ).toHaveLength(1);
-    await container.digitalPayments.configure(owner.scope, owner.ownerActor, {
-      provider: 'TELEGRAM_STARS',
-      idempotencyKey: randomUUID(),
-      settings: { ...digitalStarsSettings, enabled: false },
-    });
-
     let updateId = 740_001;
     const webhook = (update: Record<string, unknown>) =>
       world.inject({
@@ -445,66 +493,51 @@ describe('digital order confirmation on isolated RLS-bound PostgreSQL', () => {
       });
     const from = { id: Number(TWIN_TELEGRAM_USER_ID), is_bot: false, first_name: 'Synthetic' };
     const total = Number(confirmed.starsAmount);
+    const ask = async (id: string, amount: number) => {
+      world.telegram.failNext('answerPreCheckoutQuery', { kind: 'ok_without_applying' });
+      expect(
+        (
+          await webhook({
+            pre_checkout_query: {
+              id,
+              from,
+              currency: 'XTR',
+              total_amount: amount,
+              invoice_payload: payload,
+            },
+          })
+        ).statusCode,
+      ).toBe(201);
+      return world.telegram.calls.filter((one) => one.method === 'answerPreCheckoutQuery').at(-1)
+        ?.body['ok'];
+    };
+
     await setCheckout(false);
-    world.telegram.failNext('answerPreCheckoutQuery', { kind: 'ok_without_applying' });
-    expect(
-      (
-        await webhook({
-          pre_checkout_query: {
-            id: 'synthetic-feature-stop',
-            from,
-            currency: 'XTR',
-            total_amount: total,
-            invoice_payload: payload,
-          },
-        })
-      ).statusCode,
-    ).toBe(201);
-    expect(
-      world.telegram.calls.filter((one) => one.method === 'answerPreCheckoutQuery').at(-1)?.body[
-        'ok'
-      ],
-    ).toBe(false);
+    expect(await ask('synthetic-unissued-while-stopped', total)).toBe(false);
     await setCheckout(true);
-    // The local recording fake has no special checkout endpoint; acknowledge each answer.
-    world.telegram.failNext('answerPreCheckoutQuery', { kind: 'ok_without_applying' });
-    world.telegram.failNext('answerPreCheckoutQuery', { kind: 'ok_without_applying' });
+
+    // Telegram can send an authenticated checkout query for an invoice whose
+    // already-stamped send answer was lost. Keep the approved attempt recoverable.
+    world.telegram.failNext('sendInvoice', { kind: 'ok_without_applying' });
+    await container.gatewayPayments.runOnce(owner.scope);
     expect(
-      (
-        await webhook({
-          pre_checkout_query: {
-            id: 'synthetic-wrong-amount',
-            from,
-            currency: 'XTR',
-            total_amount: total + 1,
-            invoice_payload: payload,
-          },
-        })
-      ).statusCode,
-    ).toBe(201);
-    expect(
-      world.telegram.calls.filter((one) => one.method === 'answerPreCheckoutQuery').at(-1)?.body[
-        'ok'
-      ],
-    ).toBe(false);
-    expect(
-      (
-        await webhook({
-          pre_checkout_query: {
-            id: 'synthetic-right-amount',
-            from,
-            currency: 'XTR',
-            total_amount: total,
-            invoice_payload: payload,
-          },
-        })
-      ).statusCode,
-    ).toBe(201);
-    expect(
-      world.telegram.calls.filter((one) => one.method === 'answerPreCheckoutQuery').at(-1)?.body[
-        'ok'
-      ],
-    ).toBe(true);
+      world.telegram.calls.filter(
+        (call) => call.method === 'sendInvoice' && call.body['payload'] === payload,
+      ),
+    ).toHaveLength(1);
+    const issued = await db.execute(sql`
+      select creation_state, creation_sent_at is not null as sent
+      from gateway_invoices where tenant_id = ${tenantId} and payment_id = ${confirmed.paymentId}
+    `);
+    expect(issued.rows).toEqual([{ creation_state: 'CREATE_UNKNOWN', sent: true }]);
+    await container.digitalPayments.configure(owner.scope, owner.ownerActor, {
+      provider: 'TELEGRAM_STARS',
+      idempotencyKey: randomUUID(),
+      settings: { ...digitalStarsSettings, enabled: false },
+    });
+    await setCheckout(false);
+    expect(await ask('synthetic-issued-wrong-amount', total + 1)).toBe(false);
+    expect(await ask('synthetic-issued-right-amount', total)).toBe(true);
 
     const [[held], chargeDate] = [
       (
@@ -553,7 +586,6 @@ describe('digital order confirmation on isolated RLS-bound PostgreSQL', () => {
         randomUUID(),
       ),
     ).rejects.toMatchObject({ kind: 'CONFLICT' });
-    await setCheckout(false);
     const charge = {
       currency: 'XTR',
       total_amount: total,

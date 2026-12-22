@@ -35,6 +35,8 @@ const EXPECTED: Readonly<Record<string, OpsLogTopicCategory>> = {
   'payments.gateway_request_unknown': 'PAYMENTS',
   'payments.gateway_review_unresolved': 'PAYMENTS',
   'payments.gateway_review_reconciled': 'PAYMENTS',
+  'digital_refund.review_required': 'PAYMENTS',
+  'digital_refund.review_resolved': 'PAYMENTS',
   'payments.gateway_settlement_failed': 'PAYMENTS',
   'payments.gateway_settlement_decided': 'PAYMENTS',
   'payments.gateway_inquiry_failing': 'PAYMENTS',
@@ -57,6 +59,8 @@ const EXPECTED: Readonly<Record<string, OpsLogTopicCategory>> = {
   'fx.stale_quote_used': 'PAYMENTS',
   'order.refunded_undeliverable': 'PAYMENTS',
   'provisioning.stalled': 'SERVICES',
+  'lucky_wheel.award_needs_attention': 'SERVICES',
+  'lucky_wheel.award_settled': 'SERVICES',
   'provisioning.delivered': 'SERVICES',
   'provisioning.usage_sync_failed': 'SERVICES',
   'provisioning.usage_sync_restored': 'SERVICES',
@@ -211,6 +215,7 @@ describe('every classified code reaches its own topic (FIX-03)', () => {
     for (const code of [
       'support.ai_provider.credential_rejected',
       'support.ai_provider.credential_accepted',
+      'support.ai_provider.credential_changed',
       'support.ai_provider.unavailable',
       'support.ai_provider.available',
     ]) {

@@ -51,6 +51,14 @@ the end of every round, and as soon as the session budget runs low.
 
    - <outcome, with commit sha> (one line each; no narration)
 
+   ## Map
+
+   - <concern> — `path:line` <symbol>: <what happens there> (only what was opened and used; at most 15 lines)
+
+   ## Ruled out
+
+   - <hypothesis or place> — <the evidence: `path:line`, command or test>
+
    ## Unresolved
 
    - <problem> — <what is known, where (path:line), what was tried>
@@ -94,3 +102,13 @@ Re-verify before acting: `git fetch`, compare the handoff's SHAs to the remote,
 re-read the PR's CI and threads (`ci-status.sh <pr>`, `--codex <pr>`). A handoff is a snapshot; the remote is the
 truth. If they disagree, the remote wins and the discrepancy goes in your own
 handoff.
+
+Then ask which of its files moved, instead of searching for them again:
+
+```bash
+bash .claude/skills/nexa-handoff/scripts/handoff-check.sh <handoff.md | ->
+```
+
+Start from the Map. Unchanged: open it at the line named, do not re-trace the
+feature. `CHANGED`: re-read the lines the diff touches. Do not re-test a
+"Ruled out" item unless a file it cites changed.

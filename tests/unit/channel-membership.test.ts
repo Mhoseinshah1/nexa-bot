@@ -450,7 +450,51 @@ describe('TelegramChatMemberReader (audit §2.2)', () => {
         errorCode,
         errorMessage: 'x',
       });
-      expect(await r.read(TENANT, input)).toEqual({ kind: 'UNKNOWN', code: errorCode });
+      expect(await r.read(TENANT, input)).toEqual({
+        kind: 'UNKNOWN',
+        code: errorCode,
+        cause: expect.any(String),
+      });
+    }
+  });
+
+  it('OPS-04: tells a refusal’s causes apart by Telegram’s words, and keeps none of them', async () => {
+    const cases: readonly [string, string, string][] = [
+      ['telegram.rejected.400', 'Bad Request: chat not found', 'CHAT_NOT_FOUND'],
+      ['telegram.rejected.400', 'Bad Request: member list is inaccessible', 'BOT_NOT_ADMIN'],
+      ['telegram.rejected.400', 'Bad Request: CHAT_ADMIN_REQUIRED', 'BOT_NOT_ADMIN'],
+      ['telegram.rejected.400', 'Bad Request: PARTICIPANT_ID_INVALID', 'CUSTOMER_UNRESOLVED'],
+      ['telegram.rejected.400', 'Bad Request: user not found', 'CUSTOMER_UNRESOLVED'],
+      ['telegram.rejected.400', 'Bad Request: something new', 'OTHER'],
+      [
+        'telegram.rejected.403',
+        'Forbidden: bot is not a member of the channel chat',
+        'BOT_NOT_ADMIN',
+      ],
+      ['telegram.rejected.401', 'Unauthorized', 'BOT_TOKEN'],
+      ['telegram.rate_limited', 'Too Many Requests', 'TELEGRAM_UNAVAILABLE'],
+      ['telegram.server_error.502', 'Bad Gateway', 'TELEGRAM_UNAVAILABLE'],
+      ['telegram.unreachable', 'aborted', 'TELEGRAM_UNAVAILABLE'],
+    ];
+    for (const [errorCode, errorMessage, cause] of cases) {
+      const reader = new TelegramChatMemberReader({
+        bots: { tokenForBotInstance: async () => 'synthetic' },
+        apiBaseUrl: 'http://telegram.invalid',
+        timeoutMs: 1,
+        call: async () =>
+          ({
+            outcome: /rejected/.test(errorCode) ? 'FAILED_PERMANENT' : 'FAILED_RETRYABLE',
+            errorCode,
+            errorMessage,
+          }) as never,
+      });
+      const answer = await reader.read({ tenantId: 't1', botInstanceId: null } as never, {
+        botInstanceId: 'b1',
+        chatId: '@required',
+        telegramUserId: '7',
+      });
+      // Never a verdict about the customer, whatever the cause: the owner's policy (B5).
+      expect(answer).toEqual({ kind: 'UNKNOWN', code: errorCode, cause });
     }
   });
 

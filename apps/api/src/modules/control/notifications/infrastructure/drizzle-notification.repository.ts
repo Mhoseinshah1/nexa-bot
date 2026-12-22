@@ -273,6 +273,52 @@ export class DrizzleNotificationRepository implements NotificationRepository {
     return true;
   }
 
+  async withdrawHeldRecovery(
+    scope: ScopeContext,
+    condition: string,
+    tx?: unknown,
+  ): Promise<boolean> {
+    const tenantId = requireTenantId(scope);
+    // Unclaimed only, decided under the row lock: a claim that got there first has moved
+    // `attempt_count`, this DELETE re-reads it, and the recovery stands as told.
+    const withdrawn = await executorOf(this.db, tx).execute(sql`
+      DELETE FROM notifications
+       WHERE tenant_id = ${tenantId}
+         AND status = 'PENDING' AND attempt_count = 0
+         AND payload ->> '__condition' = ${condition}
+         AND payload ->> '__held' = 'true'
+      RETURNING id
+    `);
+    return withdrawn.rows.length > 0;
+  }
+
+  async conditionToldSince(
+    scope: ScopeContext,
+    condition: string,
+    since: Date,
+    tx?: unknown,
+  ): Promise<boolean> {
+    const tenantId = requireTenantId(scope);
+    const found = await executorOf(this.db, tx).execute(sql`
+      SELECT 1 FROM notifications AS alert
+       WHERE alert.tenant_id = ${tenantId}
+         AND alert.created_at >= ${since}
+         AND alert.status = 'SENT'
+         AND alert.payload ->> '__condition' = ${condition}
+         AND alert.payload ->> '__held' IS DISTINCT FROM 'true'
+         AND NOT EXISTS (
+           SELECT 1 FROM notifications AS recovery
+            WHERE recovery.tenant_id = alert.tenant_id
+              AND recovery.payload ->> '__condition' = ${condition}
+              AND recovery.payload ->> '__held' = 'true'
+              AND recovery.status = 'SENT'
+              AND (recovery.created_at, recovery.id) > (alert.created_at, alert.id)
+         )
+       LIMIT 1
+    `);
+    return found.rows.length > 0;
+  }
+
   async findById(
     scope: ScopeContext,
     id: string,
@@ -429,6 +475,20 @@ export class DrizzleNotificationRepository implements NotificationRepository {
         // directly meant a tenant stopped and restarted a few times could
         // exhaust a message that had never been sent once.
         sql`${spentAttempts} < ${notifications.maxAttempts}`,
+        /*
+         * OPS-07: ONE CONDITION'S MESSAGES LEAVE IN ORDER. A failed send waits out a back-off,
+         * and the recovery queued meanwhile was due at once: the group read "recovered" and,
+         * minutes later, the failure it had recovered from. So a message waits while an older
+         * one about the same condition is unsent. Bounded: the older one is sent, or spends
+         * its allowance and is swept to FAILED, and either ends the wait.
+         */
+        sql`NOT EXISTS (
+          SELECT 1 FROM notifications AS earlier
+           WHERE earlier.tenant_id = ${notifications.tenantId}
+             AND earlier.status = 'PENDING'
+             AND earlier.payload ->> '__condition' = ${notifications.payload} ->> '__condition'
+             AND (earlier.created_at, earlier.id) < (${notifications.createdAt}, ${notifications.id})
+        )`,
       );
 
       /*
@@ -437,11 +497,13 @@ export class DrizzleNotificationRepository implements NotificationRepository {
        * (`weightedRoundRobin`), so one bot's storm of alerts cannot hold every other bot's
        * behind it; and only the picked rows are locked, re-checked by the same predicates.
        */
+      // 0 for a CRITICAL event's message, 1 for the rest: within ONE tenant's turn only.
+      const urgentLast = sql`(CASE WHEN ${notifications.payload} ->> '__urgent' = 'true' THEN 0 ELSE 1 END)`;
       const ranked = tx
         .select({
           id: notifications.id,
           tenantId: notifications.tenantId,
-          rank: sql<number>`row_number() OVER (PARTITION BY ${notifications.tenantId} ORDER BY ${notifications.nextAttemptAt}, ${notifications.createdAt}, ${notifications.id})`.as(
+          rank: sql<number>`row_number() OVER (PARTITION BY ${notifications.tenantId} ORDER BY ${urgentLast}, ${notifications.nextAttemptAt}, ${notifications.createdAt}, ${notifications.id})`.as(
             'rank',
           ),
         })
@@ -475,6 +537,7 @@ export class DrizzleNotificationRepository implements NotificationRepository {
         // Oldest first among intents due together (HF-A4): a requeue makes a whole backlog
         // due at one instant, and without the tie-break it would go out in arbitrary order.
         .orderBy(
+          asc(urgentLast),
           asc(notifications.nextAttemptAt),
           asc(notifications.createdAt),
           asc(notifications.id),

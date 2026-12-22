@@ -49,7 +49,12 @@ import {
 import type { OrderUsernameLane } from '../../provisioning/application/username-lane.js';
 import { addonDeliveryProblem } from '../../provisioning/domain/service-addons.js';
 import type { WalletRepository } from '../../wallet/application/ports.js';
-import type { WheelFulfillment } from './ports.js';
+import type {
+  LiveWheelAward,
+  WheelDeliveryPhase,
+  WheelFulfillment,
+  WheelServiceOption,
+} from './ports.js';
 
 type ServiceComponent = 'ADD_TRAFFIC' | 'ADD_TIME';
 type ServicePrize = Extract<LuckyWheelPrize, { kind: 'VOLUME' | 'TIME' | 'VOLUME_TIME' }>;
@@ -64,6 +69,7 @@ interface AwardDelivery {
   readonly serviceId: string | null;
   /** Planned operation row IDs in delivery sequence. Saved under the same award lock. */
   readonly operationIds: readonly string[];
+  readonly replaceRefused?: true;
 }
 
 interface DeliveryProgress {
@@ -127,6 +133,16 @@ function trafficOf(prize: ServicePrize): bigint {
   return 'volumeBytes' in prize ? BigInt(prize.volumeBytes) : 0n;
 }
 
+function serviceOption(service: ServiceRecord): WheelServiceOption {
+  const left = service.trafficLimitBytes - service.trafficUsedBytes;
+  return {
+    id: service.id,
+    title: service.providerUsername,
+    expiresAt: service.expiresAt,
+    trafficLeftBytes: service.trafficLimitBytes === 0n ? null : left < 0n ? 0n : left,
+  };
+}
+
 function progress(
   status: FulfillmentStatus,
   operationIds: readonly string[],
@@ -164,18 +180,41 @@ export class LuckyWheelFulfillment implements WheelFulfillment {
     scope: TenantContext,
     customerId: UserId,
     prize: LuckyWheelPrize,
-  ): Promise<readonly { id: string; title: string }[]> {
+  ): Promise<readonly WheelServiceOption[]> {
     if (!isServicePrize(prize)) return [];
-    const eligible: { id: string; title: string }[] = [];
+    const eligible: WheelServiceOption[] = [];
     const size = 50;
     for (let number = 1; ; number += 1) {
       const page = await this.deps.services.pageForCustomer(scope, customerId, { number, size });
       for (const service of page.items) {
         if (await this.canOfferService(scope, service, prize)) {
-          eligible.push({ id: service.id, title: service.providerUsername });
+          eligible.push(serviceOption(service));
         }
       }
       if (number * size >= page.count || page.items.length < size) return eligible;
+    }
+  }
+
+  async ownService(scope: TenantContext, customerId: UserId, serviceId: string) {
+    const service = await this.deps.services.findById(scope, serviceId);
+    return service?.customerId === customerId ? serviceOption(service) : null;
+  }
+
+  async deliveryPhase(scope: TenantContext, award: LiveWheelAward): Promise<WheelDeliveryPhase> {
+    const last = award.operationIds.at(-1);
+    if (last === undefined) return 'QUEUED';
+    if (award.planSnapshot !== null) {
+      const service = await this.deps.services.findByOrderId(scope, award.id as OrderId);
+      if (service?.state === 'UNRECONCILED') return 'UNCERTAIN';
+    }
+    const operation = await this.deps.operations.findById(scope, last);
+    switch (operation?.state) {
+      case 'PLANNED':
+        return operation.attempts === 0 ? 'QUEUED' : 'WORKING';
+      case 'UNKNOWN':
+        return 'UNCERTAIN';
+      default:
+        return 'WORKING';
     }
   }
 
@@ -305,9 +344,12 @@ export class LuckyWheelFulfillment implements WheelFulfillment {
     prize: ServicePrize,
     tx: TransactionScope,
   ): Promise<DeliveryProgress> {
-    const { serviceId, operationIds } = input;
+    const { serviceId } = input;
+    let { operationIds } = input;
     if (serviceId === null) return progress('AWAITING_SERVICE', operationIds);
     const sequence = components(prize);
+    // A key per attempt, derived from the attempt it follows: asked twice, it plans once.
+    let grantKey = `lucky-wheel:${input.awardId}`;
     const previousId = operationIds.at(-1);
     if (previousId !== undefined) {
       const previous = await this.deps.operations.findById(scope, previousId, tx);
@@ -317,7 +359,17 @@ export class LuckyWheelFulfillment implements WheelFulfillment {
       ) {
         return progress('NEEDS_ATTENTION', operationIds, 'OPERATION_UNAVAILABLE');
       }
-      if (previous.state !== 'SUCCEEDED') return this.operationProgress(previous, operationIds);
+      if (
+        input.replaceRefused === true &&
+        previous.state === 'FAILED' &&
+        operationHasEnded(previous)
+      ) {
+        // FAILED is the panel's definite refusal (`OPERATION_STATES`): nothing was given, so the
+        // same component may be asked for again. UNKNOWN and ABANDONED never reach here.
+        operationIds = operationIds.slice(0, -1);
+        grantKey = `${grantKey}:after:${previous.id}`;
+      } else if (previous.state !== 'SUCCEEDED')
+        return this.operationProgress(previous, operationIds);
     } else {
       const refusal = await this.serviceRefusal(scope, input.customerId, prize, serviceId, tx);
       if (refusal !== null) return progress('AWAITING_SERVICE', operationIds, refusal);
@@ -333,13 +385,17 @@ export class LuckyWheelFulfillment implements WheelFulfillment {
         kind: next,
         trafficBytes: next === 'ADD_TRAFFIC' ? trafficOf(prize) : 0n,
         durationDays: next === 'ADD_TIME' && 'days' in prize ? prize.days : 0,
-        grantKey: `lucky-wheel:${input.awardId}`,
+        grantKey,
       },
       this.deps.clock.now(),
       tx,
     );
     if (planned.outcome === 'PLANNED') {
       return progress('DELIVERING', [...operationIds, planned.operation.id]);
+    }
+    if (operationIds !== input.operationIds) {
+      // The refused operation remains the retry anchor until its replacement is planned.
+      return progress('NEEDS_ATTENTION', input.operationIds, planned.reason);
     }
     if (
       planned.reason === 'ACTION_IN_PROGRESS' ||

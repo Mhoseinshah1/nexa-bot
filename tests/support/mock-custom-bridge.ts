@@ -77,6 +77,8 @@ export class MockCustomBridge {
   responseSecret: string | null = null;
   /** Rotation: sign with these extra secrets too (several `v1=`). */
   alsoSignWith: string[] = [];
+  /** Rotation (§9.3): the secrets accepted on Nexa's requests. Null: the shared one alone. */
+  acceptedSecrets: readonly string[] | null = null;
   /** Whether a create makes the payment before an overridden answer (a 5xx after the fact). */
   createBeforeOverride = false;
   /** What the ping reports. */
@@ -173,11 +175,12 @@ export class MockCustomBridge {
       nonce,
       createHash('sha256').update(request.body, 'utf8').digest('hex'),
     ].join('\n');
-    const expected = Buffer.from(`v1=${hex(this.options.secret, Buffer.from(text, 'utf8'))}`);
     const given = Buffer.from(signature);
-    if (expected.length !== given.length || !timingSafeEqual(expected, given)) {
-      return 'SIGNATURE_INVALID';
-    }
+    const verified = (this.acceptedSecrets ?? [this.options.secret]).some((secret) => {
+      const expected = Buffer.from(`v1=${hex(secret, Buffer.from(text, 'utf8'))}`);
+      return expected.length === given.length && timingSafeEqual(expected, given);
+    });
+    if (!verified) return 'SIGNATURE_INVALID';
     const skew = Math.abs(Math.floor(this.options.now().getTime() / 1000) - Number(timestamp));
     if (skew > 300) return 'TIMESTAMP_OUT_OF_WINDOW';
     if (this.nonces.has(nonce)) return 'NONCE_REPLAYED';

@@ -143,7 +143,8 @@ force (always: the default is 70), and the table's strongest rows were `-mx=9 -m
   bot keeps its share through `nice`/`ionice`; the old forced `-mmt=1` (`cappedThreadArgs`) is gone.
 - _Memory follows the container too._ `readMemAvailableMb` is now the LESS of the host's
   `MemAvailable` and the cgroup's `memory.max` (v1 `limit_in_bytes`) minus usage not counting
-  reclaimable page cache. Before, a role limited to 819 MiB on an 8 GiB host was told it had
+  reclaimable page cache: clean, unmapped file pages on either LRU list, the same rule the
+  heavy-job gate's container floor uses (OPS-01). Before, a role limited to 819 MiB on an 8 GiB host was told it had
   gigabytes.
 - _A plan, not a fixed level._ A row fixes `-mx` and `-md`; the thread count is the allowed cores,
   reduced until the memory estimate fits `min(BACKUP_SEVEN_ZIP_MEMORY_MB, available - headroom)`.

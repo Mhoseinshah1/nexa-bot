@@ -99,8 +99,6 @@ Gateways: `nexa-gateway-integration`.
 
 ## Before you finish
 
-```bash
-pnpm verify
-pnpm test:integration  # needs postgres and redis
-pnpm db:check          # if the schema changed
-```
+`nexa-test-selection` decides what runs and when: the selected suites while
+iterating, `pnpm verify` once for a money change, `pnpm db:check` if the schema
+changed. The full integration suite is CI's job.

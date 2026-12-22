@@ -774,6 +774,48 @@ describe('the support AI fallback chain', () => {
     expect(codes()).toContain(SUPPORT_AI_UNAVAILABLE_CODE);
   });
 
+  it('OPS-05: says what became of each step, in closed words, when none could answer', async () => {
+    const { generate, opsLog } = chainWith({
+      adapters: [
+        adapter('OPENAI', [
+          { outcome: 'AUTH_FAILED', code: 'http.429', quota: true } as SupportAiOutcome,
+        ]),
+        adapter('ANTHROPIC', [
+          {
+            outcome: 'AUTH_FAILED',
+            code: 'http.401 PROVIDER_TEXT_NOBODY_MAY_SEE',
+            quota: false,
+          } as SupportAiOutcome,
+        ]),
+        adapter('ZAI', [ok()]),
+        adapter('GOOGLE', [{ outcome: 'TIMEOUT' }]),
+      ],
+      tripped: ['ZAI'],
+    });
+    expect((await generate()).exhausted).toBe('ALL_FAILED');
+    const event = opsLog.record.mock.calls
+      .map(([, recorded]) => recorded as { code: string; context?: Record<string, unknown> })
+      .find(({ code }) => code === SUPPORT_AI_UNAVAILABLE_CODE);
+    expect(event?.context).toMatchObject({
+      attempts: 3,
+      reason: 'OPENAI: QUOTA | ANTHROPIC: KEY_REJECTED | ZAI: COOLING_DOWN | GOOGLE: TIMEOUT',
+    });
+    expect(JSON.stringify(event)).not.toContain('PROVIDER_TEXT');
+  });
+
+  it('OPS-05: an installation whose providers have no key is told so, with no call made', async () => {
+    const keyless = adapter('OPENAI', [ok()]);
+    const { generate, opsLog } = chainWith({ adapters: [keyless], keys: [] });
+    expect((await generate()).exhausted).toBe('NO_USABLE_PROVIDER');
+    expect(keyless.calls).toBe(0);
+    expect(opsLog.record).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        context: { attempts: 0, lastOutcome: null, reason: 'OPENAI: NO_KEY' },
+      }),
+    );
+  });
+
   it('does nothing at all when the mode is OFF', async () => {
     const primary = adapter('OPENAI', [ok()]);
     const { generate } = chainWith({ adapters: [] });

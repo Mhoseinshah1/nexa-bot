@@ -35,7 +35,15 @@ expect "a schema part asks for db:check" "pnpm db:check" "$out"
 expect "a schema part selects the importers of the schema index" "tests/integration/outbox.test.ts" "$out"
 
 out="$(bash "$sel" --files apps/web/src/i18n/web.fa/errors.ts)"
+expect "a selection of most of a project names the project" "pnpm test:web   #" "$out"
+reject "and does not list its files" "tests/web/error-text.test.tsx" "$out"
+out="$(SELECT_TESTS_COLLAPSE=100000 bash "$sel" --files apps/web/src/i18n/web.fa/errors.ts)"
 expect "a web catalogue slice selects the importers of web.fa.ts" "tests/web/error-text.test.tsx" "$out"
+
+out="$(bash "$sel" --files apps/api/src/modules/commerce/digital-orders/application/digital-admin-orders.service.ts)"
+expect "a file no test imports is named, not passed over" "#   apps/api/src/modules/commerce/digital-orders/application/digital-admin-orders.service.ts" "$out"
+out="$(bash "$sel" --files apps/api/src/modules/commerce/lucky-wheel/domain/draw.ts)"
+reject "a file with a direct test is not reported as untested" "no test imports" "$out"
 
 out="$(bash "$sel" --files deploy/bin/botctl)"
 expect "deploy runs the shell and botctl logic" "pnpm check:shell && pnpm test:deploy" "$out"

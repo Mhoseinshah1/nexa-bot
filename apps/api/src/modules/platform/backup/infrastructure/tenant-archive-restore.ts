@@ -313,6 +313,9 @@ export async function loadScratch(
   const catalogue = await readCatalogue(scratch.db);
   await scratch.db.transaction(async (tx) => {
     await pinSession(tx);
+    await tx.execute(
+      sql`SELECT set_config('nexa.tenant_archive_scratch', ${opened.manifest.tenant.id}, true)`,
+    );
     for (const table of opened.manifest.tables) {
       const shape = catalogue.get(table.name);
       if (shape === undefined)

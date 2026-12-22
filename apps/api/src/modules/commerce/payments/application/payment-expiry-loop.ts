@@ -140,7 +140,7 @@ export class PaymentExpiryLoop {
        */
       await forEachLoopTenant(this.options.scope, async (scope) => {
         const report = await this.sweep.runOnce(scope);
-        if (report.payments > 0 || report.orders > 0) {
+        if (report.payments > 0 || report.orders > 0 || report.digital !== undefined) {
           this.options.logger.info(
             { tenantId: scope.tenantId, ...report },
             'expired unpaid payments and orders',

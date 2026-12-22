@@ -1,8 +1,10 @@
 import {
   asId,
   errors,
+  LUCKY_WHEEL_ATTENTION_CODE,
   LUCKY_WHEEL_CHANCE_TOTAL,
   LUCKY_WHEEL_COOLDOWN_MS,
+  LUCKY_WHEEL_SETTLED_CODE,
   PLATFORM_ERROR_CODES,
   systemJobActor,
   type ActorContext,
@@ -16,12 +18,13 @@ import {
 } from '@nexa/contracts';
 import { drawPrize, isPlanPrize, needsService } from '../domain/draw.js';
 import type { PermissionGuard } from '../../../platform/access/application/permission-guard.js';
+import type { OperationalConditionReader } from '../../../platform/opslog/application/ports.js';
 import type { TelegramAdminService } from '../../../platform/identity/application/telegram-admin.service.js';
 import type { ScopeActivityReader } from '../../../platform/system/application/record-ping.service.js';
 import type { OutboxWriter } from '../../../platform/eventing/infrastructure/outbox-writer.js';
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 import { DEFAULT_WHEEL } from './lucky-wheel-admin.service.js';
-import { recordTestDelivery, WHEEL_TEST_SERVICE_ID } from './lucky-wheel-test-adapter.js';
+import { isWheelTestService, recordTestDelivery } from './lucky-wheel-test-adapter.js';
 import type {
   LiveWheelAward,
   TestWheelAward,
@@ -39,14 +42,20 @@ interface LiveTurn extends WheelTurn {
   readonly customerId: UserId;
 }
 type SpinResult<Award extends WheelAward = WheelAward> =
-  | { readonly outcome: 'AWARD' | 'WAIT'; readonly award: Award }
+  | {
+      readonly outcome: 'AWARD' | 'WAIT';
+      readonly award: Award;
+      /** The award of an earlier delivery of the same tap: it was already revealed or is about to be. */
+      readonly replayed?: true;
+    }
   | { readonly outcome: 'DENIED' | 'DISABLED' | 'TABLE_CHANGED' };
 type SelectResult<Award extends WheelAward = WheelAward> =
   | { readonly outcome: 'AWARD' | 'INELIGIBLE'; readonly award: Award }
   | { readonly outcome: 'DENIED' };
 type TurnAccess = { config: WheelConfigRecord; admin: ActorContext | null };
 
-const HISTORY_SIZE = 8;
+/** Rows of a list screen. Few enough that the list also fits under a picture. */
+export const WHEEL_PAGE_SIZE = 6;
 const DELIVERY_RECHECK_MS = 5_000;
 
 export class LuckyWheelService {
@@ -58,6 +67,7 @@ export class LuckyWheelService {
       admins: Pick<TelegramAdminService, 'resolve'>;
       audit: AuditWriter;
       opsLog: OperationalEventRecorder;
+      conditions: Pick<OperationalConditionReader, 'openConditions'>;
       outbox: OutboxWriter;
       clock: Clock;
       ids: IdGenerator;
@@ -90,22 +100,31 @@ export class LuckyWheelService {
     return (await this.deps.store.config(scope)) ?? DEFAULT_WHEEL;
   }
 
-  async liveHistory(scope: TenantContext, input: LiveTurn, page: number) {
+  /** `wonOnly` is "My prizes"; without it, every spin. */
+  async liveHistory(scope: TenantContext, input: LiveTurn, page: number, wonOnly = false) {
     if ((await this.access(scope, input)) === null || !(await this.customerMatches(scope, input))) {
       return this.deny(scope, input, 'lucky_wheel.history');
     }
     return this.deps.store.liveHistory(
       scope,
       input.customerId,
-      HISTORY_SIZE + 1,
-      HISTORY_SIZE * page,
+      WHEEL_PAGE_SIZE + 1,
+      WHEEL_PAGE_SIZE * page,
+      undefined,
+      wonOnly,
     );
   }
 
-  async testHistory(scope: TenantContext, input: WheelTurn, page: number) {
+  async testHistory(scope: TenantContext, input: WheelTurn, page: number, wonOnly = false) {
     const admin = await this.admin(scope, input);
     if (admin?.id == null) return this.deny(scope, input, 'lucky_wheel.test.history');
-    return this.deps.store.testHistory(scope, admin.id, HISTORY_SIZE + 1, HISTORY_SIZE * page);
+    return this.deps.store.testHistory(
+      scope,
+      admin.id,
+      WHEEL_PAGE_SIZE + 1,
+      WHEEL_PAGE_SIZE * page,
+      wonOnly,
+    );
   }
 
   async liveAward(scope: TenantContext, input: LiveTurn, awardId: string) {
@@ -118,7 +137,18 @@ export class LuckyWheelService {
       award.status === 'AWAITING_SERVICE'
         ? await this.deps.fulfillment.eligibleServices(scope, input.customerId, award.prize)
         : [];
-    return { award, services };
+    return {
+      award,
+      services,
+      service:
+        award.serviceId === null
+          ? null
+          : await this.deps.fulfillment.ownService(scope, input.customerId, award.serviceId),
+      phase:
+        award.status === 'DELIVERING'
+          ? await this.deps.fulfillment.deliveryPhase(scope, award)
+          : null,
+    };
   }
 
   async testAward(scope: TenantContext, input: WheelTurn, awardId: string) {
@@ -144,7 +174,7 @@ export class LuckyWheelService {
       const replay = await this.deps.store.liveByToken(scope, input.customerId, token, tx);
       if (replay !== null) {
         return replay.publishedVersion === version
-          ? { outcome: 'AWARD', award: replay }
+          ? { outcome: 'AWARD', award: replay, replayed: true }
           : { outcome: 'TABLE_CHANGED' };
       }
       const wait = await this.deps.store.waitReceipt(scope, input.customerId, token, tx);
@@ -177,7 +207,7 @@ export class LuckyWheelService {
     });
     if (result.outcome === 'DENIED') await this.deny(scope, input, 'lucky_wheel.spin');
     if (result.outcome === 'AWARD' && result.award.status === 'DELIVERING') {
-      return { outcome: 'AWARD', award: await this.tryDeliver(scope, input.actor, result.award) };
+      return { ...result, award: await this.tryDeliver(scope, input.actor, result.award) };
     }
     return result;
   }
@@ -198,7 +228,7 @@ export class LuckyWheelService {
       const replay = await this.deps.store.testByToken(scope, admin.id, token, tx);
       if (replay !== null) {
         return replay.publishedVersion === version
-          ? { outcome: 'AWARD', award: replay }
+          ? { outcome: 'AWARD', award: replay, replayed: true }
           : { outcome: 'TABLE_CHANGED' };
       }
       if (version !== config.publishedVersion) return { outcome: 'TABLE_CHANGED' };
@@ -275,7 +305,7 @@ export class LuckyWheelService {
       if (award.status !== 'AWAITING_SERVICE') {
         return { outcome: award.serviceId === serviceId ? 'AWARD' : 'INELIGIBLE', award };
       }
-      if (serviceId !== WHEEL_TEST_SERVICE_ID) return { outcome: 'INELIGIBLE', award };
+      if (!isWheelTestService(serviceId)) return { outcome: 'INELIGIBLE', award };
       const delivered: TestWheelAward = { ...award, serviceId, status: 'DELIVERED' };
       if (!(await this.deps.store.deliverTest(scope, award, serviceId, tx)))
         throw new Error('Test award changed under lock');
@@ -305,6 +335,20 @@ export class LuckyWheelService {
     return progressed;
   }
 
+  /** Plan an operator's retry in the transaction that records the command result. */
+  async retryDelivery(
+    scope: TenantContext,
+    award: LiveWheelAward,
+    tx: TransactionScope,
+  ): Promise<LiveWheelAward> {
+    const actor = systemJobActor(
+      `lucky-wheel-retry:${award.id}`,
+      asId<'CorrelationId'>(this.deps.ids.uuid()),
+    );
+    await this.deps.guard.check(scope, actor, 'maintenance.run', tx);
+    return this.advanceDelivery(scope, actor, award, tx, true);
+  }
+
   private async createLive(
     scope: TenantContext,
     input: LiveTurn,
@@ -327,6 +371,10 @@ export class LuckyWheelService {
       checkedAt: base.createdAt,
       status: quotaExhausted ? 'NEEDS_ATTENTION' : base.status,
       reason: quotaExhausted ? 'QUOTA_EXHAUSTED' : null,
+      resolution: null,
+      resolutionNote: null,
+      resolvedAt: null,
+      resolvedByAdminId: null,
     };
     await this.deps.store.insertLive(scope, award, tx);
     await this.record(scope, input.actor, null, award, tx);
@@ -437,36 +485,7 @@ export class LuckyWheelService {
         if (award === null) throw new Error('Wheel award disappeared');
         if (award.status !== 'DELIVERING' || (cutoff !== undefined && award.checkedAt >= cutoff))
           return award;
-        const now = this.deps.clock.now();
-        let after: LiveWheelAward;
-        if (award.prize.kind === 'POINTS') {
-          await this.deps.store.addPoints(scope, award, award.prize.points, now, tx);
-          after = { ...award, status: 'DELIVERED', checkedAt: now };
-        } else {
-          const outcome = await this.deps.fulfillment.advance(
-            scope,
-            actor,
-            {
-              awardId: award.id,
-              customerId: asId<'UserId'>(award.customerId),
-              prize: award.prize,
-              serviceId: award.serviceId,
-              operationIds: award.operationIds,
-              planSnapshot: award.planSnapshot,
-            },
-            tx,
-          );
-          after = {
-            ...award,
-            ...outcome,
-            operationIds: [...outcome.operationIds],
-            checkedAt: now,
-            serviceId:
-              outcome.status === 'AWAITING_SERVICE' && outcome.operationIds.length === 0
-                ? null
-                : award.serviceId,
-          };
-        }
+        const after = await this.advanceDelivery(scope, actor, award, tx);
         await this.update(scope, actor, award, after, tx);
         return after;
       });
@@ -477,6 +496,47 @@ export class LuckyWheelService {
       );
       return request;
     }
+  }
+
+  private async advanceDelivery(
+    scope: TenantContext,
+    actor: ActorContext,
+    award: LiveWheelAward,
+    tx: TransactionScope,
+    replaceRefused = false,
+  ): Promise<LiveWheelAward> {
+    const now = this.deps.clock.now();
+    let after: LiveWheelAward;
+    if (award.prize.kind === 'POINTS') {
+      await this.deps.store.addPoints(scope, award, award.prize.points, now, tx);
+      after = { ...award, status: 'DELIVERED', checkedAt: now };
+    } else {
+      const outcome = await this.deps.fulfillment.advance(
+        scope,
+        actor,
+        {
+          awardId: award.id,
+          customerId: asId<'UserId'>(award.customerId),
+          prize: award.prize,
+          serviceId: award.serviceId,
+          operationIds: award.operationIds,
+          planSnapshot: award.planSnapshot,
+          ...(replaceRefused ? { replaceRefused: true as const } : {}),
+        },
+        tx,
+      );
+      after = {
+        ...award,
+        ...outcome,
+        operationIds: [...outcome.operationIds],
+        checkedAt: now,
+        serviceId:
+          outcome.status === 'AWAITING_SERVICE' && outcome.operationIds.length === 0
+            ? null
+            : award.serviceId,
+      };
+    }
+    return after;
   }
 
   private async update(
@@ -490,7 +550,7 @@ export class LuckyWheelService {
       throw new Error('Wheel award changed under lock');
     if (
       before.status !== after.status ||
-      before.operationIds.length !== after.operationIds.length
+      before.operationIds.join() !== after.operationIds.join()
     ) {
       await this.record(scope, actor, before, after, tx);
     }
@@ -529,6 +589,7 @@ export class LuckyWheelService {
       },
       tx,
     );
+    await reportAttention(this.deps.opsLog, this.deps.conditions, scope, before, after, tx);
     await this.deps.outbox.write(tx, actor, {
       eventType: 'LuckyWheelAwardChanged',
       aggregateType: 'LuckyWheelAward',
@@ -554,6 +615,59 @@ export class LuckyWheelService {
         before: before === null ? null : { status: before.status },
         after: { status: after.status, prize: after.prize, serviceId: after.serviceId },
         result: 'SUCCESS',
+      },
+      tx,
+    );
+  }
+}
+
+/**
+ * The operator's alarm for one reward: opened when it stops being deliverable, closed when it is
+ * delivered or its follow-up ends. In the transaction that moves the award, so neither exists
+ * without the other. A retry in progress leaves it open: it has not been put right yet.
+ */
+export async function reportAttention(
+  opsLog: OperationalEventRecorder,
+  conditions: Pick<OperationalConditionReader, 'openConditions'>,
+  scope: TenantContext,
+  before: LiveWheelAward | null,
+  after: LiveWheelAward,
+  tx: TransactionScope,
+): Promise<void> {
+  const dedupeKey = `${LUCKY_WHEEL_ATTENTION_CODE}:${after.id}`;
+  const context = {
+    awardId: after.id,
+    customerId: after.customerId,
+    prizeKind: after.prize.kind,
+    reason: after.reason,
+  };
+  if (after.status === 'NEEDS_ATTENTION' && after.resolution === null) {
+    await opsLog.record(
+      scope,
+      {
+        code: LUCKY_WHEEL_ATTENTION_CODE,
+        severity: 'WARN',
+        message: 'A won lucky wheel reward could not be delivered by itself.',
+        dedupeKey,
+        context,
+      },
+      tx,
+    );
+  } else if (
+    before !== null &&
+    (after.resolution !== null || after.status === 'DELIVERED') &&
+    before.resolution === null &&
+    (await conditions.openConditions(scope, [dedupeKey], tx)).includes(LUCKY_WHEEL_ATTENTION_CODE)
+  ) {
+    await opsLog.record(
+      scope,
+      {
+        code: LUCKY_WHEEL_SETTLED_CODE,
+        severity: 'INFO',
+        message: 'A lucky wheel reward that needed attention is settled.',
+        context,
+        recoversCode: LUCKY_WHEEL_ATTENTION_CODE,
+        recoversDedupeKey: dedupeKey,
       },
       tx,
     );

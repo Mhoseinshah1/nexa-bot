@@ -1068,6 +1068,34 @@ setting in the Web Admin reaches the client tools at once and `backup-verify` at
 the setting, and the limits the running container was created with, and warns when the setting
 and the record disagree. `botctl logs backup-verify` follows it.
 
+### Fixing a role's memory limit: `NEXA_OVERRIDE_*`
+
+`NEXA_MEM_*` and `NEXA_BACKUP_VERIFY_MEMORY` are **generated**: the installer, `botctl update` and
+`botctl restart` rewrite them from the host's RAM, so a limit written there by hand is lost at the
+next one. Three roles take a limit of the operator's own, in `/etc/nexa/deploy.env`:
+
+| Key                                  | Role            | Smallest accepted | Accepted on the ARM64 host (8 GiB) |
+| ------------------------------------ | --------------- | ----------------- | ---------------------------------- |
+| `NEXA_OVERRIDE_MEM_PROVISIONER`      | `provisioner`   | 256m              | `512m`                             |
+| `NEXA_OVERRIDE_MEM_ASSISTANT`        | `assistant`     | 256m              | `512m`                             |
+| `NEXA_OVERRIDE_BACKUP_VERIFY_MEMORY` | `backup-verify` | 512m              | `1280m`                            |
+
+Write a size with its unit (`512m`, `1g`); a bare number is refused, because Docker reads it as
+bytes. Then run `sudo botctl restart`. No command writes or removes these keys. A rerun of the
+installer keeps them, and a fresh install takes them from its environment. An unusable value is
+refused by `update`, `restart` and `rollback` before anything changes. Without them nothing differs
+from before.
+
+The compose file reads the override itself, so the limit holds even for the update into this
+release, which the outgoing botctl runs. `botctl restart` and `botctl update` also record it in the
+generated key, so a rollback to a release that does not know the overrides still starts with it;
+that older release's own `botctl restart` would then compute its value again.
+
+`NEXA_PILOT_ASSISTANT_MEMORY` still wins for the assistant. Do not raise `NEXA_HOST_MEMORY_MB` to
+get a bigger role: it raises every share, PostgreSQL's 40 % first. `botctl status` prints the limit
+in force, where it came from and what the running container was created with, under `memory limits
+with operator overrides`.
+
 ## What one installation can keep fresh
 
 Panel health carries a freshness window (`PANEL_HEALTH_FRESH_FOR_MS`, fifteen

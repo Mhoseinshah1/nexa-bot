@@ -8,6 +8,7 @@ import {
   type TemplateKey,
   type TemplateValues,
   type TenantContext,
+  type TenantMediaMimeType,
 } from '@nexa/contracts';
 import type {
   CustomerButton,
@@ -20,6 +21,7 @@ import type {
 import type { CustomerRecord } from '../../../modules/commerce/customers/application/ports.js';
 import { inlineLabel } from '../../../modules/commerce/messaging/application/inline-buttons.js';
 import type { ReviewDirective, WizardDirective } from '../wizard-state.js';
+import type { WheelPresentation } from './lucky-wheel-screen.js';
 import type { BotIntent } from './intents.js';
 import { mainMenuButton } from './keyboards.js';
 
@@ -58,6 +60,11 @@ export interface PendingReply {
    * message that asked for it; one sent as a new message becomes that message's wizard.
    */
   readonly wizard?: WizardDirective;
+  /**
+   * A lucky wheel screen. The wheel is ONE message that changes: picture, words and buttons, in
+   * place (`lucky-wheel-screen.ts`), so it is delivered there and never by the ordinary path.
+   */
+  readonly wheel?: WheelPresentation;
   /** R2 (item 3): what this reply does to the receipt-review messages of one payment. */
   readonly review?: ReviewDirective;
   /**
@@ -193,7 +200,7 @@ export type LeadMessage =
   | {
       readonly kind: 'PHOTO_BYTES';
       readonly bytes: Uint8Array;
-      readonly mimeType: 'image/png' | 'image/jpeg';
+      readonly mimeType: TenantMediaMimeType;
       readonly fileName: string;
       /**
        * R1: the picture's CAPTION, when the photo is a message in its own right — the

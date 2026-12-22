@@ -268,10 +268,10 @@ services:
     # setting's default (70) and the smallest memory botctl sizes, so a deploy.env that
     # predates them is capped all the same.
     cpus: ${NEXA_BACKUP_VERIFY_CPUS:-0.70}
-    mem_limit: ${NEXA_BACKUP_VERIFY_MEMORY:-512m}
+    mem_limit: ${NEXA_OVERRIDE_BACKUP_VERIFY_MEMORY:-${NEXA_BACKUP_VERIFY_MEMORY:-512m}}
     # Phase 6A PR-2: the first thing the OOM killer takes — a scratch restore, re-run next time.
     oom_score_adj: 800
-    memswap_limit: ${NEXA_BACKUP_VERIFY_MEMORY:-512m}
+    memswap_limit: ${NEXA_OVERRIDE_BACKUP_VERIFY_MEMORY:-${NEXA_BACKUP_VERIFY_MEMORY:-512m}}
     shm_size: 128m
     # Ephemeral by construction: the previous start's cluster is removed before the image's
     # entrypoint initialises an empty one. A scratch server, so it keeps the least WAL, runs
@@ -544,7 +544,8 @@ services:
   provisioner:
     <<: *app-common
     # Phase 6A PR-2: memory limit from the host's RAM, and above postgres for the OOM killer.
-    mem_limit: ${NEXA_MEM_PROVISIONER:-327m}
+    # NEXA_OVERRIDE_* is the operator's own limit: botctl never writes or rewrites it.
+    mem_limit: ${NEXA_OVERRIDE_MEM_PROVISIONER:-${NEXA_MEM_PROVISIONER:-327m}}
     oom_score_adj: 500
     command: ['node', 'dist/main.provisioner.js']
     # The FIFTH process role, from the SAME image, and the one that turns a paid
@@ -589,7 +590,7 @@ services:
     <<: *app-common
     # Phase 6A PR-2: memory limit from the host's RAM, and above postgres for the OOM killer.
     # The controlled pilot can opt in to 1 GiB without changing the host-derived limits.
-    mem_limit: ${NEXA_PILOT_ASSISTANT_MEMORY:-${NEXA_MEM_ASSISTANT:-327m}}
+    mem_limit: ${NEXA_PILOT_ASSISTANT_MEMORY:-${NEXA_OVERRIDE_MEM_ASSISTANT:-${NEXA_MEM_ASSISTANT:-327m}}}
     oom_score_adj: 700
     command: ['node', 'dist/main.assistant.js']
     # The SIXTH process role (TB5, ADR-0034 §7), from the SAME image: the only one that calls

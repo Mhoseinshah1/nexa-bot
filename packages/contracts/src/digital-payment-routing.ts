@@ -7,8 +7,10 @@ import {
   paymentGatewayRolloutAudienceSchema,
 } from './payment-gateways.js';
 import { PAYMENT_RECEIPT_KINDS } from './payment-receipts.js';
+import { refundStateSchema } from './refunds.js';
 import {
   DIGITAL_PAYMENT_METHODS,
+  DIGITAL_REFUND_ATTEMPT_STATES,
   salesChannelSchema,
   type DigitalPaymentMethod,
 } from './virtual-services.js';
@@ -17,7 +19,65 @@ export const DIGITAL_PAYMENT_ROUTES = {
   settings: '/virtual-services/payment-settings',
   payments: '/virtual-services/payments',
   receipts: '/virtual-services/payment-receipts',
+  refundStatus: '/virtual-services/refunds/:refundId',
+  refundPlan: '/virtual-services/refunds/plan',
+  refundDispatch: '/virtual-services/refunds/dispatch',
+  refundReconcile: '/virtual-services/refunds/reconcile',
+  closeUncertain: '/virtual-services/payments/close-uncertain',
 } as const;
+
+const refundCommandKeySchema = z.string().min(8).max(128);
+export const digitalRefundPlanRequestSchema = z.strictObject({
+  orderId: z.uuid(),
+  idempotencyKey: refundCommandKeySchema,
+});
+export const digitalRefundAttemptRequestSchema = z.strictObject({
+  refundId: z.uuid(),
+  attemptNumber: z.number().int().positive(),
+  idempotencyKey: refundCommandKeySchema,
+});
+export type DigitalRefundAttemptRequest = z.infer<typeof digitalRefundAttemptRequestSchema>;
+
+export type DigitalRefundPlanResult =
+  | { readonly status: 'UNAVAILABLE' }
+  | { readonly status: 'PLANNED' | 'EXISTING'; readonly refundId: string };
+/** ACCEPTED records an operator command, independent of the provider's final outcome. */
+export type DigitalRefundCommandResult = { readonly status: 'ACCEPTED' | 'UNAVAILABLE' };
+
+export const digitalRefundStatusIdSchema = z.uuid();
+const refundTimestamp = z.iso.datetime().nullable();
+export const digitalRefundStatusSchema = z.strictObject({
+  state: refundStateSchema,
+  completedAt: refundTimestamp,
+  attempt: z.strictObject({
+    number: z.number().int().positive(),
+    state: z.enum(DIGITAL_REFUND_ATTEMPT_STATES),
+    requestSentAt: refundTimestamp,
+    nextActionAt: refundTimestamp,
+    resolvedAt: refundTimestamp,
+    escalatedAt: refundTimestamp,
+  }),
+});
+export type DigitalRefundStatus = z.infer<typeof digitalRefundStatusSchema>;
+
+/**
+ * F-03: an operator closing a digital Stars attempt that is `UNKNOWN` — Telegram was allowed to
+ * charge and no charge was reported. `confirm` states that the bot's own Star transactions were
+ * checked and show none; the note says how. Nothing here can mark an attempt PAID: only a charge
+ * Telegram reports does that.
+ */
+export const closeUncertainDigitalPaymentRequestSchema = z.strictObject({
+  idempotencyKey: z.string().min(8).max(255),
+  paymentId: z.uuid(),
+  note: z.string().trim().min(3).max(500),
+  confirm: z.literal('NO_CHARGE_FOUND'),
+});
+export const closeUncertainDigitalPaymentResponseSchema = z.strictObject({
+  closed: z.literal(true),
+});
+export type CloseUncertainDigitalPaymentRequest = z.infer<
+  typeof closeUncertainDigitalPaymentRequestSchema
+>;
 
 // A PostgreSQL bigint in minor units. Zero maximum keeps the existing no-limit convention.
 const nonnegativeMinorSchema = z

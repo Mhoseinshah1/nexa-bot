@@ -272,6 +272,17 @@ export const PERMISSIONS = [
   ),
   p('digital.payments.view', 'View digital payment records', 'LOW'),
   p('digital.receipts.view', 'View digital payment receipt metadata', 'LOW'),
+  p('digital.refunds.manage', 'Plan and dispatch authorized digital refunds', 'CRITICAL'),
+  p(
+    'digital.fulfillment.manage',
+    'Claim and execute authorized manual digital fulfillment work',
+    'CRITICAL',
+  ),
+  p(
+    'digital.reconcile',
+    'Reconcile uncertain digital financial or fulfillment outcomes',
+    'CRITICAL',
+  ),
 
   // Services
   p('services.view', 'View provisioned services', 'LOW'),
@@ -310,6 +321,7 @@ export const PERMISSIONS = [
   // Catalog
   p('catalog.view', 'View products and categories', 'LOW'),
   p('catalog.edit', 'Create or edit products and categories'),
+  p('digital.orders.view', 'View digital order and fulfillment status', 'LOW'),
   p('digital.catalog.view', 'View the digital catalogue and forms', 'LOW'),
   p('digital.catalog.edit', 'Edit the digital catalogue and forms'),
   p('catalog.pricing.edit', 'Edit pricing rules', 'HIGH'),
@@ -1045,6 +1057,11 @@ export const SYSTEM_JOB_PERMISSIONS = [
   'maintenance.run',
 ] as const satisfies readonly PermissionKey[];
 
+/** The named worker may reconcile an existing refund in a tenant scope. */
+export const DIGITAL_REFUND_RECONCILIATION_JOB = 'digital-refund-reconciliation';
+export const DIGITAL_REFUND_RECONCILIATION_JOB_PERMISSION =
+  'digital.reconcile' satisfies PermissionKey;
+
 /**
  * ADR-0039 finding F1 (Phase 6B): the keys that act on the WHOLE installation — its backup
  * archive, a backup now, a whole-database restore, the creator panel. The seeded `owner` role
@@ -1084,6 +1101,9 @@ export const IMPERSONATION_DENIED_PERMISSIONS = [
   'panels.credentials.rotate',
   ...INSTALLATION_ONLY_PERMISSIONS,
   'data.export',
+  'digital.refunds.manage',
+  'digital.fulfillment.manage',
+  'digital.reconcile',
 ] as const satisfies readonly PermissionKey[];
 
 /**
@@ -1133,6 +1153,9 @@ export interface PermissionOverride {
 export const PERMISSION_REQUIRES: Readonly<Partial<Record<PermissionKey, PermissionKey>>> = {
   'digital.catalog.edit': 'digital.catalog.view',
   'digital.payment_settings.edit': 'digital.payment_settings.view',
+  'digital.refunds.manage': 'digital.payments.view',
+  'digital.fulfillment.manage': 'digital.payments.view',
+  'digital.reconcile': 'digital.payments.view',
   /*
    * Approving or rejecting a receipt is a decision made ON a payment, and the
    * reviewer needs the customer, the amount, the method and the destination it

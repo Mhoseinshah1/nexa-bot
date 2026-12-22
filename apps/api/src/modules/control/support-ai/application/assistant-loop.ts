@@ -7,6 +7,7 @@ import {
   type TenantContext,
   type TenantId,
 } from '@nexa/contracts';
+import { loggableError } from '../../../../infrastructure/logging/loggable-error.js';
 import { LoopProgress } from '../../../../infrastructure/lifecycle/loop-progress.js';
 import { assistantDispatchEnded } from './support-ai-attempt-capacity.js';
 import type { SupportAssistService } from './support-assist.service.js';
@@ -189,7 +190,10 @@ export class AssistantLoop {
     try {
       await this.options.noteDispatch?.(scope);
     } catch (error: unknown) {
-      this.options.logger.error({ err: error }, 'assistant: dispatch time was not recorded');
+      this.options.logger.error(
+        { err: loggableError(error) },
+        'assistant: dispatch time was not recorded',
+      );
     }
   }
 
@@ -197,7 +201,10 @@ export class AssistantLoop {
     try {
       await finished();
     } catch (error: unknown) {
-      this.options.logger.error({ err: error }, 'assistant: finished claim could not be released');
+      this.options.logger.error(
+        { err: loggableError(error) },
+        'assistant: finished claim could not be released',
+      );
     }
   }
 
@@ -221,7 +228,7 @@ export class AssistantLoop {
       .catch((error: unknown) => {
         if (!isUnreadableSecretError(error)) {
           this.options.logger.error(
-            { err: error, tenantId: scope.tenantId },
+            { err: loggableError(error), tenantId: scope.tenantId },
             'assistant: tenant dispatch failed',
           );
         }
@@ -276,7 +283,10 @@ export class AssistantLoop {
             if (!(await this.options.settleExpiredBudget())) break;
           }
         } catch (error: unknown) {
-          this.options.logger.error({ err: error }, 'assistant: expired budget sweep failed');
+          this.options.logger.error(
+            { err: loggableError(error) },
+            'assistant: expired budget sweep failed',
+          );
         }
       }
       // Once per tenant (Phase 6A PR-6), each its own bounded batch in its own scope.
@@ -325,7 +335,10 @@ export class AssistantLoop {
             } catch (error: unknown) {
               // An unreadable AI key is reported once per kind (`UnreadableSecretReporter`).
               if (!isUnreadableSecretError(error)) {
-                this.options.logger.error({ err: error, jobId: job.id }, 'assistant: a job failed');
+                this.options.logger.error(
+                  { err: loggableError(error), jobId: job.id },
+                  'assistant: a job failed',
+                );
               }
               result = 'exception';
               if (
@@ -377,7 +390,7 @@ export class AssistantLoop {
                     : await tickets.produce(scope, job);
               } catch (error: unknown) {
                 this.options.logger.error(
-                  { err: error, jobId: job.id },
+                  { err: loggableError(error), jobId: job.id },
                   'assistant: a ticket job failed',
                 );
                 result = 'exception';
@@ -439,7 +452,10 @@ export class AssistantLoop {
             try {
               await this.options.handoffRate.check(scope);
             } catch (error: unknown) {
-              this.options.logger.error({ err: error }, 'assistant: the handoff-rate check failed');
+              this.options.logger.error(
+                { err: loggableError(error) },
+                'assistant: the handoff-rate check failed',
+              );
             }
           }
           if (now.getTime() - state.lastRetentionAt >= RETENTION_INTERVAL_MS) {
@@ -503,7 +519,7 @@ export class AssistantLoop {
       if (this.concurrency === 1 || noScope) this.progress.record(this.options.now().getTime());
     } catch (error: unknown) {
       if (!isUnreadableSecretError(error)) {
-        this.options.logger.error({ err: error }, 'assistant pass failed');
+        this.options.logger.error({ err: loggableError(error) }, 'assistant pass failed');
       }
     } finally {
       this.running = false;

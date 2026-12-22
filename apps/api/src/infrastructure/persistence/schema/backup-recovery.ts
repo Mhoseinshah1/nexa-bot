@@ -764,8 +764,8 @@ export const tenantRestores = pgTable(
     /** REPLACE only: the verified PRE_REPLACE tenant archive of the rows being replaced. */
     preReplaceRunId: uuid('pre_replace_run_id').references(() => backupRuns.id),
     /**
-     * REPLACE only (ADR-0039 § 4, § 10): the id of the ONE transaction that may delete this
-     * tenant's append-only rows — the apply's own, written by it as it starts
+     * The id of the ONE transaction that may copy archived manual execution history and, for
+     * REPLACE (ADR-0039 § 4, § 10), delete this tenant's append-only rows — the apply's own
      * (`pg_current_xact_id()`). `nexa_tenant_rewrite_allowed` answers true only inside that
      * transaction, for that tenant, while the row is APPLYING; once it ends the id never
      * recurs, so the authority dies with it.

@@ -4,6 +4,7 @@ import type {
   LuckyWheelConfig,
   LuckyWheelPlanSnapshot,
   LuckyWheelPrize,
+  LuckyWheelResolution,
   Money,
   TemplateKey,
   TemplateValues,
@@ -31,12 +32,18 @@ export interface WheelAward {
   readonly status: LuckyWheelAwardStatus;
   readonly serviceId: string | null;
   readonly createdAt: Date;
+  /** Set on a live award an operator settled; a test award never is. */
+  readonly resolution?: LuckyWheelResolution | null;
 }
 export interface LiveWheelAward extends WheelAward {
   readonly customerId: string;
   readonly operationIds: string[];
   readonly reason: string | null;
   readonly checkedAt: Date;
+  readonly resolution: LuckyWheelResolution | null;
+  readonly resolutionNote: string | null;
+  readonly resolvedAt: Date | null;
+  readonly resolvedByAdminId: string | null;
 }
 export interface TestWheelAward extends WheelAward {
   readonly adminId: string;
@@ -47,7 +54,20 @@ export interface WheelWaitReceipt {
   readonly awardToken: string;
 }
 
-export type WheelServiceOption = { readonly id: string; readonly title: string };
+/** One of the customer's own services: what tells it apart from the others, and nothing secret. */
+export interface WheelServiceOption {
+  readonly id: string;
+  readonly title: string;
+  readonly expiresAt: Date | null;
+  /** Null: unlimited. */
+  readonly trafficLeftBytes: bigint | null;
+}
+
+/**
+ * How far a delivery that is still running has got, for the customer's screen. `UNCERTAIN` is the
+ * panel not having answered: the reward is neither delivered nor lost, and nothing is repeated.
+ */
+export type WheelDeliveryPhase = 'QUEUED' | 'WORKING' | 'UNCERTAIN';
 export type WheelAdvance = {
   status: LuckyWheelAwardStatus;
   operationIds: readonly string[];
@@ -64,6 +84,13 @@ export interface WheelFulfillment {
     customerId: UserId,
     prize: LuckyWheelPrize,
   ): Promise<readonly WheelServiceOption[]>;
+  deliveryPhase(scope: TenantContext, award: LiveWheelAward): Promise<WheelDeliveryPhase>;
+  /** One service of the customer's, whatever its state, or null. */
+  ownService(
+    scope: TenantContext,
+    customerId: UserId,
+    serviceId: string,
+  ): Promise<WheelServiceOption | null>;
   serviceRefusal(
     scope: TenantContext,
     customerId: UserId,
@@ -81,6 +108,11 @@ export interface WheelFulfillment {
       serviceId: string | null;
       operationIds: readonly string[];
       planSnapshot: LuckyWheelPlanSnapshot | null;
+      /**
+       * An operator's retry: a component the panel definitively REFUSED may be planned once more.
+       * Never one whose outcome is unknown.
+       */
+      replaceRefused?: true;
     },
     tx: TransactionScope,
   ): Promise<WheelAdvance>;
@@ -131,6 +163,8 @@ export interface WheelStore {
     limit: number,
     offset?: number,
     tx?: TransactionScope,
+    /** Leaves out the spins that won nothing. */
+    wonOnly?: boolean,
   ): Promise<LiveWheelAward[]>;
   activeCustomer(
     scope: TenantContext,
@@ -152,6 +186,15 @@ export interface WheelStore {
     tx: TransactionScope,
   ): Promise<boolean>;
   due(scope: TenantContext, before: Date, limit: number): Promise<LiveWheelAward[]>;
+  /** Rewards an operator has to look at, oldest first, after `cursor`. */
+  attention(scope: TenantContext, limit: number, cursor?: string): Promise<LiveWheelAward[]>;
+  /** One award of the tenant's, whoever won it. */
+  liveAwardOf(
+    scope: TenantContext,
+    id: string,
+    tx: TransactionScope,
+    lock?: 'update',
+  ): Promise<LiveWheelAward | null>;
   addPoints(
     scope: TenantContext,
     award: LiveWheelAward,
@@ -177,6 +220,7 @@ export interface WheelStore {
     adminId: string,
     limit: number,
     offset?: number,
+    wonOnly?: boolean,
   ): Promise<TestWheelAward[]>;
   insertTest(scope: TenantContext, award: TestWheelAward, tx: TransactionScope): Promise<void>;
   deliverTest(

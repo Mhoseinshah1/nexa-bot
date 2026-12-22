@@ -4,8 +4,7 @@ import { keepPageWhileTurning } from '../ui/paging';
 import { ReferralAnalytics } from './business';
 import {
   REFERRAL_COMMISSION_STATES,
-  TENANT_MEDIA_MAX_BYTES,
-  TENANT_MEDIA_MIME_TYPES,
+  TENANT_MEDIA_PURPOSE_MIME_TYPES,
   uuidV7Schema,
   type CurrencyCode,
   type ReferralCommissionScope,
@@ -28,6 +27,7 @@ import { formatTimestamp, splitBytes } from '../format';
 import { useSubmissionKey } from '../submission-key';
 import { mayRequest } from '../view-state';
 import { listRouteKey, useDebouncedApply } from '../ui/list-search';
+import { readTenantMedia, type PickedFile, type ReadyFile } from '../tenant-media-file';
 import { t, type WebKey } from '../i18n/web.fa';
 import { RecordLink, recordHref } from '../ui/record-ref';
 import { setQueries, useLinkHandler, type Route } from '../router';
@@ -591,63 +591,15 @@ function Commissions({ denied, referrerId }: { denied: boolean; referrerId: stri
 const MIME_LABELS: Readonly<Record<TenantMediaMimeType, string>> = {
   'image/png': 'PNG',
   'image/jpeg': 'JPEG',
+  'image/gif': 'GIF',
+  'video/mp4': 'MP4',
 };
 
-/** A file read into the shape the upload route takes, or the reason it was not. */
-type PickedFile =
-  | { readonly kind: 'NONE' }
-  | { readonly kind: 'INVALID'; readonly reason: WebKey }
-  | {
-      readonly kind: 'READY';
-      readonly name: string;
-      readonly mimeType: TenantMediaMimeType;
-      readonly byteLength: number;
-      readonly contentBase64: string;
-    };
-
-type ReadyFile = Extract<PickedFile, { readonly kind: 'READY' }>;
-
-function isMediaMimeType(value: string): value is TenantMediaMimeType {
-  return (TENANT_MEDIA_MIME_TYPES as readonly string[]).includes(value);
-}
-
-/**
- * Reads the chosen file as base64 in the browser. The type and the size are checked
- * HERE before a megabyte is read, and again by the server against the bytes' own magic
- * number — this check only spares the operator a round trip for a file that cannot be
- * accepted.
- */
-function readPicked(file: File): Promise<PickedFile> {
-  if (!isMediaMimeType(file.type)) {
-    return Promise.resolve({ kind: 'INVALID', reason: 'web.referral_banner_file_invalid_type' });
-  }
-  if (file.size > TENANT_MEDIA_MAX_BYTES) {
-    return Promise.resolve({ kind: 'INVALID', reason: 'web.referral_banner_file_too_large' });
-  }
-  const mimeType = file.type;
-  return new Promise((resolve) => {
-    const reader = new FileReader();
-    reader.onerror = () =>
-      resolve({ kind: 'INVALID', reason: 'web.referral_banner_file_unreadable' });
-    reader.onload = () => {
-      const url = typeof reader.result === 'string' ? reader.result : '';
-      // A data URL is `data:<type>;base64,<payload>`; the payload is what the route takes.
-      const comma = url.indexOf(',');
-      if (comma < 0) {
-        resolve({ kind: 'INVALID', reason: 'web.referral_banner_file_unreadable' });
-        return;
-      }
-      resolve({
-        kind: 'READY',
-        name: file.name,
-        mimeType,
-        byteLength: file.size,
-        contentBase64: url.slice(comma + 1),
-      });
-    };
-    reader.readAsDataURL(file);
-  });
-}
+const FILE_PROBLEMS = {
+  TYPE: 'web.referral_banner_file_invalid_type',
+  SIZE: 'web.referral_banner_file_too_large',
+  UNREADABLE: 'web.referral_banner_file_unreadable',
+} as const satisfies Record<Extract<PickedFile, { kind: 'INVALID' }>['reason'], WebKey>;
 
 function BannerMetadata({ media }: { media: TenantMediaResponse }) {
   const size = splitBytes(BigInt(media.byteLength));
@@ -748,7 +700,7 @@ function BannerCard({ mayEdit }: { mayEdit: boolean }) {
       setPicked({ kind: 'NONE' });
       return;
     }
-    void readPicked(file).then(setPicked);
+    void readTenantMedia(file, 'REFERRAL_BANNER').then(setPicked);
   };
 
   const busy = upload.isPending || clear.isPending;
@@ -778,12 +730,12 @@ function BannerCard({ mayEdit }: { mayEdit: boolean }) {
             label={t('web.referral_banner_file')}
             hint={t('web.referral_banner_file_hint')}
             htmlFor="referral-banner-file"
-            {...(picked.kind === 'INVALID' ? { error: t(picked.reason) } : {})}
+            {...(picked.kind === 'INVALID' ? { error: t(FILE_PROBLEMS[picked.reason]) } : {})}
           >
             <FilePicker
               id="referral-banner-file"
               kind="image"
-              accept={TENANT_MEDIA_MIME_TYPES.join(',')}
+              accept={TENANT_MEDIA_PURPOSE_MIME_TYPES.REFERRAL_BANNER.join(',')}
               onFiles={onPick}
               selected={chosen}
               onClear={() => onPick([])}

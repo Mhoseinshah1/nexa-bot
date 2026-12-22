@@ -93,6 +93,8 @@ export const NOTIFICATION_LINK_TARGETS = [
   'BUSINESS_CHAT',
   'BUSINESS_CHATS',
   'SUPPORT_AI',
+  // F-04: the rewards that wait for an operator, on the wheel's page.
+  'LUCKY_WHEEL',
 ] as const;
 export type NotificationLinkTarget = (typeof NOTIFICATION_LINK_TARGETS)[number];
 
@@ -263,6 +265,13 @@ export const NOTIFICATION_RULES: readonly NotificationRule[] = [
   },
   // --- provisioning that did not happen --------------------------------------------------
   { code: 'provisioning.stalled', category: 'PROVISIONING', link: 'SERVICE', minSeverity: 'WARN' },
+  // F-04: a won reward that waits for an operator.
+  {
+    code: 'lucky_wheel.award_needs_attention',
+    category: 'PROVISIONING',
+    link: 'LUCKY_WHEEL',
+    minSeverity: 'WARN',
+  },
   { code: USAGE_SYNC_FAILED_CODE, category: 'PROVISIONING', link: 'SERVICE', minSeverity: 'WARN' },
   {
     code: 'provisioning.authentication_deferred',

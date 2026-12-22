@@ -33,8 +33,51 @@ export type ChannelMembershipAnswer =
   | {
       readonly kind: 'UNKNOWN';
       readonly code: string;
+      /** OPS-04: what Telegram's refusal means for the operator, when it can be told apart. */
+      readonly cause?: MembershipFailureCause;
       readonly observation?: Readonly<Record<string, unknown>>;
     };
+
+/**
+ * OPS-04: why a membership question had no answer, as something an operator can act on. Never
+ * a verdict about the customer: every one of these still fails open (B5).
+ */
+export const MEMBERSHIP_FAILURE_CAUSES = [
+  /** The bot is not in the channel, was removed, or may not read its members. */
+  'BOT_NOT_ADMIN',
+  /** No such chat: a wrong id or handle, or a handle that changed. */
+  'CHAT_NOT_FOUND',
+  /** The bot's own token is missing or was refused. */
+  'BOT_TOKEN',
+  /** Telegram could not resolve this one customer; the channel itself may be fine. */
+  'CUSTOMER_UNRESOLVED',
+  /** Timeout, network, 5xx, 429: nothing is wrong with the configuration. */
+  'TELEGRAM_UNAVAILABLE',
+  'OTHER',
+] as const;
+export type MembershipFailureCause = (typeof MEMBERSHIP_FAILURE_CAUSES)[number];
+
+/** The cause an error code alone proves; a refusal's own words refine it in the reader. */
+export function membershipFailureCauseOf(code: string): MembershipFailureCause {
+  if (code === 'nexa.bot_token_unavailable' || code === 'telegram.rejected.401') return 'BOT_TOKEN';
+  // 404 is Telegram's answer to a token it does not know, never to an unknown chat.
+  if (code === 'telegram.rejected.404') return 'BOT_TOKEN';
+  if (code === 'telegram.rejected.403') return 'BOT_NOT_ADMIN';
+  return membershipFailureCategory(code) === 'TRANSIENT' ? 'TELEGRAM_UNAVAILABLE' : 'OTHER';
+}
+
+/** The operator's next step per cause. The first cause in the list that is present leads. */
+const REMEDY: Readonly<Record<MembershipFailureCause, string>> = {
+  BOT_NOT_ADMIN: 'Make the bot an administrator of the channel.',
+  CHAT_NOT_FOUND: 'Check the channel id or handle: Telegram knows no such chat.',
+  BOT_TOKEN: 'Check the bot token: Telegram did not accept it, or none is stored.',
+  CUSTOMER_UNRESOLVED:
+    'Telegram could not resolve one customer. If other customers are checked, nothing needs changing.',
+  TELEGRAM_UNAVAILABLE:
+    'Telegram did not answer in time. Nothing in the channel settings needs changing; ' +
+    'if it lasts, check the server connection to Telegram.',
+  OTHER: 'Check that the bot is an administrator of the channel, and its id or handle.',
+};
 
 /** Groups an unavailable read for triage without drawing an access verdict. */
 function membershipFailureCategory(
@@ -184,6 +227,7 @@ export class ChannelMembershipService {
             {
               channel: telegramChannelIdentity(channel),
               reason: answer.code,
+              cause: answer.cause ?? membershipFailureCauseOf(answer.code),
               ...(answer.observation === undefined ? {} : { observation: answer.observation }),
             },
           ]
@@ -279,6 +323,7 @@ export class ChannelMembershipService {
     unknown: readonly {
       readonly channel: string;
       readonly reason: string;
+      readonly cause: MembershipFailureCause;
       readonly observation?: Readonly<Record<string, unknown>>;
     }[],
     nowMs: number,
@@ -291,12 +336,21 @@ export class ChannelMembershipService {
     this.unavailableWrittenAt.set(key, nowMs);
     const channels = unknown.map((item) => item.channel);
     const reasons = unknown.map((item) => item.reason);
+    const causes = unknown.map((item) => item.cause);
+    const lead = MEMBERSHIP_FAILURE_CAUSES.find((cause) => causes.includes(cause)) ?? 'OTHER';
     const categories = [...new Set(reasons.map(membershipFailureCategory))];
     const transportObservations = unknown.flatMap(({ observation }) =>
       observation === undefined ? [] : [observation],
     );
     this.deps.logger.warn(
-      { tenantId: scope.tenantId, botInstanceId, reasons, categories, transportObservations },
+      {
+        tenantId: scope.tenantId,
+        botInstanceId,
+        reasons,
+        causes,
+        categories,
+        transportObservations,
+      },
       'channel membership could not be checked; failing open',
     );
     const recorded = await this.recordQuietly(scope, {
@@ -304,8 +358,8 @@ export class ChannelMembershipService {
       severity: 'WARN',
       message:
         'The bot could not check membership of a required channel; the channel is not being ' +
-        'enforced. Make the bot an administrator of the channel, and check its id or handle.',
-      context: { botInstanceId, channels, reasons, categories, transportObservations },
+        `enforced. ${REMEDY[lead]}`,
+      context: { botInstanceId, channels, reasons, causes, categories, transportObservations },
       dedupeKey: unavailableKey(botInstanceId),
     });
     if (recorded === undefined && this.lastObservedFailure.get(key) === observed) {

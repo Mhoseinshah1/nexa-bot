@@ -10,6 +10,13 @@ import { guardedTick } from '../../../../infrastructure/lifecycle/loop-guard.js'
 /** Re-exported from the retry policy, where the hour is now one rule among the backoff's. */
 export { BACKUP_MEMORY_FAILURE_COOLDOWN_MS } from './backup-retry-policy.js';
 
+/** Why a due backup has not started yet: no memory for it, or another heavy job runs. */
+export interface BackupWait {
+  readonly reason: 'LOW_MEMORY' | 'QUEUED';
+  /** The first tick of this wait. */
+  readonly since: Date;
+}
+
 /**
  * Takes a backup on a schedule, in the worker role.
  *
@@ -129,8 +136,8 @@ export class BackupScheduler {
   private lastHeldFor: string | null = null;
   /** This scheduler's place in the heavy-job queue, kept between ticks while it waits. */
   private heavyTicket: string | null = null;
-  /** Whether the last tick's wait in the heavy-job queue was logged. */
-  private heavyWaitLogged = false;
+  /** The wait in the heavy-job queue as the last tick found it; null when nothing waits. */
+  private heavyWait: BackupWait | null = null;
 
   constructor(private readonly deps: BackupSchedulerDeps) {
     this.progress = new LoopProgress(deps.tickIntervalMs);
@@ -184,17 +191,30 @@ export class BackupScheduler {
     const admission = await this.deps.heavyJobs.attempt('BACKUP', tenantId, this.heavyTicket);
     this.heavyTicket = admission.ticketId;
     if (admission.granted) {
-      this.heavyWaitLogged = false;
+      this.heavyWait = null;
       return admission.ticketId;
     }
-    if (!this.heavyWaitLogged) {
-      this.heavyWaitLogged = true;
+    // Said once per wait and once more when its reason changes, never once per tick.
+    if (this.heavyWait?.reason !== admission.reason) {
       this.deps.logger.info(
-        { reason: admission.reason },
+        {
+          reason: admission.reason,
+          availableMemoryBytes: admission.availableMemoryBytes,
+          containerHeadroomBytes: admission.containerHeadroomBytes,
+        },
         'scheduled backup waits in the heavy-job queue; it starts on a later tick',
       );
     }
+    this.heavyWait = {
+      reason: admission.reason,
+      since: this.heavyWait?.since ?? this.deps.clock.now(),
+    };
     return false;
+  }
+
+  /** Why the due backup has not started, for the overdue alert; null when none waits. */
+  waiting(): BackupWait | null {
+    return this.heavyWait;
   }
 
   /** Never stops the tick: a reclaim that cannot run now runs on the next one. */
@@ -218,6 +238,7 @@ export class BackupScheduler {
       const schedule = await this.deps.schedule();
       if (!schedule.enabled) {
         // Off is a decision, not a fault: the tick completed and found nothing to do.
+        this.heavyWait = null;
         this.progress.record(this.deps.clock.now().getTime());
         return;
       }
@@ -234,6 +255,8 @@ export class BackupScheduler {
             ? last.getTime() < latestDailySlot(now, schedule.dailyTime).getTime()
             : now.getTime() >= last.getTime() + schedule.intervalMs;
       if (!due) {
+        // Another trigger (a manual run, the other replica) took the backup this one waited for.
+        this.heavyWait = null;
         this.progress.record(now.getTime());
         return;
       }

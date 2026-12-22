@@ -1,4 +1,12 @@
-import { money, type ActorContext, type PaymentId, type TenantContext } from '@nexa/contracts';
+import {
+  inlineButtonDefinition,
+  money,
+  templateDefinition,
+  type ActorContext,
+  type PaymentId,
+  type TenantContext,
+} from '@nexa/contracts';
+import { CATALOGUE_FA, renderTemplateBody } from '@nexa/i18n';
 import { describe, expect, it, vi } from 'vitest';
 import type { CustomerRecord } from '../../apps/api/src/modules/commerce/customers/application/ports';
 import type {
@@ -107,6 +115,88 @@ describe('TonPays V2 Telegram payment presentation', () => {
       DOCUMENTED_WEB_LINK,
       DOCUMENTED_BOT_LINK,
     ]);
+  });
+
+  describe('a hosted invoice', () => {
+    const hosted = {
+      tonPaysV2: {
+        accountId: 'synthetic-account',
+        paymentMode: { mode: 'hosted' as const, returnUrl: null },
+      },
+      botInstanceId: null,
+      invoiceUrl: DOCUMENTED_BOT_LINK,
+      webInvoiceUrl: DOCUMENTED_WEB_LINK,
+    };
+    const text = (reply: ReturnType<typeof render>) => {
+      if (reply.key === null) throw new Error('the screen says nothing');
+      return renderTemplateBody(
+        templateDefinition(reply.key),
+        CATALOGUE_FA[reply.key],
+        reply.values ?? {},
+      );
+    };
+    const labels = (reply: ReturnType<typeof render>) =>
+      reply.buttons?.flatMap((button) =>
+        'url' in button ? [inlineButtonDefinition(button.inline!).label] : [],
+      );
+
+    it('names each link by the place it opens, and says they are one invoice', () => {
+      const reply = render(hosted);
+      expect(labels(reply)).toEqual([
+        'bot.payment.tonpays_web_pay_button',
+        'bot.payment.tonpays_bot_pay_button',
+      ]);
+      expect(reply.values).toMatchObject({ ways: 2 });
+      expect(CATALOGUE_FA['bot.payment.tonpays_web_pay_button']).not.toBe(
+        CATALOGUE_FA['bot.payment.tonpays_bot_pay_button'],
+      );
+    });
+
+    it('keeps the ordinary pay button, and says nothing of two ways, with one link', () => {
+      const reply = render({ ...hosted, invoiceUrl: null });
+      expect(labels(reply)).toEqual(['bot.payment.gateway_pay_button']);
+      expect(reply.values).not.toHaveProperty('ways');
+      expect(text(reply)).not.toContain('راه پرداخت دارد');
+    });
+
+    it('breaks the exact total down, all of it in rials, and the lines add up', () => {
+      const reply = render(
+        { ...hosted, sentAmount: 2_625_000n, finalAmount: 2_634_251n },
+        {
+          customerFee: {
+            basisPoints: 500,
+            fee: money(12_500n, 'IRT'),
+            payable: money(262_500n, 'IRT'),
+          } as unknown as PaymentRecord['customerFee'],
+        },
+      );
+      expect(reply.values).toMatchObject({
+        principal: money(2_500_000n, 'IRR'),
+        fee: money(125_000n, 'IRR'),
+        providerFee: money(9_251n, 'IRR'),
+        total: money(2_634_251n, 'IRR'),
+      });
+    });
+
+    it('leaves out a fee that nobody charges', () => {
+      const reply = render(hosted);
+      expect(reply.values).toMatchObject({ providerFee: money(9_251n, 'IRR') });
+      expect(reply.values).not.toHaveProperty('fee');
+      expect(text(reply)).not.toContain('کارمزد درگاه');
+    });
+
+    it('shows the total alone when nothing is added, or when the parts do not add up', () => {
+      for (const invoice of [
+        { ...hosted, finalAmount: 2_500_000n },
+        { ...hosted, sentAmount: 2_400_000n },
+      ]) {
+        const reply = render(invoice);
+        expect(reply.values).not.toHaveProperty('principal');
+        expect(reply.values).not.toHaveProperty('providerFee');
+        expect(text(reply)).not.toContain('مبلغ خرید');
+        expect(text(reply)).toContain('مبلغ قابل پرداخت');
+      }
+    });
   });
 
   it('shows the custom Telegram bank and does not round the copied amount', () => {

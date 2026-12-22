@@ -142,9 +142,18 @@ export function TonPaysV2Status({
       )}
       {view.kind === 'HOSTED' && (stillPayable || canSendPriorHostedReceipt) && (
         <>
+          {!expired && view.webUrl !== null && view.telegramUrl !== null && (
+            <p className="muted">{t('miniapp.tonpays_one_invoice')}</p>
+          )}
           {view.webUrl !== null && (
             <Button primary onClick={() => openExternal(view.webUrl as string)}>
-              {t(expired ? 'miniapp.tonpays_open_late_web' : 'miniapp.pay_open_gateway')}
+              {t(
+                expired
+                  ? 'miniapp.tonpays_open_late_web'
+                  : view.telegramUrl === null
+                    ? 'miniapp.pay_open_gateway'
+                    : 'miniapp.tonpays_open_web',
+              )}
             </Button>
           )}
           {view.telegramUrl !== null && (

@@ -166,6 +166,11 @@ async function main(): Promise<void> {
         // or asks about is a customer who paid and was never credited, and silence is
         // exactly what a stalled lane looks like.
         ['gateway-payments', true, () => container.gatewayPaymentLoop.isFresh(at)],
+        [
+          'digital-refund-reconciliation',
+          true,
+          () => container.digitalRefundReconciliationLoop.isFresh(at),
+        ],
         // Package FX: the central exchange rate's refresh. No flag on the LOOP: a pass
         // reads the feature inside and does nothing while it is off, so a stalled lane is
         // visible whatever an operator has switched on. Its failure mode is a quote that
@@ -345,6 +350,7 @@ async function main(): Promise<void> {
   // And the external payment gateway lane (WP11A): creates provider invoices and asks the
   // provider what happened, outside every transaction, never while Telegram waits.
   container.gatewayPaymentLoop.start();
+  container.digitalRefundReconciliationLoop.start();
   // Package FX: and the exchange-rate refresh, outside every transaction, primary then
   // fallback, under a lease so two replicas do not both dial.
   container.fxRefreshLoop.start();

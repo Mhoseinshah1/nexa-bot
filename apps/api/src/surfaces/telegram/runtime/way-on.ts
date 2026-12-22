@@ -75,6 +75,7 @@ export const WAY_ON: Readonly<Partial<Record<TemplateKey, WayOn>>> = {
   // PR-2: «درخواست نمایندگی» — a status, a wait, a refusal or an acknowledgement.
   'bot.reseller_request.unavailable': 'MAIN',
   'bot.reseller_request.already_reseller': 'MAIN',
+  'bot.reseller_request.suspended': 'MAIN',
   'bot.reseller_request.cooldown': 'MAIN',
   'bot.reseller_request.submitted': 'MAIN',
   'bot.reseller_request.thread_closed': 'MAIN',

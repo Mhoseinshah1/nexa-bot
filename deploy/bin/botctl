@@ -1190,6 +1190,8 @@ cmd_status() {
   nexa_backup_verify_report
   # SFR A2: the recovery role's container limit and V8 heap (a Mirza dry run needs both).
   nexa_recovery_memory_report
+  # F-02: the roles whose limit an operator may fix, the value in force and where it came from.
+  nexa_memory_override_report
 
   printf '\nreadiness: '
   if nexa_wait_ready 5; then
@@ -1781,6 +1783,8 @@ cmd_update() {
   # An unreadable NEXA_DISABLED_ROLES is refused BEFORE anything moves: found after the
   # migration it would fail the start and the back-out alike.
   nexa_disabled_roles >/dev/null || nexa_die "NEXA_DISABLED_ROLES in ${NEXA_CONFIG_DIR}/nexa.env is not valid; edit that line by hand first ('botctl roles' refuses it too). Nothing was changed."
+  # F-02: an unusable memory override is refused here too, before anything moves.
+  nexa_check_memory_overrides || nexa_die "a memory override in ${NEXA_CONFIG_DIR}/deploy.env is not valid (see above); edit that line first. Nothing was changed."
   local target="${1:-}"
   [ -n "$target" ] || nexa_die "usage: botctl update VERSION"
   nexa_require_version "$target"
@@ -2211,6 +2215,8 @@ cmd_rollback() {
   # An unreadable NEXA_DISABLED_ROLES is refused BEFORE anything moves: found after the
   # migration it would fail the start and the back-out alike.
   nexa_disabled_roles >/dev/null || nexa_die "NEXA_DISABLED_ROLES in ${NEXA_CONFIG_DIR}/nexa.env is not valid; edit that line by hand first ('botctl roles' refuses it too). Nothing was changed."
+  # F-02: an unusable memory override is refused here too, before anything moves.
+  nexa_check_memory_overrides || nexa_die "a memory override in ${NEXA_CONFIG_DIR}/deploy.env is not valid (see above); edit that line first. Nothing was changed."
   nexa_acquire_lock 0
 
   local current previous previous_image
@@ -2442,6 +2448,8 @@ cmd_restart() {
   # An unreadable NEXA_DISABLED_ROLES is refused BEFORE anything moves: found after the
   # migration it would fail the start and the back-out alike.
   nexa_disabled_roles >/dev/null || nexa_die "NEXA_DISABLED_ROLES in ${NEXA_CONFIG_DIR}/nexa.env is not valid; edit that line by hand first ('botctl roles' refuses it too). Nothing was changed."
+  # F-02: an unusable memory override is refused here too, before anything moves.
+  nexa_check_memory_overrides || nexa_die "a memory override in ${NEXA_CONFIG_DIR}/deploy.env is not valid (see above); edit that line first. Nothing was changed."
   nexa_acquire_lock 0
   # `version` and `status` REPORT a divergence; restart is the command that
   # would act on it, by starting the image deploy.env names instead of the

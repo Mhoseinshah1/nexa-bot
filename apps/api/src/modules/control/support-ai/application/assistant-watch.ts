@@ -1,3 +1,4 @@
+import { loggableError } from '../../../../infrastructure/logging/loggable-error.js';
 import {
   SUPPORT_ASSISTANT_RUNNING_CODE,
   SUPPORT_ASSISTANT_STALL_SECONDS,
@@ -195,7 +196,10 @@ export class SupportAssistantWatchLoop {
       });
       this.progress.record(this.options.now());
     } catch (error: unknown) {
-      this.options.logger.error({ err: error }, 'support assistant watch pass failed');
+      this.options.logger.error(
+        { err: loggableError(error) },
+        'support assistant watch pass failed',
+      );
     } finally {
       this.running = false;
     }

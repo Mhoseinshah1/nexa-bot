@@ -143,7 +143,10 @@ describe('wheel setup, isolation and replay', () => {
       outcome: 'AWARD',
       award: { status: 'DELIVERED', prize: { points: 60 } },
     });
-    expect(await wheel.spinTest(tenantA, testInput, version, token)).toEqual(first);
+    expect(await wheel.spinTest(tenantA, testInput, version, token)).toEqual({
+      ...first,
+      replayed: true,
+    });
     expect(
       await wheel.spinTest(tenantA, testInput, version, ctx.container.ids.uuid()),
     ).toMatchObject({ outcome: 'AWARD' });

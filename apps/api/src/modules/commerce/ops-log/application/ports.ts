@@ -508,6 +508,11 @@ export interface OpsLogWords {
     readonly kindLabel: string;
     readonly customersLabel: string;
   };
+  /** OPS-04: why a required channel could not be checked, with the operator's next step. */
+  channelCheck: {
+    cause(cause: string): string;
+    readonly notEnforced: string;
+  };
   timeLeft(days: number | null): string;
   panelSalesStopped(stopped: boolean): string;
   downtime(minutes: number): string;

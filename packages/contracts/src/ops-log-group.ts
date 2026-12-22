@@ -129,6 +129,7 @@ export const OPS_LOG_TOPIC_ROUTES: readonly {
   // Money. Listed first, and `order.refunded_undeliverable` before the `order.` prefix
   // below: a refund is the payments log's even though its code names the order.
   { prefix: 'payments.', category: 'PAYMENTS' },
+  { prefix: 'digital_refund.', category: 'PAYMENTS' },
   { prefix: 'payment.', category: 'PAYMENTS' },
   { prefix: 'refunds.', category: 'PAYMENTS' },
   { prefix: 'refund.', category: 'PAYMENTS' },
@@ -150,6 +151,8 @@ export const OPS_LOG_TOPIC_ROUTES: readonly {
   { prefix: 'provisioning.', category: 'SERVICES' },
   { prefix: 'order.', category: 'SERVICES' },
   { prefix: 'service.', category: 'SERVICES' },
+  // A won reward is something the customer is owed, like an order.
+  { prefix: 'lucky_wheel.', category: 'SERVICES' },
   // Who may do what: refusals, lock-outs, administrator changes, spam protection.
   { prefix: 'access.', category: 'SECURITY' },
   { prefix: 'auth.', category: 'SECURITY' },

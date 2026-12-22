@@ -94,8 +94,8 @@ export interface NotificationRepository {
       readonly correlationId: string | null;
       readonly now: Date;
       /**
-       * Round 4 PR-D: hold the intent until this instant. Absent is "now". Only the storm
-       * roll-up uses it — a roll-up waits for the end of its window so that it can say how
+       * Round 4 PR-D: hold the intent until this instant. Absent is "now". The storm
+       * roll-up and a flapping condition's recovery (OPS-07) use it — a roll-up waits for the end of its window so that it can say how
        * many errors it stands for.
        */
       readonly notBefore?: Date;
@@ -124,6 +124,21 @@ export interface NotificationRepository {
     scope: ScopeContext,
     dedupeKey: string,
     customerKey: string | null,
+    tx?: unknown,
+  ): Promise<boolean>;
+
+  /**
+   * OPS-07: takes back the recovery message of this condition that is still waiting out its
+   * confirmation window, because the condition came back. False when there is none, or when
+   * the dispatcher has already claimed it: then the recovery was told and the return is news.
+   */
+  withdrawHeldRecovery(scope: ScopeContext, condition: string, tx?: unknown): Promise<boolean>;
+
+  /** OPS-07: whether an alert since `since` was sent after the last sent recovery. */
+  conditionToldSince(
+    scope: ScopeContext,
+    condition: string,
+    since: Date,
     tx?: unknown,
   ): Promise<boolean>;
 
@@ -428,9 +443,20 @@ export type OpsTopicRoute =
  * housekeeping in the dispatcher's own sense — no actor, one tenant named per call — and
  * does its own work through the ops group service, which audits what it changes.
  */
+/**
+ * Told that ONE network request of at most `timeoutMs` starts now; the answer is called when it
+ * has ended. The dispatcher's health reads it: waiting on Telegram until the request's own
+ * deadline is work, waiting past it is a stall.
+ */
+export type NetworkWaitObserver = (timeoutMs: number) => () => void;
+
 export interface OpsTopicRouter {
   /** The group's current chat and the category's thread, creating the topic if owed. */
-  resolve(tenantId: string, category: OpsLogTopicCategory): Promise<OpsTopicRoute>;
+  resolve(
+    tenantId: string,
+    category: OpsLogTopicCategory,
+    onNetworkWait?: NetworkWaitObserver,
+  ): Promise<OpsTopicRoute>;
   /**
    * Telegram said `staleTopicId` is gone. Recreates the topic ONCE for that thread id —
    * a second sender that met the same missing thread finds it already recreated — and
@@ -440,6 +466,7 @@ export interface OpsTopicRouter {
     tenantId: string,
     category: OpsLogTopicCategory,
     staleTopicId: number,
+    onNetworkWait?: NetworkWaitObserver,
   ): Promise<OpsTopicRoute>;
   /** A message reached the topic. Best-effort bookkeeping for the status panel. */
   delivered(
@@ -506,7 +533,7 @@ export interface NotificationTransport {
   send(
     message: OutboundMessage,
     /** Observe one network request, excluding token lookup, rendering and database work. */
-    onNetworkWait?: (timeoutMs: number) => () => void,
+    onNetworkWait?: NetworkWaitObserver,
   ): Promise<TransportResult>;
 }
 

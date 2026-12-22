@@ -1,5 +1,6 @@
 import {
   CONTROL_ERROR_CODES,
+  LUCKY_WHEEL_ANIMATION_MS_DEFAULT,
   PLATFORM_ERROR_CODES,
   errors,
   publishLuckyWheelRequestSchema,
@@ -36,6 +37,7 @@ export const DEFAULT_WHEEL: WheelConfigRecord = {
   published: [],
   publishedVersion: null,
   publishedPlans: {},
+  animationMs: LUCKY_WHEEL_ANIMATION_MS_DEFAULT,
 };
 
 function project(row: WheelConfigRecord): LuckyWheelConfig {
@@ -61,13 +63,14 @@ export class LuckyWheelAdminService {
   }
 
   update(scope: TenantContext, actor: ActorContext, input: unknown) {
-    const { idempotencyKey, version, ...draft } = updateLuckyWheelRequestSchema.parse(input);
+    const { idempotencyKey, version, animationMs, ...draft } =
+      updateLuckyWheelRequestSchema.parse(input);
     return this.mutate(
       scope,
       actor,
       version,
       idempotencyKey,
-      hashRequest({ version, ...draft }),
+      hashRequest({ version, ...draft, ...(animationMs === undefined ? {} : { animationMs }) }),
       false,
       async (before, tx) => {
         if (draft.enabled && before.publishedVersion === null) {
@@ -77,7 +80,12 @@ export class LuckyWheelAdminService {
           );
         }
         if (draft.enabled) await this.checkWalletCurrency(scope, before.published, tx);
-        return { ...before, ...draft, version: before.version + 1 };
+        return {
+          ...before,
+          ...draft,
+          animationMs: animationMs ?? before.animationMs,
+          version: before.version + 1,
+        };
       },
     );
   }

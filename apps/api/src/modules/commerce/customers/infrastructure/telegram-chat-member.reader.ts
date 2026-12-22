@@ -1,10 +1,33 @@
 import type { BotInstanceId, ScopeContext, TenantContext } from '@nexa/contracts';
 import { telegramGetChatMember } from '../../../../infrastructure/telegram/send-message.js';
 import {
+  membershipFailureCauseOf,
   membershipOf,
   type ChannelMembershipAnswer,
   type ChatMemberReader,
+  type MembershipFailureCause,
 } from '../application/channel-membership.service.js';
+
+/**
+ * OPS-04: a 400 is one code for unrelated faults, told apart only by Telegram's own words. The
+ * words choose a closed cause and go no further: they are never logged or stored.
+ */
+function causeOf(code: string, description: string): MembershipFailureCause {
+  if (code === 'telegram.rejected.400') {
+    if (/chat not found|CHANNEL_INVALID|USERNAME_(?:NOT_OCCUPIED|INVALID)/iu.test(description)) {
+      return 'CHAT_NOT_FOUND';
+    }
+    if (/member list is inaccessible|CHAT_ADMIN_REQUIRED|CHANNEL_PRIVATE/iu.test(description)) {
+      return 'BOT_NOT_ADMIN';
+    }
+    if (
+      /user not found|member not found|PARTICIPANT_ID_INVALID|USER_ID_INVALID/iu.test(description)
+    ) {
+      return 'CUSTOMER_UNRESOLVED';
+    }
+  }
+  return membershipFailureCauseOf(code);
+}
 
 /** The one thing this adapter needs from the bot rows: the token of an ACTIVE bot. */
 export interface BotTokenSource {
@@ -56,6 +79,7 @@ export class TelegramChatMemberReader implements ChatMemberReader {
       return {
         kind: 'UNKNOWN',
         code: outcome.errorCode,
+        cause: causeOf(outcome.errorCode, outcome.errorMessage),
         ...(observation === undefined ? {} : { observation: { ...observation } }),
       };
     }

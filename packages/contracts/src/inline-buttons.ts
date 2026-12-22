@@ -116,6 +116,7 @@ const INLINE_BUTTON_SUGGESTED_STYLES: Readonly<
   'payment.sent': 'success',
   'payment.gateway_pay': 'success',
   'payment.nowpayments_open': 'success',
+  'payment.tonpays_web_open': 'success',
   'payment.tonpays_bot_open': 'success',
   'payment.centralpay_open': 'success',
   'service.renew_option': 'success',
@@ -142,6 +143,8 @@ const INLINE_BUTTON_SUGGESTED_STYLES: Readonly<
   'tickets.new': 'primary',
   'channels.check': 'primary',
   'wheel.spin': 'primary',
+  'wheel.show_result': 'primary',
+  'wheel.confirm': 'success',
 };
 
 /**
@@ -222,6 +225,7 @@ export const INLINE_BUTTONS = [
   // style are the operator's to set without touching the generic gateway button.
   button('payment.nowpayments_open', 'PAYMENT', 'bot.payment.nowpayments_pay_button', 'URL'),
   // TonPays (website route) with «لینک پرداخت» set to its Telegram bot: its own label.
+  button('payment.tonpays_web_open', 'PAYMENT', 'bot.payment.tonpays_web_pay_button', 'URL'),
   button('payment.tonpays_bot_open', 'PAYMENT', 'bot.payment.tonpays_bot_pay_button', 'URL'),
   // CentralPay's «💳 پرداخت با CentralPay» link (spec §17), isolated the same way.
   button('payment.centralpay_open', 'PAYMENT', 'bot.payment.centralpay_pay_button', 'URL'),
@@ -351,6 +355,7 @@ export const INLINE_BUTTONS = [
   // PR-4: an ACTIVE reseller's «ورود به پنل وب» and the link message's URL button.
   button('reseller_web.open', 'SUPPORT', 'bot.reseller_web.open_button'),
   button('reseller_web.link', 'SUPPORT', 'bot.reseller_web.link_button', 'URL'),
+  button('reseller_web.renew', 'SUPPORT', 'bot.reseller_web.renew_button'),
   // PR-2, «درخواست نمایندگی»: the edit-in-place steps and the applicant's «پاسخ».
   button('reseller_request.start', 'SUPPORT', 'bot.reseller_request.button_start'),
   button('reseller_request.skip', 'SUPPORT', 'bot.reseller_request.button_skip'),
@@ -403,6 +408,11 @@ export const INLINE_BUTTONS = [
   button('wheel.back', 'LUCKY_WHEEL', 'bot.wheel.back_button'),
   button('wheel.next', 'LUCKY_WHEEL', 'bot.wheel.next_button'),
   button('wheel.previous', 'LUCKY_WHEEL', 'bot.wheel.previous_button'),
+  button('wheel.show_result', 'LUCKY_WHEEL', 'bot.wheel.show_result_button'),
+  button('wheel.spins', 'LUCKY_WHEEL', 'bot.wheel.spins_button'),
+  button('wheel.later', 'LUCKY_WHEEL', 'bot.wheel.later_button'),
+  button('wheel.confirm', 'LUCKY_WHEEL', 'bot.wheel.confirm_button'),
+  button('wheel.other_service', 'LUCKY_WHEEL', 'bot.wheel.other_service_button'),
   button('wheel.award', 'LUCKY_WHEEL', null),
   button('wheel.service', 'LUCKY_WHEEL', null),
 ] as const satisfies readonly InlineButtonDefinition[];

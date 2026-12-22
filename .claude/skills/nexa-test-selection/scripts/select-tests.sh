@@ -17,6 +17,8 @@
 # PR is marked ready and before any release.
 set -euo pipefail
 
+COLLAPSE="${SELECT_TESTS_COLLAPSE:-60}" # unit or web files; beyond this, name the project
+
 base="origin/main"
 files=()
 while [[ $# -gt 0 ]]; do
@@ -52,6 +54,7 @@ if [[ ${#files[@]} -eq 0 ]]; then
   exit 0
 fi
 
+untested=()
 declare -A unit=() web=() integ=() checks=() whole=()
 grep_tests() { # $1 = fixed string, $2 = dir
   if command -v rg >/dev/null 2>&1; then
@@ -95,13 +98,15 @@ for f in "${files[@]}"; do
         apps/api/src/infrastructure/persistence/schema/*) stems+=(apps/api/src/infrastructure/persistence/schema) ;;
         apps/web/src/i18n/web.fa/*) stems+=(apps/web/src/i18n/web.fa) ;;
       esac
+      direct=0
       for stem in "${stems[@]}"; do
         for d in tests/unit tests/web tests/integration; do
-          while IFS= read -r t; do [[ -n "$t" ]] && add_test "$t"; done \
+          while IFS= read -r t; do [[ -n "$t" ]] && { add_test "$t"; direct=1; }; done \
             < <(grep_tests "$stem'" "$d"; grep_tests "$stem\"" "$d"
                 grep_tests "$stem.js'" "$d"; grep_tests "$stem.js\"" "$d")
         done
       done
+      [[ "$direct" == 1 || "$f" == packages/* || "$f" == *.d.ts ]] || untested+=("$f")
       ;;
   esac
 
@@ -160,15 +165,28 @@ if [[ -n "${whole[integration]:-}" ]]; then
   echo "# a shared integration helper changed: the whole integration project (needs postgres+redis)"
   echo "pnpm test:integration"
 fi
-if [[ ${#unit[@]} -gt 0 ]]; then
+# A long file list is mostly the project already, and printing it costs more context than it
+# saves time: name the project. This only ever widens what runs. Integration is never
+# widened here, because the full suite belongs to CI.
+if [[ ${#unit[@]} -gt $COLLAPSE ]]; then
+  echo "pnpm test   # ${#unit[@]} unit files selected: run the project"
+elif [[ ${#unit[@]} -gt 0 ]]; then
   echo "pnpm exec vitest run --project unit$(keys_line unit)"
 fi
-if [[ ${#web[@]} -gt 0 ]]; then
+if [[ ${#web[@]} -gt $COLLAPSE ]]; then
+  echo "pnpm test:web   # ${#web[@]} web files selected: run the project"
+elif [[ ${#web[@]} -gt 0 ]]; then
   echo "pnpm exec vitest run --project web$(keys_line web)"
 fi
 if [[ ${#integ[@]} -gt 0 ]]; then
   echo "# integration needs postgres+redis (bash scripts/dev-services.sh); one suite at a time per database"
   echo "pnpm exec vitest run --project integration$(keys_line integ)"
+fi
+# An empty selection must not read as "covered": say which files no test names.
+if [[ ${#untested[@]} -gt 0 ]]; then
+  echo "# no test imports these directly (${#untested[@]}); green unit tests say nothing about them:"
+  printf '%s\n' "${untested[@]}" | sed -n '1,8{s/^/#   /;p;}'
+  if [[ ${#untested[@]} -gt 8 ]]; then echo "#   ... $((${#untested[@]} - 8)) more"; fi
 fi
 [[ -n "${checks[money]:-}" ]]     && echo "# money: keep every refund/ledger/settlement suite above; never narrow them"
 [[ -n "${checks[migration]:-}" ]] && echo "pnpm db:check   # migration drift; see the nexa-migrations skill"

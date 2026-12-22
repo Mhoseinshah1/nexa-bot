@@ -121,9 +121,11 @@ export function DashboardPage({
   permissions,
   route = NO_ROUTE,
   superAdmin = false,
+  digitalSections,
 }: {
   permissions: readonly PermissionKey[];
   route?: Route;
+  digitalSections?: ReactNode;
   /** The owner holding `reports.view`: the business figures are drawn as well. */
   superAdmin?: boolean;
 }) {
@@ -263,6 +265,7 @@ export function DashboardPage({
        * business. Drawn for whoever holds a permission one of its rows is counted under.
        */}
       <AttentionQueueCard permissions={permissions} />
+      {digitalSections}
 
       {periodEmpty ? (
         /*

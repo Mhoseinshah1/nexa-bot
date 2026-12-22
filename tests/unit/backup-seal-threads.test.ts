@@ -11,6 +11,8 @@ import {
 } from '../../apps/api/src/modules/platform/backup/infrastructure/cgroup-limits';
 import {
   chooseSevenZipLevel,
+  DEFAULT_SEVEN_ZIP_HEADROOM_MB,
+  DEFAULT_SEVEN_ZIP_MEMORY_MB,
   estimateSevenZipPeakMb,
   SEVEN_ZIP_ROWS,
   type SevenZipMemoryPolicy,
@@ -82,6 +84,33 @@ describe('the memory the container may still use', () => {
     // At this limit the old calculation credited 252 MiB. Only 104 MiB is
     // available after reserving the pages that still need I/O.
     expect(await readCgroupAvailableMb(sample)).toBe(104);
+  });
+
+  it('OPS-01: the previous archive on the ACTIVE list does not refuse the next compression', async () => {
+    // The shape a capped cgroup showed right after the dump was written
+    // (evidence/cgroup-repro.txt, backup 3): 814 of 819 MiB charged, 384 of it file cache.
+    const sample = files({
+      '/sys/fs/cgroup/memory.max': String(819 * MIB),
+      '/sys/fs/cgroup/memory.current': String(814 * MIB),
+      '/sys/fs/cgroup/memory.stat': [
+        `inactive_file ${279 * MIB}`,
+        `active_file ${105 * MIB}`,
+        `file_mapped ${20 * MIB}`,
+      ].join('\n'),
+    });
+    const defaults = {
+      budgetMb: DEFAULT_SEVEN_ZIP_MEMORY_MB,
+      headroomMb: DEFAULT_SEVEN_ZIP_HEADROOM_MB,
+    };
+    const availableMb = await readCgroupAvailableMb(sample);
+    expect(availableMb).toBe(5 + 279 + 105 - 20);
+    expect((await chooseSevenZipLevel(policy({ available: availableMb, ...defaults }))).kind).toBe(
+      'LEVEL',
+    );
+    // Crediting the inactive list alone left 284: below what the lightest plan needs.
+    expect((await chooseSevenZipLevel(policy({ available: 284, ...defaults }))).kind).toBe(
+      'REFUSED',
+    );
   });
 
   it('uses hierarchical file counters on cgroup v1 and clamps the clean credit at zero', async () => {

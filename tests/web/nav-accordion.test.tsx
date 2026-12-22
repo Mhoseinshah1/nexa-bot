@@ -65,6 +65,29 @@ const BEFORE: readonly [
     false,
   ],
   [
+    'digital-orders',
+    '/virtual-services/orders',
+    'web.nav_digital_orders',
+    'orders',
+    'digital.orders.view',
+    false,
+  ],
+  [
+    'digital-overview',
+    '/virtual-services/overview',
+    'web.digital_overview',
+    'dashboard',
+    [
+      'digital.catalog.view',
+      'digital.inventory.view',
+      'digital.orders.view',
+      'digital.payments.view',
+      'digital.receipts.view',
+      'digital.payment_settings.view',
+    ],
+    false,
+  ],
+  [
     'digital-payment-receipts',
     '/virtual-services/payment-receipts',
     'web.digital_receipts',
@@ -120,7 +143,14 @@ const BEFORE: readonly [
     'support_knowledge.view',
     false,
   ],
-  ['lucky-wheel', '/lucky-wheel', 'web.nav_lucky_wheel', 'gift', 'settings.view', false],
+  [
+    'lucky-wheel',
+    '/lucky-wheel',
+    'web.nav_lucky_wheel',
+    'gift',
+    ['settings.view', 'services.view'],
+    false,
+  ],
   [
     'ops-group',
     '/ops-group',
@@ -298,10 +328,12 @@ const GROUPS: readonly [string, readonly string[]][] = [
   [
     'web.navgroup_virtual_services',
     [
+      'digital-overview',
       'virtual-services-categories',
       'virtual-services-products',
       'virtual-services-forms',
       'digital-inventory',
+      'digital-orders',
       'digital-payment-settings',
       'digital-payments',
       'digital-payment-receipts',
@@ -615,6 +647,11 @@ describe('permissions in the accordion', () => {
       LABELS['web.navgroup_infra'],
       LABELS['web.navgroup_system'],
     ]);
+  });
+
+  it('shows the wheel attention destination to a service operator', () => {
+    sidebar('/lucky-wheel', ['services.view'], []);
+    expect(drawnHrefs()).toContain('/lucky-wheel');
   });
 
   it('keeps the reports entry owner-only', () => {

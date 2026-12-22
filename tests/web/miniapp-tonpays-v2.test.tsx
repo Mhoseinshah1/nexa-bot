@@ -112,8 +112,9 @@ describe('TonPays V2 payment status in the Mini App', () => {
       webUrl: WEB,
       telegramUrl: TELEGRAM,
     });
-    fireEvent.click(await screen.findByRole('button', { name: fa('miniapp.pay_open_gateway') }));
+    fireEvent.click(await screen.findByRole('button', { name: fa('miniapp.tonpays_open_web') }));
     fireEvent.click(screen.getByRole('button', { name: fa('miniapp.tonpays_open_telegram') }));
+    expect(screen.getByText(fa('miniapp.tonpays_one_invoice'))).toBeTruthy();
     expect(openLink).toHaveBeenCalledWith(WEB);
     expect(openTelegramLink).toHaveBeenCalledWith(TELEGRAM);
     expect(posts).toEqual([]);

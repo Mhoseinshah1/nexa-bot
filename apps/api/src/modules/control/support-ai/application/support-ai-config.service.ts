@@ -1,5 +1,5 @@
 import {
-  SUPPORT_AI_CREDENTIAL_ACCEPTED_CODE,
+  SUPPORT_AI_CREDENTIAL_CHANGED_CODE,
   SUPPORT_AI_CREDENTIAL_REJECTED_CODE,
   SUPPORT_AI_PROVIDERS,
   supportAiBreakerState,
@@ -479,7 +479,7 @@ export class SupportAiConfigService {
           tx,
         );
         // A replaced key is a new question: whatever rejection the old one had is closed.
-        if (written.wasRejected) await this.closeRejection(scope, provider, tx);
+        if (written.wasRejected) await this.closeRejection(scope, provider, 'KEY_REPLACED', tx);
         await this.deps.audit.record(
           scope,
           actor,
@@ -542,7 +542,7 @@ export class SupportAiConfigService {
       async (tx) => {
         await this.assertScopeActive(scope, tx);
         const removed = await this.deps.credentials.remove(scope, provider, tx);
-        if (removed.wasRejected) await this.closeRejection(scope, provider, tx);
+        if (removed.wasRejected) await this.closeRejection(scope, provider, 'KEY_REMOVED', tx);
         if (removed.removed) {
           await this.deps.audit.record(
             scope,
@@ -934,17 +934,22 @@ export class SupportAiConfigService {
   private async closeRejection(
     scope: ScopeContext,
     provider: SupportAiProvider,
+    reason: 'KEY_REPLACED' | 'KEY_REMOVED',
     tx: unknown,
   ): Promise<void> {
     await this.deps.opsLog.record(
       scope,
       {
-        code: SUPPORT_AI_CREDENTIAL_ACCEPTED_CODE,
+        // Never `credential_accepted`: the provider has said nothing about the new key (OPS-05).
+        code: SUPPORT_AI_CREDENTIAL_CHANGED_CODE,
         severity: 'INFO',
-        message: 'An AI provider key that had been rejected was replaced or removed.',
+        message:
+          reason === 'KEY_REPLACED'
+            ? 'The rejected AI provider key was replaced. The new key is not verified until the provider answers with it; run the connection test.'
+            : 'The rejected AI provider key was removed. This provider has no key now.',
         recoversCode: SUPPORT_AI_CREDENTIAL_REJECTED_CODE,
         recoversDedupeKey: credentialRejectedDedupeKey(provider),
-        context: { provider },
+        context: { provider, reason },
       },
       tx,
     );

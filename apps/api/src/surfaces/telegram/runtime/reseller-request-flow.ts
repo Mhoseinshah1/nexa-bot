@@ -8,7 +8,7 @@ import {
   type ResellerRequestStepAction,
   type TenantContext,
 } from '@nexa/contracts';
-import { openButton } from './reseller-web-flow.js';
+import { panelHome } from './reseller-web-flow.js';
 import type { CustomerRecord } from '../../../modules/commerce/customers/application/ports.js';
 import type { CustomerCaptureRecord } from '../../../modules/commerce/customers/application/customer-capture-ports.js';
 import type { InboundReceiptFile } from '../../../modules/commerce/payments/application/receipt-ports.js';
@@ -56,7 +56,10 @@ const asNewMessage = (reply: PendingReply): PendingReply => ({
 const stepData = (action: ResellerRequestStepAction, draftId: string): string =>
   `${RESELLER_REQUEST_CALLBACKS.step}${action}:${draftId}`;
 
-/** The main-menu button: what the customer meets, or a fresh application at its intro. */
+/**
+ * The main-menu button: an active reseller's panel page, where an application stands, or a fresh
+ * application at its intro.
+ */
 export async function menuEntry(
   rt: BotRuntime,
   scope: TenantContext,
@@ -65,10 +68,10 @@ export async function menuEntry(
   input: Input,
 ): Promise<PendingReply> {
   const service = rt.deps.resellerRequests;
-  if (service === undefined) return unavailable();
   try {
-    const buttons = await openButton(rt, scope, customer);
-    if (buttons.length > 0) return { ...entryReply({ kind: 'ALREADY_RESELLER' }), buttons };
+    const home = await panelHome(rt, scope, customer);
+    if (home !== null) return home;
+    if (service === undefined) return unavailable();
     const outcome = await service.enter(scope, actor, {
       customerId: customer.id,
       botInstanceId: input.botInstanceId,
@@ -85,8 +88,9 @@ function entryReply(outcome: EntryOutcome): PendingReply {
     case 'UNAVAILABLE':
       return unavailable();
     case 'ALREADY_RESELLER':
+      // An active one was answered with the panel page: what is left has lost its standing.
       return {
-        key: 'bot.reseller_request.already_reseller',
+        key: 'bot.reseller_request.suspended',
         values: {},
         buttons: [],
         orderId: null,

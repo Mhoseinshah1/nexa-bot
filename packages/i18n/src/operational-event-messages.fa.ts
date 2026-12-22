@@ -63,6 +63,9 @@ export const OPERATIONAL_EVENT_MESSAGES_FA: Readonly<Record<string, string>> = {
   'payments.gateway_request_unknown':
     'پاسخ درگاه به درخواست لغو یا بازگشت وجه مشتری گم شد؛ دوباره ارسال نمی‌شود.',
   'payments.gateway_review_reconciled': 'اپراتور پرداخت درگاهی با نتیجهٔ نامعلوم را تطبیق داد.',
+  'digital_refund.review_required':
+    'نتیجهٔ بازپرداخت سفارش دیجیتال هنوز مشخص نیست و نیاز به بررسی دارد.',
+  'digital_refund.review_resolved': 'نتیجهٔ بازپرداخت سفارش دیجیتال با شاهد معتبر مشخص شد.',
   'payments.gateway_review_unresolved':
     'بررسی درگاه به نتیجهٔ قطعی نرسید؛ چیزی تسویه نشد و بررسی دستی لازم است.',
   'payments.gateway_row_failing':
@@ -95,6 +98,9 @@ export const OPERATIONAL_EVENT_MESSAGES_FA: Readonly<Record<string, string>> = {
   'panel.probe.ok': 'آزمایش اتصال پنل‌ها دوباره پذیرفته می‌شود.',
   'provisioning.delivered':
     'سرویس روی پنل ساخته شد یا پس از نتیجهٔ نامعلوم روی پنل پیدا و پذیرفته شد.',
+  'lucky_wheel.award_needs_attention':
+    'مشتری جایزه‌ای برده است که خودکار تحویل داده نشد. آن را در صفحهٔ گردونه شانس، بخش «جوایز نیازمند پیگیری» بررسی کنید.',
+  'lucky_wheel.award_settled': 'جایزه تحویل شد یا یک مدیر پیگیری آن را بست.',
   'provisioning.stalled':
     'ساخت یا تغییر سرویس پرداخت‌شده روی پنل انجام نشد یا نتیجهٔ آن معلوم نیست.',
   'provisioning.usage_sync_failed':
@@ -138,6 +144,8 @@ export const OPERATIONAL_EVENT_MESSAGES_FA: Readonly<Record<string, string>> = {
   'support.ai_provider.available': 'یک ارائه‌دهندهٔ هوش مصنوعی پیکربندی‌شده دوباره پاسخ داد.',
   'support.ai_provider.credential_accepted':
     'یک ارائه‌دهندهٔ هوش مصنوعی کلید خود را دوباره پذیرفت.',
+  'support.ai_provider.credential_changed':
+    'کلید ردشده کنار گذاشته شد؛ کلید تازه هنوز آزموده نشده است. «آزمون اتصال» را بزنید.',
   'support.ai_provider.credential_rejected': 'یک ارائه‌دهندهٔ هوش مصنوعی کلید را نپذیرفت.',
   'support.ai_provider.unavailable':
     'هیچ ارائه‌دهندهٔ هوش مصنوعی پاسخ نداد؛ گفتگوهای پشتیبانی تا برگشت به اپراتور سپرده می‌شوند.',

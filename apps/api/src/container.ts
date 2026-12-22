@@ -1,4 +1,5 @@
 import { randomInt } from 'node:crypto';
+import { LuckyWheelAttentionService } from './modules/commerce/lucky-wheel/application/lucky-wheel-attention.service.js';
 import { LuckyWheelAdminService } from './modules/commerce/lucky-wheel/application/lucky-wheel-admin.service.js';
 import { LuckyWheelCurrencyGuard } from './modules/commerce/lucky-wheel/application/lucky-wheel-currency.guard.js';
 import { LuckyWheelService } from './modules/commerce/lucky-wheel/application/lucky-wheel.service.js';
@@ -28,6 +29,9 @@ import { DrizzleDirectMessageRepository } from './modules/commerce/direct-messag
 import { fileURLToPath } from 'node:url';
 import {
   BROADCAST_RETRY_FLOOR_MS,
+  DIGITAL_REFUND_REVIEW_REQUIRED_CODE,
+  DIGITAL_REFUND_REVIEW_RESOLVED_CODE,
+  refundIdSchema,
   SUPPORT_AI_SCREENSHOT_TRANSFER_CONSENT_KEY,
   type ConnectionFileCaptionMode,
   type ConnectionFileCaptionPlacement,
@@ -444,6 +448,8 @@ import { PNG_CAPTCHA_IMAGE_RENDERER } from './modules/commerce/customers/infrast
 import { DrizzleStartCaptchaRepository } from './modules/commerce/customers/infrastructure/drizzle-start-captcha.repository.js';
 import { DrizzleReferralSignupGiftRepository } from './modules/commerce/referrals/infrastructure/drizzle-referral-signup-gift.repository.js';
 import { TenantReferralDayCalendar } from './modules/commerce/referrals/infrastructure/tenant-referral-day.calendar.js';
+import { DigitalAdminOrdersService } from './modules/commerce/digital-orders/application/digital-admin-orders.service.js';
+import { DrizzleDigitalAdminOrdersRepository } from './modules/commerce/digital-orders/infrastructure/drizzle-digital-admin-orders.repository.js';
 import { DigitalInventoryService } from './modules/commerce/digital-inventory/application/digital-inventory.service.js';
 import { DrizzleDigitalInventory } from './modules/commerce/digital-inventory/infrastructure/drizzle-digital-inventory.js';
 import { GiftCardAdminService } from './modules/commerce/gift-cards/application/gift-card-admin.service.js';
@@ -641,6 +647,7 @@ import { DrizzleDigitalOrderStock } from './modules/commerce/digital-order-stock
 import { DigitalFulfillmentService } from './modules/commerce/digital-fulfillment/application/digital-fulfillment.service.js';
 import { DrizzleDigitalFulfillmentRepository } from './modules/commerce/digital-fulfillment/infrastructure/drizzle-digital-fulfillment.repository.js';
 import { DigitalOrderCancellationService } from './modules/commerce/payments/application/digital-order-cancellation.service.js';
+import { DigitalCheckoutReviewService } from './modules/commerce/payments/application/digital-checkout-review.service.js';
 import { DigitalStarsLifecycle } from './modules/commerce/payments/application/digital-stars-lifecycle.js';
 import { DrizzleDigitalStarsRepository } from './modules/commerce/payments/infrastructure/drizzle-digital-stars.repository.js';
 import { evaluateDigitalRoute } from './modules/commerce/payments/domain/digital-payment-routes.js';
@@ -759,6 +766,22 @@ import {
 import { DrizzleAdminAmountCaptureRepository } from './modules/commerce/payments/infrastructure/drizzle-admin-amount-capture.repository.js';
 import { DrizzleReceiptCreditRepository } from './modules/commerce/payments/infrastructure/drizzle-receipt-credit.repository.js';
 import { DrizzleRefundRepository } from './modules/commerce/payments/infrastructure/drizzle-refund.repository.js';
+import { DigitalRefundAttemptExecution } from './modules/commerce/payments/application/digital-refund-attempt.js';
+import { DigitalRefundOperatorService } from './modules/commerce/payments/application/digital-refund-operator.service.js';
+import { ManualStagingService } from './modules/commerce/digital-fulfillment/application/manual-staging.service.js';
+import { DrizzleManualStagingRepository } from './modules/commerce/digital-fulfillment/infrastructure/drizzle-manual-staging.repository.js';
+import {
+  DIGITAL_REFUND_RECONCILIATION_INTERVAL_MS,
+  DIGITAL_REFUND_RECONCILIATION_JOB,
+  DigitalRefundReconciliationLoop,
+} from './modules/commerce/payments/application/digital-refund-reconciliation-loop.js';
+import { DrizzleDigitalRefundAttemptStore } from './modules/commerce/payments/infrastructure/drizzle-digital-refund-attempt.store.js';
+import { DrizzleDigitalRefundStatusReader } from './modules/commerce/payments/infrastructure/drizzle-digital-refund-status.reader.js';
+import { TelegramDigitalStarsRefundTransport } from './modules/commerce/payments/infrastructure/telegram-digital-stars-refund.transport.js';
+import {
+  assertSessionStillLive,
+  recordMutationDenial,
+} from './modules/platform/access/application/authorized-mutation.js';
 import { SalesCurrencyChangeGuard } from './modules/commerce/payments/application/sales-currency-change.guard.js';
 import { PaymentExpiryService } from './modules/commerce/payments/application/payment-expiry.service.js';
 import {
@@ -1445,6 +1468,9 @@ export interface Container {
   /** TonPays Telegram: the customer's card-change and receipt commands (database writes). */
   readonly gatewayReceiptCaptures: GatewayReceiptCaptureService;
   readonly gatewayPaymentLoop: GatewayPaymentLoop;
+  readonly digitalRefundOperator: DigitalRefundOperatorService;
+  readonly manualStaging: ManualStagingService;
+  readonly digitalRefundReconciliationLoop: DigitalRefundReconciliationLoop;
   /** Package FX: the central exchange rate, and the worker's lane that keeps it fresh. */
   readonly fx: FxService;
   readonly fxRefreshLoop: FxRefreshLoop;
@@ -1719,6 +1745,7 @@ export interface Container {
   /** R10 D4: gift cards — the operator's batches and the customer's redemption. */
   readonly giftCards: GiftCardAdminService;
   readonly digitalInventory: DigitalInventoryService;
+  readonly digitalAdminOrders: DigitalAdminOrdersService;
   readonly giftCardRedemption: GiftCardRedemptionService;
   readonly giftCardSweepLoop: GiftCardSweepLoop;
   readonly tenantMedia: TenantMediaService;
@@ -1801,6 +1828,7 @@ export interface Container {
   readonly botMenu: BotMenuService;
   readonly luckyWheel: LuckyWheelService;
   readonly luckyWheelAdmin: LuckyWheelAdminService;
+  readonly luckyWheelAttention: LuckyWheelAttentionService;
   /**
    * Round T: the button builder — the draft, the publish that rewrites `bot.main_menu` as
    * its compatibility projection, and the append-only revisions.
@@ -1830,6 +1858,7 @@ export interface Container {
   readonly digitalPayments: DigitalPaymentsService;
   readonly digitalOrderConfirm: DigitalOrderConfirmService;
   readonly digitalOrderCancellation: DigitalOrderCancellationService;
+  readonly digitalCheckoutReview: DigitalCheckoutReviewService;
   readonly tetraPay: TetraPayService;
   /**
    * Money going back (Phase 5E).
@@ -4523,10 +4552,27 @@ export function createContainer(
     ids,
     clock,
     uow,
+    guard,
+    sessions,
+    scopeActivity: tenants,
+    opsLog: opsLogWriter,
     enabled: digitalCheckoutEnabled,
-    eligible: async (scope, channel, facts, tx) =>
-      (await eligibleDigitalStarsSettings(scope, channel, facts, tx, { issuedAttempt: true })) !==
-      null,
+    eligible: async (scope, channel, facts, tx, issuedAttempt) => {
+      const settings = await eligibleDigitalStarsSettings(scope, channel, facts, tx, {
+        issuedAttempt,
+      });
+      if (settings === null) return false;
+      return (
+        issuedAttempt ||
+        settings.rolloutAudience !== 'AUTHORIZED_ADMINS' ||
+        (await isAuthorizedGatewayPilotAdmin(
+          scope,
+          facts.customerId,
+          DIGITAL_PAYMENT_SETTINGS_EDIT_PERMISSION,
+          tx,
+        ))
+      );
+    },
   });
   const digitalOrderConfirm = new DigitalOrderConfirmService({
     repository: new DrizzleDigitalOrderConfirmRepository(),
@@ -4570,6 +4616,17 @@ export function createContainer(
     openAttempt: (scope, order, tx) => digitalStars.open(scope, order, tx),
   });
 
+  const digitalCheckoutReview = new DigitalCheckoutReviewService({
+    stars: digitalStars,
+    idempotency,
+    uow,
+    guard,
+    audit,
+    opsLog: opsLogWriter,
+    sessions,
+    clock,
+    scopeActivity: tenants,
+  });
   const digitalOrderCancellation = new DigitalOrderCancellationService({
     stars: digitalStars,
     idempotency,
@@ -4632,6 +4689,206 @@ export function createContainer(
    * same answer.
    */
   const refundRepository = new DrizzleRefundRepository(database.db);
+  const digitalRefundStore = new DrizzleDigitalRefundAttemptStore();
+  const refundReviewKey = (refundId: string) =>
+    `${DIGITAL_REFUND_REVIEW_REQUIRED_CODE}:${refundId}`;
+  const digitalRefundExecution = new DigitalRefundAttemptExecution({
+    uow,
+    store: digitalRefundStore,
+    transport: new TelegramDigitalStarsRefundTransport(
+      {
+        tokenForBotInstance: (scope, botInstanceId) =>
+          botInstances.tokenForBotInstance(scope, botInstanceId as BotInstanceId),
+      },
+      clock,
+      config.TELEGRAM_API_BASE_URL,
+      config.NOTIFICATION_SEND_TIMEOUT_MS,
+    ),
+    clock,
+    scopeActivity: tenants,
+    authorize: async (scope, actor, permission, tx) => {
+      if (actor.type === 'WEB_ADMIN') {
+        await assertSessionStillLive({ sessions, clock }, scope, actor, tx);
+      } else if (actor.type !== 'SYSTEM_JOB') {
+        return false;
+      }
+      await guard.check(scope, actor, permission, tx);
+      return true;
+    },
+    onCompleted: async (scope, actor, attempt, evidence, at, tx) => {
+      const refund = await refundRepository.findById(
+        scope,
+        refundIdSchema.parse(attempt.refundId),
+        tx,
+      );
+      if (refund === null || refund.orderId === null || refund.state !== 'COMPLETED') {
+        throw new Error('Locked digital refund was not completed.');
+      }
+      await audit.record(
+        scope,
+        actor,
+        {
+          action: 'digital_refund.complete',
+          entityType: 'Refund',
+          entityId: refund.id,
+          before: { refundState: 'AWAITING_EXTERNAL' },
+          after: { refundState: 'COMPLETED', attemptNumber: attempt.n, evidence },
+          result: 'SUCCESS',
+        },
+        tx,
+      );
+      await customerNotifier.notifyThrough(
+        scope,
+        refund.customerId,
+        attempt.charge.botInstanceId as BotInstanceId,
+        'DIGITAL_STARS_REFUND_COMPLETED',
+        refund.id,
+        at,
+        tx,
+      );
+      await outbox.write(tx, actor, {
+        eventType: 'RefundCompleted',
+        aggregateType: 'Payment',
+        aggregateId: refund.paymentId,
+        payload: {
+          refundId: refund.id,
+          paymentId: refund.paymentId,
+          orderId: refund.orderId,
+          customerId: refund.customerId,
+          channel: refund.channel,
+          amountMinor: refund.amount.amountMinor.toString(),
+          currency: refund.amount.currency,
+        },
+      });
+      if (attempt.escalatedAt !== null) {
+        await opsLogWriter.record(
+          scope,
+          {
+            code: DIGITAL_REFUND_REVIEW_RESOLVED_CODE,
+            severity: 'INFO',
+            message: 'نتیجهٔ بازپرداخت سفارش دیجیتال با شاهد معتبر مشخص شد.',
+            recoversCode: DIGITAL_REFUND_REVIEW_REQUIRED_CODE,
+            recoversDedupeKey: refundReviewKey(refund.id),
+            correlationId: actor.correlationId,
+          },
+          tx,
+        );
+      }
+    },
+    onEscalated: async (scope, actor, attempt, _at, tx) => {
+      await audit.record(
+        scope,
+        actor,
+        {
+          action: 'digital_refund.review',
+          entityType: 'Refund',
+          entityId: attempt.refundId,
+          before: null,
+          after: { status: 'UNKNOWN', attemptNumber: attempt.n },
+          result: 'SUCCESS',
+        },
+        tx,
+      );
+      await opsLogWriter.record(
+        scope,
+        {
+          code: DIGITAL_REFUND_REVIEW_REQUIRED_CODE,
+          severity: 'WARN',
+          message: 'نتیجهٔ بازپرداخت سفارش دیجیتال هنوز مشخص نیست و به بررسی مجاز نیاز دارد.',
+          context: { refundId: attempt.refundId },
+          dedupeKey: refundReviewKey(attempt.refundId),
+          correlationId: actor.correlationId,
+        },
+        tx,
+      );
+    },
+    onDefinitiveFailure: async (scope, actor, attempt, _at, tx) => {
+      await audit.record(
+        scope,
+        actor,
+        {
+          action: 'digital_refund.fail',
+          entityType: 'Refund',
+          entityId: attempt.refundId,
+          before: { refundState: 'AWAITING_EXTERNAL' },
+          after: {
+            refundState: 'FAILED',
+            attemptNumber: attempt.n,
+            evidence: 'PROVEN_NOT_EXECUTED',
+          },
+          result: 'SUCCESS',
+        },
+        tx,
+      );
+      await opsLogWriter.record(
+        scope,
+        {
+          code: DIGITAL_REFUND_REVIEW_REQUIRED_CODE,
+          severity: 'WARN',
+          message: 'شکست بازپرداخت سفارش دیجیتال تأیید شد و پرونده به بررسی مجاز نیاز دارد.',
+          context: { refundId: attempt.refundId },
+          dedupeKey: refundReviewKey(attempt.refundId),
+          correlationId: actor.correlationId,
+        },
+        tx,
+      );
+    },
+  });
+  const digitalRefundOperator = new DigitalRefundOperatorService({
+    uow,
+    guard,
+    audit,
+    opsLog: opsLogWriter,
+    sessions,
+    clock,
+    scopeActivity: tenants,
+    ids,
+    repository: digitalRefundStore,
+    statusReader: new DrizzleDigitalRefundStatusReader(),
+    execution: digitalRefundExecution,
+    idempotency,
+  });
+  const manualStaging = new ManualStagingService({
+    uow,
+    guard,
+    audit,
+    opsLog: opsLogWriter,
+    sessions,
+    clock,
+    scopeActivity: tenants,
+    ids,
+    repository: new DrizzleManualStagingRepository(),
+    idempotency,
+  });
+  const digitalRefundReconciliationLoop = new DigitalRefundReconciliationLoop(
+    {
+      reconcileDue: async (scope, actor, refundId) => {
+        try {
+          return await digitalRefundExecution.reconcileDue(scope, actor, refundId);
+        } catch (error) {
+          await recordMutationDenial(
+            { guard, audit, opsLog: opsLogWriter },
+            scope,
+            actor,
+            'digital.reconcile',
+            { action: 'digital_refund.reconcile', entityType: 'Refund', entityId: refundId },
+            error,
+          );
+          throw error;
+        }
+      },
+    },
+    {
+      scope: tenantFanOut.pass(DIGITAL_REFUND_RECONCILIATION_JOB, {
+        budgetMs: DIGITAL_REFUND_RECONCILIATION_INTERVAL_MS,
+      }),
+      now: () => clock.now(),
+      correlationId: () => newCorrelationId(ids.uuid()),
+      findDue: (scope, at, limit) =>
+        uow.run(scope, (tx) => digitalRefundStore.findDue(scope, at, limit, tx)),
+      logger,
+    },
+  );
 
   /*
    * The cashback lane (WP8 P9): earned by the provisioner loop on delivery, reversed by
@@ -4705,6 +4962,11 @@ export function createContainer(
    * the sealer is the only place a batch's plaintext codes are encrypted or opened.
    */
   const giftCardRepository = new DrizzleGiftCardRepository(database.db);
+  const digitalAdminOrders = new DigitalAdminOrdersService(
+    guard,
+    uow,
+    new DrizzleDigitalAdminOrdersRepository(),
+  );
   const digitalInventory = new DigitalInventoryService({
     repository: new DrizzleDigitalInventory(),
     cache: {
@@ -5422,6 +5684,7 @@ export function createContainer(
    * has to stop.
    */
   const paymentExpirySweep = new PaymentExpiryService({
+    digitalStars,
     panelSales: panelSalesGate,
     usernames: usernameLane,
     payments: paymentRepository,
@@ -8596,6 +8859,7 @@ export function createContainer(
     panels: panelOperability,
     provisioning: provisioningService,
   });
+  const wheelConditions = new DrizzleOperationalConditionReader(database.db);
   const luckyWheel = new LuckyWheelService({
     store: wheelStore,
     uow,
@@ -8603,6 +8867,7 @@ export function createContainer(
     admins: telegramAdmins,
     audit,
     opsLog: opsLogWriter,
+    conditions: wheelConditions,
     outbox,
     clock,
     ids,
@@ -8610,6 +8875,20 @@ export function createContainer(
     fulfillment: wheelFulfillment,
     drawTicket: randomInt,
     logger,
+  });
+  const luckyWheelAttention = new LuckyWheelAttentionService({
+    store: wheelStore,
+    wheel: luckyWheel,
+    uow,
+    guard,
+    audit,
+    opsLog: opsLogWriter,
+    conditions: wheelConditions,
+    sessions,
+    clock,
+    outbox,
+    idempotency,
+    scopeActivity: tenants,
   });
   const luckyWheelAdmin = new LuckyWheelAdminService({
     store: wheelStore,
@@ -10689,6 +10968,7 @@ export function createContainer(
       return false;
     },
     schedule: () => backupSchedule.effective(),
+    waiting: () => backupScheduler.waiting(),
     retention: async () => {
       // The registry's defaults apply when nothing is stored, and with no tenant
       // provisioned yet; the resolver validates a stored value against the schema.
@@ -11269,6 +11549,9 @@ export function createContainer(
     tonPaysV2Customer,
     gatewayReceiptCaptures,
     gatewayPaymentLoop,
+    digitalRefundOperator,
+    manualStaging,
+    digitalRefundReconciliationLoop,
     fx: fxService,
     fxRefreshLoop,
     starsPayments,
@@ -11393,6 +11676,7 @@ export function createContainer(
     startCaptcha: startCaptchaService,
     giftCards: giftCardAdminService,
     digitalInventory,
+    digitalAdminOrders,
     giftCardRedemption: giftCardRedemptionService,
     giftCardSweepLoop,
     tenantMedia: tenantMediaService,
@@ -11434,6 +11718,7 @@ export function createContainer(
     botMenu,
     luckyWheel,
     luckyWheelAdmin,
+    luckyWheelAttention,
     botMenuBuilder,
     customMenuButtons,
     customMenuRuntime,
@@ -11443,6 +11728,7 @@ export function createContainer(
     commandMenu,
     paymentGateways: paymentGatewayService,
     digitalPayments,
+    digitalCheckoutReview,
     digitalOrderConfirm,
     digitalOrderCancellation,
     tetraPay,
@@ -11986,6 +12272,7 @@ export function createContainer(
       await directMessageFileSweeper.stop();
       await paymentExpiryLoop.stop();
       await gatewayPaymentLoop.stop();
+      await digitalRefundReconciliationLoop.stop();
       await serviceReminderLoop.stop();
       await nightlyReportLoop.stop();
       await supportSessionOutcomeLoop.stop();

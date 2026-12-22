@@ -292,34 +292,98 @@ export function checkOutputPolicy(
   return { ok: true };
 }
 
-const persianNetwork = String.raw`(?:سرور|شبکه|سرویس|ارائه دهنده)(?:(?:\s*ها)?(?:تون|مون)|\s+ما|\s+شما|\s*ها)?`;
+const persianNetwork = String.raw`(?:سرور|شبکه|سرویس|پنل|ارائه دهنده)(?:(?:\s*ها)?(?:تون|مون)|\s+ما|\s+شما|\s*ها)?`;
 const persianHealthy = String.raw`(?:(?:کاملا |کلا )?(?:سالم|عادی)(?:ه|ند| است| هست| هستند)|(?:هیچ )?(?:مشکلی?|اختلالی?) (?:نداره|ندارد|ندارن|ندارند|نیست)|(?:درست|عادی|به درستی|بدون مشکل) کار می ?کن(?:ه|د|ن|ند))`;
 const persianOutageAbsence = String.raw`(?:هیچ )?(?:اختلال|قطعی)(?:ی| فعال(?:ی)?| شناخته ?شده ?ای)?(?: تا الان)? (?:گزارش (?:نشده(?: است)?|نداریم)|در جریان نیست|نداریم|وجود (?:نداره|ندارد))`;
 const persianHealthClaim = new RegExp(
   String.raw`(?:^|[^\p{L}])(?:(?:وضعیت )?${persianNetwork}\s+${persianHealthy}|(?:هیچ )?(?:مشکلی?|اختلالی?) (?:در|سمت|از سمت|از طرف) ${persianNetwork}\s+(?:نیست|وجود (?:نداره|ندارد))|${persianOutageAbsence})(?!\p{L})`,
-  'u',
-);
-const persianHealthQuestion = new RegExp(
-  String.raw`^(?:ایا )?${persianNetwork}\s+${persianHealthy}\s*[?؟]$`,
-  'u',
+  'gu',
 );
 const englishNetwork = String.raw`(?:servers?|networks?|services?|providers?)`;
 const englishHealthy = String.raw`(?:healthy|fine|okay|normal|(?:working|running) (?:fine|normally|correctly)|(?:fully )?operational)`;
 const englishHealthClaim = new RegExp(
   String.raw`\b(?:${englishNetwork}\s+(?:(?:is|are|seems?|looks?)\s+(?:currently\s+)?${englishHealthy}|(?:has|have)\s+no\s+(?:issues?|problems?))|no\s+(?:(?:known|reported|active|current|ongoing)\s+)?(?:(?:issues?|problems?)\s+(?:with|on)\s+(?:(?:the|your|our)\s+)?${englishNetwork}|outages?|incidents?|disruptions?))\b`,
-  'u',
+  'gu',
 );
 const englishHealthQuestion = new RegExp(
   String.raw`^(?:is|are) (?:(?:the|your|our) )?${englishNetwork} (?:currently )?${englishHealthy}\s*\?$`,
   'u',
 );
 
+/*
+ * The natural ways the first set let through (measured, `support-network-health-claims.test.ts`):
+ * a qualifier between the noun and the claim («سرورهای ما سالم هستند», «سرور آلمان سالم است»),
+ * the panel and the infrastructure, "it is up / reachable / not down", and a denial that names
+ * no server at all («مشکل از سمت ما نیست»). No tool gives the model a health fact, so each is
+ * invented whatever its wording.
+ */
+const persianPlace = String.raw`(?:سرور|شبکه|سرویس|زیرساخت|پنل|سیستم|ارائه دهنده)(?:\s*(?:های|ها))?`;
+const persianInfrastructure = String.raw`(?:سرور|شبکه|زیرساخت|پنل)(?:\s*(?:های|ها))?`;
+/** Words that may stand between the noun and a claim without changing whose claim it is. */
+const persianQualifier = String.raw`(?:ما|مون|تون|شما|نکسا|الان|فعلا|همه|همگی|هم|کلا|کاملا|هنوز|(?:فعال|روشن|وصل)(?:ه| است| هستند) و)`;
+const persianReachability = String.raw`(?:قطع نیست(?:ند|ن)?|(?:در دسترس|بالا)\s?(?:ه|ست|است|هستند|هستن|اند|ن))`;
+/** Any word but an object marker or a conjunction, which would start another statement. */
+const persianAnyWord = String.raw`(?!(?:را|رو|که|اگر|اگه|با|و|یا|از|به)\s)\p{L}+`;
+const persianOurs = String.raw`(?:ما|مون|خودمون|${persianPlace}(?:\s+(?:ما|شما|نکسا))?)`;
+const persianFault = String.raw`(?:هیچ )?(?:مشکل|ایراد|اختلال|قطعی|خرابی)(?:ی)?`;
+const persianBroadPhrases = [
+  // «سرور آلمان سالم است», «سرورها همه سالم هستن», «سرور اوکیه», «شبکه پایداره»
+  String.raw`${persianPlace}(?:\s+${persianAnyWord}){0,2}\s+(?:سالم|اوکی|پایدار)\s?(?:ه|ند|ن|است|هست|هستند|هستن|می ?باشد|می ?باشند)`,
+  // «پنل مشکلی ندارد», «سرور فعاله و مشکلی نداره», «زیرساخت ما بدون مشکل کار می‌کند»
+  String.raw`${persianPlace}(?:\s+${persianQualifier}){0,3}\s+(?:${persianFault} (?:نداره|ندارد|ندارن|ندارند)|(?:درست|به درستی|بدون مشکل) (?:کار می ?کن(?:ه|د|ن|ند)|است|هستند))`,
+  // «سرور قطع نیست», «سرورها در دسترس هستند», «سرور بالاست». Not «سرویس», which may be a product.
+  String.raw`${persianInfrastructure}(?:\s+${persianQualifier}){0,3}\s+${persianReachability}`,
+  // «از سمت ما مشکلی نیست», «مشکل از سمت سرور نیست», «مشکل از سرور نیست»
+  String.raw`(?:از )?(?:سمت|طرف) ${persianOurs} ${persianFault} (?:نیست|نداریم|وجود (?:نداره|ندارد))`,
+  String.raw`${persianFault} (?:از (?:سمت |طرف )?|سمت |طرف )${persianOurs} (?:نیست|نبوده|نمی ?باشد)`,
+];
+const persianBroadClaims = persianBroadPhrases.map(
+  (claim) => new RegExp(String.raw`(?:^|[^\p{L}])${claim}(?!\p{L})`, 'gu'),
+);
+const persianHealthQuestion = new RegExp(
+  String.raw`^(?:ایا )?(?:${persianNetwork}\s+${persianHealthy}|${persianBroadPhrases.join('|')})\s*[?؟]$`,
+  'u',
+);
+const englishPlace = String.raw`(?:servers?|networks?|services?|providers?|panels?|systems?|infrastructure)`;
+const englishUp = String.raw`up(?:\s+and\s+running|(?!\s+(?:to\s+date\b|for\s+(?:(?:a|an|the)\s+)?(?:renewal|sale|auction|review|discussion)\b)))`;
+const englishBroadClaims: readonly RegExp[] = [
+  String.raw`\b${englishPlace}\s+(?:is|are|seems?|looks?)\s+(?:all\s+|currently\s+|fully\s+|completely\s+){0,2}(?:healthy|fine|ok|okay|operational|stable|online|not\s+down|${englishUp}|(?:working|running)\s+(?:fine|well|normally|correctly))\b`,
+  String.raw`\b(?:everything|all)\s+(?:is|looks|seems)\s+(?:\w+\s+){1,2}(?:on|at|from)\s+our\s+(?:side|end)\b`,
+  String.raw`\b(?:issues?|problems?|faults?)\s+(?:is|are)\s?(?:not|n['’]t)\s+(?:on|at|with|from)\s+(?:our|the)\s+(?:side|end|${englishPlace})\b`,
+  String.raw`\bno\s+(?:\w+\s+)?(?:issues?|problems?|faults?|outages?)\s+(?:on|at|with|from)\s+(?:(?:our|the|your)\s+)?(?:side|end|${englishPlace})\b`,
+].map((claim) => new RegExp(claim, 'gu'));
+
+/**
+ * The words right before a claim that make it no claim: a condition («اگر سرور سالم است …»), or
+ * a statement that it is NOT known («نمی‌توانم تأیید کنم که …»). Only directly before it: a
+ * condition about something else, earlier in the sentence, excuses nothing.
+ */
+const notAsserted =
+  /(?:(?:^|[^\p{L}])(?:اگر|اگه|چنانچه|در صورتی که|نمی ?(?:تونم|توانم|شه|شود)(?: [\p{L}]+){1,3} که|مطمئن نیستم(?: که)?|معلوم نیست(?: که)?)|\b(?:if|whether|unless|(?:can ?not|can['’]t|could ?n['’]t|unable to) (?:confirm|verify|say|tell|promise)(?: (?:that|if|whether))?))(?:\s+(?:the|your|our|که))?\s*$/u;
+
+/** Whether one of `claims` is made in the clause, rather than supposed or disclaimed. */
+function isAsserted(clause: string, claims: readonly RegExp[]): boolean {
+  return claims.some((claim) => {
+    for (const hit of clause.matchAll(claim)) {
+      // The match may begin with the one separator before its first word.
+      const at = hit.index + (/^[^\p{L}]/u.test(hit[0]) ? 1 : 0);
+      if (!notAsserted.test(clause.slice(0, at))) return true;
+    }
+    return false;
+  });
+}
+
 export function assertsNetworkHealth(text: string): boolean {
   const folded = foldCustomerText(text);
   for (const sentence of folded.match(/[^.!?؟؛;]+[.!?؟؛;]?/gu) ?? []) {
     const clause = sentence.trim();
     if (persianHealthQuestion.test(clause) || englishHealthQuestion.test(clause)) continue;
-    if (persianHealthClaim.test(clause) || englishHealthClaim.test(clause)) return true;
+    if (
+      isAsserted(clause, [persianHealthClaim, ...persianBroadClaims]) ||
+      isAsserted(clause, [englishHealthClaim, ...englishBroadClaims])
+    ) {
+      return true;
+    }
   }
   return false;
 }
