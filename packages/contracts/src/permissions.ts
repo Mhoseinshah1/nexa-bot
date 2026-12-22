@@ -1056,6 +1056,11 @@ export const SYSTEM_JOB_PERMISSIONS = [
   'maintenance.run',
 ] as const satisfies readonly PermissionKey[];
 
+/** The named worker may reconcile an existing refund in a tenant scope. */
+export const DIGITAL_REFUND_RECONCILIATION_JOB = 'digital-refund-reconciliation';
+export const DIGITAL_REFUND_RECONCILIATION_JOB_PERMISSION =
+  'digital.reconcile' satisfies PermissionKey;
+
 /**
  * ADR-0039 finding F1 (Phase 6B): the keys that act on the WHOLE installation — its backup
  * archive, a backup now, a whole-database restore, the creator panel. The seeded `owner` role

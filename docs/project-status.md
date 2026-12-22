@@ -11,6 +11,7 @@ This file was moved verbatim out of `CLAUDE.md` on 2026-10-24. It holds project 
 - [Phone verification (R11 B7, NEXA v095 PR-4)](#phone-verification-r11-b7-nexa-v095-pr-4)
 - [Providers and panels (Phase 3)](#providers-and-panels-phase-3)
 - [Pricing, referral and resellers](#pricing-referral-and-resellers)
+- [Virtual Services decisions](#virtual-services-decisions)
 - [Money rules](#money-rules)
 - [Phase 4 product rules](#phase-4-product-rules)
 - [Automatic renewal (Round 10, D1)](#automatic-renewal-round-10-d1)
@@ -461,6 +462,39 @@ Four reseller rules, each a way to sell below cost or on credit nobody granted:
   the sales definition, including the treatment of full and partial refunds. A manual
   change applies prospectively, and each automatic decision records its reason and
   leaves orders on their original terms.
+
+## Virtual Services decisions
+
+The owner approved M-2 and M-1 independently. The policy decisions are closed. Implementation, review, same-head CI, compatibility, rollback and separate release and production approvals remain required. Public digital sales stay disabled by default. Paid orders remain recoverable.
+
+### M-2 — Telegram Stars refunds (logical PR 8)
+
+- A positive result can finalize only when a successful `True` response from `refundStarPayment` is durably bound to the exact original attempt, or the original bot's authoritative history shows an outgoing refund for the original customer, charge ID and full `XTR` amount.
+- An unknown outcome leaves the order `PAID` and fulfillment `REFUND_REQUESTED`. Block duplicate refunds, replacement fulfillment and automatic wallet compensation.
+- Permit at most three external executions including the original. Every additional execution requires authoritative proof that the preceding attempt did not execute and that retry is safe. Wait at least 15 minutes before the second execution and 60 minutes before the third. Respect longer provider delays.
+- Timeout, transport interruption, a lost response, incomplete inquiry or absent matching transaction cannot independently authorize another execution. For unknown outcomes perform read-only checks after approximately 5, 15 and 60 minutes, followed by bounded periodic checks. Escalate unresolved cases for authorized human review after 24 hours and preserve their unresolved status.
+- A complete inquiry uses the original bot, validates customer and charge, and reads all pages covering the relevant interval. Failed, truncated, inconsistent or unstable pagination invalidates the inquiry. An empty or no-match result does not prove non-execution.
+- Manual wallet compensation requires definitive refund failure, no unresolved or in-flight external refund, explicit recorded customer consent, `digital.refunds.manage`, approved currency and valuation, transactional duplicate-compensation protection and a complete audit trail. The same payment can be compensated only once.
+
+Acceptance exercises a successful exact-attempt response, correct and mismatched outgoing evidence, loss of a response after external execution, crash after committing intent, paging errors and no-match inquiries, the time and attempt bounds, the 24-hour escalation, and consent, permission, tenant isolation and races between finalization and compensation. Use masked synthetic records and mocked providers. [Owner decision record](https://github.com/Mhoseinshah1/nexa-bot/issues/623#issuecomment-7908958603)
+
+#### M-2 — Independent manual wallet valuation decision
+
+The owner approved credit for the authoritative, immutable original NEXA payment amount and currency recorded at purchase. The customer's wallet must support that exact currency. An unavailable original amount or currency, or an unsupported wallet currency, makes compensation unavailable. The amount is the original principal. New conversion, current or invented FX rates, markup and additional fees are prohibited. XTR requires a separately approved valuation rule before any conversion to another wallet currency.
+
+This decision applies only after definitive external refund failure and confirmation that no external refund remains unresolved or in flight. Require explicit recorded customer consent, `digital.refunds.manage`, audit, and transactional duplicate-compensation protection. An unknown outcome never becomes automatic wallet credit.
+
+Acceptance exercises a successful exact original principal credit, unsupported wallet and missing snapshot refusal, no XTR conversion or fee override, unresolved and in-flight refund refusal, bound consent and cross-tenant refusal, and concurrent duplicate prevention on synthetic data. [Owner decision record](https://github.com/Mhoseinshah1/nexa-bot/issues/623#issuecomment-7910027120)
+
+### M-1 — Manual and hybrid digital fulfillment (logical PR 10)
+
+- Before an external action, commit a durable execution intent after checking payment, eligibility, the valid operator claim and the authoritative deadline. Intent at or after the deadline is invalid. Claims must be tenant-scoped, time-bounded, auditable and protected against concurrent ownership, stale execution and duplicate fulfillment.
+- Automatic refund initiation is allowed only for an eligible paid order with no active or unresolved claim and no possible external fulfillment, or when all prior claims were explicitly released with reliable documented evidence that no irreversible external action occurred. Refund execution follows the independent M-2 rule.
+- An expired claim, lost connection, interrupted process, worker restart or missing completion record is insufficient to establish non-execution. Uncertain execution, unresolved claims and conflicting evidence enter `RECONCILING`. During reconciliation block automatic reassignment, duplicate purchases, duplicate deliveries, replacement fulfillment, automatic refunds and substitute wallet credit.
+- Resolution requires `digital.reconcile`, reliable documented evidence, an explicit recorded decision and a complete audit trail. Confirmed external success completes the original fulfillment once. Definitive non-execution or safe failure permits only the next authorized action under the applicable policies.
+- Persist operator and claim identities, intent, timestamps and deadlines, the reason for release, reconciliation evidence and decisions. Validate authoritative state transactionally before any irreversible action, including races with expiry, cancellation, refund, replacement and operator reconciliation. Show clear Persian status to customers and administrators. Keep credentials, inventory secrets and private order information out of those statuses.
+
+Acceptance covers concurrent, stale and cross-tenant claims, deadline expiration, process interruption, ambiguous external success, safe claim release, duplicate delivery prevention and races with refund or operator reconciliation. Use synthetic orders and mocked external actions. [Owner decision record](https://github.com/Mhoseinshah1/nexa-bot/issues/623#issuecomment-7908959756)
 
 ## Money rules
 
@@ -1007,3 +1041,19 @@ A bell with an unread counter in the mini app's header, and «اعلان‌ها�
 - **Not in the centre (by construction):** a broadcast, a direct reply to a button tap, the
   subscription link's own delivery lane and anything else that does not go through
   `customer_notifications`. See OQ-R11-B1-01.
+
+## تکمیل عملیات VPN و جداسازی نمایندگی
+
+مالک این سه بستهٔ مستقل را به نقشهٔ راه اضافه کرد. پذیرش و انتشار آزمایشی
+آن‌ها از نصب تولید و فعال‌سازی عمومی جداست. پیش‌انتشار تغییرناپذیر
+`v1.13.0-staging.1` و آثار آماده‌شده برای مسیر ارتقای موجود حفظ می‌شوند.
+
+| بستهٔ برنامه‌ریزی‌شده                 | مسیر توسعه                                                                                                                                                                                                                                             | معیار پذیرش                                                                                                                                                                                                                                                                                                          |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| اتصال سرویس VPN موجود                 | افزودن مسیر «اتصال سرویس موجود» به پروندهٔ مشتری. استعلام فقط‌خواندنی از آداپتور پنل، مقایسهٔ پلن و سرویس، سپس اتصال با تأیید و ثبت منشأ. بازاستفاده از کنترل‌های شناسایی و مالکیت بدون اجرای فرایند ساخت سرویس یا واردکردن سفارش تاریخی.              | پنل و سرویس معتبر، محدودهٔ tenant و ربات، بررسی مالکیت و اتصال یکتا در برابر هم‌زمانی، حفظ وضعیت و اطلاعات پنل، نمایش در سه رابط و ادامهٔ عملیات مجاز VPN. بدون برداشت، تراکنش، درآمد، پورسانت یا پاداش. ثبت ممیزی بدون راز. آزمون با پنل بدل، خطای API، پنل غیرفعال، عدم تطابق، درخواست تکراری و سرویس از پیش متصل. |
+| بررسی درخواست نمایندگی در تلگرام مدیر | توسعهٔ `admin-reseller-request-flow` و `ResellerRequestService` با همان فرم قابل پیکربندی موجود. مسیر خصوصی و مجاز همان tenant برای اعلان درخواست و پاسخ، نمایش سؤال و پاسخ فرم و پیوند پرونده. استفاده از تأیید، رد با دلیل و گفتگو روی همان درخواست. | کاربر و ادمین غیرمجاز، گروه عمومی و tenant دیگر به اطلاعات فرم دسترسی ندارند. چرخهٔ رفت‌وبرگشت، دکمهٔ قدیمی، ارسال مجدد و رقابت دو ادمین روی یک تصمیم نهایی آزموده شوند. سیاست سطوح و قیمت فعلی حفظ شود.                                                                                                             |
+| نمایندگی فقط VPN                      | تثبیت مرز دامنه در تلگرام، Mini App، مدیریت، قیمت‌گذاری، گزارش و محاسبهٔ سطح. گزارش فروش نماینده و حداقل ماهانه از `resellerSalesStatement` موجود استفاده کنند.                                                                                        | خرید دیجیتال نماینده با همان قیمت و قواعد مشتری عادی. بدون تخفیف، کمیسیون، حداقل کارکرد یا امتیاز ارتقای VPN. خرید، تمدید و حجم واجد شرایط VPN طبق سیاست موجود کار کنند. تست مسیر مالی و نمایش برای هر دو دامنه.                                                                                                     |
+
+برای هر بسته، پیش‌نویس و شواهد مستقل، CI همان کامیت، پذیرش دستی فارسی
+و آزمون یکپارچهٔ ایزوله لازم‌اند. نصب یا تغییر مالکیت سرویس تولید و دسترسی
+به اسرار پنل خارج از این برنامهٔ آزمایشی است.
