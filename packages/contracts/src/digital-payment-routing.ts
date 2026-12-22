@@ -72,6 +72,9 @@ export const closeUncertainDigitalPaymentRequestSchema = z.strictObject({
   note: z.string().trim().min(3).max(500),
   confirm: z.literal('NO_CHARGE_FOUND'),
 });
+export const closeUncertainDigitalPaymentResponseSchema = z.strictObject({
+  closed: z.literal(true),
+});
 export type CloseUncertainDigitalPaymentRequest = z.infer<
   typeof closeUncertainDigitalPaymentRequestSchema
 >;

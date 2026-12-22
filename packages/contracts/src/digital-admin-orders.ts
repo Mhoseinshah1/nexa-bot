@@ -63,6 +63,11 @@ export const digitalAdminOrderDetailSchema = z.strictObject({
       channel: salesChannelSchema,
     }),
   ),
+  /**
+   * The order's Stars payment while it is `UNKNOWN`: approved, and no charge was ever reported.
+   * Only for a reader who may also settle it (`digital.payments.view` and `payments.reconcile`).
+   */
+  uncertainPaymentId: z.uuid().nullable(),
 });
 
 export type DigitalAdminOrderRow = z.infer<typeof digitalAdminOrderRowSchema>;
