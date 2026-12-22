@@ -188,11 +188,12 @@ export interface WheelStore {
   due(scope: TenantContext, before: Date, limit: number): Promise<LiveWheelAward[]>;
   /** Rewards an operator has to look at, oldest first, after `cursor`. */
   attention(scope: TenantContext, limit: number, cursor?: string): Promise<LiveWheelAward[]>;
-  /** One award of the tenant's, whoever won it. With a `tx`, locked. */
+  /** One award of the tenant's, whoever won it. */
   liveAwardOf(
     scope: TenantContext,
     id: string,
-    tx?: TransactionScope,
+    tx: TransactionScope,
+    lock?: 'update',
   ): Promise<LiveWheelAward | null>;
   addPoints(
     scope: TenantContext,

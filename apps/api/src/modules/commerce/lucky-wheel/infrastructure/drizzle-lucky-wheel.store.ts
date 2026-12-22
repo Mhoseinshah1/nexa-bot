@@ -312,14 +312,14 @@ export class DrizzleLuckyWheelStore implements WheelStore {
       .limit(limit);
   }
 
-  async liveAwardOf(scope: TenantContext, id: string, tx?: TransactionScope) {
-    const query = (tx?.tx ?? this.db)
+  async liveAwardOf(scope: TenantContext, id: string, tx: TransactionScope, lock?: 'update') {
+    const query = tx.tx
       .select(liveAwardColumns)
       .from(luckyWheelAwards)
       .where(
         and(eq(luckyWheelAwards.tenantId, requireTenantId(scope)), eq(luckyWheelAwards.id, id)),
       );
-    const [row] = await (tx === undefined ? query : query.for('update'));
+    const [row] = await (lock === 'update' ? query.for('update') : query);
     return row ?? null;
   }
 

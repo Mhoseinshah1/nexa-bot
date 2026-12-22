@@ -177,10 +177,10 @@ export class LuckyWheelAttentionService {
           throw missing();
         }
         // The spin takes the quota lock before it writes an award; so does this.
-        const seen = await store.liveAwardOf(scope, body.awardId);
+        const seen = await store.liveAwardOf(scope, body.awardId, tx);
         if (seen === null) throw missing();
         if (isPlanPrize(seen.prize)) await store.lock(scope, `quota:${seen.prize.id}`, tx);
-        const before = await store.liveAwardOf(scope, body.awardId, tx);
+        const before = await store.liveAwardOf(scope, body.awardId, tx, 'update');
         const completed = await idempotency.find<LuckyWheelAttentionResult>(
           scope,
           'WEB',
