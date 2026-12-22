@@ -96,7 +96,7 @@ import { ReferralsPage } from './pages/referrals';
 import { LuckyWheelPage } from './pages/lucky-wheel';
 import { DigitalAdminOrderDetailPage, DigitalAdminOrdersPage } from './pages/digital-admin-orders';
 import { DigitalInventoryPage } from './pages/digital-inventory';
-import { DigitalOverviewPage } from './pages/digital-overview';
+import { DigitalOverviewPage, DigitalSectionCards } from './pages/digital-overview';
 import { GiftCardsPage } from './pages/gift-cards';
 import { ReportsPage } from './pages/business';
 import { isSuperAdmin, mayExportReports } from './report-view';
@@ -333,10 +333,24 @@ export function resolve(
     // Back to the list as it was left: its filters and search (`rememberedHref`).
     return { label: entry ? t(entry.label) : id, href: entry ? rememberedHref(entry.path) : '/' };
   };
+  const digitalLinks = () =>
+    NAV.filter(
+      (entry) =>
+        entry.group === 'web.navgroup_virtual_services' &&
+        entry.path !== '/virtual-services/overview' &&
+        navPermitted(entry, permissions, roleKeys),
+    );
 
   if (route.path === '/') {
     return {
-      element: <DashboardPage permissions={permissions} route={route} superAdmin={superAdmin} />,
+      element: (
+        <DashboardPage
+          permissions={permissions}
+          route={route}
+          superAdmin={superAdmin}
+          digitalSections={<DigitalSectionCards links={digitalLinks()} />}
+        />
+      ),
       crumbs: [{ label: t('web.nav_overview') }],
       title: t('web.nav_overview'),
     };
@@ -1091,15 +1105,13 @@ export function resolve(
 
   if (route.path === '/virtual-services/overview') {
     const title = t('web.digital_overview');
-    const links = NAV.filter(
-      (entry) =>
-        entry.group === 'web.navgroup_virtual_services' &&
-        entry.path !== route.path &&
-        navPermitted(entry, permissions, roleKeys),
-    );
     return {
       element: (
-        <DigitalOverviewPage links={links} mayViewInventory={may('digital.inventory.view')} />
+        <DigitalOverviewPage
+          links={digitalLinks()}
+          mayViewInventory={may('digital.inventory.view')}
+          mayViewOrders={may('digital.orders.view')}
+        />
       ),
       crumbs: [{ label: title }],
       title,

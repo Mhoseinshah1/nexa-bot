@@ -34,7 +34,7 @@ const CHANNEL_LABELS: Record<SalesChannel, WebKey> = {
   EXTERNAL_WEB: 'web.digital_order_channel_external',
 };
 
-function fulfillmentLabel(fulfillment: DigitalAdminOrderRow['fulfillment']): WebKey {
+export function fulfillmentLabel(fulfillment: DigitalAdminOrderRow['fulfillment']): WebKey {
   if (fulfillment === 'DELIVERED') return 'web.digital_order_delivered';
   if (fulfillment === 'REFUND_REQUESTED') return 'web.digital_order_refund_requested';
   return 'web.digital_order_no_fulfillment';

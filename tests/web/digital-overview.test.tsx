@@ -27,7 +27,9 @@ describe('digital administration overview', () => {
   it('links only to accepted destinations the operator can read and makes no stock request', () => {
     const api = stubApi([]);
     overview(['digital.catalog.view', 'digital.receipts.view', 'orders.view']);
-    const links = within(screen.getByRole('list', { name: t('web.navgroup_virtual_services') }))
+    const links = within(
+      screen.getByRole('navigation', { name: t('web.navgroup_virtual_services') }),
+    )
       .getAllByRole('link')
       .map((link) => link.getAttribute('href'));
     expect(links).toEqual([
@@ -37,6 +39,21 @@ describe('digital administration overview', () => {
       '/virtual-services/payment-receipts',
     ]);
     expect(api.calls).toEqual([]);
+  });
+
+  it('surfaces the same operator shortcuts on the home dashboard without requesting stock', () => {
+    const api = stubApi([]);
+    renderPage(
+      <>
+        {resolve({ path: '/', query: new URLSearchParams() }, ['digital.inventory.view']).element}
+      </>,
+    );
+    const shortcuts = within(
+      screen.getByRole('navigation', { name: t('web.navgroup_virtual_services') }),
+    );
+    expect(shortcuts.getAllByRole('link')).toHaveLength(1);
+    expect(shortcuts.getByRole('link')).toHaveAttribute('href', '/virtual-services/inventory');
+    expect(api.calls.some(({ url }) => url === URL)).toBe(false);
   });
 
   it('shows server-provided stock values for an authorized reader', async () => {
