@@ -335,13 +335,18 @@ export class LuckyWheelService {
     return progressed;
   }
 
-  /** An operator's retry, after its own transaction: the ordinary delivery, looking once more. */
-  resume(scope: TenantContext, award: LiveWheelAward): Promise<LiveWheelAward> {
+  /** Plan an operator's retry in the transaction that records the command result. */
+  async retryDelivery(
+    scope: TenantContext,
+    award: LiveWheelAward,
+    tx: TransactionScope,
+  ): Promise<LiveWheelAward> {
     const actor = systemJobActor(
       `lucky-wheel-retry:${award.id}`,
       asId<'CorrelationId'>(this.deps.ids.uuid()),
     );
-    return this.tryDeliver(scope, actor, award, undefined, true);
+    await this.deps.guard.check(scope, actor, 'maintenance.run', tx);
+    return this.advanceDelivery(scope, actor, award, tx, true);
   }
 
   private async createLive(
@@ -471,7 +476,6 @@ export class LuckyWheelService {
     actor: ActorContext,
     request: LiveWheelAward,
     cutoff?: Date,
-    replaceRefused = false,
   ): Promise<LiveWheelAward> {
     try {
       return await this.deps.uow.run(scope, async (tx) => {
@@ -481,37 +485,7 @@ export class LuckyWheelService {
         if (award === null) throw new Error('Wheel award disappeared');
         if (award.status !== 'DELIVERING' || (cutoff !== undefined && award.checkedAt >= cutoff))
           return award;
-        const now = this.deps.clock.now();
-        let after: LiveWheelAward;
-        if (award.prize.kind === 'POINTS') {
-          await this.deps.store.addPoints(scope, award, award.prize.points, now, tx);
-          after = { ...award, status: 'DELIVERED', checkedAt: now };
-        } else {
-          const outcome = await this.deps.fulfillment.advance(
-            scope,
-            actor,
-            {
-              awardId: award.id,
-              customerId: asId<'UserId'>(award.customerId),
-              prize: award.prize,
-              serviceId: award.serviceId,
-              operationIds: award.operationIds,
-              planSnapshot: award.planSnapshot,
-              ...(replaceRefused ? { replaceRefused: true as const } : {}),
-            },
-            tx,
-          );
-          after = {
-            ...award,
-            ...outcome,
-            operationIds: [...outcome.operationIds],
-            checkedAt: now,
-            serviceId:
-              outcome.status === 'AWAITING_SERVICE' && outcome.operationIds.length === 0
-                ? null
-                : award.serviceId,
-          };
-        }
+        const after = await this.advanceDelivery(scope, actor, award, tx);
         await this.update(scope, actor, award, after, tx);
         return after;
       });
@@ -522,6 +496,47 @@ export class LuckyWheelService {
       );
       return request;
     }
+  }
+
+  private async advanceDelivery(
+    scope: TenantContext,
+    actor: ActorContext,
+    award: LiveWheelAward,
+    tx: TransactionScope,
+    replaceRefused = false,
+  ): Promise<LiveWheelAward> {
+    const now = this.deps.clock.now();
+    let after: LiveWheelAward;
+    if (award.prize.kind === 'POINTS') {
+      await this.deps.store.addPoints(scope, award, award.prize.points, now, tx);
+      after = { ...award, status: 'DELIVERED', checkedAt: now };
+    } else {
+      const outcome = await this.deps.fulfillment.advance(
+        scope,
+        actor,
+        {
+          awardId: award.id,
+          customerId: asId<'UserId'>(award.customerId),
+          prize: award.prize,
+          serviceId: award.serviceId,
+          operationIds: award.operationIds,
+          planSnapshot: award.planSnapshot,
+          ...(replaceRefused ? { replaceRefused: true as const } : {}),
+        },
+        tx,
+      );
+      after = {
+        ...award,
+        ...outcome,
+        operationIds: [...outcome.operationIds],
+        checkedAt: now,
+        serviceId:
+          outcome.status === 'AWAITING_SERVICE' && outcome.operationIds.length === 0
+            ? null
+            : award.serviceId,
+      };
+    }
+    return after;
   }
 
   private async update(

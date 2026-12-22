@@ -208,7 +208,7 @@ describe('lucky wheel rewards that wait for an operator', () => {
     const award = await strandedWallet();
     const same = key();
     const accepted = await retry(award.id, same);
-    expect(accepted).toEqual({ outcome: 'DELIVERING', reason: null });
+    expect(accepted).toEqual({ outcome: 'DELIVERED', reason: null });
     expect(await alarm(award.id)).toEqual([{ closed: true }]);
     expect(await retry(award.id, same)).toEqual(accepted);
     expect(
@@ -228,6 +228,23 @@ describe('lucky wheel rewards that wait for an operator', () => {
     await expect(resolve({ awardId: other.id }, foreign, tenantB)).rejects.toMatchObject({
       kind: 'CONFLICT',
     });
+  });
+
+  it('leaves a failed retry available under the same key until delivery planning commits', async () => {
+    const award = await strandedWallet();
+    const same = key();
+    const plan = vi.spyOn(fulfillment(), 'advance').mockRejectedValueOnce(new Error('interrupted'));
+    try {
+      await expect(retry(award.id, same)).rejects.toThrow('interrupted');
+      expect((await list()).items.map(({ id }) => id)).toEqual([award.id]);
+      expect(await alarm(award.id)).toEqual([{ closed: false }]);
+      const accepted = await retry(award.id, same);
+      expect(accepted).toEqual({ outcome: 'DELIVERED', reason: null });
+      expect(await retry(award.id, same)).toEqual(accepted);
+      expect(plan).toHaveBeenCalledTimes(2);
+    } finally {
+      plan.mockRestore();
+    }
   });
 
   it('does not report a recovery for a normal prize delivery', async () => {

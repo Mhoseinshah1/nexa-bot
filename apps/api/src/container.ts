@@ -8857,7 +8857,7 @@ export function createContainer(
     panels: panelOperability,
     provisioning: provisioningService,
   });
-  const wheelConditions = new DrizzleOperationalEventReader(database.db);
+  const wheelConditions = new DrizzleOperationalConditionReader(database.db);
   const luckyWheel = new LuckyWheelService({
     store: wheelStore,
     uow,

@@ -41,7 +41,7 @@ function outcomeUnknown(award: LiveWheelAward): boolean {
 
 interface AttentionDeps extends AuthorizedMutationDeps {
   readonly store: WheelStore;
-  readonly wheel: Pick<LuckyWheelService, 'resume'>;
+  readonly wheel: Pick<LuckyWheelService, 'retryDelivery'>;
   readonly conditions: Pick<OperationalConditionReader, 'openConditions'>;
   readonly idempotency: IdempotencyStore;
   readonly outbox: Pick<OutboxWriter, 'write'>;
@@ -87,7 +87,7 @@ export class LuckyWheelAttentionService {
     actor: ActorContext,
     request: unknown,
   ): Promise<LuckyWheelAttentionResult> {
-    const { result, resume } = await this.mutate(
+    return this.mutate(
       scope,
       actor,
       'lucky_wheel.retry',
@@ -96,11 +96,9 @@ export class LuckyWheelAttentionService {
         if (current.reason === 'QUOTA_EXHAUSTED' && !(await this.hasRoom(scope, current, tx))) {
           return null;
         }
-        return { ...current, status: 'DELIVERING', reason: null, checkedAt: this.now() };
+        return this.deps.wheel.retryDelivery(scope, current, tx);
       },
     );
-    if (resume !== null) await this.deps.wheel.resume(scope, resume);
-    return result;
   }
 
   async resolve(
@@ -109,29 +107,22 @@ export class LuckyWheelAttentionService {
     request: unknown,
   ): Promise<LuckyWheelAttentionResult> {
     const input = resolveLuckyWheelAwardRequestSchema.parse(request);
-    const { result } = await this.mutate(
-      scope,
-      actor,
-      'lucky_wheel.resolve',
-      input,
-      async (current) => {
-        if (outcomeUnknown(current) && !input.panelChecked) {
-          throw errors.validation(
-            COMMERCE_ERROR_CODES.COMMERCE_REQUEST_INVALID,
-            'The panel may already have applied this reward. Check it, then confirm that you did.',
-            { reason: 'PANEL_NOT_CHECKED' },
-          );
-        }
-        return {
-          ...current,
-          resolution: input.resolution,
-          resolutionNote: input.note,
-          resolvedAt: this.now(),
-          resolvedByAdminId: actor.id,
-        };
-      },
-    );
-    return result;
+    return this.mutate(scope, actor, 'lucky_wheel.resolve', input, async (current) => {
+      if (outcomeUnknown(current) && !input.panelChecked) {
+        throw errors.validation(
+          COMMERCE_ERROR_CODES.COMMERCE_REQUEST_INVALID,
+          'The panel may already have applied this reward. Check it, then confirm that you did.',
+          { reason: 'PANEL_NOT_CHECKED' },
+        );
+      }
+      return {
+        ...current,
+        resolution: input.resolution,
+        resolutionNote: input.note,
+        resolvedAt: this.now(),
+        resolvedByAdminId: actor.id,
+      };
+    });
   }
 
   private now(): Date {
@@ -158,7 +149,7 @@ export class LuckyWheelAttentionService {
     action: 'lucky_wheel.retry' | 'lucky_wheel.resolve',
     { idempotencyKey, ...body }: { readonly idempotencyKey: string; readonly awardId: string },
     change: (current: LiveWheelAward, tx: TransactionScope) => Promise<LiveWheelAward | null>,
-  ): Promise<{ result: LuckyWheelAttentionResult; resume: LiveWheelAward | null }> {
+  ): Promise<LuckyWheelAttentionResult> {
     const key = `${action}:${actor.id}:${idempotencyKey}`;
     const hash = hashRequest(body);
     const { store, idempotency, audit, outbox } = this.deps;
@@ -181,7 +172,7 @@ export class LuckyWheelAttentionService {
           hash,
           tx,
         );
-        if (replay !== null) return { result: replay.result, resume: null };
+        if (replay !== null) return replay.result;
         if (actor.id === null || !(await this.deps.scopeActivity.scopeIsActive(scope, tx))) {
           throw missing();
         }
@@ -190,6 +181,14 @@ export class LuckyWheelAttentionService {
         if (seen === null) throw missing();
         if (isPlanPrize(seen.prize)) await store.lock(scope, `quota:${seen.prize.id}`, tx);
         const before = await store.liveAwardOf(scope, body.awardId, tx);
+        const completed = await idempotency.find<LuckyWheelAttentionResult>(
+          scope,
+          'WEB',
+          key,
+          hash,
+          tx,
+        );
+        if (completed !== null) return completed.result;
         if (before?.status !== 'NEEDS_ATTENTION' || before.resolution !== null) throw missing();
         const after = await change(before, tx);
         if (after !== null) {
@@ -224,13 +223,19 @@ export class LuckyWheelAttentionService {
           },
           tx,
         );
-        const isRetry = action === 'lucky_wheel.retry';
-        const result: LuckyWheelAttentionResult =
-          after === null
-            ? { outcome: 'BLOCKED', reason: before.reason }
-            : { outcome: isRetry ? 'DELIVERING' : 'RESOLVED', reason: null };
+        let result: LuckyWheelAttentionResult;
+        if (after === null) {
+          result = { outcome: 'BLOCKED', reason: before.reason };
+        } else if (action === 'lucky_wheel.resolve') {
+          result = { outcome: 'RESOLVED', reason: null };
+        } else {
+          result = {
+            outcome: after.status === 'NEEDS_ATTENTION' ? 'BLOCKED' : after.status,
+            reason: after.reason,
+          };
+        }
         await rememberOnce(idempotency, scope, 'WEB', key, hash, result, tx);
-        return { result, resume: isRetry ? after : null };
+        return result;
       },
     );
   }

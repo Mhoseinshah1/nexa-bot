@@ -393,6 +393,10 @@ export class LuckyWheelFulfillment implements WheelFulfillment {
     if (planned.outcome === 'PLANNED') {
       return progress('DELIVERING', [...operationIds, planned.operation.id]);
     }
+    if (operationIds !== input.operationIds) {
+      // The refused operation remains the retry anchor until its replacement is planned.
+      return progress('NEEDS_ATTENTION', input.operationIds, planned.reason);
+    }
     if (
       planned.reason === 'ACTION_IN_PROGRESS' ||
       (operationIds.length > 0 &&
