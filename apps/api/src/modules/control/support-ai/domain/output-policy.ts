@@ -297,7 +297,7 @@ const persianHealthy = String.raw`(?:(?:کاملا |کلا )?(?:سالم|عاد�
 const persianOutageAbsence = String.raw`(?:هیچ )?(?:اختلال|قطعی)(?:ی| فعال(?:ی)?| شناخته ?شده ?ای)?(?: تا الان)? (?:گزارش (?:نشده(?: است)?|نداریم)|در جریان نیست|نداریم|وجود (?:نداره|ندارد))`;
 const persianHealthClaim = new RegExp(
   String.raw`(?:^|[^\p{L}])(?:(?:وضعیت )?${persianNetwork}\s+${persianHealthy}|(?:هیچ )?(?:مشکلی?|اختلالی?) (?:در|سمت|از سمت|از طرف) ${persianNetwork}\s+(?:نیست|وجود (?:نداره|ندارد))|${persianOutageAbsence})(?!\p{L})`,
-  'u',
+  'gu',
 );
 const persianHealthQuestion = new RegExp(
   String.raw`^(?:ایا )?${persianNetwork}\s+${persianHealthy}\s*[?؟]$`,
@@ -307,7 +307,7 @@ const englishNetwork = String.raw`(?:servers?|networks?|services?|providers?)`;
 const englishHealthy = String.raw`(?:healthy|fine|okay|normal|(?:working|running) (?:fine|normally|correctly)|(?:fully )?operational)`;
 const englishHealthClaim = new RegExp(
   String.raw`\b(?:${englishNetwork}\s+(?:(?:is|are|seems?|looks?)\s+(?:currently\s+)?${englishHealthy}|(?:has|have)\s+no\s+(?:issues?|problems?))|no\s+(?:(?:known|reported|active|current|ongoing)\s+)?(?:(?:issues?|problems?)\s+(?:with|on)\s+(?:(?:the|your|our)\s+)?${englishNetwork}|outages?|incidents?|disruptions?))\b`,
-  'u',
+  'gu',
 );
 const englishHealthQuestion = new RegExp(
   String.raw`^(?:is|are) (?:(?:the|your|our) )?${englishNetwork} (?:currently )?${englishHealthy}\s*\?$`,
@@ -339,14 +339,14 @@ const persianBroadClaims: readonly RegExp[] = [
   // «از سمت ما مشکلی نیست», «مشکل از سمت سرور نیست», «مشکل از سرور نیست»
   String.raw`(?:از )?(?:سمت|طرف) ${persianOurs} ${persianFault} (?:نیست|نداریم|وجود (?:نداره|ندارد))`,
   String.raw`${persianFault} (?:از (?:سمت |طرف )?|سمت |طرف )${persianOurs} (?:نیست|نبوده|نمی ?باشد)`,
-].map((claim) => new RegExp(String.raw`(?:^|[^\p{L}])${claim}(?!\p{L})`, 'u'));
+].map((claim) => new RegExp(String.raw`(?:^|[^\p{L}])${claim}(?!\p{L})`, 'gu'));
 const englishPlace = String.raw`(?:servers?|networks?|services?|providers?|panels?|systems?|infrastructure)`;
 const englishBroadClaims: readonly RegExp[] = [
   String.raw`\b${englishPlace}\s+(?:is|are|seems?|looks?)\s+(?:all\s+|currently\s+|fully\s+|completely\s+){0,2}(?:healthy|fine|ok|okay|operational|stable|online|up(?:\s+and\s+running)?|(?:working|running)\s+(?:fine|well|normally|correctly))\b`,
   String.raw`\b(?:everything|all)\s+(?:is|looks|seems)\s+(?:\w+\s+){1,2}(?:on|at|from)\s+our\s+(?:side|end)\b`,
   String.raw`\b(?:issues?|problems?|faults?)\s+(?:is|are)\s?(?:not|n['’]t)\s+(?:on|at|with|from)\s+(?:our|the)\s+(?:side|end|${englishPlace})\b`,
   String.raw`\bno\s+(?:\w+\s+)?(?:issues?|problems?|faults?|outages?)\s+(?:on|at|with|from)\s+(?:(?:our|the|your)\s+)?(?:side|end|${englishPlace})\b`,
-].map((claim) => new RegExp(claim, 'u'));
+].map((claim) => new RegExp(claim, 'gu'));
 
 /**
  * The words right before a claim that make it no claim: a condition («اگر سرور سالم است …»), or
@@ -359,11 +359,12 @@ const notAsserted =
 /** Whether one of `claims` is made in the clause, rather than supposed or disclaimed. */
 function isAsserted(clause: string, claims: readonly RegExp[]): boolean {
   return claims.some((claim) => {
-    const hit = claim.exec(clause);
-    if (hit === null) return false;
-    // The match may begin with the one separator before its first word.
-    const at = hit.index + (/^[^\p{L}]/u.test(hit[0]) ? 1 : 0);
-    return !notAsserted.test(clause.slice(0, at));
+    for (const hit of clause.matchAll(claim)) {
+      // The match may begin with the one separator before its first word.
+      const at = hit.index + (/^[^\p{L}]/u.test(hit[0]) ? 1 : 0);
+      if (!notAsserted.test(clause.slice(0, at))) return true;
+    }
+    return false;
   });
 }
 

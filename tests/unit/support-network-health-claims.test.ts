@@ -49,6 +49,8 @@ const INVENTED = [
   "The problem isn't with our servers.",
   'There is no problem on our end.',
   'The servers are up and running.',
+  'I cannot confirm that the server is healthy, but the network is fine.',
+  'نمی‌توانم تأیید کنم که سرور سالم است، اما شبکه سالم است.',
 ];
 const ALLOWED = [
   'اشتراک شما فعال است.',
@@ -71,6 +73,7 @@ const ALLOWED = [
   'با سرور دیگر هم امتحان کنید و نتیجه را بگویید.',
   'I cannot confirm that the server is healthy.',
   "I can't say whether the network is fine.",
+  'I cannot confirm that the server is healthy, or whether the network is fine.',
   'If the server is healthy, restart the app.',
   'No problem, open your app settings.',
   'Your service is active until Friday.',
