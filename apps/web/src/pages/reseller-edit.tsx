@@ -41,6 +41,7 @@ import { ErrorRef } from '../ui/technical-details';
 import { messageFor } from './settings';
 import { SaveBar } from './editor-layout';
 import { ResellerExpiryCard } from './reseller-expiry';
+import { ResellerPromotionCard } from './reseller-promotion';
 import { ResellerWebPanelCard } from './reseller-web-panel';
 import {
   OverrideGrantsEditor,
@@ -360,6 +361,9 @@ export function ResellerStandingView({
                   )}
                 </StateSwitch>
               </Card>
+              {tab === 'credit' && mayViewOrders && (
+                <ResellerPromotionCard customerId={customerId} />
+              )}
               {tab === 'credit' && (
                 <ResellerPurchasesCard customerId={customerId} mayViewOrders={mayViewOrders} />
               )}

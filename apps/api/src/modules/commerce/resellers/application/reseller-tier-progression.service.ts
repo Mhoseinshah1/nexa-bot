@@ -1,8 +1,11 @@
 import {
+  COMMERCE_ERROR_CODES,
   EVENT_PAYLOAD_SCHEMAS,
   SALE_ORDER_ORIGINS,
   SALE_ORDER_PURPOSES,
+  errors,
   isSystemContext,
+  money,
   systemJobActor,
   type ActorContext,
   type AuditWriter,
@@ -11,7 +14,10 @@ import {
   type CurrencyCode,
   type DomainEvent,
   type IdGenerator,
+  type Money,
   type OrderId,
+  type ResellerPromotionState,
+  type ResellerStatus,
   type TenantContext,
   type UnitOfWork,
 } from '@nexa/contracts';
@@ -28,6 +34,8 @@ import type { SalesByCurrency } from '../domain/monthly-minimum.js';
 import {
   earnedTier,
   monthEndTier,
+  promotionCountsFrom,
+  promotionState,
   type RankedResellerTier,
 } from '../domain/reseller-tier-progression.js';
 import type { ResellerRepository } from './ports.js';
@@ -39,7 +47,51 @@ export interface ResellerTierStanding {
   readonly evaluatedThrough: Date | null;
 }
 
+/** A tier as the diagnosis reads it: ranked or not. */
+export interface ResellerTierListEntry {
+  readonly id: string;
+  readonly name: string;
+  readonly rank: number | null;
+  readonly minimum: Money | null;
+  readonly changedAt: Date | null;
+}
+
+/** W03: where one reseller stands on the way to the next tier. Read-only. */
+export interface ResellerPromotionStanding {
+  readonly customerId: string;
+  readonly status: ResellerStatus;
+  readonly state: ResellerPromotionState;
+  readonly tier: PromotionTier;
+  readonly next: PromotionTier | null;
+  readonly achieved: Money | null;
+  readonly remaining: Money | null;
+  readonly monthAchieved: Money | null;
+  readonly otherCurrencySales: readonly Money[];
+  readonly periodStart: Date;
+  readonly periodEnd: Date;
+  readonly countedFrom: Date;
+  readonly assignedAt: Date;
+  readonly evaluatedThrough: Date | null;
+  readonly unrankedTiers: readonly { readonly id: string; readonly name: string }[];
+  readonly mixedCurrencies: boolean;
+}
+
+export interface PromotionTier {
+  readonly id: string;
+  readonly name: string;
+  readonly rank: number | null;
+  readonly threshold: Money | null;
+}
+
 export interface ResellerTierProgressionRepository {
+  /** Without a lock, for the diagnosis. */
+  readStanding(
+    scope: TenantContext,
+    customerId: string,
+    tx: TransactionScope,
+  ): Promise<(ResellerTierStanding & { readonly status: ResellerStatus }) | null>;
+  /** Every tier of the tenant, ranked first in rank order, without a lock. */
+  readTiers(scope: TenantContext, tx: TransactionScope): Promise<readonly ResellerTierListEntry[]>;
   lockActive(
     scope: TenantContext,
     customerId: string,
@@ -114,6 +166,17 @@ function isDue(
   );
 }
 
+/** The tiers that take part in movement, in rank order. */
+function rankedOf(tiers: readonly ResellerTierListEntry[]): RankedResellerTier[] {
+  return tiers
+    .flatMap(({ id, name, rank, minimum, changedAt }) =>
+      rank === null || minimum === null || changedAt === null
+        ? []
+        : [{ id, name, rank, minimum, changedAt }],
+    )
+    .sort((left, right) => left.rank - right.rank);
+}
+
 export class ResellerTierProgressionService {
   constructor(private readonly deps: Dependencies) {}
 
@@ -180,7 +243,12 @@ export class ResellerTierProgressionService {
       next = monthEndTier(tiers, current, closedSales);
       evaluatedThrough = previous.end;
     }
-    const sales = await this.customerSales(scope, standing.customerId, running, tx);
+    const sales = await this.customerSales(
+      scope,
+      standing.customerId,
+      { start: promotionCountsFrom(standing.assignedAt, running.start), end: running.end },
+      tx,
+    );
     const promoted = earnedTier(tiers, next, sales, order.totals.currency);
 
     if (closedSales !== null) {
@@ -203,7 +271,183 @@ export class ResellerTierProgressionService {
       evaluated += processed;
       if (processed < EVALUATION_BATCH_SIZE) break;
     }
-    return evaluated;
+    return evaluated + (await this.catchUp(scope, actor));
+  }
+
+  /**
+   * W03: the promotions no settlement will make.
+   *
+   * A qualifying order promotes as it settles, judged by the thresholds of that moment. A
+   * threshold or rank saved LATER in the month has nobody to judge it until the reseller buys
+   * again, which may be never. So each pass asks the same question of the running month: the
+   * same sales definition, the same tiers, and only sales since the tier was last assigned by
+   * hand. A closed month is never reopened here; `evaluateBatch` owns those, and a standing it
+   * has not finished with waits for it.
+   *
+   * The candidates come from one read; each promotion is its own short transaction that locks
+   * the reseller and decides again, so a second replica, a settlement or an administrator that
+   * got there first simply leaves nothing to do.
+   */
+  private async catchUp(scope: TenantContext, actor: ActorContext): Promise<number> {
+    const candidates = await this.deps.uow.run(scope, async (tx) => {
+      await this.deps.guard.check(scope, actor, 'maintenance.run', tx);
+      if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) return [];
+      const ranked = rankedOf(await this.deps.repository.readTiers(scope, tx));
+      const [lowest] = ranked;
+      if (lowest === undefined || ranked.length < 2) return [];
+      const month = await this.runningMonth(scope, tx);
+      const sales = await this.deps.sales.resellerSalesIn(
+        scope,
+        { from: month.start, to: month.end },
+        tx,
+      );
+      // Enough for the SECOND rank in some currency: nobody below that can be promoted.
+      return [...sales]
+        .filter(([, sold]) => earnedTier(ranked, lowest, sold) !== lowest)
+        .map(([customerId]) => customerId);
+    });
+    let promoted = 0;
+    for (const customerId of candidates) {
+      if (await this.promoteCaughtUp(scope, actor, customerId)) promoted += 1;
+    }
+    return promoted;
+  }
+
+  private promoteCaughtUp(
+    scope: TenantContext,
+    actor: ActorContext,
+    customerId: string,
+  ): Promise<boolean> {
+    return this.deps.uow.run(scope, async (tx) => {
+      await this.deps.guard.check(scope, actor, 'maintenance.run', tx);
+      if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) return false;
+      const standing = await this.deps.repository.lockActive(scope, customerId, tx, true);
+      if (standing === null) return false;
+      const tiers = await this.deps.repository.shareRankedTiers(scope, tx);
+      const current = tiers.find((tier) => tier.id === standing.tierId);
+      if (current === undefined) return false;
+      const now = this.deps.clock.now();
+      const presentation = await this.deps.resellers.presentationOf(scope, tx);
+      if (isDue(standing, current, this.deps.periods.month('PREVIOUS_MONTH', now, presentation)))
+        return false;
+      const month = this.deps.periods.month('THIS_MONTH', now, presentation);
+      const sales = await this.customerSales(
+        scope,
+        customerId,
+        { start: promotionCountsFrom(standing.assignedAt, month.start), end: month.end },
+        tx,
+      );
+      const next = earnedTier(tiers, current, sales);
+      if (next.id === current.id) return false;
+      await this.deps.repository.apply(
+        scope,
+        standing,
+        next.id,
+        standing.evaluatedThrough,
+        now,
+        tx,
+      );
+      await this.record(scope, actor, standing, current, next, month, sales, null, tx, true);
+      return true;
+    });
+  }
+
+  /** The Web Admin's diagnosis. Sales are shown, so `orders.view` is required beside it. */
+  async explain(
+    scope: TenantContext,
+    actor: ActorContext,
+    customerId: string,
+  ): Promise<ResellerPromotionStanding> {
+    await this.deps.guard.check(scope, actor, 'resellers.view');
+    await this.deps.guard.check(scope, actor, 'orders.view');
+    const standing = await this.standingOf(scope, customerId);
+    if (standing === null) {
+      throw errors.notFound(COMMERCE_ERROR_CODES.RESELLER_NOT_FOUND, 'Not a reseller.');
+    }
+    return standing;
+  }
+
+  /**
+   * One reseller's standing, for a caller that has already authorized itself: the diagnosis
+   * above and the reseller's own dashboard. It writes nothing and locks nothing.
+   */
+  async standingOf(
+    scope: TenantContext,
+    customerId: string,
+  ): Promise<ResellerPromotionStanding | null> {
+    const tenant: TenantContext = { tenantId: scope.tenantId, botInstanceId: null };
+    return this.deps.uow.run(tenant, async (tx) => {
+      const standing = await this.deps.repository.readStanding(tenant, customerId, tx);
+      if (standing === null) return null;
+      const all = await this.deps.repository.readTiers(tenant, tx);
+      const ranked = rankedOf(all);
+      const own = all.find((tier) => tier.id === standing.tierId);
+      if (own === undefined) return null;
+      const current = ranked.find((tier) => tier.id === standing.tierId);
+      const now = this.deps.clock.now();
+      const presentation = await this.deps.resellers.presentationOf(tenant, tx);
+      const month = this.deps.periods.month('THIS_MONTH', now, presentation);
+      const previous = this.deps.periods.month('PREVIOUS_MONTH', now, presentation);
+      const countedFrom = promotionCountsFrom(standing.assignedAt, month.start);
+      const whole = await this.customerSales(tenant, customerId, month, tx);
+      const counted = await this.customerSales(
+        tenant,
+        customerId,
+        { start: countedFrom, end: month.end },
+        tx,
+      );
+      const next =
+        current === undefined ? undefined : ranked.find((tier) => tier.rank > current.rank);
+      const currency = next?.minimum.currency;
+      const inNext = (sales: SalesByCurrency) =>
+        currency === undefined ? null : money(sales.get(currency) ?? 0n, currency);
+      const achieved = inNext(counted);
+      return {
+        customerId: standing.customerId,
+        status: standing.status,
+        state: promotionState({
+          status: standing.status,
+          tiers: ranked,
+          current,
+          monthPending: current !== undefined && isDue(standing, current, previous),
+          counted,
+          month: whole,
+        }),
+        tier: { id: own.id, name: own.name, rank: own.rank, threshold: own.minimum },
+        next:
+          next === undefined
+            ? null
+            : { id: next.id, name: next.name, rank: next.rank, threshold: next.minimum },
+        achieved,
+        remaining:
+          next === undefined || achieved === null
+            ? null
+            : money(
+                next.minimum.amountMinor > achieved.amountMinor
+                  ? next.minimum.amountMinor - achieved.amountMinor
+                  : 0n,
+                next.minimum.currency,
+              ),
+        monthAchieved: inNext(whole),
+        otherCurrencySales: [...whole]
+          .filter(([key, amount]) => key !== currency && amount > 0n)
+          .map(([key, amount]) => money(amount, key)),
+        periodStart: month.start,
+        periodEnd: month.end,
+        countedFrom,
+        assignedAt: standing.assignedAt,
+        evaluatedThrough: standing.evaluatedThrough,
+        unrankedTiers: all
+          .filter((tier) => tier.rank === null)
+          .map(({ id, name }) => ({ id, name })),
+        mixedCurrencies: new Set(ranked.map((tier) => tier.minimum.currency)).size > 1,
+      };
+    });
+  }
+
+  private async runningMonth(scope: TenantContext, tx: TransactionScope): Promise<MonthlyPeriod> {
+    const presentation = await this.deps.resellers.presentationOf(scope, tx);
+    return this.deps.periods.month('THIS_MONTH', this.deps.clock.now(), presentation);
   }
 
   private evaluateBatch(scope: TenantContext, actor: ActorContext): Promise<number> {
@@ -236,7 +480,7 @@ export class ResellerTierProgressionService {
   private async customerSales(
     scope: TenantContext,
     customerId: string,
-    period: MonthlyPeriod,
+    period: Pick<MonthlyPeriod, 'start' | 'end'>,
     tx: TransactionScope,
   ): Promise<SalesByCurrency> {
     const rows = await this.deps.sales.resellerSalesOf(
@@ -262,13 +506,15 @@ export class ResellerTierProgressionService {
     sales: SalesByCurrency,
     orderId: string | null,
     tx: TransactionScope,
+    /** Earned without an order of its own: `catchUp`. */
+    earned: boolean = orderId !== null,
   ): Promise<void> {
-    const goal = (orderId === null ? from : to).minimum;
+    const goal = (earned ? to : from).minimum;
     await this.deps.audit.record(
       scope,
       actor,
       {
-        action: orderId === null ? 'reseller.tier_month_evaluated' : 'reseller.tier_earned',
+        action: earned ? 'reseller.tier_earned' : 'reseller.tier_month_evaluated',
         entityType: 'Customer',
         entityId: standing.customerId,
         before: { tierId: from.id, rank: from.rank },
@@ -282,9 +528,10 @@ export class ResellerTierProgressionService {
           achievedMinor: (sales.get(goal.currency) ?? 0n).toString(),
           targetMinor: goal.amountMinor.toString(),
         },
-        reason:
-          orderId === null
-            ? 'monthly reseller sales evaluation'
+        reason: !earned
+          ? 'monthly reseller sales evaluation'
+          : orderId === null
+            ? 'reseller sales had already reached a tier threshold'
             : 'reseller sales reached a tier threshold',
         result: 'SUCCESS',
       },

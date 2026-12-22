@@ -208,6 +208,7 @@ import {
   resellerCreditResponseSchema,
   resellerMinimumReportSchema,
   resellerPolicyResponseSchema,
+  resellerPromotionResponseSchema,
   resellerHistoryResponseSchema,
   resellerListResponseSchema,
   resellerPurchasePageSchema,
@@ -224,6 +225,7 @@ import {
   type ResellerExpiryWriteRequest,
   type ResellerMinimumWriteRequest,
   type ResellerPolicyResponse,
+  type ResellerPromotionResponse,
   type ResellerTierMinimumWriteRequest,
   type ResellerHistoryResponse,
   type ResellerListResponse,
@@ -4190,6 +4192,11 @@ export function replaceResellerOverrides(
 /** What a reseller can do, and where each part comes from: the tier or their override. */
 export function fetchResellerPolicy(customerId: string): Promise<ResellerPolicyResponse> {
   return authedGet(RESELLER_ROUTES.policy(customerId), resellerPolicyResponseSchema);
+}
+
+/** W03: why a reseller has, or has not, moved to the next tier. Read-only. */
+export function fetchResellerPromotion(customerId: string): Promise<ResellerPromotionResponse> {
+  return authedGet(RESELLER_ROUTES.promotion(customerId), resellerPromotionResponseSchema);
 }
 
 /** Every reseller's standing against the monthly minimum, this month or the previous one. */

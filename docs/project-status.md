@@ -462,6 +462,14 @@ Four reseller rules, each a way to sell below cost or on credit nobody granted:
   the sales definition, including the treatment of full and partial refunds. A manual
   change applies prospectively, and each automatic decision records its reason and
   leaves orders on their original terms.
+- **Catch-up promotion** (owner, 2026-12-22, W03). Sales already made in the running month
+  count when a rank or threshold is saved later in that month: the worker's
+  `reseller-tier-progression` pass promotes without waiting for another order. Closed months
+  are never reopened. A manual assignment is prospective on every path: only sales made after
+  it (or after a reactivation) earn a promotion, so neither the pass nor the next small order
+  undoes an administrator's decision. `GET /resellers/:id/promotion` (`resellers.view` and
+  `orders.view`) says why a reseller has not moved. The dashboard shows the real threshold
+  apart from the optional monthly goal, which moves nobody.
 
 ## Virtual Services decisions
 

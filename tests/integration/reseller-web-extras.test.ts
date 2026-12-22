@@ -156,6 +156,34 @@ describe('the reseller web panel — trials, tier progress, preferences, 2FA res
       amount: { amountMinor: '400000' },
       remainingAmount: { amountMinor: '600000' },
     });
+    // W03: the real threshold is a separate figure, and needs no goal to be shown.
+    await h().db().execute(sql`UPDATE reseller_tiers
+        SET progression_rank = 1, progression_changed_at = now(),
+            monthly_minimum_amount = 100, monthly_minimum_currency = 'IRT'
+        WHERE id = ${h().tierId}::uuid`);
+    await h().db().execute(sql`INSERT INTO reseller_tiers
+        (id, tenant_id, name, pricing_mode, credit_limit_currency, monthly_minimum_amount,
+         monthly_minimum_currency, progression_rank, progression_changed_at)
+        SELECT gen_random_uuid(), tenant_id, 'W03 next', 'LIST_PRICE', 'IRT', 1500000, 'IRT', 2, now()
+          FROM reseller_tiers WHERE id = ${h().tierId}::uuid`);
+    const both = (await h().call(cookie, 'GET', '/tier-progress')).json() as ResellerTierProgress;
+    expect(both).toMatchObject({
+      shown: true,
+      remainingAmount: { amountMinor: '600000' },
+      promotion: {
+        tierName: 'W03 next',
+        threshold: { amountMinor: '1500000', currency: 'IRT' },
+        achieved: { amountMinor: '400000' },
+        remaining: { amountMinor: '1100000' },
+      },
+    });
+    const diagnosis = await h().admin('GET', `/resellers/${h().reseller}/promotion`);
+    expect(diagnosis.statusCode, diagnosis.body).toBe(200);
+    expect(diagnosis.json()).toMatchObject({
+      state: 'BELOW_THRESHOLD',
+      next: { name: 'W03 next', threshold: { amount: '1500000', currency: 'IRT' } },
+      remaining: { amount: '1100000', currency: 'IRT' },
+    });
     // Display only: still the same tier.
     const tier = await h()
       .db()

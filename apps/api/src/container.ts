@@ -1763,6 +1763,7 @@ export interface Container {
   readonly resellersAdmin: ResellerAdminService;
   /** Round N R2: the reseller monthly minimum — progress and the optional notices. */
   readonly resellerMinimums: ResellerMinimumService;
+  readonly resellerTierProgression: ResellerTierProgressionService;
   readonly commercialActions: CommercialActionService;
   /** WP-A6: the operator's configured locations, and a customer's free location change. */
   readonly serviceLocations: ServiceLocationAdminService;
@@ -11389,6 +11390,7 @@ export function createContainer(
     tierProgress: new ResellerWebTierProgressService({
       repository: resellerSellingRepository,
       tiers: resellerRepository,
+      promotion: resellerTierProgression,
       features: featureFlagResolver,
       sales: new DrizzleReportingRepository(database.db),
       periods: new TenantMonthlyPeriods(),
@@ -11709,6 +11711,7 @@ export function createContainer(
     resellers: resellerService,
     resellersAdmin: resellerAdminService,
     resellerMinimums: resellerMinimumService,
+    resellerTierProgression,
     commercialActions: commercialActionService,
     serviceLocations: serviceLocationAdminService,
     locationChanges: locationChangeService,

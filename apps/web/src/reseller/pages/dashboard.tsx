@@ -103,13 +103,52 @@ function targetAmountOf(progress: ResellerTierProgress): MoneyWire | null {
 }
 
 /**
- * «پیشرفت تا سطح بعد»: the bar, «x از N سرویس این ماه» and what is left to the month's end.
- * Drawn only when the API says `shown` (the flag is on and the tier has a target).
+ * Two bars that must not be confused (W03): the REAL threshold of the next tier, which moves
+ * the reseller up, and the owner's optional goal for the month, which moves nobody.
  */
 export function TierProgressBlock() {
   const query = useQuery({ queryKey: TIER_PROGRESS_KEY, queryFn: fetchTierProgress });
   const progress = query.data;
-  if (progress === undefined || !progress.shown || progress.target === null) return null;
+  if (progress === undefined || !progress.shown) return null;
+  return (
+    <>
+      {progress.promotion !== null && <PromotionBar promotion={progress.promotion} />}
+      <MonthlyGoalBar progress={progress} />
+    </>
+  );
+}
+
+function PromotionBar({
+  promotion,
+}: {
+  promotion: NonNullable<ResellerTierProgress['promotion']>;
+}) {
+  const reached = BigInt(promotion.remaining.amountMinor) <= 0n;
+  return (
+    <div className="rp-progress">
+      <div className="rp-line rp-between">
+        <b className="small">{t('web.rp_promotion_title').replace('{tier}', promotion.tierName)}</b>
+        <span className="muted small">
+          {t('web.rp_progress_amount')
+            .replace('{amount}', formatMoneyText(promotion.achieved))
+            .replace('{target}', formatMoneyText(promotion.threshold))}
+        </span>
+      </div>
+      <Progress
+        value={BigInt(promotion.achieved.amountMinor)}
+        max={BigInt(promotion.threshold.amountMinor)}
+        label={t('web.rp_promotion_bar')}
+        tone="violet"
+        size="lg"
+      />
+      {reached && <span className="muted small">{t('web.rp_promotion_reached')}</span>}
+    </div>
+  );
+}
+
+/** The month's display-only goal: how much of it is done, and what is left to the month's end. */
+function MonthlyGoalBar({ progress }: { progress: ResellerTierProgress }) {
+  if (progress.target === null) return null;
   const month = progressMonthName(progress.monthEnd);
   const amountTarget = targetAmountOf(progress);
   const reached =
