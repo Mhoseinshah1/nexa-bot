@@ -1496,6 +1496,7 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
   'bot.payment.route_name_tonpays_telegram': 'درگاه پرداخت تون پی تلگرام',
   'bot.payment.route_name_tonpays_v2': 'درگاه پرداخت تون‌پیز نسخهٔ ۲',
   'bot.payment.route_name_nowpayments': 'پرداخت با ارز دیجیتال',
+  'bot.payment.tonpays_web_pay_button': '🌐 پرداخت در سایت تون‌پیز',
   'bot.payment.tonpays_bot_pay_button': '💳 پرداخت در ربات تون‌پیز',
   'bot.payment.nowpayments_pay_button': '💳 پرداخت با ارز دیجیتال',
   'bot.payment.nowpayments_in_review':
@@ -1548,7 +1549,7 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
   'bot.payment.gateway_preparing':
     '{icon:time} فاکتور پرداخت آنلاین شما در حال ساخت است.\n\nچند لحظه صبر کنید؛ لینک پرداخت به‌محض آماده شدن در همین پیام نمایش داده می‌شود.\n\nکد پیگیری پرداخت: {reference}',
   'bot.payment.gateway_invoice':
-    '{icon:invoice} فاکتور پرداخت آنلاین\n\n{icon:amount} مبلغ قابل پرداخت: {total}\n{icon:time} مهلت پرداخت: {expiresAt}\n\nبا دکمهٔ زیر پرداخت کنید؛ پرداخت شما فقط پس از تأیید درگاه ثبت می‌شود.\nنتیجه به‌صورت خودکار در همین گفتگو اعلام می‌شود و پس از پرداخت نیازی به کار دیگری نیست.\n\nکد پیگیری پرداخت: {reference}',
+    '{icon:invoice} فاکتور پرداخت آنلاین\n\n{icon:purchase} مبلغ خرید یا شارژ: {principal}\n{icon:payment} کارمزد درگاه: {fee}\n{icon:payment} کارمزد تون‌پیز: {providerFee}\n{icon:amount} مبلغ قابل پرداخت: {total}\n{icon:time} مهلت پرداخت: {expiresAt}\n\nاین فاکتور {ways} راه پرداخت دارد: سایت یا ربات تون‌پیز. هر دو برای همین پرداخت‌اند؛ فقط از یکی پرداخت کنید.\nبا دکمهٔ زیر پرداخت کنید؛ پرداخت شما فقط پس از تأیید درگاه ثبت می‌شود.\nنتیجه به‌صورت خودکار در همین گفتگو اعلام می‌شود و پس از پرداخت نیازی به کار دیگری نیست.\n\nکد پیگیری پرداخت: {reference}',
   'bot.payment.gateway_invoice_order_fee':
     '{icon:invoice} فاکتور پرداخت آنلاین سفارش\n\n{icon:purchase} مبلغ سفارش: {principal}\n{icon:payment} کارمزد درگاه: {fee}\n{icon:amount} مبلغ قابل پرداخت: {payable}\n{icon:time} مهلت پرداخت: {expiresAt}\n\nبا دکمهٔ زیر پرداخت کنید؛ پرداخت شما فقط پس از تأیید درگاه ثبت می‌شود.\nنتیجه به‌صورت خودکار در همین گفتگو اعلام می‌شود و پس از پرداخت نیازی به کار دیگری نیست.\n\nکد پیگیری پرداخت: {reference}',
   'bot.payment.gateway_invoice_topup_fee':

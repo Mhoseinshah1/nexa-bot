@@ -11585,6 +11585,36 @@ export const TEMPLATES = [
         required: true,
         repeatable: false,
       },
+      {
+        token: 'principal',
+        type: 'MONEY',
+        description:
+          'TonPays V2: the purchase or the top-up, when something is charged on top of it.',
+        required: false,
+        repeatable: false,
+      },
+      {
+        token: 'fee',
+        type: 'MONEY',
+        description: 'TonPays V2: this shop’s own gateway fee, when there is one.',
+        required: false,
+        repeatable: false,
+      },
+      {
+        token: 'providerFee',
+        type: 'MONEY',
+        description: 'TonPays V2: what TonPays adds to the invoice, when it adds anything.',
+        required: false,
+        repeatable: false,
+      },
+      {
+        token: 'ways',
+        type: 'NUMBER',
+        description:
+          'TonPays V2: how many links open this same invoice, when there is more than one.',
+        required: false,
+        repeatable: false,
+      },
     ],
   },
   {
@@ -11684,6 +11714,13 @@ export const TEMPLATES = [
     description:
       'The URL button that opens the gateway’s invoice page (web link when the gateway ' +
       'returned one, else its Telegram link).',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.payment.tonpays_web_pay_button',
+    description:
+      'The link that opens a TonPays invoice on its website, shown beside the bot’s link.',
     format: 'PLAIN_TEXT',
     placeholders: [],
   },
