@@ -300,11 +300,20 @@ export class DrizzleNotificationRepository implements NotificationRepository {
   ): Promise<boolean> {
     const tenantId = requireTenantId(scope);
     const found = await executorOf(this.db, tx).execute(sql`
-      SELECT 1 FROM notifications
-       WHERE tenant_id = ${tenantId}
-         AND created_at >= ${since}
-         AND status <> 'FAILED'
-         AND payload ->> '__condition' = ${condition}
+      SELECT 1 FROM notifications AS alert
+       WHERE alert.tenant_id = ${tenantId}
+         AND alert.created_at >= ${since}
+         AND alert.status <> 'FAILED'
+         AND alert.payload ->> '__condition' = ${condition}
+         AND alert.payload ->> '__held' IS DISTINCT FROM 'true'
+         AND NOT EXISTS (
+           SELECT 1 FROM notifications AS recovery
+            WHERE recovery.tenant_id = alert.tenant_id
+              AND recovery.payload ->> '__condition' = ${condition}
+              AND recovery.payload ->> '__held' = 'true'
+              AND recovery.status = 'SENT'
+              AND (recovery.created_at, recovery.id) > (alert.created_at, alert.id)
+         )
        LIMIT 1
     `);
     return found.rows.length > 0;

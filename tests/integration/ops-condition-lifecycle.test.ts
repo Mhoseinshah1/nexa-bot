@@ -195,6 +195,30 @@ describe('the messages of one operational condition', () => {
     expect(told()).toEqual([FLAPS]);
   });
 
+  it('ignores alerts from before the group received a recovery', async () => {
+    await fail();
+    await tick();
+    await recover();
+    await later();
+    await tick();
+    expect(told()).toEqual([FLAPS, OK]);
+    transport.reset();
+
+    await fail();
+    transport.failNextWith({
+      outcome: 'FAILED_PERMANENT',
+      errorCode: 'telegram.rejected.400',
+      errorMessage: 'synthetic',
+    });
+    expect((await tick()).sent).toBe(0);
+    transport.reset();
+
+    await recover();
+    await fail();
+    expect((await tick()).sent).toBe(1);
+    expect(told()).toEqual([FLAPS]);
+  });
+
   it('a condition that keeps flapping is said again after the reminder interval', async () => {
     await fail();
     await tick();
