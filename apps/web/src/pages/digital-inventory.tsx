@@ -32,7 +32,7 @@ import {
 import { useUnsavedChanges } from '../ui/unsaved';
 import { fromLocalInput } from './incidents';
 
-const QUERY_KEY = ['digital-inventory'];
+export const DIGITAL_INVENTORY_QUERY_KEY = ['digital-inventory'];
 
 export function DigitalInventoryPage({
   denied,
@@ -41,7 +41,11 @@ export function DigitalInventoryPage({
   denied: boolean;
   mayIngest: boolean;
 }) {
-  const stock = useQuery({ queryKey: QUERY_KEY, queryFn: fetchDigitalInventory, enabled: !denied });
+  const stock = useQuery({
+    queryKey: DIGITAL_INVENTORY_QUERY_KEY,
+    queryFn: fetchDigitalInventory,
+    enabled: !denied,
+  });
   if (denied) return <PermissionDeniedState />;
 
   return (
@@ -157,7 +161,7 @@ function IntakeForm({
       setPreview(null);
       setTypedCount('');
       setInserted(result.insertedCount);
-      await queryClient.invalidateQueries({ queryKey: QUERY_KEY });
+      await queryClient.invalidateQueries({ queryKey: DIGITAL_INVENTORY_QUERY_KEY });
     } catch (error) {
       setFailure({ kind: 'API', error });
     } finally {
