@@ -213,6 +213,7 @@ describe('every classified code reaches its own topic (FIX-03)', () => {
     for (const code of [
       'support.ai_provider.credential_rejected',
       'support.ai_provider.credential_accepted',
+      'support.ai_provider.credential_changed',
       'support.ai_provider.unavailable',
       'support.ai_provider.available',
     ]) {

@@ -141,6 +141,8 @@ export const OPERATIONAL_EVENT_MESSAGES_FA: Readonly<Record<string, string>> = {
   'support.ai_provider.available': 'یک ارائه‌دهندهٔ هوش مصنوعی پیکربندی‌شده دوباره پاسخ داد.',
   'support.ai_provider.credential_accepted':
     'یک ارائه‌دهندهٔ هوش مصنوعی کلید خود را دوباره پذیرفت.',
+  'support.ai_provider.credential_changed':
+    'کلید ردشده کنار گذاشته شد؛ کلید تازه هنوز آزموده نشده است. «آزمون اتصال» را بزنید.',
   'support.ai_provider.credential_rejected': 'یک ارائه‌دهندهٔ هوش مصنوعی کلید را نپذیرفت.',
   'support.ai_provider.unavailable':
     'هیچ ارائه‌دهندهٔ هوش مصنوعی پاسخ نداد؛ گفتگوهای پشتیبانی تا برگشت به اپراتور سپرده می‌شوند.',
