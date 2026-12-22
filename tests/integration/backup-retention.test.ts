@@ -48,7 +48,12 @@ describe('backup run retention', () => {
   }, 60_000);
 
   afterAll(async () => {
-    await context.close();
+    try {
+      // The final case leaves a Mirza import applying, which blocks the next suite's startup.
+      await context.reset();
+    } finally {
+      await context.close();
+    }
   });
 
   beforeEach(async () => {
