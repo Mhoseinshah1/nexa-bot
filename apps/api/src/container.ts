@@ -1,4 +1,5 @@
 import { randomInt } from 'node:crypto';
+import { LuckyWheelAttentionService } from './modules/commerce/lucky-wheel/application/lucky-wheel-attention.service.js';
 import { LuckyWheelAdminService } from './modules/commerce/lucky-wheel/application/lucky-wheel-admin.service.js';
 import { LuckyWheelCurrencyGuard } from './modules/commerce/lucky-wheel/application/lucky-wheel-currency.guard.js';
 import { LuckyWheelService } from './modules/commerce/lucky-wheel/application/lucky-wheel.service.js';
@@ -1825,6 +1826,7 @@ export interface Container {
   readonly botMenu: BotMenuService;
   readonly luckyWheel: LuckyWheelService;
   readonly luckyWheelAdmin: LuckyWheelAdminService;
+  readonly luckyWheelAttention: LuckyWheelAttentionService;
   /**
    * Round T: the button builder — the draft, the publish that rewrites `bot.main_menu` as
    * its compatibility projection, and the append-only revisions.
@@ -8868,6 +8870,19 @@ export function createContainer(
     drawTicket: randomInt,
     logger,
   });
+  const luckyWheelAttention = new LuckyWheelAttentionService({
+    store: wheelStore,
+    wheel: luckyWheel,
+    uow,
+    guard,
+    audit,
+    opsLog: opsLogWriter,
+    sessions,
+    clock,
+    outbox,
+    idempotency,
+    scopeActivity: tenants,
+  });
   const luckyWheelAdmin = new LuckyWheelAdminService({
     store: wheelStore,
     uow,
@@ -11656,6 +11671,7 @@ export function createContainer(
     botMenu,
     luckyWheel,
     luckyWheelAdmin,
+    luckyWheelAttention,
     botMenuBuilder,
     customMenuButtons,
     customMenuRuntime,

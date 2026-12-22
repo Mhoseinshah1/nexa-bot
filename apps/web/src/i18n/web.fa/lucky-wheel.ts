@@ -16,6 +16,44 @@ export const WEB_FA_LUCKY_WHEEL = {
   'web.lucky_wheel_cancel': 'انصراف',
   'web.lucky_wheel_show_preview': 'نمایش فهرست جوایز در صفحهٔ گردونه',
   'web.lucky_wheel_show_points': 'نمایش بخش امتیاز باشگاه',
+  'web.lucky_wheel_attention': 'جوایز نیازمند پیگیری',
+  'web.lucky_wheel_attention_help':
+    'این جوایز برنده دارند و خودکار تحویل داده نشدند. توقف گردونه آن‌ها را حذف نمی‌کند.',
+  'web.lucky_wheel_attention_empty': 'جایزه‌ای منتظر پیگیری نیست.',
+  'web.lucky_wheel_attention_who': 'برنده',
+  'web.lucky_wheel_attention_reason': 'علت',
+  'web.lucky_wheel_attention_won_at': 'زمان برد',
+  'web.lucky_wheel_attention_retry': 'تلاش دوباره',
+  'web.lucky_wheel_attention_settle': 'پایان پیگیری',
+  'web.lucky_wheel_attention_delivered': 'جایزه تحویل شد.',
+  'web.lucky_wheel_attention_running': 'تحویل دوباره شروع شد.',
+  'web.lucky_wheel_attention_customer':
+    'سرویس انتخاب‌شده دیگر مناسب نیست. مشتری از «جوایز من» سرویس دیگری انتخاب می‌کند.',
+  'web.lucky_wheel_attention_question':
+    'پیگیری این جایزه با کدام نتیجه تمام شود؟ این کار اعتبار، حجم یا زمانی به مشتری نمی‌دهد.',
+  'web.lucky_wheel_attention_note': 'توضیح',
+  'web.lucky_wheel_attention_note_hint': 'چه کاری انجام شد؟ متن فقط در سابقهٔ مدیریت می‌ماند.',
+  'web.lucky_wheel_attention_panel_checked':
+    'سرویس مشتری را در پنل بررسی کردم. نتیجهٔ درخواست قبلی نامعلوم مانده بود.',
+  'web.lucky_wheel_attention_settled': 'پیگیری جایزه تمام شد.',
+  'web.lucky_wheel_resolution': 'نتیجهٔ پیگیری',
+  'web.lucky_wheel_resolution_by_hand': 'جایزه دستی به مشتری داده شد',
+  'web.lucky_wheel_resolution_closed': 'بدون تحویل بسته شد',
+  'web.lucky_wheel_reason_quota':
+    'ظرفیت این پلن پر شده است. ظرفیت ردیف را در مجموعهٔ منتشرشده بیشتر کنید و دوباره تلاش کنید.',
+  'web.lucky_wheel_reason_currency': 'ارز جایزه با ارز فعلی فروشگاه یکی نیست.',
+  'web.lucky_wheel_reason_customer': 'حساب مشتری پیدا نشد.',
+  'web.lucky_wheel_reason_plan':
+    'پلن جایزه اکنون قابل ساخت نیست. پلن، پنل و نام کاربری خودکار آن را بررسی کنید.',
+  'web.lucky_wheel_reason_plan_failed': 'ساخت سرویس جایزه ناموفق بود.',
+  'web.lucky_wheel_reason_plan_unknown':
+    'پنل نتیجهٔ ساخت سرویس را تأیید نکرد. پیش از هر کاری سرویس را در پنل بررسی کنید.',
+  'web.lucky_wheel_reason_order': 'سفارش این جایزه پیدا نشد.',
+  'web.lucky_wheel_reason_operation':
+    'پنل افزودن حجم یا زمان را کامل نکرد. سرویس را در پنل بررسی کنید.',
+  'web.lucky_wheel_reason_operation_missing':
+    'سابقهٔ افزودن حجم یا زمان پیدا نشد. سرویس را در پنل بررسی کنید.',
+  'web.lucky_wheel_reason_other': 'تحویل خودکار ممکن نشد.',
   'web.lucky_wheel_look': 'ظاهر گردونه در ربات',
   'web.lucky_wheel_look_help':
     'تصویرها اختیاری‌اند. متن‌ها و نام دکمه‌ها را در «متن‌های ربات، گردونه شانس» ویرایش کنید. نتیجهٔ نهایی را با فرمان تست ادمین در تلگرام ببینید.',

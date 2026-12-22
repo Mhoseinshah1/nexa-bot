@@ -256,6 +256,11 @@ const SHORT_STATUS = {
   NEEDS_ATTENTION: 'bot.wheel.short_attention',
 } as const satisfies Record<WheelAward['status'], TemplateKey>;
 
+function shortStatus({ status, resolution }: WheelAward): TemplateKey {
+  if (resolution === 'CLOSED') return 'bot.wheel.short_closed';
+  return resolution === 'DELIVERED_BY_HAND' ? 'bot.wheel.short_delivered' : SHORT_STATUS[status];
+}
+
 /** "My prizes": what was won, each opening its own page. `awards` carries one row past the page. */
 export async function prizesScreen(
   copy: WheelCopy,
@@ -270,7 +275,7 @@ export async function prizesScreen(
     rows.push(
       await copy.render('bot.wheel.prize_row', {
         title: award.prize.title,
-        status: await copy.render(SHORT_STATUS[award.status]),
+        status: await copy.render(shortStatus(award)),
         at: award.createdAt,
       }),
     );
@@ -367,7 +372,13 @@ async function statusText(copy: WheelCopy, facts: AwardFacts, reward: string): P
         progress: await copy.render(PHASE[facts.phase ?? 'WORKING']),
       });
     case 'NEEDS_ATTENTION':
-      return copy.render('bot.wheel.needs_attention');
+      return copy.render(
+        award.resolution === 'CLOSED'
+          ? 'bot.wheel.closed'
+          : award.resolution === 'DELIVERED_BY_HAND'
+            ? 'bot.wheel.delivered'
+            : 'bot.wheel.needs_attention',
+      );
     case 'DELIVERED':
       if (award.prize.kind === 'NONE') return copy.render('bot.wheel.no_prize');
       return copy.render('bot.wheel.delivered', {

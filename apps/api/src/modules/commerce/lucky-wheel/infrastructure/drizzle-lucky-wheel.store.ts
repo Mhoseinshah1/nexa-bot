@@ -4,6 +4,7 @@ import {
   desc,
   eq,
   getTableColumns,
+  gt,
   isNotNull,
   isNull,
   lt,
@@ -263,12 +264,17 @@ export class DrizzleLuckyWheelStore implements WheelStore {
         serviceId: after.serviceId,
         reason: after.reason,
         checkedAt: after.checkedAt,
+        resolution: after.resolution,
+        resolutionNote: after.resolutionNote,
+        resolvedAt: after.resolvedAt,
+        resolvedByAdminId: after.resolvedByAdminId,
       })
       .where(
         and(
           eq(luckyWheelAwards.tenantId, requireTenantId(scope)),
           eq(luckyWheelAwards.id, before.id),
           eq(luckyWheelAwards.status, before.status),
+          isNull(luckyWheelAwards.resolution),
         ),
       )
       .returning({ id: luckyWheelAwards.id });
@@ -288,6 +294,33 @@ export class DrizzleLuckyWheelStore implements WheelStore {
       )
       .orderBy(luckyWheelAwards.checkedAt, luckyWheelAwards.id)
       .limit(limit);
+  }
+
+  async attention(scope: TenantContext, limit: number, cursor?: string) {
+    return this.db
+      .select(liveAwardColumns)
+      .from(luckyWheelAwards)
+      .where(
+        and(
+          eq(luckyWheelAwards.tenantId, requireTenantId(scope)),
+          eq(luckyWheelAwards.status, 'NEEDS_ATTENTION'),
+          isNull(luckyWheelAwards.resolution),
+          cursor === undefined ? undefined : gt(luckyWheelAwards.id, cursor),
+        ),
+      )
+      .orderBy(luckyWheelAwards.id)
+      .limit(limit);
+  }
+
+  async liveAwardOf(scope: TenantContext, id: string, tx?: TransactionScope) {
+    const query = (tx?.tx ?? this.db)
+      .select(liveAwardColumns)
+      .from(luckyWheelAwards)
+      .where(
+        and(eq(luckyWheelAwards.tenantId, requireTenantId(scope)), eq(luckyWheelAwards.id, id)),
+      );
+    const [row] = await (tx === undefined ? query : query.for('update'));
+    return row ?? null;
   }
 
   async addPoints(

@@ -214,7 +214,9 @@ describe('lucky wheel administration', () => {
 
     await choose('WHEEL_WIN');
     await waitFor(() => expect(submit()).toBeEnabled());
-    expect(screen.getByRole('img', { name: t('web.lucky_wheel_media_preview') })).toBeVisible();
+    expect(
+      await screen.findByRole('img', { name: t('web.lucky_wheel_media_preview') }),
+    ).toBeVisible();
     fireEvent.click(submit());
     await waitFor(() => {
       expect(api.calls.filter((call) => call.method === 'POST')).toEqual([
@@ -237,5 +239,100 @@ describe('lucky wheel administration', () => {
     expect(await screen.findByLabelText(t('web.lucky_wheel_animation'))).toBeDisabled();
     expect(await screen.findByText(t('web.lucky_wheel_media_empty'))).toBeInTheDocument();
     expect(screen.queryByLabelText(t('web.lucky_wheel_media_file'))).toBeNull();
+  });
+
+  describe('the rewards that wait for an operator', () => {
+    const ATTENTION = API_PREFIX + LUCKY_WHEEL_ROUTES.attention;
+    const item = (patch: object = {}) => ({
+      id: '00000000-0000-4000-8000-0000000000a1',
+      customerId: '00000000-0000-4000-8000-0000000000c1',
+      prize: { ...BASE.draft[0], title: 'جایزهٔ مانده' },
+      planTitle: null,
+      serviceId: null,
+      reason: 'CURRENCY_MISMATCH',
+      outcomeUnknown: false,
+      wonAt: '2026-12-20T10:00:00.000Z',
+      checkedAt: '2026-12-20T10:00:00.000Z',
+      ...patch,
+    });
+    const open = (patch: object, extra: Parameters<typeof stubApi>[0] = [], mayAct = true) => {
+      const api = stubApi([
+        { url: ATTENTION, method: 'GET', body: { items: [item(patch)], nextCursor: null } },
+        ...extra,
+      ]);
+      renderPage(
+        <LuckyWheelPage
+          denied
+          mayEdit={false}
+          mayViewProducts={false}
+          mayViewAttention
+          mayActAttention={mayAct}
+        />,
+      );
+      return api;
+    };
+
+    it('is read without the settings permission, and shows no action without the authority', async () => {
+      open({}, [], false);
+      expect(await screen.findByText('جایزهٔ مانده')).toBeInTheDocument();
+      expect(screen.getByText(t('web.lucky_wheel_reason_currency'))).toBeInTheDocument();
+      expect(
+        screen.queryByRole('button', { name: t('web.lucky_wheel_attention_retry') }),
+      ).toBeNull();
+    });
+
+    it('retries one award and says what still blocks it', async () => {
+      const api = open({}, [
+        {
+          url: API_PREFIX + LUCKY_WHEEL_ROUTES.attentionRetry,
+          method: 'POST',
+          body: { outcome: 'BLOCKED', reason: 'QUOTA_EXHAUSTED' },
+        },
+      ]);
+      fireEvent.click(
+        await screen.findByRole('button', { name: t('web.lucky_wheel_attention_retry') }),
+      );
+      expect(await screen.findByText(t('web.lucky_wheel_reason_quota'))).toBeInTheDocument();
+      expect(api.calls.filter((call) => call.method === 'POST')).toEqual([
+        {
+          url: API_PREFIX + LUCKY_WHEEL_ROUTES.attentionRetry,
+          method: 'POST',
+          body: { awardId: item().id, idempotencyKey: expect.any(String) },
+        },
+      ]);
+    });
+
+    it('ends a follow-up only with a note, and after the panel was looked at when it matters', async () => {
+      const api = open({ outcomeUnknown: true, reason: 'PLAN_OUTCOME_UNKNOWN' }, [
+        {
+          url: API_PREFIX + LUCKY_WHEEL_ROUTES.attentionResolve,
+          method: 'POST',
+          body: { outcome: 'RESOLVED', reason: null },
+        },
+      ]);
+      fireEvent.click(
+        await screen.findByRole('button', { name: t('web.lucky_wheel_attention_settle') }),
+      );
+      const dialog = within(screen.getByRole('alertdialog'));
+      const confirm = dialog.getByRole('button', { name: t('web.lucky_wheel_attention_settle') });
+      expect(confirm).toBeDisabled();
+      fireEvent.change(dialog.getByLabelText(t('web.lucky_wheel_attention_note')), {
+        target: { value: 'در پنل ساخته شده بود' },
+      });
+      expect(confirm).toBeDisabled();
+      fireEvent.click(
+        dialog.getByRole('checkbox', { name: t('web.lucky_wheel_attention_panel_checked') }),
+      );
+      fireEvent.click(confirm);
+      await waitFor(() => {
+        expect(api.calls.find((call) => call.method === 'POST')?.body).toEqual({
+          awardId: item().id,
+          resolution: 'DELIVERED_BY_HAND',
+          note: 'در پنل ساخته شده بود',
+          panelChecked: true,
+          idempotencyKey: expect.any(String),
+        });
+      });
+    });
   });
 });

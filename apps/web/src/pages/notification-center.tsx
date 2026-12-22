@@ -107,6 +107,7 @@ const TITLES: Readonly<Record<string, WebKey>> = {
   'panel.monitor.tenant_budget_exceeded': 'web.nc_t_panel_budget',
   'provisioning.authentication_deferred': 'web.nc_t_provisioning_authentication_deferred',
   'provisioning.stalled': 'web.nc_t_provisioning_stalled',
+  'lucky_wheel.award_needs_attention': 'web.nc_t_lucky_wheel_attention',
   'service.panel_account_missing': 'web.nc_t_service_panel_account_missing',
   'order.refunded_undeliverable': 'web.nc_t_refunded_undeliverable',
   'backup.run_failed': 'web.nc_t_backup_failed',
@@ -203,6 +204,8 @@ export function pathOf(link: InboxLink): string {
       return '/business-chats';
     case 'SUPPORT_AI':
       return '/support-ai';
+    case 'LUCKY_WHEEL':
+      return '/lucky-wheel';
   }
 }
 

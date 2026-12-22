@@ -4,6 +4,7 @@ import type {
   LuckyWheelConfig,
   LuckyWheelPlanSnapshot,
   LuckyWheelPrize,
+  LuckyWheelResolution,
   Money,
   TemplateKey,
   TemplateValues,
@@ -31,12 +32,18 @@ export interface WheelAward {
   readonly status: LuckyWheelAwardStatus;
   readonly serviceId: string | null;
   readonly createdAt: Date;
+  /** Set on a live award an operator settled; a test award never is. */
+  readonly resolution?: LuckyWheelResolution | null;
 }
 export interface LiveWheelAward extends WheelAward {
   readonly customerId: string;
   readonly operationIds: string[];
   readonly reason: string | null;
   readonly checkedAt: Date;
+  readonly resolution: LuckyWheelResolution | null;
+  readonly resolutionNote: string | null;
+  readonly resolvedAt: Date | null;
+  readonly resolvedByAdminId: string | null;
 }
 export interface TestWheelAward extends WheelAward {
   readonly adminId: string;
@@ -101,6 +108,11 @@ export interface WheelFulfillment {
       serviceId: string | null;
       operationIds: readonly string[];
       planSnapshot: LuckyWheelPlanSnapshot | null;
+      /**
+       * An operator's retry: a component the panel definitively REFUSED may be planned once more.
+       * Never one whose outcome is unknown.
+       */
+      replaceRefused?: true;
     },
     tx: TransactionScope,
   ): Promise<WheelAdvance>;
@@ -174,6 +186,14 @@ export interface WheelStore {
     tx: TransactionScope,
   ): Promise<boolean>;
   due(scope: TenantContext, before: Date, limit: number): Promise<LiveWheelAward[]>;
+  /** Rewards an operator has to look at, oldest first, after `cursor`. */
+  attention(scope: TenantContext, limit: number, cursor?: string): Promise<LiveWheelAward[]>;
+  /** One award of the tenant's, whoever won it. With a `tx`, locked. */
+  liveAwardOf(
+    scope: TenantContext,
+    id: string,
+    tx?: TransactionScope,
+  ): Promise<LiveWheelAward | null>;
   addPoints(
     scope: TenantContext,
     award: LiveWheelAward,

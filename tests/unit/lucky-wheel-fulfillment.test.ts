@@ -173,6 +173,70 @@ describe('live wheel fulfillment', () => {
     expect(deps.provisioning.planGrant).not.toHaveBeenCalled();
   });
 
+  it('asks again, on an operator’s retry, only for a component the panel definitively refused', async () => {
+    const { deps, fulfillment } = setup();
+    const award = {
+      ...emptyDelivery,
+      serviceId,
+      operationIds: ['traffic', 'time'],
+      prize: { ...commonPrize, kind: 'VOLUME_TIME' as const, volumeBytes: '1024', days: 7 },
+      replaceRefused: true as const,
+    };
+    const last = (state: string) =>
+      deps.operations.findById.mockResolvedValue({
+        id: 'time',
+        serviceId,
+        type: 'ADD_TIME',
+        state,
+        nextAttemptAt: null,
+      });
+    for (const state of ['UNKNOWN', 'ABANDONED', 'IN_FLIGHT', 'PLANNED']) {
+      last(state);
+      expect(await fulfillment.advance(scope, actor, award, tx)).toMatchObject({
+        operationIds: ['traffic', 'time'],
+      });
+    }
+    expect(deps.provisioning.planGrant).not.toHaveBeenCalled();
+
+    last('FAILED');
+    deps.provisioning.planGrant.mockResolvedValue({
+      outcome: 'PLANNED',
+      operation: { id: 'time-2' },
+    });
+    // The traffic that was already added is not added again, and a repeat plans under one key.
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      expect(await fulfillment.advance(scope, actor, award, tx)).toEqual({
+        status: 'DELIVERING',
+        operationIds: ['traffic', 'time-2'],
+        reason: null,
+      });
+    }
+    const keys = deps.provisioning.planGrant.mock.calls.map(
+      (call) => `${String(call[2].kind)} ${String(call[2].grantKey)}`,
+    );
+    expect(new Set(keys)).toEqual(new Set([`ADD_TIME lucky-wheel:${awardId}:after:time`]));
+  });
+
+  it('tells how far a running delivery has got without calling an unanswered one lost', async () => {
+    const { deps, fulfillment } = setup();
+    const award = { id: awardId, operationIds: ['one'], planSnapshot: null } as never;
+    const phase = async (operation: object) => {
+      deps.operations.findById.mockResolvedValue(operation);
+      return fulfillment.deliveryPhase(scope, award);
+    };
+    expect(await phase({ state: 'PLANNED', attempts: 0 })).toBe('QUEUED');
+    expect(await phase({ state: 'PLANNED', attempts: 1 })).toBe('WORKING');
+    expect(await phase({ state: 'IN_FLIGHT', attempts: 1 })).toBe('WORKING');
+    expect(await phase({ state: 'UNKNOWN', attempts: 1 })).toBe('UNCERTAIN');
+    expect(
+      await fulfillment.deliveryPhase(scope, { ...(award as object), operationIds: [] } as never),
+    ).toBe('QUEUED');
+    deps.services.findByOrderId.mockResolvedValue({ state: 'UNRECONCILED' });
+    expect(
+      await fulfillment.deliveryPhase(scope, { ...(award as object), planSnapshot: {} } as never),
+    ).toBe('UNCERTAIN');
+  });
+
   it('leaves a prize available for selection if the customer does not own the proposed service', async () => {
     const { deps, fulfillment } = setup();
     deps.services.findById.mockResolvedValue({ id: serviceId, customerId: 'another-customer' });

@@ -69,6 +69,7 @@ interface AwardDelivery {
   readonly serviceId: string | null;
   /** Planned operation row IDs in delivery sequence. Saved under the same award lock. */
   readonly operationIds: readonly string[];
+  readonly replaceRefused?: true;
 }
 
 interface DeliveryProgress {
@@ -343,9 +344,12 @@ export class LuckyWheelFulfillment implements WheelFulfillment {
     prize: ServicePrize,
     tx: TransactionScope,
   ): Promise<DeliveryProgress> {
-    const { serviceId, operationIds } = input;
+    const { serviceId } = input;
+    let { operationIds } = input;
     if (serviceId === null) return progress('AWAITING_SERVICE', operationIds);
     const sequence = components(prize);
+    // A key per attempt, derived from the attempt it follows: asked twice, it plans once.
+    let grantKey = `lucky-wheel:${input.awardId}`;
     const previousId = operationIds.at(-1);
     if (previousId !== undefined) {
       const previous = await this.deps.operations.findById(scope, previousId, tx);
@@ -355,7 +359,17 @@ export class LuckyWheelFulfillment implements WheelFulfillment {
       ) {
         return progress('NEEDS_ATTENTION', operationIds, 'OPERATION_UNAVAILABLE');
       }
-      if (previous.state !== 'SUCCEEDED') return this.operationProgress(previous, operationIds);
+      if (
+        input.replaceRefused === true &&
+        previous.state === 'FAILED' &&
+        operationHasEnded(previous)
+      ) {
+        // FAILED is the panel's definite refusal (`OPERATION_STATES`): nothing was given, so the
+        // same component may be asked for again. UNKNOWN and ABANDONED never reach here.
+        operationIds = operationIds.slice(0, -1);
+        grantKey = `${grantKey}:after:${previous.id}`;
+      } else if (previous.state !== 'SUCCEEDED')
+        return this.operationProgress(previous, operationIds);
     } else {
       const refusal = await this.serviceRefusal(scope, input.customerId, prize, serviceId, tx);
       if (refusal !== null) return progress('AWAITING_SERVICE', operationIds, refusal);
@@ -371,7 +385,7 @@ export class LuckyWheelFulfillment implements WheelFulfillment {
         kind: next,
         trafficBytes: next === 'ADD_TRAFFIC' ? trafficOf(prize) : 0n,
         durationDays: next === 'ADD_TIME' && 'days' in prize ? prize.days : 0,
-        grantKey: `lucky-wheel:${input.awardId}`,
+        grantKey,
       },
       this.deps.clock.now(),
       tx,

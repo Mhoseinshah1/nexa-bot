@@ -6987,8 +6987,12 @@ export function saveDigitalCatalog(command: DigitalCatalogCommand) {
 
 import {
   LUCKY_WHEEL_ROUTES,
+  luckyWheelAttentionPageSchema,
+  luckyWheelAttentionResultSchema,
   luckyWheelConfigSchema,
   type PublishLuckyWheelRequest,
+  type ResolveLuckyWheelAwardRequest,
+  type RetryLuckyWheelAwardRequest,
   type UpdateLuckyWheelRequest,
 } from '@nexa/contracts';
 
@@ -6998,6 +7002,19 @@ export function fetchLuckyWheel() {
 
 export function saveLuckyWheel(command: UpdateLuckyWheelRequest) {
   return put(LUCKY_WHEEL_ROUTES.config, command, luckyWheelConfigSchema);
+}
+
+export function fetchLuckyWheelAttention(cursor?: string) {
+  const query = cursor === undefined ? '' : `?cursor=${encodeURIComponent(cursor)}`;
+  return authedGet(`${LUCKY_WHEEL_ROUTES.attention}${query}`, luckyWheelAttentionPageSchema);
+}
+
+export function retryLuckyWheelAward(command: RetryLuckyWheelAwardRequest) {
+  return post(LUCKY_WHEEL_ROUTES.attentionRetry, command, luckyWheelAttentionResultSchema);
+}
+
+export function resolveLuckyWheelAward(command: ResolveLuckyWheelAwardRequest) {
+  return post(LUCKY_WHEEL_ROUTES.attentionResolve, command, luckyWheelAttentionResultSchema);
 }
 
 export function publishLuckyWheel(command: PublishLuckyWheelRequest) {

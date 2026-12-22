@@ -1,8 +1,10 @@
 import {
   asId,
   errors,
+  LUCKY_WHEEL_ATTENTION_CODE,
   LUCKY_WHEEL_CHANCE_TOTAL,
   LUCKY_WHEEL_COOLDOWN_MS,
+  LUCKY_WHEEL_SETTLED_CODE,
   PLATFORM_ERROR_CODES,
   systemJobActor,
   type ActorContext,
@@ -331,6 +333,15 @@ export class LuckyWheelService {
     return progressed;
   }
 
+  /** An operator's retry, after its own transaction: the ordinary delivery, looking once more. */
+  resume(scope: TenantContext, award: LiveWheelAward): Promise<LiveWheelAward> {
+    const actor = systemJobActor(
+      `lucky-wheel-retry:${award.id}`,
+      asId<'CorrelationId'>(this.deps.ids.uuid()),
+    );
+    return this.tryDeliver(scope, actor, award, undefined, true);
+  }
+
   private async createLive(
     scope: TenantContext,
     input: LiveTurn,
@@ -353,6 +364,10 @@ export class LuckyWheelService {
       checkedAt: base.createdAt,
       status: quotaExhausted ? 'NEEDS_ATTENTION' : base.status,
       reason: quotaExhausted ? 'QUOTA_EXHAUSTED' : null,
+      resolution: null,
+      resolutionNote: null,
+      resolvedAt: null,
+      resolvedByAdminId: null,
     };
     await this.deps.store.insertLive(scope, award, tx);
     await this.record(scope, input.actor, null, award, tx);
@@ -454,6 +469,7 @@ export class LuckyWheelService {
     actor: ActorContext,
     request: LiveWheelAward,
     cutoff?: Date,
+    replaceRefused = false,
   ): Promise<LiveWheelAward> {
     try {
       return await this.deps.uow.run(scope, async (tx) => {
@@ -479,6 +495,7 @@ export class LuckyWheelService {
               serviceId: award.serviceId,
               operationIds: award.operationIds,
               planSnapshot: award.planSnapshot,
+              ...(replaceRefused ? { replaceRefused: true as const } : {}),
             },
             tx,
           );
@@ -516,7 +533,7 @@ export class LuckyWheelService {
       throw new Error('Wheel award changed under lock');
     if (
       before.status !== after.status ||
-      before.operationIds.length !== after.operationIds.length
+      before.operationIds.join() !== after.operationIds.join()
     ) {
       await this.record(scope, actor, before, after, tx);
     }
@@ -555,6 +572,7 @@ export class LuckyWheelService {
       },
       tx,
     );
+    await reportAttention(this.deps.opsLog, scope, before, after, tx);
     await this.deps.outbox.write(tx, actor, {
       eventType: 'LuckyWheelAwardChanged',
       aggregateType: 'LuckyWheelAward',
@@ -580,6 +598,57 @@ export class LuckyWheelService {
         before: before === null ? null : { status: before.status },
         after: { status: after.status, prize: after.prize, serviceId: after.serviceId },
         result: 'SUCCESS',
+      },
+      tx,
+    );
+  }
+}
+
+/**
+ * The operator's alarm for one reward: opened when it stops being deliverable, closed when it is
+ * delivered or its follow-up ends. In the transaction that moves the award, so neither exists
+ * without the other. A retry in progress leaves it open: it has not been put right yet.
+ */
+export async function reportAttention(
+  opsLog: OperationalEventRecorder,
+  scope: TenantContext,
+  before: LiveWheelAward | null,
+  after: LiveWheelAward,
+  tx: TransactionScope,
+): Promise<void> {
+  const dedupeKey = `${LUCKY_WHEEL_ATTENTION_CODE}:${after.id}`;
+  const context = {
+    awardId: after.id,
+    customerId: after.customerId,
+    prizeKind: after.prize.kind,
+    reason: after.reason,
+  };
+  if (after.status === 'NEEDS_ATTENTION' && after.resolution === null) {
+    await opsLog.record(
+      scope,
+      {
+        code: LUCKY_WHEEL_ATTENTION_CODE,
+        severity: 'WARN',
+        message: 'A won lucky wheel reward could not be delivered by itself.',
+        dedupeKey,
+        context,
+      },
+      tx,
+    );
+  } else if (
+    before !== null &&
+    (after.resolution !== null || after.status === 'DELIVERED') &&
+    before.resolution === null
+  ) {
+    await opsLog.record(
+      scope,
+      {
+        code: LUCKY_WHEEL_SETTLED_CODE,
+        severity: 'INFO',
+        message: 'A lucky wheel reward that needed attention is settled.',
+        context,
+        recoversCode: LUCKY_WHEEL_ATTENTION_CODE,
+        recoversDedupeKey: dedupeKey,
       },
       tx,
     );
