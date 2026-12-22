@@ -120,6 +120,7 @@ export const MINIAPP_ROUTES = {
   orderDiscount: '/orders/:orderId/discount',
   orderConfirm: '/orders/:orderId/confirm',
   orderCancel: '/orders/:orderId/cancel',
+  digitalWarrantySubmit: '/digital-order-lines/:lineId/warranty-claims',
   orderRoutes: '/orders/:orderId/payment-routes',
   orderPayWallet: '/orders/:orderId/pay/wallet',
   orderPayGateway: '/orders/:orderId/pay/gateway',
