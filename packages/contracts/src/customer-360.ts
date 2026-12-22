@@ -692,9 +692,12 @@ export type CustomerVpnAttachmentPreviewRequest = z.infer<
 >;
 
 const vpnByteCount = z.string().regex(/^\d+$/u);
+const vpnPanelRevision = z.string().regex(/^[0-9a-f]{64}$/u);
 export const customerVpnAttachmentPreviewResponseSchema = z.discriminatedUnion('outcome', [
   z.strictObject({
     outcome: z.literal('FOUND'),
+    /** Opaque configuration revision for the panel that answered the preview. */
+    panelRevision: vpnPanelRevision,
     observedAt: z.iso.datetime(),
     status: z.enum(PROVIDER_ACCOUNT_STATUSES).nullable(),
     usedBytes: vpnByteCount,
@@ -717,12 +720,13 @@ export type CustomerVpnAttachmentPreviewResponse = z.infer<
 
 /**
  * Attaching the account the preview found. `confirmed` is what the operator had on the screen
- * when they agreed: the server reads the panel again and writes nothing if the state, the
- * allowance or the expiry has moved since. Usage is not in it, because usage only grows.
+ * when they agreed: the server reads the panel again and writes nothing if its configuration,
+ * the state, allowance or expiry has changed. Usage is not in it, because usage only grows.
  */
 export const customerVpnAttachRequestSchema = customerVpnAttachmentPreviewRequestSchema.extend({
   idempotencyKey: idempotencyKeySchema,
   confirmed: z.strictObject({
+    panelRevision: vpnPanelRevision,
     status: z.enum(PROVIDER_ACCOUNT_STATUSES),
     /** Null: the panel says unlimited. */
     totalBytes: vpnByteCount.nullable(),
