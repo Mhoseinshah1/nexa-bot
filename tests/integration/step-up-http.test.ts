@@ -324,6 +324,23 @@ describe('W16: step-up and permission overrides', () => {
     const rows = await db().execute(sql`SELECT effect, expires_at FROM admin_permission_overrides
       WHERE admin_id = ${helper.id}::uuid`);
     expect(rows.rows).toEqual([{ effect: 'DENY', expires_at: null }]);
+
+    const expiresAt = new Date(Date.now() + 3_600_000).toISOString();
+    const auditGrant = (expiry: string | null) =>
+      override({ permissionKey: 'audit.view', effect: 'GRANT', expiresAt: expiry });
+    await service.setPermissionOverride(tenantA, asOwner, helper.id, auditGrant(expiresAt));
+    const extendedExpiry = new Date(Date.parse(expiresAt) + 60_000).toISOString();
+    for (const expiry of [extendedExpiry, null]) {
+      await expect(
+        service.setPermissionOverride(tenantA, asManager, helper.id, auditGrant(expiry)),
+      ).rejects.toMatchObject({ code: IDENTITY_ERROR_CODES.ADMIN_PRIVILEGE_ESCALATION });
+    }
+    const after = await service.effectivePermissions(tenantA, asOwner, helper.id);
+    expect(after.overrides).toContainEqual(
+      expect.objectContaining({ permissionKey: 'audit.view', expiresAt }),
+    );
+    await service.setPermissionOverride(tenantA, asOwner, helper.id, auditGrant(extendedExpiry));
+
     await expect(
       service.setPermissionOverride(tenantB, asManager, helper.id, override()),
     ).rejects.toBeDefined();

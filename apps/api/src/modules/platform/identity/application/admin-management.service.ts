@@ -2007,12 +2007,28 @@ export class AdminManagementService {
         );
       }
       const wasDenied = before.some((one) => one.effect === 'DENY');
+      // Extending a grant also confers the permissions this override unlocks after its old expiry.
+      const extendsGrant =
+        next?.effect === 'GRANT' &&
+        before.some(
+          (previous) =>
+            previous.effect === 'GRANT' &&
+            previous.expiresAt !== null &&
+            previous.expiresAt > now &&
+            (next.expiresAt === null || next.expiresAt > previous.expiresAt),
+        );
       const reachable = new Set([
         ...heldAfter,
         ...(wasDenied && next?.expiresAt !== null ? lifted : []),
       ]);
       const own = await this.guard.permissionsOf(scope, actor, tx);
-      const excess = [...reachable].filter((key) => !heldBefore.has(key) && !own.has(key)).sort();
+      const excess = [...reachable]
+        .filter(
+          (key) =>
+            !own.has(key) &&
+            (!heldBefore.has(key) || (extendsGrant && (key === permissionKey || !lifted.has(key)))),
+        )
+        .sort();
       if (excess.length > 0) {
         throw errors.permissionDenied(
           IDENTITY_ERROR_CODES.ADMIN_PRIVILEGE_ESCALATION,
