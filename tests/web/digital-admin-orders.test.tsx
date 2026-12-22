@@ -25,6 +25,38 @@ function renderRoute(
 
 afterEach(() => vi.unstubAllGlobals());
 
+describe('virtual services overview', () => {
+  it('shows permitted cards and links recent scoped orders without exposing internal IDs', async () => {
+    const api = stubApi([
+      { url: URL, body: { businessDomain: 'DIGITAL', items: [ORDER], nextCursor: null } },
+    ]);
+    renderRoute('/virtual-services/overview');
+    const cards = within(
+      screen.getByRole('navigation', { name: t('web.navgroup_virtual_services') }),
+    );
+    expect(cards.getAllByRole('link')).toHaveLength(1);
+    expect(cards.getByRole('link')).toHaveAttribute('href', PATH);
+    expect(await screen.findByRole('link', { name: ORDER.code })).toHaveAttribute(
+      'href',
+      `${PATH}/${ORDER.id}`,
+    );
+    expect(screen.queryByText(ORDER.id)).not.toBeInTheDocument();
+    expect(screen.getByText(t('web.digital_order_refund_requested'))).toBeInTheDocument();
+    expect(api.calls.map(({ url }) => url)).toEqual([URL]);
+  });
+
+  it('does not request orders or inventory for a payment-only operator', () => {
+    const api = stubApi([]);
+    renderRoute('/virtual-services/overview', ['digital.payments.view']);
+    const cards = within(
+      screen.getByRole('navigation', { name: t('web.navgroup_virtual_services') }),
+    );
+    expect(cards.getAllByRole('link')).toHaveLength(1);
+    expect(screen.queryByText(t('web.digital_overview_recent_orders'))).not.toBeInTheDocument();
+    expect(api.calls).toEqual([]);
+  });
+});
+
 describe('digital admin orders', () => {
   it.each([PATH, `${PATH}/${ORDER.id}`])('denies VPN-only administrators at %s', (path) => {
     const api = stubApi([]);
