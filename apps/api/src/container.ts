@@ -1,6 +1,10 @@
 import { randomInt } from 'node:crypto';
 import { LuckyWheelAttentionService } from './modules/commerce/lucky-wheel/application/lucky-wheel-attention.service.js';
 import { LuckyWheelAdminService } from './modules/commerce/lucky-wheel/application/lucky-wheel-admin.service.js';
+import { AddonRateService } from './modules/commerce/catalog/application/addon-rate.service.js';
+import { DrizzleAddonRateRepository } from './modules/commerce/catalog/infrastructure/drizzle-addon-rate.repository.js';
+import { CustomAddonFlowService } from './modules/commerce/commercial/application/custom-addon-flow.service.js';
+import { CustomAddonPolicy } from './modules/commerce/commercial/application/custom-addon-policy.js';
 import { CostCaptureService } from './modules/commerce/costs/application/cost-capture.service.js';
 import { CostService } from './modules/commerce/costs/application/cost.service.js';
 import { DrizzleCostRepository } from './modules/commerce/costs/infrastructure/drizzle-cost.repository.js';
@@ -1843,6 +1847,7 @@ export interface Container {
   readonly luckyWheelEconomics: LuckyWheelEconomicsService;
   readonly luckyWheelTest: LuckyWheelTestService;
   readonly costs: CostService;
+  readonly addonRates: AddonRateService;
   readonly luckyWheelCopy: (scope: TenantContext) => WheelCopy;
   /**
    * Round T: the button builder — the draft, the publish that rewrites `bot.main_menu` as
@@ -3588,17 +3593,34 @@ export function createContainer(
    */
   const serviceAddonRepository = new DrizzleServiceAddonRepository(database.db);
 
+  const addonRateRepository = new DrizzleAddonRateRepository(database.db);
+  // WP-A5, W01: a rate's panel / product scope, checked against THIS tenant.
+  const addonScopeTargets = {
+    panelExists: async (scope: TenantContext, panelId: string, tx: TransactionScope) =>
+      (await panelRepository.find(scope, panelId, tx)) !== null,
+    productExists: async (scope: TenantContext, productId: string, tx: TransactionScope) =>
+      (await productRepository.findById(scope, productId as ProductId, tx)) !== null,
+  };
+  const addonRateService = new AddonRateService({
+    repository: addonRateRepository,
+    settings: settingsResolver,
+    scopeTargets: addonScopeTargets,
+    guard,
+    audit,
+    opsLog: opsLogWriter,
+    sessions,
+    scopeActivity: tenants,
+    uow,
+    idempotency,
+    clock,
+    ids,
+  });
+
   const serviceAddonService = new ServiceAddonService({
     repository: serviceAddonRepository,
     /* `sales.currency`. An add-on is priced in what the tenant sells in, or refused. */
     settings: settingsResolver,
-    // WP-A5: an extra-users rate's panel / product scope, checked against THIS tenant.
-    scopeTargets: {
-      panelExists: async (scope, panelId, tx) =>
-        (await panelRepository.find(scope, panelId, tx)) !== null,
-      productExists: async (scope, productId, tx) =>
-        (await productRepository.findById(scope, productId as ProductId, tx)) !== null,
-    },
+    scopeTargets: addonScopeTargets,
     guard,
     audit,
     opsLog,
@@ -4130,7 +4152,14 @@ export function createContainer(
    * `PaymentService`, unchanged, because a commercial order is an ordinary
    * `AWAITING_PAYMENT` order and wallet settlement works on it without knowing it is one.
    */
+  const customAddonPolicy = new CustomAddonPolicy({
+    rates: addonRateRepository,
+    panelPolicy: panelPolicyReader,
+    settings: settingsResolver,
+    features: featureFlagResolver,
+  });
   const commercialActionService = new CommercialActionService({
+    customAddons: customAddonPolicy,
     wallet: walletRepository,
     resellers: resellerService,
     pricing: pricingService,
@@ -6896,6 +6925,10 @@ export function createContainer(
     orders: orderService,
     terms: orderCustomServiceTermsRepository,
     guard,
+  });
+  const customAddonFlowService = new CustomAddonFlowService({
+    commercial: commercialActionService,
+    captures: customerCaptureService,
   });
   const customerScreens = new CustomerScreenComposer(
     templateResolver,
@@ -11813,6 +11846,7 @@ export function createContainer(
     luckyWheelEconomics,
     luckyWheelTest,
     costs: costService,
+    addonRates: addonRateService,
     luckyWheelCopy,
     botMenuBuilder,
     customMenuButtons,
@@ -12027,6 +12061,7 @@ export function createContainer(
       locationChanges: locationChangeService,
       trials: trialService,
       customService: customServiceFlowService,
+      customAddons: customAddonFlowService,
       subscriptionFiles: subscriptionFileService,
       serviceBlocks,
       /*

@@ -9,10 +9,10 @@ import {
 } from '@nexa/contracts';
 import type { ServiceRecord } from '../application/ports.js';
 
-type ServiceAddon = 'ADD_TRAFFIC' | 'ADD_TIME';
+type ServiceAddon = 'ADD_TRAFFIC' | 'ADD_TIME' | 'ADD_TRAFFIC_TIME';
 
 export function isIndependentAddon(kind: string): kind is ServiceAddon {
-  return kind === 'ADD_TRAFFIC' || kind === 'ADD_TIME';
+  return kind === 'ADD_TRAFFIC' || kind === 'ADD_TIME' || kind === 'ADD_TRAFFIC_TIME';
 }
 
 export function addonDeliveryProblem(
@@ -21,14 +21,16 @@ export function addonDeliveryProblem(
   purchasedTrafficBytes = 0n,
 ): 'SERVICE_MISSING' | 'UNLIMITED' | 'LIMIT_EXCEEDED' | null {
   if (service.missingOnPanelAt != null) return 'SERVICE_MISSING';
-  if (kind === 'ADD_TIME') return service.expiresAt === null ? 'UNLIMITED' : null;
+  // Both at once needs both to be limited: half of a combined purchase is not a purchase.
+  if (kind !== 'ADD_TRAFFIC' && service.expiresAt === null) return 'UNLIMITED';
+  if (kind === 'ADD_TIME') return null;
   if (service.trafficLimitBytes === UNLIMITED_TRAFFIC_BYTES) return 'UNLIMITED';
   return service.trafficLimitBytes + purchasedTrafficBytes > MAX_TRAFFIC_BYTES
     ? 'LIMIT_EXCEEDED'
     : null;
 }
 
-/** An add-on changes one entitlement. The other can still keep the account expired. */
+/** An add-on changes what it bought; anything it did not can still keep the account expired. */
 export function completedAddon(
   service: ServiceRecord,
   target: OperationTarget,

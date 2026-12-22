@@ -63,7 +63,7 @@ export class DrizzleRenewalFactsReader implements RenewalReceiptFactsReader {
       WHERE op.tenant_id = ${tenantId}
         AND op.id = ${operationId}
         AND op.state = 'SUCCEEDED'
-        AND op.type IN ('ADD_TRAFFIC', 'ADD_TIME', 'ADD_DEVICES', 'CHANGE_LOCATION')
+        AND op.type IN ('ADD_TRAFFIC', 'ADD_TIME', 'ADD_TRAFFIC_TIME', 'ADD_DEVICES', 'CHANGE_LOCATION')
         AND o.purpose = op.type
       LIMIT 1`);
     const row = result.rows[0] as { order_id: string | null } | undefined;

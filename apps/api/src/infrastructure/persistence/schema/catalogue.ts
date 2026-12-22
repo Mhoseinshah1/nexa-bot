@@ -11,6 +11,7 @@ import {
   index,
   integer,
   jsonb,
+  pgPolicy,
   pgTable,
   primaryKey,
   text,
@@ -54,7 +55,12 @@ import {
   CLIENT_APP_SORT_MIN,
   CLIENT_APP_STATUSES,
   CLIENT_APP_URL_MAX_LENGTH,
+  ADDON_RATE_KINDS,
+  SALES_CURRENCY_CODES,
+  type AddonRateKind,
+  type SalesCurrencyCode,
 } from '@nexa/contracts';
+import { TENANT_POLICY, TENANT_POLICY_PREDICATE } from '../row-level-security.js';
 import {
   ENUM_LITERAL,
   bytea,
@@ -467,6 +473,64 @@ export const serviceAddons = pgTable(
     unique('service_addons_tenant_id_key').on(table.tenantId, table.id),
   ],
 );
+
+/**
+ * W01: what one GB of extra traffic, or one extra day, costs, and in what amounts it is sold.
+ *
+ * Beside `service_addons`, whose fixed packages it does not touch. A purchase copies the price and
+ * the version it was made from onto its commercial action, so an edit here never re-prices one.
+ */
+export const serviceAddonRates = pgTable(
+  'service_addon_rates',
+  {
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => tenants.id),
+    id: uuid('id').notNull(),
+    kind: text('kind').$type<AddonRateKind>().notNull(),
+    title: text('title').notNull(),
+    /** Off until the owner says otherwise: no rate is sold by being created. */
+    active: boolean('active').notNull().default(false),
+    /** NULL is "every", never "none". */
+    panelId: uuid('panel_id'),
+    productId: uuid('product_id'),
+    unitPrice: bigint('unit_price', { mode: 'bigint' }).notNull(),
+    currency: text('currency').$type<SalesCurrencyCode>().notNull(),
+    min: integer('min_quantity').notNull(),
+    max: integer('max_quantity').notNull(),
+    step: integer('step_quantity').notNull(),
+    version: integer('version').notNull(),
+    createdAt: timestamptz('created_at').notNull(),
+    updatedAt: timestamptz('updated_at').notNull(),
+  },
+  (table) => [
+    pgPolicy(TENANT_POLICY, {
+      using: sql.raw(TENANT_POLICY_PREDICATE),
+      withCheck: sql.raw(TENANT_POLICY_PREDICATE),
+    }),
+    primaryKey({ columns: [table.tenantId, table.id] }),
+    foreignKey({
+      columns: [table.tenantId, table.panelId],
+      foreignColumns: [panels.tenantId, panels.id],
+      name: 'service_addon_rates_panel_fk',
+    }),
+    foreignKey({
+      columns: [table.tenantId, table.productId],
+      foreignColumns: [products.tenantId, products.id],
+      name: 'service_addon_rates_product_fk',
+    }),
+    index('service_addon_rates_active_idx')
+      .on(table.tenantId, table.kind)
+      .where(sql`active`),
+    check('service_addon_rates_kind_check', enumCheck('kind', ADDON_RATE_KINDS)),
+    check('service_addon_rates_currency_check', enumCheck('currency', SALES_CURRENCY_CODES)),
+    check(
+      'service_addon_rates_quantity_check',
+      sql`unit_price > 0 AND version >= 1 AND min_quantity >= 1 AND step_quantity >= 1
+        AND max_quantity >= min_quantity AND (max_quantity - min_quantity) % step_quantity = 0`,
+    ),
+  ],
+).enableRLS();
 
 /**
  * Phase 2 item 5: the OPTIONAL tutorial a panel sends a customer once, automatically, right

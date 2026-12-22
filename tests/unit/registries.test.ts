@@ -319,6 +319,9 @@ describe('the feature flag registry', () => {
       // the Stars route and the FX section it switches on are reachable, and every
       // existing route keeps pricing exactly as before until an operator switches a mode.
       'central_fx',
+      // W02. Off by default; one order for traffic and time together, offered in the bot and the
+      // Mini App only while both rates exist and the panel writes both in one change.
+      'combined_service_addon',
       // R10 D2. Off by default; the custom main-menu buttons it switches on are reachable, and
       // with it off no custom button is drawn and a tap on a stale one is answered as unavailable.
       'custom_menu_buttons',
@@ -853,6 +856,7 @@ describe('the operation dispatch cannot fail open', () => {
       'ADD_DEVICES',
       'ADD_TIME',
       'ADD_TRAFFIC',
+      'ADD_TRAFFIC_TIME',
       'CHANGE_LOCATION',
       'PROVISION',
       'RECONCILE',

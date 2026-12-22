@@ -38,6 +38,8 @@ export const CUSTOMER_REQUESTABLE_OPERATIONS: readonly OperationType[] = [
   'RENEW',
   'ADD_TRAFFIC',
   'ADD_TIME',
+  // W02: both, paid for together and answered once.
+  'ADD_TRAFFIC_TIME',
   'ROTATE_SUBSCRIPTION',
   // WP-A5: extra users the customer paid for, answered like the other three purchases.
   'ADD_DEVICES',

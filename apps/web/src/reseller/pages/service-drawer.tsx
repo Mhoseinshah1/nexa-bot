@@ -330,6 +330,8 @@ const KIND_HEADING: Readonly<
   RENEW: null,
   ADD_TRAFFIC: 'web.rp_offer_traffic',
   ADD_TIME: 'web.rp_offer_time',
+  // Never asked for here: the reseller panel sells packages.
+  ADD_TRAFFIC_TIME: null,
 };
 
 function OfferTab({

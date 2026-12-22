@@ -91,6 +91,7 @@ import {
 } from './runtime/service-card-flow.js';
 import * as serviceRequestsFlow from './runtime/service-requests-flow.js';
 import * as autoRenewFlow from './runtime/auto-renew-flow.js';
+import * as customAddonFlow from './runtime/custom-addon-flow.js';
 import * as serviceActionsFlow from './runtime/service-actions-flow.js';
 import * as supportFlow from './runtime/support-flow.js';
 import * as resellerRequestFlow from './runtime/reseller-request-flow.js';
@@ -2370,31 +2371,21 @@ export class BotRuntime {
         ),
       );
     }
-    if (command.intent === 'SERVICE_ADD_TRAFFIC' && command.targetId !== null) {
+    if (
+      (command.intent === 'SERVICE_ADD_TRAFFIC' || command.intent === 'SERVICE_ADD_TIME') &&
+      command.targetId !== null
+    ) {
+      const { targetId } = command;
+      const kind = command.intent === 'SERVICE_ADD_TRAFFIC' ? 'ADD_TRAFFIC' : 'ADD_TIME';
       return inCard(
-        command.targetId,
-        await serviceActionsFlow.addonChoice(
-          this,
-          scope,
-          actor,
-          customer,
-          command.targetId,
-          'ADD_TRAFFIC',
-        ),
+        targetId,
+        await serviceActionsFlow.addonChoice(this, scope, actor, customer, targetId, kind),
       );
     }
-    if (command.intent === 'SERVICE_ADD_TIME' && command.targetId !== null) {
-      return inCard(
-        command.targetId,
-        await serviceActionsFlow.addonChoice(
-          this,
-          scope,
-          actor,
-          customer,
-          command.targetId,
-          'ADD_TIME',
-        ),
-      );
+    const named = customAddonFlow.customAddonKindOf(command.intent);
+    if (named !== null && command.targetId !== null) {
+      const { targetId } = command;
+      return customAddonFlow.beginCustomAddon(this, scope, actor, customer, targetId, named, input);
     }
     if (
       command.intent === 'SERVICE_BUY_TRAFFIC' &&
@@ -2894,6 +2885,14 @@ export class BotRuntime {
     // WP-A7: a new ticket's first message, or a reply to one.
     if (capture.purpose === 'TICKET_NEW_MESSAGE' || capture.purpose === 'TICKET_REPLY') {
       return supportFlow.ticketSubmit(this, scope, actor, customer, capture, text, null, input);
+    }
+    if (
+      capture.purpose === 'SERVICE_ADDON_TRAFFIC' ||
+      capture.purpose === 'SERVICE_ADDON_TIME' ||
+      capture.purpose === 'SERVICE_ADDON_BOTH_TRAFFIC' ||
+      capture.purpose === 'SERVICE_ADDON_BOTH_TIME'
+    ) {
+      return customAddonFlow.customAddonFigure(this, scope, actor, customer, capture, text, input);
     }
     if (capture.purpose === 'CUSTOM_SERVICE_VOLUME' || capture.purpose === 'CUSTOM_SERVICE_DAYS') {
       return purchaseFlow.customServiceFigure(this, scope, actor, customer, capture, text, input);

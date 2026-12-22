@@ -400,6 +400,7 @@ export class MiniAppShopController {
     const packaged =
       order.purpose === 'ADD_TRAFFIC' ||
       order.purpose === 'ADD_TIME' ||
+      order.purpose === 'ADD_TRAFFIC_TIME' ||
       order.purpose === 'ADD_DEVICES' ||
       order.purpose === 'CHANGE_LOCATION';
     const display = packaged

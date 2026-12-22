@@ -538,7 +538,9 @@ export async function gatewayAttemptReply(
  */
 export function settledKeyFor(purpose: OrderPurpose): TemplateKey {
   if (purpose === 'RENEW') return 'bot.service.renew_paid';
-  if (purpose === 'ADD_TRAFFIC' || purpose === 'ADD_TIME') return 'bot.service.addon_paid';
+  if (purpose === 'ADD_TRAFFIC' || purpose === 'ADD_TIME' || purpose === 'ADD_TRAFFIC_TIME') {
+    return 'bot.service.addon_paid';
+  }
   return 'bot.order.settled';
 }
 

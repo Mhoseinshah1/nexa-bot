@@ -92,6 +92,13 @@ export const MINIAPP_FA = {
   'miniapp.service_action_RENEW': 'تمدید',
   'miniapp.service_action_ADD_TRAFFIC': 'حجم اضافه',
   'miniapp.service_action_ADD_TIME': 'زمان اضافه',
+  'miniapp.service_action_ADD_TRAFFIC_TIME': 'حجم و زمان با هم',
+  'miniapp.custom_title': 'مقدار دلخواه',
+  'miniapp.custom_traffic_label': 'حجم (گیگابایت)',
+  'miniapp.custom_traffic_hint': 'از {min} تا {max} گیگابایت، با گام {step}؛ هر گیگابایت {price}',
+  'miniapp.custom_time_label': 'زمان (روز)',
+  'miniapp.custom_time_hint': 'از {min} تا {max} روز، با گام {step}؛ هر روز {price}',
+  'miniapp.custom_quote': 'محاسبهٔ قیمت و ادامه',
   // R11 B2: «نمودار مصرف» on the service screen.
   'miniapp.usage_title': 'نمودار مصرف',
   'miniapp.usage_range_7': '۷ روز گذشته',

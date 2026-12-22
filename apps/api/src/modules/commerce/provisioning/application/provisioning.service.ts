@@ -1,4 +1,5 @@
 import {
+  type CommercialOperationType,
   COMMERCE_ERROR_CODES,
   CUSTOMER_SYNC_MIN_INTERVAL_MS,
   customerActionVerdict,
@@ -1844,7 +1845,7 @@ export class ProvisioningService {
     scope: TenantContext,
     action: {
       readonly serviceId: string;
-      readonly kind: 'RENEW' | 'ADD_TRAFFIC' | 'ADD_TIME' | 'ADD_DEVICES' | 'CHANGE_LOCATION';
+      readonly kind: CommercialOperationType;
       /** The ORDER's customer: the payer, who must still own the service. */
       readonly customerId: UserId;
       readonly purchasedTrafficBytes?: bigint;
@@ -2083,7 +2084,7 @@ export class ProvisioningService {
     order: OrderRecord,
     action: {
       readonly serviceId: string;
-      readonly kind: 'RENEW' | 'ADD_TRAFFIC' | 'ADD_TIME' | 'ADD_DEVICES' | 'CHANGE_LOCATION';
+      readonly kind: CommercialOperationType;
       readonly purchasedTrafficBytes: bigint;
       readonly purchasedDurationDays: number;
       /** WP-A5: extra users / devices bought; zero for every other kind. */
@@ -2287,7 +2288,7 @@ export class ProvisioningService {
           panelId: service.panelId,
           type: action.kind,
           target,
-          ...(action.kind === 'ADD_TIME'
+          ...(action.kind === 'ADD_TIME' || action.kind === 'ADD_TRAFFIC_TIME'
             ? { pendingDurationDays: action.purchasedDurationDays }
             : {}),
         },

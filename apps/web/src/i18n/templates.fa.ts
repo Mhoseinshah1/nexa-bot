@@ -421,6 +421,7 @@ export const PLACEHOLDER_LABELS_FA: Readonly<Record<string, string>> = {
   locationRemaining: 'خط تغییر لوکیشن باقی‌مانده',
   locationsBlock: 'بخش لوکیشن‌ها',
   max: 'حداکثر تعداد نویسه',
+  step: 'گام انتخاب',
   maxBytes: 'حداکثر حجم فایل',
   marker: 'نشانگر وضعیت سرویس (خودکار)',
   maximum: 'حداکثر مبلغ',
@@ -893,6 +894,31 @@ export const PLACEHOLDER_LABEL_OVERRIDES_FA: Partial<
   'bot.service.devices_choice': {
     remaining: 'تعداد کاربر قابل افزودن',
     unitPrice: 'قیمت هر کاربر اضافه',
+  },
+  'bot.service.addon_ask_traffic': {
+    min: 'کمترین مقدار',
+    max: 'بیشترین مقدار',
+    step: 'گام انتخاب',
+    unitPrice: 'قیمت هر واحد',
+  },
+  'bot.service.addon_ask_time': {
+    min: 'کمترین مقدار',
+    max: 'بیشترین مقدار',
+    step: 'گام انتخاب',
+    unitPrice: 'قیمت هر واحد',
+    trafficBytes: 'حجم انتخاب‌شده',
+  },
+  'bot.service.addon_invalid_traffic': {
+    min: 'کمترین مقدار',
+    max: 'بیشترین مقدار',
+    step: 'گام انتخاب',
+    unitPrice: 'قیمت هر واحد',
+  },
+  'bot.service.addon_invalid_time': {
+    min: 'کمترین مقدار',
+    max: 'بیشترین مقدار',
+    step: 'گام انتخاب',
+    unitPrice: 'قیمت هر واحد',
   },
   'bot.service.devices_option': { quantity: 'تعداد کاربر', price: 'قیمت این تعداد' },
   // R10 D5: the captcha's counts are answers and minutes, not money or traffic.
@@ -3271,6 +3297,30 @@ export const TEMPLATE_COPY_FA: Partial<Record<TemplateKey, TemplateCopyEntry>> =
     'عنوان انتخاب بستهٔ افزودنی',
     'عنوان بالای بسته‌های حجم یا زمان اضافه؛ مقدار و قیمت روی دکمه‌ها است.',
   ],
+  'bot.service.addon_custom_button': [
+    'دکمهٔ مقدار دلخواه',
+    'زیر بسته‌های حجم یا زمان، وقتی فروش مقدار دلخواه برای آن سرویس فعال است.',
+  ],
+  'bot.service.addon_both_button': [
+    'دکمهٔ خرید حجم و زمان با هم',
+    'زیر بسته‌های حجم یا زمان، وقتی خرید ترکیبی برای آن سرویس فعال است.',
+  ],
+  'bot.service.addon_ask_traffic': [
+    'پرسش مقدار حجم اضافه',
+    'پیام بعدی مشتری تا ده دقیقه به‌عنوان مقدار حجم خوانده می‌شود.',
+  ],
+  'bot.service.addon_ask_time': [
+    'پرسش تعداد روز اضافه',
+    'پیام بعدی مشتری تا ده دقیقه به‌عنوان تعداد روز خوانده می‌شود.',
+  ],
+  'bot.service.addon_invalid_traffic': [
+    'مقدار حجم نامعتبر',
+    'عدد فرستاده‌شده بیرون از بازه یا گام مجاز است و دوباره پرسیده می‌شود.',
+  ],
+  'bot.service.addon_invalid_time': [
+    'تعداد روز نامعتبر',
+    'عدد فرستاده‌شده بیرون از بازه یا گام مجاز است و دوباره پرسیده می‌شود.',
+  ],
   'bot.service.addon_option': ['دکمهٔ هر بستهٔ افزودنی', 'نام و قیمت هر بستهٔ حجم یا زمان اضافه.'],
   'bot.service.action_quote': [
     'پیش‌فاکتور تمدید یا افزودنی',
@@ -4253,6 +4303,10 @@ export const TEMPLATE_COPY_FA: Partial<Record<TemplateKey, TemplateCopyEntry>> =
   'bot.admin.operation_add_traffic': [
     'برچسب عملیات: افزایش حجم',
     'نوع عملیات در کارت رسید برای خرید حجم اضافه.',
+  ],
+  'bot.admin.operation_add_traffic_time': [
+    'برچسب عملیات: افزایش حجم و زمان',
+    'نوع عملیات در کارت رسید برای خرید حجم و زمان اضافه با هم.',
   ],
   'bot.admin.operation_add_time': [
     'برچسب عملیات: افزایش زمان',

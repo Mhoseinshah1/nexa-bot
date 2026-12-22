@@ -150,6 +150,9 @@ import {
   SERVICE_ADD_DEVICES_CALLBACK_PREFIX,
   SERVICE_ADD_TIME_CALLBACK_PREFIX,
   SERVICE_ADD_TRAFFIC_CALLBACK_PREFIX,
+  SERVICE_NAME_BOTH_CALLBACK_PREFIX,
+  SERVICE_NAME_TIME_CALLBACK_PREFIX,
+  SERVICE_NAME_TRAFFIC_CALLBACK_PREFIX,
   SERVICE_BUY_DEVICES_CALLBACK_PREFIX,
   SERVICE_BUY_TIME_CALLBACK_PREFIX,
   SERVICE_BUY_TRAFFIC_CALLBACK_PREFIX,
@@ -1035,6 +1038,13 @@ export function intentOf(update: unknown, menu: MainMenuRoutes = NO_MENU): BotCo
         data.slice(SERVICE_ADD_TIME_CALLBACK_PREFIX.length),
         id,
       );
+    }
+    for (const [prefix, intent] of [
+      [SERVICE_NAME_TRAFFIC_CALLBACK_PREFIX, 'SERVICE_NAME_TRAFFIC'],
+      [SERVICE_NAME_TIME_CALLBACK_PREFIX, 'SERVICE_NAME_TIME'],
+      [SERVICE_NAME_BOTH_CALLBACK_PREFIX, 'SERVICE_NAME_BOTH'],
+    ] as const) {
+      if (data.startsWith(prefix)) return callbackCommand(intent, data.slice(prefix.length), id);
     }
     if (data.startsWith(SERVICE_ADD_DEVICES_CALLBACK_PREFIX)) {
       return callbackCommand(

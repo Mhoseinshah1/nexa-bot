@@ -536,6 +536,12 @@ import {
   type ServiceLocationResponse,
   serviceAddonListResponseSchema,
   serviceAddonResponseSchema,
+  ADDON_RATE_ROUTES,
+  addonRateListSchema,
+  addonRateSchema,
+  type AddonRate,
+  type AddonRateListResponse,
+  type SaveAddonRateRequest,
   type ServiceAddonListResponse,
   type ServiceAddonResponse,
   type ServiceAddonKind,
@@ -2473,6 +2479,15 @@ export interface ServiceAddonWriteInput {
   /** CREATE only: offer it at once. The server defaults to true; an edit ignores it. */
   active?: boolean;
   idempotencyKey: string;
+}
+
+/** W01: the per-GB and per-day rates behind an amount of the customer's own choosing. */
+export function fetchAddonRates(): Promise<AddonRateListResponse> {
+  return authedGet(ADDON_RATE_ROUTES.list, addonRateListSchema);
+}
+
+export function saveAddonRate(input: SaveAddonRateRequest): Promise<AddonRate> {
+  return post(ADDON_RATE_ROUTES.save, input, addonRateSchema);
 }
 
 export function createServiceAddon(input: ServiceAddonWriteInput): Promise<ServiceAddonResponse> {

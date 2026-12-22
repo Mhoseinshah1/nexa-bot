@@ -490,6 +490,7 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
   'bot.admin.operation_custom_service': 'خرید سرویس دلخواه',
   'bot.admin.operation_renew': 'تمدید سرویس',
   'bot.admin.operation_add_traffic': 'افزایش حجم سرویس',
+  'bot.admin.operation_add_traffic_time': 'افزایش حجم و زمان سرویس',
   'bot.admin.operation_add_time': 'افزایش زمان سرویس',
   'bot.admin.operation_add_devices': 'افزایش کاربر / دستگاه سرویس',
   'bot.admin.operation_change_location': 'تغییر لوکیشن سرویس',
@@ -1190,6 +1191,16 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
   'bot.service.action_not_allowed': '{icon:warning} وضعیت این سرویس اجازه‌ی این کار را نمی‌دهد.',
   'bot.service.action_in_progress':
     'یک درخواست قبلی برای این سرویس هنوز اعمال نشده است. چند لحظه بعد دوباره تلاش کنید.',
+  'bot.service.addon_custom_button': '✏️ مقدار دلخواه',
+  'bot.service.addon_both_button': '➕ حجم و زمان با هم',
+  'bot.service.addon_ask_traffic':
+    'چند گیگابایت حجم اضافه می‌خواهید؟\nاز {min} تا {max} گیگابایت، با گام {step} گیگابایت.\nقیمت هر گیگابایت: {unitPrice}\n\nفقط عدد را بفرستید.',
+  'bot.service.addon_ask_time':
+    '{icon:traffic} حجم انتخاب‌شده: {trafficBytes}\nچند روز زمان اضافه می‌خواهید؟\nاز {min} تا {max} روز، با گام {step} روز.\nقیمت هر روز: {unitPrice}\n\nفقط عدد را بفرستید.',
+  'bot.service.addon_invalid_traffic':
+    'این مقدار حجم قابل خرید نیست.\nیک عدد صحیح از {min} تا {max} گیگابایت، با گام {step} گیگابایت بفرستید.\nقیمت هر گیگابایت: {unitPrice}',
+  'bot.service.addon_invalid_time':
+    'این تعداد روز قابل خرید نیست.\nیک عدد صحیح از {min} تا {max} روز، با گام {step} روز بفرستید.\nقیمت هر روز: {unitPrice}',
   'bot.service.addon_choice': 'یکی از بسته‌های زیر را انتخاب کنید:',
   'bot.service.addon_option': '{title} — {price}',
   'bot.service.action_quote':

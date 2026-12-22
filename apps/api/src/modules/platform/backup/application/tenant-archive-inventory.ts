@@ -169,6 +169,7 @@ export const TENANT_TABLES: readonly string[] = [
   'product_categories',
   'products',
   'service_addons',
+  'service_addon_rates',
   'delivery_tutorials',
   'client_apps',
   'client_app_videos',

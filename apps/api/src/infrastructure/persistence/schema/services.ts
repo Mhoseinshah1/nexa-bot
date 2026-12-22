@@ -45,7 +45,7 @@ import {
 import { tenants } from './tenancy.js';
 import { panels } from './panels.js';
 import { customers } from './customers.js';
-import { products, serviceAddons } from './catalogue.js';
+import { products, serviceAddonRates, serviceAddons } from './catalogue.js';
 import { orders } from './orders.js';
 
 /**
@@ -877,6 +877,16 @@ export const serviceCommercialActions = pgTable(
      * the snapshot; this is navigation, like `product_id` and `addon_id`.
      */
     locationId: uuid('location_id'),
+    /**
+     * W01, W02: the per-unit rates a custom amount was priced from, as they read then. Traffic,
+     * time or both; the id is navigation, the version and the price are the record.
+     */
+    trafficRateId: uuid('traffic_rate_id'),
+    trafficRateVersion: integer('traffic_rate_version'),
+    trafficUnitPrice: bigint('traffic_unit_price', { mode: 'bigint' }),
+    timeRateId: uuid('time_rate_id'),
+    timeRateVersion: integer('time_rate_version'),
+    timeUnitPrice: bigint('time_unit_price', { mode: 'bigint' }),
     /** What was paid, with its currency. Never an amount without one. */
     amount: bigint('amount', { mode: 'bigint' }).notNull(),
     currency: text('currency').notNull(),
@@ -954,7 +964,8 @@ export const serviceCommercialActions = pgTable(
       'service_commercial_actions_source_check',
       sql`(CASE WHEN product_id IS NULL THEN 0 ELSE 1 END
            + CASE WHEN addon_id IS NULL THEN 0 ELSE 1 END
-           + CASE WHEN location_id IS NULL THEN 0 ELSE 1 END) = 1
+           + CASE WHEN location_id IS NULL THEN 0 ELSE 1 END
+           + CASE WHEN traffic_rate_id IS NULL AND time_rate_id IS NULL THEN 0 ELSE 1 END) = 1
           AND (location_id IS NULL) = (kind <> 'CHANGE_LOCATION')`,
     ),
     /**
@@ -970,11 +981,32 @@ export const serviceCommercialActions = pgTable(
       sql`(kind = 'RENEW' AND purchased_device_count = 0)
           OR (kind = 'ADD_TRAFFIC' AND purchased_traffic_bytes > 0 AND purchased_duration_days = 0 AND purchased_device_count = 0)
           OR (kind = 'ADD_TIME' AND purchased_duration_days > 0 AND purchased_traffic_bytes = 0 AND purchased_device_count = 0)
+          OR (kind = 'ADD_TRAFFIC_TIME' AND purchased_traffic_bytes > 0 AND purchased_duration_days > 0 AND purchased_device_count = 0
+              AND traffic_rate_id IS NOT NULL AND time_rate_id IS NOT NULL)
           OR (kind = 'ADD_DEVICES' AND purchased_device_count > 0 AND purchased_traffic_bytes = 0 AND purchased_duration_days = 0
               AND addon_id IS NOT NULL AND addon_version IS NOT NULL)
           OR (kind = 'CHANGE_LOCATION' AND purchased_traffic_bytes = 0 AND purchased_duration_days = 0
               AND purchased_device_count = 0)`,
     ),
+    check(
+      'service_commercial_actions_rates_check',
+      sql`(traffic_rate_id IS NULL) = (traffic_rate_version IS NULL)
+          AND (traffic_rate_id IS NULL) = (traffic_unit_price IS NULL)
+          AND (time_rate_id IS NULL) = (time_rate_version IS NULL)
+          AND (time_rate_id IS NULL) = (time_unit_price IS NULL)
+          AND (traffic_rate_id IS NULL OR (kind IN ('ADD_TRAFFIC', 'ADD_TRAFFIC_TIME') AND traffic_unit_price > 0))
+          AND (time_rate_id IS NULL OR (kind IN ('ADD_TIME', 'ADD_TRAFFIC_TIME') AND time_unit_price > 0))`,
+    ),
+    foreignKey({
+      columns: [table.tenantId, table.trafficRateId],
+      foreignColumns: [serviceAddonRates.tenantId, serviceAddonRates.id],
+      name: 'service_commercial_actions_traffic_rate_fk',
+    }),
+    foreignKey({
+      columns: [table.tenantId, table.timeRateId],
+      foreignColumns: [serviceAddonRates.tenantId, serviceAddonRates.id],
+      name: 'service_commercial_actions_time_rate_fk',
+    }),
     check(
       'service_commercial_actions_addon_version_check',
       sql`addon_version IS NULL OR (kind = 'ADD_DEVICES' AND addon_version >= 1)`,

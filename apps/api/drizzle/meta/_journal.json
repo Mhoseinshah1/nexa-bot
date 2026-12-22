@@ -3095,6 +3095,13 @@
       "when": 1797942751178,
       "tag": "0441_order_cost_capture",
       "breakpoints": true
+    },
+    {
+      "idx": 442,
+      "version": "7",
+      "when": 1797944338124,
+      "tag": "0442_custom_addon_rates",
+      "breakpoints": true
     }
   ]
 }

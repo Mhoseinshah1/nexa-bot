@@ -440,6 +440,7 @@ export const PURCHASED_AS: Readonly<Record<OrderPurpose, OperationType>> = {
   RENEW: 'RENEW',
   ADD_TRAFFIC: 'ADD_TRAFFIC',
   ADD_TIME: 'ADD_TIME',
+  ADD_TRAFFIC_TIME: 'ADD_TRAFFIC_TIME',
   // A trial is a create nobody paid for, and it is given back on the same lane: it
   // stops counting against the customer's limit. `docs/wp6-audit.md` A4.
   TRIAL: 'PROVISION',
@@ -461,6 +462,21 @@ export const PURCHASED_AS: Readonly<Record<OrderPurpose, OperationType>> = {
  * and the read can still say whether the renewal landed.
  */
 const VERIFIABLE_STATES: readonly ServiceRecord['state'][] = ['ACTIVE', 'SUSPENDED', 'EXPIRED'];
+
+/** The two targets, or what the panel already shows above them: a purchase never lowers either. */
+function atLeast(target: OperationTarget, usage: ProviderUsage): OperationTarget {
+  const later =
+    usage.expiresAt !== null && target.expiresAt !== null && usage.expiresAt > target.expiresAt;
+  const larger =
+    usage.totalBytes !== null &&
+    target.trafficLimitBytes !== null &&
+    usage.totalBytes > target.trafficLimitBytes;
+  return {
+    ...target,
+    ...(later ? { expiresAt: usage.expiresAt } : {}),
+    ...(larger ? { trafficLimitBytes: usage.totalBytes } : {}),
+  };
+}
 
 /**
  * Whether what a panel reports holds at least the absolute target a commercial operation
@@ -919,7 +935,8 @@ export class ProvisionerService {
       (adapter.startsMutationsAtSend === true && isMutatingOperation(operation.type));
 
     const addonExpiresAt =
-      operation.type === 'ADD_TIME' && operation.pendingDurationDays != null
+      (operation.type === 'ADD_TIME' || operation.type === 'ADD_TRAFFIC_TIME') &&
+      operation.pendingDurationDays != null
         ? extendedExpiry(service.expiresAt, this.deps.clock.now(), operation.pendingDurationDays)
         : undefined;
     if (addonExpiresAt === null) {
@@ -1351,6 +1368,35 @@ export class ProvisionerService {
           await allowanceCall(adapter, target, http, ref, allowance, {
             operationId: operation.id,
             independentAddon: 'ADD_TIME',
+          }),
+        );
+      }
+      /*
+       * W02: both allowances, one write. Both predicates, because each is its own promise, and
+       * one absolute target for each, so a replay asks for the same two figures.
+       */
+      case 'ADD_TRAFFIC_TIME': {
+        if (
+          !canAddVolume(adapter) ||
+          !canAddTime(adapter) ||
+          operation.target?.expiresAt == null ||
+          operation.target.trafficLimitBytes === null
+        ) {
+          await this.refuse(scope, operation, service, 'CAPABILITY_UNSUPPORTED', now);
+          return this.refused(operation, 'CAPABILITY_UNSUPPORTED');
+        }
+        const both =
+          addonExpiresAt === undefined
+            ? operation.target
+            : { ...operation.target, expiresAt: addonExpiresAt };
+        return this.finishAllowance(
+          scope,
+          operation,
+          service,
+          both,
+          await allowanceCall(adapter, target, http, ref, both, {
+            operationId: operation.id,
+            independentAddon: 'ADD_TRAFFIC_TIME',
           }),
         );
       }
@@ -3626,11 +3672,12 @@ export class ProvisionerService {
         const timeIncomplete =
           target.expiresAt !== null &&
           (usage.omittedAllowanceFields?.includes('expiresAt') === true ||
-            (operation.type === 'ADD_TIME' && usage.expiresAt === null));
+            ((operation.type === 'ADD_TIME' || operation.type === 'ADD_TRAFFIC_TIME') &&
+              usage.expiresAt === null));
         const trafficIncomplete =
           target.trafficLimitBytes !== null &&
           (usage.omittedAllowanceFields?.includes('totalBytes') === true ||
-            (operation.type === 'ADD_TRAFFIC' &&
+            ((operation.type === 'ADD_TRAFFIC' || operation.type === 'ADD_TRAFFIC_TIME') &&
               target.trafficLimitBytes > 0n &&
               usage.totalBytes === null));
         if (timeIncomplete || trafficIncomplete) {
@@ -3656,7 +3703,9 @@ export class ProvisionerService {
           ? { ...target, expiresAt: observed.expiresAt }
           : operation.type === 'ADD_TRAFFIC' && observed?.totalBytes != null
             ? { ...target, trafficLimitBytes: observed.totalBytes }
-            : target;
+            : operation.type === 'ADD_TRAFFIC_TIME' && observed !== null
+              ? atLeast(target, observed)
+              : target;
       await this.recordAllowanceApplied(
         scope,
         operation,
@@ -3667,6 +3716,16 @@ export class ProvisionerService {
         readAt,
       );
       return;
+    }
+    if (
+      operation.type === 'ADD_TRAFFIC_TIME' &&
+      found.found &&
+      (allowanceReached({ ...target, trafficLimitBytes: null }, found.usage) ||
+        allowanceReached({ ...target, expiresAt: null }, found.usage))
+    ) {
+      // One of the two is there. Refunding the order would give that half away, and asking again
+      // would be a guess about the other, so it stays undecided until a person looks.
+      return again('the account holds only one of the two allowances that were bought');
     }
     return this.failVerified(scope, operation, service, found.found, readAt);
   }

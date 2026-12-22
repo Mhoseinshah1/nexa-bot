@@ -55,6 +55,10 @@ export type MarzbanBehaviour =
    * allowance advanced, and a customer whose account on the panel expired yesterday.
    */
   | 'modify-ignores-allowance'
+  /** The change is applied and its answer is lost. */
+  | 'modify-lost-after-apply'
+  /** The data limit is applied, the expiry is not, and the answer is lost. */
+  | 'modify-half-applied'
   /** The delete route answers 200 with a body that is not JSON. Must still succeed. */
   | 'delete-nonjson-2xx'
   /** The DELETE is received, but the client loses its response before a delayed removal. */
@@ -313,7 +317,8 @@ export async function startFakeMarzban(options: FakeMarzbanOptions = {}): Promis
            * Every other field is "no change" when absent, per `UserModify`. Applied here
            * so that an adapter sending more than a status has somewhere to be caught.
            */
-          const expire = numberOrNull(payload['expire']);
+          const expire =
+            behaviour === 'modify-half-applied' ? null : numberOrNull(payload['expire']);
           const limit = numberOrNull(payload['data_limit']);
           /*
            * `data_limit` FIRST, then `expire`, because `crud.update_user` applies them
@@ -354,6 +359,9 @@ export async function startFakeMarzban(options: FakeMarzbanOptions = {}): Promis
                   ? 'active'
                   : 'expired';
             }
+          }
+          if (behaviour === 'modify-lost-after-apply' || behaviour === 'modify-half-applied') {
+            return void response.destroy();
           }
           return void json(200, present(existing));
         }

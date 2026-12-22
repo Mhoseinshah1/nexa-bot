@@ -314,6 +314,10 @@ export const provisioningOperations = pgTable(
      * verified, and a second purchase computed from the service's un-updated allowance
      * would target the same absolute value — the customer charged twice for one extension.
      */
+    /*
+     * `ADD_TRAFFIC_TIME` is absent: changing this index would rebuild it under a lock on a large
+     * table. `provisioning_operations_open_change_key` (`online-indexes.ts`) covers all six.
+     */
     uniqueIndex('provisioning_operations_open_commercial_key')
       .on(table.tenantId, table.serviceId)
       .where(
@@ -348,7 +352,7 @@ export const provisioningOperations = pgTable(
      */
     check(
       'provisioning_operations_target_check',
-      sql`type IN ('RENEW', 'ADD_TRAFFIC', 'ADD_TIME', 'ADD_DEVICES', 'CHANGE_LOCATION')
+      sql`type IN ('RENEW', 'ADD_TRAFFIC', 'ADD_TIME', 'ADD_TRAFFIC_TIME', 'ADD_DEVICES', 'CHANGE_LOCATION')
           OR (target_expires_at IS NULL AND target_traffic_limit_bytes IS NULL AND target_device_limit IS NULL
               AND target_location_key IS NULL)`,
     ),
@@ -383,7 +387,7 @@ export const provisioningOperations = pgTable(
      */
     check(
       'provisioning_operations_target_present_check',
-      sql`type NOT IN ('RENEW', 'ADD_TRAFFIC', 'ADD_TIME', 'ADD_DEVICES', 'CHANGE_LOCATION')
+      sql`type NOT IN ('RENEW', 'ADD_TRAFFIC', 'ADD_TIME', 'ADD_TRAFFIC_TIME', 'ADD_DEVICES', 'CHANGE_LOCATION')
           OR target_expires_at IS NOT NULL
           OR target_traffic_limit_bytes IS NOT NULL
           OR target_device_limit IS NOT NULL
@@ -395,7 +399,13 @@ export const provisioningOperations = pgTable(
     ),
     check(
       'provisioning_operations_pending_duration_check',
-      sql`pending_duration_days IS NULL OR (type = 'ADD_TIME' AND pending_duration_days BETWEEN 1 AND ${sql.raw(String(MAX_DURATION_DAYS))})`,
+      sql`pending_duration_days IS NULL OR (type IN ('ADD_TIME', 'ADD_TRAFFIC_TIME') AND pending_duration_days BETWEEN 1 AND ${sql.raw(String(MAX_DURATION_DAYS))})`,
+    ),
+    /** W02: both, or the customer paid for one of them and was given the other. */
+    check(
+      'provisioning_operations_target_both_check',
+      sql`type <> 'ADD_TRAFFIC_TIME'
+          OR (target_expires_at IS NOT NULL AND target_traffic_limit_bytes IS NOT NULL)`,
     ),
     check('provisioning_operations_attempts_check', sql`attempts >= 0 AND attempts <= 100`),
     check(

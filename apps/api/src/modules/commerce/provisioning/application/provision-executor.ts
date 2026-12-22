@@ -315,6 +315,7 @@ export const PERFORMABLE_OPERATION_TYPES = [
   'RENEW',
   'ADD_TRAFFIC',
   'ADD_TIME',
+  'ADD_TRAFFIC_TIME',
   'ROTATE_SUBSCRIPTION',
   /*
    * WP-A5. Performable wherever an adapter passes `canAdjustDeviceLimit` — which, in this
@@ -401,6 +402,7 @@ export const OPERATION_LEGAL_FROM: Readonly<Record<OperationType, readonly Servi
    */
   ADD_TRAFFIC: ['ACTIVE', 'EXPIRED', 'SUSPENDED'],
   ADD_TIME: ['ACTIVE', 'EXPIRED', 'SUSPENDED'],
+  ADD_TRAFFIC_TIME: ['ACTIVE', 'EXPIRED', 'SUSPENDED'],
   /*
    * A new link for an account that exists and is certain: ACTIVE, and SUSPENDED
    * deliberately — the ordinary response to a leaked link is to suspend first and

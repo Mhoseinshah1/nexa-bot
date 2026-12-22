@@ -204,6 +204,8 @@ export const INLINE_BUTTON_NAME: Readonly<Record<InlineButtonKey, WebKey>> = {
   'service.add_traffic': 'web.ib_button_service_add_traffic',
   'service.add_time': 'web.ib_button_service_add_time',
   'service.addon_option': 'web.ib_button_service_addon_option',
+  'service.addon_custom': 'web.ib_button_service_addon_custom',
+  'service.addon_both': 'web.ib_button_service_addon_both',
   'service.add_devices': 'web.ib_button_service_add_devices',
   'service.devices_option': 'web.ib_button_service_devices_option',
   'service.change_location': 'web.ib_button_service_change_location',

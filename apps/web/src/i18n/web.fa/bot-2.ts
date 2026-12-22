@@ -201,6 +201,8 @@ export const WEB_FA_BOT_2 = {
   'web.ib_button_service_add_traffic': 'افزایش حجم',
   'web.ib_button_service_add_time': 'افزایش زمان',
   'web.ib_button_service_addon_option': 'بسته‌های افزایش حجم و زمان',
+  'web.ib_button_service_addon_custom': 'مقدار دلخواه حجم یا زمان',
+  'web.ib_button_service_addon_both': 'خرید حجم و زمان با هم',
   'web.ib_button_service_add_devices': 'افزایش کاربر',
   'web.ib_button_service_devices_option': 'تعداد کاربر اضافه',
   'web.ib_button_service_change_location': 'تغییر لوکیشن',
