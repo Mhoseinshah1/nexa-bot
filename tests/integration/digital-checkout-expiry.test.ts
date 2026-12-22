@@ -173,7 +173,21 @@ describe('the end of an unpaid digital Stars order', () => {
     expect(await audits(checkout, 'digital_order.cancel', checkout.confirmed.orderId)).toBe(1);
 
     const chargeId = await checkout.charge(chargedAt);
-    expect(await checkout.state()).toMatchObject({ order: 'CANCELLED', charge_id: chargeId });
+    expect(await checkout.state()).toMatchObject({
+      order: 'CANCELLED',
+      payment: 'FAILED',
+      charge_id: chargeId,
+      outcome: 'LATE_COMPLETION',
+    });
+    expect(
+      await container.gatewayPayments.settleRecorded(owner.scope, checkout.confirmed.paymentId),
+    ).toBe('LATE');
+    expect(
+      await checkout.count(sql`
+        select count(*) as n from gateway_invoices
+         where payment_id = ${checkout.confirmed.paymentId} and next_inquiry_at is null
+      `),
+    ).toBe(1);
     expect(
       await conditions(checkout, `payments.gateway_charge_unmatched:${chargeId}`),
     ).toMatchObject([{ resolved: false }]);

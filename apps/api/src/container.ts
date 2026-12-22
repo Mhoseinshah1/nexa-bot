@@ -4550,6 +4550,8 @@ export function createContainer(
     ids,
     clock,
     uow,
+    guard,
+    sessions,
     scopeActivity: tenants,
     opsLog: opsLogWriter,
     enabled: digitalCheckoutEnabled,
@@ -8855,6 +8857,7 @@ export function createContainer(
     panels: panelOperability,
     provisioning: provisioningService,
   });
+  const wheelConditions = new DrizzleOperationalEventReader(database.db);
   const luckyWheel = new LuckyWheelService({
     store: wheelStore,
     uow,
@@ -8862,6 +8865,7 @@ export function createContainer(
     admins: telegramAdmins,
     audit,
     opsLog: opsLogWriter,
+    conditions: wheelConditions,
     outbox,
     clock,
     ids,
@@ -8877,6 +8881,7 @@ export function createContainer(
     guard,
     audit,
     opsLog: opsLogWriter,
+    conditions: wheelConditions,
     sessions,
     clock,
     outbox,

@@ -18,6 +18,7 @@ import {
   type AuthorizedMutationDeps,
 } from '../../../platform/access/application/authorized-mutation.js';
 import type { OutboxWriter } from '../../../platform/eventing/infrastructure/outbox-writer.js';
+import type { OperationalConditionReader } from '../../../platform/opslog/application/ports.js';
 import { rememberOnce } from '../../../platform/idempotency/application/remember-once.js';
 import { hashRequest } from '../../../platform/idempotency/infrastructure/drizzle-idempotency-store.js';
 import type { ScopeActivityReader } from '../../../platform/system/application/record-ping.service.js';
@@ -41,6 +42,7 @@ function outcomeUnknown(award: LiveWheelAward): boolean {
 interface AttentionDeps extends AuthorizedMutationDeps {
   readonly store: WheelStore;
   readonly wheel: Pick<LuckyWheelService, 'resume'>;
+  readonly conditions: Pick<OperationalConditionReader, 'openConditions'>;
   readonly idempotency: IdempotencyStore;
   readonly outbox: Pick<OutboxWriter, 'write'>;
   readonly scopeActivity: ScopeActivityReader;
@@ -85,7 +87,7 @@ export class LuckyWheelAttentionService {
     actor: ActorContext,
     request: unknown,
   ): Promise<LuckyWheelAttentionResult> {
-    const { award, blocked } = await this.mutate(
+    const { result, resume } = await this.mutate(
       scope,
       actor,
       'lucky_wheel.retry',
@@ -97,11 +99,8 @@ export class LuckyWheelAttentionService {
         return { ...current, status: 'DELIVERING', reason: null, checkedAt: this.now() };
       },
     );
-    if (blocked) return { outcome: 'BLOCKED', reason: award.reason };
-    const after = await this.deps.wheel.resume(scope, award);
-    return after.status === 'NEEDS_ATTENTION'
-      ? { outcome: 'BLOCKED', reason: after.reason }
-      : { outcome: after.status, reason: after.reason };
+    if (resume !== null) await this.deps.wheel.resume(scope, resume);
+    return result;
   }
 
   async resolve(
@@ -110,23 +109,29 @@ export class LuckyWheelAttentionService {
     request: unknown,
   ): Promise<LuckyWheelAttentionResult> {
     const input = resolveLuckyWheelAwardRequestSchema.parse(request);
-    await this.mutate(scope, actor, 'lucky_wheel.resolve', input, async (current) => {
-      if (outcomeUnknown(current) && !input.panelChecked) {
-        throw errors.validation(
-          COMMERCE_ERROR_CODES.COMMERCE_REQUEST_INVALID,
-          'The panel may already have applied this reward. Check it, then confirm that you did.',
-          { reason: 'PANEL_NOT_CHECKED' },
-        );
-      }
-      return {
-        ...current,
-        resolution: input.resolution,
-        resolutionNote: input.note,
-        resolvedAt: this.now(),
-        resolvedByAdminId: actor.id,
-      };
-    });
-    return { outcome: 'RESOLVED', reason: null };
+    const { result } = await this.mutate(
+      scope,
+      actor,
+      'lucky_wheel.resolve',
+      input,
+      async (current) => {
+        if (outcomeUnknown(current) && !input.panelChecked) {
+          throw errors.validation(
+            COMMERCE_ERROR_CODES.COMMERCE_REQUEST_INVALID,
+            'The panel may already have applied this reward. Check it, then confirm that you did.',
+            { reason: 'PANEL_NOT_CHECKED' },
+          );
+        }
+        return {
+          ...current,
+          resolution: input.resolution,
+          resolutionNote: input.note,
+          resolvedAt: this.now(),
+          resolvedByAdminId: actor.id,
+        };
+      },
+    );
+    return result;
   }
 
   private now(): Date {
@@ -153,7 +158,7 @@ export class LuckyWheelAttentionService {
     action: 'lucky_wheel.retry' | 'lucky_wheel.resolve',
     { idempotencyKey, ...body }: { readonly idempotencyKey: string; readonly awardId: string },
     change: (current: LiveWheelAward, tx: TransactionScope) => Promise<LiveWheelAward | null>,
-  ): Promise<{ award: LiveWheelAward; blocked: boolean }> {
+  ): Promise<{ result: LuckyWheelAttentionResult; resume: LiveWheelAward | null }> {
     const key = `${action}:${actor.id}:${idempotencyKey}`;
     const hash = hashRequest(body);
     const { store, idempotency, audit, outbox } = this.deps;
@@ -169,12 +174,14 @@ export class LuckyWheelAttentionService {
       WHEEL_ATTENTION_ACT,
       { action, entityType: 'LuckyWheelAward', entityId: body.awardId },
       async (tx) => {
-        const replay = await idempotency.find<{ blocked: boolean }>(scope, 'WEB', key, hash, tx);
-        if (replay !== null) {
-          const award = await store.liveAwardOf(scope, body.awardId, tx);
-          if (award === null) throw missing();
-          return { award, blocked: replay.result.blocked };
-        }
+        const replay = await idempotency.find<LuckyWheelAttentionResult>(
+          scope,
+          'WEB',
+          key,
+          hash,
+          tx,
+        );
+        if (replay !== null) return { result: replay.result, resume: null };
         if (actor.id === null || !(await this.deps.scopeActivity.scopeIsActive(scope, tx))) {
           throw missing();
         }
@@ -187,7 +194,7 @@ export class LuckyWheelAttentionService {
         const after = await change(before, tx);
         if (after !== null) {
           if (!(await store.updateLive(scope, before, after, tx))) throw missing();
-          await reportAttention(this.deps.opsLog, scope, before, after, tx);
+          await reportAttention(this.deps.opsLog, this.deps.conditions, scope, before, after, tx);
           await outbox.write(tx, actor, {
             eventType: 'LuckyWheelAwardChanged',
             aggregateType: 'LuckyWheelAward',
@@ -217,9 +224,13 @@ export class LuckyWheelAttentionService {
           },
           tx,
         );
-        const blocked = after === null;
-        await rememberOnce(idempotency, scope, 'WEB', key, hash, { blocked }, tx);
-        return { award: after ?? before, blocked };
+        const isRetry = action === 'lucky_wheel.retry';
+        const result: LuckyWheelAttentionResult =
+          after === null
+            ? { outcome: 'BLOCKED', reason: before.reason }
+            : { outcome: isRetry ? 'DELIVERING' : 'RESOLVED', reason: null };
+        await rememberOnce(idempotency, scope, 'WEB', key, hash, result, tx);
+        return { result, resume: isRetry ? after : null };
       },
     );
   }

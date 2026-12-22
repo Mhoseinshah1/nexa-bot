@@ -16,8 +16,8 @@ import { hashRequest } from '../../../platform/idempotency/infrastructure/drizzl
 import type { ScopeActivityReader } from '../../../platform/system/application/record-ping.service.js';
 import type { DigitalStarsLifecycle } from './digital-stars-lifecycle.js';
 
-/** The same authority that resolves any other `UNKNOWN` payment. */
-export const DIGITAL_CHECKOUT_REVIEW_PERMISSION = 'payments.reconcile';
+/** The authority for uncertain digital financial outcomes. */
+export const DIGITAL_CHECKOUT_REVIEW_PERMISSION = 'digital.reconcile';
 
 interface ReviewDeps extends AuthorizedMutationDeps {
   readonly idempotency: IdempotencyStore;
@@ -34,8 +34,6 @@ export class DigitalCheckoutReviewService {
     actor: ActorContext,
     request: unknown,
   ): Promise<{ closed: true }> {
-    // Digital records are delegated apart from the VPN ones, so seeing them is required too.
-    await this.deps.guard.check(scope, actor, 'digital.payments.view');
     return runAuthorizedMutation(
       this.deps,
       scope,

@@ -207,8 +207,10 @@ describe('lucky wheel rewards that wait for an operator', () => {
   it('answers a repeated retry from its first answer and never from another tenant', async () => {
     const award = await strandedWallet();
     const same = key();
-    expect(await retry(award.id, same)).toMatchObject({ outcome: 'DELIVERED' });
-    expect(await retry(award.id, same)).toMatchObject({ outcome: 'DELIVERED' });
+    const accepted = await retry(award.id, same);
+    expect(accepted).toEqual({ outcome: 'DELIVERING', reason: null });
+    expect(await alarm(award.id)).toEqual([{ closed: true }]);
+    expect(await retry(award.id, same)).toEqual(accepted);
     expect(
       await rows(
         sql`select count(*)::int as n from audit_logs where action = 'lucky_wheel.retry' and result = 'SUCCESS'`,
@@ -226,6 +228,17 @@ describe('lucky wheel rewards that wait for an operator', () => {
     await expect(resolve({ awardId: other.id }, foreign, tenantB)).rejects.toMatchObject({
       kind: 'CONFLICT',
     });
+  });
+
+  it('does not report a recovery for a normal prize delivery', async () => {
+    const award = await win(await publish(wallet()));
+    expect(award.status).toBe('DELIVERED');
+    expect(await alarm(award.id)).toEqual([]);
+    expect(
+      await rows(sql`
+      select id from operational_events where code = 'lucky_wheel.award_settled'
+    `),
+    ).toEqual([]);
   });
 
   it('holds an exhausted quota until the owner raises it, and then only for as many as fit', async () => {

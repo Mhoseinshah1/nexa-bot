@@ -9,19 +9,19 @@ import {
   TELEGRAM_STARS_CURRENCY,
   type ActorContext,
   type BotInstanceId,
-  type AuditWriter,
-  type Clock,
   type CorrelationId,
   type IdGenerator,
   type Money,
-  type OperationalEventRecorder,
   type PaymentId,
   type SalesChannel,
   type TenantContext,
-  type UnitOfWork,
   type UserId,
 } from '@nexa/contracts';
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
+import {
+  runAuthorizedMutation,
+  type AuthorizedMutationDeps,
+} from '../../../platform/access/application/authorized-mutation.js';
 import type { OutboxWriter } from '../../../platform/eventing/infrastructure/outbox-writer.js';
 import type { CustomerNotifier } from '../../messaging/application/customer-notifier.js';
 import type { DigitalCheckoutOrder } from '../../digital-orders/application/digital-order-confirm.service.js';
@@ -154,7 +154,7 @@ interface DigitalStarsRepository {
   ): Promise<void>;
 }
 
-interface DigitalStarsDeps {
+interface DigitalStarsDeps extends AuthorizedMutationDeps {
   repository: DigitalStarsRepository;
   invoices: Pick<
     GatewayInvoiceRepository,
@@ -162,14 +162,10 @@ interface DigitalStarsDeps {
   >;
   stock: Pick<DigitalOrderStock, 'renew' | 'release'>;
   fulfillment: Pick<DigitalFulfillmentService, 'settle'>;
-  audit: AuditWriter;
   outbox: Pick<OutboxWriter, 'write'>;
   notifier: Pick<CustomerNotifier, 'notifyThrough'>;
   ids: IdGenerator;
-  clock: Clock;
-  uow: UnitOfWork<TransactionScope>;
   scopeActivity: ScopeActivityReader;
-  opsLog: OperationalEventRecorder;
   enabled(scope: TenantContext, tx: TransactionScope): Promise<boolean>;
   eligible(
     scope: TenantContext,
@@ -511,16 +507,23 @@ export class DigitalStarsLifecycle {
     ) => {
       let moved = 0;
       for (const attempt of due) {
-        const done = await this.deps.uow.run(scope, async (tx) => {
-          if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) return false;
-          const invoice = await this.deps.invoices.lockByProviderOrderId(
-            scope,
-            attempt.provider,
-            attempt.providerOrderId,
-            tx,
-          );
-          return invoice !== null && (await act(invoice, tx));
-        });
+        const done = await runAuthorizedMutation(
+          this.deps,
+          scope,
+          actor,
+          'maintenance.run',
+          { action: 'digital_checkout.sweep', entityType: 'Payment', entityId: null },
+          async (tx) => {
+            if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) return false;
+            const invoice = await this.deps.invoices.lockByProviderOrderId(
+              scope,
+              attempt.provider,
+              attempt.providerOrderId,
+              tx,
+            );
+            return invoice !== null && (await act(invoice, tx));
+          },
+        );
         if (done) moved += 1;
       }
       return moved;
@@ -730,7 +733,7 @@ export class DigitalStarsLifecycle {
   async settleRecorded(
     scope: TenantContext,
     invoice: GatewayInvoiceRecord,
-  ): Promise<'SETTLED' | 'ERROR' | null> {
+  ): Promise<'SETTLED' | 'LATE' | 'ERROR' | null> {
     return this.deps.uow.run(scope, async (tx) => {
       const current = await this.deps.invoices.lockByProviderOrderId(
         scope,
@@ -751,13 +754,25 @@ export class DigitalStarsLifecycle {
       const { order, payment, line, buyer } = rows;
       if (current.outcome === 'SETTLED' && payment.state === 'CONFIRMED' && order.state === 'PAID')
         return 'SETTLED';
+      if (current.outcome === 'LATE_COMPLETION') return 'LATE';
       if (current.outcome !== null) return 'ERROR';
       if (
         (payment.state !== 'PENDING' && payment.state !== 'UNKNOWN') ||
         order.state !== 'AWAITING_PAYMENT'
       ) {
         // A charge for an order that is already closed. Its states cannot be reopened, so the
-        // money is an operator's to return. Rolled up per charge, however often this is retried.
+        // money is an operator's to return. Record the outcome and stop automatic settlement.
+        if (
+          !(await this.deps.invoices.recordOutcome(
+            scope,
+            current.paymentId,
+            'LATE_COMPLETION',
+            this.deps.clock.now(),
+            tx,
+          ))
+        ) {
+          throw new Error('Locked digital invoice outcome was already written.');
+        }
         await this.deps.opsLog.record(
           scope,
           {
@@ -778,7 +793,7 @@ export class DigitalStarsLifecycle {
           },
           tx,
         );
-        return 'ERROR';
+        return 'LATE';
       }
       const now = this.deps.clock.now();
       // The eligibility counters describe completed purchases *before* this one.

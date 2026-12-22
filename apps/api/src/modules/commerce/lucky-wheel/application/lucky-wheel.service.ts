@@ -18,6 +18,7 @@ import {
 } from '@nexa/contracts';
 import { drawPrize, isPlanPrize, needsService } from '../domain/draw.js';
 import type { PermissionGuard } from '../../../platform/access/application/permission-guard.js';
+import type { OperationalConditionReader } from '../../../platform/opslog/application/ports.js';
 import type { TelegramAdminService } from '../../../platform/identity/application/telegram-admin.service.js';
 import type { ScopeActivityReader } from '../../../platform/system/application/record-ping.service.js';
 import type { OutboxWriter } from '../../../platform/eventing/infrastructure/outbox-writer.js';
@@ -66,6 +67,7 @@ export class LuckyWheelService {
       admins: Pick<TelegramAdminService, 'resolve'>;
       audit: AuditWriter;
       opsLog: OperationalEventRecorder;
+      conditions: Pick<OperationalConditionReader, 'openConditions'>;
       outbox: OutboxWriter;
       clock: Clock;
       ids: IdGenerator;
@@ -572,7 +574,7 @@ export class LuckyWheelService {
       },
       tx,
     );
-    await reportAttention(this.deps.opsLog, scope, before, after, tx);
+    await reportAttention(this.deps.opsLog, this.deps.conditions, scope, before, after, tx);
     await this.deps.outbox.write(tx, actor, {
       eventType: 'LuckyWheelAwardChanged',
       aggregateType: 'LuckyWheelAward',
@@ -611,6 +613,7 @@ export class LuckyWheelService {
  */
 export async function reportAttention(
   opsLog: OperationalEventRecorder,
+  conditions: Pick<OperationalConditionReader, 'openConditions'>,
   scope: TenantContext,
   before: LiveWheelAward | null,
   after: LiveWheelAward,
@@ -638,7 +641,8 @@ export async function reportAttention(
   } else if (
     before !== null &&
     (after.resolution !== null || after.status === 'DELIVERED') &&
-    before.resolution === null
+    before.resolution === null &&
+    (await conditions.openConditions(scope, [dedupeKey], tx)).includes(LUCKY_WHEEL_ATTENTION_CODE)
   ) {
     await opsLog.record(
       scope,

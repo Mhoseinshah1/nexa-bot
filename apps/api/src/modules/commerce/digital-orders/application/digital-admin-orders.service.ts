@@ -69,9 +69,7 @@ export class DigitalAdminOrdersService {
     await this.guard.check(scope, actor, 'digital.orders.view');
     const id = digitalAdminOrderIdSchema.parse(input);
     // Offered only to somebody the close command would accept.
-    const maySettle =
-      (await this.guard.has(scope, actor, 'digital.payments.view')) &&
-      (await this.guard.has(scope, actor, 'payments.reconcile'));
+    const maySettle = await this.guard.has(scope, actor, 'digital.reconcile');
     const result = await this.uow.runSnapshot(scope, async (tx) => {
       const found = await this.repository.detail(scope, id, tx);
       if (found === null) return null;
