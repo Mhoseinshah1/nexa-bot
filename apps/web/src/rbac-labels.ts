@@ -57,6 +57,7 @@ export const PERMISSION_LABELS: Readonly<Record<PermissionKey, WebKey>> = {
   'services.terminate': 'web.perm_services_terminate',
   'services.transfer': 'web.perm_services_transfer',
   'digital.catalog.view': 'web.perm_digital_catalog_view',
+  'digital.orders.view': 'web.perm_digital_orders_view',
   'digital.catalog.edit': 'web.perm_digital_catalog_edit',
   'catalog.view': 'web.perm_catalog_view',
   'catalog.edit': 'web.perm_catalog_edit',

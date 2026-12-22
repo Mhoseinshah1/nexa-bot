@@ -447,6 +447,8 @@ import { PNG_CAPTCHA_IMAGE_RENDERER } from './modules/commerce/customers/infrast
 import { DrizzleStartCaptchaRepository } from './modules/commerce/customers/infrastructure/drizzle-start-captcha.repository.js';
 import { DrizzleReferralSignupGiftRepository } from './modules/commerce/referrals/infrastructure/drizzle-referral-signup-gift.repository.js';
 import { TenantReferralDayCalendar } from './modules/commerce/referrals/infrastructure/tenant-referral-day.calendar.js';
+import { DigitalAdminOrdersService } from './modules/commerce/digital-orders/application/digital-admin-orders.service.js';
+import { DrizzleDigitalAdminOrdersRepository } from './modules/commerce/digital-orders/infrastructure/drizzle-digital-admin-orders.repository.js';
 import { DigitalInventoryService } from './modules/commerce/digital-inventory/application/digital-inventory.service.js';
 import { DrizzleDigitalInventory } from './modules/commerce/digital-inventory/infrastructure/drizzle-digital-inventory.js';
 import { GiftCardAdminService } from './modules/commerce/gift-cards/application/gift-card-admin.service.js';
@@ -1740,6 +1742,7 @@ export interface Container {
   /** R10 D4: gift cards — the operator's batches and the customer's redemption. */
   readonly giftCards: GiftCardAdminService;
   readonly digitalInventory: DigitalInventoryService;
+  readonly digitalAdminOrders: DigitalAdminOrdersService;
   readonly giftCardRedemption: GiftCardRedemptionService;
   readonly giftCardSweepLoop: GiftCardSweepLoop;
   readonly tenantMedia: TenantMediaService;
@@ -4939,6 +4942,11 @@ export function createContainer(
    * the sealer is the only place a batch's plaintext codes are encrypted or opened.
    */
   const giftCardRepository = new DrizzleGiftCardRepository(database.db);
+  const digitalAdminOrders = new DigitalAdminOrdersService(
+    guard,
+    uow,
+    new DrizzleDigitalAdminOrdersRepository(),
+  );
   const digitalInventory = new DigitalInventoryService({
     repository: new DrizzleDigitalInventory(),
     cache: {
@@ -11595,6 +11603,7 @@ export function createContainer(
     startCaptcha: startCaptchaService,
     giftCards: giftCardAdminService,
     digitalInventory,
+    digitalAdminOrders,
     giftCardRedemption: giftCardRedemptionService,
     giftCardSweepLoop,
     tenantMedia: tenantMediaService,
