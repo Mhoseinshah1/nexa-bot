@@ -919,6 +919,7 @@ export const WEB_FA_SYSTEM = {
   'web.outbox_event_customer_note_added': 'افزودن یادداشت مشتری',
   'web.outbox_event_order_confirmed': 'تأیید سفارش',
   'web.outbox_event_digital_order_confirmed': 'تأیید سفارش دیجیتال',
+  'web.outbox_event_digital_warranty_claim_submitted': 'ثبت درخواست ضمانت سفارش دیجیتال',
   'web.outbox_event_digital_order_cancelled': 'لغو سفارش دیجیتال',
   'web.outbox_event_digital_order_settled': 'تسویهٔ سفارش دیجیتال',
   'web.outbox_event_order_settled': 'تسویهٔ سفارش',

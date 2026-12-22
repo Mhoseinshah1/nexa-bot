@@ -524,6 +524,7 @@ export const WEB_FA_PAYMENTS_2 = {
   'web.pay_notice_service_provision_delayed': 'تأخیر در ساخت سرویس',
   'web.pay_notice_payment_transfer_recorded': 'ثبت اعلام واریز',
   'web.pay_notice_digital_order_delivered': 'تحویل سفارش دیجیتال',
+  'web.pay_notice_digital_stars_refund_completed': 'بازپرداخت استارز سفارش دیجیتال',
   'web.pay_notice_order_cancelled': 'لغو سفارش',
   'web.pay_notice_wallet_topup_credited': 'شارژ کیف پول',
   'web.pay_notice_order_refunded_to_wallet': 'بازگشت مبلغ سفارش به کیف پول',

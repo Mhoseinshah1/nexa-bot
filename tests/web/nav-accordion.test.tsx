@@ -65,6 +65,29 @@ const BEFORE: readonly [
     false,
   ],
   [
+    'digital-orders',
+    '/virtual-services/orders',
+    'web.nav_digital_orders',
+    'orders',
+    'digital.orders.view',
+    false,
+  ],
+  [
+    'digital-overview',
+    '/virtual-services/overview',
+    'web.digital_overview',
+    'dashboard',
+    [
+      'digital.catalog.view',
+      'digital.inventory.view',
+      'digital.orders.view',
+      'digital.payments.view',
+      'digital.receipts.view',
+      'digital.payment_settings.view',
+    ],
+    false,
+  ],
+  [
     'digital-payment-receipts',
     '/virtual-services/payment-receipts',
     'web.digital_receipts',
@@ -306,10 +329,12 @@ const GROUPS: readonly [string, readonly string[]][] = [
   [
     'web.navgroup_virtual_services',
     [
+      'digital-overview',
       'virtual-services-categories',
       'virtual-services-products',
       'virtual-services-forms',
       'digital-inventory',
+      'digital-orders',
       'digital-support-settings',
       'digital-payment-settings',
       'digital-payments',

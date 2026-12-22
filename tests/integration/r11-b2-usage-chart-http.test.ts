@@ -236,8 +236,15 @@ describe('R11 B2: the mini app usage chart endpoint', () => {
     const stranger = await sessionFor(800102);
     const response = await get(stranger, MINIAPP_ROUTES.serviceUsage, { serviceId }, '?days=7');
     expect(response.statusCode, response.body).toBe(404);
-    expect(JSON.parse(response.body).error.code).toBe('miniapp.not_found');
-    expect(response.body).not.toContain('300');
+    expect(response.json()).toEqual({
+      error: {
+        kind: 'NOT_FOUND',
+        code: 'miniapp.not_found',
+        message: 'Not found.',
+        details: {},
+        correlationId: expect.any(String),
+      },
+    });
   }, 90_000);
 
   it('does not exist while the flag is off, and the service screen says no chart', async () => {

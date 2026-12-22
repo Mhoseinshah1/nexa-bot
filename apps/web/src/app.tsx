@@ -95,7 +95,9 @@ import { CampaignDetailPage, CampaignNewPage, CampaignsPage } from './pages/camp
 import { CustomServicePage } from './pages/custom-service';
 import { ReferralsPage } from './pages/referrals';
 import { LuckyWheelPage } from './pages/lucky-wheel';
+import { DigitalAdminOrderDetailPage, DigitalAdminOrdersPage } from './pages/digital-admin-orders';
 import { DigitalInventoryPage } from './pages/digital-inventory';
+import { DigitalOverviewPage, DigitalSectionCards } from './pages/digital-overview';
 import { GiftCardsPage } from './pages/gift-cards';
 import { ReportsPage } from './pages/business';
 import { isSuperAdmin, mayExportReports } from './report-view';
@@ -257,6 +259,9 @@ export const ROUTE_PATTERNS: readonly string[] = [
   '/referrals',
   '/lucky-wheel',
   '/gift-cards',
+  '/virtual-services/overview',
+  '/virtual-services/orders',
+  '/virtual-services/orders/:id',
   '/virtual-services/inventory',
   '/resellers',
   '/reseller-tiers',
@@ -330,10 +335,24 @@ export function resolve(
     // Back to the list as it was left: its filters and search (`rememberedHref`).
     return { label: entry ? t(entry.label) : id, href: entry ? rememberedHref(entry.path) : '/' };
   };
+  const digitalLinks = () =>
+    NAV.filter(
+      (entry) =>
+        entry.group === 'web.navgroup_virtual_services' &&
+        entry.path !== '/virtual-services/overview' &&
+        navPermitted(entry, permissions, roleKeys),
+    );
 
   if (route.path === '/') {
     return {
-      element: <DashboardPage permissions={permissions} route={route} superAdmin={superAdmin} />,
+      element: (
+        <DashboardPage
+          permissions={permissions}
+          route={route}
+          superAdmin={superAdmin}
+          digitalSections={<DigitalSectionCards links={digitalLinks()} />}
+        />
+      ),
       crumbs: [{ label: t('web.nav_overview') }],
       title: t('web.nav_overview'),
     };
@@ -1096,6 +1115,49 @@ export function resolve(
       ),
       crumbs: [{ label: t('web.referrals_title') }],
       title: t('web.referrals_title'),
+    };
+  }
+
+  if (route.path === '/virtual-services/overview') {
+    const title = t('web.digital_overview');
+    return {
+      element: (
+        <DigitalOverviewPage
+          links={digitalLinks()}
+          mayViewInventory={may('digital.inventory.view')}
+          mayViewOrders={may('digital.orders.view')}
+        />
+      ),
+      crumbs: [{ label: title }],
+      title,
+    };
+  }
+
+  if (route.path === '/virtual-services/orders') {
+    const title = t('web.digital_orders_title');
+    return {
+      element: (
+        <DigitalAdminOrdersPage
+          denied={!may('digital.orders.view')}
+          mayFilterCustomer={may('users.view')}
+        />
+      ),
+      crumbs: [{ label: title }],
+      title,
+    };
+  }
+  const digitalAdminOrder = match('/virtual-services/orders/:id', route.path);
+  if (digitalAdminOrder !== null) {
+    const title = t('web.order_detail');
+    return {
+      element: (
+        <DigitalAdminOrderDetailPage
+          denied={!may('digital.orders.view')}
+          id={digitalAdminOrder['id'] ?? ''}
+        />
+      ),
+      crumbs: [nav('digital-orders'), { label: title }],
+      title,
     };
   }
 
