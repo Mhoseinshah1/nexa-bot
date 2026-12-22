@@ -322,15 +322,11 @@ const persianInfrastructure = String.raw`(?:سرور|شبکه|زیرساخت|پ�
 /** Words that may stand between the noun and a claim without changing whose claim it is. */
 const persianQualifier = String.raw`(?:ما|مون|تون|شما|نکسا|الان|فعلا|همه|همگی|هم|کلا|کاملا|هنوز|(?:فعال|روشن|وصل)(?:ه| است| هستند) و)`;
 const persianReachability = String.raw`(?:قطع نیست(?:ند|ن)?|(?:در دسترس|بالا)\s?(?:ه|ست|است|هستند|هستن|اند|ن))`;
-const persianHealthQuestion = new RegExp(
-  String.raw`^(?:ایا )?(?:${persianNetwork}\s+${persianHealthy}|${persianInfrastructure}(?:\s+${persianQualifier}){0,3}\s+${persianReachability})\s*[?؟]$`,
-  'u',
-);
 /** Any word but an object marker or a conjunction, which would start another statement. */
 const persianAnyWord = String.raw`(?!(?:را|رو|که|اگر|اگه|با|و|یا|از|به)\s)\p{L}+`;
 const persianOurs = String.raw`(?:ما|مون|خودمون|${persianPlace}(?:\s+(?:ما|شما|نکسا))?)`;
 const persianFault = String.raw`(?:هیچ )?(?:مشکل|ایراد|اختلال|قطعی|خرابی)(?:ی)?`;
-const persianBroadClaims: readonly RegExp[] = [
+const persianBroadPhrases = [
   // «سرور آلمان سالم است», «سرورها همه سالم هستن», «سرور اوکیه», «شبکه پایداره»
   String.raw`${persianPlace}(?:\s+${persianAnyWord}){0,2}\s+(?:سالم|اوکی|پایدار)\s?(?:ه|ند|ن|است|هست|هستند|هستن|می ?باشد|می ?باشند)`,
   // «پنل مشکلی ندارد», «سرور فعاله و مشکلی نداره», «زیرساخت ما بدون مشکل کار می‌کند»
@@ -340,10 +336,18 @@ const persianBroadClaims: readonly RegExp[] = [
   // «از سمت ما مشکلی نیست», «مشکل از سمت سرور نیست», «مشکل از سرور نیست»
   String.raw`(?:از )?(?:سمت|طرف) ${persianOurs} ${persianFault} (?:نیست|نداریم|وجود (?:نداره|ندارد))`,
   String.raw`${persianFault} (?:از (?:سمت |طرف )?|سمت |طرف )${persianOurs} (?:نیست|نبوده|نمی ?باشد)`,
-].map((claim) => new RegExp(String.raw`(?:^|[^\p{L}])${claim}(?!\p{L})`, 'gu'));
+];
+const persianBroadClaims = persianBroadPhrases.map(
+  (claim) => new RegExp(String.raw`(?:^|[^\p{L}])${claim}(?!\p{L})`, 'gu'),
+);
+const persianHealthQuestion = new RegExp(
+  String.raw`^(?:ایا )?(?:${persianNetwork}\s+${persianHealthy}|${persianBroadPhrases.join('|')})\s*[?؟]$`,
+  'u',
+);
 const englishPlace = String.raw`(?:servers?|networks?|services?|providers?|panels?|systems?|infrastructure)`;
+const englishUp = String.raw`up(?:\s+and\s+running|(?!\s+(?:to\s+date\b|for\s+(?:(?:a|an|the)\s+)?(?:renewal|sale|auction|review|discussion)\b)))`;
 const englishBroadClaims: readonly RegExp[] = [
-  String.raw`\b${englishPlace}\s+(?:is|are|seems?|looks?)\s+(?:all\s+|currently\s+|fully\s+|completely\s+){0,2}(?:healthy|fine|ok|okay|operational|stable|online|not\s+down|up(?:\s+and\s+running)?(?!\s+for\b)|(?:working|running)\s+(?:fine|well|normally|correctly))\b`,
+  String.raw`\b${englishPlace}\s+(?:is|are|seems?|looks?)\s+(?:all\s+|currently\s+|fully\s+|completely\s+){0,2}(?:healthy|fine|ok|okay|operational|stable|online|not\s+down|${englishUp}|(?:working|running)\s+(?:fine|well|normally|correctly))\b`,
   String.raw`\b(?:everything|all)\s+(?:is|looks|seems)\s+(?:\w+\s+){1,2}(?:on|at|from)\s+our\s+(?:side|end)\b`,
   String.raw`\b(?:issues?|problems?|faults?)\s+(?:is|are)\s?(?:not|n['’]t)\s+(?:on|at|with|from)\s+(?:our|the)\s+(?:side|end|${englishPlace})\b`,
   String.raw`\bno\s+(?:\w+\s+)?(?:issues?|problems?|faults?|outages?)\s+(?:on|at|with|from)\s+(?:(?:our|the|your)\s+)?(?:side|end|${englishPlace})\b`,
