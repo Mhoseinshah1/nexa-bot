@@ -9,6 +9,8 @@ export const LUCKY_WHEEL_ROUTES = {
   attention: '/lucky-wheel/attention',
   attentionRetry: '/lucky-wheel/attention/retry',
   attentionResolve: '/lucky-wheel/attention/resolve',
+  economics: '/lucky-wheel/economics',
+  test: '/lucky-wheel/test',
 } as const;
 
 export const LUCKY_WHEEL_AUDIENCES = BOT_BUTTON_AUDIENCES;
@@ -91,7 +93,28 @@ const positiveBigint = z
   .pipe(z.string().refine((value) => BigInt(value) <= 9_223_372_036_854_775_807n));
 const volumeBytes = positiveBigint.refine((value) => BigInt(value) <= BULK_TRAFFIC_MAX_BYTES);
 const days = z.number().int().min(1).max(365);
-const planFields = { planId: z.uuid(), quota: z.number().int().min(1).max(1_000_000) };
+const quota = z.number().int().min(1).max(1_000_000);
+/** Absent: no limit of that kind. Counted by the shop's own day and month, from the spin. */
+const periodLimits = { dailyQuota: quota.optional(), monthlyQuota: quota.optional() };
+/**
+ * What the owner says a reward that is not money costs the shop, so that it can be held against a
+ * money budget. Zero is a statement ("this costs nothing"); absent is "nobody has said", which is
+ * never read as zero.
+ */
+export const luckyWheelAccountingValueSchema = z.strictObject({
+  amountMinor: z
+    .string()
+    .regex(/^(?:0|[1-9][0-9]{0,18})$/)
+    .refine((value) => BigInt(value) <= 9_223_372_036_854_775_807n),
+  currency: salesCurrencyCodeSchema,
+});
+export type LuckyWheelAccountingValue = z.infer<typeof luckyWheelAccountingValueSchema>;
+const rewardFields = {
+  ...periodLimits,
+  quota: quota.optional(),
+  accountingValue: luckyWheelAccountingValueSchema.optional(),
+};
+const planFields = { ...rewardFields, planId: z.uuid(), quota };
 
 export const luckyWheelPrizeSchema = z.discriminatedUnion('kind', [
   z.strictObject({ ...prizeFields, kind: z.literal('NONE') }),
@@ -100,15 +123,25 @@ export const luckyWheelPrizeSchema = z.discriminatedUnion('kind', [
     kind: z.literal('WALLET'),
     amountMinor: positiveBigint,
     currency: salesCurrencyCodeSchema,
+    // Its value is its amount, so it has no second one to disagree with.
+    ...periodLimits,
+    quota: quota.optional(),
   }),
   z.strictObject({
     ...prizeFields,
+    ...rewardFields,
     kind: z.literal('POINTS'),
     points: z.number().int().min(1).max(1_000_000_000),
   }),
-  z.strictObject({ ...prizeFields, kind: z.literal('VOLUME'), volumeBytes }),
-  z.strictObject({ ...prizeFields, kind: z.literal('TIME'), days }),
-  z.strictObject({ ...prizeFields, kind: z.literal('VOLUME_TIME'), volumeBytes, days }),
+  z.strictObject({ ...prizeFields, ...rewardFields, kind: z.literal('VOLUME'), volumeBytes }),
+  z.strictObject({ ...prizeFields, ...rewardFields, kind: z.literal('TIME'), days }),
+  z.strictObject({
+    ...prizeFields,
+    ...rewardFields,
+    kind: z.literal('VOLUME_TIME'),
+    volumeBytes,
+    days,
+  }),
   z.strictObject({ ...prizeFields, kind: z.literal('INTRO_PLAN'), ...planFields }),
   z.strictObject({ ...prizeFields, kind: z.literal('SPECIAL_PLAN'), ...planFields }),
   z.strictObject({ ...prizeFields, kind: z.literal('MONTHLY_PLAN'), ...planFields }),
@@ -130,6 +163,19 @@ export const luckyWheelDisabledKindsSchema = z
   .max(LUCKY_WHEEL_PRIZE_KINDS.length)
   .refine((kinds) => new Set(kinds).size === kinds.length, 'Duplicate prize kind');
 
+/** Null on either side: no limit of that kind. Never a default: only what the owner entered. */
+export const luckyWheelBudgetSchema = z
+  .strictObject({
+    dailyMinor: positiveBigint.nullable(),
+    monthlyMinor: positiveBigint.nullable(),
+    currency: salesCurrencyCodeSchema,
+  })
+  .refine(
+    ({ dailyMinor, monthlyMinor }) => dailyMinor !== null || monthlyMinor !== null,
+    'A budget needs a daily or a monthly amount',
+  );
+export type LuckyWheelBudget = z.infer<typeof luckyWheelBudgetSchema>;
+
 export const updateLuckyWheelRequestSchema = luckyWheelControlsSchema.extend({
   version: z.number().int().nonnegative(),
   idempotencyKey: z.string().min(8).max(255),
@@ -137,6 +183,8 @@ export const updateLuckyWheelRequestSchema = luckyWheelControlsSchema.extend({
   disabledKinds: luckyWheelDisabledKindsSchema,
   /** Absent keeps the stored duration: a page loaded before this field existed. */
   animationMs: luckyWheelAnimationMsSchema.optional(),
+  /** Absent keeps the stored budget; null removes it. */
+  budget: luckyWheelBudgetSchema.nullable().optional(),
 });
 export const publishLuckyWheelRequestSchema = updateLuckyWheelRequestSchema.pick({
   version: true,
@@ -153,6 +201,7 @@ export const luckyWheelConfigSchema = luckyWheelControlsSchema.extend({
   published: luckyWheelDraftSchema,
   publishedVersion: z.number().int().positive().nullable(),
   animationMs: luckyWheelAnimationMsSchema,
+  budget: luckyWheelBudgetSchema.nullable(),
 });
 export type LuckyWheelConfig = z.infer<typeof luckyWheelConfigSchema>;
 
@@ -192,6 +241,11 @@ export const resolveLuckyWheelAwardRequestSchema = z.strictObject({
   note: z.string().trim().min(3).max(500),
   /** Required when `outcomeUnknown`: the operator looked at the panel first. */
   panelChecked: z.boolean().default(false),
+  /**
+   * Only with `CLOSED`: the operator states that the customer received nothing and never will.
+   * Closing the follow-up alone is not that statement, and keeps the reward's quota and budget.
+   */
+  nonDeliveryConfirmed: z.boolean().default(false),
 });
 export type RetryLuckyWheelAwardRequest = z.infer<typeof retryLuckyWheelAwardRequestSchema>;
 export type ResolveLuckyWheelAwardRequest = z.input<typeof resolveLuckyWheelAwardRequestSchema>;
@@ -201,6 +255,115 @@ export const luckyWheelAttentionResultSchema = z.object({
   reason: z.string().nullable(),
 });
 export type LuckyWheelAttentionResult = z.infer<typeof luckyWheelAttentionResultSchema>;
+
+/**
+ * Why the wheel takes no spin just now. Any prize that could be drawn and could not be given stops
+ * the whole table: leaving it out would change the odds that were published.
+ */
+export const LUCKY_WHEEL_PAUSE_REASONS = [
+  'PRIZE_QUOTA',
+  'PRIZE_DAILY_QUOTA',
+  'PRIZE_MONTHLY_QUOTA',
+  'DAILY_BUDGET',
+  'MONTHLY_BUDGET',
+  'VALUE_MISSING',
+] as const;
+export type LuckyWheelPauseReason = (typeof LUCKY_WHEEL_PAUSE_REASONS)[number];
+
+/**
+ * Where the rewards of one period stand. `reserved` is won and not yet known to be given —
+ * a delivery whose outcome is unknown included; `released` came back by a confirmed non-delivery.
+ * `remaining` is the limit less reserved and delivered, never below zero; null without a limit.
+ */
+const usageOf = <T extends z.ZodType>(amount: T) =>
+  z.object({
+    limit: amount.nullable(),
+    reserved: amount,
+    delivered: amount,
+    released: amount,
+    remaining: amount.nullable(),
+  });
+const countUsage = usageOf(z.number().int().nonnegative());
+const moneyUsage = usageOf(z.string());
+export type LuckyWheelCountUsage = z.infer<typeof countUsage>;
+export type LuckyWheelMoneyUsage = z.infer<typeof moneyUsage>;
+
+export const luckyWheelEconomicsSchema = z.object({
+  dayStart: z.iso.datetime(),
+  monthStart: z.iso.datetime(),
+  /** In the budget's currency, or the shop's when no budget is set. */
+  currency: salesCurrencyCodeSchema,
+  today: moneyUsage,
+  month: moneyUsage,
+  /** Won this month by prizes nobody gave a value: in no total above, and never counted as zero. */
+  unvaluedThisMonth: z.number().int().nonnegative(),
+  prizes: z.array(
+    z.object({
+      prizeId: z.uuid(),
+      total: countUsage,
+      today: countUsage,
+      month: countUsage,
+    }),
+  ),
+  paused: z.array(z.object({ prizeId: z.uuid(), reason: z.enum(LUCKY_WHEEL_PAUSE_REASONS) })),
+});
+export type LuckyWheelEconomics = z.infer<typeof luckyWheelEconomicsSchema>;
+
+/** What an administrator's test pretends happened. Nothing real is read or written for it. */
+export const LUCKY_WHEEL_TEST_SCENARIOS = [
+  'SUCCESS',
+  'PROVIDER_FAILURE',
+  'UNKNOWN_RESULT',
+  'BUDGET_EXHAUSTED',
+  'QUOTA_EXHAUSTED',
+  'NO_ELIGIBLE_SERVICE',
+] as const;
+export type LuckyWheelTestScenario = (typeof LUCKY_WHEEL_TEST_SCENARIOS)[number];
+
+/** The scenarios that can happen to a prize of this kind. */
+export function luckyWheelScenariosFor(kind: LuckyWheelPrizeKind): LuckyWheelTestScenario[] {
+  const toService = kind === 'VOLUME' || kind === 'TIME' || kind === 'VOLUME_TIME';
+  const onPanel = toService || kind.endsWith('_PLAN');
+  return LUCKY_WHEEL_TEST_SCENARIOS.filter((scenario) => {
+    switch (scenario) {
+      case 'SUCCESS':
+        return true;
+      case 'PROVIDER_FAILURE':
+      case 'UNKNOWN_RESULT':
+        return onPanel;
+      case 'BUDGET_EXHAUSTED':
+      case 'QUOTA_EXHAUSTED':
+        return kind !== 'NONE';
+      case 'NO_ELIGIBLE_SERVICE':
+        return toService;
+    }
+  });
+}
+
+export const testLuckyWheelRequestSchema = z
+  .strictObject({
+    /** One test per token: a repeated request shows the same test again. */
+    token: z.uuid(),
+    version: z.number().int().positive(),
+    /** Null draws one at the published odds. */
+    prizeId: z.uuid().nullable(),
+    scenario: z.enum(LUCKY_WHEEL_TEST_SCENARIOS),
+  })
+  .refine(
+    ({ prizeId, scenario }) => prizeId !== null || scenario === 'SUCCESS',
+    'A simulated outcome needs a chosen prize',
+  );
+export type TestLuckyWheelRequest = z.infer<typeof testLuckyWheelRequestSchema>;
+export const luckyWheelTestResultSchema = z.object({
+  outcome: z.enum(['AWARD', 'PAUSED']),
+  prize: luckyWheelPrizeSchema,
+  status: z.enum(LUCKY_WHEEL_AWARD_STATUSES).nullable(),
+  /** What a real spin would have done to the quota and the budget. */
+  reservation: z.enum(['NONE', 'RESERVED', 'DELIVERED']),
+  /** The words the customer would read. */
+  customerText: z.string(),
+});
+export type LuckyWheelTestResult = z.infer<typeof luckyWheelTestResultSchema>;
 
 export interface LuckyWheelPlanSnapshot {
   readonly productId: string;
