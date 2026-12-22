@@ -271,6 +271,12 @@ export const SUPPORT_AI_BREAKER_OPEN_MS = 5 * 60_000;
 /** Operational-event codes (a code is schema; named in the release that introduces it). */
 export const SUPPORT_AI_CREDENTIAL_REJECTED_CODE = 'support.ai_provider.credential_rejected';
 export const SUPPORT_AI_CREDENTIAL_ACCEPTED_CODE = 'support.ai_provider.credential_accepted';
+/**
+ * A rejected key was REPLACED or REMOVED by an administrator (OPS-05). It closes the rejection,
+ * which was about a key that is gone, and says nothing about the new one: only an answer from
+ * the provider is `…credential_accepted`.
+ */
+export const SUPPORT_AI_CREDENTIAL_CHANGED_CODE = 'support.ai_provider.credential_changed';
 export const SUPPORT_AI_UNAVAILABLE_CODE = 'support.ai_provider.unavailable';
 export const SUPPORT_AI_AVAILABLE_CODE = 'support.ai_provider.available';
 
