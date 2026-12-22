@@ -108,6 +108,10 @@ export const i18nOpsLogWords: OpsLogWords = {
     kind === null
       ? W.customerSend.unknownKind
       : pick(CUSTOMER_NOTIFICATION_KIND_NAMES_FA, kind, W.customerSend.unknownKind),
+  channelCheck: {
+    cause: (cause) => pick(W.channelCheck.causes, cause, W.channelCheck.causes.OTHER),
+    notEnforced: W.channelCheck.notEnforced,
+  },
   customerSend: {
     cause: (reason) => pick(W.customerSend.causes, reason, W.customerSend.causes.REFUSED),
     kindLabel: W.customerSend.kindLabel,
