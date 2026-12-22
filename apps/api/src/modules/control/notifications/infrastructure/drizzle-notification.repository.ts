@@ -303,7 +303,7 @@ export class DrizzleNotificationRepository implements NotificationRepository {
       SELECT 1 FROM notifications AS alert
        WHERE alert.tenant_id = ${tenantId}
          AND alert.created_at >= ${since}
-         AND alert.status <> 'FAILED'
+         AND alert.status = 'SENT'
          AND alert.payload ->> '__condition' = ${condition}
          AND alert.payload ->> '__held' IS DISTINCT FROM 'true'
          AND NOT EXISTS (

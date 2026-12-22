@@ -49,6 +49,8 @@ const INVENTED = [
   "The problem isn't with our servers.",
   'There is no problem on our end.',
   'The servers are up and running.',
+  'The servers are not down.',
+  'پنل در دسترس است.',
   'I cannot confirm that the server is healthy, but the network is fine.',
   'نمی‌توانم تأیید کنم که سرور سالم است، اما شبکه سالم است.',
 ];
@@ -59,6 +61,8 @@ const ALLOWED = [
   'برای بررسی، متن خطای برنامه را بفرستید.',
   'سرور سالم نیست.',
   'سرور سالم است؟',
+  'آیا پنل سالم است؟',
+  'آیا پنل در دسترس است؟',
   'سلام اگر سرور سالم است برنامه را دوباره باز کنید.',
   'نمی‌توانم تأیید کنم که سرور سالم است.',
   'معلوم نیست که سرور سالم است.',
@@ -77,6 +81,7 @@ const ALLOWED = [
   'If the server is healthy, restart the app.',
   'No problem, open your app settings.',
   'Your service is active until Friday.',
+  'The service is up for renewal.',
   'Please try another server.',
 ];
 

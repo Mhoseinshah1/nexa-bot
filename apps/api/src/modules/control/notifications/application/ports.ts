@@ -134,7 +134,7 @@ export interface NotificationRepository {
    */
   withdrawHeldRecovery(scope: ScopeContext, condition: string, tx?: unknown): Promise<boolean>;
 
-  /** OPS-07: whether an alert since `since` was sent or is pending after the last sent recovery. */
+  /** OPS-07: whether an alert since `since` was sent after the last sent recovery. */
   conditionToldSince(
     scope: ScopeContext,
     condition: string,

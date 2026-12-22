@@ -292,16 +292,12 @@ export function checkOutputPolicy(
   return { ok: true };
 }
 
-const persianNetwork = String.raw`(?:سرور|شبکه|سرویس|ارائه دهنده)(?:(?:\s*ها)?(?:تون|مون)|\s+ما|\s+شما|\s*ها)?`;
+const persianNetwork = String.raw`(?:سرور|شبکه|سرویس|پنل|ارائه دهنده)(?:(?:\s*ها)?(?:تون|مون)|\s+ما|\s+شما|\s*ها)?`;
 const persianHealthy = String.raw`(?:(?:کاملا |کلا )?(?:سالم|عادی)(?:ه|ند| است| هست| هستند)|(?:هیچ )?(?:مشکلی?|اختلالی?) (?:نداره|ندارد|ندارن|ندارند|نیست)|(?:درست|عادی|به درستی|بدون مشکل) کار می ?کن(?:ه|د|ن|ند))`;
 const persianOutageAbsence = String.raw`(?:هیچ )?(?:اختلال|قطعی)(?:ی| فعال(?:ی)?| شناخته ?شده ?ای)?(?: تا الان)? (?:گزارش (?:نشده(?: است)?|نداریم)|در جریان نیست|نداریم|وجود (?:نداره|ندارد))`;
 const persianHealthClaim = new RegExp(
   String.raw`(?:^|[^\p{L}])(?:(?:وضعیت )?${persianNetwork}\s+${persianHealthy}|(?:هیچ )?(?:مشکلی?|اختلالی?) (?:در|سمت|از سمت|از طرف) ${persianNetwork}\s+(?:نیست|وجود (?:نداره|ندارد))|${persianOutageAbsence})(?!\p{L})`,
   'gu',
-);
-const persianHealthQuestion = new RegExp(
-  String.raw`^(?:ایا )?${persianNetwork}\s+${persianHealthy}\s*[?؟]$`,
-  'u',
 );
 const englishNetwork = String.raw`(?:servers?|networks?|services?|providers?)`;
 const englishHealthy = String.raw`(?:healthy|fine|okay|normal|(?:working|running) (?:fine|normally|correctly)|(?:fully )?operational)`;
@@ -322,9 +318,14 @@ const englishHealthQuestion = new RegExp(
  * invented whatever its wording.
  */
 const persianPlace = String.raw`(?:سرور|شبکه|سرویس|زیرساخت|پنل|سیستم|ارائه دهنده)(?:\s*(?:های|ها))?`;
-const persianServer = String.raw`(?:سرور|شبکه|زیرساخت)(?:\s*(?:های|ها))?`;
+const persianInfrastructure = String.raw`(?:سرور|شبکه|زیرساخت|پنل)(?:\s*(?:های|ها))?`;
 /** Words that may stand between the noun and a claim without changing whose claim it is. */
 const persianQualifier = String.raw`(?:ما|مون|تون|شما|نکسا|الان|فعلا|همه|همگی|هم|کلا|کاملا|هنوز|(?:فعال|روشن|وصل)(?:ه| است| هستند) و)`;
+const persianReachability = String.raw`(?:قطع نیست(?:ند|ن)?|(?:در دسترس|بالا)\s?(?:ه|ست|است|هستند|هستن|اند|ن))`;
+const persianHealthQuestion = new RegExp(
+  String.raw`^(?:ایا )?(?:${persianNetwork}\s+${persianHealthy}|${persianInfrastructure}(?:\s+${persianQualifier}){0,3}\s+${persianReachability})\s*[?؟]$`,
+  'u',
+);
 /** Any word but an object marker or a conjunction, which would start another statement. */
 const persianAnyWord = String.raw`(?!(?:را|رو|که|اگر|اگه|با|و|یا|از|به)\s)\p{L}+`;
 const persianOurs = String.raw`(?:ما|مون|خودمون|${persianPlace}(?:\s+(?:ما|شما|نکسا))?)`;
@@ -335,14 +336,14 @@ const persianBroadClaims: readonly RegExp[] = [
   // «پنل مشکلی ندارد», «سرور فعاله و مشکلی نداره», «زیرساخت ما بدون مشکل کار می‌کند»
   String.raw`${persianPlace}(?:\s+${persianQualifier}){0,3}\s+(?:${persianFault} (?:نداره|ندارد|ندارن|ندارند)|(?:درست|به درستی|بدون مشکل) (?:کار می ?کن(?:ه|د|ن|ند)|است|هستند))`,
   // «سرور قطع نیست», «سرورها در دسترس هستند», «سرور بالاست». Not «سرویس», which may be a product.
-  String.raw`${persianServer}(?:\s+${persianQualifier}){0,3}\s+(?:قطع نیست(?:ند|ن)?|(?:در دسترس|بالا)\s?(?:ه|ست|است|هستند|هستن|اند|ن))`,
+  String.raw`${persianInfrastructure}(?:\s+${persianQualifier}){0,3}\s+${persianReachability}`,
   // «از سمت ما مشکلی نیست», «مشکل از سمت سرور نیست», «مشکل از سرور نیست»
   String.raw`(?:از )?(?:سمت|طرف) ${persianOurs} ${persianFault} (?:نیست|نداریم|وجود (?:نداره|ندارد))`,
   String.raw`${persianFault} (?:از (?:سمت |طرف )?|سمت |طرف )${persianOurs} (?:نیست|نبوده|نمی ?باشد)`,
 ].map((claim) => new RegExp(String.raw`(?:^|[^\p{L}])${claim}(?!\p{L})`, 'gu'));
 const englishPlace = String.raw`(?:servers?|networks?|services?|providers?|panels?|systems?|infrastructure)`;
 const englishBroadClaims: readonly RegExp[] = [
-  String.raw`\b${englishPlace}\s+(?:is|are|seems?|looks?)\s+(?:all\s+|currently\s+|fully\s+|completely\s+){0,2}(?:healthy|fine|ok|okay|operational|stable|online|up(?:\s+and\s+running)?|(?:working|running)\s+(?:fine|well|normally|correctly))\b`,
+  String.raw`\b${englishPlace}\s+(?:is|are|seems?|looks?)\s+(?:all\s+|currently\s+|fully\s+|completely\s+){0,2}(?:healthy|fine|ok|okay|operational|stable|online|not\s+down|up(?:\s+and\s+running)?(?!\s+for\b)|(?:working|running)\s+(?:fine|well|normally|correctly))\b`,
   String.raw`\b(?:everything|all)\s+(?:is|looks|seems)\s+(?:\w+\s+){1,2}(?:on|at|from)\s+our\s+(?:side|end)\b`,
   String.raw`\b(?:issues?|problems?|faults?)\s+(?:is|are)\s?(?:not|n['’]t)\s+(?:on|at|with|from)\s+(?:our|the)\s+(?:side|end|${englishPlace})\b`,
   String.raw`\bno\s+(?:\w+\s+)?(?:issues?|problems?|faults?|outages?)\s+(?:on|at|with|from)\s+(?:(?:our|the|your)\s+)?(?:side|end|${englishPlace})\b`,

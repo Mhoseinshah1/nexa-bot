@@ -76,9 +76,9 @@ them changes what is recorded, counted or shown in the notification centre.
   sent or spends its allowance.
 - **A recovery that lasts.** The conditions one lost request opens and the next one closes
   (`FLAPPING_CONDITION_CODES`) have their recovery held for `RECOVERY_CONFIRM_MS` (10 minutes).
-  If the condition returns in that time the held message is withdrawn and the return is not
-  announced: the group already reads it as failing. After `FLAPPING_REMINDER_MS` (6 hours) of
-  flapping it is said again.
+  If the condition returns in that time the held message is withdrawn. The return is suppressed
+  only if the group already received a failure alert for the current cycle within
+  `FLAPPING_REMINDER_MS` (6 hours).
 - **CRITICAL first**, within its own tenant's queue, so a backlog under the per-minute ceiling
   cannot hold it.
 
