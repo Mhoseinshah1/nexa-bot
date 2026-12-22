@@ -3074,6 +3074,13 @@
       "when": 1797929664056,
       "tag": "0438_lucky_wheel_attention",
       "breakpoints": true
+    },
+    {
+      "idx": 439,
+      "version": "7",
+      "when": 1797929968524,
+      "tag": "0439_service_attachment",
+      "breakpoints": true
     }
   ]
 }

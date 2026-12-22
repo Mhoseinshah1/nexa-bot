@@ -1,9 +1,27 @@
 import type {
   ProviderAllowancePlan,
+  ProviderAccountStatus,
   ProviderFailureDetail,
   ProviderLastSeen,
   ProviderUsage,
 } from '@nexa/contracts';
+
+export function observedAccountStatus(value: unknown): ProviderAccountStatus | undefined {
+  switch (value) {
+    case 'active':
+      return 'ACTIVE';
+    case 'disabled':
+      return 'DISABLED';
+    case 'expired':
+      return 'EXPIRED';
+    case 'limited':
+      return 'LIMITED';
+    case 'on_hold':
+      return 'ON_HOLD';
+    default:
+      return undefined;
+  }
+}
 
 /**
  * A panel's numeric field, read once at the adapter boundary (WP15 G2, G5).

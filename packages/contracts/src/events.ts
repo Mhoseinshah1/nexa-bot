@@ -245,6 +245,9 @@ export const EVENT_TYPES = [
   // with a LEGACY_ADOPTION order — no provider call, no money. Ids and the state only: never
   // the username, the subscription link or the legacy key.
   'ServiceAdopted',
+  // An administrator attached a VPN account that already existed on the panel to a customer —
+  // read from the panel, never written to it; no money. Ids and the state only.
+  'ServiceAttached',
   // Round 4 PR-D (log L20): a customer's reseller standing changed — promoted, moved between
   // tiers, suspended or reactivated. Aggregate is the CUSTOMER. Tier NAMES and closed status
   // words only: no price, no limit, no free text.
@@ -900,6 +903,13 @@ export const EVENT_PAYLOAD_SCHEMAS = {
    * sale and not `ServiceProvisioned`: nothing was provisioned, the account already existed.
    */
   ServiceAdopted: z.object({
+    customerId: z.string(),
+    orderId: z.string(),
+    panelId: z.string(),
+    state: z.string(),
+  }),
+  /** Aggregate is the SERVICE. Not a sale and not `ServiceProvisioned`, for the same reason. */
+  ServiceAttached: z.object({
     customerId: z.string(),
     orderId: z.string(),
     panelId: z.string(),

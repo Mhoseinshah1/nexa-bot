@@ -1013,6 +1013,9 @@ import {
   ServiceRefreshService,
   SERVICE_LIVE_CHECK_TIMEOUT_MS,
 } from './modules/commerce/provisioning/application/service-refresh.service.js';
+import { VpnAttachmentService } from './modules/commerce/provisioning/application/vpn-attachment.service.js';
+import { DrizzleVpnAttachmentStore } from './modules/commerce/provisioning/infrastructure/drizzle-vpn-attachment.store.js';
+import { VpnAttachmentPreviewService } from './modules/commerce/provisioning/application/vpn-attachment-preview.service.js';
 import { DrizzlePanelSettingRepository } from './modules/control/settings/infrastructure/drizzle-panel-settings.repository.js';
 import { systemContext } from '@nexa/contracts';
 import { ServiceBlocksService } from './modules/commerce/provisioning/application/service-blocks.service.js';
@@ -1627,6 +1630,9 @@ export interface Container {
   readonly customerDirectMessages: CustomerDirectMessageService;
   /** Customer 360 (§11.6): an operator's order for a customer, through the customer's path. */
   readonly manualOrders: ManualOrderService;
+  readonly vpnAttachmentPreview: VpnAttachmentPreviewService;
+  /** Customer 360: attach an account that already exists on the panel. No money, no panel write. */
+  readonly vpnAttachments: VpnAttachmentService;
   /** Customer 360 (§11.4): suspend or resume all of one customer's configurations. */
   readonly customerServicesToggle: CustomerServicesToggleService;
   readonly products: ProductService;
@@ -11482,6 +11488,33 @@ export function createContainer(
     tutorialText: (scope, key) => templateResolver.render(scope, key, {}),
   };
 
+  const serviceRefresh = new ServiceRefreshService({
+    services: provisioningService,
+    rows: serviceRepository,
+    panels: panelRepository,
+    credentials: panelCredentials,
+    adapters: (providerType) => providerServiceAdapter(providerType, providerSessions),
+    implementedProviderTypes: SERVICE_PROVIDER_TYPES,
+    http: panelHttp,
+    urlPolicy,
+    probeBudget: probeCore.probeBudget,
+    // Pre-support A2: a card being opened reads above the background floor, never from it.
+    backgroundBudgetReserve: usageSyncBackgroundReserve,
+    guard,
+    scopeActivity: tenants,
+    usageSnapshots: usageSnapshotService,
+    panelPolicy: panelPolicyReader,
+    uow,
+    clock,
+    // A read is a log-in and a look-up, each bounded by the client's timeout; three
+    // of them plus a margin is comfortably longer than any read that is still alive.
+    inFlightMs: 3 * config.PANEL_HTTP_TIMEOUT_MS + 30_000,
+    // Track 3 §1: the live check on opening a card — its verdicts and its client.
+    opsEvents: opsLog,
+    conditions: new DrizzleOperationalConditionReader(database.db),
+    liveHttp: panelLiveHttp,
+  });
+
   const container: Container = {
     config,
     logger,
@@ -11591,6 +11624,39 @@ export function createContainer(
     customerAccountTransfers: customerAccountTransferService,
     customerDirectMessages: customerDirectMessageService,
     manualOrders: manualOrderService,
+    vpnAttachmentPreview: new VpnAttachmentPreviewService({
+      guard,
+      customers: customerRepository,
+      products: productRepository,
+      claimed: (username) =>
+        serviceRepository.ambiguousRickpanelUsername(
+          systemContext('Check existing VPN account ownership before preview'),
+          null,
+          username,
+        ),
+      account: serviceRefresh,
+      clock,
+    }),
+    vpnAttachments: new VpnAttachmentService({
+      store: new DrizzleVpnAttachmentStore(),
+      panels: panelRepository,
+      products: productRepository,
+      account: serviceRefresh,
+      capacity: panelCapacity,
+      reminders: serviceReminderSweep,
+      settings: settingsResolver,
+      secrets: serviceSecrets,
+      guard,
+      uow,
+      audit,
+      opsLog,
+      sessions,
+      scopeActivity: tenants,
+      outbox,
+      idempotency,
+      clock,
+      ids,
+    }),
     customerServicesToggle: customerServicesToggleService,
     products: productService,
     legacyProducts: legacyProductService,
@@ -11901,32 +11967,7 @@ export function createContainer(
        * R3 item 7: «♻️ بروزرسانی اطلاعات» as one bounded read on the tap, under the same
        * bounds as the files above — the panel budget, SafeHttpClient and the URL policy.
        */
-      serviceRefresh: new ServiceRefreshService({
-        services: provisioningService,
-        rows: serviceRepository,
-        panels: panelRepository,
-        credentials: panelCredentials,
-        adapters: (providerType) => providerServiceAdapter(providerType, providerSessions),
-        implementedProviderTypes: SERVICE_PROVIDER_TYPES,
-        http: panelHttp,
-        urlPolicy,
-        probeBudget: probeCore.probeBudget,
-        // Pre-support A2: a card being opened reads above the background floor, never from it.
-        backgroundBudgetReserve: usageSyncBackgroundReserve,
-        guard,
-        scopeActivity: tenants,
-        usageSnapshots: usageSnapshotService,
-        panelPolicy: panelPolicyReader,
-        uow,
-        clock,
-        // A read is a log-in and a look-up, each bounded by the client's timeout; three
-        // of them plus a margin is comfortably longer than any read that is still alive.
-        inFlightMs: 3 * config.PANEL_HTTP_TIMEOUT_MS + 30_000,
-        // Track 3 §1: the live check on opening a card — its verdicts and its client.
-        opsEvents: opsLog,
-        conditions: new DrizzleOperationalConditionReader(database.db),
-        liveHttp: panelLiveHttp,
-      }),
+      serviceRefresh,
       // WP-A10: «📱 دانلود برنامه و آموزش اتصال», the tenant's apps for the customer's services.
       clientApps: clientAppCatalog,
       // Spec §7: the tutorial video — the admin wizard and the customer's app screen.

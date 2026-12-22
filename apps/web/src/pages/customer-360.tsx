@@ -63,6 +63,7 @@ import {
   useCustomerOverview,
   useFinancialSummary,
 } from './customer-360-sections';
+import { VpnAttachmentPreviewModal } from './vpn-attachment-preview';
 import { CardRows, KpiRow, QuickAction } from '../ui/redesign';
 import { ActionPanel } from '../ui/action-panel';
 import { useScrollHold } from '../ui/scroll-hold';
@@ -193,6 +194,8 @@ export function UserDetailPage({
   mayEditPersonalDiscount = false,
   mayTransfer = false,
   mayManualOrder = false,
+  mayPreviewVpnAttachment = false,
+  mayAttachVpnService = false,
   mayEditServices = false,
   mayViewAudit = false,
   mayMessage = false,
@@ -256,6 +259,9 @@ export function UserDetailPage({
   mayTransfer?: boolean;
   /** `orders.manual.create` */
   mayManualOrder?: boolean;
+  mayPreviewVpnAttachment?: boolean;
+  /** `services.grant`, beside the preview's four — attach the account the preview found. */
+  mayAttachVpnService?: boolean;
   /** `services.edit` — enable or disable all of the customer's configurations. */
   mayEditServices?: boolean;
   /** `audit.view` — the management timeline. */
@@ -300,6 +306,7 @@ export function UserDetailPage({
   const noteSubmission = useSubmissionKey();
   const [reason, setReason] = useState('');
   const [manualOrderOpen, setManualOrderOpen] = useState(false);
+  const [vpnAttachmentOpen, setVpnAttachmentOpen] = useState(false);
   const [messageOpen, setMessageOpen] = useState(false);
   /*
    * Two steps, never one click (WP10G, closing OQ-WP10F-03). Step one chooses the direction;
@@ -506,6 +513,13 @@ export function UserDetailPage({
                         onClick={() => setManualOrderOpen(true)}
                       />
                     ),
+                    mayPreviewVpnAttachment && (
+                      <QuickAction
+                        key="vpn-attachment-preview"
+                        label={t('web.c360_vpn_attachment_preview')}
+                        onClick={() => setVpnAttachmentOpen(true)}
+                      />
+                    ),
                     mayViewOrders && (
                       <QuickAction
                         key="orders"
@@ -678,6 +692,14 @@ export function UserDetailPage({
               open={mayManualOrder && mayDebit && manualOrderOpen}
               onClose={() => setManualOrderOpen(false)}
             />
+            {mayPreviewVpnAttachment && vpnAttachmentOpen && (
+              <VpnAttachmentPreviewModal
+                key={id}
+                customerId={id}
+                mayAttach={mayAttachVpnService}
+                onClose={() => setVpnAttachmentOpen(false)}
+              />
+            )}
 
             <DirectMessageComposeModal
               customerId={id}

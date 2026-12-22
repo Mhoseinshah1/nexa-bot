@@ -139,6 +139,7 @@ export const OUTBOX_EVENT_LABELS: Readonly<Record<EventType, WebKey>> = {
   IncidentStateChanged: 'web.outbox_event_incident_state_changed',
   LegacyImportReviewStateChanged: 'web.outbox_event_legacy_import_review_state_changed',
   ServiceAdopted: 'web.outbox_event_service_adopted',
+  ServiceAttached: 'web.outbox_event_service_attached',
   ResellerStandingChanged: 'web.outbox_event_reseller_standing_changed',
   DigitalInventoryRevealed: 'web.outbox_event_digital_inventory_revealed',
   DigitalInventoryIngested: 'web.outbox_event_digital_inventory_ingested',

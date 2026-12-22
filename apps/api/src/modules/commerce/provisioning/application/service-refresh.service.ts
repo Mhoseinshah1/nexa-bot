@@ -10,11 +10,13 @@ import {
   type Clock,
   type OperationalEventRecorder,
   type ProviderAdapter,
+  type ProviderAccountStatus,
   type ProviderFailureKind,
   type ProviderLastSeen,
   type ProviderLookupOutcome,
   type ProviderServiceTarget,
   type ProviderType,
+  type ProviderUsage,
   type TenantContext,
   type UnitOfWork,
   type UserId,
@@ -26,6 +28,7 @@ import type {
   ProbeBudget,
 } from '../../../platform/panels/application/ports.js';
 import {
+  configurationFingerprint,
   panelAuthenticationScope,
   toProviderCredentials,
 } from '../../../platform/panels/application/probe-core.js';
@@ -63,6 +66,19 @@ import { CUSTOMER_ROTATION_PERMISSION, type ProvisioningService } from './provis
 export type ServiceRefreshResult =
   | { readonly outcome: 'REFRESHED' | 'RECENT' | 'NOT_READ' | 'FAILED' }
   | { readonly outcome: 'NOT_FOUND' };
+
+export type ExistingPanelAccountRead =
+  | {
+      readonly outcome: 'FOUND';
+      readonly panelRevision: string;
+      readonly usage: ProviderUsage;
+      readonly status: ProviderAccountStatus | null;
+      /** The panel's own link, asked for only by the caller that stores it. A bearer secret. */
+      readonly subscriptionUrl?: string | null;
+    }
+  | { readonly outcome: 'NOT_FOUND' }
+  | { readonly outcome: 'UNAVAILABLE' }
+  | { readonly outcome: 'UNSUPPORTED' };
 
 /**
  * Track 3 §1: how long a live check's answer stands before a card opened again asks the
@@ -329,7 +345,7 @@ export class ServiceRefreshService {
     }
 
     const view = await this.deps.panels.find(scope, service.panelId);
-    const prepared = await this.prepare(scope, service, view);
+    const prepared = await this.prepare(scope, service.panelId, view);
     if (!('adapter' in prepared)) return { outcome: 'FAILED' };
 
     /*
@@ -443,7 +459,7 @@ export class ServiceRefreshService {
       return { outcome: 'STALE', reason: 'PANEL_UNAVAILABLE' };
     }
     const http = this.deps.liveHttp ?? this.deps.http;
-    const prepared = await this.prepare(scope, service, view);
+    const prepared = await this.prepare(scope, service.panelId, view);
     if (!('adapter' in prepared)) return { outcome: 'STALE', reason: prepared.refused };
 
     const startedAt = this.deps.clock.now();
@@ -509,6 +525,59 @@ export class ServiceRefreshService {
   }
 
   /** The customer's own service, or null — "not yours" and "not there" are one answer. */
+  async readExistingPanelAccount(
+    scope: TenantContext,
+    panelId: string,
+    username: string,
+    options: { readonly withDelivery?: boolean } = {},
+  ): Promise<ExistingPanelAccountRead> {
+    const view = await this.deps.panels.find(scope, panelId);
+    const now = this.deps.clock.now();
+    if (view === null || view.panel.status !== 'ACTIVE' || isConfirmedUnusable(view.health, now)) {
+      return { outcome: 'UNAVAILABLE' };
+    }
+    if (
+      !this.deps.implementedProviderTypes.includes(view.panel.providerType) ||
+      this.deps.adapters(view.panel.providerType).lookupExistingUser === undefined
+    ) {
+      return { outcome: 'UNSUPPORTED' };
+    }
+    const prepared = await this.prepare(scope, panelId, view);
+    if (!('adapter' in prepared)) {
+      return { outcome: prepared.refused === 'UNSUPPORTED' ? 'UNSUPPORTED' : 'UNAVAILABLE' };
+    }
+    const budget = await this.deps.uow.run(scope, async (tx) => {
+      if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) return null;
+      return this.deps.panels.takeProbeBudget(scope, this.deps.probeBudget, now, tx, 0);
+    });
+    if (budget?.permitted !== true) return { outcome: 'UNAVAILABLE' };
+    const http = panelClient(this.deps.liveHttp ?? this.deps.http, {
+      baseUrl: prepared.baseUrl,
+      activation: prepared.target.activation,
+    });
+    const call = prepared.adapter.lookupExistingUser?.(prepared.target, http, username, options);
+    if (call === undefined) return { outcome: 'UNSUPPORTED' };
+    const lookup = await withinDeadline(
+      call,
+      this.deps.liveCheckTimeoutMs ?? SERVICE_LIVE_CHECK_TIMEOUT_MS,
+    );
+    if (lookup === DEADLINE_PASSED || !lookup.ok) return { outcome: 'UNAVAILABLE' };
+    if (!lookup.found) return { outcome: 'NOT_FOUND' };
+    if (lookup.usage === null) return { outcome: 'UNAVAILABLE' };
+    return {
+      outcome: 'FOUND',
+      panelRevision: configurationFingerprint(view),
+      usage: lookup.usage,
+      status: lookup.accountStatus ?? null,
+      ...(options.withDelivery === true
+        ? {
+            subscriptionUrl:
+              lookup.delivery.kind === 'SUBSCRIPTION_LINK' ? lookup.delivery.url : null,
+          }
+        : {}),
+    };
+  }
+
   private async ownService(
     scope: TenantContext,
     input: { readonly customerId: UserId; readonly serviceId: string },
@@ -531,7 +600,7 @@ export class ServiceRefreshService {
    */
   private async prepare(
     scope: TenantContext,
-    service: ServiceRecord,
+    panelId: string,
     view: Awaited<ReturnType<ServiceRefreshDeps['panels']['find']>>,
   ): Promise<PreparedRead | { readonly refused: 'UNSUPPORTED' | 'PANEL_UNAVAILABLE' }> {
     if (view === null) return { refused: 'PANEL_UNAVAILABLE' };
@@ -556,7 +625,7 @@ export class ServiceRefreshService {
       return { refused: 'PANEL_UNAVAILABLE' };
     }
     const adapter = this.deps.adapters(operable.providerType as ProviderType);
-    const stored = await this.deps.credentials.read(scope, service.panelId);
+    const stored = await this.deps.credentials.read(scope, panelId);
     const credentials = toProviderCredentials(stored, adapter.descriptor.credentialShape);
     if (credentials === null) return { refused: 'PANEL_UNAVAILABLE' };
     return {

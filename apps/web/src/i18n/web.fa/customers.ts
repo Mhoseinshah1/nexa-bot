@@ -736,4 +736,45 @@ export const WEB_FA_CUSTOMERS = {
   'web.c360_action_busy': 'یک درخواست در حال ثبت است؛ پس از پایان آن دوباره امتحان کنید.',
   'web.wallet_imported_badge': 'واردشده',
   'web.users_about_fold': 'دربارهٔ این فهرست',
+  'web.c360_vpn_attachment_preview': 'استعلام سرویس موجود VPN',
+  'web.c360_vpn_attach_panel': 'پنل سرویس',
+  'web.c360_vpn_attach_select_panel': 'پنل را انتخاب کنید',
+  'web.c360_vpn_attach_lookup': 'استعلام از پنل',
+  'web.c360_vpn_attach_invalid': 'پلن، پنل و نام کاربری معتبر را وارد کنید.',
+  'web.c360_vpn_attach_unknown': 'نامشخص',
+  'web.c360_vpn_attach_unlimited': 'نامحدود',
+  'web.c360_vpn_attach_used': 'مصرف ثبت‌شده',
+  'web.c360_vpn_attach_total': 'حجم کل سرویس',
+  'web.c360_vpn_attach_remaining': 'حجم باقی‌مانده',
+  'web.c360_vpn_attach_expiry': 'انقضای سرویس',
+  'web.c360_vpn_attach_plan_traffic': 'حجم پلن انتخاب‌شده',
+  'web.c360_vpn_attach_plan_days': 'مدت پلن (روز)',
+  'web.c360_vpn_attach_observed': 'زمان استعلام',
+  'web.c360_vpn_attach_active': 'فعال',
+  'web.c360_vpn_attach_disabled': 'غیرفعال',
+  'web.c360_vpn_attach_expired': 'منقضی شده',
+  'web.c360_vpn_attach_limited': 'سهمیه تمام شده',
+  'web.c360_vpn_attach_on_hold': 'در انتظار شروع',
+  'web.c360_vpn_attach_panel_difference': 'پنل سرویس با پنل پلن انتخاب‌شده فرق دارد.',
+  'web.c360_vpn_attach_traffic_difference': 'حجم واقعی با پلن فرق دارد یا پنل آن را اعلام نکرد.',
+  'web.c360_vpn_attach_expiry_difference':
+    'اعتبار فعلی با مدت پلن فرق دارد یا پنل آن را اعلام نکرد.',
+  'web.c360_vpn_attach_device_difference': 'تعداد دستگاه‌های مجاز از این استعلام قابل تأیید نیست.',
+  'web.c360_vpn_attach_not_found': 'سرویس قابل مشاهده‌ای با این مشخصات پیدا نشد.',
+  'web.c360_vpn_attach_unavailable': 'استعلام سرویس در دسترس نیست.',
+  'web.c360_vpn_attach_unsupported': 'این پنل جست‌وجوی سرویس موجود را پشتیبانی نمی‌کند.',
+  'web.c360_vpn_attach_confirm_note':
+    'با اتصال، همین سرویس با حجم، انقضا و لینک فعلی‌اش در حساب مشتری ثبت می‌شود. چیزی در پنل تغییر نمی‌کند و پولی جابه‌جا نمی‌شود. تمدید بعدی با پلن انتخاب‌شده و قیمت روز آن است.',
+  'web.c360_vpn_attach_confirm': 'اتصال به حساب مشتری',
+  'web.c360_vpn_attach_not_exact':
+    'پنل وضعیت، حجم یا انقضای این سرویس را کامل اعلام نکرد، پس نمی‌توان آن را دقیق ثبت و متصل کرد.',
+  'web.c360_vpn_attach_changed':
+    'اطلاعات سرویس در پنل پس از استعلام تغییر کرده است. چیزی ثبت نشد؛ دوباره استعلام کنید.',
+  'web.c360_vpn_attach_refused':
+    'اتصال انجام نشد. ممکن است سرویس از قبل به حسابی متصل باشد، یا پنل، پلن یا مشتری دیگر فعال نباشد.',
+  'web.c360_vpn_attach_done': 'سرویس به حساب مشتری متصل شد.',
+  'web.c360_vpn_attach_done_no_link':
+    'پنل لینک اشتراکی برای این سرویس نداد؛ مشتری فعلاً لینکی در ربات نمی‌بیند.',
+  'web.c360_vpn_attach_done_over_capacity':
+    'تعداد سرویس‌های این پنل از سقف فروش آن گذشته است و فروش تازه روی آن متوقف می‌شود.',
 } as const;

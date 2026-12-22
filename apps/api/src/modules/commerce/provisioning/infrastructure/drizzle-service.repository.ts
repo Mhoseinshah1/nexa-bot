@@ -249,7 +249,7 @@ export class DrizzleServiceRepository implements ServiceRepository {
   /** Only a boolean crosses the scope boundary. Host aliases can share an account. */
   async ambiguousRickpanelUsername(
     scope: SystemContext,
-    serviceId: string,
+    serviceId: string | null,
     username: string,
   ): Promise<boolean> {
     if (!isSystemContext(scope)) throw new Error('A RickPanel ownership check needs system scope.');
@@ -261,8 +261,8 @@ export class DrizzleServiceRepository implements ServiceRepository {
         and(
           inArray(panels.providerType, ['rickpanel', 'marzban']),
           sql`lower(${services.providerUsername}) = lower(${username})`,
-          ne(services.id, serviceId),
-          sql`${services.state} <> 'TERMINATED'`,
+          serviceId === null ? undefined : ne(services.id, serviceId),
+          serviceId === null ? undefined : sql`${services.state} <> 'TERMINATED'`,
         ),
       )
       .limit(1);

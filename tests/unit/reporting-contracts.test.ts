@@ -47,7 +47,13 @@ describe('reporting contracts', () => {
   });
 
   it('counts only a STANDARD order as a sale, never a legacy adoption (Migration P3)', () => {
-    expect([...ORDER_ORIGINS]).toEqual(['STANDARD', 'LEGACY_ADOPTION', 'LEGACY_HISTORY']);
+    expect([...ORDER_ORIGINS]).toEqual([
+      'STANDARD',
+      'LEGACY_ADOPTION',
+      'LEGACY_HISTORY',
+      'SERVICE_ATTACHMENT',
+    ]);
+    expect(orderOriginIsSale('SERVICE_ATTACHMENT')).toBe(false);
     expect(DEFAULT_ORDER_ORIGIN).toBe('STANDARD');
     expect([...SALE_ORDER_ORIGINS]).toEqual(['STANDARD']);
     expect(orderOriginIsSale('LEGACY_ADOPTION')).toBe(false);

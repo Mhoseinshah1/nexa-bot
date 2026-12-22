@@ -28,7 +28,12 @@ import {
   type BearerLogin,
   type ProviderBearerSessions,
 } from './provider-bearer-sessions.js';
-import { MARZBAN_USAGE, planApplied, readRecordUsage } from './provider-numbers.js';
+import {
+  MARZBAN_USAGE,
+  observedAccountStatus,
+  planApplied,
+  readRecordUsage,
+} from './provider-numbers.js';
 
 /**
  * Marzban.
@@ -398,12 +403,31 @@ export class MarzbanAdapter implements ProviderAdapter {
     http: ProviderHttpClient,
     ref: ProviderUserRef,
   ): Promise<ProviderLookupOutcome> {
+    return this.lookupByName(target, http, ref.username, false);
+  }
+
+  async lookupExistingUser(
+    target: ProviderServiceTarget,
+    http: ProviderHttpClient,
+    username: string,
+    options: { readonly withDelivery?: boolean } = {},
+  ): Promise<ProviderLookupOutcome> {
+    return this.lookupByName(target, http, username, true, options.withDelivery === true);
+  }
+
+  private async lookupByName(
+    target: ProviderServiceTarget,
+    http: ProviderHttpClient,
+    username: string,
+    insistOnIdentity: boolean,
+    withDelivery = !insistOnIdentity,
+  ): Promise<ProviderLookupOutcome> {
     const auth = await this.authenticate(target, http);
     if (!auth.ok) return auth;
 
     const read = await auth.http.send({
       method: 'GET',
-      path: `${USER_PATH}/${encodeURIComponent(ref.username)}`,
+      path: `${USER_PATH}/${encodeURIComponent(username)}`,
       headers: { authorization: `Bearer ${auth.token}` },
     });
     if (!read.ok) return outcomeFromTransport(read);
@@ -413,7 +437,7 @@ export class MarzbanAdapter implements ProviderAdapter {
       return { ok: false, failure: 'PROVIDER_ERROR', status: read.status };
     }
     const record = parseJson(read.bodyText);
-    if (record === null) {
+    if (record === null || (insistOnIdentity && record['username'] !== username)) {
       return { ok: false, failure: 'MALFORMED_RESPONSE', status: read.status };
     }
     // The record is THERE and its usage cannot be read: a different fact from "not
@@ -427,7 +451,10 @@ export class MarzbanAdapter implements ProviderAdapter {
         detail: usage.detail,
       };
     }
-    const url = absoluteSubscription(target.baseUrl, record['subscription_url']);
+    const url = withDelivery
+      ? absoluteSubscription(target.baseUrl, record['subscription_url'])
+      : null;
+    const accountStatus = insistOnIdentity ? observedAccountStatus(record['status']) : undefined;
     return {
       ok: true,
       found: true,
@@ -438,6 +465,7 @@ export class MarzbanAdapter implements ProviderAdapter {
       // service, and re-delivery is its own retryable act.
       delivery: url === null ? { kind: 'NONE' } : { kind: 'SUBSCRIPTION_LINK', url },
       usage: usage.usage,
+      ...(accountStatus === undefined ? {} : { accountStatus }),
     };
   }
 

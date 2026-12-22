@@ -115,6 +115,7 @@ export function orderOriginIsSale(origin: OrderOrigin): boolean {
       return true;
     case 'LEGACY_ADOPTION':
     case 'LEGACY_HISTORY':
+    case 'SERVICE_ATTACHMENT':
       return false;
     default: {
       const unreachable: never = origin;

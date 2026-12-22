@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Inject, Param, Post, Req } from '@nestjs/common';
+import { Body, Controller, Get, Header, Inject, Param, Post, Req } from '@nestjs/common';
 import type { FastifyRequest } from 'fastify';
 import {
   maskPhoneNumber,
@@ -23,6 +23,8 @@ import {
   type CustomerWorkspaceResponse,
   type CustomerTransferPreviewResponse,
   type CustomerTransferResultResponse,
+  type CustomerVpnAttachResponse,
+  type CustomerVpnAttachmentPreviewResponse,
   type LedgerDirection,
   type LedgerReason,
 } from '@nexa/contracts';
@@ -258,6 +260,28 @@ export class Customer360Controller {
       totalAmount: order.totals.total.amountMinor.toString(),
       currency: order.totals.currency,
     };
+  }
+
+  @Post('users/:id/services/attach-preview')
+  @Header('Cache-Control', 'no-store')
+  async previewVpnAttachment(
+    @Req() request: FastifyRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ): Promise<CustomerVpnAttachmentPreviewResponse> {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    return this.container.vpnAttachmentPreview.preview(scope, actor, id, body);
+  }
+
+  @Post('users/:id/services/attach')
+  @Header('Cache-Control', 'no-store')
+  async attachVpnService(
+    @Req() request: FastifyRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ): Promise<CustomerVpnAttachResponse> {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    return this.container.vpnAttachments.attach(scope, actor, id, body);
   }
 
   /**

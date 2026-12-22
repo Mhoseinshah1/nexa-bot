@@ -1182,8 +1182,18 @@ export type ProviderLookupOutcome =
       readonly providerUserId: string | null;
       readonly delivery: ServiceDelivery;
       readonly usage: ProviderUsage | null;
+      readonly accountStatus?: ProviderAccountStatus;
     }
   | ProviderFailureResult;
+
+export const PROVIDER_ACCOUNT_STATUSES = [
+  'ACTIVE',
+  'DISABLED',
+  'EXPIRED',
+  'LIMITED',
+  'ON_HOLD',
+] as const;
+export type ProviderAccountStatus = (typeof PROVIDER_ACCOUNT_STATUSES)[number];
 
 export type ProviderUsageOutcome =
   { readonly ok: true; readonly usage: ProviderUsage } | ProviderFailureResult;
@@ -1248,6 +1258,14 @@ export interface ProviderAdapter extends ProviderConnectionAdapter {
     target: ProviderServiceTarget,
     http: ProviderHttpClient,
     ref: ProviderUserRef,
+  ): Promise<ProviderLookupOutcome>;
+  /** Exact-name read for an account NEXA has no stored provider references for. */
+  lookupExistingUser?(
+    target: ProviderServiceTarget,
+    http: ProviderHttpClient,
+    username: string,
+    /** The account's own subscription link, only for a caller about to store it. */
+    options?: { readonly withDelivery?: boolean },
   ): Promise<ProviderLookupOutcome>;
   readUsage(
     target: ProviderServiceTarget,

@@ -474,6 +474,7 @@ describe('the ops log: wallet figures, imports, switches and the storm roll-up',
       for (const imported of [
         'CustomerImported',
         'ServiceAdopted',
+        'ServiceAttached',
         'LegacyImportMapRow',
         'LegacyImportReviewStateChanged',
       ]) {

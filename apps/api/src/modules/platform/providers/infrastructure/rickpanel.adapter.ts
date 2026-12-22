@@ -23,7 +23,12 @@ import {
   type ProviderUserRef,
 } from '@nexa/contracts';
 import { authenticatedHttp, type ProviderBearerSessions } from './provider-bearer-sessions.js';
-import { RICKPANEL_USAGE, planApplied, readRecordUsage } from './provider-numbers.js';
+import {
+  RICKPANEL_USAGE,
+  observedAccountStatus,
+  planApplied,
+  readRecordUsage,
+} from './provider-numbers.js';
 import {
   requestRickpanelBlocks,
   rickpanelAdminBlocksSchema,
@@ -602,18 +607,40 @@ export class RickpanelAdapter implements ProviderAdapter {
     http: ProviderHttpClient,
     ref: ProviderUserRef,
   ): Promise<ProviderLookupOutcome> {
+    return this.lookupByName(target, http, ref.username, false);
+  }
+
+  async lookupExistingUser(
+    target: ProviderServiceTarget,
+    http: ProviderHttpClient,
+    username: string,
+    options: { readonly withDelivery?: boolean } = {},
+  ): Promise<ProviderLookupOutcome> {
+    return this.lookupByName(target, http, username, true, options.withDelivery === true);
+  }
+
+  private async lookupByName(
+    target: ProviderServiceTarget,
+    http: ProviderHttpClient,
+    username: string,
+    insistOnIdentity: boolean,
+    withDelivery = !insistOnIdentity,
+  ): Promise<ProviderLookupOutcome> {
     const auth = await this.authenticate(target, http);
     if (!auth.ok) return auth;
 
     // One attempt, not the create path's poll: a lookup asks what is true now.
-    const read = await this.readBack(target, auth.http, auth.token, ref.username, 1);
+    const read = await this.readBack(target, auth.http, auth.token, username, 1);
     if (!read.ok) return read;
     if (!read.found) return { ok: true, found: false };
 
     // The record is THERE and its usage cannot be read: a different fact from "not
     // found", and the detail is what lets an operator tell the two apart (G5).
     const matchesAccount =
-      !Object.hasOwn(read.record, 'username') || read.record['username'] === ref.username;
+      !Object.hasOwn(read.record, 'username') || read.record['username'] === username;
+    if (insistOnIdentity && read.record['username'] !== username) {
+      return { ok: false, failure: 'MALFORMED_RESPONSE', status: null };
+    }
     const usage = readRecordUsage(read.record, {
       lastSeen: matchesAccount ? RICKPANEL_USAGE.lastSeen : 'NOT_READ',
       includeDisabled: true,
@@ -621,7 +648,10 @@ export class RickpanelAdapter implements ProviderAdapter {
     if (!usage.ok) {
       return { ok: false, failure: 'MALFORMED_RESPONSE', status: null, detail: usage.detail };
     }
-    const url = subscriptionFrom(target.baseUrl, read.record);
+    const url = withDelivery ? subscriptionFrom(target.baseUrl, read.record) : null;
+    const accountStatus = insistOnIdentity
+      ? observedAccountStatus(read.record['status'])
+      : undefined;
     return {
       ok: true,
       found: true,
@@ -634,6 +664,7 @@ export class RickpanelAdapter implements ProviderAdapter {
        */
       delivery: url === null ? { kind: 'NONE' } : { kind: 'SUBSCRIPTION_LINK', url },
       usage: usage.usage,
+      ...(accountStatus === undefined ? {} : { accountStatus }),
     };
   }
 

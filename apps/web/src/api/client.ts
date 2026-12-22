@@ -811,6 +811,8 @@ import {
   customerControlResponseSchema,
   customerFinancialSummaryResponseSchema,
   customerManualOrderResponseSchema,
+  customerVpnAttachResponseSchema,
+  customerVpnAttachmentPreviewResponseSchema,
   customerOverviewResponseSchema,
   customerServicesToggleResponseSchema,
   customerTimelineResponseSchema,
@@ -823,6 +825,8 @@ import {
   type CustomerLocationOverrideRequest,
   type CustomerManualOrderRequest,
   type CustomerManualOrderResponse,
+  type CustomerVpnAttachRequest,
+  type CustomerVpnAttachmentPreviewRequest,
   type CustomerNotificationsRequest,
   type CustomerRemindersRequest,
   type CustomerPersonalDiscountRequest,
@@ -5799,6 +5803,21 @@ export function placeManualOrder(
   body: CustomerManualOrderRequest,
 ): Promise<CustomerManualOrderResponse> {
   return post(CUSTOMER_360_ROUTES.manualOrder(id), body, customerManualOrderResponseSchema);
+}
+
+export function previewCustomerVpnAttachment(
+  id: string,
+  body: CustomerVpnAttachmentPreviewRequest,
+) {
+  return post(
+    CUSTOMER_360_ROUTES.vpnAttachmentPreview(id),
+    body,
+    customerVpnAttachmentPreviewResponseSchema,
+  );
+}
+
+export function attachCustomerVpnService(id: string, body: CustomerVpnAttachRequest) {
+  return post(CUSTOMER_360_ROUTES.vpnAttach(id), body, customerVpnAttachResponseSchema);
 }
 
 export function fetchCustomerFinancialSummary(
