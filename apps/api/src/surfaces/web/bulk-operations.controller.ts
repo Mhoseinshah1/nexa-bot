@@ -19,6 +19,7 @@ import {
 } from '@nexa/contracts';
 import { CONTAINER, type Container } from '../../container.js';
 import { authenticateAdmin, type adminActor } from './authenticated-request.js';
+import { requireStepUp, withoutStepUp } from './step-up.js';
 import { singleValued } from './query.js';
 import { decodeKeysetCursor, encodeKeysetCursor } from './keyset-cursor.js';
 import type { BulkOperationRecord } from '../../modules/commerce/bulk-operations/application/ports.js';
@@ -95,7 +96,14 @@ export class BulkOperationsController {
     @Body() body: unknown,
   ): Promise<BulkOperationResponse> {
     const { scope, actor } = await authenticateAdmin(this.container, request);
-    const command = createBulkOperationRequestSchema.parse(body);
+    const command = createBulkOperationRequestSchema.parse(withoutStepUp(body));
+    // A mass credit is the wallet adjustment made many times: the same proof (W16).
+    if (command.grant.kind === 'WALLET_CREDIT') {
+      await requireStepUp(this.container, request, scope, actor, body, {
+        action: 'bulk.create',
+        anyOf: ['users.wallet.mass'],
+      });
+    }
     const record = await this.container.bulkOperations.create(scope, actor, {
       idempotencyKey: command.idempotencyKey,
       grant: command.grant,
@@ -172,7 +180,13 @@ export class BulkOperationsController {
     @Body() body: unknown,
   ): Promise<BulkOperationResponse> {
     const { scope, actor } = await authenticateAdmin(this.container, request);
-    const input = bulkRetryRequestSchema.parse(body);
+    const input = bulkRetryRequestSchema.parse(withoutStepUp(body));
+    if ((await this.container.bulkOperations.get(scope, actor, id)).kind === 'WALLET_CREDIT') {
+      await requireStepUp(this.container, request, scope, actor, body, {
+        action: 'bulk.retry',
+        anyOf: ['users.wallet.mass'],
+      });
+    }
     return this.respond(
       scope,
       actor,

@@ -21,6 +21,12 @@ import {
   updateRoleRequestSchema,
   deleteRoleRequestSchema,
   criticalPermissionChanges,
+  removePermissionOverrideRequestSchema,
+  setPermissionOverrideRequestSchema,
+  PERMISSION_REQUIRES,
+  type PermissionOverride,
+  type RemovePermissionOverrideRequest,
+  type SetPermissionOverrideRequest,
   holdsCriticalPermission,
   incoherentPermissionGrants,
   isImmutableRole,
@@ -1840,26 +1846,31 @@ export class AdminManagementService {
     // Every read — and the resolver's own — in ONE snapshot (Codex 4173474764), so the
     // explanation and the answer describe the same state: a role unassigned between two
     // reads must not appear in one half and not the other.
-    const read = await this.uow.runSnapshot(scope, async (tx) => {
-      const target = await this.requireAdmin(scope, targetId, tx);
-      const roleKeys = await this.admins.roleKeysFor(scope, target.id, tx);
-      const held = (await this.roles.list(scope, tx)).filter((role) => roleKeys.includes(role.key));
-      const rolePermissions = await this.roles.permissionsForAdmin(scope, target.id, tx);
-      const overrides = await this.roles.overridesForAdmin(scope, target.id, tx);
-      const effective = await this.guard.permissionsOf(
-        scope,
-        {
-          type: 'WEB_ADMIN',
-          id: target.id,
-          label: target.username,
-          surface: actor.surface,
-          correlationId: actor.correlationId,
-        },
-        tx,
-      );
-      return { target, held, rolePermissions, overrides, effective };
-    });
-    const { target, held, rolePermissions, overrides, effective } = read;
+    return this.uow.runSnapshot(scope, (tx) => this.readEffective(scope, actor, targetId, tx));
+  }
+
+  private async readEffective(
+    scope: ScopeContext,
+    actor: ActorContext,
+    targetId: AdminId,
+    tx: TransactionScope,
+  ): Promise<EffectivePermissionsResponse> {
+    const target = await this.requireAdmin(scope, targetId, tx);
+    const roleKeys = await this.admins.roleKeysFor(scope, target.id, tx);
+    const held = (await this.roles.list(scope, tx)).filter((role) => roleKeys.includes(role.key));
+    const rolePermissions = await this.roles.permissionsForAdmin(scope, target.id, tx);
+    const overrides = await this.roles.overridesForAdmin(scope, target.id, tx);
+    const effective = await this.guard.permissionsOf(
+      scope,
+      {
+        type: 'WEB_ADMIN',
+        id: target.id,
+        label: target.username,
+        surface: actor.surface,
+        correlationId: actor.correlationId,
+      },
+      tx,
+    );
     const now = this.clock.now();
     return {
       adminId: target.id,
@@ -1877,6 +1888,175 @@ export class AdminManagementService {
         .sort((a, b) => a.permissionKey.localeCompare(b.permissionKey)),
       effective: [...effective].sort(),
     };
+  }
+
+  /** W16: sets one administrator's exception to their roles. See `changeOverride`. */
+  setPermissionOverride(
+    scope: ScopeContext,
+    actor: ActorContext,
+    targetId: AdminId,
+    input: unknown,
+  ): Promise<EffectivePermissionsResponse> {
+    return this.changeOverride(scope, actor, targetId, 'admin.permission_override_set', () =>
+      setPermissionOverrideRequestSchema.parse(input),
+    );
+  }
+
+  /** W16: removes it, so that the roles alone decide again. */
+  removePermissionOverride(
+    scope: ScopeContext,
+    actor: ActorContext,
+    targetId: AdminId,
+    input: unknown,
+  ): Promise<EffectivePermissionsResponse> {
+    return this.changeOverride(scope, actor, targetId, 'admin.permission_override_removed', () =>
+      removePermissionOverrideRequestSchema.parse(input),
+    );
+  }
+
+  /**
+   * One write path for both, in the shape of `setRoles`: `admins.permissions.edit` charged
+   * before the parse and again under the tenant lock, and every decision taken from the
+   * locked state. Beyond that:
+   *
+   *   - never on oneself, and never on an OWNER: an owner holds everything by definition, and
+   *     a DENY on `admins.edit` would be a lockout the last-owner count cannot see;
+   *   - the authority the target GAINS, resolved before and after by the guard's own rule,
+   *     must be the actor's to give. That covers a GRANT, lifting a DENY, and a read whose
+   *     return revives the actions that need it. A DENY that will lapse by itself is judged
+   *     as if it had, because nobody is asked again at that moment;
+   *   - a GRANT that would confer nothing — the read it needs is missing — is refused rather
+   *     than stored as a promise the resolver silently breaks;
+   *   - a CRITICAL permission needs the target's username typed.
+   */
+  private async changeOverride(
+    scope: ScopeContext,
+    actor: ActorContext,
+    targetId: AdminId,
+    action: 'admin.permission_override_set' | 'admin.permission_override_removed',
+    parse: () => RemovePermissionOverrideRequest | SetPermissionOverrideRequest,
+  ): Promise<EffectivePermissionsResponse> {
+    const denial = { action, entityId: targetId };
+    await this.assertMayAttempt(scope, actor, 'admins.permissions.edit', denial);
+    const command = parse();
+    assertNotSelf(adminIdOf(actor), targetId);
+    const [permissionKey] = knownPermissions([command.permissionKey]) as [PermissionKey];
+    const { idempotencyKey, confirmation, ...body } = command;
+    const requestHash = hashRequest({ op: action, actorId: adminIdOf(actor), targetId, ...body });
+    const replayed = await this.idempotency.find<EffectivePermissionsResponse>(
+      scope,
+      'WEB',
+      idempotencyKey,
+      requestHash,
+    );
+    if (replayed !== null) return replayed.result;
+
+    return this.runLockedMutation(scope, actor, denial, async (tx) => {
+      assertTenantActive(await this.admins.lockTenantForAdminChange(scope, tx));
+      await this.assertSessionStillLive(scope, actor, tx);
+      await this.guard.check(scope, actor, 'admins.permissions.edit', tx);
+      const target = await this.requireOperatorTarget(scope, targetId, tx);
+      assertNotSelf(adminIdOf(actor), target.id);
+      if ((await this.admins.roleKeysFor(scope, target.id, tx)).includes(OWNER_ROLE_KEY)) {
+        throw errors.conflict(
+          IDENTITY_ERROR_CODES.ADMIN_OWNER_OVERRIDE_REFUSED,
+          'An owner holds every permission. Remove the owner role first.',
+        );
+      }
+      assertConfirmed(
+        target.username,
+        criticalPermissionChanges([], [permissionKey]),
+        confirmation,
+      );
+
+      const now = this.clock.now();
+      const next: PermissionOverride | null =
+        'effect' in command
+          ? {
+              permissionKey,
+              effect: command.effect,
+              reason: command.reason,
+              expiresAt: command.expiresAt === null ? null : new Date(command.expiresAt),
+            }
+          : null;
+      if (next !== null && next.expiresAt !== null && next.expiresAt <= now) {
+        throw errors.validation(
+          IDENTITY_ERROR_CODES.OVERRIDE_EXPIRY_INVALID,
+          'An override must expire in the future.',
+        );
+      }
+      const before = (await this.roles.overridesForAdmin(scope, target.id, tx)).filter(
+        (one) => one.permissionKey === permissionKey,
+      );
+      const heldBefore = await this.guard.permissionsIfActive(scope, target.id, tx);
+      // Lifted first, whatever comes next: what the target may do once a DENY has lapsed is
+      // part of what this write gives them.
+      await this.roles.removeOverrides(scope, target.id, permissionKey, tx);
+      const lifted = await this.guard.permissionsIfActive(scope, target.id, tx);
+      if (next !== null) {
+        await this.roles.replaceOverride(scope, target.id, next, adminIdOf(actor), now, tx);
+      }
+      const heldAfter = await this.guard.permissionsIfActive(scope, target.id, tx);
+      if (next?.effect === 'GRANT' && !heldAfter.has(permissionKey)) {
+        throw errors.validation(
+          IDENTITY_ERROR_CODES.ROLE_PERMISSIONS_INCOHERENT,
+          'This administrator is missing the permission it needs to be usable.',
+          {
+            missing: [{ permission: permissionKey, requires: PERMISSION_REQUIRES[permissionKey] }],
+          },
+        );
+      }
+      const wasDenied = before.some((one) => one.effect === 'DENY');
+      const reachable = new Set([
+        ...heldAfter,
+        ...(wasDenied && next?.expiresAt !== null ? lifted : []),
+      ]);
+      const own = await this.guard.permissionsOf(scope, actor, tx);
+      const excess = [...reachable].filter((key) => !heldBefore.has(key) && !own.has(key)).sort();
+      if (excess.length > 0) {
+        throw errors.permissionDenied(
+          IDENTITY_ERROR_CODES.ADMIN_PRIVILEGE_ESCALATION,
+          'You cannot grant a permission you do not hold yourself.',
+          { permissions: excess },
+        );
+      }
+      const wire = (one: PermissionOverride) => ({
+        effect: one.effect,
+        reason: one.reason,
+        expiresAt: one.expiresAt?.toISOString() ?? null,
+      });
+      const answer = await this.readEffective(scope, actor, target.id, tx);
+      if (next !== null || before.length > 0) {
+        await this.audit.record(
+          scope,
+          actor,
+          {
+            action,
+            entityType: 'Admin',
+            entityId: target.id,
+            before: { permissionKey, overrides: before.map(wire) },
+            after: {
+              permissionKey,
+              overrides: next === null ? [] : [wire(next)],
+              gained: [...heldAfter].filter((key) => !heldBefore.has(key)).sort(),
+              lost: [...heldBefore].filter((key) => !heldAfter.has(key)).sort(),
+            },
+            reason: command.reason,
+            result: 'SUCCESS',
+          },
+          tx,
+        );
+        await this.recordAdminChange(
+          scope,
+          tx,
+          'admin.permissions_changed',
+          `administrator ${target.username} had a permission override changed`,
+          { adminId: target.id, permissionKey, effect: next?.effect ?? null },
+        );
+      }
+      await rememberOnce(this.idempotency, scope, 'WEB', idempotencyKey, requestHash, answer, tx);
+      return answer;
+    });
   }
 
   /**
@@ -2697,7 +2877,8 @@ function toRoleView(role: ManagedRole): RoleView {
  * dependency table is the resolver's own (`PERMISSION_REQUIRES`); this only refuses the
  * set the resolver would silently shrink.
  */
-function coherentPermissionSet(submitted: readonly string[]): PermissionKey[] {
+/** Every key, deduplicated and sorted, or a refusal naming the ones outside the catalogue. */
+function knownPermissions(submitted: readonly string[]): PermissionKey[] {
   const unknown = submitted.filter((key) => !isPermissionKey(key));
   if (unknown.length > 0) {
     throw errors.validation(
@@ -2706,7 +2887,11 @@ function coherentPermissionSet(submitted: readonly string[]): PermissionKey[] {
       { permissions: [...new Set(unknown)].sort() },
     );
   }
-  const permissions = [...new Set(submitted.filter(isPermissionKey))].sort();
+  return [...new Set(submitted.filter(isPermissionKey))].sort();
+}
+
+function coherentPermissionSet(submitted: readonly string[]): PermissionKey[] {
+  const permissions = knownPermissions(submitted);
   const incoherent = incoherentPermissionGrants(permissions);
   if (incoherent.length > 0) {
     throw errors.validation(

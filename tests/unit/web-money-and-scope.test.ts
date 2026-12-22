@@ -142,6 +142,10 @@ const RECORDED_BY: Readonly<Record<string, { file: string; needle: string }>> = 
     file: 'apps/api/src/modules/platform/identity/application/admin-management.service.ts',
     needle: "'admin.roles_changed'",
   },
+  'admin.permissions_changed': {
+    file: 'apps/api/src/modules/platform/identity/application/admin-management.service.ts',
+    needle: "'admin.permissions_changed'",
+  },
   'admin.password_changed': {
     file: 'apps/api/src/modules/platform/identity/application/admin-management.service.ts',
     needle: "'admin.password_changed'",

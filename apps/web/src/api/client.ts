@@ -6,6 +6,7 @@ import {
   resellerAddonPriceRowsSchema,
   resellerAddonPriceResultSchema,
 } from '@nexa/contracts';
+import { withStepUp } from '../step-up';
 import {
   HOSTED_BACKUP_ROUTES,
   type HostedBackupResponse,
@@ -367,6 +368,8 @@ import {
   roleViewListResponseSchema,
   type DeleteRoleResponse,
   type EffectivePermissionsResponse,
+  type RemovePermissionOverrideRequest,
+  type SetPermissionOverrideRequest,
   type RoleMutationResponse,
   type RoleViewListResponse,
   accountSecurityResponseSchema,
@@ -944,6 +947,26 @@ async function post<T>(
   extraHeaders?: Readonly<Record<string, string>>,
   signal?: AbortSignal,
 ): Promise<T> {
+  // W16: a command the server will not run without the operator's own password is asked for
+  // once and sent again, unchanged, with the answer beside it.
+  return withStepUp((stepUp) =>
+    postOnce(
+      path,
+      stepUp === null ? body : { ...(body as Record<string, unknown>), stepUp },
+      schema,
+      extraHeaders,
+      signal,
+    ),
+  );
+}
+
+async function postOnce<T>(
+  path: string,
+  body: unknown,
+  schema: { parse: (v: unknown) => T },
+  extraHeaders?: Readonly<Record<string, string>>,
+  signal?: AbortSignal,
+): Promise<T> {
   const response = await fetch(`${API_PREFIX}${path}`, {
     method: 'POST',
     credentials: 'same-origin',
@@ -1162,6 +1185,21 @@ export function deleteRole(input: {
 }): Promise<DeleteRoleResponse> {
   const { key, ...body } = input;
   return post(RBAC_ROUTES.deleteRole(key), body, deleteRoleResponseSchema);
+}
+
+/** W16: one exception to an administrator's roles. Answers with what they may do now. */
+export function setPermissionOverride({
+  adminId,
+  ...body
+}: SetPermissionOverrideRequest & { adminId: string }): Promise<EffectivePermissionsResponse> {
+  return post(RBAC_ROUTES.setOverride(adminId), body, effectivePermissionsResponseSchema);
+}
+
+export function removePermissionOverride({
+  adminId,
+  ...body
+}: RemovePermissionOverrideRequest & { adminId: string }): Promise<EffectivePermissionsResponse> {
+  return post(RBAC_ROUTES.removeOverride(adminId), body, effectivePermissionsResponseSchema);
 }
 
 export function fetchEffectivePermissions(adminId: string): Promise<EffectivePermissionsResponse> {

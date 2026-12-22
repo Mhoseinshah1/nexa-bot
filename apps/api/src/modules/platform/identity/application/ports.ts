@@ -200,6 +200,21 @@ export interface RoleRepository {
     adminId: AdminId,
     tx?: unknown,
   ): Promise<PermissionOverride[]>;
+  /** W16: replaces every override the administrator has on this one permission. */
+  replaceOverride(
+    scope: ScopeContext,
+    adminId: AdminId,
+    override: PermissionOverride,
+    createdBy: AdminId | null,
+    now: Date,
+    tx: unknown,
+  ): Promise<void>;
+  removeOverrides(
+    scope: ScopeContext,
+    adminId: AdminId,
+    permissionKey: PermissionKey,
+    tx: unknown,
+  ): Promise<void>;
 }
 
 /**

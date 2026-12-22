@@ -235,6 +235,46 @@ export class DrizzleRoleRepository implements RoleRepository {
     return [...unique];
   }
 
+  async replaceOverride(
+    scope: ScopeContext,
+    adminId: AdminId,
+    override: PermissionOverride,
+    createdBy: AdminId | null,
+    now: Date,
+    tx: unknown,
+  ): Promise<void> {
+    await this.removeOverrides(scope, adminId, override.permissionKey, tx);
+    await executorOf(this.db, tx)
+      .insert(adminPermissionOverrides)
+      .values({
+        tenantId: requireTenantId(scope),
+        adminId,
+        permissionKey: override.permissionKey,
+        effect: override.effect,
+        reason: override.reason,
+        expiresAt: override.expiresAt,
+        createdAt: now,
+        createdByAdminId: createdBy,
+      });
+  }
+
+  async removeOverrides(
+    scope: ScopeContext,
+    adminId: AdminId,
+    permissionKey: PermissionKey,
+    tx: unknown,
+  ): Promise<void> {
+    await executorOf(this.db, tx)
+      .delete(adminPermissionOverrides)
+      .where(
+        and(
+          eq(adminPermissionOverrides.tenantId, requireTenantId(scope)),
+          eq(adminPermissionOverrides.adminId, adminId),
+          eq(adminPermissionOverrides.permissionKey, permissionKey),
+        ),
+      );
+  }
+
   async overridesForAdmin(
     scope: ScopeContext,
     adminId: AdminId,

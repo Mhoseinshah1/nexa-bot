@@ -290,37 +290,6 @@ export class TelegramAdminService {
     return result.admin;
   }
 
-  /**
-   * Sets an administrator's roles from Telegram, through the SAME method the Web Admin
-   * calls.
-   *
-   * Nexa's roles, not a Mirza-shaped enum of four: the four labels the research
-   * observed (`مدیر کل`, `فروشنده`, `پشتیبان`, `تأییدکنندهٔ رسید`) are all expressible as
-   * role presets that already exist here — `owner`, `sales`, `support`,
-   * `receipt_reviewer` — and `setRoles` carries the escalation rule, the last-owner
-   * rule and the audit trail that a second enum would not.
-   */
-  async setRoles(
-    scope: TenantContext,
-    actor: ActorContext,
-    input: {
-      readonly username: string;
-      readonly roleKeys: readonly string[];
-      readonly reason: string;
-      /** The update's key. A Telegram command is redelivered, so it is replayed, not re-run. */
-      readonly idempotencyKey: string;
-    },
-  ): Promise<{ admin: Admin; roleKeys: string[] }> {
-    const target = await this.requireByUsername(scope, input.username);
-    return this.deps.management.setRoles(
-      scope,
-      actor,
-      target.id,
-      { roleKeys: [...input.roleKeys], reason: input.reason },
-      { namespace: 'TELEGRAM', idempotencyKey: `${input.idempotencyKey}:admin-role` },
-    );
-  }
-
   private async requireByUsername(scope: TenantContext, username: string): Promise<Admin> {
     // Lower-cased before the lookup, because the column is stored lower-cased and its
     // CHECK enforces that — an operator typing a capital letter is not a typo to

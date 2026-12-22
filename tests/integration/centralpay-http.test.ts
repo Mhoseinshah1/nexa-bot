@@ -16,6 +16,7 @@ import {
   resetDatabase,
   tenantA,
   testConfig,
+  withStepUp,
 } from './harness';
 
 /**
@@ -81,7 +82,7 @@ describe('CentralPay over HTTP', () => {
       method: 'POST',
       url: `${API_PREFIX}${path}`,
       headers: { cookie: ownerCookie, origin: ORIGIN },
-      payload,
+      payload: withStepUp(path, payload, 'the-owners-real-password'),
     });
 
   it('stores the API key and the verify key write-only, and enables only with both', async () => {

@@ -39,6 +39,7 @@ import {
   tenantA,
   tenantB,
   testConfig,
+  withStepUp,
 } from './harness';
 
 /**
@@ -156,6 +157,8 @@ describe('wallet and payment HTTP surfaces', () => {
     customerA = await customer(tenantA, SEED_IDS.botA1 as BotInstanceId, '900400');
   });
 
+  /** Whose session a cookie is, for the writes that ask for the password again. */
+  const passwords = new Map<string, string>();
   async function cookieFor(username: string, password: string): Promise<string> {
     const response = await inject({
       method: 'POST',
@@ -166,7 +169,9 @@ describe('wallet and payment HTTP surfaces', () => {
     const header = String(response.headers['set-cookie'] ?? '');
     const match = new RegExp(`${SESSION_COOKIE_NAME}=([^;]+)`).exec(header);
     if (match === null) throw new Error(`No session cookie for ${username}: ${response.body}`);
-    return `${SESSION_COOKIE_NAME}=${match[1] as string}`;
+    const cookie = `${SESSION_COOKIE_NAME}=${match[1] as string}`;
+    passwords.set(cookie, password);
+    return cookie;
   }
 
   const systemActor = (correlationId: string): ActorContext => ({
@@ -245,7 +250,7 @@ describe('wallet and payment HTTP surfaces', () => {
       method: 'POST',
       url: `${API_PREFIX}${url}`,
       headers: { cookie, origin: ORIGIN },
-      payload,
+      payload: withStepUp(url, payload, passwords.get(cookie) ?? ''),
     });
 
   const errorOf = (body: string): { code: string } =>

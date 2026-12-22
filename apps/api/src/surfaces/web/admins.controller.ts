@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Inject, Param, Post, Req } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Inject, Param, Post, Req } from '@nestjs/common';
 import type { FastifyRequest } from 'fastify';
 import {
   API_PREFIX,
@@ -16,6 +16,7 @@ import {
 import { CONTAINER, type Container } from '../../container.js';
 import { ipThrottleSubject } from '../../infrastructure/trusted-proxy.js';
 import { authenticateAdmin } from './authenticated-request.js';
+import { requireStepUp } from './step-up.js';
 import { toSummary } from './auth.controller.js';
 
 /**
@@ -60,6 +61,10 @@ export class AdminsController {
   @Post('admins')
   async create(@Req() request: FastifyRequest, @Body() body: unknown): Promise<AdminSummary> {
     const { scope, actor } = await authenticateAdmin(this.container, request);
+    await requireStepUp(this.container, request, scope, actor, body, {
+      action: 'admin.create',
+      anyOf: ['admins.edit'],
+    });
     const created = await this.container.adminManagement.create(scope, actor, body);
     return toSummary(created.admin, created.roleKeys);
   }
@@ -83,6 +88,10 @@ export class AdminsController {
     @Body() body: unknown,
   ): Promise<AdminSummary> {
     const { scope, actor } = await authenticateAdmin(this.container, request);
+    await requireStepUp(this.container, request, scope, actor, body, {
+      action: 'admin.roles_change',
+      anyOf: ['admins.edit'],
+    });
     const targetId = uuidV7Schema.parse(id) as AdminId;
     const updated = await this.container.adminManagement.setRoles(scope, actor, targetId, body);
     return toSummary(updated.admin, updated.roleKeys);
@@ -187,6 +196,42 @@ export class AdminsController {
     const { scope, actor } = await authenticateAdmin(this.container, request);
     const targetId = uuidV7Schema.parse(id) as AdminId;
     return this.container.adminManagement.effectivePermissions(scope, actor, targetId);
+  }
+
+  /**
+   * W16: one exception to an administrator's roles. Answers with their effective permissions
+   * as the change left them, read under the lock that made it.
+   */
+  @Post('admins/:id/permission-overrides')
+  @HttpCode(200)
+  async setPermissionOverride(
+    @Req() request: FastifyRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ): Promise<EffectivePermissionsResponse> {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    await requireStepUp(this.container, request, scope, actor, body, {
+      action: 'admin.permission_override_set',
+      anyOf: ['admins.permissions.edit'],
+    });
+    const targetId = uuidV7Schema.parse(id) as AdminId;
+    return this.container.adminManagement.setPermissionOverride(scope, actor, targetId, body);
+  }
+
+  @Post('admins/:id/permission-overrides/remove')
+  @HttpCode(200)
+  async removePermissionOverride(
+    @Req() request: FastifyRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ): Promise<EffectivePermissionsResponse> {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    await requireStepUp(this.container, request, scope, actor, body, {
+      action: 'admin.permission_override_removed',
+      anyOf: ['admins.permissions.edit'],
+    });
+    const targetId = uuidV7Schema.parse(id) as AdminId;
+    return this.container.adminManagement.removePermissionOverride(scope, actor, targetId, body);
   }
 
   /** The live sessions one administrator holds. A read: `admins.view`, no origin check. */

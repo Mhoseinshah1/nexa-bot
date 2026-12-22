@@ -5,6 +5,7 @@ import {
   buildWorld,
   leaks,
   ORIGIN,
+  PASSWORD,
   PAIRS,
   sizedPng,
   victimRows,
@@ -189,6 +190,7 @@ const WRITES: readonly WriteCase[] = [
       amount: '1000',
       currency: 'IRT',
       note: 'cross-tenant attempt',
+      stepUp: { password: PASSWORD },
     }),
   },
   {

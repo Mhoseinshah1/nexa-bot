@@ -17,6 +17,7 @@ export const OPERATIONAL_EVENT_LABELS_FA: Readonly<Record<string, string>> = {
   'admin.created': 'مدیر تازه ساخته شد',
   'admin.password_changed': 'گذرواژهٔ مدیر تغییر کرد',
   'admin.password_reset': 'گذرواژهٔ مدیر بازنشانی شد',
+  'admin.permissions_changed': 'دسترسی اختصاصی مدیر تغییر کرد',
   'admin.role_created': 'نقش تازه ساخته شد',
   'admin.role_deleted': 'نقش حذف شد',
   'admin.role_updated': 'نقش ویرایش شد',

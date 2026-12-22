@@ -295,6 +295,10 @@ export const WEB_FA_ERRORS = {
   'web.err_auth_second_factor_required': 'کد ورود دومرحله‌ای لازم است.',
   'web.err_auth_session_invalid': 'نشست شما معتبر نیست. دوباره وارد شوید.',
   'web.err_auth_step_up_factor_required': 'کد ورود دومرحله‌ای را هم وارد کنید.',
+  'web.err_auth_step_up_required': 'این کار به تأیید هویت خودتان نیاز دارد و انجام نشد.',
+  'web.err_admin_owner_override_refused':
+    'مالک همهٔ دسترسی‌ها را دارد و استثنا نمی‌پذیرد. اول نقش مالک را بردارید.',
+  'web.err_admin_override_expiry_invalid': 'زمان انقضا باید در آینده باشد.',
   'web.err_auth_step_up_failed': 'تأیید هویت انجام نشد. گذرواژه یا کد را بررسی کنید.',
   'web.err_auth_tenant_suspended': 'این نصب موقتاً متوقف است. کمی بعد دوباره تلاش کنید.',
   'web.err_backup_already_running': 'پشتیبان‌گیری دیگری در جریان است.',

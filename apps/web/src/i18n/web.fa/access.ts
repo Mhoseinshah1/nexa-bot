@@ -190,6 +190,11 @@ export const WEB_FA_ACCESS = {
   'web.security_event_totp_disable': 'خاموش کردن ورود دومرحله‌ای',
   'web.security_event_totp_reset': 'برداشتن ورود دومرحله‌ای توسط مدیر یا سرور',
   'web.security_event_backup_codes': 'ساخت کدهای پشتیبان تازه',
+  'web.step_up_dialog_hint':
+    'این کار حساس است. برای ادامه گذرواژهٔ خودتان را وارد کنید. بدون آن کاری انجام نمی‌شود.',
+  'web.step_up_dialog_code_hint':
+    'فقط اگر ورود دومرحله‌ای خودتان روشن است: کد برنامه یا یکی از کدهای پشتیبان.',
+  'web.step_up_dialog_confirm': 'تأیید و ادامه',
   'web.step_up_failed': 'گذرواژه یا کد شما پذیرفته نشد؛ کاری انجام نشد.',
   'web.step_up_factor_required':
     'ورود دومرحله‌ای شما روشن است: کد برنامهٔ احراز هویت خودتان را هم وارد کنید.',
@@ -423,6 +428,20 @@ export const WEB_FA_ACCESS = {
   'web.rbac_why_requires': 'بدون «{requires}» کار نمی‌کند',
   'web.rbac_why_other': 'مؤثر نیست',
   'web.rbac_overrides_title': 'استثناهای اختصاصی این مدیر',
+  'web.rbac_override_add': 'افزودن استثنا',
+  'web.rbac_override_remove': 'برداشتن',
+  'web.rbac_override_remove_title': 'برداشتن استثنا',
+  'web.rbac_override_hint':
+    'استثنا فقط همین مدیر را تغییر می‌دهد و نقش‌ها دست‌نخورده می‌مانند. منع همیشه بر اعطا مقدم است.',
+  'web.rbac_override_permission': 'دسترسی',
+  'web.rbac_override_choose': 'انتخاب کنید',
+  'web.rbac_override_effect': 'نوع استثنا',
+  'web.rbac_override_expiry_field': 'انقضا (اختیاری)',
+  'web.rbac_override_confirm_field':
+    'برای این دسترسی حساس، نام کاربری مدیر را تایپ کنید: {username}',
+  'web.rbac_override_save': 'ثبت استثنا',
+  'web.rbac_override_saved': 'استثنا ثبت شد.',
+  'web.rbac_override_removed': 'استثنا برداشته شد.',
   'web.rbac_override_deny': 'منع',
   'web.rbac_override_grant': 'اعطا',
   'web.rbac_override_expired': 'منقضی',

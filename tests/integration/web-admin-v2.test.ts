@@ -693,6 +693,7 @@ describe('the Web Admin V2 surface', () => {
      */
     it('records an operational event for each real administrator change', async () => {
       const created = await post(ADMIN_ROUTES.create, ownerCookie, {
+        stepUp: { password: 'the-owners-real-password' },
         username: 'newcomer',
         displayName: 'Newcomer',
         password: 'a-perfectly-fine-password',
@@ -708,6 +709,7 @@ describe('the Web Admin V2 surface', () => {
       expect([200, 201], disabled.body).toContain(disabled.statusCode);
 
       const reroled = await post(ADMIN_ROUTES.roles(newcomerId), ownerCookie, {
+        stepUp: { password: 'the-owners-real-password' },
         roleKeys: ['receipt_reviewer'],
         reason: 'A different job now.',
       });

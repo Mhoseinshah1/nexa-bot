@@ -6,6 +6,7 @@ import {
   holdsCriticalPermission,
   IDENTITY_ERROR_CODES,
   isPermissionKey,
+  OWNER_ROLE_KEY,
   PERMISSIONS,
   PERMISSION_KEYS,
   prerequisiteOf,
@@ -34,6 +35,7 @@ import { useConfirmedClose } from '../ui/unsaved';
 import { PermissionCatalog } from '../ui/permission-catalog';
 import { Icon } from '../ui/icons';
 import { errorText } from '../error-text';
+import { OverrideDialog, type OverrideTarget } from './permission-overrides';
 import { ErrorRef } from '../ui/technical-details';
 
 /**
@@ -195,7 +197,7 @@ export function RolesSection({ denied, mayEdit }: { denied: boolean; mayEdit: bo
         </StateSwitch>
       </Card>
 
-      {!denied && <EffectivePreview />}
+      {!denied && <EffectivePreview mayEdit={mayEdit} />}
 
       {editing !== null && (
         <RoleEditor editing={editing} existing={list} onClose={() => setEditing(null)} />
@@ -640,7 +642,7 @@ function DeleteRoleDialog({ role, onClose }: { role: RoleView; onClose: () => vo
  * permission their roles grant is missing: a DENY override, a read the action needs, or
  * an account that is disabled.
  */
-function EffectivePreview() {
+function EffectivePreview({ mayEdit }: { mayEdit: boolean }) {
   const admins = useQuery({ queryKey: ['admins'], queryFn: fetchAdmins });
   const [adminId, setAdminId] = useState('');
   const preview = useQuery({
@@ -648,6 +650,7 @@ function EffectivePreview() {
     queryFn: () => fetchEffectivePermissions(adminId),
     enabled: adminId !== '',
   });
+  const target = admins.data?.admins.find((admin) => admin.id === adminId);
   return (
     <Card title={t('web.rbac_preview_title')} hint={t('web.rbac_preview_hint')}>
       <Field label={t('web.rbac_preview_admin')} htmlFor="rbac-preview-admin">
@@ -667,14 +670,27 @@ function EffectivePreview() {
       </Field>
       {adminId !== '' && (
         <StateSwitch query={preview}>
-          {preview.data !== undefined && <EffectiveList data={preview.data} />}
+          {preview.data !== undefined && (
+            <EffectiveList data={preview.data} target={mayEdit ? (target ?? null) : null} />
+          )}
         </StateSwitch>
       )}
     </Card>
   );
 }
 
-function EffectiveList({ data }: { data: EffectivePermissionsResponse }) {
+function EffectiveList({
+  data,
+  target,
+}: {
+  data: EffectivePermissionsResponse;
+  /** Set when this operator may change the administrator's exceptions. */
+  target: OverrideTarget | null;
+}) {
+  // `undefined`: closed; null: adding; a key: removing that one.
+  const [changing, setChanging] = useState<string | null | undefined>(undefined);
+  // An owner takes no exception (the server refuses it), so none is offered.
+  const editable = target !== null && !data.roles.some((role) => role.key === OWNER_ROLE_KEY);
   const effective = new Set(data.effective);
   const denied = new Set(
     data.overrides
@@ -717,6 +733,21 @@ function EffectiveList({ data }: { data: EffectivePermissionsResponse }) {
           ) : null
         }
       />
+      {editable && (
+        <div className="btn-group">
+          <button type="button" className="btn sm" onClick={() => setChanging(null)}>
+            {t('web.rbac_override_add')}
+          </button>
+        </div>
+      )}
+      {target !== null && changing !== undefined && (
+        <OverrideDialog
+          target={target}
+          removing={changing}
+          onClose={() => setChanging(undefined)}
+          messageOf={roleMessage}
+        />
+      )}
       {data.overrides.length > 0 && (
         <div className="inset stack">
           {/* Every override the server returned, as returned (Codex 4173474768): an
@@ -732,6 +763,16 @@ function EffectiveList({ data }: { data: EffectivePermissionsResponse }) {
                 </Badge>{' '}
                 {labelOf(one.permissionKey)} <Ltr>{one.permissionKey}</Ltr>
                 {!one.active && <Badge tone="neutral">{t('web.rbac_override_expired')}</Badge>}
+                {editable && isPermissionKey(one.permissionKey) && (
+                  <button
+                    type="button"
+                    className="btn ghost sm"
+                    aria-label={`${t('web.rbac_override_remove')}: ${labelOf(one.permissionKey)}`}
+                    onClick={() => setChanging(one.permissionKey)}
+                  >
+                    {t('web.rbac_override_remove')}
+                  </button>
+                )}
                 <div className="muted">
                   {t('web.rbac_override_reason')}: {one.reason}
                   {' · '}

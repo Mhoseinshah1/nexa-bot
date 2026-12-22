@@ -1850,7 +1850,8 @@ describe('profile metadata, normalised before it is ever stored', () => {
       'bot.admin.review_repeat_rejected',
       'bot.admin.revoke_button',
       'bot.admin.revoked',
-      'bot.admin.roles_set',
+      // W16: `/role` changes nothing; it says where roles are changed, which exists.
+      'bot.admin.role_web_only',
       'bot.admin.section',
       'bot.admin.section_button',
       'bot.admin.service',

@@ -337,6 +337,7 @@ describe('broadcast and mass-operation HTTP surface', () => {
 
     const created = await post(BULK_OPERATION_ROUTES.create, owner, {
       idempotencyKey: idem(),
+      stepUp: { password: 'the-owner-password' },
       grant,
       definition: { version: 1 },
       notify: false,

@@ -34,6 +34,7 @@ import {
 } from '@nexa/contracts';
 import { CONTAINER, type Container } from '../../container.js';
 import { authenticateAdmin } from './authenticated-request.js';
+import { requireStepUp } from './step-up.js';
 import type { PaymentGatewayRecord } from '../../modules/commerce/payments/application/gateway-ports.js';
 import type { GatewayOperatorFacts } from '../../modules/commerce/payments/application/payment-gateway.service.js';
 import type { GatewayHealthEntry } from '../../modules/commerce/payments/application/gateway-health.service.js';
@@ -212,6 +213,10 @@ export class PaymentGatewaysController {
   ): Promise<PaymentGatewayResponse> {
     const { scope, actor } = await authenticateAdmin(this.container, request);
     const input = setPaymentGatewayCredentialRequestSchema.parse(body);
+    await requireStepUp(this.container, request, scope, actor, body, {
+      action: 'payment_gateway.credential',
+      anyOf: ['payments.gateways.edit'],
+    });
     const gateway = await this.container.paymentGateways.setCredential(scope, actor, {
       idempotencyKey: input.idempotencyKey,
       provider,
@@ -232,6 +237,10 @@ export class PaymentGatewaysController {
   ): Promise<PaymentGatewayResponse> {
     const { scope, actor } = await authenticateAdmin(this.container, request);
     const input = setPaymentGatewayWebhookSecretRequestSchema.parse(body);
+    await requireStepUp(this.container, request, scope, actor, body, {
+      action: 'payment_gateway.webhook_secret',
+      anyOf: ['payments.gateways.edit'],
+    });
     const gateway = await this.container.paymentGateways.setWebhookSecret(scope, actor, {
       idempotencyKey: input.idempotencyKey,
       provider,
@@ -252,6 +261,10 @@ export class PaymentGatewaysController {
   ): Promise<PaymentGatewayResponse> {
     const { scope, actor } = await authenticateAdmin(this.container, request);
     const input = setPaymentGatewayVerifyKeyRequestSchema.parse(body);
+    await requireStepUp(this.container, request, scope, actor, body, {
+      action: 'payment_gateway.verify_key',
+      anyOf: ['payments.gateways.edit'],
+    });
     const gateway = await this.container.paymentGateways.setVerifyKey(scope, actor, {
       idempotencyKey: input.idempotencyKey,
       provider,
@@ -273,6 +286,10 @@ export class PaymentGatewaysController {
   ): Promise<PaymentGatewayResponse> {
     const { scope, actor } = await authenticateAdmin(this.container, request);
     const input = setPaymentGatewayEndpointRequestSchema.parse(body);
+    await requireStepUp(this.container, request, scope, actor, body, {
+      action: 'payment_gateway.endpoint',
+      anyOf: ['payments.gateways.edit'],
+    });
     const gateway = await this.container.paymentGateways.setEndpoint(scope, actor, {
       idempotencyKey: input.idempotencyKey,
       provider,

@@ -694,3 +694,13 @@ export async function makePanelSellable(
   // stale the moment they were written — which is the rule this hotfix adds.
   await validatePanelConnection(container, scope, panelId);
 }
+
+/**
+ * The administrator's own password, added where the route asks for it again (W16). A suite about
+ * something else posts through this; `step-up-http.test.ts` is about the question itself.
+ */
+export function withStepUp(path: string, payload: unknown, password: string): unknown {
+  return /\/(credential|webhook-secret|verify-key|endpoint|wallet\/adjust)$/u.test(path)
+    ? { ...(payload as Record<string, unknown>), stepUp: { password } }
+    : payload;
+}
