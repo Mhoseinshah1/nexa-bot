@@ -40,6 +40,8 @@ import {
 } from '../ui/kit';
 import { ProductLink } from '../ui/record-ref';
 import { useUnsavedChanges } from '../ui/unsaved';
+import { LuckyWheelAttention } from './lucky-wheel-attention';
+import { LuckyWheelMedia } from './lucky-wheel-media';
 import { LuckyWheelPrizeEditor, WHEEL_PRIZE_LABELS } from './lucky-wheel-prize';
 
 const QUERY_KEY = ['lucky-wheel', 'config'] as const;
@@ -49,15 +51,21 @@ export function LuckyWheelPage({
   denied,
   mayEdit,
   mayViewProducts,
+  mayViewAttention = false,
+  mayActAttention = false,
 }: {
   denied: boolean;
   mayEdit: boolean;
   mayViewProducts: boolean;
+  /** The rewards that wait for an operator: a customer matter, apart from the settings. */
+  mayViewAttention?: boolean;
+  mayActAttention?: boolean;
 }) {
   const config = useQuery({ queryKey: QUERY_KEY, queryFn: fetchLuckyWheel, enabled: !denied });
   return (
     <>
       <PageHead title={t('web.lucky_wheel_title')} />
+      {mayViewAttention && <LuckyWheelAttention mayAct={mayActAttention} />}
       <StateSwitch query={config} denied={denied}>
         {config.data !== undefined && (
           <WheelSettings config={config.data} mayEdit={mayEdit} mayViewProducts={mayViewProducts} />
@@ -68,7 +76,10 @@ export function LuckyWheelPage({
 }
 
 type Draft = Pick<LuckyWheelConfig, 'draft' | 'disabledKinds'> & { baseVersion: number };
-type Controls = Pick<LuckyWheelConfig, 'enabled' | 'audience' | 'showPrizePreview' | 'showPoints'>;
+type Controls = Pick<
+  LuckyWheelConfig,
+  'enabled' | 'audience' | 'showPrizePreview' | 'showPoints' | 'animationMs'
+>;
 const CONFIRM_QUESTIONS = {
   enable: 'web.lucky_wheel_confirm_start',
   'allow-all': 'web.lucky_wheel_confirm_public',
@@ -138,6 +149,7 @@ function WheelSettings({
       audience: config.audience,
       showPrizePreview: config.showPrizePreview,
       showPoints: config.showPoints,
+      animationMs: config.animationMs,
       ...patch,
     };
   }
@@ -291,6 +303,13 @@ function WheelSettings({
           <Ltr>/wheel_test</Ltr> {t('web.lucky_wheel_test_help')} {t('web.lucky_wheel_test_off')}
         </Banner>
       </Card>
+
+      <LuckyWheelMedia
+        animationMs={config.animationMs}
+        mayEdit={mayEdit}
+        busy={busy}
+        onAnimationChange={(animationMs) => void updateControls({ animationMs })}
+      />
 
       <Card
         title={t('web.lucky_wheel_draft')}

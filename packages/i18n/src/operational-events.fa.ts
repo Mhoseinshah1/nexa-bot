@@ -143,6 +143,8 @@ export const OPERATIONAL_EVENT_LABELS_FA: Readonly<Record<string, string>> = {
   'customer_notices.paused': 'ارسال خودکار پیام به مشتریان متوقف شد',
   'customer_notices.resumed': 'ارسال خودکار پیام به مشتریان دوباره فعال شد',
   'provisioning.delivered': 'سرویس تحویل شد',
+  'lucky_wheel.award_needs_attention': 'جایزهٔ گردونه به پیگیری نیاز دارد',
+  'lucky_wheel.award_settled': 'پیگیری جایزهٔ گردونه تمام شد',
   'provisioning.stalled': 'ساخت سرویس متوقف مانده است',
   'provisioning.usage_sync_failed': 'دریافت مصرف سرویس ناموفق بود',
   'provisioning.usage_sync_restored': 'دریافت مصرف سرویس برقرار شد',

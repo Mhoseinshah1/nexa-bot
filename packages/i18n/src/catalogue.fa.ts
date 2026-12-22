@@ -33,10 +33,10 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
   'bot.unknown_command': '{icon:error} پیام شما شناسایی نشد. لطفاً از دکمه‌های منو استفاده کنید.',
   'bot.callback.stale': '{icon:info} این دکمه دیگر فعال نیست. برای ادامه، دکمهٔ زیر را بزنید.',
   'bot.wheel.menu':
-    '{icon:account} گردونه شانس\nهر ۲۴ ساعت یک چرخش رایگان. جایزه‌های حجم و زمان به سرویس سازگار نیاز دارند.\n{status}\n{points}',
+    '{icon:account} گردونه شانس\nهر ۲۴ ساعت یک چرخش رایگان. جایزه‌های حجم و زمان به سرویس سازگار نیاز دارند.\n{status}\n{points}\n{preview}',
   'bot.wheel.test_menu':
-    '{icon:trial} تست ادمین گردونه\nچرخش‌ها رایگان و بدون نوبت روزانه هستند. همهٔ نتایج و تحویل‌ها آزمایشی‌اند.\n{status}',
-  'bot.wheel.odds': 'احتمال واقعی جوایز هر چرخش\n{rows}',
+    '{icon:trial} تست ادمین گردونه\nچرخش‌ها رایگان و بدون نوبت روزانه هستند. همهٔ نتایج و تحویل‌ها آزمایشی‌اند.\n{status}\n{preview}',
+  'bot.wheel.odds': 'احتمال واقعی جوایز هر چرخش\n{rows}\n{note}\n{page}',
   'bot.wheel.ready': 'اکنون می‌توانید بچرخانید.',
   'bot.wheel.wait': 'تا نوبت بعدی {hours} ساعت و {minutes} دقیقه مانده است.',
   'bot.wheel.disabled':
@@ -52,22 +52,59 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
   'bot.wheel.back_button': 'بازگشت به گردونه',
   'bot.wheel.next_button': 'صفحهٔ بعد',
   'bot.wheel.previous_button': 'صفحهٔ قبل',
-  'bot.wheel.history': 'جوایز من',
-  'bot.wheel.test_history': '{icon:trial} جوایز آزمایشی',
+  'bot.wheel.history': '{icon:referral} جوایز من\n{rows}',
+  'bot.wheel.test_history': '{icon:trial} جوایز آزمایشی\n{rows}',
   'bot.wheel.empty_history': 'هنوز نتیجه‌ای ثبت نشده است.',
-  'bot.wheel.result': 'نتیجهٔ گردونه: {title}\n{details}\n{status}',
-  'bot.wheel.test_result': '{icon:trial} نتیجهٔ آزمایشی: {title}\n{details}\n{status}',
+  'bot.wheel.result': 'نتیجهٔ گردونه: {title}\n{details}\n{status}\n{at}',
+  'bot.wheel.test_result': '{icon:trial} نتیجهٔ آزمایشی: {title}\n{details}\n{status}\n{at}',
   'bot.wheel.no_prize': 'این چرخش جایزه‌ای نداشت.',
-  'bot.wheel.delivered': 'تحویل شد.',
-  'bot.wheel.delivering':
-    'برنده شدید. تحویل در حال انجام است. از جوایز من می‌توانید وضعیت را بررسی کنید.',
-  'bot.wheel.choose_service': 'برنده شدید. سرویس خود را برای دریافت جایزه انتخاب کنید.',
+  'bot.wheel.delivered': 'تحویل شد. {target}',
+  'bot.wheel.delivering': '{progress}\nوضعیت آن را هر زمان در «جوایز من» ببینید.',
+  'bot.wheel.choose_service': 'یکی از سرویس‌های خود را انتخاب کنید تا {reward} به آن اضافه شود.',
   'bot.wheel.no_service':
-    'فعلاً سرویس سازگاری ندارید. جایزه در «جوایز من» می‌ماند تا بعداً سرویس انتخاب کنید.',
-  'bot.wheel.needs_attention': 'نتیجه ثبت شد و تحویل نیازمند پیگیری است.',
+    'فعلاً سرویس سازگاری ندارید. جایزه در «جوایز من» می‌ماند و هر زمان سرویس داشتید از همان‌جا آن را دریافت کنید.',
+  'bot.wheel.needs_attention':
+    'جایزهٔ شما ثبت شده و محفوظ است. پشتیبانی تحویل آن را پیگیری می‌کند.',
   'bot.wheel.ineligible': 'این مقصد در حال حاضر برای این جایزه قابل انتخاب نیست.',
-  'bot.wheel.test_service': 'سرویس آزمایشی',
+  'bot.wheel.test_service': 'سرویس آزمایشی {number}',
   'bot.wheel.plan_details': '{volume} · {days}',
+  'bot.wheel.spinning':
+    '🎡 گردونه در حال چرخش است…\nنتیجه همین حالا ثبت شد و تا چند لحظهٔ دیگر همین‌جا نمایش داده می‌شود.',
+  'bot.wheel.test_spinning':
+    '{icon:trial} چرخش آزمایشی در حال انجام است…\nنتیجه تا چند لحظهٔ دیگر همین‌جا نمایش داده می‌شود.',
+  'bot.wheel.show_result_button': '🎁 نمایش نتیجه',
+  'bot.wheel.spins_button': '📜 تاریخچهٔ چرخش‌ها',
+  'bot.wheel.later_button': '⏳ بعداً انتخاب می‌کنم',
+  'bot.wheel.other_service_button': 'انتخاب سرویس دیگر',
+  'bot.wheel.confirm_button': '✅ تأیید و دریافت جایزه',
+  'bot.wheel.spins': '📜 تاریخچهٔ چرخش‌ها\n{rows}',
+  'bot.wheel.test_spins': '{icon:trial} تاریخچهٔ چرخش‌های آزمایشی\n{rows}',
+  'bot.wheel.spin_row': '• {title}\n{at}',
+  'bot.wheel.prize_row': '• {title} — {status}\n{at}',
+  'bot.wheel.empty_prizes':
+    'هنوز جایزه‌ای نبرده‌اید.\nنتیجهٔ همهٔ چرخش‌ها در «تاریخچهٔ چرخش‌ها» است.',
+  'bot.wheel.short_choose': 'در انتظار انتخاب سرویس',
+  'bot.wheel.short_delivering': 'در حال فعال‌سازی',
+  'bot.wheel.short_delivered': 'تحویل شد',
+  'bot.wheel.short_attention': 'در حال پیگیری',
+  'bot.wheel.short_closed': 'پیگیری بسته شد',
+  'bot.wheel.confirm_service':
+    '{reward} به این سرویس اضافه شود؟\n{service}\nپس از تأیید، سرویس این جایزه عوض نمی‌شود.',
+  'bot.wheel.target_service': 'جایزه به سرویس «{service}» اضافه شد.',
+  'bot.wheel.target_wallet': 'مبلغ جایزه به کیف پول شما اضافه شد.',
+  'bot.wheel.target_points': 'امتیاز جایزه به امتیاز باشگاه شما اضافه شد.',
+  'bot.wheel.target_plan': 'سرویس جایزه ساخته شد و در «سرویس‌های من» است.',
+  'bot.wheel.progress_queued': 'جایزه در صف فعال‌سازی است.',
+  'bot.wheel.progress_working': 'جایزه در حال فعال‌سازی است.',
+  'bot.wheel.progress_uncertain':
+    'سرور هنوز فعال‌شدن جایزه را تأیید نکرده است. دوباره بررسی می‌شود و جایزهٔ شما محفوظ است.',
+  'bot.wheel.closed':
+    'پیگیری این جایزه توسط پشتیبانی بسته شد. اگر پرسشی دارید به پشتیبانی پیام دهید.',
+  'bot.wheel.odds_quota':
+    'اگر ظرفیت جایزهٔ پلن پر شده باشد، احتمال‌ها تغییر نمی‌کنند. برد شما ثبت می‌شود و پشتیبانی آن را پیگیری می‌کند.',
+  'bot.wheel.page': 'صفحهٔ {page} از {pages}',
+  'bot.wheel.points_won': '{points} امتیاز',
+  'bot.wheel.left': '{amount} مانده',
   'error.internal': 'خطایی رخ داد. لطفاً بعداً دوباره تلاش کنید.',
   'error.permission_denied': 'شما به این بخش دسترسی ندارید.',
 
@@ -1459,6 +1496,7 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
   'bot.payment.route_name_tonpays_telegram': 'درگاه پرداخت تون پی تلگرام',
   'bot.payment.route_name_tonpays_v2': 'درگاه پرداخت تون‌پیز نسخهٔ ۲',
   'bot.payment.route_name_nowpayments': 'پرداخت با ارز دیجیتال',
+  'bot.payment.tonpays_web_pay_button': '🌐 پرداخت در سایت تون‌پیز',
   'bot.payment.tonpays_bot_pay_button': '💳 پرداخت در ربات تون‌پیز',
   'bot.payment.nowpayments_pay_button': '💳 پرداخت با ارز دیجیتال',
   'bot.payment.nowpayments_in_review':
@@ -1511,7 +1549,7 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
   'bot.payment.gateway_preparing':
     '{icon:time} فاکتور پرداخت آنلاین شما در حال ساخت است.\n\nچند لحظه صبر کنید؛ لینک پرداخت به‌محض آماده شدن در همین پیام نمایش داده می‌شود.\n\nکد پیگیری پرداخت: {reference}',
   'bot.payment.gateway_invoice':
-    '{icon:invoice} فاکتور پرداخت آنلاین\n\n{icon:amount} مبلغ قابل پرداخت: {total}\n{icon:time} مهلت پرداخت: {expiresAt}\n\nبا دکمهٔ زیر پرداخت کنید؛ پرداخت شما فقط پس از تأیید درگاه ثبت می‌شود.\nنتیجه به‌صورت خودکار در همین گفتگو اعلام می‌شود و پس از پرداخت نیازی به کار دیگری نیست.\n\nکد پیگیری پرداخت: {reference}',
+    '{icon:invoice} فاکتور پرداخت آنلاین\n\n{icon:purchase} مبلغ خرید یا شارژ: {principal}\n{icon:payment} کارمزد درگاه: {fee}\n{icon:payment} کارمزد تون‌پیز: {providerFee}\n{icon:amount} مبلغ قابل پرداخت: {total}\n{icon:time} مهلت پرداخت: {expiresAt}\n\nاین فاکتور {ways} راه پرداخت دارد: سایت یا ربات تون‌پیز. هر دو برای همین پرداخت‌اند؛ فقط از یکی پرداخت کنید.\nبا دکمهٔ زیر پرداخت کنید؛ پرداخت شما فقط پس از تأیید درگاه ثبت می‌شود.\nنتیجه به‌صورت خودکار در همین گفتگو اعلام می‌شود و پس از پرداخت نیازی به کار دیگری نیست.\n\nکد پیگیری پرداخت: {reference}',
   'bot.payment.gateway_invoice_order_fee':
     '{icon:invoice} فاکتور پرداخت آنلاین سفارش\n\n{icon:purchase} مبلغ سفارش: {principal}\n{icon:payment} کارمزد درگاه: {fee}\n{icon:amount} مبلغ قابل پرداخت: {payable}\n{icon:time} مهلت پرداخت: {expiresAt}\n\nبا دکمهٔ زیر پرداخت کنید؛ پرداخت شما فقط پس از تأیید درگاه ثبت می‌شود.\nنتیجه به‌صورت خودکار در همین گفتگو اعلام می‌شود و پس از پرداخت نیازی به کار دیگری نیست.\n\nکد پیگیری پرداخت: {reference}',
   'bot.payment.gateway_invoice_topup_fee':
@@ -1937,6 +1975,9 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
     '📋 خلاصهٔ درخواست شما\n\n{answers}\n\nاگر درست است «ارسال» را بزنید، وگرنه «ویرایش».',
   'bot.reseller_request.submitted':
     '{icon:success} درخواست شما ثبت شد.\nشمارهٔ درخواست: {number}\nنتیجه و هر پیام مدیریت همین‌جا برایتان فرستاده می‌شود.',
+  'bot.reseller_web.home':
+    '👨‍💻 پنل نمایندگی\n\nخوش آمدید. نمایندگی شما فعال است.\nخرید برای مشتریان، سرویس‌ها و گزارش فروش در پنل وب است.\n\nبرای ورود دکمهٔ زیر را بزنید. لینک ورود فقط برای شما ساخته می‌شود و یک بار باز می‌شود.',
+  'bot.reseller_web.renew_button': '🔄 ساخت لینک تازه',
   'bot.reseller_web.open_button': '🌐 ورود به پنل وب',
   'bot.reseller_web.link':
     '🔐 لینک ورود به پنل نماینده آماده است.\n\nاین لینک فقط یک بار باز می‌شود و تا {minutes} دقیقه معتبر است. آن را برای کسی نفرستید.',
@@ -1949,7 +1990,10 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
   'bot.reseller_web.daily_sales': '📊 گزارش فروش {date}\n\nتعداد فروش: {count}\nمجموع: {amount}',
   'bot.reseller_web.new_device':
     '🔔 ورود تازه به پنل نماینده از یک دستگاه یا مرورگر جدید انجام شد.\nاگر این ورود کار شما نبود، از بخش «امنیت» پنل یا با پشتیبانی همهٔ ورودها را ببندید.',
-  'bot.reseller_request.already_reseller': 'شما هم‌اکنون نماینده هستید و نیازی به درخواست نیست.',
+  'bot.reseller_request.already_reseller':
+    '👨‍💻 پنل نمایندگی\n\nنمایندگی شما فعال است و قیمت نمایندگی هنگام خرید سرویس اعمال می‌شود.\nورود به پنل وب در حال حاضر باز نیست.',
+  'bot.reseller_request.suspended':
+    'نمایندگی شما در حال حاضر فعال نیست و ورود به پنل ممکن نیست.\nبرای پیگیری به پشتیبانی پیام دهید. نیازی به درخواست تازه نیست.',
   'bot.reseller_request.status_pending':
     '{icon:time} درخواست نمایندگی شما (شمارهٔ {number}) در انتظار بررسی است.',
   'bot.reseller_request.status_conversing':

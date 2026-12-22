@@ -4,6 +4,7 @@ import {
   desc,
   eq,
   getTableColumns,
+  gt,
   isNotNull,
   isNull,
   lt,
@@ -172,6 +173,7 @@ export class DrizzleLuckyWheelStore implements WheelStore {
     limit: number,
     offset = 0,
     tx?: TransactionScope,
+    wonOnly = false,
   ) {
     return (tx?.tx ?? this.db)
       .select(liveAwardColumns)
@@ -180,6 +182,7 @@ export class DrizzleLuckyWheelStore implements WheelStore {
         and(
           eq(luckyWheelAwards.tenantId, requireTenantId(scope)),
           eq(luckyWheelAwards.customerId, customerId),
+          wonOnly ? sql`${luckyWheelAwards.prize}->>'kind' <> 'NONE'` : undefined,
         ),
       )
       .orderBy(desc(luckyWheelAwards.createdAt), desc(luckyWheelAwards.id))
@@ -261,12 +264,17 @@ export class DrizzleLuckyWheelStore implements WheelStore {
         serviceId: after.serviceId,
         reason: after.reason,
         checkedAt: after.checkedAt,
+        resolution: after.resolution,
+        resolutionNote: after.resolutionNote,
+        resolvedAt: after.resolvedAt,
+        resolvedByAdminId: after.resolvedByAdminId,
       })
       .where(
         and(
           eq(luckyWheelAwards.tenantId, requireTenantId(scope)),
           eq(luckyWheelAwards.id, before.id),
           eq(luckyWheelAwards.status, before.status),
+          isNull(luckyWheelAwards.resolution),
         ),
       )
       .returning({ id: luckyWheelAwards.id });
@@ -286,6 +294,33 @@ export class DrizzleLuckyWheelStore implements WheelStore {
       )
       .orderBy(luckyWheelAwards.checkedAt, luckyWheelAwards.id)
       .limit(limit);
+  }
+
+  async attention(scope: TenantContext, limit: number, cursor?: string) {
+    return this.db
+      .select(liveAwardColumns)
+      .from(luckyWheelAwards)
+      .where(
+        and(
+          eq(luckyWheelAwards.tenantId, requireTenantId(scope)),
+          eq(luckyWheelAwards.status, 'NEEDS_ATTENTION'),
+          isNull(luckyWheelAwards.resolution),
+          cursor === undefined ? undefined : gt(luckyWheelAwards.id, cursor),
+        ),
+      )
+      .orderBy(luckyWheelAwards.id)
+      .limit(limit);
+  }
+
+  async liveAwardOf(scope: TenantContext, id: string, tx: TransactionScope, lock?: 'update') {
+    const query = tx.tx
+      .select(liveAwardColumns)
+      .from(luckyWheelAwards)
+      .where(
+        and(eq(luckyWheelAwards.tenantId, requireTenantId(scope)), eq(luckyWheelAwards.id, id)),
+      );
+    const [row] = await (lock === 'update' ? query.for('update') : query);
+    return row ?? null;
   }
 
   async addPoints(
@@ -346,7 +381,13 @@ export class DrizzleLuckyWheelStore implements WheelStore {
     return row ?? null;
   }
 
-  async testHistory(scope: TenantContext, adminId: string, limit: number, offset = 0) {
+  async testHistory(
+    scope: TenantContext,
+    adminId: string,
+    limit: number,
+    offset = 0,
+    wonOnly = false,
+  ) {
     return this.db
       .select(testAwardColumns)
       .from(luckyWheelTestAwards)
@@ -354,6 +395,7 @@ export class DrizzleLuckyWheelStore implements WheelStore {
         and(
           eq(luckyWheelTestAwards.tenantId, requireTenantId(scope)),
           eq(luckyWheelTestAwards.adminId, adminId),
+          wonOnly ? sql`${luckyWheelTestAwards.prize}->>'kind' <> 'NONE'` : undefined,
         ),
       )
       .orderBy(desc(luckyWheelTestAwards.createdAt), desc(luckyWheelTestAwards.id))

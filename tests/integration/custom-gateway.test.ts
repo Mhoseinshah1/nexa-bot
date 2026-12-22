@@ -907,4 +907,99 @@ describe('the custom gateway, through the one settlement path', () => {
       expect(everything).not.toContain(SECRET);
     });
   });
+
+  describe('acceptance: what a bridge owner is asked to demonstrate (docs/custom-gateway-acceptance.md)', () => {
+    const NEXT_SECRET = 'rotated-shared-secret-0123456789abcdefgh';
+    const saveSecret = (apiKey: string) =>
+      ctx.container.paymentGateways.setCredential(tenantA, owner, {
+        idempotencyKey: key(),
+        provider: 'CUSTOM',
+        apiKey,
+      });
+
+    it('rotates the secret in the documented order without losing an open attempt', async () => {
+      await enableCustom();
+      const link = await createdAttempt();
+      // 1. The bridge accepts both, and signs with both.
+      bridge.acceptedSecrets = [SECRET, NEXT_SECRET];
+      bridge.alsoSignWith = [NEXT_SECRET];
+      await inquireNow();
+      expect((await paymentOf(link.paymentId)).state).toBe('PENDING');
+      // 2. The operator saves the new one, the route still switched on.
+      await saveSecret(NEXT_SECRET);
+      // 3. The bridge drops the old one on both sides.
+      bridge.acceptedSecrets = [NEXT_SECRET];
+      bridge.alsoSignWith = [];
+      bridge.responseSecret = NEXT_SECRET;
+      bridge.set(link.orderId, 'PAID', RIAL);
+      // A callback under the replaced secret is not this bridge's word any more.
+      expect(await deliver(bridge.callback(link.orderId, { deliveryId: 'dlv-old-secret' }))).toBe(
+        'IGNORED_UNVERIFIED',
+      );
+      expect(
+        await deliver(
+          bridge.callback(link.orderId, { deliveryId: 'dlv-new-secret', secret: NEXT_SECRET }),
+        ),
+      ).toBe('SCHEDULED');
+      // Not `pass()`: Nexa asks about one payment at most every five seconds (§7).
+      await inquireNow();
+      expect((await paymentOf(link.paymentId)).state).toBe('CONFIRMED');
+      expect(await ledger()).toHaveLength(1);
+    });
+
+    it('a secret saved before the bridge accepts it credits nothing and fails nothing, then resumes', async () => {
+      await enableCustom();
+      const link = await createdAttempt();
+      bridge.set(link.orderId, 'PAID', RIAL);
+      await saveSecret(NEXT_SECRET);
+      await inquireNow();
+      expect((await paymentOf(link.paymentId)).state).toBe('PENDING');
+      expect(await ledger()).toEqual([]);
+      expect(await openConditions()).toContain('payments.gateway_misconfigured');
+      bridge.acceptedSecrets = [NEXT_SECRET];
+      bridge.responseSecret = NEXT_SECRET;
+      await inquireNow();
+      expect((await paymentOf(link.paymentId)).state).toBe('CONFIRMED');
+      expect(await ledger()).toHaveLength(1);
+    });
+
+    it('a burst of callbacks and two workers at once credit one payment once', async () => {
+      await enableCustom();
+      const link = await createdAttempt();
+      bridge.set(link.orderId, 'PAID', RIAL);
+      const burst = await Promise.all(
+        ['dlv-b1', 'dlv-b2', 'dlv-b1', 'dlv-b3'].map((deliveryId) =>
+          deliver(bridge.callback(link.orderId, { deliveryId })),
+        ),
+      );
+      for (const answer of burst) expect(['SCHEDULED', 'DUPLICATE']).toContain(answer);
+      await Promise.all([lane.runOnce(tenantA), laneWith(bridge).runOnce(tenantA)]);
+      await askNow(link.paymentId);
+      await Promise.all([lane.runOnce(tenantA), laneWith(bridge).runOnce(tenantA)]);
+      expect((await paymentOf(link.paymentId)).state).toBe('CONFIRMED');
+      expect(await ledger()).toEqual([
+        { reason: 'TOPUP_GATEWAY', amount: TOPUP_TOMAN.toString(), payment_id: link.paymentId },
+      ]);
+    });
+
+    it('the bridge being away neither credits nor fails, and the attempt settles when it is back', async () => {
+      await enableCustom();
+      const link = await createdAttempt();
+      bridge.set(link.orderId, 'PAID', RIAL);
+      bridge.nextInquiry = { kind: 'drop' };
+      await inquireNow();
+      expect((await paymentOf(link.paymentId)).state).toBe('PENDING');
+      bridge.nextInquiry = {
+        kind: 'answer',
+        status: 503,
+        body: { error: { code: 'UNAVAILABLE' } },
+      };
+      await inquireNow();
+      expect((await paymentOf(link.paymentId)).state).toBe('PENDING');
+      expect(await ledger()).toEqual([]);
+      await inquireNow();
+      expect((await paymentOf(link.paymentId)).state).toBe('CONFIRMED');
+      expect(await ledger()).toHaveLength(1);
+    });
+  });
 });

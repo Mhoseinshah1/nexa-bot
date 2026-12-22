@@ -177,6 +177,11 @@ export class ResellerWebAccessService {
   /** Whether the bot draws «ورود به پنل وب» for this customer: flag on and reseller ACTIVE. */
   async offered(scope: TenantContext, customerId: string): Promise<boolean> {
     if (!(await this.panelEnabled(scope))) return false;
+    return this.isActiveReseller(scope, customerId);
+  }
+
+  /** ACTIVE standing, whether or not the panel is open. */
+  async isActiveReseller(scope: TenantContext, customerId: string): Promise<boolean> {
     return (await this.deps.resellers.standing(scope, customerId, undefined)) !== null;
   }
 

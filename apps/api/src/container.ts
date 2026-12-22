@@ -1,4 +1,5 @@
 import { randomInt } from 'node:crypto';
+import { LuckyWheelAttentionService } from './modules/commerce/lucky-wheel/application/lucky-wheel-attention.service.js';
 import { LuckyWheelAdminService } from './modules/commerce/lucky-wheel/application/lucky-wheel-admin.service.js';
 import { LuckyWheelCurrencyGuard } from './modules/commerce/lucky-wheel/application/lucky-wheel-currency.guard.js';
 import { LuckyWheelService } from './modules/commerce/lucky-wheel/application/lucky-wheel.service.js';
@@ -646,6 +647,7 @@ import { DrizzleDigitalOrderStock } from './modules/commerce/digital-order-stock
 import { DigitalFulfillmentService } from './modules/commerce/digital-fulfillment/application/digital-fulfillment.service.js';
 import { DrizzleDigitalFulfillmentRepository } from './modules/commerce/digital-fulfillment/infrastructure/drizzle-digital-fulfillment.repository.js';
 import { DigitalOrderCancellationService } from './modules/commerce/payments/application/digital-order-cancellation.service.js';
+import { DigitalCheckoutReviewService } from './modules/commerce/payments/application/digital-checkout-review.service.js';
 import { DigitalStarsLifecycle } from './modules/commerce/payments/application/digital-stars-lifecycle.js';
 import { DrizzleDigitalStarsRepository } from './modules/commerce/payments/infrastructure/drizzle-digital-stars.repository.js';
 import { evaluateDigitalRoute } from './modules/commerce/payments/domain/digital-payment-routes.js';
@@ -1824,6 +1826,7 @@ export interface Container {
   readonly botMenu: BotMenuService;
   readonly luckyWheel: LuckyWheelService;
   readonly luckyWheelAdmin: LuckyWheelAdminService;
+  readonly luckyWheelAttention: LuckyWheelAttentionService;
   /**
    * Round T: the button builder — the draft, the publish that rewrites `bot.main_menu` as
    * its compatibility projection, and the append-only revisions.
@@ -1853,6 +1856,7 @@ export interface Container {
   readonly digitalPayments: DigitalPaymentsService;
   readonly digitalOrderConfirm: DigitalOrderConfirmService;
   readonly digitalOrderCancellation: DigitalOrderCancellationService;
+  readonly digitalCheckoutReview: DigitalCheckoutReviewService;
   readonly tetraPay: TetraPayService;
   /**
    * Money going back (Phase 5E).
@@ -4546,6 +4550,10 @@ export function createContainer(
     ids,
     clock,
     uow,
+    guard,
+    sessions,
+    scopeActivity: tenants,
+    opsLog: opsLogWriter,
     enabled: digitalCheckoutEnabled,
     eligible: async (scope, channel, facts, tx, issuedAttempt) => {
       const settings = await eligibleDigitalStarsSettings(scope, channel, facts, tx, {
@@ -4606,6 +4614,17 @@ export function createContainer(
     openAttempt: (scope, order, tx) => digitalStars.open(scope, order, tx),
   });
 
+  const digitalCheckoutReview = new DigitalCheckoutReviewService({
+    stars: digitalStars,
+    idempotency,
+    uow,
+    guard,
+    audit,
+    opsLog: opsLogWriter,
+    sessions,
+    clock,
+    scopeActivity: tenants,
+  });
   const digitalOrderCancellation = new DigitalOrderCancellationService({
     stars: digitalStars,
     idempotency,
@@ -5663,6 +5682,7 @@ export function createContainer(
    * has to stop.
    */
   const paymentExpirySweep = new PaymentExpiryService({
+    digitalStars,
     panelSales: panelSalesGate,
     usernames: usernameLane,
     payments: paymentRepository,
@@ -8837,6 +8857,7 @@ export function createContainer(
     panels: panelOperability,
     provisioning: provisioningService,
   });
+  const wheelConditions = new DrizzleOperationalConditionReader(database.db);
   const luckyWheel = new LuckyWheelService({
     store: wheelStore,
     uow,
@@ -8844,6 +8865,7 @@ export function createContainer(
     admins: telegramAdmins,
     audit,
     opsLog: opsLogWriter,
+    conditions: wheelConditions,
     outbox,
     clock,
     ids,
@@ -8851,6 +8873,20 @@ export function createContainer(
     fulfillment: wheelFulfillment,
     drawTicket: randomInt,
     logger,
+  });
+  const luckyWheelAttention = new LuckyWheelAttentionService({
+    store: wheelStore,
+    wheel: luckyWheel,
+    uow,
+    guard,
+    audit,
+    opsLog: opsLogWriter,
+    conditions: wheelConditions,
+    sessions,
+    clock,
+    outbox,
+    idempotency,
+    scopeActivity: tenants,
   });
   const luckyWheelAdmin = new LuckyWheelAdminService({
     store: wheelStore,
@@ -11640,6 +11676,7 @@ export function createContainer(
     botMenu,
     luckyWheel,
     luckyWheelAdmin,
+    luckyWheelAttention,
     botMenuBuilder,
     customMenuButtons,
     customMenuRuntime,
@@ -11649,6 +11686,7 @@ export function createContainer(
     commandMenu,
     paymentGateways: paymentGatewayService,
     digitalPayments,
+    digitalCheckoutReview,
     digitalOrderConfirm,
     digitalOrderCancellation,
     tetraPay,

@@ -18,6 +18,7 @@ import type { CustomerRepository } from '../../customers/application/ports.js';
 import type { OrderRepository } from '../../orders/application/ports.js';
 import {
   STARS_REFUNDED_STATUS,
+  starsChargeTime,
   starsIdentityMismatch,
   starsPreCheckoutRefusal,
   type StarsCheckFacts,
@@ -332,6 +333,7 @@ export class StarsPaymentService {
         if (mismatch !== null) return { kind: 'MISMATCH', invoice, reason: mismatch };
       }
 
+      const chargeAt = digital == null ? null : starsChargeTime(update.providerChargeAt, now);
       await this.deps.invoices.recordCharge(
         scope,
         invoice.paymentId,
@@ -339,11 +341,7 @@ export class StarsPaymentService {
           chargeId: update.chargeId,
           status: 'successful_payment',
           dueAt: now,
-          ...(digital != null &&
-          update.providerChargeAt !== undefined &&
-          update.providerChargeAt <= now
-            ? { providerChargeAt: update.providerChargeAt }
-            : {}),
+          ...(chargeAt === null ? {} : { providerChargeAt: chargeAt }),
         },
         now,
         tx,
@@ -362,6 +360,14 @@ export class StarsPaymentService {
             providerChargeId: update.chargeId,
             providerUnit: invoice.providerUnit,
             providerAmount: invoice.sentAmount.toString(),
+            // F-01: what Telegram said and what was believed. The two differ only for a date
+            // too far ahead of this host's clock, which an operator needs to be able to see.
+            ...(digital == null
+              ? {}
+              : {
+                  providerChargeAt: chargeAt?.toISOString() ?? null,
+                  statedChargeAt: update.providerChargeAt?.toISOString() ?? null,
+                }),
           },
           result: 'SUCCESS',
         },

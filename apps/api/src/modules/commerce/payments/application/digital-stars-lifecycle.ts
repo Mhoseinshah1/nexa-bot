@@ -9,21 +9,23 @@ import {
   TELEGRAM_STARS_CURRENCY,
   type ActorContext,
   type BotInstanceId,
-  type AuditWriter,
-  type Clock,
   type CorrelationId,
   type IdGenerator,
   type Money,
   type PaymentId,
   type SalesChannel,
   type TenantContext,
-  type UnitOfWork,
   type UserId,
 } from '@nexa/contracts';
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
+import {
+  runAuthorizedMutation,
+  type AuthorizedMutationDeps,
+} from '../../../platform/access/application/authorized-mutation.js';
 import type { OutboxWriter } from '../../../platform/eventing/infrastructure/outbox-writer.js';
 import type { CustomerNotifier } from '../../messaging/application/customer-notifier.js';
 import type { DigitalCheckoutOrder } from '../../digital-orders/application/digital-order-confirm.service.js';
+import type { ScopeActivityReader } from '../../../platform/system/application/record-ping.service.js';
 import type { DigitalOrderStock } from '../../digital-order-stock/ports.js';
 import type { DigitalFulfillmentService } from '../../digital-fulfillment/application/digital-fulfillment.service.js';
 import {
@@ -69,6 +71,32 @@ interface DigitalStarsRows {
   buyer?: { telegramUserId: string; status: string; firstSeenAt: Date } | undefined;
 }
 
+interface DueAttempt {
+  readonly provider: 'TELEGRAM_STARS';
+  readonly providerOrderId: string;
+}
+
+interface OperatorDecision {
+  readonly adminId: string;
+  readonly note: string;
+}
+
+/**
+ * How long after an approved pre-checkout's hold ends an attempt with no charge goes to an
+ * operator (F-03). Telegram charges within seconds of the approval and redelivers an update this
+ * installation missed for up to a day, but a customer whose money may have left must not wait a
+ * day to be looked at. Nothing is closed at this point, so a charge that is redelivered later
+ * still settles the order.
+ */
+export const DIGITAL_CHECKOUT_REVIEW_AFTER_MS = 30 * 60_000;
+
+export interface DigitalCheckoutSweepReport {
+  /** Attempts Telegram was never allowed to charge, closed with their stock given back. */
+  readonly expired: number;
+  /** Attempts Telegram may have charged, put up for an operator. */
+  readonly review: number;
+}
+
 interface DigitalStarsRepository {
   read(
     scope: TenantContext,
@@ -90,13 +118,32 @@ interface DigitalStarsRepository {
     now: Date,
     tx: TransactionScope,
   ): Promise<void>;
+  dueUnpaid(
+    scope: TenantContext,
+    now: Date,
+    limit: number,
+    tx: TransactionScope,
+  ): Promise<readonly DueAttempt[]>;
+  dueUncertain(
+    scope: TenantContext,
+    heldBefore: Date,
+    limit: number,
+    tx: TransactionScope,
+  ): Promise<readonly DueAttempt[]>;
+  loseTrack(
+    scope: TenantContext,
+    paymentId: PaymentId,
+    now: Date,
+    tx: TransactionScope,
+  ): Promise<void>;
   close(
     scope: TenantContext,
     paymentId: PaymentId,
     orderId: string,
-    state: 'CANCELLED' | 'FAILED',
+    state: 'CANCELLED' | 'FAILED' | 'EXPIRED',
     now: Date,
     tx: TransactionScope,
+    decision?: OperatorDecision | null,
   ): Promise<void>;
   settle(
     scope: TenantContext,
@@ -107,7 +154,7 @@ interface DigitalStarsRepository {
   ): Promise<void>;
 }
 
-interface DigitalStarsDeps {
+interface DigitalStarsDeps extends AuthorizedMutationDeps {
   repository: DigitalStarsRepository;
   invoices: Pick<
     GatewayInvoiceRepository,
@@ -115,12 +162,10 @@ interface DigitalStarsDeps {
   >;
   stock: Pick<DigitalOrderStock, 'renew' | 'release'>;
   fulfillment: Pick<DigitalFulfillmentService, 'settle'>;
-  audit: AuditWriter;
   outbox: Pick<OutboxWriter, 'write'>;
   notifier: Pick<CustomerNotifier, 'notifyThrough'>;
   ids: IdGenerator;
-  clock: Clock;
-  uow: UnitOfWork<TransactionScope>;
+  scopeActivity: ScopeActivityReader;
   enabled(scope: TenantContext, tx: TransactionScope): Promise<boolean>;
   eligible(
     scope: TenantContext,
@@ -434,13 +479,181 @@ export class DigitalStarsLifecycle {
     }
   }
 
+  /**
+   * The digital half of the payment expiry pass (F-03). The VPN half never sees these rows.
+   *
+   * Each attempt is its own transaction under its invoice's lock, which is the lock pre-checkout,
+   * the charge and the settlement take: whichever commits first decides, and the other re-reads
+   * it. So an approval that beats this pass is never expired, and one that loses to it is refused
+   * by Telegram's own pre-checkout answer before any money moves.
+   *
+   * The stopped-tenant check is inside each transaction for the reason `CLAUDE.md` gives.
+   */
+  async sweep(scope: TenantContext, limit: number): Promise<DigitalCheckoutSweepReport> {
+    const now = this.deps.clock.now();
+    const heldBefore = new Date(now.getTime() - DIGITAL_CHECKOUT_REVIEW_AFTER_MS);
+    const [unpaid, uncertain] = await this.deps.uow.run(scope, async (tx) =>
+      (await this.deps.scopeActivity.scopeIsActive(scope, tx))
+        ? [
+            await this.deps.repository.dueUnpaid(scope, now, limit, tx),
+            await this.deps.repository.dueUncertain(scope, heldBefore, limit, tx),
+          ]
+        : [[], []],
+    );
+    const actor = systemJobActor('payment-expiry', this.deps.ids.uuid() as CorrelationId);
+    const each = async (
+      due: readonly DueAttempt[],
+      act: (invoice: GatewayInvoiceRecord, tx: TransactionScope) => Promise<boolean>,
+    ) => {
+      let moved = 0;
+      for (const attempt of due) {
+        const done = await runAuthorizedMutation(
+          this.deps,
+          scope,
+          actor,
+          'maintenance.run',
+          { action: 'digital_checkout.sweep', entityType: 'Payment', entityId: null },
+          async (tx) => {
+            if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) return false;
+            const invoice = await this.deps.invoices.lockByProviderOrderId(
+              scope,
+              attempt.provider,
+              attempt.providerOrderId,
+              tx,
+            );
+            return invoice !== null && (await act(invoice, tx));
+          },
+        );
+        if (done) moved += 1;
+      }
+      return moved;
+    };
+    return {
+      expired: await each(unpaid, (invoice, tx) =>
+        this.endUnpaid(scope, invoice, actor, 'EXPIRED', tx),
+      ),
+      review: await each(uncertain, (invoice, tx) =>
+        this.requestReview(scope, invoice, actor, heldBefore, tx),
+      ),
+    };
+  }
+
+  /**
+   * NEXA told Telegram it may charge and heard nothing back. That is not evidence of no charge, so
+   * nothing is closed, nothing is refunded and no stock moves: the payment becomes `UNKNOWN`
+   * («در حال بررسی» to its customer) and an operator is told once.
+   */
+  private async requestReview(
+    scope: TenantContext,
+    invoice: GatewayInvoiceRecord,
+    actor: ActorContext,
+    heldBefore: Date,
+    tx: TransactionScope,
+  ): Promise<boolean> {
+    const rows = await this.deps.repository.read(scope, invoice.paymentId, tx);
+    if (
+      rows === null ||
+      rows.order === undefined ||
+      rows.payment.state !== 'PENDING' ||
+      rows.payment.checkoutHeldUntil === null ||
+      rows.payment.checkoutHeldUntil > heldBefore ||
+      invoice.providerChargeId !== null ||
+      invoice.providerPaid === true ||
+      invoice.outcome !== null
+    )
+      return false;
+    await this.deps.repository.loseTrack(scope, invoice.paymentId, this.deps.clock.now(), tx);
+    await this.deps.audit.record(
+      scope,
+      actor,
+      {
+        action: 'payment.lose_track',
+        entityType: 'Payment',
+        entityId: invoice.paymentId,
+        before: { state: 'PENDING' },
+        after: {
+          state: 'UNKNOWN',
+          orderId: rows.order.id,
+          checkoutHeldUntil: rows.payment.checkoutHeldUntil.toISOString(),
+        },
+        result: 'SUCCESS',
+      },
+      tx,
+    );
+    await this.deps.opsLog.record(
+      scope,
+      {
+        code: 'payments.gateway_review_unresolved',
+        severity: 'WARN',
+        message:
+          'Telegram was allowed to charge a digital order in Stars and no charge was reported. ' +
+          'Look for it in the bot’s Star transactions before closing the order.',
+        dedupeKey: `payments.gateway_review_unresolved:${invoice.paymentId}`,
+        context: {
+          provider: invoice.provider,
+          paymentId: invoice.paymentId,
+          orderId: rows.order.id,
+          reason: 'DIGITAL_CHECKOUT_UNCONFIRMED',
+        },
+      },
+      tx,
+    );
+    return true;
+  }
+
+  private async reviewSettled(scope: TenantContext, invoice: GatewayInvoiceRecord, tx: unknown) {
+    await this.deps.opsLog.record(
+      scope,
+      {
+        code: 'payments.gateway_review_reconciled',
+        severity: 'INFO',
+        message: 'A digital order that was under review has an outcome.',
+        context: { provider: invoice.provider, paymentId: invoice.paymentId },
+        recoversCode: 'payments.gateway_review_unresolved',
+        recoversDedupeKey: `payments.gateway_review_unresolved:${invoice.paymentId}`,
+      },
+      tx,
+    );
+  }
+
+  /**
+   * An operator who looked and found no charge closes the attempt. The caller authorizes,
+   * validates and makes it idempotent; this only decides whether the attempt may still be closed.
+   */
+  async closeUncertain(
+    scope: TenantContext,
+    actor: ActorContext,
+    paymentId: PaymentId,
+    decision: OperatorDecision,
+    tx: TransactionScope,
+  ): Promise<boolean> {
+    const found = await this.deps.invoices.findByPayment(scope, paymentId, tx);
+    const invoice =
+      found === null || found.provider !== 'TELEGRAM_STARS'
+        ? null
+        : await this.deps.invoices.lockByProviderOrderId(
+            scope,
+            found.provider,
+            found.providerOrderId,
+            tx,
+          );
+    if (
+      invoice === null ||
+      !(await this.endUnpaid(scope, invoice, actor, 'FAILED', tx, undefined, decision))
+    )
+      return false;
+    await this.reviewSettled(scope, invoice, tx);
+    return true;
+  }
+
   private async endUnpaid(
     scope: TenantContext,
     invoice: GatewayInvoiceRecord,
     actor: ActorContext,
-    state: 'FAILED' | 'CANCELLED',
+    state: 'FAILED' | 'CANCELLED' | 'EXPIRED',
     tx: TransactionScope,
     owner?: { orderId: string; customerId: string; botInstanceId: string },
+    decision: OperatorDecision | null = null,
   ): Promise<boolean> {
     const rows = await this.deps.repository.read(scope, invoice.paymentId, tx);
     if (
@@ -466,12 +679,15 @@ export class DigitalStarsLifecycle {
       invoice.providerChargeId !== null ||
       invoice.providerPaid === true ||
       invoice.outcome !== null ||
-      payment.state !== 'PENDING' ||
       order.state !== 'AWAITING_PAYMENT' ||
-      payment.checkoutHeldUntil !== null
+      // Approved once: only an operator's decision on an attempt under review may close it.
+      (decision === null
+        ? payment.state !== 'PENDING' || payment.checkoutHeldUntil !== null
+        : payment.state !== 'UNKNOWN') ||
+      (state === 'EXPIRED' && (payment.expiresAt === null || payment.expiresAt > now))
     )
       return false;
-    await this.deps.repository.close(scope, invoice.paymentId, order.id, state, now, tx);
+    await this.deps.repository.close(scope, invoice.paymentId, order.id, state, now, tx, decision);
     await this.deps.stock.release(
       scope,
       {
@@ -486,17 +702,22 @@ export class DigitalStarsLifecycle {
       scope,
       actor,
       {
-        action: 'digital_order.cancel',
+        action: state === 'EXPIRED' ? 'digital_order.expire' : 'digital_order.cancel',
         entityType: 'Order',
         entityId: order.id,
-        before: { orderState: 'AWAITING_PAYMENT', paymentState: 'PENDING' },
-        after: { orderState: 'CANCELLED', paymentState: state, paymentId: payment.id },
+        before: { orderState: 'AWAITING_PAYMENT', paymentState: payment.state },
+        after: {
+          orderState: state === 'EXPIRED' ? 'EXPIRED' : 'CANCELLED',
+          paymentState: state,
+          paymentId: payment.id,
+          ...(decision === null ? {} : { note: decision.note }),
+        },
         result: 'SUCCESS',
       },
       tx,
     );
     await this.deps.outbox.write(tx, actor, {
-      eventType: 'DigitalOrderCancelled',
+      eventType: state === 'EXPIRED' ? 'DigitalOrderExpired' : 'DigitalOrderCancelled',
       aggregateType: 'Order',
       aggregateId: order.id,
       payload: { orderId: order.id },
@@ -512,7 +733,7 @@ export class DigitalStarsLifecycle {
   async settleRecorded(
     scope: TenantContext,
     invoice: GatewayInvoiceRecord,
-  ): Promise<'SETTLED' | 'ERROR' | null> {
+  ): Promise<'SETTLED' | 'LATE' | 'ERROR' | null> {
     return this.deps.uow.run(scope, async (tx) => {
       const current = await this.deps.invoices.lockByProviderOrderId(
         scope,
@@ -533,12 +754,47 @@ export class DigitalStarsLifecycle {
       const { order, payment, line, buyer } = rows;
       if (current.outcome === 'SETTLED' && payment.state === 'CONFIRMED' && order.state === 'PAID')
         return 'SETTLED';
+      if (current.outcome === 'LATE_COMPLETION') return 'LATE';
+      if (current.outcome !== null) return 'ERROR';
       if (
-        current.outcome !== null ||
-        payment.state !== 'PENDING' ||
+        (payment.state !== 'PENDING' && payment.state !== 'UNKNOWN') ||
         order.state !== 'AWAITING_PAYMENT'
-      )
-        return 'ERROR';
+      ) {
+        // A charge for an order that is already closed. Its states cannot be reopened, so the
+        // money is an operator's to return. Record the outcome and stop automatic settlement.
+        if (
+          !(await this.deps.invoices.recordOutcome(
+            scope,
+            current.paymentId,
+            'LATE_COMPLETION',
+            this.deps.clock.now(),
+            tx,
+          ))
+        ) {
+          throw new Error('Locked digital invoice outcome was already written.');
+        }
+        await this.deps.opsLog.record(
+          scope,
+          {
+            code: 'payments.gateway_charge_unmatched',
+            severity: 'ERROR',
+            message:
+              'Telegram charged a customer in Stars for a digital order that was already closed. ' +
+              'Nothing was delivered; refund it by its charge id.',
+            dedupeKey: `payments.gateway_charge_unmatched:${current.providerChargeId}`,
+            context: {
+              provider: current.provider,
+              reason: 'DIGITAL_ORDER_CLOSED',
+              paymentId: current.paymentId,
+              orderId: order.id,
+              providerChargeId: current.providerChargeId,
+              botInstanceId: current.botInstanceId,
+            },
+          },
+          tx,
+        );
+        return 'LATE';
+      }
       const now = this.deps.clock.now();
       // The eligibility counters describe completed purchases *before* this one.
       // Keep that check on the locked transaction, before moving the payment.
@@ -577,6 +833,7 @@ export class DigitalStarsLifecycle {
       if (!(await this.deps.invoices.recordOutcome(scope, current.paymentId, 'SETTLED', now, tx))) {
         throw new Error('Locked digital invoice outcome was already written.');
       }
+      if (payment.state === 'UNKNOWN') await this.reviewSettled(scope, current, tx);
       const actor = systemJobActor('gateway-payments', this.deps.ids.uuid() as CorrelationId);
       await this.deps.audit.record(
         scope,
@@ -585,7 +842,7 @@ export class DigitalStarsLifecycle {
           action: 'digital_order.settle',
           entityType: 'Order',
           entityId: order.id,
-          before: { orderState: 'AWAITING_PAYMENT', paymentState: 'PENDING' },
+          before: { orderState: 'AWAITING_PAYMENT', paymentState: payment.state },
           after: {
             orderState: 'PAID',
             paymentState: 'CONFIRMED',

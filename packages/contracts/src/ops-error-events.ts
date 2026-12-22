@@ -306,6 +306,9 @@ export const DIGITAL_REFUND_REVIEW_REQUIRED_CODE = 'digital_refund.review_requir
 export const DIGITAL_REFUND_REVIEW_RESOLVED_CODE = 'digital_refund.review_resolved';
 
 export const PROVISIONING_STALLED_CODE = 'provisioning.stalled';
+
+export const LUCKY_WHEEL_ATTENTION_CODE = 'lucky_wheel.award_needs_attention';
+export const LUCKY_WHEEL_SETTLED_CODE = 'lucky_wheel.award_settled';
 /** One usage-read condition per service, recovered by a fresh successful usage read. */
 export const USAGE_SYNC_FAILED_CODE = 'provisioning.usage_sync_failed';
 export const USAGE_SYNC_RESTORED_CODE = 'provisioning.usage_sync_restored';
@@ -523,6 +526,10 @@ export const OPS_ERROR_EVENTS: readonly OpsErrorEventDefinition[] = [
   // R12 F1 item 6: Telegram refunded a Stars charge outside Nexa; the operator follows it up.
   failure('payments.gateway_charge_refunded', 'PAYMENTS', 'PER_SUBJECT'),
   failure('payments.gateway_receipt_unknown', 'PAYMENTS', 'PER_SUBJECT'),
+  // F-04: a won reward the wheel could not deliver by itself, open until it is delivered or an
+  // operator ends its follow-up.
+  failure(LUCKY_WHEEL_ATTENTION_CODE, 'DELIVERY', 'CONDITION'),
+  recovery(LUCKY_WHEEL_SETTLED_CODE, 'DELIVERY', LUCKY_WHEEL_ATTENTION_CODE),
   failure('payments.gateway_card_change_unknown', 'PAYMENTS', 'PER_SUBJECT'),
   // Round 6: a customer's cancel or refund request whose answer was lost.
   failure('payments.gateway_request_unknown', 'PAYMENTS', 'PER_SUBJECT'),

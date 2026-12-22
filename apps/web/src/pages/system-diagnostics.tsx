@@ -96,6 +96,7 @@ export const OUTBOX_EVENT_LABELS: Readonly<Record<EventType, WebKey>> = {
   DigitalOrderConfirmed: 'web.outbox_event_digital_order_confirmed',
   DigitalWarrantyClaimSubmitted: 'web.outbox_event_digital_warranty_claim_submitted',
   DigitalOrderCancelled: 'web.outbox_event_digital_order_cancelled',
+  DigitalOrderExpired: 'web.outbox_event_digital_order_expired',
   DigitalOrderSettled: 'web.outbox_event_digital_order_settled',
   OrderSettled: 'web.outbox_event_order_settled',
   OrderCancelled: 'web.outbox_event_order_cancelled',

@@ -98,6 +98,9 @@ export const OPERATIONAL_EVENT_MESSAGES_FA: Readonly<Record<string, string>> = {
   'panel.probe.ok': 'آزمایش اتصال پنل‌ها دوباره پذیرفته می‌شود.',
   'provisioning.delivered':
     'سرویس روی پنل ساخته شد یا پس از نتیجهٔ نامعلوم روی پنل پیدا و پذیرفته شد.',
+  'lucky_wheel.award_needs_attention':
+    'مشتری جایزه‌ای برده است که خودکار تحویل داده نشد. آن را در صفحهٔ گردونه شانس، بخش «جوایز نیازمند پیگیری» بررسی کنید.',
+  'lucky_wheel.award_settled': 'جایزه تحویل شد یا یک مدیر پیگیری آن را بست.',
   'provisioning.stalled':
     'ساخت یا تغییر سرویس پرداخت‌شده روی پنل انجام نشد یا نتیجهٔ آن معلوم نیست.',
   'provisioning.usage_sync_failed':

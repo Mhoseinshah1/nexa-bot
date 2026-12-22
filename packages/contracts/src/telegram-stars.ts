@@ -54,3 +54,14 @@ export function telegramStarsFor(payableMinor: bigint, rateMinor: bigint): bigin
   if (payableMinor <= 0n || rateMinor <= 0n) return null;
   return (payableMinor + rateMinor - 1n) / rateMinor;
 }
+
+/**
+ * How far ahead of this host's clock Telegram may date a charge and still be believed (F-01).
+ *
+ * `message.date` is whole seconds on TELEGRAM's clock. A host a second or two behind it reads an
+ * ordinary charge as dated in its own future; dropping that date sent a paid order to a refund
+ * instead of to its customer. Thirty seconds covers a host whose time synchronisation is working.
+ * Past it the date is evidence of nothing, so it is not recorded, and the paid order takes the
+ * refund path as an order with no charge time always has.
+ */
+export const TELEGRAM_CHARGE_CLOCK_SKEW_MS = 30_000;

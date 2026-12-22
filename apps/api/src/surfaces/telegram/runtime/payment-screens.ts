@@ -906,6 +906,31 @@ export function tetrapayRefusalScreen(
 }
 
 /**
+ * What the exact rial amount of a TonPays V2 invoice is made of, all of it in rials so the lines
+ * add up: the purchase, Nexa's own fee, and what TonPays put on top (its payer fee and the few
+ * rials that make the amount unique). Nothing when there is nothing on top, or when the parts do
+ * not add up to what the invoice asks for: a total alone is better than a sum that is wrong.
+ */
+function tonPaysV2Breakdown(
+  payment: Pick<PaymentRecord, 'amount' | 'customerFee'>,
+  invoice: Pick<GatewayInvoiceRecord, 'sentAmount'>,
+  total: bigint,
+): NonNullable<PendingReply['values']> {
+  const rials = ({ amountMinor, currency }: Money): bigint | null =>
+    currency === 'IRR' ? amountMinor : currency === 'IRT' ? amountMinor * 10n : null;
+  const principal = rials(payment.amount);
+  const fee = payment.customerFee === null ? 0n : rials(payment.customerFee.fee);
+  if (principal === null || fee === null || principal + fee !== invoice.sentAmount) return {};
+  const provider = total - invoice.sentAmount;
+  if (provider < 0n || provider + fee === 0n) return {};
+  return {
+    principal: money(principal, 'IRR'),
+    ...(fee === 0n ? {} : { fee: money(fee, 'IRR') }),
+    ...(provider === 0n ? {} : { providerFee: money(provider, 'IRR') }),
+  };
+}
+
+/**
  * The screen for a Rialit create refusal the customer can act on, or null for any other code.
  * Pure: the code is what the attempt recorded — `rialit.AMOUNT_OUT_OF_RANGE:<min>:<max>` (the
  * payable outside Rialit's range, refused before any call) or a misconfiguration (both Nexa and
@@ -1254,7 +1279,10 @@ export function gatewayAttemptScreen(
     const links: CustomerButton[] = [];
     if (invoice.webInvoiceUrl !== null)
       links.push({
-        ...inlineLabel('payment.gateway_pay'),
+        // Beside the bot's link, «online payment» says nothing: each button names its place.
+        ...inlineLabel(
+          invoice.invoiceUrl === null ? 'payment.gateway_pay' : 'payment.tonpays_web_open',
+        ),
         url: invoice.webInvoiceUrl,
         paymentMethod: invoice.provider,
       });
@@ -1272,7 +1300,13 @@ export function gatewayAttemptScreen(
     }
     return {
       ...screen('bot.payment.gateway_invoice', [...links, check], 'INVOICE'),
-      values: { total: money(exact, 'IRR'), expiresAt: payment.expiresAt, reference },
+      values: {
+        total: money(exact, 'IRR'),
+        expiresAt: payment.expiresAt,
+        reference,
+        ...(links.length > 1 ? { ways: links.length } : {}),
+        ...(exact === invoice.finalAmount ? tonPaysV2Breakdown(payment, invoice, exact) : {}),
+      },
     };
   }
   if (gatewayInvoiceHasCardTransfer(invoice) && invoice.creationState === 'CREATED') {

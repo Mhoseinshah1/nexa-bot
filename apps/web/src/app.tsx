@@ -1077,6 +1077,8 @@ export function resolve(
           denied={!may('settings.view')}
           mayEdit={may('settings.edit')}
           mayViewProducts={may('catalog.view')}
+          mayViewAttention={may('services.view')}
+          mayActAttention={may('services.grant')}
         />
       ),
       crumbs: [{ label: t('web.lucky_wheel_title') }],

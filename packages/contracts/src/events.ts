@@ -154,6 +154,7 @@ export const EVENT_TYPES = [
   'DigitalOrderConfirmed',
   'DigitalWarrantyClaimSubmitted',
   'DigitalOrderCancelled',
+  'DigitalOrderExpired',
   'DigitalOrderSettled',
   'OrderSettled',
   'OrderCancelled',
@@ -534,6 +535,8 @@ export const EVENT_PAYLOAD_SCHEMAS = {
   DigitalOrderConfirmed: z.object({ orderId: z.string() }),
   DigitalWarrantyClaimSubmitted: z.strictObject({ claimId: z.uuid() }),
   DigitalOrderCancelled: z.object({ orderId: z.string() }),
+  /** The payment window closed and Telegram was never allowed to charge. */
+  DigitalOrderExpired: z.object({ orderId: z.string() }),
   DigitalOrderSettled: z.object({
     orderId: z.string(),
     paymentId: z.string(),

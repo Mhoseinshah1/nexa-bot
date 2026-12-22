@@ -18,6 +18,10 @@ export interface DigitalRefundCharge {
   readonly telegramUserId: string;
   readonly botInstanceId: string;
   readonly chargeId: string;
+  /**
+   * Telegram's time of the charge or, when none was recorded, an instant certainly before it.
+   * Only ever the start of the history a reconciliation reads, so an earlier one is safe.
+   */
   readonly chargeAt: Date;
   readonly amountMinor: bigint;
   readonly currency: typeof TELEGRAM_STARS_CURRENCY;

@@ -1,9 +1,14 @@
 import {
+  LUCKY_WHEEL_ANIMATION_MS_DEFAULT,
+  LUCKY_WHEEL_ANIMATION_MS_MAX,
+  LUCKY_WHEEL_ANIMATION_MS_MIN,
   LUCKY_WHEEL_AUDIENCES,
   LUCKY_WHEEL_AWARD_STATUSES,
+  LUCKY_WHEEL_RESOLUTIONS,
   type LuckyWheelPlanSnapshot,
   type LuckyWheelPrize,
   type LuckyWheelPrizeKind,
+  type LuckyWheelResolution,
 } from '@nexa/contracts';
 import { sql } from 'drizzle-orm';
 import {
@@ -22,7 +27,7 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core';
 import { TENANT_POLICY, TENANT_POLICY_PREDICATE } from '../row-level-security.js';
-import { enumCheck, timestamptz } from './_shared.js';
+import { enumCheck, nullableEnumCheck, timestamptz } from './_shared.js';
 import { admins } from './identity.js';
 import { customers } from './customers.js';
 import { services } from './services.js';
@@ -61,9 +66,14 @@ export const luckyWheelConfigs = pgTable(
       .default('ADMINS_ONLY'),
     showPrizePreview: boolean('show_prize_preview').notNull().default(true),
     showPoints: boolean('show_points').notNull().default(true),
+    animationMs: integer('animation_ms').notNull().default(LUCKY_WHEEL_ANIMATION_MS_DEFAULT),
   },
   (table) => [
     tenantPolicy(),
+    check(
+      'lucky_wheel_configs_animation_check',
+      sql`${table.animationMs} = 0 OR ${table.animationMs} BETWEEN ${sql.raw(String(LUCKY_WHEEL_ANIMATION_MS_MIN))} AND ${sql.raw(String(LUCKY_WHEEL_ANIMATION_MS_MAX))}`,
+    ),
     check('lucky_wheel_configs_audience_check', enumCheck('audience', LUCKY_WHEEL_AUDIENCES)),
     check(
       'lucky_wheel_configs_publication_check',
@@ -92,6 +102,11 @@ export const luckyWheelAwards = pgTable(
     reason: text('reason'),
     createdAt: timestamptz('created_at').notNull(),
     checkedAt: timestamptz('checked_at').notNull(),
+    /** F-04: an operator's decision, once. The status the delivery left is kept beside it. */
+    resolution: text('resolution').$type<LuckyWheelResolution>(),
+    resolutionNote: text('resolution_note'),
+    resolvedAt: timestamptz('resolved_at'),
+    resolvedByAdminId: uuid('resolved_by_admin_id'),
   },
   (table) => [
     tenantPolicy(),
@@ -110,7 +125,25 @@ export const luckyWheelAwards = pgTable(
       table.checkedAt,
       table.id,
     ),
+    index('lucky_wheel_awards_attention_idx')
+      .on(table.tenantId, table.id)
+      .where(sql`status = 'NEEDS_ATTENTION' AND resolution IS NULL`),
     check('lucky_wheel_awards_status_check', enumCheck('status', LUCKY_WHEEL_AWARD_STATUSES)),
+    check(
+      'lucky_wheel_awards_resolution_check',
+      nullableEnumCheck('resolution', LUCKY_WHEEL_RESOLUTIONS),
+    ),
+    check(
+      'lucky_wheel_awards_resolved_check',
+      sql`(resolution IS NULL) = (resolved_at IS NULL)
+        AND (resolution IS NULL) = (resolved_by_admin_id IS NULL)
+        AND (resolution IS NULL) = (resolution_note IS NULL)`,
+    ),
+    foreignKey({
+      name: 'lucky_wheel_awards_resolver_fk',
+      columns: [table.tenantId, table.resolvedByAdminId],
+      foreignColumns: [admins.tenantId, admins.id],
+    }),
     foreignKey({
       name: 'lucky_wheel_awards_customer_fk',
       columns: [table.tenantId, table.customerId],

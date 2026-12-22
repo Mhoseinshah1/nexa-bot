@@ -88,10 +88,14 @@ describe('the production compose topology', () => {
     }
   });
 
-  it('limits the pilot memory override to the assistant role', () => {
+  it('puts each role’s own memory override before the figure botctl computes, and nowhere else', () => {
     expect(serviceBlock(compose, 'assistant')).toContain(
-      'mem_limit: ${NEXA_PILOT_ASSISTANT_MEMORY:-${NEXA_MEM_ASSISTANT:-327m}}',
+      'mem_limit: ${NEXA_PILOT_ASSISTANT_MEMORY:-${NEXA_OVERRIDE_MEM_ASSISTANT:-${NEXA_MEM_ASSISTANT:-327m}}}',
     );
+    expect(serviceBlock(compose, 'provisioner')).toContain(
+      'mem_limit: ${NEXA_OVERRIDE_MEM_PROVISIONER:-${NEXA_MEM_PROVISIONER:-327m}}',
+    );
+    expect(compose.match(/\$\{NEXA_OVERRIDE_MEM_/gu)).toHaveLength(2);
     expect(compose.match(/NEXA_PILOT_ASSISTANT_MEMORY/gu)).toHaveLength(1);
   });
 
@@ -452,8 +456,12 @@ describe('the production compose topology', () => {
     // Docker's limits: cpus is the backup CPU setting's share of ONE core, and its default
     // is that setting's default (70 -> 0.70); the memory limit, with no swap beyond it.
     expect(verify).toMatch(/^ {4}cpus: \$\{NEXA_BACKUP_VERIFY_CPUS:-0\.70\}$/m);
-    expect(verify).toMatch(/^ {4}mem_limit: \$\{NEXA_BACKUP_VERIFY_MEMORY:-512m\}$/m);
-    expect(verify).toMatch(/^ {4}memswap_limit: \$\{NEXA_BACKUP_VERIFY_MEMORY:-512m\}$/m);
+    expect(verify).toMatch(
+      /^ {4}mem_limit: \$\{NEXA_OVERRIDE_BACKUP_VERIFY_MEMORY:-\$\{NEXA_BACKUP_VERIFY_MEMORY:-512m\}\}$/m,
+    );
+    expect(verify).toMatch(
+      /^ {4}memswap_limit: \$\{NEXA_OVERRIDE_BACKUP_VERIFY_MEMORY:-\$\{NEXA_BACKUP_VERIFY_MEMORY:-512m\}\}$/m,
+    );
     // Ephemeral: the data directory lives inside its own volume and is removed before the
     // image's entrypoint initialises a fresh cluster, on every start.
     expect(verify).toMatch(/PGDATA: \/var\/lib\/postgresql\/verify\/pgdata/);

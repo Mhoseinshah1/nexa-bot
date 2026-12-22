@@ -3060,6 +3060,20 @@
       "when": 1797917051236,
       "tag": "0436_digital_orders_owner_permissions",
       "breakpoints": true
+    },
+    {
+      "idx": 437,
+      "version": "7",
+      "when": 1797929592875,
+      "tag": "0437_lucky_wheel_presentation",
+      "breakpoints": true
+    },
+    {
+      "idx": 438,
+      "version": "7",
+      "when": 1797929664056,
+      "tag": "0438_lucky_wheel_attention",
+      "breakpoints": true
     }
   ]
 }

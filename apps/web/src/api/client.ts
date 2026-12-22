@@ -607,6 +607,8 @@ import {
   type TetraPayPartialDecision,
   type TetraPaySandboxAttemptView,
   DIGITAL_PAYMENT_ROUTES,
+  closeUncertainDigitalPaymentResponseSchema,
+  type CloseUncertainDigitalPaymentRequest,
   digitalPaymentPageSchema,
   digitalReceiptPageSchema,
   digitalRouteListSchema,
@@ -6929,6 +6931,14 @@ export function fetchDigitalAdminOrders(cursor: string | null, filters: DigitalA
   return authedGet(DIGITAL_ADMIN_ORDER_ROUTES.list + query, digitalAdminOrderPageSchema);
 }
 
+export function closeUncertainDigitalPayment(input: CloseUncertainDigitalPaymentRequest) {
+  return post(
+    DIGITAL_PAYMENT_ROUTES.closeUncertain,
+    input,
+    closeUncertainDigitalPaymentResponseSchema,
+  );
+}
+
 export function fetchDigitalAdminOrder(id: string) {
   const path = DIGITAL_ADMIN_ORDER_ROUTES.detail.replace(':id', encodeURIComponent(id));
   return authedGet(path, digitalAdminOrderDetailSchema);
@@ -6977,8 +6987,12 @@ export function saveDigitalCatalog(command: DigitalCatalogCommand) {
 
 import {
   LUCKY_WHEEL_ROUTES,
+  luckyWheelAttentionPageSchema,
+  luckyWheelAttentionResultSchema,
   luckyWheelConfigSchema,
   type PublishLuckyWheelRequest,
+  type ResolveLuckyWheelAwardRequest,
+  type RetryLuckyWheelAwardRequest,
   type UpdateLuckyWheelRequest,
 } from '@nexa/contracts';
 
@@ -6988,6 +7002,19 @@ export function fetchLuckyWheel() {
 
 export function saveLuckyWheel(command: UpdateLuckyWheelRequest) {
   return put(LUCKY_WHEEL_ROUTES.config, command, luckyWheelConfigSchema);
+}
+
+export function fetchLuckyWheelAttention(cursor?: string) {
+  const query = cursor === undefined ? '' : `?cursor=${encodeURIComponent(cursor)}`;
+  return authedGet(`${LUCKY_WHEEL_ROUTES.attention}${query}`, luckyWheelAttentionPageSchema);
+}
+
+export function retryLuckyWheelAward(command: RetryLuckyWheelAwardRequest) {
+  return post(LUCKY_WHEEL_ROUTES.attentionRetry, command, luckyWheelAttentionResultSchema);
+}
+
+export function resolveLuckyWheelAward(command: ResolveLuckyWheelAwardRequest) {
+  return post(LUCKY_WHEEL_ROUTES.attentionResolve, command, luckyWheelAttentionResultSchema);
 }
 
 export function publishLuckyWheel(command: PublishLuckyWheelRequest) {

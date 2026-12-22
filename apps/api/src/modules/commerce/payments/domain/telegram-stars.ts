@@ -1,4 +1,8 @@
-import { TELEGRAM_STARS_CURRENCY, TELEGRAM_STARS_PRE_CHECKOUT_MARGIN_MS } from '@nexa/contracts';
+import {
+  TELEGRAM_CHARGE_CLOCK_SKEW_MS,
+  TELEGRAM_STARS_CURRENCY,
+  TELEGRAM_STARS_PRE_CHECKOUT_MARGIN_MS,
+} from '@nexa/contracts';
 
 /**
  * R12 F1 item 6: the provider status a recorded Stars charge carries once Telegram reported it
@@ -90,4 +94,16 @@ export function starsPreCheckoutRefusal(facts: StarsCheckFacts): StarsPreCheckou
     return 'ORDER_CLOSED';
   }
   return null;
+}
+
+/**
+ * The charge time to record: Telegram's own, exactly as stated, unless it is dated further ahead
+ * of this host than `TELEGRAM_CHARGE_CLOCK_SKEW_MS` or was not stated at all.
+ *
+ * It is stored unclamped. Whether the charge was late is decided from this value alone, so the
+ * webhook and the worker that settles the same row later cannot disagree.
+ */
+export function starsChargeTime(stated: Date | undefined, receivedAt: Date): Date | null {
+  if (stated === undefined) return null;
+  return stated.getTime() <= receivedAt.getTime() + TELEGRAM_CHARGE_CLOCK_SKEW_MS ? stated : null;
 }

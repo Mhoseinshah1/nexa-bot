@@ -1,4 +1,8 @@
-import { TELEGRAM_STARS_CURRENCY, type TenantContext } from '@nexa/contracts';
+import {
+  TELEGRAM_CHARGE_CLOCK_SKEW_MS,
+  TELEGRAM_STARS_CURRENCY,
+  type TenantContext,
+} from '@nexa/contracts';
 import { and, asc, eq, exists, inArray, isNotNull, isNull, lte, or, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import {
@@ -206,6 +210,7 @@ export class DrizzleDigitalRefundAttemptStore implements DigitalRefundAttemptSto
         botInstanceId: dpOrderLines.botInstanceId,
         chargeId: gatewayInvoices.providerChargeId,
         chargeAt: gatewayInvoices.providerChargeAt,
+        paymentCreatedAt: payments.createdAt,
         stars: dpOrderLines.starsAmount,
       })
       .from(payments)
@@ -270,8 +275,7 @@ export class DrizzleDigitalRefundAttemptStore implements DigitalRefundAttemptSto
           eq(dpOrderLines.botInstanceId, bot.id),
         ),
       );
-    if (row === undefined || row.stars === null || !row.chargeId || row.chargeAt === null)
-      return null;
+    if (row === undefined || row.stars === null || !row.chargeId) return null;
     return {
       orderId: row.orderId,
       orderState: row.orderState,
@@ -286,7 +290,11 @@ export class DrizzleDigitalRefundAttemptStore implements DigitalRefundAttemptSto
         telegramUserId: row.telegramUserId,
         botInstanceId: row.botInstanceId,
         chargeId: row.chargeId,
-        chargeAt: row.chargeAt,
+        // F-01: a paid order whose charge carried no usable date is still owed its refund. The
+        // charge id identifies it; the date only bounds the history read, and nothing can have
+        // been charged before its payment existed.
+        chargeAt:
+          row.chargeAt ?? new Date(row.paymentCreatedAt.getTime() - TELEGRAM_CHARGE_CLOCK_SKEW_MS),
         amountMinor: row.stars,
         currency: TELEGRAM_STARS_CURRENCY,
       },

@@ -1183,6 +1183,125 @@ nexa_container_memory_limits() {
   _nexa_mem_share NEXA_MEM_CADDY "$mb" 3 128 512
 }
 
+# The operator's own memory limits, which win over the host-derived ones above.
+#
+#   NEXA_OVERRIDE_MEM_PROVISIONER       the provisioner
+#   NEXA_OVERRIDE_MEM_ASSISTANT         the assistant
+#   NEXA_OVERRIDE_BACKUP_VERIFY_MEMORY  the backup verification server
+#
+# Separate keys on purpose. NEXA_MEM_* and NEXA_BACKUP_VERIFY_MEMORY are GENERATED: install,
+# update and restart rewrite them from the host's RAM, so a value written there by hand is
+# lost at the next one (F-02: an accepted 512/512/1280 MiB became 313/313/979 on an 8 GB
+# host). Nothing in botctl ever writes an override key, so nothing can lose one.
+#
+# Each is honoured twice. compose.yml reads the override itself, so it applies even when the
+# update into this release ran the outgoing release's botctl; and the generated key is
+# recorded WITH the override's value, so a rollback to a compose file that does not know the
+# override keys still starts the container with the accepted limit.
+#
+# NEXA_PILOT_ASSISTANT_MEMORY keeps its place in front of the assistant's override: it
+# predates it and compose already honours it.
+NEXA_MEMORY_OVERRIDES="NEXA_MEM_PROVISIONER:NEXA_OVERRIDE_MEM_PROVISIONER:256
+NEXA_MEM_ASSISTANT:NEXA_OVERRIDE_MEM_ASSISTANT:256
+NEXA_BACKUP_VERIFY_MEMORY:NEXA_OVERRIDE_BACKUP_VERIFY_MEMORY:512"
+
+# A size as whole MB ("512m", "2g", either case), or exit 1. No bare number: Docker reads it
+# as BYTES, and a 512-byte container is never what "512" meant.
+nexa_memory_size_mb() {
+  local value="$1"
+  [[ $value =~ ^([1-9][0-9]{0,6})([mMgG])$ ]] || return 1
+  case "${BASH_REMATCH[2]}" in
+    [mM]) printf '%s\n' "${BASH_REMATCH[1]}" ;;
+    *) printf '%s\n' "$((BASH_REMATCH[1] * 1024))" ;;
+  esac
+}
+
+# Refuses an override that would not start, BEFORE a command changes anything. Docker compose
+# would refuse it too, but only halfway through an update.
+nexa_check_memory_overrides() {
+  local file="${NEXA_CONFIG_DIR}/deploy.env" entry key minimum value mb bad=0
+  while IFS= read -r entry; do
+    entry="${entry#*:}"
+    key="${entry%%:*}"
+    minimum="${entry##*:}"
+    value="$(nexa_env_value "$file" "$key" 2>/dev/null || true)"
+    [ -n "$value" ] || continue
+    if ! mb="$(nexa_memory_size_mb "$value")"; then
+      nexa_warn "${key}=${value} in deploy.env is not a memory size; write it as 512m or 1g, or remove the line."
+      bad=1
+    elif [ "$mb" -lt "$minimum" ]; then
+      nexa_warn "${key}=${value} in deploy.env is below the ${minimum}m this role needs to start."
+      bad=1
+    fi
+  done <<<"$NEXA_MEMORY_OVERRIDES"
+  [ "$bad" -eq 0 ]
+}
+
+# The KEY=VALUE lines on stdin, with every generated limit that has a usable override replaced
+# by it. An unusable one leaves the generated value: this runs in the middle of an update, and
+# `nexa_check_memory_overrides` has already refused it at the start of one.
+nexa_apply_memory_overrides() {
+  local file="${NEXA_CONFIG_DIR}/deploy.env" pair entry rest key override mb
+  while IFS= read -r pair; do
+    while IFS= read -r entry; do
+      key="${entry%%:*}"
+      [ "${pair%%=*}" = "$key" ] || continue
+      rest="${entry#*:}"
+      override="$(nexa_env_value "$file" "${rest%%:*}" 2>/dev/null || true)"
+      if [ -n "$override" ] && mb="$(nexa_memory_size_mb "$override")" && [ "$mb" -ge "${rest##*:}" ]; then
+        pair="${key}=${mb}m"
+      fi
+    done <<<"$NEXA_MEMORY_OVERRIDES"
+    printf '%s\n' "$pair"
+  done
+}
+
+# The effective limit of the three roles that take an override, and where it comes from.
+nexa_memory_override_report() {
+  local file="${NEXA_CONFIG_DIR}/deploy.env" entry key rest override value pilot origin service id running
+  printf '\nmemory limits with operator overrides (deploy.env; applied when the role is next recreated):\n'
+  while IFS= read -r entry; do
+    key="${entry%%:*}"
+    rest="${entry#*:}"
+    override="${rest%%:*}"
+    value="$(nexa_env_value "$file" "$override" 2>/dev/null || true)"
+    origin="override ${override}"
+    if [ -z "$value" ]; then
+      value="$(nexa_env_value "$file" "$key" 2>/dev/null || true)"
+      origin="generated from the host's memory"
+    fi
+    if [ -z "$value" ]; then
+      case "$key" in
+        NEXA_BACKUP_VERIFY_MEMORY) value=512m ;;
+        *) value=327m ;;
+      esac
+      origin='not recorded; compose default'
+    fi
+    if [ "$key" = NEXA_MEM_ASSISTANT ]; then
+      pilot="$(nexa_env_value "$file" NEXA_PILOT_ASSISTANT_MEMORY 2>/dev/null || true)"
+      if [ -n "$pilot" ]; then
+        value="$pilot"
+        origin='override NEXA_PILOT_ASSISTANT_MEMORY'
+      fi
+    fi
+    case "$key" in
+      NEXA_MEM_PROVISIONER) service=provisioner ;;
+      NEXA_MEM_ASSISTANT) service=assistant ;;
+      *) service=backup-verify ;;
+    esac
+    running=''
+    id="$(nexa_compose ps -q "$service" </dev/null 2>/dev/null || true)"
+    if [ -n "$id" ]; then
+      running="$(docker inspect "$id" --format '{{.HostConfig.Memory}}' </dev/null 2>/dev/null || true)"
+    fi
+    case "$running" in
+      '' | *[!0-9]*) running='not running' ;;
+      *) running="running with $((running / 1048576))m" ;;
+    esac
+    printf '  %-14s %-7s %s; %s\n' "$service" "$value" "$origin" "$running"
+  done <<<"$NEXA_MEMORY_OVERRIDES"
+}
+
 # Records NEXA_HOST_MEMORY_MB (only when deploy.env does not already declare one) and the
 # limits it gives. Never fatal: a host whose memory cannot be read and that declares none
 # keeps whatever deploy.env says, and compose's own defaults when it says nothing.
@@ -1205,6 +1324,7 @@ nexa_record_container_memory_limits() {
     nexa_warn "NEXA_HOST_MEMORY_MB=${mb} is not a size in MB; container memory limits stay as recorded."
     return 0
   fi
+  values="$(printf '%s\n' "$values" | nexa_apply_memory_overrides)"
   # shellcheck disable=SC2086 # one KEY=VALUE per word, none containing a space.
   nexa_set_deploy_values $values
   nexa_ok "container memory limits for ${mb} MB of RAM: $(printf '%s' "$values" | tr '\n' ' ')"
@@ -1383,7 +1503,7 @@ nexa_record_backup_verify_limits() {
   local percent mb values
   percent="$(nexa_backup_cpu_percent_setting 2>/dev/null || true)"
   mb="$(nexa_host_memory_mb 2>/dev/null || true)"
-  values="$(nexa_backup_verify_limits "$percent" "$mb")"
+  values="$(nexa_backup_verify_limits "$percent" "$mb" | nexa_apply_memory_overrides)"
   # shellcheck disable=SC2086 # one KEY=VALUE per word, none containing a space.
   nexa_set_deploy_values $values
   nexa_ok "backup verification capped: $(printf '%s' "$values" | tr '\n' ' ')"

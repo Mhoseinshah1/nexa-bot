@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   API_PREFIX,
   AUTH_ROUTES,
+  DIGITAL_PAYMENT_ROUTES,
   SESSION_COOKIE_NAME,
   digitalAdminOrderDetailSchema,
   digitalAdminOrderPageSchema,
@@ -280,5 +281,41 @@ describe('digital administration order reads', () => {
     } finally {
       await db.query('ROLLBACK');
     }
+  });
+
+  it('uses the digital reconciliation permission for the digital close command', async () => {
+    const makeRole = async (label: string, permissions: readonly string[]) => {
+      const id = randomUUID();
+      await db.query(
+        'INSERT INTO roles (id, tenant_id, key, name, is_system) VALUES ($1, $2, $3, $3, false)',
+        [id, tenantA.tenantId, label],
+      );
+      await db.query(
+        `INSERT INTO role_permissions (tenant_id, role_id, permission_key)
+         SELECT $1, $2, unnest($3::text[])`,
+        [tenantA.tenantId, id, permissions],
+      );
+      return login(label, label);
+    };
+    const digital = await makeRole('digitalreconciler', [
+      'digital.payments.view',
+      'digital.reconcile',
+    ]);
+    const vpn = await makeRole('vpnreconciler', ['digital.payments.view', 'payments.reconcile']);
+    const close = (cookie: string) =>
+      inject({
+        method: 'POST',
+        url: `${API_PREFIX}${DIGITAL_PAYMENT_ROUTES.closeUncertain}`,
+        headers: { cookie, origin },
+        payload: {
+          paymentId: randomUUID(),
+          idempotencyKey: randomUUID(),
+          note: 'Synthetic review decision',
+          confirm: 'NO_CHARGE_FOUND',
+        },
+      });
+    // Both requests refer to nonexistent attempts. Only the digital operator can reach that check.
+    expect((await close(digital)).statusCode).toBe(409);
+    expect((await close(vpn)).statusCode).toBe(403);
   });
 });

@@ -1,8 +1,21 @@
-import { and, count, eq } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  count,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  lte,
+  ne,
+  or,
+  type SQL,
+} from 'drizzle-orm';
 import { type PaymentId, type TenantContext } from '@nexa/contracts';
 import {
   customers,
   dpOrderLines,
+  gatewayInvoices,
   orders,
   payments,
 } from '../../../../infrastructure/persistence/schema.js';
@@ -95,6 +108,84 @@ export class DrizzleDigitalStarsRepository {
     return { payment, order, line: lines.length === 1 ? lines[0] : undefined, buyer };
   }
 
+  /**
+   * Attempts whose window closed and that Telegram was never allowed to charge: no pre-checkout
+   * was approved (`checkout_held_until` is written with the approval), nothing was recorded.
+   */
+  dueUnpaid(scope: TenantContext, now: Date, limit: number, tx: TransactionScope) {
+    return this.due(
+      scope,
+      and(isNull(payments.checkoutHeldUntil), lte(payments.expiresAt, now)),
+      payments.expiresAt,
+      limit,
+      tx,
+    );
+  }
+
+  /** Attempts NEXA let Telegram charge, whose hold ended before `heldBefore` with no charge seen. */
+  dueUncertain(scope: TenantContext, heldBefore: Date, limit: number, tx: TransactionScope) {
+    return this.due(
+      scope,
+      and(isNotNull(payments.checkoutHeldUntil), lte(payments.checkoutHeldUntil, heldBefore)),
+      payments.checkoutHeldUntil,
+      limit,
+      tx,
+    );
+  }
+
+  private async due(
+    scope: TenantContext,
+    lapsed: SQL | undefined,
+    order: typeof payments.expiresAt | typeof payments.checkoutHeldUntil,
+    limit: number,
+    tx: TransactionScope,
+  ): Promise<readonly { readonly provider: 'TELEGRAM_STARS'; readonly providerOrderId: string }[]> {
+    const tenantId = requireTenantId(scope);
+    const rows = await tx.tx
+      .select({ providerOrderId: gatewayInvoices.providerOrderId })
+      .from(payments)
+      .innerJoin(
+        gatewayInvoices,
+        and(
+          eq(gatewayInvoices.tenantId, payments.tenantId),
+          eq(gatewayInvoices.paymentId, payments.id),
+          eq(gatewayInvoices.provider, 'TELEGRAM_STARS'),
+        ),
+      )
+      .where(
+        and(
+          eq(payments.tenantId, tenantId),
+          eq(payments.businessDomain, 'DIGITAL'),
+          eq(payments.gatewayProvider, 'TELEGRAM_STARS'),
+          eq(payments.state, 'PENDING'),
+          isNull(gatewayInvoices.providerChargeId),
+          isNull(gatewayInvoices.outcome),
+          or(isNull(gatewayInvoices.providerPaid), ne(gatewayInvoices.providerPaid, true)),
+          lapsed,
+        ),
+      )
+      .orderBy(asc(order), asc(payments.id))
+      .limit(limit);
+    return rows.map((row) => ({ provider: 'TELEGRAM_STARS', ...row }));
+  }
+
+  /** `UNKNOWN`: Telegram may have charged. Only a recorded charge or an operator moves it on. */
+  async loseTrack(scope: TenantContext, paymentId: PaymentId, now: Date, tx: TransactionScope) {
+    const [row] = await tx.tx
+      .update(payments)
+      .set({ state: 'UNKNOWN', updatedAt: now })
+      .where(
+        and(
+          eq(payments.tenantId, requireTenantId(scope)),
+          eq(payments.id, paymentId),
+          eq(payments.businessDomain, 'DIGITAL'),
+          eq(payments.state, 'PENDING'),
+        ),
+      )
+      .returning({ id: payments.id });
+    if (row === undefined) throw new Error('Locked digital payment stopped being pending.');
+  }
+
   async previousPayments(scope: TenantContext, customerId: string, tx: TransactionScope) {
     const [row] = await tx.tx
       .select({ total: count() })
@@ -160,27 +251,41 @@ export class DrizzleDigitalStarsRepository {
     scope: TenantContext,
     paymentId: PaymentId,
     orderId: string,
-    state: 'CANCELLED' | 'FAILED',
+    state: 'CANCELLED' | 'FAILED' | 'EXPIRED',
     now: Date,
     tx: TransactionScope,
+    /** An operator closing an `UNKNOWN` attempt. Null: the attempt was still `PENDING`. */
+    decision: { readonly adminId: string; readonly note: string } | null = null,
   ) {
     const tenantId = requireTenantId(scope);
     const [payment] = await tx.tx
       .update(payments)
-      .set({ state, resolvedAt: now, updatedAt: now })
+      .set({
+        state,
+        resolvedAt: now,
+        updatedAt: now,
+        ...(decision === null
+          ? {}
+          : { resolvedByAdminId: decision.adminId, resolutionNote: decision.note }),
+      })
       .where(
         and(
           eq(payments.tenantId, tenantId),
           eq(payments.id, paymentId),
           eq(payments.orderId, orderId),
           eq(payments.businessDomain, 'DIGITAL'),
-          eq(payments.state, 'PENDING'),
+          eq(payments.state, decision === null ? 'PENDING' : 'UNKNOWN'),
         ),
       )
       .returning({ id: payments.id });
     const [order] = await tx.tx
       .update(orders)
-      .set({ state: 'CANCELLED', cancelledAt: now, updatedAt: now })
+      .set(
+        // `orders` has no `expired_at`; EXPIRED is the state alone, as for a VPN order.
+        state === 'EXPIRED'
+          ? { state, updatedAt: now }
+          : { state: 'CANCELLED', cancelledAt: now, updatedAt: now },
+      )
       .where(
         and(
           eq(orders.tenantId, tenantId),
@@ -218,7 +323,8 @@ export class DrizzleDigitalStarsRepository {
           eq(payments.orderId, orderId),
           eq(payments.businessDomain, 'DIGITAL'),
           eq(payments.gatewayProvider, 'TELEGRAM_STARS'),
-          eq(payments.state, 'PENDING'),
+          // F-03: a charge that arrives after the attempt was put up for review settles it.
+          inArray(payments.state, ['PENDING', 'UNKNOWN']),
         ),
       )
       .returning({ id: payments.id });

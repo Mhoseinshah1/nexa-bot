@@ -136,6 +136,7 @@ describe('digital admin orders', () => {
               channel: 'TELEGRAM_BOT',
             },
           ],
+          uncertainPaymentId: null,
         },
       },
     ]);
@@ -145,5 +146,46 @@ describe('digital admin orders', () => {
     expect(screen.queryByText(ORDER.id)).not.toBeInTheDocument();
     expect(screen.getByText(t('web.digital_payment_channel_bot'))).toBeInTheDocument();
     expect(screen.queryAllByRole('button')).toHaveLength(0);
+  });
+
+  it('closes an uncertain payment only with a note and the statement, and never offers a paid button', async () => {
+    const payment = '01900000-0000-7000-8000-0000000000aa';
+    const api = stubApi([
+      {
+        url: `${URL}/${ORDER.id}`,
+        body: {
+          businessDomain: 'DIGITAL',
+          order: { ...ORDER, state: 'AWAITING_PAYMENT', fulfillment: null, settledAt: null },
+          lines: [],
+          uncertainPaymentId: payment,
+        },
+      },
+      {
+        url: `${API_PREFIX}/virtual-services/payments/close-uncertain`,
+        method: 'POST',
+        body: { closed: true },
+      },
+    ]);
+    renderRoute(`${PATH}/${ORDER.id}`);
+    const button = await screen.findByRole('button', {
+      name: t('web.digital_order_uncertain_close'),
+    });
+    expect(screen.getAllByRole('button')).toEqual([button]);
+    expect(button).toBeDisabled();
+    fireEvent.change(screen.getByLabelText(t('web.digital_order_uncertain_note')), {
+      target: { value: 'looked at the bot, nothing there' },
+    });
+    expect(button).toBeDisabled();
+    fireEvent.click(screen.getByLabelText(t('web.digital_order_uncertain_checked')));
+    fireEvent.click(button);
+    expect(await screen.findByText(t('web.digital_order_uncertain_closed'))).toBeInTheDocument();
+    const sent = api.calls.filter((call) => call.method === 'POST');
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.body).toEqual({
+      paymentId: payment,
+      note: 'looked at the bot, nothing there',
+      confirm: 'NO_CHARGE_FOUND',
+      idempotencyKey: expect.any(String),
+    });
   });
 });

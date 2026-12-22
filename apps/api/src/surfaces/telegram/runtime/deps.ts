@@ -4,6 +4,8 @@ import type { LuckyWheelService } from '../../../modules/commerce/lucky-wheel/ap
 // Moved verbatim out of bot-runtime.ts, which still re-exports every name it exported.
 import type { ResellerWebAccessService } from '../../../modules/commerce/reseller-panel/application/reseller-web-access.service.js';
 import type {
+  TenantMediaMimeType,
+  TenantMediaPurpose,
   ActorContext,
   BotInstanceId,
   Clock,
@@ -621,7 +623,10 @@ export interface BotRuntimeDeps {
    * PR-4: the reseller web panel's way in («ورود به پنل وب»). Absent, the button is never
    * drawn and a tap answers that the panel is not available.
    */
-  readonly resellerWeb?: Pick<ResellerWebAccessService, 'offered' | 'issueLink'>;
+  readonly resellerWeb?: Pick<
+    ResellerWebAccessService,
+    'offered' | 'isActiveReseller' | 'issueLink'
+  >;
   /** PR-2: the reseller request. Absent, the main-menu button answers «not available». */
   readonly resellerRequests?: ResellerRequestService;
   /** WP-A7: the customer's support tickets. Absent, the desk is not offered. */
@@ -784,8 +789,8 @@ export interface ReferralGiftSource {
 export interface TenantMediaSource {
   bytesFor(
     scope: TenantContext,
-    purpose: 'REFERRAL_BANNER',
-  ): Promise<{ readonly bytes: Uint8Array; readonly mimeType: 'image/png' | 'image/jpeg' } | null>;
+    purpose: TenantMediaPurpose,
+  ): Promise<{ readonly bytes: Uint8Array; readonly mimeType: TenantMediaMimeType } | null>;
 }
 
 /**

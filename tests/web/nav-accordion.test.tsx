@@ -143,7 +143,14 @@ const BEFORE: readonly [
     'support_knowledge.view',
     false,
   ],
-  ['lucky-wheel', '/lucky-wheel', 'web.nav_lucky_wheel', 'gift', 'settings.view', false],
+  [
+    'lucky-wheel',
+    '/lucky-wheel',
+    'web.nav_lucky_wheel',
+    'gift',
+    ['settings.view', 'services.view'],
+    false,
+  ],
   [
     'ops-group',
     '/ops-group',
@@ -640,6 +647,11 @@ describe('permissions in the accordion', () => {
       LABELS['web.navgroup_infra'],
       LABELS['web.navgroup_system'],
     ]);
+  });
+
+  it('shows the wheel attention destination to a service operator', () => {
+    sidebar('/lucky-wheel', ['services.view'], []);
+    expect(drawnHrefs()).toContain('/lucky-wheel');
   });
 
   it('keeps the reports entry owner-only', () => {

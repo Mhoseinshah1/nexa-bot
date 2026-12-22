@@ -59,6 +59,8 @@ const EXPECTED: Readonly<Record<string, OpsLogTopicCategory>> = {
   'fx.stale_quote_used': 'PAYMENTS',
   'order.refunded_undeliverable': 'PAYMENTS',
   'provisioning.stalled': 'SERVICES',
+  'lucky_wheel.award_needs_attention': 'SERVICES',
+  'lucky_wheel.award_settled': 'SERVICES',
   'provisioning.delivered': 'SERVICES',
   'provisioning.usage_sync_failed': 'SERVICES',
   'provisioning.usage_sync_restored': 'SERVICES',

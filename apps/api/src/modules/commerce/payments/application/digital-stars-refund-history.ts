@@ -1,3 +1,4 @@
+import { TELEGRAM_CHARGE_CLOCK_SKEW_MS } from '@nexa/contracts';
 import type { DigitalRefundAttempt, DigitalRefundObservation } from './digital-refund-attempt.js';
 
 export interface DigitalStarsHistoryEntry {
@@ -39,7 +40,9 @@ export async function readDigitalStarsRefundHistory(
 ): Promise<Extract<DigitalRefundObservation, { kind: 'OUTGOING_TRANSACTION' }> | null> {
   const { charge } = attempt;
   const from = Math.floor(charge.chargeAt.getTime() / 1000);
-  const to = Math.floor(readAt.getTime() / 1000);
+  // F-01: a host behind Telegram reads the newest entry as dated in its future. Refusing it would
+  // leave a busy bot's refund unverifiable for as long as the clocks disagree.
+  const to = Math.floor((readAt.getTime() + TELEGRAM_CHARGE_CLOCK_SKEW_MS) / 1000);
   if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || from <= 0 || from > to) {
     return null;
   }

@@ -29,12 +29,17 @@ export interface DigitalAdminOrdersRepository {
     scope: TenantContext,
     id: string,
     tx: TransactionScope,
-  ): Promise<DigitalAdminOrderDetail | null>;
+  ): Promise<Omit<DigitalAdminOrderDetail, 'uncertainPaymentId'> | null>;
+  uncertainPayment(
+    scope: TenantContext,
+    orderId: string,
+    tx: TransactionScope,
+  ): Promise<string | null>;
 }
 
 export class DigitalAdminOrdersService {
   constructor(
-    private readonly guard: Pick<PermissionGuard, 'check'>,
+    private readonly guard: Pick<PermissionGuard, 'check' | 'has'>,
     private readonly uow: Pick<UnitOfWork<TransactionScope>, 'runSnapshot'>,
     private readonly repository: DigitalAdminOrdersRepository,
   ) {}
@@ -56,10 +61,25 @@ export class DigitalAdminOrdersService {
     return { items: page, next: items.length > limit ? (page.at(-1) ?? null) : null };
   }
 
-  async detail(scope: TenantContext, actor: ActorContext, input: unknown) {
+  async detail(
+    scope: TenantContext,
+    actor: ActorContext,
+    input: unknown,
+  ): Promise<DigitalAdminOrderDetail> {
     await this.guard.check(scope, actor, 'digital.orders.view');
     const id = digitalAdminOrderIdSchema.parse(input);
-    const result = await this.uow.runSnapshot(scope, (tx) => this.repository.detail(scope, id, tx));
+    // Offered only to somebody the close command would accept.
+    const maySettle = await this.guard.has(scope, actor, 'digital.reconcile');
+    const result = await this.uow.runSnapshot(scope, async (tx) => {
+      const found = await this.repository.detail(scope, id, tx);
+      if (found === null) return null;
+      return {
+        ...found,
+        uncertainPaymentId: maySettle
+          ? await this.repository.uncertainPayment(scope, id, tx)
+          : null,
+      };
+    });
     if (result === null)
       throw errors.notFound(COMMERCE_ERROR_CODES.ORDER_NOT_FOUND, 'Unknown order.');
     return result;
