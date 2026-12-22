@@ -422,6 +422,7 @@ describe('paid digital fulfillment', () => {
       }),
     );
     expect((await historyOf()).rows).toEqual(original);
+    await finishConfirmedTenantReplace(requestId);
   });
 
   async function confirmedTenantReplace(scope: TenantContext) {
@@ -437,6 +438,15 @@ describe('paid digital fulfillment', () => {
         'APPLY', ${'a'.repeat(64)}, ${installationAdmin}, now(), now(), now())`);
     });
     return requestId;
+  }
+
+  async function finishConfirmedTenantReplace(requestId: string) {
+    const finished = await owner.db.execute(sql`
+      UPDATE tenant_restores
+      SET state = 'SUCCEEDED', stage = 'DONE', finished_at = now(), updated_at = now()
+      WHERE id = ${requestId} AND tenant_id = ${primary} AND state = 'APPLYING'
+    `);
+    expect(finished.rowCount).toBe(1);
   }
 
   it('PR 10 holds an expired hybrid execution for separate reconciliation and preserves its stock', async () => {
@@ -591,6 +601,7 @@ describe('paid digital fulfillment', () => {
       }),
     );
     expect((await saved()).rows).toEqual(original);
+    await finishConfirmedTenantReplace(requestId);
   });
 
   async function revealItem(

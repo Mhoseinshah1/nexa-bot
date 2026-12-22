@@ -1,7 +1,6 @@
 import {
   COMMERCE_ERROR_CODES,
   MINIAPP_ERROR_CODES,
-  PLATFORM_ERROR_CODES,
   errors,
   type ActorContext,
   type IdGenerator,
