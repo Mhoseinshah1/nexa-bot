@@ -28,7 +28,7 @@ const actor = {
   label: 'synthetic',
   surface: 'WEB',
   correlationId: 'vpn-preview-test',
-} as ActorContext;
+} as unknown as ActorContext;
 const input = customerVpnAttachmentPreviewRequestSchema.parse({
   productId: product,
   panelId: panel,
@@ -81,7 +81,7 @@ describe('existing VPN attachment preview', () => {
       ServiceRefreshDeps,
       'panels' | 'credentials' | 'adapters' | 'implementedProviderTypes' | 'clock'
     >;
-    const refresh = new ServiceRefreshService(deps as ServiceRefreshDeps);
+    const refresh = new ServiceRefreshService(deps as unknown as ServiceRefreshDeps);
     await expect(refresh.readExistingPanelAccount(scope, panel, 'synthetic01')).resolves.toEqual({
       outcome: 'UNAVAILABLE',
     });
