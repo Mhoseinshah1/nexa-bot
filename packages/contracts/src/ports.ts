@@ -408,6 +408,12 @@ export const MANAGEMENT_ADMIN_EVENT_CODES = [
   'admin.role_created',
   'admin.role_updated',
   'admin.role_deleted',
+  /*
+   * W16. One administrator's own exceptions to their roles. Apart from `admin.roles_changed`,
+   * because the roles did not change: an investigator who read that would look in the wrong
+   * place for why somebody could suddenly do something.
+   */
+  'admin.permissions_changed',
 ] as const;
 export type ManagementAdminEventCode = (typeof MANAGEMENT_ADMIN_EVENT_CODES)[number];
 

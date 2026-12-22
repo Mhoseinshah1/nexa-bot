@@ -133,6 +133,29 @@ export const effectivePermissionsResponseSchema = z.object({
 });
 export type EffectivePermissionsResponse = z.infer<typeof effectivePermissionsResponseSchema>;
 
+/**
+ * W16: one administrator's exceptions to their roles, one permission at a time.
+ *
+ * A permission has at most one override after a `set`: naming GRANT removes a DENY and the
+ * other way round, so what is stored is what was meant. `expiresAt` null means until removed;
+ * an expired one stops applying by itself (`resolveEffectivePermissions`). A CRITICAL
+ * permission needs `confirmation`: the target's username, typed.
+ */
+const overrideCommon = {
+  permissionKey: z.string().min(1).max(100),
+  reason: adminChangeReasonSchema,
+  confirmation: z.string().max(64).optional(),
+  idempotencyKey: z.string().min(8).max(255),
+};
+export const setPermissionOverrideRequestSchema = z.object({
+  ...overrideCommon,
+  effect: z.enum(['GRANT', 'DENY']),
+  expiresAt: z.iso.datetime().nullable(),
+});
+export type SetPermissionOverrideRequest = z.infer<typeof setPermissionOverrideRequestSchema>;
+export const removePermissionOverrideRequestSchema = z.object(overrideCommon);
+export type RemovePermissionOverrideRequest = z.infer<typeof removePermissionOverrideRequestSchema>;
+
 /** The CRITICAL keys a change from `before` to `after` adds or removes, sorted. */
 export function criticalPermissionChanges(
   before: readonly string[],
@@ -199,4 +222,8 @@ export const RBAC_ROUTES = {
   role: (key: string) => `/rbac/roles/${encodeURIComponent(key)}`,
   deleteRole: (key: string) => `/rbac/roles/${encodeURIComponent(key)}/delete`,
   effective: (adminId: string) => `/admins/${encodeURIComponent(adminId)}/effective-permissions`,
+  // W16: both answer with the administrator's effective permissions, as `effective` does.
+  setOverride: (adminId: string) => `/admins/${encodeURIComponent(adminId)}/permission-overrides`,
+  removeOverride: (adminId: string) =>
+    `/admins/${encodeURIComponent(adminId)}/permission-overrides/remove`,
 } as const;
