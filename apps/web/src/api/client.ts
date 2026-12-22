@@ -607,6 +607,8 @@ import {
   type TetraPayPartialDecision,
   type TetraPaySandboxAttemptView,
   DIGITAL_PAYMENT_ROUTES,
+  closeUncertainDigitalPaymentResponseSchema,
+  type CloseUncertainDigitalPaymentRequest,
   digitalPaymentPageSchema,
   digitalReceiptPageSchema,
   digitalRouteListSchema,
@@ -6927,6 +6929,14 @@ export function fetchDigitalAdminOrders(cursor: string | null, filters: DigitalA
   if (cursor !== null) params.set('cursor', cursor);
   const query = params.size === 0 ? '' : `?${params.toString()}`;
   return authedGet(DIGITAL_ADMIN_ORDER_ROUTES.list + query, digitalAdminOrderPageSchema);
+}
+
+export function closeUncertainDigitalPayment(input: CloseUncertainDigitalPaymentRequest) {
+  return post(
+    DIGITAL_PAYMENT_ROUTES.closeUncertain,
+    input,
+    closeUncertainDigitalPaymentResponseSchema,
+  );
 }
 
 export function fetchDigitalAdminOrder(id: string) {

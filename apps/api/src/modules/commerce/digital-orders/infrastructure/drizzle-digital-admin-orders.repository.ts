@@ -10,6 +10,7 @@ import { dpOrderLines as lines } from '../../../../infrastructure/persistence/sc
 import { escapeLike } from '../../../../infrastructure/persistence/list-search.js';
 import { customers } from '../../../../infrastructure/persistence/schema/customers.js';
 import { orders } from '../../../../infrastructure/persistence/schema/orders.js';
+import { payments } from '../../../../infrastructure/persistence/schema/payments.js';
 import {
   requireTenantId,
   type TransactionScope,
@@ -123,5 +124,23 @@ export class DrizzleDigitalAdminOrdersRepository implements DigitalAdminOrdersRe
       .where(and(eq(lines.tenantId, requireTenantId(scope)), eq(lines.orderId, order.id)))
       .orderBy(asc(lines.id));
     return { businessDomain: 'DIGITAL' as const, order: wireRow(order), lines: orderLines };
+  }
+
+  async uncertainPayment(scope: TenantContext, orderId: string, tx: TransactionScope) {
+    const [payment] = await tx.tx
+      .select({ id: payments.id })
+      .from(payments)
+      .where(
+        and(
+          eq(payments.tenantId, requireTenantId(scope)),
+          eq(payments.orderId, orderId),
+          eq(payments.businessDomain, 'DIGITAL'),
+          eq(payments.gatewayProvider, 'TELEGRAM_STARS'),
+          eq(payments.state, 'UNKNOWN'),
+        ),
+      )
+      .orderBy(desc(payments.createdAt))
+      .limit(1);
+    return payment?.id ?? null;
   }
 }

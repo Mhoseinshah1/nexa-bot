@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ORDER_STATES,
   digitalAdminOrderFiltersSchema,
@@ -7,15 +7,21 @@ import {
   type DigitalAdminOrderRow,
   type SalesChannel,
 } from '@nexa/contracts';
-import { fetchDigitalAdminOrder, fetchDigitalAdminOrders } from '../api/client';
+import {
+  closeUncertainDigitalPayment,
+  fetchDigitalAdminOrder,
+  fetchDigitalAdminOrders,
+} from '../api/client';
 import { formatTimestamp } from '../format';
 import { t, type WebKey } from '../i18n/web.fa';
+import { useSubmissionKey } from '../submission-key';
 import { DateField } from '../ui/date-field';
 import {
   Banner,
   Button,
   Card,
   Empty,
+  ErrorRef,
   Field,
   Input,
   Num,
@@ -26,6 +32,7 @@ import {
 } from '../ui/kit';
 import { CodeText, RecordLink } from '../ui/record-ref';
 import { STATE_LABELS } from './orders';
+import { messageFor } from './settings';
 
 export const DIGITAL_ADMIN_ORDERS_PATH = '/virtual-services/orders';
 const CHANNEL_LABELS: Record<SalesChannel, WebKey> = {
@@ -259,6 +266,7 @@ export function DigitalAdminOrderDetailPage({ denied, id }: { denied: boolean; i
                 )}
               </dl>
             </Card>
+            <UncertainPayment key={id} orderId={id} paymentId={data.uncertainPaymentId} />
             <Card title={t('web.digital_order_lines')}>
               {data.lines.length === 0 ? (
                 <Empty title={t('web.digital_order_no_lines')} />
@@ -291,5 +299,78 @@ export function DigitalAdminOrderDetailPage({ denied, id }: { denied: boolean; i
         )}
       </StateSwitch>
     </>
+  );
+}
+
+/**
+ * F-03: a Stars payment Telegram was allowed to take and never reported. The operator says what
+ * they looked at and that no charge was there; the server closes the order and frees its stock.
+ * Nothing here can mark it paid.
+ */
+function UncertainPayment({ orderId, paymentId }: { orderId: string; paymentId: string | null }) {
+  const [note, setNote] = useState('');
+  const [checked, setChecked] = useState(false);
+  const submission = useSubmissionKey();
+  const client = useQueryClient();
+  const refresh = () => {
+    void client.invalidateQueries({ queryKey: ['digital-admin-order', orderId] });
+    void client.invalidateQueries({ queryKey: ['digital-admin-orders'] });
+  };
+  const close = useMutation({
+    mutationFn: closeUncertainDigitalPayment,
+    onSuccess: () => {
+      submission.settle();
+      refresh();
+    },
+    onError: (error) => submission.settleOn(error, { onConflict: refresh }),
+  });
+  if (close.isSuccess) {
+    return (
+      <Banner tone="ok" role="status">
+        {t('web.digital_order_uncertain_closed')}
+      </Banner>
+    );
+  }
+  if (paymentId === null) return null;
+  const command = { paymentId, note: note.trim(), confirm: 'NO_CHARGE_FOUND' as const };
+  const ready = checked && command.note.length >= 3 && !close.isPending;
+  return (
+    <Card title={t('web.digital_order_uncertain')}>
+      <Banner tone="warn">{t('web.digital_order_uncertain_help')}</Banner>
+      <form
+        className="form-grid"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (ready) close.mutate({ ...command, idempotencyKey: submission.current(command) });
+        }}
+      >
+        <Field label={t('web.digital_order_uncertain_note')} htmlFor="digital-uncertain-note">
+          <Input
+            id="digital-uncertain-note"
+            value={note}
+            maxLength={500}
+            disabled={close.isPending}
+            onChange={(event) => setNote(event.target.value)}
+          />
+        </Field>
+        <label className="row">
+          <input
+            type="checkbox"
+            checked={checked}
+            disabled={close.isPending}
+            onChange={(event) => setChecked(event.target.checked)}
+          />
+          {t('web.digital_order_uncertain_checked')}
+        </label>
+        <Button type="submit" variant="danger" disabled={!ready}>
+          {t('web.digital_order_uncertain_close')}
+        </Button>
+      </form>
+      {close.isError ? (
+        <Banner tone="danger">
+          {messageFor(close.error)} <ErrorRef error={close.error} />
+        </Banner>
+      ) : null}
+    </Card>
   );
 }

@@ -138,9 +138,19 @@ describe('the end of an unpaid digital Stars order', () => {
     const close = (body: object = request, actor = owner.ownerActor, scope = owner.scope) =>
       container.digitalCheckoutReview.close(scope, actor, body);
 
+    // What the order's page offers: nothing before the review, then this payment, then nothing.
+    const offered = async (scope = owner.scope, actor = owner.ownerActor) =>
+      (await container.digitalAdminOrders.detail(scope, actor, checkout.confirmed.orderId))
+        .uncertainPaymentId;
+
     // Not under review yet; not without the statement; not from another tenant.
+    expect(await offered()).toBeNull();
     await expect(close()).rejects.toMatchObject({ kind: 'CONFLICT' });
     await at(DIGITAL_CHECKOUT_REVIEW_AFTER_MS + 3 * MINUTE, () => sweep(checkout));
+    expect(await offered()).toBe(checkout.confirmed.paymentId);
+    await expect(
+      offered(world.tenants.HOSTED_2.scope, world.tenants.HOSTED_2.ownerActor),
+    ).rejects.toMatchObject({ kind: 'NOT_FOUND' });
     await expect(close({ ...request, confirm: true })).rejects.toThrow();
     const other = world.tenants.HOSTED_2;
     await expect(close(request, other.ownerActor, other.scope)).rejects.toMatchObject({
@@ -152,6 +162,7 @@ describe('the end of an unpaid digital Stars order', () => {
 
     const [first, second] = await Promise.all([close(), close()]);
     expect([first, second]).toEqual([{ closed: true }, { closed: true }]);
+    expect(await offered()).toBeNull();
     expect(await checkout.state()).toMatchObject({
       order: 'CANCELLED',
       payment: 'FAILED',

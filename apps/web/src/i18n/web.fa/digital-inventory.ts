@@ -16,6 +16,14 @@ export const WEB_FA_DIGITAL_INVENTORY = {
   'web.digital_order_no_fulfillment': 'تحویل ثبت نشده',
   'web.digital_order_channel_external': 'وب خارجی',
   'web.digital_order_lines': 'اقلام سفارش',
+  'web.digital_order_uncertain': 'پرداخت نامشخص',
+  'web.digital_order_uncertain_help':
+    'تلگرام اجازهٔ برداشت استارز گرفته، ولی پرداختی به ما گزارش نشده است. اول تراکنش‌های استارز همین ربات را در تلگرام ببینید. اگر پرداختی هست، سفارش را نبندید.',
+  'web.digital_order_uncertain_note': 'چه چیزی را بررسی کردید؟',
+  'web.digital_order_uncertain_checked':
+    'تراکنش‌های استارز ربات را دیدم و پرداختی برای این سفارش نبود.',
+  'web.digital_order_uncertain_close': 'بستن سفارش بدون پرداخت',
+  'web.digital_order_uncertain_closed': 'سفارش بسته شد و موجودی آن آزاد شد. هیچ پولی جابه‌جا نشد.',
   'web.digital_order_no_lines': 'جزئیات اقلام ثبت نشده است.',
   'web.perm_digital_orders_view': 'مشاهدهٔ سفارش و وضعیت تحویل خدمات مجازی',
   'web.nav_digital_inventory': 'موجودی',
