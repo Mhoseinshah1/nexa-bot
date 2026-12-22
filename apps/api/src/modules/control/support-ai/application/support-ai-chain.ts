@@ -115,6 +115,17 @@ export interface SupportAiChainDeps {
   readonly nowMs?: () => number;
 }
 
+/**
+ * OPS-05: one failed step as a word an operator can act on. A refused key and an empty balance
+ * are one outcome to the chain (`AUTH_FAILED`) and two different jobs for a person, and so is a
+ * wrong model beside a provider that is merely slow.
+ */
+export function failureReasonOf(outcome: SupportAiOutcome): string {
+  if (outcome.outcome === 'AUTH_FAILED') return outcome.quota ? 'QUOTA' : 'KEY_REJECTED';
+  if (supportAiConfigRejection(outcome)) return 'CONFIGURATION';
+  return outcome.outcome;
+}
+
 /** The chain's one unavailability condition per tenant (TB4); TB10's health panel reads it. */
 export const SUPPORT_AI_UNAVAILABLE_DEDUPE_KEY = `${SUPPORT_AI_UNAVAILABLE_CODE}:chain`;
 
@@ -476,6 +487,8 @@ export class SupportAiChain {
     let skippedBlind = 0;
     let skippedPrice = false;
     let last: SupportAiChainResult | null = null;
+    // OPS-05: what became of each configured step, for the alert that none could answer.
+    const steppedOver: string[] = [];
     const timeoutRemaining = () => {
       if (input.autoDeadlineAt === undefined) return config.timeoutMs;
       return Math.min(
@@ -491,8 +504,14 @@ export class SupportAiChain {
       if (!(timeoutRemaining() > 0)) return autoDeadline(attempts);
       const adapter = this.deps.adapters.get(step.provider);
       const state = states.get(step.provider);
-      if (adapter === undefined || state === undefined) continue;
-      if (state.trippedUntil !== null && state.trippedUntil.getTime() > now.getTime()) continue;
+      if (adapter === undefined || state === undefined) {
+        steppedOver.push(`${step.provider}: NO_KEY`);
+        continue;
+      }
+      if (state.trippedUntil !== null && state.trippedUntil.getTime() > now.getTime()) {
+        steppedOver.push(`${step.provider}: COOLING_DOWN`);
+        continue;
+      }
       const sight =
         input.vision === undefined
           ? NO_SIGHT
@@ -524,7 +543,10 @@ export class SupportAiChain {
         if (current !== null) knownCredentialValues.add(current.apiKey);
       }
       const credential = currentCredentials.find(([provider]) => provider === step.provider)?.[1];
-      if (credential == null) continue;
+      if (credential == null) {
+        steppedOver.push(`${step.provider}: NO_KEY`);
+        continue;
+      }
       const sights = new Set(sight.seen);
       const expectedImages = (input.vision?.images ?? [])
         .filter(({ id }) => sights.has(id))
@@ -608,8 +630,10 @@ export class SupportAiChain {
           claimedAt,
           expected,
         ))
-      )
+      ) {
+        steppedOver.push(`${step.provider}: COOLING_DOWN`);
         continue;
+      }
 
       let began = false;
       const invoke = async (
@@ -867,6 +891,7 @@ export class SupportAiChain {
       // parameter or capability): configuration, not the model's answer. It falls back to the
       // next provider — the next one did not see this request, so nothing is laundered — and
       // raises one rolled-up condition per provider until that provider answers again.
+      steppedOver.push(`${step.provider}: ${failureReasonOf(outcome)}`);
       if (supportAiConfigRejection(outcome)) {
         await this.reportConfigInvalid(scope, step, outcome);
         continue;
@@ -893,7 +918,12 @@ export class SupportAiChain {
       message:
         'No configured AI provider could answer. Support conversations hand off to a person until one can.',
       dedupeKey: SUPPORT_AI_UNAVAILABLE_DEDUPE_KEY,
-      context: { attempts, lastOutcome: last?.outcome.outcome ?? null },
+      context: {
+        attempts,
+        lastOutcome: last?.outcome.outcome ?? null,
+        // Closed words only, one per step: a provider's own text never leaves its run row.
+        ...(steppedOver.length === 0 ? {} : { reason: steppedOver.join(' | ') }),
+      },
     });
     if (last === null) {
       return {
