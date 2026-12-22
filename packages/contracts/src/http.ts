@@ -4183,6 +4183,65 @@ export const resellerMinimumReportSchema = z.object({
 });
 export type ResellerMinimumReport = z.infer<typeof resellerMinimumReportSchema>;
 
+/**
+ * W03: why a reseller has, or has not, moved up. Exactly one is the answer, in this order:
+ *
+ * - `NOT_ACTIVE` — suspended: an ordinary customer, no tier movement.
+ * - `TIER_UNRANKED` — the reseller's own tier has no rank, so it never moves by itself.
+ * - `HIGHEST_TIER` — no ranked tier is above it.
+ * - `MONTH_EVALUATION_PENDING` — the closed month is evaluated first; promotion follows.
+ * - `PROMOTION_DUE` — a higher threshold is met; the next pass promotes.
+ * - `SALES_BEFORE_ASSIGNMENT` — the month's sales would do, but some were made before an
+ *   administrator last assigned the tier or reactivated the reseller, and do not count.
+ * - `SALES_IN_OTHER_CURRENCY` — sold this month, but nothing in a higher threshold's currency.
+ * - `BELOW_THRESHOLD` — simply not enough sales yet.
+ */
+export const RESELLER_PROMOTION_STATES = [
+  'NOT_ACTIVE',
+  'TIER_UNRANKED',
+  'HIGHEST_TIER',
+  'MONTH_EVALUATION_PENDING',
+  'PROMOTION_DUE',
+  'SALES_BEFORE_ASSIGNMENT',
+  'SALES_IN_OTHER_CURRENCY',
+  'BELOW_THRESHOLD',
+] as const;
+export type ResellerPromotionState = (typeof RESELLER_PROMOTION_STATES)[number];
+
+const promotionTierSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  /** Null: the tier takes no part in automatic movement. */
+  rank: z.number().int().nullable(),
+  threshold: wireMoneySchema.nullable(),
+});
+
+export const resellerPromotionResponseSchema = z.object({
+  customerId: z.string(),
+  status: z.enum(RESELLER_STATUSES),
+  state: z.enum(RESELLER_PROMOTION_STATES),
+  tier: promotionTierSchema,
+  /** The nearest ranked tier above. */
+  next: promotionTierSchema.nullable(),
+  /** Counted sales in `next`'s currency, and what is left to its threshold. */
+  achieved: wireMoneySchema.nullable(),
+  remaining: wireMoneySchema.nullable(),
+  /** The whole month in the same currency, counted or not. */
+  monthAchieved: wireMoneySchema.nullable(),
+  otherCurrencySales: z.array(wireMoneySchema),
+  periodStart: z.iso.datetime(),
+  periodEnd: z.iso.datetime(),
+  /** Sales before this instant do not count toward a promotion. */
+  countedFrom: z.iso.datetime(),
+  assignedAt: z.iso.datetime(),
+  evaluatedThrough: z.iso.datetime().nullable(),
+  /** Tiers of the tenant that take no part in automatic movement. */
+  unrankedTiers: z.array(z.object({ id: z.string(), name: z.string() })),
+  /** Ranked tiers disagree on currency: a sale in one never counts toward the other. */
+  mixedCurrencies: z.boolean(),
+});
+export type ResellerPromotionResponse = z.infer<typeof resellerPromotionResponseSchema>;
+
 export const RESELLER_MINIMUM_ROUTES = {
   progress: '/reseller-minimums',
 } as const;
@@ -4215,6 +4274,8 @@ export const RESELLER_ROUTES = {
     `/resellers/${encodeURIComponent(customerId)}/monthly-minimum`,
   // Round 11, C2.
   expiry: (customerId: string) => `/resellers/${encodeURIComponent(customerId)}/expiry`,
+  // W03: read-only.
+  promotion: (customerId: string) => `/resellers/${encodeURIComponent(customerId)}/promotion`,
 } as const;
 
 // --- Orders ------------------------------------------------------------------
