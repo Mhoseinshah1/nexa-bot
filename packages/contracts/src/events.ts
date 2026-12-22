@@ -152,6 +152,7 @@ export const EVENT_TYPES = [
   'CustomerNoteAdded',
   'OrderConfirmed',
   'DigitalOrderConfirmed',
+  'DigitalWarrantyClaimSubmitted',
   'DigitalOrderCancelled',
   'DigitalOrderSettled',
   'OrderSettled',
@@ -531,6 +532,7 @@ export const EVENT_PAYLOAD_SCHEMAS = {
     versionNumber: z.number().int().positive(),
   }),
   DigitalOrderConfirmed: z.object({ orderId: z.string() }),
+  DigitalWarrantyClaimSubmitted: z.strictObject({ claimId: z.uuid() }),
   DigitalOrderCancelled: z.object({ orderId: z.string() }),
   DigitalOrderSettled: z.object({
     orderId: z.string(),

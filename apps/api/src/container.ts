@@ -776,7 +776,10 @@ import {
 import { DrizzleDigitalRefundAttemptStore } from './modules/commerce/payments/infrastructure/drizzle-digital-refund-attempt.store.js';
 import { DrizzleDigitalRefundStatusReader } from './modules/commerce/payments/infrastructure/drizzle-digital-refund-status.reader.js';
 import { TelegramDigitalStarsRefundTransport } from './modules/commerce/payments/infrastructure/telegram-digital-stars-refund.transport.js';
-import { assertSessionStillLive } from './modules/platform/access/application/authorized-mutation.js';
+import {
+  assertSessionStillLive,
+  recordMutationDenial,
+} from './modules/platform/access/application/authorized-mutation.js';
 import { SalesCurrencyChangeGuard } from './modules/commerce/payments/application/sales-currency-change.guard.js';
 import { PaymentExpiryService } from './modules/commerce/payments/application/payment-expiry.service.js';
 import {
@@ -4683,11 +4686,11 @@ export function createContainer(
     clock,
     scopeActivity: tenants,
     authorize: async (scope, actor, permission, tx) => {
-      if (actor.type === 'SYSTEM_JOB') {
-        return actor.id === DIGITAL_REFUND_RECONCILIATION_JOB && permission === 'digital.reconcile';
+      if (actor.type === 'WEB_ADMIN') {
+        await assertSessionStillLive({ sessions, clock }, scope, actor, tx);
+      } else if (actor.type !== 'SYSTEM_JOB') {
+        return false;
       }
-      if (actor.type !== 'WEB_ADMIN') return false;
-      await assertSessionStillLive({ sessions, clock }, scope, actor, tx);
       await guard.check(scope, actor, permission, tx);
       return true;
     },
@@ -4837,7 +4840,23 @@ export function createContainer(
     idempotency,
   });
   const digitalRefundReconciliationLoop = new DigitalRefundReconciliationLoop(
-    digitalRefundExecution,
+    {
+      reconcileDue: async (scope, actor, refundId) => {
+        try {
+          return await digitalRefundExecution.reconcileDue(scope, actor, refundId);
+        } catch (error) {
+          await recordMutationDenial(
+            { guard, audit, opsLog: opsLogWriter },
+            scope,
+            actor,
+            'digital.reconcile',
+            { action: 'digital_refund.reconcile', entityType: 'Refund', entityId: refundId },
+            error,
+          );
+          throw error;
+        }
+      },
+    },
     {
       scope: tenantFanOut.pass(DIGITAL_REFUND_RECONCILIATION_JOB, {
         budgetMs: DIGITAL_REFUND_RECONCILIATION_INTERVAL_MS,
