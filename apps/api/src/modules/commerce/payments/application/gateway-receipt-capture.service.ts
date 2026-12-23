@@ -255,7 +255,11 @@ export class GatewayReceiptCaptureService {
         if (
           v2Deadline === null ||
           v2Deadline <= now ||
-          !tonPaysV2ReceiptAvailable(open.invoice.providerStatus, submissions)
+          !tonPaysV2ReceiptAvailable(
+            open.invoice.providerStatus,
+            submissions,
+            open.invoice.tonPaysV2Verification,
+          )
         )
           return null;
         if (
@@ -483,7 +487,11 @@ export class GatewayReceiptCaptureService {
       }
       if (
         v2
-          ? !tonPaysV2ReceiptAvailable(invoice.providerStatus, submissions)
+          ? !tonPaysV2ReceiptAvailable(
+              invoice.providerStatus,
+              submissions,
+              invoice.tonPaysV2Verification,
+            )
           : remainder
             ? !remainderReceiptAvailable(
                 tonPaysV2HasPaymentNeed(invoice, 'less')
@@ -897,7 +905,11 @@ export class GatewayReceiptCaptureService {
     const deadline = await this.v2ReceiptDeadline(scope, payment);
     if (deadline === null || deadline <= this.deps.clock.now()) return false;
     const submissions = await this.deps.cardTransfer.submissionsFor(scope, payment.id);
-    return tonPaysV2ReceiptAvailable(invoice.providerStatus, submissions);
+    return tonPaysV2ReceiptAvailable(
+      invoice.providerStatus,
+      submissions,
+      invoice.tonPaysV2Verification,
+    );
   }
 
   private async canChangeV2Card(

@@ -595,6 +595,11 @@ const LINK_INQUIRY_PROVIDERS: readonly PaymentGatewayProvider[] = PAYMENT_GATEWA
     PAYMENT_GATEWAY_DESCRIPTORS[provider].invoiceForm === 'LINK',
 );
 
+/** The one TonPays V2 checkout that may name its payer by something other than a Telegram id. */
+function isCustomWeb({ paymentMode }: TonPaysV2Attempt): boolean {
+  return paymentMode.mode === 'custom' && paymentMode.source === 'web';
+}
+
 /** How many random order ids a `numericIdentity` attempt draws before refusing (§3). */
 const NUMERIC_ORDER_ID_DRAWS = 5;
 
@@ -5946,6 +5951,19 @@ export class PaymentService {
     }
   }
 
+  /**
+   * TonPays V2, 1 Dey 1405, pp. 19 and 49: the payer is the customer's numeric Telegram id on every
+   * checkout but the custom Web one, whose payer may be the shop's own name for the customer.
+   */
+  private async telegramPayerOf(
+    scope: TenantContext,
+    customerId: UserId,
+    tx: TransactionScope,
+  ): Promise<string | null> {
+    const id = (await this.deps.customers.findById(scope, customerId, tx))?.telegramUserId ?? '';
+    return /^[1-9][0-9]{2,19}$/u.test(id) ? id : null;
+  }
+
   private async tonPaysV2Attempt(
     scope: TenantContext,
     surface: ActorContext['surface'],
@@ -6166,6 +6184,10 @@ export class PaymentService {
           { reason: 'ENDPOINT_MISSING' },
         );
       }
+      const tonPaysV2 =
+        input.provider === 'TONPAYS_V2'
+          ? await this.tonPaysV2Attempt(scope, actor.surface, input.gateway, tx)
+          : undefined;
       let providerOrderId = adapter.newOrderId({ paymentCode: payment.code });
       let providerUserId: string | null = null;
       if (descriptor.numericIdentity) {
@@ -6190,16 +6212,18 @@ export class PaymentService {
         }
         const drawCustomer = adapter.newCustomerNumber?.bind(adapter);
         providerUserId =
-          drawCustomer === undefined
-            ? null
-            : await this.deps.gatewayInvoices.customerNumberFor(
-                scope,
-                input.provider,
-                input.customerId,
-                drawCustomer,
-                input.now,
-                tx,
-              );
+          tonPaysV2 !== undefined && !isCustomWeb(tonPaysV2)
+            ? await this.telegramPayerOf(scope, input.customerId, tx)
+            : drawCustomer === undefined
+              ? null
+              : await this.deps.gatewayInvoices.customerNumberFor(
+                  scope,
+                  input.provider,
+                  input.customerId,
+                  drawCustomer,
+                  input.now,
+                  tx,
+                );
         if (providerUserId === null) {
           throw errors.conflict(
             COMMERCE_ERROR_CODES.PAYMENT_GATEWAY_UNAVAILABLE,
@@ -6208,10 +6232,6 @@ export class PaymentService {
           );
         }
       }
-      const tonPaysV2 =
-        input.provider === 'TONPAYS_V2'
-          ? await this.tonPaysV2Attempt(scope, actor.surface, input.gateway, tx)
-          : undefined;
       invoice = await this.deps.gatewayInvoices.open(
         scope,
         {

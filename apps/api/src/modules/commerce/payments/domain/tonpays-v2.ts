@@ -3,6 +3,8 @@ import {
   type GatewayApprovalVerdict,
   type Money,
   type ResolvedConversion,
+  type TonPaysV2RejectionCode,
+  type TonPaysV2VerificationStatus,
 } from '@nexa/contracts';
 import { rialOfToman } from './tetrapay.js';
 import { asciiDigits, type RefundCardInput } from './tonpays-telegram.js';
@@ -37,6 +39,20 @@ export function tonPaysV2AmountOf(amount: Money, conversion: ResolvedConversion)
   return rial;
 }
 
+/** What the provider asks of the payer before it shows a card. The link is its own page. */
+export interface TonPaysV2Verification {
+  readonly status: TonPaysV2VerificationStatus;
+  readonly url: string | null;
+  readonly attemptsLeft: number;
+}
+
+/** Whether the provider still withholds the card, and refuses a receipt or a card change. */
+export function tonPaysV2Unverified(
+  verification: TonPaysV2Verification | null | undefined,
+): boolean {
+  return verification != null && verification.status !== 'verified';
+}
+
 export interface TonPaysV2InvoiceIdentity {
   readonly invoiceId: string | null;
   readonly orderId: string;
@@ -55,6 +71,11 @@ export interface TonPaysV2InvoiceAmounts {
 }
 
 export interface TonPaysV2InvoiceObservation extends TonPaysV2InvoiceAmounts {
+  /** Why it was rejected, when it was. Absent from a signed callback's evidence. */
+  readonly rejectionCode?: TonPaysV2RejectionCode | null;
+  /** Absent from a signed callback's evidence; null when the invoice asks for none. */
+  readonly verification?: TonPaysV2Verification | null;
+  readonly refundUrl?: string | null;
   readonly invoiceId: string;
   readonly orderId: string;
   readonly payer: string;
@@ -124,6 +145,14 @@ export function tonPaysV2InvoiceVerdict(
         ? 'APPROVED'
         : 'MISMATCH';
     case 'rejected':
+      // P. 59: a payer who sent too little and stopped there is refunded by the provider. What
+      // arrived is not a payment and is not this shop's.
+      if (observed.rejectionCode === 'underpaid') {
+        return signedApproval === null && observed.paidAmount < observed.finalAmount
+          ? 'UNSUCCESSFUL'
+          : 'MISMATCH';
+      }
+      return signedApproval !== null || observed.paidAmount !== 0n ? 'MISMATCH' : 'UNSUCCESSFUL';
     case 'cancelled':
       return signedApproval !== null || observed.paidAmount !== 0n ? 'MISMATCH' : 'UNSUCCESSFUL';
     case 'need_action_less':
@@ -140,7 +169,10 @@ export function tonPaysV2InvoiceVerdict(
 export function tonPaysV2ReceiptAvailable(
   status: string | null,
   submissions: readonly { readonly state: string; readonly inquiryResolvedAt: Date | null }[],
+  /** P. 37: the provider refuses every receipt until the payer has verified. */
+  verification: TonPaysV2Verification | null | undefined,
 ): boolean {
+  if (tonPaysV2Unverified(verification)) return false;
   if (
     status !== null &&
     status !== 'pending' &&

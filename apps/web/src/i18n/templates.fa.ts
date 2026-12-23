@@ -534,6 +534,7 @@ export const PLACEHOLDER_LABELS_FA: Readonly<Record<string, string>> = {
   telegramId: 'شناسهٔ عددی تلگرام',
   transferAmount: 'مبلغ دقیق واریز (فقط ارقام)',
   amountRial: 'مبلغ قابل واریز به ریال (ارقام فارسی)',
+  attemptsLeft: 'تعداد تلاش باقی‌مانده',
   amountToman: 'همان مبلغ به تومان (ارقام فارسی)',
   cardGrouped: 'شماره کارت مقصد، چهاررقم‌چهاررقم',
   expiresTime: 'ساعت پایان مهلت واریز',
@@ -2632,6 +2633,22 @@ export const TEMPLATE_COPY_FA: Partial<Record<TemplateKey, TemplateCopyEntry>> =
   'bot.payment.tonpays_v2_card_invoice': [
     'فاکتور کارت‌به‌کارت تون‌پیز نسخهٔ 2',
     'برای فاکتور اختصاصی تلگرام، مبلغ دقیق ریالی، بانک، کارت مقصد و مهلت واریز را نشان می‌دهد و از مشتری می‌خواهد تصویر رسید را بفرستد.',
+  ],
+  'bot.payment.tonpays_v2_verify': [
+    'احراز هویت پرداخت‌کننده در تون‌پیز',
+    'وقتی تون‌پیز پیش از نمایش کارت مقصد احراز هویت می‌خواهد، به‌جای کارت فرستاده می‌شود.',
+  ],
+  'bot.payment.tonpays_v2_verify_button': [
+    'دکمهٔ احراز هویت تون‌پیز',
+    'صفحهٔ احراز هویت همان فاکتور را در تون‌پیز باز می‌کند.',
+  ],
+  'bot.payment.tonpays_v2_verification_blocked': [
+    'پایان تلاش‌های احراز هویت تون‌پیز',
+    'وقتی همهٔ تلاش‌های احراز هویت فاکتور ناموفق بوده و فاکتور دیگر پرداخت نمی‌شود.',
+  ],
+  'bot.payment.tonpays_v2_refund_page_button': [
+    'دکمهٔ دریافت مبلغ واریزی از تون‌پیز',
+    'زیر پیام رد فاکتور، وقتی تون‌پیز مبلغ واریزی را عودت می‌دهد.',
   ],
   'bot.payment.tonpays_v2_waiting_for_evidence': [
     'انتظار تأیید پرداخت تون‌پیز نسخهٔ 2',

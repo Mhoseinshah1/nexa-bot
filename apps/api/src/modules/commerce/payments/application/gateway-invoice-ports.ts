@@ -26,7 +26,7 @@ import type {
   TonPaysTelegramReceiptMimeType,
 } from '@nexa/contracts';
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
-import type { TonPaysV2InvoiceObservation } from '../domain/tonpays-v2.js';
+import type { TonPaysV2InvoiceObservation, TonPaysV2Verification } from '../domain/tonpays-v2.js';
 
 /** The provider mode and approved origin are frozen with the attempt. */
 export type TonPaysV2PaymentMode =
@@ -683,6 +683,10 @@ export interface GatewayInvoiceRecord {
   readonly tonPaysV2?: TonPaysV2Attempt;
   readonly tonPaysV2OverpaymentAmount?: bigint;
   readonly tonPaysV2CardBankName?: string;
+  /** The payer's verification as last observed; absent when the invoice asks for none. */
+  readonly tonPaysV2Verification?: TonPaysV2Verification;
+  /** The provider's page for a transfer it is giving back instead of accepting. */
+  readonly tonPaysV2RefundUrl?: string;
   readonly tonPaysV2PaidAmount?: bigint;
   readonly tonPaysV2RemainingAmount?: bigint;
   readonly tonPaysV2PayerFee?: bigint;

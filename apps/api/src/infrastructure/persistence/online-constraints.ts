@@ -37,6 +37,8 @@ const constraints = [
   ['gateway_invoices', 'gateway_invoices_tonpays_v2_scope_check'],
   ['gateway_invoices', 'gateway_invoices_provider_check'],
   ['gateway_invoices', 'gateway_invoices_provider_user_id_check'],
+  ['gateway_invoices', 'gateway_invoices_tonpays_v2_verification_check'],
+  ['tonpays_v2_callback_inbox', 'tonpays_v2_callback_event_check'],
   ['gateway_invoices', 'gateway_invoices_card_check'],
   ['customer_notifications', 'customer_notifications_kind_check'],
   ['refund_provider_attempts', 'refund_provider_attempts_inquiries_check'],

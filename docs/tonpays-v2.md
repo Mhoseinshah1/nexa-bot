@@ -2,7 +2,7 @@
 
 TonPays V2 uses the separate provider key `TONPAYS_V2` and starts disabled. A tenant configures its own API key, webhook signing secret, payment mode, and channel. Existing TonPays Web and TonPays Telegram attempts, credentials, and history retain their original provider identifiers.
 
-The wire contract is TonPays API V2 dated 29 Azar 1405, 60 pages. The supplied PDF has SHA-256 `f7251226d5d2bf17a1b86b25c0c991a4c4cc4c8fb79db563bd32d2a5f857232b`.
+The wire contract is TonPays API V2 dated 1 Dey 1405, 67 pages. The supplied PDF has SHA-256 `3ba36cb58ae9d5f5492b239e034cd7fe407ececc73620cd601685262a39299fd`. It replaces the 60-page document of 29 Azar 1405 (`f7251226d5d2bf17a1b86b25c0c991a4c4cc4c8fb79db563bd32d2a5f857232b`). An answer without the fields it added is still read.
 
 ## Checkout and evidence
 
@@ -19,6 +19,24 @@ The provider does not publish an authenticated merchant-ID lookup. Nexa blocks a
 Receipt and card operations recheck the authenticated invoice identity and current provider state before sending a write. Expired and supplemental receipt uploads remain subject to scope, receipt limits and the configured Nexa late-receipt window. Expiry alone is not a payment verdict. The configured Nexa late-payment policy applies only to authoritative matched evidence and defaults to operator review.
 
 Overpayment returns are separate provider obligations. A customer can confirm a destination for a verified overpayment after the purchase deadline without reopening the order. The worker honors `Retry-After` on a definite rate refusal and only accepts a fresh customer confirmation. An uncertain destination write blocks further writes while authenticated inquiry reconciles the result. A recorded destination or an approved purchase is not proof of payout. A matched authenticated refund inquiry with status `paid` records payout completion. A missing refund, timeout, or conflicting evidence stays unresolved, with no automatic second payout or wallet adjustment.
+
+## The payer's identity and verification
+
+The payer is the customer's numeric Telegram ID on hosted and custom Telegram checkout (pp. 19, 49). Only custom Web may name a payer otherwise, and there NEXA sends its own opaque number. An attempt keeps the payer it was opened with.
+
+For some amounts the provider asks the payer to verify first (pp. 36–38). The invoice then carries `verification` and `card: null`. This is a created invoice, not a lost answer:
+
+| `verification.status` | What the customer sees                                                       |
+| --------------------- | ---------------------------------------------------------------------------- |
+| `pending`             | The provider's own page, the exact amount and the deadline. No card.         |
+| `verified`            | The destination card, once an authenticated inquiry returns it.              |
+| `blocked`             | That this invoice cannot be paid, with cancel and the other payment methods. |
+
+NEXA never asks for a national ID or a birth date, and shows only an `https` link on `tonpays.org`. Receipts and card changes are not offered or sent before verification. `invoice.verified` and `invoice.verification_blocked` bring the next inquiry forward and are not evidence of payment. Verification does not extend the deadline.
+
+`expiration_minutes` is sent as 60, the lifetime of a NEXA attempt, so the merchant panel's setting cannot leave the two apart.
+
+An `underpaid` rejection may carry a `paid_amount` above zero (p. 59). It fails the attempt, credits nothing, and shows the provider's `web_refund_url` to the customer.
 
 ## Callback and operational controls
 

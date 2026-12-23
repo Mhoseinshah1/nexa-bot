@@ -1103,9 +1103,14 @@ describe('profile metadata, normalised before it is ever stored', () => {
       'bot.payment.tonpays_v2_refund_cancelled',
       'bot.payment.tonpays_v2_refund_card_prompt',
       'bot.payment.tonpays_v2_refund_destination_due',
+      'bot.payment.tonpays_v2_refund_page_button',
       'bot.payment.tonpays_v2_refund_paid',
       'bot.payment.tonpays_v2_refund_pending',
       'bot.payment.tonpays_v2_refund_rejected',
+      // The payer verifies on the provider's page first; neither text says anything was paid.
+      'bot.payment.tonpays_v2_verification_blocked',
+      'bot.payment.tonpays_v2_verify',
+      'bot.payment.tonpays_v2_verify_button',
       'bot.payment.tonpays_v2_waiting_for_evidence',
       // Beside the bot's link: which place each one opens, for the same invoice.
       'bot.payment.tonpays_web_pay_button',

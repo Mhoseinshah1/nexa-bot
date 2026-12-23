@@ -104,6 +104,7 @@ import {
   tonPaysV2InvoiceVerdict,
   tonPaysV2ReceiptAvailable,
   tonPaysV2ReceiptDeadline,
+  tonPaysV2Unverified,
   type TonPaysV2InvoiceObservation,
 } from '../domain/tonpays-v2.js';
 import { GatewayProviderRequestLane } from './gateway-provider-request.lane.js';
@@ -1737,7 +1738,10 @@ export class GatewayPaymentService {
         ? null
         : invoiceForm === 'LINK' && outcome.webInvoiceUrl === null && outcome.invoiceUrl === null
           ? NO_PAYMENT_LINK_CODE
-          : invoiceForm === 'CARD_TRANSFER' && card === null
+          : invoiceForm === 'CARD_TRANSFER' &&
+              card === null &&
+              // The provider withholds the card until the payer verifies: that is a way on.
+              !tonPaysV2Unverified(outcome.tonPaysV2?.verification)
             ? NO_PAYMENT_CARD_CODE
             : null;
     const unpayable = unpayableNote !== null;
@@ -2733,6 +2737,15 @@ export class GatewayPaymentService {
       ) {
         await this.recordTonPaysV2UnverifiedLateApproval(scope, invoice.paymentId, tx);
       }
+      const verification = outcome.tonPaysV2?.verification;
+      if (
+        verdict !== 'MISMATCH' &&
+        verification != null &&
+        (verification.status !== invoice.tonPaysV2Verification?.status ||
+          verification.attemptsLeft !== invoice.tonPaysV2Verification.attemptsLeft)
+      ) {
+        screenChanged = true;
+      }
       const observedCard = outcome.tonPaysV2Payable?.card;
       if (
         tonPaysV2?.paymentMode.mode === 'custom' &&
@@ -2746,7 +2759,22 @@ export class GatewayPaymentService {
         this.deps.cardTransfer !== undefined
       ) {
         const change = await this.deps.cardTransfer.latestCardChange(scope, invoice.paymentId, tx);
-        if (change?.state === 'UNKNOWN' && change.decidedAt !== null) {
+        if (
+          change === null &&
+          (await this.deps.invoices.cardsFor(scope, invoice.paymentId, tx)).length === 0
+        ) {
+          // The first card, given only now: the payer has verified, or the create had none.
+          await this.deps.invoices.applyCard(
+            scope,
+            invoice.paymentId,
+            observedCard.instructions,
+            'CREATE',
+            observedCard.policy,
+            at,
+            tx,
+          );
+          screenChanged = true;
+        } else if (change?.state === 'UNKNOWN' && change.decidedAt !== null) {
           const recoveryAt = new Date(
             change.decidedAt.getTime() + TONPAYS_V2_CARD_CHANGE_COOLDOWN_SECONDS * 1000,
           );
@@ -4340,7 +4368,8 @@ export class GatewayPaymentService {
       invoice === null ||
       invoice.creationState !== 'CREATED' ||
       invoice.providerInvoiceId === null ||
-      (v2 && !tonPaysV2ReceiptAvailable(invoice.providerStatus, [])) ||
+      (v2 &&
+        !tonPaysV2ReceiptAvailable(invoice.providerStatus, [], invoice.tonPaysV2Verification)) ||
       !(await this.receiptTargetMatches(scope, invoice, submission.providerInvoiceId)) ||
       invoice.botInstanceId !== submission.botInstanceId
     ) {
@@ -4417,7 +4446,8 @@ export class GatewayPaymentService {
         current === null ||
         current.creationState !== 'CREATED' ||
         current.providerInvoiceId === null ||
-        (v2 && !tonPaysV2ReceiptAvailable(current.providerStatus, [])) ||
+        (v2 &&
+          !tonPaysV2ReceiptAvailable(current.providerStatus, [], current.tonPaysV2Verification)) ||
         !(await this.receiptTargetMatches(scope, current, submission.providerInvoiceId, tx))
       ) {
         return 'CLOSED' as const;
@@ -4958,6 +4988,7 @@ export class GatewayPaymentService {
       | 'creationState'
       | 'creationErrorCode'
       | 'tonPaysV2'
+      | 'tonPaysV2Verification'
       | 'providerStatus'
     >,
   ): Promise<GatewayCardFacts | null> {
@@ -4989,7 +5020,11 @@ export class GatewayPaymentService {
         tonPaysV2ReceiptOffered =
           deadline !== null &&
           deadline > this.deps.clock.now() &&
-          tonPaysV2ReceiptAvailable(invoice.providerStatus, submissions);
+          tonPaysV2ReceiptAvailable(
+            invoice.providerStatus,
+            submissions,
+            invoice.tonPaysV2Verification,
+          );
       }
     }
     /*

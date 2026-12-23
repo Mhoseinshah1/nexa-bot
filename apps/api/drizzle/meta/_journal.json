@@ -3116,6 +3116,13 @@
       "when": 1798017901332,
       "tag": "0444_catalog_deletion",
       "breakpoints": true
+    },
+    {
+      "idx": 445,
+      "version": "7",
+      "when": 1798019451849,
+      "tag": "0445_tonpays_v2_verification",
+      "breakpoints": true
     }
   ]
 }

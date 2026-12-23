@@ -64,6 +64,11 @@ function tonPaysV2Figures(observed: TonPaysV2InvoiceObservation | undefined) {
       : { tonPaysV2MerchantFee: observed.merchantFeeAmount }),
     tonPaysV2UniqueAmount: amounts.uniqueAmountAdjustment,
     tonPaysV2OverpaymentAmount: amounts.overpaymentAmount,
+    ...(observed.verification === undefined
+      ? {}
+      : { tonPaysV2Verification: observed.verification }),
+    // Once given it stands: a later answer without the link does not take it away.
+    ...(observed.refundUrl == null ? {} : { tonPaysV2RefundUrl: observed.refundUrl }),
   };
 }
 
@@ -154,6 +159,10 @@ function toRecord(row: Row): GatewayInvoiceRecord {
     ...(row.tonPaysV2CardBankName === null
       ? {}
       : { tonPaysV2CardBankName: row.tonPaysV2CardBankName }),
+    ...(row.tonPaysV2Verification === null
+      ? {}
+      : { tonPaysV2Verification: row.tonPaysV2Verification }),
+    ...(row.tonPaysV2RefundUrl === null ? {} : { tonPaysV2RefundUrl: row.tonPaysV2RefundUrl }),
     ...(row.tonPaysV2PaidAmount === null ? {} : { tonPaysV2PaidAmount: row.tonPaysV2PaidAmount }),
     ...(row.tonPaysV2RemainingAmount === null
       ? {}
@@ -800,6 +809,8 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
         cardNumber: card.cardNumber,
         cardName: card.cardName,
         tonPaysV2CardBankName: card.bankName,
+        // An invoice created without a card is payable from the moment it has one.
+        creationErrorCode: null,
         cardSeq: seq,
         cardReceivedAt: now,
         // The provider is authoritative: what it said now replaces what it said before.

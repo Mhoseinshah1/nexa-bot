@@ -254,6 +254,15 @@ export const MINIAPP_FA = {
   'miniapp.tonpays_rejection_invalid_receipt': 'تصویر ارسال‌شده رسید معتبر نیست.',
   'miniapp.tonpays_rejection_destination_mismatch':
     'واریز به کارت اعلام‌شده برای فاکتور انجام نشده است.',
+  'miniapp.tonpays_rejection_underpaid':
+    'مبلغ کامل واریز نشد و مبلغ واریزی از طرف تون‌پیز عودت داده می‌شود.',
+  'miniapp.tonpays_verify_first':
+    'پیش از نمایش کارت مقصد، تون‌پیز باید مالکیت کارت شما را تأیید کند. در صفحهٔ تون‌پیز احراز هویت کنید، سپس به همین صفحه برگردید. تا نمایش کارت مبلغی واریز نکنید.',
+  'miniapp.tonpays_verify': 'احراز هویت در تون‌پیز',
+  'miniapp.tonpays_verify_attempts': 'تلاش باقی‌مانده: {count}',
+  'miniapp.tonpays_verify_blocked':
+    'تلاش‌های احراز هویت این فاکتور تمام شده و دیگر قابل پرداخت نیست. مبلغی کسر نشده است. این فاکتور را لغو و دوباره پرداخت را آغاز کنید.',
+  'miniapp.tonpays_refund_page': 'دریافت مبلغ واریزی',
   'miniapp.tonpays_rejection_other': 'پرداخت پس از بررسی تأیید نشد.',
   'miniapp.tonpays_refund': 'وضعیت عودت اضافه‌پرداخت',
   'miniapp.tonpays_refund_pending': 'در انتظار ثبت کارت مقصد یا واریز عودت',
