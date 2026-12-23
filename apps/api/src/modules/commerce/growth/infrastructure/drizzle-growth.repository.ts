@@ -223,6 +223,8 @@ export class DrizzleGrowthRepository implements GrowthRepository {
     },
     now: Date,
   ): Promise<void> {
+    // Keep distinct timestamps for attribution as of order creation. The primary key skips
+    // exact duplicates and campaign reports count each customer once per link.
     await this.db.execute(sql`
       INSERT INTO campaign_touches (tenant_id, customer_id, link_id, surface, touched_at)
       SELECT l.tenant_id, ${input.customerId}::uuid, l.id, ${input.surface}, ${now}::timestamptz
@@ -230,10 +232,6 @@ export class DrizzleGrowthRepository implements GrowthRepository {
         JOIN growth_settings s ON s.tenant_id = l.tenant_id AND s.attribution_since IS NOT NULL
        WHERE l.tenant_id = ${requireTenantId(scope)}
          AND l.code = ${input.code} AND l.active AND l.bot_instance_id = ${input.botInstanceId}
-         AND NOT EXISTS (
-           SELECT 1 FROM campaign_touches t
-            WHERE t.tenant_id = l.tenant_id AND t.customer_id = ${input.customerId}
-              AND t.link_id = l.id AND t.touched_at > ${now}::timestamptz - interval '1 minute')
       ON CONFLICT DO NOTHING`);
   }
 

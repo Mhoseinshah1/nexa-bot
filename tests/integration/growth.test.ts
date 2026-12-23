@@ -4,6 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   EMPTY_PRODUCT_DISPLAY,
   PLATFORM_ERROR_CODES,
+  campaignCodeOf,
   money,
   type ActorContext,
   type BotInstanceId,
@@ -17,6 +18,7 @@ import {
 } from '@nexa/contracts';
 import { DrizzleProductRepository } from '../../apps/api/src/modules/commerce/catalog/infrastructure/drizzle-product.repository';
 import { PurchaseRecoveryService } from '../../apps/api/src/modules/commerce/growth/application/purchase-recovery.service';
+import { DrizzleGrowthRepository } from '../../apps/api/src/modules/commerce/growth/infrastructure/drizzle-growth.repository';
 import { startFakeMarzban, type FakeMarzban } from '../support/fake-marzban';
 import {
   adminActorFor,
@@ -373,6 +375,38 @@ describe('funnel, campaign links and purchase recovery (W09, W10, W11)', () => {
     expect(campaigns.links.find((row) => row.linkId === first.id)).toMatchObject({ orders: 0 });
     expect(await count(sql`SELECT count(*)::int AS n FROM referrals`)).toBe(0);
     expect(await count(sql`SELECT count(*)::int AS n FROM discount_redemptions`)).toBe(0);
+  });
+
+  it('credits a returning visit after a different campaign, without counting duplicate visitors', async () => {
+    await save({ attributionEnabled: true, attributionWindowHours: 24 });
+    const first = await link('اول');
+    const second = await link('دوم');
+    const one = await customer('700016');
+    const repo = new DrizzleGrowthRepository(ctx.container.database.db);
+    const now = ctx.container.clock.now().getTime();
+    const touch = (campaign: CampaignLink, offset: number) => {
+      const code = campaignCodeOf(codeOf(campaign));
+      if (code === null) throw new Error('Invalid campaign link in test');
+      return repo.touch(
+        tenantA,
+        { customerId: one, botInstanceId: BOT_A, code, surface: 'TELEGRAM' },
+        new Date(now - offset),
+      );
+    };
+    await touch(first, 3_000);
+    await touch(second, 2_000);
+    await touch(first, 1_000);
+    await touch(first, 1_000);
+    const orderId = await buy(one);
+    expect(await count(sql`SELECT count(*)::int AS n FROM campaign_touches`)).toBe(3);
+    expect(await rows(sql`SELECT order_id, link_id FROM order_attributions`)).toEqual([
+      { order_id: orderId, link_id: first.id },
+    ]);
+    const { campaigns } = await report();
+    expect(campaigns.links.find(({ linkId }) => linkId === first.id)).toMatchObject({
+      visitors: 1,
+      orders: 1,
+    });
   });
 
   it('a visit older than the window brings nothing, and a failure never stops a payment', async () => {
