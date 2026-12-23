@@ -265,14 +265,24 @@ function RuleForm({ onSaved }: { onSaved: () => void }) {
       if (subject === 'PANEL') {
         return (await fetchPanels()).panels.map(({ id, name }) => [id, name] as const);
       }
+      // Two panels may sell a plan by one name, and a cost is stated for one of them.
+      const panels = await fetchPanels().then(
+        (page) => new Map(page.panels.map(({ id, name }) => [id, name])),
+        () => new Map<string, string>(),
+      );
       const options: (readonly [string, string])[] = [];
       let cursor: string | null = null;
       do {
         const page = await fetchProducts({
           limit: PRODUCT_PAGE_MAX,
+          // A cost is stated for sales to come: not for a historical, withdrawn or deleted plan.
+          sellable: true,
           ...(cursor === null ? {} : { cursor }),
         });
-        options.push(...page.products.map(({ id, title }) => [id, title] as const));
+        for (const { id, title, panelId } of page.products) {
+          const panel = panelId === null ? undefined : panels.get(panelId);
+          options.push([id, panel === undefined ? title : `${title} (${panel})`]);
+        }
         cursor = page.nextCursor;
       } while (cursor !== null);
       return options;
