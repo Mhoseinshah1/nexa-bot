@@ -328,6 +328,7 @@ export async function customServiceFigure(
     if (days.outcome === 'UNAVAILABLE') {
       return { key: 'bot.custom_service.unavailable', values: {}, buttons: [], orderId: null };
     }
+    await rt.deps.growth?.reached(scope, customer.id, 'PLAN_SELECTED', 'TELEGRAM');
     return afterDraft(
       rt,
       scope,

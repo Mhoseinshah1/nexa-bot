@@ -222,17 +222,25 @@ export class DrizzleGrowthRepository implements GrowthRepository {
       readonly surface: GrowthSurface;
     },
     now: Date,
-  ): Promise<void> {
-    // Keep distinct timestamps for attribution as of order creation. The primary key skips
-    // exact duplicates and campaign reports count each customer once per link.
-    await this.db.execute(sql`
-      INSERT INTO campaign_touches (tenant_id, customer_id, link_id, surface, touched_at)
-      SELECT l.tenant_id, ${input.customerId}::uuid, l.id, ${input.surface}, ${now}::timestamptz
-        FROM campaign_links l
-        JOIN growth_settings s ON s.tenant_id = l.tenant_id AND s.attribution_since IS NOT NULL
-       WHERE l.tenant_id = ${requireTenantId(scope)}
-         AND l.code = ${input.code} AND l.active AND l.bot_instance_id = ${input.botInstanceId}
-      ON CONFLICT DO NOTHING`);
+    tx?: TransactionScope,
+  ): Promise<boolean> {
+    // An eligible event still needs its idempotency record if another event
+    // for the same link arrived in the same millisecond.
+    const { rows } = await this.exec(tx).execute(sql`
+      WITH eligible_link AS (
+        SELECT l.tenant_id, l.id
+          FROM campaign_links l
+          JOIN growth_settings s ON s.tenant_id = l.tenant_id AND s.attribution_since IS NOT NULL
+         WHERE l.tenant_id = ${requireTenantId(scope)}
+           AND l.code = ${input.code} AND l.active AND l.bot_instance_id = ${input.botInstanceId}
+      ), inserted_touch AS (
+        INSERT INTO campaign_touches (tenant_id, customer_id, link_id, surface, touched_at)
+        SELECT tenant_id, ${input.customerId}::uuid, id, ${input.surface}, ${now}::timestamptz
+          FROM eligible_link
+        ON CONFLICT DO NOTHING
+      )
+      SELECT id FROM eligible_link`);
+    return rows.length > 0;
   }
 
   async attribute(

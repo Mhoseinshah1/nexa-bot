@@ -265,6 +265,7 @@ export class MiniAppSessionService {
         customerId: customer.id,
         botInstanceId: bot.id,
         surface: 'MINIAPP',
+        eventKey: launchKey,
         startPayload: verdict.startParam,
       });
     }

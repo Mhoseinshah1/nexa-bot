@@ -86,7 +86,8 @@ export interface GrowthRepository {
       readonly surface: GrowthSurface;
     },
     now: Date,
-  ): Promise<void>;
+    tx?: TransactionScope,
+  ): Promise<boolean>;
   /** The last link opened inside the window before the order was made, once per order. */
   attribute(scope: TenantContext, orderId: string, now: Date, tx: TransactionScope): Promise<void>;
 

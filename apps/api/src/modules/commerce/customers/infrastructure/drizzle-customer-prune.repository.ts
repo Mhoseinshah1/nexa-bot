@@ -278,10 +278,12 @@ export class DrizzleCustomerPruneRepository implements CustomerPruneRepository {
       RETURNING id`);
     // The update's idempotency row names the customer it created. Left behind, a redelivery
     // of that update finds no customer, resolves again and then collides with its own old key
-    // (`rememberOnce`), so it goes with the customer. Only this tenant's Telegram namespace.
+    // (`rememberOnce`), so it goes with the customer, along with any campaign visit claims
+    // left behind after the growth retention cleanup.
     await db.execute(sql`
       DELETE FROM request_idempotency
-       WHERE scope_ref = ${`${tenantId}|TELEGRAM`}
+       WHERE (scope_ref = ${`${tenantId}|TELEGRAM`}
+              OR (scope_ref = ${`${tenantId}|MINI_APP`} AND key LIKE 'growth:campaign:%'))
          AND result ->> 'customerId' = ANY(string_to_array(${list}, ','))`);
     return result.rows.length;
   }

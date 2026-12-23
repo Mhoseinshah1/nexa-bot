@@ -174,15 +174,14 @@ describe('funnel, campaign links and purchase recovery (W09, W10, W11)', () => {
   const codeOf = (one: CampaignLink) => new URL(one.telegramUrl!).searchParams.get('start')!;
 
   let updateSeq = 0;
-  const send = (telegramUserId: string, text: string) => {
-    updateSeq += 1;
+  const send = (telegramUserId: string, text: string, updateId = ++updateSeq) => {
     return ctx.container.botRuntime.handle(tenantA, systemActor(key('u')), {
-      idempotencyKey: `growth-update-${String(updateSeq)}`,
+      idempotencyKey: `growth-update-${String(updateId)}`,
       botInstanceId: BOT_A,
       update: {
-        update_id: updateSeq,
+        update_id: updateId,
         message: {
-          message_id: updateSeq,
+          message_id: updateId,
           date: 0,
           chat: { id: Number(telegramUserId), type: 'private' },
           from: { id: Number(telegramUserId), is_bot: false, first_name: 'سارا' },
@@ -407,6 +406,25 @@ describe('funnel, campaign links and purchase recovery (W09, W10, W11)', () => {
       visitors: 1,
       orders: 1,
     });
+  });
+
+  it('does not make a redelivered campaign entry newer than a later visit', async () => {
+    await save({ attributionEnabled: true, attributionWindowHours: 24 });
+    const first = await link('اول');
+    const second = await link('دوم');
+    const telegramUserId = '700017';
+    const one = await customer(telegramUserId);
+    const originalUpdate = ++updateSeq;
+
+    await send(telegramUserId, `/start ${codeOf(first)}`, originalUpdate);
+    await send(telegramUserId, `/start ${codeOf(second)}`);
+    await send(telegramUserId, `/start ${codeOf(first)}`, originalUpdate);
+
+    const orderId = await buy(one);
+    expect(await count(sql`SELECT count(*)::int AS n FROM campaign_touches`)).toBe(2);
+    expect(await rows(sql`SELECT order_id, link_id FROM order_attributions`)).toEqual([
+      { order_id: orderId, link_id: second.id },
+    ]);
   });
 
   it('a visit older than the window brings nothing, and a failure never stops a payment', async () => {

@@ -240,6 +240,40 @@ describe('R5C-2 B1: the custom service over Telegram', () => {
     expect(lastText()).toContain('مدت واردشده درست نیست');
   });
 
+  it('records plan selection only after the custom service draft is created', async () => {
+    const db = api.container.database.db;
+    const owner = adminActorFor(
+      await createAdmin(api.container, tenantA, {
+        username: 'owner-r5c2-growth',
+        roleKeys: ['owner'],
+      }),
+    );
+    const {
+      funnelCollectingSince: _f,
+      attributionCollectingSince: _a,
+      ...settings
+    } = await api.container.growth.settings(tenantA, owner);
+    await api.container.growth.saveSettings(tenantA, owner, {
+      ...settings,
+      funnelEnabled: true,
+      retentionDays: 30,
+      idempotencyKey: 'b1-enable-funnel',
+    });
+    const selected = () =>
+      db.execute(sql`
+      SELECT stage, surface FROM funnel_observations
+       WHERE tenant_id = ${tenantA.tenantId} AND stage = 'PLAN_SELECTED'`);
+
+    await send('tap', 'cu:');
+    await send('tap', `cv:${panelA}`);
+    await send('text', '10');
+    await send('text', '3');
+    expect((await selected()).rows).toEqual([]);
+
+    await send('text', '30');
+    expect((await selected()).rows).toEqual([{ stage: 'PLAN_SELECTED', surface: 'TELEGRAM' }]);
+  });
+
   /*
    * R12 F3 item 2: the volume and days questions carry «🔙 بازگشت به مکان‌ها» (there is no
    * pre-invoice yet) and «انصراف»; each closes the open window, so the next number typed is an

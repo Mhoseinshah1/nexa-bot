@@ -21,13 +21,18 @@ export async function observeGrowth(
   scope: TenantContext,
   customer: CustomerRecord,
   command: BotCommand,
-  input: { readonly botInstanceId: string; readonly update: unknown },
+  input: {
+    readonly botInstanceId: string;
+    readonly idempotencyKey: string;
+    readonly update: unknown;
+  },
 ): Promise<void> {
   if (command.intent === 'START') {
     await rt.deps.growth?.entered(scope, {
       customerId: customer.id,
       botInstanceId: input.botInstanceId,
       surface: 'TELEGRAM',
+      eventKey: input.idempotencyKey,
       startPayload: startPayloadOf(input.update),
     });
     return;
