@@ -263,7 +263,7 @@ function expectedViews(): Record<string, View> {
     'traffic.choice': {
       intent: 'SERVICE_ADD_TRAFFIC',
       key: 'bot.service.addon_choice',
-      text: 'یکی از بسته\u200cهای زیر را انتخاب کنید:',
+      text: 'یکی از گزینه‌های زیر را انتخاب کنید:',
       buttons: [
         [['۱۰ گیگابایت — 80,000 تومان', 'a:<pair>']],
         [['🔙 بازگشت به مشخصات سرویس', 'sv:<id>']],
@@ -292,7 +292,7 @@ function expectedViews(): Record<string, View> {
     'time.choice': {
       intent: 'SERVICE_ADD_TIME',
       key: 'bot.service.addon_choice',
-      text: 'یکی از بسته\u200cهای زیر را انتخاب کنید:',
+      text: 'یکی از گزینه‌های زیر را انتخاب کنید:',
       buttons: [
         [['۳۰ روز — 80,000 تومان', 'b:<pair>']],
         [['🔙 بازگشت به مشخصات سرویس', 'sv:<id>']],
