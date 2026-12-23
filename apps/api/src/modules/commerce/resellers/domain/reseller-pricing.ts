@@ -141,6 +141,21 @@ export function applyResellerLayer(
 }
 
 /**
+ * The list price a quote was built on, before any reseller layer or promotion; null for a trace
+ * that states none.
+ *
+ * A product, a package, extra users and a location open with one `BASE_PRICE` step. An amount the
+ * customer named has no list price of its own: it is one `CUSTOM_SERVICE_FORMULA` step per rate,
+ * each running on from the one before, so its list is where the LAST of them ended.
+ */
+export function quotedListMinor(trace: readonly PriceQuoteStep[]): bigint | null {
+  const base =
+    trace.find((s) => s.step === 'BASE_PRICE') ??
+    trace.filter((s) => s.step === 'CUSTOM_SERVICE_FORMULA').at(-1);
+  return base?.amountAfter.amountMinor ?? null;
+}
+
+/**
  * What a quote says its reseller layer was: the step, its rule id and the cost it reached,
  * or null when no reseller step fired. The confirmation compares this with what the live
  * terms produce now (R9).

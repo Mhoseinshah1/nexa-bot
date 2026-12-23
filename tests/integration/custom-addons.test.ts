@@ -47,6 +47,12 @@ import {
 
 const BOT_A = SEED_IDS.botA1 as BotInstanceId;
 const DAY_MS = 86_400_000;
+const EVERY_GRANT = [
+  { kind: 'OPERATION', subject: null },
+  { kind: 'PRODUCT', subject: null },
+  { kind: 'PANEL', subject: null },
+  { kind: 'BOT', subject: null },
+] as const;
 const PLAN_BYTES = 50n * BYTES_PER_GB;
 
 const systemActor = (correlationId: string): ActorContext => ({
@@ -660,6 +666,111 @@ describe('custom traffic and time (W01, W02)', () => {
           () => 'REFUSED',
         );
       expect(next).toBe('REFUSED');
+    });
+  });
+
+  /*
+   * Production acceptance of v1.11.0: an ACTIVE reseller typed 11 and 50 GB at 5,000 a GB and was
+   * told the price of the order had changed. Nothing had: the quote of a named amount carries
+   * formula steps and no `BASE_PRICE`, and the confirmation read only the latter as the list.
+   */
+  describe('bought by an active reseller', () => {
+    const reseller = async (percent: number | null): Promise<void> => {
+      const tier = await ctx.container.resellersAdmin.createTier(tenantA, owner, {
+        idempotencyKey: key('tier'),
+        write: {
+          name: 'نمایندگی',
+          pricingMode: percent === null ? 'LIST_PRICE' : 'PERCENTAGE_DISCOUNT',
+          discountPercentage: percent,
+          creditLimit: money(0n, 'IRT'),
+          unpricedListFallback: true,
+        },
+      });
+      await ctx.container.resellersAdmin.replaceGrants(tenantA, owner, {
+        idempotencyKey: key('grants'),
+        tierId: tier.id,
+        grants: EVERY_GRANT,
+      });
+      await ctx.container.resellersAdmin.register(tenantA, owner, {
+        idempotencyKey: key('register'),
+        customerId: customerA,
+        write: {
+          tierId: tier.id,
+          pricingMode: 'TIER',
+          discountPercentage: null,
+          creditLimit: null,
+        },
+      });
+    };
+    const productionRate = () => rate({ unitPriceMinor: '5000', min: 1, max: 1000, step: 1 });
+
+    it.each([
+      ['11', '55000'],
+      ['۵۰', '250000'],
+    ])('typing %s GB reaches the pre-invoice and settles at %s', async (typed, total) => {
+      const service = await activeService('reseller-typed');
+      await reseller(null);
+      await productionRate();
+      const handle = (update: ReturnType<typeof tapUpdate> | ReturnType<typeof say>) =>
+        runtime().handle(tenantA, systemActor(key('bot')), update);
+      await handle(tapUpdate(`ea:${service.id}`));
+      const answered = await handle(say(typed));
+      expect(answered.replyKey).not.toBe('bot.order.terms_changed');
+      const [order] = await rows<{ id: string; total: string; state: string }>(
+        sql`SELECT id, total_amount::text AS total, state FROM orders WHERE purpose = 'ADD_TRAFFIC'`,
+      );
+      expect(order?.total).toBe(total);
+      expect(['DRAFT', 'AWAITING_PAYMENT']).toContain(order?.state);
+      await confirm(order!.id);
+      await pay(order!.id);
+      await ctx.container.provisionerLoop.tick();
+      expect((await reload(service.id)).trafficLimitBytes).toBe(
+        PLAN_BYTES + (BigInt(total) / 5000n) * BYTES_PER_GB,
+      );
+    });
+
+    it('confirms days, and both at once, against the whole list price', async () => {
+      const service = await activeService('reseller-both');
+      await reseller(20);
+      await productionRate();
+      await timeRate({ min: 1, max: 365, step: 1 });
+      await allowBoth();
+      const time = await draft(service.id, 'ADD_TIME', { days: 13 });
+      expect(time.order.totals.total.amountMinor).toBe(10_400n);
+      await expect(confirm(time.order.id)).resolves.toMatchObject({ state: 'AWAITING_PAYMENT' });
+      const both = await draft(service.id, 'ADD_TRAFFIC_TIME', { trafficGb: 11, days: 13 });
+      // (11 x 5,000 + 13 x 1,000) less the tier's 20 percent.
+      expect(both.order.totals.total.amountMinor).toBe(54_400n);
+      await expect(confirm(both.order.id)).resolves.toMatchObject({ state: 'AWAITING_PAYMENT' });
+      expect(
+        await rows(sql`SELECT list_amount::text AS list, cost_amount::text AS cost,
+                              margin_amount::text AS margin FROM order_reseller_terms
+                        WHERE order_id = ${both.order.id}`),
+      ).toEqual([{ list: '68000', cost: '54400', margin: '13600' }]);
+    });
+
+    it('still refuses a quote whose reseller price really changed, and takes nothing', async () => {
+      const service = await activeService('reseller-changed');
+      await reseller(20);
+      await productionRate();
+      const { order } = await draft(service.id, 'ADD_TRAFFIC', { trafficGb: 11 });
+      const standing = await rows<{ tier_id: string }>(
+        sql`SELECT tier_id FROM resellers WHERE customer_id = ${customerA}`,
+      );
+      await ctx.container.database.db.execute(
+        sql`UPDATE reseller_tiers SET discount_percentage = 10 WHERE id = ${standing[0]!.tier_id}`,
+      );
+      await expect(confirm(order.id)).rejects.toMatchObject({
+        code: COMMERCE_ERROR_CODES.RESELLER_TERMS_CHANGED,
+      });
+      expect(
+        await count(
+          sql`SELECT count(*) AS n FROM orders WHERE id = ${order.id} AND state = 'DRAFT'`,
+        ),
+      ).toBe(1);
+      const again = await draft(service.id, 'ADD_TRAFFIC', { trafficGb: 11 });
+      expect(again.order.totals.total.amountMinor).toBe(49_500n);
+      await expect(confirm(again.order.id)).resolves.toMatchObject({ state: 'AWAITING_PAYMENT' });
     });
   });
 
