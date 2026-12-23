@@ -1,7 +1,12 @@
 import { ADDON_RATE_MAX_TRAFFIC_GB, customAddonRangeSchema } from './addon-rates.js';
 import { MAX_DURATION_DAYS } from './catalog.js';
 import { z } from 'zod';
-import { TONPAYS_V2_REFUND_STATES } from './tonpays-v2.js';
+import {
+  TONPAYS_V2_REFUND_STATES,
+  TONPAYS_V2_REJECTION_CODES,
+  TONPAYS_V2_VERIFICATION_STATUSES,
+  isTonPaysPage,
+} from './tonpays-v2.js';
 import { INLINE_BUTTON_STYLES } from './inline-buttons.js';
 import { moneySchema } from './money.js';
 import {
@@ -652,17 +657,17 @@ const miniAppTonPaysV2StatusFields = {
     .regex(/^-?[0-9]{1,18}$/u)
     .nullable(),
   overpaymentAmountRial: tonPaysV2RialSchema,
-  rejectionCode: z
-    .enum([
-      'receipt_amount_mismatch',
-      'duplicate_receipt',
-      'amount_not_received',
-      'fake_receipt',
-      'invalid_receipt',
-      'destination_mismatch',
-      'other',
-    ])
-    .nullable(),
+  rejectionCode: z.enum(TONPAYS_V2_REJECTION_CODES).nullable(),
+  /** Absent when this invoice asks for none. The link is the provider's own page. */
+  verification: z
+    .object({
+      status: z.enum(TONPAYS_V2_VERIFICATION_STATUSES),
+      url: z.string().refine(isTonPaysPage).nullable(),
+      attemptsLeft: z.number().int().nonnegative(),
+    })
+    .optional(),
+  /** Where the provider gives back a transfer it did not accept as a payment. */
+  refundUrl: z.string().refine(isTonPaysPage).optional(),
   refundStatus: z.enum(TONPAYS_V2_REFUND_STATES).nullable(),
 } as const;
 

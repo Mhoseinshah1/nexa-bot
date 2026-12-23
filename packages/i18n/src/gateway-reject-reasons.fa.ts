@@ -37,6 +37,7 @@ const TONPAYS_V2_REJECT_REASONS_FA: Readonly<Record<string, string>> = {
   fake_receipt: 'رسید ارسالی تأیید نشد.',
   invalid_receipt: 'فایل ارسالی رسید معتبری نیست.',
   destination_mismatch: 'واریز به کارت اعلام‌شده در فاکتور انجام نشده است.',
+  underpaid: 'مبلغ کامل واریز نشد و مبلغ واریزی عودت داده می‌شود.',
   other: 'پرداخت پس از بررسی تأیید نشد.',
 };
 

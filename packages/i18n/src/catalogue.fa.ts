@@ -1600,6 +1600,12 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
     'این فاکتور دیگر قابل پرداخت نیست (مهلت آن تمام شده یا بسته شده است). برای پرداخت می‌توانید دوباره اقدام کنید.\n\nکد پیگیری پرداخت: {reference}',
   'bot.payment.tonpays_v2_card_invoice':
     '{icon:invoice} فاکتور کارت‌به‌کارت تون‌پیز نسخهٔ ۲\nمبلغ دقیق قابل واریز:\n<b>{amountRial} ریال</b>\n(معادل {amountToman} تومان)\n{icon:payment} کارت مقصد: {cardGrouped}\n{icon:user} به نام: {cardName}\nبانک: {bankName}\n{icon:time} مهلت واریز: ساعت {expiresTime}\n\nدقیقاً همین مبلغ را واریز کنید و تصویر رسید را بفرستید. پرداخت پس از دریافت تأیید معتبر ثبت می‌شود.\n\nکد پیگیری پرداخت: {reference}',
+  'bot.payment.tonpays_v2_verify':
+    'برای این پرداخت، تون‌پیز پیش از نمایش کارت مقصد باید مالکیت کارت شما را تأیید کند.\n\n۱) دکمهٔ زیر را بزنید و در صفحهٔ تون‌پیز احراز هویت کنید.\n۲) به همین گفتگو برگردید و «بررسی وضعیت» را بزنید تا کارت مقصد نمایش داده شود.\n\nتا نمایش کارت هیچ مبلغی واریز نکنید.\nمبلغ قابل پرداخت: {amountRial}\nتلاش باقی‌مانده: {attemptsLeft}\nمهلت پرداخت: {expiresAt}\nکد پیگیری پرداخت: {reference}\n\nما هرگز کد ملی یا تاریخ تولد شما را در این گفتگو نمی‌پرسیم.',
+  'bot.payment.tonpays_v2_verify_button': '🔐 احراز هویت در تون‌پیز',
+  'bot.payment.tonpays_v2_verification_blocked':
+    '{icon:warning} تلاش‌های احراز هویت این فاکتور تمام شده و دیگر قابل پرداخت نیست. مبلغی از شما کسر نشده است.\nاین فاکتور را لغو کنید و دوباره پرداخت را آغاز کنید، یا روش دیگری را انتخاب کنید.\nکد پیگیری پرداخت: {reference}',
+  'bot.payment.tonpays_v2_refund_page_button': '↩️ دریافت مبلغ واریزی',
   'bot.payment.tonpays_v2_waiting_for_evidence':
     '{icon:time} تأیید معتبر پرداخت هنوز دریافت نشده است. سفارش با این فاکتور پرداخت نشده و اعتباری به کیف پول اضافه نشده است. لطفاً دوباره پرداخت نکنید و وضعیت همین فاکتور را بررسی کنید.\n\nکد پیگیری پرداخت: {reference}',
   'bot.payment.tonpays_v2_refund_card_prompt':

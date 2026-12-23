@@ -117,6 +117,8 @@ const INLINE_BUTTON_SUGGESTED_STYLES: Readonly<
   'payment.gateway_pay': 'success',
   'payment.nowpayments_open': 'success',
   'payment.tonpays_web_open': 'success',
+  'payment.tonpays_verify': 'primary',
+  'payment.tonpays_refund_page': 'primary',
   'payment.tonpays_bot_open': 'success',
   'payment.centralpay_open': 'success',
   'service.renew_option': 'success',
@@ -226,6 +228,13 @@ export const INLINE_BUTTONS = [
   button('payment.nowpayments_open', 'PAYMENT', 'bot.payment.nowpayments_pay_button', 'URL'),
   // TonPays (website route) with «لینک پرداخت» set to its Telegram bot: its own label.
   button('payment.tonpays_web_open', 'PAYMENT', 'bot.payment.tonpays_web_pay_button', 'URL'),
+  button('payment.tonpays_verify', 'PAYMENT', 'bot.payment.tonpays_v2_verify_button', 'URL'),
+  button(
+    'payment.tonpays_refund_page',
+    'PAYMENT',
+    'bot.payment.tonpays_v2_refund_page_button',
+    'URL',
+  ),
   button('payment.tonpays_bot_open', 'PAYMENT', 'bot.payment.tonpays_bot_pay_button', 'URL'),
   // CentralPay's «💳 پرداخت با CentralPay» link (spec §17), isolated the same way.
   button('payment.centralpay_open', 'PAYMENT', 'bot.payment.centralpay_pay_button', 'URL'),

@@ -12261,6 +12261,70 @@ export const TEMPLATES = [
     ],
   },
   {
+    key: 'bot.payment.tonpays_v2_verify',
+    description:
+      'TonPays V2 asks the payer to verify their card on its own page before it shows a card to ' +
+      'pay to. NEXA never asks for an identity number or a birth date.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'amountRial',
+        type: 'STRING',
+        description: 'The exact amount that will be payable, in rial.',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'attemptsLeft',
+        type: 'NUMBER',
+        description: 'How many failed attempts the provider still allows.',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'expiresAt',
+        type: 'DATETIME',
+        description: 'When this invoice stops being payable. Verifying does not extend it.',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'reference',
+        type: 'STRING',
+        description: 'Public payment tracking code.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.payment.tonpays_v2_verify_button',
+    description: 'Opens the provider’s verification page.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.payment.tonpays_v2_verification_blocked',
+    description:
+      'The payer used every verification attempt; this invoice cannot be paid. Nothing was taken.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'reference',
+        type: 'STRING',
+        description: 'Public payment tracking code.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.payment.tonpays_v2_refund_page_button',
+    description: 'Opens the provider’s page for getting back a transfer it did not accept.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
     key: 'bot.payment.tonpays_v2_refund_card_prompt',
     description:
       'TonPays V2 explicitly confirmed destination card for the independent overpayment refund.',
