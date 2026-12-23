@@ -9,17 +9,11 @@ export type SalesChannel = z.infer<typeof salesChannelSchema>;
 export const DIGITAL_PAYMENT_METHODS = [...PAYMENT_GATEWAY_PROVIDERS, 'WALLET'] as const;
 export type DigitalPaymentMethod = (typeof DIGITAL_PAYMENT_METHODS)[number];
 
-export const CHANNEL_PAYMENT_POLICY = {
-  version: 1,
-  DIGITAL_PURCHASE: {
-    TELEGRAM_BOT: ['TELEGRAM_STARS'],
-    TELEGRAM_MINIAPP: ['TELEGRAM_STARS'],
-    EXTERNAL_WEB: [],
-  },
-} as const satisfies {
-  readonly version: number;
-  readonly DIGITAL_PURCHASE: Readonly<Record<SalesChannel, readonly DigitalPaymentMethod[]>>;
-};
+/**
+ * Frozen into every digital invoice, so that one opened under different rules is recognised. It is
+ * internal evidence: nobody configures it and no screen shows it.
+ */
+export const DIGITAL_PAYMENT_POLICY_VERSION = 1;
 
 /** Gates new digital checkout. Existing paid obligations and reveal remain available. */
 export const VIRTUAL_SERVICES_FLAG = {

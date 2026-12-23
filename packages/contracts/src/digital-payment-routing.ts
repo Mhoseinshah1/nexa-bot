@@ -13,6 +13,7 @@ import {
   DIGITAL_REFUND_ATTEMPT_STATES,
   salesChannelSchema,
   type DigitalPaymentMethod,
+  type SalesChannel,
 } from './virtual-services.js';
 
 export const DIGITAL_PAYMENT_ROUTES = {
@@ -154,36 +155,65 @@ export const DIGITAL_LATE_PAYMENT_POLICIES = ['NATIVE_REFUND', 'REVIEW'] as cons
 export type DigitalLatePaymentPolicy = (typeof DIGITAL_LATE_PAYMENT_POLICIES)[number];
 
 interface DigitalAdapterCapability {
-  readonly supportsDigitalPurchase: boolean;
+  /** Where NEXA can take a digital order's money by this method from start to finish. */
+  readonly channels: readonly SalesChannel[];
   readonly latePaymentPolicy: DigitalLatePaymentPolicy;
+  /** The checkout charges a customer fee, or waits for a receipt, as the settings can say. */
+  readonly customerFee: boolean;
+  readonly receipt: boolean;
 }
 
-const reviewCapability = { supportsDigitalPurchase: true, latePaymentPolicy: 'REVIEW' } as const;
+/** No digital checkout, settlement or refund is written for these. A switch cannot add one. */
+const notBuilt = {
+  channels: [],
+  latePaymentPolicy: 'REVIEW',
+  customerFee: false,
+  receipt: false,
+} as const;
 
 /**
- * Adapter capabilities for digital checkout selection. These describe what a method can
- * represent. Neither configuration nor channel permission is inferred from this catalogue.
+ * What the code can do, method by method: a technical fact, not a commercial choice. The owner
+ * chooses among the methods that work; this says which those are.
+ *
+ * Telegram Stars is the only one, and for the bot and the Mini App that is also Telegram's rule:
+ * digital goods and services sold inside Telegram are paid for in Stars. Adding a method means
+ * writing its checkout, settlement, late payment and refund, and checking that rule, before its
+ * channels are listed here. No storefront exists outside Telegram yet.
  */
 export const DIGITAL_ADAPTER_CAPABILITIES: Readonly<
   Record<DigitalPaymentMethod, DigitalAdapterCapability>
 > = {
-  MANUAL_TRANSFER: reviewCapability,
-  TONPAYS: reviewCapability,
-  TELEGRAM_STARS: { supportsDigitalPurchase: true, latePaymentPolicy: 'NATIVE_REFUND' },
-  TONPAYS_TELEGRAM: reviewCapability,
-  TONPAYS_V2: { supportsDigitalPurchase: false, latePaymentPolicy: 'REVIEW' },
-  NOWPAYMENTS: reviewCapability,
-  CENTRALPAY: reviewCapability,
-  TETRAPAY: reviewCapability,
-  RIALIT: reviewCapability,
-  CUSTOM: reviewCapability,
-  WALLET: reviewCapability,
+  TELEGRAM_STARS: {
+    channels: ['TELEGRAM_BOT', 'TELEGRAM_MINIAPP'],
+    latePaymentPolicy: 'NATIVE_REFUND',
+    customerFee: false,
+    receipt: false,
+  },
+  MANUAL_TRANSFER: notBuilt,
+  TONPAYS: notBuilt,
+  TONPAYS_TELEGRAM: notBuilt,
+  TONPAYS_V2: notBuilt,
+  NOWPAYMENTS: notBuilt,
+  CENTRALPAY: notBuilt,
+  TETRAPAY: notBuilt,
+  RIALIT: notBuilt,
+  CUSTOM: notBuilt,
+  WALLET: notBuilt,
 };
+
+/** A setting the method's digital checkout cannot honour, which would silently hide the method. */
+export function digitalSettingsUnsupported(
+  provider: DigitalPaymentMethod,
+  settings: Pick<DigitalRouteSettings, 'customerFeeBps' | 'receiptRequired'>,
+): boolean {
+  const { customerFee, receipt } = DIGITAL_ADAPTER_CAPABILITIES[provider];
+  return (settings.customerFeeBps !== 0 && !customerFee) || (settings.receiptRequired && !receipt);
+}
 
 export const DIGITAL_ROUTE_BLOCKERS = [
   'NOT_SUPPORTED',
   'DOMAIN_DISABLED',
-  'CHANNEL_POLICY',
+  'SETTINGS_UNSUPPORTED',
   'BOUNDS_CURRENCY',
   'AMOUNT_BELOW_MINIMUM',
   'AMOUNT_ABOVE_MAXIMUM',
@@ -193,23 +223,25 @@ export const DIGITAL_ROUTE_BLOCKERS = [
 ] as const;
 export type DigitalRouteBlocker = (typeof DIGITAL_ROUTE_BLOCKERS)[number];
 
+/** One method as the administrator sees it: does it take digital payments, and where. */
 export const digitalRouteStatusSchema = z.strictObject({
   provider: digitalPaymentMethodSchema,
-  supported: z.boolean(),
+  /** Empty: NEXA has no digital checkout for this method, so it cannot be enabled. */
+  channels: z.array(salesChannelSchema),
+  /** The one effective state: enabled by the owner AND able to work. */
   enabled: z.boolean(),
-  eligible: z.boolean(),
-  blockers: z.array(z.enum(DIGITAL_ROUTE_BLOCKERS)),
+  /** Enabled by the owner, but with a setting its checkout cannot honour. Saving again fixes it. */
+  needsCorrection: z.boolean(),
   latePaymentPolicy: z.enum(DIGITAL_LATE_PAYMENT_POLICIES),
   settings: digitalRouteSettingsSchema.nullable(),
 });
 export type DigitalRouteStatus = z.infer<typeof digitalRouteStatusSchema>;
 
-export const digitalChannelQuerySchema = z.strictObject({ channel: salesChannelSchema });
 export const digitalRouteListSchema = z.strictObject({
-  channel: salesChannelSchema,
   purpose: z.literal('DIGITAL_PURCHASE'),
   businessDomain: z.literal('DIGITAL'),
-  policyVersion: z.number().int().positive(),
+  /** The `virtual_services` feature: while it is off no digital order can be placed at all. */
+  salesEnabled: z.boolean(),
   routes: z.array(digitalRouteStatusSchema),
 });
 export type DigitalRouteList = z.infer<typeof digitalRouteListSchema>;
