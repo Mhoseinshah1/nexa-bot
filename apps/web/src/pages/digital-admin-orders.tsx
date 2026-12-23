@@ -1,3 +1,4 @@
+import { DigitalOrderState, OrderList } from './digital-parts';
 import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -29,8 +30,10 @@ import {
   PermissionDeniedState,
   Select,
   StateSwitch,
+  DataTable,
+  KV,
 } from '../ui/kit';
-import { CodeText, RecordLink } from '../ui/record-ref';
+import { CodeText } from '../ui/record-ref';
 import { STATE_LABELS } from './orders';
 import { messageFor } from './settings';
 
@@ -81,34 +84,8 @@ export function DigitalAdminOrdersPage({
         empty={<Empty title={t('web.digital_orders_empty')} />}
       >
         {items === undefined ? null : (
-          <Card>
-            <table className="table">
-              <thead>
-                <tr>
-                  <th scope="col">{t('web.digital_order_reference')}</th>
-                  <th scope="col">{t('web.status')}</th>
-                  <th scope="col">{t('web.digital_order_fulfillment')}</th>
-                  <th scope="col">{t('web.order_created_at')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {items.map((order) => (
-                  <tr key={order.id}>
-                    <td>
-                      <RecordLink
-                        href={`${DIGITAL_ADMIN_ORDERS_PATH}/${encodeURIComponent(order.id)}`}
-                        id={order.id}
-                        code={order.code}
-                        copy={false}
-                      />
-                    </td>
-                    <td>{t(STATE_LABELS[order.state])}</td>
-                    <td>{t(fulfillmentLabel(order.fulfillment))}</td>
-                    <td>{formatTimestamp(order.createdAt)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <Card className="dg-card" tight>
+            <OrderList items={items} />
           </Card>
         )}
       </StateSwitch>
@@ -154,7 +131,7 @@ function OrderFilters({
   }
 
   return (
-    <Card>
+    <Card className="dg-order-filter">
       <form
         onSubmit={apply}
         onReset={() => {
@@ -223,7 +200,9 @@ function OrderFilters({
           </Banner>
         ) : null}
         <div className="row">
-          <Button type="submit">{t('web.filters_show_result')}</Button>
+          <Button type="submit" variant={'primary'}>
+            {t('web.filters_show_result')}
+          </Button>
           <Button type="reset">{t('web.filters_clear_all')}</Button>
         </div>
       </form>
@@ -247,52 +226,52 @@ export function DigitalAdminOrderDetailPage({ denied, id }: { denied: boolean; i
         {data === undefined ? null : (
           <>
             <Card>
-              <dl>
-                <dt>{t('web.digital_order_reference')}</dt>
-                <dd>
-                  <CodeText code={data.order.code} />
-                </dd>
-                <dt>{t('web.status')}</dt>
-                <dd>{t(STATE_LABELS[data.order.state])}</dd>
-                <dt>{t('web.digital_order_fulfillment')}</dt>
-                <dd>{t(fulfillmentLabel(data.order.fulfillment))}</dd>
-                <dt>{t('web.order_created_at')}</dt>
-                <dd>{formatTimestamp(data.order.createdAt)}</dd>
-                {data.order.settledAt === null ? null : (
-                  <>
-                    <dt>{t('web.order_settled_at')}</dt>
-                    <dd>{formatTimestamp(data.order.settledAt)}</dd>
-                  </>
-                )}
-              </dl>
+              <KV
+                columns
+                items={[
+                  [t('web.digital_order_reference'), <CodeText key="c" code={data.order.code} />],
+                  [t('web.status'), <DigitalOrderState key="s" value={data.order.state} />],
+                  [t('web.digital_order_fulfillment'), t(fulfillmentLabel(data.order.fulfillment))],
+                  [t('web.order_created_at'), formatTimestamp(data.order.createdAt)],
+                  [
+                    t('web.order_settled_at'),
+                    data.order.settledAt === null ? '—' : formatTimestamp(data.order.settledAt),
+                  ],
+                ]}
+              />
             </Card>
             <UncertainPayment key={id} orderId={id} paymentId={data.uncertainPaymentId} />
             <Card title={t('web.digital_order_lines')}>
               {data.lines.length === 0 ? (
                 <Empty title={t('web.digital_order_no_lines')} />
               ) : (
-                <table className="table">
-                  <thead>
-                    <tr>
-                      <th scope="col">{t('web.digital_inventory_product')}</th>
-                      <th scope="col">{t('web.digital_inventory_variant')}</th>
-                      <th scope="col">{t('web.order_quantity')}</th>
-                      <th scope="col">{t('web.digital_payment_channel')}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {data.lines.map((line, index) => (
-                      <tr key={index}>
-                        <td>{line.productTitle}</td>
-                        <td>{line.variantTitle}</td>
-                        <td>
-                          <Num value={line.quantity} />
-                        </td>
-                        <td>{t(CHANNEL_LABELS[line.channel])}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                <DataTable
+                  caption={t('web.digital_order_lines')}
+                  rows={data.lines.map((line, index) => ({ ...line, key: String(index) }))}
+                  rowKey={(line) => line.key}
+                  columns={[
+                    {
+                      key: 'product',
+                      header: t('web.digital_inventory_product'),
+                      render: (line) => line.productTitle,
+                    },
+                    {
+                      key: 'variant',
+                      header: t('web.digital_inventory_variant'),
+                      render: (line) => line.variantTitle,
+                    },
+                    {
+                      key: 'quantity',
+                      header: t('web.order_quantity'),
+                      render: (line) => <Num value={line.quantity} />,
+                    },
+                    {
+                      key: 'channel',
+                      header: t('web.digital_payment_channel'),
+                      render: (line) => t(CHANNEL_LABELS[line.channel]),
+                    },
+                  ]}
+                />
               )}
             </Card>
           </>

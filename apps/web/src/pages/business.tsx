@@ -1,3 +1,4 @@
+import { ReportRefresh, ReportTools } from './report-tools';
 import { createContext, useContext, useState, type FormEvent, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { keepPageWhileTurning } from '../ui/paging';
@@ -168,6 +169,7 @@ function bytesText(bytes: bigint): string {
 
 /** Every query here shares this prefix, so one refresh re-reads them all. */
 const REPORTS_KEY = 'reports';
+const Compare = createContext(true);
 
 /**
  * `pageAt`: for a paged report, where its page or cursor sits in `key` (counted from the
@@ -209,6 +211,15 @@ export function RangePicker({
    */
   inFilterPanel?: ReportRange;
 }) {
+  if (inFilterPanel !== undefined)
+    return (
+      <ReportTools
+        route={route}
+        selection={selection}
+        compare={false}
+        defaultRange={inFilterPanel}
+      />
+    );
   const choose = (range: ReportRange) => {
     if (range === 'CUSTOM') {
       setQueries(route, [['range', 'CUSTOM']]);
@@ -318,6 +329,7 @@ function PeriodNote({
     calendar: Calendar;
   };
 }) {
+  const compare = useContext(Compare);
   const span = (side: { startLocal: string; endLocalInclusive: string }) =>
     side.startLocal === side.endLocalInclusive
       ? side.startLocal
@@ -325,10 +337,14 @@ function PeriodNote({
   return (
     <p className="faint small">
       {t('web.report_period_current')} <Quantity>{span(period.current)}</Quantity> ·{' '}
-      {t('web.report_period_previous')} <Quantity>{span(period.previous)}</Quantity> ·{' '}
+      {compare && (
+        <>
+          {t('web.report_period_previous')} <Quantity>{span(period.previous)}</Quantity> ·{' '}
+        </>
+      )}
       {t('web.report_updated_at')}{' '}
       <Quantity>{formatInstantIn(period.generatedAt, period.timezone, period.calendar)}</Quantity>
-      {period.lengthsDiffer && <> · {t('web.report_lengths_differ')}</>}
+      {compare && period.lengthsDiffer && <> · {t('web.report_lengths_differ')}</>}
     </p>
   );
 }
@@ -376,6 +392,7 @@ function RefreshButton() {
 
 /** A movement against the previous period. Never coloured good or bad (spec §23). */
 export function ChangeNote({ current, previous }: { current: bigint; previous: bigint }) {
+  if (!useContext(Compare)) return null;
   const change = describeChange(current, previous);
   if (change.kind === 'none') return <span className="faint small">—</span>;
   if (change.kind === 'new')
@@ -405,6 +422,7 @@ function Kpi({
   change?: ReactNode;
   children?: ReactNode;
 }) {
+  const compare = useContext(Compare);
   return (
     <div className="report-kpi" {...(hint === undefined ? {} : { title: hint })}>
       <StatCard
@@ -420,7 +438,7 @@ function Kpi({
           )
         }
         value={value}
-        {...(change === undefined
+        {...(!compare || change === undefined
           ? {}
           : { delta: { text: change, direction: 'neutral' as const } })}
       >
@@ -494,6 +512,7 @@ function MoneyKpi({
 }
 
 function SummaryCards({ selection }: { selection: ReportRangeSelection }) {
+  const compare = useContext(Compare);
   const summary = useReport(
     ['summary', selection],
     () => fetchReportSummary(selection),
@@ -503,8 +522,8 @@ function SummaryCards({ selection }: { selection: ReportRangeSelection }) {
   return (
     <Card
       title={t('web.report_kpis_title')}
-      hint={t('web.report_kpis_hint')}
-      actions={<RefreshButton />}
+      hint={compare ? t('web.report_kpis_hint') : null}
+      actions={null}
     >
       <StateSwitch query={summary}>
         {data !== undefined && (
@@ -574,6 +593,7 @@ function SummaryCards({ selection }: { selection: ReportRangeSelection }) {
 }
 
 function TrendCard({ selection }: { selection: ReportRangeSelection }) {
+  const compare = useContext(Compare);
   const [metric, setMetric] = useState<ReportTrendMetric>('REVENUE');
   const trend = useReport(
     ['trend', selection, metric],
@@ -594,12 +614,14 @@ function TrendCard({ selection }: { selection: ReportRangeSelection }) {
   return (
     <ChartCard
       title={t('web.report_trend_title')}
-      hint={t('web.report_trend_hint')}
+      hint={compare ? t('web.report_trend_hint') : null}
       legend={
         <Legend
           items={[
             { label: t('web.report_period_current'), tone: 1 },
-            { label: t('web.report_period_previous'), tone: 1, dashed: true },
+            ...(compare
+              ? [{ label: t('web.report_period_previous'), tone: 1 as const, dashed: true }]
+              : []),
           ]}
         />
       }
@@ -620,7 +642,7 @@ function TrendCard({ selection }: { selection: ReportRangeSelection }) {
           <>
             <TrendChart
               current={data.current}
-              previous={data.previous}
+              previous={compare ? data.previous : []}
               format={format}
               axisFormat={(value) =>
                 compactAxis(
@@ -901,6 +923,7 @@ export function ReportsPage({
   /** The owner's, with the permission every setting takes. */
   mayEditCosts?: boolean;
 }) {
+  const compare = route.query.get('compare') !== '0';
   const selection = rangeFromRoute(route, 'THIS_MONTH');
   const raw = route.query.get('tab') ?? 'sales';
   const tab: ReportTab = (REPORT_TABS as readonly string[]).includes(raw)
@@ -922,39 +945,71 @@ export function ReportsPage({
   }
   return (
     <>
-      <PageHead title={t('web.nav_reports')} actions={<RefreshButton />} />
-      <Card className="report-range-card">
-        {/* The intro is one muted line over the range, no longer a subtitle under the title. */}
-        <p className="muted small">{t('web.report_page_intro')}</p>
-        {/* Owner ruling (demo parity): the period lives in the filters panel, as on /referrals and the dashboard. */}
-        <RangePicker route={route} selection={selection} inFilterPanel="THIS_MONTH" />
-      </Card>
-      <Tabs
-        value={tab}
-        onChange={(next) => setQueries(route, [['tab', next]])}
-        items={REPORT_TABS.map((id) => ({ id, label: t(TAB_LABELS[id]) }))}
-        panelId={panelId}
+      <PageHead
+        title={t('web.nav_reports')}
+        actions={
+          <>
+            <label className="rt-type">
+              <Icon name="layers" size={14} />
+              {t(TAB_LABELS[tab])}
+              <Icon name="chevron" size={12} />
+              <select
+                aria-label={t('web.report_kind')}
+                value={tab}
+                onChange={(e) => setQueries(route, [['tab', e.target.value]])}
+              >
+                {REPORT_TABS.map((id) => (
+                  <option key={id} value={id}>
+                    {t(TAB_LABELS[id])}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <ReportRefresh tab={tab} />
+          </>
+        }
       />
+
+      <div className="rt-nav">
+        <Tabs
+          value={tab}
+          onChange={(next) => setQueries(route, [['tab', next]])}
+          items={REPORT_TABS.map((id) => ({ id, label: t(TAB_LABELS[id]) }))}
+          panelId={panelId}
+        />
+      </div>
+      {tab !== 'costs' && (
+        <ReportTools
+          route={route}
+          selection={selection}
+          compare={compare}
+          showCompare={tab === 'sales' || tab === 'services'}
+        />
+      )}
       <TabPanel id={panelId} labelledBy={`${panelId}-tab-${tab}`}>
-        <ReportExportAllowed.Provider value={mayExport}>
-          {tab === 'sales' && (
-            <>
-              <SummaryCards selection={selection} />
-              <TrendCard selection={selection} />
-              <OrdersDrilldown selection={selection} />
-            </>
-          )}
-          {tab === 'finance' && <FinancialReport selection={selection} route={route} />}
-          {tab === 'products' && <TopProducts selection={selection} />}
-          {tab === 'services' && <ServicesReport selection={selection} />}
-          {tab === 'payments' && <PaymentsReport selection={selection} />}
-          {tab === 'wallet' && <WalletReport selection={selection} />}
-          {tab === 'costs' && <CostRules mayEdit={mayEditCosts} />}
-          {tab === 'growth' && <GrowthTab selection={selection} mayEdit={mayEditCosts} />}
-          {tab === 'infrastructure' && <InfrastructureReport selection={selection} />}
-          {tab === 'resellers' && <ResellersReport selection={selection} />}
-          {tab === 'failures' && <FailureSummary selection={selection} />}
-        </ReportExportAllowed.Provider>
+        <Compare.Provider value={compare}>
+          <ReportExportAllowed.Provider value={mayExport}>
+            {tab === 'sales' && (
+              <>
+                <SummaryCards selection={selection} />
+                <div className={compare ? 'rt-pass' : 'rt-no-compare'}>
+                  <TrendCard selection={selection} />
+                </div>
+                <OrdersDrilldown selection={selection} />
+              </>
+            )}
+            {tab === 'finance' && <FinancialReport selection={selection} route={route} />}
+            {tab === 'products' && <TopProducts selection={selection} />}
+            {tab === 'services' && <ServicesReport selection={selection} />}
+            {tab === 'payments' && <PaymentsReport selection={selection} />}
+            {tab === 'wallet' && <WalletReport selection={selection} />}
+            {tab === 'costs' && <CostRules mayEdit={mayEditCosts} />}
+            {tab === 'growth' && <GrowthTab selection={selection} mayEdit={mayEditCosts} />}
+            {tab === 'infrastructure' && <InfrastructureReport selection={selection} />}
+            {tab === 'resellers' && <ResellersReport selection={selection} />}
+            {tab === 'failures' && <FailureSummary selection={selection} />}
+          </ReportExportAllowed.Provider>
+        </Compare.Provider>
       </TabPanel>
     </>
   );
@@ -1110,6 +1165,7 @@ function MoneyList({ rows }: { rows: readonly { currency: CurrencyCode; amount: 
 }
 
 function ServicesReport({ selection }: { selection: ReportRangeSelection }) {
+  const compare = useContext(Compare);
   const services = useReport(
     ['services', selection],
     () => fetchReportServices(selection),
@@ -1149,11 +1205,15 @@ function ServicesReport({ selection }: { selection: ReportRangeSelection }) {
                     values: data.operations.map((r) => r.orders.current),
                     tone: 1,
                   },
-                  {
-                    name: t('web.report_period_previous'),
-                    values: data.operations.map((r) => r.orders.previous),
-                    tone: 3,
-                  },
+                  ...(compare
+                    ? [
+                        {
+                          name: t('web.report_period_previous'),
+                          values: data.operations.map((r) => r.orders.previous),
+                          tone: 3 as const,
+                        },
+                      ]
+                    : []),
                 ]}
                 caption={t('web.report_col_orders')}
                 height={180}
@@ -1453,7 +1513,7 @@ function InfrastructureReport({ selection }: { selection: ReportRangeSelection }
     },
     {
       key: 'unlimited',
-      header: t('web.report_unlimited_lines'),
+      header: t('web.report_unlimited_items'),
       render: (r) => <Num value={r.unlimitedTrafficLines} />,
       align: 'end',
     },
@@ -1482,7 +1542,12 @@ function InfrastructureReport({ selection }: { selection: ReportRangeSelection }
                 {
                   key: 'panel',
                   header: t('web.report_col_panel'),
-                  render: (r) => <span dir="auto">{r.panelName}</span>,
+                  render: (r) =>
+                    r.panelId.startsWith('summary-') ? (
+                      <strong>{t('web.report_provider_total')}</strong>
+                    ) : (
+                      <span dir="auto">{r.panelName}</span>
+                    ),
                 },
                 {
                   key: 'provider',
@@ -1491,23 +1556,19 @@ function InfrastructureReport({ selection }: { selection: ReportRangeSelection }
                 },
                 ...figureColumns<(typeof data.panels)[number]>(),
               ]}
-              rows={data.panels}
+              rows={[
+                ...data.panels,
+                ...data.providers.map((r) => ({
+                  ...r,
+                  panelId: 'summary-' + r.providerType,
+                  panelName: t('web.report_provider_total'),
+                })),
+              ]}
               rowKey={(r) => r.panelId}
+              rowClassName={(r) => (r.panelId.startsWith('summary-') ? 'gp-total' : undefined)}
               caption={t('web.report_infra_title')}
             />
-            <DataTable
-              columns={[
-                {
-                  key: 'provider',
-                  header: t('web.report_col_provider'),
-                  render: (r) => <Ltr>{r.providerType}</Ltr>,
-                },
-                ...figureColumns<(typeof data.providers)[number]>(),
-              ]}
-              rows={data.providers}
-              rowKey={(r) => r.providerType}
-              caption={t('web.report_infra_providers')}
-            />
+
             {data.truncated && <p className="faint small">{t('web.report_truncated')}</p>}
           </>
         )}
@@ -1526,7 +1587,6 @@ function ResellersReport({ selection }: { selection: ReportRangeSelection }) {
   return (
     <Card
       title={t('web.report_resellers_title')}
-      hint={t('web.report_resellers_hint')}
       actions={<ExportButtons selection={selection} report="RESELLERS" />}
     >
       <StateSwitch
@@ -1632,7 +1692,6 @@ export function ReferralAnalytics({
   return (
     <Card
       title={t('web.report_referral_title')}
-      hint={t('web.report_referral_hint')}
       actions={
         <>
           <RefreshButton />
@@ -1700,9 +1759,23 @@ export function ReferralAnalytics({
                     key: 'referrer',
                     header: t('web.report_col_referrer'),
                     render: (r) => (
-                      <a href={`/users/${r.referrerId}`} onClick={onLink}>
-                        <Ltr>{r.referrerId.slice(-8)}</Ltr>
-                      </a>
+                      <div className="gl-party">
+                        <a href={`/users/${r.referrerId}`} onClick={onLink}>
+                          <Ltr>{r.referrerId.slice(-8)}</Ltr>
+                        </a>
+                        <button
+                          className="gl-idlink"
+                          type="button"
+                          title={t('web.report_filter_by_referrer')}
+                          aria-label={t('web.report_filter_by_referrer')}
+                          onClick={() => {
+                            setQueries(route, [['referrerId', r.referrerId]]);
+                            document.getElementById('main')?.scrollTo(0, 0);
+                          }}
+                        >
+                          <Icon name="filter" size={12} />
+                        </button>
+                      </div>
                     ),
                   },
                   {

@@ -2,7 +2,7 @@ import type {
   SupportTroubleshootingAccount,
   SupportTroubleshootingOperatorView,
 } from '@nexa/contracts';
-import { formatTimestamp } from '../format';
+import { formatTimestamp, formatNumber } from '../format';
 import { t } from '../i18n/web.fa';
 import { Card } from '../ui/kit';
 
@@ -101,17 +101,14 @@ export function SupportTroubleshootingView({
       {next != null && <p>{t(nextChecks[next])}</p>}
       {evidence.errorsMatched > 0 && (
         <p>
-          {t('web.sai_trouble_errors').replace(
-            '{count}',
-            evidence.errorsMatched.toLocaleString('fa-IR'),
-          )}
+          {t('web.sai_trouble_errors').replace('{count}', formatNumber(evidence.errorsMatched))}
         </p>
       )}
       {evidence.steps.length > 0 && (
         <ol className="stack">
           {evidence.steps.map((step, index) => (
             <li key={index}>
-              {t('web.sai_trouble_step').replace('{number}', step.number.toLocaleString('fa-IR'))}
+              {t('web.sai_trouble_step').replace('{number}', formatNumber(step.number))}
               {' · '}
               {step.author === 'AI' ? t('web.sai_trouble_ai') : t('web.sai_trouble_staff')}
               {' · '}

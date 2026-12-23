@@ -1336,21 +1336,40 @@ export function PaymentsPage({
           {(queryState(attention) === 'error' || staleAfterError(attention)) && (
             <p className="muted small">{t('web.payment_ops_counts_error')}</p>
           )}
-          {queue !== null && <p className="muted small">{t(QUEUE_HINTS[queue])}</p>}
+          {queue !== null && (
+            <Disclosure className="lc-queue-hint" size="sm" summary={t('web.payment_queue_help')}>
+              <p className="muted small">{t(QUEUE_HINTS[queue])}</p>
+            </Disclosure>
+          )}
         </div>
+
         <p className="muted small ca-list-note" hidden={toolbarHidden}>
           {t('web.payment_ops_no_force_paid')}
         </p>
-
         <StateSwitch query={payments} denied={denied}>
           {payments.data === undefined ? null : payments.data.payments.length === 0 ? (
             <Empty title={t('web.payments_empty')} />
           ) : (
             <>
               <DataTable
+                displayOptions
+                pageSelection={selection}
                 stack
                 caption={t('web.payment_ops_title')}
-                columns={columns}
+                columns={[...columns].sort((a, b) => {
+                  const order = [
+                    'reference',
+                    'amount',
+                    'state',
+                    'situation',
+                    'method',
+                    'gateway',
+                    'disposition',
+                    'signal',
+                    'select',
+                  ];
+                  return order.indexOf(a.key) - order.indexOf(b.key);
+                })}
                 rows={payments.data.payments}
                 rowKey={(row) => row.id}
                 dense
@@ -1365,9 +1384,7 @@ export function PaymentsPage({
                 }
                 detail={{ label: t('web.payment_row_detail'), render: rowDetail }}
               />
-              <Disclosure size="sm" summary={t('web.payments_about_fold')}>
-                <p className="muted small">{t('web.payment_ops_intro')}</p>
-              </Disclosure>
+
               <CursorPager
                 order={oldest ? 'oldest-first' : 'newest-first'}
                 shown={payments.data.payments.length}

@@ -26,14 +26,14 @@ import { t, type WebKey } from '../i18n/web.fa';
 import { CopyIdButton } from '../ui/record-ref';
 import { pollUnlessFinal } from '../polling';
 import { RUN_KEY_HELD_MS, useSubmissionKey } from '../submission-key';
-import { setQuery, useLinkHandler, type Route } from '../router';
+import { setQuery, type Route } from '../router';
 import {
   Badge,
   Banner,
   Card,
   Copyable,
+  Disclosure,
   CursorPager,
-  DataTable,
   Duration,
   Empty,
   KV,
@@ -46,6 +46,7 @@ import {
   type Column,
   SecretInput,
 } from '../ui/kit';
+import { ExpandingRow } from '../ui/expanding-row';
 import { FilePicker } from '../ui/file-picker';
 import { Icon } from '../ui/icons';
 import { BackupScheduleCard } from './backup-schedule';
@@ -116,7 +117,6 @@ export function RecoveryPage({
   route: Route;
   permissions: readonly PermissionKey[];
 }) {
-  const onLink = useLinkHandler();
   const client = useQueryClient();
   const mayView = permissions.includes('backup.view');
   const mayRun = permissions.includes('backup.run');
@@ -125,6 +125,8 @@ export function RecoveryPage({
   const mayCompact = permissions.includes('maintenance.run');
   const mirza = mirzaAccess(permissions);
 
+  const [section, selectSection] = useState(!mayView && mirza.mayView ? 'restore' : 'overview');
+  const [issuesOnly, showIssues] = useState(false);
   const cursor = route.query.get('cursor') ?? undefined;
 
   const status = useQuery({
@@ -174,6 +176,10 @@ export function RecoveryPage({
     mutationFn: () => runBackupNow({ idempotencyKey: runNowKey.current('run-now') }),
     onSuccess: () => {
       runNowKey.settle();
+
+      showIssues(false);
+      if (cursor !== undefined) setQuery(route, 'cursor', null);
+
       refreshAll();
     },
     onError: (error) => runNowKey.settleOn(error),
@@ -202,8 +208,7 @@ export function RecoveryPage({
   const operationsCard = (
     <Card
       key="operations"
-      title={t('web.recovery_operations_title')}
-      hint={t('web.recovery_upload_hint')}
+      title={t('web.recovery_from_file')}
       className="recovery-operations rcv-inline-head"
     >
       {/*
@@ -238,12 +243,7 @@ export function RecoveryPage({
 
   const backupCards = [
     // Spec 13.2: the automatic schedule, where its backups are.
-    <Card
-      key="schedule"
-      title={t('web.backup_schedule_title')}
-      hint={t('web.backup_schedule_hint')}
-      className="rcv-inline-head"
-    >
+    <Card key="schedule" title={t('web.backup_schedule_title')} className="rcv-inline-head">
       <StateSwitch query={status} denied={!mayView}>
         {status.data !== undefined && (
           <BackupScheduleCard status={status.data} permissions={permissions} />
@@ -251,23 +251,30 @@ export function RecoveryPage({
       </StateSwitch>
     </Card>,
     // E4: the password every 7-Zip backup is sealed with. Owner only to set.
-    <Card
-      key="password"
-      title={t('web.backup_password_title')}
-      hint={t('web.backup_password_card_hint')}
-    >
+    <Card key="password" title={t('web.backup_password_title')}>
       <StateSwitch query={status} denied={!mayView}>
         {status.data !== undefined && (
           <BackupPasswordCard status={status.data} mayEdit={mayDownload} />
         )}
       </StateSwitch>
     </Card>,
-    <Card key="last-success" title={t('web.recovery_last_success_title')}>
-      <StateSwitch query={history} denied={!mayView}>
-        <LastSuccess runs={runs} mayDownload={mayDownload} />
-      </StateSwitch>
-    </Card>,
-    <Card key="history" title={t('web.recovery_history_title')} className="rcv-history">
+    <Card
+      key="history"
+      title={t('web.recovery_history_title')}
+      className="bk-history"
+      actions={
+        mayView && runs.length > 0 ? (
+          <div className="bk-filter" role="group" aria-label={t('web.recovery_page_filter')}>
+            <button type="button" aria-pressed={!issuesOnly} onClick={() => showIssues(false)}>
+              {t('web.word_all')}
+            </button>
+            <button type="button" aria-pressed={issuesOnly} onClick={() => showIssues(true)}>
+              {t('web.recovery_needs_review')}
+            </button>
+          </div>
+        ) : undefined
+      }
+    >
       <StateSwitch
         query={history}
         denied={!mayView}
@@ -276,12 +283,12 @@ export function RecoveryPage({
           <Empty title={t('web.recovery_no_backups')} hint={t('web.recovery_no_backups_hint')} />
         }
       >
-        <DataTable
-          columns={historyColumns(mayDownload, mayRun)}
-          rows={runs}
-          rowKey={(run) => run.id}
-          caption={t('web.recovery_history_title')}
-          dense
+        <RunList
+          runs={runs}
+          mayDownload={mayDownload}
+          mayRun={mayRun}
+          issuesOnly={issuesOnly}
+          clear={() => showIssues(false)}
         />
         <CursorPager
           order="newest-first"
@@ -289,87 +296,174 @@ export function RecoveryPage({
           onNext={() => setQuery(route, 'cursor', nextCursor)}
           hasPrevious={cursor !== undefined}
           hasNext={nextCursor !== null}
-          shown={runs.length}
+          shown={issuesOnly ? runs.filter(needsReview).length : runs.length}
         />
       </StateSwitch>
     </Card>,
   ];
 
-  return (
+  const warnings = (
     <>
-      <PageHead title={t('web.recovery_title')} subtitle={t('web.recovery_intro')} />
-
       {status.data?.quiesced === true && (
         <Banner tone="danger" title={t('web.recovery_quiesced')}>
           {t('web.recovery_displaced_hint')}
         </Banner>
       )}
-
-      <Card title={t('web.recovery_status_title')}>
-        <StateSwitch query={status} denied={!mayView}>
-          <BackupStatus
-            status={status.data}
-            mayRun={mayRun}
-            busy={runNow.isPending}
-            outcome={runNow.data?.outcome}
-            error={runNow.error}
-            onRun={() => runNow.mutate()}
-          />
-        </StateSwitch>
-      </Card>
-
-      {/*
-        Keyed siblings of ONE array, so moving the restore card up (`uploadFirst`) moves it
-        rather than remounting it: it holds the upload and the recovery being followed.
-      */}
-      {uploadFirst === true ? [operationsCard, ...backupCards] : [...backupCards, operationsCard]}
-
+    </>
+  );
+  const maintenance = (
+    <>
       {/* E1: compacting the imported legacy data, for a reader of the migration. */}
       {mirza.mayView && (
         <Card title={t('web.lcp_title')}>
           <LegacyCompactionCard mayApply={mirza.mayApply} />
         </Card>
       )}
-
       {/* Round 9 C3: the data compaction's dry run, for the owner (`maintenance.run`). */}
       {mayCompact && (
         <Card title={t('web.dcp_title')}>
           <DataCompactionCard />
         </Card>
       )}
-
-      <Card title={t('web.recovery_requests_title')}>
-        <StateSwitch
-          query={recoveries}
-          denied={!mayView}
-          isEmpty={(recoveries.data?.recoveries ?? []).length === 0}
-          empty={<Empty title={t('web.recovery_no_requests')} />}
-        >
-          <DataTable
-            columns={recoveryColumns()}
-            rows={recoveries.data?.recoveries ?? []}
-            rowKey={(row) => row.id}
-            caption={t('web.recovery_requests_title')}
-            dense
-          />
-        </StateSwitch>
-      </Card>
-
-      <span hidden onClick={onLink} />
     </>
+  );
+  const previous = (
+    <Card title={t('web.recovery_requests_title')}>
+      <StateSwitch
+        query={recoveries}
+        denied={!mayView}
+        isEmpty={(recoveries.data?.recoveries ?? []).length === 0}
+        empty={<Empty title={t('web.recovery_no_requests')} />}
+      >
+        <PreviousRestores rows={recoveries.data?.recoveries ?? []} />
+      </StateSwitch>
+    </Card>
+  );
+  const overview = (
+    <Card className="bk-summary">
+      <StateSwitch query={status} denied={!mayView}>
+        <BackupStatus
+          status={status.data}
+          mayRun={mayRun}
+          busy={runNow.isPending}
+          outcome={runNow.data?.outcome}
+          error={runNow.error}
+          onIssues={() => {
+            showIssues(true);
+            if (cursor !== undefined) setQuery(route, 'cursor', null);
+          }}
+          onRun={() => runNow.mutate()}
+        />
+      </StateSwitch>
+    </Card>
+  );
+
+  const choices = [
+    ['overview', t('web.recovery_tab_backups'), 'database', mayView || !mirza.mayView],
+    ['schedule', t('web.recovery_schedule_tab'), 'calendar', mayView],
+    ['password', t('web.recovery_password_tab'), 'key', mayView],
+    ['restore', t('web.recovery_restore_tab'), 'undo', mayView || mirza.mayView],
+    ['advanced', t('web.recovery_advanced_tab'), 'sliders', mirza.mayView || mayCompact],
+  ] as const;
+  return (
+    <div className="bk-page">
+      <PageHead
+        title={t('web.recovery_title')}
+        actions={
+          section === 'overview' && mayView ? (
+            <div className="bk-actions">
+              <button
+                type="button"
+                className="btn sm"
+                title={t('web.word_refresh')}
+                aria-label={t('web.recovery_refresh')}
+                onClick={refreshAll}
+              >
+                <Icon name="refresh" size={16} />
+              </button>
+              {mayRun && status.data !== undefined && (
+                <button
+                  className="btn primary bk-new"
+                  type="button"
+                  onClick={() => runNow.mutate()}
+                  disabled={
+                    runNow.isPending || status.data.quiesced || status.data.running !== null
+                  }
+                >
+                  <Icon name="plus" size={17} />
+                  {runNow.isPending ? t('web.recovery_running_now') : t('web.recovery_run_now')}
+                </button>
+              )}
+            </div>
+          ) : undefined
+        }
+      />
+      {warnings}
+      <nav className="bk-nav" aria-label={t('web.recovery_sections')}>
+        {choices.map(
+          ([id, text, icon, visible]) =>
+            visible && (
+              <button
+                type="button"
+                key={id}
+                aria-current={section === id ? 'page' : undefined}
+                aria-controls={`bk-${id}`}
+                onClick={() => selectSection(id)}
+              >
+                <Icon name={icon} size={16} />
+                {text}
+              </button>
+            ),
+        )}
+      </nav>
+      <section id="bk-overview" hidden={section !== 'overview'}>
+        {overview}
+        {mayView && uploadFirst === true && (
+          <Banner
+            tone="info"
+            title={t('web.recovery_upload_default_title')}
+            action={
+              <button type="button" className="btn sm" onClick={() => selectSection('restore')}>
+                {t('web.recovery_open_restore')}
+              </button>
+            }
+          >
+            {t('web.recovery_upload_default_hint')}
+          </Banner>
+        )}
+        {backupCards[2]}
+      </section>
+      {mayView && (
+        <>
+          <section id="bk-schedule" hidden={section !== 'schedule'}>
+            {backupCards[0]}
+          </section>
+          <section id="bk-password" hidden={section !== 'password'}>
+            {section === 'password' && backupCards[1]}
+          </section>
+        </>
+      )}
+      <section id="bk-restore" hidden={section !== 'restore'}>
+        {operationsCard}
+        {mayView && previous}
+      </section>
+      <section id="bk-advanced" hidden={section !== 'advanced'}>
+        {maintenance}
+      </section>
+    </div>
   );
 }
 
 function BackupStatus({
+  onIssues,
   status,
-  mayRun,
-  busy,
   outcome,
   error,
-  onRun,
 }: {
+  onIssues: () => void;
   status:
     | {
+        dailyTime?: string | null;
         scheduleEnabled: boolean;
         intervalMs: number;
         lastSucceededAt: string | null;
@@ -410,12 +504,18 @@ function BackupStatus({
           {...(status.scheduleEnabled ? {} : { tone: 'warn' as const })}
         />
         <StatCard
-          label={t('web.recovery_interval')}
+          label={status.dailyTime ? t('web.recovery_daily_time') : t('web.recovery_interval')}
           icon="clock"
-          value={<Duration ms={status.intervalMs} />}
+          value={
+            status.dailyTime ? (
+              <bdi dir="ltr">{status.dailyTime}</bdi>
+            ) : (
+              <Duration ms={status.intervalMs} />
+            )
+          }
         />
         <StatCard
-          label={t('web.recovery_last_success')}
+          label={t('web.recovery_last_success_title')}
           icon="check"
           value={
             status.lastSucceededAt === null ? (
@@ -427,7 +527,7 @@ function BackupStatus({
           {...(status.lastSucceededAt === null ? { tone: 'alert' as const } : {})}
         />
         <StatCard
-          label={t('web.recovery_unknown_deliveries')}
+          label={t('web.recovery_unconfirmed_deliveries')}
           icon="send"
           value={<Num value={status.unknownDeliveries} />}
         />
@@ -442,7 +542,13 @@ function BackupStatus({
         <Banner tone="warn">{t('web.recovery_schedule_off_hint')}</Banner>
       )}
       {status.unknownDeliveries > 0 && (
-        <Banner tone="warn">{t('web.recovery_unknown_deliveries_hint')}</Banner>
+        <div className="bk-warning">
+          <Icon name="alert" size={16} />
+          <span>{t('web.recovery_unknown_deliveries_hint')}</span>
+          <button type="button" onClick={onIssues}>
+            {t('web.recovery_review_in_history')} <Icon name="chevronLeft" size={14} />
+          </button>
+        </div>
       )}
       {status.disk !== undefined && status.disk !== null && (
         <>
@@ -479,19 +585,6 @@ function BackupStatus({
         </Banner>
       )}
 
-      {mayRun && (
-        <div className="btn-group">
-          <button
-            type="button"
-            className="btn primary"
-            onClick={onRun}
-            disabled={busy || status.quiesced}
-          >
-            <Icon name="database" />
-            {busy ? t('web.recovery_running_now') : t('web.recovery_run_now')}
-          </button>
-        </div>
-      )}
       {/* BUSY is not a failure: one backup at a time is the invariant working. */}
       {outcome === 'BUSY' && <Banner tone="warn">{t('web.recovery_run_busy')}</Banner>}
       {outcome === 'COMPLETED' && <Banner tone="ok">{t('web.recovery_run_done')}</Banner>}
@@ -502,64 +595,6 @@ function BackupStatus({
         </Banner>
       )}
     </>
-  );
-}
-
-/**
- * The newest run that actually produced a verified artifact.
- *
- * Computed from the page in hand, and that is sound ONLY because the server
- * orders newest-first and this is page one — the same reasoning the dashboard's
- * cards use. It is not a sort: re-ordering the ten rows a page holds would be
- * the one-page-ordering defect the table refuses to commit.
- */
-function LastSuccess({
-  runs,
-  mayDownload,
-}: {
-  runs: readonly BackupRunSummary[];
-  mayDownload: boolean;
-}) {
-  const newest = runs.find((run) => run.state === 'SUCCEEDED' && run.verifiedAt !== null);
-  if (newest === undefined) {
-    return <Empty title={t('web.recovery_no_backups')} hint={t('web.recovery_no_backups_hint')} />;
-  }
-  return (
-    <div className="stack">
-      <KV
-        items={[
-          [t('web.recovery_backup_id'), <Copyable key="id" value={newest.id} />],
-          [t('web.recovery_started'), formatTimestamp(newest.startedAt)],
-          [
-            t('web.recovery_finished'),
-            newest.finishedAt === null ? '—' : formatTimestamp(newest.finishedAt),
-          ],
-          [t('web.recovery_dump_size'), <Bytes key="d" value={newest.dumpBytes} />],
-          [
-            t('web.recovery_verified'),
-            <Badge key="v" tone="ok">
-              {t('web.recovery_verified_yes')}
-            </Badge>,
-          ],
-          [t('web.recovery_checksum'), <Copyable key="c" value={newest.checksum ?? ''} />],
-          [t('web.recovery_archive_size'), <Bytes key="b" value={newest.archiveBytes} />],
-          [t('web.recovery_delivery'), <DeliveryBadge key="d" outcome={newest.deliveryState} />],
-          [t('web.recovery_phases'), <PhaseDurations key="p" run={newest} />],
-        ]}
-      />
-      {/*
-        A cleanup that did not complete means PLAINTEXT database bytes, or a
-        scratch database, are still on the operator's server. The run is a
-        success and this is still something they have to be told, which is why
-        the pipeline records it on a column rather than in a log line.
-      */}
-      {!newest.cleanupOk && (
-        <Banner tone="warn" title={t('web.recovery_cleanup_incomplete')}>
-          {t('web.recovery_cleanup_hint')}
-        </Banner>
-      )}
-      <DownloadControl run={newest} mayDownload={mayDownload} />
-    </div>
   );
 }
 
@@ -764,7 +799,7 @@ function RecoveryOperations({
 
   const onSubmit = (event: FormEvent): void => {
     event.preventDefault();
-    if (file === null || tooLarge || refusal !== null) return;
+    if (file === null || tooLarge || refusal !== null || pending) return;
     if (kind === 'NEXA') upload.mutate(file);
     if (kind === 'MIRZA') mirzaUpload.mutate(file);
   };
@@ -775,13 +810,9 @@ function RecoveryOperations({
       {nexaAllowed && !uploadEnabled && (
         <Banner tone="neutral">{t('web.recovery_upload_disabled')}</Banner>
       )}
-      <h3 className="card-subtitle">
-        {uploadFirst ? t('web.recovery_upload_default_title') : t('web.recovery_upload_title')}
-      </h3>
       {uploadFirst && <p className="muted small">{t('web.recovery_upload_default_hint')}</p>}
       <form onSubmit={onSubmit} className="stack">
         <div className="field">
-          <span className="field-label">{t('web.recovery_upload_choose')}</span>
           <FilePicker
             id="recovery-file"
             label={t('web.recovery_upload_choose')}
@@ -805,7 +836,9 @@ function RecoveryOperations({
         </div>
         <p className="muted small" id="recovery-file-kind" aria-live="polite">
           {file === null
-            ? t('web.recovery_file_hint')
+            ? nexaAllowed
+              ? t('web.recovery_choose_all_parts')
+              : t('web.recovery_choose_converted')
             : kind === null
               ? t('web.recovery_file_reading')
               : kind === 'NEXA'
@@ -814,7 +847,7 @@ function RecoveryOperations({
                   ? t('web.recovery_file_mirza')
                   : ''}
         </p>
-        {nexaAllowed && <p className="muted small">{t('web.recovery_parts_hint')}</p>}
+
         {parts === 'INVALID' && <Banner tone="danger">{t('web.recovery_parts_invalid')}</Banner>}
         {typeof parts === 'number' && parts > 1 && file !== null && (
           <p className="muted small">
@@ -861,7 +894,11 @@ function RecoveryOperations({
         />
       )}
       {mirzaReady && (
-        <MirzaHistory rows={imports.rows.filter((row) => !(showMirza && row.id === mirzaRow.id))} />
+        <Disclosure className="bk-mirza" summary={t('web.recovery_migration_history')}>
+          <MirzaHistory
+            rows={imports.rows.filter((row) => !(showMirza && row.id === mirzaRow.id))}
+          />
+        </Disclosure>
       )}
 
       {shown !== 'MIRZA' && current !== null && (
@@ -1043,7 +1080,7 @@ function RecoverySteps({ current }: { current: RecoveryRequestSummary | null }) 
   ];
   return (
     <ol className="recovery-steps">
-      {steps.map(([step, label]) => {
+      {steps.map(([step]) => {
         const mark = reached(step);
         return (
           <li
@@ -1061,7 +1098,15 @@ function RecoverySteps({ current }: { current: RecoveryRequestSummary | null }) 
                 <Num value={step} />
               )}
             </span>
-            <span>{t(label)}</span>
+            <span>
+              {
+                [
+                  t('web.recovery_step_choose'),
+                  t('web.recovery_step_verify'),
+                  t('web.recovery_step_confirm_restore'),
+                ][step - 1]
+              }
+            </span>
             {mark === 'failed' && (
               <span className="recovery-step-state">{t('web.status_failed')}</span>
             )}
@@ -1164,84 +1209,6 @@ function PhaseDurations({ run }: { run: BackupRunSummary }) {
       ))}
     </div>
   );
-}
-
-function historyColumns(
-  mayDownload: boolean,
-  mayRun: boolean,
-): readonly Column<BackupRunSummary>[] {
-  const columns: Column<BackupRunSummary>[] = [
-    {
-      key: 'started',
-      header: t('web.recovery_started'),
-      render: (run) => <span className="nowrap">{formatTimestamp(run.startedAt)}</span>,
-    },
-    {
-      key: 'trigger',
-      header: t('web.recovery_trigger'),
-      render: (run) => <span className="nowrap">{triggerLabel(run.trigger)}</span>,
-    },
-    {
-      key: 'state',
-      header: t('web.recovery_state'),
-      render: (run) => (
-        <Badge tone={runTone(run)} title={run.state}>
-          {t(BACKUP_RUN_STATE_LABELS[run.state])}
-        </Badge>
-      ),
-    },
-    {
-      key: 'verified',
-      header: t('web.recovery_verified'),
-      render: (run) =>
-        run.verifiedAt === null ? (
-          <Badge tone="warn">{t('web.recovery_verified_no')}</Badge>
-        ) : (
-          <Badge tone="ok">{t('web.recovery_verified_yes')}</Badge>
-        ),
-    },
-    {
-      key: 'delivery',
-      header: t('web.recovery_delivery'),
-      wrap: true,
-      // NEXA-BACKUP-DELIVERY: each part's state and reason, and the re-delivery button.
-      render: (run) => <BackupDeliveryCell run={run} mayRun={mayRun} />,
-    },
-    {
-      key: 'size',
-      header: t('web.recovery_archive_size'),
-      align: 'end',
-      render: (run) => <Bytes value={run.archiveBytes} />,
-    },
-    {
-      // Why a run failed, in words (a memory kill reads «حافظهٔ سرور کافی نبود»), the code beside it.
-      key: 'failure',
-      header: t('web.recovery_failure_reason'),
-      wrap: true,
-      render: (run) => (run.failureCode === null ? '—' : <ErrorCodeLabel code={run.failureCode} />),
-    },
-    {
-      key: 'phases',
-      header: t('web.recovery_phases'),
-      wrap: true,
-      render: (run) => <PhaseDurations run={run} />,
-    },
-  ];
-  if (mayDownload) {
-    columns.push({
-      key: 'download',
-      header: t('web.recovery_download'),
-      render: (run) =>
-        run.archiveAvailable ? (
-          <a className="link" href={backupArchiveUrl(run.id)}>
-            {t('web.recovery_download')}
-          </a>
-        ) : (
-          <span className="muted small">{t('web.recovery_download_gone')}</span>
-        ),
-    });
-  }
-  return columns;
 }
 
 function recoveryColumns(): readonly Column<RecoveryRequestSummary>[] {
@@ -1359,4 +1326,197 @@ function stateTone(state: RecoveryRequestSummary['state']): 'ok' | 'warn' | 'dan
     return 'warn';
   }
   return 'info';
+}
+
+function needsReview(run: BackupRunSummary) {
+  return (
+    !run.cleanupOk ||
+    run.state === 'FAILED' ||
+    run.deliveryState === 'OUTCOME_UNKNOWN' ||
+    run.deliveryState === 'FAILED_DEFINITIVE' ||
+    (run.state === 'SUCCEEDED' && !run.verifiedAt)
+  );
+}
+
+function RunList({
+  runs,
+  mayDownload,
+  mayRun,
+  issuesOnly,
+  clear,
+}: {
+  runs: readonly BackupRunSummary[];
+  mayDownload: boolean;
+  mayRun: boolean;
+  issuesOnly: boolean;
+  clear: () => void;
+}) {
+  const filtered = issuesOnly ? runs.filter(needsReview) : runs;
+  if (!filtered.length)
+    return (
+      <div className="bk-empty">
+        {t('web.recovery_none_to_review')}
+        <button type="button" className="btn sm" onClick={clear}>
+          {t('web.word_show_all')}
+        </button>
+      </div>
+    );
+  return (
+    <div className="bk-list">
+      <div className="bk-row bk-th" aria-hidden="true">
+        <span>{t('web.recovery_column_started')}</span>
+        <span>{t('web.recovery_backup_kind')}</span>
+        <span>{t('web.recovery_status_title')}</span>
+        <span>{t('web.recovery_delivery')}</span>
+        <span>{t('web.recovery_column_size')}</span>
+        <span>{t('web.word_details')}</span>
+      </div>
+      {filtered.map((run) => (
+        <ExpandingRow
+          key={run.id}
+          className="bk-run"
+          rowClassName="bk-row"
+          row={
+            <>
+              <span className="bk-when">
+                <bdi dir="ltr">{formatTimestamp(run.startedAt)}</bdi>
+              </span>
+              <span>
+                {run.trigger === 'SCHEDULED'
+                  ? t('web.recovery_kind_automatic')
+                  : triggerLabel(run.trigger)}
+              </span>
+              <span>
+                <span className="bk-mobile">{t('web.recovery_word_backup')}</span>
+                <Badge tone={runTone(run)}>{t(BACKUP_RUN_STATE_LABELS[run.state])}</Badge>
+                {!run.cleanupOk && (
+                  <small className="bk-clean">{t('web.recovery_cleanup_incomplete')}</small>
+                )}
+              </span>
+              <span>
+                <span className="bk-mobile">{t('web.recovery_word_telegram')}</span>
+                <DeliveryBadge outcome={run.deliveryState} />
+              </span>
+              <span>
+                <Bytes value={run.archiveBytes} />
+              </span>
+              <span className="bk-chevron">
+                <Icon name="chevron" size={16} />
+              </span>
+            </>
+          }
+        >
+          <div className="bk-expanded">
+            {!run.cleanupOk && (
+              <Banner tone="warn" title={t('web.recovery_cleanup_incomplete')}>
+                {t('web.recovery_cleanup_hint')}
+              </Banner>
+            )}
+            {run.failureCode && (
+              <Banner tone="danger">
+                <ErrorCodeLabel code={run.failureCode} />
+              </Banner>
+            )}
+            <dl>
+              <div>
+                <dt>{t('web.recovery_finished_word')}</dt>
+                <dd>{run.finishedAt === null ? '—' : formatTimestamp(run.finishedAt)}</dd>
+              </div>
+              <div>
+                <dt>{t('web.recovery_verified')}</dt>
+                <dd>
+                  {t(
+                    run.verifiedAt === null
+                      ? 'web.recovery_verified_no'
+                      : 'web.recovery_verified_yes',
+                  )}
+                </dd>
+              </div>
+              <div>
+                <dt>{t('web.recovery_database_size')}</dt>
+                <dd>
+                  <Bytes value={run.dumpBytes} />
+                </dd>
+              </div>
+              <div>
+                <dt>{t('web.recovery_delivery')}</dt>
+                <dd>
+                  <BackupDeliveryCell run={run} mayRun={mayRun} />
+                </dd>
+              </div>
+            </dl>
+            <div className="bk-detailbar">
+              <Disclosure className="bk-technical" size="sm" summary={t('web.settings_technical')}>
+                <dl>
+                  <div>
+                    <dt>{t('web.word_id')}</dt>
+                    <dd>
+                      <Copyable value={run.id} />
+                    </dd>
+                  </div>
+                  {run.checksum && (
+                    <div>
+                      <dt>{t('web.recovery_checksum')}</dt>
+                      <dd>
+                        <Copyable value={run.checksum} />
+                      </dd>
+                    </div>
+                  )}
+                  <div>
+                    <dt>{t('web.recovery_phases')}</dt>
+                    <dd>
+                      <PhaseDurations run={run} />
+                    </dd>
+                  </div>
+                </dl>
+              </Disclosure>
+              <DownloadControl run={run} mayDownload={mayDownload} />
+            </div>
+          </div>
+        </ExpandingRow>
+      ))}
+    </div>
+  );
+}
+
+function PreviousRestores({ rows }: { rows: readonly RecoveryRequestSummary[] }) {
+  const cols = recoveryColumns();
+  return (
+    <div className="bk-list bk-requests">
+      <div className="bk-row bk-th" aria-hidden="true">
+        {cols.slice(0, 4).map((c) => (
+          <span key={c.key}>{c.header}</span>
+        ))}
+        <span>{t('web.word_details')}</span>
+      </div>
+      {rows.map((row) => (
+        <ExpandingRow
+          key={row.id}
+          className="bk-run"
+          rowClassName="bk-row"
+          row={
+            <>
+              {cols.slice(0, 4).map((c) => (
+                <span key={c.key}>{c.render(row)}</span>
+              ))}
+              <span className="bk-chevron">
+                <Icon name="chevron" size={16} />
+              </span>
+            </>
+          }
+        >
+          <div className="bk-expanded">
+            <dl>
+              {cols.slice(4).map((c) => (
+                <div key={c.key}>
+                  <dt>{c.header}</dt>
+                  <dd>{c.render(row)}</dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+        </ExpandingRow>
+      ))}
+    </div>
+  );
 }

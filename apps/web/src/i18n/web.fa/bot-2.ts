@@ -85,8 +85,6 @@ export const WEB_FA_BOT_2 = {
   'web.appearance_emoji_import_preview': 'ایموجی‌های جدید برای افزودن به کتابخانه',
   'web.appearance_emoji_usage': 'کاربردهای ایموجی انتخاب‌شده',
   'web.appearance_emoji_no_usage': 'این شناسه در تنظیمات ظاهری در دسترس پیدا نشد.',
-  'web.appearance_emoji_remove_note':
-    'با حذف از کتابخانه، شناسه‌های استفاده‌شده در دکمه‌ها و پیام‌ها حفظ می‌شوند.',
   'web.ib_icons_failed_styles_saved':
     'رنگ‌ها ذخیره شد، اما آیکون‌ها ذخیره نشد. دوباره «ذخیره» را بزنید؛ فقط آیکون‌ها فرستاده می‌شوند.',
   'web.ib_icon_mark_title':
@@ -288,17 +286,10 @@ export const WEB_FA_BOT_2 = {
   'web.bot_buttons_target_hint':
     'هر دکمه دقیقاً همان دستور واقعی ربات را باز می‌کند که برایش تعریف شده است. مقصد از این صفحه تغییر نمی‌کند و دو دکمه نمی‌توانند یک مقصد داشته باشند.',
   'web.bot_buttons_commands_title': 'منوی دستورهای تلگرام',
-  'web.bot_buttons_commands_hint':
-    'فهرستی که با setMyCommands در تلگرام ثبت می‌شود و کنار دکمهٔ «منو» در چت دیده می‌شود: فقط دستورهای واقعی مشتری، با همان توضیحی که در متن‌ها نوشته‌اید. دستورهای پنل مدیریت هرگز ثبت نمی‌شوند.',
   'web.bot_buttons_command': 'دستور',
   'web.bot_buttons_command_description': 'توضیح',
-  'web.bot_buttons_commands_hash': 'شناسهٔ این فهرست:',
   'web.bot_buttons_command_texts_title': 'توضیح دستورها',
-  'web.bot_buttons_command_texts_hint':
-    'توضیح هر دستور همان است که تلگرام کنار آن نشان می‌دهد. پس از تغییر، فهرست جدید به‌طور خودکار برای هر ربات ثبت می‌شود.',
   'web.bot_buttons_sync_title': 'همگام‌سازی منوی دستورها',
-  'web.bot_buttons_sync_hint':
-    'وضعیت ثبت منوی دستورها در تلگرام برای هر ربات. همگام‌سازی پس از تغییر متن‌ها، جایگزینی توکن و راه‌اندازی ربات به‌طور خودکار در پس‌زمینه انجام و در صورت خطا با فاصله تکرار می‌شود؛ خطای آن هیچ‌گاه جایگزینی توکن را ناموفق نمی‌کند.',
   'web.bot_buttons_sync_bot': 'ربات',
   'web.bot_menu_state_current': 'به‌روز',
   'web.bot_menu_state_pending': 'در صف همگام‌سازی',
@@ -381,12 +372,7 @@ export const WEB_FA_BOT_2 = {
   'web.preview_outcome_ineligible': 'شامل نمی‌شود',
   'web.preview_outcome_customer_dependent': 'وابسته به مشتری',
   'web.appearance_title': '🎨 ظاهر ربات',
-  'web.appearance_about_fold': 'دربارهٔ این صفحه',
-  'web.appearance_intro':
-    'آیکون‌های پیام‌های ربات. هر جایگاه یک ایموجی پیش‌فرض دارد و می‌تواند به یک ایموجی سفارشی تلگرام وصل شود. رباتی که ایموجی سفارشی برایش تأیید نشده باشد، همیشه ایموجی پیش‌فرض را می‌فرستد؛ متن‌هایی که خودتان ویرایش کرده‌اید تغییر نمی‌کنند.',
   'web.appearance_slots_title': 'جایگاه‌های آیکون',
-  'web.appearance_slots_hint':
-    'شناسهٔ ایموجی سفارشی همان custom_emoji_id تلگرام است (فقط رقم). جایگاهی که شناسه ندارد یا خاموش است، ایموجی پیش‌فرض را نشان می‌دهد. پس از هر تغییر، «ارسال پیام آزمایشی» را دوباره بزنید.',
   'web.appearance_col_slot': 'جایگاه',
   'web.appearance_col_fallback': 'ایموجی پیش‌فرض',
   'web.appearance_col_custom': 'شناسهٔ ایموجی سفارشی',
@@ -655,4 +641,19 @@ export const WEB_FA_BOT_2 = {
   // --- FIX-06 (qr): the QR template's quiet zone may be 0..16 ---------------------------
   'web.qrt_quiet_low':
     'حاشیهٔ سفید کمتر از {recommended} خانه است. بعضی دوربین‌ها و برنامه‌ها QR بدون حاشیه یا با حاشیهٔ کم را سخت‌تر می‌خوانند؛ پیش از ذخیره پیش‌نمایش را با گوشی امتحان کنید. انتخاب این مقدار مجاز است.',
+  'web.appearance_slot_search_hint': 'جست‌وجوی جایگاه یا شناسهٔ ایموجی',
+  'web.appearance_slot_search': 'جست‌وجوی جایگاه',
+  'web.appearance_slot_none': 'جایگاهی پیدا نشد.',
+  'web.ib_preview_buttons': 'پیش‌نمایش دکمه‌ها',
+  'web.ib_preview_previous': 'پیش‌نمایش قبلی',
+  'web.ib_preview_next': 'پیش‌نمایش بعدی',
+  'web.ib_preview_bot_name': 'ربات نکسا',
+  'web.bot_menu_needs_sync': 'نیازمند همگام‌سازی',
+  'web.preview_not_run': 'پس از انتخاب، «محاسبه» را بزنید تا سرور قیمت را حساب کند.',
+  'web.preview_reset': 'بازنشانی',
+  'web.preview_customer_telegram_hint': 'آیدی عددی تلگرام یا شناسهٔ مشتری؛ اختیاری.',
+  'web.preview_customer_unknown': 'مشتری با این آیدی پیدا نشد.',
+  'web.preview_problem_customer': 'آیدی عددی تلگرام یا شناسهٔ مشتری معتبر نیست.',
+  'web.ib_button_text': 'متن دکمه',
+  'web.ib_button_key': 'کلید',
 } as const;

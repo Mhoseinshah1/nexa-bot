@@ -6370,6 +6370,13 @@ export function giftCardExportUrl(batchId: string): string {
   return `${API_PREFIX}${GIFT_CARD_ROUTES.exportCsv(batchId)}`;
 }
 
+/** The same export as text, for the workbook made from it in the browser. */
+export async function fetchGiftCardExport(batchId: string): Promise<string> {
+  const response = await fetch(giftCardExportUrl(batchId), { credentials: 'same-origin' });
+  if (!response.ok) throw toApiError(response.status, await response.json().catch(() => null));
+  return response.text();
+}
+
 /** The dry run of a disable: how many unredeemed codes it would stop, counted now. */
 export function fetchGiftCardDisablePreview(
   batchId: string,

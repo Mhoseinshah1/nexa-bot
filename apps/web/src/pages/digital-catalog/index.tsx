@@ -1,3 +1,4 @@
+import { CatalogBrowser } from './catalog-browser';
 import { useState, type ReactNode } from 'react';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import type { DigitalCatalogEntity, DigitalCatalogResource } from '@nexa/contracts';
@@ -151,7 +152,9 @@ export function DigitalCatalogPage({
   title,
   mayEdit,
   denied,
+  mayViewInventory = false,
 }: {
+  mayViewInventory?: boolean;
   resource: 'categories' | 'products' | 'forms';
   title: string;
   mayEdit: boolean;
@@ -162,10 +165,37 @@ export function DigitalCatalogPage({
     'categories',
     !denied && (productsPage || resource === 'categories'),
   );
-  const products = useCatalog('products', !denied && productsPage);
+  const products = useCatalog('products', !denied && (productsPage || resource === 'categories'));
   const variants = useCatalog('variants', !denied && productsPage);
   const forms = useCatalog('forms', !denied && (productsPage || resource === 'forms'));
   const catalogCategories = records(categories).filter(isCategory);
+  if (!denied && resource !== 'forms')
+    return (
+      <StateSwitch query={productsPage ? products : categories}>
+        <CatalogBrowser
+          title={title}
+          resource={resource}
+          mayEdit={mayEdit}
+          mayViewInventory={mayViewInventory}
+          categories={catalogCategories}
+          products={records(products).filter(isProduct)}
+          variants={records(variants).filter(isVariant)}
+          forms={records(forms).filter(isForm)}
+          more={
+            <>
+              <More query={categories} />
+              <More query={products} />
+              {productsPage && (
+                <>
+                  <More query={variants} />
+                  <More query={forms} />
+                </>
+              )}
+            </>
+          }
+        />
+      </StateSwitch>
+    );
 
   return (
     <>

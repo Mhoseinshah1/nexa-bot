@@ -365,9 +365,7 @@ export function ContentPage({
           ) : undefined
         }
       />
-      <Disclosure size="sm" summary={t('web.templates_about_fold')}>
-        <p className="muted small">{t('web.templates_intro')}</p>
-      </Disclosure>
+
       <StateSwitch query={templates} denied={denied} isEmpty={rows.length === 0}>
         <DirtyScope report={report}>
           <nav className="card tcat-bar" aria-label={t('web.templates_categories')}>

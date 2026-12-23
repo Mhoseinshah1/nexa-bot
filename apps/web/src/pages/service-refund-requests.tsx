@@ -1,3 +1,5 @@
+import { queryState } from '../view-state';
+import { Fold } from '../workspace';
 import { useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { keepPageWhileTurning } from '../ui/paging';
@@ -16,7 +18,7 @@ import {
   fetchServiceRefundRequestsForService,
   rejectServiceRefundRequest,
 } from '../api/client';
-import { formatTimestampNumeric } from '../format';
+import { formatTimestampNumeric, formatNumber } from '../format';
 import { t, type WebKey } from '../i18n/web.fa';
 import { useLinkHandler } from '../router';
 import { useSubmissionKey, type SubmissionKey } from '../submission-key';
@@ -275,32 +277,45 @@ export function OpenServiceRefundRequestsCard() {
   const rows = requests.data?.requests ?? [];
   const nextCursor = requests.data?.nextCursor ?? null;
   return (
-    <Card title={t('web.service_refunds_open')} hint={t('web.service_refunds_hint')}>
-      <StateSwitch query={requests} denied={false}>
-        {rows.length === 0 && trail.length === 0 ? (
-          <Empty variant="compact" title={t('web.service_refunds_empty')} />
-        ) : (
-          <>
-            <DataTable
-              stack="labelled"
-              caption={t('web.service_refunds_open')}
-              columns={columns(onLink, true)}
-              rows={rows}
-              rowKey={(row) => row.id}
-              dense
-            />
-            <CursorPager
-              order="newest-first"
-              shown={rows.length}
-              hasPrevious={trail.length > 0}
-              hasNext={nextCursor !== null}
-              onPrevious={() => setTrail(trail.slice(0, -1))}
-              onNext={() => nextCursor !== null && setTrail([...trail, nextCursor])}
-            />
-          </>
-        )}
-      </StateSwitch>
-    </Card>
+    <Fold
+      name={t('web.service_refunds_open')}
+      badge={
+        queryState(requests) === 'error'
+          ? t('web.service_refunds_count_error')
+          : requests.data === undefined
+            ? t('web.service_refunds_checking')
+            : formatNumber(rows.length) +
+              (nextCursor || trail.length ? '+' : '') +
+              ` ${t('web.service_refunds_word')}`
+      }
+    >
+      <Card title={t('web.service_refunds_open')} hint={t('web.service_refunds_hint')}>
+        <StateSwitch query={requests} denied={false}>
+          {rows.length === 0 && trail.length === 0 ? (
+            <Empty variant="compact" title={t('web.service_refunds_empty')} />
+          ) : (
+            <>
+              <DataTable
+                stack="labelled"
+                caption={t('web.service_refunds_open')}
+                columns={columns(onLink, true)}
+                rows={rows}
+                rowKey={(row) => row.id}
+                dense
+              />
+              <CursorPager
+                order="newest-first"
+                shown={rows.length}
+                hasPrevious={trail.length > 0}
+                hasNext={nextCursor !== null}
+                onPrevious={() => setTrail(trail.slice(0, -1))}
+                onNext={() => nextCursor !== null && setTrail([...trail, nextCursor])}
+              />
+            </>
+          )}
+        </StateSwitch>
+      </Card>
+    </Fold>
   );
 }
 

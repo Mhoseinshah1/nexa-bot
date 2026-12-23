@@ -1,3 +1,4 @@
+import { Drawer } from '../ui/overlays';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { keepPageWhileTurning } from '../ui/paging';
@@ -264,8 +265,10 @@ export function AlertsPage({
        */
       render: (row) => (
         <>
-          <span className="alerts-message">{alertMessage(row.code, row.context)}</span>
-          <TechnicalDetails lines={[row.message]} />
+          <span className="alerts-event" title={row.code}>
+            {alertMessage(row.code, row.context)}
+          </span>
+          <TechnicalDetails lines={[row.code, row.message]} />
         </>
       ),
     },
@@ -315,16 +318,6 @@ export function AlertsPage({
         the page went on firing the refused request — one `access.permission_denied` event
         and one DENIED audit row per press, two in production because `main.tsx` retries once.
       */}
-      {mayRequest(events, denied) && (
-        <div className="alerts-head">
-          <button type="button" className="btn sm" onClick={retryOf(events)}>
-            <Icon name="refresh" />
-            {t('web.refresh')}
-          </button>
-        </div>
-      )}
-
-      <Banner tone="info">{t('web.alerts_scope_body')}</Banner>
 
       <Card>
         {/*
@@ -406,7 +399,7 @@ export function AlertsPage({
         >
           <DataTable
             caption={t('web.alerts_title')}
-            columns={columns}
+            columns={columns.filter((c) => c.key !== 'event')}
             rows={rows}
             rowKey={(row) => row.id}
             dense
@@ -440,6 +433,8 @@ export function AlertsPage({
             }}
           />
         )}
+        {/* What is NOT here, and where it is instead. */}
+        <p className="muted small">{t('web.alerts_scope_body')}</p>
       </Card>
     </>
   );
@@ -478,26 +473,11 @@ const STATUS_KEYS: Record<string, WebKey> = {
   FAILED: 'web.status_failed',
 };
 
-/**
- * Notifications, and what happened to each of them.
- *
- * The intent and its delivery attempts are shown as the two different things
- * they are. In the legacy system there is no delivery-status field anywhere, so
- * whether its notification report means "sent" or merely "matched" is unknown
- * (UNK-LGR-015) — here you can read the answer off the row.
- */
-/**
- * One page of notification intents.
- *
- * Smaller than the server's default of fifty because this page shows one row
- * per intent with no grouping, and because a pager the operator never reaches
- * is a pager that might as well not exist.
- */
-const NOTIFICATION_PAGE_SIZE = LIST_PAGE_SIZE;
 /** The discovery lane for a settled first page of notifications. See `pollUnlessFinalWhile`. */
 const NOTIFICATION_DISCOVERY_MS = 30_000;
 
 export function NotificationsPage({ mayTest, denied }: { mayTest: boolean; denied: boolean }) {
+  const [statusChoice, setStatus] = useState('ALL');
   const client = useQueryClient();
   const [selected, setSelected] = useState<string | null>(null);
   /**
@@ -519,7 +499,7 @@ export function NotificationsPage({ mayTest, denied }: { mayTest: boolean; denie
         queryKey: ['notifications', cursor?.at, cursor?.id],
         queryFn: () =>
           fetchNotifications({
-            limit: NOTIFICATION_PAGE_SIZE,
+            limit: LIST_PAGE_SIZE,
             ...(cursor ? { before: cursor.at, beforeId: cursor.id } : {}),
           }),
         enabled: !denied,
@@ -592,6 +572,10 @@ export function NotificationsPage({ mayTest, denied }: { mayTest: boolean; denie
     }) => sendTestNotification(idempotencyKey, target),
     onSuccess: async () => {
       submission.settle();
+
+      setTrail([]);
+      setStatus('ALL');
+
       await client.invalidateQueries({ queryKey: ['notifications'] });
       // The open detail panel too: a test send against an intent already on
       // screen adds an attempt, and a panel that does not refresh reports the
@@ -605,6 +589,26 @@ export function NotificationsPage({ mayTest, denied }: { mayTest: boolean; denie
   });
 
   const rows = notifications.data?.notifications ?? [];
+  const visibleRows = statusChoice !== 'ALL' ? rows.filter((n) => n.status === statusChoice) : rows;
+  const deliveryColumn: Column<(typeof rows)[number]> = {
+    key: 'detail',
+    header: t('web.word_details'),
+    align: 'end',
+    render: (row) => (
+      <button
+        type="button"
+        className="btn sm nt-history"
+        aria-haspopup="dialog"
+        aria-label={
+          `${t('web.notification_attempts_open')} ` + notificationTypeName(row.templateKey)
+        }
+        onClick={() => setSelected(row.id)}
+      >
+        {t('web.notification_attempts_open')}
+        <Icon name="chevronLeft" size={14} />
+      </button>
+    ),
+  };
 
   const columns: readonly Column<(typeof rows)[number]>[] = [
     {
@@ -665,8 +669,28 @@ export function NotificationsPage({ mayTest, denied }: { mayTest: boolean; denie
     <>
       {/* The delivery-log tab of the ops group: its title is the tab, so this is one muted
           line and the test sends, not a page head. */}
-      <div className="notifications-head">
-        <p className="muted small">{t('web.notifications_intro')}</p>
+      <div className="nt-logbar">
+        {!denied && (
+          <div className="nt-switch" role="group" aria-label={t('web.notification_page_filter')}>
+            {(
+              [
+                ['ALL', t('web.word_all')],
+                ['SENT', t('web.word_sent')],
+                ['FAILED', t('web.word_failed')],
+                ['PENDING', t('web.word_waiting')],
+              ] as const
+            ).map(([key, title]) => (
+              <button
+                type="button"
+                key={key}
+                aria-pressed={statusChoice === key}
+                onClick={() => setStatus(key)}
+              >
+                {title}
+              </button>
+            ))}
+          </div>
+        )}
         {mayTest ? (
           <div className="notifications-head-actions">
             <button
@@ -717,14 +741,14 @@ export function NotificationsPage({ mayTest, denied }: { mayTest: boolean; denie
         </Banner>
       )}
 
-      <div className={denied ? undefined : 'notifications-layout'}>
-        <Card title={t('web.notifications_title')} hint={t('web.notifications_list_hint')}>
-          <StateSwitch query={notifications} denied={denied} isEmpty={rows.length === 0}>
+      <div className="nt-log">
+        <Card>
+          <StateSwitch query={notifications} denied={denied} isEmpty={visibleRows.length === 0}>
             <DataTable
               stack="labelled"
               caption={t('web.notifications_title')}
-              columns={columns}
-              rows={rows}
+              columns={[...columns, deliveryColumn]}
+              rows={visibleRows}
               rowKey={(row) => row.id}
               rowClassName={(row) => (row.id === selected ? 'selected' : undefined)}
             />
@@ -741,7 +765,7 @@ export function NotificationsPage({ mayTest, denied }: { mayTest: boolean; denie
           {!denied && queryState(notifications) === 'ready' && (
             <CursorPager
               order="newest-first"
-              shown={rows.length}
+              shown={visibleRows.length}
               hasPrevious={trail.length > 0}
               // The SERVER's cursor, not a guess from the page length. `null`
               // means the last page, so "older" is never offered where there is
@@ -756,179 +780,108 @@ export function NotificationsPage({ mayTest, denied }: { mayTest: boolean; denie
           )}
         </Card>
 
-        {!denied && (
-          <div className="stack notifications-side">
-            {(selected === null || detail.isPending) && (
-              // The hint card stays while the first detail is read; only its line changes,
-              // so the column keeps its height (no skeleton swapped in and out).
-              <Card tone="muted" title={t('web.attempts')}>
-                {selected === null ? (
-                  <p className="muted small">{t('web.notifications_pick_hint')}</p>
-                ) : (
-                  <p className="muted small" role="status" aria-busy="true">
-                    {t('web.loading')}
-                  </p>
-                )}
-              </Card>
-            )}
-            {/*
-        A message AND a way out. This was the one polled query on the branch
-        with no retry control: the interval stops on a refusal, the stale
-        attempts card below goes on showing the pre-failure list, and clicking
-        the same row again sets `selected` to the value it already holds, so
-        React bails out and nothing refetches. The only escapes were a full
-        reload or a detour through another notification.
-      */}
-            {/*
-        The SAME rule as every other query-driven view, not a hand-rolled
-        ladder beside it.
-        
-        This version kept the pre-failure attempts list on screen through a
-        FINAL refusal and offered a retry that could only be refused again —
-        the two halves of the defect the rest of the branch spent five rounds
-        removing, in the one view that computed its own states. `detail.isError`
-        does not distinguish a blip from an answer, and `detail.data` does not
-        know what `detail.isError` decided.
-      */}
-            {/*
-        The LOADING state, which the three blocks below jointly did not cover.
-        
-        `isPending` matched none of them, so selecting a notification left the
-        DOM byte-identical until the request answered — a click that appears to
-        do nothing. It is said now by the hint card's own line (above) and, on
-        a switch, by a line over the held previous card (below) — not by a
-        skeleton swapped in and out, which made the 390px page jump.
-      */}
-            {!denied && detail.isError && staleAfterError(detail) && (
-              <Banner tone="danger">
-                {messageFor(detail.error)}
-                <ErrorRef error={detail.error} />{' '}
-                {retryOf(detail) !== undefined && (
-                  <button type="button" className="btn ghost sm" onClick={retryOf(detail)}>
-                    {t('web.retry')}
-                  </button>
-                )}
-              </Banner>
-            )}
-            {!denied && queryState(detail) === 'error' && (
-              // The SAME state `StateSwitch` draws, not a copy of it. This card once
-              // hard-coded the connection copy, then held a second copy of the
-              // ternaries; both drifted. `ErrorState` is `errorCopy` and `retryOf`.
+        {!denied && selected !== null && (
+          <Drawer
+            open
+            title={t('web.notification_attempts_open')}
+            onClose={() => setSelected(null)}
+          >
+            {holding || detail.isPending ? (
+              <p role="status">{t('web.loading')}</p>
+            ) : queryState(detail) === 'error' ? (
               <ErrorState query={detail} />
+            ) : (
+              detail.data && (
+                <div className="nt-delivery">
+                  {/* A blip keeps what was read, and says that it is older than the server. */}
+                  {staleAfterError(detail) && (
+                    <Banner tone="danger">
+                      {messageFor(detail.error)}
+                      <ErrorRef error={detail.error} />{' '}
+                      {retryOf(detail) !== undefined && (
+                        <button type="button" className="btn ghost sm" onClick={retryOf(detail)}>
+                          {t('web.retry')}
+                        </button>
+                      )}
+                    </Banner>
+                  )}
+                  <div className="nt-delivery-title">
+                    <strong>{notificationTypeName(detail.data.notification.templateKey)}</strong>
+                    <div className="nt-line">
+                      <Badge
+                        dot
+                        tone={
+                          detail.data.notification.status === 'SENT'
+                            ? 'ok'
+                            : detail.data.notification.status === 'FAILED'
+                              ? 'danger'
+                              : 'warn'
+                        }
+                      >
+                        {t(STATUS_KEYS[detail.data.notification.status] ?? 'web.status_pending')}
+                      </Badge>
+                      <span className="muted small">
+                        <Num value={detail.data.notification.attemptCount} /> {t('web.progress_of')}{' '}
+                        <Num value={detail.data.notification.maxAttempts} /> {t('web.attempt')}
+                      </span>
+                    </div>
+                  </div>
+                  {!detail.data.attempts.length ? (
+                    <Empty title={t('web.notification_no_attempts')} />
+                  ) : (
+                    <ol className="nt-timeline">
+                      {[...detail.data.attempts].reverse().map((attempt) => (
+                        <li key={attempt.attemptNumber} data-outcome={attempt.outcome}>
+                          <div className="nt-line">
+                            <strong>
+                              {t('web.attempt')} <Num value={attempt.attemptNumber} />
+                            </strong>
+                            <Badge
+                              tone={
+                                attempt.outcome === 'SUCCEEDED'
+                                  ? 'ok'
+                                  : attempt.outcome === 'FAILED_RETRYABLE'
+                                    ? 'warn'
+                                    : 'danger'
+                              }
+                            >
+                              {t(DELIVERY_OUTCOME_LABELS[attempt.outcome])}
+                            </Badge>
+                          </div>
+                          <bdi className="small muted" dir="ltr">
+                            {formatTimestamp(attempt.finishedAt)}:
+                            {String(new Date(attempt.finishedAt).getSeconds()).padStart(2, '0')}
+                          </bdi>
+                          {attempt.errorMessage !== null && (
+                            <div className="nt-error-line">
+                              <span className="small">
+                                {errorCodeLabel(attempt.errorCode ?? '')}
+                              </span>
+                              <TechnicalDetails lines={[attempt.errorCode, attempt.errorMessage]} />
+                            </div>
+                          )}
+                        </li>
+                      ))}
+                    </ol>
+                  )}
+                  {!!detail.data.releasedClaims.length && (
+                    <div className="stack">
+                      <h3>{t('web.returned_claims')}</h3>
+                      {detail.data.releasedClaims.map((r) => (
+                        <div className="nt-line" key={r.attemptNumber}>
+                          <span>
+                            {t('web.attempt')} <Num value={r.attemptNumber} />
+                          </span>
+                          <CodeLabel label={errorCodeLabel(r.reason)} code={r.reason} />
+                          <span className="small muted">{formatTimestamp(r.releasedAt)}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )
             )}
-            {!denied && holding && (
-              <p
-                className="muted small notifications-holding-status"
-                role="status"
-                aria-busy="true"
-              >
-                {t('web.loading')}
-              </p>
-            )}
-            {!denied && queryState(detail) !== 'error' && detail.data && (
-              <Card
-                title={t('web.attempts')}
-                // Another notification's attempts, kept only to hold the height: hidden,
-                // inert and out of the accessibility tree until the selected one lands.
-                {...(holding ? { className: 'notifications-holding' } : {})}
-              >
-                {detail.data.attempts.length === 0 && <Empty title={t('web.empty')} />}
-                {detail.data.attempts.length > 0 && (
-                  <DataTable
-                    caption={t('web.attempts')}
-                    rows={detail.data.attempts}
-                    rowKey={(row) => String(row.attemptNumber)}
-                    columns={[
-                      {
-                        key: 'n',
-                        header: t('web.attempt'),
-                        render: (row) => <Num value={row.attemptNumber} />,
-                      },
-                      {
-                        key: 'outcome',
-                        header: t('web.outcome'),
-                        render: (row) => (
-                          <Badge
-                            tone={row.outcome === 'SUCCEEDED' ? 'ok' : 'danger'}
-                            title={row.outcome}
-                          >
-                            {t(DELIVERY_OUTCOME_LABELS[row.outcome])}
-                          </Badge>
-                        ),
-                      },
-                      {
-                        key: 'code',
-                        header: t('web.error_code'),
-                        render: (row) =>
-                          row.errorCode === null ? (
-                            '—'
-                          ) : (
-                            <CodeLabel label={errorCodeLabel(row.errorCode)} code={row.errorCode} />
-                          ),
-                      },
-                      {
-                        key: 'message',
-                        header: t('web.message'),
-                        render: (row) =>
-                          row.errorMessage === null ? (
-                            '—'
-                          ) : (
-                            <TechnicalDetails lines={[row.errorMessage]} />
-                          ),
-                      },
-                      {
-                        key: 'at',
-                        header: t('web.updated_at'),
-                        render: (row) => (
-                          <span className="nowrap">{formatTimestamp(row.finishedAt)}</span>
-                        ),
-                      },
-                    ]}
-                  />
-                )}
-
-                {/* The claims that were given back.
-
-              Rendered alongside the attempts rather than merged into them,
-              because they are the opposite kind of fact: an attempt row says
-              what happened on the wire and one of these says that on this
-              number nothing did. Merged, the two would need a shared "outcome"
-              column and a released claim has no outcome to put in it. */}
-                {detail.data.releasedClaims.length > 0 && (
-                  <>
-                    <h3>{t('web.returned_claims')}</h3>
-                    <p className="muted small">{t('web.returned_claims_intro')}</p>
-                    <DataTable
-                      caption={t('web.returned_claims')}
-                      rows={detail.data.releasedClaims}
-                      rowKey={(row) => String(row.attemptNumber)}
-                      columns={[
-                        {
-                          key: 'n',
-                          header: t('web.attempt'),
-                          render: (row) => <Num value={row.attemptNumber} />,
-                        },
-                        {
-                          key: 'reason',
-                          header: t('web.returned_reason'),
-                          render: (row) => (
-                            <CodeLabel label={errorCodeLabel(row.reason)} code={row.reason} />
-                          ),
-                        },
-                        {
-                          key: 'at',
-                          header: t('web.returned_at'),
-                          render: (row) => (
-                            <span className="nowrap">{formatTimestamp(row.releasedAt)}</span>
-                          ),
-                        },
-                      ]}
-                    />
-                  </>
-                )}
-              </Card>
-            )}
-          </div>
+          </Drawer>
         )}
       </div>
     </>

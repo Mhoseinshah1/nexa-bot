@@ -5,7 +5,8 @@ import { fetchCompensations } from '../api/client';
 import { formatTimestampNumeric } from '../format';
 import { t, type WebKey } from '../i18n/web.fa';
 import { RecordLink, recordHref } from '../ui/record-ref';
-import { setQuery, type Route } from '../router';
+
+import { setQuery, useLinkHandler, type Route } from '../router';
 import { ListFreshness } from '../ui/list-search';
 import {
   LIST_PAGE_SIZE,
@@ -21,7 +22,6 @@ import {
   type Column,
   type Tone,
 } from '../ui/kit';
-import { TelegramIdentity } from './payments';
 
 /**
  * Compensations — the money this installation gave back on its own (Payment File 02 §13 and
@@ -63,6 +63,7 @@ function reasonOf(reason: string) {
 }
 
 export function CompensationsPage({ route, denied }: { route: Route; denied: boolean }) {
+  const onLink = useLinkHandler();
   const cursor = route.query.get('cursor');
 
   const compensations = useQuery(
@@ -104,13 +105,10 @@ export function CompensationsPage({ route, denied }: { route: Route; denied: boo
       key: 'customer',
       header: t('web.compensation_customer'),
       render: (row) => (
-        <span className="nowrap">
-          <RecordLink href={recordHref.customer(row.customerId)} id={row.customerId} code={null} />{' '}
-          <TelegramIdentity
-            telegramUserId={row.customerTelegramUserId}
-            username={row.customerUsername}
-          />
-        </span>
+        <a href={recordHref.customer(row.customerId)} onClick={onLink} className="pgw-person">
+          {row.customerUsername && <bdi dir="ltr">@{row.customerUsername}</bdi>}
+          <small dir="ltr">{row.customerTelegramUserId}</small>
+        </a>
       ),
     },
     {
@@ -130,7 +128,10 @@ export function CompensationsPage({ route, denied }: { route: Route; denied: boo
     {
       key: 'reason',
       header: t('web.compensation_reason'),
-      render: (row) => reasonOf(row.reason),
+      render: (row) =>
+        row.reason === 'PANEL_CAPACITY_EXHAUSTED'
+          ? t('web.compensation_reason_panel_full')
+          : reasonOf(row.reason),
     },
     {
       key: 'state',
@@ -158,10 +159,7 @@ export function CompensationsPage({ route, denied }: { route: Route; denied: boo
         // intro is one muted line in the card, no longer a subtitle under the title.
         actions={<ListFreshness query={compensations} hidden={denied} />}
       />
-      <Card className="ca-list">
-        <p className="muted small ca-list-note" hidden={denied}>
-          {t('web.compensations_intro')}
-        </p>
+      <Card className="ca-list pgw-comps">
         <StateSwitch query={compensations} denied={denied}>
           {compensations.data === undefined ? null : compensations.data.compensations.length ===
             0 ? (

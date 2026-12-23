@@ -281,7 +281,6 @@ export function CustomAddonRates({
           )
         }
       >
-        <p className="muted small">{t('web.addon_rate_hint')}</p>
         <StateSwitch
           query={rates}
           denied={denied}

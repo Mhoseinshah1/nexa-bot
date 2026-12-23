@@ -164,8 +164,6 @@ export const WEB_FA_LUCKY_WHEEL = {
     'پس از انتشار مجموعهٔ جوایز، با حساب تلگرام متصل به ادمین فروشگاه فرمان تست را بفرستید یا «تست ادمین» را در گردونه انتخاب کنید. چرخش‌ها رایگان، نامحدود و آزمایشی‌اند.',
   'web.lucky_wheel_test_off': 'چرخش واقعی می‌تواند در طول تست خاموش بماند.',
   'web.lucky_wheel_draft': 'پیش‌نویس جوایز',
-  'web.lucky_wheel_draft_help':
-    'ویرایش و ذخیرهٔ پیش‌نویس، شانس چرخش را عوض نمی‌کند. برای اعمال تغییرات، مجموعه را یک‌جا منتشر کنید.',
   'web.lucky_wheel_disabled_kinds': 'نوع‌های خارج از مجموعهٔ بعدی',
   'web.lucky_wheel_disabled_kinds_help':
     'انتخاب یک نوع، تمام ردیف‌های آن را فقط در انتشار بعدی کنار می‌گذارد. برای توقف کسب امتیاز، نوع «امتیاز باشگاه» را انتخاب کنید.',
@@ -239,4 +237,10 @@ export const WEB_FA_LUCKY_WHEEL = {
   'web.lucky_wheel_spin_audit': 'چرخش',
   'web.lucky_wheel_delivery_audit': 'تحویل جایزه',
   'web.lucky_wheel_plan_order_audit': 'ایجاد سفارش پلن جایزه',
+  'web.lucky_wheel_pane_prizes': 'جوایز و شانس‌ها',
+  'web.lucky_wheel_pane_access': 'دسترسی و ظاهر',
+  'web.lucky_wheel_pane_budget': 'بودجه و سهمیه',
+  'web.lucky_wheel_pane_published': 'نسخهٔ منتشرشده و آزمایش',
+  'web.lucky_wheel_pane_attention': 'پیگیری جوایز',
+  'web.lucky_wheel_panes': 'بخش‌های گردونه',
 } as const;

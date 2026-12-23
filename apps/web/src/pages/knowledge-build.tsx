@@ -24,7 +24,6 @@ import {
   Badge,
   Banner,
   Card,
-  Disclosure,
   Empty,
   Num,
   PageHead,
@@ -391,9 +390,6 @@ function BuildCard({
           ))}
         </ol>
       )}
-      <Disclosure size="sm" summary={t('web.kb_about_fold')}>
-        <p className="muted small">{t('web.kb_subtitle')}</p>
-      </Disclosure>
     </Card>
   );
 }

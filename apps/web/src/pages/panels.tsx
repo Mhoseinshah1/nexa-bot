@@ -90,7 +90,6 @@ import {
   Copyable,
   CursorPager,
   DataTable,
-  Disclosure,
   Empty,
   Field,
   KV,
@@ -514,9 +513,6 @@ export function PanelsPage({
           </>
         }
       />
-      <Disclosure size="sm" summary={t('web.panels_rules_fold')}>
-        <p className="muted small">{t('web.panels_intro')}</p>
-      </Disclosure>
 
       <Card>
         {/*
@@ -3261,13 +3257,6 @@ export function ProvidersPage() {
   return (
     <>
       <PageHead title={t('web.providers_title')} actions={<ListFreshness query={providers} />} />
-
-      <Disclosure size="sm" summary={t('web.providers_rules_fold')}>
-        <p className="muted small">{t('web.providers_intro')}</p>
-        <Banner tone="info" title={t('web.providers_code_title')}>
-          {t('web.providers_code_body')}
-        </Banner>
-      </Disclosure>
 
       <Card>
         <StateSwitch query={providers} isEmpty={rows.length === 0}>

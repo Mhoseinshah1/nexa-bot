@@ -43,7 +43,6 @@ import {
   StateSwitch,
   ToggleRow,
   TabPanel,
-  Disclosure,
   Tabs,
   useDiscardGuard,
   useQueryTab,
@@ -181,11 +180,6 @@ export function ExtraPackagesPage({
           />
         )}
       </TabPanel>
-      <Disclosure size="sm" summary={t('web.extra_packages_about_fold')}>
-        <p className="muted small">
-          {t(tab === 'devices' ? 'web.extra_devices_subtitle' : 'web.extra_packages_subtitle')}
-        </p>
-      </Disclosure>
     </>
   );
 }
@@ -410,7 +404,6 @@ function PackageSection({
   return (
     <>
       <div className="toolbar">
-        <p className="muted small">{t('web.extra_packages_scope_note')}</p>
         {!denied && <ListFreshness query={list} />}
         {mayEdit && (
           <Button

@@ -1,3 +1,4 @@
+import { DashRail } from '../workspace';
 import { useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -46,7 +47,6 @@ import {
   BarChart,
   compactAxis,
   Badge,
-  Disclosure,
   Card,
   ChartCard,
   DataTable,
@@ -265,7 +265,11 @@ export function DashboardPage({
        * business. Drawn for whoever holds a permission one of its rows is counted under.
        */}
       <AttentionQueueCard permissions={permissions} />
-      {digitalSections}
+      {superAdmin && complete && !periodEmpty ? (
+        <DashRail digital={digitalSections} />
+      ) : (
+        digitalSections
+      )}
 
       {periodEmpty ? (
         /*
@@ -319,9 +323,6 @@ export function DashboardPage({
         <SystemStatusCard query={readiness} />
         {mayViewOps && <AttentionCard query={alerts} />}
       </div>
-      <Disclosure size="sm" summary={t('web.dashboard_about_fold')}>
-        <p className="muted small">{t('web.dashboard_intro')}</p>
-      </Disclosure>
     </>
   );
 }

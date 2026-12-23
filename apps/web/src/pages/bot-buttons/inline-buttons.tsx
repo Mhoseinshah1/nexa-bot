@@ -33,6 +33,7 @@ import {
   Banner,
   Button,
   Card,
+  Disclosure,
   Drawer,
   Ltr,
   StateSwitch,
@@ -605,15 +606,17 @@ export function InlineButtonsSection({
   );
 
   return (
-    <Card title={t('web.ib_title')} hint={t('web.ib_hint')} id="inline-buttons">
+    <Card title={t('web.ib_title')} hint={undefined} id="inline-buttons">
       <StateSwitch query={settings} denied={denied} isEmpty={false}>
         {setting?.storedValueInvalid === true && (
           <Banner tone="warn">{t('web.ib_stored_invalid')}</Banner>
         )}
         {iconsInvalid && <Banner tone="warn">{t('web.ib_icons_stored_invalid')}</Banner>}
-        <p className="muted small" data-testid="ib-icon-limits">
-          {t('web.ib_icon_limits')}
-        </p>
+        <Disclosure size="sm" summary={t('web.ib_icon_guide')}>
+          <p className="muted small" data-testid="ib-icon-limits">
+            {t('web.ib_icon_limits')}
+          </p>
+        </Disclosure>
         {!mayEdit && <Banner tone="info">{t('web.ib_denied_edit')}</Banner>}
         {!mayViewTemplates && <Banner tone="info">{t('web.ib_labels_denied')}</Banner>}
         <div className="ib-toolbar">
@@ -661,104 +664,118 @@ export function InlineButtonsSection({
             {fill(t('web.ib_icon_count'), { n: iconCount })}
           </span>
         </div>
-        {matching.length === 0 ? (
-          <p className="muted">{t('web.ib_none_found')}</p>
-        ) : (
-          <div className="tbl-wrap">
-            <table className="tbl dense bx-rows">
-              <caption className="visually-hidden">{t('web.ib_title')}</caption>
-              <thead>
-                <tr>
-                  <th>{t('web.bx_ib_button')}</th>
-                  <th>{t('web.bx_ib_group')}</th>
-                  <th>{t('web.appearance_col_preview')}</th>
-                  <th>{t('web.ib_style')}</th>
-                  <th>{t('web.ib_icon')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {shown.map((entry) => {
-                  const style = inlineButtonStyleOf(entry.key, current);
-                  const typedIcon = currentIcons[entry.key] ?? '';
-                  const icon = previewIconOf(entry.key, inlineButtonIconOf(entry.key, validIcons));
-                  const iconBad = badIcons.includes(entry.key);
-                  const template = templateOf(entry.label);
-                  const name = t(INLINE_BUTTON_NAME[entry.key]);
-                  return (
-                    <tr key={entry.key} data-inline-button={entry.key} data-style={style}>
-                      <td>
-                        <button
-                          type="button"
-                          className="bx-rowlink"
-                          aria-haspopup="dialog"
-                          onClick={() => setOpen(entry.key)}
-                        >
-                          <span className="ib-name">{name}</span>
-                        </button>{' '}
-                        {entry.action !== 'CALLBACK' && (
-                          <Badge tone="neutral">
-                            {t(entry.action === 'URL' ? 'web.ib_link' : 'web.ib_copy')}
-                          </Badge>
-                        )}
-                      </td>
-                      <td className="muted small">{t(GROUP_TITLE[entry.group])}</td>
-                      <td>
-                        <span
-                          className={`menu-preview-key ib-preview bb-style-${style}`}
-                          data-testid="ib-preview"
-                        >
-                          {icon !== null && !iconBad && (
-                            <span
-                              className="bb-icon-mark"
-                              title={t('web.ib_icon_mark_title')}
-                              aria-hidden="true"
-                              data-testid="ib-icon-mark"
-                            >
-                              ✦
-                            </span>
+        <div className={matching.length ? 'ba-glass-buttons' : 'ba-original'}>
+          {matching.length === 0 ? (
+            <p className="muted">{t('web.ib_none_found')}</p>
+          ) : (
+            <div className="tbl-wrap">
+              <table className="tbl dense bx-rows">
+                <caption className="visually-hidden">{t('web.ib_title')}</caption>
+                <thead>
+                  <tr>
+                    <th>{t('web.bx_ib_button')}</th>
+                    <th>{t('web.bx_ib_group')}</th>
+                    <th>{t('web.appearance_col_preview')}</th>
+                    <th>{t('web.ib_style')}</th>
+                    <th>{t('web.ib_icon')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {shown.map((entry) => {
+                    const style = inlineButtonStyleOf(entry.key, current);
+                    const typedIcon = currentIcons[entry.key] ?? '';
+                    const icon = previewIconOf(
+                      entry.key,
+                      inlineButtonIconOf(entry.key, validIcons),
+                    );
+                    const iconBad = badIcons.includes(entry.key);
+                    const template = templateOf(entry.label);
+                    const name = t(INLINE_BUTTON_NAME[entry.key]);
+                    return (
+                      <tr key={entry.key} data-inline-button={entry.key} data-style={style}>
+                        <td>
+                          <button
+                            type="button"
+                            className="bx-rowlink"
+                            aria-haspopup="dialog"
+                            onClick={() => setOpen(entry.key)}
+                          >
+                            <span className="ib-name">{name}</span>
+                          </button>{' '}
+                          {entry.action !== 'CALLBACK' && (
+                            <Badge tone="neutral">
+                              {t(entry.action === 'URL' ? 'web.ib_link' : 'web.ib_copy')}
+                            </Badge>
                           )}
-                          {previewLabelOf(entry.key, template?.body ?? name)}
-                        </span>
-                      </td>
-                      <td>
-                        <span className={`bx-dot bb-style-${style}`} aria-hidden="true" />
-                        {t(STYLE_NAME[style])}
-                      </td>
-                      <td data-testid="ib-icon">
-                        {typedIcon === '' ? (
-                          <span className="muted small">{t('web.ib_icon_none')}</span>
-                        ) : (
-                          <>
-                            <Ltr>{typedIcon}</Ltr>
-                            {iconBad && (
-                              <>
-                                {' '}
-                                <Badge tone="danger">{t('web.ib_icon_invalid')}</Badge>
-                              </>
+                        </td>
+                        <td className="muted small">{t(GROUP_TITLE[entry.group])}</td>
+                        <td>
+                          <span
+                            className={`menu-preview-key ib-preview bb-style-${style}`}
+                            data-testid="ib-preview"
+                          >
+                            {icon !== null && !iconBad && (
+                              <span
+                                className="bb-icon-mark"
+                                title={t('web.ib_icon_mark_title')}
+                                aria-hidden="true"
+                                data-testid="ib-icon-mark"
+                              >
+                                ✦
+                              </span>
                             )}
-                          </>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-            {pager}
-          </div>
-        )}
-        <RichModePreview
-          rich={flagOf('rich_messages')}
-          premium={flagOf('rich_premium_emoji')}
-          buttons={shown.slice(0, 4).map((entry) => ({
-            key: entry.key,
-            label: templateOf(entry.label)?.body ?? t(INLINE_BUTTON_NAME[entry.key]),
-            look: inlineButtonStyleOf(entry.key, current),
-            icon:
-              inlineButtonIconOf(entry.key, canonicalIcons(currentIcons)) !== null &&
-              !badIcons.includes(entry.key),
-          }))}
-        />
+                            {previewLabelOf(entry.key, template?.body ?? name)}
+                          </span>
+                        </td>
+                        <td>
+                          <span className={`bx-dot bb-style-${style}`} aria-hidden="true" />
+                          {t(STYLE_NAME[style])}
+                        </td>
+                        <td data-testid="ib-icon">
+                          {typedIcon === '' ? (
+                            <span className="muted small">{t('web.ib_icon_none')}</span>
+                          ) : (
+                            <>
+                              <Ltr>{typedIcon}</Ltr>
+                              {iconBad && (
+                                <>
+                                  {' '}
+                                  <Badge tone="danger">{t('web.ib_icon_invalid')}</Badge>
+                                </>
+                              )}
+                            </>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+              {pager}
+            </div>
+          )}
+          {matching.length > 0 && (
+            <RichModePreview
+              key={shown[0]?.key ?? 'none'}
+              onEdit={(k) => setOpen(k as InlineButtonKey)}
+              rich={flagOf('rich_messages')}
+              premium={flagOf('rich_premium_emoji')}
+              buttons={shown.slice(0, shown.length).map((entry) => ({
+                key: entry.key,
+                label: previewLabelOf(
+                  entry.key,
+                  templateOf(entry.label)?.body ?? t(INLINE_BUTTON_NAME[entry.key]),
+                ),
+                look: inlineButtonStyleOf(entry.key, current),
+                icon:
+                  previewIconOf(
+                    entry.key,
+                    inlineButtonIconOf(entry.key, canonicalIcons(currentIcons)),
+                  ) !== null && !badIcons.includes(entry.key),
+              }))}
+            />
+          )}
+        </div>
         {save.isError && <ErrorReport error={save.error} />}
         {mayEdit && changedElsewhere && (
           <Banner tone="warn">

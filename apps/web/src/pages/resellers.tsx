@@ -1,3 +1,8 @@
+import { Goal } from './reseller-parts';
+import { fetchResellerMinimums } from '../api/client';
+import { ResellerPolicyCard } from './reseller-plans';
+
+import { Fold } from '../workspace';
 import { ResellerAddonPrices } from './reseller-addon-prices';
 import { useState, type FormEvent } from 'react';
 import { ListFilterBar } from '../ui/filter-bar';
@@ -324,7 +329,22 @@ export function ResellersPage({
       enabled: !denied,
     }),
   );
+  const [policyId, setPolicyId] = useState<string | null>(null);
+  const report = useQuery({
+    queryKey: ['reseller-minimums', 'activation'],
+    queryFn: () => fetchResellerMinimums(),
+    enabled: !denied && mayViewOrders,
+  });
   const rows = resellers.data?.resellers ?? [];
+  const stats = (customerId: string) =>
+    report.data?.rows.find((row) => row.customerId === customerId);
+  const reset = () => {
+    setStatus('ALL');
+    setTierId('');
+    setDraft({ applied: '', value: '' });
+    if (applied !== '') setQueries(route, [['search', null]]);
+  };
+
   const nextCursor = resellers.data?.nextCursor ?? null;
   const filtered = applied !== '' || status !== 'ALL' || tierId !== '';
 
@@ -473,6 +493,14 @@ export function ResellersPage({
               </>
             }
             items={[
+              ...[
+                {
+                  key: 'policy',
+                  label: t('web.reseller_policy_open'),
+                  icon: 'shield' as const,
+                  onSelect: () => setPolicyId(row.customerId),
+                },
+              ],
               {
                 key: 'customer',
                 label: t('web.reseller_customer_page'),
@@ -486,6 +514,47 @@ export function ResellersPage({
     },
   ];
 
+  const listColumns: readonly Column<ResellerSummaryResponse>[] = [
+    columns[0]!,
+    columns[1]!,
+    {
+      key: 'status',
+      header: t('web.reseller_status_and_expiry'),
+      render: (r) => (
+        <div>
+          <ResellerStatusBadge value={r.status} />
+          <span className="rgoal-expiry">
+            {!r.expiresAt ? t('web.reseller_no_expiry') : formatTimestamp(r.expiresAt)}
+          </span>
+        </div>
+      ),
+    },
+    {
+      key: 'pricing',
+      header: t('web.reseller_pricing_column'),
+      render: (r) => (
+        <span className="rgoal-pricing">
+          {r.pricingMode === 'PERCENTAGE_DISCOUNT'
+            ? `${t('web.reseller_own_discount')} ` +
+              String(r.discountPercentage) +
+              t('web.percent_sign')
+            : t(OVERRIDE_LABELS[r.pricingMode])}
+        </span>
+      ),
+    },
+    ...(mayViewOrders
+      ? [
+          {
+            key: 'goal',
+            header: t('web.reseller_sales_and_goal'),
+            render: (r: ResellerSummaryResponse) => (
+              <Goal item={stats(r.customerId)} show={() => setPolicyId(r.customerId)} />
+            ),
+          },
+        ]
+      : []),
+    columns[columns.length - 1]!,
+  ];
   return (
     <>
       <PageHead
@@ -550,69 +619,47 @@ export function ResellersPage({
       />
 
       {/* Demo parity: the rules this page keeps are a section with a heading, not a collapsed fold. */}
-      <Card title={t('web.resellers_scope_title')}>
-        <p className="muted small">{t('web.resellers_intro')}</p>
-        <p className="muted small">{t('web.resellers_list_hint')}</p>
-        <ul className="cb-notes">
-          <li>{t('web.resellers_rule_identity')}</li>
-          <li>{t('web.resellers_rule_credit')}</li>
-          <li>{t('web.resellers_rule_suspend')}</li>
-        </ul>
-        <p>
-          <a href="/reseller-tiers" onClick={onLink}>
-            {t('web.resellers_tiers_link')}
-          </a>
-          {t('web.list_separator')}
-          <a href="/reseller-plans" onClick={onLink}>
-            {t('web.reseller_plans_title')}
-          </a>
-        </p>
-      </Card>
 
-      {!denied && (
-        <ResellerTrialSettingsCard
-          maySettingsView={maySettingsView}
-          maySettingsEdit={maySettingsEdit}
-          mayViewPanels={mayViewPanels}
-        />
-      )}
-
-      <Card title={t('web.resellers_list_title')}>
+      <Card className="rgoal-list">
         {/* Hidden while the list cannot answer: a filter mints a request the server has
             just refused. */}
         <div className="cb-filters" hidden={!mayRequest(resellers, denied)}>
           <ListFilterBar
+            onClearAll={reset}
             label={t('web.resellers_list_title')}
             search={
-              <form className="toolbar" onSubmit={apply}>
-                <div className="search cb-search resellers-search">
-                  <label className="visually-hidden" htmlFor="resellers-search">
-                    {t('web.resellers_search')}
-                  </label>
-                  <Icon name="search" size={14} />
-                  <input
-                    id="resellers-search"
-                    className="input"
-                    type="search"
-                    dir="rtl"
-                    value={draft.value}
-                    maxLength={64}
-                    placeholder={t('web.resellers_search_hint')}
-                    title={t('web.resellers_search_hint')}
-                    onChange={(event) => {
-                      setDraft({ applied, value: event.target.value });
-                      debounce.edited();
+              <form className="lc-input" onSubmit={apply}>
+                <button className="lc-go" aria-label={t('web.list_search_submit')} type="submit">
+                  <Icon name="search" size={16} />
+                </button>
+                <input
+                  id="resellers-search"
+
+                  type="search"
+                  dir="rtl"
+                  value={draft.value}
+                  maxLength={64}
+                  aria-label={t('web.resellers_search_label')}
+                  placeholder={t('web.resellers_search_label')}
+                  title={t('web.resellers_search_hint')}
+                  onChange={(event) => {
+                    setDraft({ applied, value: event.target.value });
+                    debounce.edited();
+                  }}
+                  {...debounce.composition}
+                />
+                {(draft.value || applied) && (
+                  <button
+                    type="button"
+                    className="lc-query-x"
+                    onClick={() => {
+                      setDraft({ applied: '', value: '' });
+                      setQueries(route, [['search', null]]);
                     }}
-                    {...debounce.composition}
-                  />
-                </div>
-                <Button type="submit" size="sm" variant="primary">
-                  {t('web.users_search_apply')}
-                </Button>
-                {applied !== '' && (
-                  <a className="btn sm ghost" href="/resellers" onClick={onLink}>
-                    {t('web.users_search_clear')}
-                  </a>
+                    aria-label={t('web.search_clear')}
+                  >
+                    <Icon name="x" size={14} />
+                  </button>
                 )}
               </form>
             }
@@ -656,7 +703,6 @@ export function ResellersPage({
             ]}
           />
         </div>
-
         <StateSwitch
           query={resellers}
           denied={denied}
@@ -676,7 +722,7 @@ export function ResellersPage({
           <DataTable
             stack="labelled"
             caption={t('web.resellers_list_title')}
-            columns={columns}
+            columns={listColumns}
             rows={rows}
             rowKey={(row) => row.customerId}
             rowClassName={(row) => (row.customerId === viewing ? 'selected' : undefined)}
@@ -694,6 +740,41 @@ export function ResellersPage({
         </StateSwitch>
       </Card>
 
+      {!denied && maySettingsView && (
+        <Fold name={t('web.rp_trial_settings_title')}>
+          <ResellerTrialSettingsCard
+            maySettingsView={maySettingsView}
+            maySettingsEdit={maySettingsEdit}
+            mayViewPanels={mayViewPanels}
+          />
+        </Fold>
+      )}
+
+      <Drawer
+        open={!denied && policyId !== null}
+        onClose={() => setPolicyId(null)}
+        wide
+        title={
+          `${t('web.reseller_sales_detail')} · ` +
+          (rows.find((r) => r.customerId === policyId)?.displayName ??
+            rows.find((r) => r.customerId === policyId)?.telegramUserId ??
+            t('web.word_reseller'))
+        }
+      >
+        {policyId && (
+          <div className="stack">
+            {mayViewOrders && <Goal full item={stats(policyId)} />}
+            <ResellerPolicyCard
+              held={policyKeys}
+              key={policyId}
+              customerId={policyId}
+              mayEdit={mayEdit}
+              mayViewCatalog={mayViewCatalog}
+              mayViewPanels={mayViewPanels}
+            />
+          </div>
+        )}
+      </Drawer>
       {/*
         W2: a reseller's standing opens in a wide drawer, never revealed under the list.
         ×, Esc and the backdrop close it exactly as its own "close" does — asking first while
@@ -715,6 +796,7 @@ export function ResellersPage({
             id="reseller-standing"
             className="stack resellers-standing"
           >
+            {mayViewOrders && <Goal full item={stats(viewing)} />}
             <ResellerStandingView
               customerId={viewing}
               row={rows.find((row) => row.customerId === viewing)}
@@ -951,6 +1033,7 @@ function ResellerForm({
       // The customer's card reads the same row, and a tier's count moves with it.
       queries.setQueryData(['customer-reseller', response.reseller.customerId], response);
       void queries.invalidateQueries({ queryKey: ['resellers'] });
+      void queries.invalidateQueries({ queryKey: ['reseller-minimums'] });
       void queries.invalidateQueries({ queryKey: ['reseller-tiers'] });
       void queries.invalidateQueries({
         queryKey: ['reseller-credit', response.reseller.customerId],

@@ -1,11 +1,11 @@
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { ReferrerLookup } from './referrer-lookup';
+import { useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { keepPageWhileTurning } from '../ui/paging';
 import { ReferralAnalytics } from './business';
 import {
   REFERRAL_COMMISSION_STATES,
   TENANT_MEDIA_PURPOSE_MIME_TYPES,
-  uuidV7Schema,
   type CurrencyCode,
   type ReferralCommissionScope,
   type ReferralCommissionState,
@@ -26,11 +26,10 @@ import {
 import { formatTimestamp, splitBytes } from '../format';
 import { useSubmissionKey } from '../submission-key';
 import { mayRequest } from '../view-state';
-import { listRouteKey, useDebouncedApply } from '../ui/list-search';
 import { readTenantMedia, type PickedFile, type ReadyFile } from '../tenant-media-file';
 import { t, type WebKey } from '../i18n/web.fa';
 import { RecordLink, recordHref } from '../ui/record-ref';
-import { setQueries, useLinkHandler, type Route } from '../router';
+import { useLinkHandler, type Route } from '../router';
 import { messageFor } from './settings';
 import { ListFilterBar } from '../ui/filter-bar';
 import { chipFilter } from './money-filters';
@@ -55,6 +54,7 @@ import {
   type Column,
   type Tone,
   Num,
+  Disclosure,
 } from '../ui/kit';
 import { ErrorRef } from '../ui/technical-details';
 
@@ -180,6 +180,7 @@ function useTrail(signature: string) {
 export function ReferralsPage({
   route,
   denied,
+  mayFindCustomers = false,
   mayViewBanner,
   mayEditBanner,
   superAdmin = false,
@@ -187,6 +188,8 @@ export function ReferralsPage({
 }: {
   route: Route;
   denied: boolean;
+  /** `users.view`: finding a referrer by Telegram id reads the customer list. */
+  mayFindCustomers?: boolean;
   mayViewBanner: boolean;
   mayEditBanner: boolean;
   /** WP12: the owner sees the referral analytics above the lists. */
@@ -194,95 +197,27 @@ export function ReferralsPage({
   /** WP12: and holds `reports.export`, so the analytics offer a download. */
   mayExportReports?: boolean;
 }) {
-  const onLink = useLinkHandler();
   const applied = route.query.get('referrerId') ?? '';
-
-  /*
-   * The draft is keyed to the APPLIED value, so navigation that drops the query clears
-   * the box — the defect `users.tsx` and `payments.tsx` record: the sidebar link
-   * re-renders this component with an empty query instead of remounting it.
-   */
-  const [draft, setDraft] = useState({ applied, value: applied });
-  if (draft.applied !== applied) setDraft({ applied, value: applied });
-
-  const problem =
-    draft.value === '' || uuidV7Schema.safeParse(draft.value).success
-      ? undefined
-      : t('web.referrals_filter_invalid_id');
-
-  const apply = (event: FormEvent) => {
-    event.preventDefault();
-    if (problem !== undefined) return;
-    setQueries(route, [['referrerId', draft.value === '' ? null : draft.value]]);
-  };
-
-  /*
-   * FIX-01: a pasted referrer id applies itself, debounced, as the /users search does —
-   * Enter and «اعمال» still apply at once. Only a complete id (or an emptied box) is ever
-   * applied by itself: a half-typed one waits, with its error under the field, and sends
-   * nothing. Both lists below key their trails by the referrer, so each starts again at
-   * its first page.
-   */
-  const debounce = useDebouncedApply({
-    wanted: draft.value,
-    applied,
-    routeKey: listRouteKey(route),
-    ready: !denied && problem === undefined,
-    apply: () => setQueries(route, [['referrerId', draft.value === '' ? null : draft.value]]),
-  });
 
   return (
     <>
       <PageHead title={t('web.referrals_title')} />
-      {/* Demo parity: the rules this page keeps are a section with a heading, not a collapsed fold. */}
-      <Card title={t('web.referrals_scope_title')}>
-        <p className="muted small">{t('web.referrals_intro')}</p>
-        <ul className="cb-notes">
-          <li>{t('web.referrals_rule_read_only')}</li>
-          <li>{t('web.referrals_rule_configure')}</li>
-          <li>{t('web.referrals_rule_unrecovered')}</li>
-        </ul>
-      </Card>
+      {!denied && <ReferrerLookup route={route} mayFindCustomers={mayFindCustomers} />}
 
-      {!denied && (
-        <Card className="referrals-filter">
-          <form className="toolbar" onSubmit={apply}>
-            <Field
-              label={t('web.referrals_filter_referrer')}
-              hint={t('web.referrals_filter_referrer_hint')}
-              htmlFor="referrals-referrer"
-              compact
-              {...(problem === undefined ? {} : { error: problem })}
-            >
-              <input
-                id="referrals-referrer"
-                className="referrals-referrer"
-                dir="ltr"
-                value={draft.value}
-                onChange={(event) => {
-                  setDraft({ applied, value: event.target.value.trim() });
-                  debounce.edited();
-                }}
-              />
-            </Field>
-            <Button type="submit" size="sm" variant="primary" icon="filter">
-              {t('web.bx_referrals_filter_apply')}
-            </Button>
-            {applied !== '' && (
-              <a className="btn sm ghost" href="/referrals" onClick={onLink}>
-                {t('web.bx_referrals_filter_clear')}
-              </a>
-            )}
-          </form>
-        </Card>
+      {superAdmin && applied === '' && (
+        <ReferralAnalytics route={route} mayExport={mayExportReports} />
       )}
 
-      {superAdmin && <ReferralAnalytics route={route} mayExport={mayExportReports} />}
+      <div className="gl-refrows">
+        <Attributions denied={denied} referrerId={applied} />
+        <Commissions denied={denied} referrerId={applied} />
+      </div>
 
-      <Attributions denied={denied} referrerId={applied} />
-      <Commissions denied={denied} referrerId={applied} />
-
-      {mayViewBanner && <BannerCard mayEdit={mayEditBanner} />}
+      {mayViewBanner && (
+        <Disclosure className="gl-refbanner" summary={t('web.referral_banner_title')}>
+          <BannerCard mayEdit={mayEditBanner} />
+        </Disclosure>
+      )}
     </>
   );
 }
@@ -332,7 +267,7 @@ function Attributions({ denied, referrerId }: { denied: boolean; referrerId: str
   ];
 
   return (
-    <Card title={t('web.referrals_attributions_title')} hint={t('web.referrals_attributions_hint')}>
+    <Card title={t('web.referrals_attributions_title')}>
       <StateSwitch
         query={referrals}
         denied={denied}
@@ -521,7 +456,7 @@ function Commissions({ denied, referrerId }: { denied: boolean; referrerId: stri
   };
 
   return (
-    <Card title={t('web.referrals_commissions_title')} hint={t('web.referrals_commissions_hint')}>
+    <Card title={t('web.referrals_commissions_title')}>
       {/* Hidden while the list cannot answer: a filter mints a request the server has
           just refused. */}
       <div className="cb-filters" hidden={!mayRequest(commissions, denied)}>

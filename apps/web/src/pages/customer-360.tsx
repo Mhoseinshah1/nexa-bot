@@ -2035,7 +2035,6 @@ function TrialCard({ customerId, mayEdit }: { customerId: string; mayEdit: boole
                 [t('web.trial_remaining'), String(row.remaining)],
               ]}
             />
-            <p className="muted small">{t('web.trial_zero_hint')}</p>
             {mayEdit ? (
               <>
                 <FormDialog
@@ -2066,7 +2065,6 @@ function TrialCard({ customerId, mayEdit }: { customerId: string; mayEdit: boole
                     </Field>
                     {reasonField}
                   </div>
-                  <p className="muted small">{t('web.trial_zero_hint')}</p>
                   {write.error !== null && (
                     <Banner tone="danger">
                       {messageFor(write.error)}

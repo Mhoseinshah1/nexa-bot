@@ -7,10 +7,6 @@ export const WEB_FA_PANELS = {
   'web.monitor_over_capacity_title': 'پایش از سقف کل نصب عبور کرده است',
   'web.monitor_over_capacity_body':
     'پنل‌های فعال این نصب بیش از آن است که پایش بتواند همه را در بازهٔ تازگی بررسی کند. جزئیات در ردیف «سقف کل نصب» آمده است.',
-  'web.notifications_list_hint':
-    'هر ردیف یک اعلان است؛ وضعیت ارسال آن جدا از خودش ثبت می‌شود. برای دیدن تلاش‌ها، کلید آن را بزنید.',
-  'web.notifications_pick_hint':
-    'یک اعلان را از فهرست انتخاب کنید تا تلاش‌های ارسال آن این‌جا نمایش داده شود.',
   'web.technical_section': 'بخش فنی',
   'web.technical_section_body':
     'شناسهٔ داخلی فقط برای پرس‌وجو در پایگاه داده یا ارجاع به پشتیبانی فنی است؛ کد کوتاه همان است که در صفحه می‌بینید.',
@@ -71,13 +67,9 @@ export const WEB_FA_PANELS = {
 
   // --- Panels --------------------------------------------------------------
   'web.panels_title': 'پنل‌ها',
-  'web.panels_rules_fold': 'دربارهٔ این فهرست',
-  'web.providers_rules_fold': 'دربارهٔ ارائه‌دهنده‌ها',
-  'web.ph_rules_fold': 'دربارهٔ سلامت پنل‌ها',
   'web.panel_actions_bar': 'اقدام‌های پنل',
   'web.panel_group_probe': 'بررسی',
   'web.panel_group_lifecycle': 'چرخهٔ عمر پنل',
-  'web.panels_intro': 'پنل‌های ارائه‌دهنده، سلامت آنها و اعتبارنامه‌هایشان.',
   'web.panels_empty': 'هنوز پنلی ثبت نشده است.',
   'web.panels_empty_hint': 'برای شروع، یک پنل اضافه کنید.',
   'web.panel_name': 'نام',
@@ -256,10 +248,6 @@ export const WEB_FA_PANELS = {
 
   // --- Providers -----------------------------------------------------------
   'web.providers_title': 'ارائه‌دهندگان',
-  'web.providers_intro': 'پنل‌هایی که این نسخه می‌تواند با آنها کار کند.',
-  'web.providers_code_title': 'ارائه‌دهنده کد است، نه ردیف',
-  'web.providers_code_body':
-    'قابلیت‌ها از توصیف‌گر آداپتور می‌آیند. فهرستی که در مرورگر کپی شود، فهرستی است که در نسخهٔ بعد کهنه می‌شود.',
   'web.diagnostics_provisioning_title': 'عملیات گیرکرده',
   'web.diagnostics_provisioning_hint':
     'عملیاتی که سامانه هنوز به نتیجهٔ آن نرسیده یا منتظر تلاش دوباره است؛ قدیمی‌ترین‌ها اول.',

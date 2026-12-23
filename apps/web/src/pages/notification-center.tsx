@@ -15,9 +15,8 @@ import {
 } from '@nexa/contracts';
 import { fetchInbox, fetchInboxSummary, fetchOpsLog, markAllInbox, markInbox } from '../api/client';
 import { AlertStatusBadge, AlertsPage, alertMessage, type AlertEvent } from './alerts';
-import { AttentionStrip } from '../ui/redesign';
 import { PageMoreMenu } from '../ui/page-more-menu';
-import { formatTimestamp } from '../format';
+import { formatTimestamp, formatNumber } from '../format';
 import { t, type WebKey } from '../i18n/web.fa';
 import { useLinkHandler, useRoute } from '../router';
 import { messageFor } from './settings';
@@ -29,12 +28,8 @@ import {
   Button,
   Card,
   CursorPager,
-  Disclosure,
   Drawer,
   Empty,
-  FilterChip,
-  FilterChips,
-  Pills,
   KV,
   PageHead,
   Select,
@@ -46,7 +41,6 @@ import {
 } from '../ui/kit';
 import { hasOpsCodeLabel, opsCodeLabel } from '../ops-code-labels';
 import { CodeLabel, ErrorRef, TechnicalDetails } from '../ui/technical-details';
-import { ListFilterBar } from '../ui/filter-bar';
 
 /*
  * Phase B3 — the Web Admin Notification Center (`docs/notification-center.md`).
@@ -598,7 +592,7 @@ export function NotificationCenterPage({ permissions }: { permissions: readonly 
             {/* The real demo draws mark-all-read as a head button; same condition, same mutation. */}
             {categories.length > 0 && inboxFeed && (
               <Button size="sm" disabled={markAll.isPending} onClick={() => markAll.mutate()}>
-                {t('web.nc_mark_all')}
+                {category ? t('web.nc_mark_category') : t('web.nc_mark_all')}
               </Button>
             )}
             <PageMoreMenu
@@ -617,92 +611,45 @@ export function NotificationCenterPage({ permissions }: { permissions: readonly 
           </>
         }
       />
-      <Disclosure size="sm" summary={t('web.nc_about_fold')}>
-        <p className="muted small">{t('web.nc_intro')}</p>
-      </Disclosure>
-      {/* Red while an alert is open; nothing at all otherwise. */}
-      {mayAlerts && hasOpen && (
-        <AttentionStrip
-          tone="danger"
-          title={t('web.nc_alerts_strip_title')}
-          items={[
-            {
-              key: 'open-alerts',
-              label: t('web.nc_alerts_strip_link'),
-              onClick: () => setFilter('OPEN'),
-            },
-          ]}
-        />
-      )}
-      <div className="nc-toolbar">
-        <ListFilterBar
-          label={t('web.nc_title')}
-          // Owner ruling (demo parity): the demo's «خوانده‌نشده | همه» pair is on the page, in the
-          // bar's second line; the alert feeds stay in the «فیلترها» panel.
-          search={
-            <Pills<Filter>
-              value={filter}
-              onChange={setFilter}
-              items={[
-                { id: 'UNREAD', label: t('web.nc_filter_unread') },
-                { id: 'ALL', label: t('web.nc_filter_all') },
-              ]}
-            />
-          }
-          filters={[
-            {
-              key: 'feed',
-              label: t('web.nc_filters_label'),
-              active:
-                filter === 'UNREAD'
-                  ? null
-                  : (feedItems.find((one) => one.key === filter)?.label ?? null),
-              onClear: () => setFilter('UNREAD'),
-              control: (
-                <FilterChips label={t('web.nc_filters_label')}>
-                  {feedItems.map((one) => (
-                    <FilterChip
-                      key={one.key}
-                      pressed={filter === one.key}
-                      onClick={() => setFilter(one.key)}
-                    >
-                      {one.label}
-                      {one.count === undefined ? null : <Num value={one.count} />}
-                    </FilterChip>
-                  ))}
-                </FilterChips>
-              ),
-            },
-            ...(inboxFeed && categories.length > 1
-              ? [
-                  {
-                    key: 'category',
-                    label: t('web.nc_filter_category'),
-                    active: category === '' ? null : t(CATEGORY_LABELS[category]),
-                    onClear: () => setCategory(''),
-                    control: (
-                      <Select
-                        size="sm"
-                        aria-label={t('web.nc_filter_category')}
-                        value={category}
-                        onChange={(event) =>
-                          setCategory(event.target.value as NotificationCategory | '')
-                        }
-                      >
-                        <option value="">{t('web.nc_category_all')}</option>
-                        {categories.map((one) => (
-                          <option key={one} value={one}>
-                            {t(CATEGORY_LABELS[one])}
-                          </option>
-                        ))}
-                      </Select>
-                    ),
-                  },
-                ]
-              : []),
-          ]}
-        />
-      </div>
+      <section className="nt-nbar" aria-label={t('web.nc_view_label')}>
+        <div className="nt-switch" role="group" aria-label={t('web.nc_feed_kind')}>
+          {feedItems
+            .filter((item) => mayAlerts || item.key === 'UNREAD' || item.key === 'ALL')
+            .map((item) => (
+              <button
+                key={item.key}
+                type="button"
+                aria-pressed={filter === item.key}
+                onClick={() => {
+                  setFilter(item.key);
+                  setTrail({ signature: '', pages: [] });
+                }}
+              >
+                {item.key === 'OPEN' && hasOpen && <i aria-label={t('web.nc_alert_open_exists')} />}
+                {item.key === 'RECORDED' ? t('web.nc_alert_history') : item.label}
+                {item.count !== undefined && <bdi>{formatNumber(item.count)}</bdi>}
+              </button>
+            ))}
+        </div>
+        {inboxFeed && categories.length > 1 && (
+          <Select
+            size="sm"
+            aria-label={t('web.nc_filter_category')}
+            value={category}
+            onChange={(event) => {
+              setCategory(event.target.value as NotificationCategory | '');
+              setTrail({ signature: '', pages: [] });
+            }}
+          >
+            <option value="">{t('web.nc_category_all')}</option>
+            {categories.map((one) => (
+              <option key={one} value={one}>
+                {t(CATEGORY_LABELS[one])}
+              </option>
+            ))}
+          </Select>
+        )}
+      </section>
       {(mark.error !== null || markAll.error !== null) && (
         <Banner tone="danger">
           {messageFor(mark.error ?? markAll.error)}
@@ -721,7 +668,7 @@ export function NotificationCenterPage({ permissions }: { permissions: readonly 
               />
             ) : (
               <>
-                <ul className="nc-list">
+                <ul className="nc-list nt-feed">
                   {entries.map((entry) =>
                     entry.inbox !== undefined ? (
                       <InboxItem
@@ -766,29 +713,117 @@ export function NotificationCenterPage({ permissions }: { permissions: readonly 
 }
 
 /** An alert that is not an inbox entry (the inbox has no rule for its code), drawn as a card. */
+const iconByCategory = {
+  PAYMENTS: 'payments',
+  GATEWAYS: 'bank',
+  PANELS: 'panels',
+  PROVISIONING: 'services',
+  BACKUPS: 'database',
+  RECOVERY: 'undo',
+  SECURITY: 'shield',
+  INCIDENTS: 'alert',
+  SUPPORT: 'message',
+  SUPPORT_AI: 'zap',
+} as const;
+function EntryRow({
+  row,
+  inbox,
+  alert,
+  title,
+  actions,
+  details,
+}: {
+  row: InboxNotification | AlertEvent;
+  inbox?: InboxNotification;
+  alert?: AlertEvent | undefined;
+  title: string;
+  actions?: React.ReactNode;
+  details: React.ReactNode;
+}) {
+  const [expanded, toggle] = useState(false);
+  const id = 'nt-item-' + row.id;
+  const category = inbox ? t(CATEGORY_LABELS[inbox.category]) : t('web.nc_source_alert');
+  const unread = !!inbox && !inbox.read;
+  return (
+    <li
+      className={'nt-entry' + (unread ? ' unread' : '')}
+      aria-label={title}
+      data-tone={SEVERITY_TONES[row.severity]}
+    >
+      <div className="nt-entry-grid">
+        <div className="nt-entry-heading">
+          <span className="nt-symbol">
+            <Icon name={inbox ? iconByCategory[inbox.category] : 'alertOctagon'} size={19} />
+          </span>
+          <div>
+            <div className="nt-line">
+              <span className="muted small">{category}</span>
+              <Badge tone={SEVERITY_TONES[row.severity]}>{t(SEVERITY_LABELS[row.severity])}</Badge>
+              {alert ? (
+                <AlertStatusBadge row={alert} />
+              ) : inbox?.resolvedAt ? (
+                <Badge tone="ok">{t('web.nc_resolved')}</Badge>
+              ) : null}
+              {unread && <span className="nt-unread">{t('web.word_new')}</span>}
+            </div>
+            <button
+              type="button"
+              className="nt-title"
+              aria-expanded={expanded}
+              aria-controls={id}
+              onClick={() => toggle(!expanded)}
+            >
+              {title}
+            </button>
+          </div>
+        </div>
+        <div className="nt-entry-meta">
+          <span title={t('web.nc_seen_last_label')}>
+            <Icon name="clock" size={14} />
+            <bdi dir="ltr">{formatTimestamp(row.lastSeenAt)}</bdi>
+          </span>
+          <span>
+            {formatNumber(row.occurrenceCount)} {t('web.nc_times')}
+          </span>
+        </div>
+        <div className="nt-line nt-actions">
+          {actions}
+          <button
+            type="button"
+            aria-expanded={expanded}
+            aria-controls={id}
+            onClick={() => toggle(!expanded)}
+            className="btn sm ghost nt-detail"
+          >
+            {expanded ? t('web.close') : t('web.word_details')}
+            <Icon size={13} name="chevron" />
+          </button>
+        </div>
+      </div>
+      <div id={id} hidden={!expanded} className="nt-detail-panel">
+        {expanded && details}
+      </div>
+    </li>
+  );
+}
 function AlertItem({ row }: { row: AlertEvent }) {
   return (
-    <li className="nc-item" aria-label={opsCodeLabel(row.code)}>
-      <div className="nc-head">
-        <Badge tone={SEVERITY_TONES[row.severity]}>{t(SEVERITY_LABELS[row.severity])}</Badge>
-        <Badge tone="neutral">{t('web.nc_source_alert')}</Badge>
-        <AlertStatusBadge row={row} />
-      </div>
-      <p className="nc-title strong" title={row.code}>
-        {hasOpsCodeLabel(row.code) ? opsCodeLabel(row.code) : row.code}
-      </p>
-      <p className="alerts-message">{alertMessage(row.code, row.context)}</p>
-      <TechnicalDetails lines={[row.message]} />
-      <p className="muted small">
-        {t('web.nc_last_seen')}: {formatTimestamp(row.lastSeenAt)}
-        {row.occurrenceCount > 1 && (
-          <>
-            {' · '}
-            {t('web.nc_occurrences')}: <Num value={row.occurrenceCount} />
-          </>
-        )}
-      </p>
-    </li>
+    <EntryRow
+      row={row}
+      alert={row}
+      title={hasOpsCodeLabel(row.code) ? opsCodeLabel(row.code) : row.code}
+      details={
+        <>
+          <p className="alerts-message">{alertMessage(row.code, row.context)}</p>
+          <div className="nt-line muted small">
+            <span>{t('web.nc_seen_first_label')}</span>
+            <bdi dir="ltr">{formatTimestamp(row.firstSeenAt)}</bdi>
+            <bdi>{row.code}</bdi>
+          </div>
+          <TechnicalDetails lines={[row.message]} />
+        </>
+      }
+    />
   );
 }
 
@@ -808,30 +843,12 @@ function InboxItem({
 }) {
   const title = titleOf(row.code, row.category, row.operationType);
   return (
-    <li className={row.read ? 'nc-item' : 'nc-item unread'} aria-label={title}>
-      <div className="nc-head">
-        {!row.read && <Badge tone="info">{t('web.nc_unread_badge')}</Badge>}
-        <Badge tone={SEVERITY_TONES[row.severity]}>{t(SEVERITY_LABELS[row.severity])}</Badge>
-        <Badge tone="neutral">{t(CATEGORY_LABELS[row.category])}</Badge>
-        {row.resolvedAt !== null && <Badge tone="ok">{t('web.nc_resolved')}</Badge>}
-        {alert !== undefined && (
-          <>
-            <Badge tone="neutral">{t('web.nc_source_alert')}</Badge>
-            <AlertStatusBadge row={alert} />
-          </>
-        )}
-      </div>
-      <p className="nc-title strong">{title}</p>
-      <p className="muted small">
-        {t('web.nc_last_seen')}: {formatTimestamp(row.lastSeenAt)}
-        {row.occurrenceCount > 1 && (
-          <>
-            {' · '}
-            {t('web.nc_occurrences')}: <Num value={row.occurrenceCount} />
-          </>
-        )}
-      </p>
-      <Disclosure size="sm" summary={t('web.nc_details')}>
+    <EntryRow
+      row={row}
+      inbox={row}
+      alert={alert}
+      title={title}
+      details={
         <KV
           items={[
             [t('web.nc_first_seen'), formatTimestamp(row.firstSeenAt)],
@@ -853,16 +870,20 @@ function InboxItem({
             ],
           ]}
         />
-      </Disclosure>
-      <div className="nc-actions">
-        <a className="btn sm" href={pathOf(row.link)} onClick={onOpen}>
-          {t('web.nc_open')}
-        </a>
-        <Button size="sm" variant="ghost" disabled={pending} onClick={onToggle}>
-          {row.read ? t('web.nc_mark_unread') : t('web.nc_mark_read')}
-        </Button>
-      </div>
-    </li>
+      }
+      actions={
+        <>
+          <a className="btn sm" href={pathOf(row.link)} onClick={onOpen}>
+            {t('web.nc_open')}
+            <Icon name="chevronLeft" size={13} />
+          </a>
+          <Button size="sm" variant="ghost" disabled={pending} onClick={onToggle}>
+            <Icon name={row.read ? 'undo' : 'check'} size={14} />
+            {row.read ? t('web.nc_mark_unread') : t('web.nc_mark_read')}
+          </Button>
+        </>
+      }
+    />
   );
 }
 

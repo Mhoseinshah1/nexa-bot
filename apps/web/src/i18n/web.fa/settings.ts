@@ -13,8 +13,6 @@ export const WEB_FA_SETTINGS = {
   'web.reminders_absolute_gb_unit': 'گیگابایت',
   'web.settings_title': 'تنظیمات',
   'web.settings_categories_label': 'دسته‌بندی تنظیمات',
-  'web.settings_about_fold': 'دربارهٔ این صفحه',
-  'web.settings_intro': 'تنظیمات موردنظر را تغییر دهید و ذخیره کنید.',
   'web.restart_required': 'نیازمند راه‌اندازی مجدد',
   /*
    * WP-A1: the operator's settings page. Titles, descriptions and groups for every
@@ -56,9 +54,6 @@ export const WEB_FA_SETTINGS = {
   'web.settings_currency_confirm_detail':
     'هیچ قیمتی تبدیل نمی‌شود. مبالغ و گزینه‌های شارژی که به واحد قبلی ذخیره شده‌اند دیگر اعمال نمی‌شوند تا دوباره به واحد تازه تنظیم شوند.',
   'web.settings_currency_confirm_yes': 'بله، عوض شود',
-  'web.features_list_title': 'همهٔ قابلیت‌ها',
-  'web.features_list_hint':
-    'هر تغییر همان لحظه اعمال می‌شود؛ خاموش‌کردن قابلیت‌هایی که چیزی را متوقف می‌کنند پیش از اجرا پرسیده می‌شود.',
   'web.setting_severity_debug': 'جزئیات اشکال‌زدایی',
   'web.setting_severity_info': 'اطلاع',
   'web.setting_severity_warn': 'هشدار',
@@ -363,8 +358,6 @@ export const WEB_FA_SETTINGS = {
 
   // Feature flags
   'web.features_title': 'قابلیت‌ها',
-  'web.features_intro':
-    'هر قابلیت را با یک کلیک روشن یا خاموش کنید. تنظیمات مربوط به هر قابلیت کنار خودش نمایش داده می‌شود.',
   'web.enabled': 'روشن',
   'web.disabled': 'خاموش',
   'web.inert': 'تا روشن‌شدن این قابلیت، این تنظیمات اثری ندارند.',
@@ -869,4 +862,8 @@ export const WEB_FA_SETTINGS = {
     'این قابلیت برای این نسخهٔ پنل مدیریت شناخته نیست؛ توضیح سرور در جزئیات فنی آمده است.',
   'web.settings_unknown_note': 'این تنظیم برای پنل مدیریت شناخته نیست. صفحه را تازه کنید.',
   'web.setting_no_consumer_note': 'این تنظیم ذخیره می‌شود اما فعلاً روی رفتار ربات اثری ندارد.',
+  'web.features_search': 'جست‌وجوی قابلیت',
+  'web.features_search_hint': 'جست‌وجوی قابلیت…',
+  'web.features_none_found': 'قابلیتی با این مشخصات پیدا نشد.',
+  'web.features_state_filter': 'وضعیت قابلیت',
 } as const;

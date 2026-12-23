@@ -8,7 +8,7 @@ import {
 import { ApiError, setBackupArchivePassword } from '../api/client';
 import { useSubmissionKey } from '../submission-key';
 import { t } from '../i18n/web.fa';
-import { Banner, KV, SecretInput } from '../ui/kit';
+import { Badge, Banner, SecretInput } from '../ui/kit';
 import { formatTimestamp } from '../format';
 import { Icon } from '../ui/icons';
 import { errorText } from '../error-text';
@@ -72,6 +72,7 @@ export function BackupPasswordCard({
     },
   });
 
+  const { configured, setAt } = status.archivePassword;
   const length = [...password].length;
   const short = password !== '' && length < BACKUP_ARCHIVE_PASSWORD_MIN_LENGTH;
   const mismatch = again !== '' && again !== password;
@@ -89,60 +90,68 @@ export function BackupPasswordCard({
   };
 
   return (
-    <div className="stack">
-      <KV
-        items={[
-          [
-            t('web.backup_password_state'),
-            status.archivePassword.configured
-              ? t('web.backup_password_set')
-              : t('web.backup_password_unset'),
-          ],
-          ...(status.archivePassword.setAt === null
-            ? []
-            : ([
-                [t('web.backup_password_set_at'), formatTimestamp(status.archivePassword.setAt)],
-              ] as [string, string][])),
-        ]}
-      />
-      <p className="muted small">
-        {status.archivePassword.configured
-          ? t('web.backup_password_hint_set')
-          : t('web.backup_password_hint_unset')}
-      </p>
+    <div className="bk-password">
+      <div className="bk-pass-summary">
+        <Badge tone={configured ? 'ok' : 'neutral'}>
+          {configured ? t('web.backup_password_set') : t('web.backup_password_unset')}
+        </Badge>
+        {setAt !== null && (
+          <span>
+            {t('web.backup_password_set_at')} <bdi dir="ltr">{formatTimestamp(setAt)}</bdi>
+          </span>
+        )}
+        <span>
+          {configured ? t('web.backup_password_hint_set') : t('web.backup_password_hint_unset')}
+        </span>
+      </div>
+
       {!mayEdit ? (
         <Banner tone="neutral">{t('web.backup_password_owner_only')}</Banner>
       ) : (
-        <form onSubmit={onSubmit} className="stack" autoComplete="off">
-          <label className="field">
-            <span className="field-label">{t('web.backup_password_new')}</span>
-            <SecretInput
-              maxLength={BACKUP_ARCHIVE_PASSWORD_MAX_LENGTH}
-              value={password}
-              onChange={(event) => setPassword(event.currentTarget.value)}
-            />
-          </label>
-          <p className="muted small">{t('web.backup_password_change_note')}</p>
-          <label className="field">
-            <span className="field-label">{t('web.backup_password_again')}</span>
-            <SecretInput
-              maxLength={BACKUP_ARCHIVE_PASSWORD_MAX_LENGTH}
-              value={again}
-              onChange={(event) => setAgain(event.currentTarget.value)}
-            />
-          </label>
-          <label className="field">
-            <span className="field-label">{t('web.step_up_account_password')}</span>
-            <SecretInput
-              value={accountPassword}
-              onChange={(event) => setAccountPassword(event.currentTarget.value)}
-            />
-          </label>
-          <StepUpCodeField value={code} onChange={setCode} />
-          {short && <Banner tone="warn">{t('web.backup_password_short')}</Banner>}
-          {mismatch && <Banner tone="warn">{t('web.backup_password_mismatch')}</Banner>}
-          <Banner tone="warn">{t('web.backup_password_warning')}</Banner>
-          <div className="btn-group">
+        <form onSubmit={onSubmit} autoComplete="off">
+          <div className="bk-pass-grid">
+            <section className="bk-control">
+              <h3>
+                <Icon name="lock" size={16} />
+                {t('web.backup_password_section_file')}
+              </h3>
+              <label className="field">
+                <span className="field-label">{t('web.backup_password_new')}</span>
+                <SecretInput
+                  maxLength={BACKUP_ARCHIVE_PASSWORD_MAX_LENGTH}
+                  value={password}
+                  onChange={(event) => setPassword(event.currentTarget.value)}
+                />
+              </label>
+              <label className="field">
+                <span className="field-label">{t('web.backup_password_again')}</span>
+                <SecretInput
+                  maxLength={BACKUP_ARCHIVE_PASSWORD_MAX_LENGTH}
+                  value={again}
+                  onChange={(event) => setAgain(event.currentTarget.value)}
+                />
+              </label>
+              <p className="muted small">{t('web.backup_password_change_note')}</p>
+              {short && <Banner tone="warn">{t('web.backup_password_short')}</Banner>}
+              {mismatch && <Banner tone="warn">{t('web.backup_password_mismatch')}</Banner>}
+            </section>
+            <section className="bk-control">
+              <h3>
+                <Icon name="shield" size={16} />
+                {t('web.backup_password_section_owner')}
+              </h3>
+              <label className="field">
+                <span className="field-label">{t('web.step_up_account_password')}</span>
+                <SecretInput
+                  value={accountPassword}
+                  onChange={(event) => setAccountPassword(event.currentTarget.value)}
+                />
+              </label>
+              <StepUpCodeField value={code} onChange={setCode} />
+            </section>
+          </div>
+          <div className="bk-pass-footer">
+            <Banner tone="warn">{t('web.backup_password_warning')}</Banner>
             <button type="submit" className="btn primary" disabled={!ready || setter.isPending}>
               <Icon name="key" />
               {setter.isPending ? t('web.backup_password_saving') : t('web.backup_password_save')}

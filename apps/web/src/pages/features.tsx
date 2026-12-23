@@ -1,3 +1,5 @@
+import { foldText } from '../ui/search-text';
+import { Icon } from '../ui/icons';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { OPS_GROUP_MANAGED_SETTING_KEYS, type FeatureFlagResponse } from '@nexa/contracts';
@@ -43,18 +45,60 @@ export function FeaturesPage({ mayEdit, denied }: { mayEdit: boolean; denied: bo
   const flags = useQuery({ queryKey: ['features'], queryFn: fetchFeatureFlags, enabled: !denied });
   const rows = flags.data?.flags ?? [];
   const [expanded, setExpanded] = useState(false);
-  const shown = expanded ? rows : rows.slice(0, FEATURES_FIRST_SHOWN);
-  const hidden = rows.length - shown.length;
+  const [text, find] = useState('');
+  const [mode, filter] = useState('all');
+  const filtered = rows.filter((row) => {
+    const pres = featurePresentation(row.key);
+    return (
+      (mode === 'all' || (mode === 'on') === row.enabled) &&
+      foldText(row.key + (pres ? t(pres.title) + ' ' + t(pres.summary) : '')).includes(
+        foldText(text),
+      )
+    );
+  });
+  const shown =
+    expanded || text || mode !== 'all' ? filtered : filtered.slice(0, FEATURES_FIRST_SHOWN);
+  const hidden = filtered.length - shown.length;
 
   return (
     <>
-      <PageHead
-        title={t('web.features_title')}
-        subtitle={t('web.features_intro')}
-        actions={<ListFreshness query={flags} />}
-      />
+      <PageHead title={t('web.features_title')} actions={<ListFreshness query={flags} />} />
       <StateSwitch query={flags} denied={denied} isEmpty={rows.length === 0}>
-        <Card title={t('web.features_list_title')} hint={t('web.features_list_hint')} tight>
+        <Card tight>
+          <div className="gl-searchrow gl-flagfind">
+            <div className="lc-input">
+              <span className="lc-go">
+                <Icon name="search" size={16} />
+              </span>
+              <input
+                aria-label={t('web.features_search')}
+                placeholder={t('web.features_search_hint')}
+                value={text}
+                onChange={(e) => find(e.target.value)}
+              />
+              {text && (
+                <button
+                  type="button"
+                  className="lc-query-x"
+                  aria-label={t('web.word_clear')}
+                  onClick={() => find('')}
+                >
+                  <Icon name="x" size={15} />
+                </button>
+              )}
+            </div>
+            <div className="lc-seg" role="group" aria-label={t('web.features_state_filter')}>
+              {['all', 'on', 'off'].map((k, i) => (
+                <button type="button" key={k} aria-pressed={mode === k} onClick={() => filter(k)}>
+                  {[t('web.word_all'), t('web.word_on'), t('web.word_off')][i]}{' '}
+                  <span>
+                    {formatNumber(rows.filter((r) => !i || r.enabled === (i === 1)).length)}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+          {!shown.length && <p className="gl-none">{t('web.features_none_found')}</p>}
           <ul className="feature-list">
             {shown.map((flag) => (
               <FlagCard key={flag.key} flag={flag} mayEdit={mayEdit} />

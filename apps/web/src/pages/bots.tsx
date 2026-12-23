@@ -15,7 +15,6 @@ import {
   type BotTelegramMenu,
   type BotWebhookCheckOutcome,
   type BotWebhookCompensation,
-  type BotWebhookSecretState,
 } from '@nexa/contracts';
 import {
   ApiError,
@@ -107,13 +106,6 @@ const CAUSE_TEXT: Readonly<Record<BotReadinessCause, WebKey>> = {
   WEBHOOK_NEVER_REGISTERED: 'web.bot_cause_never_registered',
   WEBHOOK_SECRET_CHANGED: 'web.bot_cause_secret_changed',
   WEBHOOK_SECRET_UNKNOWN: 'web.bot_cause_secret_unknown',
-};
-
-const SECRET_LABEL: Readonly<Record<BotWebhookSecretState, WebKey>> = {
-  MATCHES: 'web.bot_secret_matches',
-  DIFFERS: 'web.bot_secret_differs',
-  UNKNOWN: 'web.bot_secret_unknown',
-  NOT_CONFIGURED: 'web.bot_secret_not_configured',
 };
 
 const MENU_LABEL: Readonly<Record<BotCommandMenuState, WebKey>> = {
@@ -244,18 +236,6 @@ export function BotsPage({
           />
         ))}
       </StateSwitch>
-
-      <Disclosure summary={t('web.bots_rules_fold')} className="bx-rules">
-        <p className="muted small">{t('web.bots_subtitle')}</p>
-      </Disclosure>
-
-      <section className="bx-add" aria-labelledby="bots-add-title">
-        <h2 id="bots-add-title" className="bx-add-h">
-          <Icon name="plus" />
-          {t('web.bots_add_title')}
-        </h2>
-        <p className="muted small">— {t('web.bots_add_body')}</p>
-      </section>
     </>
   );
 }
@@ -272,6 +252,18 @@ function BotSection({
   const queries = useQueryClient();
   const notify = useToast();
   const submission = useSubmissionKey();
+  const keyState = {
+    MATCHES: t('web.bot_secret_matches'),
+    DIFFERS: t('web.bot_secret_differs'),
+    UNKNOWN: t('web.word_unknown'),
+    NOT_CONFIGURED: t('web.word_not_set'),
+  };
+  const causeText: Record<string, string> = {
+    WEBHOOK_ROUTE_DISABLED: t('web.bot_cause_route_disabled_short'),
+    BOT_NOT_ACTIVE: t('web.bot_cause_stopped_short'),
+    WEBHOOK_SECRET_CHANGED: t('web.bot_cause_secret_changed_short'),
+    WEBHOOK_SECRET_UNKNOWN: t('web.bot_cause_secret_unknown_short'),
+  };
   const [confirmingStop, setConfirmingStop] = useState(false);
   const [token, setToken] = useState('');
   const [tokenOpen, setTokenOpen] = useState(false);
@@ -280,6 +272,8 @@ function BotSection({
 
   const refresh = () => {
     void queries.invalidateQueries({ queryKey: ['bots'] });
+    void queries.invalidateQueries({ queryKey: ['appearance'] });
+    void queries.invalidateQueries({ queryKey: ['bot-menu'] });
   };
 
   const status = useMutation({
@@ -368,7 +362,7 @@ function BotSection({
       {mayOperate && bot.status === 'ACTIVE' && (
         <button type="button" className="btn sm" disabled={busy} onClick={() => check.mutate()}>
           <Icon name="activity" />
-          {t('web.bot_check')}
+          {t('web.bot_check_connection')}
         </button>
       )}
       {mayOperate && bot.status === 'STOPPED' && (
@@ -462,7 +456,7 @@ function BotSection({
             <dt>{t('web.bot_secret')}</dt>
             <dd>
               <span className={bot.webhook.secret === 'MATCHES' ? 'ok' : 'warn'}>
-                {t(SECRET_LABEL[bot.webhook.secret])}
+                {keyState[bot.webhook.secret]}
               </span>
             </dd>
           </div>
@@ -470,7 +464,9 @@ function BotSection({
             <dt>{t('web.bot_menu')}</dt>
             <dd>
               <span className={bot.commandMenu === 'CURRENT' ? 'ok' : 'warn'}>
-                {t(MENU_LABEL[bot.commandMenu])}
+                {bot.commandMenu === 'STALE'
+                  ? t('web.bot_menu_needs_sync')
+                  : t(MENU_LABEL[bot.commandMenu])}
               </span>
             </dd>
           </div>
@@ -500,7 +496,7 @@ function BotSection({
           <Banner tone={bot.readiness.state === 'HELD' ? 'danger' : 'warn'} role="status">
             <ul className="bot-causes" data-testid={`bot-causes-${bot.id}`}>
               {bot.readiness.causes.map((cause) => (
-                <li key={cause}>{t(CAUSE_TEXT[cause])}</li>
+                <li key={cause}>{causeText[cause] || t(CAUSE_TEXT[cause])}</li>
               ))}
             </ul>
           </Banner>
@@ -561,9 +557,13 @@ function BotSection({
             )}
           </dd>
           <dt>{t('web.bot_secret')}</dt>
-          <dd>{t(SECRET_LABEL[bot.webhook.secret])}</dd>
+          <dd>{keyState[bot.webhook.secret]}</dd>
           <dt>{t('web.bot_menu')}</dt>
-          <dd>{t(MENU_LABEL[bot.commandMenu])}</dd>
+          <dd>
+            {bot.commandMenu === 'STALE'
+              ? t('web.bot_menu_needs_sync')
+              : t(MENU_LABEL[bot.commandMenu])}
+          </dd>
           <dt>{t('web.bot_id')}</dt>
           <dd>
             <Copyable value={bot.id} />

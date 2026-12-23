@@ -1,3 +1,4 @@
+import { Drawer } from '../ui/overlays';
 import { useId, useRef, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -50,7 +51,10 @@ import {
   Money,
   Select,
   StateSwitch,
+  useDiscardGuard,
+  useReportDirty,
   useToast,
+  useUnsavedChanges,
   type Column,
 } from '../ui/kit';
 import { keepPageWhileTurning } from '../ui/paging';
@@ -166,6 +170,8 @@ function Text({
 
 /** W12: what the owner says things cost. Every row stays: a change is a new one. */
 export function CostRules({ mayEdit }: { mayEdit: boolean }) {
+  const [adding, setAdding] = useState(false);
+  const guard = useDiscardGuard();
   const [trail, setTrail] = useState<readonly string[]>([]);
   const cursor = trail.at(-1);
   const page = useQuery(
@@ -218,8 +224,33 @@ export function CostRules({ mayEdit }: { mayEdit: boolean }) {
   ];
   return (
     <div className="stack">
-      {mayEdit && <RuleForm onSaved={() => setTrail([])} />}
-      <Card title={t('web.cost_rules')} hint={t('web.cost_rules_help')}>
+      {mayEdit && (
+        <Drawer
+          open={adding}
+          title={t('web.cost_rule_add')}
+          onClose={() => guard.confirmDiscard(() => setAdding(false))}
+        >
+          <RuleForm
+            onDirty={guard.onDirtyChange}
+            onSaved={() => {
+              setAdding(false);
+              setTrail([]);
+            }}
+          />
+        </Drawer>
+      )}
+      {guard.dialog}
+      <Card
+        title={t('web.cost_rules')}
+        hint={t('web.cost_rules_help')}
+        actions={
+          mayEdit ? (
+            <Button icon="plus" variant="primary" onClick={() => setAdding(true)}>
+              {t('web.cost_rule_add')}
+            </Button>
+          ) : undefined
+        }
+      >
         <StateSwitch
           query={page}
           denied={false}
@@ -247,7 +278,13 @@ export function CostRules({ mayEdit }: { mayEdit: boolean }) {
   );
 }
 
-function RuleForm({ onSaved }: { onSaved: () => void }) {
+function RuleForm({
+  onSaved,
+  onDirty,
+}: {
+  onSaved: () => void;
+  onDirty: (dirty: boolean) => void;
+}) {
   const queries = useQueryClient();
   const notify = useToast();
   const key = useSubmissionKey();
@@ -259,6 +296,9 @@ function RuleForm({ onSaved }: { onSaved: () => void }) {
   const [amount, setAmount] = useState('');
   const [note, setNote] = useState('');
   const [withdraw, setWithdraw] = useState(false);
+  const dirty = subjectId !== '' || amount !== '' || note !== '' || withdraw;
+  useReportDirty(dirty, onDirty);
+  useUnsavedChanges(dirty);
   const subjects = useQuery({
     queryKey: ['costs', 'subjects', subject],
     queryFn: async () => {
@@ -318,7 +358,7 @@ function RuleForm({ onSaved }: { onSaved: () => void }) {
     },
   });
   return (
-    <Card title={t('web.cost_rule_new')} hint={t('web.cost_rule_new_help')}>
+    <RuleShell>
       <form
         className="form-grid"
         onSubmit={(event) => {
@@ -376,7 +416,15 @@ function RuleForm({ onSaved }: { onSaved: () => void }) {
           </Button>
         </div>
       </form>
-    </Card>
+    </RuleShell>
+  );
+}
+function RuleShell({ children }: { children: ReactNode }) {
+  return (
+    <div className="gp-cost">
+      <p className="muted small">{t('web.cost_rule_new_help')}</p>
+      {children}
+    </div>
   );
 }
 

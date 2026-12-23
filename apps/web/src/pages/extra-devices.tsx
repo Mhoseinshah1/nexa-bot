@@ -31,7 +31,6 @@ import {
   Button,
   Card,
   CursorPager,
-  Disclosure,
   DataTable,
   Empty,
   Field,
@@ -615,11 +614,7 @@ export function ExtraDevicesPage({
           </Drawer>
         )}
       </div>
-      {!embedded && (
-        <Disclosure size="sm" summary={t('web.extra_packages_about_fold')}>
-          <p className="muted small">{t('web.extra_devices_subtitle')}</p>
-        </Disclosure>
-      )}
+      {!embedded && null}
       {discard.dialog}
       {closeDialog}
     </>

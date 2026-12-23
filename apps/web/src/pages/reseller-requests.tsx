@@ -1,3 +1,4 @@
+import { Icon } from '../ui/icons';
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -57,6 +58,7 @@ import {
   Textarea,
   useToast,
   type Column,
+  Progress,
 } from '../ui/kit';
 import { DotTabs } from './dot-tabs';
 
@@ -125,7 +127,7 @@ export function ResellerRequestsPage({
   const tab: Tab = route.query.get('tab') === 'questions' ? 'questions' : 'requests';
   return (
     <>
-      <PageHead title={t('web.rr_title')} subtitle={t('web.rr_subtitle')} />
+      <PageHead title={t('web.rr_title')} />
       <DotTabs
         value={tab}
         onChange={(next) =>
@@ -204,13 +206,22 @@ function RequestsList({ route, denied }: { route: Route; denied: boolean }) {
     { key: 'status', header: t('web.status'), render: (row) => <StatusBadge row={row} /> },
     {
       key: 'completion',
-      header: t('web.rr_answers'),
+      header: t('web.rr_answers_label'),
       render: (row) =>
         row.questionnaire === undefined || row.questionnaire.total === 0 ? (
           '—'
         ) : (
-          <span>
-            {formatNumber(row.questionnaire.answered)} / {formatNumber(row.questionnaire.total)}
+          <span className="rgoal-answers">
+            <span>
+              {formatNumber(row.questionnaire.answered)} {t('web.progress_of')}{' '}
+              {formatNumber(row.questionnaire.total)}
+            </span>
+            <Progress
+              value={row.questionnaire.answered}
+              max={row.questionnaire.total}
+              tone={row.questionnaire.answered === row.questionnaire.total ? 'ok' : 'info'}
+              label={t('web.rr_answers_label')}
+            />
           </span>
         ),
     },
@@ -221,19 +232,38 @@ function RequestsList({ route, denied }: { route: Route; denied: boolean }) {
     },
     {
       key: 'detail',
-      header: t('web.rr_detail_action'),
+      header: t('web.word_actions'),
       render: (row) => (
-        <a href={`/reseller-requests/${encodeURIComponent(row.id)}`} onClick={onLink}>
-          {t('web.rr_detail_action')}
+        <a
+          href={`/reseller-requests/${encodeURIComponent(row.id)}`}
+          onClick={onLink}
+          className={
+            'rgoal-inspect' + (row.status === 'PENDING' && !row.conversing ? ' priority' : '')
+          }
+        >
+          <>
+            {row.status !== 'PENDING'
+              ? t('web.word_view')
+              : row.conversing
+                ? t('web.rr_open_conversation')
+                : t('web.rr_open_review')}
+            <Icon name="chevronLeft" size={14} />
+          </>
         </a>
       ),
     },
   ];
 
   return (
-    <Card tight>
+    <Card tight className="rgoal-requests">
       <FilterChips label={t('web.rr_filter_label')}>
-        <FilterChip pressed={filter === null} onClick={() => setQuery(route, 'filter', null)}>
+        <FilterChip
+          {...(counts
+            ? { count: counts.pending + counts.conversing + counts.approved + counts.rejected }
+            : {})}
+          pressed={filter === null}
+          onClick={() => setQuery(route, 'filter', null)}
+        >
           {t('web.rr_chip_all')}
         </FilterChip>
         {FILTERS.map((one) => (
@@ -512,6 +542,11 @@ export function ResellerRequestDetailPage({
   return (
     <>
       <PageHead
+        actions={
+          <a className="btn sm" href="/reseller-requests" onClick={onLink}>
+            {t('web.rr_all_requests')}
+          </a>
+        }
         title={
           data === undefined ? (
             t('web.rr_detail')
@@ -793,6 +828,8 @@ function DecisionCard({ id }: { id: string }) {
   const done = (message: string) => {
     setAsking(null);
     notify({ tone: 'ok', message });
+    for (const k of ['resellers', 'reseller-minimums', 'reseller-tiers', 'customer-reseller'])
+      void queries.invalidateQueries({ queryKey: [k] });
     void queries.invalidateQueries({ queryKey: ['reseller-request', id] });
     void queries.invalidateQueries({ queryKey: ['reseller-requests'] });
   };

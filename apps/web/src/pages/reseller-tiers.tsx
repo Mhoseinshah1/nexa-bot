@@ -1,3 +1,4 @@
+import { formatNumber } from '../format';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -353,6 +354,8 @@ export function ResellerTiersPage({
   /** `audit.view` — the tier's change history (WP14 D3). */
   mayViewAudit: boolean;
 }) {
+  const [creating, create] = useState(false);
+  const createKey = useSubmissionKey();
   const onLink = useLinkHandler();
   const tiers = useQuery({
     queryKey: ['reseller-tiers'],
@@ -398,23 +401,31 @@ export function ResellerTiersPage({
     {
       key: 'pricing',
       header: t('web.reseller_pricing'),
-      render: (row) => (
-        <PricingText
-          label={TIER_PRICING_LABELS[row.pricingMode]}
-          percent={row.discountPercentage}
-        />
-      ),
+      render: (row) =>
+        row.discountPercentage !== null ? (
+          <span>
+            {t('web.reseller_discount_percent').replace(
+              '{n}',
+              formatNumber(row.discountPercentage),
+            )}
+          </span>
+        ) : (
+          <PricingText
+            label={TIER_PRICING_LABELS[row.pricingMode]}
+            percent={row.discountPercentage}
+          />
+        ),
     },
     {
       key: 'count',
-      header: t('web.reseller_tier_count'),
+      header: t('web.word_reseller'),
       align: 'end',
-      render: (row) => <Num value={row.resellerCount} />,
+      render: (row) => <span>{formatNumber(row.resellerCount)}</span>,
     },
     {
       key: 'grants',
-      header: t('web.reseller_grants'),
-      render: (row) => <GrantsSummary grants={row.grants} />,
+      header: t('web.reseller_tier_sales_access'),
+      render: (row) => <GrantsSummary grants={row.grants} compact={true} />,
     },
     {
       key: 'actions',
@@ -456,28 +467,18 @@ export function ResellerTiersPage({
               <Icon name="target" />
               {t('web.nav_reseller_plans')}
             </a>
+            {mayEdit && !denied && (
+              <Button variant="primary" icon="plus" onClick={() => create(true)}>
+                {t('web.reseller_tier_add')}
+              </Button>
+            )}
           </>
         }
       />
 
       {/* Demo parity: the rules this page keeps are a section with a heading, not a collapsed fold. */}
-      <Card title={t('web.reseller_tiers_scope_title')}>
-        <p className="muted small">{t('web.reseller_tiers_intro')}</p>
-        <p className="muted small">{t('web.reseller_tiers_list_hint')}</p>
-        <ul className="cb-notes">
-          <li>{t('web.reseller_tiers_rule_deny')}</li>
-          <li>{t('web.reseller_tiers_rule_four')}</li>
-          <li>{t('web.reseller_tiers_rule_no_delete')}</li>
-          <li>{t('web.reseller_tiers_rule_future')}</li>
-        </ul>
-        <p>
-          <a href="/resellers" onClick={onLink}>
-            {t('web.reseller_tiers_resellers_link')}
-          </a>
-        </p>
-      </Card>
 
-      <Card className="tiers-list" title={t('web.reseller_tiers_list_title')}>
+      <Card className="tiers-list">
         <StateSwitch
           query={tiers}
           denied={denied}
@@ -595,7 +596,19 @@ export function ResellerTiersPage({
           <Banner tone="info">{t('web.reseller_tier_edit_denied')}</Banner>
         </Card>
       ) : (
-        <TierForm onDone={() => undefined} onDirtyChange={discard.onDirtyChange} />
+        <Drawer
+          title={t('web.reseller_tier_add')}
+          open={creating}
+          onClose={() => discard.confirmDiscard(() => create(false))}
+        >
+          {creating && (
+            <TierForm
+              held={createKey}
+              onDone={() => create(false)}
+              onDirtyChange={discard.onDirtyChange}
+            />
+          )}
+        </Drawer>
       )}
       {discard.dialog}
       {editGuard.dialog}
@@ -606,9 +619,29 @@ export function ResellerTiersPage({
 }
 
 /** Every kind, in one cell: what the tier grants of it, and whether it sells at all. */
-function GrantsSummary({ grants }: { grants: readonly ResellerTierGrant[] }) {
+function GrantsSummary({
+  grants,
+  compact,
+}: {
+  grants: readonly ResellerTierGrant[];
+  compact?: boolean;
+}) {
   const state = grantsStateOf(grants);
   const blocked = blockedDimensions(modesOf(state));
+  if (compact) {
+    const all = ['PRODUCT', 'PANEL', 'BOT', 'OPERATION'].every((k) =>
+      grants.some((g) => g.kind === k && g.subject === null),
+    );
+    return (
+      <Badge tone={blocked.length ? 'warn' : all ? 'ok' : 'neutral'}>
+        {blocked.length
+          ? t('web.reseller_tier_no_grants')
+          : all
+            ? t('web.reseller_tier_full')
+            : t('web.reseller_tier_limited')}
+      </Badge>
+    );
+  }
   return (
     <div className="small tiers-grants">
       {RESELLER_GRANT_KINDS.map((kind) => (
@@ -965,6 +998,7 @@ function TierForm({
    */
   held?: SubmissionKey | undefined;
 }) {
+  const [attempted, attempt] = useState(false);
   const mode = tier === undefined ? 'create' : 'edit';
   const prefix = `tier-${mode}`;
   const notify = useToast();
@@ -1010,13 +1044,7 @@ function TierForm({
   });
 
   return (
-    <Card
-      className="tiers-form"
-      title={
-        mode === 'create' ? t('web.reseller_tier_new_title') : t('web.reseller_tier_edit_title')
-      }
-      hint={mode === 'create' ? t('web.reseller_tier_new_hint') : t('web.reseller_tier_edit_hint')}
-    >
+    <Card className="tiers-form">
       <Field label={t('web.reseller_tier_name')} htmlFor={`${prefix}-name`}>
         <input
           id={`${prefix}-name`}
@@ -1064,13 +1092,11 @@ function TierForm({
           <p className="muted small">{t('web.reseller_tier_unpriced_fallback_hint')}</p>
         </>
       )}
-      {problem !== null && <Banner tone="warn">{t(problem)}</Banner>}
+      {attempted && problem !== null && <Banner tone="warn">{t(problem)}</Banner>}
       {mode === 'edit' && tier !== undefined && <TierTargetEditor tierId={tier.id} />}
       <SaveBar dirty={dirty}>
         {mode === 'create' && (
-          <span className="muted small tiers-form-hint">
-            {t('web.reseller_tier_created_empty')}
-          </span>
+          <span className="muted small tiers-form-hint">{t('web.reseller_tier_grants_later')}</span>
         )}
         {mode === 'edit' && (
           <Button size="sm" disabled={save.isPending} onClick={onDone}>
@@ -1081,10 +1107,13 @@ function TierForm({
           variant="primary"
           size="sm"
           icon="check"
-          disabled={problem !== null || save.isPending}
-          onClick={() => save.mutate()}
+          disabled={save.isPending}
+          onClick={() => {
+            attempt(true);
+            if (problem === null) save.mutate();
+          }}
         >
-          {mode === 'create' ? t('web.reseller_tier_create') : t('web.rule_save')}
+          {mode === 'create' ? t('web.reseller_tier_save_new') : t('web.rule_save')}
         </Button>
       </SaveBar>
       {save.error !== null && (

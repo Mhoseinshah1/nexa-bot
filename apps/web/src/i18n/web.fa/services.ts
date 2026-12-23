@@ -465,9 +465,6 @@ export const WEB_FA_SERVICES = {
   'web.service_delete_close': 'بستن',
   'web.service_refund_origin_operator': 'حذف و بازگشت وجه توسط مدیر',
   'web.reminders_title': 'یادآورهای خودکار',
-  'web.reminders_intro':
-    'پیام‌هایی را که ربات خودکار برای مشتریان می‌فرستد روشن یا خاموش کنید و زمان آن‌ها را تنظیم کنید. هر یادآور برای هر سرویس، پرداخت یا کاهش موجودی فقط یک بار فرستاده می‌شود.',
-  'web.reminders_about_fold': 'دربارهٔ این صفحه',
   'web.reminders_expiry_title': 'انقضای سرویس',
   'web.reminders_expiry_hint':
     'پیش از پایان اعتبار سرویس، در روز انقضا و پس از آن به مشتری خبر می‌دهد. اگر مشتری تمدید کند، یادآورهای دورهٔ قبلی دیگر فرستاده نمی‌شوند.',
@@ -639,11 +636,8 @@ export const WEB_FA_SERVICES = {
     'این جایگاه برای «روشن کردن سرویس» هم هست: یک سرویس فقط یکی از این دو را می‌بیند.',
   // WP-A6: the service location change — a panel's locations and the price of moving there.
   'web.service_locations_title': 'تغییر لوکیشن سرویس',
-  'web.service_locations_about_fold': 'دربارهٔ این فهرست',
   'web.service_locations_filter_label': 'وضعیت مقصد',
   'web.service_locations_filter_all': 'همه',
-  'web.service_locations_subtitle':
-    'لوکیشن‌های هر پنل، لوکیشنی که سرویس‌های جدید در آن ساخته می‌شوند، و هزینه و محدودیت انتقال سرویس فعلی مشتری به هر لوکیشن.',
   'web.service_locations_capable_panels':
     'دکمهٔ «🌍 تغییر لوکیشن» فقط برای سرویس‌هایی نمایش داده می‌شود که روی این نوع پنل‌ها هستند: {providers}',
   'web.service_locations_list': 'لوکیشن‌ها',
@@ -805,4 +799,14 @@ export const WEB_FA_SERVICES = {
     'این پنل روی «فقط فایل» است ولی پل دیگر files را اعلام نمی‌کند؛ مشتریان این پنل الان نه لینک می‌گیرند نه فایل. «فقط لینک ساب» را انتخاب کنید یا پل را درست کنید.',
   'web.delivery_policy_unreadable':
     'سیاست ذخیره‌شدهٔ این پنل خوانا نیست؛ پیش از تغییر تحویل، آن را در زبانهٔ قابلیت‌ها دوباره ذخیره کنید.',
+  'web.reminders_expiry_note': 'با تمدید سرویس، یادآورهای دورهٔ قبل لغو می‌شوند.',
+  'web.reminders_usage_note': 'هشدار بر اساس درصد حجم باقی‌مانده است.',
+  'web.reminders_wallet_note': 'هر بار که موجودی از حد تعیین‌شده کمتر شود، یک پیام ارسال می‌شود.',
+  'web.reminders_pending_note': 'یک پیام پیش از پایان مهلت پرداخت ارسال می‌شود.',
+  'web.reminders_quiet_note': 'یادآورهای معتبر بعد از پایان ساعت سکوت ارسال می‌شوند.',
+  'web.service_refunds_count_error': 'خطا در خواندن',
+  'web.services_scope_live': 'جاری',
+  'web.services_scope_expiring': 'انقضا تا 3 روز',
+  'web.service_refunds_checking': 'در حال بررسی',
+  'web.service_refunds_word': 'درخواست',
 } as const;

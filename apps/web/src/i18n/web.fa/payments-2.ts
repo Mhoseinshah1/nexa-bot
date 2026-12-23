@@ -4,11 +4,7 @@
  * One slice of `WEB_FA`; `../web.fa.ts` merges every slice and is what pages import.
  */
 export const WEB_FA_PAYMENTS_2 = {
-  'web.payment_gateway_callback_url_none':
-    'هنوز آدرس عمومی ربات ثبت نشده است؛ فاکتورها بدون وب‌هوک ساخته می‌شوند و وضعیت پرداخت با استعلام دوره‌ای بررسی می‌شود.',
   'web.payment_gateway_name': 'نام نمایشی',
-  'web.payment_gateway_name_hint':
-    'اختیاری. در صورت خالی بودن، نام پیش‌فرض همین نسخه به مشتری نشان داده می‌شود.',
   'web.payment_gateway_name_default': 'نام پیش‌فرض',
   'web.payment_gateway_state': 'وضعیت',
   'web.payment_gateway_active_public': 'فعال برای کاربران واجد شرایط',
@@ -21,48 +17,32 @@ export const WEB_FA_PAYMENTS_2 = {
   'web.payment_gateway_amount_hint': 'مبلغ‌ها به ریال. عدد صفر یعنی بدون محدودیت.',
   'web.payment_gateway_sort': 'ترتیب نمایش',
   'web.payment_gateway_topup_gift': 'هدیهٔ شارژ (درصد)',
-  'web.payment_gateway_topup_gift_hint':
-    'درصدی از مبلغ هر شارژ کیف پول از این درگاه که جداگانه به‌عنوان هدیه به کیف پول مشتری واریز می‌شود؛ 0 یعنی بدون هدیه. هر شارژ درصد زمان ایجاد خود را نگه می‌دارد، پس تغییر آن فقط بر شارژهای بعدی اثر دارد.',
   'web.payment_gateway_topup_invalid': 'درصد هدیهٔ شارژ باید عددی صحیح از 0 تا 100 باشد.',
   'web.payment_gateway_customer_fee': 'کارمزد مشتری (%)',
-  'web.payment_gateway_customer_fee_hint':
-    'درصدی از مبلغ سفارش یا شارژ که به‌عنوان کارمزد (درگاه آنلاین یا کارت‌به‌کارت) به مبلغ قابل پرداخت مشتری اضافه می‌شود؛ حداکثر دو رقم اعشار، 0 یعنی بدون کارمزد. کارمزد جزو مبلغ سفارش یا شارژ کیف پول نیست و بازگردانده نمی‌شود. هر پرداخت کارمزد زمان ایجاد خود را نگه می‌دارد.',
   'web.payment_gateway_customer_fee_invalid':
     'کارمزد مشتری باید عددی از 0 تا 100 با حداکثر دو رقم اعشار باشد.',
   'web.payment_gateway_unbounded': 'بدون محدودیت',
   'web.payment_gateway_instructions': 'راهنمای مشتری',
-  'web.payment_gateway_instructions_hint':
-    'اختیاری. همان‌طور که نوشته می‌شود ذخیره می‌شود و به انتهای پیام پرداخت اضافه می‌شود.',
   'web.payment_gateway_eligibility': 'شرط نمایش به مشتری',
   // The three controls the research establishes, and the one it establishes is
   // ABSENT: nothing here keys off a customer's tier.
-  'web.payment_gateway_eligibility_hint':
-    'عدد صفر یعنی شرط غیرفعال است. این شرط‌ها فقط به سابقهٔ پرداخت و مدت عضویت خود مشتری نگاه می‌کنند.',
   'web.payment_gateway_after_payments': 'فعال پس از این تعداد پرداخت موفق',
   'web.payment_gateway_until_payments': 'غیرفعال پس از این تعداد پرداخت موفق',
   'web.payment_gateway_after_days': 'فعال پس از این تعداد روز عضویت',
   // R11 B7.
   // NEXA v095 PR-4 C: the owner's wording; enforced whatever «تأیید شماره تلفن کاربران» says.
   'web.payment_gateway_verified_phone_only': 'برای پرداخت با این درگاه، تأیید شماره لازم است',
-  'web.payment_gateway_verified_phone_only_hint':
-    'این درگاه به همهٔ مشتری‌ها نمایش داده می‌شود. وقتی مشتری‌ای که شماره‌اش تأیید نشده آن را انتخاب کند، پیش از ساخته شدن هر پرداختی شماره‌اش را می‌گیرد و پس از تأیید، مستقیم به پرداخت با همین درگاه برای همان سفارش یا افزایش موجودی می‌رود. حتی وقتی «تأیید شماره تلفن کاربران» خاموش است اعمال می‌شود؛ مشتری «معاف از تأیید شماره» هرگز پرسیده نمی‌شود.',
   // The TONPAYS (website) route's «لینک پرداخت».
   'web.payment_gateway_tonpays_link': 'لینک پرداخت',
-  'web.payment_gateway_tonpays_link_hint':
-    'مشتری به کدام لینک تون‌پیز فرستاده شود. اگر لینک انتخاب‌شده در فاکتور نبود، لینک دیگر نشان داده می‌شود. فقط روی فاکتورهای تازه اثر دارد.',
   'web.payment_gateway_tonpays_link_bot': 'ربات تلگرام تون‌پیز',
   'web.payment_gateway_tonpays_link_web': 'صفحهٔ وب تون‌پیز',
   'web.payment_gateway_verified_phone_list': '📱 نیاز به تأیید شماره',
   'web.payment_gateway_updated': 'آخرین تغییر',
   'web.payment_gateway_edit': 'ویرایش',
-  'web.payment_gateway_col_actions': 'عملیات',
   'web.payment_gateway_enable_public': 'فعال کردن برای عموم',
-  'web.payment_gateway_enable_pilot': 'فعال کردن فقط برای مدیران مجاز',
   'web.payment_gateway_disable': 'غیرفعال کردن',
   'web.payment_gateway_editing': 'ویرایش روش پرداخت',
   // The two things an operator cannot see from the form.
-  'web.payment_gateway_form_hint':
-    'تغییر شرط‌ها روی پرداخت‌هایی که پیش‌تر صادر شده‌اند اثری ندارد. روش پرداخت حذف نمی‌شود؛ غیرفعال می‌شود.',
   'web.payment_gateway_save': 'ذخیره',
   'web.payment_gateway_cancel_edit': 'انصراف',
   'web.payment_gateway_saved': 'روش پرداخت ذخیره شد.',
@@ -623,4 +603,11 @@ export const WEB_FA_PAYMENTS_2 = {
   'web.pay_mismatch_amount': 'مبلغ ناهمخوان',
   'web.money_tab_unsaved': 'تغییر ذخیره‌نشده',
   'web.money_tab_problem': 'نیاز به اصلاح',
+  'web.payment_gateway_enable_admins': 'فعال‌سازی فقط برای مدیران مجاز',
+  'web.payment_gateway_name_default_note': 'اگر خالی بماند، نام پیش‌فرض نمایش داده می‌شود.',
+  'web.payment_gateway_instructions_note': 'این متن به انتهای پیام پرداخت اضافه می‌شود.',
+  'web.payment_gateway_amount_toman_note': 'مبلغ‌ها به تومان است. صفر یعنی بدون محدودیت.',
+  'web.payment_gateway_name_custom': 'نام سفارشی',
+  'web.payment_gateway_customer_fee_label': 'کارمزد مشتری',
+  'web.payment_gateway_topup_gift_label': 'هدیهٔ شارژ کیف پول',
 } as const;

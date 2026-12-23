@@ -157,16 +157,18 @@ function StatusActions({
 }
 
 export function VariantEditor({
+  defaultProduct = '',
   row,
   products,
   forms,
   ...editor
 }: EditorBase & {
+  defaultProduct?: string;
   row: VariantRow | null;
   products: ProductRow[];
   forms: FormRow[];
 }) {
-  const initial = variantInput(row);
+  const initial = { ...variantInput(row), productId: row?.productId || defaultProduct };
   const [input, setInput] = useState(initial);
   const editable = row?.status !== 'PUBLISHED' && row?.status !== 'ARCHIVED';
   const dirty = JSON.stringify(initial) !== JSON.stringify(input);
@@ -214,7 +216,7 @@ export function VariantEditor({
   return (
     <>
       {row !== null && <Badge>{t(statusLabels[row.status])}</Badge>}
-      {row?.publishable !== true && <Banner slim>{t('web.digital_publish_blocked')}</Banner>}
+      {row && !row.publishable && <Banner slim>{t('web.digital_publish_blocked')}</Banner>}
       <Editor
         {...editor}
         initial={initial}

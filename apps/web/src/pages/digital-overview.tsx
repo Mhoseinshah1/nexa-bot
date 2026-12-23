@@ -1,14 +1,12 @@
+import { OrderList, StockPreview, DigLink, Mark } from './digital-parts';
 import { useQuery } from '@tanstack/react-query';
 import { fetchDigitalAdminOrders, fetchDigitalInventory } from '../api/client';
 import { t } from '../i18n/web.fa';
 import type { NavEntry } from '../nav';
 import { useLinkHandler } from '../router';
-import { Card, Empty, Num, PageHead, PermissionDeniedState, StateSwitch } from '../ui/kit';
+import { Card, Empty, PageHead, PermissionDeniedState, StateSwitch } from '../ui/kit';
 import { Icon } from '../ui/icons';
-import { RecordLink } from '../ui/record-ref';
-import { DIGITAL_ADMIN_ORDERS_PATH, fulfillmentLabel } from './digital-admin-orders';
 import { DIGITAL_INVENTORY_QUERY_KEY } from './digital-inventory';
-import { STATE_LABELS } from './orders';
 
 export function DigitalSectionCards({ links }: { readonly links: readonly NavEntry[] }) {
   const followLink = useLinkHandler();
@@ -36,14 +34,34 @@ export function DigitalOverviewPage({
   readonly mayViewInventory: boolean;
   readonly mayViewOrders: boolean;
 }) {
+  const follow = useLinkHandler();
   if (links.length === 0) return <PermissionDeniedState />;
-
   return (
     <>
       <PageHead title={t('web.digital_overview')} />
-      <DigitalSectionCards links={links} />
-      {mayViewOrders ? <RecentOrders /> : null}
-      {mayViewInventory ? <InventorySummary /> : null}
+      <div className="dg-overview">
+        <div className="dg-sections">
+          {mayViewOrders && <RecentOrders />}
+          {mayViewInventory && <InventorySummary />}
+        </div>
+        <nav className="dg-nav" aria-label={t('web.navgroup_virtual_services')}>
+          {links.map((entry) => (
+            <a href={entry.path} key={entry.id} onClick={follow}>
+              <Mark
+                name={
+                  entry.path.endsWith('/categories')
+                    ? 'folder'
+                    : entry.path.endsWith('/forms')
+                      ? 'content'
+                      : entry.icon
+                }
+              />
+              <b>{t(entry.label)}</b>
+              <Icon name="chevronLeft" size={13} />
+            </a>
+          ))}
+        </nav>
+      </div>
     </>
   );
 }
@@ -55,28 +73,18 @@ function RecentOrders() {
   });
   const items = orders.data?.items;
   return (
-    <Card title={t('web.digital_overview_recent_orders')}>
+    <Card
+      title={t('web.digital_orders_latest')}
+      actions={<DigLink to="orders">{t('web.digital_orders_all')}</DigLink>}
+      className="dg-card"
+      tight
+    >
       <StateSwitch
         query={orders}
         isEmpty={items?.length === 0}
         empty={<Empty title={t('web.digital_orders_empty')} />}
       >
-        {items === undefined ? null : (
-          <ul>
-            {items.slice(0, 5).map((order) => (
-              <li key={order.id}>
-                <RecordLink
-                  href={`${DIGITAL_ADMIN_ORDERS_PATH}/${encodeURIComponent(order.id)}`}
-                  id={order.id}
-                  code={order.code}
-                  copy={false}
-                />{' '}
-                <span>{t(STATE_LABELS[order.state])}</span>{' '}
-                <span>{t(fulfillmentLabel(order.fulfillment))}</span>
-              </li>
-            ))}
-          </ul>
-        )}
+        {items && <OrderList items={items.slice(0, 5)} />}
       </StateSwitch>
     </Card>
   );
@@ -89,21 +97,18 @@ function InventorySummary() {
   });
   const variants = inventory.data?.variants;
   return (
-    <Card title={t('web.digital_overview_inventory_preview')}>
+    <Card
+      title={t('web.digital_stock_overview')}
+      actions={<DigLink to="inventory">{t('web.digital_stock_manage')}</DigLink>}
+      className="dg-card"
+      tight
+    >
       <StateSwitch
         query={inventory}
         isEmpty={variants?.length === 0}
         empty={<Empty title={t('web.digital_inventory_no_variants')} />}
       >
-        {variants === undefined ? null : (
-          <ul aria-label={t('web.digital_inventory_available')}>
-            {variants.slice(0, 5).map((variant) => (
-              <li key={variant.id}>
-                {variant.productTitle} / {variant.title} <Num value={variant.availableCount} />
-              </li>
-            ))}
-          </ul>
-        )}
+        {variants && <StockPreview items={variants} />}
       </StateSwitch>
     </Card>
   );

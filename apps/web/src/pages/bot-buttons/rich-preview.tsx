@@ -1,3 +1,5 @@
+import { formatNumber } from '../../format';
+import { useState } from 'react';
 import type { InlineButtonStyle } from '@nexa/contracts';
 import { t } from '../../i18n/web.fa';
 import { TelegramPhone } from '../telegram-phone';
@@ -28,18 +30,32 @@ export interface RichPreviewButton {
 export function RichModePreview({
   rich,
   premium,
-  buttons,
+  buttons: all,
+  onEdit,
 }: {
+  onEdit?: (key: string) => void;
   rich: boolean | null;
   premium: boolean | null;
   buttons: readonly RichPreviewButton[];
 }) {
+  const [part, jump] = useState(0);
+  const pages = Math.ceil(all.length / 4),
+    section = Math.min(part, Math.max(0, pages - 1));
+  const buttons = all.slice(section * 4, section * 4 + 4);
+  const Key = onEdit ? 'button' : 'span';
   const inside = rich === true;
   const drawIcons = inside ? premium === true : true;
   const inBubble = inside ? buttons.filter((one) => !(drawIcons && one.icon)) : [];
   const below = inside ? buttons.filter((one) => drawIcons && one.icon) : buttons;
   const key = (one: RichPreviewButton) => (
-    <span
+    <Key
+      {...(onEdit
+        ? {
+            type: 'button' as const,
+            onClick: () => onEdit(one.key),
+            title: `${t('web.word_edit')} ` + one.label,
+          }
+        : {})}
       key={one.key}
       className={`menu-preview-key ib-preview bb-style-${one.look}`}
       data-testid="ib-rich-preview-key"
@@ -50,12 +66,37 @@ export function RichModePreview({
         </span>
       )}
       {one.label}
-    </span>
+    </Key>
   );
   return (
     <section className="ib-rich-preview" aria-labelledby="ib-rich-preview-title">
       <h4 id="ib-rich-preview-title" className="bb-pane-title">
-        {t('web.ib_rich_preview_title')}
+        {onEdit ? t('web.ib_preview_buttons') : t('web.ib_rich_preview_title')}
+        {onEdit && pages > 1 && (
+          <span className="ba-pages">
+            <button
+              className="btn sm ghost"
+              type="button"
+              disabled={!section}
+              onClick={() => jump(section - 1)}
+              aria-label={t('web.ib_preview_previous')}
+            >
+              ‹
+            </button>
+            <small>
+              {formatNumber(section + 1)} {t('web.progress_of')} {formatNumber(pages)}
+            </small>
+            <button
+              className="btn sm ghost"
+              type="button"
+              disabled={section + 1 === pages}
+              onClick={() => jump(section + 1)}
+              aria-label={t('web.ib_preview_next')}
+            >
+              ›
+            </button>
+          </span>
+        )}
       </h4>
       <p className="muted small" data-testid="ib-rich-preview-mode">
         {t(
@@ -68,7 +109,7 @@ export function RichModePreview({
               : 'web.ib_rich_preview_off',
         )}
       </p>
-      <TelegramPhone title={t('web.ib_rich_preview_chat')}>
+      <TelegramPhone title={onEdit ? t('web.ib_preview_bot_name') : t('web.ib_rich_preview_chat')}>
         <div className="bot-preview" data-testid="ib-rich-preview-bubble" data-rich={inside}>
           <p className="tg-phone-note">{t('web.ib_rich_preview_note')}</p>
           {inBubble.length > 0 && (

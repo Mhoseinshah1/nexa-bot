@@ -1,7 +1,5 @@
 export const WEB_FA_DIGITAL_INVENTORY = {
   'web.digital_overview': 'نمای کلی خدمات مجازی',
-  'web.digital_overview_recent_orders': 'آخرین سفارش‌های خدمات مجازی',
-  'web.digital_overview_inventory_preview': 'پیش‌نمایش موجودی قابل فروش',
   'web.nav_digital_orders': 'سفارش‌ها',
   'web.digital_orders_title': 'سفارش‌های خدمات مجازی',
   'web.digital_order_customer_filter': 'شناسهٔ تلگرام مشتری',
@@ -37,8 +35,6 @@ export const WEB_FA_DIGITAL_INVENTORY = {
   'web.digital_inventory_codes_hint': 'در هر سطر یک کد وارد کنید. حداکثر 100 کد.',
   'web.digital_inventory_expiry': 'زمان انقضا',
   'web.digital_inventory_preview': 'بررسی کدها',
-  'web.digital_inventory_new_count': 'کدهای جدید',
-  'web.digital_inventory_duplicate_count': 'کدهای تکراری',
   'web.digital_inventory_typed_count': 'تعداد کدهای جدید را وارد کنید',
   'web.digital_inventory_commit': 'تأیید و ثبت موجودی',
   'web.digital_inventory_success': 'تعداد کدهای ثبت‌شده',
@@ -47,4 +43,7 @@ export const WEB_FA_DIGITAL_INVENTORY = {
   'web.outbox_event_digital_inventory_ingested': 'ثبت موجودی خدمات مجازی',
   'web.perm_digital_inventory_view': 'مشاهدهٔ تعداد موجودی خدمات مجازی',
   'web.perm_digital_inventory_ingest': 'بررسی و ثبت کدهای موجودی خدمات مجازی',
+  'web.digital_orders_all': 'همهٔ سفارش‌ها',
+  'web.digital_stock_in': 'موجود',
+  'web.digital_orders_latest': 'آخرین سفارش‌ها',
 } as const;

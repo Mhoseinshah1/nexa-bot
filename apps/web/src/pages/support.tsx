@@ -27,7 +27,6 @@ import {
   Card,
   CellMain,
   DataTable,
-  Disclosure,
   Drawer,
   Empty,
   Field,
@@ -385,9 +384,6 @@ export function SupportPage({ denied, mayEdit }: { denied: boolean; mayEdit: boo
           />
           {paging.pager}
           {destination}
-          <Disclosure size="sm" summary={t('web.support_about_fold')}>
-            <p className="muted small">{t('web.support_subtitle')}</p>
-          </Disclosure>
         </Card>
       </StateSwitch>
       {toggleFailure != null && (

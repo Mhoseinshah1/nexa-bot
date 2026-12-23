@@ -1,3 +1,5 @@
+import { Icon, type IconName } from '../ui/icons';
+import { ChipGroup } from './commerce-parts';
 import { TetraPayConsolePanel } from './tetrapay-console';
 import { useState, type ReactNode } from 'react';
 import { Drawer } from '../ui/overlays';
@@ -41,7 +43,7 @@ import {
   setPaymentGatewayStatus,
   updatePaymentGateway,
 } from '../api/client';
-import { formatMoneyText, formatTimestamp } from '../format';
+import { formatMoneyText, formatTimestamp, formatNumber } from '../format';
 import { useSubmissionKey } from '../submission-key';
 import { queryState } from '../view-state';
 import { t } from '../i18n/web.fa';
@@ -56,14 +58,11 @@ import {
   Banner,
   Card,
   CellMain,
-  DataTable,
   Empty,
   CopyButton,
   Field,
-  KV,
   Ltr,
   PageHead,
-  RowActions,
   StateSwitch,
   TabPanel,
   ToggleRow,
@@ -540,7 +539,6 @@ export function PaymentGatewaysPage({
   const queries = useQueryClient();
   const notify = useToast();
   const submission = useSubmissionKey();
-  const onLink = useLinkHandler();
 
   const gateways = useQuery({
     queryKey: ['payment-gateways'],
@@ -870,22 +868,28 @@ export function PaymentGatewaysPage({
    * A route's write controls. Nothing at all for a view-only role: a drawn control nobody
    * may press is `UNK-ADM-001` from the other end.
    */
-  const actionsFor = (row: PaymentGatewayView): ReactNode =>
+  const actionsFor = (
+    row: PaymentGatewayView,
+    group: 'all' | 'route' | 'keys' = 'all',
+  ): ReactNode =>
     !mayEdit ? null : (
       <>
-        <button
-          type="button"
-          className="btn sm"
-          disabled={busy}
-          onClick={() => {
-            closeKeying();
-            setEditing(row.provider);
-            setForm(formOf(row));
-          }}
-        >
-          {t('web.payment_gateway_edit')}
-        </button>
-        {row.credential.required && (
+        {group !== 'keys' && (
+          <button
+            type="button"
+            className="btn sm primary pm-edit"
+            disabled={busy}
+            onClick={() => {
+              closeKeying();
+              setEditing(row.provider);
+              setForm(formOf(row));
+            }}
+          >
+            <Icon name="edit" size={15} />
+            {t('web.payment_gateway_edit')}
+          </button>
+        )}
+        {group !== 'route' && row.credential.required && (
           <button
             type="button"
             className="btn sm"
@@ -901,6 +905,7 @@ export function PaymentGatewaysPage({
               setEndpointAllowlist((row.endpoint?.ipAllowlist ?? []).join('\n'));
             }}
           >
+            <Icon name="key" size={15} />
             {t(
               row.endpoint === null
                 ? 'web.payment_gateway_credential_edit'
@@ -908,7 +913,8 @@ export function PaymentGatewaysPage({
             )}
           </button>
         )}
-        {CHECKABLE_PROVIDERS.has(row.provider) &&
+        {group !== 'route' &&
+          CHECKABLE_PROVIDERS.has(row.provider) &&
           row.credential.setAt !== null &&
           (row.endpoint === null || row.endpoint.baseUrl !== null) && (
             <button
@@ -918,6 +924,7 @@ export function PaymentGatewaysPage({
               onClick={() => check.mutate(row.provider)}
             >
               {/* Round 10 C1: the custom gateway's ping is the operator's connection test. */}
+              <Icon name="activity" size={15} />
               {t(
                 row.endpoint === null
                   ? 'web.payment_gateway_check'
@@ -925,43 +932,56 @@ export function PaymentGatewaysPage({
               )}
             </button>
           )}
-        {row.status === 'ACTIVE' && (
-          <button
-            type="button"
-            className="btn sm"
-            disabled={busy}
-            onClick={() => toggle.mutate({ provider: row.provider, status: 'DISABLED' })}
-          >
-            {t('web.payment_gateway_disable')}
-          </button>
-        )}
-        {(row.status === 'DISABLED' || row.rolloutAudience !== 'AUTHORIZED_ADMINS') && (
-          <button
-            type="button"
-            className="btn sm"
-            disabled={busy}
-            onClick={() =>
-              toggle.mutate({
-                provider: row.provider,
-                status: 'ACTIVE',
-                rolloutAudience: 'AUTHORIZED_ADMINS',
-              })
-            }
-          >
-            {t('web.payment_gateway_enable_pilot')}
-          </button>
-        )}
-        {(row.status === 'DISABLED' || row.rolloutAudience === 'AUTHORIZED_ADMINS') && (
-          <button
-            type="button"
-            className="btn sm"
-            disabled={busy}
-            onClick={() =>
-              toggle.mutate({ provider: row.provider, status: 'ACTIVE', rolloutAudience: 'ALL' })
-            }
-          >
-            {t('web.payment_gateway_enable_public')}
-          </button>
+        {group !== 'keys' && (
+          <>
+            {row.status === 'ACTIVE' && (
+              <button
+                type="button"
+                className="btn sm danger pm-off"
+                disabled={busy}
+                onClick={() => toggle.mutate({ provider: row.provider, status: 'DISABLED' })}
+              >
+                <Icon name="pause" size={14} />
+                {t('web.payment_gateway_disable')}
+              </button>
+            )}
+            {(row.status === 'DISABLED' || row.rolloutAudience !== 'AUTHORIZED_ADMINS') && (
+              <button
+                type="button"
+                className="btn sm"
+                disabled={busy}
+                onClick={() =>
+                  toggle.mutate({
+                    provider: row.provider,
+                    status: 'ACTIVE',
+                    rolloutAudience: 'AUTHORIZED_ADMINS',
+                  })
+                }
+              >
+                <>
+                  <Icon name="shield" size={15} />
+                  {t('web.payment_gateway_enable_admins')}
+                </>
+              </button>
+            )}
+            {(row.status === 'DISABLED' || row.rolloutAudience === 'AUTHORIZED_ADMINS') && (
+              <button
+                type="button"
+                className="btn sm"
+                disabled={busy}
+                onClick={() =>
+                  toggle.mutate({
+                    provider: row.provider,
+                    status: 'ACTIVE',
+                    rolloutAudience: 'ALL',
+                  })
+                }
+              >
+                <Icon name="play" size={14} />
+                {t('web.payment_gateway_enable_public')}
+              </button>
+            )}
+          </>
         )}
       </>
     );
@@ -1244,23 +1264,10 @@ export function PaymentGatewaysPage({
    * route's own page the name used to be (`paymentMethodPath`), now drawn as the demo's button.
    * A provider's own view keeps the plain column set: it IS that page.
    */
-  const listColumns: readonly Column<PaymentGatewayView>[] = [
-    ...columns,
-    {
-      key: 'manage',
-      header: t('web.payment_gateway_col_actions'),
-      render: (row) => (
-        <a className="btn sm" href={paymentMethodPath(row.provider)} onClick={onLink}>
-          {t('web.payment_method_open')}
-        </a>
-      ),
-    },
-  ];
 
   /** The one route this view is about, when it is a provider's own view. */
   const only = provider === undefined ? undefined : rows.find((row) => row.provider === provider);
   const ready = queryState(gateways) === 'ready';
-  const onlyActions = only === undefined ? null : actionsFor(only);
 
   return (
     <>
@@ -1299,36 +1306,9 @@ export function PaymentGatewaysPage({
           }
         >
           {provider === undefined ? (
-            <Card title={t('web.payment_gateways_title')} hint={t('web.payment_gateways_hint')}>
-              <p className="muted small">{t('web.payment_gateways_subtitle')}</p>
-              <DataTable
-                stack
-                columns={listColumns}
-                rows={rows}
-                rowKey={(row) => row.provider}
-                caption={t('web.payment_gateways_title')}
-              />
-            </Card>
+            <GatewayRoster rows={rows} columns={columns} />
           ) : only === undefined ? null : (
-            /*
-             * The route's own summary: every column the list shows, as label and value, and
-             * its actions beneath — so the form an action opens appears right under the
-             * route it belongs to, never at the foot of a page of other routes.
-             */
-            <Card title={t('web.payment_method_settings')}>
-              <KV items={columns.map((column) => [column.header, column.render(only)])} />
-              {only.rolloutAudience === 'AUTHORIZED_ADMINS' && (
-                <p className="muted small">{t('web.payment_gateway_pilot_hint')}</p>
-              )}
-              {(onlyActions !== null || extraActions !== undefined) && (
-                <div className="form-actions">
-                  <RowActions wrap>
-                    {onlyActions}
-                    {extraActions}
-                  </RowActions>
-                </div>
-              )}
-            </Card>
+            <MethodSummary row={only} actions={actionsFor(only, 'route')} extra={extraActions} />
           )}
         </StateSwitch>
 
@@ -1351,7 +1331,7 @@ export function PaymentGatewaysPage({
             rows.find((row) => row.provider === keying),
           )}
         >
-          <div className="gateways-form">
+          <div className="gateways-form pm-drawer pm-keys">
             <p className="muted small">{t('web.payment_gateway_credential_hint')}</p>
             {/*
             The Telegram route's key is a Custom Telegram key, issued separately from the
@@ -1581,15 +1561,15 @@ export function PaymentGatewaysPage({
           title={titled(t('web.payment_gateway_editing'), editedRow)}
         >
           {editing !== null && (
-            <div className="gateways-form">
-              <p className="muted small">{t('web.payment_gateway_form_hint')}</p>
+            <div className="gateways-form pm-drawer pm-fields">
+              <p className="muted small">{t('web.payment_gateway_edit_note')}</p>
               <div className="form-section">
                 <h3>{t('web.payment_gateway_section_display')}</h3>
                 <div className="form-grid">
                   <Field
                     label={t('web.payment_gateway_name')}
                     htmlFor="pg-name"
-                    hint={t('web.payment_gateway_name_hint')}
+                    hint={t('web.payment_gateway_name_default_note')}
                   >
                     <input
                       id="pg-name"
@@ -1603,7 +1583,7 @@ export function PaymentGatewaysPage({
                     <Field
                       label={t('web.payment_gateway_instructions')}
                       htmlFor="pg-instructions"
-                      hint={t('web.payment_gateway_instructions_hint')}
+                      hint={t('web.payment_gateway_instructions_note')}
                     >
                       <textarea
                         id="pg-instructions"
@@ -1620,7 +1600,11 @@ export function PaymentGatewaysPage({
 
               <div className="form-section">
                 <h3>{t('web.payment_gateway_section_amounts')}</h3>
-                <p className="desc">{t('web.payment_gateway_amount_hint')}</p>
+                <p className="desc">
+                  {editedRow?.currency === 'IRT'
+                    ? t('web.payment_gateway_amount_toman_note')
+                    : t('web.payment_gateway_amount_hint')}
+                </p>
                 <div className="form-grid">
                   <Field label={t('web.payment_gateway_min')} htmlFor="pg-min">
                     <input
@@ -1647,12 +1631,9 @@ export function PaymentGatewaysPage({
 
               <div className="form-section">
                 <h3>{t('web.payment_gateway_eligibility')}</h3>
-                <p className="desc">{t('web.payment_gateway_eligibility_hint')}</p>
+                <p className="desc">{t('web.payment_gateway_rules_note')}</p>
                 <div className="form-grid c3">
-                  <Field
-                    label={t('web.payment_gateway_after_payments')}
-                    htmlFor="pg-after-payments"
-                  >
+                  <Field label={t('web.payment_gateway_start_after')} htmlFor="pg-after-payments">
                     <input
                       id="pg-after-payments"
                       className="input"
@@ -1664,10 +1645,7 @@ export function PaymentGatewaysPage({
                       }
                     />
                   </Field>
-                  <Field
-                    label={t('web.payment_gateway_until_payments')}
-                    htmlFor="pg-until-payments"
-                  >
+                  <Field label={t('web.payment_gateway_stop_after')} htmlFor="pg-until-payments">
                     <input
                       id="pg-until-payments"
                       className="input"
@@ -1679,7 +1657,7 @@ export function PaymentGatewaysPage({
                       }
                     />
                   </Field>
-                  <Field label={t('web.payment_gateway_after_days')} htmlFor="pg-after-days">
+                  <Field label={t('web.payment_gateway_min_member_days')} htmlFor="pg-after-days">
                     <input
                       id="pg-after-days"
                       className="input"
@@ -1695,7 +1673,7 @@ export function PaymentGatewaysPage({
                 {/* NEXA v095 PR-4 C: enforced whatever phone_verification says (the hint says so). */}
                 <ToggleRow
                   title={t('web.payment_gateway_verified_phone_only')}
-                  description={t('web.payment_gateway_verified_phone_only_hint')}
+                  description={t('web.payment_gateway_phone_note')}
                   checked={form.requiresVerifiedPhone}
                   onChange={(next) => setForm({ ...form, requiresVerifiedPhone: next })}
                 />
@@ -1707,7 +1685,7 @@ export function PaymentGatewaysPage({
                   <Field
                     label={t('web.payment_gateway_topup_gift')}
                     htmlFor="pg-topup-gift"
-                    hint={t('web.payment_gateway_topup_gift_hint')}
+                    hint={t('web.payment_gateway_gift_note')}
                     {...(percentOf(form.topupCashbackPercent) === null
                       ? { error: t('web.payment_gateway_topup_invalid') }
                       : {})}
@@ -1729,7 +1707,7 @@ export function PaymentGatewaysPage({
                     <Field
                       label={t('web.payment_gateway_tonpays_link')}
                       htmlFor="pg-tonpays-link"
-                      hint={t('web.payment_gateway_tonpays_link_hint')}
+                      hint={t('web.payment_gateway_link_note')}
                     >
                       <select
                         id="pg-tonpays-link"
@@ -1759,7 +1737,7 @@ export function PaymentGatewaysPage({
                     <Field
                       label={t('web.payment_gateway_customer_fee')}
                       htmlFor="pg-customer-fee"
-                      hint={t('web.payment_gateway_customer_fee_hint')}
+                      hint={t('web.payment_gateway_fee_note')}
                       {...(parsePercentBasisPoints(form.customerFeePercent) === null
                         ? { error: t('web.payment_gateway_customer_fee_invalid') }
                         : {})}
@@ -1893,96 +1871,7 @@ export function PaymentGatewaysPage({
       */}
         {!denied && only?.provider === 'TETRAPAY' && <TetraPayConsolePanel mayEdit={mayEdit} />}
         {only !== undefined && only.credential.required && (
-          <Card
-            title={t(
-              only.provider === 'TETRAPAY'
-                ? 'web.payment_gateway_webhook_url'
-                : only.provider === 'RIALIT'
-                  ? 'web.payment_gateway_rialit_webhook_url'
-                  : 'web.payment_gateway_callback_url',
-            )}
-            hint={t(
-              only.provider === 'TETRAPAY'
-                ? 'web.payment_gateway_webhook_url_hint'
-                : only.provider === 'RIALIT'
-                  ? 'web.payment_gateway_rialit_webhook_url_hint'
-                  : 'web.payment_gateway_callback_url_hint',
-            )}
-          >
-            {/* A label/value row, whose value wraps: a URL never widens the page at 390px. */}
-            <KV
-              items={[
-                [
-                  // A fixed label: the operator's own name for the route can run to sixty
-                  // characters, and a label cell does not wrap (review of #186).
-                  t(
-                    only.provider === 'TETRAPAY'
-                      ? 'web.tetrapay_production_webhook'
-                      : 'web.payment_gateway_callback_url',
-                  ),
-                  only.callbackUrl === null ? (
-                    <span key="u" className="muted small">
-                      {t('web.payment_gateway_callback_url_none')}
-                    </span>
-                  ) : (
-                    <span key="u">
-                      <Ltr>{only.callbackUrl}</Ltr> <CopyButton value={only.callbackUrl} />
-                    </span>
-                  ),
-                ],
-                // A route that returns the customer to the bot (TetraPay): the username read
-                // from the stored bot - shown, never typed here.
-                ...(only.provider === 'TETRAPAY'
-                  ? [
-                      [
-                        t('web.payment_gateway_bot_username'),
-                        only.botUsername === null ? (
-                          <span key="b" className="muted small">
-                            {t('web.payment_gateway_bot_username_none')}
-                          </span>
-                        ) : (
-                          <Ltr key="b">@{only.botUsername}</Ltr>
-                        ),
-                      ] as [ReactNode, ReactNode],
-                    ]
-                  : []),
-                // Round 10 C1: the custom gateway's bridge and its callback allow-list, as stored.
-                ...(only.endpoint === null
-                  ? []
-                  : [
-                      [
-                        t('web.payment_gateway_custom_endpoint_set'),
-                        only.endpoint.baseUrl === null ? (
-                          <Badge key="e" tone="warn">
-                            {t('web.payment_gateway_custom_endpoint_missing')}
-                          </Badge>
-                        ) : (
-                          <Ltr key="e">{only.endpoint.baseUrl}</Ltr>
-                        ),
-                      ] as [ReactNode, ReactNode],
-                      [
-                        t('web.payment_gateway_custom_allowlist_count'),
-                        only.endpoint.ipAllowlist.length === 0 ? (
-                          <span key="a" className="muted small">
-                            {t('web.payment_gateway_custom_allowlist_none')}
-                          </span>
-                        ) : (
-                          <Ltr key="a">{only.endpoint.ipAllowlist.join(', ')}</Ltr>
-                        ),
-                      ] as [ReactNode, ReactNode],
-                    ]),
-                // The provider's daily limit, while it hides the route (back by itself at 00:00).
-                ...(only.hiddenUntil === null
-                  ? []
-                  : [
-                      [
-                        t('web.payment_gateway_hidden_until'),
-                        <span key="h">{formatTimestamp(only.hiddenUntil)}</span>,
-                      ] as [ReactNode, ReactNode],
-                    ]),
-              ]}
-            />
-          </Card>
+          <GatewayConnection row={only} actions={actionsFor(only, 'keys')} />
         )}
       </PanelFrame>
     </>
@@ -2062,5 +1951,395 @@ function PanelFrame({
     <TabPanel id={panel.id} labelledBy={panel.labelledBy}>
       {children}
     </TabPanel>
+  );
+}
+
+const gatewaySymbols: Partial<Record<PaymentGatewayView['provider'], IconName>> = {
+  MANUAL_TRANSFER: 'payments',
+  TONPAYS: 'link',
+  TONPAYS_V2: 'link',
+  TONPAYS_TELEGRAM: 'send',
+  TELEGRAM_STARS: 'send',
+  NOWPAYMENTS: 'wallet',
+  CENTRALPAY: 'bank',
+  TETRAPAY: 'bank',
+  RIALIT: 'bank',
+};
+
+function GatewayRoster({
+  rows,
+  columns,
+}: {
+  rows: readonly PaymentGatewayView[];
+  columns: readonly Column<PaymentGatewayView>[];
+}) {
+  const onLink = useLinkHandler();
+  const [filter, setFilter] = useState('all');
+  const [expanded, setExpanded] = useState<PaymentGatewayView['provider'] | null>(null);
+  const active = rows.filter((row) => row.status === 'ACTIVE').length;
+  const visible = rows.filter((row) => filter === 'all' || row.status === filter);
+  const groups = [
+    { id: 'all', label: `${t('web.gateway_filter_all')} ${formatNumber(rows.length)}` },
+    { id: 'ACTIVE', label: `${t('web.gateway_filter_active')} ${formatNumber(active)}` },
+    {
+      id: 'DISABLED',
+      label: `${t('web.gateway_filter_off')} ${formatNumber(rows.length - active)}`,
+    },
+  ];
+  return (
+    <Card
+      className="pgw-roster"
+      title={t('web.payment_gateway_roster_title')}
+      actions={
+        <ChipGroup
+          label={t('web.payment_gateway_roster_filter')}
+          value={filter}
+          onChange={(v: string) => {
+            setFilter(v);
+            setExpanded(null);
+          }}
+          items={groups}
+        />
+      }
+    >
+      <div className="pgw-grid pgw-head" aria-hidden="true">
+        <span>{t('web.payment_gateway_method_word')}</span>
+        <span>{t('web.status')}</span>
+        <span>{t('web.payment_gateway_section_amounts')}</span>
+        <span>{t('web.payment_gateway_key')}</span>
+        <span>{t('web.word_actions')}</span>
+      </div>
+      {!visible.length && <Empty title={t('web.payment_gateway_roster_none')} />}
+      {visible.map((row) => {
+        const pilot = row.rolloutAudience === 'AUTHORIZED_ADMINS';
+        const disabled = row.status === 'DISABLED';
+        const cred = row.credential;
+        const noKey = !cred.required;
+        const needsKey =
+          !noKey &&
+          (!cred.setAt ||
+            (cred.webhookSecretRequired && !cred.webhookSecretSetAt) ||
+            (cred.verifyKeyRequired && !cred.verifyKeySetAt));
+        const min = row.minAmountMinor !== '0',
+          max = row.maxAmountMinor !== '0';
+        const purposes = [
+          row.allowServicePurchase ? t('web.payment_gateway_for_purchase') : '',
+          row.allowWalletTopup ? t('web.payment_gateway_for_topup') : '',
+        ].filter(Boolean);
+        const open = expanded === row.provider;
+        const title = nameOf(row);
+        return (
+          <article className="pgw-method" key={row.provider}>
+            <div className="pgw-grid pgw-preview">
+              <div className="pgw-name">
+                <span className="pgw-glyph">
+                  <Icon name={gatewaySymbols[row.provider] ?? 'payments'} />
+                </span>
+                <div>
+                  <strong>{title}</strong>
+                  <small>
+                    {purposes.length ? purposes.join(' · ') : t('web.gateway_allow_none')}
+                  </small>
+                </div>
+              </div>
+              <div className="pgw-on">
+                <Badge dot tone={disabled ? 'neutral' : pilot ? 'warn' : 'ok'}>
+                  {disabled
+                    ? t('web.word_inactive')
+                    : pilot
+                      ? t('web.payment_gateway_admins_only')
+                      : t('web.word_active')}
+                </Badge>
+                {row.tetraPayEnvironment === 'SANDBOX' && (
+                  <Badge tone="warn">{t('web.payment_gateway_sandbox')}</Badge>
+                )}
+              </div>
+              <div className="pgw-range">
+                <small>{t('web.payment_gateway_section_amounts')}</small>
+                <span>
+                  {min && (
+                    <span>
+                      {!max ? `${t('web.word_from')} ` : ''}
+                      {boundOf(row.minAmountMinor, row.currency)}
+                    </span>
+                  )}
+                  {max && (
+                    <span>
+                      {' '}
+                      {t('web.word_until')} {boundOf(row.maxAmountMinor, row.currency)}
+                    </span>
+                  )}
+                  {!min && !max && t('web.payment_gateway_unbounded')}
+                </span>
+              </div>
+              <div className="pgw-credential">
+                <small>{t('web.payment_gateway_key')}</small>
+                <span className={noKey ? 'muted' : needsKey ? 'pgw-attention' : ''}>
+                  {!noKey && <Icon name="key" />}
+                  {noKey
+                    ? t('web.payment_gateway_key_not_needed')
+                    : needsKey
+                      ? cred.setAt
+                        ? t('web.payment_gateway_key_incomplete')
+                        : t('web.payment_gateway_credential_missing')
+                      : t('web.word_set')}
+                </span>
+              </div>
+              <div className="pgw-acts">
+                <a
+                  className="btn sm"
+                  href={paymentMethodPath(row.provider)}
+                  onClick={onLink}
+                  aria-label={`${t('web.word_manage')} ` + title}
+                >
+                  {t('web.word_manage')}
+                </a>
+                <button
+                  type="button"
+                  className="btn sm ghost"
+                  aria-expanded={open}
+                  aria-label={`${t('web.word_details')} ` + title}
+                  aria-controls={'pgw-details-' + row.provider}
+                  onClick={() => setExpanded(open ? null : row.provider)}
+                >
+                  {t('web.word_details')} <Icon name="chevron" />
+                </button>
+              </div>
+            </div>
+            <div id={'pgw-details-' + row.provider} hidden={!open}>
+              {open && (
+                <div className="pgw-more">
+                  {columns
+                    .filter((c) => ['eligibility', 'money', 'credential'].includes(c.key))
+                    .map((c) => (
+                      <div key={c.key}>
+                        <h4>{c.header}</h4>
+                        {c.render(row)}
+                      </div>
+                    ))}
+                  <div>
+                    <h4>{t('web.word_last_change')}</h4>
+                    <span>{formatTimestamp(row.updatedAt)}</span>
+                    <small>
+                      {row.displayName === null
+                        ? t('web.payment_gateway_name_default')
+                        : t('web.payment_gateway_name_custom')}
+                    </small>
+                  </div>
+                </div>
+              )}
+            </div>
+          </article>
+        );
+      })}
+    </Card>
+  );
+}
+
+function MethodSummary({
+  row,
+  actions,
+  extra,
+}: {
+  row: PaymentGatewayView;
+  actions: ReactNode;
+  extra?: ReactNode;
+}) {
+  const pilot = row.rolloutAudience === 'AUTHORIZED_ADMINS',
+    off = row.status === 'DISABLED';
+  const {
+    activateAfterPayments: start,
+    deactivateAfterPayments: stop,
+    activateAfterAccountDays: days,
+  } = row.eligibility;
+  const purposes = [
+    row.allowServicePurchase ? t('web.payment_gateway_for_purchase') : '',
+    row.allowWalletTopup ? t('web.payment_gateway_for_topup') : '',
+  ].filter(Boolean);
+  const rules = [
+    start > 0 ? t('web.gateway_rule_start').replace('{n}', formatNumber(start)) : '',
+    stop > 0 ? t('web.gateway_rule_stop').replace('{n}', formatNumber(stop)) : '',
+    days > 0 ? t('web.gateway_rule_days').replace('{n}', formatNumber(days)) : '',
+    row.requiresVerifiedPhone ? t('web.payment_gateway_phone_required') : '',
+  ].filter(Boolean);
+  const facts = [
+    [t('web.payment_gateway_min'), boundOf(row.minAmountMinor, row.currency), 'arrowDown'],
+    [t('web.payment_gateway_max'), boundOf(row.maxAmountMinor, row.currency), 'arrowUp'],
+    [
+      t('web.payment_gateway_customer_fee_label'),
+      row.customerFeeBasisPoints
+        ? formatBasisPointsPercent(row.customerFeeBasisPoints) + '%'
+        : t('web.payment_gateway_no_fee'),
+      'discounts',
+    ],
+    [
+      t('web.payment_gateway_topup_gift_label'),
+      row.topupCashbackPercent ? row.topupCashbackPercent + '%' : t('web.payment_gateway_no_gift'),
+      'gift',
+    ],
+  ];
+  return (
+    <Card className="pm-summary">
+      <div className="pm-head">
+        <div className="pm-mark">
+          <Icon name={gatewaySymbols[row.provider] ?? 'bank'} size={21} />
+        </div>
+        <div className="pm-identity">
+          <div className="pm-title">
+            <h2>{t('web.payment_gateway_settings_heading')}</h2>
+            <Badge tone={off ? 'neutral' : pilot ? 'warn' : 'ok'} dot>
+              {off
+                ? t('web.word_inactive')
+                : pilot
+                  ? t('web.payment_gateway_admins_only_long')
+                  : t('web.payment_gateway_active_public')}
+            </Badge>
+            {row.tetraPayEnvironment === 'SANDBOX' && (
+              <Badge tone="warn">{t('web.payment_gateway_sandbox')}</Badge>
+            )}
+          </div>
+          <small>
+            {row.displayName ? nameOf({ ...row, displayName: null }) + '  ·  ' : ''}
+            {t('web.word_last_change')} <bdi dir="ltr">{formatTimestamp(row.updatedAt)}</bdi>
+          </small>
+        </div>
+        <div className="pm-actions">
+          {extra}
+          {actions}
+        </div>
+      </div>
+      <div className="pm-figures">
+        {facts.map(([label, value, icon]) => (
+          <div key={label}>
+            <span>
+              <Icon name={icon as IconName} size={15} />
+              {label}
+            </span>
+            <strong>
+              <bdi>{value}</bdi>
+            </strong>
+          </div>
+        ))}
+      </div>
+      <div className="pm-meta">
+        <div>
+          <small>{t('web.gateway_allow_column')}</small>
+          {purposes.length ? (
+            purposes.map((x) => (
+              <span className="pm-tag" key={x}>
+                <Icon name="check" size={13} />
+                {x}
+              </span>
+            ))
+          ) : (
+            <Badge tone="warn">{t('web.gateway_allow_none')}</Badge>
+          )}
+        </div>
+        <div>
+          <small>{t('web.payment_gateway_show_rule')}</small>
+          <span>{rules.length ? rules.join('  ·  ') : t('web.payment_gateway_no_rules')}</span>
+        </div>
+        {!row.credential.required && (
+          <div>
+            <small>{t('web.payment_gateway_credential')}</small>
+            <span>{t('web.payment_gateway_key_not_needed')}</span>
+          </div>
+        )}
+        {row.conversion.rateRequired && (
+          <div>
+            <small>{t('web.payment_gateway_star_rate')}</small>
+            {row.conversion.rateMinor === null ? (
+              <Badge tone="warn">{t('web.payment_gateway_rate_missing')}</Badge>
+            ) : (
+              <span>{boundOf(row.conversion.rateMinor, row.currency)}</span>
+            )}
+          </div>
+        )}
+      </div>
+      {pilot && !off && <p className="muted small">{t('web.payment_gateway_pilot_hint')}</p>}
+      {row.hiddenUntil && (
+        <Banner tone="warn">
+          {t('web.payment_gateway_hidden_until')} {formatTimestamp(row.hiddenUntil)}
+        </Banner>
+      )}
+    </Card>
+  );
+}
+
+function GatewayConnection({ row, actions }: { row: PaymentGatewayView; actions: ReactNode }) {
+  const c = row.credential;
+  const ipn = c.webhookSecretSupported || c.webhookSecretRequired;
+  const state = (title: string, stamp: string | null | undefined, optional = false) => (
+    <div className="pm-key">
+      <span>{title}</span>
+      <Badge dot tone={stamp ? 'ok' : optional ? 'neutral' : 'warn'}>
+        {stamp
+          ? t('web.word_set')
+          : optional
+            ? t('web.word_optional')
+            : t('web.payment_gateway_credential_missing')}
+      </Badge>
+      {stamp && <small dir="ltr">{formatTimestamp(stamp)}</small>}
+    </div>
+  );
+  const endpoint = row.endpoint;
+  return (
+    <Card
+      className="pm-connection"
+      title={
+        <span className="pm-section">
+          <Icon name="plug" size={17} />
+          {t('web.payment_gateway_connection')}
+        </span>
+      }
+      actions={<div className="pm-actions">{actions}</div>}
+    >
+      <div className="pm-credentials">
+        {state(t('web.payment_gateway_credential'), c.setAt)}
+        {ipn &&
+          state(
+            row.provider === 'NOWPAYMENTS'
+              ? t('web.payment_gateway_ipn_key')
+              : t('web.payment_gateway_webhook_key'),
+            c.webhookSecretSetAt,
+            !c.webhookSecretRequired,
+          )}
+        {c.verifyKeyRequired && state(t('web.payment_gateway_verify_key'), c.verifyKeySetAt)}
+        {c.lastCheckAt && c.lastCheckResult && (
+          <div className="pm-key">
+            <span>{t('web.gateway_last_check')}</span>
+            <Badge tone={c.lastCheckResult === 'ok' ? 'ok' : 'danger'} dot>
+              {c.lastCheckResult === 'ok' ? t('web.word_succeeded') : t('web.word_failed')}
+            </Badge>
+            <small dir="ltr">{formatTimestamp(c.lastCheckAt)}</small>
+            {c.lastCheckResult !== 'ok' && <bdi dir="ltr">{c.lastCheckResult}</bdi>}
+          </div>
+        )}
+      </div>
+      <div className="pm-hook">
+        <span>{t('web.payment_gateway_webhook_address')}</span>
+        {row.callbackUrl ? (
+          <div className="pm-url">
+            <bdi dir="ltr">{row.callbackUrl}</bdi>
+            <CopyButton value={row.callbackUrl} />
+          </div>
+        ) : (
+          <span className="muted small">{t('web.payment_gateway_no_public_address')}</span>
+        )}
+      </div>
+      {row.provider === 'TETRAPAY' && (
+        <div className="pm-key">
+          {t('web.payment_gateway_return_bot')}{' '}
+          <bdi dir="ltr">{row.botUsername ? '@' + row.botUsername : '—'}</bdi>
+        </div>
+      )}
+      {endpoint && (
+        <div className="pm-key">
+          {t('web.payment_gateway_bridge_address')} <bdi dir="ltr">{endpoint.baseUrl || '—'}</bdi>
+          {t('web.payment_gateway_allowed_addresses')}{' '}
+          <bdi dir="ltr">{endpoint.ipAllowlist.join(', ') || '—'}</bdi>
+        </div>
+      )}
+    </Card>
   );
 }

@@ -1,4 +1,6 @@
-import { useState, type FormEvent } from 'react';
+import { Menu as RowMenu } from '../ui/overlays';
+import { Children, isValidElement } from 'react';
+import { useEffect, useState, type FormEvent, type ReactElement, type ReactNode } from 'react';
 import type { Route } from '../router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ListFilterBar } from '../ui/filter-bar';
@@ -47,7 +49,6 @@ import {
   Card,
   CellMain,
   DataTable,
-  Disclosure,
   Drawer,
   Empty,
   Field,
@@ -274,6 +275,43 @@ const PERSIAN_COMMA_SPACE = '\u060C ';
 // The knowledge page
 // ---------------------------------------------------------------------------
 
+type ActionButton = ReactElement<{
+  children?: ReactNode;
+  onClick?: () => void;
+  disabled?: boolean;
+}>;
+/** An article's actions: «edit» stays on the row, the rest open from one menu. */
+function KnowledgeActions({ children }: { children: ReactNode }) {
+  const buttons = Children.toArray(children).filter((child): child is ActionButton =>
+    isValidElement(child),
+  );
+  const edit = buttons.find((b) => b.props.children === t('web.sk_edit'));
+  const others = buttons.filter((b) => b !== edit);
+  if (buttons.length <= 1) return <RowActions>{buttons}</RowActions>;
+  return (
+    <RowActions>
+      {edit}
+      <RowMenu
+        triggerClassName="btn sm"
+        portal
+        label={t('web.sk_more_actions')}
+        trigger={
+          <>
+            {t('web.word_more')} <Icon name="chevron" size={13} />
+          </>
+        }
+        items={others.map((button, i) => ({
+          key: 'more-' + i,
+          label: String(button.props.children),
+          onSelect: () => button.props.onClick?.(),
+          disabled: button.props.disabled === true,
+          danger: button.props.children === t('web.sk_retire'),
+        }))}
+      />
+    </RowActions>
+  );
+}
+
 export function SupportKnowledgePage({
   denied,
   mayReview,
@@ -298,6 +336,11 @@ export function SupportKnowledgePage({
   const [reviewDueOnly, setReviewDueOnly] = useState(false);
   const [searchText, setSearchText] = useState('');
   const [search, setSearch] = useState('');
+  useEffect(() => {
+    if (searchText.trim() === search) return;
+    const id = setTimeout(() => setSearch(searchText.trim()), 320);
+    return () => clearTimeout(id);
+  }, [searchText, search]);
   const [transfer, setTransfer] = useState<'import' | 'export' | null>(null);
   const [testing, setTesting] = useState(false);
   const [reviewing, setReviewing] = useState(false);
@@ -460,7 +503,7 @@ export function SupportKnowledgePage({
             <Badge tone="warn">
               {t('web.sk_review_suggested').replace(
                 '{count}',
-                row.reviewSuggestion.count.toLocaleString('fa-IR'),
+                formatNumber(row.reviewSuggestion.count),
               )}
             </Badge>
           )}
@@ -468,7 +511,7 @@ export function SupportKnowledgePage({
             <Badge tone="warn">
               {t('web.sk_review_failed_steps').replace(
                 '{count}',
-                row.failedStepReviewSuggestion.count.toLocaleString('fa-IR'),
+                formatNumber(row.failedStepReviewSuggestion.count),
               )}
             </Badge>
           )}
@@ -496,7 +539,7 @@ export function SupportKnowledgePage({
       header: t('web.sk_col_actions'),
       align: 'end',
       render: (row) => (
-        <RowActions>
+        <KnowledgeActions>
           <button type="button" className="btn ghost sm" onClick={() => setHistory(row)}>
             {t('web.sk_revisions')}
           </button>
@@ -569,7 +612,7 @@ export function SupportKnowledgePage({
               {t('web.sk_retire')}
             </button>
           )}
-        </RowActions>
+        </KnowledgeActions>
       ),
     },
   ];
@@ -614,9 +657,7 @@ export function SupportKnowledgePage({
           ) : undefined
         }
       />
-      <Banner tone="info" slim>
-        {t('web.sk_only_approved')}
-      </Banner>
+
       {/* Demo parity (DIFFS support-knowledge #1): the filter line in a bordered card of its own. */}
       <Card tight className="sk-filters">
         {/* Demo parity: the state is a filter of the filters panel, not a chip row above it. */}
@@ -624,23 +665,37 @@ export function SupportKnowledgePage({
           label={t('web.sk_title')}
           search={
             <form
-              className="form-actions"
-              onSubmit={(event) => {
-                event.preventDefault();
+              className="lc-input"
+              onSubmit={(e) => {
+                e.preventDefault();
                 setSearch(searchText.trim());
               }}
             >
+              <button type="submit" className="lc-go" aria-label={t('web.sk_search')}>
+                <Icon name="search" size={16} />
+              </button>
               <input
                 type="search"
                 dir="rtl"
                 aria-label={t('web.sk_search')}
+                placeholder={t('web.sk_search_hint')}
                 maxLength={120}
                 value={searchText}
-                onChange={(event) => setSearchText(event.target.value)}
+                onChange={(e) => setSearchText(e.target.value)}
               />
-              <button type="submit" className="btn sm">
-                {t('web.sk_search')}
-              </button>
+              {searchText && (
+                <button
+                  type="button"
+                  className="lc-query-x"
+                  aria-label={t('web.search_clear')}
+                  onClick={() => {
+                    setSearchText('');
+                    setSearch('');
+                  }}
+                >
+                  <Icon name="x" size={15} />
+                </button>
+              )}
             </form>
           }
           filters={[
@@ -725,7 +780,7 @@ export function SupportKnowledgePage({
         isEmpty={queryState(articles) === 'ready' && rows.length === 0}
         empty={<Empty title={t('web.sk_empty')} hint={t('web.sk_empty_hint')} />}
       >
-        <Card title={t('web.sk_title')}>
+        <Card className="sk-articles">
           <DataTable
             columns={columns}
             rows={paging.rows}
@@ -733,9 +788,6 @@ export function SupportKnowledgePage({
             caption={t('web.sk_title')}
           />
           {paging.pager}
-          <Disclosure size="sm" summary={t('web.sk_about_fold')}>
-            <p className="muted small">{t('web.sk_subtitle')}</p>
-          </Disclosure>
         </Card>
       </StateSwitch>
 
@@ -1200,39 +1252,19 @@ export function LearningCandidatesPage({
   return (
     <>
       <PageHead title={t('web.sk_cand_title')} />
-      <Banner tone="info">{t('web.sk_cand_nothing_active')}</Banner>
-      {/* The filter line in a bordered card of its own, as the knowledge list's beside it. */}
-      <Card tight className="sk-filters">
-        <ListFilterBar
-          label={t('web.sk_cand_title')}
-          filters={[
-            {
-              key: 'state',
-              label: t('web.sk_cand_state'),
-              // «در انتظار بازبینی» is the page's own default and draws no chip while in force.
-              active: state === 'PENDING' ? null : t(CANDIDATE_STATE_LABELS[state]),
-              onClear: () => setState('PENDING'),
-              control: (
-                <Select
-                  id="sk-cand-state"
-                  size="sm"
-                  aria-label={t('web.sk_cand_state')}
-                  value={state}
-                  onChange={(event) =>
-                    setState(event.target.value as SupportLearningCandidateState)
-                  }
-                >
-                  {SUPPORT_LEARNING_CANDIDATE_STATES.map((value) => (
-                    <option key={value} value={value}>
-                      {t(CANDIDATE_STATE_LABELS[value])}
-                    </option>
-                  ))}
-                </Select>
-              ),
-            },
-          ]}
-        />
-      </Card>
+      <div className="lc-seg gl-review" role="group" aria-label={t('web.sk_cand_state')}>
+        {SUPPORT_LEARNING_CANDIDATE_STATES.map((val) => (
+          <button
+            type="button"
+            key={val}
+            aria-pressed={state === val}
+            onClick={() => setState(val)}
+          >
+            {t(CANDIDATE_STATE_LABELS[val])}
+          </button>
+        ))}
+      </div>
+      <p className="muted small">{t('web.sk_cand_nothing_active')}</p>
       {decide.error != null && editing === null && (
         <Banner tone="danger" role="alert">
           {knowledgeFault(decide.error)}
@@ -1245,7 +1277,7 @@ export function LearningCandidatesPage({
         isEmpty={queryState(candidates) === 'ready' && rows.length === 0}
         empty={<Empty title={t('web.sk_cand_empty')} hint={t('web.sk_cand_empty_hint')} />}
       >
-        <Card title={t('web.sk_cand_title')}>
+        <Card className="sk-candidates">
           <DataTable
             columns={columns}
             rows={paging.rows}
@@ -1253,9 +1285,6 @@ export function LearningCandidatesPage({
             caption={t('web.sk_cand_title')}
           />
           {paging.pager}
-          <Disclosure size="sm" summary={t('web.sk_about_fold')}>
-            <p className="muted small">{t('web.sk_cand_subtitle')}</p>
-          </Disclosure>
         </Card>
       </StateSwitch>
 

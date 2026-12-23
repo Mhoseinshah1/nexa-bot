@@ -15,7 +15,7 @@ import {
   fetchDigitalReceipts,
   saveDigitalPaymentRoute,
 } from '../api/client';
-import { formatMoneyText, formatTimestamp } from '../format';
+import { formatMoneyText, formatNumber, formatTimestamp } from '../format';
 import { t, type WebKey } from '../i18n/web.fa';
 import {
   PAYMENT_GATEWAY_LABELS,
@@ -40,8 +40,14 @@ import {
   StateSwitch,
 } from '../ui/kit';
 import { ConfirmDialog } from '../ui/confirm-dialog';
+import { Icon, type IconName } from '../ui/icons';
+import { Drawer } from '../ui/overlays';
+import { SearchField } from '../ui/search-field';
+import { matchesText } from '../ui/search-text';
+import { Sheet } from '../ui/sheet';
+import { useLinkHandler } from '../router';
 import { CopyIdButton } from '../ui/record-ref';
-import { useUnsavedChanges } from '../ui/unsaved';
+import { useConfirmedClose, useUnsavedChanges } from '../ui/unsaved';
 import { mayRequest } from '../view-state';
 import { messageFor } from './settings';
 
@@ -94,7 +100,7 @@ export function DigitalPaymentSettingsPage({
               {t(saved ? 'web.saved' : 'web.digital_payment_unchanged')}
             </Banner>
           )}
-          <Card>
+          <Card className="dg-card" tight>
             <RouteTable
               routes={available}
               mayEdit={mayEdit}
@@ -106,20 +112,18 @@ export function DigitalPaymentSettingsPage({
               onSaved={setSaved}
             />
           </Card>
-          {selected !== undefined &&
-            (mayEdit ? (
-              <DigitalSettingsEditor
-                key={selected.provider}
-                route={selected}
-                onCancel={() => setEditing(null)}
-                onSaved={(changed) => {
-                  setEditing(null);
-                  setSaved(changed);
-                }}
-              />
-            ) : (
-              <DigitalSettingsDetails route={selected} onClose={() => setEditing(null)} />
-            ))}
+          {selected !== undefined && (
+            <RouteDrawer
+              key={selected.provider}
+              route={selected}
+              mayEdit={mayEdit}
+              onClose={() => setEditing(null)}
+              onSaved={(changed) => {
+                setEditing(null);
+                setSaved(changed);
+              }}
+            />
+          )}
           {unavailable.length > 0 && (
             <Card
               title={t('web.digital_payment_unavailable')}
@@ -134,6 +138,43 @@ export function DigitalPaymentSettingsPage({
           )}
         </>
       </StateSwitch>
+    </>
+  );
+}
+
+/** One method's settings beside the list they came from; closing a changed form asks first. */
+function RouteDrawer({
+  route,
+  mayEdit,
+  onClose,
+  onSaved,
+}: {
+  readonly route: DigitalRouteStatus;
+  readonly mayEdit: boolean;
+  readonly onClose: () => void;
+  readonly onSaved: (changed: boolean) => void;
+}) {
+  const [dirty, setDirty] = useState(false);
+  const { requestClose, dialog } = useConfirmedClose(dirty, onClose);
+  const title = t(mayEdit ? 'web.digital_payment_settings_edit' : 'web.digital_payment_details');
+  return (
+    <>
+      <Drawer open wide title={`${title} · ${providerName(route.provider)}`} onClose={requestClose}>
+        <div className="dg-editor">
+          {mayEdit ? (
+            <DigitalSettingsEditor
+              route={route}
+              dirty={dirty}
+              onDirty={() => setDirty(true)}
+              onCancel={requestClose}
+              onSaved={onSaved}
+            />
+          ) : (
+            <DigitalSettingsDetails route={route} onClose={onClose} />
+          )}
+        </div>
+      </Drawer>
+      {dialog}
     </>
   );
 }
@@ -184,6 +225,14 @@ function RouteTable({
   readonly onSaved: (changed: boolean) => void;
 }) {
   const [asking, setAsking] = useState<DigitalRouteStatus | null>(null);
+  const [query, setQuery] = useState('');
+  const [only, setOnly] = useState<'ALL' | 'ON' | 'OFF'>('ALL');
+  const enabledCount = routes.filter((route) => route.enabled).length;
+  const shown = routes.filter(
+    (route) =>
+      matchesText(query, providerName(route.provider), route.provider) &&
+      (only === 'ALL' || route.enabled === (only === 'ON')),
+  );
   const { save, send } = useSaveRoute(onSaved);
   const { isPending, isError, error } = save;
   const turn = ({ provider, settings }: DigitalRouteStatus, on: boolean) => {
@@ -198,15 +247,40 @@ function RouteTable({
   };
   return (
     <>
+      <div className="dg-tools gl-searchrow">
+        <SearchField
+          value={query}
+          onChange={setQuery}
+          label={t('web.digital_payment_search_method')}
+        />
+        <div className="lc-seg" role="group" aria-label={t('web.payment_gateway_state')}>
+          {(
+            [
+              ['ALL', 'web.digital_payment_filter_all', routes.length],
+              ['ON', 'web.digital_payment_filter_on', enabledCount],
+              ['OFF', 'web.digital_payment_filter_off', routes.length - enabledCount],
+            ] as const
+          ).map(([value, label, total]) => (
+            <button
+              key={value}
+              type="button"
+              aria-pressed={only === value}
+              onClick={() => setOnly(value)}
+            >
+              {t(label)} <small>{formatNumber(total)}</small>
+            </button>
+          ))}
+        </div>
+      </div>
       <DataTable<DigitalRouteStatus>
         caption={t('web.digital_payment_settings')}
-        rows={routes}
+        rows={shown}
         rowKey={(route) => route.provider}
         columns={[
           {
             key: 'provider',
             header: t('web.digital_payment_provider'),
-            render: (route) => providerName(route.provider),
+            render: (route) => <b>{providerName(route.provider)}</b>,
           },
           {
             key: 'channels',
@@ -219,12 +293,17 @@ function RouteTable({
             header: t('web.payment_gateway_state'),
             render: (route) => (
               <>
-                <Badge tone={route.enabled ? 'ok' : 'neutral'}>
+                <Badge dot tone={route.enabled ? 'ok' : 'neutral'}>
                   {t(rolloutLabels[rolloutOf(route)])}
                 </Badge>
                 {route.needsCorrection && <p>{t('web.digital_payment_needs_correction')}</p>}
               </>
             ),
+          },
+          {
+            key: 'late',
+            header: t('web.digital_payment_late_policy'),
+            render: (route) => latePolicy(route),
           },
           {
             key: 'configure',
@@ -235,9 +314,10 @@ function RouteTable({
                 ? 'web.digital_payment_disable'
                 : 'web.digital_payment_enable';
               return (
-                <>
+                <div className="btn-group">
                   {mayEdit && (
                     <Button
+                      size="sm"
                       aria-label={`${t(verb)} ${name}`}
                       disabled={editing || isPending}
                       onClick={() => {
@@ -251,6 +331,8 @@ function RouteTable({
                     </Button>
                   )}
                   <Button
+                    size="sm"
+                    icon={mayEdit ? 'edit' : 'eye'}
                     variant="default"
                     aria-label={`${t(mayEdit ? 'web.digital_payment_settings_edit' : 'web.digital_payment_details')} ${name}`}
                     disabled={editing || isPending}
@@ -258,12 +340,26 @@ function RouteTable({
                   >
                     {t(mayEdit ? 'web.digital_payment_edit' : 'web.digital_payment_details')}
                   </Button>
-                </>
+                </div>
               );
             },
           },
         ]}
       />
+      {shown.length === 0 && (
+        <div className="dg-no" role="status">
+          {t('web.digital_filter_none')}
+          <Button
+            size="sm"
+            onClick={() => {
+              setQuery('');
+              setOnly('ALL');
+            }}
+          >
+            {t('web.filters_clear_all')}
+          </Button>
+        </div>
+      )}
       {isError && <ErrorBanner error={error} />}
       {asking !== null && (
         <ConfirmDialog
@@ -280,6 +376,14 @@ function RouteTable({
         />
       )}
     </>
+  );
+}
+
+function latePolicy(route: DigitalRouteStatus): string {
+  return t(
+    route.latePaymentPolicy === 'NATIVE_REFUND'
+      ? 'web.digital_payment_late_refund'
+      : 'web.digital_payment_late_review',
   );
 }
 
@@ -320,7 +424,7 @@ function DigitalSettingsDetails({
 }) {
   const { settings } = route;
   return (
-    <Card title={`${t('web.digital_payment_details')} · ${providerName(route.provider)}`}>
+    <Card>
       {settings === null ? (
         <p>{t('web.digital_payment_not_configured')}</p>
       ) : (
@@ -338,13 +442,7 @@ function DigitalSettingsDetails({
             </div>
           ))}
           <dt>{t('web.digital_payment_late_policy')}</dt>
-          <dd>
-            {t(
-              route.latePaymentPolicy === 'NATIVE_REFUND'
-                ? 'web.digital_payment_late_refund'
-                : 'web.digital_payment_late_review',
-            )}
-          </dd>
+          <dd>{latePolicy(route)}</dd>
         </dl>
       )}
       <Button onClick={onClose}>{t('web.digital_payment_close')}</Button>
@@ -354,14 +452,17 @@ function DigitalSettingsDetails({
 
 function DigitalSettingsEditor({
   route,
+  dirty,
+  onDirty,
   onCancel,
   onSaved,
 }: {
   readonly route: DigitalRouteStatus;
+  readonly dirty: boolean;
+  readonly onDirty: () => void;
   readonly onCancel: () => void;
   readonly onSaved: (changed: boolean) => void;
 }) {
-  const [dirty, setDirty] = useState(false);
   const [invalid, setInvalid] = useState(false);
   useUnsavedChanges(dirty);
   const { save, send } = useSaveRoute(onSaved);
@@ -395,8 +496,8 @@ function DigitalSettingsEditor({
   }
 
   return (
-    <Card title={`${t('web.digital_payment_settings_edit')} · ${providerName(route.provider)}`}>
-      <form className="gateways-form" onChange={() => setDirty(true)} onSubmit={submit}>
+    <Card>
+      <form className="gateways-form" onChange={onDirty} onSubmit={submit}>
         <fieldset disabled={save.isPending}>
           <div className="form-grid">
             <Field
@@ -469,7 +570,7 @@ function DigitalSettingsEditor({
         {invalid && <Banner tone="danger">{t('web.digital_payment_invalid')}</Banner>}
         {save.isError && <ErrorBanner error={save.error} />}
         <div className="form-actions">
-          <Button type="submit" disabled={save.isPending}>
+          <Button type="submit" variant="primary" disabled={save.isPending}>
             {t('web.save')}
           </Button>
           <Button type="button" variant="default" disabled={save.isPending} onClick={onCancel}>
@@ -481,53 +582,179 @@ function DigitalSettingsEditor({
   );
 }
 
-export function DigitalPaymentRecordsPage({ denied }: { readonly denied: boolean }) {
+type PaymentRow = Awaited<ReturnType<typeof fetchDigitalPayments>>['items'][number];
+type ReceiptRow = Awaited<ReturnType<typeof fetchDigitalReceipts>>['items'][number];
+
+const paymentTones = {
+  PENDING: 'warn',
+  CONFIRMED: 'ok',
+} as const satisfies Partial<Record<PaymentRow['state'], string>>;
+const paymentTone = (state: PaymentRow['state']) =>
+  state in paymentTones ? paymentTones[state as keyof typeof paymentTones] : 'neutral';
+const paymentMethod = (row: PaymentRow) =>
+  row.provider === null ? t(PAYMENT_METHOD_LABELS[row.method]) : providerName(row.provider);
+
+/**
+ * The digital payments, newest first, a page at a time. The rows carry what the endpoint
+ * returns and nothing more: it has no search, no filter and no product name, so none is drawn.
+ */
+export function DigitalPaymentRecordsPage({
+  denied,
+  mayViewReceipts,
+  mayViewOrders,
+}: {
+  readonly denied: boolean;
+  readonly mayViewReceipts: boolean;
+  readonly mayViewOrders: boolean;
+}) {
+  const [chosen, setChosen] = useState<PaymentRow | null>(null);
   return (
-    <DigitalFinancialPage
-      title="web.digital_payments"
-      empty={t('web.digital_payment_empty')}
-      denied={denied}
-      load={fetchDigitalPayments}
-      columns={[
-        'web.digital_payment_id',
-        'web.digital_payment_order',
-        'web.digital_payment_provider',
-        'web.digital_payment_amount',
-        'web.digital_payment_state',
-        'web.digital_payment_recorded_at',
-      ]}
-      cells={(row) => [
-        <CopyIdButton id={row.id} />,
-        <CopyIdButton id={row.orderId} />,
-        row.provider === null ? t(PAYMENT_METHOD_LABELS[row.method]) : providerName(row.provider),
-        formatMoneyText(row.amount),
-        t(PAYMENT_STATE_LABELS[row.state]),
-        formatTimestamp(row.createdAt),
-      ]}
-    />
+    <>
+      <DigitalFinancialPage
+        title="web.digital_payments"
+        empty={t('web.digital_payment_empty')}
+        denied={denied}
+        load={fetchDigitalPayments}
+        {...(mayViewReceipts ? { sibling: receiptsLink } : {})}
+        columns={[
+          'web.digital_payment_record',
+          'web.digital_payment_state',
+          'web.digital_payment_amount',
+          'web.digital_payment_recorded_at',
+          'web.digital_payment_record_details',
+        ]}
+        cells={(row) => [
+          <RecordMark icon="payments" name={paymentMethod(row)} id={row.id} />,
+          <Badge dot tone={paymentTone(row.state)}>
+            {t(PAYMENT_STATE_LABELS[row.state])}
+          </Badge>,
+          <span className="ld-amount">{formatMoneyText(row.amount)}</span>,
+          <bdi dir="ltr">{formatTimestamp(row.createdAt)}</bdi>,
+          <Button size="sm" icon="eye" onClick={() => setChosen(row)}>
+            {t('web.digital_payment_record_details')}
+          </Button>,
+        ]}
+      />
+      {chosen !== null && (
+        <Sheet title={t('web.digital_payment_record_details')} close={() => setChosen(null)}>
+          <dl className="ld-info">
+            <InfoLine label="web.digital_payment_state">
+              <Badge dot tone={paymentTone(chosen.state)}>
+                {t(PAYMENT_STATE_LABELS[chosen.state])}
+              </Badge>
+            </InfoLine>
+            <InfoLine label="web.digital_payment_provider">{paymentMethod(chosen)}</InfoLine>
+            <InfoLine label="web.digital_payment_amount">
+              <b>{formatMoneyText(chosen.amount)}</b>
+            </InfoLine>
+            <InfoLine label="web.digital_payment_recorded_at">
+              <bdi dir="ltr">{formatTimestamp(chosen.createdAt)}</bdi>
+            </InfoLine>
+            <InfoLine label={'web.digital_payment_order'}>
+              {mayViewOrders && <OrderLink id={chosen.orderId} />}
+              <CopyIdButton id={chosen.orderId} />
+            </InfoLine>
+            <InfoLine label="web.digital_payment_id">
+              <CopyIdButton id={chosen.id} />
+            </InfoLine>
+          </dl>
+        </Sheet>
+      )}
+    </>
   );
 }
 
-export function DigitalReceiptRecordsPage({ denied }: { readonly denied: boolean }) {
+const receiptKindIcons = { PHOTO: 'eye', DOCUMENT: 'content' } as const satisfies Record<
+  ReceiptRow['kind'],
+  IconName
+>;
+
+/** Receipt METADATA: the endpoint returns no image and no amount, so neither is suggested. */
+export function DigitalReceiptRecordsPage({
+  denied,
+  mayViewPayments,
+}: {
+  readonly denied: boolean;
+  readonly mayViewPayments: boolean;
+}) {
   return (
     <DigitalFinancialPage
       title="web.digital_receipts"
       empty={t('web.digital_receipt_empty')}
       denied={denied}
       load={fetchDigitalReceipts}
+      {...(mayViewPayments ? { sibling: paymentsLink } : {})}
       columns={[
-        'web.digital_payment_receipt_id',
-        'web.digital_payment_id',
         'web.digital_payment_receipt_kind',
+        'web.digital_payment_id',
         'web.digital_payment_recorded_at',
       ]}
       cells={(row) => [
-        <CopyIdButton id={row.id} />,
+        <RecordMark
+          icon={receiptKindIcons[row.kind]}
+          kind={row.kind}
+          name={t(PAYMENT_RECEIPT_KIND_LABELS[row.kind])}
+          id={row.id}
+        />,
         <CopyIdButton id={row.paymentId} />,
-        t(PAYMENT_RECEIPT_KIND_LABELS[row.kind]),
-        formatTimestamp(row.createdAt),
+        <bdi dir="ltr">{formatTimestamp(row.createdAt)}</bdi>,
       ]}
     />
+  );
+}
+
+interface Sibling {
+  readonly href: string;
+  readonly label: WebKey;
+  readonly icon: IconName;
+}
+const receiptsLink: Sibling = {
+  href: '/virtual-services/payment-receipts',
+  label: 'web.digital_receipts',
+  icon: 'content',
+};
+const paymentsLink: Sibling = {
+  href: '/virtual-services/payments',
+  label: 'web.digital_payments',
+  icon: 'payments',
+};
+
+function RecordMark({
+  icon,
+  kind,
+  name,
+  id,
+}: {
+  readonly icon: IconName;
+  readonly kind?: ReceiptRow['kind'];
+  readonly name: string;
+  readonly id: string;
+}) {
+  return (
+    <span className="ld-main">
+      <span className={kind === undefined ? 'ld-ico' : `ld-ico ${kind}`} aria-hidden="true">
+        <Icon name={icon} size={18} />
+      </span>
+      <b>{name}</b>
+      <CopyIdButton id={id} />
+    </span>
+  );
+}
+
+function InfoLine({ label, children }: { readonly label: WebKey; readonly children: ReactNode }) {
+  return (
+    <div>
+      <dt>{t(label)}</dt>
+      <dd>{children}</dd>
+    </div>
+  );
+}
+
+function OrderLink({ id }: { readonly id: string }) {
+  return (
+    <a href={`/virtual-services/orders/${encodeURIComponent(id)}`} onClick={useLinkHandler()}>
+      {t('web.digital_payment_open_order')}
+    </a>
   );
 }
 
@@ -536,9 +763,11 @@ function DigitalFinancialPage<Row extends { readonly id: string }>({
   empty,
   denied,
   load,
+  sibling,
   columns,
   cells,
 }: {
+  readonly sibling?: Sibling;
   readonly title: WebKey;
   readonly empty: string;
   readonly denied: boolean;
@@ -554,9 +783,22 @@ function DigitalFinancialPage<Row extends { readonly id: string }>({
     enabled: !denied,
   });
   const next = result.data?.nextCursor ?? null;
+  const follow = useLinkHandler();
   return (
     <>
-      <PageHead title={t(title)} />
+      <PageHead
+        title={t(title)}
+        {...(sibling === undefined
+          ? {}
+          : {
+              actions: (
+                <a className="btn" href={sibling.href} onClick={follow}>
+                  <Icon name={sibling.icon} size={15} />
+                  {t(sibling.label)}
+                </a>
+              ),
+            })}
+      />
       <StateSwitch
         query={result}
         denied={denied}
@@ -564,16 +806,18 @@ function DigitalFinancialPage<Row extends { readonly id: string }>({
         empty={<Empty title={empty} />}
       >
         {result.data !== undefined && (
-          <DataTable<Row>
-            caption={t(title)}
-            rows={result.data.items}
-            rowKey={(row) => row.id}
-            columns={columns.map((column, index) => ({
-              key: column,
-              header: t(column),
-              render: (row) => cells(row)[index],
-            }))}
-          />
+          <Card className="dg-card ld-card" tight>
+            <DataTable<Row>
+              caption={t(title)}
+              rows={result.data.items}
+              rowKey={(row) => row.id}
+              columns={columns.map((column, index) => ({
+                key: column,
+                header: t(column),
+                render: (row) => cells(row)[index],
+              }))}
+            />
+          </Card>
         )}
       </StateSwitch>
       {mayRequest(result, denied) && (history.length > 0 || next !== null) && (

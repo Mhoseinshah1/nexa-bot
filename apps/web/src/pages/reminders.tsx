@@ -134,6 +134,13 @@ export function RemindersPage({
   const unsavedIn = (keys: readonly string[]) => keys.some((key) => dirty.has(key));
 
   /** Which section's sheet is open, and whether it is the settings or the messages. */
+  const summaries = {
+    expiry: t('web.reminders_expiry_note'),
+    usage: t('web.reminders_usage_note'),
+    wallet: t('web.reminders_wallet_note'),
+    pending: t('web.reminders_pending_note'),
+    quiet: t('web.reminders_quiet_note'),
+  };
   const [sheet, setSheet] = useState<{ id: ReminderSection; part: 'config' | 'texts' } | null>(
     null,
   );
@@ -382,9 +389,7 @@ export function RemindersPage({
           </>
         }
       />
-      <Disclosure size="sm" summary={t('web.reminders_about_fold')}>
-        <p className="muted small">{t('web.reminders_intro')}</p>
-      </Disclosure>
+
       <StateSwitch query={settings} denied={denied} isEmpty={false}>
         {ready && (
           <DirtyScope report={report}>
@@ -413,7 +418,7 @@ export function RemindersPage({
                               </Badge>
                             )}
                           </h2>
-                          <p className="muted small">{section.hint}</p>
+                          <p className="muted small">{summaries[section.id]}</p>
                         </div>
                         {/*
                          * The family's main switch sits in the header, opposite the title,

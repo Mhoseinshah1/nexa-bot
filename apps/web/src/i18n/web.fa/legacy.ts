@@ -26,8 +26,6 @@ export const WEB_FA_LEGACY = {
   'web.page_next': 'بعدی',
   'web.page_of': 'صفحهٔ',
   /* Keyset pagers over a time-ordered list name the direction in time (demo parity X2). */
-  'web.page_newer': 'تازه‌تر',
-  'web.page_older': 'قدیمی‌تر',
   /* The counted pager: «1–10 از 21 · صفحهٔ 1 از 3». Only over a total the server sent. */
   'web.page_range_of': 'از',
   'web.page_previous_aria': 'صفحهٔ قبل',

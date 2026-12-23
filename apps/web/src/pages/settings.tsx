@@ -1,3 +1,4 @@
+import { SettingsFind } from '../workspace';
 import {
   createContext,
   useContext,
@@ -150,13 +151,26 @@ export function SettingsPage({ mayEdit, denied }: { mayEdit: boolean; denied: bo
   return (
     <>
       <PageHead title={t('web.settings_title')} />
-      <Disclosure size="sm" summary={t('web.settings_about_fold')}>
-        <p className="muted small">{t('web.settings_intro')}</p>
-      </Disclosure>
 
       <StateSwitch query={settings} denied={denied} isEmpty={rows.length === 0}>
         <DirtyScope report={report}>
           <BarContext.Provider value={bar.current}>
+            <SettingsFind
+              choose={setCategory}
+              items={sections.flatMap((s) =>
+                s.members.map((m, index) => {
+                  const pr = settingPresentation(m.key);
+                  return {
+                    title: pr ? t(pr.title) : m.key,
+                    cat: t(s.title),
+                    key: m.key,
+                    desc: pr ? t(pr.description) : '',
+                    index,
+                    group: s.group,
+                  };
+                }),
+              )}
+            />
             <div className="settings-categories">
               <Tabs
                 boxed

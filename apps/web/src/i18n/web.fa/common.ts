@@ -147,9 +147,6 @@ export const WEB_FA_COMMON = {
 
   // --- Dashboard -----------------------------------------------------------
   'web.dashboard_title': 'نمای کلی',
-  'web.dashboard_intro':
-    'نمای اجرایی و عملیاتی فروشگاه از داده‌های واقعی — به‌روزرسانی خودکار هر 60 ثانیه.',
-  'web.dashboard_about_fold': 'دربارهٔ این صفحه',
   'web.dashboard_updated_at': 'آخرین به‌روزرسانی:',
   'web.dashboard_business': 'فروش و مشتریان',
   'web.dashboard_operations': 'وضعیت عملیاتی',
@@ -444,4 +441,7 @@ export const WEB_FA_COMMON = {
   'web.pc_lacks': 'ندارد',
   // ---- «میزبانی‌ها» (phase 6A, D1): the installation owner's creator panel ----
   'web.nav_hosting': 'میزبانی‌ها',
+  'web.dash_attn_explain': 'توضیح صف رسیدگی',
+  'web.dash_attn_only_urgent': 'فقط موارد فوری',
+  'web.dash_attn_show_rest': 'نمایش {n} دستهٔ دیگر',
 } as const;

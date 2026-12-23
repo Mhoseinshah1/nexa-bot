@@ -29,7 +29,6 @@ import {
   Card,
   CursorPager,
   DataTable,
-  Disclosure,
   Empty,
   LIST_PAGE_SIZE,
   Ltr,
@@ -522,6 +521,8 @@ export function UsersPage({
           }
         >
           <DataTable
+            displayOptions
+            pageSelection={selection}
             caption={t('web.users_title')}
             columns={columns}
             rows={rows}
@@ -546,14 +547,6 @@ export function UsersPage({
           row with the import's time (the last one moves at their first bot activity). "Contact" read as a phone call or a support request; this says which
           events count.
         */}
-        <p className="muted small ca-list-note" hidden={toolbarHidden}>
-          {t('web.users_activity_note')}
-        </p>
-        <div className="ca-list-about" hidden={toolbarHidden}>
-          <Disclosure size="sm" summary={t('web.users_about_fold')}>
-            <p className="muted small">{t('web.users_intro')}</p>
-          </Disclosure>
-        </div>
 
         {/* A sibling of `StateSwitch`, so it must not claim rows the error card
             replaced — see the panels pager for the defect this shape fixes. */}

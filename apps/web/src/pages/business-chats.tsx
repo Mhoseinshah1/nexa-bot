@@ -52,7 +52,6 @@ import {
   ConfirmDialog,
   DataTable,
   DetailHead,
-  Disclosure,
   Empty,
   ErrorState,
   Field,
@@ -612,9 +611,6 @@ export function BusinessChatsPage({
             </button>
           </div>
         </StateSwitch>
-        <Disclosure size="sm" summary={t('web.bchats_about_fold')}>
-          <p className="muted small">{t('web.bchats_intro')}</p>
-        </Disclosure>
       </Card>
 
       {!denied && <BusinessConnectionsCard />}

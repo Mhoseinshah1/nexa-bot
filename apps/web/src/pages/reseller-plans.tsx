@@ -1,3 +1,5 @@
+import { formatNumber } from '../format';
+import { PanelCount, ProductsLabel } from './reseller-parts';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -55,6 +57,7 @@ import {
   Banner,
   Card,
   DataTable,
+  Disclosure,
   Empty,
   Field,
   KV,
@@ -292,25 +295,33 @@ export function ResellerPlansPage({
     },
     {
       key: 'products',
-      header: t('web.reseller_plans_products'),
-      render: (row) => (
-        <span className="small">{grantsInWords(row.grants, kindsOf('CATALOGUE'), names)}</span>
-      ),
+      header: t('web.word_products'),
+      render: (row) => <ProductsLabel tier={row} open={() => setGrantsId(row.id)} />,
     },
     {
       key: 'panels',
-      header: t('web.reseller_grant_kind_panel'),
-      render: (row) => <span className="small">{grantsInWords(row.grants, ['PANEL'], names)}</span>,
+      header: t('web.word_panels'),
+      render: (row) => (
+        <PanelCount tier={row} allowed={mayViewPanels} open={() => setGrantsId(row.id)} />
+      ),
     },
     {
       key: 'pricing',
       header: t('web.reseller_pricing'),
-      render: (row) => (
-        <PricingText
-          label={TIER_PRICING_LABELS[row.pricingMode]}
-          percent={row.discountPercentage}
-        />
-      ),
+      render: (row) =>
+        row.discountPercentage !== null ? (
+          <span>
+            {t('web.reseller_discount_percent').replace(
+              '{n}',
+              formatNumber(row.discountPercentage),
+            )}
+          </span>
+        ) : (
+          <PricingText
+            label={TIER_PRICING_LABELS[row.pricingMode]}
+            percent={row.discountPercentage}
+          />
+        ),
     },
     {
       key: 'minimum',
@@ -327,7 +338,7 @@ export function ResellerPlansPage({
       header: t('web.reseller_tier_progression_rank'),
       render: (row) =>
         row.progressionRank == null ? (
-          <span className="muted">{t('web.reseller_tier_progression_off')}</span>
+          <span className="muted">{t('web.reseller_tier_fixed')}</span>
         ) : (
           <Num value={row.progressionRank} />
         ),
@@ -339,7 +350,7 @@ export function ResellerPlansPage({
       render: (row) => (
         <RowActions>
           <Button size="sm" variant="ghost" icon="products" onClick={() => setGrantsId(row.id)}>
-            {t('web.reseller_plans_edit_products')}
+            {t('web.reseller_grants')}
           </Button>
           {mayEdit && (
             <Button size="sm" variant="ghost" icon="target" onClick={() => setMinimumId(row.id)}>
@@ -354,7 +365,7 @@ export function ResellerPlansPage({
   return (
     <>
       <PageHead
-        title={t('web.reseller_plans_title')}
+        title={t('web.reseller_plans_and_minimum')}
         actions={
           <>
             <ListFreshness query={tiers} hidden={denied} />
@@ -370,32 +381,7 @@ export function ResellerPlansPage({
         }
       />
 
-      {/* Demo parity: how the monthly minimum is counted is a section with a heading, not a collapsed fold. */}
-      <Card title={t('web.reseller_minimum_rules_title')}>
-        <p className="muted small">{t('web.reseller_plans_intro')}</p>
-        <ul className="cb-notes">
-          <li>{t('web.reseller_minimum_rule_counts')}</li>
-          <li>{t('web.reseller_minimum_rule_period')}</li>
-          <li>{t('web.reseller_minimum_rule_no_consequence')}</li>
-          <li>{t('web.reseller_minimum_rule_progression')}</li>
-          <li>{t('web.reseller_minimum_rule_notices')}</li>
-        </ul>
-        <p>
-          <a href="/features" onClick={onLink}>
-            {t('web.reseller_minimum_features_link')}
-          </a>
-          {t('web.list_separator')}
-          <a href="/settings" onClick={onLink}>
-            {t('web.reseller_minimum_settings_link')}
-          </a>
-          {t('web.list_separator')}
-          <a href="/resellers" onClick={onLink}>
-            {t('web.reseller_tiers_resellers_link')}
-          </a>
-        </p>
-      </Card>
-
-      <Card title={t('web.reseller_plans_tiers_title')} hint={t('web.reseller_plans_tiers_hint')}>
+      <Card className="rgoal-plans">
         <StateSwitch
           query={tiers}
           denied={denied}
@@ -421,7 +407,6 @@ export function ResellerPlansPage({
           />
           {tierPage.pager}
         </StateSwitch>
-        <p className="muted small">{t('web.reseller_plans_pricing_note')}</p>
       </Card>
 
       {/*
@@ -471,6 +456,16 @@ export function ResellerPlansPage({
       </Drawer>
 
       {!denied && <MinimumProgressCard mayViewOrders={mayViewOrders} onOpenPolicy={setPolicyId} />}
+      {/* What a missed minimum does and does not cost a reseller: kept, one press away. */}
+      <Disclosure size="sm" variant="boxed" summary={t('web.reseller_minimum_rules_title')}>
+        <ul className="cb-notes">
+          <li>{t('web.reseller_minimum_rule_counts')}</li>
+          <li>{t('web.reseller_minimum_rule_period')}</li>
+          <li>{t('web.reseller_minimum_rule_no_consequence')}</li>
+          <li>{t('web.reseller_minimum_rule_progression')}</li>
+          <li>{t('web.reseller_minimum_rule_notices')}</li>
+        </ul>
+      </Disclosure>
 
       <Drawer
         open={!denied && policyId !== null}
@@ -929,7 +924,6 @@ export function ResellerPolicyCard({
   return (
     <Card
       title={t('web.reseller_policy_title')}
-      hint={t('web.reseller_policy_hint')}
       {...(onClose === undefined
         ? {}
         : {

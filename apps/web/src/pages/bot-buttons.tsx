@@ -25,7 +25,6 @@ import {
   Badge,
   Banner,
   Card,
-  Disclosure,
   Ltr,
   PageHead,
   StateSwitch,
@@ -180,9 +179,7 @@ export function BotButtonsPage({
   return (
     <DirtyScope report={report}>
       <PageHead title={t('web.bot_buttons_title')} />
-      <Disclosure size="sm" summary={t('web.bot_buttons_about_fold')}>
-        <p className="muted small">{t('web.bot_buttons_intro')}</p>
-      </Disclosure>
+
       <DotTabs
         value={tab}
         onChange={setTab}
@@ -253,16 +250,20 @@ export function BotButtonsPage({
             <Banner tone="info">{t('web.bot_buttons_labels_denied')}</Banner>
           ) : (
             <StateSwitch query={templates}>
-              <div className="bx-pair">
-                <Card
-                  title={t('web.bot_buttons_labels_title')}
-                  hint={t('web.bot_buttons_labels_hint')}
-                >
+              <div className="bx-pair ba-labels">
+                <Card title={t('web.bot_buttons_labels_title')}>
                   <div className="tbl-wrap">
                     <table className="tbl dense bx-rows" data-testid="bot-buttons-labels">
                       <caption className="visually-hidden">
                         {t('web.bot_buttons_labels_title')}
                       </caption>
+                      <thead>
+                        <tr>
+                          <th>{t('web.ib_button_text')}</th>
+                          <th>{t('web.ib_button_key')}</th>
+                          <th>{t('web.status')}</th>
+                        </tr>
+                      </thead>
                       <tbody>
                         {labelRows.map(({ item, button, template }) => (
                           <tr key={button.id} id={`bot-buttons-label-${button.id}`}>
@@ -271,9 +272,12 @@ export function BotButtonsPage({
                                 type="button"
                                 className="bx-rowlink"
                                 aria-haspopup="dialog"
+                                data-key={template.key}
                                 onClick={() => setOpenText(template.key)}
                               >
-                                <span className="menu-preview-key">{labelOf(item.id, item)}</span>
+                                <span className="menu-preview-key" title={template.key}>
+                                  {labelOf(item.id, item)}
+                                </span>
                               </button>
                             </td>
                             <td>
@@ -294,10 +298,7 @@ export function BotButtonsPage({
                     </table>
                   </div>
                 </Card>
-                <Card
-                  title={t('web.bot_buttons_command_texts_title')}
-                  hint={t('web.bot_buttons_command_texts_hint')}
-                >
+                <Card title={t('web.bot_buttons_command_texts_title')}>
                   <div className="tbl-wrap">
                     <table className="tbl dense bx-rows" data-testid="bot-buttons-command-texts">
                       <caption className="visually-hidden">
@@ -319,6 +320,7 @@ export function BotButtonsPage({
                                 className="bx-rowlink"
                                 aria-haspopup="dialog"
                                 aria-label={`/${entry.command}`}
+                                data-key={template.key}
                                 onClick={() => setOpenText(template.key)}
                               >
                                 <Ltr>/{entry.command}</Ltr>
@@ -341,7 +343,7 @@ export function BotButtonsPage({
         <div hidden={tab !== 'commands'}>
           <StateSwitch query={menu} denied={denied} isEmpty={false}>
             {menu.data !== undefined && (
-              <div className="grid-2">
+              <div className="grid-2 ba-menu-sync">
                 <CommandsCard config={menu.data} />
                 <SyncCard bots={menu.data.bots} mayEdit={mayEdit} />
               </div>
@@ -396,7 +398,7 @@ export function BotButtonsPage({
 /** The command menu Telegram is given: the customer scope, as this tenant words it. */
 function CommandsCard({ config }: { config: BotMenuConfigResponse }) {
   return (
-    <Card title={t('web.bot_buttons_commands_title')} hint={t('web.bot_buttons_commands_hint')}>
+    <Card title={t('web.bot_buttons_commands_title')}>
       <div className="tbl-wrap">
         <table className="tbl dense" data-testid="bot-commands">
           <caption className="visually-hidden">{t('web.bot_buttons_commands_title')}</caption>
@@ -418,9 +420,6 @@ function CommandsCard({ config }: { config: BotMenuConfigResponse }) {
           </tbody>
         </table>
       </div>
-      <p className="muted small">
-        {t('web.bot_buttons_commands_hash')} <Ltr>{config.commands.hash}</Ltr>
-      </p>
     </Card>
   );
 }
@@ -435,7 +434,11 @@ function SyncCard({ bots, mayEdit }: { bots: readonly BotCommandSyncView[]; mayE
   const selected = bots.find((bot) => bot.botInstanceId === selectedId) ?? bots[0] ?? null;
   const [checks, setChecks] = useState<readonly BotCommandCheck[] | null>(null);
 
-  const refresh = () => client.invalidateQueries({ queryKey: ['bot-menu'] });
+  const refresh = () =>
+    Promise.all([
+      client.invalidateQueries({ queryKey: ['bot-menu'] }),
+      client.invalidateQueries({ queryKey: ['bots'] }),
+    ]);
   const sync = useMutation({
     mutationFn: (botInstanceId: string) =>
       syncBotMenu({ botInstanceId, idempotencyKey: submission.current({ sync: botInstanceId }) }),
@@ -454,7 +457,7 @@ function SyncCard({ bots, mayEdit }: { bots: readonly BotCommandSyncView[]; mayE
 
   if (selected === null) {
     return (
-      <Card title={t('web.bot_buttons_sync_title')} hint={t('web.bot_buttons_sync_hint')}>
+      <Card title={t('web.bot_buttons_sync_title')}>
         <p className="muted small">{t('web.bot_buttons_no_bots')}</p>
       </Card>
     );
@@ -466,7 +469,6 @@ function SyncCard({ bots, mayEdit }: { bots: readonly BotCommandSyncView[]; mayE
   return (
     <Card
       title={t('web.bot_buttons_sync_title')}
-      hint={t('web.bot_buttons_sync_hint')}
       actions={
         <Badge tone={SYNC_STATE_TONE[selected.state]}>{t(SYNC_STATE_LABEL[selected.state])}</Badge>
       }
@@ -492,14 +494,16 @@ function SyncCard({ bots, mayEdit }: { bots: readonly BotCommandSyncView[]; mayE
         </div>
       )}
       <dl className="kv" data-testid="bot-menu-sync">
-        <dt>{t('web.bot_buttons_sync_bot')}</dt>
-        <dd>
-          <Ltr>@{selected.username}</Ltr>
-        </dd>
+        {bots.length === 1 && (
+          <>
+            <dt>{t('web.bot_buttons_sync_bot')}</dt>
+            <dd>
+              <Ltr>@{selected.username}</Ltr>
+            </dd>
+          </>
+        )}
         <dt>{t('web.bot_buttons_sync_version')}</dt>
-        <dd>
-          {String(selected.desiredVersion)} <Ltr>{selected.desiredHash}</Ltr>
-        </dd>
+        <dd>{String(selected.desiredVersion)}</dd>
         <dt>{t('web.bot_buttons_sync_last_success')}</dt>
         <dd>{selected.lastSyncedAt === null ? never : formatTimestamp(selected.lastSyncedAt)}</dd>
         <dt>{t('web.bot_buttons_sync_last_attempt')}</dt>

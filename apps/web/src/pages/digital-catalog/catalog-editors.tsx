@@ -8,16 +8,18 @@ const emptyCategory = { ...emptyTitles, parentId: null, sortOrder: 0 };
 const emptyProduct = { ...emptyTitles, categoryId: '', sortOrder: 0, mediaFileIds: [] };
 
 export function CategoryEditor({
+  defaultParent = null,
   row,
   categories,
   ...editor
 }: EditorBase & {
+  defaultParent?: string | null;
   row: CategoryRow | null;
   categories: CategoryRow[];
 }) {
   const initial =
     row === null
-      ? emptyCategory
+      ? { ...emptyCategory, parentId: defaultParent }
       : {
           titleFa: row.titleFa,
           titleEn: row.titleEn,
@@ -65,16 +67,18 @@ export function CategoryEditor({
 }
 
 export function ProductEditor({
+  defaultCategory = '',
   row,
   categories,
   ...editor
 }: EditorBase & {
+  defaultCategory?: string;
   row: ProductRow | null;
   categories: CategoryRow[];
 }) {
   const initial =
     row === null
-      ? emptyProduct
+      ? { ...emptyProduct, categoryId: defaultCategory }
       : {
           titleFa: row.titleFa,
           titleEn: row.titleEn,

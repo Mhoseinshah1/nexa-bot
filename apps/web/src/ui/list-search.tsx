@@ -1,3 +1,5 @@
+import { useRoute } from '../router';
+import { Icon } from './icons';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { LIST_SEARCH_MAX_LENGTH, classifyListSearch, type ListSearchKind } from '@nexa/contracts';
 import { t, type WebKey } from '../i18n/web.fa';
@@ -242,6 +244,67 @@ export function ListSearchBox({
     };
   }, []);
 
+  const { path } = useRoute();
+  const labels: Record<string, string> = {
+    '/users': t('web.list_search_users'),
+    '/orders': t('web.list_search_orders'),
+    '/payments': t('web.list_search_payments'),
+    '/services': t('web.list_search_services'),
+  };
+  if (slim && labels[path])
+    return (
+      <form className="lc-input" onSubmit={apply} hidden={hidden} role="search">
+        <button
+          type="submit"
+          className="lc-go"
+          title={hint}
+          aria-label={t('web.list_search_submit')}
+        >
+          <Icon name="search" size={16} />
+        </button>
+        <input
+          id={id}
+          type="search"
+          title={hint}
+          aria-label={t('web.list_search_label')}
+          maxLength={LIST_SEARCH_MAX_LENGTH}
+          value={text}
+          dir="rtl"
+          autoComplete="off"
+          placeholder={labels[path]}
+          onChange={(e) => {
+            setDraft({ applied, text: e.target.value });
+            debounce.edited();
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape' && text) {
+              e.preventDefault();
+              clear();
+            }
+          }}
+          {...debounce.composition}
+        />
+        {term !== null && (
+          <span
+            className="lc-term"
+            data-testid="list-search-kind"
+            title={t(KIND_LABELS[term.kind])}
+          >
+            {t(KIND_LABELS[term.kind])}
+          </span>
+        )}
+        {(text || applied) && (
+          <button
+            type="button"
+            className="lc-query-x"
+            onClick={clear}
+            aria-label={t('web.search_clear')}
+          >
+            <Icon name="x" size={14} />
+          </button>
+        )}
+      </form>
+    );
   const searchField = (
     <>
       <Field compact label={t('web.list_search_label')} htmlFor={id} {...(slim ? {} : { hint })}>

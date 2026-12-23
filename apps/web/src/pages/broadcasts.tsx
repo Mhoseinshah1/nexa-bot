@@ -93,7 +93,6 @@ import {
   CursorPager,
   LIST_PAGE_SIZE,
   DataTable,
-  Disclosure,
   Empty,
   Field,
   KV,
@@ -398,9 +397,6 @@ export function BroadcastsPage({
             </>
           )}
         </StateSwitch>
-        <Disclosure size="sm" summary={t('web.bc_about_fold')}>
-          <p className="muted small">{t('web.bc_page_intro')}</p>
-        </Disclosure>
       </Card>
     </>
   );

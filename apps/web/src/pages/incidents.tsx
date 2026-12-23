@@ -53,7 +53,6 @@ import {
   Card,
   Checkbox,
   CursorPager,
-  Disclosure,
   DataTable,
   Empty,
   Field,
@@ -415,9 +414,7 @@ export function IncidentsPage({
           />
         </Card>
       </StateSwitch>
-      <Disclosure size="sm" summary={t('web.inc_about_fold')}>
-        <p className="muted small">{t('web.inc_subtitle')}</p>
-      </Disclosure>
+
       <Drawer
         open={openId !== null}
         onClose={() => setOpenId(null)}

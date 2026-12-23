@@ -1,3 +1,4 @@
+import { GiftCardDownloads } from './gift-card-downloads';
 import { PageMoreMenu } from '../ui/page-more-menu';
 import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -16,7 +17,6 @@ import {
   disableGiftCardBatch,
   fetchGiftCardBatches,
   fetchGiftCardDisablePreview,
-  giftCardExportUrl,
 } from '../api/client';
 import { t, type WebKey } from '../i18n/web.fa';
 import { errorText } from '../error-text';
@@ -29,7 +29,6 @@ import {
   Card,
   CursorPager,
   DataTable,
-  Disclosure,
   Field,
   Money,
   Num,
@@ -157,12 +156,8 @@ export function GiftCardsPage({
       key: 'actions',
       header: t('web.gift_cards_col_actions'),
       render: (row) => (
-        <div className="btn-group">
-          {mayExport && row.exportAvailableUntil !== null && (
-            <a className="btn sm" href={giftCardExportUrl(row.id)} download>
-              {t('web.gift_cards_download')}
-            </a>
-          )}
+        <div className="btn-group gr-gift-row">
+          {mayExport && <GiftCardDownloads batch={row} />}
           {mayDisable && row.state === 'ACTIVE' && (
             <Button size="sm" variant="danger" onClick={() => setDisabling(row)}>
               {t('web.gift_cards_disable')}
@@ -213,14 +208,10 @@ export function GiftCardsPage({
       {created !== null && (
         <Banner tone="ok" title={t('web.gift_cards_created_title')}>
           <p>{t('web.gift_cards_created_hint')}</p>
-          {mayExport && created.exportAvailableUntil !== null && (
-            <a className="btn primary sm" href={giftCardExportUrl(created.id)} download>
-              {t('web.gift_cards_download')}
-            </a>
-          )}
+          {mayExport && <GiftCardDownloads batch={created} />}
         </Banner>
       )}
-      <Card title={t('web.gift_cards_list_title')}>
+      <Card className="gr-gifts" title={t('web.gift_cards_list_title')}>
         <StateSwitch
           query={list}
           isEmpty={rows.length === 0 && cursors.length === 0}
@@ -242,10 +233,6 @@ export function GiftCardsPage({
             onNext={() => nextCursor !== null && setCursors([...cursors, nextCursor])}
           />
         </StateSwitch>
-        <Disclosure size="sm" summary={t('web.gift_cards_about_fold')}>
-          <p className="muted small">{t('web.gift_cards_intro')}</p>
-          <p className="muted small">{t('web.gift_cards_list_hint')}</p>
-        </Disclosure>
       </Card>
       {creating && currency !== null && (
         <CreateDialog
