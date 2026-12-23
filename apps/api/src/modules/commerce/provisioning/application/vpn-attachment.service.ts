@@ -18,6 +18,7 @@ import {
   type SalesCurrencyCode,
   type TenantContext,
   type UnitOfWork,
+  type VpnAttachRefusal,
 } from '@nexa/contracts';
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 import type { PermissionGuard } from '../../../platform/access/application/permission-guard.js';
@@ -37,6 +38,7 @@ import type { ProductRepository } from '../../catalog/application/ports.js';
 import type { ServiceSecretSource } from './ports.js';
 import type { ServiceRefreshService } from './service-refresh.service.js';
 import type { ServiceReminderService } from './service-reminder.service.js';
+import type { LegacyNameClaim, LegacyNameSource } from '../domain/legacy-name-claim.js';
 import { namespaceKeyFor } from './username-allocator.js';
 
 /**
@@ -82,17 +84,29 @@ export interface VpnAttachmentInsert {
   };
   readonly namespaceKey: string;
   readonly canonical: string;
+  /** The archived invoice the account was sold by, when it came from the old bot. */
+  readonly legacy: LegacyNameSource | null;
   readonly now: Date;
 }
+
+/** `FREE`: nobody has the account. `LEGACY`: this customer's own archived invoice does. */
+export type VpnAttachmentClaim = { readonly kind: 'FREE' } | LegacyNameClaim;
 
 export interface VpnAttachmentStore {
   lockUsername(scope: TenantContext, canonical: string, tx: TransactionScope): Promise<void>;
   activeCustomer(scope: TenantContext, customerId: string, tx: TransactionScope): Promise<boolean>;
-  usernameClaimed(
+  /** Taken after the name's lock and before the panel's. Nothing when no invoice holds it. */
+  lockLegacy(scope: TenantContext, canonical: string, tx: TransactionScope): Promise<void>;
+  claimOn(
     scope: TenantContext,
-    input: { readonly panelId: string; readonly namespaceKey: string; readonly canonical: string },
+    input: {
+      readonly panelId: string;
+      readonly namespaceKey: string;
+      readonly canonical: string;
+      readonly customerId: string;
+    },
     tx: TransactionScope,
-  ): Promise<boolean>;
+  ): Promise<VpnAttachmentClaim>;
   insert(scope: TenantContext, input: VpnAttachmentInsert, tx: TransactionScope): Promise<void>;
 }
 
@@ -158,6 +172,10 @@ function acceptableLink(url: string | null | undefined): string | null {
  * held username, an audit row and a `ServiceAttached` event. No payment, ledger entry,
  * commission, cashback, reward or message exists for it. From then on it is an ordinary
  * service: renewal and extra traffic read its row and its panel, never this order.
+ *
+ * An account the old bot sold is held by the imported archive. It is attached only to the customer
+ * whose invoice it is (`legacyClaim`), and the service then names that invoice as its source, as an
+ * adopted one does: the archive stops holding the name and no later import adopts it again.
  */
 export class VpnAttachmentService {
   constructor(private readonly deps: VpnAttachmentDeps) {}
@@ -247,23 +265,26 @@ export class VpnAttachmentService {
         tx,
       );
       if (!(await this.deps.store.activeCustomer(scope, customer.data, tx))) {
-        return { outcome: 'UNAVAILABLE' };
+        return refused('CUSTOMER_INACTIVE');
       }
-      if (product === null || product.status !== 'ACTIVE') return { outcome: 'UNAVAILABLE' };
+      if (product === null || product.status !== 'ACTIVE') return refused('PRODUCT_INACTIVE');
+      await this.deps.store.lockLegacy(scope, canonical, tx);
       if (!(await this.deps.panels.lockPanel(scope, input.panelId, tx))) {
-        return { outcome: 'UNAVAILABLE' };
+        return refused('PANEL_INACTIVE');
       }
       const view = await this.deps.panels.find(scope, input.panelId, tx);
-      if (view === null) return { outcome: 'UNAVAILABLE' };
+      if (view === null) return refused('PANEL_INACTIVE');
       if (configurationFingerprint(view) !== read.panelRevision) return { outcome: 'CHANGED' };
       const { panel } = view;
-      if (panel.status !== 'ACTIVE') return { outcome: 'UNAVAILABLE' };
+      if (panel.status !== 'ACTIVE') return refused('PANEL_INACTIVE');
       const namespaceKey = namespaceKeyFor(panel.providerType, panel.baseUrl);
-      const name = { panelId: panel.id, namespaceKey, canonical };
-      // One answer for "yours", "another customer's" and "another shop's".
-      if (await this.deps.store.usernameClaimed(scope, name, tx)) {
-        return { outcome: 'UNAVAILABLE' };
-      }
+      const claim = await this.deps.store.claimOn(
+        scope,
+        { panelId: panel.id, namespaceKey, canonical, customerId: customer.data },
+        tx,
+      );
+      if (claim.kind === 'REFUSED') return refused(claim.reason);
+      const legacy = claim.kind === 'LEGACY' ? claim.source : null;
 
       const now = this.deps.clock.now();
       const orderId = this.deps.ids.uuid();
@@ -301,6 +322,7 @@ export class VpnAttachmentService {
           },
           namespaceKey,
           canonical,
+          legacy,
           now,
         },
         tx,
@@ -331,6 +353,15 @@ export class VpnAttachmentService {
             // Whether there is a link, never the link: it is a bearer capability.
             hasLink: subscriptionUrl !== null,
             overCapacity,
+            // Which archived invoice it was matched to, so the link can be read back and checked.
+            legacyInvoice:
+              legacy === null
+                ? null
+                : {
+                    invoiceKey: legacy.invoiceKey,
+                    archiveId: legacy.archiveId,
+                    checksum: legacy.checksum,
+                  },
             reason: input.reason,
           },
           result: 'SUCCESS',
@@ -362,6 +393,10 @@ export class VpnAttachmentService {
       return result;
     });
   }
+}
+
+function refused(reason: VpnAttachRefusal): CustomerVpnAttachResponse {
+  return { outcome: 'UNAVAILABLE', reason };
 }
 
 function sameAsConfirmed(

@@ -22,6 +22,7 @@ import {
   type VpnAttachmentDeps,
 } from '../../apps/api/src/modules/commerce/provisioning/application/vpn-attachment.service';
 import { configurationFingerprint } from '../../apps/api/src/modules/platform/panels/application/probe-core';
+import { seedArchivedInvoice, seedFinishedImport } from '../support/legacy-archive-seed';
 import { AudienceFixtures } from './audience-fixtures';
 import {
   adminActorFor,
@@ -86,24 +87,26 @@ describe('attaching an existing VPN account', () => {
     return id;
   }
 
-  async function newProduct(): Promise<ProductId> {
+  async function newProduct(scope = tenantA, onPanel = panel): Promise<ProductId> {
     const products = new DrizzleProductRepository(ctx.container.database.db);
-    const created = await products.create(tenantA, {
+    const created = await products.create(scope, {
       id: ctx.container.ids.uuid() as ProductId,
       draft: {
         title: 'پلن پنجاه گیگ',
         description: null,
         audience: 'EVERYONE',
         sortOrder: 10,
-        panelId: panel as PanelId,
-        categoryId: SEED_IDS.categoryA as ProductCategoryId,
+        panelId: onPanel as PanelId,
+        categoryId: (scope === tenantA
+          ? SEED_IDS.categoryA
+          : SEED_IDS.categoryB) as ProductCategoryId,
         specification: { durationDays: 30, trafficBytes: 50n * GB, deviceLimit: null },
         price: money(250_000n, 'IRT'),
         display: EMPTY_PRODUCT_DISPLAY,
       },
       now: ctx.container.clock.now(),
     });
-    await products.setStatus(tenantA, created.id, 'INACTIVE', 'ACTIVE', ctx.container.clock.now());
+    await products.setStatus(scope, created.id, 'INACTIVE', 'ACTIVE', ctx.container.clock.now());
     return created.id;
   }
 
@@ -249,6 +252,11 @@ describe('attaching an existing VPN account', () => {
     const alias = await newPanel(tenantA, 'https://10.0.0.9.example.test');
     expect(await attach(body({ panelId: alias, username: 'EXISTING_ALI7' }))).toEqual({
       outcome: 'UNAVAILABLE',
+      reason: 'NAME_HELD',
+    });
+    expect(await attach(body({ username: 'EXISTING_ALI7' }))).toEqual({
+      outcome: 'UNAVAILABLE',
+      reason: 'ALREADY_ATTACHED',
     });
     const theirs = await newPanel(tenantB, 'https://rp-b.example.test');
     const stranger = adminActorFor(
@@ -256,8 +264,13 @@ describe('attaching an existing VPN account', () => {
     );
     const fxB = new AudienceFixtures(ctx, tenantB.tenantId as string);
     const customerB = await fxB.customer({ telegramUserId: `52000${next()}` });
-    expect(await attach(body({ panelId: theirs }), customerB, tenantB, stranger)).toEqual({
+    const productB = await newProduct(tenantB, theirs);
+    expect(
+      await attach(body({ panelId: theirs, productId: productB }), customerB, tenantB, stranger),
+    ).toEqual({
       outcome: 'UNAVAILABLE',
+      // Another shop has it, and this one is told no more than that it is held.
+      reason: 'NAME_HELD',
     });
     expect((await written()).services).toBe(1);
   });
@@ -268,9 +281,13 @@ describe('attaching an existing VPN account', () => {
       telegramUserId: `52000${next()}`,
     });
     expect(await attach(body({ panelId: theirs }))).toEqual({ outcome: 'UNAVAILABLE' });
-    expect(await attach(body(), stranger)).toEqual({ outcome: 'UNAVAILABLE' });
+    expect(await attach(body(), stranger)).toEqual({
+      outcome: 'UNAVAILABLE',
+      reason: 'CUSTOMER_INACTIVE',
+    });
     expect(await attach(body({ productId: ctx.container.ids.uuid() }))).toEqual({
       outcome: 'UNAVAILABLE',
+      reason: 'PRODUCT_INACTIVE',
     });
     expect(await written()).toEqual(nothing);
   });
@@ -474,5 +491,213 @@ describe('attaching an existing VPN account', () => {
     expect(order.origin).toBe('STANDARD');
     // The attachment itself is in no list of sales.
     expect(SALE_ORDER_ORIGINS).toEqual(['STANDARD']);
+  });
+
+  /*
+   * Production acceptance of v1.11.0: an account sold by the old bot was found on the panel and
+   * refused, because the imported archive holds its name (`nexa_legacy_name_held_anywhere`).
+   */
+  describe('an account the old bot sold', () => {
+    const OWNER_ID = '7000000301';
+    const db = () => ctx.container.database.db;
+    let rightful: UserId;
+    let importer: string;
+    const archived = (
+      over: Partial<Parameters<typeof seedArchivedInvoice>[2]> = {},
+      scope = tenantA,
+    ) =>
+      seedArchivedInvoice(db(), scope.tenantId as string, {
+        key: 'ab12cd34',
+        username: 'Existing_Ali7',
+        owner: OWNER_ID,
+        ...over,
+      });
+    const held = async () =>
+      (
+        await rows<{ held: boolean }>(
+          sql`SELECT nexa_legacy_name_held_anywhere('existing_ali7') AS held`,
+        )
+      )[0]?.held;
+    const refused = (reason: string) => ({ outcome: 'UNAVAILABLE', reason });
+
+    beforeEach(async () => {
+      importer = (
+        await createAdmin(ctx.container, tenantA, { username: 'importer-a', roleKeys: ['owner'] })
+      ).id;
+      await seedFinishedImport(db(), tenantA.tenantId as string, importer, { rp1: panel });
+      rightful = (await fx.customer({ telegramUserId: OWNER_ID })) as UserId;
+    });
+
+    it('is attached to its rightful customer, as it is on the panel, and linked to its invoice', async () => {
+      await archived();
+      expect(await held()).toBe(true);
+      const result = await attach(body(), rightful);
+      expect(result).toMatchObject({ outcome: 'ATTACHED', state: 'ACTIVE' });
+      const [row] = await rows<Record<string, unknown>>(sql`
+        SELECT s.provider_username, s.subscription_url, s.traffic_limit_bytes, s.traffic_used_bytes,
+               s.product_id, s.source, s.source_ref, o.origin, o.source AS order_source,
+               o.total_amount
+          FROM services s JOIN orders o ON o.id = s.order_id`);
+      expect(row).toMatchObject({
+        provider_username: 'Existing_Ali7',
+        subscription_url: LINK,
+        traffic_limit_bytes: 80n * GB,
+        traffic_used_bytes: 41n * GB,
+        product_id: product,
+        source: 'MIRZA',
+        source_ref: 'invoice:ab12cd34',
+        origin: 'SERVICE_ATTACHMENT',
+        order_source: 'NEXA',
+        total_amount: 0n,
+      });
+      for (const table of [
+        'payments',
+        'wallet_entries',
+        'provisioning_operations',
+        'order_cashback',
+        'order_referral_commissions',
+        'customer_notifications',
+      ]) {
+        expect(await count(table), table).toBe(0);
+      }
+      const [audit] = await rows<{ after: Record<string, unknown> }>(
+        sql`SELECT after FROM audit_logs WHERE action = 'service.attach' AND result = 'SUCCESS'`,
+      );
+      expect(audit?.after['legacyInvoice']).toMatchObject({ invoiceKey: 'ab12cd34' });
+      // The archive lets go of the name because a live service now carries its invoice.
+      expect(await held()).toBe(false);
+      expect(await attach(body(), rightful)).toEqual(refused('ALREADY_ATTACHED'));
+    });
+
+    it('is refused for anybody but the owner the archive names', async () => {
+      await archived();
+      expect(await attach()).toEqual(refused('LEGACY_OTHER_OWNER'));
+      expect(await written()).toEqual(nothing);
+      expect(await held()).toBe(true);
+    });
+
+    it('is refused while another customer’s live invoice claims the same name', async () => {
+      await archived();
+      await archived({ key: 'ef56ab78', owner: '7000000302', username: 'EXISTING_ali7' });
+      expect(await attach(body(), rightful)).toEqual(refused('LEGACY_AMBIGUOUS'));
+      expect(await written()).toEqual(nothing);
+    });
+
+    it('reads the newest revision of the invoice, and follows a change of owner', async () => {
+      await archived({ owner: '7000000302' });
+      await archived({ revision: 2 });
+      expect(await attach(body(), rightful)).toMatchObject({ outcome: 'ATTACHED' });
+    });
+
+    it('is refused on a panel the import mapped to another one', async () => {
+      const elsewhere = await newPanel(tenantA, 'https://rp-other.example.test');
+      await archived();
+      expect(await attach(body({ panelId: elsewhere }), rightful)).toEqual(
+        refused('LEGACY_OTHER_PANEL'),
+      );
+      expect(await written()).toEqual(nothing);
+    });
+
+    it('is refused when another shop’s archive holds the name too, without saying so', async () => {
+      await archived();
+      const adminB = await createAdmin(ctx.container, tenantB, {
+        username: 'importer-b',
+        roleKeys: ['owner'],
+      });
+      await seedFinishedImport(db(), tenantB.tenantId as string, adminB.id);
+      await archived({}, tenantB);
+      expect(await attach(body(), rightful)).toEqual(refused('NAME_HELD'));
+      expect(await written()).toEqual(nothing);
+    });
+
+    it('is refused where this shop already has an ended service of that name', async () => {
+      await archived();
+      const ended = await fx.service({ customerId: rightful, panelId: panel, productId: product });
+      await db().execute(
+        sql`UPDATE services SET provider_username = 'existing_ali7', state = 'TERMINATED',
+                   terminated_at = now() WHERE id = ${ended}`,
+      );
+      expect(await attach(body(), rightful)).toEqual(refused('SERVICE_ENDED'));
+    });
+
+    it('is attached once however many operators confirm it at once', async () => {
+      await archived();
+      const results = await Promise.all([
+        attach(body(), rightful),
+        attach(body(), rightful),
+        attach(body(), customer),
+      ]);
+      expect(results.filter(({ outcome }) => outcome === 'ATTACHED')).toHaveLength(1);
+      expect(await written()).toEqual({ orders: 1, services: 1, holds: 1 });
+    });
+
+    it('still writes nothing when the panel changed since the preview', async () => {
+      await archived();
+      answer = {
+        ...(answer as Extract<ExistingPanelAccountRead, { outcome: 'FOUND' }>),
+        status: 'DISABLED',
+      };
+      expect(await attach(body(), rightful)).toEqual({ outcome: 'CHANGED' });
+      expect(await written()).toEqual(nothing);
+    });
+
+    describe('with a row in the review queue', () => {
+      const candidate = async (state: 'OPEN' | 'KEPT_AS_HISTORY') => {
+        const run = ctx.container.ids.uuid();
+        const hash = 'a'.repeat(64);
+        await db().execute(sql`
+          INSERT INTO legacy_import_runs (id, tenant_id, mode, status, source_fingerprint,
+            started_at, last_progress_at, finished_at)
+          VALUES (${run}, ${tenantA.tenantId}, 'APPLY', 'COMPLETED', ${hash}, now(), now(), now())`);
+        await db().execute(sql`
+          INSERT INTO legacy_import_map (tenant_id, legacy_table, legacy_id, run_id, checksum,
+            status, reason_code, review_state, created_at, updated_at)
+          VALUES (${tenantA.tenantId}, 'invoice', 'ab12cd34', ${run}, ${hash}, 'MANUAL_REVIEW',
+            'PROVIDER_MISSING', 'OPEN', now(), now())`);
+        const decided = state === 'OPEN' ? null : importer;
+        await db().execute(sql`
+          INSERT INTO legacy_service_candidates (id, tenant_id, invoice_key, run_id,
+            source_fingerprint, synthetic, invoice_checksum, outcome, blocker, evidence,
+            evidence_hash, panel_code, archive_id, review_state, first_decided_at, updated_at,
+            decided_by_admin_id, decided_at, decision_reason)
+          SELECT ${ctx.container.ids.uuid()}, tenant_id, invoice_key, ${run}, ${hash}, true, ${hash},
+                 'PROVIDER_MISSING', NULL, jsonb_build_object('mappedPanelId', ${panel}::text),
+                 ${hash}, 'rp1', id, ${state}, now(), now(), ${decided}::uuid,
+                 CASE WHEN ${decided}::uuid IS NULL THEN NULL ELSE now() END,
+                 CASE WHEN ${decided}::uuid IS NULL THEN NULL ELSE 'synthetic' END
+            FROM legacy_invoice_archive WHERE invoice_key = 'ab12cd34'`);
+      };
+
+      it('answers it, so the same account is never offered for adoption again', async () => {
+        await archived();
+        await candidate('OPEN');
+        const result = await attach(body(), rightful);
+        expect(result.outcome).toBe('ATTACHED');
+        expect(
+          await rows(sql`SELECT outcome, review_state, service_id FROM legacy_service_candidates`),
+        ).toEqual([
+          {
+            outcome: 'ALREADY_ADOPTED',
+            review_state: 'ADOPTED',
+            service_id: (result as { serviceId: string }).serviceId,
+          },
+        ]);
+        expect(
+          await rows(sql`SELECT status, entity_type, entity_id FROM legacy_import_map`),
+        ).toEqual([
+          {
+            status: 'IMPORTED',
+            entity_type: 'SERVICE',
+            entity_id: (result as { serviceId: string }).serviceId,
+          },
+        ]);
+      });
+
+      it('respects a person’s decision to keep it as history', async () => {
+        await archived();
+        await candidate('KEPT_AS_HISTORY');
+        expect(await attach(body(), rightful)).toEqual(refused('LEGACY_REVIEW'));
+      });
+    });
   });
 });
