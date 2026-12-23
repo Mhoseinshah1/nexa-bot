@@ -2595,6 +2595,12 @@ export const productListQuerySchema = z.object({
   source: recordSourceSchema.optional(),
   /** The current products or the import's historical archive (`PRODUCT_LIST_VIEWS`); absent is both. */
   view: z.enum(PRODUCT_LIST_VIEWS).optional(),
+  /**
+   * `true`: only what a customer or a reseller could be sold today — ACTIVE, priced in the
+   * currency the shop sells in, filed under an ACTIVE category and on a panel that is ACTIVE and
+   * not archived. For a selector that configures future sales; a history reads by id instead.
+   */
+  sellable: z.literal('true').optional(),
   status: z.enum(PRODUCT_STATUSES).optional(),
   audience: z.enum(PRODUCT_AUDIENCES).optional(),
   title: z.string().max(PRODUCT_TITLE_MAX_LENGTH).optional(),
@@ -2632,6 +2638,16 @@ export const productStatusRequestSchema = z.object({
 });
 export type ProductStatusRequest = z.infer<typeof productStatusRequestSchema>;
 
+/**
+ * Deleting a product, a package or a custom rate, which take the body above.
+ *
+ * Deleted for good as far as anybody administering the shop is concerned: it leaves every list and
+ * selector and is never sold again. The row stays, because orders, services, costs and audit
+ * records name it.
+ */
+export const catalogItemDeletedResponseSchema = z.object({ deleted: z.literal(true) });
+export type CatalogItemDeletedResponse = z.infer<typeof catalogItemDeletedResponseSchema>;
+
 export const PRODUCT_ROUTES = {
   list: '/products',
   create: '/products',
@@ -2639,6 +2655,7 @@ export const PRODUCT_ROUTES = {
   update: (id: string) => `/products/${encodeURIComponent(id)}`,
   activate: (id: string) => `/products/${encodeURIComponent(id)}/activate`,
   deactivate: (id: string) => `/products/${encodeURIComponent(id)}/deactivate`,
+  remove: (id: string) => `/products/${encodeURIComponent(id)}`,
   /** «ارسال توضیح از تلگرام»: open a capture request / read one. */
   descriptionCaptures: (id: string) => `/products/${encodeURIComponent(id)}/description-captures`,
   descriptionCapture: (id: string, captureId: string) =>
@@ -2966,6 +2983,7 @@ export const SERVICE_ADDON_ROUTES = {
   update: (id: string) => `/service-addons/${encodeURIComponent(id)}`,
   activate: (id: string) => `/service-addons/${encodeURIComponent(id)}/activate`,
   deactivate: (id: string) => `/service-addons/${encodeURIComponent(id)}/deactivate`,
+  remove: (id: string) => `/service-addons/${encodeURIComponent(id)}`,
 } as const;
 
 // --- Discounts and cashback (WP8) -------------------------------------------

@@ -13,6 +13,7 @@ import { BYTES_PER_GB } from './traffic-input.js';
 export const ADDON_RATE_ROUTES = {
   list: '/service-addon-rates',
   save: '/service-addon-rates',
+  remove: (id: string) => `/service-addon-rates/${encodeURIComponent(id)}`,
 } as const;
 
 export const ADDON_RATE_KINDS = ['TRAFFIC', 'TIME'] as const;
