@@ -624,6 +624,16 @@
 .card-body > .filter-row + * {
   margin-top: 0;
 }
+/* A tight card has no padding for those to reach past. */
+.card-body.tight > :is(.tbl-wrap, .toolbar, .filter-row, .pager) {
+  margin-inline: 0;
+}
+.card-body.tight > :is(.tbl-wrap, .toolbar, .filter-row, .pager):first-child {
+  margin-top: 0;
+}
+.card-body.tight > :is(.tbl-wrap, .toolbar, .filter-row, .pager):last-child {
+  margin-bottom: 0;
+}
 .card-body > .toolbar + :not(.tbl-wrap, .filter-row),
 .card-body > .filter-row + :not(.tbl-wrap),
 .card-body > .tbl-wrap + :not(.pager) {
