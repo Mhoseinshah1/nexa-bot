@@ -497,27 +497,6 @@ export const TEMPLATES = [
     ],
   },
   {
-    key: 'bot.wheel.test_menu',
-    description: 'Lucky wheel test menu.',
-    format: 'PLAIN_TEXT',
-    placeholders: [
-      {
-        token: 'status',
-        type: 'STRING',
-        description: 'Wheel display value.',
-        required: true,
-        repeatable: false,
-      },
-      {
-        token: 'preview',
-        type: 'STRING',
-        description: 'The odds, when they are shown on the wheel page itself.',
-        required: false,
-        repeatable: false,
-      },
-    ],
-  },
-  {
     key: 'bot.wheel.odds',
     description: 'Lucky wheel odds.',
     format: 'PLAIN_TEXT',
@@ -629,12 +608,6 @@ export const TEMPLATES = [
     placeholders: [],
   },
   {
-    key: 'bot.wheel.history_button',
-    description: 'Lucky wheel history button.',
-    format: 'PLAIN_TEXT',
-    placeholders: [],
-  },
-  {
     key: 'bot.wheel.back_button',
     description: 'Lucky wheel back button.',
     format: 'PLAIN_TEXT',
@@ -653,77 +626,8 @@ export const TEMPLATES = [
     placeholders: [],
   },
   {
-    key: 'bot.wheel.history',
-    description: 'Lucky wheel history.',
-    format: 'PLAIN_TEXT',
-    placeholders: [
-      {
-        token: 'rows',
-        type: 'STRING',
-        description: 'One line per won reward: its title, state and time.',
-        required: false,
-        repeatable: false,
-      },
-    ],
-  },
-  {
-    key: 'bot.wheel.test_history',
-    description: 'Lucky wheel test history.',
-    format: 'PLAIN_TEXT',
-    placeholders: [
-      {
-        token: 'rows',
-        type: 'STRING',
-        description: 'One line per won test reward: its title, state and time.',
-        required: false,
-        repeatable: false,
-      },
-    ],
-  },
-  {
-    key: 'bot.wheel.empty_history',
-    description: 'Lucky wheel empty history.',
-    format: 'PLAIN_TEXT',
-    placeholders: [],
-  },
-  {
     key: 'bot.wheel.result',
     description: 'Lucky wheel result.',
-    format: 'PLAIN_TEXT',
-    placeholders: [
-      {
-        token: 'title',
-        type: 'STRING',
-        description: 'Wheel display value.',
-        required: true,
-        repeatable: false,
-      },
-      {
-        token: 'details',
-        type: 'STRING',
-        description: 'Wheel display value.',
-        required: false,
-        repeatable: false,
-      },
-      {
-        token: 'status',
-        type: 'STRING',
-        description: 'Wheel display value.',
-        required: true,
-        repeatable: false,
-      },
-      {
-        token: 'at',
-        type: 'DATETIME',
-        description: 'When the spin was recorded; absent on the result of a spin just made.',
-        required: false,
-        repeatable: false,
-      },
-    ],
-  },
-  {
-    key: 'bot.wheel.test_result',
-    description: 'Lucky wheel test result.',
     format: 'PLAIN_TEXT',
     placeholders: [
       {
@@ -805,6 +709,58 @@ export const TEMPLATES = [
     ],
   },
   {
+    key: 'bot.wheel.claim',
+    description: 'A reward that goes to a service was won; the customer picks which.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'reward',
+        type: 'STRING',
+        description: 'The amount that was won.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.wheel.choose_button',
+    description: 'Opens the list of the services the reward can go to.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.wheel.leave_warning',
+    description: 'Said before an unclaimed reward is given up by returning to the wheel.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'reward',
+        type: 'STRING',
+        description: 'The amount that was won.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.wheel.forfeit_button',
+    description: 'Gives the unclaimed reward up and returns to the wheel.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.wheel.forfeited',
+    description: 'This reward was given up before it was claimed.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.wheel.test_mode',
+    description: 'A separate message to an administrator who starts a simulated run of the wheel.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
     key: 'bot.wheel.no_service',
     description: 'Lucky wheel no service.',
     format: 'PLAIN_TEXT',
@@ -821,20 +777,6 @@ export const TEMPLATES = [
     description: 'Lucky wheel ineligible.',
     format: 'PLAIN_TEXT',
     placeholders: [],
-  },
-  {
-    key: 'bot.wheel.test_service',
-    description: 'Lucky wheel test service.',
-    format: 'PLAIN_TEXT',
-    placeholders: [
-      {
-        token: 'number',
-        type: 'NUMBER',
-        description: 'Which of the synthetic services this is.',
-        required: false,
-        repeatable: false,
-      },
-    ],
   },
   {
     key: 'bot.wheel.plan_details',
@@ -864,26 +806,8 @@ export const TEMPLATES = [
     placeholders: [],
   },
   {
-    key: 'bot.wheel.test_spinning',
-    description: 'What the test wheel message says while it spins.',
-    format: 'PLAIN_TEXT',
-    placeholders: [],
-  },
-  {
     key: 'bot.wheel.show_result_button',
     description: 'Shows the recorded result of a spin at once.',
-    format: 'PLAIN_TEXT',
-    placeholders: [],
-  },
-  {
-    key: 'bot.wheel.spins_button',
-    description: 'Opens every past spin, rewards or not.',
-    format: 'PLAIN_TEXT',
-    placeholders: [],
-  },
-  {
-    key: 'bot.wheel.later_button',
-    description: 'Leaves the choice of a service for later.',
     format: 'PLAIN_TEXT',
     placeholders: [],
   },
@@ -896,119 +820,6 @@ export const TEMPLATES = [
   {
     key: 'bot.wheel.confirm_button',
     description: 'Gives the reward to the chosen service.',
-    format: 'PLAIN_TEXT',
-    placeholders: [],
-  },
-  {
-    key: 'bot.wheel.spins',
-    description: 'Every past spin of the customer.',
-    format: 'PLAIN_TEXT',
-    placeholders: [
-      {
-        token: 'rows',
-        type: 'STRING',
-        description: 'One line per spin: its time and result.',
-        required: true,
-        repeatable: false,
-      },
-    ],
-  },
-  {
-    key: 'bot.wheel.test_spins',
-    description: 'Every past test spin of the administrator.',
-    format: 'PLAIN_TEXT',
-    placeholders: [
-      {
-        token: 'rows',
-        type: 'STRING',
-        description: 'One line per spin: its time and result.',
-        required: true,
-        repeatable: false,
-      },
-    ],
-  },
-  {
-    key: 'bot.wheel.spin_row',
-    description: 'One line of the spin history.',
-    format: 'PLAIN_TEXT',
-    placeholders: [
-      {
-        token: 'at',
-        type: 'DATETIME',
-        description: 'When the spin was recorded.',
-        required: true,
-        repeatable: false,
-      },
-      {
-        token: 'title',
-        type: 'STRING',
-        description: 'The result as the prize table named it.',
-        required: true,
-        repeatable: false,
-      },
-    ],
-  },
-  {
-    key: 'bot.wheel.prize_row',
-    description: 'One line of the reward list.',
-    format: 'PLAIN_TEXT',
-    placeholders: [
-      {
-        token: 'title',
-        type: 'STRING',
-        description: 'The reward as the prize table named it.',
-        required: true,
-        repeatable: false,
-      },
-      {
-        token: 'status',
-        type: 'STRING',
-        description: 'The short state of its delivery.',
-        required: true,
-        repeatable: false,
-      },
-      {
-        token: 'at',
-        type: 'DATETIME',
-        description: 'When it was won.',
-        required: false,
-        repeatable: false,
-      },
-    ],
-  },
-  {
-    key: 'bot.wheel.empty_prizes',
-    description: 'No reward has been won yet.',
-    format: 'PLAIN_TEXT',
-    placeholders: [],
-  },
-  {
-    key: 'bot.wheel.short_choose',
-    description: 'Short state: waiting for the customer to choose a service.',
-    format: 'PLAIN_TEXT',
-    placeholders: [],
-  },
-  {
-    key: 'bot.wheel.short_delivering',
-    description: 'Short state: being delivered.',
-    format: 'PLAIN_TEXT',
-    placeholders: [],
-  },
-  {
-    key: 'bot.wheel.short_delivered',
-    description: 'Short state: delivered.',
-    format: 'PLAIN_TEXT',
-    placeholders: [],
-  },
-  {
-    key: 'bot.wheel.short_attention',
-    description: 'Short state: being followed up by support.',
-    format: 'PLAIN_TEXT',
-    placeholders: [],
-  },
-  {
-    key: 'bot.wheel.short_closed',
-    description: 'Short state: closed by support.',
     format: 'PLAIN_TEXT',
     placeholders: [],
   },

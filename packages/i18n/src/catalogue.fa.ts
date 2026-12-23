@@ -34,13 +34,10 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
   'bot.callback.stale': '{icon:info} این دکمه دیگر فعال نیست. برای ادامه، دکمهٔ زیر را بزنید.',
   'bot.wheel.menu':
     '{icon:account} گردونه شانس\nهر ۲۴ ساعت یک چرخش رایگان. جایزه‌های حجم و زمان به سرویس سازگار نیاز دارند.\n{status}\n{points}\n{preview}',
-  'bot.wheel.test_menu':
-    '{icon:trial} تست ادمین گردونه\nچرخش‌ها رایگان و بدون نوبت روزانه هستند. همهٔ نتایج و تحویل‌ها آزمایشی‌اند.\n{status}\n{preview}',
   'bot.wheel.odds': 'احتمال واقعی جوایز هر چرخش\n{rows}\n{note}\n{page}',
   'bot.wheel.ready': 'اکنون می‌توانید بچرخانید.',
   'bot.wheel.wait': 'تا نوبت بعدی {hours} ساعت و {minutes} دقیقه مانده است.',
-  'bot.wheel.disabled':
-    'چرخش در حال حاضر غیرفعال است. از بخش جوایز من می‌توانید نتیجه‌های قبلی را ببینید.',
+  'bot.wheel.disabled': 'چرخش در حال حاضر غیرفعال است.',
   'bot.wheel.paused':
     'گردونه موقتاً در دسترس نیست، چون یکی از جایزه‌ها فعلاً قابل تحویل نیست. نوبت چرخش شما محفوظ است؛ کمی بعد دوباره سر بزنید.',
   'bot.wheel.unpublished': 'هنوز جدول معتبر جوایز منتشر نشده است.',
@@ -50,46 +47,34 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
   'bot.wheel.spin_button': '🎡 بچرخان',
   'bot.wheel.test_button': '🧪 تست ادمین',
   'bot.wheel.odds_button': 'جوایز و احتمال‌های واقعی',
-  'bot.wheel.history_button': 'جوایز من',
   'bot.wheel.back_button': 'بازگشت به گردونه',
   'bot.wheel.next_button': 'صفحهٔ بعد',
   'bot.wheel.previous_button': 'صفحهٔ قبل',
-  'bot.wheel.history': '{icon:referral} جوایز من\n{rows}',
-  'bot.wheel.test_history': '{icon:trial} جوایز آزمایشی\n{rows}',
-  'bot.wheel.empty_history': 'هنوز نتیجه‌ای ثبت نشده است.',
   'bot.wheel.result': 'نتیجهٔ گردونه: {title}\n{details}\n{status}\n{at}',
-  'bot.wheel.test_result': '{icon:trial} نتیجهٔ آزمایشی: {title}\n{details}\n{status}\n{at}',
   'bot.wheel.no_prize': 'این چرخش جایزه‌ای نداشت.',
   'bot.wheel.delivered': 'تحویل شد. {target}',
-  'bot.wheel.delivering': '{progress}\nوضعیت آن را هر زمان در «جوایز من» ببینید.',
+  'bot.wheel.delivering': '{progress}\nبرای دیدن آخرین وضعیت، «نمایش نتیجه» را بزنید.',
+  'bot.wheel.claim':
+    'برای دریافت {reward}، اشتراک خود را انتخاب کنید.\nاگر پیش از دریافت به گردونه برگردید، این جایزه از دست می‌رود.',
+  'bot.wheel.choose_button': '📦 انتخاب اشتراک',
+  'bot.wheel.leave_warning':
+    '{icon:warning} با بازگشت به گردونه، {reward} را از دست می‌دهید و دیگر قابل دریافت نیست.\nبرای دریافت جایزه، اشتراک خود را انتخاب کنید.',
+  'bot.wheel.forfeit_button': 'صرف‌نظر از جایزه و بازگشت به گردونه',
+  'bot.wheel.forfeited': 'از این جایزه صرف‌نظر شده است و دیگر قابل دریافت نیست.',
+  'bot.wheel.test_mode':
+    '{icon:trial} حالت آزمایشی گردونه برای شما باز شد.\nصفحه‌ها همان‌هایی است که مشتری می‌بیند، ولی نتیجه‌ها فقط به‌صورت آزمایشی ثبت می‌شوند و هیچ مبلغ، حجم، زمان یا سرویسی واقعاً اضافه نمی‌شود.\nبرای گردونهٔ واقعی /wheel را بفرستید.',
   'bot.wheel.choose_service': 'یکی از سرویس‌های خود را انتخاب کنید تا {reward} به آن اضافه شود.',
   'bot.wheel.no_service':
-    'فعلاً سرویس سازگاری ندارید. جایزه در «جوایز من» می‌ماند و هر زمان سرویس داشتید از همان‌جا آن را دریافت کنید.',
+    'فعلاً سرویس سازگاری برای این جایزه ندارید. تا وقتی به گردونه برنگشته‌اید جایزه محفوظ است؛ پس از تهیهٔ سرویس، گردونه را دوباره باز کنید و اشتراک خود را انتخاب کنید.',
   'bot.wheel.needs_attention':
     'جایزهٔ شما ثبت شده و محفوظ است. پشتیبانی تحویل آن را پیگیری می‌کند.',
   'bot.wheel.ineligible': 'این مقصد در حال حاضر برای این جایزه قابل انتخاب نیست.',
-  'bot.wheel.test_service': 'سرویس آزمایشی {number}',
   'bot.wheel.plan_details': '{volume} · {days}',
   'bot.wheel.spinning':
     '🎡 گردونه در حال چرخش است…\nنتیجه همین حالا ثبت شد و تا چند لحظهٔ دیگر همین‌جا نمایش داده می‌شود.',
-  'bot.wheel.test_spinning':
-    '{icon:trial} چرخش آزمایشی در حال انجام است…\nنتیجه تا چند لحظهٔ دیگر همین‌جا نمایش داده می‌شود.',
   'bot.wheel.show_result_button': '🎁 نمایش نتیجه',
-  'bot.wheel.spins_button': '📜 تاریخچهٔ چرخش‌ها',
-  'bot.wheel.later_button': '⏳ بعداً انتخاب می‌کنم',
   'bot.wheel.other_service_button': 'انتخاب سرویس دیگر',
   'bot.wheel.confirm_button': '✅ تأیید و دریافت جایزه',
-  'bot.wheel.spins': '📜 تاریخچهٔ چرخش‌ها\n{rows}',
-  'bot.wheel.test_spins': '{icon:trial} تاریخچهٔ چرخش‌های آزمایشی\n{rows}',
-  'bot.wheel.spin_row': '• {title}\n{at}',
-  'bot.wheel.prize_row': '• {title} — {status}\n{at}',
-  'bot.wheel.empty_prizes':
-    'هنوز جایزه‌ای نبرده‌اید.\nنتیجهٔ همهٔ چرخش‌ها در «تاریخچهٔ چرخش‌ها» است.',
-  'bot.wheel.short_choose': 'در انتظار انتخاب سرویس',
-  'bot.wheel.short_delivering': 'در حال فعال‌سازی',
-  'bot.wheel.short_delivered': 'تحویل شد',
-  'bot.wheel.short_attention': 'در حال پیگیری',
-  'bot.wheel.short_closed': 'پیگیری بسته شد',
   'bot.wheel.confirm_service':
     '{reward} به این سرویس اضافه شود؟\n{service}\nپس از تأیید، سرویس این جایزه عوض نمی‌شود.',
   'bot.wheel.target_service': 'جایزه به سرویس «{service}» اضافه شد.',
