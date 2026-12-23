@@ -760,15 +760,32 @@ describe('custom traffic and time (W01, W02)', () => {
       );
       const expire = Math.floor(Date.now() / 1000) + 20 * 86_400;
       rick.seedUser('existing_ali', { expire, dataLimit: Number(80n * BYTES_PER_GB) });
-      const attached = await ctx.container.vpnAttachments.attach(tenantA, owner, customerA, {
+      const request = {
         productId: product.id,
         panelId: rickId,
         username: 'existing_ali',
+      };
+      const preview = await ctx.container.vpnAttachmentPreview.preview(
+        tenantA,
+        owner,
+        customerA,
+        request,
+      );
+      expect(preview).toMatchObject({
+        outcome: 'FOUND',
+        status: 'ACTIVE',
+        totalBytes: (80n * BYTES_PER_GB).toString(),
+        expiresAt: new Date(expire * 1000).toISOString(),
+      });
+      if (preview.outcome !== 'FOUND') throw new Error(preview.outcome);
+      const attached = await ctx.container.vpnAttachments.attach(tenantA, owner, customerA, {
+        ...request,
         idempotencyKey: 'attach-ali-key',
         confirmed: {
-          status: 'ACTIVE',
-          totalBytes: (80n * BYTES_PER_GB).toString(),
-          expiresAt: new Date(expire * 1000).toISOString(),
+          panelRevision: preview.panelRevision,
+          status: preview.status,
+          totalBytes: preview.totalBytes,
+          expiresAt: preview.expiresAt,
         },
         reason: 'سرویس قبلی مشتری',
       });
