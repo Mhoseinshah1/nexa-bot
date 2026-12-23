@@ -3,6 +3,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import {
   asId,
   luckyWheelEconomicsSchema,
+  PLATFORM_ERROR_CODES,
   systemJobActor,
   type ActorContext,
   type LuckyWheelBudget,
@@ -398,6 +399,28 @@ describe('what the lucky wheel may promise', () => {
       expect(await test({ version, prizeId: null })).toMatchObject({ outcome: 'AWARD' });
       expect(await real()).toEqual(before);
       expect((await report()).prizes.every(({ total }) => total.reserved === 0)).toBe(true);
+    });
+
+    it('replays a paused test without creating an award or a second audit entry', async () => {
+      const cash = prize({ kind: 'WALLET', amountMinor: '400', currency: 'IRT' });
+      const version = await publish([cash]);
+      for (const scenario of ['BUDGET_EXHAUSTED', 'QUOTA_EXHAUSTED'] as const) {
+        const body = { version, prizeId: cash.id, token: key(), scenario };
+        const first = await test(body);
+        expect(first).toMatchObject({ outcome: 'PAUSED', award: null });
+        expect(await test(body)).toEqual(first);
+        await expect(test({ ...body, scenario: 'SUCCESS' })).rejects.toMatchObject({
+          code: PLATFORM_ERROR_CODES.IDEMPOTENCY_PAYLOAD_MISMATCH,
+        });
+      }
+      expect(await rows(sql`select count(*)::int as n from lucky_wheel_test_awards`)).toEqual([
+        { n: 0 },
+      ]);
+      expect(
+        await rows(
+          sql`select count(*)::int as n from audit_logs where action = 'lucky_wheel.test.spin'`,
+        ),
+      ).toEqual([{ n: 2 }]);
     });
 
     it('is one test per token, for administrators who may change the wheel', async () => {

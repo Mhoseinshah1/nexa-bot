@@ -8915,6 +8915,7 @@ export function createContainer(
   });
   const luckyWheelTest = new LuckyWheelTestService({
     store: wheelStore,
+    idempotency,
     uow,
     guard,
     audit,

@@ -6,6 +6,7 @@ import {
   luckyWheelScenariosFor,
   testLuckyWheelRequestSchema,
   type ActorContext,
+  type IdempotencyStore,
   type IdGenerator,
   type LuckyWheelPrize,
   type LuckyWheelTestResult,
@@ -16,6 +17,8 @@ import {
   runAuthorizedMutation,
   type AuthorizedMutationDeps,
 } from '../../../platform/access/application/authorized-mutation.js';
+import { rememberOnce } from '../../../platform/idempotency/application/remember-once.js';
+import { hashRequest } from '../../../platform/idempotency/infrastructure/drizzle-idempotency-store.js';
 import type { ScopeActivityReader } from '../../../platform/system/application/record-ping.service.js';
 import { drawPrize, needsService } from '../domain/draw.js';
 import { WHEEL_TEST_SERVICES, recordTestDelivery } from './lucky-wheel-test-adapter.js';
@@ -64,6 +67,7 @@ export class LuckyWheelTestService {
         'config' | 'lock' | 'testByToken' | 'insertTest' | 'addTestEffect'
       >;
       readonly ids: IdGenerator;
+      readonly idempotency: IdempotencyStore;
       readonly scopeActivity: ScopeActivityReader;
       readonly drawTicket: (exclusiveMax: number) => number;
     },
@@ -71,7 +75,7 @@ export class LuckyWheelTestService {
 
   run(scope: TenantContext, actor: ActorContext, body: unknown): Promise<WheelTestOutcome> {
     const { token, version, prizeId, scenario } = testLuckyWheelRequestSchema.parse(body);
-    const { store, audit, clock, ids } = this.deps;
+    const { store, audit, clock, ids, idempotency } = this.deps;
     return runAuthorizedMutation(
       this.deps,
       scope,
@@ -87,6 +91,16 @@ export class LuckyWheelTestService {
         }
         const config = await store.config(scope, tx, 'share');
         await store.lock(scope, `test-spin:${actor.id}`, tx);
+        const replayKey = `lucky-wheel-test:${actor.id}:${token}`;
+        const requestHash = hashRequest({ version, prizeId, scenario });
+        const paused = await idempotency.find<LuckyWheelPrize>(
+          scope,
+          'WEB',
+          replayKey,
+          requestHash,
+          tx,
+        );
+        if (paused !== null) return outcomeOf(paused.result, null);
         const replay = await store.testByToken(scope, actor.id, token, tx);
         if (replay !== null) {
           const same =
@@ -124,7 +138,9 @@ export class LuckyWheelTestService {
                 planSnapshot: config.publishedPlans[prize.id] ?? null,
                 createdAt: clock.now(),
               };
-        if (award !== null) {
+        if (award === null) {
+          await rememberOnce(idempotency, scope, 'WEB', replayKey, requestHash, prize, tx);
+        } else {
           await store.insertTest(scope, award, tx);
           if (award.status === 'DELIVERED') {
             await recordTestDelivery(store, scope, award, award.createdAt, tx);
