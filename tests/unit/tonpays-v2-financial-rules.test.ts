@@ -128,7 +128,7 @@ describe('TonPays V2 receipt and destination boundaries', () => {
       expect(tonPaysV2ReceiptAvailable(status, [], null)).toBe(false);
     }
     expect(
-      tonPaysV2ReceiptAvailable('pending', [{ state: 'UNKNOWN', inquiryResolvedAt: null }]),
+      tonPaysV2ReceiptAvailable('pending', [{ state: 'UNKNOWN', inquiryResolvedAt: null }], null),
     ).toBe(false);
     const accepted = { state: 'ACCEPTED', inquiryResolvedAt: null };
     expect(tonPaysV2ReceiptAvailable('need_action_less', [accepted, accepted], null)).toBe(true);
