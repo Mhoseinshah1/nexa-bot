@@ -1,19 +1,5 @@
-import type { LegacyServiceReviewState, VpnAttachRefusal } from '@nexa/contracts';
-
-/** One archived invoice of this shop that holds the account's name. */
-export interface LegacyNameHolder {
-  readonly invoiceKey: string;
-  readonly archiveId: string;
-  readonly checksum: string;
-  /** The legacy `id_user`: a Telegram id. */
-  readonly ownerId: string | null;
-  readonly live: boolean;
-  /** Its owner is a user of the same import, its key has the known shape, and it is no test. */
-  readonly proven: boolean;
-  /** Null when the import made no service candidate of it. */
-  readonly reviewState: LegacyServiceReviewState | null;
-  readonly mappedPanelId: string | null;
-}
+import type { VpnAttachRefusal } from '@nexa/contracts';
+import type { LegacyNameHolder } from '../../../../infrastructure/persistence/legacy-name-custody.js';
 
 export interface LegacyNameSource {
   readonly invoiceKey: string;

@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import {
-  legacyClaim,
-  type LegacyNameHolder,
-} from '../../apps/api/src/modules/commerce/provisioning/domain/legacy-name-claim';
+import type { LegacyNameHolder } from '../../apps/api/src/infrastructure/persistence/legacy-name-custody';
+import { legacyClaim } from '../../apps/api/src/modules/commerce/provisioning/domain/legacy-name-claim';
 
 const holder = (over: Partial<LegacyNameHolder> = {}): LegacyNameHolder => ({
   invoiceKey: 'inv-1',

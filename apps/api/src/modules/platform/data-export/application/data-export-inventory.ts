@@ -372,6 +372,7 @@ export const DATA_EXPORT_DATASETS: readonly ExportDataset[] = [
       SOURCE_REF,
       CREATED_AT,
       UPDATED_AT,
+      col('deleted_at', 'timestamp', 'زمان حذف از فروشگاه؛ خالی یعنی حذف نشده است.'),
     ],
     excluded: { tenant_id: "the tenant itself: every row of the file is this tenant's" },
   },

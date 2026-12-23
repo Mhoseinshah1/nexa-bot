@@ -88,16 +88,18 @@ describe('a custom amount in the Mini App', () => {
     const go = screen.getByText(fa('miniapp.custom_quote')) as HTMLButtonElement;
     fireEvent.change(traffic, { target: { value: '۱۰' } });
     expect(go.disabled).toBe(true);
-    fireEvent.change(time, { target: { value: '8' } });
+    fireEvent.change(time, { target: { value: '6' } });
     expect(go.disabled).toBe(true);
-    fireEvent.change(time, { target: { value: '14' } });
+    // Any whole amount between the bounds.
+    fireEvent.change(traffic, { target: { value: '۱۱' } });
+    fireEvent.change(time, { target: { value: '15' } });
     expect(go.disabled).toBe(false);
     fireEvent.click(go);
     await waitFor(() => expect(posted).toHaveLength(1));
     expect(posted[0]).toMatchObject({
       kind: 'ADD_TRAFFIC_TIME',
       addonId: null,
-      custom: { trafficGb: 10, days: 14 },
+      custom: { trafficGb: 11, days: 15 },
     });
     expect(JSON.stringify(posted[0])).not.toMatch(/price|amountMinor|total/u);
   });

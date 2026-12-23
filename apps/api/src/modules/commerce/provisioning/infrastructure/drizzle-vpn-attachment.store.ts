@@ -4,13 +4,17 @@ import {
   legacyCompactionActive,
   lockLegacyImportExclusion,
 } from '../../../../infrastructure/persistence/legacy-import-exclusion.js';
+import {
+  legacyNameHolders,
+  settleLegacyInvoice,
+} from '../../../../infrastructure/persistence/legacy-name-custody.js';
 import { legacyInvoiceLockName } from '../../../platform/legacy-import/application/legacy-import-ports.js';
 import {
   requireTenantId,
   type TransactionScope,
 } from '../../../../infrastructure/persistence/unit-of-work.js';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
-import { legacyClaim, type LegacyNameHolder } from '../domain/legacy-name-claim.js';
+import { legacyClaim } from '../domain/legacy-name-claim.js';
 import type {
   VpnAttachmentClaim,
   VpnAttachmentInsert,
@@ -55,9 +59,11 @@ export class DrizzleVpnAttachmentStore implements VpnAttachmentStore {
    */
   async lockLegacy(scope: TenantContext, canonical: string, tx: TransactionScope): Promise<void> {
     const tenantId = requireTenantId(scope);
-    if ((await this.holders(tenantId, canonical, tx)).length === 0) return;
+    if ((await legacyNameHolders(tx.tx, tenantId, canonical)).length === 0) return;
     await lockLegacyImportExclusion(tx.tx, tenantId);
-    const keys = (await this.holders(tenantId, canonical, tx)).map(({ invoiceKey }) => invoiceKey);
+    const keys = (await legacyNameHolders(tx.tx, tenantId, canonical)).map(
+      ({ invoiceKey }) => invoiceKey,
+    );
     for (const key of [...new Set(keys)].sort()) {
       await tx.tx.execute(
         sql`SELECT pg_advisory_xact_lock(hashtextextended(${legacyInvoiceLockName(tenantId, key)}, 0))`,
@@ -118,57 +124,10 @@ export class DrizzleVpnAttachmentStore implements VpnAttachmentStore {
          WHERE tenant_id = ${tenantId} AND id = ${input.customerId}`)
     ).rows;
     return legacyClaim(
-      await this.holders(tenantId, canonical, tx),
+      await legacyNameHolders(tx.tx, tenantId, canonical),
       customer?.telegramUserId ?? null,
       panelId,
     );
-  }
-
-  /** This shop's invoices that `nexa_legacy_name_held_anywhere` holds the name for. */
-  private async holders(
-    tenantId: string,
-    canonical: string,
-    tx: TransactionScope,
-  ): Promise<readonly LegacyNameHolder[]> {
-    const result = await tx.tx.execute<{
-      invoiceKey: string;
-      archiveId: string;
-      checksum: string;
-      ownerId: string | null;
-      live: boolean;
-      proven: boolean;
-      reviewState: LegacyNameHolder['reviewState'];
-      mappedPanelId: string | null;
-    }>(sql`
-      SELECT a.invoice_key AS "invoiceKey", a.id AS "archiveId", a.archive_checksum AS checksum,
-             a.legacy_user_id AS "ownerId", a.live,
-             (a.owner_present AND a.key_shape_evidenced AND a.is_test IS NOT TRUE) AS proven,
-             CASE WHEN c.review_state = 'KEPT_AS_HISTORY' AND c.archive_id IS DISTINCT FROM a.id
-                  THEN 'OPEN' ELSE c.review_state END AS "reviewState",
-             COALESCE(c.evidence->>'mappedPanelId', (
-               SELECT binding->>'panelId'
-                 FROM legacy_nxpkg_imports i
-                CROSS JOIN LATERAL jsonb_array_elements(
-                  CASE jsonb_typeof(i.panel_bindings) WHEN 'array' THEN i.panel_bindings
-                       ELSE '[]'::jsonb END) binding
-                WHERE i.tenant_id = a.tenant_id AND binding->>'codePanel' = a.panel_code
-                  AND i.status IN ('COMPLETED', 'COMPLETED_WITH_DISCREPANCY', 'ADOPT_DONE')
-                ORDER BY i.finished_at DESC NULLS LAST, i.id DESC LIMIT 1
-             )) AS "mappedPanelId"
-        FROM legacy_invoice_archive a
-        LEFT JOIN legacy_service_candidates c
-          ON c.tenant_id = a.tenant_id AND c.invoice_key = a.invoice_key
-       WHERE a.tenant_id = ${tenantId} AND lower(a.username) = ${canonical}
-         AND a.status NOT IN ('unpaid', 'Unsuccessful')
-         AND NOT EXISTS (SELECT 1 FROM legacy_invoice_archive newer
-                          WHERE newer.tenant_id = a.tenant_id
-                            AND newer.invoice_key = a.invoice_key AND newer.revision > a.revision)
-         AND NOT EXISTS (SELECT 1 FROM services s
-                          WHERE s.tenant_id = a.tenant_id
-                            AND s.source_ref = 'invoice:' || a.invoice_key
-                            AND s.state <> 'TERMINATED')
-       ORDER BY a.invoice_key`);
-    return result.rows;
   }
 
   async insert(
@@ -223,23 +182,11 @@ export class DrizzleVpnAttachmentStore implements VpnAttachmentStore {
          'DELIVERED', ${input.now}, ${input.now}, ${input.now}, ${input.now},
          ${legacy === null ? 'NEXA' : 'MIRZA'}, ${legacy === null ? null : `invoice:${legacy.invoiceKey}`})`);
     if (legacy !== null) {
-      // The review queue's row of that invoice, answered: nobody is asked to adopt it again.
-      await tx.tx.execute(sql`
-        UPDATE legacy_service_candidates
-           SET outcome = 'ALREADY_ADOPTED', blocker = NULL, service_id = ${input.serviceId},
-               review_state = 'ADOPTED', approved_panel_id = NULL, approved_checksum = NULL,
-               approved_outcome = NULL, last_approval_refusal = NULL, version = version + 1,
-               updated_at = ${input.now}
-         WHERE tenant_id = ${tenantId} AND invoice_key = ${legacy.invoiceKey}`);
-      // And the import's own map, which is what a later run of it reads first.
-      await tx.tx.execute(sql`
-        UPDATE legacy_import_map
-           SET status = 'IMPORTED', reason_code = NULL, entity_type = 'SERVICE',
-               entity_id = ${input.serviceId}, review_state = NULL, review_resolution_code = NULL,
-               reviewed_at = NULL, reviewed_by_actor_type = NULL, reviewed_by_actor_id = NULL,
-               updated_at = ${input.now}
-         WHERE tenant_id = ${tenantId} AND legacy_table = 'invoice'
-           AND legacy_id = ${legacy.invoiceKey} AND status <> 'IMPORTED'`);
+      await settleLegacyInvoice(tx.tx, tenantId, {
+        invoiceKey: legacy.invoiceKey,
+        serviceId: input.serviceId,
+        now: input.now,
+      });
     }
     // The name's hold, funded now, exactly as a purchased name after its settlement.
     await tx.tx.execute(sql`
