@@ -12,6 +12,7 @@ import type {
   TenantContext,
   UserId,
 } from '@nexa/contracts';
+import type { ServiceRecord } from '../../provisioning/application/ports.js';
 import type { WheelUsage } from '../domain/economics.js';
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 
@@ -67,6 +68,18 @@ export interface WheelServiceOption {
   readonly expiresAt: Date | null;
   /** Null: unlimited. */
   readonly trafficLeftBytes: bigint | null;
+  /** What its row in «سرویس‌های من» is drawn from. */
+  readonly listed: Pick<
+    ServiceRecord,
+    | 'id'
+    | 'providerUsername'
+    | 'state'
+    | 'expiresAt'
+    | 'trafficLimitBytes'
+    | 'trafficUsedBytes'
+    | 'usageSyncedAt'
+    | 'customerNote'
+  >;
 }
 
 /**
@@ -179,15 +192,20 @@ export interface WheelStore {
     id: string,
     tx?: TransactionScope,
   ): Promise<LiveWheelAward | null>;
-  liveHistory(
+  /** The customer's last spin, which the wait for the next one is counted from. */
+  latestLive(
     scope: TenantContext,
     customerId: string,
-    limit: number,
-    offset?: number,
     tx?: TransactionScope,
-    /** Leaves out the spins that won nothing. */
-    wonOnly?: boolean,
-  ): Promise<LiveWheelAward[]>;
+  ): Promise<LiveWheelAward | null>;
+  /** The newest reward this customer won and has neither claimed nor given up. */
+  unclaimedLive(
+    scope: TenantContext,
+    customerId: string,
+    tx?: TransactionScope,
+  ): Promise<LiveWheelAward | null>;
+  /** The active customer behind one Telegram account, or null. Read only. */
+  customerOf(scope: TenantContext, telegramUserId: string): Promise<UserId | null>;
   activeCustomer(
     scope: TenantContext,
     customerId: string,
@@ -248,18 +266,14 @@ export interface WheelStore {
     id: string,
     tx?: TransactionScope,
   ): Promise<TestWheelAward | null>;
-  testHistory(
-    scope: TenantContext,
-    adminId: string,
-    limit: number,
-    offset?: number,
-    wonOnly?: boolean,
-  ): Promise<TestWheelAward[]>;
+  /** This administrator's last simulated bot spin, when its reward still waits for a service. */
+  unclaimedTest(scope: TenantContext, adminId: string): Promise<TestWheelAward | null>;
   insertTest(scope: TenantContext, award: TestWheelAward, tx: TransactionScope): Promise<void>;
-  deliverTest(
+  /** Moves a simulated award that waits for a service to its end. */
+  settleTest(
     scope: TenantContext,
     award: TestWheelAward,
-    serviceId: string,
+    to: { readonly status: 'DELIVERED' | 'FORFEITED'; readonly serviceId: string | null },
     tx: TransactionScope,
   ): Promise<boolean>;
   addTestEffect(

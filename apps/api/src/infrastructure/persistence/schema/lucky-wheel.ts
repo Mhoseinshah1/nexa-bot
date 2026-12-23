@@ -160,6 +160,12 @@ export const luckyWheelAwards = pgTable(
       'lucky_wheel_awards_non_delivery_check',
       sql`NOT non_delivery_confirmed OR resolution IS NOT DISTINCT FROM 'CLOSED'`,
     ),
+    // Only a reward no delivery ever began for can be given up.
+    check(
+      'lucky_wheel_awards_forfeited_check',
+      sql`status <> 'FORFEITED'
+        OR (cardinality(operation_ids) = 0 AND service_id IS NULL AND resolution IS NULL)`,
+    ),
     foreignKey({
       name: 'lucky_wheel_awards_resolver_fk',
       columns: [table.tenantId, table.resolvedByAdminId],

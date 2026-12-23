@@ -7,7 +7,13 @@ import {
 } from '../../apps/api/src/modules/commerce/messaging/application/inline-buttons';
 import type { CustomerButton } from '../../apps/api/src/modules/commerce/messaging/application/ports';
 import { telegramButtonMarkup } from '../../apps/api/src/infrastructure/telegram/send-message';
-import { money } from '@nexa/contracts';
+import {
+  RETIRED_INLINE_BUTTON_KEYS,
+  inlineButtonIconsSchema,
+  inlineButtonStylesSchema,
+  isInlineButtonKey,
+  money,
+} from '@nexa/contracts';
 
 /**
  * Owner spec §6: a registry button's label is the tenant's template and its style the
@@ -153,35 +159,16 @@ describe('inline button styles on the wire', () => {
     expect(cells[1]).toEqual({ text: 'admin', callback_data: 'A:' });
   });
 
-  it('keeps wheel award and service titles while applying their independent styles', async () => {
-    const { messenger, bodies } = harness(
-      { 'bot.wheel.spin_button': 'گردونه را بچرخان' },
-      { 'wheel.award': 'primary', 'wheel.service': 'success' },
+  it('still reads a stored setting that names a button this release no longer draws', () => {
+    const stored = { 'wheel.later': 'primary', 'wheel.history': 'success', 'wheel.spin': 'danger' };
+    expect(inlineButtonStylesSchema.parse(stored)).toEqual(stored);
+    expect(inlineButtonIconsSchema.parse({ 'wheel.award': '5368324170671202286' })).toEqual({
+      'wheel.award': '5368324170671202286',
+    });
+    expect(RETIRED_INLINE_BUTTON_KEYS.some((key) => isInlineButtonKey(key))).toBe(false);
+    expect(inlineButtonStylesSchema.safeParse({ 'wheel.unheard_of': 'primary' }).success).toBe(
+      false,
     );
-    await send(messenger, [
-      { ...inlineLabel('wheel.spin'), data: 'wl:s:1:AZDgAAAAAAAAAAAAAAAAAA' },
-      {
-        ...inlineDataLabel('wheel.award', { kind: 'TEXT', text: '۱۰ گیگابایت' }),
-        data: 'wl:a:AZDgAAAAAAAAAAAAAAAAAA:0',
-      },
-      {
-        ...inlineDataLabel('wheel.service', { kind: 'TEXT', text: 'سرویس خانه' }),
-        data: 'wl:c:AZDgAAAAAAAAAAAAAAAAAA:AZDgAAAAAAAAAAAAAAAAAQ',
-      },
-    ]);
-    expect(keyboardOf(bodies[0]).flat()).toEqual([
-      { text: 'گردونه را بچرخان', callback_data: 'wl:s:1:AZDgAAAAAAAAAAAAAAAAAA' },
-      {
-        text: '۱۰ گیگابایت',
-        callback_data: 'wl:a:AZDgAAAAAAAAAAAAAAAAAA:0',
-        style: 'primary',
-      },
-      {
-        text: 'سرویس خانه',
-        callback_data: 'wl:c:AZDgAAAAAAAAAAAAAAAAAA:AZDgAAAAAAAAAAAAAAAAAQ',
-        style: 'success',
-      },
-    ]);
   });
 });
 

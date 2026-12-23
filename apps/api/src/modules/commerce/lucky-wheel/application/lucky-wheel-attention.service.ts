@@ -253,7 +253,10 @@ export class LuckyWheelAttentionService {
           result = { outcome: 'RESOLVED', reason: null };
         } else {
           result = {
-            outcome: after.status === 'NEEDS_ATTENTION' ? 'BLOCKED' : after.status,
+            outcome:
+              after.status === 'NEEDS_ATTENTION' || after.status === 'FORFEITED'
+                ? 'BLOCKED'
+                : after.status,
             reason: after.reason,
           };
         }

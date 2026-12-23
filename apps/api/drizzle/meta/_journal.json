@@ -3130,6 +3130,13 @@
       "when": 1798020787312,
       "tag": "0446_legacy_name_held_elsewhere",
       "breakpoints": true
+    },
+    {
+      "idx": 447,
+      "version": "7",
+      "when": 1798021806442,
+      "tag": "0447_lucky_wheel_forfeit",
+      "breakpoints": true
     }
   ]
 }

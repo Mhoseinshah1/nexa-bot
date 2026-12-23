@@ -10,8 +10,9 @@ import {
   lt,
   sql,
   sum,
+  type SQL,
 } from 'drizzle-orm';
-import type { Calendar, LuckyWheelPrize, TenantContext } from '@nexa/contracts';
+import { asId, type Calendar, type LuckyWheelPrize, type TenantContext } from '@nexa/contracts';
 import type { Database } from '../../../../infrastructure/persistence/database.js';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
 import {
@@ -45,7 +46,7 @@ const {
   ...liveAwardColumns
 } = getTableColumns(luckyWheelAwards);
 /**
- * What one award holds. A confirmed non-delivery gives it back; an award recorded over an exhausted
+ * What one award holds. A confirmed non-delivery gives it back, and so does a reward given up; an award recorded over an exhausted
  * quota never held anything, unless somebody then gave it by hand.
  */
 const HOLDING = sql<'NONE' | 'RELEASED' | 'DELIVERED' | 'RESERVED'>`CASE
@@ -53,6 +54,7 @@ const HOLDING = sql<'NONE' | 'RELEASED' | 'DELIVERED' | 'RESERVED'>`CASE
   WHEN ${luckyWheelAwards.status} = 'DELIVERED'
     OR ${luckyWheelAwards.resolution} = 'DELIVERED_BY_HAND' THEN 'DELIVERED'
   WHEN ${luckyWheelAwards.reason} = 'QUOTA_EXHAUSTED' THEN 'NONE'
+  WHEN ${luckyWheelAwards.status} = 'FORFEITED' THEN 'RELEASED'
   ELSE 'RESERVED' END`;
 const WON_SOMETHING = sql`${luckyWheelAwards.prize}->>'kind' <> 'NONE'`;
 /** A wallet prize is worth its amount; anything else what the owner said, or nothing known. */
@@ -206,13 +208,22 @@ export class DrizzleLuckyWheelStore implements WheelStore {
     return row ?? null;
   }
 
-  async liveHistory(
+  async latestLive(scope: TenantContext, customerId: string, tx?: TransactionScope) {
+    const [row] = await this.newestLive(scope, customerId, undefined, tx);
+    return row ?? null;
+  }
+
+  async unclaimedLive(scope: TenantContext, customerId: string, tx?: TransactionScope) {
+    const waiting = eq(luckyWheelAwards.status, 'AWAITING_SERVICE');
+    const [row] = await this.newestLive(scope, customerId, waiting, tx);
+    return row ?? null;
+  }
+
+  private newestLive(
     scope: TenantContext,
     customerId: string,
-    limit: number,
-    offset = 0,
+    which: SQL | undefined,
     tx?: TransactionScope,
-    wonOnly = false,
   ) {
     return (tx?.tx ?? this.db)
       .select(liveAwardColumns)
@@ -221,12 +232,25 @@ export class DrizzleLuckyWheelStore implements WheelStore {
         and(
           eq(luckyWheelAwards.tenantId, requireTenantId(scope)),
           eq(luckyWheelAwards.customerId, customerId),
-          wonOnly ? sql`${luckyWheelAwards.prize}->>'kind' <> 'NONE'` : undefined,
+          which,
         ),
       )
       .orderBy(desc(luckyWheelAwards.createdAt), desc(luckyWheelAwards.id))
-      .limit(limit)
-      .offset(offset);
+      .limit(1);
+  }
+
+  async customerOf(scope: TenantContext, telegramUserId: string) {
+    const [row] = await this.db
+      .select({ id: customers.id })
+      .from(customers)
+      .where(
+        and(
+          eq(customers.tenantId, requireTenantId(scope)),
+          eq(customers.telegramUserId, telegramUserId),
+          eq(customers.status, 'ACTIVE'),
+        ),
+      );
+    return row === undefined ? null : asId<'UserId'>(row.id);
   }
 
   async activeCustomer(
@@ -503,41 +527,36 @@ export class DrizzleLuckyWheelStore implements WheelStore {
     return row ?? null;
   }
 
-  async testHistory(
-    scope: TenantContext,
-    adminId: string,
-    limit: number,
-    offset = 0,
-    wonOnly = false,
-  ) {
-    return this.db
+  async unclaimedTest(scope: TenantContext, adminId: string) {
+    const [row] = await this.db
       .select(testAwardColumns)
       .from(luckyWheelTestAwards)
       .where(
         and(
           eq(luckyWheelTestAwards.tenantId, requireTenantId(scope)),
           eq(luckyWheelTestAwards.adminId, adminId),
-          wonOnly ? sql`${luckyWheelTestAwards.prize}->>'kind' <> 'NONE'` : undefined,
+          // A scenario is a web simulation, which nobody continues in the bot.
+          isNull(luckyWheelTestAwards.scenario),
         ),
       )
       .orderBy(desc(luckyWheelTestAwards.createdAt), desc(luckyWheelTestAwards.id))
-      .limit(limit)
-      .offset(offset);
+      .limit(1);
+    return row?.status === 'AWAITING_SERVICE' ? row : null;
   }
 
   async insertTest(scope: TenantContext, award: TestWheelAward, tx: TransactionScope) {
     await tx.tx.insert(luckyWheelTestAwards).values({ ...award, tenantId: requireTenantId(scope) });
   }
 
-  async deliverTest(
+  async settleTest(
     scope: TenantContext,
     award: TestWheelAward,
-    serviceId: string,
+    to: { readonly status: 'DELIVERED' | 'FORFEITED'; readonly serviceId: string | null },
     tx: TransactionScope,
   ) {
     const rows = await tx.tx
       .update(luckyWheelTestAwards)
-      .set({ status: 'DELIVERED', serviceId })
+      .set({ status: to.status, serviceId: to.serviceId })
       .where(
         and(
           eq(luckyWheelTestAwards.tenantId, requireTenantId(scope)),

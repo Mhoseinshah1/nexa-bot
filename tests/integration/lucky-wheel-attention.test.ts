@@ -9,6 +9,7 @@ import {
   type UserId,
 } from '@nexa/contracts';
 import type { LuckyWheelFulfillment } from '../../apps/api/src/modules/commerce/lucky-wheel/application/lucky-wheel-fulfillment';
+import { wheelCallbackData } from '../../apps/api/src/surfaces/telegram/runtime/lucky-wheel-callback';
 import { WheelChat } from '../support/wheel-chat';
 import {
   adminActorFor,
@@ -340,9 +341,10 @@ describe('lucky wheel rewards that wait for an operator', () => {
     const phone = new WheelChat(ctx.container, tenantA, botInstanceId, actor, '943201');
     try {
       await phone.type('/wheel');
-      await phone.tap('wheel.history');
-      expect(phone.only.text).toContain('پیگیری بسته شد');
-      await phone.tap('wheel.award');
+      await phone.send(
+        wheelCallbackData({ test: false, action: 'AWARD', awardId: award.id }),
+        phone.only,
+      );
       expect(phone.only.text).toContain('پشتیبانی بسته شد');
       expect(phone.only.text).not.toContain('دستی انجام شد');
     } finally {

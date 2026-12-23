@@ -25,7 +25,7 @@ import type { OutboxWriter } from '../../../platform/eventing/infrastructure/out
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 import { DEFAULT_WHEEL } from './lucky-wheel-admin.service.js';
 import type { LuckyWheelEconomicsService } from './lucky-wheel-economics.service.js';
-import { isWheelTestService, recordTestDelivery } from './lucky-wheel-test-adapter.js';
+import { recordTestDelivery } from './lucky-wheel-test-adapter.js';
 import type {
   LiveWheelAward,
   TestWheelAward,
@@ -44,20 +44,23 @@ interface LiveTurn extends WheelTurn {
 }
 type SpinResult<Award extends WheelAward = WheelAward> =
   | {
-      readonly outcome: 'AWARD' | 'WAIT';
+      /** `UNCLAIMED`: an earlier reward still waits for its service, so nothing was drawn. */
+      readonly outcome: 'AWARD' | 'WAIT' | 'UNCLAIMED';
       readonly award: Award;
       /** The award of an earlier delivery of the same tap: it was already revealed or is about to be. */
       readonly replayed?: true;
     }
   /** `PAUSED`: a prize that could be drawn cannot be given just now. Nothing was spent. */
   | { readonly outcome: 'DENIED' | 'DISABLED' | 'TABLE_CHANGED' | 'PAUSED' };
+type ForfeitResult<Award extends WheelAward = WheelAward> =
+  /** `KEPT`: it is claimed, being delivered or with an operator, so there is nothing to give up. */
+  | { readonly outcome: 'FORFEITED' | 'KEPT'; readonly award: Award }
+  | { readonly outcome: 'DENIED' };
 type SelectResult<Award extends WheelAward = WheelAward> =
   | { readonly outcome: 'AWARD' | 'INELIGIBLE'; readonly award: Award }
   | { readonly outcome: 'DENIED' };
 type TurnAccess = { config: WheelConfigRecord; admin: ActorContext | null };
 
-/** Rows of a list screen. Few enough that the list also fits under a picture. */
-export const WHEEL_PAGE_SIZE = 6;
 const DELIVERY_RECHECK_MS = 5_000;
 
 export class LuckyWheelService {
@@ -86,12 +89,14 @@ export class LuckyWheelService {
     if (access === null || !(await this.customerMatches(scope, input))) {
       return this.deny(scope, input, 'lucky_wheel.open');
     }
-    const [latest] = await this.deps.store.liveHistory(scope, input.customerId, 1);
+    const latest = await this.deps.store.latestLive(scope, input.customerId);
     const { config } = access;
     return {
       config,
       canTest: access.admin !== null,
       availableInMs: this.waitMs(latest),
+      /** Opening the wheel leads back to a reward that is not claimed yet; it is never skipped. */
+      unclaimed: await this.deps.store.unclaimedLive(scope, input.customerId),
       paused:
         config.enabled &&
         config.publishedVersion !== null &&
@@ -105,34 +110,10 @@ export class LuckyWheelService {
   async testScreen(scope: TenantContext, input: WheelTurn) {
     const admin = await this.admin(scope, input);
     if (admin === null) return this.deny(scope, input, 'lucky_wheel.test.open');
-    return (await this.deps.store.config(scope)) ?? DEFAULT_WHEEL;
-  }
-
-  /** `wonOnly` is "My prizes"; without it, every spin. */
-  async liveHistory(scope: TenantContext, input: LiveTurn, page: number, wonOnly = false) {
-    if ((await this.access(scope, input)) === null || !(await this.customerMatches(scope, input))) {
-      return this.deny(scope, input, 'lucky_wheel.history');
-    }
-    return this.deps.store.liveHistory(
-      scope,
-      input.customerId,
-      WHEEL_PAGE_SIZE + 1,
-      WHEEL_PAGE_SIZE * page,
-      undefined,
-      wonOnly,
-    );
-  }
-
-  async testHistory(scope: TenantContext, input: WheelTurn, page: number, wonOnly = false) {
-    const admin = await this.admin(scope, input);
-    if (admin?.id == null) return this.deny(scope, input, 'lucky_wheel.test.history');
-    return this.deps.store.testHistory(
-      scope,
-      admin.id,
-      WHEEL_PAGE_SIZE + 1,
-      WHEEL_PAGE_SIZE * page,
-      wonOnly,
-    );
+    return {
+      config: (await this.deps.store.config(scope)) ?? DEFAULT_WHEEL,
+      unclaimed: admin.id === null ? null : await this.deps.store.unclaimedTest(scope, admin.id),
+    };
   }
 
   async liveAward(scope: TenantContext, input: LiveTurn, awardId: string) {
@@ -163,7 +144,28 @@ export class LuckyWheelService {
     const admin = await this.admin(scope, input);
     if (admin?.id == null) return this.deny(scope, input, 'lucky_wheel.test.read', awardId);
     const award = await this.deps.store.testById(scope, admin.id, awardId);
-    return award === null ? this.deny(scope, input, 'lucky_wheel.test.read', awardId) : { award };
+    if (award === null) return this.deny(scope, input, 'lucky_wheel.test.read', awardId);
+    return this.testFacts(scope, input, award);
+  }
+
+  /**
+   * A simulated award as the customer's screens read a real one, over the administrator's OWN
+   * customer account and its real services. Reading them is all a simulation does with them.
+   */
+  async testFacts(scope: TenantContext, input: WheelTurn, award: TestWheelAward) {
+    const customerId = await this.deps.store.customerOf(scope, input.telegramUserId);
+    return {
+      award,
+      services:
+        customerId !== null && award.status === 'AWAITING_SERVICE' && award.scenario === null
+          ? await this.deps.fulfillment.eligibleServices(scope, customerId, award.prize)
+          : [],
+      service:
+        customerId === null || award.serviceId === null
+          ? null
+          : await this.deps.fulfillment.ownService(scope, customerId, award.serviceId),
+      phase: award.status === 'DELIVERING' ? ('UNCERTAIN' as const) : null,
+    };
   }
 
   async spin(
@@ -199,8 +201,10 @@ export class LuckyWheelService {
       const { config } = access;
       if (!config.enabled || config.publishedVersion === null) return { outcome: 'DISABLED' };
       if (config.publishedVersion !== version) return { outcome: 'TABLE_CHANGED' };
-      const [latest] = await this.deps.store.liveHistory(scope, input.customerId, 1, 0, tx);
-      if (latest !== undefined && this.waitMs(latest) > 0) {
+      const unclaimed = await this.deps.store.unclaimedLive(scope, input.customerId, tx);
+      if (unclaimed !== null) return { outcome: 'UNCLAIMED', award: unclaimed };
+      const latest = await this.deps.store.latestLive(scope, input.customerId, tx);
+      if (latest !== null && this.waitMs(latest) > 0) {
         await this.deps.store.recordWait(
           scope,
           input.customerId,
@@ -310,6 +314,17 @@ export class LuckyWheelService {
     id: string,
     serviceId: string,
   ): Promise<SelectResult<TestWheelAward>> {
+    // Asked before the transaction, over the same list the administrator was offered: a simulation
+    // may name no other service, and only ever names it.
+    const customerId = await this.deps.store.customerOf(scope, input.telegramUserId);
+    const tester = await this.admin(scope, input);
+    const seen = tester?.id == null ? null : await this.deps.store.testById(scope, tester.id, id);
+    const offered =
+      customerId !== null &&
+      seen !== null &&
+      (await this.deps.fulfillment.eligibleServices(scope, customerId, seen.prize)).some(
+        (service) => service.id === serviceId,
+      );
     const result = await this.deps.uow.run<SelectResult<TestWheelAward>>(scope, async (tx) => {
       const admin = await this.admin(scope, input, tx);
       if (admin?.id == null) return { outcome: 'DENIED' };
@@ -319,10 +334,9 @@ export class LuckyWheelService {
       if (award.status !== 'AWAITING_SERVICE') {
         return { outcome: award.serviceId === serviceId ? 'AWARD' : 'INELIGIBLE', award };
       }
-      if (award.scenario === 'NO_ELIGIBLE_SERVICE' || !isWheelTestService(serviceId))
-        return { outcome: 'INELIGIBLE', award };
+      if (award.scenario !== null || !offered) return { outcome: 'INELIGIBLE', award };
       const delivered: TestWheelAward = { ...award, serviceId, status: 'DELIVERED' };
-      if (!(await this.deps.store.deliverTest(scope, award, serviceId, tx)))
+      if (!(await this.deps.store.settleTest(scope, award, { status: 'DELIVERED', serviceId }, tx)))
         throw new Error('Test award changed under lock');
       await recordTestDelivery(this.deps.store, scope, delivered, this.deps.clock.now(), tx);
       await this.auditTest(scope, admin, award, delivered, tx);
@@ -331,6 +345,60 @@ export class LuckyWheelService {
     if (result.outcome === 'DENIED' || result.outcome === 'INELIGIBLE') {
       await this.deny(scope, input, 'lucky_wheel.test.choose', id);
     }
+    return result;
+  }
+
+  /**
+   * Gives an unclaimed reward up. Under the award's own row lock, which a claim takes too: whichever
+   * comes first wins, and the other finds nothing left to do. A reward that was claimed, that is
+   * being delivered or that an operator holds is left exactly as it is.
+   *
+   * What it reserved comes back by itself: quota and budget are counted from the awards.
+   */
+  async forfeit(scope: TenantContext, input: LiveTurn, id: string): Promise<ForfeitResult> {
+    const result = await this.deps.uow.run<ForfeitResult<LiveWheelAward>>(scope, async (tx) => {
+      await this.deps.guard.check(scope, input.actor, 'maintenance.run', tx);
+      await this.assertActive(scope, tx);
+      if ((await this.access(scope, input, tx)) === null) return { outcome: 'DENIED' };
+      const award = await this.deps.store.liveById(scope, input.customerId, id, tx);
+      if (award === null || !(await this.customerMatches(scope, input, tx)))
+        return { outcome: 'DENIED' };
+      if (award.status === 'FORFEITED') return { outcome: 'FORFEITED', award };
+      if (award.status !== 'AWAITING_SERVICE' || award.operationIds.length > 0)
+        return { outcome: 'KEPT', award };
+      const forfeited: LiveWheelAward = {
+        ...award,
+        status: 'FORFEITED',
+        checkedAt: this.deps.clock.now(),
+      };
+      await this.update(scope, input.actor, award, forfeited, tx);
+      return { outcome: 'FORFEITED', award: forfeited };
+    });
+    if (result.outcome === 'DENIED') await this.deny(scope, input, 'lucky_wheel.forfeit', id);
+    return result;
+  }
+
+  async forfeitTest(
+    scope: TenantContext,
+    input: WheelTurn,
+    id: string,
+  ): Promise<ForfeitResult<TestWheelAward>> {
+    const result = await this.deps.uow.run<ForfeitResult<TestWheelAward>>(scope, async (tx) => {
+      const admin = await this.admin(scope, input, tx);
+      if (admin?.id == null) return { outcome: 'DENIED' };
+      await this.assertActive(scope, tx);
+      const award = await this.deps.store.testById(scope, admin.id, id, tx);
+      if (award === null) return { outcome: 'DENIED' };
+      if (award.status === 'FORFEITED') return { outcome: 'FORFEITED', award };
+      if (award.status !== 'AWAITING_SERVICE') return { outcome: 'KEPT', award };
+      const to = { status: 'FORFEITED', serviceId: null } as const;
+      if (!(await this.deps.store.settleTest(scope, award, to, tx)))
+        throw new Error('Test award changed under lock');
+      const forfeited: TestWheelAward = { ...award, ...to };
+      await this.auditTest(scope, admin, award, forfeited, tx);
+      return { outcome: 'FORFEITED', award: forfeited };
+    });
+    if (result.outcome === 'DENIED') await this.deny(scope, input, 'lucky_wheel.test.forfeit', id);
     return result;
   }
 
@@ -408,8 +476,8 @@ export class LuckyWheelService {
     };
   }
 
-  private waitMs(award: WheelAward | undefined): number {
-    return award === undefined
+  private waitMs(award: WheelAward | null): number {
+    return award === null
       ? 0
       : Math.max(
           0,
@@ -575,7 +643,7 @@ export class LuckyWheelService {
       scope,
       actor,
       {
-        action: before === null ? 'lucky_wheel.spin' : 'lucky_wheel.delivery',
+        action: auditedAs('lucky_wheel', before, after),
         entityType: 'LuckyWheelAward',
         entityId: after.id,
         before:
@@ -617,7 +685,7 @@ export class LuckyWheelService {
       scope,
       actor,
       {
-        action: before === null ? 'lucky_wheel.test.spin' : 'lucky_wheel.test.delivery',
+        action: auditedAs('lucky_wheel.test', before, after),
         entityType: 'LuckyWheelTestAward',
         entityId: after.id,
         before: before === null ? null : { status: before.status },
@@ -627,6 +695,15 @@ export class LuckyWheelService {
       tx,
     );
   }
+}
+
+function auditedAs<Prefix extends string>(
+  prefix: Prefix,
+  before: WheelAward | null,
+  after: WheelAward,
+): `${Prefix}.${'spin' | 'forfeit' | 'delivery'}` {
+  if (before === null) return `${prefix}.spin`;
+  return after.status === 'FORFEITED' ? `${prefix}.forfeit` : `${prefix}.delivery`;
 }
 
 /**

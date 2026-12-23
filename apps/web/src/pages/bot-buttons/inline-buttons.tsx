@@ -277,17 +277,14 @@ export const INLINE_BUTTON_NAME: Readonly<Record<InlineButtonKey, WebKey>> = {
   'wheel.spin': 'web.ib_button_wheel_spin',
   'wheel.test': 'web.ib_button_wheel_test',
   'wheel.odds': 'web.ib_button_wheel_odds',
-  'wheel.history': 'web.ib_button_wheel_history',
   'wheel.back': 'web.ib_button_wheel_back',
   'wheel.next': 'web.ib_button_wheel_next',
   'wheel.previous': 'web.ib_button_wheel_previous',
   'wheel.show_result': 'web.ib_button_wheel_show_result',
-  'wheel.spins': 'web.ib_button_wheel_spins',
-  'wheel.later': 'web.ib_button_wheel_later',
+  'wheel.choose': 'web.ib_button_wheel_choose',
+  'wheel.forfeit': 'web.ib_button_wheel_forfeit',
   'wheel.confirm': 'web.ib_button_wheel_confirm',
   'wheel.other_service': 'web.ib_button_wheel_other_service',
-  'wheel.award': 'web.ib_button_wheel_award',
-  'wheel.service': 'web.ib_button_wheel_service',
 };
 
 /** The stored value, canonical: only the buttons whose style is not their default. */

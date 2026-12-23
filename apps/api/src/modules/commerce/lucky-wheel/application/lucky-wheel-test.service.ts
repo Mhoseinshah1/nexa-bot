@@ -21,7 +21,7 @@ import { rememberOnce } from '../../../platform/idempotency/application/remember
 import { hashRequest } from '../../../platform/idempotency/infrastructure/drizzle-idempotency-store.js';
 import type { ScopeActivityReader } from '../../../platform/system/application/record-ping.service.js';
 import { drawPrize, needsService } from '../domain/draw.js';
-import { WHEEL_TEST_SERVICES, recordTestDelivery } from './lucky-wheel-test-adapter.js';
+import { WHEEL_TEST_SERVICE_ID, recordTestDelivery } from './lucky-wheel-test-adapter.js';
 import type { TestWheelAward, WheelStore } from './ports.js';
 
 export type WheelTestOutcome = Omit<LuckyWheelTestResult, 'customerText'> & {
@@ -43,7 +43,7 @@ function simulated(
     case 'SUCCESS':
       return {
         status: 'DELIVERED',
-        serviceId: needsService(prize) ? (WHEEL_TEST_SERVICES[0]?.id ?? null) : null,
+        serviceId: needsService(prize) ? WHEEL_TEST_SERVICE_ID : null,
       };
     case 'PROVIDER_FAILURE':
       return { status: 'NEEDS_ATTENTION', serviceId: null };

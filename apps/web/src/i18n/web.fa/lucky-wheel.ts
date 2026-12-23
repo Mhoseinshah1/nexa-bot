@@ -28,7 +28,7 @@ export const WEB_FA_LUCKY_WHEEL = {
   'web.lucky_wheel_attention_delivered': 'جایزه تحویل شد.',
   'web.lucky_wheel_attention_running': 'تحویل دوباره شروع شد.',
   'web.lucky_wheel_attention_customer':
-    'سرویس انتخاب‌شده دیگر مناسب نیست. مشتری از «جوایز من» سرویس دیگری انتخاب می‌کند.',
+    'سرویس انتخاب‌شده دیگر مناسب نیست. مشتری با بازکردن دوبارهٔ گردونه سرویس دیگری انتخاب می‌کند.',
   'web.lucky_wheel_attention_question':
     'پیگیری این جایزه با کدام نتیجه تمام شود؟ این کار اعتبار، حجم یا زمانی به مشتری نمی‌دهد.',
   'web.lucky_wheel_attention_note': 'توضیح',
@@ -77,8 +77,7 @@ export const WEB_FA_LUCKY_WHEEL = {
   'web.lucky_wheel_worth_help':
     'برای کنترل بودجه لازم است. اگر هزینه‌ای ندارد 0 وارد کنید؛ خالی یعنی نامشخص.',
   'web.lucky_wheel_try': 'آزمایش یک جایزه',
-  'web.lucky_wheel_try_help':
-    'هیچ جایزه، اعتبار، سهمیه یا سرویس واقعی تغییر نمی‌کند. نتیجه در تاریخچهٔ تست تلگرام شما هم دیده می‌شود.',
+  'web.lucky_wheel_try_help': 'هیچ جایزه، اعتبار، سهمیه یا سرویس واقعی تغییر نمی‌کند.',
   'web.lucky_wheel_try_prize': 'جایزهٔ آزمایش',
   'web.lucky_wheel_try_random': 'چرخش تصادفی با احتمال‌های منتشرشده',
   'web.lucky_wheel_try_scenario': 'اتفاق آزمایشی',
@@ -95,6 +94,7 @@ export const WEB_FA_LUCKY_WHEEL = {
   'web.lucky_wheel_status_delivering': 'در حال تحویل',
   'web.lucky_wheel_status_delivered': 'تحویل‌شده',
   'web.lucky_wheel_status_attention': 'نیازمند پیگیری',
+  'web.lucky_wheel_status_forfeited': 'صرف‌نظرشده توسط مشتری',
   'web.lucky_wheel_scenario_success': 'تحویل موفق',
   'web.lucky_wheel_scenario_failure': 'خطای پنل',
   'web.lucky_wheel_scenario_unknown': 'نتیجهٔ نامعلوم پنل',
