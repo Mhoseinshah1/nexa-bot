@@ -7,6 +7,7 @@
  * namespace, and is checked by the same missing-key script.
  */
 
+import { WEB_FA_WORKSPACE } from './web.fa/workspace';
 import { WEB_FA_DIGITAL_CATALOG } from './web.fa/digital-catalog';
 import { WEB_FA_COMMON } from './web.fa/common';
 import { WEB_FA_DIGITAL_PAYMENTS } from './web.fa/digital-payments';
@@ -44,6 +45,7 @@ import { WEB_FA_LUCKY_WHEEL } from './web.fa/lucky-wheel';
  * slices. No key appears in two slices (`pnpm check:i18n` reads them all).
  */
 export const WEB_FA = {
+  ...WEB_FA_WORKSPACE,
   ...WEB_FA_COMMON,
   ...WEB_FA_DIGITAL_CATALOG,
   ...WEB_FA_DIGITAL_PAYMENTS,
