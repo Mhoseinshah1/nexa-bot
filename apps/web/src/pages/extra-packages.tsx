@@ -54,6 +54,7 @@ import {
 import { ListFreshness } from '../ui/list-search';
 import { ErrorRef } from '../ui/technical-details';
 import { ExtraDevicesPage } from './extra-devices';
+import { CustomAddonRates } from './custom-addon-rates';
 import { SaveBar } from './editor-layout';
 import { messageFor } from './settings';
 
@@ -161,6 +162,15 @@ export function ExtraPackagesPage({
           <PackageSection kind="ADD_TRAFFIC" denied={denied} mayEdit={mayEdit} />
         )}
         {tab === 'time' && <PackageSection kind="ADD_TIME" denied={denied} mayEdit={mayEdit} />}
+        {tab !== 'devices' && (
+          <CustomAddonRates
+            key={tab}
+            kind={tab === 'traffic' ? 'TRAFFIC' : 'TIME'}
+            denied={denied}
+            mayEdit={mayEdit}
+            mayViewPanels={mayViewPanels}
+          />
+        )}
         {tab === 'devices' && (
           <ExtraDevicesPage
             embedded

@@ -46,6 +46,7 @@ import type { CustomerButton } from '../../../modules/commerce/messaging/applica
 import { operationHasEnded } from '../../../modules/commerce/provisioning/application/provisioning.service.js';
 import type { CardMessageRef } from '../../../modules/commerce/provisioning/application/operation-card.js';
 import type { CommercialActionService } from '../../../modules/commerce/commercial/application/commercial-action.service.js';
+import { customAddonButtons } from './custom-addon-flow.js';
 import { preinvoice } from './purchase-flow.js';
 import { awaitingPaymentReply } from './checkout-flow.js';
 import type { BotRuntime } from '../bot-runtime.js';
@@ -128,6 +129,7 @@ export async function addonChoice(
           data: `${prefix}${encodeIdPair(serviceId, addon.id)}`,
           ...personalDiscountOf(addon),
         })),
+      ...(await customAddonButtons(rt, scope, actor, customer, serviceId, kind, offer.custom)),
       backToServiceButton(serviceId),
     ],
     orderId: null,

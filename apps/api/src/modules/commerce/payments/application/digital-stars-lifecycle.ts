@@ -1,3 +1,4 @@
+import type { GrowthRecorder } from '../../growth/application/growth-recorder.js';
 import {
   CHANNEL_PAYMENT_POLICY,
   COMMERCE_ERROR_CODES,
@@ -164,6 +165,8 @@ interface DigitalStarsDeps extends AuthorizedMutationDeps {
   stock: Pick<DigitalOrderStock, 'renew' | 'release'>;
   fulfillment: Pick<DigitalFulfillmentService, 'settle'>;
   costs?: OrderCostCapture;
+  /** W11: which campaign link this sale counts for. */
+  attribution?: Pick<GrowthRecorder, 'orderSettled'>;
   outbox: Pick<OutboxWriter, 'write'>;
   notifier: Pick<CustomerNotifier, 'notifyThrough'>;
   ids: IdGenerator;
@@ -824,6 +827,7 @@ export class DigitalStarsLifecycle {
       // An order that goes straight to a refund was given nothing, so it cost nothing to supply.
       if (fulfillment === 'DELIVERED') {
         await this.deps.costs?.orderSettled(scope, order.id, now, tx);
+        await this.deps.attribution?.orderSettled(scope, order.id, now, tx);
       }
       if (fulfillment === 'DELIVERED' && line !== undefined) {
         await this.deps.notifier.notifyThrough(

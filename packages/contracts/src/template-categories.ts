@@ -118,6 +118,8 @@ export const TEMPLATE_CATEGORY_PREFIXES: Readonly<Record<TemplateCategory, reado
     'bot.wallet.low_balance',
     'bot.payment.pending_reminder',
     'bot.order.pending_reminder',
+    // W10: the owner's purchase-recovery messages.
+    'bot.recovery.',
     'bot.reseller.',
     // PR-2: the reseller request's screens and the operator's messages to the applicant.
     'bot.reseller_request.',

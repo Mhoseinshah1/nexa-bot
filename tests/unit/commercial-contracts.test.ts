@@ -51,7 +51,14 @@ describe('order purpose', () => {
    */
   it('treats exactly the purposes that act on an existing service as commercial', () => {
     expect([...COMMERCIAL_ORDER_PURPOSES].sort()).toEqual(
-      ['ADD_DEVICES', 'ADD_TIME', 'ADD_TRAFFIC', 'CHANGE_LOCATION', 'RENEW'].sort(),
+      [
+        'ADD_DEVICES',
+        'ADD_TIME',
+        'ADD_TRAFFIC',
+        'ADD_TRAFFIC_TIME',
+        'CHANGE_LOCATION',
+        'RENEW',
+      ].sort(),
     );
     for (const purpose of COMMERCIAL_ORDER_PURPOSES) {
       expect(orderPurposeTargetsExistingService(purpose)).toBe(true);
@@ -200,6 +207,8 @@ describe('the operation target', () => {
       'ADD_DEVICES',
       'ADD_TIME',
       'ADD_TRAFFIC',
+      // W02: both allowances at once.
+      'ADD_TRAFFIC_TIME',
       // WP-A6: a move carries an absolute location key, and nothing else does.
       'CHANGE_LOCATION',
       'RENEW',
@@ -368,6 +377,7 @@ describe('add-on offers', () => {
       panelPolicy: { forPanel: async () => ({ readable: true, policy: DEFAULT_PANEL_POLICY }) },
       settings: { valueOf: async () => 'IRT' },
       addons: { listOfferable: async () => ({ items: [addon], hasMore: false }) },
+      customAddons: { offer: async () => null },
       clock: { now: () => new Date('2026-12-01') },
       resellers: { standing: async () => null },
       pricing: {

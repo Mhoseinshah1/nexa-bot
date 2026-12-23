@@ -39,6 +39,8 @@ export function measures(basis: CostBasis, purpose: CommercialOrderPurpose): boo
       return basis === 'PER_GB';
     case 'ADD_TIME':
       return basis === 'PER_DAY';
+    case 'ADD_TRAFFIC_TIME':
+      return basis !== 'PER_ORDER';
     default:
       return false;
   }

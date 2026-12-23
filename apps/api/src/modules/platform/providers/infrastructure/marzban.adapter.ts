@@ -631,10 +631,16 @@ export class MarzbanAdapter implements ProviderAdapter {
       if (status === 'on_hold') return { ok: false, failure: 'PROVIDER_REFUSED', status: null };
 
       const exhausted = usage.totalBytes !== null && usage.usedBytes >= usage.totalBytes;
+      // Bought together, the traffic is judged by the limit this very write sets.
+      const stillExhausted =
+        context.independentAddon === 'ADD_TIME'
+          ? exhausted
+          : context.independentAddon === 'ADD_TRAFFIC_TIME' &&
+            plan.trafficLimitBytes !== null &&
+            plan.trafficLimitBytes > 0n &&
+            usage.usedBytes >= plan.trafficLimitBytes;
       const wouldEnableWithoutTraffic =
-        context.independentAddon === 'ADD_TIME' &&
-        (status === 'expired' || status === 'active') &&
-        exhausted;
+        (status === 'expired' || status === 'active') && stillExhausted;
       const wouldEnableWithoutTime =
         context.independentAddon === 'ADD_TRAFFIC' &&
         (status === 'limited' || status === 'active') &&

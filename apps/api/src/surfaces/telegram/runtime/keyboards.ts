@@ -123,7 +123,10 @@ export function notificationButtons(
       },
     ];
   }
-  if (kind === 'ORDER_PENDING_REMINDER' && subject.orderId !== undefined) {
+  if (
+    (kind === 'ORDER_PENDING_REMINDER' || kind === 'RECOVERY_CHECKOUT') &&
+    subject.orderId !== undefined
+  ) {
     return [
       {
         ...inlineLabel('payment.methods'),
@@ -209,6 +212,14 @@ export function notificationButtons(
       { ...inlineLabel('wallet.open'), data: WALLET_OPEN_CALLBACK_DATA, row: 0 },
       { ...inlineLabel('catalog.open'), data: CATALOG_OPEN_CALLBACK_DATA, row: 0 },
     ];
+  }
+  // W10: the shop, where the customer chooses again at today's prices.
+  if (
+    kind === 'RECOVERY_SELECTION' ||
+    kind === 'RECOVERY_EXPIRED' ||
+    kind === 'RECOVERY_INACTIVE'
+  ) {
+    return [{ ...inlineLabel('catalog.open'), data: CATALOG_OPEN_CALLBACK_DATA }];
   }
   // R4 A5: a manual debit opens the wallet, where the new balance and its history are.
   if (kind === 'WALLET_ADMIN_DEBITED' || kind === 'REFERRAL_COMMISSION_CREDITED') {

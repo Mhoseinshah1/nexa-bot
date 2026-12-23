@@ -682,6 +682,16 @@ export const FEATURE_PRESENTATION: Readonly<Record<FeatureFlagKey, FeaturePresen
     disableEffect: null,
     confirmEnable: null,
   },
+  combined_service_addon: {
+    title: 'web.feature_combined_service_addon_title',
+    summary: 'web.feature_combined_service_addon_summary',
+    category: 'sales',
+    where: ['bot', 'miniapp'],
+    offEffect: 'web.feature_combined_service_addon_off',
+    related: null,
+    disableEffect: null,
+    confirmEnable: null,
+  },
 };
 
 /**

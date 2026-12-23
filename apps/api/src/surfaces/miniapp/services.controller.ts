@@ -35,11 +35,13 @@ import {
   type MiniAppServiceLocationResult,
   type MiniAppServiceLocations,
   type MiniAppServiceNoteResponse,
+  type CustomAddonRange,
   type MiniAppServiceOffer,
   type MiniAppServicesResponse,
   type MiniAppUsageHistory,
   type UsageChartRangeDays,
 } from '@nexa/contracts';
+import type { CustomAddonChoice } from '../../modules/commerce/commercial/application/custom-addon-policy.js';
 import { CONTAINER, type Container } from '../../container.js';
 import { ProvisioningService } from '../../modules/commerce/provisioning/application/provisioning.service.js';
 import type { ServiceRecord } from '../../modules/commerce/provisioning/application/ports.js';
@@ -53,6 +55,13 @@ import {
   type MiniAppCall,
 } from './miniapp-request.js';
 import { listedPersonalDiscountWire, orderWire, serviceSummaryWire, wire } from './projections.js';
+
+/** W01: what one unit costs and which amounts may be named; never the rate behind it. */
+function customRange(choice: CustomAddonChoice | null): CustomAddonRange | null {
+  return choice === null
+    ? null
+    : { unitPrice: wire(choice.unitPrice), min: choice.min, max: choice.max, step: choice.step };
+}
 
 /**
  * The customer's services (Round 9, C5): the list, one service's card data (the same facts
@@ -385,6 +394,14 @@ export class MiniAppServicesController {
     return {
       kind: action,
       options,
+      ...(offer.custom == null
+        ? {}
+        : {
+            custom: {
+              traffic: customRange(offer.custom.traffic),
+              time: customRange(offer.custom.time),
+            },
+          }),
       ...(offer.renewalBrowse === undefined
         ? {}
         : {
@@ -418,6 +435,7 @@ export class MiniAppServicesController {
         serviceId: service.id,
         kind: input.kind,
         ...(input.addonId === null ? {} : { addonId: input.addonId }),
+        ...(input.custom === undefined ? {} : { custom: input.custom }),
         ...(input.kind === 'RENEW' ? { productId: input.planId } : {}),
         idempotencyKey: `${miniAppKey(request, call, 'quote')}:${input.kind.toLowerCase()}`,
       },

@@ -53,6 +53,14 @@ import { rememberOnce } from '../../../platform/idempotency/application/remember
 import { hashRequest } from '../../../platform/idempotency/infrastructure/drizzle-idempotency-store.js';
 import type { SessionRepository } from '../../../platform/identity/application/ports.js';
 import type { ScopeActivityReader } from '../../../platform/system/application/record-ping.service.js';
+import {
+  quoteCustomAddon,
+  type CustomAddonKind,
+  type CustomAddonLine,
+  type CustomAddonOffer,
+  type CustomAddonPolicy,
+  type CustomAddonQuantity,
+} from './custom-addon-policy.js';
 import type { FeatureFlagResolver } from '../../../control/features/application/feature-flags.service.js';
 import type { SettingsResolver } from '../../../control/settings/application/settings-resolver.js';
 import type { OperationalEventRecorder } from '@nexa/contracts';
@@ -108,6 +116,7 @@ import {
 import type {
   CommercialActionRecord,
   CommercialActionRepository,
+  PricedRate,
   CommercialKind,
 } from './ports.js';
 import {
@@ -201,17 +210,19 @@ export type { CommercialKind } from './ports.js';
  * row in `LocationChangeService.requestFree`. With that, every commercial kind has a row,
  * and the type no longer admits a kind the policy cannot restrict.
  */
-const COMMERCIAL_POLICY_ROW: Readonly<Record<CommercialKind, PanelCustomerAction>> = {
-  RENEW: 'RENEW',
-  ADD_TRAFFIC: 'ADD_TRAFFIC',
-  ADD_TIME: 'ADD_TIME',
-  ADD_DEVICES: 'EXTRA_DEVICES',
-  CHANGE_LOCATION: 'LOCATION_CHANGE',
+const COMMERCIAL_POLICY_ROWS: Readonly<Record<CommercialKind, readonly PanelCustomerAction[]>> = {
+  RENEW: ['RENEW'],
+  ADD_TRAFFIC: ['ADD_TRAFFIC'],
+  ADD_TIME: ['ADD_TIME'],
+  // W02: either switch off stops buying both.
+  ADD_TRAFFIC_TIME: ['ADD_TRAFFIC', 'ADD_TIME'],
+  ADD_DEVICES: ['EXTRA_DEVICES'],
+  CHANGE_LOCATION: ['LOCATION_CHANGE'],
 };
 
 /** The policy's verdict for one kind. */
 function commercialPolicyAllows(resolved: ResolvedPanelPolicy, kind: CommercialKind): boolean {
-  return customerActionVerdict(resolved, COMMERCIAL_POLICY_ROW[kind]).allowed;
+  return COMMERCIAL_POLICY_ROWS[kind].every((row) => customerActionVerdict(resolved, row).allowed);
 }
 
 /**
@@ -265,6 +276,8 @@ export interface CommercialOffer {
    * through `LocationChangeService`, not bought, but the customer chooses from one list.
    */
   readonly locations?: LocationOffer | null;
+  /** W01, W02: the amounts the customer may name, with the price of one; absent when none. */
+  readonly custom?: CustomAddonOffer | null;
 }
 
 /**
@@ -289,6 +302,8 @@ export interface CommercialActionServiceDeps {
   readonly products: ProductRepository;
   readonly categories: ProductCategoryRepository;
   readonly addons: ServiceAddonRepository;
+  /** W01, W02: the one evaluator of customer-named amounts. */
+  readonly customAddons: Pick<CustomAddonPolicy, 'offer' | 'choose' | 'assertStillOffered'>;
   readonly orders: OrderRepository;
   readonly actions: CommercialActionRepository;
   /** Asks whether THIS service's panel can perform the operation. Never a projection. */
@@ -433,13 +448,12 @@ export class CommercialActionService {
     }
 
     await this.assertResellerAddonEntitlement(scope, service, kind);
-    const offerable = await this.offerableAddons(
-      scope,
-      service,
-      kind === 'ADD_TRAFFIC' ? 'ADD_TRAFFIC' : 'ADD_TIME',
-      ADDON_OFFER_LIMIT,
-    );
-    if (offerable.length === 0) {
+    const custom = await this.deps.customAddons.offer(scope, service, kind);
+    const offerable =
+      kind === 'ADD_TRAFFIC_TIME'
+        ? []
+        : await this.offerableAddons(scope, service, kind, ADDON_OFFER_LIMIT);
+    if (offerable.length === 0 && custom === null) {
       throw errors.conflict(
         COMMERCE_ERROR_CODES.SERVICE_ACTION_UNAVAILABLE,
         'Nothing of that kind is offered.',
@@ -447,8 +461,12 @@ export class CommercialActionService {
     }
     return {
       kind,
-      addons: await this.listedAddons(scope, service, kind, offerable),
+      addons:
+        kind === 'ADD_TRAFFIC_TIME' || offerable.length === 0
+          ? []
+          : await this.listedAddons(scope, service, kind, offerable),
       devices: null,
+      custom,
     };
   }
 
@@ -523,17 +541,20 @@ export class CommercialActionService {
       }
       // The same helper `offer` lists through, so the button is drawn exactly when its
       // tap has something to show.
-      const addons = await this.offerableAddons(
-        scope,
-        service,
-        kind,
-        service.isTrial ? ADDON_OFFER_LIMIT : 1,
-      );
-      if (
-        addons.length === 0 ||
-        (service.isTrial && (await this.listedAddons(scope, service, kind, addons)).length === 0)
-      )
-        continue;
+      if ((await this.deps.customAddons.offer(scope, service, kind)) === null) {
+        if (kind === 'ADD_TRAFFIC_TIME') continue;
+        const addons = await this.offerableAddons(
+          scope,
+          service,
+          kind,
+          service.isTrial ? ADDON_OFFER_LIMIT : 1,
+        );
+        if (
+          addons.length === 0 ||
+          (service.isTrial && (await this.listedAddons(scope, service, kind, addons)).length === 0)
+        )
+          continue;
+      }
       try {
         await this.assertResellerAddonEntitlement(scope, service, kind);
         available.push(kind);
@@ -601,6 +622,8 @@ export class CommercialActionService {
        * server by the rate's maximum and what the service was already sold; never a price.
        */
       readonly quantity?: number;
+      /** W01, W02: the amounts the customer named, instead of a package. Never a price. */
+      readonly custom?: CustomAddonQuantity;
       /**
        * WP-A6, `CHANGE_LOCATION` only: the configured target the customer tapped. Its
        * price, key and name come off the row, re-decided here; never off the callback.
@@ -631,6 +654,7 @@ export class CommercialActionService {
       ...(input.kind === 'CHANGE_LOCATION' ? { locationId } : {}),
       // Explicit renewals name the selected plan.
       ...(planId === null ? {} : { productId: planId }),
+      ...(input.custom === undefined ? {} : { custom: input.custom }),
     });
     const denial = {
       action: `service.${input.kind.toLowerCase()}_draft`,
@@ -720,7 +744,17 @@ export class CommercialActionService {
               ? await this.quoteDevices(scope, service, addonId, quantity, now, tx)
               : input.kind === 'CHANGE_LOCATION'
                 ? await this.quoteLocation(scope, service, locationId, now, tx)
-                : await this.quoteAddon(scope, service, input.kind, addonId, now, tx);
+                : input.kind === 'ADD_TRAFFIC_TIME' || input.custom !== undefined
+                  ? await this.quoteCustom(
+                      scope,
+                      service,
+                      input.kind,
+                      addonId,
+                      input.custom ?? {},
+                      now,
+                      tx,
+                    )
+                  : await this.quoteAddon(scope, service, input.kind, addonId, now, tx);
 
         this.assertPaidTrialQuote(service, priced.totals.total);
 
@@ -781,6 +815,8 @@ export class CommercialActionService {
             purchasedDeviceCount: priced.purchasedDeviceCount,
             addonVersion: priced.addonVersion,
             locationId: priced.location?.target.id ?? null,
+            trafficRate: priced.trafficRate ?? null,
+            timeRate: priced.timeRate ?? null,
             amount: priced.totals.total,
             now,
           },
@@ -845,6 +881,8 @@ export class CommercialActionService {
               purchasedDurationDays: priced.purchasedDurationDays,
               purchasedDeviceCount: priced.purchasedDeviceCount,
               addonVersion: priced.addonVersion,
+              ...rateAudit('traffic', priced.trafficRate),
+              ...rateAudit('time', priced.timeRate),
               targetDeviceLimit: priced.line.specification.deviceLimit,
               ...(priced.location === null
                 ? {}
@@ -998,6 +1036,20 @@ export class CommercialActionService {
         }
         await this.assertPanelCanPerform(scope, service, action.kind, tx);
         await this.assertStillOffered(scope, action, tx);
+        if (isIndependentAddon(action.kind) && (action.trafficRate ?? action.timeRate) !== null) {
+          await this.deps.customAddons.assertStillOffered(
+            scope,
+            service,
+            {
+              kind: action.kind,
+              trafficRateId: action.trafficRate?.id ?? null,
+              timeRateId: action.timeRate?.id ?? null,
+              purchasedTrafficBytes: action.purchasedTrafficBytes,
+              purchasedDurationDays: action.purchasedDurationDays,
+            },
+            tx,
+          );
+        }
         if (
           action.kind === 'RENEW' &&
           (before.line.category !== null || requiresExplicitRenewalPlan(service))
@@ -1403,6 +1455,76 @@ export class CommercialActionService {
   }
 
   /**
+   * W01, W02: the amounts the customer named, at the owner's per-unit rates.
+   *
+   * One order for one or both, priced through the same boundary as a package. The rates' ids,
+   * versions and prices go onto the action, and the two amounts onto the order line apart, so
+   * what was bought reads the same long after the rates have changed.
+   */
+  private async quoteCustom(
+    scope: TenantContext,
+    service: ServiceRecord,
+    kind: CustomAddonKind,
+    addonId: ServiceAddonId | null,
+    quantity: CustomAddonQuantity,
+    now: Date,
+    tx: TransactionScope,
+  ): Promise<PricedAction> {
+    if (addonId !== null) {
+      throw errors.validation(
+        COMMERCE_ERROR_CODES.COMMERCE_REQUEST_INVALID,
+        'Name a package or an amount, not both.',
+      );
+    }
+    const chosen = await this.deps.customAddons.choose(scope, service, kind, quantity, tx);
+    this.assertAddonDelivery(service, kind, chosen.trafficBytes);
+    // Not a product: only a rule scoped to neither product nor category reaches it.
+    const { totals } = await this.deps.pricing.price(
+      scope,
+      {
+        base: quoteCustomAddon(chosen, now),
+        purpose: kind,
+        productId: null,
+        categoryId: null,
+        customerId: service.customerId,
+        now,
+      },
+      tx,
+    );
+    const rate = (line: CustomAddonLine | null): PricedRate | null =>
+      line === null
+        ? null
+        : { id: line.rate.id, version: line.rate.version, unitPrice: line.rate.unitPrice };
+    return {
+      productId: null,
+      addonId: null,
+      purchasedTrafficBytes: chosen.trafficBytes,
+      purchasedDurationDays: chosen.durationDays,
+      purchasedDeviceCount: 0,
+      addonVersion: null,
+      location: null,
+      trafficRate: rate(chosen.traffic),
+      timeRate: rate(chosen.time),
+      totals,
+      line: {
+        // Navigation, as for a package: the SERVICE's product and panel.
+        productId: service.productId,
+        panelId: service.panelId,
+        title: chosen.title,
+        category: null,
+        specification: {
+          durationDays: chosen.durationDays,
+          trafficBytes: chosen.trafficBytes,
+          deviceLimit: null,
+        },
+        // The purchase as a whole is the one unit; what each part cost is in the quote's trace.
+        unitPrice: totals.subtotal,
+        quantity: MAX_ORDER_QUANTITY,
+      },
+    };
+  }
+
+  /**
    * An extra-users purchase (WP-A5): `quantity` × the one rate that applies to this service.
    *
    * The id names the rate the customer was shown and must still be the one that applies;
@@ -1783,7 +1905,7 @@ export class CommercialActionService {
 
   private assertAddonDelivery(
     service: ServiceRecord,
-    kind: 'ADD_TRAFFIC' | 'ADD_TIME',
+    kind: CustomAddonKind,
     trafficBytes = 0n,
   ): void {
     const problem = addonDeliveryProblem(service, kind, trafficBytes);
@@ -1829,10 +1951,8 @@ export class CommercialActionService {
      * is one — so a confirmation after an operator switched the action off on this
      * panel is refused before any money moves, whatever the button said.
      */
-    assertCustomerPolicyAllows(
-      await this.deps.panelPolicy.forPanel(scope, service.panelId, tx),
-      COMMERCIAL_POLICY_ROW[kind],
-    );
+    const policy = await this.deps.panelPolicy.forPanel(scope, service.panelId, tx);
+    for (const row of COMMERCIAL_POLICY_ROWS[kind]) assertCustomerPolicyAllows(policy, row);
   }
 
   /**
@@ -1848,7 +1968,7 @@ export class CommercialActionService {
     action: CommercialActionRecord,
     tx: TransactionScope,
   ): Promise<void> {
-    if (action.kind !== 'ADD_TRAFFIC' && action.kind !== 'ADD_TIME') return;
+    if (!isIndependentAddon(action.kind)) return;
     const policy = await this.deps.panelPolicy.forPanel(scope, service.panelId, tx);
     if (
       !withinPanelCap(policy, {
@@ -1968,7 +2088,7 @@ export class CommercialActionService {
   private async assertResellerAddonEntitlement(
     scope: TenantContext,
     service: ServiceRecord,
-    operation: 'ADD_TRAFFIC' | 'ADD_TIME',
+    operation: CustomAddonKind,
   ): Promise<void> {
     const standing = await this.deps.resellers.standing(scope, service.customerId, undefined);
     if (standing === null) return;
@@ -2404,6 +2524,13 @@ interface PricedAction {
     readonly current: { readonly key: string; readonly label: string };
     readonly target: Awaited<ReturnType<LocationChangePolicy['decide']>>['target'];
   } | null;
+  /** W01, W02: the rates the amounts were priced from, as they read. */
+  readonly trafficRate?: PricedRate | null;
+  readonly timeRate?: PricedRate | null;
   readonly totals: OrderTotalsRecord;
   readonly line: OrderRecord['line'];
+}
+
+function rateAudit(name: 'traffic' | 'time', rate: PricedRate | null | undefined) {
+  return rate == null ? {} : { [`${name}Rate`]: { ...rate, unitPrice: rate.unitPrice.toString() } };
 }

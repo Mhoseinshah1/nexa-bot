@@ -169,6 +169,12 @@ export const OPERATION_TYPES = [
   'RENEW',
   'ADD_TRAFFIC',
   'ADD_TIME',
+  /*
+   * W02: both allowances of one service in ONE provider write, to two absolute targets. A
+   * panel that cannot make the two changes together, or cannot read both back, is never
+   * asked: it needs both capabilities and an adapter that writes an allowance as a whole.
+   */
+  'ADD_TRAFFIC_TIME',
   'SUSPEND',
   'RESUME',
   'TERMINATE',
@@ -204,6 +210,7 @@ export const OPERATION_REQUIRED_CAPABILITIES: Readonly<Record<OperationType, rea
   RENEW: ['RENEW_USER'],
   ADD_TRAFFIC: ['ADD_VOLUME'],
   ADD_TIME: ['ADD_TIME'],
+  ADD_TRAFFIC_TIME: ['ADD_VOLUME', 'ADD_TIME'],
   SUSPEND: ['DISABLE_USER'],
   RESUME: ['ENABLE_USER'],
   TERMINATE: ['DELETE_USER'],
@@ -437,6 +444,7 @@ export const IDEMPOTENT_MUTATIONS = [
   'RENEW',
   'ADD_TRAFFIC',
   'ADD_TIME',
+  'ADD_TRAFFIC_TIME',
   'ROTATE_SUBSCRIPTION',
   'ADD_DEVICES',
   /*
@@ -709,6 +717,7 @@ export const TARGETED_OPERATION_TYPES = [
   'RENEW',
   'ADD_TRAFFIC',
   'ADD_TIME',
+  'ADD_TRAFFIC_TIME',
   /*
    * WP-A5. A commercial write like the three above, so it shares their serialisation
    * (one open commercial action per service), their no-blind-replay rule after a crash

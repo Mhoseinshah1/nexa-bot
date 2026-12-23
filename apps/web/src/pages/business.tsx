@@ -89,6 +89,7 @@ import { QuickFilters } from '../ui/redesign';
 import { ListFilterBar } from '../ui/filter-bar';
 import { TrendChart } from '../ui/trend-chart';
 import { CostRules } from './costs';
+import { GrowthTab } from './growth';
 import { STATE_LABELS as SERVICE_STATE_LABELS } from './services';
 import { STATUS_LABELS as PRODUCT_STATUS_LABELS } from './products';
 import { RESELLER_STATUS_LABELS } from './resellers';
@@ -110,6 +111,7 @@ const PURPOSE_LABELS: Readonly<Record<OrderPurpose, WebKey>> = {
   RENEW: 'web.purpose_renew',
   ADD_TRAFFIC: 'web.purpose_add_traffic',
   ADD_TIME: 'web.purpose_add_time',
+  ADD_TRAFFIC_TIME: 'web.purpose_add_traffic_time',
   ADD_DEVICES: 'web.purpose_add_devices',
   CHANGE_LOCATION: 'web.purpose_change_location',
   TRIAL: 'web.report_purpose_trial',
@@ -862,6 +864,7 @@ const REPORT_TABS = [
   'payments',
   'wallet',
   'costs',
+  'growth',
   'infrastructure',
   'resellers',
   'failures',
@@ -876,6 +879,7 @@ const TAB_LABELS: Readonly<Record<ReportTab, WebKey>> = {
   payments: 'web.report_tab_payments',
   wallet: 'web.report_tab_wallet',
   costs: 'web.report_tab_costs',
+  growth: 'web.report_tab_growth',
   infrastructure: 'web.report_tab_infrastructure',
   resellers: 'web.report_tab_resellers',
   failures: 'web.report_tab_failures',
@@ -946,6 +950,7 @@ export function ReportsPage({
           {tab === 'payments' && <PaymentsReport selection={selection} />}
           {tab === 'wallet' && <WalletReport selection={selection} />}
           {tab === 'costs' && <CostRules mayEdit={mayEditCosts} />}
+          {tab === 'growth' && <GrowthTab selection={selection} mayEdit={mayEditCosts} />}
           {tab === 'infrastructure' && <InfrastructureReport selection={selection} />}
           {tab === 'resellers' && <ResellersReport selection={selection} />}
           {tab === 'failures' && <FailureSummary selection={selection} />}

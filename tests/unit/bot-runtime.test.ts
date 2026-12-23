@@ -1199,7 +1199,13 @@ describe('profile metadata, normalised before it is ever stored', () => {
       // conditions as the extra-traffic button beside it.
       'bot.service.add_time_button',
       'bot.service.add_traffic_button',
+      'bot.service.addon_ask_time',
+      'bot.service.addon_ask_traffic',
+      'bot.service.addon_both_button',
       'bot.service.addon_choice',
+      'bot.service.addon_custom_button',
+      'bot.service.addon_invalid_time',
+      'bot.service.addon_invalid_traffic',
       'bot.service.addon_option',
       // R5C-1 item 4: what the payment message of a wallet-paid package says until the receipt
       // replaces it. It claims only that the package is being applied, never that it was.

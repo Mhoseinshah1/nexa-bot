@@ -12,6 +12,10 @@ import {
   type MiniAppAutoRenew,
   type MiniAppServiceAction,
   type MiniAppServiceDetail,
+  type MiniAppServiceOffer,
+  addonQuantityAllowed,
+  parseAddonQuantity,
+  type CustomAddonRange,
 } from '@nexa/contracts';
 import { useApp } from '../app.js';
 import { t } from '../i18n/t.js';
@@ -308,6 +312,79 @@ function NoteEditor({
   );
 }
 
+const wholeNumber = new Intl.NumberFormat('fa-IR');
+
+/**
+ * W01, W02: the customer names an amount instead of picking a package. The figures shown are the
+ * limits the server sent; the total is NOT worked out here — the server quotes it, and the
+ * checkout that opens next is what shows it.
+ */
+function CustomAmount({
+  custom,
+  onQuote,
+}: {
+  custom: NonNullable<MiniAppServiceOffer['custom']>;
+  onQuote: (custom: { trafficGb?: number; days?: number }) => Promise<void>;
+}) {
+  const [trafficText, setTraffic] = useState('');
+  const [timeText, setTime] = useState('');
+  const [busy, setBusy] = useState(false);
+  const { traffic: trafficRange, time: timeRange } = custom;
+  const trafficGb = trafficRange === null ? null : parseAddonQuantity(trafficText);
+  const days = timeRange === null ? null : parseAddonQuantity(timeText);
+  const ready =
+    (trafficRange === null ||
+      (trafficGb !== null && addonQuantityAllowed(trafficRange, trafficGb))) &&
+    (timeRange === null || (days !== null && addonQuantityAllowed(timeRange, days)));
+  const field = (
+    range: CustomAddonRange,
+    name: 'traffic' | 'time',
+    value: string,
+    set: (next: string) => void,
+  ) => (
+    <label className="field">
+      <span>{t(`miniapp.custom_${name}_label`)}</span>
+      <input
+        dir="ltr"
+        inputMode="numeric"
+        maxLength={9}
+        autoComplete="off"
+        value={value}
+        onChange={(event) => set(event.target.value)}
+      />
+      <span className="muted">
+        {t(`miniapp.custom_${name}_hint`, {
+          min: wholeNumber.format(range.min),
+          max: wholeNumber.format(range.max),
+          step: wholeNumber.format(range.step),
+          price: money(range.unitPrice),
+        })}
+      </span>
+    </label>
+  );
+  return (
+    <form
+      className="method"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!ready || busy) return;
+        setBusy(true);
+        void onQuote({
+          ...(trafficGb === null ? {} : { trafficGb }),
+          ...(days === null ? {} : { days }),
+        }).finally(() => setBusy(false));
+      }}
+    >
+      <strong>{t('miniapp.custom_title')}</strong>
+      {trafficRange !== null && field(trafficRange, 'traffic', trafficText, setTraffic)}
+      {timeRange !== null && field(timeRange, 'time', timeText, setTime)}
+      <Button type="submit" disabled={!ready || busy}>
+        {t('miniapp.custom_quote')}
+      </Button>
+    </form>
+  );
+}
+
 function Offer({ serviceId, kind }: { serviceId: string; kind: MiniAppServiceAction }) {
   const { api, navigate } = useApp();
   const [categoryId, setCategoryId] = useState<string | null>(null);
@@ -333,13 +410,18 @@ function Offer({ serviceId, kind }: { serviceId: string; kind: MiniAppServiceAct
       api.get(MINIAPP_ROUTES.serviceOffer, { serviceId, kind }, miniAppServiceOfferSchema, query),
     [api, serviceId, kind, query],
   );
-  const quote = async (option: { addonId: string | null; planId: string | null }) => {
+  const quote = async (option: {
+    addonId: string | null;
+    planId: string | null;
+    custom?: { trafficGb?: number; days?: number };
+  }) => {
     setError(null);
     try {
       const order = await api.post(MINIAPP_ROUTES.serviceQuote, { serviceId }, miniAppOrderSchema, {
         kind,
         addonId: option.addonId,
         planId: option.planId,
+        ...(option.custom === undefined ? {} : { custom: option.custom }),
       });
       navigate({ name: 'checkout', orderId: order.id });
     } catch (failure) {
@@ -367,9 +449,11 @@ function Offer({ serviceId, kind }: { serviceId: string; kind: MiniAppServiceAct
                 </strong>
               </button>
             ))}
-            {offer.options.length === 0 && (offer.renewalBrowse?.categories.length ?? 0) === 0 && (
-              <p className="muted">{t('miniapp.service_offer_empty')}</p>
-            )}
+            {offer.options.length === 0 &&
+              offer.custom === undefined &&
+              (offer.renewalBrowse?.categories.length ?? 0) === 0 && (
+                <p className="muted">{t('miniapp.service_offer_empty')}</p>
+              )}
             {offer.options.map((option) => (
               <button
                 key={`${option.addonId ?? ''}:${option.planId ?? ''}`}
@@ -386,6 +470,12 @@ function Offer({ serviceId, kind }: { serviceId: string; kind: MiniAppServiceAct
                 )}
               </button>
             ))}
+            {offer.custom !== undefined && (
+              <CustomAmount
+                custom={offer.custom}
+                onQuote={(custom) => quote({ addonId: null, planId: null, custom })}
+              />
+            )}
             {browse !== undefined && (
               <div className="actions">
                 {browse.page > 0 && (

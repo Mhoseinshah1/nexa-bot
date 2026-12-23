@@ -52,6 +52,7 @@ const routes = () => [
   { url: 'kind=ADD_TIME', body: { addons: [TIME], nextCursor: null } },
   { url: 'kind=ADD_DEVICES', body: { addons: [], nextCursor: null } },
   { url: '/service-addons', method: 'POST', body: { addon: TRAFFIC } },
+  { url: '/service-addon-rates', body: { rates: [] } },
   { url: '/panels', body: { panels: [], nextCursor: null } },
   { url: '/products', body: { products: [], nextCursor: null } },
 ];
@@ -75,8 +76,8 @@ describe('the extra packages page', () => {
     expect(container.textContent).toContain(t('web.extra_packages_title'));
     expect(container.textContent).toContain(t('web.unit_gib'));
     expect(api.calls.some((call) => call.url.includes('kind=ADD_TRAFFIC'))).toBe(true);
-    // The old bot's prices are never read: nothing but /service-addons is asked for.
-    expect(api.calls.every((call) => call.url.includes('/service-addons'))).toBe(true);
+    // The old bot's prices are never read: nothing but the add-ons and their rates is asked for.
+    expect(api.calls.every((call) => call.url.includes('/service-addon'))).toBe(true);
     cleanup();
   });
 

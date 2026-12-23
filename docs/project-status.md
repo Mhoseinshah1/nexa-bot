@@ -103,6 +103,18 @@ provider costs per product or panel, from a moment on; both settlement paths cop
 onto the order once, and what was really charged is appended later with its evidence. Unknown is
 never zero, nothing is backfilled, and no profit is computed. `docs/order-costs.md`.
 
+**Traffic and time by the amount** (owner, 2026-12-22, W01 and W02). Beside the packages, the owner
+may price one GB and one day, with a minimum, maximum and step per panel or product. Off and
+unpriced until the owner says otherwise. Both together are one order, one charge and one panel
+write, behind `combined_service_addon`, on Marzban and RickPanel only; a half-applied or unanswered
+write stays UNKNOWN for a person. `docs/custom-addons.md`.
+
+**Funnel, campaign links and purchase recovery** (owner, 2026-12-22, W09 to W11). Off, with no figure
+chosen, until the owner states retention, the attribution window and how often a customer may be
+written to. Orders and payments are read, never recorded twice. A paid order counts for at most one
+campaign link, by last touch; the report says attributed, never caused. A recovery message is asked
+about again before every send. `docs/growth.md`.
+
 **Step-up before a sensitive write** (owner, 2026-12-22, W16). The acting administrator proves
 who they are before: a payment route's key, webhook secret, verify key or bridge address; a
 manual wallet adjustment, and a mass wallet credit; creating an administrator, changing their

@@ -34,6 +34,7 @@ describe('reporting contracts', () => {
         'ADD_DEVICES',
         'ADD_TIME',
         'ADD_TRAFFIC',
+        'ADD_TRAFFIC_TIME',
         'CHANGE_LOCATION',
         'CUSTOM_SERVICE',
         'NEW_SERVICE',

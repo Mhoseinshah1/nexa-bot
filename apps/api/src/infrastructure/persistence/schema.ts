@@ -30,6 +30,7 @@ export * from './schema/custom-services.js';
 export * from './schema/provisioning.js';
 export * from './schema/marketing.js';
 export * from './schema/costs.js';
+export * from './schema/growth.js';
 export * from './schema/lucky-wheel.js';
 export * from './schema/referrals.js';
 export * from './schema/broadcasts.js';

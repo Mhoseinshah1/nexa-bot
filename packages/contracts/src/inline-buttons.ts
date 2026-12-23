@@ -307,6 +307,8 @@ export const INLINE_BUTTONS = [
   // R5C-1 item 4: «⏳ خرید زمان اضافه», beside the extra-traffic button.
   button('service.add_time', 'SERVICE_ACTIONS', 'bot.service.add_time_button'),
   button('service.addon_option', 'SERVICE_ACTIONS', 'bot.service.addon_option'),
+  button('service.addon_custom', 'SERVICE_ACTIONS', 'bot.service.addon_custom_button'),
+  button('service.addon_both', 'SERVICE_ACTIONS', 'bot.service.addon_both_button'),
   button('service.add_devices', 'SERVICE_ACTIONS', 'bot.service.add_devices_button'),
   button('service.devices_option', 'SERVICE_ACTIONS', 'bot.service.devices_option'),
   button('service.change_location', 'SERVICE_ACTIONS', 'bot.service.change_location_button'),

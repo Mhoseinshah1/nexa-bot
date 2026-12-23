@@ -294,6 +294,7 @@ export const WEB_FA_SERVICES = {
   'web.operation_type_renew': 'تمدید',
   'web.operation_type_add_traffic': 'افزودن حجم',
   'web.operation_type_add_time': 'افزودن زمان',
+  'web.operation_type_add_traffic_time': 'افزودن حجم و زمان',
   'web.operation_type_add_devices': 'افزایش کاربر / دستگاه',
   'web.operation_type_change_location': 'تغییر لوکیشن',
   'web.operation_type_suspend': 'قطع موقت',

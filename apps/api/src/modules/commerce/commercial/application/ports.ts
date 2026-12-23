@@ -15,6 +15,13 @@ export type CommercialKind = Exclude<
   'NEW_SERVICE' | 'TRIAL' | 'WHEEL_PRIZE' | 'CUSTOM_SERVICE'
 >;
 
+/** A per-unit rate as it read when it priced a purchase. */
+export interface PricedRate {
+  readonly id: string;
+  readonly version: number;
+  readonly unitPrice: bigint;
+}
+
 /**
  * One commercial action, as the application layer sees it.
  *
@@ -46,6 +53,9 @@ export interface CommercialActionRecord {
   readonly addonVersion: number | null;
   /** WP-A6: the configured location a `CHANGE_LOCATION` was priced from; null otherwise. */
   readonly locationId: ServiceLocationId | null;
+  /** W01, W02: the rates a customer-named amount was priced from; null for everything else. */
+  readonly trafficRate: PricedRate | null;
+  readonly timeRate: PricedRate | null;
   /** What was paid, with its currency. Never an amount without one. */
   readonly amount: Money;
   readonly createdAt: Date;
@@ -65,6 +75,8 @@ export interface CommercialActionDraft {
   readonly addonVersion: number | null;
   /** WP-A6, `CHANGE_LOCATION` only. */
   readonly locationId: ServiceLocationId | null;
+  readonly trafficRate: PricedRate | null;
+  readonly timeRate: PricedRate | null;
   readonly amount: Money;
   readonly now: Date;
 }

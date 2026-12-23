@@ -346,6 +346,35 @@ describe('the mini-app surface', () => {
       expect(audited.rows).toEqual([{ source_surface: 'MINI_APP' }]);
     });
 
+    it('records a campaign launch once even if the Mini App submits it again', async () => {
+      const growth = ctx.container.growth;
+      const {
+        funnelCollectingSince: _f,
+        attributionCollectingSince: _a,
+        ...settings
+      } = await growth.settings(tenantA, owner);
+      await growth.saveSettings(tenantA, owner, {
+        ...settings,
+        attributionEnabled: true,
+        attributionWindowHours: 24,
+        retentionDays: 30,
+        idempotencyKey: key(),
+      });
+      const campaign = await growth.createLink(tenantA, owner, {
+        botInstanceId: BOT_A1,
+        name: 'Mini App launch',
+        idempotencyKey: key(),
+      });
+      const code = new URL(campaign.miniAppUrl!).searchParams.get('startapp')!;
+      const launch = initDataFor({ id: 700008, first_name: 'a' }, { extra: { start_param: code } });
+      expect((await mint(BOT_A1, launch)).statusCode).toBe(201);
+      expect((await mint(BOT_A1, launch)).statusCode).toBe(401);
+
+      const visits = await ctx.container.database.db.execute(sql`
+        SELECT link_id, surface FROM campaign_touches`);
+      expect(visits.rows).toEqual([{ link_id: campaign.id, surface: 'MINIAPP' }]);
+    });
+
     it('refuses a tampered hash and a tampered field', async () => {
       const raw = initDataFor({ id: 700002, first_name: 'a' });
       const params = new URLSearchParams(raw);

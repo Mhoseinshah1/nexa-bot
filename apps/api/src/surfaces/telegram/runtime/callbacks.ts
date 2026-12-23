@@ -319,6 +319,10 @@ export const SERVICE_ADD_TRAFFIC_CALLBACK_PREFIX = 'v:';
 export const SERVICE_ADD_TIME_CALLBACK_PREFIX = 'h:';
 export const SERVICE_BUY_TRAFFIC_CALLBACK_PREFIX = 'a:';
 export const SERVICE_BUY_TIME_CALLBACK_PREFIX = 'b:';
+/** W01, W02: `ea:`, `ed:`, `eb:` + service id ask for an amount of traffic, of time, of both. */
+export const SERVICE_NAME_TRAFFIC_CALLBACK_PREFIX = 'ea:';
+export const SERVICE_NAME_TIME_CALLBACK_PREFIX = 'ed:';
+export const SERVICE_NAME_BOTH_CALLBACK_PREFIX = 'eb:';
 export const SERVICE_ACTION_CONFIRM_CALLBACK_PREFIX = 'q:';
 /**
  * Extra users / devices (WP-A5). `dv:<service id>` opens the offer and buys nothing;

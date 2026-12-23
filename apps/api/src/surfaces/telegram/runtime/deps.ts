@@ -3,6 +3,8 @@ import type { LuckyWheelService } from '../../../modules/commerce/lucky-wheel/ap
 // The ports the bot runtime is built from.
 // Moved verbatim out of bot-runtime.ts, which still re-exports every name it exported.
 import type { ResellerWebAccessService } from '../../../modules/commerce/reseller-panel/application/reseller-web-access.service.js';
+import type { CustomAddonFlowService } from '../../../modules/commerce/commercial/application/custom-addon-flow.service.js';
+import type { GrowthRecorder } from '../../../modules/commerce/growth/application/growth-recorder.js';
 import type {
   TenantMediaMimeType,
   TenantMediaPurpose,
@@ -209,6 +211,10 @@ export interface BotRuntimeDeps {
    * without it: then no button is drawn and a stale tap answers the unavailable sentence.
    */
   readonly customService?: CustomServiceSurface;
+  /** W01, W02: the amounts a customer names for a service they own. */
+  readonly customAddons?: Pick<CustomAddonFlowService, 'begin' | 'record'>;
+  /** W09, W11: what is noted beside a turn. Absent, nothing is. */
+  readonly growth?: Pick<GrowthRecorder, 'entered' | 'reached'>;
   /**
    * Package E — a panel's ready-made connection files. Optional for the fixtures that
    * build a runtime without it: then no button is drawn and a stale tap is answered

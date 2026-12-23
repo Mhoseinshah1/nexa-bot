@@ -43,6 +43,8 @@ export type InitDataVerdict =
       readonly user: InitDataUser;
       /** The raw `user` object as Telegram signed it, handed on as an update's `from`. */
       readonly from: Record<string, unknown>;
+      /** What the link that opened the Mini App carried, signed by Telegram like the rest. */
+      readonly startParam: string | null;
     }
   | { readonly outcome: 'INVALID' }
   | { readonly outcome: 'EXPIRED' };
@@ -171,5 +173,6 @@ export function verifyInitData(input: {
     authDate: new Date(authSeconds * 1000),
     user: from as unknown as InitDataUser,
     from,
+    startParam: fields.get('start_param') ?? null,
   };
 }

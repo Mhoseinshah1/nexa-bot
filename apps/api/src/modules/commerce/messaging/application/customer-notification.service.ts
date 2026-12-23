@@ -1,3 +1,4 @@
+import { RECOVERY_NOTIFICATIONS } from '../../growth/application/ports.js';
 import type { FeatureFlagKey, Money } from '@nexa/contracts';
 import {
   CUSTOMER_NOTIFICATION_BACKOFF_MS,
@@ -272,6 +273,8 @@ const ACCOUNT_REMINDER_KINDS = new Set<string>([
   // PR-5: the reseller's daily digest and sales report, read from the day's report row.
   'RESELLER_WEB_EXPIRING_DIGEST',
   'RESELLER_WEB_DAILY_SALES',
+  // W10: the order a recovery message is about.
+  ...Object.values(RECOVERY_NOTIFICATIONS),
 ]);
 
 export interface CustomerNotificationDeps {
@@ -1330,7 +1333,9 @@ export class CustomerNotificationService {
       const snapshot = await this.deps.reminderSnapshots.snapshotOf(scope, row.subjectId);
       return snapshot?.serviceId === undefined ? {} : { serviceId: snapshot.serviceId };
     }
-    if (row.kind === 'ORDER_PENDING_REMINDER') return { orderId: row.subjectId };
+    if (row.kind === 'ORDER_PENDING_REMINDER' || row.kind === 'RECOVERY_CHECKOUT') {
+      return { orderId: row.subjectId };
+    }
     if (
       row.kind === 'PAYMENT_PENDING_REMINDER' ||
       row.kind === 'PAYMENT_REJECTED' ||

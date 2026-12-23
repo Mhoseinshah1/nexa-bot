@@ -14,6 +14,7 @@ import {
   miniAppUsernameRequestSchema,
   toWire,
   type MiniAppCardInstruction,
+  type ObservedFunnelStage,
   type MiniAppCategoriesResponse,
   type MiniAppCategoryResponse,
   type MiniAppGatewayAttempt,
@@ -74,6 +75,12 @@ export class MiniAppShopController {
    * The category list — what reaches it is decided in SQL, reseller tier included. V099: an
    * optional `serverId` narrows it to the categories with a plan on that server.
    */
+  /** W09: noted beside the request; it cannot fail it. */
+  private reached(call: MiniAppCall, stage: ObservedFunnelStage): Promise<void> {
+    const { scope, customer } = call.context;
+    return this.container.growthRecorder.reached(scope, customer.id, stage, 'MINIAPP');
+  }
+
   @Get(MINIAPP_ROUTES.categories)
   async categories(
     @Req() request: FastifyRequest,
@@ -81,6 +88,7 @@ export class MiniAppShopController {
   ): Promise<MiniAppCategoriesResponse> {
     const call = await miniAppCall(this.container, request, { gated: true });
     const { page, serverId } = parseWith(miniAppCatalogueQuerySchema, query);
+    await this.reached(call, 'PRODUCT_VIEW');
     const result = await this.container.products.browseCategories(
       call.context.scope,
       call.actor,
@@ -109,6 +117,7 @@ export class MiniAppShopController {
     const call = await miniAppCall(this.container, request, { gated: true });
     // V099: an optional `serverId` narrows the plans to that server's.
     const { page, serverId } = parseWith(miniAppCatalogueQuerySchema, query);
+    await this.reached(call, 'PRODUCT_VIEW');
     const result = await owned(() =>
       this.container.products.browseCategory(
         call.context.scope,
@@ -138,6 +147,7 @@ export class MiniAppShopController {
     const call = await miniAppCall(this.container, request, { gated: true });
     const input = parseWith(miniAppCreateOrderRequestSchema, body);
     const key = miniAppKey(request, call, 'order');
+    await this.reached(call, 'PLAN_SELECTED');
     const order = await this.container.orders.createDraft(call.context.scope, call.actor, {
       idempotencyKey: `${key}:draft`,
       customerId: call.context.customer.id,
@@ -400,6 +410,7 @@ export class MiniAppShopController {
     const packaged =
       order.purpose === 'ADD_TRAFFIC' ||
       order.purpose === 'ADD_TIME' ||
+      order.purpose === 'ADD_TRAFFIC_TIME' ||
       order.purpose === 'ADD_DEVICES' ||
       order.purpose === 'CHANGE_LOCATION';
     const display = packaged

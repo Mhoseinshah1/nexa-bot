@@ -1,3 +1,4 @@
+import { COMBINED_ADDON_FLAG } from './addon-rates.js';
 import { DIGITAL_RESERVATION_MINUTES_SETTING, VIRTUAL_SERVICES_FLAG } from './virtual-services.js';
 
 /**
@@ -738,6 +739,18 @@ export const FEATURE_FLAGS = [
     defaultEnabled: false,
     // LOCAL: it adds one line of text to two screens and moves no money.
     blastRadius: 'LOCAL',
+    configuredBy: [],
+  },
+  {
+    key: COMBINED_ADDON_FLAG,
+    description:
+      'W02: extra traffic and extra time for one service in one purchase, at the per-GB and ' +
+      'per-day rates that apply to it. Offered only while both rates are active and the panel ' +
+      'can write and read back both allowances together. Off by default: neither the bot nor ' +
+      'the mini app offers it. Turning it off stops new quotes and changes no order already ' +
+      'paid.',
+    defaultEnabled: false,
+    blastRadius: 'TENANT_WIDE',
     configuredBy: [],
   },
   {

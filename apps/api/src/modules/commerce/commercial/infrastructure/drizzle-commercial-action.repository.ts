@@ -64,6 +64,12 @@ export class DrizzleCommercialActionRepository implements CommercialActionReposi
         purchasedDeviceCount: draft.purchasedDeviceCount,
         addonVersion: draft.addonVersion,
         locationId: draft.locationId,
+        trafficRateId: draft.trafficRate?.id ?? null,
+        trafficRateVersion: draft.trafficRate?.version ?? null,
+        trafficUnitPrice: draft.trafficRate?.unitPrice ?? null,
+        timeRateId: draft.timeRate?.id ?? null,
+        timeRateVersion: draft.timeRate?.version ?? null,
+        timeUnitPrice: draft.timeRate?.unitPrice ?? null,
         amount: draft.amount.amountMinor,
         currency: draft.amount.currency,
         createdAt: draft.now,
@@ -227,6 +233,10 @@ export class DrizzleCommercialActionRepository implements CommercialActionReposi
   }
 }
 
+function pricedRate(id: string | null, version: number | null, unitPrice: bigint | null) {
+  return id === null || version === null || unitPrice === null ? null : { id, version, unitPrice };
+}
+
 function toRecord(row: typeof serviceCommercialActions.$inferSelect): CommercialActionRecord {
   return {
     id: row.id,
@@ -241,6 +251,8 @@ function toRecord(row: typeof serviceCommercialActions.$inferSelect): Commercial
     purchasedDeviceCount: row.purchasedDeviceCount,
     addonVersion: row.addonVersion,
     locationId: row.locationId as ServiceLocationId | null,
+    trafficRate: pricedRate(row.trafficRateId, row.trafficRateVersion, row.trafficUnitPrice),
+    timeRate: pricedRate(row.timeRateId, row.timeRateVersion, row.timeUnitPrice),
     // The pair is reassembled as one value, so nothing downstream reads an amount
     // without its currency. `service_commercial_actions_currency_check` keeps it real.
     amount: money(row.amount, row.currency as CurrencyCode),

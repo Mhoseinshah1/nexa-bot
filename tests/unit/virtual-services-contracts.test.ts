@@ -54,13 +54,15 @@ describe('Virtual Services contracts', () => {
     expect(operationTypeForOrderPurpose('RENEW')).toBe('RENEW');
   });
 
-  it('preserves the accepted R1 order allowlist and adds WHEEL_PRIZE to the current SQL', () => {
+  it('preserves the accepted R1 order allowlist and adds WHEEL_PRIZE and ADD_TRAFFIC_TIME to the current SQL', () => {
     const r1 = readFileSync('apps/api/drizzle/0415_r1_digital_products_schema.sql', 'utf8');
     const original =
       "purpose IN ('NEW_SERVICE', 'RENEW', 'ADD_TRAFFIC', 'ADD_TIME', 'TRIAL', 'CUSTOM_SERVICE', 'ADD_DEVICES', 'CHANGE_LOCATION', 'DIGITAL_PRODUCT')";
     expect(r1).toContain(`ADD CONSTRAINT "orders_purpose_check" CHECK (${original}) NOT VALID;`);
     expect(orderCheckSql('orders_purpose_check')).toBe(
-      original.replace("'TRIAL'", "'TRIAL', 'WHEEL_PRIZE'"),
+      original
+        .replace("'TRIAL'", "'TRIAL', 'WHEEL_PRIZE'")
+        .replace("'DIGITAL_PRODUCT'", "'ADD_TRAFFIC_TIME', 'DIGITAL_PRODUCT'"),
     );
   });
 

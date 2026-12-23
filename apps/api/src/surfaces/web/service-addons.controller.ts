@@ -1,6 +1,7 @@
-import { Body, Controller, Get, Inject, Param, Post, Query, Req } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Inject, Param, Post, Query, Req } from '@nestjs/common';
 import type { FastifyRequest } from 'fastify';
 import {
+  ADDON_RATE_ROUTES,
   API_PREFIX,
   SERVICE_ADDON_ROUTES,
   money,
@@ -46,6 +47,20 @@ import type {
 @Controller(`${API_PREFIX}`)
 export class ServiceAddonsController {
   constructor(@Inject(CONTAINER) private readonly container: Container) {}
+
+  /** W01: the per-GB and per-day rates. `AddonRateService` charges the same two permissions. */
+  @Get(ADDON_RATE_ROUTES.list)
+  async rates(@Req() request: FastifyRequest) {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    return this.container.addonRates.list(scope, actor);
+  }
+
+  @Post(ADDON_RATE_ROUTES.save)
+  @HttpCode(200)
+  async saveRate(@Req() request: FastifyRequest, @Body() body: unknown) {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    return this.container.addonRates.save(scope, actor, body);
+  }
 
   @Get(SERVICE_ADDON_ROUTES.list)
   async list(

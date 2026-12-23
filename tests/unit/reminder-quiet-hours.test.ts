@@ -191,6 +191,11 @@ describe('which kinds quiet hours hold', () => {
         // Round 10, D1: the two automatic-renewal notices a sweep raises.
         'SERVICE_AUTO_RENEW_FUNDS_SHORT',
         'SERVICE_AUTO_RENEW_PRICE_CHANGED',
+        // W10: the four purchase-recovery messages.
+        'RECOVERY_SELECTION',
+        'RECOVERY_CHECKOUT',
+        'RECOVERY_EXPIRED',
+        'RECOVERY_INACTIVE',
       ].sort(),
     );
   });

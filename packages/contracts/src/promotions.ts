@@ -134,6 +134,7 @@ export const DISCOUNTABLE_PURPOSES = [
   'RENEW',
   'ADD_TRAFFIC',
   'ADD_TIME',
+  'ADD_TRAFFIC_TIME',
   'CUSTOM_SERVICE',
   /*
    * WP-A5: extra users / devices follow the add-on commercial rules — a code, an automatic

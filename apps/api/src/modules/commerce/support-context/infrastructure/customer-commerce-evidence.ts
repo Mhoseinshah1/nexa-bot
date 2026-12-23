@@ -50,7 +50,7 @@ export function hasOpenCustomerCommerce(
           WHERE ${provisioningOperations.tenantId} = ${tenantId}
             AND ${provisioningOperations.serviceId} = ${services.id}
             AND ${provisioningOperations.state} IN ('PLANNED', 'IN_FLIGHT', 'UNKNOWN')
-            AND ${provisioningOperations.type} IN ('PROVISION', 'RENEW', 'CHANGE_LOCATION', 'ADD_TRAFFIC', 'ADD_TIME', 'ADD_DEVICES')
+            AND ${provisioningOperations.type} IN ('PROVISION', 'RENEW', 'CHANGE_LOCATION', 'ADD_TRAFFIC', 'ADD_TIME', 'ADD_TRAFFIC_TIME', 'ADD_DEVICES')
         ))
     )
   )`;

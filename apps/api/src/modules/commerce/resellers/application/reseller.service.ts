@@ -155,6 +155,11 @@ export class ResellerService {
     subject: ResellerActionSubject,
     tx: unknown,
   ): Promise<void> {
+    if (subject.operation === 'ADD_TRAFFIC_TIME') {
+      // W02: both at once needs both grants. It is never a grant of its own that could give one.
+      await this.assertEntitled(scope, standing, { ...subject, operation: 'ADD_TRAFFIC' }, tx);
+      return this.assertEntitled(scope, standing, { ...subject, operation: 'ADD_TIME' }, tx);
+    }
     const product =
       subject.productId === null
         ? null

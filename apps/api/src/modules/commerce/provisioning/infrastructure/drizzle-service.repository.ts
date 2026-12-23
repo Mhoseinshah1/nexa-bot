@@ -219,7 +219,7 @@ const NO_PAID_ACTION_WAITING = sql`NOT EXISTS (
   SELECT 1 FROM provisioning_operations waiting
    WHERE waiting.tenant_id = ${services.tenantId}
      AND waiting.service_id = ${services.id}
-     AND waiting.type IN ('RENEW', 'ADD_TRAFFIC', 'ADD_TIME', 'ADD_DEVICES', 'CHANGE_LOCATION')
+     AND waiting.type IN ('RENEW', 'ADD_TRAFFIC', 'ADD_TIME', 'ADD_TRAFFIC_TIME', 'ADD_DEVICES', 'CHANGE_LOCATION')
      -- A FREE location change is no paid action (Codex review #2 on PR #101): it has no
      -- order, and one left waiting must not hold a service past its expiry.
      AND (waiting.type <> 'CHANGE_LOCATION' OR waiting.order_id IS NOT NULL)

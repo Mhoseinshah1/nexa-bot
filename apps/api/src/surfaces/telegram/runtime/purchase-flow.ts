@@ -328,6 +328,7 @@ export async function customServiceFigure(
     if (days.outcome === 'UNAVAILABLE') {
       return { key: 'bot.custom_service.unavailable', values: {}, buttons: [], orderId: null };
     }
+    await rt.deps.growth?.reached(scope, customer.id, 'PLAN_SELECTED', 'TELEGRAM');
     return afterDraft(
       rt,
       scope,
@@ -474,6 +475,7 @@ export async function preinvoice(
   const display =
     order.purpose === 'ADD_TRAFFIC' ||
     order.purpose === 'ADD_TIME' ||
+    order.purpose === 'ADD_TRAFFIC_TIME' ||
     order.purpose === 'ADD_DEVICES' ||
     order.purpose === 'CHANGE_LOCATION'
       ? null
@@ -532,7 +534,9 @@ export async function preinvoice(
     total: order.totals.total,
     trafficBytes: commercial ? null : order.line.specification.trafficBytes,
     addedTrafficBytes:
-      order.purpose === 'ADD_TRAFFIC' ? order.line.specification.trafficBytes : null,
+      order.purpose === 'ADD_TRAFFIC' || order.purpose === 'ADD_TRAFFIC_TIME'
+        ? order.line.specification.trafficBytes
+        : null,
     discount: discounted
       ? {
           subtotal: order.totals.subtotal,

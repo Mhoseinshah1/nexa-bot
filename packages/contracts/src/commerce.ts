@@ -244,6 +244,8 @@ export const ORDER_PURPOSES = [
   'CUSTOM_SERVICE',
   'ADD_DEVICES',
   'CHANGE_LOCATION',
+  /** W02: extra traffic AND extra time on one service, one quote and one provider write. */
+  'ADD_TRAFFIC_TIME',
 ] as const;
 export type OrderPurpose = (typeof ORDER_PURPOSES)[number];
 export const orderPurposeSchema = z.enum(ORDER_PURPOSES);
@@ -346,6 +348,7 @@ export function orderPurposeCreatesNewService(purpose: CommercialOrderPurpose): 
     case 'RENEW':
     case 'ADD_TRAFFIC':
     case 'ADD_TIME':
+    case 'ADD_TRAFFIC_TIME':
     case 'ADD_DEVICES':
     case 'CHANGE_LOCATION':
     case 'DIGITAL_PRODUCT':
@@ -371,6 +374,7 @@ export function orderPurposeTargetsExistingService(purpose: CommercialOrderPurpo
     case 'RENEW':
     case 'ADD_TRAFFIC':
     case 'ADD_TIME':
+    case 'ADD_TRAFFIC_TIME':
     case 'ADD_DEVICES':
     case 'CHANGE_LOCATION':
       return true;
@@ -387,6 +391,10 @@ export function orderPurposeTargetsExistingService(purpose: CommercialOrderPurpo
   }
 }
 
+/** The purposes that act on an existing service, each executed as the operation it is named for. */
+export type CommercialOperationType =
+  'RENEW' | 'ADD_TRAFFIC' | 'ADD_TIME' | 'ADD_TRAFFIC_TIME' | 'ADD_DEVICES' | 'CHANGE_LOCATION';
+
 /**
  * The operation type a commercial purpose is executed as.
  *
@@ -399,10 +407,8 @@ export function orderPurposeTargetsExistingService(purpose: CommercialOrderPurpo
  */
 export function operationTypeForOrderPurpose(
   purpose: CommercialOrderPurpose,
-): 'RENEW' | 'ADD_TRAFFIC' | 'ADD_TIME' | 'ADD_DEVICES' | 'CHANGE_LOCATION' | null {
-  return orderPurposeTargetsExistingService(purpose)
-    ? (purpose as 'RENEW' | 'ADD_TRAFFIC' | 'ADD_TIME' | 'ADD_DEVICES' | 'CHANGE_LOCATION')
-    : null;
+): CommercialOperationType | null {
+  return orderPurposeTargetsExistingService(purpose) ? (purpose as CommercialOperationType) : null;
 }
 
 /**

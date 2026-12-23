@@ -552,7 +552,7 @@ export const orders = pgTable(
      */
     check(
       'orders_product_purpose_check',
-      sql`purpose IN ('TRIAL', 'ADD_TRAFFIC', 'ADD_TIME') OR (product_id IS NULL) = (purpose IN ('CUSTOM_SERVICE', 'DIGITAL_PRODUCT'))`,
+      sql`purpose IN ('TRIAL', 'ADD_TRAFFIC', 'ADD_TIME', 'ADD_TRAFFIC_TIME') OR (product_id IS NULL) = (purpose IN ('CUSTOM_SERVICE', 'DIGITAL_PRODUCT'))`,
     ),
     /** R1: hours are a trial's, positive and bounded; no other purpose carries them. */
     check(
@@ -580,9 +580,10 @@ export const orders = pgTable(
      */
     check(
       'orders_quantity_line_check',
-      sql`purpose NOT IN ('ADD_TRAFFIC', 'ADD_TIME', 'ADD_DEVICES', 'CHANGE_LOCATION')
+      sql`purpose NOT IN ('ADD_TRAFFIC', 'ADD_TIME', 'ADD_TRAFFIC_TIME', 'ADD_DEVICES', 'CHANGE_LOCATION')
           OR (purpose = 'ADD_TRAFFIC' AND line_traffic_bytes > 0 AND line_duration_days = 0)
           OR (purpose = 'ADD_TIME' AND line_duration_days > 0 AND line_traffic_bytes = 0)
+          OR (purpose = 'ADD_TRAFFIC_TIME' AND line_duration_days > 0 AND line_traffic_bytes > 0)
           OR (purpose = 'ADD_DEVICES' AND line_traffic_bytes = 0 AND line_duration_days = 0
               AND line_device_limit IS NOT NULL AND line_device_limit > line_quantity)
           OR (purpose = 'CHANGE_LOCATION' AND line_traffic_bytes = 0 AND line_duration_days = 0

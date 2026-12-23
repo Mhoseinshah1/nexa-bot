@@ -212,6 +212,20 @@ export const ONLINE_INDEXES: readonly OnlineIndex[] = [
   },
   {
     /*
+     * W02: one open commercial change per service, counting the combined traffic-and-time
+     * purchase too. `provisioning_operations_open_commercial_key` holds the same rule for the five
+     * earlier types; a second index rather than a rebuilt one, so the table is never locked.
+     */
+    name: 'provisioning_operations_open_change_key',
+    unique: true,
+    definition:
+      'ON "provisioning_operations" USING btree ("tenant_id","service_id") ' +
+      "WHERE ((type = ANY (ARRAY['RENEW'::text, 'ADD_TRAFFIC'::text, 'ADD_TIME'::text, " +
+      "'ADD_TRAFFIC_TIME'::text, 'ADD_DEVICES'::text, 'CHANGE_LOCATION'::text])) " +
+      "AND (state = ANY (ARRAY['PLANNED'::text, 'IN_FLIGHT'::text, 'UNKNOWN'::text])))",
+  },
+  {
+    /*
      * The capacity count: for ONE panel, the services that occupy a slot.
      *
      * Read on every catalogue browse, every order confirmation and every panel

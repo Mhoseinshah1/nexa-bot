@@ -379,12 +379,12 @@ export const customerTextCaptures = pgTable(
      */
     check(
       'customer_text_captures_subject_check',
-      sql`(purpose IN ('SERVICE_NOTE', 'SERVICE_REFUND_REASON', 'CUSTOM_SERVICE_VOLUME', 'CUSTOM_SERVICE_DAYS', 'SERVICE_TRANSFER_RECIPIENT', 'TICKET_NEW_MESSAGE', 'TICKET_REPLY', 'GATEWAY_REFUND_CARD', 'RESELLER_REQUEST_ANSWER', 'RESELLER_REQUEST_REPLY', 'RESELLER_REQUEST_ADMIN_MESSAGE', 'RESELLER_REQUEST_ADMIN_REASON')) = (subject_id IS NOT NULL)`,
+      sql`(purpose IN ('SERVICE_NOTE', 'SERVICE_REFUND_REASON', 'CUSTOM_SERVICE_VOLUME', 'CUSTOM_SERVICE_DAYS', 'SERVICE_ADDON_TRAFFIC', 'SERVICE_ADDON_TIME', 'SERVICE_ADDON_BOTH_TRAFFIC', 'SERVICE_ADDON_BOTH_TIME', 'SERVICE_TRANSFER_RECIPIENT', 'TICKET_NEW_MESSAGE', 'TICKET_REPLY', 'GATEWAY_REFUND_CARD', 'RESELLER_REQUEST_ANSWER', 'RESELLER_REQUEST_REPLY', 'RESELLER_REQUEST_ADMIN_MESSAGE', 'RESELLER_REQUEST_ADMIN_REASON')) = (subject_id IS NOT NULL)`,
     ),
     /** Only the days window carries a volume, and it always does (Package D). */
     check(
       'customer_text_captures_custom_volume_check',
-      sql`(purpose = 'CUSTOM_SERVICE_DAYS') = (custom_volume_units IS NOT NULL)
+      sql`(purpose IN ('CUSTOM_SERVICE_DAYS', 'SERVICE_ADDON_BOTH_TIME')) = (custom_volume_units IS NOT NULL)
           AND (custom_volume_units IS NULL OR custom_volume_units > 0)`,
     ),
   ],

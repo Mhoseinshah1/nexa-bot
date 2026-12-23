@@ -391,6 +391,14 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
     'قیمت این سفارش تغییر کرده است. هیچ مبلغی کسر نشده است. لطفاً سفارش را دوباره شروع کنید.',
   'bot.order.expired': 'مهلت این سفارش به پایان رسیده است. لطفاً دوباره سفارش دهید.',
   'bot.order.not_awaiting_payment': 'این سفارش دیگر در انتظار پرداخت نیست.',
+  'bot.recovery.selection':
+    'انتخاب «{title}» هنوز نیمه‌کاره مانده است. اگر هنوز آن را می‌خواهید، از فروشگاه ادامه دهید.',
+  'bot.recovery.checkout':
+    'سفارش «{title}» به مبلغ {total} آمادهٔ پرداخت است. برای ادامه، روش پرداخت را انتخاب کنید.',
+  'bot.recovery.expired':
+    'مهلت پرداخت سفارش «{title}» تمام شد. اگر هنوز آن را می‌خواهید، می‌توانید دوباره سفارش دهید.',
+  'bot.recovery.inactive':
+    'مدتی است از ما خرید نکرده‌اید. اگر سرویس تازه‌ای لازم دارید، فروشگاه باز است.',
   /* WP-A9: one reminder before an unpaid order's own window closes. */
   'bot.order.pending_reminder':
     '{icon:time} سفارش شما به مبلغ {total} هنوز پرداخت نشده و تنها {minutes} دقیقه تا پایان مهلت آن باقی مانده است (تا {expiresAt}).\n' +
@@ -490,6 +498,7 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
   'bot.admin.operation_custom_service': 'خرید سرویس دلخواه',
   'bot.admin.operation_renew': 'تمدید سرویس',
   'bot.admin.operation_add_traffic': 'افزایش حجم سرویس',
+  'bot.admin.operation_add_traffic_time': 'افزایش حجم و زمان سرویس',
   'bot.admin.operation_add_time': 'افزایش زمان سرویس',
   'bot.admin.operation_add_devices': 'افزایش کاربر / دستگاه سرویس',
   'bot.admin.operation_change_location': 'تغییر لوکیشن سرویس',
@@ -1190,6 +1199,16 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
   'bot.service.action_not_allowed': '{icon:warning} وضعیت این سرویس اجازه‌ی این کار را نمی‌دهد.',
   'bot.service.action_in_progress':
     'یک درخواست قبلی برای این سرویس هنوز اعمال نشده است. چند لحظه بعد دوباره تلاش کنید.',
+  'bot.service.addon_custom_button': '✏️ مقدار دلخواه',
+  'bot.service.addon_both_button': '➕ حجم و زمان با هم',
+  'bot.service.addon_ask_traffic':
+    'چند گیگابایت حجم اضافه می‌خواهید؟\nاز {min} تا {max} گیگابایت، با گام {step} گیگابایت.\nقیمت هر گیگابایت: {unitPrice}\n\nفقط عدد را بفرستید.',
+  'bot.service.addon_ask_time':
+    '{icon:traffic} حجم انتخاب‌شده: {trafficBytes}\nچند روز زمان اضافه می‌خواهید؟\nاز {min} تا {max} روز، با گام {step} روز.\nقیمت هر روز: {unitPrice}\n\nفقط عدد را بفرستید.',
+  'bot.service.addon_invalid_traffic':
+    'این مقدار حجم قابل خرید نیست.\nیک عدد صحیح از {min} تا {max} گیگابایت، با گام {step} گیگابایت بفرستید.\nقیمت هر گیگابایت: {unitPrice}',
+  'bot.service.addon_invalid_time':
+    'این تعداد روز قابل خرید نیست.\nیک عدد صحیح از {min} تا {max} روز، با گام {step} روز بفرستید.\nقیمت هر روز: {unitPrice}',
   'bot.service.addon_choice': 'یکی از بسته‌های زیر را انتخاب کنید:',
   'bot.service.addon_option': '{title} — {price}',
   'bot.service.action_quote':

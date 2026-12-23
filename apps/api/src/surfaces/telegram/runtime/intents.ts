@@ -182,6 +182,10 @@ export const BOT_INTENTS = [
   'SERVICE_ADD_TIME',
   'SERVICE_BUY_TRAFFIC',
   'SERVICE_BUY_TIME',
+  /* W01, W02: ask for an amount the customer names (`ea:`, `ed:`, `eb:`). */
+  'SERVICE_NAME_TRAFFIC',
+  'SERVICE_NAME_TIME',
+  'SERVICE_NAME_BOTH',
   /* WP-A5: open the extra-users offer (`dv:`), and buy a chosen quantity (`dq:`). */
   'SERVICE_ADD_DEVICES',
   'SERVICE_BUY_DEVICES',

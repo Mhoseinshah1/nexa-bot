@@ -1,3 +1,5 @@
+import { RECOVERY_NOTIFICATIONS, recoveryKindOf } from '../../growth/application/ports.js';
+import type { PurchaseRecoveryService } from '../../growth/application/purchase-recovery.service.js';
 import { and, asc, eq, gt, inArray, isNull, lte, ne, sql } from 'drizzle-orm';
 import type { CustomerNotificationKind, ServiceReminderKind, TenantContext } from '@nexa/contracts';
 import {
@@ -75,6 +77,8 @@ const ANSWERABLE_KINDS: readonly CustomerNotificationKind[] = [
   'RESELLER_EXPIRED',
   // PR-3: answered from the auto-delete run, its service's current cycle and the flag.
   'SERVICE_AUTO_DELETE_WARNING',
+  // W10: answered by the recovery rule itself, from the order the message is about.
+  ...Object.values(RECOVERY_NOTIFICATIONS),
 ];
 
 /**
@@ -108,7 +112,11 @@ const ANSWERABLE_KINDS: readonly CustomerNotificationKind[] = [
  */
 @ScopeBound()
 export class DrizzleNotificationSubjectReader implements NotificationSubjectReader {
-  constructor(private readonly db: Database) {}
+  constructor(
+    private readonly db: Database,
+    /** W10: whether a purchase-recovery message is still due, by the rule that queued it. */
+    private readonly recovery?: Pick<PurchaseRecoveryService, 'holds'>,
+  ) {}
 
   async stillHolds(
     scope: TenantContext,
@@ -132,6 +140,9 @@ export class DrizzleNotificationSubjectReader implements NotificationSubjectRead
 
     const reminder = REMINDER_KIND_OF.get(kind);
     if (reminder !== undefined) return this.reminderHolds(tenantId, reminder, subjectId, now);
+    if (recoveryKindOf(kind) !== null) {
+      return (await this.recovery?.holds(scope, kind, subjectId, now)) ?? false;
+    }
     if (kind === 'WALLET_LOW_BALANCE') return this.walletStillLow(tenantId, subjectId, now);
     if (kind === 'PAYMENT_PENDING_REMINDER')
       return this.paymentStillPending(tenantId, subjectId, now);

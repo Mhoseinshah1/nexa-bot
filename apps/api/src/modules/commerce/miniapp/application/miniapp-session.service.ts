@@ -1,3 +1,4 @@
+import type { GrowthRecorder } from '../../growth/application/growth-recorder.js';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import {
   MINIAPP_ERROR_CODES,
@@ -114,6 +115,8 @@ export interface MiniAppSessionServiceDeps {
     findById(scope: ScopeContext, id: UserId, tx?: unknown): Promise<CustomerRecord | null>;
   };
   readonly sessions: MiniAppSessionRepository;
+  /** W09, W11: that the customer came in, and by which campaign link. */
+  readonly growth?: Pick<GrowthRecorder, 'entered'>;
   /** The bot's gates, through the same services the bot's router asks. */
   readonly membership?: {
     missingRequired(
@@ -257,6 +260,15 @@ export class MiniAppSessionService {
       // retryable `capacity.new_customer_rate`, 429, and no customer is created).
       intake: 'MINIAPP',
     });
+    if (customer.status === 'ACTIVE') {
+      await this.deps.growth?.entered(scope, {
+        customerId: customer.id,
+        botInstanceId: bot.id,
+        surface: 'MINIAPP',
+        eventKey: launchKey,
+        startPayload: verdict.startParam,
+      });
+    }
 
     const ttlMinutes = await this.deps.settings.valueOf<number>(
       scope,
