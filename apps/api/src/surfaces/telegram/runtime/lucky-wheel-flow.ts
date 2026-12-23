@@ -4,10 +4,7 @@ import type {
   TestWheelAward,
   WheelAward,
   WheelConfigRecord,
-  WheelCopy,
-  WheelServiceOption,
 } from '../../../modules/commerce/lucky-wheel/application/ports.js';
-import { WHEEL_TEST_SERVICES } from '../../../modules/commerce/lucky-wheel/application/lucky-wheel-test-adapter.js';
 import type { BotRuntime } from '../bot-runtime.js';
 import type { BotCommand } from './intents.js';
 import { privateChatIdOf } from './intent-of.js';
@@ -21,8 +18,8 @@ import {
   prizesScreen,
   spinsScreen,
   turningScreen,
-  type AwardFacts,
 } from './lucky-wheel-view.js';
+import { testFacts } from './lucky-wheel-test-text.js';
 import type { BotTurnResult, PendingReply } from './replies.js';
 
 /** Not a wheel screen: it goes out as a message of its own and leaves the wheel as it is. */
@@ -135,24 +132,14 @@ export async function liveTurn(
   }
 }
 
-function refused(outcome: 'DENIED' | 'DISABLED' | 'TABLE_CHANGED', test: boolean): Turn {
-  if (outcome === 'DENIED') return DENIED;
-  return noticeScreen(
-    outcome === 'DISABLED' ? 'bot.wheel.disabled' : 'bot.wheel.table_changed',
-    test,
-  );
-}
+const REFUSED = {
+  DISABLED: 'bot.wheel.disabled',
+  PAUSED: 'bot.wheel.paused',
+  TABLE_CHANGED: 'bot.wheel.table_changed',
+} as const;
 
-/** Synthetic services, named so that nobody can take one for a real one. */
-async function testServices(copy: WheelCopy, now: Date): Promise<WheelServiceOption[]> {
-  return Promise.all(
-    WHEEL_TEST_SERVICES.map(async ({ id, daysLeft, trafficLeftBytes }, index) => ({
-      id,
-      title: await copy.render('bot.wheel.test_service', { number: index + 1 }),
-      expiresAt: new Date(now.getTime() + daysLeft * 86_400_000),
-      trafficLeftBytes,
-    })),
-  );
+function refused(outcome: 'DENIED' | keyof typeof REFUSED, test: boolean): Turn {
+  return outcome === 'DENIED' ? DENIED : noticeScreen(REFUSED[outcome], test);
 }
 
 async function testReply(
@@ -165,17 +152,9 @@ async function testReply(
   const copy = rt.deps.luckyWheelCopy?.(scope);
   if (wheel === undefined || copy === undefined) return DENIED;
   const now = rt.deps.clock.now();
-  const factsOf = async (award: TestWheelAward | WheelAward): Promise<AwardFacts> => {
-    const services = await testServices(copy, now);
-    return {
-      award,
-      services: award.status === 'AWAITING_SERVICE' ? services : [],
-      service: services.find(({ id }) => id === award.serviceId) ?? null,
-      phase: null,
-    };
-  };
+  const factsOf = (award: TestWheelAward) => testFacts(copy, award, now);
   const award = async (
-    recorded: WheelAward,
+    recorded: TestWheelAward,
     options: { page?: number; fresh?: boolean; ineligible?: boolean } = {},
   ) => awardScreen(copy, await factsOf(recorded), { page: 0, ...options, test: true, now });
 
@@ -184,7 +163,12 @@ async function testReply(
       const config = await wheel.testScreen(scope, input);
       return config === null
         ? DENIED
-        : menuScreen(copy, config, action, { canTest: true, availableInMs: 0, points: null });
+        : menuScreen(copy, config, action, {
+            canTest: true,
+            availableInMs: 0,
+            points: null,
+            paused: false,
+          });
     }
     case 'HISTORY':
     case 'SPINS': {

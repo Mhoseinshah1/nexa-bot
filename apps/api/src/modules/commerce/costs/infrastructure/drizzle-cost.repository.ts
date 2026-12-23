@@ -1,0 +1,331 @@
+import { and, asc, desc, eq, inArray, lt, lte, sql } from 'drizzle-orm';
+import {
+  SALE_ORDER_ORIGINS,
+  SALE_ORDER_PURPOSES,
+  ledgerReasonsIn,
+  type CommercialOrderPurpose,
+  type CostSubject,
+  type CurrencyCode,
+  type TenantContext,
+} from '@nexa/contracts';
+import type { Database, Executor } from '../../../../infrastructure/persistence/database.js';
+import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
+import {
+  costRules,
+  dpOrderLines,
+  orderCostLines,
+  orderCostObservations,
+  orderCostSnapshots,
+  orders,
+  panels,
+  payments,
+  products,
+  refunds,
+  walletEntries,
+} from '../../../../infrastructure/persistence/schema.js';
+import {
+  requireTenantId,
+  type TransactionScope,
+} from '../../../../infrastructure/persistence/unit-of-work.js';
+import type {
+  CostObservationRecord,
+  CostRepository,
+  CostRuleRecord,
+  CostSnapshotRecord,
+  CostedOrder,
+  OrderMoneyMovements,
+} from '../application/ports.js';
+
+const SOLD_PURPOSES: readonly CommercialOrderPurpose[] = [
+  ...SALE_ORDER_PURPOSES,
+  'DIGITAL_PRODUCT',
+];
+/** The newest statement first; of two from one moment, the one recorded last. */
+const NEWEST = [desc(costRules.effectiveFrom), desc(costRules.recordedAt), desc(costRules.id)];
+
+@ScopeBound()
+export class DrizzleCostRepository implements CostRepository {
+  constructor(private readonly db: Database) {}
+
+  private exec(tx?: TransactionScope): Executor {
+    return tx?.tx ?? this.db;
+  }
+
+  async subjectExists(
+    scope: TenantContext,
+    subject: CostSubject,
+    subjectId: string,
+    tx: TransactionScope,
+  ) {
+    const table = subject === 'PRODUCT' ? products : panels;
+    const [row] = await tx.tx
+      .select({ id: table.id })
+      .from(table)
+      .where(and(eq(table.tenantId, requireTenantId(scope)), eq(table.id, subjectId)));
+    return row !== undefined;
+  }
+
+  async insertRule(scope: TenantContext, rule: CostRuleRecord, tx: TransactionScope) {
+    await tx.tx.insert(costRules).values({ ...rule, tenantId: requireTenantId(scope) });
+  }
+
+  async rules(
+    scope: TenantContext,
+    query: Parameters<CostRepository['rules']>[1],
+    now: Date,
+  ): ReturnType<CostRepository['rules']> {
+    const tenantId = requireTenantId(scope);
+    const rows = await this.db
+      .select({
+        rule: costRules,
+        productTitle: products.title,
+        panelName: panels.name,
+        inForce: sql<boolean>`${costRules.id} = (
+          SELECT r.id FROM cost_rules r
+          WHERE r.tenant_id = ${costRules.tenantId} AND r.subject = ${costRules.subject}
+            AND r.subject_id = ${costRules.subjectId} AND r.component = ${costRules.component}
+            AND r.effective_from <= ${now.toISOString()}
+          ORDER BY r.effective_from DESC, r.recorded_at DESC, r.id DESC LIMIT 1)`,
+      })
+      .from(costRules)
+      .leftJoin(
+        products,
+        and(eq(products.tenantId, costRules.tenantId), eq(products.id, costRules.subjectId)),
+      )
+      .leftJoin(
+        panels,
+        and(eq(panels.tenantId, costRules.tenantId), eq(panels.id, costRules.subjectId)),
+      )
+      .where(
+        and(
+          eq(costRules.tenantId, tenantId),
+          query.subject === undefined ? undefined : eq(costRules.subject, query.subject),
+          query.subjectId === undefined ? undefined : eq(costRules.subjectId, query.subjectId),
+          query.cursor === undefined ? undefined : lt(costRules.id, query.cursor),
+        ),
+      )
+      .orderBy(desc(costRules.id))
+      .limit(query.limit);
+    return rows.map(
+      ({ rule: { tenantId: _tenantId, ...rule }, productTitle, panelName, inForce }) => ({
+        ...rule,
+        subjectTitle: rule.subject === 'PRODUCT' ? productTitle : panelName,
+        inForce: inForce ?? false,
+      }),
+    );
+  }
+
+  async rulesInForce(
+    scope: TenantContext,
+    { productId, panelId }: { readonly productId: string | null; readonly panelId: string | null },
+    at: Date,
+    tx: TransactionScope,
+  ): Promise<CostRuleRecord[]> {
+    const ids = [productId, panelId].filter((id) => id !== null);
+    if (ids.length === 0) return [];
+    const rows = await tx.tx
+      .selectDistinctOn([costRules.subject, costRules.subjectId, costRules.component])
+      .from(costRules)
+      .where(
+        and(
+          eq(costRules.tenantId, requireTenantId(scope)),
+          inArray(costRules.subjectId, ids),
+          lte(costRules.effectiveFrom, at),
+        ),
+      )
+      .orderBy(costRules.subject, costRules.subjectId, costRules.component, ...NEWEST);
+    return rows.map(({ tenantId: _tenantId, ...rule }) => rule);
+  }
+
+  async soldOrder(
+    scope: TenantContext,
+    orderId: string,
+    tx?: TransactionScope,
+  ): Promise<CostedOrder | null> {
+    const tenantId = requireTenantId(scope);
+    const [row] = await this.exec(tx)
+      .select({
+        id: orders.id,
+        purpose: orders.purpose,
+        currency: orders.currency,
+        settledAt: orders.settledAt,
+        productId: orders.productId,
+        panelId: orders.panelId,
+        trafficBytes: orders.lineTrafficBytes,
+        days: orders.lineDurationDays,
+        listed: orders.subtotalAmount,
+        discount: orders.discountAmount,
+        paid: orders.totalAmount,
+      })
+      .from(orders)
+      .where(
+        and(
+          eq(orders.tenantId, tenantId),
+          eq(orders.id, orderId),
+          inArray(orders.purpose, [...SOLD_PURPOSES]),
+          inArray(orders.origin, [...SALE_ORDER_ORIGINS]),
+        ),
+      );
+    if (row === undefined) return null;
+    const lines =
+      row.purpose !== 'DIGITAL_PRODUCT'
+        ? []
+        : await this.exec(tx)
+            .select({
+              quantity: dpOrderLines.quantity,
+              costAmount: dpOrderLines.costAmount,
+              costCurrency: dpOrderLines.costCurrency,
+            })
+            .from(dpOrderLines)
+            .where(and(eq(dpOrderLines.tenantId, tenantId), eq(dpOrderLines.orderId, orderId)))
+            .orderBy(asc(dpOrderLines.id));
+    return {
+      ...row,
+      purpose: row.purpose as CommercialOrderPurpose,
+      currency: row.currency as CurrencyCode,
+      digitalLines: lines.map(({ quantity, costAmount, costCurrency }) => ({
+        quantity,
+        unitCost:
+          costAmount === null || costCurrency === null
+            ? null
+            : { amount: costAmount, currency: costCurrency as CurrencyCode },
+      })),
+    };
+  }
+
+  async insertSnapshot(
+    scope: TenantContext,
+    orderId: string,
+    { status, capturedAt, lines }: CostSnapshotRecord,
+    tx: TransactionScope,
+  ) {
+    const tenantId = requireTenantId(scope);
+    const inserted = await tx.tx
+      .insert(orderCostSnapshots)
+      .values({ tenantId, orderId, status, capturedAt })
+      .onConflictDoNothing()
+      .returning({ orderId: orderCostSnapshots.orderId });
+    if (inserted.length === 0) return false;
+    if (lines.length > 0) {
+      await tx.tx.insert(orderCostLines).values(
+        lines.map(({ converted, ...line }, index) => ({
+          ...line,
+          tenantId,
+          orderId,
+          lineNo: index + 1,
+          convertedAmount: converted,
+        })),
+      );
+    }
+    return true;
+  }
+
+  async snapshot(scope: TenantContext, orderId: string): Promise<CostSnapshotRecord | null> {
+    const tenantId = requireTenantId(scope);
+    const [head] = await this.db
+      .select({ status: orderCostSnapshots.status, capturedAt: orderCostSnapshots.capturedAt })
+      .from(orderCostSnapshots)
+      .where(
+        and(eq(orderCostSnapshots.tenantId, tenantId), eq(orderCostSnapshots.orderId, orderId)),
+      );
+    if (head === undefined) return null;
+    const rows = await this.db
+      .select()
+      .from(orderCostLines)
+      .where(and(eq(orderCostLines.tenantId, tenantId), eq(orderCostLines.orderId, orderId)))
+      .orderBy(asc(orderCostLines.lineNo));
+    return {
+      ...head,
+      lines: rows.map((row) => ({
+        component: row.component,
+        source: row.source,
+        ruleId: row.ruleId,
+        basis: row.basis,
+        unitAmount: row.unitAmount,
+        currency: row.currency,
+        amount: row.amount,
+        converted: row.convertedAmount,
+        fx: row.fx,
+      })),
+    };
+  }
+
+  async lockOrder(scope: TenantContext, orderId: string, tx: TransactionScope) {
+    await tx.tx.execute(
+      sql`SELECT pg_advisory_xact_lock(hashtextextended(${`order-cost:${requireTenantId(scope)}:${orderId}`}, 0))`,
+    );
+  }
+
+  async observations(scope: TenantContext, orderId: string, tx?: TransactionScope) {
+    const rows = await this.exec(tx)
+      .select()
+      .from(orderCostObservations)
+      .where(
+        and(
+          eq(orderCostObservations.tenantId, requireTenantId(scope)),
+          eq(orderCostObservations.orderId, orderId),
+        ),
+      )
+      .orderBy(asc(orderCostObservations.recordedAt), asc(orderCostObservations.id));
+    return rows.map(({ tenantId: _tenantId, convertedAmount, ...row }): CostObservationRecord => ({
+      ...row,
+      converted: convertedAmount,
+    }));
+  }
+
+  async insertObservation(
+    scope: TenantContext,
+    { converted, ...row }: CostObservationRecord,
+    tx: TransactionScope,
+  ) {
+    const inserted = await tx.tx
+      .insert(orderCostObservations)
+      .values({ ...row, tenantId: requireTenantId(scope), convertedAmount: converted })
+      .onConflictDoNothing()
+      .returning({ id: orderCostObservations.id });
+    return inserted.length === 1;
+  }
+
+  async movements(scope: TenantContext, orderId: string): Promise<OrderMoneyMovements> {
+    const tenantId = requireTenantId(scope);
+    const cashback = [...ledgerReasonsIn('CASHBACK'), ...ledgerReasonsIn('CASHBACK_REVERSAL')];
+    const commission = [
+      ...ledgerReasonsIn('REFERRAL_COMMISSION'),
+      ...ledgerReasonsIn('REFERRAL_COMMISSION_REVERSAL'),
+    ];
+    const signed = sql`CASE WHEN ${walletEntries.direction} = 'CREDIT'
+      THEN ${walletEntries.amount} ELSE -${walletEntries.amount} END`;
+    const of = (reasons: readonly string[]) =>
+      sql<string>`coalesce(sum(${signed}) FILTER (WHERE ${inArray(walletEntries.reason, [...reasons])}), 0)::text`;
+    const [ledger] = await this.db
+      .select({ cashback: of(cashback), commission: of(commission) })
+      .from(walletEntries)
+      .where(and(eq(walletEntries.tenantId, tenantId), eq(walletEntries.orderId, orderId)));
+    const [returned] = await this.db
+      .select({ total: sql<string>`coalesce(sum(${refunds.amount}), 0)::text` })
+      .from(refunds)
+      .where(
+        and(
+          eq(refunds.tenantId, tenantId),
+          eq(refunds.orderId, orderId),
+          eq(refunds.state, 'COMPLETED'),
+        ),
+      );
+    const [fee] = await this.db
+      .select({ total: sql<string>`coalesce(sum(${payments.customerFeeAmount}), 0)::text` })
+      .from(payments)
+      .where(
+        and(
+          eq(payments.tenantId, tenantId),
+          eq(payments.orderId, orderId),
+          eq(payments.state, 'CONFIRMED'),
+        ),
+      );
+    return {
+      refunded: BigInt(returned?.total ?? '0'),
+      cashback: BigInt(ledger?.cashback ?? '0'),
+      commission: BigInt(ledger?.commission ?? '0'),
+      customerFee: BigInt(fee?.total ?? '0'),
+    };
+  }
+}

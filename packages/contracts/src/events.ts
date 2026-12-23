@@ -1,3 +1,4 @@
+import { COST_COMPONENTS, COST_SUBJECTS, RULE_COST_COMPONENTS } from './costs.js';
 import { LUCKY_WHEEL_AWARD_STATUSES } from './lucky-wheel.js';
 import { z } from 'zod';
 import { actorRefSchema, type ActorRef } from './actor.js';
@@ -72,6 +73,8 @@ export const EVENT_TYPES = [
   'SettingChanged',
   'LuckyWheelConfigChanged',
   'LuckyWheelAwardChanged',
+  'CostRuleRecorded',
+  'OrderCostObserved',
   'DigitalCatalogChanged',
   'PermissionDenied',
 
@@ -299,6 +302,7 @@ export const AGGREGATE_TYPES = [
   'System',
   'LuckyWheelConfig',
   'LuckyWheelAward',
+  'CostRule',
   'Tenant',
   'BotInstance',
   'Setting',
@@ -359,6 +363,7 @@ export const AGGREGATE_OWNERSHIP: Readonly<Record<AggregateType, 'TENANT_ROW' | 
   System: 'SHARED_KEY',
   LuckyWheelConfig: 'TENANT_ROW',
   LuckyWheelAward: 'TENANT_ROW',
+  CostRule: 'TENANT_ROW',
   Tenant: 'SHARED_KEY',
   BotInstance: 'TENANT_ROW',
   Setting: 'SHARED_KEY',
@@ -395,6 +400,15 @@ export const AGGREGATE_OWNERSHIP: Readonly<Record<AggregateType, 'TENANT_ROW' | 
  */
 export const EVENT_PAYLOAD_SCHEMAS = {
   LuckyWheelConfigChanged: z.object({ version: z.number().int(), published: z.boolean() }),
+  CostRuleRecorded: z.object({
+    subject: z.enum(COST_SUBJECTS),
+    subjectId: z.uuid(),
+    component: z.enum(RULE_COST_COMPONENTS),
+  }),
+  OrderCostObserved: z.object({
+    observationId: z.uuid(),
+    component: z.enum(COST_COMPONENTS),
+  }),
   LuckyWheelAwardChanged: z.object({ status: z.enum(LUCKY_WHEEL_AWARD_STATUSES) }),
   SystemPinged: z.object({
     source: z.enum(['telegram', 'http', 'test']),

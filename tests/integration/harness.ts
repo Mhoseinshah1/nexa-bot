@@ -230,6 +230,7 @@ export async function resetDatabase(db: Database): Promise<void> {
        ticket_reply_files, support_ai_ticket_image_notes,
        ticket_messages, tickets, ticket_categories, ticket_category_seeds,
        -- Package D: the custom service, before the orders, panels and customers it names.
+       order_cost_observations, order_cost_lines, order_cost_snapshots, cost_rules,
        order_custom_service_terms, custom_service_price_rules, custom_service_locations,
        -- WP-A4: the operations log group, its topics and its connection codes.
        ops_log_topics, ops_log_connect_codes, ops_log_groups,

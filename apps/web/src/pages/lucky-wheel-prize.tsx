@@ -15,6 +15,7 @@ import {
   trafficBytesAfterEdit,
   type LuckyWheelPrize,
   type LuckyWheelPrizeKind,
+  type SalesCurrencyCode,
 } from '@nexa/contracts';
 import { fetchProduct, fetchProducts } from '../api/client';
 import { currencyLabel, formatTrafficGbText } from '../format';
@@ -46,17 +47,24 @@ function numberText(value: string): string {
   return latinDigits(value).replace(/\u066B/gu, '.');
 }
 
+function optionalText(value: number | undefined): string {
+  return value === undefined ? '' : String(value);
+}
+
 function wholeNumber(value: string): number | undefined {
   return /^\d+$/u.test(value) ? Number(value) : undefined;
 }
 
 export function LuckyWheelPrizeEditor({
   row,
+  currency = SALES_CURRENCY_CODES[0],
   mayViewProducts,
   onSave,
   onClose,
 }: {
   row: LuckyWheelPrize | null;
+  /** The shop's own, for a new amount. */
+  currency?: SalesCurrencyCode | undefined;
   mayViewProducts: boolean;
   onSave: (row: LuckyWheelPrize) => void;
   onClose: () => void;
@@ -66,6 +74,7 @@ export function LuckyWheelPrizeEditor({
   const currencyId = useId();
   const formId = useId();
   const [values, setValues] = useState(() => {
+    const limits = row === null || row.kind === 'NONE' ? undefined : row;
     const originalBytes = row !== null && 'volumeBytes' in row ? BigInt(row.volumeBytes) : null;
     return {
       kind: row?.kind ?? 'NONE',
@@ -73,12 +82,19 @@ export function LuckyWheelPrizeEditor({
       chance: row === null ? '' : formatBasisPointsPercent(row.chanceBps),
       enabled: row?.enabled ?? true,
       amountMinor: row?.kind === 'WALLET' ? row.amountMinor : '',
-      currency: row?.kind === 'WALLET' ? row.currency : SALES_CURRENCY_CODES[0],
+      currency: row?.kind === 'WALLET' ? row.currency : currency,
       gib: originalBytes === null ? '' : formatTrafficGb(originalBytes),
       days: row !== null && 'days' in row ? String(row.days) : '',
       points: row?.kind === 'POINTS' ? String(row.points) : '',
       planId: row !== null && 'planId' in row ? row.planId : '',
-      quota: row !== null && 'quota' in row ? String(row.quota) : '',
+      quota: optionalText(limits?.quota),
+      dailyQuota: optionalText(limits?.dailyQuota),
+      monthlyQuota: optionalText(limits?.monthlyQuota),
+      worth:
+        row !== null && 'accountingValue' in row ? (row.accountingValue?.amountMinor ?? '') : '',
+      worthCurrency:
+        (row !== null && 'accountingValue' in row ? row.accountingValue?.currency : undefined) ??
+        currency,
     };
   });
   const [dirty, setDirty] = useState(false);
@@ -126,10 +142,30 @@ export function LuckyWheelPrizeEditor({
           return { planId: values.planId.trim(), quota: wholeNumber(values.quota) };
       }
     })();
+    // Left empty is no limit and no stated value; anything else has to be a number.
+    const optional = (name: string, text: string) =>
+      text.trim() === '' ? {} : { [name]: wholeNumber(text.trim()) ?? Number.NaN };
+    const economics =
+      values.kind === 'NONE'
+        ? {}
+        : {
+            ...(isPlan(values.kind) ? {} : optional('quota', values.quota)),
+            ...optional('dailyQuota', values.dailyQuota),
+            ...optional('monthlyQuota', values.monthlyQuota),
+            ...(values.kind === 'WALLET' || values.worth.trim() === ''
+              ? {}
+              : {
+                  accountingValue: {
+                    amountMinor: values.worth.trim(),
+                    currency: values.worthCurrency,
+                  },
+                }),
+          };
     const parsed = luckyWheelPrizeSchema.safeParse({
       ...prizeFields,
       kind: values.kind,
       ...details,
+      ...economics,
     });
     if (!parsed.success) {
       setInvalid(true);
@@ -265,6 +301,43 @@ export function LuckyWheelPrizeEditor({
             />
           </>
         )}
+        {values.kind !== 'NONE' && (
+          <>
+            {!isPlan(values.kind) && (
+              <NumberField
+                optional
+                label={t('web.lucky_wheel_quota_total')}
+                hint={t('web.lucky_wheel_quota_help')}
+                value={values.quota}
+                onChange={(quota) => change({ quota })}
+              />
+            )}
+            <NumberField
+              optional
+              label={t('web.lucky_wheel_quota_daily')}
+              value={values.dailyQuota}
+              onChange={(dailyQuota) => change({ dailyQuota })}
+            />
+            <NumberField
+              optional
+              label={t('web.lucky_wheel_quota_monthly')}
+              value={values.monthlyQuota}
+              onChange={(monthlyQuota) => change({ monthlyQuota })}
+            />
+            {values.kind !== 'WALLET' && (
+              <NumberField
+                optional
+                label={t('web.lucky_wheel_worth').replace(
+                  '{currency}',
+                  currencyLabel(values.worthCurrency),
+                )}
+                hint={t('web.lucky_wheel_worth_help')}
+                value={values.worth}
+                onChange={(worth) => change({ worth })}
+              />
+            )}
+          </>
+        )}
       </form>
     </FormDialog>
   );
@@ -276,21 +349,28 @@ function NumberField({
   onChange,
   mode = 'numeric',
   hint,
+  optional = false,
 }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
   mode?: 'numeric' | 'decimal';
   hint?: string | undefined;
+  optional?: boolean;
 }) {
   const id = useId();
   return (
-    <Field label={label} htmlFor={id} required {...(hint === undefined ? {} : { hint })}>
+    <Field
+      label={label}
+      htmlFor={id}
+      required={!optional}
+      {...(hint === undefined ? {} : { hint })}
+    >
       <Input
         id={id}
         dir="ltr"
         inputMode={mode}
-        required
+        required={!optional}
         value={value}
         onChange={(event) => onChange(numberText(event.target.value))}
       />

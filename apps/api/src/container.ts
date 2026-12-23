@@ -1,9 +1,15 @@
 import { randomInt } from 'node:crypto';
 import { LuckyWheelAttentionService } from './modules/commerce/lucky-wheel/application/lucky-wheel-attention.service.js';
 import { LuckyWheelAdminService } from './modules/commerce/lucky-wheel/application/lucky-wheel-admin.service.js';
+import { CostCaptureService } from './modules/commerce/costs/application/cost-capture.service.js';
+import { CostService } from './modules/commerce/costs/application/cost.service.js';
+import { DrizzleCostRepository } from './modules/commerce/costs/infrastructure/drizzle-cost.repository.js';
+import { LuckyWheelEconomicsService } from './modules/commerce/lucky-wheel/application/lucky-wheel-economics.service.js';
+import { LuckyWheelTestService } from './modules/commerce/lucky-wheel/application/lucky-wheel-test.service.js';
 import { LuckyWheelCurrencyGuard } from './modules/commerce/lucky-wheel/application/lucky-wheel-currency.guard.js';
 import { LuckyWheelService } from './modules/commerce/lucky-wheel/application/lucky-wheel.service.js';
 import { LuckyWheelFulfillment } from './modules/commerce/lucky-wheel/application/lucky-wheel-fulfillment.js';
+import type { WheelCopy } from './modules/commerce/lucky-wheel/application/ports.js';
 import { DrizzleLuckyWheelStore } from './modules/commerce/lucky-wheel/infrastructure/drizzle-lucky-wheel.store.js';
 import {
   SupportSessionOutcomeLoop,
@@ -1834,6 +1840,10 @@ export interface Container {
   readonly luckyWheel: LuckyWheelService;
   readonly luckyWheelAdmin: LuckyWheelAdminService;
   readonly luckyWheelAttention: LuckyWheelAttentionService;
+  readonly luckyWheelEconomics: LuckyWheelEconomicsService;
+  readonly luckyWheelTest: LuckyWheelTestService;
+  readonly costs: CostService;
+  readonly luckyWheelCopy: (scope: TenantContext) => WheelCopy;
   /**
    * Round T: the button builder — the draft, the publish that rewrites `bot.main_menu` as
    * its compatibility projection, and the append-only revisions.
@@ -4546,7 +4556,16 @@ export function createContainer(
       ? settings
       : null;
   };
+  // W12: both settlement paths copy the stated costs through this one.
+  const costRepository = new DrizzleCostRepository(database.db);
+  const costCapture = new CostCaptureService({
+    repository: costRepository,
+    fx: { quoteFor: (...args) => fxService.quoteFor(...args) },
+    uow,
+    logger,
+  });
   const digitalStars = new DigitalStarsLifecycle({
+    costs: costCapture,
     repository: new DrizzleDigitalStarsRepository(),
     invoices: gatewayInvoiceRepository,
     stock: digitalStock,
@@ -5264,6 +5283,7 @@ export function createContainer(
   const paymentService = new PaymentService({
     resellers: resellerService,
     resellerTiers: resellerTierProgression,
+    costs: costCapture,
     /*
      * NEXA-OWNER-BATCH-1 PR-5: whether a late approval's order is still sellable to its
      * customer — the catalogue's own rule (`unorderableReason`), the audience as the reseller
@@ -6740,9 +6760,25 @@ export function createContainer(
     clock,
   });
 
+  const reportAccess = new ReportAccess(guard, admins, opsLog);
+  const costService = new CostService({
+    repository: costRepository,
+    access: reportAccess,
+    fx: fxService,
+    uow,
+    guard,
+    audit,
+    opsLog: opsLogWriter,
+    sessions,
+    clock,
+    ids,
+    idempotency,
+    outbox,
+    scopeActivity: tenants,
+  });
   const reportingService = new ReportingService({
     ownerAlerts,
-    access: new ReportAccess(guard, admins, opsLog),
+    access: reportAccess,
     repository: new DrizzleReportingRepository(database.db),
     periods: new IntlReportPeriodResolver(),
     presentation: templatePresentation,
@@ -8865,6 +8901,31 @@ export function createContainer(
     provisioning: provisioningService,
   });
   const wheelConditions = new DrizzleOperationalConditionReader(database.db);
+  const luckyWheelEconomics = new LuckyWheelEconomicsService({
+    store: wheelStore,
+    guard,
+    settings: settingsResolver,
+    clock,
+  });
+  const luckyWheelCopy = (scope: TenantContext): WheelCopy => ({
+    render: (key, values) => templateResolver.render(scope, key, values ?? {}),
+    money: formatMoney,
+    bytes: formatBytes,
+    days: formatDurationDays,
+  });
+  const luckyWheelTest = new LuckyWheelTestService({
+    store: wheelStore,
+    idempotency,
+    uow,
+    guard,
+    audit,
+    opsLog: opsLogWriter,
+    sessions,
+    clock,
+    ids,
+    scopeActivity: tenants,
+    drawTicket: randomInt,
+  });
   const luckyWheel = new LuckyWheelService({
     store: wheelStore,
     uow,
@@ -8878,12 +8939,15 @@ export function createContainer(
     ids,
     scopeActivity: tenants,
     fulfillment: wheelFulfillment,
+    economics: luckyWheelEconomics,
     drawTicket: randomInt,
     logger,
   });
   const luckyWheelAttention = new LuckyWheelAttentionService({
     store: wheelStore,
     wheel: luckyWheel,
+    economics: luckyWheelEconomics,
+    fulfillment: wheelFulfillment,
     uow,
     guard,
     audit,
@@ -11746,6 +11810,10 @@ export function createContainer(
     luckyWheel,
     luckyWheelAdmin,
     luckyWheelAttention,
+    luckyWheelEconomics,
+    luckyWheelTest,
+    costs: costService,
+    luckyWheelCopy,
     botMenuBuilder,
     customMenuButtons,
     customMenuRuntime,
@@ -11804,12 +11872,7 @@ export function createContainer(
     resellerWeb,
     botRuntime: new BotRuntime({
       luckyWheel,
-      luckyWheelCopy: (scope) => ({
-        render: (key, values) => templateResolver.render(scope, key, values ?? {}),
-        money: formatMoney,
-        bytes: formatBytes,
-        days: formatDurationDays,
-      }),
+      luckyWheelCopy,
       // PR-4: «ورود به پنل وب».
       resellerWeb: resellerWebAccess,
       // NEXA-OWNER-BATCH-1 PR-1: the services list's search row (two flags, default off).

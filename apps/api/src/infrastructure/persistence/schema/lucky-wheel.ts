@@ -5,10 +5,13 @@ import {
   LUCKY_WHEEL_AUDIENCES,
   LUCKY_WHEEL_AWARD_STATUSES,
   LUCKY_WHEEL_RESOLUTIONS,
+  LUCKY_WHEEL_TEST_SCENARIOS,
   type LuckyWheelPlanSnapshot,
   type LuckyWheelPrize,
   type LuckyWheelPrizeKind,
   type LuckyWheelResolution,
+  type LuckyWheelTestScenario,
+  type SalesCurrencyCode,
 } from '@nexa/contracts';
 import { sql } from 'drizzle-orm';
 import {
@@ -67,12 +70,21 @@ export const luckyWheelConfigs = pgTable(
     showPrizePreview: boolean('show_prize_preview').notNull().default(true),
     showPoints: boolean('show_points').notNull().default(true),
     animationMs: integer('animation_ms').notNull().default(LUCKY_WHEEL_ANIMATION_MS_DEFAULT),
+    /** W04: what the wheel may promise in the shop's day and month. Null: the owner set no limit. */
+    budgetDailyMinor: bigint('budget_daily_minor', { mode: 'bigint' }),
+    budgetMonthlyMinor: bigint('budget_monthly_minor', { mode: 'bigint' }),
+    budgetCurrency: text('budget_currency').$type<SalesCurrencyCode>(),
   },
   (table) => [
     tenantPolicy(),
     check(
       'lucky_wheel_configs_animation_check',
       sql`${table.animationMs} = 0 OR ${table.animationMs} BETWEEN ${sql.raw(String(LUCKY_WHEEL_ANIMATION_MS_MIN))} AND ${sql.raw(String(LUCKY_WHEEL_ANIMATION_MS_MAX))}`,
+    ),
+    check(
+      'lucky_wheel_configs_budget_check',
+      sql`(budget_currency IS NULL) = (budget_daily_minor IS NULL AND budget_monthly_minor IS NULL)
+        AND coalesce(budget_daily_minor, 1) > 0 AND coalesce(budget_monthly_minor, 1) > 0`,
     ),
     check('lucky_wheel_configs_audience_check', enumCheck('audience', LUCKY_WHEEL_AUDIENCES)),
     check(
@@ -104,6 +116,8 @@ export const luckyWheelAwards = pgTable(
     checkedAt: timestamptz('checked_at').notNull(),
     /** F-04: an operator's decision, once. The status the delivery left is kept beside it. */
     resolution: text('resolution').$type<LuckyWheelResolution>(),
+    /** W04: only a stated non-delivery gives the reserved quota and budget back. */
+    nonDeliveryConfirmed: boolean('non_delivery_confirmed').notNull().default(false),
     resolutionNote: text('resolution_note'),
     resolvedAt: timestamptz('resolved_at'),
     resolvedByAdminId: uuid('resolved_by_admin_id'),
@@ -118,6 +132,9 @@ export const luckyWheelAwards = pgTable(
       table.createdAt,
       table.id,
     ),
+    index('lucky_wheel_awards_period_idx')
+      .on(table.tenantId, table.createdAt)
+      .where(sql`prize->>'kind' <> 'NONE'`),
     index('lucky_wheel_awards_quota_idx').on(table.tenantId, table.prizeId),
     index('lucky_wheel_awards_delivery_idx').on(
       table.tenantId,
@@ -138,6 +155,10 @@ export const luckyWheelAwards = pgTable(
       sql`(resolution IS NULL) = (resolved_at IS NULL)
         AND (resolution IS NULL) = (resolved_by_admin_id IS NULL)
         AND (resolution IS NULL) = (resolution_note IS NULL)`,
+    ),
+    check(
+      'lucky_wheel_awards_non_delivery_check',
+      sql`NOT non_delivery_confirmed OR resolution IS NOT DISTINCT FROM 'CLOSED'`,
     ),
     foreignKey({
       name: 'lucky_wheel_awards_resolver_fk',
@@ -227,6 +248,7 @@ export const luckyWheelTestAwards = pgTable(
     planSnapshot: jsonb('plan_snapshot').$type<LuckyWheelPlanSnapshot>(),
     status: text('status').$type<(typeof LUCKY_WHEEL_AWARD_STATUSES)[number]>().notNull(),
     serviceId: uuid('service_id'),
+    scenario: text('scenario').$type<LuckyWheelTestScenario>(),
     createdAt: timestamptz('created_at').notNull(),
   },
   (table) => [
@@ -240,6 +262,10 @@ export const luckyWheelTestAwards = pgTable(
       table.id,
     ),
     check('lucky_wheel_test_awards_status_check', enumCheck('status', LUCKY_WHEEL_AWARD_STATUSES)),
+    check(
+      'lucky_wheel_test_awards_scenario_check',
+      nullableEnumCheck('scenario', LUCKY_WHEEL_TEST_SCENARIOS),
+    ),
     foreignKey({
       name: 'lucky_wheel_test_awards_admin_fk',
       columns: [table.tenantId, table.adminId],

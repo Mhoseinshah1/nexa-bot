@@ -272,11 +272,15 @@ describe('lucky wheel rewards that wait for an operator', () => {
       .mockResolvedValue({ status: 'DELIVERING', operationIds: [], reason: null });
     try {
       const id = key();
-      const version = await publish(plan(1, id));
+      const version = await publish(plan(3, id));
       expect((await win(version, '943211')).status).toBe('DELIVERING');
       const second = await win(version, '943212');
       const third = await win(version, '943213');
-      expect([second.status, third.status]).toEqual(['NEEDS_ATTENTION', 'NEEDS_ATTENTION']);
+      // The wheel now pauses before it draws over a quota. These two are as it left them before.
+      await ctx.container.database.db.execute(sql`
+        update lucky_wheel_awards set status = 'NEEDS_ATTENTION', reason = 'QUOTA_EXHAUSTED'
+        where id in (${second.id}, ${third.id})`);
+      await publish(plan(1, id));
       expect((await list()).items.map((item) => item.reason)).toEqual([
         'QUOTA_EXHAUSTED',
         'QUOTA_EXHAUSTED',

@@ -3081,6 +3081,20 @@
       "when": 1797929968524,
       "tag": "0439_service_attachment",
       "breakpoints": true
+    },
+    {
+      "idx": 440,
+      "version": "7",
+      "when": 1797941846887,
+      "tag": "0440_lucky_wheel_economics",
+      "breakpoints": true
+    },
+    {
+      "idx": 441,
+      "version": "7",
+      "when": 1797942751178,
+      "tag": "0441_order_cost_capture",
+      "breakpoints": true
     }
   ]
 }

@@ -202,9 +202,17 @@ function Settle({
   const [resolution, setResolution] = useState<LuckyWheelResolution>('DELIVERED_BY_HAND');
   const [note, setNote] = useState('');
   const [panelChecked, setPanelChecked] = useState(false);
+  const [released, setReleased] = useState(false);
+  const nonDeliveryConfirmed = released && resolution === 'CLOSED';
   const settle = useMutation({
     mutationFn: () => {
-      const body = { awardId: item.id, resolution, note: note.trim(), panelChecked };
+      const body = {
+        awardId: item.id,
+        resolution,
+        note: note.trim(),
+        panelChecked,
+        ...(nonDeliveryConfirmed ? { nonDeliveryConfirmed } : {}),
+      };
       return resolveLuckyWheelAward({ ...body, idempotencyKey: key.current(body) });
     },
     onSuccess: () => {
@@ -260,6 +268,16 @@ function Settle({
               checked={panelChecked}
               onChange={setPanelChecked}
             />
+          )}
+          {resolution === 'CLOSED' && (
+            <>
+              <Checkbox
+                label={t('web.lucky_wheel_attention_not_delivered')}
+                checked={released}
+                onChange={setReleased}
+              />
+              <p className="muted small">{t('web.lucky_wheel_attention_not_delivered_help')}</p>
+            </>
           )}
         </div>
       }

@@ -253,6 +253,11 @@ export const TENANT_TABLES: readonly string[] = [
   'legacy_product_reviews',
   'legacy_invoice_archive_runs',
   'legacy_invoice_archive_staging',
+  // costs.ts
+  'cost_rules',
+  'order_cost_snapshots',
+  'order_cost_lines',
+  'order_cost_observations',
   // lucky-wheel.ts
   'lucky_wheel_configs',
   'lucky_wheel_awards',

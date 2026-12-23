@@ -5,6 +5,7 @@ import {
   LuckyWheelFulfillment,
   type LuckyWheelFulfillmentDeps,
 } from '../../apps/api/src/modules/commerce/lucky-wheel/application/lucky-wheel-fulfillment.js';
+import type { LiveWheelAward } from '../../apps/api/src/modules/commerce/lucky-wheel/application/ports.js';
 
 const scope = {} as TenantContext;
 const actor = { surface: 'TELEGRAM' } as ActorContext;
@@ -307,4 +308,51 @@ describe('live wheel fulfillment', () => {
       expect(deps.orders.create).toHaveBeenCalledTimes(1);
     },
   );
+});
+
+describe('giving a reservation back', () => {
+  const service = (operationIds: string[]) =>
+    ({
+      id: awardId,
+      customerId,
+      status: 'NEEDS_ATTENTION',
+      operationIds,
+      prize: { ...commonPrize, kind: 'VOLUME_TIME', volumeBytes: '1024', days: 7 },
+    }) as unknown as LiveWheelAward;
+  const plan = {
+    ...service([]),
+    prize: { ...commonPrize, kind: 'MONTHLY_PLAN', planId: productId, quota: 1 },
+  } as LiveWheelAward;
+
+  it('is refused when one part of the reward was given, or may still be', async () => {
+    const { deps, fulfillment } = setup();
+    const refusal = (award: LiveWheelAward) => fulfillment.releaseRefusal(scope, award, tx);
+    expect(await refusal(service([]))).toBeNull();
+    deps.operations.findById
+      .mockResolvedValueOnce({ state: 'SUCCEEDED' })
+      .mockResolvedValueOnce({ state: 'FAILED', nextAttemptAt: null });
+    expect(await refusal(service(['traffic', 'time']))).toBe('PART_DELIVERED');
+    deps.operations.findById.mockReset().mockResolvedValue({ state: 'PLANNED' });
+    expect(await refusal(service(['traffic']))).toBe('STILL_OPEN');
+    deps.operations.findById.mockResolvedValue(null);
+    expect(await refusal(service(['traffic']))).toBe('STILL_OPEN');
+    deps.operations.findById.mockResolvedValue({ state: 'FAILED', nextAttemptAt: null });
+    expect(await refusal(service(['traffic']))).toBeNull();
+  });
+
+  it('is refused for a plan whose service could still turn up on the panel', async () => {
+    const { deps, fulfillment } = setup();
+    const refusal = () => fulfillment.releaseRefusal(scope, plan, tx);
+    expect(await refusal()).toBeNull();
+    deps.orders.findById.mockResolvedValue({ state: 'SETTLED' });
+    deps.services.findByOrderId.mockResolvedValue({ state: 'UNRECONCILED', subscriptionUrl: null });
+    expect(await refusal()).toBe('STILL_OPEN');
+    deps.services.findByOrderId.mockResolvedValue({
+      state: 'ACTIVE',
+      subscriptionUrl: 'https://x',
+    });
+    expect(await refusal()).toBe('PART_DELIVERED');
+    deps.services.findByOrderId.mockResolvedValue({ state: 'TERMINATED', subscriptionUrl: null });
+    expect(await refusal()).toBeNull();
+  });
 });

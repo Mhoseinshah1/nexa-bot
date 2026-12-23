@@ -16,7 +16,7 @@ import {
   type UnitOfWork,
   type UserId,
 } from '@nexa/contracts';
-import { drawPrize, isPlanPrize, needsService } from '../domain/draw.js';
+import { drawPrize, needsService } from '../domain/draw.js';
 import type { PermissionGuard } from '../../../platform/access/application/permission-guard.js';
 import type { OperationalConditionReader } from '../../../platform/opslog/application/ports.js';
 import type { TelegramAdminService } from '../../../platform/identity/application/telegram-admin.service.js';
@@ -24,6 +24,7 @@ import type { ScopeActivityReader } from '../../../platform/system/application/r
 import type { OutboxWriter } from '../../../platform/eventing/infrastructure/outbox-writer.js';
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 import { DEFAULT_WHEEL } from './lucky-wheel-admin.service.js';
+import type { LuckyWheelEconomicsService } from './lucky-wheel-economics.service.js';
 import { isWheelTestService, recordTestDelivery } from './lucky-wheel-test-adapter.js';
 import type {
   LiveWheelAward,
@@ -48,7 +49,8 @@ type SpinResult<Award extends WheelAward = WheelAward> =
       /** The award of an earlier delivery of the same tap: it was already revealed or is about to be. */
       readonly replayed?: true;
     }
-  | { readonly outcome: 'DENIED' | 'DISABLED' | 'TABLE_CHANGED' };
+  /** `PAUSED`: a prize that could be drawn cannot be given just now. Nothing was spent. */
+  | { readonly outcome: 'DENIED' | 'DISABLED' | 'TABLE_CHANGED' | 'PAUSED' };
 type SelectResult<Award extends WheelAward = WheelAward> =
   | { readonly outcome: 'AWARD' | 'INELIGIBLE'; readonly award: Award }
   | { readonly outcome: 'DENIED' };
@@ -73,6 +75,7 @@ export class LuckyWheelService {
       ids: IdGenerator;
       scopeActivity: ScopeActivityReader;
       fulfillment: WheelFulfillment;
+      economics: Pick<LuckyWheelEconomicsService, 'paused'>;
       drawTicket: (exclusiveMax: number) => number;
       logger: { error(bindings: object, message: string): void };
     },
@@ -84,10 +87,15 @@ export class LuckyWheelService {
       return this.deny(scope, input, 'lucky_wheel.open');
     }
     const [latest] = await this.deps.store.liveHistory(scope, input.customerId, 1);
+    const { config } = access;
     return {
-      config: access.config,
+      config,
       canTest: access.admin !== null,
       availableInMs: this.waitMs(latest),
+      paused:
+        config.enabled &&
+        config.publishedVersion !== null &&
+        (await this.deps.economics.paused(scope, config)).length > 0,
       points: access.config.showPoints
         ? await this.deps.store.points(scope, input.customerId)
         : null,
@@ -202,6 +210,11 @@ export class LuckyWheelService {
         );
         return { outcome: 'WAIT', award: latest };
       }
+      // Before the draw, under the lock every promise is made under: no award, no cooldown, and
+      // the tap itself stays good for when the wheel runs again.
+      if ((await this.deps.economics.paused(scope, config, tx)).length > 0) {
+        return { outcome: 'PAUSED' };
+      }
       const award = await this.createLive(scope, input, config, token, tx);
       return { outcome: 'AWARD', award };
     });
@@ -217,8 +230,8 @@ export class LuckyWheelService {
     input: WheelTurn,
     version: number,
     token: string,
-  ): Promise<SpinResult> {
-    const result = await this.deps.uow.run<SpinResult>(scope, async (tx) => {
+  ): Promise<SpinResult<TestWheelAward>> {
+    const result = await this.deps.uow.run<SpinResult<TestWheelAward>>(scope, async (tx) => {
       const admin = await this.admin(scope, input, tx);
       if (admin?.id == null) return { outcome: 'DENIED' };
       await this.assertActive(scope, tx);
@@ -235,6 +248,7 @@ export class LuckyWheelService {
       const award = {
         ...this.newAward(config, token),
         adminId: admin.id,
+        scenario: null,
       };
       const recorded: TestWheelAward =
         award.status === 'AWAITING_SERVICE'
@@ -295,8 +309,8 @@ export class LuckyWheelService {
     input: WheelTurn,
     id: string,
     serviceId: string,
-  ): Promise<SelectResult> {
-    const result = await this.deps.uow.run<SelectResult>(scope, async (tx) => {
+  ): Promise<SelectResult<TestWheelAward>> {
+    const result = await this.deps.uow.run<SelectResult<TestWheelAward>>(scope, async (tx) => {
       const admin = await this.admin(scope, input, tx);
       if (admin?.id == null) return { outcome: 'DENIED' };
       await this.assertActive(scope, tx);
@@ -305,7 +319,8 @@ export class LuckyWheelService {
       if (award.status !== 'AWAITING_SERVICE') {
         return { outcome: award.serviceId === serviceId ? 'AWARD' : 'INELIGIBLE', award };
       }
-      if (!isWheelTestService(serviceId)) return { outcome: 'INELIGIBLE', award };
+      if (award.scenario === 'NO_ELIGIBLE_SERVICE' || !isWheelTestService(serviceId))
+        return { outcome: 'INELIGIBLE', award };
       const delivered: TestWheelAward = { ...award, serviceId, status: 'DELIVERED' };
       if (!(await this.deps.store.deliverTest(scope, award, serviceId, tx)))
         throw new Error('Test award changed under lock');
@@ -357,21 +372,14 @@ export class LuckyWheelService {
     tx: TransactionScope,
   ) {
     const base = this.newAward(config, token);
-    let quotaExhausted = false;
-    if (isPlanPrize(base.prize)) {
-      // A prize row keeps its quota across edits and republications.
-      await this.deps.store.lock(scope, `quota:${base.prize.id}`, tx);
-      quotaExhausted =
-        (await this.deps.store.allocated(scope, base.prize.id, tx)) >= base.prize.quota;
-    }
     const award: LiveWheelAward = {
       ...base,
       customerId: input.customerId,
       operationIds: [],
       checkedAt: base.createdAt,
-      status: quotaExhausted ? 'NEEDS_ATTENTION' : base.status,
-      reason: quotaExhausted ? 'QUOTA_EXHAUSTED' : null,
+      reason: null,
       resolution: null,
+      nonDeliveryConfirmed: false,
       resolutionNote: null,
       resolvedAt: null,
       resolvedByAdminId: null,

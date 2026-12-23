@@ -22,6 +22,9 @@ export class LuckyWheelCurrencyGuard implements SettingChangeGuard {
     // The row must exist even when the first publication races the first currency change.
     await this.store.initializeConfig(tenant, tx);
     const config = await this.store.config(tenant, tx, 'update');
+    if (config?.enabled && config.budget !== null && config.budget.currency !== change.to) {
+      return 'Stop the wheel or remove its budget before changing the store currency.';
+    }
     if (
       config?.enabled &&
       config.published.some((prize) => prize.kind === 'WALLET' && prize.currency !== change.to)

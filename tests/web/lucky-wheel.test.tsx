@@ -5,7 +5,9 @@ import {
   LUCKY_WHEEL_ROUTES,
   TENANT_MEDIA_ROUTES,
   type LuckyWheelConfig,
+  type LuckyWheelEconomics,
 } from '@nexa/contracts';
+import { currencyLabel } from '../../apps/web/src/format';
 import { t } from '../../apps/web/src/i18n/web.fa';
 import { LuckyWheelPage } from '../../apps/web/src/pages/lucky-wheel';
 import { renderPage, stubApi } from './harness';
@@ -50,6 +52,29 @@ const BASE: LuckyWheelConfig = {
   ],
   publishedVersion: 2,
   animationMs: 2_500,
+  budget: null,
+};
+const usage = <T,>(nothing: T) => ({
+  limit: null,
+  reserved: nothing,
+  delivered: nothing,
+  released: nothing,
+  remaining: null,
+});
+const REPORT: LuckyWheelEconomics = {
+  dayStart: '2026-12-21T20:30:00.000Z',
+  monthStart: '2026-12-21T20:30:00.000Z',
+  currency: 'IRT',
+  today: usage('0'),
+  month: usage('0'),
+  unvaluedThisMonth: 0,
+  prizes: [],
+  paused: [],
+};
+const ECONOMICS = {
+  url: API_PREFIX + LUCKY_WHEEL_ROUTES.economics,
+  method: 'GET',
+  body: REPORT,
 };
 const media = (slot: string) => `${API_PREFIX}${TENANT_MEDIA_ROUTES.detail(slot)}`;
 const HOME = { url: media('WHEEL_HOME'), method: 'GET', body: { media: null } };
@@ -68,6 +93,7 @@ describe('lucky wheel administration', () => {
     const api = stubApi([
       { url: URL, method: 'GET', body: BASE },
       HOME,
+      ECONOMICS,
       {
         url: URL,
         method: 'PUT',
@@ -102,6 +128,7 @@ describe('lucky wheel administration', () => {
     const api = stubApi([
       { url: URL, method: 'GET', body: BASE },
       HOME,
+      ECONOMICS,
       { url: URL, method: 'PUT', body: { ...BASE, version: 4, enabled: false } },
     ]);
     renderPage(<LuckyWheelPage denied={false} mayEdit mayViewProducts={false} />);
@@ -129,6 +156,7 @@ describe('lucky wheel administration', () => {
     const api = stubApi([
       { url: URL, method: 'GET', body: BASE },
       HOME,
+      ECONOMICS,
       {
         url: PUBLISH_URL,
         method: 'POST',
@@ -156,6 +184,7 @@ describe('lucky wheel administration', () => {
     const api = stubApi([
       { url: URL, method: 'GET', body: BASE },
       HOME,
+      ECONOMICS,
       { url: URL, method: 'PUT', body: { ...BASE, version: 4, animationMs: 0 } },
     ]);
     renderPage(<LuckyWheelPage denied={false} mayEdit mayViewProducts={false} />);
@@ -192,6 +221,7 @@ describe('lucky wheel administration', () => {
     const api = stubApi([
       { url: URL, method: 'GET', body: BASE },
       HOME,
+      ECONOMICS,
       { url: media('WHEEL_SPIN'), method: 'GET', body: { media: null } },
       { url: media('WHEEL_WIN'), method: 'GET', body: { media: null } },
       { url: media('WHEEL_WIN'), method: 'POST', body: stored },
@@ -234,7 +264,7 @@ describe('lucky wheel administration', () => {
   });
 
   it('shows the look to a viewer without the controls to change it', async () => {
-    stubApi([{ url: URL, method: 'GET', body: BASE }, HOME]);
+    stubApi([{ url: URL, method: 'GET', body: BASE }, HOME, ECONOMICS]);
     renderPage(<LuckyWheelPage denied={false} mayEdit={false} mayViewProducts={false} />);
     expect(await screen.findByLabelText(t('web.lucky_wheel_animation'))).toBeDisabled();
     expect(await screen.findByText(t('web.lucky_wheel_media_empty'))).toBeInTheDocument();
@@ -302,6 +332,37 @@ describe('lucky wheel administration', () => {
       ]);
     });
 
+    it('gives the quota and budget back only when non-delivery is confirmed', async () => {
+      const api = open({}, [
+        {
+          url: API_PREFIX + LUCKY_WHEEL_ROUTES.attentionResolve,
+          method: 'POST',
+          body: { outcome: 'RESOLVED', reason: null },
+        },
+      ]);
+      fireEvent.click(
+        await screen.findByRole('button', { name: t('web.lucky_wheel_attention_settle') }),
+      );
+      const dialog = within(screen.getByRole('alertdialog'));
+      const statement = t('web.lucky_wheel_attention_not_delivered');
+      expect(dialog.queryByLabelText(statement)).toBeNull();
+      fireEvent.change(dialog.getByLabelText(t('web.lucky_wheel_resolution')), {
+        target: { value: 'CLOSED' },
+      });
+      expect(dialog.getByLabelText(statement)).not.toBeChecked();
+      fireEvent.click(dialog.getByLabelText(statement));
+      fireEvent.change(dialog.getByLabelText(t('web.lucky_wheel_attention_note')), {
+        target: { value: 'به مشتری نرسید' },
+      });
+      fireEvent.click(dialog.getByRole('button', { name: t('web.lucky_wheel_attention_settle') }));
+      await waitFor(() => {
+        expect(api.calls.find((call) => call.method === 'POST')?.body).toMatchObject({
+          resolution: 'CLOSED',
+          nonDeliveryConfirmed: true,
+        });
+      });
+    });
+
     it('ends a follow-up only with a note, and after the panel was looked at when it matters', async () => {
       const api = open({ outcomeUnknown: true, reason: 'PLAN_OUTCOME_UNKNOWN' }, [
         {
@@ -332,6 +393,94 @@ describe('lucky wheel administration', () => {
           panelChecked: true,
           idempotencyKey: expect.any(String),
         });
+      });
+    });
+  });
+
+  describe('what the wheel may promise', () => {
+    const page = <LuckyWheelPage denied={false} mayEdit mayViewProducts={false} />;
+
+    it('says why it is paused, and that no budget was set', async () => {
+      stubApi([
+        { url: URL, method: 'GET', body: BASE },
+        HOME,
+        {
+          ...ECONOMICS,
+          body: {
+            ...REPORT,
+            unvaluedThisMonth: 2,
+            paused: [{ prizeId: BASE.published[0]?.id, reason: 'PRIZE_DAILY_QUOTA' }],
+          },
+        },
+      ]);
+      renderPage(page);
+      expect(await screen.findByText(t('web.lucky_wheel_budget_none'))).toBeInTheDocument();
+      expect(screen.getByText(t('web.lucky_wheel_paused_now'))).toBeInTheDocument();
+      expect(
+        screen.getByText(`دور قبلی: ${t('web.lucky_wheel_paused_daily_quota')}`),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText(t('web.lucky_wheel_unvalued').replace('{count}', '2')),
+      ).toBeInTheDocument();
+    });
+
+    it('sends only the amounts that were entered, and refuses one that is not an amount', async () => {
+      const api = stubApi([
+        { url: URL, method: 'GET', body: BASE },
+        HOME,
+        ECONOMICS,
+        { url: URL, method: 'PUT', body: { ...BASE, version: 4 } },
+      ]);
+      renderPage(page);
+      const daily = await screen.findByLabelText(
+        t('web.lucky_wheel_budget_daily').replace('{currency}', currencyLabel('IRT')),
+      );
+      expect(daily).toHaveValue('');
+      const save = screen.getByRole('button', { name: t('web.lucky_wheel_budget_save') });
+      fireEvent.change(daily, { target: { value: '-5' } });
+      fireEvent.click(save);
+      expect(await screen.findByText(t('web.lucky_wheel_budget_invalid'))).toBeInTheDocument();
+      fireEvent.change(daily, { target: { value: '۷۰۰۰' } });
+      fireEvent.click(save);
+      await waitFor(() => {
+        expect(api.calls.find(({ method }) => method === 'PUT')?.body).toMatchObject({
+          budget: { dailyMinor: '7000', monthlyMinor: null, currency: 'IRT' },
+        });
+      });
+    });
+
+    it('tries the chosen prize with an outcome that can happen to it', async () => {
+      const chosen = { ...BASE.draft[0], id: '00000000-0000-4000-8000-000000000009' };
+      const api = stubApi([
+        { url: URL, method: 'GET', body: { ...BASE, published: [chosen] } },
+        HOME,
+        ECONOMICS,
+        {
+          url: API_PREFIX + LUCKY_WHEEL_ROUTES.test,
+          method: 'POST',
+          body: {
+            outcome: 'PAUSED',
+            prize: chosen,
+            status: null,
+            reservation: 'NONE',
+            customerText: 'متن مشتری',
+          },
+        },
+      ]);
+      renderPage(page);
+      fireEvent.change(await screen.findByLabelText(t('web.lucky_wheel_try_prize')), {
+        target: { value: chosen.id },
+      });
+      const scenario = screen.getByLabelText(t('web.lucky_wheel_try_scenario'));
+      expect(within(scenario).queryByText(t('web.lucky_wheel_scenario_failure'))).toBeNull();
+      fireEvent.change(scenario, { target: { value: 'BUDGET_EXHAUSTED' } });
+      fireEvent.click(screen.getByRole('button', { name: t('web.lucky_wheel_try_run') }));
+      expect(await screen.findByText('متن مشتری')).toBeInTheDocument();
+      expect(api.calls.find(({ method }) => method === 'POST')?.body).toEqual({
+        token: expect.any(String),
+        version: 2,
+        prizeId: chosen.id,
+        scenario: 'BUDGET_EXHAUSTED',
       });
     });
   });

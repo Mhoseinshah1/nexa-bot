@@ -112,6 +112,7 @@ const ENTITY_LABELS: Readonly<Record<string, WebKey>> = {
   PaymentAccount: 'web.audit_entity_payment_account',
   BotInstance: 'web.audit_entity_bot_instance',
   Setting: 'web.audit_entity_setting',
+  CostRule: 'web.cost_rule_entity',
   LuckyWheelConfig: 'web.lucky_wheel_config_entity',
   LuckyWheelAward: 'web.lucky_wheel_award_entity',
   LuckyWheelTestAward: 'web.lucky_wheel_test_award_entity',

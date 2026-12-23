@@ -579,6 +579,12 @@ export const TEMPLATES = [
     placeholders: [],
   },
   {
+    key: 'bot.wheel.paused',
+    description: 'Lucky wheel paused: a prize cannot be given just now. No spin was used.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
     key: 'bot.wheel.unpublished',
     description: 'Lucky wheel unpublished.',
     format: 'PLAIN_TEXT',

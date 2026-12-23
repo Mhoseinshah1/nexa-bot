@@ -5,12 +5,14 @@ import type {
   LuckyWheelPlanSnapshot,
   LuckyWheelPrize,
   LuckyWheelResolution,
+  LuckyWheelTestScenario,
   Money,
   TemplateKey,
   TemplateValues,
   TenantContext,
   UserId,
 } from '@nexa/contracts';
+import type { WheelUsage } from '../domain/economics.js';
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 
 export interface WheelCopy {
@@ -41,12 +43,16 @@ export interface LiveWheelAward extends WheelAward {
   readonly reason: string | null;
   readonly checkedAt: Date;
   readonly resolution: LuckyWheelResolution | null;
+  /** An operator's statement that nothing was given and nothing will be: only this releases. */
+  readonly nonDeliveryConfirmed: boolean;
   readonly resolutionNote: string | null;
   readonly resolvedAt: Date | null;
   readonly resolvedByAdminId: string | null;
 }
 export interface TestWheelAward extends WheelAward {
   readonly adminId: string;
+  /** What the test pretends happened. Null: a test from before scenarios existed. */
+  readonly scenario: LuckyWheelTestScenario | null;
 }
 
 export interface WheelWaitReceipt {
@@ -73,7 +79,23 @@ export type WheelAdvance = {
   operationIds: readonly string[];
   reason: string | null;
 };
+/** The shop's own day and month that hold one instant, by its time zone and calendar. */
+export interface WheelPeriods {
+  readonly dayStart: Date;
+  readonly dayEnd: Date;
+  readonly monthStart: Date;
+  readonly monthEnd: Date;
+}
 export interface WheelFulfillment {
+  /**
+   * Why a confirmed non-delivery cannot be accepted for this award, or null. `PART_DELIVERED`: the
+   * records show something was given. `STILL_OPEN`: it may yet be given by work that has not ended.
+   */
+  releaseRefusal(
+    scope: TenantContext,
+    award: LiveWheelAward,
+    tx: TransactionScope,
+  ): Promise<'PART_DELIVERED' | 'STILL_OPEN' | null>;
   snapshotPlan(
     scope: TenantContext,
     productId: string,
@@ -172,7 +194,18 @@ export interface WheelStore {
     telegramUserId: string,
     tx?: TransactionScope,
   ): Promise<boolean>;
-  allocated(scope: TenantContext, prizeId: string, tx: TransactionScope): Promise<number>;
+  periodsAt(scope: TenantContext, at: Date, tx?: TransactionScope): Promise<WheelPeriods>;
+  /**
+   * What the awards of these prizes hold, and what all awards of the periods cost in `currency`.
+   * An award left unreserved by an exhausted quota holds nothing unless it was given by hand.
+   */
+  usage(
+    scope: TenantContext,
+    periods: WheelPeriods,
+    currency: string | null,
+    prizes: readonly LuckyWheelPrize[],
+    tx?: TransactionScope,
+  ): Promise<WheelUsage>;
   hasWalletDueOutside(
     scope: TenantContext,
     currency: string,
