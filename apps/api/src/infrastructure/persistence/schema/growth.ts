@@ -148,7 +148,7 @@ export const campaignLinks = pgTable(
   ],
 ).enableRLS();
 
-/** A customer opened a link. Taps within a minute are one. Removed with the observations. */
+/** A customer opened a link. Redeliveries reuse the original intake timestamp. */
 export const campaignTouches = pgTable(
   'campaign_touches',
   {

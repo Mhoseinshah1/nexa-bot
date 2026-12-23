@@ -24,6 +24,7 @@ import {
 } from '../../../../infrastructure/persistence/schema.js';
 import {
   requireTenantId,
+  scopeRef,
   type TransactionScope,
 } from '../../../../infrastructure/persistence/unit-of-work.js';
 import {
@@ -220,27 +221,28 @@ export class DrizzleGrowthRepository implements GrowthRepository {
       readonly botInstanceId: string;
       readonly code: string;
       readonly surface: GrowthSurface;
+      readonly eventKey: string;
     },
     now: Date,
-    tx?: TransactionScope,
-  ): Promise<boolean> {
-    // An eligible event still needs its idempotency record if another event
-    // for the same link arrived in the same millisecond.
-    const { rows } = await this.exec(tx).execute(sql`
-      WITH eligible_link AS (
-        SELECT l.tenant_id, l.id
-          FROM campaign_links l
-          JOIN growth_settings s ON s.tenant_id = l.tenant_id AND s.attribution_since IS NOT NULL
-         WHERE l.tenant_id = ${requireTenantId(scope)}
-           AND l.code = ${input.code} AND l.active AND l.bot_instance_id = ${input.botInstanceId}
-      ), inserted_touch AS (
-        INSERT INTO campaign_touches (tenant_id, customer_id, link_id, surface, touched_at)
-        SELECT tenant_id, ${input.customerId}::uuid, id, ${input.surface}, ${now}::timestamptz
-          FROM eligible_link
-        ON CONFLICT DO NOTHING
-      )
-      SELECT id FROM eligible_link`);
-    return rows.length > 0;
+  ): Promise<void> {
+    // Customer intake durably records this update or verified launch in the TELEGRAM
+    // namespace. Use that original timestamp at database precision on every delivery.
+    const tenantId = requireTenantId(scope);
+    await this.db.execute(sql`
+      INSERT INTO campaign_touches (tenant_id, customer_id, link_id, surface, touched_at)
+      SELECT l.tenant_id, ${input.customerId}::uuid, l.id, ${input.surface}, intake.created_at
+        FROM campaign_links l
+        JOIN growth_settings s ON s.tenant_id = l.tenant_id
+        JOIN request_idempotency intake
+          ON intake.scope_ref = ${scopeRef(scope, 'TELEGRAM')}
+         AND intake.key = ${input.eventKey}
+         AND intake.result ->> 'customerId' = ${input.customerId}
+       WHERE l.tenant_id = ${tenantId}
+         AND l.code = ${input.code} AND l.active AND l.bot_instance_id = ${input.botInstanceId}
+         AND intake.created_at >= s.attribution_since
+         AND intake.created_at >= l.created_at
+         AND intake.created_at >= ${now}::timestamptz - make_interval(days => s.retention_days)
+      ON CONFLICT DO NOTHING`);
   }
 
   async attribute(

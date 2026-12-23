@@ -4601,13 +4601,7 @@ export function createContainer(
   const costRepository = new DrizzleCostRepository(database.db);
   // W09, W11: what is watched, and the campaign link a paid order counts for.
   const growthRepository = new DrizzleGrowthRepository(database.db);
-  const growthRecorder = new GrowthRecorder({
-    repository: growthRepository,
-    uow,
-    idempotency,
-    clock,
-    logger,
-  });
+  const growthRecorder = new GrowthRecorder({ repository: growthRepository, uow, clock, logger });
   const costCapture = new CostCaptureService({
     repository: costRepository,
     fx: { quoteFor: (...args) => fxService.quoteFor(...args) },

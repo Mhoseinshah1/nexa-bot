@@ -4,7 +4,6 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   EMPTY_PRODUCT_DISPLAY,
   PLATFORM_ERROR_CODES,
-  campaignCodeOf,
   money,
   type ActorContext,
   type BotInstanceId,
@@ -18,7 +17,6 @@ import {
 } from '@nexa/contracts';
 import { DrizzleProductRepository } from '../../apps/api/src/modules/commerce/catalog/infrastructure/drizzle-product.repository';
 import { PurchaseRecoveryService } from '../../apps/api/src/modules/commerce/growth/application/purchase-recovery.service';
-import { DrizzleGrowthRepository } from '../../apps/api/src/modules/commerce/growth/infrastructure/drizzle-growth.repository';
 import { startFakeMarzban, type FakeMarzban } from '../support/fake-marzban';
 import {
   adminActorFor,
@@ -308,6 +306,48 @@ describe('funnel, campaign links and purchase recovery (W09, W10, W11)', () => {
     ).rejects.toThrow();
   });
 
+  it('audits denied link writes when either authority requirement is missing', async () => {
+    const finance = adminActorFor(
+      await createAdmin(ctx.container, tenantA, {
+        username: 'finance-editor',
+        roleKeys: ['finance'],
+      }),
+    );
+    const db = ctx.container.database.db;
+    await db.execute(sql`
+      INSERT INTO role_permissions (tenant_id, role_id, permission_key)
+      SELECT tenant_id, id, 'settings.edit'
+        FROM roles WHERE tenant_id = ${tenantA.tenantId} AND key = 'finance'
+      ON CONFLICT DO NOTHING`);
+    const create = (actor: ActorContext) =>
+      ctx.container.growth.createLink(tenantA, actor, {
+        botInstanceId: BOT_A,
+        name: 'Owner campaign',
+        idempotencyKey: key('permission'),
+      });
+    await expect(create(finance)).rejects.toMatchObject({
+      code: PLATFORM_ERROR_CODES.PERMISSION_DENIED,
+      details: { requiredRole: 'owner' },
+    });
+
+    await db.execute(sql`
+      DELETE FROM role_permissions
+       WHERE tenant_id = ${tenantA.tenantId} AND permission_key = 'reports.view' AND role_id IN (
+         SELECT id FROM roles WHERE tenant_id = ${tenantA.tenantId} AND key = 'owner'
+       )`);
+    await expect(create(owner)).rejects.toMatchObject({
+      code: PLATFORM_ERROR_CODES.PERMISSION_DENIED,
+      details: { permission: 'reports.view' },
+    });
+    expect(await count(sql`SELECT count(*)::int AS n FROM campaign_links`)).toBe(0);
+    expect(
+      await rows(sql`
+      SELECT after ->> 'deniedPermission' AS permission FROM audit_logs
+       WHERE action = 'campaign_link.create' AND result = 'DENIED'
+       ORDER BY permission`),
+    ).toEqual([{ permission: 'reports.view' }, { permission: 'settings.edit' }]);
+  });
+
   it('counts each stage once per customer, and follows orders from where they were made', async () => {
     // An order from before the collection began is not counted against stages nobody watched.
     await buy(await customer('700004'));
@@ -380,22 +420,13 @@ describe('funnel, campaign links and purchase recovery (W09, W10, W11)', () => {
     await save({ attributionEnabled: true, attributionWindowHours: 24 });
     const first = await link('اول');
     const second = await link('دوم');
-    const one = await customer('700016');
-    const repo = new DrizzleGrowthRepository(ctx.container.database.db);
-    const now = ctx.container.clock.now().getTime();
-    const touch = (campaign: CampaignLink, offset: number) => {
-      const code = campaignCodeOf(codeOf(campaign));
-      if (code === null) throw new Error('Invalid campaign link in test');
-      return repo.touch(
-        tenantA,
-        { customerId: one, botInstanceId: BOT_A, code, surface: 'TELEGRAM' },
-        new Date(now - offset),
-      );
-    };
-    await touch(first, 3_000);
-    await touch(second, 2_000);
-    await touch(first, 1_000);
-    await touch(first, 1_000);
+    const telegramUserId = '700016';
+    const one = await customer(telegramUserId);
+    await send(telegramUserId, `/start ${codeOf(first)}`);
+    await send(telegramUserId, `/start ${codeOf(second)}`);
+    const returnUpdate = ++updateSeq;
+    await send(telegramUserId, `/start ${codeOf(first)}`, returnUpdate);
+    await send(telegramUserId, `/start ${codeOf(first)}`, returnUpdate);
     const orderId = await buy(one);
     expect(await count(sql`SELECT count(*)::int AS n FROM campaign_touches`)).toBe(3);
     expect(await rows(sql`SELECT order_id, link_id FROM order_attributions`)).toEqual([

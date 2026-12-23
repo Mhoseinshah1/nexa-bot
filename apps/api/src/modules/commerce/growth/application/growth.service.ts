@@ -21,6 +21,7 @@ import {
 } from '@nexa/contracts';
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 import {
+  recordMutationDenial,
   runAuthorizedMutation,
   type AuthorizedMutationDeps,
 } from '../../../platform/access/application/authorized-mutation.js';
@@ -42,7 +43,7 @@ export class GrowthService {
   constructor(
     private readonly deps: AuthorizedMutationDeps & {
       readonly repository: GrowthRepository;
-      readonly access: Pick<ReportAccess, 'authorize'>;
+      readonly access: Pick<ReportAccess, 'authorize' | 'requireOwner'>;
       readonly periods: Pick<ReportPeriodResolver, 'resolve'>;
       readonly presentation: Pick<ReportingServiceDeps['presentation'], 'presentationFor'>;
       readonly miniApp: { enabled(scope: TenantContext): Promise<boolean> };
@@ -249,37 +250,43 @@ export class GrowthService {
       after: object;
     }>,
   ): Promise<T> {
-    // The owner role, which the permission alone does not say; the permission again below, in tx.
-    await this.deps.access.authorize(scope, actor, VIEW);
     const { idempotency, audit } = this.deps;
     const key = `${denial.action}:${actor.id}:${idempotencyKey}`;
     const hash = hashRequest(request);
-    return runAuthorizedMutation(this.deps, scope, actor, EDIT, denial, async (tx) => {
-      if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) {
-        throw errors.notFound(
-          PLATFORM_ERROR_CODES.TENANT_NOT_FOUND,
-          'This scope is not accepting work.',
+    try {
+      return await runAuthorizedMutation(this.deps, scope, actor, EDIT, denial, async (tx) => {
+        await this.deps.guard.check(scope, actor, VIEW, tx);
+        await this.deps.access.requireOwner(scope, actor, EDIT, tx);
+        if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) {
+          throw errors.notFound(
+            PLATFORM_ERROR_CODES.TENANT_NOT_FOUND,
+            'This scope is not accepting work.',
+          );
+        }
+        const replay = await idempotency.find<T>(scope, 'WEB', key, hash, tx);
+        if (replay !== null) return replay.result;
+        const { result, entityId, before, after } = await change(tx);
+        await audit.record(
+          scope,
+          actor,
+          {
+            action: denial.action,
+            entityType: denial.entityType,
+            entityId,
+            before: before as Record<string, unknown> | null,
+            after: after as Record<string, unknown>,
+            result: 'SUCCESS',
+          },
+          tx,
         );
-      }
-      const replay = await idempotency.find<T>(scope, 'WEB', key, hash, tx);
-      if (replay !== null) return replay.result;
-      const { result, entityId, before, after } = await change(tx);
-      await audit.record(
-        scope,
-        actor,
-        {
-          action: denial.action,
-          entityType: denial.entityType,
-          entityId,
-          before: before as Record<string, unknown> | null,
-          after: after as Record<string, unknown>,
-          result: 'SUCCESS',
-        },
-        tx,
-      );
-      await rememberOnce(idempotency, scope, 'WEB', key, hash, result, tx);
-      return result;
-    });
+        await rememberOnce(idempotency, scope, 'WEB', key, hash, result, tx);
+        return result;
+      });
+    } catch (error) {
+      // The mutation helper already records EDIT denials, including the owner-role check.
+      await recordMutationDenial(this.deps, scope, actor, VIEW, denial, error);
+      throw error;
+    }
   }
 }
 

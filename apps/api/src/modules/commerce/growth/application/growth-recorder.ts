@@ -1,18 +1,10 @@
-import type {
-  Clock,
-  GrowthSurface,
-  IdempotencyStore,
-  ObservedFunnelStage,
-  TenantContext,
-  UserId,
-} from '@nexa/contracts';
+import type { GrowthSurface, ObservedFunnelStage, TenantContext, UserId } from '@nexa/contracts';
 import { campaignCodeOf } from '@nexa/contracts';
 import type {
   DrizzleUnitOfWork,
   TransactionScope,
 } from '../../../../infrastructure/persistence/unit-of-work.js';
-import { rememberOnce } from '../../../platform/idempotency/application/remember-once.js';
-import { hashRequest } from '../../../platform/idempotency/infrastructure/drizzle-idempotency-store.js';
+import type { Clock } from '@nexa/contracts';
 import type { GrowthRepository } from './ports.js';
 
 /**
@@ -25,8 +17,7 @@ export class GrowthRecorder {
   constructor(
     private readonly deps: {
       readonly repository: Pick<GrowthRepository, 'observe' | 'touch' | 'attribute'>;
-      readonly uow: Pick<DrizzleUnitOfWork, 'run' | 'runNested'>;
-      readonly idempotency: IdempotencyStore;
+      readonly uow: Pick<DrizzleUnitOfWork, 'runNested'>;
       readonly clock: Clock;
       readonly logger: { error(bindings: object, message: string): void };
     },
@@ -46,26 +37,8 @@ export class GrowthRecorder {
     await this.reached(scope, input.customerId, 'ENTRY', input.surface);
     const code = campaignCodeOf(input.startPayload);
     if (code === null) return;
-    const { idempotency, repository, uow, clock } = this.deps;
-    const { botInstanceId, customerId, surface } = input;
-    const namespace = surface === 'MINIAPP' ? 'MINI_APP' : 'TELEGRAM';
-    const key = `growth:campaign:${botInstanceId}:${hashRequest(input.eventKey)}`;
-    const hash = hashRequest({ customerId, code });
     await this.quietly(scope, 'campaign visit', () =>
-      uow.run(scope, async (tx) => {
-        if ((await idempotency.find(scope, namespace, key, hash, tx)) !== null) return;
-
-        const eligible = await repository.touch(
-          scope,
-          { botInstanceId, customerId, surface, code },
-          clock.now(),
-          tx,
-        );
-        // A concurrent retry must roll back its touch if it loses the claim.
-        if (eligible) {
-          await rememberOnce(idempotency, scope, namespace, key, hash, { customerId }, tx);
-        }
-      }),
+      this.deps.repository.touch(scope, { ...input, code }, this.deps.clock.now()),
     );
   }
 
