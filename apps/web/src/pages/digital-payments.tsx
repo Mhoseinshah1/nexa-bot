@@ -2,11 +2,10 @@ import { useState, type FormEvent, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   CURRENCY_CODES,
-  SALES_CHANNELS,
+  DIGITAL_ADAPTER_CAPABILITIES,
   digitalRouteSettingsSchema,
-  salesChannelSchema,
   type DigitalPaymentMethod,
-  type DigitalRouteBlocker,
+  type DigitalRouteSettings,
   type DigitalRouteStatus,
   type SalesChannel,
 } from '@nexa/contracts';
@@ -40,6 +39,7 @@ import {
   Select,
   StateSwitch,
 } from '../ui/kit';
+import { ConfirmDialog } from '../ui/confirm-dialog';
 import { CopyIdButton } from '../ui/record-ref';
 import { useUnsavedChanges } from '../ui/unsaved';
 import { mayRequest } from '../view-state';
@@ -49,18 +49,6 @@ const channels: Readonly<Record<SalesChannel, WebKey>> = {
   TELEGRAM_BOT: 'web.digital_payment_channel_bot',
   TELEGRAM_MINIAPP: 'web.digital_payment_channel_miniapp',
   EXTERNAL_WEB: 'web.digital_payment_channel_external',
-};
-
-const reasons: Readonly<Record<DigitalRouteBlocker, WebKey>> = {
-  NOT_SUPPORTED: 'web.digital_payment_block_not_supported',
-  DOMAIN_DISABLED: 'web.digital_payment_block_disabled',
-  CHANNEL_POLICY: 'web.digital_payment_block_channel',
-  BOUNDS_CURRENCY: 'web.digital_payment_block_currency',
-  AMOUNT_BELOW_MINIMUM: 'web.digital_payment_block_below_minimum',
-  AMOUNT_ABOVE_MAXIMUM: 'web.digital_payment_block_above_maximum',
-  PAYMENT_COUNT_BELOW_MINIMUM: 'web.digital_payment_block_count_minimum',
-  PAYMENT_COUNT_AT_MAXIMUM: 'web.digital_payment_block_count_maximum',
-  ACCOUNT_TOO_NEW: 'web.digital_payment_block_account_age',
 };
 
 function providerName(provider: DigitalPaymentMethod) {
@@ -82,63 +70,42 @@ export function DigitalPaymentSettingsPage({
   readonly denied: boolean;
   readonly mayEdit: boolean;
 }) {
-  const [channel, setChannel] = useState<SalesChannel>('TELEGRAM_BOT');
   const [editing, setEditing] = useState<DigitalPaymentMethod | null>(null);
   const [saved, setSaved] = useState<boolean | null>(null);
   const result = useQuery({
-    queryKey: ['digital-payment-routes', channel],
-    queryFn: () => fetchDigitalPaymentRoutes(channel),
+    queryKey: ['digital-payment-routes'],
+    queryFn: fetchDigitalPaymentRoutes,
     enabled: !denied,
   });
-  const selected = result.data?.routes.find(({ provider }) => provider === editing);
+  const routes = result.data?.routes ?? [];
+  const available = routes.filter((route) => route.channels.length > 0);
+  const unavailable = routes.filter((route) => route.channels.length === 0);
+  const selected = available.find(({ provider }) => provider === editing);
   return (
     <>
       <PageHead title={t('web.digital_payment_settings')} />
-      {mayRequest(result, denied) && (
-        <>
-          <Banner slim>{t('web.digital_payment_policy_preview')}</Banner>
-          <Field label={t('web.digital_payment_channel')} htmlFor="digital-payment-channel">
-            <Select
-              id="digital-payment-channel"
-              value={channel}
-              disabled={editing !== null}
-              onChange={(event) => {
-                setSaved(null);
-                setChannel(salesChannelSchema.parse(event.target.value));
-              }}
-            >
-              {SALES_CHANNELS.map((value) => (
-                <option key={value} value={value}>
-                  {t(channels[value])}
-                </option>
-              ))}
-            </Select>
-          </Field>
-        </>
-      )}
       <StateSwitch query={result} denied={denied}>
         <>
+          {result.data?.salesEnabled === false && (
+            <Banner slim>{t('web.digital_payment_sales_off')}</Banner>
+          )}
           {saved !== null && (
             <Banner tone={saved ? 'ok' : 'info'} role="status">
               {t(saved ? 'web.saved' : 'web.digital_payment_unchanged')}
             </Banner>
           )}
-          {result.data !== undefined && (
-            <Card
-              title={t('web.digital_payment_policy_version')}
-              hint={<Ltr>{result.data.policyVersion}</Ltr>}
-            >
-              <RouteTable
-                routes={result.data.routes}
-                mayEdit={mayEdit}
-                editing={editing !== null}
-                edit={(provider) => {
-                  setSaved(null);
-                  setEditing(provider);
-                }}
-              />
-            </Card>
-          )}
+          <Card>
+            <RouteTable
+              routes={available}
+              mayEdit={mayEdit}
+              editing={editing !== null}
+              edit={(provider) => {
+                setSaved(null);
+                setEditing(provider);
+              }}
+              onSaved={setSaved}
+            />
+          </Card>
           {selected !== undefined &&
             (mayEdit ? (
               <DigitalSettingsEditor
@@ -153,6 +120,18 @@ export function DigitalPaymentSettingsPage({
             ) : (
               <DigitalSettingsDetails route={selected} onClose={() => setEditing(null)} />
             ))}
+          {unavailable.length > 0 && (
+            <Card
+              title={t('web.digital_payment_unavailable')}
+              hint={t('web.digital_payment_unavailable_reason')}
+            >
+              <p>
+                {unavailable
+                  .map(({ provider }) => providerName(provider))
+                  .join(t('web.list_separator'))}
+              </p>
+            </Card>
+          )}
         </>
       </StateSwitch>
     </>
@@ -169,87 +148,150 @@ function rolloutOf(route: DigitalRouteStatus): keyof typeof rolloutLabels {
   return route.enabled ? (route.settings?.rolloutAudience ?? 'ALL') : 'DISABLED';
 }
 
+/** What a save sends: the stored settings, without the ones this method's checkout cannot honour. */
+function useSaveRoute(onSaved: (changed: boolean) => void) {
+  const submission = useSubmissionKey();
+  const client = useQueryClient();
+  const save = useMutation({
+    mutationFn: saveDigitalPaymentRoute,
+    onSuccess: async ({ changed }) => {
+      submission.settle();
+      await client.invalidateQueries({ queryKey: ['digital-payment-routes'] });
+      onSaved(changed);
+    },
+    onError: (error) => submission.settleOn(error),
+  });
+  return {
+    save,
+    send: (provider: DigitalPaymentMethod, settings: DigitalRouteSettings) => {
+      const body = { provider, settings };
+      save.mutate({ ...body, idempotencyKey: submission.current(body) });
+    },
+  };
+}
+
 function RouteTable({
   routes,
   mayEdit,
   editing,
   edit,
+  onSaved,
 }: {
   readonly routes: readonly DigitalRouteStatus[];
   readonly mayEdit: boolean;
   readonly editing: boolean;
   readonly edit: (provider: DigitalPaymentMethod) => void;
+  readonly onSaved: (changed: boolean) => void;
 }) {
+  const [asking, setAsking] = useState<DigitalRouteStatus | null>(null);
+  const { save, send } = useSaveRoute(onSaved);
+  const { isPending, isError, error } = save;
+  const turn = ({ provider, settings }: DigitalRouteStatus, on: boolean) => {
+    if (settings === null) return;
+    const { rolloutAudience: _audience, ...rest } = settings;
+    send(provider, {
+      ...rest,
+      ...supportedSettings(provider, rest),
+      enabled: on,
+      ...(on ? { rolloutAudience: 'ALL' as const } : {}),
+    });
+  };
   return (
-    <DataTable<DigitalRouteStatus>
-      caption={t('web.digital_payment_settings')}
-      rows={routes}
-      rowKey={(route) => route.provider}
-      columns={[
-        {
-          key: 'provider',
-          header: t('web.digital_payment_provider'),
-          render: (route) => providerName(route.provider),
-        },
-        {
-          key: 'support',
-          header: t('web.digital_payment_supported'),
-          render: (route) =>
-            t(route.supported ? 'web.digital_payment_yes' : 'web.digital_payment_no'),
-        },
-        {
-          key: 'activation',
-          header: t('web.payment_gateway_state'),
-          render: (route) => t(rolloutLabels[rolloutOf(route)]),
-        },
-        {
-          key: 'eligibility',
-          header: t('web.digital_payment_eligible'),
-          render: (route) => (
-            <>
-              <Badge tone={route.eligible ? 'ok' : 'neutral'}>
-                {t(
-                  route.eligible
-                    ? 'web.digital_payment_eligible_yes'
-                    : 'web.digital_payment_eligible_no',
-                )}
-              </Badge>
-              {route.blockers.length > 0 && (
-                <ul>
-                  {route.blockers.map((reason) => (
-                    <li key={reason}>{t(reasons[reason])}</li>
-                  ))}
-                </ul>
-              )}
-            </>
-          ),
-        },
-        {
-          key: 'late',
-          header: t('web.digital_payment_late_policy'),
-          render: (route) =>
-            t(
-              route.latePaymentPolicy === 'NATIVE_REFUND'
-                ? 'web.digital_payment_late_refund'
-                : 'web.digital_payment_late_review',
+    <>
+      <DataTable<DigitalRouteStatus>
+        caption={t('web.digital_payment_settings')}
+        rows={routes}
+        rowKey={(route) => route.provider}
+        columns={[
+          {
+            key: 'provider',
+            header: t('web.digital_payment_provider'),
+            render: (route) => providerName(route.provider),
+          },
+          {
+            key: 'channels',
+            header: t('web.digital_payment_channel'),
+            render: (route) =>
+              route.channels.map((channel) => t(channels[channel])).join(t('web.list_separator')),
+          },
+          {
+            key: 'state',
+            header: t('web.payment_gateway_state'),
+            render: (route) => (
+              <>
+                <Badge tone={route.enabled ? 'ok' : 'neutral'}>
+                  {t(rolloutLabels[rolloutOf(route)])}
+                </Badge>
+                {route.needsCorrection && <p>{t('web.digital_payment_needs_correction')}</p>}
+              </>
             ),
-        },
-        {
-          key: 'configure',
-          header: t('web.digital_payment_settings'),
-          render: (route: DigitalRouteStatus) => (
-            <Button
-              aria-label={`${t(mayEdit ? 'web.digital_payment_settings_edit' : 'web.digital_payment_details')} ${providerName(route.provider)}`}
-              disabled={editing}
-              onClick={() => edit(route.provider)}
-            >
-              {t(mayEdit ? 'web.digital_payment_edit' : 'web.digital_payment_details')}
-            </Button>
-          ),
-        },
-      ]}
-    />
+          },
+          {
+            key: 'configure',
+            header: t('web.digital_payment_settings'),
+            render: (route) => {
+              const name = providerName(route.provider);
+              const verb = route.enabled
+                ? 'web.digital_payment_disable'
+                : 'web.digital_payment_enable';
+              return (
+                <>
+                  {mayEdit && (
+                    <Button
+                      aria-label={`${t(verb)} ${name}`}
+                      disabled={editing || isPending}
+                      onClick={() => {
+                        if (route.enabled) turn(route, false);
+                        // Its limits were never entered, so there is nothing to switch on yet.
+                        else if (route.settings === null) edit(route.provider);
+                        else setAsking(route);
+                      }}
+                    >
+                      {t(verb)}
+                    </Button>
+                  )}
+                  <Button
+                    variant="default"
+                    aria-label={`${t(mayEdit ? 'web.digital_payment_settings_edit' : 'web.digital_payment_details')} ${name}`}
+                    disabled={editing || isPending}
+                    onClick={() => edit(route.provider)}
+                  >
+                    {t(mayEdit ? 'web.digital_payment_edit' : 'web.digital_payment_details')}
+                  </Button>
+                </>
+              );
+            },
+          },
+        ]}
+      />
+      {isError && <ErrorBanner error={error} />}
+      {asking !== null && (
+        <ConfirmDialog
+          title={providerName(asking.provider)}
+          question={t('web.digital_payment_enable_question')}
+          confirmLabel={t('web.digital_payment_enable')}
+          cancelLabel={t('web.digital_payment_cancel')}
+          onConfirm={() => {
+            const route = asking;
+            setAsking(null);
+            turn(route, true);
+          }}
+          onCancel={() => setAsking(null)}
+        />
+      )}
+    </>
   );
+}
+
+function supportedSettings(
+  provider: DigitalPaymentMethod,
+  settings: Pick<DigitalRouteSettings, 'customerFeeBps' | 'receiptRequired'>,
+) {
+  const { customerFee, receipt } = DIGITAL_ADAPTER_CAPABILITIES[provider];
+  return {
+    customerFeeBps: customerFee ? settings.customerFeeBps : 0,
+    receiptRequired: receipt && settings.receiptRequired,
+  };
 }
 
 const fields = [
@@ -262,6 +304,12 @@ const fields = [
   ['deactivateAfterPayments', 'web.digital_payment_until_count', 'integer'],
   ['activateAfterAccountDays', 'web.digital_payment_after_age', 'integer'],
 ] as const;
+
+function shownFields(provider: DigitalPaymentMethod) {
+  return DIGITAL_ADAPTER_CAPABILITIES[provider].customerFee
+    ? fields
+    : fields.filter(([key]) => key !== 'customerFeeBps');
+}
 
 function DigitalSettingsDetails({
   route,
@@ -281,7 +329,7 @@ function DigitalSettingsDetails({
           <dd>
             <Ltr>{settings.boundsCurrency}</Ltr>
           </dd>
-          {fields.map(([key, label]) => (
+          {shownFields(route.provider).map(([key, label]) => (
             <div key={key}>
               <dt>{t(label)}</dt>
               <dd>
@@ -289,9 +337,13 @@ function DigitalSettingsDetails({
               </dd>
             </div>
           ))}
-          <dt>{t('web.digital_payment_receipt_required')}</dt>
+          <dt>{t('web.digital_payment_late_policy')}</dt>
           <dd>
-            {t(settings.receiptRequired ? 'web.digital_payment_yes' : 'web.digital_payment_no')}
+            {t(
+              route.latePaymentPolicy === 'NATIVE_REFUND'
+                ? 'web.digital_payment_late_refund'
+                : 'web.digital_payment_late_review',
+            )}
           </dd>
         </dl>
       )}
@@ -311,18 +363,8 @@ function DigitalSettingsEditor({
 }) {
   const [dirty, setDirty] = useState(false);
   const [invalid, setInvalid] = useState(false);
-  const submission = useSubmissionKey();
-  const client = useQueryClient();
   useUnsavedChanges(dirty);
-  const save = useMutation({
-    mutationFn: saveDigitalPaymentRoute,
-    onSuccess: async ({ changed }) => {
-      submission.settle();
-      await client.invalidateQueries({ queryKey: ['digital-payment-routes'] });
-      onSaved(changed);
-    },
-    onError: (error) => submission.settleOn(error),
-  });
+  const { save, send } = useSaveRoute(onSaved);
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -335,10 +377,13 @@ function DigitalSettingsEditor({
     const parsed = digitalRouteSettingsSchema.safeParse({
       enabled: rollout !== 'DISABLED',
       ...(rollout === 'DISABLED' ? {} : { rolloutAudience: rollout }),
-      receiptRequired: form.has('receiptRequired'),
+      ...supportedSettings(route.provider, {
+        customerFeeBps: Number(form.get('customerFeeBps') ?? 0),
+        receiptRequired: form.has('receiptRequired'),
+      }),
       boundsCurrency: form.get('boundsCurrency'),
       ...Object.fromEntries(
-        fields.map(([key, , kind]) => {
+        shownFields(route.provider).map(([key, , kind]) => {
           const value = String(form.get(key) ?? '').trim();
           return [key, kind === 'minor' ? value : value === '' ? undefined : Number(value)];
         }),
@@ -346,8 +391,7 @@ function DigitalSettingsEditor({
     });
     setInvalid(!parsed.success);
     if (!parsed.success) return;
-    const body = { provider: route.provider, settings: parsed.data };
-    save.mutate({ ...body, idempotencyKey: submission.current(body) });
+    send(route.provider, parsed.data);
   }
 
   return (
@@ -368,14 +412,16 @@ function DigitalSettingsEditor({
                 ))}
               </Select>
             </Field>
-            <label className="check">
-              <input
-                name="receiptRequired"
-                type="checkbox"
-                defaultChecked={route.settings?.receiptRequired ?? false}
-              />
-              {t('web.digital_payment_receipt_required')}
-            </label>
+            {DIGITAL_ADAPTER_CAPABILITIES[route.provider].receipt && (
+              <label className="check">
+                <input
+                  name="receiptRequired"
+                  type="checkbox"
+                  defaultChecked={route.settings?.receiptRequired ?? false}
+                />
+                {t('web.digital_payment_receipt_required')}
+              </label>
+            )}
             <Field
               label={t('web.digital_payment_currency')}
               htmlFor="digital-payment-bounds-currency"
@@ -397,7 +443,7 @@ function DigitalSettingsEditor({
                 ))}
               </Select>
             </Field>
-            {fields.map(([key, label, kind]) => (
+            {shownFields(route.provider).map(([key, label, kind]) => (
               <Field
                 key={key}
                 label={t(label)}

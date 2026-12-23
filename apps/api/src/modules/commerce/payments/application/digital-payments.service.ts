@@ -1,8 +1,8 @@
 import {
-  CHANNEL_PAYMENT_POLICY,
   COMMERCE_ERROR_CODES,
   DIGITAL_ADAPTER_CAPABILITIES,
   DIGITAL_PAYMENT_METHODS,
+  digitalSettingsUnsupported,
   errors,
   updateDigitalRouteRequestSchema,
   type ActorContext,
@@ -12,7 +12,6 @@ import {
   type DigitalRouteList,
   type DigitalRouteSettings,
   type IdempotencyStore,
-  type SalesChannel,
   type TenantContext,
   type UpdateDigitalRouteResponse,
 } from '@nexa/contracts';
@@ -26,10 +25,7 @@ import { rememberOnce } from '../../../platform/idempotency/application/remember
 import type { OutboxWriter } from '../../../platform/eventing/infrastructure/outbox-writer.js';
 import { hashRequest } from '../../../platform/idempotency/infrastructure/drizzle-idempotency-store.js';
 import type { ScopeActivityReader } from '../../../platform/system/application/record-ping.service.js';
-import {
-  evaluateDigitalRoute,
-  type DigitalPaymentFacts,
-} from '../domain/digital-payment-routes.js';
+import { digitalRouteStatus } from '../domain/digital-payment-routes.js';
 
 export interface FinancialPageRequest {
   readonly cursor?: string | undefined;
@@ -64,6 +60,8 @@ interface DigitalPaymentDeps extends AuthorizedMutationDeps {
   readonly scopeActivity: ScopeActivityReader;
   readonly idempotency: IdempotencyStore;
   readonly outbox: Pick<OutboxWriter, 'write'>;
+  /** Whether this tenant sells digital goods at all just now. */
+  readonly salesEnabled: (scope: TenantContext) => Promise<boolean>;
 }
 
 export const DIGITAL_PAYMENT_SETTINGS_EDIT_PERMISSION = 'digital.payment_settings.edit';
@@ -71,35 +69,19 @@ export const DIGITAL_PAYMENT_SETTINGS_EDIT_PERMISSION = 'digital.payment_setting
 export class DigitalPaymentsService {
   constructor(private readonly deps: DigitalPaymentDeps) {}
 
-  async listSettings(
-    scope: TenantContext,
-    actor: ActorContext,
-    channel: SalesChannel,
-  ): Promise<DigitalRouteList> {
+  async listSettings(scope: TenantContext, actor: ActorContext): Promise<DigitalRouteList> {
     await this.deps.guard.check(scope, actor, 'digital.payment_settings.view');
-    return this.policy(scope, channel);
-  }
-
-  /** Internal selector for subsequent checkout work. Facts are supplied by the calling application. */
-  async policy(
-    scope: TenantContext,
-    channel: SalesChannel,
-    facts?: DigitalPaymentFacts,
-  ): Promise<DigitalRouteList> {
-    const settings = await this.deps.repository.settings(scope);
+    const [settings, salesEnabled] = await Promise.all([
+      this.deps.repository.settings(scope),
+      this.deps.salesEnabled(scope),
+    ]);
     const routes = DIGITAL_PAYMENT_METHODS.map((provider) =>
-      evaluateDigitalRoute(provider, settings.get(provider) ?? null, channel, facts),
+      digitalRouteStatus(provider, settings.get(provider) ?? null),
     );
     routes.sort(
       (a, b) => (a.settings?.sortOrder ?? Infinity) - (b.settings?.sortOrder ?? Infinity),
     );
-    return {
-      businessDomain: 'DIGITAL',
-      purpose: 'DIGITAL_PURCHASE',
-      policyVersion: CHANNEL_PAYMENT_POLICY.version,
-      channel,
-      routes,
-    };
+    return { businessDomain: 'DIGITAL', purpose: 'DIGITAL_PURCHASE', salesEnabled, routes };
   }
 
   async configure(
@@ -125,6 +107,23 @@ export class DigitalPaymentsService {
       throw error;
     }
     const { provider, settings, idempotencyKey } = updateDigitalRouteRequestSchema.parse(request);
+    // An enabled method is one a customer can pay with. What would not work is refused here and not
+    // saved as «enabled», so the switch never says more than the checkout does.
+    if (settings.enabled) {
+      const reason =
+        DIGITAL_ADAPTER_CAPABILITIES[provider].channels.length === 0
+          ? 'DIGITAL_METHOD_NOT_SUPPORTED'
+          : digitalSettingsUnsupported(provider, settings)
+            ? 'DIGITAL_SETTINGS_NOT_SUPPORTED'
+            : null;
+      if (reason !== null) {
+        throw errors.validation(
+          COMMERCE_ERROR_CODES.COMMERCE_REQUEST_INVALID,
+          'This payment method cannot take a digital payment with these settings.',
+          { reason, provider },
+        );
+      }
+    }
     const entityId = `DIGITAL:${provider}`;
     const key = `digital-payment-settings:${idempotencyKey}`;
     const requestHash = hashRequest({ provider, settings });

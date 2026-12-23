@@ -4,7 +4,8 @@ import { describe, expect, it } from 'vitest';
 import {
   businessDomainSchema,
   businessDomainScopeSchema,
-  CHANNEL_PAYMENT_POLICY,
+  DIGITAL_ADAPTER_CAPABILITIES,
+  DIGITAL_PAYMENT_POLICY_VERSION,
   commercialOrderDomainMatchesPurpose,
   commercialOrderPurposeSchema,
   commercialPaymentPurposeSchema,
@@ -108,11 +109,14 @@ describe('Virtual Services contracts', () => {
     const digitalPayment = { ...legacyPayment, businessDomain: 'DIGITAL' };
     expect(customerWorkspacePaymentSchema.parse(digitalPayment).businessDomain).toBe('DIGITAL');
 
-    expect(CHANNEL_PAYMENT_POLICY.DIGITAL_PURCHASE).toEqual({
-      TELEGRAM_BOT: ['TELEGRAM_STARS'],
-      TELEGRAM_MINIAPP: ['TELEGRAM_STARS'],
-      EXTERNAL_WEB: [],
-    });
+    // Telegram's own rule for digital goods, and the one checkout that is written.
+    expect(
+      DIGITAL_PAYMENT_METHODS.filter(
+        (method) => DIGITAL_ADAPTER_CAPABILITIES[method].channels.length > 0,
+      ),
+    ).toEqual(['TELEGRAM_STARS']);
+    // Invoices already in the database carry it.
+    expect(DIGITAL_PAYMENT_POLICY_VERSION).toBe(1);
     expect(VIRTUAL_SERVICES_FLAG).toEqual({ key: 'virtual_services', defaultEnabled: false });
   });
 });

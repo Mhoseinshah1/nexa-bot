@@ -635,7 +635,6 @@ import {
   digitalPaymentPageSchema,
   digitalReceiptPageSchema,
   digitalRouteListSchema,
-  type SalesChannel,
   updateDigitalRouteResponseSchema,
   type UpdateDigitalRouteRequest,
   paymentGatewayListResponseSchema,
@@ -2740,11 +2739,8 @@ export function decideTetraPayProduction(
   );
 }
 
-export function fetchDigitalPaymentRoutes(channel: SalesChannel) {
-  return authedGet(
-    `${DIGITAL_PAYMENT_ROUTES.settings}?${new URLSearchParams({ channel })}`,
-    digitalRouteListSchema,
-  );
+export function fetchDigitalPaymentRoutes() {
+  return authedGet(DIGITAL_PAYMENT_ROUTES.settings, digitalRouteListSchema);
 }
 
 export function saveDigitalPaymentRoute(input: UpdateDigitalRouteRequest) {

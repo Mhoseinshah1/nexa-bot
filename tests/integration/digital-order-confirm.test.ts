@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import {
-  CHANNEL_PAYMENT_POLICY,
+  DIGITAL_PAYMENT_POLICY_VERSION,
   COMMERCE_ERROR_CODES,
   TELEGRAM_STARS_CHECKOUT_HOLD_MS,
   VIRTUAL_SERVICES_FLAG,
@@ -479,7 +479,7 @@ describe('digital order confirmation on isolated RLS-bound PostgreSQL', () => {
     expect(invoice).toMatchObject({
       conversion_policy: 'FIXED_STARS',
       sent_amount: confirmed.starsAmount,
-      digital_policy_version: CHANNEL_PAYMENT_POLICY.version,
+      digital_policy_version: DIGITAL_PAYMENT_POLICY_VERSION,
     });
     const payload = invoice?.['provider_order_id'];
     if (typeof payload !== 'string') throw new Error('Missing synthetic invoice reference.');

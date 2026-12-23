@@ -3,7 +3,6 @@ import type { FastifyRequest } from 'fastify';
 import {
   API_PREFIX,
   DIGITAL_PAYMENT_ROUTES,
-  digitalChannelQuerySchema,
   digitalFinancialPageQuerySchema,
 } from '@nexa/contracts';
 import { CONTAINER, type Container } from '../../container.js';
@@ -15,10 +14,9 @@ export class DigitalPaymentsController {
   constructor(@Inject(CONTAINER) private readonly container: Container) {}
 
   @Get(DIGITAL_PAYMENT_ROUTES.settings)
-  async settings(@Req() request: FastifyRequest, @Query() query: Record<string, unknown>) {
+  async settings(@Req() request: FastifyRequest) {
     const { scope, actor } = await authenticateAdmin(this.container, request);
-    const { channel } = digitalChannelQuerySchema.parse(singleValued(query));
-    return this.container.digitalPayments.listSettings(scope, actor, channel);
+    return this.container.digitalPayments.listSettings(scope, actor);
   }
 
   @Post(DIGITAL_PAYMENT_ROUTES.settings)

@@ -1,6 +1,6 @@
 import type { GrowthRecorder } from '../../growth/application/growth-recorder.js';
 import {
-  CHANNEL_PAYMENT_POLICY,
+  DIGITAL_PAYMENT_POLICY_VERSION,
   COMMERCE_ERROR_CODES,
   errors,
   money,
@@ -255,7 +255,7 @@ export class DigitalStarsLifecycle {
         conversionRateMinor: null,
         conversionPolicy: 'FIXED_STARS',
         fx: null,
-        digitalPolicyVersion: CHANNEL_PAYMENT_POLICY.version,
+        digitalPolicyVersion: DIGITAL_PAYMENT_POLICY_VERSION,
         botInstanceId: order.botInstanceId,
         now: order.createdAt,
       },
@@ -304,7 +304,7 @@ export class DigitalStarsLifecycle {
       rows.order === undefined ||
       rows.buyer === undefined ||
       rows.buyer.status === 'BLOCKED' ||
-      current.digitalPolicyVersion !== CHANNEL_PAYMENT_POLICY.version ||
+      current.digitalPolicyVersion !== DIGITAL_PAYMENT_POLICY_VERSION ||
       rows.payment.state !== 'PENDING' ||
       rows.order.state !== 'AWAITING_PAYMENT'
     )
@@ -414,7 +414,7 @@ export class DigitalStarsLifecycle {
       return { refusal: 'DIGITAL_CHECKOUT_CLOSED' };
     }
     if (
-      invoice.digitalPolicyVersion !== CHANNEL_PAYMENT_POLICY.version ||
+      invoice.digitalPolicyVersion !== DIGITAL_PAYMENT_POLICY_VERSION ||
       !(await this.eligible(scope, order, line, buyer, payment.customerId, now, tx, true))
     ) {
       return { refusal: 'DIGITAL_ROUTE_DISABLED' };
@@ -807,7 +807,7 @@ export class DigitalStarsLifecycle {
         current.providerChargeAt == null ||
         payment.expiresAt === null ||
         current.providerChargeAt >= payment.expiresAt ||
-        current.digitalPolicyVersion !== CHANNEL_PAYMENT_POLICY.version ||
+        current.digitalPolicyVersion !== DIGITAL_PAYMENT_POLICY_VERSION ||
         line === undefined ||
         buyer === undefined ||
         !(await this.eligible(scope, order, line, buyer, payment.customerId, now, tx, true));

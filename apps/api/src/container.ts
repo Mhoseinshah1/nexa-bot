@@ -668,7 +668,7 @@ import { DigitalOrderCancellationService } from './modules/commerce/payments/app
 import { DigitalCheckoutReviewService } from './modules/commerce/payments/application/digital-checkout-review.service.js';
 import { DigitalStarsLifecycle } from './modules/commerce/payments/application/digital-stars-lifecycle.js';
 import { DrizzleDigitalStarsRepository } from './modules/commerce/payments/infrastructure/drizzle-digital-stars.repository.js';
-import { evaluateDigitalRoute } from './modules/commerce/payments/domain/digital-payment-routes.js';
+import { digitalRouteBlockers } from './modules/commerce/payments/domain/digital-payment-routes.js';
 import {
   DIGITAL_PAYMENT_SETTINGS_EDIT_PERMISSION,
   DigitalPaymentsService,
@@ -4571,6 +4571,7 @@ export function createContainer(
     outbox,
     scopeActivity: tenants,
     clock,
+    salesEnabled: (scope) => featureFlagResolver.isEnabled(scope, VIRTUAL_SERVICES_FLAG.key),
   });
 
   const digitalStock = new DrizzleDigitalOrderStock();
@@ -4590,12 +4591,8 @@ export function createContainer(
   ) => {
     await digitalRouteRepository.lockSettings(scope, 'TELEGRAM_STARS', tx);
     const settings = await digitalRouteRepository.readSettings(scope, 'TELEGRAM_STARS', tx);
-    if (settings === null || settings.customerFeeBps !== 0 || settings.receiptRequired) {
-      return null;
-    }
-    return evaluateDigitalRoute('TELEGRAM_STARS', settings, channel, facts, options).eligible
-      ? settings
-      : null;
+    const blockers = digitalRouteBlockers('TELEGRAM_STARS', settings, channel, facts, options);
+    return blockers.length === 0 ? settings : null;
   };
   // W12: both settlement paths copy the stated costs through this one.
   const costRepository = new DrizzleCostRepository(database.db);

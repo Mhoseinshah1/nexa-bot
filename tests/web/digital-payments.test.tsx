@@ -1,7 +1,13 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { API_PREFIX, DIGITAL_PAYMENT_ROUTES, type DigitalRouteList } from '@nexa/contracts';
+import {
+  API_PREFIX,
+  DIGITAL_PAYMENT_ROUTES,
+  type DigitalRouteList,
+  type DigitalRouteSettings,
+  type DigitalRouteStatus,
+} from '@nexa/contracts';
 import { t } from '../../apps/web/src/i18n/web.fa';
 import {
   DigitalPaymentRecordsPage,
@@ -10,87 +16,131 @@ import {
 } from '../../apps/web/src/pages/digital-payments';
 import { renderPage, stubApi } from './harness';
 
+const settings: DigitalRouteSettings = {
+  enabled: true,
+  minAmountMinor: '10',
+  maxAmountMinor: '0',
+  boundsCurrency: 'IRT',
+  customerFeeBps: 0,
+  sortOrder: 1,
+  pendingLifetimeMinutes: 45,
+  receiptRequired: false,
+  activateAfterPayments: 0,
+  deactivateAfterPayments: 0,
+  activateAfterAccountDays: 0,
+};
+const stars: DigitalRouteStatus = {
+  provider: 'TELEGRAM_STARS',
+  channels: ['TELEGRAM_BOT', 'TELEGRAM_MINIAPP'],
+  enabled: true,
+  needsCorrection: false,
+  latePaymentPolicy: 'NATIVE_REFUND',
+  settings,
+};
 const bot: DigitalRouteList = {
   businessDomain: 'DIGITAL',
-  channel: 'TELEGRAM_BOT',
-  policyVersion: 1,
   purpose: 'DIGITAL_PURCHASE',
+  salesEnabled: true,
   routes: [
-    {
-      provider: 'TELEGRAM_STARS',
-      supported: true,
-      enabled: true,
-      eligible: true,
-      latePaymentPolicy: 'NATIVE_REFUND',
-      blockers: [],
-      settings: {
-        enabled: true,
-        minAmountMinor: '10',
-        maxAmountMinor: '0',
-        boundsCurrency: 'IRT',
-        customerFeeBps: 0,
-        sortOrder: 1,
-        pendingLifetimeMinutes: 45,
-        receiptRequired: false,
-        activateAfterPayments: 0,
-        deactivateAfterPayments: 0,
-        activateAfterAccountDays: 0,
-      },
-    },
+    stars,
     {
       provider: 'WALLET',
-      supported: true,
+      channels: [],
       enabled: false,
-      eligible: false,
+      needsCorrection: false,
       latePaymentPolicy: 'REVIEW',
-      blockers: ['DOMAIN_DISABLED', 'CHANNEL_POLICY'],
       settings: null,
     },
   ],
 };
+const off = (patch: Partial<DigitalRouteStatus> = {}): DigitalRouteList => ({
+  ...bot,
+  routes: [{ ...stars, enabled: false, settings: { ...settings, enabled: false }, ...patch }],
+});
 
 describe('digital payment admin', () => {
-  it('distinguishes preview and wallet refusal, and loads the immutable policy for the selected channel', async () => {
-    const stars = bot.routes[0]!;
-    stubApi([
-      { url: `${DIGITAL_PAYMENT_ROUTES.settings}?channel=TELEGRAM_BOT`, body: bot },
-      {
-        url: `${DIGITAL_PAYMENT_ROUTES.settings}?channel=EXTERNAL_WEB`,
-        body: {
-          ...bot,
-          channel: 'EXTERNAL_WEB',
-          routes: [{ ...stars, eligible: false, blockers: ['CHANNEL_POLICY'] }],
-        },
-      },
-    ]);
+  const name = t('web.payment_gateway_provider_telegram_stars');
+  const button = (label: Parameters<typeof t>[0]) =>
+    screen.findByRole('button', { name: `${t(label)} ${name}` });
+
+  it('gives each working method one state, and says which methods cannot take digital payments', async () => {
+    stubApi([{ url: DIGITAL_PAYMENT_ROUTES.settings, body: { ...bot, salesEnabled: false } }]);
     renderPage(<DigitalPaymentSettingsPage denied={false} mayEdit={false} />);
     const table = await screen.findByRole('table', { name: t('web.digital_payment_settings') });
-    const starsName = t('web.payment_gateway_provider_telegram_stars');
-    const details = t('web.digital_payment_details');
-    const starsRow = within(table)
-      .getByRole('button', { name: `${details} ${starsName}` })
-      .closest('tr')!;
-    expect(within(starsRow).getByText(t('web.digital_payment_eligible_yes'))).toBeVisible();
-    const walletRow = within(table)
-      .getByRole('button', { name: `${details} ${t('web.digital_payment_wallet')}` })
-      .closest('tr')!;
-    expect(within(walletRow).getByText(t('web.digital_payment_block_channel'))).toBeVisible();
-    expect(screen.getByText(t('web.digital_payment_policy_preview'))).toBeVisible();
-
-    fireEvent.change(screen.getByLabelText(t('web.digital_payment_channel')), {
-      target: { value: 'EXTERNAL_WEB' },
-    });
-    await waitFor(() => {
-      const row = screen.getByRole('button', { name: `${details} ${starsName}` }).closest('tr')!;
-      expect(within(row).getByText(t('web.digital_payment_block_channel'))).toBeVisible();
-    });
     expect(
-      screen.queryByRole('button', { name: new RegExp(t('web.digital_payment_settings_edit')) }),
+      within(table)
+        .getAllByRole('columnheader')
+        .map((cell) => cell.textContent),
+    ).toEqual([
+      t('web.digital_payment_provider'),
+      t('web.digital_payment_channel'),
+      t('web.payment_gateway_state'),
+      t('web.digital_payment_settings'),
+    ]);
+    expect(within(table).getByText(t('web.payment_gateway_active_public'))).toBeVisible();
+    // Listed by name with the technical reason, and never with a switch that would do nothing.
+    expect(within(table).queryByText(t('web.digital_payment_wallet'))).toBeNull();
+    expect(screen.getByText(t('web.digital_payment_wallet'))).toBeVisible();
+    expect(screen.getByText(t('web.digital_payment_unavailable_reason'))).toBeVisible();
+    expect(screen.getByText(t('web.digital_payment_sales_off'))).toBeVisible();
+    // A reader sees the details and changes nothing.
+    expect(
+      screen.queryByRole('button', { name: `${t('web.digital_payment_disable')} ${name}` }),
     ).toBeNull();
-    fireEvent.click(
-      screen.getByRole('button', { name: `${t('web.digital_payment_details')} ${starsName}` }),
-    );
+    fireEvent.click(await button('web.digital_payment_details'));
     expect(screen.getByText(t('web.digital_payment_pending_minutes'))).toBeVisible();
+  });
+
+  it('switches a method off at once, and on after one question', async () => {
+    const api = stubApi([
+      { url: DIGITAL_PAYMENT_ROUTES.settings, method: 'GET', body: bot },
+      { url: DIGITAL_PAYMENT_ROUTES.settings, method: 'POST', body: { changed: true } },
+    ]);
+    const page = renderPage(<DigitalPaymentSettingsPage denied={false} mayEdit />);
+    fireEvent.click(await button('web.digital_payment_disable'));
+    await screen.findByText(t('web.saved'));
+    expect(api.calls.find(({ method }) => method === 'POST')).toMatchObject({
+      body: { provider: 'TELEGRAM_STARS', settings: { ...settings, enabled: false } },
+    });
+    page.unmount();
+
+    // Stored with a fee the Stars checkout cannot charge: it says so, and enabling corrects it.
+    const again = stubApi([
+      {
+        url: DIGITAL_PAYMENT_ROUTES.settings,
+        method: 'GET',
+        body: off({
+          needsCorrection: true,
+          settings: { ...settings, customerFeeBps: 25, receiptRequired: true },
+        }),
+      },
+      { url: DIGITAL_PAYMENT_ROUTES.settings, method: 'POST', body: { changed: true } },
+    ]);
+    renderPage(<DigitalPaymentSettingsPage denied={false} mayEdit />);
+    fireEvent.click(await button('web.digital_payment_enable'));
+    expect(screen.getByText(t('web.digital_payment_needs_correction'))).toBeVisible();
+    expect(again.calls.some(({ method }) => method === 'POST')).toBe(false);
+    const dialog = screen.getByRole('alertdialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: t('web.digital_payment_enable') }));
+    await screen.findByText(t('web.saved'));
+    expect(again.calls.find(({ method }) => method === 'POST')).toMatchObject({
+      body: { settings: { ...settings, rolloutAudience: 'ALL' } },
+    });
+  });
+
+  it('asks for the limits first when a method was never set up', async () => {
+    const api = stubApi([
+      { url: DIGITAL_PAYMENT_ROUTES.settings, method: 'GET', body: off({ settings: null }) },
+    ]);
+    renderPage(<DigitalPaymentSettingsPage denied={false} mayEdit />);
+    fireEvent.click(await button('web.digital_payment_enable'));
+    expect(screen.getByLabelText(new RegExp(t('web.digital_payment_currency')))).toBeVisible();
+    // Neither can be honoured by this method, so neither is offered.
+    expect(
+      screen.queryByLabelText(new RegExp(t('web.digital_payment_receipt_required'))),
+    ).toBeNull();
+    expect(screen.queryByText(t('web.digital_payment_fee'))).toBeNull();
+    expect(api.calls.every(({ method }) => method === 'GET')).toBe(true);
   });
 
   it('submits saved domain fields and displays an unchanged result explicitly', async () => {
@@ -223,7 +273,6 @@ describe('digital payment admin', () => {
     fireEvent.click(screen.getByRole('button', { name: t('web.retry') }));
     expect(await screen.findByText(t('web.no_permission'))).toBeVisible();
     expect(screen.queryByRole('table', { name: tableName })).toBeNull();
-    expect(screen.queryByLabelText(t('web.digital_payment_channel'))).toBeNull();
     expect(screen.queryByRole('button', { name: t('web.retry') })).toBeNull();
   });
 
