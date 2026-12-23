@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, ilike, inArray, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, ilike, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
 import { RESELLER_GRANT_DIMENSION, money } from '@nexa/contracts';
 import type {
   Calendar,
@@ -610,6 +610,7 @@ export class DrizzleResellerRepository implements ResellerRepository {
     const conditions: (SQL | undefined)[] = [
       eq(products.tenantId, tenantId),
       sql`NOT ${archivedClause()}`,
+      isNull(products.deletedAt),
       filter.categoryId === undefined ? undefined : eq(products.categoryId, filter.categoryId),
     ];
     if (cursor !== null) {

@@ -103,7 +103,7 @@ export class ServiceAddonService {
     await this.deps.guard.check(scope, actor, PRODUCT_VIEW_PERMISSION);
     const addonId = this.addonId(id);
     const addon = await this.deps.repository.findById(scope, addonId);
-    if (addon === null) {
+    if (addon === null || addon.deletedAt != null) {
       throw errors.notFound(COMMERCE_ERROR_CODES.ADDON_NOT_FOUND, 'Unknown add-on.');
     }
     return addon;
@@ -245,7 +245,7 @@ export class ServiceAddonService {
         await this.assertPriceCurrency(scope, input.edit.price, tx);
 
         const before = await this.deps.repository.findById(scope, addonId, tx);
-        if (before === null) {
+        if (before === null || before.deletedAt != null) {
           throw errors.notFound(COMMERCE_ERROR_CODES.ADDON_NOT_FOUND, 'Unknown add-on.');
         }
         /*
@@ -268,7 +268,7 @@ export class ServiceAddonService {
           now,
           tx,
         );
-        if (after === null) {
+        if (after === null || after.deletedAt != null) {
           throw errors.notFound(COMMERCE_ERROR_CODES.ADDON_NOT_FOUND, 'Unknown add-on.');
         }
 
@@ -322,6 +322,69 @@ export class ServiceAddonService {
     return this.setStatus(scope, actor, { ...input, to: 'INACTIVE' });
   }
 
+  /**
+   * Deletes a package or a per-user rate: gone from every list and never sold again.
+   *
+   * The row stays, INACTIVE for good, because orders, services, costs and audit records name it.
+   * An order already confirmed is delivered as sold, from its own snapshot; a draft is refused at
+   * confirmation exactly as for one that was switched off.
+   */
+  async remove(
+    scope: TenantContext,
+    actor: ActorContext,
+    input: { readonly idempotencyKey: string; readonly addonId: string },
+  ): Promise<{ readonly deleted: true }> {
+    const addonId = this.addonId(input.addonId);
+    const requestHash = hashRequest({ addonId, delete: true });
+    const denial = { action: 'addon.delete', entityType: 'ServiceAddon', entityId: addonId };
+    await this.authorize(scope, actor, denial);
+    const deleted = { deleted: true } as const;
+    const replay = await this.deps.idempotency.find(
+      scope,
+      'WEB',
+      input.idempotencyKey,
+      requestHash,
+    );
+    if (replay !== null) return deleted;
+
+    const now = this.deps.clock.now();
+    return runAuthorizedMutation(
+      this.mutationDeps(),
+      scope,
+      actor,
+      PRODUCT_EDIT_PERMISSION,
+      denial,
+      async (tx) => {
+        await this.assertScopeActive(scope, tx);
+        const before = await this.deps.repository.findById(scope, addonId, tx);
+        if (before === null || !(await this.deps.repository.delete(scope, addonId, now, tx))) {
+          throw errors.notFound(COMMERCE_ERROR_CODES.ADDON_NOT_FOUND, 'Unknown add-on.');
+        }
+        await this.deps.audit.record(
+          scope,
+          actor,
+          {
+            ...denial,
+            before: { title: before.title, status: before.status },
+            after: { deleted: true, deletedAt: now.toISOString() },
+            result: 'SUCCESS',
+          },
+          tx,
+        );
+        await rememberOnce(
+          this.deps.idempotency,
+          scope,
+          'WEB',
+          input.idempotencyKey,
+          requestHash,
+          deleted,
+          tx,
+        );
+        return deleted;
+      },
+    );
+  }
+
   private async setStatus(
     scope: TenantContext,
     actor: ActorContext,
@@ -361,7 +424,7 @@ export class ServiceAddonService {
         await this.assertScopeActive(scope, tx);
 
         const before = await this.deps.repository.findById(scope, addonId, tx);
-        if (before === null) {
+        if (before === null || before.deletedAt != null) {
           throw errors.notFound(COMMERCE_ERROR_CODES.ADDON_NOT_FOUND, 'Unknown add-on.');
         }
         /*
@@ -389,7 +452,7 @@ export class ServiceAddonService {
         );
 
         const after = await this.deps.repository.findById(scope, addonId, tx);
-        if (after === null) {
+        if (after === null || after.deletedAt != null) {
           throw errors.notFound(COMMERCE_ERROR_CODES.ADDON_NOT_FOUND, 'Unknown add-on.');
         }
 

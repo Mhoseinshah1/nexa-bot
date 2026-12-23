@@ -17,11 +17,12 @@ const RATE = {
   currency: 'IRT',
   min: 5,
   max: 100,
-  step: 5,
+  step: 1,
   updatedAt: '2026-12-22T10:00:00.000Z',
 };
 const routes = (rates: unknown[]) => [
   { url: '/service-addon-rates', method: 'POST', body: RATE },
+  { url: `/service-addon-rates/${RATE.id}`, method: 'DELETE', body: { deleted: true } },
   { url: '/service-addon-rates', body: { rates } },
   { url: '/panels', body: { panels: [], nextCursor: null } },
   { url: '/products', body: { products: [], nextCursor: null } },
@@ -39,7 +40,7 @@ describe('the custom amount rates', () => {
     await screen.findByText(t('web.addon_rate_empty'));
     fireEvent.click(screen.getByRole('button', { name: t('web.addon_rate_new') }));
     const save = await screen.findByRole('button', { name: t('web.extra_devices_save') });
-    for (const key of ['price_gb', 'min', 'max', 'step'] as const) {
+    for (const key of ['price_gb', 'min', 'max'] as const) {
       expect((field(`web.addon_rate_${key}`) as HTMLInputElement).value).toBe('');
     }
     const type = (key: Parameters<typeof t>[0], value: string) =>
@@ -47,20 +48,20 @@ describe('the custom amount rates', () => {
     type('web.extra_devices_rate_title', 'گیگ');
     type('web.addon_rate_price_gb', '3000');
     type('web.addon_rate_min', '5');
-    type('web.addon_rate_max', '12');
-    type('web.addon_rate_step', '5');
-    // 12 is not reached from 5 in steps of 5.
+    type('web.addon_rate_max', '4');
     expect((save as HTMLButtonElement).disabled).toBe(true);
-    type('web.addon_rate_max', '15');
+    type('web.addon_rate_max', '12');
+    // The owner sets no increment: every whole amount between the two is sold.
+    expect(document.body.textContent).not.toContain('گام');
     fireEvent.click(save);
     await waitFor(() => expect(api.calls.some((call) => call.method === 'POST')).toBe(true));
+    expect(api.calls.find((call) => call.method === 'POST')!.body).not.toHaveProperty('step');
     expect(api.calls.find((call) => call.method === 'POST')!.body).toMatchObject({
       kind: 'TRAFFIC',
       active: false,
       unitPriceMinor: '3000',
       min: 5,
-      max: 15,
-      step: 5,
+      max: 12,
       panelId: null,
       productId: null,
       current: null,
@@ -71,7 +72,7 @@ describe('the custom amount rates', () => {
   it('an edit names the version it read; a viewer gets no buttons', async () => {
     const api = stubApi(routes([RATE]));
     renderPage(section());
-    fireEvent.click(await screen.findByRole('button', { name: t('web.addon_rate_edit') }));
+    fireEvent.click(await screen.findByRole('button', { name: t('web.extra_devices_edit') }));
     fireEvent.change(field('web.addon_rate_price_gb'), { target: { value: '3500' } });
     fireEvent.click(screen.getByRole('button', { name: t('web.extra_devices_save') }));
     await waitFor(() => expect(api.calls.some((call) => call.method === 'POST')).toBe(true));
@@ -83,8 +84,35 @@ describe('the custom amount rates', () => {
     stubApi(routes([RATE]));
     renderPage(section(false));
     await screen.findByText('گیگ دلخواه');
-    expect(screen.queryByRole('button', { name: t('web.addon_rate_edit') })).toBeNull();
+    expect(screen.queryByRole('button', { name: t('web.extra_devices_edit') })).toBeNull();
     expect(screen.queryByRole('button', { name: t('web.addon_rate_new') })).toBeNull();
+    cleanup();
+  });
+
+  it('is switched off from the list, and deleted only after its question is answered', async () => {
+    const api = stubApi(routes([RATE]));
+    renderPage(section());
+    fireEvent.click(await screen.findByRole('button', { name: t('web.extra_devices_disable') }));
+    await waitFor(() => expect(api.calls.some((call) => call.method === 'POST')).toBe(true));
+    expect(api.calls.find((call) => call.method === 'POST')!.body).toMatchObject({
+      active: false,
+      unitPriceMinor: '3000',
+      current: { id: RATE.id, version: 3 },
+    });
+    const ask = async () => {
+      const button = await screen.findByRole('button', { name: t('web.catalog_delete') });
+      await waitFor(() => expect(button).toBeEnabled());
+      fireEvent.click(button);
+      expect(screen.getByText(t('web.catalog_delete_rate_effect'))).toBeInTheDocument();
+    };
+    const deletions = () => api.calls.filter((call) => call.method === 'DELETE');
+    await ask();
+    fireEvent.click(screen.getByRole('button', { name: t('web.cb_cancel') }));
+    expect(deletions()).toHaveLength(0);
+    await ask();
+    fireEvent.click(screen.getByRole('button', { name: t('web.cb_delete_yes') }));
+    await waitFor(() => expect(deletions()).toHaveLength(1));
+    expect(deletions()[0]!.body).toMatchObject({ idempotencyKey: expect.any(String) });
     cleanup();
   });
 });

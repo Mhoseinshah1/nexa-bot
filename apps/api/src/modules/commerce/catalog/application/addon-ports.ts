@@ -28,6 +28,8 @@ export interface ServiceAddonRecord {
   readonly kind: ServiceAddonKind;
   readonly title: string;
   readonly status: ServiceAddonStatus;
+  /** Set once an operator deleted it. Answered by id for the purchases made from it. */
+  readonly deletedAt?: Date | null;
   readonly sortOrder: number;
   /**
    * What the customer gets, as the union its kind decides between.
@@ -151,6 +153,9 @@ export interface ServiceAddonRepository {
     now: Date,
     tx?: unknown,
   ): Promise<ServiceAddonRecord | null>;
+
+  /** Withdraws it for good and keeps the row. False when there was nothing left to delete. */
+  delete(scope: TenantContext, id: ServiceAddonId, now: Date, tx: unknown): Promise<boolean>;
 
   /** A conditional `UPDATE … WHERE status = from`. `false` is a successful no-op. */
   setStatus(

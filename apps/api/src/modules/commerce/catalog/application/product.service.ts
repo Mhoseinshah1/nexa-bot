@@ -155,6 +155,8 @@ export interface ProductListQuery {
   readonly limit?: number;
   readonly cursor?: ProductCursor;
   readonly search: ProductSearch;
+  /** Only what could be sold today, in the currency the shop sells in. */
+  readonly sellable?: boolean;
 }
 
 /**
@@ -197,14 +199,24 @@ export class ProductService {
   ): Promise<ProductPage> {
     await this.deps.guard.check(scope, actor, PRODUCT_VIEW_PERMISSION);
     const limit = Math.min(Math.max(query.limit ?? PRODUCT_PAGE_DEFAULT, 1), PRODUCT_PAGE_MAX);
-    return this.deps.repository.list(scope, query.search, limit, query.cursor ?? null);
+    const search =
+      query.sellable === true
+        ? {
+            ...query.search,
+            sellableIn: await this.deps.settings.valueOf<SalesCurrencyCode>(
+              scope,
+              'sales.currency',
+            ),
+          }
+        : query.search;
+    return this.deps.repository.list(scope, search, limit, query.cursor ?? null);
   }
 
   async get(scope: TenantContext, actor: ActorContext, id: string): Promise<ProductRecord> {
     await this.deps.guard.check(scope, actor, PRODUCT_VIEW_PERMISSION);
     const productId = this.productId(id);
     const product = await this.deps.repository.findById(scope, productId);
-    if (product === null) {
+    if (product === null || product.deletedAt != null) {
       throw errors.notFound(COMMERCE_ERROR_CODES.PRODUCT_NOT_FOUND, 'Unknown product.');
     }
     return product;
@@ -836,7 +848,7 @@ export class ProductService {
         await this.assertPriceCurrency(scope, input.edit.price, tx);
 
         const before = await this.deps.repository.findById(scope, productId, tx);
-        if (before === null) {
+        if (before === null || before.deletedAt != null) {
           throw errors.notFound(COMMERCE_ERROR_CODES.PRODUCT_NOT_FOUND, 'Unknown product.');
         }
 
@@ -858,7 +870,7 @@ export class ProductService {
           now,
           tx,
         );
-        if (after === null) {
+        if (after === null || after.deletedAt != null) {
           throw errors.notFound(COMMERCE_ERROR_CODES.PRODUCT_NOT_FOUND, 'Unknown product.');
         }
 
@@ -914,6 +926,69 @@ export class ProductService {
     return this.setStatus(scope, actor, { ...input, to: 'INACTIVE' });
   }
 
+  /**
+   * Deletes a product: gone from every list and never sold again.
+   *
+   * The row stays, INACTIVE for good, because orders, services, costs and audit records name it.
+   * An order already confirmed is delivered as sold, from its own snapshot; a draft is refused at
+   * confirmation exactly as for one that was switched off.
+   */
+  async remove(
+    scope: TenantContext,
+    actor: ActorContext,
+    input: { readonly idempotencyKey: string; readonly productId: string },
+  ): Promise<{ readonly deleted: true }> {
+    const productId = this.productId(input.productId);
+    const requestHash = hashRequest({ productId, delete: true });
+    const denial = { action: 'product.delete', entityType: 'Product', entityId: productId };
+    await this.authorize(scope, actor, denial);
+    const deleted = { deleted: true } as const;
+    const replay = await this.deps.idempotency.find(
+      scope,
+      'WEB',
+      input.idempotencyKey,
+      requestHash,
+    );
+    if (replay !== null) return deleted;
+
+    const now = this.deps.clock.now();
+    return runAuthorizedMutation(
+      this.mutationDeps(),
+      scope,
+      actor,
+      PRODUCT_EDIT_PERMISSION,
+      denial,
+      async (tx) => {
+        await this.assertScopeActive(scope, tx);
+        const before = await this.deps.repository.findById(scope, productId, tx);
+        if (before === null || !(await this.deps.repository.delete(scope, productId, now, tx))) {
+          throw errors.notFound(COMMERCE_ERROR_CODES.PRODUCT_NOT_FOUND, 'Unknown product.');
+        }
+        await this.deps.audit.record(
+          scope,
+          actor,
+          {
+            ...denial,
+            before: { title: before.title, status: before.status },
+            after: { deleted: true, deletedAt: now.toISOString() },
+            result: 'SUCCESS',
+          },
+          tx,
+        );
+        await rememberOnce(
+          this.deps.idempotency,
+          scope,
+          'WEB',
+          input.idempotencyKey,
+          requestHash,
+          deleted,
+          tx,
+        );
+        return deleted;
+      },
+    );
+  }
+
   private async setStatus(
     scope: TenantContext,
     actor: ActorContext,
@@ -954,7 +1029,7 @@ export class ProductService {
         await this.assertScopeActive(scope, tx);
 
         const before = await this.deps.repository.findById(scope, productId, tx);
-        if (before === null) {
+        if (before === null || before.deletedAt != null) {
           throw errors.notFound(COMMERCE_ERROR_CODES.PRODUCT_NOT_FOUND, 'Unknown product.');
         }
 
@@ -968,7 +1043,7 @@ export class ProductService {
         );
 
         const after = await this.deps.repository.findById(scope, productId, tx);
-        if (after === null) {
+        if (after === null || after.deletedAt != null) {
           throw errors.notFound(COMMERCE_ERROR_CODES.PRODUCT_NOT_FOUND, 'Unknown product.');
         }
 

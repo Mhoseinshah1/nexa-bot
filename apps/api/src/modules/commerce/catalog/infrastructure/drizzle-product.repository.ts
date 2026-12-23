@@ -115,6 +115,24 @@ export function archivedClause(): SQL {
          AND ${legacyProductShapes.productId} = ${products.id})))`;
 }
 
+/**
+ * What could be sold today, for a selector that configures future sales. Not the customer's own
+ * browse: a HIDDEN product and a hidden category still sell, and a panel that is only down or full
+ * is the same panel tomorrow.
+ */
+function sellableClause(currency: CurrencyCode): SQL {
+  return sql`(${products.status} = 'ACTIVE' AND ${products.priceAmount} IS NOT NULL
+    AND ${products.priceCurrency} = ${currency}
+    AND EXISTS (SELECT 1 FROM ${productCategories}
+                 WHERE ${productCategories.tenantId} = ${products.tenantId}
+                   AND ${productCategories.id} = ${products.categoryId}
+                   AND ${productCategories.status} = 'ACTIVE')
+    AND EXISTS (SELECT 1 FROM ${panels}
+                 WHERE ${panels.tenantId} = ${products.tenantId}
+                   AND ${panels.id} = ${products.panelId}
+                   AND ${panels.status} = 'ACTIVE' AND ${panels.archivedAt} IS NULL))`;
+}
+
 function viewClause(view: ProductListView): SQL {
   return view === 'ARCHIVE' ? archivedClause() : sql`NOT ${archivedClause()}`;
 }
@@ -209,9 +227,10 @@ export class DrizzleProductRepository implements ProductRepository {
     tx?: unknown,
   ) {
     const tenantId = requireTenantId(scope);
-    const conditions: SQL[] = [eq(products.tenantId, tenantId)];
+    const conditions: SQL[] = [eq(products.tenantId, tenantId), isNull(products.deletedAt)];
 
     if (search.view !== undefined) conditions.push(viewClause(search.view));
+    if (search.sellableIn !== undefined) conditions.push(sellableClause(search.sellableIn));
     if (search.status !== undefined) conditions.push(eq(products.status, search.status));
     if (search.audience !== undefined) conditions.push(eq(products.audience, search.audience));
     if (search.source !== undefined) conditions.push(eq(products.source, search.source));
@@ -259,10 +278,26 @@ export class DrizzleProductRepository implements ProductRepository {
     const rows = await this.exec(tx)
       .update(products)
       .set({ ...columnsFor(edit), updatedAt: now })
-      .where(and(eq(products.tenantId, tenantId), eq(products.id, id)))
+      .where(and(eq(products.tenantId, tenantId), eq(products.id, id), isNull(products.deletedAt)))
       .returning();
     const row = rows[0];
     return row === undefined ? null : toRecord(row);
+  }
+
+  /** See the port. `deleted_at IS NULL` makes the second of two deletions a refusal, not a write. */
+  async delete(scope: TenantContext, id: ProductId, now: Date, tx: unknown): Promise<boolean> {
+    const rows = await this.exec(tx)
+      .update(products)
+      .set({ status: 'INACTIVE', deletedAt: now, updatedAt: now })
+      .where(
+        and(
+          eq(products.tenantId, requireTenantId(scope)),
+          eq(products.id, id),
+          isNull(products.deletedAt),
+        ),
+      )
+      .returning({ id: products.id });
+    return rows.length > 0;
   }
 
   /**
@@ -284,7 +319,14 @@ export class DrizzleProductRepository implements ProductRepository {
     const rows = await this.exec(tx)
       .update(products)
       .set({ status: to, updatedAt: now })
-      .where(and(eq(products.tenantId, tenantId), eq(products.id, id), eq(products.status, from)))
+      .where(
+        and(
+          eq(products.tenantId, tenantId),
+          eq(products.id, id),
+          eq(products.status, from),
+          isNull(products.deletedAt),
+        ),
+      )
       .returning({ id: products.id });
     return rows.length > 0;
   }
@@ -308,7 +350,7 @@ export class DrizzleProductRepository implements ProductRepository {
     const [row] = await this.exec(tx)
       .update(products)
       .set({ categoryId, updatedAt: now })
-      .where(and(eq(products.tenantId, tenantId), eq(products.id, id)))
+      .where(and(eq(products.tenantId, tenantId), eq(products.id, id), isNull(products.deletedAt)))
       .returning();
     return row === undefined ? null : toRecord(row);
   }
@@ -805,6 +847,7 @@ function toRecord(row: typeof products.$inferSelect): ProductRecord {
     },
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
+    deletedAt: row.deletedAt,
   };
 }
 
@@ -947,6 +990,7 @@ export class DrizzleProductCategoryRepository implements ProductCategoryReposito
         and(
           eq(products.categoryId, productCategories.id),
           eq(products.tenantId, productCategories.tenantId),
+          isNull(products.deletedAt),
         ),
       )
       .where(eq(productCategories.tenantId, tenantId))
@@ -1111,12 +1155,30 @@ export class DrizzleProductCategoryRepository implements ProductCategoryReposito
     const [row] = await this.exec(tx)
       .select({ n: sql<number>`count(*)::int` })
       .from(products)
-      .where(and(eq(products.tenantId, tenantId), eq(products.categoryId, id)));
+      .where(
+        and(
+          eq(products.tenantId, tenantId),
+          eq(products.categoryId, id),
+          isNull(products.deletedAt),
+        ),
+      );
     return Number(row?.n ?? 0);
   }
 
   async delete(scope: TenantContext, id: ProductCategoryId, tx?: unknown): Promise<boolean> {
     const tenantId = requireTenantId(scope);
+    // A deleted product is in nobody's way: an operator cannot see it to move it. What it was sold
+    // under is on its orders.
+    await this.exec(tx)
+      .update(products)
+      .set({ categoryId: null })
+      .where(
+        and(
+          eq(products.tenantId, tenantId),
+          eq(products.categoryId, id),
+          isNotNull(products.deletedAt),
+        ),
+      );
     const rows = await this.exec(tx)
       .delete(productCategories)
       .where(and(eq(productCategories.tenantId, tenantId), eq(productCategories.id, id)))

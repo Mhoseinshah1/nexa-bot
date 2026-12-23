@@ -31,6 +31,7 @@ import {
   type Column,
 } from '../ui/kit';
 import { ErrorRef } from '../ui/technical-details';
+import { DeleteCatalogItem } from '../ui/delete-catalog-item';
 import { SaveBar } from './editor-layout';
 import { everyPage } from './extra-devices';
 import { messageFor } from './settings';
@@ -128,14 +129,14 @@ export function CustomAddonRates({
   };
   const { requestClose, dialog } = useConfirmedClose(dirty, () => setOpen(false));
 
+  const refresh = () => {
+    void queries.invalidateQueries({ queryKey: ['service-addon-rates'] });
+  };
+
   const min = whole(form.min);
   const max = whole(form.max);
   const priceValid = /^[1-9][0-9]{0,18}$/u.test(form.price.trim());
-  const rangeValid =
-    min !== null &&
-    max !== null &&
-    max >= min &&
-    max <= addonRateCeiling(kind);
+  const rangeValid = min !== null && max !== null && max >= min && max <= addonRateCeiling(kind);
 
   const save = useMutation({
     mutationFn: () => {
@@ -157,10 +158,29 @@ export function CustomAddonRates({
       submission.settle();
       notify({ tone: 'ok', message: t('web.addon_rate_saved') });
       setOpen(false);
-      void queries.invalidateQueries({ queryKey: ['service-addon-rates'] });
+      refresh();
     },
     onError: (error) => submission.settleOn(error),
   });
+
+  /** On and off from the list. The version read makes a change made meanwhile a refusal. */
+  const toggle = useMutation({
+    mutationFn: ({ id, version, updatedAt: _updatedAt, step: _step, ...rate }: AddonRate) => {
+      const fields = { ...rate, active: !rate.active, current: { id, version } };
+      return saveAddonRate({ ...fields, idempotencyKey: submission.current(fields) });
+    },
+    onSuccess: () => {
+      submission.settle();
+      notify({ tone: 'ok', message: t('web.addon_rate_saved') });
+      refresh();
+    },
+    onError: (error) => {
+      submission.settleOn(error);
+      notify({ tone: 'danger', message: messageFor(error), error });
+      refresh();
+    },
+  });
+  const busy = save.isPending || toggle.isPending;
 
   const unit = t(kind === 'TRAFFIC' ? 'web.unit_gib' : 'web.unit_days');
   const rows = (rates.data?.rates ?? []).filter((rate) => rate.kind === kind);
@@ -171,7 +191,8 @@ export function CustomAddonRates({
   const productName = (id: string | null) =>
     id === null
       ? t('web.extra_devices_scope_all_products')
-      : (products.data?.find((one) => one.id === id)?.title ?? id);
+      : (products.data?.find((one) => one.id === id)?.title ??
+        (products.isSuccess ? t('web.addon_rate_scope_deleted') : id));
 
   const columns: readonly Column<AddonRate>[] = [
     {
@@ -219,9 +240,20 @@ export function CustomAddonRates({
       render: (rate) =>
         mayEdit && (
           <RowActions>
-            <Button size="sm" onClick={() => start(rate)}>
-              {t('web.addon_rate_edit')}
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => start(rate)}>
+              {t('web.extra_devices_edit')}
             </Button>
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => toggle.mutate(rate)}>
+              {t(rate.active ? 'web.extra_devices_disable' : 'web.extra_devices_enable')}
+            </Button>
+            <DeleteCatalogItem
+              kind="rate"
+              id={rate.id}
+              title={rate.title}
+              size="sm"
+              disabled={busy}
+              onDeleted={refresh}
+            />
           </RowActions>
         ),
     },

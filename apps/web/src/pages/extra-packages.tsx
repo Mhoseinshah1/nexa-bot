@@ -55,6 +55,7 @@ import { ListFreshness } from '../ui/list-search';
 import { ErrorRef } from '../ui/technical-details';
 import { ExtraDevicesPage } from './extra-devices';
 import { CustomAddonRates } from './custom-addon-rates';
+import { DeleteCatalogItem } from '../ui/delete-catalog-item';
 import { SaveBar } from './editor-layout';
 import { messageFor } from './settings';
 
@@ -392,6 +393,14 @@ function PackageSection({
                 row.status === 'ACTIVE' ? 'web.extra_devices_disable' : 'web.extra_devices_enable',
               )}
             </Button>
+            <DeleteCatalogItem
+              kind="addon"
+              id={row.id}
+              title={row.title}
+              size="sm"
+              disabled={busy}
+              onDeleted={refresh}
+            />
           </RowActions>
         ),
     },

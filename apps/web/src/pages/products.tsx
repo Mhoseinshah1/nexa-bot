@@ -53,7 +53,8 @@ import { useSubmissionKey, type SubmissionKey } from '../submission-key';
 import { mayRequest, queryState } from '../view-state';
 import { t, type WebKey } from '../i18n/web.fa';
 import { CodeText, CopyCodeButton, TechnicalIds, productLabel } from '../ui/record-ref';
-import { setQuery, useLinkHandler, type Route } from '../router';
+import { navigate, setQuery, useLinkHandler, type Route } from '../router';
+import { DeleteCatalogItem } from '../ui/delete-catalog-item';
 import { messageFor } from './settings';
 import { pollUnlessFinalWhile } from '../polling';
 import {
@@ -1921,6 +1922,17 @@ export function ProductDetailPage({
                             {t('web.product_deactivate')}
                           </Button>
                         ),
+                        <DeleteCatalogItem
+                          key="delete"
+                          kind="product"
+                          id={row.id}
+                          title={row.title}
+                          disabled={status.isPending}
+                          onDeleted={() => {
+                            void queries.invalidateQueries({ queryKey: ['products'] });
+                            navigate('/products');
+                          }}
+                        />,
                       ],
                     },
                   ]}

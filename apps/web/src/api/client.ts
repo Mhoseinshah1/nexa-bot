@@ -505,6 +505,8 @@ import {
   productCategoryListResponseSchema,
   productCategoryResponseSchema,
   productCategoryAssignedResponseSchema,
+  catalogItemDeletedResponseSchema,
+  type CatalogItemDeletedResponse,
   categoryDeletedResponseSchema,
   type ProductCategoryListResponse,
   type ProductCategoryResponse,
@@ -1748,6 +1750,8 @@ export function fetchProducts(
     source?: RecordSource;
     /** The current products or the import's historical archive; absent is both. */
     view?: ProductListView;
+    /** Only what could be sold today: for a selector that configures future sales. */
+    sellable?: true;
   } = {},
 ): Promise<ProductListResponse> {
   const params = new URLSearchParams();
@@ -1757,6 +1761,7 @@ export function fetchProducts(
   if (query.audience !== undefined) params.set('audience', query.audience);
   if (query.source !== undefined) params.set('source', query.source);
   if (query.view !== undefined) params.set('view', query.view);
+  if (query.sellable === true) params.set('sellable', 'true');
   // Omitted when empty, so clearing the box is the unfiltered list rather than a
   // search for the empty string.
   if (query.title !== undefined && query.title !== '') params.set('title', query.title);
@@ -1930,6 +1935,21 @@ export function assignProductCategory(input: {
     body,
     productCategoryAssignedResponseSchema,
   );
+}
+
+/** Deletes a product, a package or a custom rate for good. Past purchases keep their own copy. */
+export function deleteCatalogItem(input: {
+  kind: 'product' | 'addon' | 'rate';
+  id: string;
+  idempotencyKey: string;
+}): Promise<CatalogItemDeletedResponse> {
+  const { kind, id, ...body } = input;
+  const routes = {
+    product: PRODUCT_ROUTES,
+    addon: SERVICE_ADDON_ROUTES,
+    rate: ADDON_RATE_ROUTES,
+  };
+  return del(routes[kind].remove(id), body, catalogItemDeletedResponseSchema);
 }
 
 /**

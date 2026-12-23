@@ -104,7 +104,10 @@ export class DrizzleServiceAddonRepository implements ServiceAddonRepository {
     tx?: unknown,
   ): Promise<ServiceAddonPage> {
     const tenantId = requireTenantId(scope);
-    const conditions: SQL[] = [eq(serviceAddons.tenantId, tenantId)];
+    const conditions: SQL[] = [
+      eq(serviceAddons.tenantId, tenantId),
+      isNull(serviceAddons.deletedAt),
+    ];
     if (search.kind !== undefined) conditions.push(eq(serviceAddons.kind, search.kind));
     if (search.status !== undefined) conditions.push(eq(serviceAddons.status, search.status));
     if (cursor !== null) {
@@ -154,10 +157,31 @@ export class DrizzleServiceAddonRepository implements ServiceAddonRepository {
       .update(serviceAddons)
       // Every edit is a new version of the rule (WP-A5): a purchase names the one it saw.
       .set({ ...columnsFor(edit), version: sql`${serviceAddons.version} + 1`, updatedAt: now })
-      .where(and(eq(serviceAddons.tenantId, tenantId), eq(serviceAddons.id, id)))
+      .where(
+        and(
+          eq(serviceAddons.tenantId, tenantId),
+          eq(serviceAddons.id, id),
+          isNull(serviceAddons.deletedAt),
+        ),
+      )
       .returning();
     const row = rows[0];
     return row === undefined ? null : toRecord(row);
+  }
+
+  async delete(scope: TenantContext, id: ServiceAddonId, now: Date, tx: unknown): Promise<boolean> {
+    const rows = await this.exec(tx)
+      .update(serviceAddons)
+      .set({ status: 'INACTIVE', deletedAt: now, updatedAt: now })
+      .where(
+        and(
+          eq(serviceAddons.tenantId, requireTenantId(scope)),
+          eq(serviceAddons.id, id),
+          isNull(serviceAddons.deletedAt),
+        ),
+      )
+      .returning({ id: serviceAddons.id });
+    return rows.length > 0;
   }
 
   async setStatus(
@@ -177,6 +201,7 @@ export class DrizzleServiceAddonRepository implements ServiceAddonRepository {
           eq(serviceAddons.tenantId, tenantId),
           eq(serviceAddons.id, id),
           eq(serviceAddons.status, from),
+          isNull(serviceAddons.deletedAt),
         ),
       )
       .returning({ id: serviceAddons.id });
@@ -314,6 +339,7 @@ function toRecord(row: typeof serviceAddons.$inferSelect): ServiceAddonRecord {
     panelId: row.panelId as PanelId | null,
     productId: row.productId as ProductId | null,
     version: row.version,
+    deletedAt: row.deletedAt,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };

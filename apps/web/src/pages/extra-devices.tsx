@@ -45,6 +45,7 @@ import {
   type Column,
   LIST_PAGE_SIZE,
 } from '../ui/kit';
+import { DeleteCatalogItem } from '../ui/delete-catalog-item';
 import { SaveBar } from './editor-layout';
 import { ListFreshness } from '../ui/list-search';
 import { ErrorRef } from '../ui/technical-details';
@@ -366,6 +367,14 @@ export function ExtraDevicesPage({
                 row.status === 'ACTIVE' ? 'web.extra_devices_disable' : 'web.extra_devices_enable',
               )}
             </Button>
+            <DeleteCatalogItem
+              kind="addon"
+              id={row.id}
+              title={row.title}
+              size="sm"
+              disabled={busy}
+              onDeleted={refresh}
+            />
           </RowActions>
         ),
     },

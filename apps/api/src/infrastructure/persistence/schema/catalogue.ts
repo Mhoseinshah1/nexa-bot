@@ -266,9 +266,16 @@ export const products = pgTable(
      * product that existed before, and never changed afterwards.
      */
     codeNumber: integer('code_number'),
+    /**
+     * Deleted by an operator. The row stays for the orders, services, costs and audit records that
+     * name it; no list, selector or sale reads it again. The check below makes INACTIVE part of
+     * being deleted, so every rule that already refuses an inactive product refuses this one.
+     */
+    deletedAt: timestamptz('deleted_at'),
   },
   (table) => [
     ...recordSourceChecks('products', table),
+    check('products_deleted_check', sql`deleted_at IS NULL OR status = 'INACTIVE'`),
     check('products_code_number_check', sql`code_number IS NULL OR code_number > 0`),
     // `products_tenant_code_number_key` is built online (`online-indexes.ts`).
     index('products_tenant_status_idx').on(table.tenantId, table.status),
@@ -412,6 +419,8 @@ export const serviceAddons = pgTable(
     priceCurrency: text('price_currency'),
     createdAt: timestamptz('created_at').notNull().defaultNow(),
     updatedAt: timestamptz('updated_at').notNull().defaultNow(),
+    /** As on `products`: kept for the purchases made from it, and never sold or listed again. */
+    deletedAt: timestamptz('deleted_at'),
   },
   (table) => [
     foreignKey({
@@ -424,6 +433,7 @@ export const serviceAddons = pgTable(
       foreignColumns: [products.tenantId, products.id],
       name: 'service_addons_product_fk',
     }),
+    check('service_addons_deleted_check', sql`deleted_at IS NULL OR status = 'INACTIVE'`),
     index('service_addons_tenant_status_idx').on(table.tenantId, table.status),
     /** The operator's list, and its keyset: kind, then sort, then created, then id. */
     index('service_addons_tenant_sort_idx').on(
@@ -502,12 +512,15 @@ export const serviceAddonRates = pgTable(
     version: integer('version').notNull(),
     createdAt: timestamptz('created_at').notNull(),
     updatedAt: timestamptz('updated_at').notNull(),
+    /** As on `products`: kept for the purchases made from it, and never sold or listed again. */
+    deletedAt: timestamptz('deleted_at'),
   },
   (table) => [
     pgPolicy(TENANT_POLICY, {
       using: sql.raw(TENANT_POLICY_PREDICATE),
       withCheck: sql.raw(TENANT_POLICY_PREDICATE),
     }),
+    check('service_addon_rates_deleted_check', sql`deleted_at IS NULL OR NOT active`),
     primaryKey({ columns: [table.tenantId, table.id] }),
     foreignKey({
       columns: [table.tenantId, table.panelId],
