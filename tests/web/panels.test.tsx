@@ -103,10 +103,9 @@ describe('the panel list', () => {
       expect(header.querySelector('button')).toBeNull();
     }
 
-    // The forward control on an ASCENDING keyset is NEWER — see the pin below.
-    const newer = screen.getByRole('button', { name: t('web.page_newer') });
-    expect(newer).not.toBeDisabled();
-    newer.click();
+    const next = screen.getByRole('button', { name: t('web.page_next') });
+    expect(next).not.toBeDisabled();
+    next.click();
 
     await waitFor(() => {
       expect(api.calls.some((call) => call.url.includes('cursor=opaque-cursor-1'))).toBe(true);
@@ -117,7 +116,7 @@ describe('the panel list', () => {
     stubApi(list([panel()], null));
     renderPage(<PanelsPage route={LIVE_ROUTE} mayEdit denied={false} />);
     await screen.findByText('Frankfurt A');
-    expect(screen.getByRole('button', { name: t('web.page_newer') })).toBeDisabled();
+    expect(screen.getByRole('button', { name: t('web.page_previous') })).toBeDisabled();
   });
 
   /**
@@ -127,22 +126,21 @@ describe('the panel list', () => {
    * what each did. The forward control must say NEWER here and the way back
    * OLDER, while the descending lists keep the defaults.
    */
-  it('labels the forward control newer, because the panel keyset ascends', async () => {
+  it('goes forward with «بعدی» and back with «قبلی» on an ascending keyset', async () => {
     const api = stubApi(list([panel()], 'opaque-cursor-1'));
     renderPage(<PanelsPage route={LIVE_ROUTE} mayEdit denied={false} />);
     await screen.findByText('Frankfurt A');
 
-    const forward = screen.getByRole('button', { name: t('web.page_newer') });
-    const back = screen.getByRole('button', { name: t('web.page_older') });
+    const forward = screen.getByRole('button', { name: t('web.page_next') });
+    const back = screen.getByRole('button', { name: t('web.page_previous') });
     expect(forward).toBeEnabled();
     expect(back).toBeDisabled();
     forward.click();
     await waitFor(() => {
       expect(api.calls.some((call) => call.url.includes('cursor=opaque-cursor-1'))).toBe(true);
     });
-    // And the way back to the first — oldest — page is OLDER.
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: t('web.page_older') })).toBeEnabled();
+      expect(screen.getByRole('button', { name: t('web.page_previous') })).toBeEnabled();
     });
   });
 
@@ -195,8 +193,8 @@ describe('the panel list', () => {
     renderPage(<PanelsPage route={LIVE_ROUTE} mayEdit={false} denied />);
     await screen.findByText('شما به این بخش دسترسی ندارید.');
 
-    expect(screen.queryByRole('button', { name: t('web.page_older') })).toBeNull();
-    expect(screen.queryByRole('button', { name: t('web.page_newer') })).toBeNull();
+    expect(screen.queryByRole('button', { name: t('web.page_next') })).toBeNull();
+    expect(screen.queryByRole('button', { name: t('web.page_previous') })).toBeNull();
     expect(screen.queryByText('نمایش')).toBeNull();
   });
 
@@ -240,8 +238,8 @@ describe('the panel list', () => {
 
     expect(screen.queryByRole('button', { name: t('web.panels_archived') })).toBeNull();
     expect(screen.queryByRole('button', { name: t('web.panels_live') })).toBeNull();
-    expect(screen.queryByRole('button', { name: t('web.page_older') })).toBeNull();
-    expect(screen.queryByRole('button', { name: t('web.page_newer') })).toBeNull();
+    expect(screen.queryByRole('button', { name: t('web.page_next') })).toBeNull();
+    expect(screen.queryByRole('button', { name: t('web.page_previous') })).toBeNull();
     expect(screen.queryByText('نمایش')).toBeNull();
   });
 
@@ -270,7 +268,7 @@ describe('the panel list', () => {
     rerender(<PanelsPage route={LIVE_ROUTE} mayEdit denied />);
 
     expect(screen.queryByText('نمایش')).toBeNull();
-    expect(screen.queryByRole('button', { name: t('web.page_older') })).toBeNull();
+    expect(screen.queryByRole('button', { name: t('web.page_next') })).toBeNull();
   });
 
   /**
@@ -298,7 +296,7 @@ describe('the panel list', () => {
     renderPage(<PanelsPage route={LIVE_ROUTE} mayEdit denied={false} />);
     await screen.findByText('هنوز پنلی ثبت نشده است.');
     expect(screen.getByText('نمایش')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: t('web.page_older') })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: t('web.page_next') })).toBeInTheDocument();
   });
 
   it('demo parity: draws the provider name only, with «نوع خطا» and «تأخیر» as their own columns', async () => {

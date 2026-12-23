@@ -88,7 +88,8 @@ describe('digital administration overview', () => {
     overview(['digital.inventory.view']);
     expect(await screen.findByText('9')).toBeInTheDocument();
     expect(screen.getByText('3')).toBeInTheDocument();
-    expect(screen.getByText('0')).toBeInTheDocument();
+    // None left is said in words, never left out.
+    expect(screen.getAllByText(t('web.digital_stock_out'))[0]).toBeInTheDocument();
     expect(api.calls.map((call) => call.method)).toEqual(['GET']);
   });
 

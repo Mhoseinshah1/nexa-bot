@@ -311,7 +311,7 @@ describe('model picker, advanced settings and mode consequences', () => {
     ] as const) {
       expect(document.body.textContent).toContain(t(key));
     }
-    expect(t('web.sai_mode_assist_only_consequence')).toContain('پیش‌نویس');
+    expect(t('web.sai_mode_assist_only_consequence')).toContain('ارسال با پشتیبان است');
   });
 });
 

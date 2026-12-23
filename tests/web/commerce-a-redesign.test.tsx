@@ -7,7 +7,7 @@ import { LeaveGuardHost } from '../../apps/web/src/ui/kit';
 import { navigate } from '../../apps/web/src/router';
 import { t } from '../../apps/web/src/i18n/web.fa';
 import { customer, renderPage, stubApi } from './harness';
-import { openFilterPanel } from './ui-helpers';
+import { findAction, getAction, openFilterPanel } from './ui-helpers';
 import { openWalletDialog } from './c360-helpers';
 
 /**
@@ -136,7 +136,7 @@ describe("the customer page's head", () => {
         denied={false}
       />,
     );
-    fireEvent.click(await screen.findByRole('button', { name: `${t('web.user_block')}…` }));
+    fireEvent.click(await findAction(`${t('web.user_block')}…`));
     const dialog = screen.getByRole('dialog', { name: t('web.user_block_confirm_title') });
     expect(within(dialog).getByLabelText(t('web.user_block_reason_label'))).toBeTruthy();
     fireEvent.click(within(dialog).getByRole('button', { name: t('web.user_action_cancel') }));
@@ -236,10 +236,10 @@ describe('the service page', () => {
     ]);
     renderPage(<ServiceDetailPage id={SERVICE_ID} denied={false} mayEdit mayTerminate />);
 
-    const suspend = await screen.findByRole('button', { name: t('web.service_action_suspend') });
+    const suspend = await findAction(t('web.service_action_suspend'));
     expect(suspend).toBeDisabled();
     expect(suspend).toHaveAccessibleDescription(t('web.service_blocker_capability'));
-    const sync = screen.getByRole('button', { name: t('web.service_action_sync_usage') });
+    const sync = getAction(t('web.service_action_sync_usage'));
     expect(sync).toBeEnabled();
     expect(sync).not.toHaveAttribute('aria-describedby');
   });

@@ -174,6 +174,7 @@ describe('the price rules table', () => {
     stubApi(routes());
     render();
     await screen.findByText('Bulk volume');
+    fireEvent.click(screen.getByRole('button', { name: t('web.custom_service_guide') }));
     const levels = screen.getAllByRole('listitem').map((item) => item.textContent);
     expect(levels).toEqual([
       t('web.custom_service_level_customer_panel'),

@@ -45,7 +45,7 @@ describe('the customer list (W1)', () => {
       { url: '/customer-tags', body: { tags: [] } },
     ]);
     renderPage(<LiveUsers />);
-    fireEvent.click(await screen.findByRole('button', { name: t('web.page_older') }));
+    fireEvent.click(await screen.findByRole('button', { name: t('web.page_next') }));
     await waitFor(() => expect(usersReads(api.calls).at(-1)!.url).toContain('cursor=C2'));
     for (const call of usersReads(api.calls)) {
       expect(new URL(call.url, 'http://x').searchParams.get('limit')).toBe('10');
@@ -63,10 +63,18 @@ describe('the customer list (W1)', () => {
     // The archived tag reads by its label, never by its id.
     const archived = t('web.users_filter_tag_archived').replace('{label}', 'قدیمی');
     await waitFor(() =>
-      expect(document.body.textContent).toContain(`${t('web.users_filter_tag')}: ${archived}`),
+      expect(
+        screen.getByRole('button', {
+          name: t('web.filter_remove_named')
+            .replace('{name}', t('web.users_filter_tag'))
+            .replace('{value}', archived),
+        }),
+      ).toBeInTheDocument(),
     );
-    expect(document.body.textContent).toContain(
-      `${t('web.status')}: ${t('web.user_status_blocked')}`,
+    // The status is one of the quick choices on the page itself, and reads as pressed.
+    expect(screen.getByRole('button', { name: t('web.user_status_blocked') })).toHaveAttribute(
+      'aria-pressed',
+      'true',
     );
     fireEvent.click(screen.getByRole('button', { name: t('web.filters_clear_all') }));
     await waitFor(() => expect(window.location.search).toBe(''));
@@ -84,9 +92,7 @@ describe('the customer list (W1)', () => {
       const panel = openFilterPanel();
       expect(within(panel).getByLabelText(t('web.users_filter_tag'))).toBeInTheDocument();
     });
-    fireEvent.click(
-      within(openFilterPanel()).getByRole('button', { name: t('web.user_status_active') }),
-    );
+    fireEvent.click(screen.getByRole('button', { name: t('web.user_status_active') }));
     await waitFor(() =>
       expect(new URLSearchParams(window.location.search).get('status')).toBe('ACTIVE'),
     );
@@ -231,12 +237,12 @@ describe('the order list and page (W1, W4)', () => {
     stubApi([{ url: '/orders', body: { orders: [order()], nextCursor: null } }]);
     renderPage(<LiveOrders />);
     await screen.findByText(String(order().lineTitle));
-    const bar = screen.getByRole('group', { name: t('web.export_bar') });
-    expect(within(bar).getByRole('button', { name: t('web.export_csv') })).toBeEnabled();
-    expect(within(bar).queryByRole('button', { name: t('web.kit_selection_clear') })).toBeNull();
+    const clear = { name: t('web.kit_selection_clear') };
+    expect(screen.getByRole('button', { name: t('web.export_csv') })).toBeEnabled();
+    expect(screen.queryByRole('button', clear)).toBeNull();
     fireEvent.click(screen.getByRole('checkbox', { name: t('web.export_select_row') }));
-    fireEvent.click(within(bar).getByRole('button', { name: t('web.kit_selection_clear') }));
-    expect(within(bar).queryByRole('button', { name: t('web.kit_selection_clear') })).toBeNull();
+    fireEvent.click(screen.getByRole('button', clear));
+    expect(screen.queryByRole('button', clear)).toBeNull();
   });
 
   it('draws the pricing under the two balanced columns, never in the tall one', async () => {

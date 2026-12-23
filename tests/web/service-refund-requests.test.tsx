@@ -10,6 +10,7 @@ import { t } from '../../apps/web/src/i18n/web.fa';
 import { NAV, navPermitted, resolve } from '../../apps/web/src/app';
 import type { ReactElement } from 'react';
 import { renderPage, stubApi } from './harness';
+import { openFold } from './ui-helpers';
 
 /**
  * WP19 — the Web Admin fallback for customers' refund requests (brief §2.10). Fixtures go
@@ -99,6 +100,7 @@ describe('the requests that still want an operator', () => {
       },
     ]);
     renderPage(<OpenServiceRefundRequestsCard />);
+    await openFold(t('web.service_refunds_open'));
     const table = await screen.findByRole('table');
     expect(within(table).getByText('دلیل اول')).toBeInTheDocument();
     expect(within(table).getByText('دلیل دوم')).toBeInTheDocument();
@@ -175,14 +177,15 @@ describe('the attention card’s paging', () => {
       },
     ]);
     renderPage(<OpenServiceRefundRequestsCard />);
+    await openFold(t('web.service_refunds_open'));
     const first = await screen.findByRole('table');
     expect(within(first).getByText('تازه')).toBeInTheDocument();
     // One page on arrival: a failure history is not drained on every visit (round 9).
     expect(within(first).queryByText('قدیمی‌ترین')).not.toBeInTheDocument();
     expect(api.calls.filter((call) => call.url.includes('before='))).toHaveLength(0);
-    expect(screen.getByRole('button', { name: t('web.page_newer') })).toBeDisabled();
+    expect(screen.getByRole('button', { name: t('web.page_previous') })).toBeDisabled();
 
-    fireEvent.click(screen.getByRole('button', { name: t('web.page_older') }));
+    fireEvent.click(screen.getByRole('button', { name: t('web.page_next') }));
     await waitFor(() =>
       expect(within(screen.getByRole('table')).getByText('قدیمی‌ترین')).toBeInTheDocument(),
     );
@@ -190,7 +193,7 @@ describe('the attention card’s paging', () => {
     const second = api.calls.find((call) => call.url.includes('before='));
     expect(second?.url).toContain('attention=true');
     expect(second?.url).toContain('beforeId=019250ab-cdef-7012-8345-6789abcdef08');
-    expect(screen.getByRole('button', { name: t('web.page_older') })).toBeDisabled();
+    expect(screen.getByRole('button', { name: t('web.page_next') })).toBeDisabled();
   });
 });
 

@@ -9,6 +9,7 @@ import {
 import { customer, panel, product, renderPage, stubApi } from './harness';
 import { openC360Tab } from './c360-helpers';
 import { t, type WebKey } from '../../apps/web/src/i18n/web.fa';
+import { findAction, getActionGroup, queryAction } from './ui-helpers';
 
 /**
  * Customer 360 (spec §11) — the redesigned customer page, rendered against the shapes the
@@ -186,9 +187,9 @@ describe('Customer 360 — the customer page', () => {
     renderPage(<UserDetailPage id={ID} {...OFF} denied={false} />);
     await openC360Tab('controls');
     await screen.findByText('محدودیت‌ها و کنترل‌ها', { selector: 'h2' });
-    expect(screen.queryByRole('button', { name: 'معاف کردن' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'انتقال حساب کاربری' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'افزودن دستی سفارش' })).toBeNull();
+    expect(queryAction('معاف کردن')).toBeNull();
+    expect(queryAction('انتقال حساب کاربری')).toBeNull();
+    expect(queryAction('افزودن دستی سفارش')).toBeNull();
     await openC360Tab('timeline');
     expect(
       await screen.findByText('برای دیدن تاریخچه مدیریتی مجوز audit.view لازم است.'),
@@ -341,7 +342,7 @@ describe('Customer 360 — the customer page', () => {
     renderPage(<UserDetailPage id={ID} {...OFF} denied={false} />);
     await openC360Tab('controls');
     expect(await screen.findByText('تخفیف شخصی')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'تعیین درصد' })).toBeNull();
+    expect(queryAction('تعیین درصد')).toBeNull();
     expect(
       screen.getByText(
         'قابلیت «تخفیف شخصی مشتری» خاموش است؛ این درصد فعلاً روی هیچ سفارشی اعمال نمی‌شود',
@@ -393,8 +394,8 @@ describe('Customer 360 — the customer page', () => {
     renderPage(<UserDetailPage id={ID} {...OFF} denied={false} />);
     await openC360Tab('controls');
     expect(await screen.findByText('یادآوری انقضا و حجم')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'قطع یادآوری انقضا و حجم' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'فعال کردن یادآوری انقضا و حجم' })).toBeNull();
+    expect(queryAction('قطع یادآوری انقضا و حجم')).toBeNull();
+    expect(queryAction('فعال کردن یادآوری انقضا و حجم')).toBeNull();
     expect(screen.getByText('قطع کرده است', { exact: false })).toBeTruthy();
     expect(screen.getByText('فعلاً اعمال نمی‌شود (امکان خاموش است)')).toBeTruthy();
   });
@@ -449,7 +450,7 @@ describe('Customer 360 — the customer page', () => {
       ]),
     );
     renderPage(<UserDetailPage id={ID} {...OFF} mayTransfer denied={false} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'انتقال حساب کاربری' }));
+    fireEvent.click(await findAction('انتقال حساب کاربری'));
     fireEvent.change(screen.getByLabelText('آی‌دی عددی تلگرام مقصد'), { target: { value: '999' } });
     fireEvent.click(screen.getByRole('button', { name: 'پیش‌نمایش انتقال' }));
     await screen.findByText('مشتری با این آی‌دی عددی در این ربات وجود ندارد.');
@@ -501,7 +502,7 @@ describe('Customer 360 — the customer page', () => {
     });
     stubApi(routes([{ url: `/users/${ID}/transfer/preview`, body: preview(true, true) }]));
     renderPage(<UserDetailPage id={ID} {...OFF} mayTransfer denied={false} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'انتقال حساب کاربری' }));
+    fireEvent.click(await findAction('انتقال حساب کاربری'));
     fireEvent.change(screen.getByLabelText('آی‌دی عددی تلگرام مقصد'), { target: { value: '777' } });
     fireEvent.click(screen.getByRole('button', { name: 'پیش‌نمایش انتقال' }));
     await screen.findByText('معافیت از تأیید شماره (می‌ماند)');
@@ -549,7 +550,7 @@ describe('Customer 360 — the customer page', () => {
       ]),
     );
     renderPage(<UserDetailPage id={ID} {...OFF} mayTransfer denied={false} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'انتقال حساب کاربری' }));
+    fireEvent.click(await findAction('انتقال حساب کاربری'));
     fireEvent.change(screen.getByLabelText('آی‌دی عددی تلگرام مقصد'), { target: { value: '999' } });
     fireEvent.click(screen.getByRole('button', { name: 'پیش‌نمایش انتقال' }));
     await screen.findByText('مشتری با این آی‌دی عددی در این ربات وجود ندارد.');
@@ -626,7 +627,7 @@ describe('Customer 360 — the customer page', () => {
       ]),
     );
     renderPage(<UserDetailPage id={ID} {...OFF} mayTransfer denied={false} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'انتقال حساب کاربری' }));
+    fireEvent.click(await findAction('انتقال حساب کاربری'));
     fireEvent.change(screen.getByLabelText('آی‌دی عددی تلگرام مقصد'), { target: { value: '777' } });
     fireEvent.click(screen.getByRole('button', { name: 'پیش‌نمایش انتقال' }));
     await screen.findByText('سرویس‌های آزمایشی منتقل نمی‌شوند.');
@@ -745,14 +746,12 @@ describe('Customer 360 — the customer page', () => {
     );
     const { unmount } = renderPage(<UserDetailPage id={ID} {...OFF} denied={false} />);
     await screen.findByRole('tablist');
-    expect(screen.queryByRole('button', { name: t('web.c360_vpn_attachment_preview') })).toBeNull();
+    expect(queryAction(t('web.c360_vpn_attachment_preview'))).toBeNull();
     expect(api.calls.some((call) => call.url.includes('/panels'))).toBe(false);
     unmount();
 
     renderPage(<UserDetailPage id={ID} {...OFF} mayPreviewVpnAttachment denied={false} />);
-    fireEvent.click(
-      await screen.findByRole('button', { name: t('web.c360_vpn_attachment_preview') }),
-    );
+    fireEvent.click(await findAction(t('web.c360_vpn_attachment_preview')));
     const dialog = within(screen.getByRole('dialog'));
     await dialog.findByRole('option', { name: 'Synthetic Plan' });
     await dialog.findByRole('option', { name: 'Synthetic Panel' });
@@ -824,9 +823,7 @@ describe('Customer 360 — the customer page', () => {
       renderPage(
         <UserDetailPage id={ID} {...OFF} mayPreviewVpnAttachment {...props} denied={false} />,
       );
-      fireEvent.click(
-        await screen.findByRole('button', { name: t('web.c360_vpn_attachment_preview') }),
-      );
+      fireEvent.click(await findAction(t('web.c360_vpn_attachment_preview')));
       const dialog = within(screen.getByRole('dialog'));
       await dialog.findByRole('option', { name: 'Synthetic Plan' });
       await dialog.findByRole('option', { name: 'Synthetic Panel' });
@@ -921,11 +918,11 @@ describe('Customer 360 — the customer page', () => {
     );
     await screen.findByRole('tablist');
     // orders.manual.create without users.wallet.debit: a guaranteed refusal, so no button.
-    expect(screen.queryByRole('button', { name: 'افزودن دستی سفارش' })).toBeNull();
+    expect(queryAction('افزودن دستی سفارش')).toBeNull();
     unmount();
 
     renderPage(<UserDetailPage id={ID} {...OFF} mayManualOrder mayDebit denied={false} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'افزودن دستی سفارش' }));
+    fireEvent.click(await findAction('افزودن دستی سفارش'));
     // The second page's product is offered too.
     expect(await screen.findByRole('option', { name: 'پلن دوم' })).toBeTruthy();
     expect(screen.getByRole('option', { name: 'پلن اول' })).toBeTruthy();
@@ -935,7 +932,7 @@ describe('Customer 360 — the customer page', () => {
     stubApi(routes());
     renderPage(<UserDetailPage id={ID} {...OFF} mayViewOrders denied={false} />);
     // Demo parity: «مشاهده سفارش‌ها» is a BUTTON in the orders box (it navigates, it is not a link).
-    const button = await screen.findByRole('button', { name: 'مشاهده سفارش‌ها' });
+    const button = await findAction('مشاهده سفارش‌ها');
     expect(screen.queryByRole('link', { name: 'مشاهده سفارش‌ها' })).toBeNull();
     fireEvent.click(button);
     expect(window.location.pathname + window.location.search).toBe(`/orders?q=${ID}`);
@@ -1004,7 +1001,7 @@ describe('Customer 360 — tabs and the action panel', () => {
     const panel = await screen.findByRole('region', { name: 'عملیات روی این مشتری' });
     // Demo parity: a panel of its own under the head, NOT a strip inside the head card.
     expect(panel.closest('.detail-head')).toBeNull();
-    const group = (name: string) => within(panel).getByRole('group', { name });
+    const group = (name: string) => getActionGroup(name);
     expect(within(group('کیف پول')).getByRole('button', { name: 'افزایش موجودی' })).toBeTruthy();
     expect(within(group('کیف پول')).getByRole('button', { name: 'کسر موجودی' })).toBeTruthy();
     expect(
@@ -1052,11 +1049,10 @@ describe('Customer 360 — tabs and the action panel', () => {
       ),
     );
     renderPage(<UserDetailPage id={ID} {...OFF} mayBlock denied={false} />);
-    const panel = await screen.findByRole('region', { name: 'عملیات روی این مشتری' });
-    const unblock = within(within(panel).getByRole('group', { name: 'ارتباط و دسترسی' })).getByRole(
-      'button',
-      { name: 'رفع مسدودی' },
-    );
+    await screen.findByRole('region', { name: 'عملیات روی این مشتری' });
+    const unblock = within(getActionGroup('ارتباط و دسترسی')).getByRole('button', {
+      name: 'رفع مسدودی',
+    });
     expect(unblock).not.toHaveClass('danger');
     const alert = screen.getByRole('alert');
     expect(alert.textContent ?? '').toContain(t('web.user_blocked_banner_title'));

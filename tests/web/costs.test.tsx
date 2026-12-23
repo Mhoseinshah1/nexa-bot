@@ -105,6 +105,7 @@ describe('what a sale cost, in the Web Admin', () => {
     ]);
     renderPage(<CostRules mayEdit />);
     expect(await screen.findByText(t('web.cost_rules_empty'))).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: t('web.cost_rule_add') }));
     const field = (label: Parameters<typeof t>[0]) => screen.getByLabelText(t(label));
     await waitFor(() => expect(field('web.cost_subject')).toBeInTheDocument());
     const submit = screen.getByRole('button', { name: t('web.cost_rule_save') });

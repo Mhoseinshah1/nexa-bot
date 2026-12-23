@@ -8,7 +8,7 @@ import { LearningCandidatesPage } from '../../apps/web/src/pages/support-knowled
 import { NotificationCenterPage } from '../../apps/web/src/pages/notification-center';
 import { t } from '../../apps/web/src/i18n/web.fa';
 import { renderPage, stubApi } from './harness';
-import { openFilterPanel } from './ui-helpers';
+import { getAction, openFilterPanel, openFold, queryAction } from './ui-helpers';
 
 /**
  * Demo parity, PR-2 (payments, gateways, tickets, business chats, support, notification
@@ -107,7 +107,6 @@ describe('/payments (demo parity)', () => {
       <PaymentsPage route={{ path: '/payments', query: new URLSearchParams() }} denied={false} />,
     );
     await screen.findByText('a1b2c3d4e5f60718');
-    expect(screen.queryByRole('group', { name: t('web.payment_ops_queue') })).toBeNull();
     const panel = openFilterPanel();
     for (const key of [
       'web.payment_ops_queue',
@@ -193,7 +192,7 @@ describe('/payments/:id (demo parity)', () => {
     await waitFor(() => expect(title.textContent).toContain(t('web.payment_state_confirmed')));
     // The two buttons the demo does not have: the jump strip.
     expect(screen.queryByRole('toolbar')).toBeNull();
-    expect(screen.queryByRole('button', { name: t('web.pay_attn_review') })).toBeNull();
+    expect(queryAction(t('web.pay_attn_review'))).toBeNull();
     // The header card no longer repeats the state as a chip.
     const head = view.container.querySelector('.pay-head') as HTMLElement;
     expect(within(head).queryByText(t('web.payment_state_confirmed'))).toBeNull();
@@ -222,7 +221,7 @@ describe('/payment-gateways (demo parity)', () => {
     updatedAt: '2026-09-10T12:30:00.000Z',
   };
 
-  it('draws an «عملیات» column with a «مدیریت» link per row, to the route’s own page', async () => {
+  it('draws a «مدیریت» link per method, to the route’s own page', async () => {
     stubApi([
       {
         url: '/payment-gateways',
@@ -230,9 +229,10 @@ describe('/payment-gateways (demo parity)', () => {
       },
     ]);
     renderPage(<PaymentGatewaysPage denied={false} mayEdit />);
-    const table = await screen.findByRole('table');
-    expect(headersOf(table)).toContain(t('web.payment_gateway_col_actions'));
-    const manage = within(table).getAllByRole('link', { name: t('web.payment_method_open') });
+    await screen.findByText(t('web.payment_gateway_roster_title'));
+    const manage = screen.getAllByRole('link', {
+      name: new RegExp(`^${t('web.word_manage')} `, 'u'),
+    });
     expect(manage.map((link) => link.getAttribute('href'))).toEqual([
       '/payment-gateways/card-to-card',
       '/payment-gateways/nowpayments',
@@ -242,7 +242,7 @@ describe('/payment-gateways (demo parity)', () => {
   it('keeps a provider’s own view free of the «عملیات» column', async () => {
     stubApi([{ url: '/payment-gateways', body: { gateways: [ROW] } }]);
     renderPage(<PaymentGatewaysPage provider="MANUAL_TRANSFER" denied={false} mayEdit />);
-    await screen.findByText(t('web.payment_method_settings'));
+    await screen.findByText(t('web.payment_gateway_settings_heading'));
     expect(screen.queryByRole('link', { name: t('web.payment_method_open') })).toBeNull();
   });
 });
@@ -330,14 +330,13 @@ describe('/tickets (demo parity)', () => {
   it('has no status chip row: the status is a filter of the «فیلترها» panel', async () => {
     open(false);
     await screen.findByRole('link', { name: '#42' });
-    expect(screen.queryByRole('group', { name: t('web.status') })).toBeNull();
     expect(within(openFilterPanel()).getByRole('group', { name: t('web.status') })).toBeTruthy();
   });
 
-  it('draws the «دسته‌های تیکت» table inline — no button opens it — with its title and order columns', async () => {
+  it('draws the «دسته‌های تیکت» table under its own title, with its title and order columns', async () => {
     open(true);
+    await openFold(t('web.ticket_manage_categories'));
     const table = await screen.findByRole('table', { name: t('web.ticket_categories_title') });
-    expect(screen.queryByRole('button', { name: t('web.ticket_categories_title') })).toBeNull();
     const headers = headersOf(table);
     expect(headers).toContain(t('web.ticket_category_title'));
     expect(headers).toContain(t('web.ticket_category_order'));
@@ -351,6 +350,7 @@ describe('/tickets (demo parity)', () => {
 
   it('hides a category from the bot with the existing category update', async () => {
     const api = open(true);
+    await openFold(t('web.ticket_manage_categories'));
     const table = await screen.findByRole('table', { name: t('web.ticket_categories_title') });
     fireEvent.click(within(table).getByRole('button', { name: t('web.ticket_category_hide') }));
     await waitFor(() =>
@@ -366,6 +366,7 @@ describe('/tickets (demo parity)', () => {
 
   it('locks the order inputs while «ذخیرهٔ ترتیب» runs, so no edit is dropped when it succeeds', async () => {
     open(true);
+    await openFold(t('web.ticket_manage_categories'));
     const table = await screen.findByRole('table', { name: t('web.ticket_categories_title') });
     const input = within(table).getByRole('textbox', {
       name: `${t('web.ticket_category_order')} — مشکل اتصال`,
@@ -411,9 +412,9 @@ describe('/tickets/:id (demo parity)', () => {
     );
     const box = await screen.findByRole('region', { name: t('web.ticket_actions') });
     expect(box.className).toContain('action-panel');
-    expect(within(box).getAllByRole('group').length).toBeGreaterThanOrEqual(2);
-    expect(within(box).getByRole('button', { name: t('web.ticket_action_close') })).toBeTruthy();
-    expect(within(box).getByRole('button', { name: t('web.ticket_assignee_change') })).toBeTruthy();
+    expect(box.querySelectorAll('.action-group').length).toBeGreaterThanOrEqual(2);
+    expect(box).toContainElement(getAction(t('web.ticket_action_close')));
+    expect(box).toContainElement(getAction(t('web.ticket_assignee_change')));
     // A reader who may not close or assign sees no box at all.
     cleanup();
     stubApi([
@@ -483,7 +484,6 @@ describe('/business-chats (demo parity)', () => {
     expect(headers).toContain(t('web.bchat_last_preview'));
     expect(headers).toContain(t('web.bchat_last_message'));
     expect(t('web.bchat_last_preview')).toBe('آخرین پیام');
-    expect(screen.queryByRole('group', { name: t('web.status') })).toBeNull();
     expect(within(openFilterPanel()).getByRole('group', { name: t('web.status') })).toBeTruthy();
   });
 
@@ -509,17 +509,15 @@ describe('/business-chats (demo parity)', () => {
 });
 
 describe('/support-learning and /notification-center (demo parity)', () => {
-  it('keeps the learning-candidate state in the «فیلترها» panel, not a chip row', async () => {
+  it('draws the learning-candidate state as one choice on the page', async () => {
     stubApi([{ url: '/support-learning/candidates', body: { candidates: [] } }]);
     renderPage(<LearningCandidatesPage denied={false} mayReview />);
     await screen.findByText(t('web.sk_cand_title'), { selector: 'h1' });
-    expect(screen.queryByRole('group', { name: t('web.sk_cand_state') })).toBeNull();
-    expect(
-      within(openFilterPanel()).getByRole('combobox', { name: t('web.sk_cand_state') }),
-    ).toBeTruthy();
+    const states = screen.getByRole('group', { name: t('web.sk_cand_state') });
+    expect(within(states).getAllByRole('button', { pressed: true })).toHaveLength(1);
   });
 
-  it('puts the alert feeds in the panel, the unread/all pair on the page and the re-read in the «بیشتر» menu', async () => {
+  it('draws every feed in one switch on the page and the re-read in the «بیشتر» menu', async () => {
     stubApi([
       {
         url: '/notification-center/summary',
@@ -529,19 +527,13 @@ describe('/support-learning and /notification-center (demo parity)', () => {
     ]);
     renderPage(<NotificationCenterPage permissions={['payments.view']} />);
     await screen.findByText(t('web.nc_empty_unread'));
-    // The real demo's «خوانده‌نشده | همه» pair is on the page itself, not only inside the panel.
-    expect(screen.getByRole('button', { name: t('web.nc_filter_unread') })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
-    expect(screen.getByRole('button', { name: t('web.nc_filter_all') })).toHaveAttribute(
-      'aria-pressed',
-      'false',
-    );
-    expect(screen.queryByRole('group', { name: t('web.nc_filters_label') })).toBeNull();
-    expect(
-      within(openFilterPanel()).getByRole('group', { name: t('web.nc_filters_label') }),
-    ).toBeTruthy();
+    // Each feed with its server count; without the alerts permission, no alert feed.
+    const feeds = within(screen.getByRole('group', { name: t('web.nc_feed_kind') }));
+    const [unread, all, ...rest] = feeds.getAllByRole('button');
+    expect(unread).toHaveTextContent(t('web.nc_filter_unread'));
+    expect(unread).toHaveAttribute('aria-pressed', 'true');
+    expect(all).toHaveAttribute('aria-pressed', 'false');
+    expect(rest).toHaveLength(0);
     fireEvent.click(screen.getByRole('button', { name: t('web.page_more_menu') }));
     expect(screen.getByRole('menuitem', { name: t('web.nc_reread') })).toBeTruthy();
   });

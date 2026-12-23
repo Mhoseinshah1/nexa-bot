@@ -570,7 +570,7 @@ describe('the ops group page', () => {
 });
 
 describe('the notifications page', () => {
-  it('marks the delivery whose attempts are shown beside the list', async () => {
+  it('marks the delivery whose attempts are shown over the list', async () => {
     const row = {
       id: 'n1',
       kind: 'OPERATIONAL_EVENT',
@@ -589,11 +589,13 @@ describe('the notifications page', () => {
     ]);
     renderPage(<NotificationsPage mayTest={false} denied={false} />);
     const key = await screen.findByRole('button', { name: 'event.panel.unreachable' });
-    expect(screen.getByText(t('web.notifications_pick_hint'))).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).toBeNull();
     fireEvent.click(key);
     expect(key).toHaveAttribute('aria-pressed', 'true');
     expect(key.closest('tr')).toHaveClass('selected');
-    await waitFor(() => expect(screen.queryByText(t('web.notifications_pick_hint'))).toBeNull());
+    // V5: the attempts open in the side panel, over the list the row stays marked in.
+    const drawer = screen.getByRole('dialog', { name: t('web.notification_attempts_open') });
+    expect(await within(drawer).findByText(t('web.notification_no_attempts'))).toBeInTheDocument();
   });
 });
 
@@ -637,7 +639,7 @@ describe('the recovery page', () => {
     const upload = await screen.findByLabelText(t('web.recovery_upload_choose'));
     const strip = document.querySelector('.recovery-steps') as HTMLElement;
     const current = strip.querySelector('[aria-current="step"]') as HTMLElement;
-    expect(current.textContent).toContain(t('web.recovery_upload_title'));
+    expect(current.textContent).toContain(t('web.recovery_step_choose'));
     expect(within(strip).queryAllByRole('button')).toHaveLength(0);
     expect(upload).toBeInTheDocument();
     // «Never» is still said, now on its figure card.

@@ -42,9 +42,9 @@ describe('digital inventory admin', () => {
       },
     ]);
     renderPage(<DigitalInventoryPage denied={false} mayIngest />);
-    fireEvent.change(await screen.findByLabelText(t('web.digital_inventory_variant')), {
-      target: { value: VARIANT },
-    });
+    // V5: intake opens from the variant's own row, with that variant already chosen.
+    fireEvent.click(await screen.findByRole('button', { name: t('web.digital_stock_add') }));
+    expect(screen.getByLabelText(t('web.digital_inventory_variant'))).toHaveValue(VARIANT);
     fireEvent.change(screen.getByLabelText(t('web.digital_inventory_codes')), {
       target: { value: 'sample-A' },
     });
@@ -66,8 +66,9 @@ describe('digital inventory admin', () => {
       { url: `${URL}/confirm`, method: 'POST', body: { insertedCount: 1 } },
     ]);
     renderPage(<DigitalInventoryPage denied={false} mayIngest />);
-    const variant = await screen.findByLabelText(t('web.digital_inventory_variant'));
-    fireEvent.change(variant, { target: { value: VARIANT } });
+    fireEvent.click(await screen.findByRole('button', { name: t('web.digital_stock_add') }));
+    const variant = screen.getByLabelText(t('web.digital_inventory_variant'));
+    expect(variant).toHaveValue(VARIANT);
     const codes = screen.getByLabelText(t('web.digital_inventory_codes'));
     fireEvent.change(codes, { target: { value: 'sample-A\nsample-A' } });
     fireEvent.click(screen.getByRole('button', { name: t('web.digital_inventory_preview') }));

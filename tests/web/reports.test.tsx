@@ -1,7 +1,6 @@
 import { describe, expect, it, vi, afterEach } from 'vitest';
 import type { ReactElement } from 'react';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { openFilterPanel, FILTERS_TOGGLE } from './ui-helpers';
 import {
   OWNER_ROLE_KEY,
   reportFailuresResponseSchema,
@@ -399,11 +398,10 @@ describe('report exports and paging (WP12 review)', () => {
     expect(title).toHaveAttribute('href', '/orders/019210ab-cdef-7012-8345-6789abcdef02');
     // The customer link stays; the separate order link («سفارش») does not.
     expect(screen.queryByRole('link', { name: 'سفارش' })).toBeNull();
-    // Owner ruling (demo parity): the period is inside «فیلترها», not an always-visible chip row.
-    expect(screen.queryByRole('group', { name: t('web.period_label') })).toBeNull();
-    const range = within(openFilterPanel()).getByRole('group', { name: t('web.period_label') });
+    // V5: the period is one row of choices on the page.
+    const range = screen.getByRole('group', { name: t('web.report_range_label') });
     expect(
-      within(range).getByRole('button', { name: t('web.report_range_today') }),
+      within(range).getByRole('button', { name: t('web.report_period_today') }),
     ).toHaveAttribute('aria-pressed', 'true');
   });
 
@@ -412,7 +410,7 @@ describe('report exports and paging (WP12 review)', () => {
     const page = renderPage(
       <ReportsPage route={reportsRoute('range=THIS_MONTH')} denied={false} />,
     );
-    fireEvent.click(await screen.findByRole('button', { name: t('web.page_older') }));
+    fireEvent.click(await screen.findByRole('button', { name: t('web.page_next') }));
     await waitFor(() =>
       expect(api.calls.some((c) => c.url.includes('cursor=CURSOR-FROM-THIS-MONTH'))).toBe(true),
     );
@@ -435,10 +433,10 @@ describe('report exports and paging (WP12 review)', () => {
     const page = renderPage(
       <ReportsPage route={custom('1405-07-01', '1405-07-10')} denied={false} />,
     );
-    const from = () => screen.getByLabelText(t('web.report_range_from')) as HTMLInputElement;
-    const to = () => screen.getByLabelText(t('web.report_range_to')) as HTMLInputElement;
-    await screen.findByRole('button', { name: FILTERS_TOGGLE });
-    openFilterPanel();
+    const from = () => screen.getByLabelText(t('web.word_from')) as HTMLInputElement;
+    const to = () => screen.getByLabelText(t('web.word_until')) as HTMLInputElement;
+    // V5: the applied dates are on the button that opens them.
+    fireEvent.click(await screen.findByRole('button', { name: /1405\/07\/01/u }));
     await waitFor(() => expect(from().value).toBe('1405-07-01'));
 
     // History brings a different custom range into the same mounted page.

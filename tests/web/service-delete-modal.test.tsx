@@ -8,6 +8,7 @@ import {
 } from '../../apps/web/src/pages/service-delete-modal';
 import { t } from '../../apps/web/src/i18n/web.fa';
 import { renderPage, stubApi } from './harness';
+import { findAction } from './ui-helpers';
 
 /**
  * Item 11 — «حذف سرویس» offers «فقط حذف سرویس» or «حذف سرویس و بازگشت وجه». Fixtures go
@@ -135,7 +136,7 @@ async function openModal(mayRefund = true) {
       mayDecideRefundRequests={mayRefund}
     />,
   );
-  fireEvent.click(await screen.findByRole('button', { name: 'حذف سرویس…' }));
+  fireEvent.click(await findAction('حذف سرویس…'));
   return screen.findByRole('dialog');
 }
 

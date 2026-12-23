@@ -46,7 +46,8 @@ function rule(css: string, selector: string): string {
 describe('X2 — CursorPager names its directions by the list order', () => {
   const button = (name: string) => screen.getByRole('button', { name });
 
-  it('newest-first: «تازه‌تر» goes back, «قدیمی‌تر» goes on, only the available one is active', () => {
+  // V5: every list says «قبلی / بعدی»; only the available one can be pressed.
+  it('newest-first: «قبلی» goes back, «بعدی» goes on, only the available one is active', () => {
     const onPrevious = vi.fn();
     const onNext = vi.fn();
     renderPage(
@@ -59,17 +60,14 @@ describe('X2 — CursorPager names its directions by the list order', () => {
         onNext={onNext}
       />,
     );
-    expect(button(t('web.page_newer'))).toBeDisabled();
-    expect(button(t('web.page_older'))).toBeEnabled();
-    fireEvent.click(button(t('web.page_older')));
+    expect(button(t('web.page_previous'))).toBeDisabled();
+    expect(button(t('web.page_next'))).toBeEnabled();
+    fireEvent.click(button(t('web.page_next')));
     expect(onNext).toHaveBeenCalledTimes(1);
     expect(onPrevious).not.toHaveBeenCalled();
-    // No «قبلی / بعدی» on a time-ordered list.
-    expect(screen.queryByRole('button', { name: t('web.page_next') })).toBeNull();
-    expect(screen.queryByRole('button', { name: t('web.page_previous') })).toBeNull();
   });
 
-  it('oldest-first binds the same labels the other way round, «تازه‌تر» still first', () => {
+  it('oldest-first: the same two words in the same places, bound to back and on', () => {
     const onPrevious = vi.fn();
     const onNext = vi.fn();
     const { container } = renderPage(
@@ -81,14 +79,13 @@ describe('X2 — CursorPager names its directions by the list order', () => {
         onNext={onNext}
       />,
     );
-    // The next page of an ascending list is NEWER — and there is none here.
-    expect(button(t('web.page_newer'))).toBeDisabled();
-    expect(button(t('web.page_older'))).toBeEnabled();
-    fireEvent.click(button(t('web.page_older')));
+    expect(button(t('web.page_next'))).toBeDisabled();
+    expect(button(t('web.page_previous'))).toBeEnabled();
+    fireEvent.click(button(t('web.page_previous')));
     expect(onPrevious).toHaveBeenCalledTimes(1);
     expect(onNext).not.toHaveBeenCalled();
     const labels = [...container.querySelectorAll('.pager button')].map((b) => b.textContent);
-    expect(labels).toEqual([t('web.page_newer'), t('web.page_older')]);
+    expect(labels).toEqual([t('web.page_previous'), t('web.page_next')]);
   });
 
   it('a list that is not in time order keeps «قبلی / بعدی»', () => {
@@ -103,7 +100,6 @@ describe('X2 — CursorPager names its directions by the list order', () => {
     );
     expect(button(t('web.page_previous'))).toBeEnabled();
     expect(button(t('web.page_next'))).toBeDisabled();
-    expect(screen.queryByRole('button', { name: t('web.page_newer') })).toBeNull();
   });
 
   it('cannot be drawn without saying the order', () => {
@@ -254,8 +250,8 @@ describe('X7 — linkable identifiers', () => {
   });
 });
 
-describe('X8 (owner decision 2026-10-19: the order follows the demo page by page)', () => {
-  it('by default draws «فیلترها» and the saved filters first, then the search', () => {
+describe('X8 (V5: the search always comes first, then the filters and the saved ones)', () => {
+  it('draws the search before the saved filters, seen and by keyboard', () => {
     const { container } = renderPage(
       <ListFilterBar
         filters={[]}
@@ -263,39 +259,10 @@ describe('X8 (owner decision 2026-10-19: the order follows the demo page by page
         savedViews={<button type="button">saved</button>}
       />,
     );
-    const bar = container.querySelector('.list-filter-bar');
-    const order = [...(bar?.children ?? [])].map((child) => child.className);
-    expect(order).toEqual(['lfb-line', 'lfb-saved', 'lfb-search']);
-    // The keyboard meets them in the same order.
-    const reachable = [...(bar?.querySelectorAll('button, input') ?? [])].map(
+    const reachable = [...container.querySelectorAll('.lc-line button, .lc-line input')].map(
       (one) => one.getAttribute('aria-label') ?? one.textContent,
     );
-    expect(reachable.indexOf('saved')).toBeLessThan(reachable.indexOf('جست‌وجو'));
-  });
-
-  it('with first="search" draws the search first, then «فیلترها» and the saved filters', () => {
-    const { container } = renderPage(
-      <ListFilterBar
-        first="search"
-        filters={[]}
-        search={<input aria-label="جست‌وجو" />}
-        savedViews={<button type="button">saved</button>}
-      />,
-    );
-    const bar = container.querySelector('.list-filter-bar');
-    const order = [...(bar?.children ?? [])].map((child) => child.className);
-    expect(order).toEqual(['lfb-search', 'lfb-line', 'lfb-saved']);
-    const reachable = [...(bar?.querySelectorAll('button, input') ?? [])].map(
-      (one) => one.getAttribute('aria-label') ?? one.textContent,
-    );
-    expect(reachable.indexOf('جست‌وجو')).toBeLessThan(reachable.indexOf('saved'));
-  });
-});
-
-describe('X8 — which pages put the search first (the demo decides)', () => {
-  it.each(['orders', 'services', 'payments', 'users'])('%s passes first="search"', (page) => {
-    const source = readFileSync(join(process.cwd(), 'apps/web/src/pages', `${page}.tsx`), 'utf8');
-    expect(source).toMatch(/<ListFilterBar\s+first="search"/);
+    expect(reachable).toEqual(['جست‌وجو', 'saved']);
   });
 });
 

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import {
   COUNTER_CAP,
   PAYMENT_OPS_QUEUES,
@@ -16,6 +16,7 @@ import {
   AttentionQueueCard,
 } from '../../apps/web/src/pages/dashboard-attention';
 import { t } from '../../apps/web/src/i18n/web.fa';
+import { Workspace } from '../../apps/web/src/workspace';
 import { renderPage, stubApi } from './harness';
 
 /**
@@ -106,7 +107,13 @@ const hrefs = (list: HTMLElement) =>
 describe('the attention queue', () => {
   it('lists what waits, loudest first, each linked to the page that handles it', async () => {
     stubApi(routes());
-    renderPage(<AttentionQueueCard permissions={EVERYTHING} />);
+    renderPage(
+      <Workspace entries={[]} path="/" scope="test">
+        <AttentionQueueCard permissions={EVERYTHING} />
+      </Workspace>,
+    );
+    // V5: only what is urgent until the rest is asked for.
+    fireEvent.click(await screen.findByRole('button', { name: /دستهٔ دیگر/u }));
     const list = await queue();
     await waitFor(() => expect(within(list).getAllByRole('link')).toHaveLength(11));
     expect(hrefs(list)).toEqual([

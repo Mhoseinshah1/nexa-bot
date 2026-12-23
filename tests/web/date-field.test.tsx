@@ -441,7 +441,7 @@ describe('inside clipping containers', () => {
     fireEvent.mouseDown(day(5));
     fireEvent.click(day(5));
     expect(seen).toEqual(['2026-09-27']);
-    expect(screen.getByRole('dialog', { name: t('web.filters') })).toBeInTheDocument();
+    expect(panel).toBeInTheDocument();
   });
 
   it('setDateField refuses to clear a field that holds nothing', () => {

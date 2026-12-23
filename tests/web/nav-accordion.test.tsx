@@ -584,18 +584,17 @@ describe('the single-open accordion', () => {
     });
     const customers = head('web.navgroup_customers');
     const support = head('web.navgroup_support_ai');
-    // Seen as the reference's amber dot (demo parity A3), never a number on the header.
-    expect(support.querySelector('.gdot')).not.toBeNull();
-    expect(support.querySelector('.cnt')).toBeNull();
-    expect(customers.querySelector('.gdot')).not.toBeNull();
+    // V5: seen as the number itself, a capped sum as a floor.
+    expect(support.querySelector('.ws-count')?.textContent).toBe('3');
+    expect(customers.querySelector('.ws-count')?.textContent).toBe('2+');
     // Heard: the header's name carries the sum, a capped one as a floor.
     expect(customers).toHaveAccessibleName(
       `${LABELS['web.navgroup_customers']}${t('web.nav_counter_at_least_spoken').replace('{count}', '2')}`,
     );
-    // A group with nothing waiting has no dot.
-    expect(head('web.navgroup_resellers').querySelector('.gdot')).toBeNull();
+    // A group with nothing waiting has no number.
+    expect(head('web.navgroup_resellers').querySelector('.ws-count')).toBeNull();
     fireEvent.click(support);
-    expect(support.querySelector('.gdot')).toBeNull();
+    expect(support.querySelector('.ws-count')).toBeNull();
     expect(
       within(nav())
         .getByRole('link', { name: new RegExp(t('web.nav_tickets')) })

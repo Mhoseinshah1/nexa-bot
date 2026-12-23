@@ -235,9 +235,8 @@ describe('the panel health dashboard', () => {
     // Labelled as history, not with the ERROR severity of an active failure.
     expect(within(history).getByText(t('web.ph_condition_historical'))).toBeInTheDocument();
     expect(within(history).queryByText(t('web.setting_severity_error'))).toBeNull();
-    expect(screen.getByText(t('web.ph_conditions_history_hint'))).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: t('web.nav_inbox') }).getAttribute('href')).toBe(
-      '/notification-center',
+    expect(screen.getByRole('link', { name: t('web.nc_alert_history') }).getAttribute('href')).toBe(
+      '/notification-center?filter=recorded',
     );
   });
 

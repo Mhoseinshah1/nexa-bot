@@ -10,6 +10,7 @@ import { PageMoreMenu } from '../../apps/web/src/ui/page-more-menu';
 import { ListExportBar, toCsv, useRowSelection } from '../../apps/web/src/ui/row-export';
 import { t } from '../../apps/web/src/i18n/web.fa';
 import { customer, order, renderPage, stubApi } from './harness';
+import { getActionGroup, queryAction } from './ui-helpers';
 
 /**
  * Demo parity, PR-1 (the shared kit + customers, orders, services): every element the owner's
@@ -98,10 +99,11 @@ describe('the shared action panel (A1)', () => {
       />,
     );
     const panel = screen.getByRole('region', { name: 'عملیات روی این نمونه' });
-    expect(within(panel).getByRole('group', { name: 'گروه اول' })).not.toHaveClass('danger');
-    expect(within(panel).getByRole('group', { name: 'گروه دوم' })).toBeInTheDocument();
-    expect(within(panel).queryByRole('group', { name: 'گروه خالی' })).toBeNull();
-    const red = within(panel).getByRole('group', { name: t('web.action_panel_sensitive') });
+    // V5: the groups open one at a time from their titles.
+    expect(getActionGroup('گروه اول')).not.toHaveClass('danger');
+    expect(getActionGroup('گروه دوم')).toBeInTheDocument();
+    expect(within(panel).queryByText('گروه خالی')).toBeNull();
+    const red = getActionGroup(t('web.action_panel_sensitive'));
     expect(red).toHaveClass('danger');
     expect(within(red).getByRole('button', { name: 'حساس' })).toBeInTheDocument();
   });
@@ -184,7 +186,7 @@ describe('the CSV export row (A5)', () => {
     const { text } = await exported();
     expect(text).toBe('نام\r\nمریم\r\n');
     fireEvent.click(screen.getByRole('button', { name: t('web.kit_selection_clear') }));
-    expect(screen.queryByRole('button', { name: t('web.kit_selection_clear') })).toBeNull();
+    expect(queryAction(t('web.kit_selection_clear'))).toBeNull();
   });
 
   it('draws nothing for a viewer who may not read the list', () => {
@@ -237,7 +239,7 @@ describe('/orders (A2, A3, A5, §B)', () => {
     expect(names).not.toContain('ثبت / مهلت پرداخت');
     expect(screen.getByRole('button', { name: 'خروجی CSV' })).toBeEnabled();
     // No always-visible status chip row (the filter lives in the «فیلترها» panel).
-    expect(screen.queryByRole('button', { name: t('web.order_state_refunded') })).toBeNull();
+    expect(queryAction(t('web.order_state_refunded'))).toBeNull();
   });
 
   it('keeps the order title free of the purpose badge «خرید سرویس جدید»', async () => {
@@ -258,7 +260,7 @@ describe('/orders (A2, A3, A5, §B)', () => {
 describe('/services (A2, A3)', () => {
   const route = { path: '/services', query: new URLSearchParams() };
 
-  it('draws the demo’s nine columns, split, and real tabs «فعال / پایان‌یافته / همه»', async () => {
+  it('draws the demo’s nine columns, split, and real tabs with «near its end» among them', async () => {
     stubApi([{ url: '/services', body: { services: [service()], nextCursor: null } }]);
     renderPage(<ServicesPage route={route} denied={false} />);
     await screen.findAllByText('nx-7f3a91');
@@ -278,7 +280,12 @@ describe('/services (A2, A3)', () => {
       expect(names).not.toContain(merged);
     }
     const tabs = within(screen.getByRole('tablist')).getAllByRole('tab');
-    expect(tabs.map((tab) => tab.textContent)).toEqual(['فعال', 'پایان‌یافته', 'همه']);
+    expect(tabs.map((tab) => tab.textContent)).toEqual([
+      t('web.services_scope_live'),
+      t('web.services_scope_expiring'),
+      'پایان‌یافته',
+      'همه',
+    ]);
   });
 });
 
@@ -289,9 +296,9 @@ describe('/services/:id (A1, §B)', () => {
     await screen.findAllByText('nx-7f3a91');
     const panel = screen.getByRole('region', { name: 'عملیات روی این سرویس' });
     for (const box of ['پنل و همگام‌سازی', 'لینک اشتراک', 'وضعیت سرویس', 'هدیه و تغییر']) {
-      expect(within(panel).getByRole('group', { name: box }), box).toBeInTheDocument();
+      expect(panel, box).toContainElement(getActionGroup(box));
     }
-    const red = within(panel).getByRole('group', { name: 'عملیات حساس' });
+    const red = getActionGroup('عملیات حساس');
     expect(red).toHaveClass('danger');
     expect(within(red).getByRole('button', { name: 'حذف سرویس…' })).toBeEnabled();
     expect(screen.queryByRole('toolbar', { name: 'عملیات روی این سرویس' })).toBeNull();
@@ -366,10 +373,10 @@ describe('/users/:id (A1, §B)', () => {
         mayEditServices
       />,
     );
-    const panel = await screen.findByRole('region', { name: 'عملیات روی این مشتری' });
-    expect(within(panel).getByRole('group', { name: 'سفارش‌ها' })).toBeInTheDocument();
-    expect(within(panel).getByRole('group', { name: 'ارتباط و دسترسی' })).toBeInTheDocument();
-    expect(within(panel).getByRole('group', { name: 'عملیات حساس' })).toHaveClass('danger');
+    await screen.findByRole('region', { name: 'عملیات روی این مشتری' });
+    expect(getActionGroup('سفارش‌ها')).toBeInTheDocument();
+    expect(getActionGroup('ارتباط و دسترسی')).toBeInTheDocument();
+    expect(getActionGroup('عملیات حساس')).toHaveClass('danger');
     expect(screen.getByRole('alert').textContent).toContain('این مشتری مسدود است');
   });
 });

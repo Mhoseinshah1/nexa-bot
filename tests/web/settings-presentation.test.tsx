@@ -133,13 +133,11 @@ describe('the settings presentation registry', () => {
 });
 
 describe('the settings page', () => {
-  it('shows the operator header and no developer metadata', async () => {
+  it('shows no developer metadata', async () => {
     stubApi(ROUTES);
     const { container } = renderPage(<SettingsPage mayEdit denied={false} />);
     await openSettingsGroupOf('ops.notifications.max_per_minute');
     await screen.findByRole('heading', { name: t('web.setting_ops_max_per_minute') });
-
-    expect(screen.getByText('تنظیمات موردنظر را تغییر دهید و ذخیره کنید.')).toBeInTheDocument();
 
     const text = visibleText(container);
     for (const definition of SETTINGS) {

@@ -11,6 +11,7 @@ import { t } from '../../apps/web/src/i18n/web.fa';
 import { RecoveryPage } from '../../apps/web/src/pages/recovery';
 import { SecretReentryStrip } from '../../apps/web/src/pages/recovery-secrets';
 import { NEXA_ARCHIVE_BYTES, renderPage, stubApi } from './harness';
+import { getAction, openRecoveryView } from './ui-helpers';
 
 /**
  * NEXA-FIX-RESTORE-SECRETS §2.3: the refusal panel, its two choices, and the re-entry strip.
@@ -170,6 +171,7 @@ async function reachRefusal(
     ...extra,
   ]);
   renderPage(<RecoveryPage route={route} permissions={permissions} />);
+  await openRecoveryView();
   fireEvent.change(await screen.findByLabelText('انتخاب فایل'), {
     target: { files: [file] },
   });
@@ -253,9 +255,7 @@ describe('a restore refused for unreadable secrets', () => {
     'cannot continue past an unreadable %s',
     async (purpose) => {
       await reachRefusal([], refused({ unreadableSecrets: [{ purpose, count: 1 }] }));
-      expect(
-        screen.getByRole('button', { name: 'ادامه؛ این‌ها را دوباره وارد می‌کنم' }),
-      ).toBeDisabled();
+      expect(getAction('ادامه؛ این‌ها را دوباره وارد می‌کنم')).toBeDisabled();
       expect(screen.getByText(/بازیابی به کدهای موجودی/)).toBeInTheDocument();
     },
   );

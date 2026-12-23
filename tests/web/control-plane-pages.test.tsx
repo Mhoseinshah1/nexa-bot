@@ -111,7 +111,7 @@ describe('the feature flags page', () => {
     const flags = FEATURE_FLAGS.map((definition) => flag({ key: definition.key }));
     stubApi([{ url: '/features', body: { flags, total: flags.length } }]);
     const { container } = renderPage(<FeaturesPage mayEdit denied={false} />);
-    await screen.findByRole('heading', { name: t('web.features_list_title') });
+    await screen.findByRole('button', { name: /نمایش بقیهٔ قابلیت‌ها/u });
     expect(screen.queryByTestId('counted-pager-info')).toBeNull();
     expect(screen.queryByRole('button', { name: t('web.page_next_aria') })).toBeNull();
     expect(screen.queryByRole('tablist')).toBeNull();
@@ -1035,7 +1035,7 @@ describe('the notifications page', () => {
    * to another notification keeps the previous card mounted but HIDDEN — never drawn as the
    * selected notification's attempts — under a loading line.
    */
-  it('holds the side column while a selected notification is read, showing nothing stale', async () => {
+  it('says it is loading while a selected notification is read, showing nothing stale', async () => {
     const gates = new Map<string, () => void>();
     const body = (value: unknown) =>
       new Response(JSON.stringify(value), {
@@ -1073,33 +1073,27 @@ describe('the notifications page', () => {
         return body({ notifications: rows, nextCursor: null });
       }),
     );
-    const { container } = renderPage(<NotificationsPage mayTest denied={false} />);
+    renderPage(<NotificationsPage mayTest denied={false} />);
     await screen.findByText('event.panel.unreachable');
-    const side = container.querySelector('.notifications-side') as HTMLElement;
-    const hint = within(side).getByText(t('web.notifications_pick_hint')).closest('.card');
+    const drawer = () => screen.getByRole('dialog', { name: t('web.notification_attempts_open') });
 
-    // The first selection: the SAME hint card stays, its line says loading, no skeleton.
     fireEvent.click(screen.getByRole('button', { name: 'event.panel.unreachable' }));
-    expect(await within(side).findByRole('status')).toHaveTextContent(t('web.loading'));
-    expect(side.querySelector('.card')).toBe(hint);
-    expect(side.querySelector('.skeleton, [aria-busy="true"] .skeleton')).toBeNull();
+    expect(await within(drawer()).findByRole('status')).toHaveTextContent(t('web.loading'));
     await waitFor(() => expect(gates.has('n1')).toBe(true));
     gates.get('n1')?.();
-    const first = (await within(side).findByText(formatNumber(1))).closest('.card') as HTMLElement;
-    expect(first).not.toHaveClass('notifications-holding');
+    await waitFor(() => expect(drawer().querySelectorAll('.nt-timeline li')).toHaveLength(1));
+    expect(drawer().querySelector('.nt-timeline li')).toHaveTextContent(formatNumber(1));
 
-    // Another notification: the previous card is kept for its height, hidden, under a
-    // loading line; it is never shown as the new selection's attempts.
+    // Another notification: loading is said, and the previous one's attempts are never shown
+    // as the new selection's.
     fireEvent.click(screen.getByRole('button', { name: 'event.panel.degraded' }));
-    expect(await within(side).findByRole('status')).toHaveTextContent(t('web.loading'));
-    expect(side.querySelector('.card')).toBe(first);
-    expect(first).toHaveClass('notifications-holding');
+    expect(await within(drawer()).findByRole('status')).toHaveTextContent(t('web.loading'));
+    expect(drawer().querySelector('.nt-timeline')).toBeNull();
     await waitFor(() => expect(gates.has('n2')).toBe(true));
     gates.get('n2')?.();
-    await waitFor(() => expect(within(side).queryByRole('status')).toBeNull());
-    const second = within(side).getByText(formatNumber(2)).closest('.card') as HTMLElement;
-    expect(second).not.toHaveClass('notifications-holding');
-    expect(within(side).queryByText(formatNumber(1))).toBeNull();
+    await waitFor(() =>
+      expect(drawer().querySelector('.nt-timeline li')).toHaveTextContent(formatNumber(2)),
+    );
   });
 
   /**
@@ -1124,7 +1118,7 @@ describe('the notifications page', () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     renderPage(<NotificationsPage mayTest denied={false} />);
     await screen.findByText('event.panel.unreachable');
-    expect(screen.getByRole('button', { name: t('web.page_older') })).toBeEnabled();
+    expect(screen.getByRole('button', { name: t('web.page_next') })).toBeEnabled();
 
     route.status = 403;
     route.body = {
@@ -1140,7 +1134,7 @@ describe('the notifications page', () => {
     await waitFor(() => {
       expect(screen.queryByRole('table')).toBeNull();
     });
-    expect(screen.queryByRole('button', { name: t('web.page_older') })).toBeNull();
+    expect(screen.queryByRole('button', { name: t('web.page_next') })).toBeNull();
     vi.useRealTimers();
   });
 
@@ -1198,7 +1192,7 @@ describe('the notifications page', () => {
     rerender(<NotificationsPage mayTest denied />);
 
     expect(screen.queryByText('نمایش')).toBeNull();
-    expect(screen.queryByRole('button', { name: t('web.page_older') })).toBeNull();
+    expect(screen.queryByRole('button', { name: t('web.page_next') })).toBeNull();
   });
 
   it('draws no notification pager before the first page has arrived', () => {
@@ -1230,7 +1224,7 @@ describe('the notifications page', () => {
 
     // Nothing to show, but the pager is how you get off this page.
     expect(screen.getByText('نمایش')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: t('web.page_newer') })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: t('web.page_previous') })).toBeInTheDocument();
   });
 
   it('takes the notification pager down with the rows it was describing', async () => {
@@ -1239,8 +1233,8 @@ describe('the notifications page', () => {
     await screen.findByText(t('web.no_permission'));
 
     // Denied: there are no rows, so there is nothing to page through.
-    expect(screen.queryByRole('button', { name: t('web.page_older') })).toBeNull();
-    expect(screen.queryByRole('button', { name: t('web.page_newer') })).toBeNull();
+    expect(screen.queryByRole('button', { name: t('web.page_next') })).toBeNull();
+    expect(screen.queryByRole('button', { name: t('web.page_previous') })).toBeNull();
     expect(screen.queryByText('نمایش')).toBeNull();
   });
 
@@ -1268,14 +1262,14 @@ describe('the notifications page', () => {
     const { rerender } = renderPage(<NotificationsPage mayTest denied={false} />);
     await screen.findByText('event.panel.unreachable');
     fireEvent.click(screen.getByRole('button', { name: 'event.panel.unreachable' }));
-    await screen.findByRole('heading', { name: 'تلاش‌ها' });
+    await screen.findByRole('dialog', { name: t('web.notification_attempts_open') });
 
     // The permission is revoked between two session refreshes. The list
     // says so; the detail must not keep showing what that permission fetched.
     rerender(<NotificationsPage mayTest denied />);
 
     expect(screen.getByText(t('web.no_permission'))).toBeInTheDocument();
-    expect(screen.queryByRole('heading', { name: 'تلاش‌ها' })).toBeNull();
+    expect(screen.queryByRole('dialog', { name: t('web.notification_attempts_open') })).toBeNull();
   });
 
   it('drops a stale attempts list on a final refusal, and offers no retry', async () => {
@@ -1306,7 +1300,7 @@ describe('the notifications page', () => {
     // key IS the button that selects it.
     fireEvent.click(screen.getByRole('button', { name: 'event.panel.unreachable' }));
     // The CARD heading, not the table column of the same name.
-    await screen.findByRole('heading', { name: 'تلاش‌ها' });
+    await screen.findByRole('dialog', { name: t('web.notification_attempts_open') });
 
     // The permission is revoked. This is an ANSWER, not a blip.
     detail.status = 403;
@@ -1323,7 +1317,11 @@ describe('the notifications page', () => {
     await vi.advanceTimersByTimeAsync(5_000);
 
     await waitFor(() => {
-      expect(screen.queryByRole('heading', { name: 'تلاش‌ها' })).toBeNull();
+      expect(
+        screen
+          .getByRole('dialog', { name: t('web.notification_attempts_open') })
+          .querySelector('.nt-timeline'),
+      ).toBeNull();
     });
     expect(screen.queryByRole('button', { name: 'تلاش دوباره' })).toBeNull();
     /*
@@ -1434,7 +1432,7 @@ describe('the notifications page', () => {
   it('offers no test send to an actor without settings.edit', async () => {
     stubApi([{ url: '/notifications', body: { notifications: [], nextCursor: null } }]);
     const { container } = renderPage(<NotificationsPage mayTest={false} denied={false} />);
-    await screen.findAllByText('اعلان‌ها');
+    await screen.findByText(t('web.empty'));
 
     expect(screen.queryByRole('button', { name: /آزمایشی/ })).toBeNull();
     expect(container.textContent).toBeTruthy();
@@ -1455,7 +1453,7 @@ describe('the notification pager', () => {
     renderPage(<NotificationsPage mayTest denied={false} />);
     await screen.findByText('event.panel.unreachable');
 
-    expect(screen.getByRole('button', { name: t('web.page_older') })).toBeDisabled();
+    expect(screen.getByRole('button', { name: t('web.page_next') })).toBeDisabled();
   });
 
   it('pages with the cursor the server returned, not one it guessed', async () => {
@@ -1471,7 +1469,7 @@ describe('the notification pager', () => {
     renderPage(<NotificationsPage mayTest denied={false} />);
     await screen.findByText('event.panel.unreachable');
 
-    fireEvent.click(screen.getByRole('button', { name: t('web.page_older') }));
+    fireEvent.click(screen.getByRole('button', { name: t('web.page_next') }));
     await waitFor(() => {
       const paged = api.calls.find((call) => call.url.includes('beforeId'));
       expect(paged?.url).toContain('beforeId=n1');

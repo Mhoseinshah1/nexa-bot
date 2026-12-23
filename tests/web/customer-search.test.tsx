@@ -159,7 +159,7 @@ describe('customer search applies itself (issue 13)', () => {
     await waitFor(() =>
       expect(new URLSearchParams(window.location.search).get('q')).toBe('5551234567'),
     );
-    fireEvent.click(screen.getByRole('button', { name: t('web.users_search_clear') }));
+    fireEvent.click(screen.getByRole('button', { name: t('web.search_clear') }));
     await waitFor(() => expect(window.location.search).toBe(''));
 
     await advance(PAST);
@@ -282,7 +282,7 @@ describe('customer search applies itself (issue 13)', () => {
 });
 
 describe('the activity columns (issue 12)', () => {
-  it('names first and last ACTIVITY, and says which events move them', async () => {
+  it('names first and last ACTIVITY, never «contact»', async () => {
     stubApi(list([customer()]));
     renderPage(<LiveUsers />);
     await screen.findByText('5551234567');
@@ -294,9 +294,5 @@ describe('the activity columns (issue 12)', () => {
     expect(t('web.user_last_seen')).toBe('آخرین فعالیت');
     // "Contact" read as a call or a support request; it is gone from the list.
     expect(headers.join(' ')).not.toContain('تماس');
-    expect(screen.getByText(t('web.users_activity_note'))).toBeVisible();
-    // An imported customer: BOTH columns are the import time until they first use the bot.
-    expect(t('web.users_activity_note')).toContain('«اولین فعالیت» و، تا نخستین پیام او');
-    expect(t('web.users_activity_note')).toContain('«آخرین فعالیت» هم زمان انتقال است');
   });
 });

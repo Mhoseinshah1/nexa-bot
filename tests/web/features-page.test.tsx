@@ -71,14 +71,24 @@ describe('the feature registry on the Features page', () => {
 });
 
 describe('the Features page', () => {
-  it('is ONE list under «همهٔ قابلیت‌ها»: ten whole rows, the rest behind «نمایش بقیهٔ قابلیت‌ها (N)»', async () => {
+  it('is ONE searchable list: ten whole rows, the rest behind «نمایش بقیهٔ قابلیت‌ها (N)»', async () => {
     stubApi([{ url: '/features', body: { flags: all(), total: 42 } }]);
     renderPage(<FeaturesPage mayEdit denied={false} />);
-    await screen.findByRole('heading', { name: t('web.features_list_title') });
-    // Demo parity: no category tabs, no on/off chips, no search.
+    const search = await screen.findByLabelText(t('web.features_search'));
     expect(screen.queryByRole('tablist')).toBeNull();
-    expect(screen.queryByRole('searchbox')).toBeNull();
-    expect(screen.queryByRole('button', { name: /^(همه|روشن|خاموش)/u })).toBeNull();
+    // V5: a search and an on/off choice over the whole list, which the server sends at once.
+    const states = within(
+      screen.getByRole('group', { name: t('web.features_state_filter') }),
+    ).getAllByRole('button');
+    expect(states.map((one) => one.getAttribute('aria-pressed'))).toEqual([
+      'true',
+      'false',
+      'false',
+    ]);
+    fireEvent.change(search, { target: { value: 'zz-no-such-feature' } });
+    expect(document.querySelectorAll('.feature-row')).toHaveLength(0);
+    expect(screen.getByText(t('web.features_none_found'))).toBeInTheDocument();
+    fireEvent.change(search, { target: { value: '' } });
     expect(document.querySelectorAll('.feature-row')).toHaveLength(FEATURES_FIRST_SHOWN);
     const rest = FEATURE_FLAGS.length - FEATURES_FIRST_SHOWN;
     const more = screen.getByRole('button', {

@@ -12,6 +12,7 @@ import { navigate } from '../../apps/web/src/router';
 import { t } from '../../apps/web/src/i18n/web.fa';
 import { formatNumber } from '../../apps/web/src/format';
 import { NEXA_ARCHIVE_BYTES, renderPage, setting, stubApi } from './harness';
+import { findAction, getAction } from './ui-helpers';
 
 /**
  * The Codex review of PR #128 (WEB-OPS-B), one regression per finding. Each test here
@@ -558,10 +559,10 @@ describe('the recovery step strip after a verification fails', () => {
       },
     });
     // The file's first bytes are read before the upload is offered (NEXA or Mirza).
-    const send = screen.getByRole('button', { name: 'بارگذاری' });
+    const send = getAction('بارگذاری');
     await waitFor(() => expect(send).toBeEnabled());
     fireEvent.click(send);
-    fireEvent.click(await screen.findByRole('button', { name: t('web.recovery_verify') }));
+    fireEvent.click(await findAction(t('web.recovery_verify')));
     // W5: the state reads in Persian, the raw value in its tooltip.
     await screen.findAllByTitle('FAILED');
 

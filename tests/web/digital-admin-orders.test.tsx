@@ -52,7 +52,7 @@ describe('virtual services overview', () => {
       screen.getByRole('navigation', { name: t('web.navgroup_virtual_services') }),
     );
     expect(cards.getAllByRole('link')).toHaveLength(1);
-    expect(screen.queryByText(t('web.digital_overview_recent_orders'))).not.toBeInTheDocument();
+    expect(screen.queryByText(t('web.c360ws_latest_orders'))).not.toBeInTheDocument();
     expect(api.calls).toEqual([]);
   });
 });

@@ -5,6 +5,7 @@ import { TrialsPage } from '../../apps/web/src/pages/trials';
 import { customer, renderPage, stubApi } from './harness';
 import { openC360Tab } from './c360-helpers';
 import { t } from '../../apps/web/src/i18n/web.fa';
+import { queryAction } from './ui-helpers';
 
 /**
  * WP6-B on the Web Admin: the customer's trial card and the Trials page.
@@ -97,7 +98,7 @@ describe("the customer's trial card", () => {
     await openC360Tab('controls');
     expect(await screen.findByText('ندارد (از سقف پیش‌فرض پیروی می‌کند)')).toBeInTheDocument();
     expect(screen.getByText(/users\.trial\.edit/)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'ثبت سقف اختصاصی' })).toBeNull();
+    expect(queryAction('ثبت سقف اختصاصی')).toBeNull();
     // No panel has its trial on (F5: the one switch), and the card says the numbers cannot
     // be used yet.
     expect(screen.getByText(/روی هیچ پنلی روشن نیست/)).toBeInTheDocument();
@@ -175,7 +176,7 @@ describe('the global trial reset', () => {
     renderPage(<TrialsPage mayViewOverrides mayReset={false} mayViewHistory={false} />);
     expect(await screen.findByText(/settings\.destructive/)).toBeInTheDocument();
     expect(screen.getByText(/settings\.view/)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'پیش‌نمایش' })).toBeNull();
+    expect(queryAction('پیش‌نمایش')).toBeNull();
   });
 });
 

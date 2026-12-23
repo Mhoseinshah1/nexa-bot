@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { SettingsPage } from '../../apps/web/src/pages/settings';
 import { AlertsPage } from '../../apps/web/src/pages/alerts';
 import { SystemPage } from '../../apps/web/src/pages/system';
@@ -11,6 +11,9 @@ import { t } from '../../apps/web/src/i18n/web.fa';
 import { operationalEventLabelFa } from '@nexa/i18n';
 
 const settings = (rows: unknown[]) => [{ url: '/settings', body: { settings: rows } }];
+
+/** The operator comes back to the window: every query on screen is read again. */
+const reread = () => act(() => void window.dispatchEvent(new Event('visibilitychange')));
 
 describe('the settings screen', () => {
   /**
@@ -403,7 +406,7 @@ describe('management alerts', () => {
     ]);
     renderPage(<AlertsPage denied={false} />);
     await screen.findByText('Roles changed.');
-    fireEvent.click(screen.getByRole('button', { name: t('web.page_older') }));
+    fireEvent.click(screen.getByRole('button', { name: t('web.page_next') }));
     await waitFor(() => {
       expect(api.calls.filter((call) => call.url.includes('before=')).length).toBeGreaterThan(0);
     });
@@ -423,10 +426,8 @@ describe('management alerts', () => {
     const api = stubApi([route]);
     renderPage(<AlertsPage denied={false} />);
     await screen.findByText('Roles changed.');
-    const refresh = screen.getByRole('button', { name: 'تازه‌سازی' });
-    expect(refresh).toBeInTheDocument();
 
-    // The permission is revoked. Pressing Refresh is what delivers the answer.
+    // The permission is revoked. Coming back to the window is what delivers the answer.
     route.status = 403;
     route.body = {
       error: {
@@ -436,10 +437,10 @@ describe('management alerts', () => {
         correlationId: 'test',
       },
     };
-    fireEvent.click(refresh);
+    reread();
 
     await waitFor(() => {
-      expect(screen.queryByRole('button', { name: 'تازه‌سازی' })).toBeNull();
+      expect(screen.queryByText('Roles changed.')).toBeNull();
     });
     /*
      * And nothing else on the page can fire it either — PRESSED, not asserted
@@ -521,7 +522,7 @@ describe('management alerts', () => {
     expect(screen.queryByRole('button', { name: 'تازه‌سازی' })).toBeNull();
     expect(screen.queryByRole('combobox')).toBeNull();
     expect(screen.queryByRole('button', { name: 'حل‌نشده' })).toBeNull();
-    expect(screen.queryByRole('button', { name: t('web.page_older') })).toBeNull();
+    expect(screen.queryByRole('button', { name: t('web.page_next') })).toBeNull();
     // Nothing on the page can have asked the server anything.
     expect(api.calls).toHaveLength(0);
   });
@@ -551,7 +552,7 @@ describe('management alerts', () => {
         correlationId: 'test',
       },
     };
-    fireEvent.click(screen.getByRole('button', { name: 'تازه‌سازی' }));
+    reread();
 
     await waitFor(() => {
       expect(screen.queryByRole('combobox')).toBeNull();
@@ -659,8 +660,8 @@ describe('management alerts', () => {
     renderPage(<AlertsPage denied={false} />);
     await screen.findByText(t('web.no_permission'));
 
-    expect(screen.queryByRole('button', { name: t('web.page_older') })).toBeNull();
-    expect(screen.queryByRole('button', { name: t('web.page_newer') })).toBeNull();
+    expect(screen.queryByRole('button', { name: t('web.page_next') })).toBeNull();
+    expect(screen.queryByRole('button', { name: t('web.page_previous') })).toBeNull();
     expect(screen.queryByText('نمایش')).toBeNull();
   });
 
@@ -681,7 +682,7 @@ describe('management alerts', () => {
     rerender(<AlertsPage denied />);
 
     expect(screen.queryByText('نمایش')).toBeNull();
-    expect(screen.queryByRole('button', { name: t('web.page_older') })).toBeNull();
+    expect(screen.queryByRole('button', { name: t('web.page_next') })).toBeNull();
   });
 
   it('draws no pager before the first page of alerts has arrived', () => {
@@ -699,7 +700,7 @@ describe('management alerts', () => {
     // The page defaults to HISTORY, so this is the filtered emptiness.
     await screen.findByText(t('web.alerts_empty_filter'));
     expect(screen.getByText('نمایش')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: t('web.page_newer') })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: t('web.page_previous') })).toBeInTheDocument();
   });
 
   it('asks the server for the management scope', async () => {
@@ -740,7 +741,7 @@ describe('management alerts', () => {
     renderPage(<AlertsPage denied={false} />);
     await screen.findByText('first page');
 
-    fireEvent.click(screen.getByRole('button', { name: t('web.page_older') }));
+    fireEvent.click(screen.getByRole('button', { name: t('web.page_next') }));
     await waitFor(() => {
       expect(api.calls.some((call) => call.url.includes('beforeId='))).toBe(true);
     });
@@ -772,7 +773,7 @@ describe('management alerts', () => {
     renderPage(<AlertsPage denied={false} />);
     await screen.findAllByText('Roles changed.');
 
-    fireEvent.click(screen.getByRole('button', { name: t('web.page_older') }));
+    fireEvent.click(screen.getByRole('button', { name: t('web.page_next') }));
     await waitFor(() => {
       const paged = api.calls.find((call) => call.url.includes('beforeId'));
       expect(paged?.url).toContain('beforeId=e9');
@@ -804,7 +805,7 @@ describe('management alerts', () => {
     await screen.findAllByText('Roles changed.');
 
     // A page-length comparison would have enabled this: 10 rows, limit 10.
-    expect(screen.getByRole('button', { name: t('web.page_older') })).toBeDisabled();
+    expect(screen.getByRole('button', { name: t('web.page_next') })).toBeDisabled();
     // And it asked for a bounded page, which is what makes the case reachable.
     expect(api.calls[0]?.url).toContain('limit=10');
   });
@@ -814,7 +815,7 @@ describe('management alerts', () => {
     renderPage(<AlertsPage denied={false} />);
     await screen.findByText('Roles changed.');
 
-    expect(screen.getByRole('button', { name: t('web.page_older') })).toBeDisabled();
+    expect(screen.getByRole('button', { name: t('web.page_next') })).toBeDisabled();
     expect(api.calls[0]?.url).toContain('limit=10');
   });
 
@@ -852,7 +853,7 @@ describe('management alerts', () => {
     // Read off the ROWS, because "باز" is also the open-filter pill's label.
     const rows = Array.from(container.querySelectorAll('tbody tr'));
     expect(rows).toHaveLength(2);
-    const stateOf = (row: Element) => (row.querySelectorAll('td')[6]?.textContent ?? '').trim();
+    const stateOf = (row: Element) => (row.querySelectorAll('td')[5]?.textContent ?? '').trim();
 
     // The one-shot row: a neutral statement of record.
     expect(stateOf(rows[0] as Element)).toBe('ثبت‌شده');
@@ -897,7 +898,7 @@ describe('management alerts', () => {
     await screen.findByText('A recovery.');
 
     const rows = Array.from(container.querySelectorAll('tbody tr'));
-    const stateOf = (row: Element) => (row.querySelectorAll('td')[6]?.textContent ?? '').trim();
+    const stateOf = (row: Element) => (row.querySelectorAll('td')[5]?.textContent ?? '').trim();
     // The recovery: over, not outstanding.
     expect(stateOf(rows[0] as Element)).toBe('برطرف شد');
     // The failure beside it, with the identical null `resolvedAt`, still open —
@@ -924,7 +925,7 @@ describe('management alerts', () => {
     const { container } = renderPage(<AlertsPage denied={false} />);
     await screen.findByText('A closed condition.');
     const cells = container.querySelectorAll('tbody tr td');
-    expect((cells[6]?.textContent ?? '').trim()).toBe('برطرف شد');
+    expect((cells[5]?.textContent ?? '').trim()).toBe('برطرف شد');
   });
 
   it('says plainly that it is not the operational history', async () => {
@@ -1068,7 +1069,7 @@ describe('management alerts', () => {
 
     // Page two, and by then the condition has been resolved elsewhere.
     stubApi([{ url: '/ops-log', body: { events: [], nextCursor: null } }]);
-    fireEvent.click(screen.getByRole('button', { name: t('web.page_older') }));
+    fireEvent.click(screen.getByRole('button', { name: t('web.page_next') }));
 
     expect(await screen.findByText(t('web.alerts_empty_filter'))).toBeInTheDocument();
     expect(screen.queryByText('هشدار بازی وجود ندارد.')).toBeNull();

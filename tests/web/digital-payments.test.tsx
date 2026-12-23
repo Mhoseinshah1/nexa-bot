@@ -75,6 +75,7 @@ describe('digital payment admin', () => {
       t('web.digital_payment_provider'),
       t('web.digital_payment_channel'),
       t('web.payment_gateway_state'),
+      t('web.digital_payment_late_policy'),
       t('web.digital_payment_settings'),
     ]);
     expect(within(table).getByText(t('web.payment_gateway_active_public'))).toBeVisible();
@@ -230,15 +231,27 @@ describe('digital payment admin', () => {
     ]);
     renderPage(
       <>
-        <DigitalPaymentRecordsPage denied={false} />
-        <DigitalReceiptRecordsPage denied={false} />
+        <DigitalPaymentRecordsPage denied={false} mayViewOrders mayViewReceipts={false} />
+        <DigitalReceiptRecordsPage denied={false} mayViewPayments={false} />
       </>,
     );
     const payments = await screen.findByRole('table', { name: t('web.digital_payments') });
     const receipts = await screen.findByRole('table', { name: t('web.digital_receipts') });
     expect(
       within(payments).getAllByRole('button', { name: t('web.copy_internal_id') }),
+    ).toHaveLength(1);
+    // The order's id is with the payment's details, beside the way to the order.
+    fireEvent.click(
+      within(payments).getByRole('button', { name: t('web.digital_payment_record_details') }),
+    );
+    const details = screen.getByRole('dialog', { name: t('web.digital_payment_record_details') });
+    expect(
+      within(details).getAllByRole('button', { name: t('web.copy_internal_id') }),
     ).toHaveLength(2);
+    expect(
+      within(details).getByRole('link', { name: t('web.digital_payment_open_order') }),
+    ).toHaveAttribute('href', `/virtual-services/orders/${orderId}`);
+    fireEvent.click(within(details).getByRole('button', { name: t('web.close') }));
     expect(
       within(receipts).getAllByRole('button', { name: t('web.copy_internal_id') }),
     ).toHaveLength(2);
@@ -281,8 +294,8 @@ describe('digital payment admin', () => {
     renderPage(
       <>
         <DigitalPaymentSettingsPage denied mayEdit={false} />
-        <DigitalPaymentRecordsPage denied />
-        <DigitalReceiptRecordsPage denied />
+        <DigitalPaymentRecordsPage denied mayViewOrders={false} mayViewReceipts={false} />
+        <DigitalReceiptRecordsPage denied mayViewPayments={false} />
       </>,
     );
     expect(screen.getAllByText(t('web.no_permission'))).toHaveLength(3);

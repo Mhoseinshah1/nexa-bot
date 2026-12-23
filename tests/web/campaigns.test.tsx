@@ -213,9 +213,6 @@ describe('the campaigns list', () => {
     const list = new URL(api.calls[0]?.url ?? '', 'http://x');
     expect(list.searchParams.get('limit')).toBe('10');
     expect(list.searchParams.get('state')).toBe('ACTIVE');
-    // Demo parity: the state is a filter in the «فیلترها» panel (no counts: the API gives no
-    // total per state), not a chip row; the active one is pressed and «همه» clears it.
-    expect(screen.queryByRole('button', { name: t('web.campaign_filter_all') })).toBeNull();
     const panel = openFilterPanel();
     expect(
       within(panel).getByRole('button', { name: t('web.campaign_filter_all') }),

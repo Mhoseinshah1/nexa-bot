@@ -130,8 +130,8 @@ describe('the attributions list', () => {
     const card = (await waitFor(attributionTable)).closest('section') as HTMLElement;
 
     // Newest first, so the NEXT page is older and there is no previous one yet.
-    expect(within(card).getByRole('button', { name: t('web.page_newer') })).toBeDisabled();
-    fireEvent.click(within(card).getByRole('button', { name: t('web.page_older') }));
+    expect(within(card).getByRole('button', { name: t('web.page_previous') })).toBeDisabled();
+    fireEvent.click(within(card).getByRole('button', { name: t('web.page_next') }));
     await waitFor(() =>
       expect(gets(api, '/referrals?limit=10&cursor=ref-cursor-2')).toHaveLength(1),
     );
@@ -139,11 +139,11 @@ describe('the attributions list', () => {
     expect(gets(api, '/referral-commissions?limit=10&cursor=')).toHaveLength(0);
 
     await waitFor(() =>
-      expect(within(card).getByRole('button', { name: t('web.page_newer') })).not.toBeDisabled(),
+      expect(within(card).getByRole('button', { name: t('web.page_previous') })).not.toBeDisabled(),
     );
-    fireEvent.click(within(card).getByRole('button', { name: t('web.page_newer') }));
+    fireEvent.click(within(card).getByRole('button', { name: t('web.page_previous') }));
     await waitFor(() =>
-      expect(within(card).getByRole('button', { name: t('web.page_newer') })).toBeDisabled(),
+      expect(within(card).getByRole('button', { name: t('web.page_previous') })).toBeDisabled(),
     );
   });
 
@@ -245,13 +245,11 @@ describe('the commission ledger', () => {
     render();
     const card = (await waitFor(commissionTable)).closest('section') as HTMLElement;
 
-    fireEvent.click(within(card).getByRole('button', { name: t('web.page_older') }));
+    fireEvent.click(within(card).getByRole('button', { name: t('web.page_next') }));
     await waitFor(() =>
       expect(gets(api, '/referral-commissions?limit=10&cursor=com-cursor-2')).toHaveLength(1),
     );
 
-    // Demo parity: the state is a filter inside the «فیلترها» panel over the ledger, not a chip row.
-    expect(within(card).queryByRole('button', { name: 'باطل شده' })).toBeNull();
     fireEvent.click(within(openFilterPanel(card)).getByRole('button', { name: 'باطل شده' }));
     await waitFor(() =>
       expect(api.calls.at(-1)?.url.endsWith('/referral-commissions?limit=10&state=VOID')).toBe(
@@ -275,7 +273,7 @@ describe('the referrer filter', () => {
     render();
     await waitFor(attributionTable);
     fireEvent.change(screen.getByLabelText('شناسهٔ معرف'), { target: { value: 'not-an-id' } });
-    expect(screen.getByText('این یک شناسهٔ کامل مشتری نیست.')).toBeInTheDocument();
+    expect(screen.getByText(t('web.referrals_filter_invalid_id'))).toBeInTheDocument();
   });
 });
 

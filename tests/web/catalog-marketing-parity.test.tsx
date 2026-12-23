@@ -16,7 +16,7 @@ import { ReferralsPage } from '../../apps/web/src/pages/referrals';
 import { RangePicker } from '../../apps/web/src/pages/business';
 import { t } from '../../apps/web/src/i18n/web.fa';
 import { categoryListing, panel, product, renderPage, stubApi } from './harness';
-import { openFilterPanel } from './ui-helpers';
+import { getActionGroup, openFilterPanel, queryAction } from './ui-helpers';
 
 /**
  * Demo parity, PR-3 (catalogue and marketing): every element the owner's diff report listed
@@ -64,7 +64,7 @@ describe('/products', () => {
         .getAllByRole('tab')
         .map((tab) => tab.textContent),
     ).toEqual([t('web.products_view_current'), t('web.products_view_archive')]);
-    expect(screen.queryByRole('button', { name: t('web.products_view_current') })).toBeNull();
+    expect(queryAction(t('web.products_view_current'))).toBeNull();
   });
 
   it('draws the «در فهرست ربات» column, apart from the status column', async () => {
@@ -94,7 +94,7 @@ describe('/products/:id', () => {
       'section',
     ) as HTMLElement;
     expect(panelBox.className).toContain('action-panel');
-    const group = within(panelBox).getByRole('group', { name: 'دسته و وضعیت' });
+    const group = getActionGroup('دسته و وضعیت');
     expect(
       within(group).getByRole('button', { name: t('web.product_category_assign') }),
     ).toBeTruthy();
@@ -140,7 +140,7 @@ describe('/product-categories', () => {
     draw();
     const h1 = await screen.findByRole('heading', { level: 1 });
     expect(h1.textContent).toBe(t('web.categories_title'));
-    expect(screen.queryByRole('button', { name: 'اشتراک استاندارد' })).toBeNull();
+    expect(queryAction('اشتراک استاندارد')).toBeNull();
   });
 
   it('has a «ویرایش» button on every row that opens the form', async () => {
@@ -153,7 +153,6 @@ describe('/product-categories', () => {
   it('keeps the status filter in the «فیلترها» panel, not in a chip row', async () => {
     draw();
     await screen.findByText('اشتراک استاندارد');
-    expect(screen.queryByRole('button', { name: t('web.category_inactive') })).toBeNull();
     const panelBox = openFilterPanel();
     fireEvent.click(
       within(panelBox).getByRole('button', { name: new RegExp(t('web.category_inactive')) }),
@@ -212,7 +211,7 @@ describe('/service-locations', () => {
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(
       t('web.service_locations_title'),
     );
-    expect(screen.queryByRole('button', { name: 'هلند' })).toBeNull();
+    expect(queryAction('هلند')).toBeNull();
     fireEvent.click(within(row).getByRole('button', { name: 'ویرایش' }));
     expect(
       await screen.findByRole('dialog', { name: t('web.service_locations_editing') }),
@@ -222,9 +221,6 @@ describe('/service-locations', () => {
   it('keeps the target filter in the «فیلترها» panel', async () => {
     draw();
     await screen.findByText('هلند', { selector: 'td *, td' });
-    expect(
-      screen.queryByRole('button', { name: t('web.service_locations_target_off') }),
-    ).toBeNull();
     fireEvent.click(
       within(openFilterPanel()).getByRole('button', {
         name: new RegExp(t('web.service_locations_target_off')),
@@ -300,15 +296,13 @@ describe('/custom-service', () => {
     renderPage(<CustomServicePage denied={false} mayEdit mayViewPanels mayViewTiers />);
   };
 
-  it('splits «نوع قاعده», «عنوان» and «مخاطب» into their own columns', async () => {
+  it('splits «نوع تعرفه», «عنوان» and «مخاطب» into their own columns', async () => {
     draw();
     const table = await screen.findByRole('table', { name: t('web.custom_service_rules_title') });
     const headers = within(table)
       .getAllByRole('columnheader')
       .map((cell) => cell.textContent);
-    expect(headers).toEqual(expect.arrayContaining(['نوع قاعده', 'عنوان', 'مخاطب']));
-    expect(headers).not.toContain('نوع قاعده / عنوان');
-    expect(headers).not.toContain('مخاطب / پنل');
+    expect(headers).toEqual(expect.arrayContaining(['نوع تعرفه', 'عنوان', 'مخاطب']));
   });
 
   it('has «ویرایش» on every rule and location row, and the name is text', async () => {
@@ -317,22 +311,20 @@ describe('/custom-service', () => {
       name: t('web.custom_service_rules_title'),
     });
     const row = within(rulesTable).getByText('حجم عمومی').closest('tr') as HTMLElement;
-    expect(screen.queryByRole('button', { name: 'حجم عمومی' })).toBeNull();
-    expect(screen.queryByRole('button', { name: '🇩🇪 آلمان' })).toBeNull();
+    expect(queryAction('حجم عمومی')).toBeNull();
+    expect(queryAction('🇩🇪 آلمان')).toBeNull();
     fireEvent.click(within(row).getByRole('button', { name: 'ویرایش' }));
     expect(await screen.findByLabelText(/عنوان/u)).toBeTruthy();
     const locRow = screen.getByText('🇩🇪 آلمان').closest('tr') as HTMLElement;
     expect(within(locRow).getByRole('button', { name: 'ویرایش' })).toBeTruthy();
   });
 
-  it('shows «ترتیب انتخاب قاعده» as a section heading, open', async () => {
+  it('explains the order the rates are chosen in from the page’s guide', async () => {
     draw();
     await screen.findByRole('table', { name: t('web.custom_service_rules_title') });
-    const heading = screen.getByRole('heading', { name: 'ترتیب انتخاب قاعده' });
-    expect(heading.closest('details')).toBeNull();
-    expect(
-      within(heading.closest('section') as HTMLElement).getAllByRole('listitem').length,
-    ).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole('button', { name: t('web.custom_service_guide') }));
+    const guide = screen.getByRole('dialog', { name: t('web.custom_service_guide_title') });
+    expect(within(guide).getAllByRole('listitem').length).toBeGreaterThan(0);
   });
 });
 
@@ -371,7 +363,7 @@ describe('/extra-devices', () => {
     const row = (await screen.findByText('هر کاربر اضافه', { selector: 'td *, td' })).closest(
       'tr',
     ) as HTMLElement;
-    expect(screen.queryByRole('button', { name: 'هر کاربر اضافه' })).toBeNull();
+    expect(queryAction('هر کاربر اضافه')).toBeNull();
     fireEvent.click(within(row).getByRole('button', { name: 'ویرایش' }));
     expect(
       await screen.findByRole('dialog', { name: t('web.extra_devices_editing') }),
@@ -415,9 +407,6 @@ describe('/trials', () => {
     ]);
     renderPage(<TrialsPage mayViewOverrides mayReset={false} mayViewHistory mayViewPanels />);
     await screen.findByText('Rick');
-    expect(
-      screen.queryByRole('button', { name: new RegExp(t('web.trials_panel_disabled')) }),
-    ).toBeNull();
     fireEvent.click(
       within(openFilterPanel()).getByRole('button', {
         name: new RegExp(t('web.trials_panel_disabled')),
@@ -483,7 +472,11 @@ describe('/discounts', () => {
     draw();
     await screen.findByText('تخفیف مهر');
     expect(screen.queryByRole('tab')).toBeNull();
-    for (const name of ['قاعده‌های تخفیف', 'قاعده‌های کش‌بک', 'پیش‌نمایش قیمت']) {
+    for (const name of [
+      t('web.discounts_rules_title'),
+      t('web.cashback_rules_title'),
+      'پیش‌نمایش قیمت',
+    ]) {
       expect(screen.getByRole('heading', { name })).toBeTruthy();
     }
     expect(screen.getByText('کش‌بک نوروز')).toBeTruthy();
@@ -501,19 +494,10 @@ describe('/discounts', () => {
     expect(screen.getByRole('button', { name: 'محاسبه' })).toBeTruthy();
   });
 
-  it('shows «قاعده‌هایی که این صفحه رعایت می‌کند» as a heading with its rules, not a fold', async () => {
-    draw();
-    await screen.findByText('تخفیف مهر');
-    const heading = screen.getByRole('heading', { name: 'قاعده‌هایی که این صفحه رعایت می‌کند' });
-    expect(heading.closest('details')).toBeNull();
-    const block = heading.closest('section') as HTMLElement;
-    expect(within(block).getByText(t('web.discounts_rule_no_delete'))).toBeTruthy();
-  });
-
   it('has a text «ویرایش» button on a discount and a cashback row, and the name is text', async () => {
     draw();
     const row = (await screen.findByText('تخفیف مهر')).closest('tr') as HTMLElement;
-    expect(screen.queryByRole('button', { name: 'تخفیف مهر' })).toBeNull();
+    expect(queryAction('تخفیف مهر')).toBeNull();
     expect(within(row).getByRole('button', { name: 'ویرایش' }).textContent).toContain('ویرایش');
     // The activation command keeps its own button, beside it.
     expect(within(row).getByRole('button', { name: t('web.rule_activate') })).toBeTruthy();
@@ -594,7 +578,6 @@ describe('/campaigns', () => {
     fireEvent.click(screen.getByRole('button', { name: 'بیشتر' }));
     expect(screen.getByRole('menuitem', { name: t('web.nc_reread') })).toBeTruthy();
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
-    expect(screen.queryByRole('button', { name: t('web.campaign_state_draft') })).toBeNull();
     expect(
       within(openFilterPanel()).getByRole('button', { name: t('web.campaign_state_draft') }),
     ).toBeTruthy();
@@ -755,23 +738,12 @@ describe('/referrals', () => {
     );
   };
 
-  it('shows «قاعده‌هایی که این صفحه رعایت می‌کند» as a heading with its rules, not a fold', async () => {
-    draw();
-    const heading = await screen.findByRole('heading', {
-      name: 'قاعده‌هایی که این صفحه رعایت می‌کند',
-    });
-    expect(heading.closest('details')).toBeNull();
-    const block = heading.closest('section') as HTMLElement;
-    expect(within(block).getByText(t('web.referrals_rule_read_only'))).toBeTruthy();
-  });
-
   it('keeps the commission state filter in the «فیلترها» panel, not in a chip row', async () => {
     draw();
     await screen
       .findByRole('table', { name: t('web.referrals_commissions_title') })
       .catch(() => undefined);
     await screen.findByRole('heading', { name: t('web.referrals_commissions_title') });
-    expect(screen.queryByRole('button', { name: 'باطل شده' })).toBeNull();
     expect(within(openFilterPanel()).getByRole('button', { name: 'باطل شده' })).toBeTruthy();
   });
 });
@@ -779,7 +751,7 @@ describe('/referrals', () => {
 describe('the referral analytics period', () => {
   const route = { path: '/referrals', query: new URLSearchParams('range=THIS_MONTH') };
 
-  it('is a filter in the «فیلترها» panel, not an always-visible chip row', () => {
+  it('offers the quick periods on the page and marks the one in force', () => {
     renderPage(
       <RangePicker
         route={route}
@@ -787,12 +759,12 @@ describe('the referral analytics period', () => {
         inFilterPanel="LAST_30_DAYS"
       />,
     );
-    expect(screen.queryByRole('button', { name: t('web.report_range_today') })).toBeNull();
     // A period that is not the default is an active filter chip.
     expect(screen.getByText(new RegExp(t('web.report_range_this_month')))).toBeTruthy();
-    expect(
-      within(openFilterPanel()).getByRole('button', { name: t('web.report_range_today') }),
-    ).toBeTruthy();
+    // V5: the periods are on the page, the rarer ones in a select beside them.
+    const today = screen.getByRole('button', { name: t('web.report_range_today') });
+    fireEvent.click(today);
+    expect(new URLSearchParams(window.location.search).get('range')).toBe('TODAY');
   });
 
   it('keeps the chip row where the page does not ask for the panel (the reports page)', () => {

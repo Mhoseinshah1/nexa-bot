@@ -27,7 +27,7 @@ import {
   stubApi,
   type Api,
 } from './harness';
-import { openFilterPanel } from './ui-helpers';
+import { openFilterPanel, queryAction } from './ui-helpers';
 import { openC360Tab } from './c360-helpers';
 import { sourceFilterAbsent, rowHasBadge } from './source-helpers';
 import { confirmSensitiveReason, openResellerTab } from './reseller-helpers';
@@ -192,7 +192,7 @@ describe('permission gating', () => {
     expect(await screen.findByText('شما به این بخش دسترسی ندارید.')).toBeInTheDocument();
     expect(api.calls).toHaveLength(0);
     // No form either: the tier picker and the edit both need the read.
-    expect(screen.queryByRole('button', { name: 'ثبت نماینده' })).toBeNull();
+    expect(queryAction('ثبت نماینده')).toBeNull();
   });
 
   it('draws no register form and no edit button without resellers.edit, and names the key', async () => {
@@ -200,8 +200,8 @@ describe('permission gating', () => {
     renderList({ mayEdit: false });
     await screen.findByText('Reza Reseller');
     expect(screen.getByText(/resellers\.edit/u)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'ثبت نماینده' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'ویرایش' })).toBeNull();
+    expect(queryAction('ثبت نماینده')).toBeNull();
+    expect(queryAction('ویرایش')).toBeNull();
   });
 
   it('asks for no tier and draws no tier form without the keys', async () => {
@@ -217,7 +217,7 @@ describe('permission gating', () => {
     );
     expect(await screen.findByText('شما به این بخش دسترسی ندارید.')).toBeInTheDocument();
     expect(api.calls).toHaveLength(0);
-    expect(screen.queryByRole('button', { name: 'ساخت سطح' })).toBeNull();
+    expect(queryAction('ساخت سطح')).toBeNull();
   });
 
   it('links both pages on resellers.view alone, and routes them to the live pages', async () => {
@@ -287,8 +287,8 @@ describe('the reseller list', () => {
     // No display name: the Telegram id IS the link.
     const second = within(table).getByText('5559876543').closest('tr') as HTMLElement;
     expect(second.textContent).toContain('معلق');
-    expect(second.textContent).toContain('درصد اختصاصی کمتر از قیمت فهرست');
     expect(second.textContent).toContain('15');
+    expect(second.textContent).toContain('تخفیف');
     expect(second.textContent).not.toContain('1,000,000');
     expect(second.textContent).not.toContain('اختصاصی این نماینده');
   });
@@ -915,7 +915,7 @@ describe('the tiers page', () => {
       .getAllByRole('group')
       .find((node) => node.querySelector('legend')?.textContent?.startsWith(label)) as HTMLElement;
 
-  it('shows that a tier with no grants sells nothing, kind by kind', async () => {
+  it('shows that a tier with no grants sells nothing', async () => {
     stubApi([{ url: '/reseller-tiers', body: { tiers: [tier()] } }]);
     renderPage(
       <ResellerTiersPage
@@ -928,9 +928,8 @@ describe('the tiers page', () => {
     );
     const table = await screen.findByRole('table', { name: 'سطوح' });
     const row = within(table).getByText('Gold').closest('tr') as HTMLElement;
-    // Five kinds, each drawn as the refusal it is, and the consequence in words.
-    expect(within(row).getAllByText('هیچ')).toHaveLength(5);
-    expect(row.textContent).toContain('این سطح فعلاً اجازهٔ هیچ خریدی نمی‌دهد.');
+    // The consequence is on the row; the kinds are in the tier's grants.
+    expect(within(row).getByText(t('web.reseller_tier_no_grants'))).toBeInTheDocument();
     // A stored (legacy) limit is not drawn: reseller credit was removed.
     expect(row.textContent).not.toContain('500,000');
     expect(row.textContent).toContain('10');
@@ -1029,7 +1028,7 @@ describe('the tiers page', () => {
     await screen.findByText('Gold');
     fireEvent.click(screen.getByRole('button', { name: 'مجوزها' }));
     expect(await screen.findByText('مجوزهای سطح — Gold')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'ذخیرهٔ مجوزها' })).toBeNull();
+    expect(queryAction('ذخیرهٔ مجوزها')).toBeNull();
     expect(screen.queryAllByRole('radio')).toHaveLength(0);
     expect(screen.getAllByText(/resellers\.edit/u).length).toBeGreaterThan(0);
     expect(api.calls.every((call) => call.method === 'GET')).toBe(true);
@@ -1047,8 +1046,10 @@ describe('the tiers page', () => {
       />,
     );
     await screen.findByText('هنوز سطحی ساخته نشده است.');
-    fireEvent.change(screen.getByLabelText('نام سطح'), { target: { value: ' Bronze ' } });
-    fireEvent.click(screen.getByRole('button', { name: 'ساخت سطح' }));
+    fireEvent.click(screen.getAllByRole('button', { name: t('web.reseller_tier_add') })[0]!);
+    const form = within(screen.getByRole('dialog', { name: t('web.reseller_tier_add') }));
+    fireEvent.change(form.getByLabelText('نام سطح'), { target: { value: ' Bronze ' } });
+    fireEvent.click(form.getByRole('button', { name: t('web.reseller_tier_save_new') }));
     await waitFor(() => expect(posts(api, '/reseller-tiers')).toHaveLength(1));
     expect(posts(api, '/reseller-tiers')[0]?.body).toMatchObject({
       name: 'Bronze',
@@ -1413,11 +1414,10 @@ describe('the percentage field', () => {
 
 describe('unsaved edits on the tier form', () => {
   /*
-   * W2: a tier's edit opens in a drawer beside the create form, which keeps its draft —
-   * there is nothing to discard, so nothing is asked. Closing the edit drawer over unsaved
-   * changes asks first.
+   * V5: a new tier and an edit each open in a drawer of their own. Closing either over
+   * unsaved changes asks first.
    */
-  it('keeps a new tier draft while an edit opens in a drawer, and asks before closing a dirty edit', async () => {
+  it('asks before closing a dirty new tier or a dirty edit', async () => {
     stubApi([{ url: '/reseller-tiers', body: { tiers: [tier()] } }]);
     renderPage(
       <ResellerTiersPage
@@ -1434,14 +1434,10 @@ describe('unsaved edits on the tier form', () => {
         name: t('web.rule_edit'),
       });
     const name = (id: string) => document.getElementById(id) as HTMLInputElement | null;
-    fireEvent.change(name('tier-create-name')!, { target: { value: 'Platinum' } });
-
     fireEvent.click(edit());
-    expect(screen.queryByRole('alertdialog')).toBeNull();
     const drawer = await screen.findByRole('dialog');
     expect(drawer).toContainElement(name('tier-edit-name'));
     expect(name('tier-edit-name')?.value).toBe('Gold');
-    expect(name('tier-create-name')?.value).toBe('Platinum');
 
     fireEvent.change(name('tier-edit-name')!, { target: { value: 'Gold+' } });
     fireEvent.keyDown(document, { key: 'Escape' });
@@ -1453,6 +1449,11 @@ describe('unsaved edits on the tier form', () => {
     const again = screen.getByRole('alertdialog', { name: t('web.unsaved_title') });
     fireEvent.click(within(again).getByRole('button', { name: t('web.discard') }));
     await waitFor(() => expect(name('tier-edit-name')).toBeNull());
+
+    fireEvent.click(screen.getByRole('button', { name: t('web.reseller_tier_add') }));
+    fireEvent.change(name('tier-create-name')!, { target: { value: 'Platinum' } });
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.getByRole('alertdialog', { name: t('web.unsaved_title') })).toBeInTheDocument();
     expect(name('tier-create-name')?.value).toBe('Platinum');
   });
 });

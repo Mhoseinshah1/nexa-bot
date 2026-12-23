@@ -10,7 +10,7 @@ import {
 import { t } from '../../apps/web/src/i18n/web.fa';
 import { NAV, resolve } from '../../apps/web/src/app';
 import { renderPage, stubApi } from './harness';
-import { openFilterPanel } from './ui-helpers';
+import { openFilterPanel, pressRowAction } from './ui-helpers';
 
 /**
  * TB8 — the knowledge page, the learning-candidate queue and «پیشنهاد به‌عنوان دانش». Fixtures go
@@ -160,10 +160,9 @@ describe('the knowledge page', () => {
     return api;
   }
 
-  it('lists articles with source, state and the live revision, and says only approved reaches customers', async () => {
+  it('lists articles with source, state and the live revision', async () => {
     page();
     expect(await screen.findByText('چطور لینک را وارد کنم؟')).toBeInTheDocument();
-    expect(screen.getByText(t('web.sk_only_approved'))).toBeInTheDocument();
     expect(screen.getAllByText(t('web.sk_source_learned')).length).toBeGreaterThan(0);
     expect(screen.getAllByText(t('web.sk_state_draft')).length).toBeGreaterThan(0);
   });
@@ -307,16 +306,16 @@ describe('the knowledge page', () => {
   it('publish, disable and retire name the version; revisions are listed', async () => {
     const api = page();
     await screen.findByText('چطور لینک را وارد کنم؟');
-    fireEvent.click(screen.getByRole('button', { name: t('web.sk_publish') }));
+    pressRowAction(t('web.sk_more_actions'), t('web.sk_publish'));
     await waitFor(() => expect(calls(api, 'POST', '/publish')).toHaveLength(1));
     expect(calls(api, 'POST', '/publish')[0]!.body).toMatchObject({ expectedVersion: 1 });
-    fireEvent.click(screen.getByRole('button', { name: t('web.sk_disable') }));
+    pressRowAction(t('web.sk_more_actions'), t('web.sk_disable'));
     await waitFor(() => expect(calls(api, 'POST', '/enabled')).toHaveLength(1));
     expect(calls(api, 'POST', '/enabled')[0]!.body).toMatchObject({
       enabled: false,
       expectedVersion: 4,
     });
-    fireEvent.click(screen.getAllByRole('button', { name: t('web.sk_revisions') })[0]!);
+    pressRowAction(t('web.sk_more_actions'), t('web.sk_revisions'));
     const list = await screen.findByRole('list', { name: t('web.sk_revisions') });
     expect(within(list).getByText('دوم')).toBeInTheDocument();
     expect(within(list).getByText(t('web.sk_live_revision'))).toBeInTheDocument();
@@ -336,14 +335,14 @@ describe('the knowledge page', () => {
       refusal,
     ]);
     await screen.findByText('چطور لینک را وارد کنم؟');
-    fireEvent.click(screen.getByRole('button', { name: t('web.sk_disable') }));
+    pressRowAction(t('web.sk_more_actions'), t('web.sk_disable'));
     await screen.findByRole('alert');
     // The retry is in flight and has no answer yet: the failure it is retrying stays drawn.
     vi.stubGlobal(
       'fetch',
       vi.fn(() => new Promise<Response>(() => undefined)),
     );
-    fireEvent.click(screen.getByRole('button', { name: t('web.sk_disable') }));
+    pressRowAction(t('web.sk_more_actions'), t('web.sk_disable'));
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(screen.getByRole('alert')).toBeInTheDocument();
   });
@@ -610,16 +609,13 @@ describe('navigation', () => {
   });
 });
 
-describe('demo parity: the state is a filter of the panel', () => {
-  it('sends the chosen state to the server from a chip, and keeps the intro in a fold', async () => {
+describe('the state is a filter of the panel', () => {
+  it('sends the chosen state to the server', async () => {
     const api = stubApi([
       { url: '/support-knowledge/articles', method: 'GET', body: { articles: [article()] } },
     ]);
     renderPage(<SupportKnowledgePage denied={false} mayReview />);
     await screen.findByText('چطور لینک را وارد کنم؟');
-    expect(screen.getByText(t('web.sk_about_fold'))).toBeInTheDocument();
-    // Demo parity: no chip row; the state is a select in the «فیلترها» panel.
-    expect(screen.queryByRole('group', { name: t('web.sk_col_state') })).toBeNull();
     fireEvent.change(
       within(openFilterPanel()).getByRole('combobox', { name: t('web.sk_col_state') }),
       { target: { value: 'RETIRED' } },
@@ -636,7 +632,7 @@ it('shows an overdue article and requires confirmation of its exact current revi
   ]);
   renderPage(<SupportKnowledgePage denied={false} mayReview />);
   expect(await screen.findByText(t('web.sk_review_due'))).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: t('web.sk_confirm_review') }));
+  pressRowAction(t('web.sk_more_actions'), t('web.sk_confirm_review'));
   expect(calls(api, 'POST', '/review')).toHaveLength(0);
   const form = within(screen.getByRole('dialog'));
   expect(form.getByText(row.body)).toBeInTheDocument();

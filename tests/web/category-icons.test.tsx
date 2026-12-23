@@ -81,41 +81,59 @@ const page = (settingsEdit = true, settingsView = true) => (
     maySettingsEdit={settingsEdit}
   />
 );
-const row = (id: string) =>
-  document.querySelector(`#category-icons [data-category="${id}"]`) as HTMLElement | null;
-const inside = (id: string) => within(row(id) as HTMLElement);
-const before = (id: string) =>
-  inside(id).getByLabelText(/^آیکون پریمیوم قبل —/) as HTMLInputElement;
-const after = (id: string) => inside(id).getByLabelText(/^ایموجی بعد —/) as HTMLInputElement;
-const previewText = (id: string) => inside(id).getByTestId('ci-preview-text').textContent;
-const mark = (id: string) => inside(id).queryByTestId('ci-icon-mark');
-const saveButton = () => screen.getByRole('button', { name: t('web.ci_save') });
+/** V5: one category at a time, opened from its own cell in the list, in a drawer. */
+const cell = (name: string, edit = true) =>
+  screen.getByRole('button', { name: `${t(edit ? 'web.ci_edit' : 'web.ci_view')} ${name}` });
+const open = async (name: string, edit = true) => {
+  await screen.findByRole('button', {
+    name: `${t(edit ? 'web.ci_edit' : 'web.ci_view')} ${name}`,
+  });
+  // The cells read the stored icons; the drawer shares that read.
+  await waitFor(() => expect(cell(name, edit).textContent).not.toBe('…'));
+  fireEvent.click(cell(name, edit));
+  await waitFor(() => expect(panel()).not.toBeNull());
+};
+const panel = () => document.querySelector<HTMLElement>('#category-icons');
+const inside = () => within(panel() as HTMLElement);
+const before = () =>
+  inside().getByLabelText(new RegExp(`^${t('web.ci_before_label')} —`)) as HTMLInputElement;
+const after = () =>
+  inside().getByLabelText(new RegExp(`^${t('web.ci_after_label')} —`)) as HTMLInputElement;
+const previewText = () => inside().getByTestId('ci-preview-text').textContent;
+const mark = () => inside().queryByTestId('ci-icon-mark');
+const saveButton = () => screen.getByRole('button', { name: t('web.ci_save_one') });
+const change = () =>
+  fireEvent.click(screen.getByRole('button', { name: t('web.ci_change_category') }));
+const pick = (name: string) =>
+  fireEvent.click(inside().getByRole('button', { name: new RegExp(name, 'u') }));
 const writes = (calls: ReturnType<typeof api>) =>
   calls.calls.filter((call) => call.url.endsWith('/settings/bot.category_icons'));
 
 describe('«آیکون دسته‌بندی‌ها»', () => {
-  it('lists the real categories with both fields and Telegram’s limits; neither shows the plain label', async () => {
+  it('opens a real category from its cell with both fields and Telegram’s limits, and its own colour', async () => {
     api();
     renderPage(page());
-    await waitFor(() => expect(row(VPN)).not.toBeNull());
-    expect(screen.getByTestId('ci-limits').textContent).toBe(t('web.ci_limits'));
-    expect(previewText(GAMING)).toBe('🎮 Gaming');
-    expect(mark(GAMING)).toBeNull();
-    expect(before(VPN).value).toBe('');
-    expect(after(VPN).value).toBe('');
+    await open('Gaming');
+    expect(inside().getByText(t('web.ci_limits'))).toBeTruthy();
+    expect(previewText()).toBe('🎮 Gaming');
+    expect(mark()).toBeNull();
+    expect(before().value).toBe('');
+    expect(after().value).toBe('');
     // The preview keeps the category's colour.
-    expect(inside(GAMING).getByTestId('ci-preview').className).toMatch(/bb-style-success/);
+    expect(inside().getByTestId('ci-preview').className).toMatch(/bb-style-success/);
   });
 
   it('shows stored before/after: a marker (never a fake emoji) and the after emoji in the label', async () => {
     api({ icons: { [VPN]: { before: ICON }, [GAMING]: { after: '🔥' } }, version: 3 });
     renderPage(page());
-    await waitFor(() => expect(row(VPN)).not.toBeNull());
-    expect(before(VPN).value).toBe(ICON);
-    expect(mark(VPN)?.textContent).toBe('✦');
-    expect(previewText(VPN)).toBe('VPN');
-    expect(previewText(GAMING)).toBe('🎮 Gaming 🔥');
-    expect(mark(GAMING)).toBeNull();
+    await open('VPN');
+    expect(before().value).toBe(ICON);
+    expect(mark()?.textContent).toBe('✦');
+    expect(previewText()).toBe('VPN');
+    change();
+    pick('Gaming');
+    expect(previewText()).toBe('🎮 Gaming 🔥');
+    expect(mark()).toBeNull();
   });
 
   it('adds both, removes one independently, and saves ONE write with the version read', async () => {
@@ -124,32 +142,55 @@ describe('«آیکون دسته‌بندی‌ها»', () => {
       version: 4,
     });
     renderPage(page());
-    await waitFor(() => expect(row(VPN)).not.toBeNull());
-    fireEvent.change(before(VPN), { target: { value: ` ${ICON} ` } });
-    fireEvent.change(after(VPN), { target: { value: '🇮🇷' } });
-    expect(previewText(VPN)).toBe('VPN 🇮🇷');
-    expect(mark(VPN)).not.toBeNull();
-    // Remove Gaming's after with its own remove button.
-    fireEvent.click(inside(GAMING).getByRole('button', { name: /^حذف ایموجی بعد/ }));
-    expect(previewText(GAMING)).toBe('🎮 Gaming');
+    await open('VPN');
+    fireEvent.change(before(), { target: { value: ` ${ICON} ` } });
+    fireEvent.change(after(), { target: { value: '🇮🇷' } });
+    expect(previewText()).toBe('VPN 🇮🇷');
+    expect(mark()).not.toBeNull();
     expect(screen.getByText(t('web.ci_unsaved'))).toBeInTheDocument();
+    // The after emoji goes by its own button; the before icon stays.
+    fireEvent.click(
+      inside().getByRole('button', {
+        name: new RegExp(`^${t('web.ci_remove')} ${t('web.ci_after_label')}`),
+      }),
+    );
+    expect(previewText()).toBe('VPN');
+    expect(mark()).not.toBeNull();
     fireEvent.click(saveButton());
     await waitFor(() => expect(writes(calls)).toHaveLength(1));
     expect(writes(calls)[0]?.body).toMatchObject({
-      value: { [DELETED]: { after: '⭐' }, [VPN]: { before: ICON, after: '🇮🇷' } },
+      value: {
+        [DELETED]: { after: '⭐' },
+        [GAMING]: { after: '🔥' },
+        [VPN]: { before: ICON },
+      },
       expectedVersion: 4,
     });
-    expect(Object.keys((writes(calls)[0]?.body as { value: object }).value)).not.toContain(GAMING);
+  });
+
+  it('removes one field by its own button, and asks before leaving a category with a draft', async () => {
+    const calls = api({ icons: { [GAMING]: { after: '🔥' } }, version: 4 });
+    renderPage(page());
+    await open('Gaming');
+    fireEvent.click(inside().getByRole('button', { name: new RegExp(`^${t('web.ci_remove')} `) }));
+    expect(previewText()).toBe('🎮 Gaming');
+    change();
+    const question = screen.getByRole('alertdialog');
+    fireEvent.click(within(question).getByRole('button', { name: t('web.unsaved_stay') }));
+    expect(previewText()).toBe('🎮 Gaming');
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(writes(calls)).toHaveLength(1));
+    expect(writes(calls)[0]?.body).toMatchObject({ value: {}, expectedVersion: 4 });
   });
 
   it('refuses an invalid id before saving, and draws no marker for it', async () => {
     const calls = api();
     renderPage(page());
-    await waitFor(() => expect(row(VPN)).not.toBeNull());
-    fireEvent.change(before(VPN), { target: { value: '12ab' } });
-    expect(inside(VPN).getByRole('alert').textContent).toBe(t('web.ci_before_invalid'));
-    expect(before(VPN)).toHaveAttribute('aria-invalid', 'true');
-    expect(mark(VPN)).toBeNull();
+    await open('VPN');
+    fireEvent.change(before(), { target: { value: '12ab' } });
+    expect(inside().getByRole('alert').textContent).toBe(t('web.ci_before_invalid'));
+    expect(before()).toHaveAttribute('aria-invalid', 'true');
+    expect(mark()).toBeNull();
     expect(saveButton()).toBeDisabled();
     fireEvent.click(saveButton());
     expect(writes(calls)).toHaveLength(0);
@@ -158,36 +199,39 @@ describe('«آیکون دسته‌بندی‌ها»', () => {
   it('refuses markup, text or an over-long after emoji before saving, and never previews it', async () => {
     api();
     renderPage(page());
-    await waitFor(() => expect(row(VPN)).not.toBeNull());
+    await open('VPN');
     for (const bad of ['<b>🔥</b>', 'hot', '🔥'.repeat(9)]) {
-      fireEvent.change(after(VPN), { target: { value: bad } });
-      expect(inside(VPN).getByRole('alert').textContent).toBe(t('web.ci_after_invalid'));
-      expect(previewText(VPN)).toBe('VPN');
+      fireEvent.change(after(), { target: { value: bad } });
+      expect(inside().getByRole('alert').textContent).toBe(t('web.ci_after_invalid'));
+      expect(previewText()).toBe('VPN');
       expect(saveButton()).toBeDisabled();
     }
-    fireEvent.change(after(VPN), { target: { value: '🔥' } });
-    expect(inside(VPN).queryByRole('alert')).toBeNull();
+    fireEvent.change(after(), { target: { value: '🔥' } });
+    expect(inside().queryByRole('alert')).toBeNull();
     expect(saveButton()).toBeEnabled();
   });
 
   it('offers no change without settings.edit, and is not drawn without settings.view', async () => {
     const calls = api({ icons: { [VPN]: { before: ICON } } });
     const view = renderPage(page(false));
-    await waitFor(() => expect(row(VPN)).not.toBeNull());
-    expect(before(VPN)).toBeDisabled();
-    expect(screen.queryByRole('button', { name: t('web.ci_save') })).toBeNull();
+    await open('VPN', false);
+    expect(before()).toBeDisabled();
+    expect(screen.queryByRole('button', { name: t('web.ci_save_one') })).toBeNull();
     expect(screen.getByText(t('web.ci_denied_edit'))).toBeInTheDocument();
     expect(calls.calls.every((call) => call.method === 'GET')).toBe(true);
     view.unmount();
-    api();
+    const without = api();
     renderPage(page(false, false));
     await screen.findAllByText('VPN');
-    expect(document.querySelector('#category-icons')).toBeNull();
+    expect(panel()).toBeNull();
+    expect(screen.queryByRole('button', { name: `${t('web.ci_view')} VPN` })).toBeNull();
+    expect(without.calls.some((call) => call.url.endsWith('/settings'))).toBe(false);
   });
 
   it('repairs an unreadable stored value by saving over it', async () => {
     const calls = api({ icons: { nonsense: { before: 'x' } }, version: 2, invalid: true });
     renderPage(page());
+    await open('VPN');
     await screen.findByText(t('web.ci_stored_invalid'));
     fireEvent.click(saveButton());
     await waitFor(() => expect(writes(calls)).toHaveLength(1));

@@ -6,7 +6,7 @@ import { catalogueGap, ProductDetailPage, ProductsPage } from '../../apps/web/sr
 import { OrderDetailPage, OrdersPage } from '../../apps/web/src/pages/orders';
 import { resolve } from '../../apps/web/src/app';
 import { categoryListing, order, panel, product, renderPage, stubApi } from './harness';
-import { openFilterPanel } from './ui-helpers';
+import { openFilterPanel, queryAction } from './ui-helpers';
 import { t } from '../../apps/web/src/i18n/web.fa';
 import { sourceFilterAbsent, rowHasBadge } from './source-helpers';
 
@@ -244,7 +244,7 @@ describe('the product list', () => {
     // Demo parity: the two views are real tabs («محصولات جاری» / «آرشیو»), not chips.
     const current = screen.getByRole('tab', { name: t('web.products_view_current') });
     expect(current).toHaveAttribute('aria-selected', 'true');
-    expect(screen.queryByRole('button', { name: t('web.products_view_current') })).toBeNull();
+    expect(queryAction(t('web.products_view_current'))).toBeNull();
     expect(screen.queryByText(t('web.products_archive_intro'))).toBeNull();
 
     fireEvent.click(screen.getByRole('tab', { name: t('web.products_view_archive') }));
@@ -347,12 +347,16 @@ describe('the product list', () => {
     const searched = { path: '/products', query: new URLSearchParams({ title: 'پلن' }) };
     const { rerender } = renderPage(<ProductsPage route={searched} mayEdit denied={false} />);
     await screen.findByText('پلن یک‌ماهه');
-    expect((screen.getByLabelText('عنوان محصول') as HTMLInputElement).value).toBe('پلن');
+    expect((screen.getByLabelText(t('web.products_search_label')) as HTMLInputElement).value).toBe(
+      'پلن',
+    );
 
     // The sidebar link: same component instance, empty query. A `useState` initialiser
     // would leave the old criteria in the box above an unfiltered list.
     rerender(<ProductsPage route={PRODUCTS_ROUTE} mayEdit denied={false} />);
-    expect((screen.getByLabelText('عنوان محصول') as HTMLInputElement).value).toBe('');
+    expect((screen.getByLabelText(t('web.products_search_label')) as HTMLInputElement).value).toBe(
+      '',
+    );
   });
 
   it('offers no create form to an actor without catalog.edit, and names the permission', async () => {
@@ -360,7 +364,7 @@ describe('the product list', () => {
     renderPage(<ProductsPage route={PRODUCTS_ROUTE} mayEdit={false} denied={false} />);
     await screen.findByText('پلن یک‌ماهه');
     // No «محصول جدید» either: the drawer's button is drawn only with catalog.edit.
-    expect(screen.queryByRole('button', { name: 'محصول جدید' })).toBeNull();
+    expect(queryAction('محصول جدید')).toBeNull();
 
     // A sentence rather than a disabled form: both make the same claim and only one
     // says which permission to ask for.
@@ -735,8 +739,7 @@ describe('the order list', () => {
     await waitFor(() =>
       expect(api.calls.some((call) => call.url.includes('q=5551234567'))).toBe(true),
     );
-    const clear = (await screen.findAllByText('پاک کردن'))[0] as HTMLButtonElement;
-    fireEvent.click(clear);
+    fireEvent.click(await screen.findByRole('button', { name: t('web.search_clear') }));
     await waitFor(() => {
       expect(window.location.search).toBe('?state=PAID');
     });

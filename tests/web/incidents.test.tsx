@@ -17,6 +17,7 @@ import { NAV, navPermitted } from '../../apps/web/src/nav';
 import { resolve } from '../../apps/web/src/app';
 import type { ReactElement } from 'react';
 import { panel, renderPage, stubApi } from './harness';
+import { findAction, getAction, getActionGroup, queryAction } from './ui-helpers';
 
 /**
  * Phase E3: the incidents page over the real client and its zod parsing. What is asserted
@@ -84,7 +85,7 @@ describe('the incidents list', () => {
     stubApi([{ url: '/incidents', body: { incidents: [incident()], nextCursor: null } }]);
     const view = renderPage(<IncidentsPage denied={false} mayManage={false} />);
     expect(await screen.findByText('Frankfurt maintenance')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: t('web.inc_new') })).toBeNull();
+    expect(queryAction(t('web.inc_new'))).toBeNull();
     view.unmount();
 
     stubApi([{ url: '/incidents', body: { incidents: [incident()], nextCursor: null } }]);
@@ -98,15 +99,12 @@ describe('the incidents list', () => {
     expect(api.calls).toHaveLength(0);
   });
 
-  it('PR-8: no count chip (the list has no server total), the intro folded, a freshness line', async () => {
+  it('PR-8: no count chip (the list has no server total), a freshness line', async () => {
     stubApi([{ url: '/incidents', body: { incidents: [incident()], nextCursor: null } }]);
     const view = renderPage(<IncidentsPage denied={false} mayManage />);
     await screen.findByText('Frankfurt maintenance');
     expect(view.container.querySelector('.count-chip')).toBeNull();
     expect(screen.getByTestId('list-read-at')).toBeInTheDocument();
-    const fold = screen.getByText(t('web.inc_about_fold')).closest('details');
-    expect(fold).not.toBeNull();
-    expect(fold?.textContent).toContain(t('web.inc_subtitle'));
   });
 });
 
@@ -136,7 +134,7 @@ describe('the incident side drawer (PR-8)', () => {
     ]);
     renderPage(<IncidentsPage denied={false} mayManage mayNotify />);
     await screen.findByText('Frankfurt maintenance');
-    fireEvent.click(screen.getByRole('button', { name: t('web.page_older') }));
+    fireEvent.click(screen.getByRole('button', { name: t('web.page_next') }));
     const link = await screen.findByRole('link', { name: 'Old window' });
     // The name is still a real link to the full page.
     expect(link.getAttribute('href')).toBe(`/incidents/${OLDER}`);
@@ -161,12 +159,11 @@ describe('the incident side drawer (PR-8)', () => {
     renderPage(<IncidentsPage denied={false} mayManage mayNotify />);
     fireEvent.click(await screen.findByRole('link', { name: 'Frankfurt maintenance' }));
     const drawer = await screen.findByRole('dialog');
-    const group = await within(drawer).findByRole('group', {
-      name: t('web.inc_actions_incident'),
-    });
+    await within(drawer).findByText(t('web.inc_timeline'));
+    const group = getActionGroup(t('web.inc_actions_incident'));
     expect(within(group).getByRole('button', { name: t('web.inc_resolve') })).toBeTruthy();
     expect(within(group).getByRole('button', { name: t('web.inc_edit') })).toBeTruthy();
-    expect(within(drawer).getByRole('button', { name: t('web.inc_notice') })).toBeTruthy();
+    expect(drawer).toContainElement(getAction(t('web.inc_notice')));
     expect(within(drawer).getByText(t('web.inc_timeline'))).toBeInTheDocument();
     fireEvent.keyDown(document, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
@@ -199,26 +196,27 @@ describe('the incident detail', () => {
     stubApi([detail()]);
     renderPage(<IncidentDetailPage id={ID} denied={false} mayManage={false} mayNotify={false} />);
     expect(await screen.findByText(t('web.inc_effect_panel_drain'))).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: t('web.inc_resolve') })).toBeNull();
-    expect(screen.queryByRole('button', { name: t('web.inc_notice') })).toBeNull();
+    expect(queryAction(t('web.inc_resolve'))).toBeNull();
+    expect(queryAction(t('web.inc_notice'))).toBeNull();
   });
 
   it('draws the notice for incidents.notify, and still no action without manage', async () => {
     stubApi([detail()]);
     renderPage(<IncidentDetailPage id={ID} denied={false} mayManage={false} mayNotify />);
-    expect(await screen.findByRole('button', { name: t('web.inc_notice') })).toBeInTheDocument();
+    expect(await findAction(t('web.inc_notice'))).toBeInTheDocument();
     for (const label of ['web.inc_edit', 'web.inc_resolve', 'web.inc_apply_effects'] as const) {
-      expect(screen.queryByRole('button', { name: t(label) })).toBeNull();
+      expect(queryAction(t(label))).toBeNull();
     }
   });
 
   it('W1.5: groups the actions under «رخداد» and «اقدام برای فروش و مشتریان»', async () => {
     stubApi([detail()]);
     renderPage(<IncidentDetailPage id={ID} denied={false} mayManage mayNotify />);
-    const incident = await screen.findByRole('group', { name: t('web.inc_actions_incident') });
+    await screen.findByText(t('web.inc_timeline'));
+    const incident = getActionGroup(t('web.inc_actions_incident'));
     expect(within(incident).getByRole('button', { name: t('web.inc_resolve') })).toBeTruthy();
     expect(within(incident).getByRole('button', { name: t('web.inc_edit') })).toBeTruthy();
-    const sales = screen.getByRole('group', { name: t('web.inc_actions_sales') });
+    const sales = getActionGroup(t('web.inc_actions_sales'));
     expect(within(sales).getByRole('button', { name: t('web.inc_notice') })).toBeTruthy();
   });
 
@@ -232,7 +230,7 @@ describe('the incident detail', () => {
       },
     ]);
     renderPage(<IncidentDetailPage id={ID} denied={false} mayManage mayNotify={false} />);
-    fireEvent.click(await screen.findByRole('button', { name: t('web.inc_resolve') }));
+    fireEvent.click(await findAction(t('web.inc_resolve')));
     const confirm = () =>
       screen
         .getAllByRole('button', { name: t('web.inc_resolve') })
@@ -277,7 +275,7 @@ describe('the incident detail', () => {
       },
     ]);
     renderPage(<IncidentDetailPage id={ID} denied={false} mayManage mayNotify={false} />);
-    fireEvent.click(await screen.findByRole('button', { name: t('web.inc_resolve') }));
+    fireEvent.click(await findAction(t('web.inc_resolve')));
     const confirm = () =>
       screen
         .getAllByRole('button', { name: t('web.inc_resolve') })
@@ -327,7 +325,7 @@ describe('the incident detail', () => {
       },
     ]);
     renderPage(<IncidentDetailPage id={ID} denied={false} mayManage mayNotify={false} />);
-    fireEvent.click(await screen.findByRole('button', { name: t('web.inc_edit') }));
+    fireEvent.click(await findAction(t('web.inc_edit')));
     const title = await screen.findByLabelText(new RegExp(t('web.inc_col_title')));
     fireEvent.change(title, { target: { value: 'my stale edit' } });
     // Another operator turns stop-sales on and retitles it: version 4.
@@ -358,7 +356,7 @@ describe('the incident detail', () => {
     const page = detail();
     const api = stubApi([page, { url: `/incidents/${ID}/edit`, body: { incident: incident() } }]);
     renderPage(<IncidentDetailPage id={ID} denied={false} mayManage mayNotify={false} />);
-    fireEvent.click(await screen.findByRole('button', { name: t('web.inc_edit') }));
+    fireEvent.click(await findAction(t('web.inc_edit')));
     await screen.findByLabelText(new RegExp(t('web.inc_col_title')));
     // The page re-reads version 4 in the background while the form holds version 3's fields.
     (page.body.incident as Record<string, unknown>).version = 4;
@@ -386,7 +384,7 @@ describe('the incident detail', () => {
       { url: `/incidents/${ID}/notice`, body: { incident: incident(), queued: 7 } },
     ]);
     renderPage(<IncidentDetailPage id={ID} denied={false} mayManage={false} mayNotify />);
-    fireEvent.click(await screen.findByRole('button', { name: t('web.inc_notice') }));
+    fireEvent.click(await findAction(t('web.inc_notice')));
     expect(await screen.findByText('7')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: t('web.inc_notice_confirm') }));
     await waitFor(() =>
@@ -400,7 +398,7 @@ describe('the incident detail', () => {
     stubApi([detail({ customerMessage: null })]);
     renderPage(<IncidentDetailPage id={ID} denied={false} mayManage mayNotify />);
     expect(await screen.findByText(t('web.inc_no_customer_message'))).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: t('web.inc_notice') })).toBeNull();
+    expect(queryAction(t('web.inc_notice'))).toBeNull();
   });
 
   it('offers no action on a resolved incident', async () => {
@@ -413,8 +411,8 @@ describe('the incident detail', () => {
     const summary = screen.getByText(t('web.inc_summary')).closest('section') as HTMLElement;
     expect(within(summary).getByText(t('web.inc_col_severity'))).toBeInTheDocument();
     expect(within(summary).getByText(t('web.inc_col_kind'))).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: t('web.inc_edit') })).toBeNull();
-    expect(screen.queryByRole('button', { name: t('web.inc_notice') })).toBeNull();
+    expect(queryAction(t('web.inc_edit'))).toBeNull();
+    expect(queryAction(t('web.inc_notice'))).toBeNull();
   });
 });
 
@@ -634,7 +632,7 @@ describe('the list pages', () => {
     ]);
     renderPage(<IncidentsPage denied={false} mayManage={false} />);
     await screen.findByText('Frankfurt maintenance');
-    fireEvent.click(screen.getByRole('button', { name: t('web.page_older') }));
+    fireEvent.click(screen.getByRole('button', { name: t('web.page_next') }));
     expect(await screen.findByText('Older one')).toBeInTheDocument();
     expect(api.calls.some((c) => c.url.endsWith('/incidents?cursor=c-1'))).toBe(true);
   });

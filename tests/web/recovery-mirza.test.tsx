@@ -21,6 +21,7 @@ import { t } from '../../apps/web/src/i18n/web.fa';
 import { formatNumber } from '../../apps/web/src/format';
 import { NAV, ROUTE_PATTERNS, resolve } from '../../apps/web/src/app';
 import { MIRZA_PACKAGE_BYTES, NEXA_ARCHIVE_BYTES, panel, renderPage, stubApi } from './harness';
+import { findAction, getAction, openRecoveryView } from './ui-helpers';
 
 /**
  * Restore from Mirza — the second source of «بکاپ و بازیابی ← عملیات بازیابی» (Phase 7).
@@ -281,6 +282,7 @@ const posts = (api: { calls: { url: string; method: string; body: unknown }[] })
   api.calls.filter((call) => call.method !== 'GET');
 
 async function choose(bytes: Uint8Array, name: string): Promise<void> {
+  await openRecoveryView();
   fireEvent.change(await screen.findByLabelText(t('web.recovery_upload_choose')), {
     target: {
       files: [new File([bytes as unknown as BlobPart], name, { type: 'application/octet-stream' })],
@@ -337,9 +339,7 @@ describe('choosing a file on the restore card', () => {
     await choose(NEXA_ARCHIVE_BYTES, 'mine.nxb');
     expect(await screen.findByText(t('web.recovery_file_nexa'))).toBeInTheDocument();
     await send();
-    expect(
-      await screen.findByRole('button', { name: t('web.recovery_verify') }),
-    ).toBeInTheDocument();
+    expect(await findAction(t('web.recovery_verify'))).toBeInTheDocument();
     expect(posts(api).map((call) => call.url)).toEqual([`${API_PREFIX}${RECOVERY_ROUTES.upload}`]);
     expect(screen.queryByText(t('web.lmg_banner'))).toBeNull();
   });
@@ -351,7 +351,7 @@ describe('choosing a file on the restore card', () => {
     expect(await screen.findByText(t('web.recovery_file_mirza'))).toBeInTheDocument();
     expect(screen.getByText(t('web.lmg_banner'))).toBeInTheDocument();
     await send();
-    expect(await screen.findByRole('button', { name: t('web.lmg_key_save') })).toBeInTheDocument();
+    expect(await findAction(t('web.lmg_key_save'))).toBeInTheDocument();
     expect(posts(api).map((call) => call.url)).toEqual([
       `${API_PREFIX}/legacy-migration/imports/upload`,
     ]);
@@ -362,7 +362,7 @@ describe('choosing a file on the restore card', () => {
     const api = page([]);
     await choose(new Uint8Array([0x50, 0x4b, 0x03, 0x04, 1, 2, 3, 4]), 'backup.zip');
     expect(await screen.findByText(t('web.recovery_file_unknown'))).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: t('web.recovery_upload_send') })).toBeDisabled();
+    expect(getAction(t('web.recovery_upload_send'))).toBeDisabled();
     expect(posts(api)).toEqual([]);
   });
 
@@ -370,7 +370,7 @@ describe('choosing a file on the restore card', () => {
     const api = page([], { permissions: ['backup.view', 'legacy.migration.view'] });
     await choose(MIRZA_PACKAGE_BYTES, 'restore.nxpkg');
     expect(await screen.findByText(t('web.mrz_no_permission'))).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: t('web.recovery_upload_send') })).toBeDisabled();
+    expect(getAction(t('web.recovery_upload_send'))).toBeDisabled();
     expect(posts(api)).toEqual([]);
   });
 });
@@ -392,7 +392,7 @@ describe('the Mirza review', () => {
     fireEvent.change(screen.getByLabelText(t('web.lmg_passphrase')), {
       target: { value: PASSPHRASE },
     });
-    fireEvent.click(screen.getByRole('button', { name: t('web.lmg_key_save') }));
+    fireEvent.click(getAction(t('web.lmg_key_save')));
     await waitFor(() => expect(posts(api)).toHaveLength(1));
     const sent = posts(api)[0]?.body as Record<string, unknown>;
     expect(Object.keys(sent).sort()).toEqual(['idempotencyKey', 'passphrase']);
@@ -404,7 +404,7 @@ describe('the Mirza review', () => {
   it('asks for the key again after the server erased an idle one', async () => {
     const api = page([reviewed({ keyPresent: false, keyKind: 'KEY_FILE' })]);
     expect(await screen.findByText(t('web.lmg_key_expired'))).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: t('web.lmg_key_save') })).toBeInTheDocument();
+    expect(getAction(t('web.lmg_key_save'))).toBeInTheDocument();
     expect(posts(api)).toEqual([]);
   });
 
@@ -434,7 +434,7 @@ describe('the Mirza review', () => {
     expect(screen.getByText(t('web.mrz_panels_preselected'))).toBeInTheDocument();
     expect(screen.queryByRole('option', { name: 'Rick Disabled' })).toBeNull();
     expect(screen.queryByRole('option', { name: 'Marzban Frankfurt' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: t('web.mrz_panels_save') }));
+    fireEvent.click(getAction(t('web.mrz_panels_save')));
     await waitFor(() => expect(posts(api)).toHaveLength(2));
     const [bindings, dryRun] = posts(api);
     expect(bindings?.url).toContain('/panel-bindings');
@@ -495,6 +495,7 @@ describe('the Mirza review', () => {
         ],
       },
     );
+    await openRecoveryView();
     const select = await screen.findByLabelText(`${t('web.lmg_col_nexa_panel')} P1`);
     await screen.findByRole('option', { name: 'Rick Mashhad' });
     expect(select).toHaveValue('');
@@ -597,7 +598,7 @@ describe('the confirmation', () => {
       capabilities: { productionLikeTarget: true, targetAcknowledgement: ACK },
       extra: [approve({ import: approved({ status: 'APPROVED' }) })],
     });
-    const button = await screen.findByRole('button', { name: t('web.mrz_confirm_button') });
+    const button = await findAction(t('web.mrz_confirm_button'));
     expect(button).toBeDisabled();
     // The target, the protective backup and the way back are said before the phrase.
     expect(screen.getByText(t('web.mrz_target_production_like'))).toBeInTheDocument();
@@ -635,7 +636,7 @@ describe('the confirmation', () => {
       t('web.lmg_approval_phrase').replace('{phrase}', LEGACY_MIGRATION_APPROVAL_PHRASE),
     );
     fireEvent.change(field, { target: { value: LEGACY_MIGRATION_APPROVAL_PHRASE } });
-    fireEvent.click(screen.getByRole('button', { name: t('web.mrz_confirm_button') }));
+    fireEvent.click(getAction(t('web.mrz_confirm_button')));
     await waitFor(() => expect(posts(api)).toHaveLength(1));
     expect(posts(api)[0]?.body).toMatchObject({ targetAcknowledgement: null });
   });
@@ -663,7 +664,7 @@ describe('the confirmation', () => {
     fireEvent.change(field, { target: { value: LEGACY_MIGRATION_APPROVAL_PHRASE } });
     fireEvent.change(screen.getByLabelText(t('web.mrz_held_confirm')), { target: { value: '3' } });
     fireEvent.click(screen.getByLabelText(t('web.mrz_ownership_v1_confirm')));
-    fireEvent.click(screen.getByRole('button', { name: t('web.mrz_confirm_button') }));
+    fireEvent.click(getAction(t('web.mrz_confirm_button')));
     expect(await screen.findByText(t('web.mrz_fault_target_ack'))).toBeInTheDocument();
   });
 
@@ -688,9 +689,7 @@ describe('the confirmation', () => {
 
   it('off a production-like target, the same dry run is the owner’s to confirm', async () => {
     page([reviewed({ dryRunReport: incompleteReport })]);
-    expect(
-      await screen.findByRole('button', { name: t('web.mrz_confirm_button') }),
-    ).toBeInTheDocument();
+    expect(await findAction(t('web.mrz_confirm_button'))).toBeInTheDocument();
     expect(screen.queryByText(t('web.mrz_inventory_incomplete_title'))).toBeNull();
   });
 
@@ -708,9 +707,7 @@ describe('the confirmation', () => {
 
   it('off a production-like target, a dry run with no plan digest is not withheld here', async () => {
     page([reviewed({ dryRunReport: { ...dryRunReport, planTalliesDigest: null } })]);
-    expect(
-      await screen.findByRole('button', { name: t('web.mrz_confirm_button') }),
-    ).toBeInTheDocument();
+    expect(await findAction(t('web.mrz_confirm_button'))).toBeInTheDocument();
     expect(screen.queryByText(t('web.mrz_digest_missing_title'))).toBeNull();
   });
 
@@ -738,7 +735,7 @@ describe('the confirmation', () => {
     fireEvent.change(field, { target: { value: LEGACY_MIGRATION_APPROVAL_PHRASE } });
     fireEvent.change(screen.getByLabelText(t('web.mrz_held_confirm')), { target: { value: '3' } });
     fireEvent.click(screen.getByLabelText(t('web.mrz_ownership_v1_confirm')));
-    fireEvent.click(screen.getByRole('button', { name: t('web.mrz_confirm_button') }));
+    fireEvent.click(getAction(t('web.mrz_confirm_button')));
     expect(await screen.findByText(t('web.mrz_digest_missing_body'))).toBeInTheDocument();
   });
 
@@ -766,7 +763,7 @@ describe('the confirmation', () => {
     fireEvent.change(field, { target: { value: LEGACY_MIGRATION_APPROVAL_PHRASE } });
     fireEvent.change(screen.getByLabelText(t('web.mrz_held_confirm')), { target: { value: '3' } });
     fireEvent.click(screen.getByLabelText(t('web.mrz_ownership_v1_confirm')));
-    fireEvent.click(screen.getByRole('button', { name: t('web.mrz_confirm_button') }));
+    fireEvent.click(getAction(t('web.mrz_confirm_button')));
     expect(await screen.findByText(t('web.mrz_inventory_incomplete_body'))).toBeInTheDocument();
   });
 
@@ -786,9 +783,7 @@ describe('the confirmation', () => {
     page([reviewed({ dryRunReport: churnReport() })], {
       capabilities: { productionLikeTarget: true, targetAcknowledgement: ACK },
     });
-    expect(
-      await screen.findByRole('button', { name: t('web.mrz_confirm_button') }),
-    ).toBeInTheDocument();
+    expect(await findAction(t('web.mrz_confirm_button'))).toBeInTheDocument();
     // Once in the dry-run review and once beside the confirmation.
     expect(screen.getAllByText(t('web.mrz_inventory_churn_title'))).toHaveLength(2);
     expect(screen.getAllByText(t('web.mrz_inventory_churn_body'))).toHaveLength(2);
@@ -868,9 +863,7 @@ describe('the confirmation', () => {
     page([reviewed({ dryRunReport: heldReport() })], {
       capabilities: { productionLikeTarget: true, targetAcknowledgement: ACK },
     });
-    expect(
-      await screen.findByRole('button', { name: t('web.mrz_confirm_button') }),
-    ).toBeInTheDocument();
+    expect(await findAction(t('web.mrz_confirm_button'))).toBeInTheDocument();
     // Once in the dry-run review and once beside the confirmation.
     expect(screen.getAllByText(t('web.mrz_inventory_quarantine_title'))).toHaveLength(2);
     expect(screen.getAllByText(quarantineBody())).toHaveLength(2);
@@ -1194,7 +1187,7 @@ describe('the "adopt approved" lane (service-review.md §4b)', () => {
     expect(screen.queryByRole('button', { name: t('web.lmg_dry_run_request') })).toBeNull();
     const select = await screen.findByLabelText(`${t('web.lmg_col_nexa_panel')} P1`);
     await waitFor(() => expect(select).toHaveValue(RICK));
-    fireEvent.click(screen.getByRole('button', { name: t('web.mrz_panels_save') }));
+    fireEvent.click(getAction(t('web.mrz_panels_save')));
     await waitFor(() => expect(posts(api)).toHaveLength(1));
     // The bindings alone: no automatic dry run (the tenant is not fresh).
     expect(posts(api)[0]?.url).toContain('/panel-bindings');
@@ -1211,7 +1204,7 @@ describe('the "adopt approved" lane (service-review.md §4b)', () => {
         },
       ],
     });
-    fireEvent.click(await screen.findByRole('button', { name: t('web.mrz_adopt_request') }));
+    fireEvent.click(await findAction(t('web.mrz_adopt_request')));
     await waitFor(() => expect(posts(api)).toHaveLength(1));
     expect(posts(api)[0]?.url).toContain(`/legacy-migration/imports/${ID}/adopt`);
     expect(posts(api)[0]?.body).toEqual({ idempotencyKey: expect.any(String) });
@@ -1244,7 +1237,7 @@ describe('the "adopt approved" lane (service-review.md §4b)', () => {
         },
       ],
     });
-    fireEvent.click(await screen.findByRole('button', { name: t('web.mrz_adopt_request') }));
+    fireEvent.click(await findAction(t('web.mrz_adopt_request')));
     expect(await screen.findByText(t('web.mrz_fault_no_completed_import'))).toBeInTheDocument();
   });
 

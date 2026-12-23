@@ -8,6 +8,7 @@ import { OPS_B } from './fixtures/ops-b.ts';
 import { COVERAGE } from './fixtures/coverage.ts';
 import { COVERAGE_B } from './fixtures/coverage-b.ts';
 import { COVERAGE_C } from './fixtures/coverage-c.ts';
+import { COVERAGE_D } from './fixtures/coverage-d.ts';
 import { DEMO_PARITY, DEMO_PARITY_EMPTY } from './fixtures/demo-parity/index.ts';
 import { PRINT_DRY_RUN_REPORT } from './fixtures/print/dry-run-report.ts';
 
@@ -22,6 +23,7 @@ export const FIXTURES: readonly ShotFixture[] = [
   ...COVERAGE,
   ...COVERAGE_B,
   ...COVERAGE_C,
+  ...COVERAGE_D,
 ];
 
 export { SHOT_NOW } from './fixture.ts';
