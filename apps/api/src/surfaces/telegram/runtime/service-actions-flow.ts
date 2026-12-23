@@ -100,15 +100,7 @@ export async function addonChoice(
     return refusal(error);
   }
 
-  const named = await customAddonButtons(
-    rt,
-    scope,
-    actor,
-    customer,
-    serviceId,
-    kind,
-    offer.custom,
-  );
+  const named = await customAddonButtons(rt, scope, actor, customer, serviceId, kind, offer.custom);
   // Nothing to choose between: a shop that sells this only by the amount asks for the amount.
   if (offer.addons.length === 0 && offer.custom != null && named.length === 1) {
     return beginCustomAddon(rt, scope, actor, customer, serviceId, kind, input);

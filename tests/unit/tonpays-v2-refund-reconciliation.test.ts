@@ -124,6 +124,7 @@ describe('TonPays V2 overpayment reconciliation', () => {
       updated_at: '2026-12-12T14:41:07.552310+03:30',
       created_at: '2026-12-12T14:30:23.803883+03:30',
       cancelled_at: null,
+      web_refund_url: null,
       card_number: '0000000000000000',
       card_name: 'Synthetic Cardholder',
       receipts: [{ private_reference: 'fixture-only' }],

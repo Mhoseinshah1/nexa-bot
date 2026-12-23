@@ -121,20 +121,26 @@ describe('TonPays V2 evidence and amounts', () => {
 
 describe('TonPays V2 receipt and destination boundaries', () => {
   it('accepts supplemental and expired receipts but holds unresolved submissions and caps acceptance at three', () => {
-    expect(tonPaysV2ReceiptAvailable('processing', [])).toBe(true);
-    expect(tonPaysV2ReceiptAvailable('expired', [])).toBe(true);
-    expect(tonPaysV2ReceiptAvailable('need_action_less', [])).toBe(true);
+    expect(tonPaysV2ReceiptAvailable('processing', [], null)).toBe(true);
+    expect(tonPaysV2ReceiptAvailable('expired', [], null)).toBe(true);
+    expect(tonPaysV2ReceiptAvailable('need_action_less', [], null)).toBe(true);
     for (const status of ['need_action_more', 'approved', 'rejected', 'cancelled']) {
-      expect(tonPaysV2ReceiptAvailable(status, [])).toBe(false);
+      expect(tonPaysV2ReceiptAvailable(status, [], null)).toBe(false);
     }
     expect(
       tonPaysV2ReceiptAvailable('pending', [{ state: 'UNKNOWN', inquiryResolvedAt: null }]),
     ).toBe(false);
     const accepted = { state: 'ACCEPTED', inquiryResolvedAt: null };
-    expect(tonPaysV2ReceiptAvailable('need_action_less', [accepted, accepted])).toBe(true);
-    expect(tonPaysV2ReceiptAvailable('need_action_less', [accepted, accepted, accepted])).toBe(
-      false,
-    );
+    expect(tonPaysV2ReceiptAvailable('need_action_less', [accepted, accepted], null)).toBe(true);
+    expect(
+      tonPaysV2ReceiptAvailable('need_action_less', [accepted, accepted, accepted], null),
+    ).toBe(false);
+    // The provider takes no receipt before the payer has verified, whatever the status is.
+    const verification = (status: 'pending' | 'verified' | 'blocked') =>
+      ({ status }) as Parameters<typeof tonPaysV2ReceiptAvailable>[2];
+    expect(tonPaysV2ReceiptAvailable('processing', [], verification('pending'))).toBe(false);
+    expect(tonPaysV2ReceiptAvailable('processing', [], verification('blocked'))).toBe(false);
+    expect(tonPaysV2ReceiptAvailable('processing', [], verification('verified'))).toBe(true);
   });
 
   it('bounds local expired receipt availability without reopening the payment', () => {
