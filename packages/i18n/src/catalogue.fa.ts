@@ -1202,14 +1202,14 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
   'bot.service.addon_custom_button': '✏️ مقدار دلخواه',
   'bot.service.addon_both_button': '➕ حجم و زمان با هم',
   'bot.service.addon_ask_traffic':
-    'چند گیگابایت حجم اضافه می‌خواهید؟\nاز {min} تا {max} گیگابایت، با گام {step} گیگابایت.\nقیمت هر گیگابایت: {unitPrice}\n\nفقط عدد را بفرستید.',
+    'چند گیگابایت حجم اضافه می‌خواهید؟\nاز {min} تا {max} گیگابایت.\nقیمت هر گیگابایت: {unitPrice}\n\nفقط عدد را بفرستید.',
   'bot.service.addon_ask_time':
-    '{icon:traffic} حجم انتخاب‌شده: {trafficBytes}\nچند روز زمان اضافه می‌خواهید؟\nاز {min} تا {max} روز، با گام {step} روز.\nقیمت هر روز: {unitPrice}\n\nفقط عدد را بفرستید.',
+    '{icon:traffic} حجم انتخاب‌شده: {trafficBytes}\nچند روز زمان اضافه می‌خواهید؟\nاز {min} تا {max} روز.\nقیمت هر روز: {unitPrice}\n\nفقط عدد را بفرستید.',
   'bot.service.addon_invalid_traffic':
-    'این مقدار حجم قابل خرید نیست.\nیک عدد صحیح از {min} تا {max} گیگابایت، با گام {step} گیگابایت بفرستید.\nقیمت هر گیگابایت: {unitPrice}',
+    'این مقدار حجم قابل خرید نیست.\nیک عدد صحیح از {min} تا {max} گیگابایت بفرستید.\nقیمت هر گیگابایت: {unitPrice}',
   'bot.service.addon_invalid_time':
-    'این تعداد روز قابل خرید نیست.\nیک عدد صحیح از {min} تا {max} روز، با گام {step} روز بفرستید.\nقیمت هر روز: {unitPrice}',
-  'bot.service.addon_choice': 'یکی از بسته‌های زیر را انتخاب کنید:',
+    'این تعداد روز قابل خرید نیست.\nیک عدد صحیح از {min} تا {max} روز بفرستید.\nقیمت هر روز: {unitPrice}',
+  'bot.service.addon_choice': 'یکی از گزینه‌های زیر را انتخاب کنید:',
   'bot.service.addon_option': '{title} — {price}',
   'bot.service.action_quote':
     '{productTitle}\nحجم افزوده: {trafficBytes}\nمدت افزوده: {durationDays}\nمبلغ: {total}',

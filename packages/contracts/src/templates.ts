@@ -8774,8 +8774,8 @@ export const TEMPLATES = [
       {
         token: 'step',
         type: 'NUMBER',
-        description: 'The increment between two amounts that may be chosen.',
-        required: true,
+        description: 'Always 1. Kept for a text written before the increment was fixed.',
+        required: false,
         repeatable: false,
       },
       {
@@ -8816,8 +8816,8 @@ export const TEMPLATES = [
       {
         token: 'step',
         type: 'NUMBER',
-        description: 'The increment between two amounts that may be chosen.',
-        required: true,
+        description: 'Always 1. Kept for a text written before the increment was fixed.',
+        required: false,
         repeatable: false,
       },
       {
@@ -8852,8 +8852,8 @@ export const TEMPLATES = [
       {
         token: 'step',
         type: 'NUMBER',
-        description: 'The increment between two amounts that may be chosen.',
-        required: true,
+        description: 'Always 1. Kept for a text written before the increment was fixed.',
+        required: false,
         repeatable: false,
       },
       {
@@ -8888,8 +8888,8 @@ export const TEMPLATES = [
       {
         token: 'step',
         type: 'NUMBER',
-        description: 'The increment between two amounts that may be chosen.',
-        required: true,
+        description: 'Always 1. Kept for a text written before the increment was fixed.',
+        required: false,
         repeatable: false,
       },
       {
