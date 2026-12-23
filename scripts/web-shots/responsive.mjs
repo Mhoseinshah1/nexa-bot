@@ -129,14 +129,14 @@ const SCENARIOS = [
     name: 'phone filter chip applies a filter',
     device: 'phone',
     route: '/orders',
-    clicks: ['.lfb-open', '.lfb-panel [aria-pressed="false"]'],
+    clicks: ['.lc-advanced', '.drawer [aria-pressed="false"]'],
     expect: `location.search.includes('state=')`,
   },
   {
     name: 'tablet ticket filters',
     device: 'tablet',
     route: '/tickets',
-    clicks: ['.lfb-open', '.lfb-panel [aria-pressed="false"]'],
+    clicks: ['.lc-advanced', '.drawer [aria-pressed="false"]'],
     // The first chip not pressed is «در انتظار پشتیبانی» (`awaiting=`) or a status.
     expect: `/[?&](status|awaiting)=/.test(location.search)`,
   },
