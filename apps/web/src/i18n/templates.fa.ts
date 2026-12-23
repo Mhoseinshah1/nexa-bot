@@ -423,7 +423,7 @@ export const PLACEHOLDER_LABELS_FA: Readonly<Record<string, string>> = {
   locationRemaining: 'خط تغییر لوکیشن باقی‌مانده',
   locationsBlock: 'بخش لوکیشن‌ها',
   max: 'حداکثر تعداد نویسه',
-  step: 'گام انتخاب',
+  step: 'همیشه ۱ (برای متن‌های قدیمی)',
   maxBytes: 'حداکثر حجم فایل',
   marker: 'نشانگر وضعیت سرویس (خودکار)',
   maximum: 'حداکثر مبلغ',
@@ -900,26 +900,26 @@ export const PLACEHOLDER_LABEL_OVERRIDES_FA: Partial<
   'bot.service.addon_ask_traffic': {
     min: 'کمترین مقدار',
     max: 'بیشترین مقدار',
-    step: 'گام انتخاب',
+    step: 'همیشه ۱ (برای متن‌های قدیمی)',
     unitPrice: 'قیمت هر واحد',
   },
   'bot.service.addon_ask_time': {
     min: 'کمترین مقدار',
     max: 'بیشترین مقدار',
-    step: 'گام انتخاب',
+    step: 'همیشه ۱ (برای متن‌های قدیمی)',
     unitPrice: 'قیمت هر واحد',
     trafficBytes: 'حجم انتخاب‌شده',
   },
   'bot.service.addon_invalid_traffic': {
     min: 'کمترین مقدار',
     max: 'بیشترین مقدار',
-    step: 'گام انتخاب',
+    step: 'همیشه ۱ (برای متن‌های قدیمی)',
     unitPrice: 'قیمت هر واحد',
   },
   'bot.service.addon_invalid_time': {
     min: 'کمترین مقدار',
     max: 'بیشترین مقدار',
-    step: 'گام انتخاب',
+    step: 'همیشه ۱ (برای متن‌های قدیمی)',
     unitPrice: 'قیمت هر واحد',
   },
   'bot.service.devices_option': { quantity: 'تعداد کاربر', price: 'قیمت این تعداد' },
@@ -3317,11 +3317,11 @@ export const TEMPLATE_COPY_FA: Partial<Record<TemplateKey, TemplateCopyEntry>> =
   ],
   'bot.service.addon_invalid_traffic': [
     'مقدار حجم نامعتبر',
-    'عدد فرستاده‌شده بیرون از بازه یا گام مجاز است و دوباره پرسیده می‌شود.',
+    'عدد فرستاده‌شده بیرون از بازهٔ مجاز است و دوباره پرسیده می‌شود.',
   ],
   'bot.service.addon_invalid_time': [
     'تعداد روز نامعتبر',
-    'عدد فرستاده‌شده بیرون از بازه یا گام مجاز است و دوباره پرسیده می‌شود.',
+    'عدد فرستاده‌شده بیرون از بازهٔ مجاز است و دوباره پرسیده می‌شود.',
   ],
   'bot.service.addon_option': ['دکمهٔ هر بستهٔ افزودنی', 'نام و قیمت هر بستهٔ حجم یا زمان اضافه.'],
   'bot.service.action_quote': [

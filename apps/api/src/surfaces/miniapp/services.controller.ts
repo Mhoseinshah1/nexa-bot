@@ -13,6 +13,7 @@ import {
 } from '@nestjs/common';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import {
+  ADDON_QUANTITY_STEP,
   MINIAPP_API_PREFIX,
   MINIAPP_ROUTES,
   MINIAPP_SERVICE_ACTIONS,
@@ -60,7 +61,12 @@ import { listedPersonalDiscountWire, orderWire, serviceSummaryWire, wire } from 
 function customRange(choice: CustomAddonChoice | null): CustomAddonRange | null {
   return choice === null
     ? null
-    : { unitPrice: wire(choice.unitPrice), min: choice.min, max: choice.max, step: choice.step };
+    : {
+        unitPrice: wire(choice.unitPrice),
+        min: choice.min,
+        max: choice.max,
+        step: ADDON_QUANTITY_STEP,
+      };
 }
 
 /**

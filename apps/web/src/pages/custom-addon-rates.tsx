@@ -50,7 +50,6 @@ const EMPTY = {
   currency: 'IRT' as SalesCurrencyCode,
   min: '',
   max: '',
-  step: '',
 };
 type Form = typeof EMPTY;
 
@@ -63,7 +62,6 @@ const formOf = (rate: AddonRate): Form => ({
   currency: rate.currency,
   min: String(rate.min),
   max: String(rate.max),
-  step: String(rate.step),
 });
 
 const whole = (raw: string): number | null =>
@@ -132,15 +130,12 @@ export function CustomAddonRates({
 
   const min = whole(form.min);
   const max = whole(form.max);
-  const step = whole(form.step);
   const priceValid = /^[1-9][0-9]{0,18}$/u.test(form.price.trim());
   const rangeValid =
     min !== null &&
     max !== null &&
-    step !== null &&
     max >= min &&
-    max <= addonRateCeiling(kind) &&
-    (max - min) % step === 0;
+    max <= addonRateCeiling(kind);
 
   const save = useMutation({
     mutationFn: () => {
@@ -154,7 +149,6 @@ export function CustomAddonRates({
         currency: form.currency,
         min: min ?? 0,
         max: max ?? 0,
-        step: step ?? 0,
         current: editing === null ? null : { id: editing.id, version: editing.version },
       };
       return saveAddonRate({ ...fields, idempotencyKey: submission.current(fields) });
@@ -199,7 +193,6 @@ export function CustomAddonRates({
         t('web.addon_rate_range_value')
           .replace('{min}', formatNumber(rate.min))
           .replace('{max}', formatNumber(rate.max))
-          .replace('{step}', formatNumber(rate.step))
           .replace('{unit}', unit),
     },
     {
@@ -234,7 +227,7 @@ export function CustomAddonRates({
     },
   ];
 
-  const text = (field: 'title' | 'price' | 'min' | 'max' | 'step') => (
+  const text = (field: 'title' | 'price' | 'min' | 'max') => (
     <input
       id={`addon-rate-${field}`}
       value={form[field]}
@@ -322,13 +315,6 @@ export function CustomAddonRates({
             </Field>
             <Field label={`${t('web.addon_rate_max')} (${unit})`} htmlFor="addon-rate-max">
               {text('max')}
-            </Field>
-            <Field
-              label={`${t('web.addon_rate_step')} (${unit})`}
-              hint={t('web.addon_rate_step_hint')}
-              htmlFor="addon-rate-step"
-            >
-              {text('step')}
             </Field>
             <Field
               label={t('web.extra_devices_scope_panel')}

@@ -1,5 +1,5 @@
 import { and, asc, count, desc, eq, isNull, or, sql } from 'drizzle-orm';
-import type { AddonRateKind, TenantContext } from '@nexa/contracts';
+import { ADDON_QUANTITY_STEP, type AddonRateKind, type TenantContext } from '@nexa/contracts';
 import type { Database, Executor } from '../../../../infrastructure/persistence/database.js';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
 import { serviceAddonRates } from '../../../../infrastructure/persistence/schema.js';
@@ -12,6 +12,8 @@ import type { AddonRateRecord, AddonRateRepository } from '../application/addon-
 const toRecord = ({
   tenantId: _tenantId,
   createdAt: _createdAt,
+  // A larger one stored before `ADDON_QUANTITY_STEP` is not obeyed any more.
+  step: _step,
   ...rate
 }: typeof serviceAddonRates.$inferSelect): AddonRateRecord => rate;
 
@@ -53,7 +55,12 @@ export class DrizzleAddonRateRepository implements AddonRateRepository {
   async insert(scope: TenantContext, rate: AddonRateRecord, tx: TransactionScope) {
     await tx.tx
       .insert(serviceAddonRates)
-      .values({ ...rate, tenantId: requireTenantId(scope), createdAt: rate.updatedAt });
+      .values({
+        ...rate,
+        step: ADDON_QUANTITY_STEP,
+        tenantId: requireTenantId(scope),
+        createdAt: rate.updatedAt,
+      });
   }
 
   async update(
@@ -64,7 +71,7 @@ export class DrizzleAddonRateRepository implements AddonRateRepository {
   ) {
     const rows = await tx.tx
       .update(serviceAddonRates)
-      .set(rate)
+      .set({ ...rate, step: ADDON_QUANTITY_STEP })
       .where(
         and(
           eq(serviceAddonRates.tenantId, requireTenantId(scope)),

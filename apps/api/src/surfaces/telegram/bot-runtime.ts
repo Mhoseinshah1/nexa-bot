@@ -2381,7 +2381,7 @@ export class BotRuntime {
       const kind = command.intent === 'SERVICE_ADD_TRAFFIC' ? 'ADD_TRAFFIC' : 'ADD_TIME';
       return inCard(
         targetId,
-        await serviceActionsFlow.addonChoice(this, scope, actor, customer, targetId, kind),
+        await serviceActionsFlow.addonChoice(this, scope, actor, customer, targetId, kind, input),
       );
     }
     const named = customAddonFlow.customAddonKindOf(command.intent);

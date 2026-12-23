@@ -1,4 +1,5 @@
 import {
+  ADDON_QUANTITY_STEP,
   ADDON_RATES_MAX,
   COMMERCE_ERROR_CODES,
   PLATFORM_ERROR_CODES,
@@ -35,7 +36,6 @@ export interface AddonRateRecord {
   readonly currency: SalesCurrencyCode;
   readonly min: number;
   readonly max: number;
-  readonly step: number;
   readonly version: number;
   readonly updatedAt: Date;
 }
@@ -64,6 +64,7 @@ export interface AddonRateRepository {
 
 const view = ({ unitPrice, updatedAt, ...rate }: AddonRateRecord): AddonRate => ({
   ...rate,
+  step: ADDON_QUANTITY_STEP,
   unitPriceMinor: unitPrice.toString(),
   updatedAt: updatedAt.toISOString(),
 });
@@ -87,7 +88,7 @@ export class AddonRateService {
   }
 
   async save(scope: TenantContext, actor: ActorContext, body: unknown): Promise<AddonRate> {
-    const { idempotencyKey, current, unitPriceMinor, ...fields } =
+    const { idempotencyKey, current, unitPriceMinor, step: _step, ...fields } =
       saveAddonRateRequestSchema.parse(body);
     const { repository, idempotency, audit, clock, ids } = this.deps;
     const action = current === null ? 'addon_rate.create' : 'addon_rate.update';

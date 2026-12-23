@@ -1,4 +1,9 @@
-import type { ActorContext, BotInstanceId, TenantContext } from '@nexa/contracts';
+import {
+  ADDON_QUANTITY_STEP,
+  type ActorContext,
+  type BotInstanceId,
+  type TenantContext,
+} from '@nexa/contracts';
 import type { CustomAddonStep } from '../../../modules/commerce/commercial/application/custom-addon-flow.service.js';
 import type {
   CustomAddonKind,
@@ -135,7 +140,7 @@ async function answer(
       values: {
         min: choice.min,
         max: choice.max,
-        step: choice.step,
+        step: ADDON_QUANTITY_STEP,
         unitPrice: choice.unitPrice,
         ...(asks === 'time' && !invalid && trafficBytes !== null ? { trafficBytes } : {}),
       },

@@ -356,7 +356,6 @@ function CustomAmount({
         {t(`miniapp.custom_${name}_hint`, {
           min: wholeNumber.format(range.min),
           max: wholeNumber.format(range.max),
-          step: wholeNumber.format(range.step),
           price: money(range.unitPrice),
         })}
       </span>
