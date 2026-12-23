@@ -263,6 +263,33 @@ describe('what a sale cost', () => {
     ).toEqual([{ n: 1 }]);
   });
 
+  it('checks membership in the mutation transaction and audits a refusal once', async () => {
+    const productId = await product();
+    const admins = ctx.container.admins;
+    const roleKeysFor = admins.roleKeysFor.bind(admins);
+    const roles = vi.spyOn(admins, 'roleKeysFor').mockImplementation((scope, id, tx) => {
+      if (tx !== undefined && id === owner.id) return Promise.resolve([]);
+      return roleKeysFor(scope, id, tx);
+    });
+    try {
+      await expect(state({ subjectId: productId, amountMinor: '1' })).rejects.toMatchObject({
+        kind: 'PERMISSION_DENIED',
+        details: { requiredRole: 'owner' },
+      });
+    } finally {
+      roles.mockRestore();
+    }
+    expect(await rows(sql`select count(*)::int as n from cost_rules`)).toEqual([{ n: 0 }]);
+    expect(
+      await rows(sql`select count(*)::int as n from audit_logs
+        where action = 'cost.rule' and result = 'DENIED'`),
+    ).toEqual([{ n: 1 }]);
+    expect(
+      await rows(sql`select count(*)::int as n from operational_events
+        where code = 'access.permission_denied'`),
+    ).toEqual([{ n: 1 }]);
+  });
+
   it('is the owner’s alone, and one shop’s', async () => {
     const productId = await product();
     const orderId = await sell(productId);

@@ -29,6 +29,11 @@ export type WheelTestOutcome = Omit<LuckyWheelTestResult, 'customerText'> & {
   readonly award: TestWheelAward | null;
 };
 
+interface StoredTestResult {
+  readonly prize: LuckyWheelPrize;
+  readonly award: (Omit<TestWheelAward, 'createdAt'> & { readonly createdAt: string }) | null;
+}
+
 /** What the real wheel does with a prize when this happens to it. */
 function simulated(
   prize: LuckyWheelPrize,
@@ -93,14 +98,20 @@ export class LuckyWheelTestService {
         await store.lock(scope, `test-spin:${actor.id}`, tx);
         const replayKey = `lucky-wheel-test:${actor.id}:${token}`;
         const requestHash = hashRequest({ version, prizeId, scenario });
-        const paused = await idempotency.find<LuckyWheelPrize>(
+        const stored = await idempotency.find<StoredTestResult>(
           scope,
           'WEB',
           replayKey,
           requestHash,
           tx,
         );
-        if (paused !== null) return outcomeOf(paused.result, null);
+        if (stored !== null) {
+          const { prize, award } = stored.result;
+          return outcomeOf(
+            prize,
+            award === null ? null : { ...award, createdAt: new Date(award.createdAt) },
+          );
+        }
         const replay = await store.testByToken(scope, actor.id, token, tx);
         if (replay !== null) {
           const same =
@@ -138,14 +149,17 @@ export class LuckyWheelTestService {
                 planSnapshot: config.publishedPlans[prize.id] ?? null,
                 createdAt: clock.now(),
               };
-        if (award === null) {
-          await rememberOnce(idempotency, scope, 'WEB', replayKey, requestHash, prize, tx);
-        } else {
+        if (award !== null) {
           await store.insertTest(scope, award, tx);
           if (award.status === 'DELIVERED') {
             await recordTestDelivery(store, scope, award, award.createdAt, tx);
           }
         }
+        const saved: StoredTestResult = {
+          prize,
+          award: award === null ? null : { ...award, createdAt: award.createdAt.toISOString() },
+        };
+        await rememberOnce(idempotency, scope, 'WEB', replayKey, requestHash, saved, tx);
         await audit.record(
           scope,
           actor,

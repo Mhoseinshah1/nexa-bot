@@ -508,7 +508,7 @@ export interface FinancialProductRow {
 
 /** The one read the Super Admin rule needs beyond the guard: an administrator's role keys. */
 export interface AdminRoleReader {
-  roleKeysFor(scope: ScopeContext, id: AdminId): Promise<string[]>;
+  roleKeysFor(scope: ScopeContext, id: AdminId, tx?: unknown): Promise<string[]>;
 }
 
 export interface ReportPresentationReader {

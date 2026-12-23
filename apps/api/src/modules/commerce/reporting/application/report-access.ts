@@ -8,6 +8,7 @@ import {
   type PermissionKey,
   type TenantContext,
 } from '@nexa/contracts';
+import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 import type { PermissionGuard } from '../../../platform/access/application/permission-guard.js';
 import type { AdminRoleReader } from './ports.js';
 
@@ -48,16 +49,28 @@ export class ReportAccess {
     permission: PermissionKey,
   ): Promise<void> {
     await this.guard.check(scope, actor, permission);
+    await this.requireOwner(scope, actor, permission);
+  }
+
+  /** Transactional callers record denials after the transaction unwinds. */
+  async requireOwner(
+    scope: TenantContext,
+    actor: ActorContext,
+    permission: PermissionKey,
+    tx?: TransactionScope,
+  ): Promise<void> {
     const roleKeys =
-      actor.id === null ? [] : await this.roles.roleKeysFor(scope, actor.id as AdminId);
+      actor.id === null ? [] : await this.roles.roleKeysFor(scope, actor.id as AdminId, tx);
     if (roleKeys.includes(OWNER_ROLE_KEY)) return;
 
-    const event = this.guard.denialEvent(actor, permission);
-    await this.opsLog.record(scope, {
-      ...event,
-      message: `${event.message} Business reports require the ${OWNER_ROLE_KEY} role.`,
-      context: { ...event.context, requiredRole: OWNER_ROLE_KEY },
-    });
+    if (tx === undefined) {
+      const event = this.guard.denialEvent(actor, permission);
+      await this.opsLog.record(scope, {
+        ...event,
+        message: `${event.message} Business reports require the ${OWNER_ROLE_KEY} role.`,
+        context: { ...event.context, requiredRole: OWNER_ROLE_KEY },
+      });
+    }
     throw errors.permissionDenied(
       PLATFORM_ERROR_CODES.PERMISSION_DENIED,
       'Business reports are available to the owner only.',

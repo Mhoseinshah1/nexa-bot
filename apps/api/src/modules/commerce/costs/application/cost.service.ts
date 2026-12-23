@@ -31,7 +31,7 @@ import type { CostObservationRecord, CostRepository, CostRuleRow } from './ports
 
 interface CostDeps extends AuthorizedMutationDeps {
   readonly repository: CostRepository;
-  readonly access: Pick<ReportAccess, 'authorize'>;
+  readonly access: Pick<ReportAccess, 'authorize' | 'requireOwner'>;
   readonly fx: Pick<FxService, 'quoteFor'>;
   readonly ids: IdGenerator;
   readonly idempotency: IdempotencyStore;
@@ -249,7 +249,6 @@ export class CostService {
       write: (id: string, adminId: string, now: Date, tx: TransactionScope) => Promise<object>;
     },
   ): Promise<{ id: string }> {
-    await this.deps.access.authorize(scope, actor, 'settings.edit');
     const key = `${action}:${actor.id}:${idempotencyKey}`;
     const hash = hashRequest(request);
     const { idempotency, audit, clock, ids } = this.deps;
@@ -260,6 +259,7 @@ export class CostService {
       'settings.edit',
       { action, entityType, entityId },
       async (tx) => {
+        await this.deps.access.requireOwner(scope, actor, 'settings.edit', tx);
         if (actor.id === null || !(await this.deps.scopeActivity.scopeIsActive(scope, tx))) {
           throw errors.notFound(
             PLATFORM_ERROR_CODES.TENANT_NOT_FOUND,

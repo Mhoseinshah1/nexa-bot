@@ -429,6 +429,9 @@ describe('what the lucky wheel may promise', () => {
       const body = { version, prizeId: cash.id, token: key() };
       const first = await test(body);
       expect(await test(body)).toEqual(first);
+      await expect(test({ ...body, prizeId: null })).rejects.toMatchObject({
+        code: PLATFORM_ERROR_CODES.IDEMPOTENCY_PAYLOAD_MISMATCH,
+      });
       await expect(test({ ...body, scenario: 'QUOTA_EXHAUSTED' })).rejects.toMatchObject({
         kind: 'CONFLICT',
       });
