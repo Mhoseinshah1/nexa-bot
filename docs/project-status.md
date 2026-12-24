@@ -1129,8 +1129,17 @@ A bell with an unread counter in the mini app's header, and «اعلان‌ها�
   nothing more.
 - **TonPays V2 custom checkout (H).** `docs/tonpays-v2.md`, revision of 1 Dey 1405.
 - **Digital payment methods (I).** One effective state per method: enabled means a customer can pay
-  with it. `DIGITAL_ADAPTER_CAPABILITIES` says which methods have a digital checkout; Telegram Stars
-  is the only one, and is also what Telegram requires for digital goods sold inside it. The server
-  refuses to enable any other method, or Stars with a customer fee or a receipt. Adding a method
-  means building its checkout, settlement and refund first. Each digital invoice still records
-  `DIGITAL_PAYMENT_POLICY_VERSION`.
+  with it. Superseded by the section below: every provider now has a digital checkout.
+
+## Digital commerce (owner brief, after fixes A–I)
+
+`docs/digital-commerce.md` is the reference. In short: the digital shop has its own payment
+accounts, keys, settings, callbacks and worker loop on the shared payment engine; every provider of
+the VPN shop is built for it; the checkout alone applies the platform rule (Stars inside Telegram,
+everything else on the shop's web address); delivery is automatic, manual or both; refunds follow
+the money. Every method starts disabled, `virtual_services` stays off, and no VPN payment setting,
+key or state is changed by the migrations (0448–0453).
+
+Also here: a panel can be deleted, brought back and have its credentials erased (0453); reseller and
+referral reports carry names; the reseller list tells a direct reseller from one with their own bot;
+the delivery log and the digital orders carry the server's counts.

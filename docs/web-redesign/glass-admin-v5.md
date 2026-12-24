@@ -1,9 +1,11 @@
 # Glass admin (V5): what was built, and where it differs from the reference
 
 The owner approved the optimized view of the V5 standalone reference in December 2026,
-to be built on the finished post-v1.11.0 fixes. This is a presentation change of `apps/web`. It
-adds no endpoint, permission, setting, migration or dependency, and changes no price, payment,
-backup or delivery rule. The reference file itself is not in the repository.
+to be built on the finished post-v1.11.0 fixes. The first delivery was a presentation change of
+`apps/web` alone. The second gave the pages the reads and operations the reference assumed and the
+API lacked: panel deletion, digital payment search, names in reports, the reseller split and the
+delivery counts. The digital shop itself is in `docs/digital-commerce.md`. The reference file is not
+in the repository.
 
 ## What an operator sees
 
@@ -25,18 +27,14 @@ administrator. Nothing in them reaches the server or widens what a session may o
 
 ## Where production differs from the reference, on purpose
 
-- **Panel delete and undo are not drawn.** The API has no such operation; the reference kept them
-  in memory only. Archive and re-activate are what exist.
-- **Digital payments and receipts have no search and show no product name or order amount.** The
-  API returns neither. Digital orders keep their real filter form (code, product, state, delivery,
-  customer, dates).
+- **A panel is deleted from the archive only**, never while it has live services, open orders or
+  products, and the page names what stands in the way. The record stays: it can be brought back to
+  the archive. Erasing its credentials is a separate, irreversible step. Both ask for the panel's
+  name and the password. The reference deleted in memory and offered a timed undo.
 - **A digital method shows one state.** The reference's channel policy and blockers are not back.
 - **Custom add-on amounts have no step.** Any whole number between the bounds.
-- **Reseller report rows and referral analytics show no name.** The API sends an id. The referral
-  row offers «show this referrer's referrals».
-- **The reseller list has no «direct / own bot» split**, and the delivery log's state switch has no
-  counts: the server sends neither, and a page is never counted as a total. That switch filters the
-  page in view and says so in its accessible name.
+- **Counts come from the server**, for the delivery log and the digital orders, over every row the
+  other filters match. A page is never counted as a total.
 - **The wheel preview is an animation.** It sends nothing and awards nothing. Trying the published
   wheel is still the server's.
 - **Excel is the server's CSV rewritten as a workbook in the browser**, so it holds the same codes
@@ -59,8 +57,16 @@ administrator. Nothing in them reaches the server or widens what a session may o
   cannot answer. It did so before this change.
 - `pnpm web:responsive` still names targets it named before this change: the 24px row checkboxes,
   the inline «view» links and the «more» toggles.
-- `pnpm web:no-scroll` exits 1 on purpose-built movement: the overview's «نمودارها» and «وضعیت سامانه»
-  go to their section, and the preview button on `/discounts` goes to the preview's first field. Its
-  other findings (`/reports` funnel tab without a fixture, removing the last broadcast button, the
-  «پیش‌فرض کردن» refusal on `/payment-accounts`, `/support`, the category switch) come from fixtures
-  or shorter content and are of the same kind on the pages before this change.
+
+## Approved scrolling
+
+No button may move the page to another section. The owner approved three exceptions, and
+`APPROVED_SCROLLS` in `scripts/web-shots/no-scroll.mjs` names them by route and exact label:
+
+| Page         | Button           | Goes to                   |
+| ------------ | ---------------- | ------------------------- |
+| `/`          | «نمودارها»       | the charts                |
+| `/`          | «وضعیت سامانه»   | the system's state        |
+| `/discounts` | «پیش‌نمایش قیمت» | the preview's first field |
+
+An entry whose button is gone fails the check, so an approval cannot outlive its button.
