@@ -122,6 +122,8 @@ const productDraft = z
   .object({
     ...titles,
     categoryId: id,
+    /** What the customer reads about the product, above its variants. */
+    descriptionFa: z.string().trim().min(1).max(2000).nullable().default(null),
     sortOrder: position,
     mediaFileIds: z.array(z.string().regex(/^[A-Za-z0-9_-]{1,512}$/u)).max(10),
   })
@@ -263,6 +265,7 @@ export const digitalProductSchema = productDraft.extend(catalogRow);
 export const digitalFormSchema = z
   .object({ ...catalogRow, version, fields: digitalFormFieldsSchema })
   .strict();
+export type DigitalVariant = z.infer<typeof digitalVariantSchema>;
 export const digitalVariantSchema = variantShape.extend({
   ...catalogRow,
   status: digitalVariantStateSchema,

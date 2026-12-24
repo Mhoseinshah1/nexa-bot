@@ -42,6 +42,12 @@ import { SERVICE_SEARCH_MAX_LENGTH, serviceLastConnectionSchema } from './custom
 
 /** Where the mini app's document is served: `/miniapp/<botInstanceId>/`. */
 export const MINIAPP_PATH = '/miniapp';
+/**
+ * The digital shop at an ordinary web address, outside Telegram: the same built app, which signs
+ * the visitor in with Telegram Login and shows the shop alone.
+ */
+export const miniAppShopPath = (botInstanceId: string): string =>
+  `${MINIAPP_PATH}/${botInstanceId}/shop`;
 
 /** Every mini-app API route is under this prefix. Not `/api/admin/v1`: no admin session reaches it. */
 export const MINIAPP_API_PREFIX = '/miniapp/api/v1';
@@ -257,6 +263,8 @@ export const miniAppMeResponseSchema = z.object({
     firstName: z.string().nullable(),
     username: z.string().nullable(),
   }),
+  /** Whether the digital shop is open, so that its entry is drawn. */
+  digitalShop: z.boolean().default(false),
   /** The bot's own `t.me` link, for the steps that continue in the chat. Null when unknown. */
   botLink: z.string().nullable(),
   /** The gate the customer is held at, or null. Every gated endpoint refuses while it is set. */

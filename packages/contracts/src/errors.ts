@@ -641,6 +641,12 @@ export const PANEL_ERROR_CODES = {
   PANEL_TARGET_BLOCKED: 'panel.target_blocked',
   /** An operation that only makes sense on a live panel, asked of an archived one. */
   PANEL_ARCHIVED: 'panel.archived',
+  /** Deleting refused: something still depends on the panel. The details name what. */
+  PANEL_IN_USE: 'panel.in_use',
+  /** An operation on a deleted panel other than recovering it. */
+  PANEL_DELETED: 'panel.deleted',
+  /** The name typed to confirm is not this panel's. */
+  PANEL_NAME_MISMATCH: 'panel.name_mismatch',
   /** A probe was asked for on a panel with no credentials configured. */
   PANEL_CREDENTIALS_MISSING: 'panel.credentials_missing',
   /**

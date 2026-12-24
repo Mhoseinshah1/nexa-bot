@@ -70,6 +70,7 @@ export const TEMPLATE_CATEGORY_PREFIXES: Readonly<Record<TemplateCategory, reado
     'bot.menu.',
     'bot.command.',
     'bot.wheel.',
+    'bot.shop.',
     'bot.help',
     'bot.ping.',
     'bot.appearance.',

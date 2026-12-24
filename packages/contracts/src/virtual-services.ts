@@ -49,6 +49,20 @@ export const DIGITAL_MANUAL_FULFILLMENT_STATES = [
   'REFUND_REQUESTED',
   'REFUNDED',
 ] as const;
+/** What a paid digital order's delivery stands at. `REFUND_REQUESTED`: it will not be delivered. */
+export const DIGITAL_FULFILLMENT_STATES = [
+  'AWAITING_DELIVERY',
+  'PARTIALLY_DELIVERED',
+  'DELIVERED',
+  'REFUND_REQUESTED',
+] as const;
+export type DigitalFulfillmentState = (typeof DIGITAL_FULFILLMENT_STATES)[number];
+export const DIGITAL_REFUND_REQUEST_STATES = ['REQUESTED', 'ACCEPTED', 'DECLINED'] as const;
+export type DigitalRefundRequestState = (typeof DIGITAL_REFUND_REQUEST_STATES)[number];
+/** How long an operator has to deliver by hand, unless the shop says otherwise. */
+export const DIGITAL_MANUAL_DELIVERY_HOURS_SETTING = 'dp_manual_delivery_hours' as const;
+export const DIGITAL_MANUAL_DELIVERY_HOURS_DEFAULT = 24;
+export const DIGITAL_MANUAL_DELIVERY_HOURS_MAX = 720;
 export const DIGITAL_REFUND_ATTEMPT_STATES = [
   'PLANNED',
   'IN_FLIGHT',

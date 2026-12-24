@@ -358,6 +358,12 @@ export const reportReferralsQuerySchema = z.object({
   page: rankingPage,
 });
 
+/** DIRECT sells through the shop's own bot; OWN_BOT has a hosted bot of their own. */
+export const RESELLER_KINDS = ['DIRECT', 'OWN_BOT'] as const;
+export const resellerKindSchema = z.enum(RESELLER_KINDS);
+export type ResellerKind = z.infer<typeof resellerKindSchema>;
+export const reportResellersQuerySchema = z.object({ kind: resellerKindSchema.optional() });
+
 export const reportOrdersQuerySchema = z.object({
   purpose: z.enum(ORDER_PURPOSES).optional(),
   productId: z.uuid().optional(),
@@ -394,6 +400,12 @@ export const reportExportQuerySchema = z
     format: z.enum(REPORT_EXPORT_FORMATS),
     /** FINANCIAL only: the same bucket size the page shows, so the file is the page. */
     granularity: z.enum(FINANCIAL_GRANULARITIES).optional(),
+    /** RESELLERS only: the page's own filter. */
+    kind: resellerKindSchema.optional(),
+  })
+  .refine((query) => query.kind === undefined || query.report === 'RESELLERS', {
+    message: 'kind is accepted only with report=RESELLERS',
+    path: ['kind'],
   })
   .refine((query) => query.granularity === undefined || query.report === 'FINANCIAL', {
     message: 'granularity is accepted only with report=FINANCIAL',
@@ -648,8 +660,10 @@ export const reportReferralsResponseSchema = z.object({
     rows: z.array(
       z.object({
         rank: count,
-        /** A link to the canonical customer page. No name, handle or Telegram id. */
+        /** A link to the canonical customer page. */
         referrerId: z.string(),
+        /** As the customer is named now; null when Telegram gave none. */
+        referrerName: z.string().nullable().default(null),
         signups: count,
         convertedBuyers: count,
         revenue: moneyTotals,
@@ -666,6 +680,9 @@ export const reportResellersResponseSchema = z.object({
     z.object({
       /** A link to the canonical customer page. */
       resellerCustomerId: z.string(),
+      /** As the customer is named now; null when Telegram gave none. */
+      resellerName: z.string().nullable().default(null),
+      kind: resellerKindSchema.default('DIRECT'),
       tierName: z.string(),
       status: z.string(),
       orders: count,

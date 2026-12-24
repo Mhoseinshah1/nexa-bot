@@ -1,14 +1,18 @@
 import { z } from 'zod';
-import { PAYMENT_METHODS, PAYMENT_STATES } from './payment.js';
+import { PAYMENT_STATES } from './payment.js';
 import { currencyCodeSchema, MAX_MONEY_AMOUNT_MINOR, moneySchema } from './money.js';
 import {
   CUSTOMER_FEE_BASIS_POINTS_MAX,
+  PAYMENT_GATEWAY_API_KEY_MAX_LENGTH,
+  tonPaysPaymentLinkSchema,
   CUSTOMER_FEE_BASIS_POINTS_MIN,
   paymentGatewayRolloutAudienceSchema,
 } from './payment-gateways.js';
+import { normaliseCustomGatewayBaseUrl } from './custom-gateway.js';
 import { PAYMENT_RECEIPT_KINDS } from './payment-receipts.js';
 import { refundStateSchema } from './refunds.js';
 import {
+  DIGITAL_FULFILLMENT_STATES,
   DIGITAL_PAYMENT_METHODS,
   DIGITAL_REFUND_ATTEMPT_STATES,
   salesChannelSchema,
@@ -20,14 +24,30 @@ export const DIGITAL_PAYMENT_ROUTES = {
   settings: '/virtual-services/payment-settings',
   payments: '/virtual-services/payments',
   receipts: '/virtual-services/payment-receipts',
+  paymentsExport: '/virtual-services/payments/export',
+  receiptsExport: '/virtual-services/payment-receipts/export',
   refundStatus: '/virtual-services/refunds/:refundId',
   refundPlan: '/virtual-services/refunds/plan',
   refundDispatch: '/virtual-services/refunds/dispatch',
   refundReconcile: '/virtual-services/refunds/reconcile',
   closeUncertain: '/virtual-services/payments/close-uncertain',
+  secret: '/virtual-services/payment-settings/secret',
+  check: '/virtual-services/payment-settings/check',
+  reviewReceipt: '/virtual-services/payments/review',
 } as const;
 
 const refundCommandKeySchema = z.string().min(8).max(128);
+/** An operator's word on a card transfer to the shop's own card. */
+export const digitalTransferReviewRequestSchema = z.strictObject({
+  paymentId: z.uuid(),
+  decision: z.enum(['APPROVE', 'REJECT']),
+  note: z.string().trim().min(1).max(300),
+  idempotencyKey: refundCommandKeySchema,
+});
+export type DigitalTransferReviewRequest = z.infer<typeof digitalTransferReviewRequestSchema>;
+export const digitalTransferReviewResponseSchema = z.strictObject({
+  state: z.enum(['CONFIRMED', 'FAILED']),
+});
 export const digitalRefundPlanRequestSchema = z.strictObject({
   orderId: z.uuid(),
   idempotencyKey: refundCommandKeySchema,
@@ -39,11 +59,16 @@ export const digitalRefundAttemptRequestSchema = z.strictObject({
 });
 export type DigitalRefundAttemptRequest = z.infer<typeof digitalRefundAttemptRequestSchema>;
 
-export type DigitalRefundPlanResult =
-  | { readonly status: 'UNAVAILABLE' }
-  | { readonly status: 'PLANNED' | 'EXISTING'; readonly refundId: string };
+export const digitalRefundPlanResultSchema = z.union([
+  z.strictObject({ status: z.literal('UNAVAILABLE') }),
+  z.strictObject({ status: z.enum(['PLANNED', 'EXISTING']), refundId: z.uuid() }),
+]);
+export type DigitalRefundPlanResult = z.infer<typeof digitalRefundPlanResultSchema>;
 /** ACCEPTED records an operator command, independent of the provider's final outcome. */
-export type DigitalRefundCommandResult = { readonly status: 'ACCEPTED' | 'UNAVAILABLE' };
+export const digitalRefundCommandResultSchema = z.strictObject({
+  status: z.enum(['ACCEPTED', 'UNAVAILABLE']),
+});
+export type DigitalRefundCommandResult = z.infer<typeof digitalRefundCommandResultSchema>;
 
 export const digitalRefundStatusIdSchema = z.uuid();
 const refundTimestamp = z.iso.datetime().nullable();
@@ -142,11 +167,92 @@ export const digitalRouteSettingsSchema = z
   });
 export type DigitalRouteSettings = z.infer<typeof digitalRouteSettingsSchema>;
 
+/** The card a digital order's transfer goes to: the shop's own, never the ordinary accounts. */
+export const digitalReceivingAccountSchema = z.strictObject({
+  bankName: z.string().trim().min(1).max(64),
+  holderName: z.string().trim().min(1).max(96),
+  cardNumber: z.string().regex(/^[0-9]{16}$/u),
+  iban: z
+    .string()
+    .regex(/^IR[0-9]{24}$/u)
+    .nullable(),
+});
+
+/**
+ * What a provider needs besides its secrets. Each field belongs to the providers that use it
+ * (`DIGITAL_CONFIG_FIELDS`); one sent for another provider is refused, never kept unused.
+ */
+export const digitalGatewayConfigSchema = z.strictObject({
+  displayName: z.string().trim().min(1).max(64).optional(),
+  instructions: z.string().trim().min(1).max(500).optional(),
+  receivingAccount: digitalReceivingAccountSchema.optional(),
+  /** The merchant's own bridge (custom gateway). */
+  endpointBaseUrl: z
+    .string()
+    .refine((value) => normaliseCustomGatewayBaseUrl(value) === value)
+    .optional(),
+  /** Which page of the provider the customer opens (TonPays). */
+  tonpaysPaymentLink: tonPaysPaymentLinkSchema.optional(),
+});
+export type DigitalGatewayConfig = z.infer<typeof digitalGatewayConfigSchema>;
+
+export const DIGITAL_CONFIG_FIELDS: Readonly<
+  Record<DigitalPaymentMethod, readonly (keyof DigitalGatewayConfig)[]>
+> = {
+  MANUAL_TRANSFER: ['displayName', 'instructions', 'receivingAccount'],
+  TONPAYS: ['displayName', 'instructions', 'tonpaysPaymentLink'],
+  TELEGRAM_STARS: [],
+  TONPAYS_TELEGRAM: ['displayName', 'instructions'],
+  TONPAYS_V2: ['displayName', 'instructions'],
+  NOWPAYMENTS: ['displayName', 'instructions'],
+  CENTRALPAY: ['displayName', 'instructions'],
+  TETRAPAY: ['displayName', 'instructions'],
+  RIALIT: ['displayName', 'instructions'],
+  CUSTOM: ['displayName', 'instructions', 'endpointBaseUrl'],
+  WALLET: [],
+};
+
 export const updateDigitalRouteRequestSchema = z.strictObject({
   provider: digitalPaymentMethodSchema,
   idempotencyKey: z.string().min(8).max(128),
   settings: digitalRouteSettingsSchema,
+  /** Absent: what is stored stays. */
+  config: digitalGatewayConfigSchema.optional(),
 });
+
+/** A secret goes in and never comes out: the page only learns when it was set. */
+export const DIGITAL_GATEWAY_SECRETS = ['API_KEY', 'WEBHOOK_SECRET', 'VERIFY_KEY'] as const;
+export type DigitalGatewaySecret = (typeof DIGITAL_GATEWAY_SECRETS)[number];
+export const setDigitalGatewaySecretRequestSchema = z.strictObject({
+  provider: digitalPaymentMethodSchema,
+  secret: z.enum(DIGITAL_GATEWAY_SECRETS),
+  value: z.string().trim().min(1).max(PAYMENT_GATEWAY_API_KEY_MAX_LENGTH),
+  idempotencyKey: z.string().min(8).max(128),
+});
+export const setDigitalGatewaySecretResponseSchema = z.strictObject({ setAt: z.iso.datetime() });
+export type SetDigitalGatewaySecretRequest = z.infer<typeof setDigitalGatewaySecretRequestSchema>;
+
+/** Asks the provider whether the stored key works. No invoice is created and no money moves. */
+export const checkDigitalGatewayRequestSchema = z.strictObject({
+  provider: digitalPaymentMethodSchema,
+});
+export const checkDigitalGatewayResponseSchema = z.strictObject({
+  result: z.string().min(1).max(64),
+  at: z.iso.datetime(),
+});
+export type CheckDigitalGatewayResponse = z.infer<typeof checkDigitalGatewayResponseSchema>;
+
+/** What an enabled method still needs before a customer can pay with it. */
+export const DIGITAL_SETUP_GAPS = [
+  'API_KEY',
+  'WEBHOOK_SECRET',
+  'VERIFY_KEY',
+  'RECEIVING_ACCOUNT',
+  'ENDPOINT',
+  'PUBLIC_ADDRESS',
+  'EXCHANGE_RATE',
+] as const;
+export type DigitalSetupGap = (typeof DIGITAL_SETUP_GAPS)[number];
 export type UpdateDigitalRouteRequest = z.infer<typeof updateDigitalRouteRequestSchema>;
 export const updateDigitalRouteResponseSchema = z.strictObject({ changed: z.boolean() });
 export type UpdateDigitalRouteResponse = z.infer<typeof updateDigitalRouteResponseSchema>;
@@ -154,52 +260,79 @@ export type UpdateDigitalRouteResponse = z.infer<typeof updateDigitalRouteRespon
 export const DIGITAL_LATE_PAYMENT_POLICIES = ['NATIVE_REFUND', 'REVIEW'] as const;
 export type DigitalLatePaymentPolicy = (typeof DIGITAL_LATE_PAYMENT_POLICIES)[number];
 
-interface DigitalAdapterCapability {
-  /** Where NEXA can take a digital order's money by this method from start to finish. */
-  readonly channels: readonly SalesChannel[];
+/** How the money of a digital order is taken, checked and given back. */
+export interface DigitalAdapterCapability {
+  /** `STARS` through the bot; `INVOICE` at the provider; `TRANSFER` to a card; `WALLET` from the balance. */
+  readonly checkout: 'STARS' | 'INVOICE' | 'TRANSFER' | 'WALLET';
   readonly latePaymentPolicy: DigitalLatePaymentPolicy;
   /** The checkout charges a customer fee, or waits for a receipt, as the settings can say. */
   readonly customerFee: boolean;
   readonly receipt: boolean;
+  /**
+   * `PROVIDER`: NEXA asks the provider and follows the answer. `WALLET`: back to the balance it
+   * came from. `RECORDED`: the provider has no refund call NEXA can make, so an operator returns
+   * the money there and records it here.
+   */
+  readonly refund: 'PROVIDER' | 'WALLET' | 'RECORDED';
 }
 
-/** No digital checkout, settlement or refund is written for these. A switch cannot add one. */
-const notBuilt = {
-  channels: [],
+const invoice = {
+  checkout: 'INVOICE',
   latePaymentPolicy: 'REVIEW',
-  customerFee: false,
+  customerFee: true,
   receipt: false,
+  refund: 'RECORDED',
 } as const;
 
 /**
- * What the code can do, method by method: a technical fact, not a commercial choice. The owner
- * chooses among the methods that work; this says which those are.
- *
- * Telegram Stars is the only one, and for the bot and the Mini App that is also Telegram's rule:
- * digital goods and services sold inside Telegram are paid for in Stars. Adding a method means
- * writing its checkout, settlement, late payment and refund, and checking that rule, before its
- * channels are listed here. No storefront exists outside Telegram yet.
+ * What the code can do, method by method. A technical fact, and never a rule about where a method
+ * may be offered: that is `digitalMethodPermittedOn`, asked at the checkout.
  */
 export const DIGITAL_ADAPTER_CAPABILITIES: Readonly<
   Record<DigitalPaymentMethod, DigitalAdapterCapability>
 > = {
   TELEGRAM_STARS: {
-    channels: ['TELEGRAM_BOT', 'TELEGRAM_MINIAPP'],
+    checkout: 'STARS',
     latePaymentPolicy: 'NATIVE_REFUND',
     customerFee: false,
     receipt: false,
+    refund: 'PROVIDER',
   },
-  MANUAL_TRANSFER: notBuilt,
-  TONPAYS: notBuilt,
-  TONPAYS_TELEGRAM: notBuilt,
-  TONPAYS_V2: notBuilt,
-  NOWPAYMENTS: notBuilt,
-  CENTRALPAY: notBuilt,
-  TETRAPAY: notBuilt,
-  RIALIT: notBuilt,
-  CUSTOM: notBuilt,
-  WALLET: notBuilt,
+  MANUAL_TRANSFER: {
+    checkout: 'TRANSFER',
+    latePaymentPolicy: 'REVIEW',
+    customerFee: true,
+    receipt: true,
+    refund: 'RECORDED',
+  },
+  TONPAYS: invoice,
+  TONPAYS_TELEGRAM: invoice,
+  TONPAYS_V2: invoice,
+  NOWPAYMENTS: invoice,
+  CENTRALPAY: invoice,
+  TETRAPAY: invoice,
+  RIALIT: invoice,
+  CUSTOM: invoice,
+  WALLET: {
+    checkout: 'WALLET',
+    latePaymentPolicy: 'REVIEW',
+    customerFee: false,
+    receipt: false,
+    refund: 'WALLET',
+  },
 };
+
+/**
+ * The platform rule, in one place and asked only at the checkout: digital goods sold inside
+ * Telegram (a bot or a Mini App) are paid for in Telegram Stars, which exist nowhere else. The
+ * shop's web address is outside Telegram, and takes every other method.
+ */
+export function digitalMethodPermittedOn(
+  provider: DigitalPaymentMethod,
+  channel: SalesChannel,
+): boolean {
+  return (provider === 'TELEGRAM_STARS') !== (channel === 'EXTERNAL_WEB');
+}
 
 /** A setting the method's digital checkout cannot honour, which would silently hide the method. */
 export function digitalSettingsUnsupported(
@@ -214,6 +347,7 @@ export const DIGITAL_ROUTE_BLOCKERS = [
   'NOT_SUPPORTED',
   'DOMAIN_DISABLED',
   'SETTINGS_UNSUPPORTED',
+  'SETUP_INCOMPLETE',
   'BOUNDS_CURRENCY',
   'AMOUNT_BELOW_MINIMUM',
   'AMOUNT_ABOVE_MAXIMUM',
@@ -226,12 +360,25 @@ export type DigitalRouteBlocker = (typeof DIGITAL_ROUTE_BLOCKERS)[number];
 /** One method as the administrator sees it: does it take digital payments, and where. */
 export const digitalRouteStatusSchema = z.strictObject({
   provider: digitalPaymentMethodSchema,
-  /** Empty: NEXA has no digital checkout for this method, so it cannot be enabled. */
+  /** Where the shop may offer it. */
   channels: z.array(salesChannelSchema),
-  /** The one effective state: enabled by the owner AND able to work. */
+  /** The one effective state: enabled by the owner AND completely set up. */
   enabled: z.boolean(),
   /** Enabled by the owner, but with a setting its checkout cannot honour. Saving again fixes it. */
   needsCorrection: z.boolean(),
+  /** What is still missing. Empty when it could take a payment. */
+  missing: z.array(z.enum(DIGITAL_SETUP_GAPS)),
+  secrets: z.array(
+    z.strictObject({
+      secret: z.enum(DIGITAL_GATEWAY_SECRETS),
+      required: z.boolean(),
+      setAt: refundTimestamp,
+    }),
+  ),
+  /** The address to register at the provider; null when it takes none, or has no key yet. */
+  callbackUrl: z.string().nullable(),
+  lastCheck: checkDigitalGatewayResponseSchema.nullable(),
+  config: digitalGatewayConfigSchema,
   latePaymentPolicy: z.enum(DIGITAL_LATE_PAYMENT_POLICIES),
   settings: digitalRouteSettingsSchema.nullable(),
 });
@@ -246,18 +393,58 @@ export const digitalRouteListSchema = z.strictObject({
 });
 export type DigitalRouteList = z.infer<typeof digitalRouteListSchema>;
 
+export const DIGITAL_FINANCIAL_SORTS = ['NEWEST', 'OLDEST', 'AMOUNT_DESC', 'AMOUNT_ASC'] as const;
+const day = z.iso.date().refine((value) => !value.startsWith('0000-'));
+const financialFilters = {
+  /** An order or payment code, a customer's Telegram id, username or name, or a product title. */
+  q: z.string().trim().min(1).max(120).optional(),
+  state: z.enum(PAYMENT_STATES).optional(),
+  method: digitalPaymentMethodSchema.optional(),
+  /** Only payments the provider reported after their order had closed. */
+  late: z
+    .enum(['true', 'false'])
+    .transform((value) => value === 'true')
+    .optional(),
+  from: day.optional(),
+  through: day.optional(),
+  sort: z.enum(DIGITAL_FINANCIAL_SORTS).default('NEWEST'),
+};
+export const digitalFinancialExportQuerySchema = z.strictObject(financialFilters);
 export const digitalFinancialPageQuerySchema = z.strictObject({
-  cursor: z.uuid().optional(),
+  ...financialFilters,
+  cursor: z.string().min(1).max(120).optional(),
   limit: z.coerce.number().int().min(1).max(100).default(20),
 });
+export type DigitalFinancialPageQuery = z.infer<typeof digitalFinancialPageQuerySchema>;
+export type DigitalFinancialFilters = Partial<
+  Pick<DigitalFinancialPageQuery, 'q' | 'state' | 'method' | 'late' | 'from' | 'through' | 'sort'>
+>;
+
+/** Whose payment it is and what for, beside the ids: one page never sends a reader to another. */
+const financialSubject = {
+  orderId: z.uuid(),
+  orderCode: z.string().nullable(),
+  productTitle: z.string(),
+  orderAmount: moneySchema,
+  customer: z.strictObject({
+    id: z.uuid(),
+    telegramUserId: z.string(),
+    name: z.string().nullable(),
+  }),
+  method: digitalPaymentMethodSchema,
+  state: z.enum(PAYMENT_STATES),
+  /** Where the order's delivery stands; null before it is paid. */
+  fulfillment: z.enum(DIGITAL_FULFILLMENT_STATES).nullable(),
+};
 
 export const digitalPaymentViewSchema = z.strictObject({
   id: z.uuid(),
-  orderId: z.uuid(),
-  method: z.enum(PAYMENT_METHODS),
-  state: z.enum(PAYMENT_STATES),
-  provider: digitalPaymentMethodSchema.nullable(),
+  code: z.string(),
+  ...financialSubject,
   amount: moneySchema,
+  /** The provider said it was paid after it had closed: the money is there and nothing was sold. */
+  paidLate: z.boolean(),
+  receipts: z.number().int().nonnegative(),
   createdAt: z.iso.datetime(),
 });
 export type DigitalPaymentView = z.infer<typeof digitalPaymentViewSchema>;
@@ -265,7 +452,9 @@ export type DigitalPaymentView = z.infer<typeof digitalPaymentViewSchema>;
 export const digitalReceiptViewSchema = z.strictObject({
   id: z.uuid(),
   paymentId: z.uuid(),
+  paymentCode: z.string(),
   kind: z.enum(PAYMENT_RECEIPT_KINDS),
+  ...financialSubject,
   createdAt: z.iso.datetime(),
 });
 export type DigitalReceiptView = z.infer<typeof digitalReceiptViewSchema>;
@@ -273,12 +462,12 @@ export type DigitalReceiptView = z.infer<typeof digitalReceiptViewSchema>;
 export const digitalPaymentPageSchema = z.strictObject({
   businessDomain: z.literal('DIGITAL'),
   items: z.array(digitalPaymentViewSchema),
-  nextCursor: z.uuid().nullable(),
+  nextCursor: z.string().nullable(),
 });
 export const digitalReceiptPageSchema = z.strictObject({
   businessDomain: z.literal('DIGITAL'),
   items: z.array(digitalReceiptViewSchema),
-  nextCursor: z.uuid().nullable(),
+  nextCursor: z.string().nullable(),
 });
 export type DigitalPaymentPage = z.infer<typeof digitalPaymentPageSchema>;
 export type DigitalReceiptPage = z.infer<typeof digitalReceiptPageSchema>;

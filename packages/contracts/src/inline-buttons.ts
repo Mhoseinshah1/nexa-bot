@@ -60,6 +60,7 @@ export const INLINE_BUTTON_GROUPS = [
   // R10 D5: the answers under the /start captcha.
   'CAPTCHA',
   'LUCKY_WHEEL',
+  'DIGITAL_SHOP',
 ] as const;
 export type InlineButtonGroup = (typeof INLINE_BUTTON_GROUPS)[number];
 
@@ -425,6 +426,27 @@ export const INLINE_BUTTONS = [
   button('wheel.forfeit', 'LUCKY_WHEEL', 'bot.wheel.forfeit_button'),
   button('wheel.confirm', 'LUCKY_WHEEL', 'bot.wheel.confirm_button'),
   button('wheel.other_service', 'LUCKY_WHEEL', 'bot.wheel.other_service_button'),
+
+  // The digital shop
+  button('shop.category', 'DIGITAL_SHOP', null),
+  button('shop.item', 'DIGITAL_SHOP', 'bot.shop.item_button'),
+  button('shop.sold_out', 'DIGITAL_SHOP', 'bot.shop.sold_out_button'),
+  button('shop.order', 'DIGITAL_SHOP', 'bot.shop.order_button'),
+  button('shop.more', 'DIGITAL_SHOP', 'bot.shop.more_button'),
+  button('shop.home', 'DIGITAL_SHOP', 'bot.shop.home_button'),
+  button('shop.orders', 'DIGITAL_SHOP', 'bot.shop.orders_button'),
+  button('shop.fewer', 'DIGITAL_SHOP', 'bot.shop.fewer_button'),
+  button('shop.add', 'DIGITAL_SHOP', 'bot.shop.add_button'),
+  button('shop.buy', 'DIGITAL_SHOP', 'bot.shop.buy_button'),
+  button('shop.fill_form', 'DIGITAL_SHOP', 'bot.shop.fill_form_button', 'URL'),
+  button('shop.receive', 'DIGITAL_SHOP', 'bot.shop.receive_button', 'URL'),
+  button('shop.refresh', 'DIGITAL_SHOP', 'bot.shop.refresh_button'),
+  button('shop.cancel', 'DIGITAL_SHOP', 'bot.shop.cancel_button'),
+  button('shop.cancel_confirm', 'DIGITAL_SHOP', 'bot.shop.cancel_confirm_button'),
+  button('shop.refund', 'DIGITAL_SHOP', 'bot.shop.refund_button'),
+  button('shop.refund_broken', 'DIGITAL_SHOP', 'bot.shop.refund_broken_button'),
+  button('shop.refund_late', 'DIGITAL_SHOP', 'bot.shop.refund_late_button'),
+  button('shop.refund_mistake', 'DIGITAL_SHOP', 'bot.shop.refund_mistake_button'),
 ] as const satisfies readonly InlineButtonDefinition[];
 
 export type InlineButtonKey = (typeof INLINE_BUTTONS)[number]['key'];

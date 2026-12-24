@@ -71,6 +71,8 @@ export const CUSTOMER_NOTIFICATION_KINDS = [
   'ORDER_CANCELLED',
   /** Inventory-backed digital fulfillment committed. The subject is the paid order. */
   'DIGITAL_ORDER_DELIVERED',
+  'DIGITAL_ORDER_PREPARING',
+  'DIGITAL_ORDER_REFUNDED',
   /** Confirmed money movement through Telegram Stars. The subject is the refund case. */
   'DIGITAL_STARS_REFUND_COMPLETED',
   /**
@@ -520,6 +522,8 @@ export const CUSTOMER_NOTIFICATION_AUTOMATED: Readonly<Record<CustomerNotificati
     PAYMENT_TRANSFER_RECORDED: false,
     ORDER_CANCELLED: false,
     DIGITAL_ORDER_DELIVERED: false,
+    DIGITAL_ORDER_PREPARING: false,
+    DIGITAL_ORDER_REFUNDED: false,
     DIGITAL_STARS_REFUND_COMPLETED: false,
     WALLET_TOPUP_CREDITED: false,
     ORDER_REFUNDED_TO_WALLET: false,
@@ -627,6 +631,8 @@ export const CUSTOMER_NOTIFICATION_PRECONDITIONS: Readonly<
   PAYMENT_TRANSFER_RECORDED: false,
   ORDER_CANCELLED: false,
   DIGITAL_ORDER_DELIVERED: false,
+  DIGITAL_ORDER_PREPARING: false,
+  DIGITAL_ORDER_REFUNDED: false,
   DIGITAL_STARS_REFUND_COMPLETED: false,
   /*
    * `false`, and it is the most terminal fact in this list: an append-only ledger entry.
@@ -863,6 +869,8 @@ export const CUSTOMER_NOTIFICATION_QUIET_HOURS: Readonly<
   PAYMENT_TRANSFER_RECORDED: false,
   ORDER_CANCELLED: false,
   DIGITAL_ORDER_DELIVERED: false,
+  DIGITAL_ORDER_PREPARING: false,
+  DIGITAL_ORDER_REFUNDED: false,
   DIGITAL_STARS_REFUND_COMPLETED: false,
   WALLET_TOPUP_CREDITED: false,
   ORDER_REFUNDED_TO_WALLET: false,
@@ -987,6 +995,8 @@ export const CUSTOMER_NOTIFICATION_TEMPLATES: Readonly<
    */
   ORDER_CANCELLED: 'bot.order.cancelled_screen',
   DIGITAL_ORDER_DELIVERED: 'bot.order.digital_delivered',
+  DIGITAL_ORDER_PREPARING: 'bot.order.digital_preparing',
+  DIGITAL_ORDER_REFUNDED: 'bot.order.digital_refunded',
   DIGITAL_STARS_REFUND_COMPLETED: 'bot.refund.digital_stars_completed',
   WALLET_TOPUP_CREDITED: 'bot.wallet.topup_credited',
   ORDER_REFUNDED_TO_WALLET: 'bot.order.refunded_to_wallet',
