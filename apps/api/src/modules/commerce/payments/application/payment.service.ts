@@ -4894,6 +4894,21 @@ export class PaymentService {
       case 'CREDITED':
         return answer;
       case 'ALREADY_SETTLED':
+        /*
+         * Two copies of one request both missed the key above; the one that waited for the
+         * payment's lock finds the other's settlement. It is this command's own result, so it is
+         * replayed. Anybody else's decision, under another key, is still a conflict.
+         */
+        if (
+          (await this.deps.idempotency.find<{ paymentId: string }>(
+            scope,
+            OPERATOR_NAMESPACE,
+            input.idempotencyKey,
+            requestHash,
+          )) !== null
+        ) {
+          return { outcome: 'ALREADY_SETTLED', paymentId, replayed: true };
+        }
         throw errors.conflict(
           COMMERCE_ERROR_CODES.PAYMENT_STATE_INVALID,
           'This late payment was already delivered or credited.',

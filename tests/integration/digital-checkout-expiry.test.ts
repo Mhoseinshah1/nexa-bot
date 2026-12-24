@@ -94,6 +94,53 @@ describe('the end of an unpaid digital Stars order', () => {
     await at(16 * MINUTE, () => sweep(checkout));
   }, 30_000);
 
+  it('settles nothing recorded for a stopped tenant, keeps it due, and settles it once resumed', async () => {
+    const checkout = await digitalCheckout(world);
+    await checkout.send();
+    expect(await checkout.preCheckout()).toBe(true);
+    const { container, owner, db } = checkout;
+    const paymentId = asId<'PaymentId'>(checkout.confirmed.paymentId!);
+    const status = (to: 'ACTIVE' | 'STOPPED') =>
+      db.execute(sql`update tenants set status = ${to} where id = ${checkout.tenantId}`);
+    const fulfillments = () =>
+      checkout.count(sql`
+        select count(*) as n from dp_order_fulfillments where order_id = ${checkout.confirmed.orderId}`);
+    // The charge is recorded and the process ends before settling it.
+    const crashed = vi
+      .spyOn(container.gatewayPayments, 'settleRecorded')
+      .mockResolvedValueOnce('ERROR');
+    await checkout.charge(new Date(Math.floor(Date.now() / 1000) * 1000));
+    crashed.mockRestore();
+    const recorded = { order: 'AWAITING_PAYMENT', payment: 'PENDING', outcome: null };
+    expect(await checkout.state()).toMatchObject(recorded);
+
+    await status('STOPPED');
+    try {
+      expect(await container.gatewayPayments.settleRecorded(owner.scope, paymentId)).toBe('ERROR');
+      expect(await checkout.state()).toMatchObject(recorded);
+      expect(await fulfillments()).toBe(0);
+      expect(
+        await checkout.count(sql`
+          select count(*) as n from gateway_invoices
+           where payment_id = ${paymentId} and next_inquiry_at is not null`),
+      ).toBe(1);
+    } finally {
+      await status('ACTIVE');
+    }
+
+    await at(5 * MINUTE, () => container.gatewayPayments.runOnce(owner.scope));
+    const paid = {
+      order: 'PAID',
+      payment: 'CONFIRMED',
+      fulfillment: 'DELIVERED',
+      outcome: 'SETTLED',
+    };
+    expect(await checkout.state()).toMatchObject(paid);
+    await container.gatewayPayments.settleRecorded(owner.scope, paymentId);
+    expect(await checkout.state()).toMatchObject(paid);
+    expect(await fulfillments()).toBe(1);
+  }, 40_000);
+
   it('asks an operator about an approved attempt once, closes nothing, and settles a late report', async () => {
     const checkout = await digitalCheckout(world);
     await checkout.send();

@@ -748,6 +748,13 @@ export class DigitalStarsLifecycle {
     invoice: GatewayInvoiceRecord,
   ): Promise<'SETTLED' | 'LATE' | 'ERROR' | null> {
     return this.deps.uow.run(scope, async (tx) => {
+      /*
+       * A scope stopped since the charge was recorded, or while this waited: nothing is delivered,
+       * as `confirmGatewayPayment` refuses for the VPN shop. Read here, under the tenant's row
+       * lock, and before any other lock. The recorded charge stays due, so it is settled when the
+       * scope is active again, and by the time Telegram charged, not the time it resumed.
+       */
+      if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) return 'ERROR';
       const current = await this.deps.invoices.lockByProviderOrderId(
         scope,
         invoice.provider,
