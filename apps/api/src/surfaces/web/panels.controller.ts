@@ -7,6 +7,7 @@ import {
   PANEL_ROUTES,
   ADMIN_PANEL_BLOCKS_ROUTE,
   panelBlockAdminCommandSchema,
+  panelDeletionCommandSchema,
   providerDescriptor,
   deriveCapabilityRegistry,
   type PanelAdvancedResponse,
@@ -27,6 +28,7 @@ import {
 import { CONTAINER, type Container } from '../../container.js';
 import { authenticateAdmin } from './authenticated-request.js';
 import { singleValued } from './query.js';
+import { requireStepUp, withoutStepUp } from './step-up.js';
 import { decodeKeysetCursor, encodeKeysetCursor } from './keyset-cursor.js';
 import type { PanelView } from '../../modules/platform/panels/application/ports.js';
 import type { PanelWithCapacity } from '../../modules/platform/panels/application/capacity-ports.js';
@@ -132,7 +134,8 @@ export class PanelsController {
       ...(page.cursor === undefined ? {} : { cursor: decodeKeysetCursor(page.cursor) }),
       // `only` is the archive browser; anything else is the working fleet. The
       // wire deliberately cannot ask for both at once — see the contract.
-      archived: page.archived === 'only' ? 'ARCHIVED' : 'LIVE',
+      archived:
+        page.archived === 'only' ? 'ARCHIVED' : page.archived === 'deleted' ? 'DELETED' : 'LIVE',
     });
     return {
       panels: panels.map((view) => this.toSummary(view)),
@@ -267,6 +270,31 @@ export class PanelsController {
     return { panel: this.toSummary(view) };
   }
 
+  /** What deleting would run into, and what stays. `panels.view`, charged by the service. */
+  @Get('panels/:id/deletion')
+  async deletionReport(@Req() request: FastifyRequest, @Param('id') id: string) {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    return this.container.panelDeletion.report(scope, actor, z.uuid().parse(id));
+  }
+
+  /** Delete, recover, or erase the keys of a deleted panel: each after a step-up. */
+  @Post('panels/:id/deletion')
+  async deletion(@Req() request: FastifyRequest, @Param('id') id: string, @Body() body: unknown) {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    await requireStepUp(this.container, request, scope, actor, body, {
+      permission: 'panels.edit',
+      action: 'panel.deletion',
+      entityType: 'Panel',
+      entityId: id,
+    });
+    return this.container.panelDeletion.execute(
+      scope,
+      actor,
+      z.uuid().parse(id),
+      panelDeletionCommandSchema.parse(withoutStepUp(body)),
+    );
+  }
+
   /** Phase C2: drain, or undrain. `panels.drain`, charged by the service. */
   @Post('panels/:id/drain')
   async drain(
@@ -361,6 +389,7 @@ export class PanelsController {
       singboxIntervalMinutes: view.panel.singboxIntervalMinutes,
       singboxNameMode: view.panel.singboxNameMode,
       singboxNameCustom: view.panel.singboxNameCustom,
+      deletedAt: view.panel.deletedAt?.toISOString() ?? null,
       createdAt: view.panel.createdAt.toISOString(),
       updatedAt: view.panel.updatedAt.toISOString(),
     };

@@ -1,9 +1,12 @@
 import {
+  SALES_CHANNELS,
+  digitalMethodPermittedOn,
   DIGITAL_ADAPTER_CAPABILITIES,
   digitalSettingsUnsupported,
   type DigitalPaymentMethod,
   type DigitalRouteBlocker,
   type DigitalRouteSettings,
+  type DigitalGatewayConfig,
   type DigitalRouteStatus,
   type Money,
   type SalesChannel,
@@ -18,18 +21,21 @@ export interface DigitalPaymentFacts {
 /** One method for the administrator: a single state that says whether it takes digital payments. */
 export function digitalRouteStatus(
   provider: DigitalPaymentMethod,
-  settings: DigitalRouteSettings | null,
+  stored: { readonly settings: DigitalRouteSettings; readonly config: DigitalGatewayConfig } | null,
+  facts: Pick<DigitalRouteStatus, 'missing' | 'secrets' | 'callbackUrl' | 'lastCheck'>,
 ): DigitalRouteStatus {
-  const { channels, latePaymentPolicy } = DIGITAL_ADAPTER_CAPABILITIES[provider];
-  // A method nobody can pay with stays off here whatever an earlier release stored for it.
-  const wanted = settings?.enabled === true && channels.length > 0;
+  const settings = stored?.settings ?? null;
+  const { latePaymentPolicy } = DIGITAL_ADAPTER_CAPABILITIES[provider];
+  const wanted = settings?.enabled === true;
   const needsCorrection =
     wanted && settings !== null && digitalSettingsUnsupported(provider, settings);
   return {
     provider,
-    channels: [...channels],
-    enabled: wanted && !needsCorrection,
+    channels: SALES_CHANNELS.filter((channel) => digitalMethodPermittedOn(provider, channel)),
+    enabled: wanted && !needsCorrection && facts.missing.length === 0,
     needsCorrection,
+    ...facts,
+    config: stored?.config ?? {},
     latePaymentPolicy,
     settings,
   };
@@ -41,14 +47,18 @@ export function digitalRouteBlockers(
   settings: DigitalRouteSettings | null,
   channel: SalesChannel,
   facts: DigitalPaymentFacts,
-  { issuedAttempt = false }: { readonly issuedAttempt?: boolean } = {},
+  {
+    issuedAttempt = false,
+    setupComplete = true,
+  }: { readonly issuedAttempt?: boolean; readonly setupComplete?: boolean } = {},
 ): DigitalRouteBlocker[] {
   const blockers: DigitalRouteBlocker[] = [];
-  if (!DIGITAL_ADAPTER_CAPABILITIES[provider].channels.includes(channel)) {
+  if (!digitalMethodPermittedOn(provider, channel)) {
     blockers.push('NOT_SUPPORTED');
   }
   // Switching a method off stops new attempts. One already issued still has to meet its rules.
   if (settings === null || (!settings.enabled && !issuedAttempt)) blockers.push('DOMAIN_DISABLED');
+  if (!setupComplete && !issuedAttempt) blockers.push('SETUP_INCOMPLETE');
   if (settings !== null) {
     if (digitalSettingsUnsupported(provider, settings)) blockers.push('SETTINGS_UNSUPPORTED');
     blockers.push(...orderBlockers(settings, facts));

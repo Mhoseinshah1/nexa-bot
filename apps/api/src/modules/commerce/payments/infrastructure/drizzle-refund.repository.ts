@@ -398,6 +398,7 @@ export class DrizzleRefundRepository implements RefundRepository {
         requestedByAdminId: draft.requestedByAdminId,
         completedByAdminId: draft.completedByAdminId,
         completedAt: draft.completedAt,
+        externalReference: draft.externalReference ?? null,
         createdAt: draft.now,
         updatedAt: draft.now,
       })

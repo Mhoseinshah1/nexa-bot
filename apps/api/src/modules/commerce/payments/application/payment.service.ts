@@ -236,7 +236,34 @@ export const AUTO_RENEW_WALLET_SETTLEMENT: WalletSettlementAuthority = {
   namespace: 'SCHEDULER',
 };
 
+/** What a confirmation rests on, as `confirmAndSettle` writes it. */
+export interface SettlementConfirmation {
+  readonly evidenceKind:
+    | 'WALLET_DEBIT'
+    | 'AUTHORIZED_ZERO_PRICE'
+    | 'OPERATOR_REVIEW'
+    | 'GATEWAY_INQUIRY'
+    | 'GATEWAY_CALLBACK'
+    | 'RECONCILIATION';
+  readonly evidenceNote: string | null;
+  readonly confirmedByAdminId: string | null;
+  readonly confirmedAt: Date;
+}
+
+/**
+ * The digital shop's half of a settlement: its instance of this service moves the payment by the
+ * same rules and hands over here instead of provisioning a VPN service. Runs in the settling
+ * transaction, after the payment is CONFIRMED and with its order and customer locked.
+ */
+export type SettleDigitalOrder = (
+  scope: TenantContext,
+  actor: ActorContext,
+  input: { readonly payment: PaymentRecord; readonly order: OrderRecord; readonly now: Date },
+  tx: TransactionScope,
+) => Promise<void>;
+
 export interface PaymentServiceDeps {
+  readonly settleDigital?: SettleDigitalOrder;
   readonly repository: PaymentRepository;
   readonly orders: OrderRepository;
   readonly wallet: WalletRepository;
@@ -288,7 +315,7 @@ export interface PaymentServiceDeps {
     | 'phoneVerificationRequired'
   >;
   /** Freezes that destination onto the payment, in the same transaction. */
-  readonly destinations: PaymentDestinationRepository;
+  readonly destinations: Pick<PaymentDestinationRepository, 'capture' | 'findByPayment'>;
   /**
    * Opens the receipt-upload window, in the transaction that records the claim.
    *
@@ -6346,18 +6373,7 @@ export class PaymentService {
     tx: TransactionScope,
     payment: PaymentRecord,
     order: OrderRecord,
-    confirmation: {
-      readonly evidenceKind:
-        | 'WALLET_DEBIT'
-        | 'AUTHORIZED_ZERO_PRICE'
-        | 'OPERATOR_REVIEW'
-        | 'GATEWAY_INQUIRY'
-        | 'GATEWAY_CALLBACK'
-        | 'RECONCILIATION';
-      readonly evidenceNote: string | null;
-      readonly confirmedByAdminId: string | null;
-      readonly confirmedAt: Date;
-    },
+    confirmation: SettlementConfirmation,
     now: Date,
     /**
      * The audit ACTION, supplied by the caller rather than fixed here.
@@ -6499,6 +6515,17 @@ export class PaymentService {
      */
     if (!(await this.deps.wallet.lockCustomer(scope, order.customerId, tx))) {
       throw errors.notFound(COMMERCE_ERROR_CODES.CUSTOMER_NOT_FOUND, 'Unknown customer.');
+    }
+
+    if (this.deps.settleDigital !== undefined) {
+      return this.settleDigitalOrder(
+        this.deps.settleDigital,
+        scope,
+        actor,
+        tx,
+        { before: payment.state, payment: confirmed, order, now, action },
+        remember,
+      );
     }
 
     const createsNewService = orderPurposeCreatesNewService(order.purpose);
@@ -6828,6 +6855,94 @@ export class PaymentService {
     }
 
     return { payment: confirmed, order: outcome, closedSiblings };
+  }
+
+  /** The tail of `confirmAndSettle` for the digital shop's instance. */
+  private async settleDigitalOrder(
+    settle: SettleDigitalOrder,
+    scope: TenantContext,
+    actor: ActorContext,
+    tx: TransactionScope,
+    input: {
+      readonly before: string;
+      readonly payment: PaymentRecord;
+      readonly order: OrderRecord;
+      readonly now: Date;
+      readonly action: string;
+    },
+    remember:
+      | {
+          readonly idempotencyKey: string;
+          readonly requestHash: string;
+          readonly namespace: 'WEB' | 'TELEGRAM' | 'SCHEDULER';
+        }
+      | undefined,
+  ): Promise<{
+    readonly payment: PaymentRecord;
+    readonly order: OrderRecord;
+    readonly closedSiblings: readonly PaymentId[];
+  }> {
+    const { payment, order, now } = input;
+    await settle(scope, actor, { payment, order, now }, tx);
+    const closedSiblings = await this.deps.repository.closeOpenGatewaySiblings(
+      scope,
+      { orderId: order.id, exceptPaymentId: payment.id, providers: LINK_INQUIRY_PROVIDERS },
+      now,
+      tx,
+    );
+    for (const siblingId of closedSiblings) {
+      await this.deps.audit.record(
+        scope,
+        actor,
+        {
+          action: 'payment.withdraw',
+          entityType: 'Payment',
+          entityId: siblingId,
+          before: { state: 'PENDING' },
+          after: {
+            state: 'CANCELLED',
+            orderId: order.id,
+            withdrawnBy: 'ORDER_SETTLED',
+            settledByPaymentId: payment.id,
+          },
+          result: 'SUCCESS',
+        },
+        tx,
+      );
+    }
+    await this.deps.audit.record(
+      scope,
+      actor,
+      {
+        action: input.action,
+        entityType: 'Payment',
+        entityId: payment.id,
+        before: { state: input.before },
+        after: {
+          state: payment.state,
+          evidenceKind: payment.evidenceKind,
+          orderId: order.id,
+          businessDomain: 'DIGITAL',
+          amountMinor: payment.amount.amountMinor.toString(),
+          currency: payment.amount.currency,
+        },
+        result: 'SUCCESS',
+      },
+      tx,
+    );
+    if (remember !== undefined) {
+      await rememberOnce(
+        this.deps.idempotency,
+        scope,
+        remember.namespace,
+        remember.idempotencyKey,
+        remember.requestHash,
+        { paymentId: payment.id },
+        tx,
+      );
+    }
+    const settled = (await this.deps.orders.findById(scope, order.id, tx)) ?? order;
+    return { payment, order: settled, closedSiblings };
   }
 
   /**

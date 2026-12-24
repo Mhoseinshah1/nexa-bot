@@ -43,6 +43,8 @@ export interface RefundDraft {
   /** Set only when the refund is born COMPLETED, which is the wallet channel. */
   readonly completedByAdminId: string | null;
   readonly completedAt: Date | null;
+  /** Set only for one born COMPLETED outside this installation. */
+  readonly externalReference?: string | null;
   readonly now: Date;
 }
 

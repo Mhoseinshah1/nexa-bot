@@ -44,13 +44,15 @@ function correlationOf(container: Container): CorrelationId {
 export async function miniAppCall(
   container: Container,
   request: FastifyRequest,
-  options: { readonly gated: boolean },
+  /** `shop`: a route of the digital shop, the only ones a session outside Telegram reaches. */
+  options: { readonly gated: boolean; readonly shop?: true },
 ): Promise<MiniAppCall> {
   const correlationId = correlationOf(container);
   const header = request.headers['authorization'];
   const context = await container.miniApp.sessions.authenticate(
     typeof header === 'string' ? header : undefined,
   );
+  if (context.outsideTelegram && options.shop !== true) throw notFound();
   await container.miniApp.rateLimit.check(
     {
       tenantId: context.scope.tenantId,

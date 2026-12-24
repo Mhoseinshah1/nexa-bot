@@ -16,6 +16,7 @@ import {
   financialGranularityFor,
   errors,
   money,
+  type ResellerKind,
   type ActorContext,
   type Clock,
   type CountComparison,
@@ -518,6 +519,7 @@ export class ReportingService {
         rows: top.rows.map((row, i) => ({
           rank: offset + i + 1,
           referrerId: row.referrerId,
+          referrerName: row.name,
           signups: row.signups,
           convertedBuyers: row.convertedBuyers,
           revenue: row.revenue.map(toMoneyTotal),
@@ -531,6 +533,7 @@ export class ReportingService {
     scope: TenantContext,
     actor: ActorContext,
     request: ReportRangeRequest,
+    kind?: ResellerKind,
   ): Promise<ReportResellersResponse> {
     const r = await this.prepare(scope, actor, request, REPORTS_VIEW_PERMISSION);
     const selling = await this.deps.salesCurrency.salesCurrency(scope);
@@ -539,12 +542,15 @@ export class ReportingService {
       r.current,
       selling,
       REPORT_ENTITY_ROWS_MAX + 1,
+      kind,
     );
     return {
       period: r.wire,
       truncated: rows.length > REPORT_ENTITY_ROWS_MAX,
       rows: rows.slice(0, REPORT_ENTITY_ROWS_MAX).map((row) => ({
         resellerCustomerId: row.resellerCustomerId,
+        resellerName: row.name,
+        kind: row.kind,
         tierName: row.tierName,
         status: row.status,
         orders: row.orders,
@@ -811,6 +817,7 @@ export class ReportingService {
     report: ReportExportKind,
     format: ReportExportFormat,
     granularity?: FinancialGranularity,
+    kind?: ResellerKind,
   ): Promise<ReportExportFile> {
     // The financial file is bucketed as the page is, by the same resolution.
     const r =
@@ -818,7 +825,7 @@ export class ReportingService {
         ? await this.prepareFinancial(scope, actor, request, REPORTS_EXPORT_PERMISSION, granularity)
         : await this.prepare(scope, actor, request, REPORTS_EXPORT_PERMISSION);
     const presentation = { timezone: r.period.timezone, calendar: r.period.calendar };
-    const table = await this.exportTable(scope, r, report, presentation);
+    const table = await this.exportTable(scope, r, report, presentation, kind);
     if (table.rows.length > REPORT_EXPORT_ROW_MAX) {
       throw errors.validation(
         CONTROL_ERROR_CODES.INVALID_VALUE,
@@ -847,6 +854,7 @@ export class ReportingService {
     r: Resolved,
     report: ReportExportKind,
     presentation: { timezone: string; calendar: ResolvedPeriod['calendar'] },
+    kind?: ResellerKind,
   ): Promise<ExportTable> {
     const repo = this.deps.repository;
     const cap = REPORT_EXPORT_ROW_MAX + 1;
@@ -1052,6 +1060,7 @@ export class ReportingService {
             out.push({
               rank: i + 1,
               referrerId: row.referrerId,
+              referrerName: row.name,
               signups: row.signups,
               convertedBuyers: row.convertedBuyers,
               revenue: { amountMinor: inCurrency(row.revenue, code), currency: code },
@@ -1065,6 +1074,7 @@ export class ReportingService {
           [
             ['rank', 'number'],
             ['referrerId', 'text'],
+            ['referrerName', 'text'],
             ['signups', 'number'],
             ['convertedBuyers', 'number'],
             ['revenue', 'money'],
@@ -1076,7 +1086,7 @@ export class ReportingService {
       }
       case 'RESELLERS': {
         const selling = await this.deps.salesCurrency.salesCurrency(scope);
-        const rows = await repo.resellers(scope, r.current, selling, cap);
+        const rows = await repo.resellers(scope, r.current, selling, cap, kind);
         const out: Record<string, ExportCell>[] = [];
         for (const row of rows) {
           const sales = row.sales.length > 0 ? row.sales : [null];
@@ -1084,6 +1094,8 @@ export class ReportingService {
           for (const sale of sales) {
             out.push({
               resellerCustomerId: row.resellerCustomerId,
+              resellerName: row.name,
+              resellerKind: row.kind,
               tierName: row.tierName,
               status: row.status,
               orders: row.orders,
@@ -1098,6 +1110,8 @@ export class ReportingService {
           sheetName,
           [
             ['resellerCustomerId', 'text'],
+            ['resellerName', 'text'],
+            ['resellerKind', 'text'],
             ['tierName', 'text'],
             ['status', 'text'],
             ['orders', 'number'],

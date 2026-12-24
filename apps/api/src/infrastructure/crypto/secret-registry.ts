@@ -1,6 +1,6 @@
-import { and, asc, eq, gt, isNotNull } from 'drizzle-orm';
+import { and, asc, eq, getTableName, gt, isNotNull } from 'drizzle-orm';
 import type { SecretPurpose } from '@nexa/contracts';
-import type { AnyPgColumn } from 'drizzle-orm/pg-core';
+import type { AnyPgColumn, PgTable } from 'drizzle-orm/pg-core';
 import type { Database, Executor } from '../persistence/database.js';
 import {
   adminTotpFactors,
@@ -8,7 +8,9 @@ import {
   gatewayProviderRequests,
   backupArchivePasswords,
   botInstances,
+  digitalGatewayCredentials,
   dpInventoryItems,
+  dpManualDeliveries,
   dpOrderLines,
   giftCardBatches,
   hostedBotBackupPolicies,
@@ -1318,6 +1320,68 @@ const digitalOrderInput: SecretColumn = {
   },
 };
 
+/** A nullable or required envelope on a row of its own table, named by one uuid column. */
+function envelope(
+  purpose: SecretPurpose,
+  source: PgTable,
+  columns: {
+    readonly id: AnyPgColumn;
+    readonly tenantId: AnyPgColumn;
+    readonly ciphertext: AnyPgColumn;
+    readonly keyId: AnyPgColumn;
+  },
+  set: (next: { ciphertext: string; keyId: string }) => Record<string, string>,
+): SecretColumn {
+  const { id: entity, tenantId, ciphertext, keyId } = columns;
+  const present = (row: { ciphertext: unknown; keyId: unknown }) =>
+    typeof row.ciphertext === 'string' && typeof row.keyId === 'string'
+      ? { ciphertext: row.ciphertext, keyId: row.keyId }
+      : null;
+  return {
+    purpose,
+    table: getTableName(source),
+    ciphertextColumn: ciphertext.name,
+    keyIdColumn: keyId.name,
+    entityIdColumn: entity.name,
+    async all(db) {
+      const rows = await db.select({ ciphertext, keyId }).from(source).where(isNotNull(ciphertext));
+      return rows.flatMap((row) => present(row) ?? []);
+    },
+    async page(db, cursor, limit) {
+      const rows = await db
+        .select({ id: entity })
+        .from(source)
+        .where(and(isNotNull(ciphertext), cursor === null ? undefined : gt(entity, cursor)))
+        .orderBy(asc(entity))
+        .limit(limit);
+      return rows.map((row) => String(row.id));
+    },
+    async lock(tx, id) {
+      const [row] = await tx
+        .select({ id: entity, tenantId, ciphertext, keyId })
+        .from(source)
+        .where(eq(entity, id))
+        .for('update')
+        .limit(1);
+      const value = row === undefined ? null : present(row);
+      return row === undefined || value === null
+        ? null
+        : { id: String(row.id), tenantId: String(row.tenantId), ...value };
+    },
+    async replace(tx, id, expectedCiphertext, next) {
+      const updated = await tx
+        .update(source)
+        .set(set(next))
+        .where(and(eq(entity, id), eq(ciphertext, expectedCiphertext)))
+        .returning({ id: entity });
+      return updated.length > 0;
+    },
+  };
+}
+
+const { id: digitalAccountId, tenantId: digitalAccountTenant } = digitalGatewayCredentials;
+const digitalAccount = { id: digitalAccountId, tenantId: digitalAccountTenant };
+
 export const SECRET_COLUMNS: readonly SecretColumn[] = [
   botInstanceToken,
   panelUsername,
@@ -1340,4 +1404,58 @@ export const SECRET_COLUMNS: readonly SecretColumn[] = [
   resellerActivationLink,
   digitalInventoryCode,
   digitalOrderInput,
+  envelope(
+    'digital_gateway.api_key',
+    digitalGatewayCredentials,
+    {
+      ...digitalAccount,
+      ciphertext: digitalGatewayCredentials.apiKeyCiphertext,
+      keyId: digitalGatewayCredentials.apiKeyKeyId,
+    },
+    ({ ciphertext, keyId }) => ({ apiKeyCiphertext: ciphertext, apiKeyKeyId: keyId }),
+  ),
+  envelope(
+    'digital_gateway.webhook_secret',
+    digitalGatewayCredentials,
+    {
+      ...digitalAccount,
+      ciphertext: digitalGatewayCredentials.webhookSecretCiphertext,
+      keyId: digitalGatewayCredentials.webhookSecretKeyId,
+    },
+    ({ ciphertext, keyId }) => ({ webhookSecretCiphertext: ciphertext, webhookSecretKeyId: keyId }),
+  ),
+  envelope(
+    'digital_gateway.previous_webhook_secret',
+    digitalGatewayCredentials,
+    {
+      ...digitalAccount,
+      ciphertext: digitalGatewayCredentials.tonPaysV2PreviousWebhookSecretCiphertext,
+      keyId: digitalGatewayCredentials.tonPaysV2PreviousWebhookSecretKeyId,
+    },
+    ({ ciphertext, keyId }) => ({
+      tonPaysV2PreviousWebhookSecretCiphertext: ciphertext,
+      tonPaysV2PreviousWebhookSecretKeyId: keyId,
+    }),
+  ),
+  envelope(
+    'digital_gateway.verify_key',
+    digitalGatewayCredentials,
+    {
+      ...digitalAccount,
+      ciphertext: digitalGatewayCredentials.verifyKeyCiphertext,
+      keyId: digitalGatewayCredentials.verifyKeyKeyId,
+    },
+    ({ ciphertext, keyId }) => ({ verifyKeyCiphertext: ciphertext, verifyKeyKeyId: keyId }),
+  ),
+  envelope(
+    'digital_order.delivery',
+    dpManualDeliveries,
+    {
+      id: dpManualDeliveries.stepId,
+      tenantId: dpManualDeliveries.tenantId,
+      ciphertext: dpManualDeliveries.bodyCiphertext,
+      keyId: dpManualDeliveries.bodyKeyId,
+    },
+    ({ ciphertext, keyId }) => ({ bodyCiphertext: ciphertext, bodyKeyId: keyId }),
+  ),
 ];

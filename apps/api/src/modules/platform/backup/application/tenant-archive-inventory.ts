@@ -221,6 +221,10 @@ export const TENANT_TABLES: readonly string[] = [
   'payment_gateways',
   'payment_gateway_credentials',
   'tonpays_v2_callback_inbox',
+  // digital-gateways.ts
+  'digital_gateway_credentials',
+  'digital_tonpays_v2_callback_inbox',
+  'dp_payment_destinations',
   'tonpays_v2_refund_reconciliations',
   'gateway_customer_numbers',
   'payment_gateway_call_budgets',
@@ -318,6 +322,8 @@ export const TENANT_TABLES: readonly string[] = [
   'dp_manual_steps',
   'dp_manual_claims',
   'dp_execution_intents',
+  'dp_manual_deliveries',
+  'dp_refund_requests',
   'dp_reveal_audits',
   // orders.ts
   'panel_capacity_reservations',

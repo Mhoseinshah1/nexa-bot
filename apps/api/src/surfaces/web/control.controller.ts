@@ -414,8 +414,9 @@ export class ControlController {
     // the SQL LIMIT and came back as an internal error instead of a bad
     // request; fractional, infinite, zero and negative spellings were silently
     // rewritten rather than refused.
-    const { limit, before, beforeId } = notificationListQuerySchema.parse({
+    const { limit, status, before, beforeId } = notificationListQuerySchema.parse({
       ...(query.limit === undefined ? {} : { limit: query.limit }),
+      ...(query.status === undefined ? {} : { status: query.status }),
       ...(query.before === undefined ? {} : { before: query.before }),
       ...(query.beforeId === undefined ? {} : { beforeId: query.beforeId }),
     });
@@ -423,6 +424,7 @@ export class ControlController {
     // whether there is another page rather than leaving the surface to guess.
     const size = limit ?? NOTIFICATION_PAGE_DEFAULT;
     const found = await this.container.notifications.list(scope, actor, {
+      ...(status === undefined ? {} : { status }),
       // ONE MORE than the caller wants — see the ops-log reader above for why
       // `found.length === size` cannot answer this question.
       limit: size + 1,
@@ -438,6 +440,7 @@ export class ControlController {
       notifications: page.map(toNotificationResponse),
       nextCursor:
         oldest === undefined ? null : { at: oldest.createdAt.toISOString(), id: oldest.id },
+      totals: await this.container.notifications.totals(scope, actor),
     };
   }
 

@@ -1,4 +1,5 @@
 import type { WheelCopy } from '../../../modules/commerce/lucky-wheel/application/ports.js';
+import type { BotDigitalShop } from './digital-shop-flow.js';
 import type { LuckyWheelService } from '../../../modules/commerce/lucky-wheel/application/lucky-wheel.service.js';
 // The ports the bot runtime is built from.
 // Moved verbatim out of bot-runtime.ts, which still re-exports every name it exported.
@@ -571,6 +572,7 @@ export interface BotRuntimeDeps {
    * same guard the Web Admin uses; nothing here is authorized by having the port.
    */
   readonly telegramAdmins?: TelegramAdminPort;
+  readonly digitalShop?: BotDigitalShop;
   readonly luckyWheel?: LuckyWheelService;
   readonly luckyWheelCopy?: (scope: TenantContext) => WheelCopy;
   /*

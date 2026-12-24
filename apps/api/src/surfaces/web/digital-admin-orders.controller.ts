@@ -38,6 +38,7 @@ export class DigitalAdminOrdersController {
       businessDomain: 'DIGITAL',
       items: result.items,
       nextCursor: result.next === null ? null : encodeKeysetCursor(result.next),
+      totals: result.totals,
     };
   }
 

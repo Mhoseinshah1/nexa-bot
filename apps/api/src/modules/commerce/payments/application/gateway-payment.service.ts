@@ -130,6 +130,7 @@ import {
   lateCreditPollAt,
   lateCreditPollingOpen,
   type LateCreditPolicy,
+  lateCreditAmountMatches,
 } from '../domain/late-credit.js';
 import { isUnreadableSecretError } from '../../../../infrastructure/lifecycle/unreadable-secret.js';
 
@@ -445,6 +446,11 @@ type DigitalStarsRecovery = Pick<
 >;
 
 export interface GatewayPaymentServiceDeps {
+  /**
+   * `DIGITAL`: this instance runs the digital shop's own accounts, and every dependency it was
+   * given reads only that lane. Default `ORDINARY`.
+   */
+  readonly lane?: 'ORDINARY' | 'DIGITAL';
   readonly digitalStars?: DigitalStarsRecovery;
   readonly tetraPay?: Pick<TetraPayRepository, 'settings' | 'recordDelivery'>;
   readonly invoices: GatewayInvoiceRepository;
@@ -1467,6 +1473,11 @@ export class GatewayPaymentService {
     };
   }
 
+  /** A digital-shop invoice at a provider's: only the shop's own instance may touch it. */
+  private isShopInvoice({ invoice, paymentBusinessDomain }: ClaimedGatewayInvoice): boolean {
+    return paymentBusinessDomain === 'DIGITAL' && invoice.provider !== 'TELEGRAM_STARS';
+  }
+
   private async processCreation(
     scope: TenantContext,
     actor: ActorContext,
@@ -1477,11 +1488,13 @@ export class GatewayPaymentService {
     const { invoice } = claimed;
     if (invoice.tetraPayEnvironment === 'SANDBOX') return 'LOST';
     const now = this.deps.clock.now();
-    const digital = claimed.paymentBusinessDomain === 'DIGITAL';
-    if (digital && invoice.provider !== 'TELEGRAM_STARS') return 'LOST';
+    const shop = this.deps.lane === 'DIGITAL';
+    if (shop !== this.isShopInvoice(claimed)) return 'LOST';
+    const digital = !shop && claimed.paymentBusinessDomain === 'DIGITAL';
     if (
       claimed.paymentBusinessDomain !== undefined &&
       !digital &&
+      !shop &&
       claimed.paymentBusinessDomain !== 'VPN'
     )
       return 'LOST';
@@ -1987,7 +2000,7 @@ export class GatewayPaymentService {
     const { invoice } = claimed;
     if (
       invoice.tetraPayEnvironment === 'SANDBOX' ||
-      (claimed.paymentBusinessDomain === 'DIGITAL' && invoice.provider !== 'TELEGRAM_STARS')
+      this.isShopInvoice(claimed) !== (this.deps.lane === 'DIGITAL')
     )
       return 'LOST';
     const now = this.deps.clock.now();
@@ -2488,6 +2501,22 @@ export class GatewayPaymentService {
         ? 'PROVIDER_ORDER_ID_MISMATCH'
         : 'PROVIDER_REFERENCE_MISMATCH'
       : (outcome.mismatchReason ?? null);
+    /*
+     * The digital shop settles no approval whose echoed request amount is not what was asked
+     * for, whichever provider answers. TonPays Telegram's adapter compares none, and the VPN
+     * shop's lane keeps that behaviour unchanged.
+     */
+    if (
+      this.deps.lane === 'DIGITAL' &&
+      verdict === 'APPROVED' &&
+      !lateCreditAmountMatches({
+        providerRequestAmount: outcome.requestAmount,
+        sentAmount: invoice.sentAmount,
+      })
+    ) {
+      verdict = 'MISMATCH';
+      mismatchReason = 'PROVIDER_AMOUNT_MISMATCH';
+    }
     const reference = heldIdentity ? null : (outcome.providerReference ?? null);
     let screenChanged = false;
     let recoveredLateApproval = false;

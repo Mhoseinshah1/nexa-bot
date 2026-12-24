@@ -1,4 +1,5 @@
 import type {
+  ResellerKind,
   AdminId,
   Calendar,
   CurrencyCode,
@@ -172,6 +173,7 @@ export interface WalletReasonRow {
 
 export interface ReferrerRow {
   readonly referrerId: string;
+  readonly name: string | null;
   readonly signups: number;
   readonly convertedBuyers: number;
   readonly revenue: readonly CurrencyAmount[];
@@ -180,6 +182,8 @@ export interface ReferrerRow {
 
 export interface ResellerRow {
   readonly resellerCustomerId: string;
+  readonly name: string | null;
+  readonly kind: ResellerKind;
   readonly tierName: string;
   readonly status: string;
   readonly orders: number;
@@ -351,6 +355,7 @@ export interface ReportingRepository {
     window: Window,
     sellingCurrency: CurrencyCode,
     limit: number,
+    kind?: ResellerKind,
   ): Promise<readonly ResellerRow[]>;
 
   failures(scope: TenantContext, window: Window): Promise<FailureTotals>;
@@ -576,10 +581,13 @@ export const REPORT_EXPORT_COLUMN_KEYS = [
   'unlimitedTrafficLines',
   'provisioningFailures',
   'referrerId',
+  'referrerName',
   'signups',
   'convertedBuyers',
   'commission',
   'resellerCustomerId',
+  'resellerName',
+  'resellerKind',
   'tierName',
   'status',
   'sales',

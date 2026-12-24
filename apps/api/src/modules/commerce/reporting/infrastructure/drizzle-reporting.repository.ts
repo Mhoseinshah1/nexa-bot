@@ -11,6 +11,7 @@ import {
   SERVICE_STATES,
   TRAFFIC_SELLING_PURPOSES,
   ledgerReasonsIn,
+  type ResellerKind,
   type CurrencyCode,
   type LedgerDirection,
   type LedgerReason,
@@ -59,6 +60,7 @@ import type {
   WalletReasonRow,
   Window,
 } from '../application/ports.js';
+import { resellerOwnsBot } from '../../resellers/infrastructure/drizzle-reseller.repository.js';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
 
 /**
@@ -675,6 +677,7 @@ export class DrizzleReportingRepository implements ReportingRepository {
     })();
     const rows = await this.rows<{
       referrer_id: string;
+      name: string | null;
       signups: number;
       buyers: number;
       revenue: { currency: CurrencyCode; amount: string }[] | null;
@@ -716,6 +719,8 @@ export class DrizzleReportingRepository implements ReportingRepository {
           FROM ids LEFT JOIN s ON s.referrer_id = ids.referrer_id
       )
       SELECT ranked.referrer_id, ranked.signups, ranked.buyers,
+             (SELECT ${customerName} FROM customers c
+               WHERE c.tenant_id = ${t} AND c.id = ranked.referrer_id) AS name,
              (SELECT json_agg(json_build_object('currency', rev.currency, 'amount', rev.amount::text) ORDER BY rev.currency)
                 FROM rev WHERE rev.referrer_id = ranked.referrer_id) AS revenue,
              (SELECT json_agg(json_build_object('currency', com.currency, 'amount', com.amount::text) ORDER BY com.currency)
@@ -731,6 +736,7 @@ export class DrizzleReportingRepository implements ReportingRepository {
         rows[0]?.total_rows ?? (offset > 0 ? await this.referrerRankCount(scope, window) : 0),
       rows: rows.map((row) => ({
         referrerId: row.referrer_id,
+        name: row.name,
         signups: row.signups,
         convertedBuyers: row.buyers,
         revenue: money(row.revenue),
@@ -768,8 +774,10 @@ export class DrizzleReportingRepository implements ReportingRepository {
     window: Window,
     sellingCurrency: CurrencyCode,
     limit: number,
+    kind?: ResellerKind,
   ): Promise<readonly ResellerRow[]> {
     const t = tenant(scope);
+    const ownBot = resellerOwnsBot(sql`r.tenant_id`, sql`r.customer_id`);
     // The terms row is read for its reseller and nothing else: `margin_amount` and
     // `cost_amount` are deliberately absent from this statement.
     const rows = await this.rows<{
@@ -784,6 +792,8 @@ export class DrizzleReportingRepository implements ReportingRepository {
       sales: { currency: CurrencyCode; amount: string }[] | null;
       services: number;
       balance: string | null;
+      name: string | null;
+      own_bot: boolean;
     }>(sql`
       WITH sold AS (${resellerSalesStatement(scope.tenantId, window)}), delivered AS (
         SELECT t.reseller_customer_id, count(*)::int AS n
@@ -793,6 +803,7 @@ export class DrizzleReportingRepository implements ReportingRepository {
          GROUP BY t.reseller_customer_id
       )
       SELECT r.customer_id, tier.name AS tier_name, r.status,
+             ${customerName} AS name, ${ownBot} AS own_bot,
              r.credit_limit_amount::text AS credit_limit_amount, r.credit_limit_currency,
              tier.credit_limit_amount::text AS tier_limit_amount,
              tier.credit_limit_currency AS tier_limit_currency,
@@ -805,11 +816,15 @@ export class DrizzleReportingRepository implements ReportingRepository {
                  AND w.currency = ${sellingCurrency}) AS balance
         FROM resellers r
         JOIN reseller_tiers tier ON tier.tenant_id = r.tenant_id AND tier.id = r.tier_id
+        JOIN customers c ON c.tenant_id = r.tenant_id AND c.id = r.customer_id
        WHERE r.tenant_id = ${t}
+         AND ${kind === undefined ? sql`TRUE` : kind === 'OWN_BOT' ? ownBot : sql`NOT ${ownBot}`}
        ORDER BY orders DESC, r.customer_id ASC
        LIMIT ${limit}`);
     return rows.map((row) => ({
       resellerCustomerId: row.customer_id,
+      name: row.name,
+      kind: row.own_bot ? 'OWN_BOT' : 'DIRECT',
       tierName: row.tier_name,
       status: row.status,
       orders: row.orders,
@@ -1479,6 +1494,8 @@ export function resellerSalesStatement(tenantId: string, window: Window, custome
  * those carries this beside its purpose rule. Free by CHECK as well, so no amount of one
  * could surface even where a count forgot it.
  */
+/** How the customer `c` is called: the name Telegram gave, else the username, else nothing. */
+const customerName: SQL = sql`coalesce(nullif(concat_ws(' ', nullif(c.first_name, ''), nullif(c.last_name, '')), ''), nullif(c.username, ''))`;
 const saleOrigin: SQL = sql`o.origin = ANY(${text(SALE_ORDER_ORIGINS)})`;
 
 /**

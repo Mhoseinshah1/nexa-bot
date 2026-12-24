@@ -63,6 +63,7 @@ import {
   withBlockedSupportButton,
   inPlace,
 } from './runtime/replies.js';
+import { digitalShopTurn } from './runtime/digital-shop-flow.js';
 import * as wheelFlow from './runtime/lucky-wheel-flow.js';
 import { deliverWheel, WheelReveals } from './runtime/lucky-wheel-screen.js';
 import { wheelActionOf } from './runtime/lucky-wheel-callback.js';
@@ -1630,6 +1631,17 @@ export class BotRuntime {
         { actor, telegramUserId: input.telegramUserId },
         customer,
         input.update,
+      );
+    }
+    if (command.intent === 'DIGITAL_SHOP') {
+      return digitalShopTurn(
+        this,
+        scope,
+        actor,
+        customer,
+        input.botInstanceId,
+        input.update,
+        input.idempotencyKey,
       );
     }
     if (command.intent === 'CUSTOM_MENU_BUTTON' && command.targetId !== null) {

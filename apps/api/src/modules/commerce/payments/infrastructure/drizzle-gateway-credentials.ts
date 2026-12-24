@@ -1,5 +1,11 @@
 import { and, asc, eq, isNotNull, sql } from 'drizzle-orm';
-import type { PaymentGatewayProvider, SecretCipher, TenantContext } from '@nexa/contracts';
+import { miniAppShopPath } from '@nexa/contracts';
+import type {
+  PaymentGatewayProvider,
+  SecretCipher,
+  SecretPurpose,
+  TenantContext,
+} from '@nexa/contracts';
 import type { Database, Executor } from '../../../../infrastructure/persistence/database.js';
 import {
   requireTenantId,
@@ -8,6 +14,7 @@ import {
 import {
   botInstances,
   paymentGatewayCallBudgets,
+  digitalGatewayCredentials,
   paymentGatewayCredentials,
 } from '../../../../infrastructure/persistence/schema.js';
 import type {
@@ -19,6 +26,22 @@ import { ScopeBound } from '../../../../infrastructure/persistence/database-scop
 import type { TonPaysV2CallbackKeys } from '../application/tonpays-v2-callback-ingress.js';
 
 const TONPAYS_V2_KEY_OVERLAP_MS = 24 * 60 * 60_000;
+
+const PURPOSES = {
+  ORDINARY: {
+    apiKey: 'payment_gateway.api_key',
+    webhookSecret: 'payment_gateway.webhook_secret',
+    previousWebhookSecret: 'payment_gateway.tonpays_v2_previous_webhook_secret',
+    verifyKey: 'payment_gateway.verify_key',
+  },
+  DIGITAL: {
+    apiKey: 'digital_gateway.api_key',
+    webhookSecret: 'digital_gateway.webhook_secret',
+    previousWebhookSecret: 'digital_gateway.previous_webhook_secret',
+    verifyKey: 'digital_gateway.verify_key',
+  },
+} as const satisfies Record<string, Record<string, SecretPurpose>>;
+type CredentialTable = typeof paymentGatewayCredentials | typeof digitalGatewayCredentials;
 
 /**
  * A payment route's API key, encrypted at rest (WP11A).
@@ -32,11 +55,19 @@ const TONPAYS_V2_KEY_OVERLAP_MS = 24 * 60 * 60_000;
  */
 @ScopeBound()
 export class DrizzleGatewayCredentialStore implements GatewayCredentialStore {
+  private readonly table: CredentialTable;
+  private readonly purposes: (typeof PURPOSES)[keyof typeof PURPOSES];
+
   constructor(
     private readonly db: Database,
     private readonly cipher: SecretCipher,
     private readonly newId: () => string,
-  ) {}
+    /** The shop's own accounts live in their own table: neither side can read the other's key. */
+    account: 'ORDINARY' | 'DIGITAL' = 'ORDINARY',
+  ) {
+    this.table = account === 'DIGITAL' ? digitalGatewayCredentials : paymentGatewayCredentials;
+    this.purposes = PURPOSES[account];
+  }
 
   private exec(tx?: unknown): Executor {
     return (tx as TransactionScope | undefined)?.tx ?? this.db;
@@ -48,13 +79,10 @@ export class DrizzleGatewayCredentialStore implements GatewayCredentialStore {
     tx?: unknown,
   ): Promise<string | null> {
     const [row] = await this.exec(tx)
-      .select({ id: paymentGatewayCredentials.id })
-      .from(paymentGatewayCredentials)
+      .select({ id: this.table.id })
+      .from(this.table)
       .where(
-        and(
-          eq(paymentGatewayCredentials.tenantId, requireTenantId(scope)),
-          eq(paymentGatewayCredentials.provider, provider),
-        ),
+        and(eq(this.table.tenantId, requireTenantId(scope)), eq(this.table.provider, provider)),
       )
       .limit(1);
     return row?.id ?? null;
@@ -67,14 +95,9 @@ export class DrizzleGatewayCredentialStore implements GatewayCredentialStore {
   ): Promise<Date | null> {
     const tenantId = requireTenantId(scope);
     const [row] = await this.exec(tx)
-      .select({ setAt: paymentGatewayCredentials.apiKeySetAt })
-      .from(paymentGatewayCredentials)
-      .where(
-        and(
-          eq(paymentGatewayCredentials.tenantId, tenantId),
-          eq(paymentGatewayCredentials.provider, provider),
-        ),
-      )
+      .select({ setAt: this.table.apiKeySetAt })
+      .from(this.table)
+      .where(and(eq(this.table.tenantId, tenantId), eq(this.table.provider, provider)))
       .limit(1);
     return row?.setAt ?? null;
   }
@@ -84,13 +107,10 @@ export class DrizzleGatewayCredentialStore implements GatewayCredentialStore {
     tx: TransactionScope,
   ): Promise<{ readonly id: string; readonly setAt: Date } | null> {
     const [row] = await tx.tx
-      .select({ id: paymentGatewayCredentials.id, setAt: paymentGatewayCredentials.apiKeySetAt })
-      .from(paymentGatewayCredentials)
+      .select({ id: this.table.id, setAt: this.table.apiKeySetAt })
+      .from(this.table)
       .where(
-        and(
-          eq(paymentGatewayCredentials.tenantId, requireTenantId(scope)),
-          eq(paymentGatewayCredentials.provider, 'TONPAYS_V2'),
-        ),
+        and(eq(this.table.tenantId, requireTenantId(scope)), eq(this.table.provider, 'TONPAYS_V2')),
       )
       .for('update')
       .limit(1);
@@ -108,25 +128,20 @@ export class DrizzleGatewayCredentialStore implements GatewayCredentialStore {
     const tenantId = requireTenantId(scope);
     const [row] = await this.db
       .select({
-        id: paymentGatewayCredentials.id,
-        ciphertext: paymentGatewayCredentials.apiKeyCiphertext,
-        keyId: paymentGatewayCredentials.apiKeyKeyId,
-        setAt: paymentGatewayCredentials.apiKeySetAt,
+        id: this.table.id,
+        ciphertext: this.table.apiKeyCiphertext,
+        keyId: this.table.apiKeyKeyId,
+        setAt: this.table.apiKeySetAt,
       })
-      .from(paymentGatewayCredentials)
+      .from(this.table)
       // Scoped by tenant AND provider: a key read that trusted either alone would be the
       // worst place in the payment module to omit a predicate.
-      .where(
-        and(
-          eq(paymentGatewayCredentials.tenantId, tenantId),
-          eq(paymentGatewayCredentials.provider, provider),
-        ),
-      )
+      .where(and(eq(this.table.tenantId, tenantId), eq(this.table.provider, provider)))
       .limit(1);
     if (row === undefined) return null;
     const apiKey = this.cipher.decrypt(
       { keyId: row.keyId, ciphertext: row.ciphertext },
-      { purpose: 'payment_gateway.api_key', tenantId, entityId: row.id },
+      { purpose: this.purposes.apiKey, tenantId, entityId: row.id },
     );
     return { id: row.id, apiKey, setAt: row.setAt };
   }
@@ -145,24 +160,19 @@ export class DrizzleGatewayCredentialStore implements GatewayCredentialStore {
      * the existing row's when there is one (locked), a fresh one otherwise.
      */
     const [existing] = await executor
-      .select({ id: paymentGatewayCredentials.id })
-      .from(paymentGatewayCredentials)
-      .where(
-        and(
-          eq(paymentGatewayCredentials.tenantId, tenantId),
-          eq(paymentGatewayCredentials.provider, provider),
-        ),
-      )
+      .select({ id: this.table.id })
+      .from(this.table)
+      .where(and(eq(this.table.tenantId, tenantId), eq(this.table.provider, provider)))
       .for('update')
       .limit(1);
     const id = existing?.id ?? this.newId();
     const sealed = this.cipher.encrypt(apiKey, {
-      purpose: 'payment_gateway.api_key',
+      purpose: this.purposes.apiKey,
       tenantId,
       entityId: id,
     });
     if (existing === undefined) {
-      await executor.insert(paymentGatewayCredentials).values({
+      await executor.insert(this.table).values({
         id,
         tenantId,
         provider,
@@ -174,19 +184,14 @@ export class DrizzleGatewayCredentialStore implements GatewayCredentialStore {
       });
     } else {
       await executor
-        .update(paymentGatewayCredentials)
+        .update(this.table)
         .set({
           apiKeyCiphertext: sealed.ciphertext,
           apiKeyKeyId: sealed.keyId,
           apiKeySetAt: now,
           updatedAt: now,
         })
-        .where(
-          and(
-            eq(paymentGatewayCredentials.tenantId, tenantId),
-            eq(paymentGatewayCredentials.id, id),
-          ),
-        );
+        .where(and(eq(this.table.tenantId, tenantId), eq(this.table.id, id)));
     }
     return now;
   }
@@ -198,14 +203,9 @@ export class DrizzleGatewayCredentialStore implements GatewayCredentialStore {
   ): Promise<Date | null> {
     const tenantId = requireTenantId(scope);
     const [row] = await this.exec(tx)
-      .select({ setAt: paymentGatewayCredentials.webhookSecretSetAt })
-      .from(paymentGatewayCredentials)
-      .where(
-        and(
-          eq(paymentGatewayCredentials.tenantId, tenantId),
-          eq(paymentGatewayCredentials.provider, provider),
-        ),
-      )
+      .select({ setAt: this.table.webhookSecretSetAt })
+      .from(this.table)
+      .where(and(eq(this.table.tenantId, tenantId), eq(this.table.provider, provider)))
       .limit(1);
     return row?.setAt ?? null;
   }
@@ -217,22 +217,17 @@ export class DrizzleGatewayCredentialStore implements GatewayCredentialStore {
     const tenantId = requireTenantId(scope);
     const [row] = await this.db
       .select({
-        id: paymentGatewayCredentials.id,
-        ciphertext: paymentGatewayCredentials.webhookSecretCiphertext,
-        keyId: paymentGatewayCredentials.webhookSecretKeyId,
+        id: this.table.id,
+        ciphertext: this.table.webhookSecretCiphertext,
+        keyId: this.table.webhookSecretKeyId,
       })
-      .from(paymentGatewayCredentials)
-      .where(
-        and(
-          eq(paymentGatewayCredentials.tenantId, tenantId),
-          eq(paymentGatewayCredentials.provider, provider),
-        ),
-      )
+      .from(this.table)
+      .where(and(eq(this.table.tenantId, tenantId), eq(this.table.provider, provider)))
       .limit(1);
     if (row === undefined || row.ciphertext === null || row.keyId === null) return null;
     return this.cipher.decrypt(
       { keyId: row.keyId, ciphertext: row.ciphertext },
-      { purpose: 'payment_gateway.webhook_secret', tenantId, entityId: row.id },
+      { purpose: this.purposes.webhookSecret, tenantId, entityId: row.id },
     );
   }
 
@@ -243,7 +238,7 @@ export class DrizzleGatewayCredentialStore implements GatewayCredentialStore {
     tx: TransactionScope,
   ): Promise<TonPaysV2CallbackKeys | null> {
     const tenantId = requireTenantId(scope);
-    const table = paymentGatewayCredentials;
+    const table = this.table;
     const [row] = await this.exec(tx)
       .select({
         activeCiphertext: table.webhookSecretCiphertext,
@@ -265,7 +260,7 @@ export class DrizzleGatewayCredentialStore implements GatewayCredentialStore {
       return null;
     }
     const context = {
-      purpose: 'payment_gateway.webhook_secret',
+      purpose: this.purposes.webhookSecret,
       tenantId,
       entityId: accountId,
     } as const;
@@ -286,7 +281,7 @@ export class DrizzleGatewayCredentialStore implements GatewayCredentialStore {
       previous: {
         secret: this.cipher.decrypt(
           { keyId: row.previousKeyId, ciphertext: row.previousCiphertext },
-          { ...context, purpose: 'payment_gateway.tonpays_v2_previous_webhook_secret' },
+          { ...context, purpose: this.purposes.previousWebhookSecret },
         ),
         validUntil: row.previousUntil,
       },
@@ -304,18 +299,13 @@ export class DrizzleGatewayCredentialStore implements GatewayCredentialStore {
     const executor = this.exec(tx);
     const [existing] = await executor
       .select({
-        id: paymentGatewayCredentials.id,
-        ciphertext: paymentGatewayCredentials.webhookSecretCiphertext,
-        keyId: paymentGatewayCredentials.webhookSecretKeyId,
-        setAt: paymentGatewayCredentials.webhookSecretSetAt,
+        id: this.table.id,
+        ciphertext: this.table.webhookSecretCiphertext,
+        keyId: this.table.webhookSecretKeyId,
+        setAt: this.table.webhookSecretSetAt,
       })
-      .from(paymentGatewayCredentials)
-      .where(
-        and(
-          eq(paymentGatewayCredentials.tenantId, tenantId),
-          eq(paymentGatewayCredentials.provider, provider),
-        ),
-      )
+      .from(this.table)
+      .where(and(eq(this.table.tenantId, tenantId), eq(this.table.provider, provider)))
       .for('update')
       .limit(1);
     // The secret lives on the key's row and is bound to its id: no row, no secret.
@@ -324,22 +314,22 @@ export class DrizzleGatewayCredentialStore implements GatewayCredentialStore {
     if (provider === 'TONPAYS_V2' && existing.ciphertext !== null && existing.keyId !== null) {
       const current = this.cipher.decrypt(
         { keyId: existing.keyId, ciphertext: existing.ciphertext },
-        { purpose: 'payment_gateway.webhook_secret', tenantId, entityId: existing.id },
+        { purpose: this.purposes.webhookSecret, tenantId, entityId: existing.id },
       );
       if (current === secret) return existing.setAt;
       previous = this.cipher.encrypt(current, {
-        purpose: 'payment_gateway.tonpays_v2_previous_webhook_secret',
+        purpose: this.purposes.previousWebhookSecret,
         tenantId,
         entityId: existing.id,
       });
     }
     const sealed = this.cipher.encrypt(secret, {
-      purpose: 'payment_gateway.webhook_secret',
+      purpose: this.purposes.webhookSecret,
       tenantId,
       entityId: existing.id,
     });
     await executor
-      .update(paymentGatewayCredentials)
+      .update(this.table)
       .set({
         webhookSecretCiphertext: sealed.ciphertext,
         webhookSecretKeyId: sealed.keyId,
@@ -355,12 +345,7 @@ export class DrizzleGatewayCredentialStore implements GatewayCredentialStore {
             }),
         updatedAt: now,
       })
-      .where(
-        and(
-          eq(paymentGatewayCredentials.tenantId, tenantId),
-          eq(paymentGatewayCredentials.id, existing.id),
-        ),
-      );
+      .where(and(eq(this.table.tenantId, tenantId), eq(this.table.id, existing.id)));
     return now;
   }
 
@@ -371,14 +356,9 @@ export class DrizzleGatewayCredentialStore implements GatewayCredentialStore {
   ): Promise<Date | null> {
     const tenantId = requireTenantId(scope);
     const [row] = await this.exec(tx)
-      .select({ setAt: paymentGatewayCredentials.verifyKeySetAt })
-      .from(paymentGatewayCredentials)
-      .where(
-        and(
-          eq(paymentGatewayCredentials.tenantId, tenantId),
-          eq(paymentGatewayCredentials.provider, provider),
-        ),
-      )
+      .select({ setAt: this.table.verifyKeySetAt })
+      .from(this.table)
+      .where(and(eq(this.table.tenantId, tenantId), eq(this.table.provider, provider)))
       .limit(1);
     return row?.setAt ?? null;
   }
@@ -390,22 +370,17 @@ export class DrizzleGatewayCredentialStore implements GatewayCredentialStore {
     const tenantId = requireTenantId(scope);
     const [row] = await this.db
       .select({
-        id: paymentGatewayCredentials.id,
-        ciphertext: paymentGatewayCredentials.verifyKeyCiphertext,
-        keyId: paymentGatewayCredentials.verifyKeyKeyId,
+        id: this.table.id,
+        ciphertext: this.table.verifyKeyCiphertext,
+        keyId: this.table.verifyKeyKeyId,
       })
-      .from(paymentGatewayCredentials)
-      .where(
-        and(
-          eq(paymentGatewayCredentials.tenantId, tenantId),
-          eq(paymentGatewayCredentials.provider, provider),
-        ),
-      )
+      .from(this.table)
+      .where(and(eq(this.table.tenantId, tenantId), eq(this.table.provider, provider)))
       .limit(1);
     if (row === undefined || row.ciphertext === null || row.keyId === null) return null;
     return this.cipher.decrypt(
       { keyId: row.keyId, ciphertext: row.ciphertext },
-      { purpose: 'payment_gateway.verify_key', tenantId, entityId: row.id },
+      { purpose: this.purposes.verifyKey, tenantId, entityId: row.id },
     );
   }
 
@@ -419,37 +394,27 @@ export class DrizzleGatewayCredentialStore implements GatewayCredentialStore {
     const tenantId = requireTenantId(scope);
     const executor = this.exec(tx);
     const [existing] = await executor
-      .select({ id: paymentGatewayCredentials.id })
-      .from(paymentGatewayCredentials)
-      .where(
-        and(
-          eq(paymentGatewayCredentials.tenantId, tenantId),
-          eq(paymentGatewayCredentials.provider, provider),
-        ),
-      )
+      .select({ id: this.table.id })
+      .from(this.table)
+      .where(and(eq(this.table.tenantId, tenantId), eq(this.table.provider, provider)))
       .for('update')
       .limit(1);
     // The verify key lives on the API key's row and is bound to its id: no row, no key.
     if (existing === undefined) return null;
     const sealed = this.cipher.encrypt(verifyKey, {
-      purpose: 'payment_gateway.verify_key',
+      purpose: this.purposes.verifyKey,
       tenantId,
       entityId: existing.id,
     });
     await executor
-      .update(paymentGatewayCredentials)
+      .update(this.table)
       .set({
         verifyKeyCiphertext: sealed.ciphertext,
         verifyKeyKeyId: sealed.keyId,
         verifyKeySetAt: now,
         updatedAt: now,
       })
-      .where(
-        and(
-          eq(paymentGatewayCredentials.tenantId, tenantId),
-          eq(paymentGatewayCredentials.id, existing.id),
-        ),
-      );
+      .where(and(eq(this.table.tenantId, tenantId), eq(this.table.id, existing.id)));
     return now;
   }
 
@@ -461,16 +426,11 @@ export class DrizzleGatewayCredentialStore implements GatewayCredentialStore {
     const tenantId = requireTenantId(scope);
     const [row] = await this.exec(tx)
       .select({
-        at: paymentGatewayCredentials.lastCheckAt,
-        result: paymentGatewayCredentials.lastCheckResult,
+        at: this.table.lastCheckAt,
+        result: this.table.lastCheckResult,
       })
-      .from(paymentGatewayCredentials)
-      .where(
-        and(
-          eq(paymentGatewayCredentials.tenantId, tenantId),
-          eq(paymentGatewayCredentials.provider, provider),
-        ),
-      )
+      .from(this.table)
+      .where(and(eq(this.table.tenantId, tenantId), eq(this.table.provider, provider)))
       .limit(1);
     if (row === undefined || row.at === null || row.result === null) return null;
     return { at: row.at, result: row.result };
@@ -485,15 +445,10 @@ export class DrizzleGatewayCredentialStore implements GatewayCredentialStore {
   ): Promise<boolean> {
     const tenantId = requireTenantId(scope);
     const rows = await this.exec(tx)
-      .update(paymentGatewayCredentials)
+      .update(this.table)
       .set({ lastCheckAt: now, lastCheckResult: result.slice(0, 64), updatedAt: now })
-      .where(
-        and(
-          eq(paymentGatewayCredentials.tenantId, tenantId),
-          eq(paymentGatewayCredentials.provider, provider),
-        ),
-      )
-      .returning({ id: paymentGatewayCredentials.id });
+      .where(and(eq(this.table.tenantId, tenantId), eq(this.table.provider, provider)))
+      .returning({ id: this.table.id });
     return rows.length > 0;
   }
 }
@@ -591,6 +546,25 @@ export class DrizzlePublicOriginReader implements PublicOriginReader {
     } catch {
       return null;
     }
+  }
+
+  /** The digital shop's own page, for a browser outside Telegram: the same bot, the same host. */
+  async shopUrlFor(scope: TenantContext, tx?: unknown): Promise<string | null> {
+    const origin = await this.originFor(scope, tx);
+    if (origin === null) return null;
+    const [row] = await ((tx as TransactionScope | undefined)?.tx ?? this.db)
+      .select({ id: botInstances.id })
+      .from(botInstances)
+      .where(
+        and(
+          eq(botInstances.tenantId, requireTenantId(scope)),
+          eq(botInstances.status, 'ACTIVE'),
+          isNotNull(botInstances.webhookUrl),
+        ),
+      )
+      .orderBy(asc(botInstances.createdAt), asc(botInstances.id))
+      .limit(1);
+    return row === undefined ? null : `${origin}${miniAppShopPath(row.id)}`;
   }
 
   /**

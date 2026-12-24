@@ -12,6 +12,7 @@ import {
   type IdGenerator,
   type NotificationDestination,
   type NotificationKind,
+  type NotificationStatus,
   type PermissionKey,
   type OperationalEventRecorder,
   type ScopeContext,
@@ -388,7 +389,11 @@ export class NotificationService {
   async list(
     scope: ScopeContext,
     actor: ActorContext,
-    options: { limit?: number; before?: { at: Date; id: string } } = {},
+    options: {
+      limit?: number;
+      before?: { at: Date; id: string };
+      status?: NotificationStatus;
+    } = {},
   ): Promise<NotificationIntent[]> {
     await this.guard.check(scope, actor, NOTIFICATIONS_VIEW);
     return this.notifications.list(scope, {
@@ -402,7 +407,14 @@ export class NotificationService {
       // one was missed.
       limit: Math.min(Math.max(options.limit ?? NOTIFICATION_PAGE_DEFAULT, 1), 201),
       ...(options.before ? { before: options.before } : {}),
+      ...(options.status === undefined ? {} : { status: options.status }),
     });
+  }
+
+  /** Every message of this shop by status, for the log's own switch. */
+  async totals(scope: ScopeContext, actor: ActorContext) {
+    await this.guard.check(scope, actor, NOTIFICATIONS_VIEW);
+    return this.notifications.totals(scope);
   }
 
   async get(

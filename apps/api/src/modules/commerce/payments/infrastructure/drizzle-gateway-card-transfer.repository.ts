@@ -1,4 +1,6 @@
 import { and, asc, desc, eq, gt, inArray, isNull, lt, lte, or, sql, type SQL } from 'drizzle-orm';
+import type { AnyPgColumn } from 'drizzle-orm/pg-core';
+import type { PaymentLane } from './drizzle-payment.repository.js';
 import type {
   GatewayCardChangeState,
   GatewayReceiptCaptureCloseReason,
@@ -99,7 +101,19 @@ function submissionOf(row: SubmissionRow): GatewayReceiptSubmissionRecord {
  */
 @ScopeBound()
 export class DrizzleGatewayCardTransferRepository implements GatewayCardTransferRepository {
-  constructor(private readonly db: Database) {}
+  constructor(
+    private readonly db: Database,
+    private readonly lane: PaymentLane = 'ORDINARY',
+  ) {}
+
+  /** Work of this instance's own invoices: another lane's worker sends that one. */
+  private inLane(tenant: AnyPgColumn, payment: AnyPgColumn) {
+    return sql`EXISTS (
+      SELECT 1 FROM ${gatewayInvoices}
+       WHERE ${gatewayInvoices.tenantId} = ${tenant}
+         AND ${gatewayInvoices.paymentId} = ${payment}
+         AND ${gatewayInvoices.paymentLane} = ${this.lane})`;
+  }
 
   private exec(tx?: unknown): Executor {
     return (tx as TransactionScope | undefined)?.tx ?? this.db;
@@ -216,6 +230,7 @@ export class DrizzleGatewayCardTransferRepository implements GatewayCardTransfer
     const leaseUntil = new Date(now.getTime() + leaseMs);
     const claimable = and(
       eq(gatewayCardChanges.tenantId, tenantId),
+      this.inLane(gatewayCardChanges.tenantId, gatewayCardChanges.paymentId),
       inArray(gatewayCardChanges.state, ['REQUESTED', 'SENT']),
       or(isNull(gatewayCardChanges.claimedUntil), lte(gatewayCardChanges.claimedUntil, now)),
     );
@@ -596,6 +611,7 @@ export class DrizzleGatewayCardTransferRepository implements GatewayCardTransfer
     const leaseUntil = new Date(now.getTime() + leaseMs);
     const claimable = and(
       eq(gatewayReceiptSubmissions.tenantId, tenantId),
+      this.inLane(gatewayReceiptSubmissions.tenantId, gatewayReceiptSubmissions.paymentId),
       inArray(gatewayReceiptSubmissions.state, ['QUEUED', 'SENDING']),
       or(
         isNull(gatewayReceiptSubmissions.claimedUntil),

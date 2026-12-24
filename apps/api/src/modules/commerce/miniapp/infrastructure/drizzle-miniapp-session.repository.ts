@@ -37,6 +37,7 @@ export class DrizzleMiniAppSessionRepository implements MiniAppSessionRepository
         initDataHash: record.initDataHash,
         tokenHash: record.tokenHash,
         authDate: record.authDate,
+        outsideTelegram: record.outsideTelegram,
         createdAt: record.createdAt,
         expiresAt: record.expiresAt,
       })
@@ -67,6 +68,7 @@ export class DrizzleMiniAppSessionRepository implements MiniAppSessionRepository
       initDataHash: row.initDataHash,
       tokenHash: row.tokenHash,
       authDate: row.authDate,
+      outsideTelegram: row.outsideTelegram,
       createdAt: row.createdAt,
       expiresAt: row.expiresAt,
     };

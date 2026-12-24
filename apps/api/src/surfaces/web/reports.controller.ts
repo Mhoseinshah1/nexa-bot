@@ -11,6 +11,7 @@ import {
   reportProductsQuerySchema,
   reportRangeQuerySchema,
   reportReferralsQuerySchema,
+  reportResellersQuerySchema,
   reportTrendQuerySchema,
   type ReportFailuresResponse,
   type ReportFinancialResponse,
@@ -144,7 +145,8 @@ export class ReportsController {
     @Query() raw: Record<string, unknown>,
   ): Promise<ReportResellersResponse> {
     const { scope, actor } = await authenticateAdmin(this.container, request);
-    return this.container.reports.resellers(scope, actor, rangeOf(raw));
+    const { kind } = reportResellersQuerySchema.parse(pick(raw, ['kind']));
+    return this.container.reports.resellers(scope, actor, rangeOf(raw), kind);
   }
 
   @Get(REPORT_ROUTES.failures)
@@ -225,7 +227,9 @@ export class ReportsController {
     @Query() raw: Record<string, unknown>,
   ): Promise<void> {
     const { scope, actor } = await authenticateAdmin(this.container, request);
-    const query = reportExportQuerySchema.parse(pick(raw, ['report', 'format', 'granularity']));
+    const query = reportExportQuerySchema.parse(
+      pick(raw, ['report', 'format', 'granularity', 'kind']),
+    );
     const file = await this.container.reports.export(
       scope,
       actor,
@@ -233,6 +237,7 @@ export class ReportsController {
       query.report,
       query.format,
       query.granularity,
+      query.kind,
     );
     await reply
       .header('content-type', file.contentType)

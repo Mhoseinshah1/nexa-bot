@@ -313,7 +313,9 @@ export class MainMenuLayout {
         ? explicitMainMenuItems(source.layout)
         : [
             ...resolveMainMenuLayout(snapshot.legacy),
+            // The legacy setting cannot name these, so it cannot have switched one on.
             resolveMainMenuItem({ button: 'lucky_wheel', enabled: false }),
+            resolveMainMenuItem({ button: 'digital_shop', enabled: false }),
           ];
     const restricted =
       items.some((item) => item.enabled && item.audience === 'ADMINS_ONLY') ||

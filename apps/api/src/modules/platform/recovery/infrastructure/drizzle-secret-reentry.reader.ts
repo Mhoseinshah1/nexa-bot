@@ -44,6 +44,9 @@ const PLACES: Readonly<Partial<Record<SecretPurpose, SecretReentryPlace>>> = {
   'payment_gateway.api_key': 'payment-gateways',
   'payment_gateway.webhook_secret': 'payment-gateways',
   'payment_gateway.verify_key': 'payment-gateways',
+  'digital_gateway.api_key': 'digital-payments',
+  'digital_gateway.webhook_secret': 'digital-payments',
+  'digital_gateway.verify_key': 'digital-payments',
   'backup.archive_password': 'recovery',
   'support_ai_provider.api_key': 'support-ai',
   'admin.totp_secret': 'account',
@@ -61,6 +64,9 @@ const GATEWAY_COLUMNS: Readonly<Record<string, readonly [string, string]>> = {
   'payment_gateway.api_key': ['api_key_ciphertext', 'api_key_key_id'],
   'payment_gateway.webhook_secret': ['webhook_secret_ciphertext', 'webhook_secret_key_id'],
   'payment_gateway.verify_key': ['verify_key_ciphertext', 'verify_key_key_id'],
+  'digital_gateway.api_key': ['api_key_ciphertext', 'api_key_key_id'],
+  'digital_gateway.webhook_secret': ['webhook_secret_ciphertext', 'webhook_secret_key_id'],
+  'digital_gateway.verify_key': ['verify_key_ciphertext', 'verify_key_key_id'],
 };
 
 interface Stored {
@@ -107,7 +113,8 @@ export class DrizzleSecretReentryReader implements SecretReentryReader {
         kind: unreadableSecretKindOf(row.purpose),
         entityId: row.entity_id,
         label: state.label,
-        provider: place === 'payment-gateways' ? row.entity_key : null,
+        provider:
+          place === 'payment-gateways' || place === 'digital-payments' ? row.entity_key : null,
         reenterAt: place,
         clearedAt: new Date(row.cleared_at).toISOString(),
         recoveryId: row.recovery_request_id,
@@ -146,7 +153,11 @@ export class DrizzleSecretReentryReader implements SecretReentryReader {
       stored = await this.one(sql`
         SELECT id::text AS id, ${sql.identifier(ciphertext)} AS ciphertext,
                ${sql.identifier(keyId)} AS key_id, provider AS label
-          FROM payment_gateway_credentials
+          FROM ${sql.identifier(
+            purpose.startsWith('digital_')
+              ? 'digital_gateway_credentials'
+              : 'payment_gateway_credentials',
+          )}
          WHERE tenant_id = ${tenantId} AND provider = ${item.entity_key ?? ''}`);
       if (stored === undefined) return { readable: false, label: item.entity_key };
     } else if (purpose === 'support_ai_provider.api_key') {

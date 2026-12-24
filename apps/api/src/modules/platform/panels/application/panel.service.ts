@@ -1676,6 +1676,12 @@ export class PanelService {
         await this.deps.repository.lockPanel(tenant, this.panelId(panelId), tx);
         const before = await this.require(tenant, panelId, tx);
         const leavingArchive = before.panel.status === 'ARCHIVED' && status !== 'ARCHIVED';
+        if (before.panel.deletedAt !== null) {
+          throw errors.preconditionFailed(
+            PANEL_ERROR_CODES.PANEL_DELETED,
+            'This panel is deleted. Recover it before changing its status.',
+          );
+        }
 
         /**
          * A name may travel with a restore, and ONLY with a restore.

@@ -29,6 +29,10 @@ import type { DigitalCheckoutOrder } from '../../digital-orders/application/digi
 import type { ScopeActivityReader } from '../../../platform/system/application/record-ping.service.js';
 import type { DigitalOrderStock } from '../../digital-order-stock/ports.js';
 import type { OrderCostCapture } from '../../costs/application/cost-capture.service.js';
+import {
+  digitalCheckoutPlan,
+  planUsesStock,
+} from '../../digital-fulfillment/domain/checkout-plan.js';
 import type { DigitalFulfillmentService } from '../../digital-fulfillment/application/digital-fulfillment.service.js';
 import {
   starsIdentityMismatch,
@@ -68,6 +72,7 @@ interface DigitalStarsRows {
         botInstanceId: string;
         salesChannel: SalesChannel;
         starsAmount: bigint | null;
+        plan: unknown;
       }
     | undefined;
   buyer?: { telegramUserId: string; status: string; firstSeenAt: Date } | undefined;
@@ -236,7 +241,7 @@ export class DigitalStarsLifecycle {
     }
     // PR7 uses the variant's explicit fixed Stars amount. A conversion quote
     // needs its complete invoice snapshot; it must never be treated as fixed.
-    if (order.fxSnapshot !== null) {
+    if (order.fxSnapshot !== null || order.starsAmount === null) {
       throw errors.conflict(
         COMMERCE_ERROR_CODES.COMMERCE_REQUEST_INVALID,
         'Digital Stars price has no supported invoice snapshot.',
@@ -419,7 +424,10 @@ export class DigitalStarsLifecycle {
     ) {
       return { refusal: 'DIGITAL_ROUTE_DISABLED' };
     }
+    // Hand-made delivery holds no stock, so there is none to keep.
+    const plan = digitalCheckoutPlan(line.plan);
     if (
+      (plan === null || planUsesStock(plan)) &&
       !(await this.deps.stock.renew(
         scope,
         {
@@ -825,16 +833,16 @@ export class DigitalStarsLifecycle {
         tx,
       );
       // An order that goes straight to a refund was given nothing, so it cost nothing to supply.
-      if (fulfillment === 'DELIVERED') {
+      if (fulfillment !== 'REFUND_REQUESTED') {
         await this.deps.costs?.orderSettled(scope, order.id, now, tx);
         await this.deps.attribution?.orderSettled(scope, order.id, now, tx);
       }
-      if (fulfillment === 'DELIVERED' && line !== undefined) {
+      if (fulfillment !== 'REFUND_REQUESTED' && line !== undefined) {
         await this.deps.notifier.notifyThrough(
           scope,
           payment.customerId as UserId,
           line.botInstanceId as BotInstanceId,
-          'DIGITAL_ORDER_DELIVERED',
+          fulfillment === 'DELIVERED' ? 'DIGITAL_ORDER_DELIVERED' : 'DIGITAL_ORDER_PREPARING',
           order.id,
           now,
           tx,

@@ -144,6 +144,7 @@ export interface NotificationRepository {
 
   findById(scope: ScopeContext, id: string, tx?: unknown): Promise<NotificationIntent | null>;
 
+  totals(scope: ScopeContext): Promise<Record<NotificationStatus, number>>;
   list(
     scope: ScopeContext,
     options: {

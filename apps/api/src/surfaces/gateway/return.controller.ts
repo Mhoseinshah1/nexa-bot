@@ -71,7 +71,7 @@ export class GatewayReturnController {
 }
 
 /** The provider an URL segment names, if it is a BROWSER-RETURN route of the closed catalogue. */
-function browserReturnProviderOf(segment: string): PaymentGatewayProvider | null {
+export function browserReturnProviderOf(segment: string): PaymentGatewayProvider | null {
   const found = PAYMENT_GATEWAY_PROVIDERS.find((provider) => provider.toLowerCase() === segment);
   if (found === undefined) return null;
   return PAYMENT_GATEWAY_DESCRIPTORS[found].browserReturn ? found : null;

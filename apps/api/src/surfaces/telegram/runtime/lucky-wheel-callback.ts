@@ -23,11 +23,11 @@ export type WheelAction =
   | { test: boolean; action: 'SELECT'; awardId: string; serviceId: string };
 
 const uuid = z.uuid();
-function encodeId(id: string): string {
+export function encodeId(id: string): string {
   return Buffer.from(id.replaceAll('-', ''), 'hex').toString('base64url');
 }
 
-function decodeId(raw: string | undefined): string | null {
+export function decodeId(raw: string | undefined): string | null {
   if (raw === undefined || !/^[\w-]{22}$/.test(raw)) return null;
   const hex = Buffer.from(raw, 'base64url').toString('hex');
   const id = hex.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');

@@ -23,6 +23,7 @@ export const LOOP_LABELS_FA: Readonly<Record<string, string>> = {
   'direct-message-file-sweeper': 'پاک‌سازی فایل‌های پیام مستقیم',
   'payment-expiry': 'انقضای پرداخت‌ها',
   'gateway-payments': 'پرداخت‌های درگاهی',
+  'digital-gateway-payments': 'پرداخت‌های درگاهی فروش دیجیتال',
   'fx-refresh': 'به‌روزرسانی نرخ ارز',
   'service-reminders': 'یادآوری به مشتریان سرویس‌دار',
   'nightly-reports': 'گزارش‌های شبانه',

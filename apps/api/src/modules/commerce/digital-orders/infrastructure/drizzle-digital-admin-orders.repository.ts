@@ -60,6 +60,35 @@ function wireRow(
   };
 }
 
+/** Every filter but the delivery state, which the totals are split by. */
+function matching(filters: DigitalAdminOrderFilters) {
+  return and(
+    filters.code === undefined ? undefined : eq(orders.code, filters.code),
+    filters.state === undefined ? undefined : eq(orders.state, filters.state),
+    filters.product === undefined
+      ? undefined
+      : sql`EXISTS (
+            SELECT 1 FROM ${lines}
+            WHERE ${lines.tenantId} = ${orders.tenantId} AND ${lines.orderId} = ${orders.id}
+              AND ${lines.productTitle} ILIKE ${`%${escapeLike(filters.product)}%`}
+          )`,
+    filters.customerTelegramId === undefined
+      ? undefined
+      : sql`EXISTS (
+            SELECT 1 FROM ${customers}
+            WHERE ${customers.tenantId} = ${orders.tenantId}
+              AND ${customers.id} = ${orders.customerId}
+              AND ${customers.telegramUserId} = ${filters.customerTelegramId}
+          )`,
+    filters.from === undefined
+      ? undefined
+      : sql`${orders.createdAt} >= ${`${filters.from}T00:00:00Z`}::timestamptz`,
+    filters.through === undefined
+      ? undefined
+      : sql`${orders.createdAt} < (${`${filters.through}T00:00:00Z`}::timestamptz + interval '24 hours')`,
+  );
+}
+
 export class DrizzleDigitalAdminOrdersRepository implements DigitalAdminOrdersRepository {
   async list(
     scope: TenantContext,
@@ -72,34 +101,12 @@ export class DrizzleDigitalAdminOrdersRepository implements DigitalAdminOrdersRe
       .where(
         and(
           digitalScope(scope),
-          filters.code === undefined ? undefined : eq(orders.code, filters.code),
-          filters.state === undefined ? undefined : eq(orders.state, filters.state),
+          matching(filters),
           filters.fulfillment === undefined
             ? undefined
             : filters.fulfillment === 'UNRECORDED'
               ? isNull(fulfillment.state)
               : eq(fulfillment.state, filters.fulfillment),
-          filters.product === undefined
-            ? undefined
-            : sql`EXISTS (
-            SELECT 1 FROM ${lines}
-            WHERE ${lines.tenantId} = ${orders.tenantId} AND ${lines.orderId} = ${orders.id}
-              AND ${lines.productTitle} ILIKE ${`%${escapeLike(filters.product)}%`}
-          )`,
-          filters.customerTelegramId === undefined
-            ? undefined
-            : sql`EXISTS (
-            SELECT 1 FROM ${customers}
-            WHERE ${customers.tenantId} = ${orders.tenantId}
-              AND ${customers.id} = ${orders.customerId}
-              AND ${customers.telegramUserId} = ${filters.customerTelegramId}
-          )`,
-          filters.from === undefined
-            ? undefined
-            : sql`${orders.createdAt} >= ${`${filters.from}T00:00:00Z`}::timestamptz`,
-          filters.through === undefined
-            ? undefined
-            : sql`${orders.createdAt} < (${`${filters.through}T00:00:00Z`}::timestamptz + interval '24 hours')`,
           cursor === null
             ? undefined
             : sql`(${orders.createdAt}, ${orders.id}) < (${cursor.createdAt}::timestamptz, ${cursor.id}::uuid)`,
@@ -108,6 +115,30 @@ export class DrizzleDigitalAdminOrdersRepository implements DigitalAdminOrdersRe
       .orderBy(desc(orders.createdAt), desc(orders.id))
       .limit(limit);
     return rows.map(wireRow);
+  }
+
+  async totals(scope: TenantContext, filters: DigitalAdminOrderFilters, tx: TransactionScope) {
+    const rows = await tx.tx
+      .select({ state: fulfillment.state, total: sql<number>`count(*)::int` })
+      .from(orders)
+      .leftJoin(
+        fulfillment,
+        and(
+          eq(fulfillment.tenantId, orders.tenantId),
+          eq(fulfillment.orderId, orders.id),
+          eq(fulfillment.customerId, orders.customerId),
+        ),
+      )
+      .where(and(digitalScope(scope), matching(filters)))
+      .groupBy(fulfillment.state);
+    const of = (state: string | null) => rows.find((row) => row.state === state)?.total ?? 0;
+    return {
+      AWAITING_DELIVERY: of('AWAITING_DELIVERY'),
+      PARTIALLY_DELIVERED: of('PARTIALLY_DELIVERED'),
+      DELIVERED: of('DELIVERED'),
+      REFUND_REQUESTED: of('REFUND_REQUESTED'),
+      UNRECORDED: of(null),
+    };
   }
 
   async detail(scope: TenantContext, id: string, tx: TransactionScope) {

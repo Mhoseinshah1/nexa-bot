@@ -333,6 +333,18 @@ export class DrizzleNotificationRepository implements NotificationRepository {
     return row ? toIntent(row) : null;
   }
 
+  /** Every message of the shop, by status. */
+  async totals(scope: ScopeContext): Promise<Record<NotificationStatus, number>> {
+    const rows = await this.db
+      .select({ status: notifications.status, total: sql<number>`count(*)::int` })
+      .from(notifications)
+      .where(eq(notifications.tenantId, requireTenantId(scope)))
+      .groupBy(notifications.status);
+    const of = (status: NotificationStatus) =>
+      rows.find((row) => row.status === status)?.total ?? 0;
+    return { PENDING: of('PENDING'), SENT: of('SENT'), FAILED: of('FAILED') };
+  }
+
   async list(
     scope: ScopeContext,
     options: {

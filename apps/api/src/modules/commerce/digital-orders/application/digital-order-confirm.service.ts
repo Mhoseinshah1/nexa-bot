@@ -12,6 +12,7 @@ import {
   type IdGenerator,
   type IdempotencyStore,
   type Money,
+  type SalesChannel,
   type SecretCipher,
   type TenantContext,
   type UserId,
@@ -32,7 +33,10 @@ import type { OutboxWriter } from '../../../platform/eventing/infrastructure/out
 import { rememberOnce } from '../../../platform/idempotency/application/remember-once.js';
 import { hashRequest } from '../../../platform/idempotency/infrastructure/drizzle-idempotency-store.js';
 import type { ScopeActivityReader } from '../../../platform/system/application/record-ping.service.js';
-import { supportsDigitalCheckoutPlan } from '../../digital-fulfillment/domain/checkout-plan.js';
+import {
+  digitalCheckoutPlan,
+  planUsesStock,
+} from '../../digital-fulfillment/domain/checkout-plan.js';
 import {
   classifyInputs,
   invalidOrder,
@@ -58,12 +62,13 @@ export const digitalOrderConfirmSchema = z.strictObject({
 export interface DigitalOrderConfirmation {
   readonly orderId: string;
   readonly lineId: string;
-  readonly paymentId: string;
+  /** The Stars attempt opened with the order; null on the web, where a method is chosen next. */
+  readonly paymentId: string | null;
   readonly expiresAt: string;
-  readonly starsAmount: string;
+  readonly starsAmount: string | null;
 }
 
-export type DigitalCheckoutChannel = 'TELEGRAM_BOT' | 'TELEGRAM_MINIAPP';
+export type DigitalCheckoutChannel = SalesChannel;
 export type CheckoutVariant = Extract<DigitalCatalogEntity, { revision: number }>;
 
 export interface DigitalCheckoutOrder {
@@ -77,7 +82,8 @@ export interface DigitalCheckoutOrder {
   readonly quantity: number;
   readonly unitPrice: Money;
   readonly total: Money;
-  readonly starsAmount: bigint;
+  /** Null: not payable in Stars, which exist only inside Telegram. */
+  readonly starsAmount: bigint | null;
   readonly fxSnapshot: Readonly<Record<string, unknown>> | null;
   readonly termsTextHash: string;
   readonly publicIdentifiers: Readonly<Record<string, CheckoutInput>>;
@@ -155,6 +161,16 @@ export interface DigitalOrderConfirmDeps extends AuthorizedMutationDeps {
     },
     tx: TransactionScope,
   ) => Promise<boolean>;
+  /**
+   * On the shop's web address: how long the longest of the methods this buyer may use gives them
+   * to pay, which holds the stock. Null when none is offered, so no order is placed.
+   */
+  readonly webPaymentMinutes: (
+    scope: TenantContext,
+    customerId: UserId,
+    amount: Money,
+    tx: TransactionScope,
+  ) => Promise<number | null>;
   readonly quoteStars?: (
     scope: TenantContext,
     total: Money,
@@ -192,6 +208,8 @@ export class DigitalOrderConfirmService {
     actor: ActorContext,
     customerId: string,
     input: unknown,
+    /** The request adapter's own finding, from the session: never a field of the request. */
+    outsideTelegram = false,
   ): Promise<DigitalOrderConfirmation> {
     refuseImpersonatedSecretWrite(actor, 'digital_order.input');
     try {
@@ -222,7 +240,11 @@ export class DigitalOrderConfirmService {
       // buyer ID and scoped bot while a trusted job principal holds maintenance.run.
       const botInstanceId = scope.botInstanceId;
       const namespace = actor.surface;
-      const channel = namespace === 'TELEGRAM' ? 'TELEGRAM_BOT' : 'TELEGRAM_MINIAPP';
+      const channel: DigitalCheckoutChannel = outsideTelegram
+        ? 'EXTERNAL_WEB'
+        : namespace === 'TELEGRAM'
+          ? 'TELEGRAM_BOT'
+          : 'TELEGRAM_MINIAPP';
       return await runAuthorizedMutation(
         this.deps,
         scope,
@@ -255,12 +277,13 @@ export class DigitalOrderConfirmService {
           if (selection === null) throw conflict();
           const { variant, productTitle } = selection;
           const { quantity } = command;
+          const plan = digitalCheckoutPlan(variant.fulfillmentPlan);
           const termsTextHash = digitalTermsTextHash(variant.policy.termsFa);
           if (
             variant.status !== 'PUBLISHED' ||
             !variant.publishable ||
             variant.revision !== command.expectedRevision ||
-            !supportsDigitalCheckoutPlan(variant.fulfillmentPlan) ||
+            plan === null ||
             quantity < variant.minQuantity ||
             quantity > variant.maxQuantity ||
             termsTextHash !== command.termsTextHash ||
@@ -304,7 +327,12 @@ export class DigitalOrderConfirmService {
             total.currency,
             tx,
           );
+          const webMinutes = outsideTelegram
+            ? await this.deps.webPaymentMinutes(scope, customerId as UserId, total, tx)
+            : null;
+          if (outsideTelegram && webMinutes === null) throw conflict();
           if (
+            !outsideTelegram &&
             !(await this.deps.starsEligible(
               scope,
               channel,
@@ -321,14 +349,24 @@ export class DigitalOrderConfirmService {
             ))
           )
             throw conflict();
-          const quote =
-            variant.fixedStars === null
+          const quote = outsideTelegram
+            ? { starsAmount: null, fxSnapshot: null }
+            : variant.fixedStars === null
               ? await this.deps.quoteStars?.(scope, total, now, tx)
               : { starsAmount: BigInt(variant.fixedStars) * BigInt(quantity), fxSnapshot: null };
-          if (quote == null || quote.starsAmount <= 0n || quote.starsAmount > maxStars)
+          if (
+            quote == null ||
+            (quote.starsAmount !== null &&
+              (quote.starsAmount <= 0n || quote.starsAmount > maxStars))
+          )
             throw conflict();
 
-          const { minutes, marginMs } = await this.deps.reservationPolicy(scope, tx);
+          const policy = await this.deps.reservationPolicy(scope, tx);
+          const { marginMs } = policy;
+          const minutes =
+            webMinutes === null
+              ? policy.minutes
+              : Math.min(webMinutes, DIGITAL_RESERVATION_MINUTES_MAX);
           if (
             !Number.isSafeInteger(minutes) ||
             minutes < 1 ||
@@ -370,6 +408,7 @@ export class DigitalOrderConfirmService {
           };
           await this.deps.repository.insert(scope, order, tx);
           if (
+            planUsesStock(plan) &&
             !(await this.deps.reserve(
               scope,
               {
@@ -386,13 +425,13 @@ export class DigitalOrderConfirmService {
           )
             throw conflict();
 
-          const paymentId = await this.deps.openAttempt(scope, order, tx);
+          const paymentId = outsideTelegram ? null : await this.deps.openAttempt(scope, order, tx);
           const result = {
             orderId,
             lineId,
             paymentId,
             expiresAt: expiresAt.toISOString(),
-            starsAmount: quote.starsAmount.toString(),
+            starsAmount: quote.starsAmount?.toString() ?? null,
           };
           await this.deps.audit.record(
             scope,

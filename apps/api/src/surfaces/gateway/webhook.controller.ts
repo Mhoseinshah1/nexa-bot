@@ -30,7 +30,10 @@ import {
   type PaymentGatewayProvider,
 } from '@nexa/contracts';
 import { CONTAINER, type Container } from '../../container.js';
-import { GATEWAY_WEBHOOK_PATH_PREFIX } from '../../modules/commerce/payments/application/gateway-payment.service.js';
+import {
+  GATEWAY_WEBHOOK_PATH_PREFIX,
+  type GatewayPaymentService,
+} from '../../modules/commerce/payments/application/gateway-payment.service.js';
 import { TONPAYS_V2_CALLBACK_SEGMENT } from '../../modules/commerce/payments/application/tonpays-v2-callback-ingress.js';
 import { rawBodyOf } from './raw-body.js';
 
@@ -176,54 +179,99 @@ export class GatewayWebhookController {
       throw errors.notFound(COMMERCE_ERROR_CODES.PAYMENT_GATEWAY_NOT_FOUND, 'Unknown route.');
     }
 
-    const descriptor = PAYMENT_GATEWAY_DESCRIPTORS[provider];
-    const custom = descriptor.webhookSignedByCredential;
-    const result = await this.container.gatewayPayments.receiveWebhook(
+    return deliverGatewayWebhook(
+      this.container.gatewayPayments,
       tenant.data,
       provider,
+      request,
       body,
-      custom
-        ? bridgeDeliveryId
-        : provider === 'TETRAPAY'
-          ? tetrapayEventId
-          : (deliveryId ?? (provider === 'RIALIT' ? rialitDeliveryId : undefined)),
-      custom
-        ? bridgeSignature
-        : descriptor.webhookSecret
-          ? provider === 'TETRAPAY'
-            ? tetrapaySignature
-            : provider === 'TONPAYS' || provider === 'TONPAYS_TELEGRAM'
-              ? tonpaysSignature
-              : signature
-          : undefined,
-      rawBodyOf(request),
-      // Round 10 C1: the sender, as the trusted reverse proxy reported it, for the allow-list.
-      descriptor.operatorEndpoint ? sourceIpOf(request) : undefined,
-      provider === 'TETRAPAY' ? tetraPayHeaders : undefined,
+      {
+        tonpaysDeliveryId: deliveryId,
+        nowpaymentsSignature: signature,
+        tetrapaySignature,
+        tetraPayHeaders,
+        rialitDeliveryId,
+        tonpaysSignature,
+        bridgeSignature,
+        bridgeDeliveryId,
+      },
     );
-    // TonPays and the custom gateway ask for a refusal they can see (and retry any non-2xx); the
-    // other signed routes keep answering `{ ok: true }` to an unverified webhook.
-    if (
-      result === 'IGNORED_UNVERIFIED' &&
-      (provider === 'TONPAYS' || provider === 'TONPAYS_TELEGRAM' || custom)
-    ) {
-      throw new UnauthorizedException('Webhook signature not verified.');
-    }
-    if (result === 'IGNORED_SOURCE') {
-      throw new ForbiddenException('Webhook sender not allowed.');
-    }
-    if (result === 'MALFORMED') {
-      throw errors.validation(
-        COMMERCE_ERROR_CODES.COMMERCE_REQUEST_INVALID,
-        'That is not a payment gateway notification.',
-      );
-    }
-    return { ok: true };
   }
 }
 
+export interface GatewayWebhookHeaders {
+  readonly tonpaysDeliveryId: string | undefined;
+  readonly nowpaymentsSignature: string | undefined;
+  readonly tetrapaySignature: string | undefined;
+  readonly tetraPayHeaders: {
+    readonly event: string | undefined;
+    readonly eventId: string | undefined;
+    readonly sandbox: string | undefined;
+  };
+  readonly rialitDeliveryId: string | undefined;
+  readonly tonpaysSignature: string | undefined;
+  readonly bridgeSignature: string | undefined;
+  readonly bridgeDeliveryId: string | undefined;
+}
+
+/** Hands one webhook to the lane it names, and answers as the class above describes. */
+export async function deliverGatewayWebhook(
+  lane: Pick<GatewayPaymentService, 'receiveWebhook'>,
+  tenantId: string,
+  provider: PaymentGatewayProvider,
+  request: unknown,
+  body: unknown,
+  headers: GatewayWebhookHeaders,
+): Promise<{ ok: true }> {
+  const descriptor = PAYMENT_GATEWAY_DESCRIPTORS[provider];
+  const custom = descriptor.webhookSignedByCredential;
+  const { tetraPayHeaders } = headers;
+  const result = await lane.receiveWebhook(
+    tenantId,
+    provider,
+    body,
+    custom
+      ? headers.bridgeDeliveryId
+      : provider === 'TETRAPAY'
+        ? tetraPayHeaders.eventId
+        : (headers.tonpaysDeliveryId ??
+          (provider === 'RIALIT' ? headers.rialitDeliveryId : undefined)),
+    custom
+      ? headers.bridgeSignature
+      : descriptor.webhookSecret
+        ? provider === 'TETRAPAY'
+          ? headers.tetrapaySignature
+          : provider === 'TONPAYS' || provider === 'TONPAYS_TELEGRAM'
+            ? headers.tonpaysSignature
+            : headers.nowpaymentsSignature
+        : undefined,
+    rawBodyOf(request),
+    // Round 10 C1: the sender, as the trusted reverse proxy reported it, for the allow-list.
+    descriptor.operatorEndpoint ? sourceIpOf(request) : undefined,
+    provider === 'TETRAPAY' ? tetraPayHeaders : undefined,
+  );
+  // TonPays and the custom gateway ask for a refusal they can see (and retry any non-2xx); the
+  // other signed routes keep answering `{ ok: true }` to an unverified webhook.
+  if (
+    result === 'IGNORED_UNVERIFIED' &&
+    (provider === 'TONPAYS' || provider === 'TONPAYS_TELEGRAM' || custom)
+  ) {
+    throw new UnauthorizedException('Webhook signature not verified.');
+  }
+  if (result === 'IGNORED_SOURCE') {
+    throw new ForbiddenException('Webhook sender not allowed.');
+  }
+  if (result === 'MALFORMED') {
+    throw errors.validation(
+      COMMERCE_ERROR_CODES.COMMERCE_REQUEST_INVALID,
+      'That is not a payment gateway notification.',
+    );
+  }
+  return { ok: true };
+}
+
 /** The provider an URL segment names, if it is an EXTERNAL route of the closed catalogue. */
-function externalProviderOf(segment: string): PaymentGatewayProvider | null {
+export function externalProviderOf(segment: string): PaymentGatewayProvider | null {
   // TonPays V2 has a dedicated signed inbox and requires the provider account in its URL.
   if (segment === TONPAYS_V2_CALLBACK_SEGMENT) return null;
   const found = PAYMENT_GATEWAY_PROVIDERS.find((provider) => provider.toLowerCase() === segment);

@@ -6,6 +6,7 @@ import type {
   OrderState,
   ProductStatus,
   RecordSource,
+  ResellerKind,
   ResellerEntitlementDimension,
   ResellerGrantKind,
   ResellerMinimumNoticeKind,
@@ -124,6 +125,7 @@ export interface ResellerMinimumNoticeWrite {
 export interface ResellerListing extends ResellerRecord {
   readonly telegramUserId: string;
   readonly displayName: string | null;
+  readonly kind: ResellerKind;
   readonly tier: ResellerTierRecord;
 }
 
@@ -377,6 +379,7 @@ export interface ResellerRepository {
       readonly status?: ResellerStatus;
       readonly tierId?: string;
       readonly source?: RecordSource;
+      readonly kind?: ResellerKind;
       readonly search?: string;
     },
     limit: number,

@@ -50,6 +50,14 @@ function form(row: typeof dpInputSchemas.$inferSelect) {
   };
 }
 
+/**
+ * Whether a revision can be sold as it stands. The contract has checked the rest — terms, a plan
+ * with its steps, a form that exists; a price is what a draft may still be missing.
+ */
+function readyToSell(row: Pick<typeof dpVariants.$inferSelect, 'priceAmount'>): boolean {
+  return row.priceAmount > 0n;
+}
+
 function variant(row: typeof dpVariants.$inferSelect) {
   return digitalVariantSchema.parse({
     id: row.id,
@@ -73,7 +81,7 @@ function variant(row: typeof dpVariants.$inferSelect) {
     purchaseLimits: row.purchaseLimits,
     policy: row.policy,
     fulfillmentPlan: row.fulfillmentPlan,
-    publishable: row.publishable,
+    publishable: readyToSell(row),
     revision: row.revision,
     createdAt: row.createdAt.toISOString(),
   });
@@ -220,6 +228,7 @@ export class DrizzleDigitalCatalogRepository implements DigitalCatalogRepository
     scope: TenantContext,
     command: DigitalCatalogCommand,
     createdId: string,
+    adminId: string,
     now: Date,
     scopeTx: TransactionScope,
   ) {
@@ -361,18 +370,18 @@ export class DrizzleDigitalCatalogRepository implements DigitalCatalogRepository
         if (before.status !== command.expectedStatus) conflict('The variant status has changed.');
         if (command.status === 'PUBLISHED') {
           if ((before.status !== 'DRAFT' && before.status !== 'UNPUBLISHED') || !before.publishable)
-            conflict('This variant is not approved to publish.');
-          const [approval] = await tx
-            .select({ variantId: dpActivationRecords.variantId })
-            .from(dpActivationRecords)
-            .where(
-              and(
-                eq(dpActivationRecords.tenantId, tenantId),
-                eq(dpActivationRecords.variantId, before.id),
-                eq(dpActivationRecords.revision, before.revision),
-              ),
-            );
-          if (approval === undefined) conflict('This variant revision has no activation record.');
+            conflict('This variant is not ready to be sold.');
+          // Who put this exact revision on sale. A checkout sells no revision without one.
+          await tx
+            .insert(dpActivationRecords)
+            .values({
+              tenantId,
+              variantId: before.id,
+              revision: before.revision,
+              adminId,
+              activatedAt: now,
+            })
+            .onConflictDoNothing();
         } else if (
           command.status === 'UNPUBLISHED'
             ? before.status !== 'PUBLISHED'
@@ -382,7 +391,10 @@ export class DrizzleDigitalCatalogRepository implements DigitalCatalogRepository
         }
         const rows = await tx
           .update(dpVariants)
-          .set({ status: command.status })
+          .set({
+            status: command.status,
+            ...(command.status === 'PUBLISHED' ? { publishable: true } : {}),
+          })
           .where(where)
           .returning();
         return { before, after: variant(expectRow(rows)) };

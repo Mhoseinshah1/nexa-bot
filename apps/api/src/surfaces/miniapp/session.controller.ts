@@ -1,6 +1,7 @@
 import { Body, Controller, Get, Inject, Param, Post, Req, Res } from '@nestjs/common';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import {
+  DIGITAL_SHOP_ROUTES,
   MINIAPP_API_PREFIX,
   MINIAPP_ROUTES,
   miniAppCaptchaAnswerRequestSchema,
@@ -8,6 +9,7 @@ import {
   miniAppTermsAcceptRequestSchema,
   money,
   telegramChannelJoinUrl,
+  telegramLoginSchema,
   type MiniAppCaptchaResult,
   type MiniAppMeResponse,
   type MiniAppSessionResponse,
@@ -68,9 +70,32 @@ export class MiniAppSessionController {
     return { token: minted.token, expiresAt: minted.expiresAt.toISOString() };
   }
 
+  /** Telegram's sign-in page for the digital shop's web address. Names no customer. */
+  @Get(DIGITAL_SHOP_ROUTES.webLogin)
+  async webLogin(@Req() request: FastifyRequest, @Param('botInstanceId') botInstanceId: string) {
+    await sessionRateLimit(this.container, request, botInstanceId);
+    return { url: await this.container.miniApp.sessions.webLoginUrl(botInstanceId) };
+  }
+
+  /** Telegram Login's signed answer → a session that reaches the digital shop alone. */
+  @Post(DIGITAL_SHOP_ROUTES.webSession)
+  async webSession(
+    @Req() request: FastifyRequest,
+    @Param('botInstanceId') botInstanceId: string,
+    @Body() body: unknown,
+  ): Promise<MiniAppSessionResponse> {
+    await sessionRateLimit(this.container, request, botInstanceId);
+    const minted = await this.container.miniApp.sessions.mintWeb(
+      botInstanceId,
+      parseWith(telegramLoginSchema, body),
+      sessionCorrelation(this.container),
+    );
+    return { token: minted.token, expiresAt: minted.expiresAt.toISOString() };
+  }
+
   @Get(MINIAPP_ROUTES.me)
   async me(@Req() request: FastifyRequest): Promise<MiniAppMeResponse> {
-    const call = await miniAppCall(this.container, request, { gated: false });
+    const call = await miniAppCall(this.container, request, { gated: false, shop: true });
     const gate = await this.container.miniApp.sessions.gateFor(call.context, call.correlationId);
     return this.meOf(call.context, gate, call);
   }
@@ -78,7 +103,7 @@ export class MiniAppSessionController {
   /** The membership asked of Telegram again, as the bot's check button does. */
   @Post(MINIAPP_ROUTES.gateCheck)
   async gateCheck(@Req() request: FastifyRequest): Promise<MiniAppMeResponse> {
-    const call = await miniAppCall(this.container, request, { gated: false });
+    const call = await miniAppCall(this.container, request, { gated: false, shop: true });
     const gate = await this.container.miniApp.sessions.gateFor(call.context, call.correlationId, {
       fresh: true,
     });
@@ -91,7 +116,7 @@ export class MiniAppSessionController {
     @Req() request: FastifyRequest,
     @Body() body: unknown,
   ): Promise<MiniAppMeResponse> {
-    const call = await miniAppCall(this.container, request, { gated: false });
+    const call = await miniAppCall(this.container, request, { gated: false, shop: true });
     const input = parseWith(miniAppTermsAcceptRequestSchema, body);
     await this.container.termsAcceptance.accept(call.context.scope, call.actor, {
       idempotencyKey: miniAppKey(request, call, 'terms'),
@@ -111,7 +136,7 @@ export class MiniAppSessionController {
    */
   @Get(MINIAPP_ROUTES.captchaImage)
   async captchaImage(@Req() request: FastifyRequest, @Res() reply: FastifyReply): Promise<void> {
-    const call = await miniAppCall(this.container, request, { gated: false });
+    const call = await miniAppCall(this.container, request, { gated: false, shop: true });
     const drawn = await this.container.startCaptcha.renderImage(
       call.context.scope,
       call.context.customer.id,
@@ -130,7 +155,7 @@ export class MiniAppSessionController {
     @Req() request: FastifyRequest,
     @Body() body: unknown,
   ): Promise<MiniAppCaptchaResult> {
-    const call = await miniAppCall(this.container, request, { gated: false });
+    const call = await miniAppCall(this.container, request, { gated: false, shop: true });
     const input = parseWith(miniAppCaptchaAnswerRequestSchema, body);
     const outcome = await this.container.startCaptcha.answerText(
       call.context.scope,
@@ -147,7 +172,7 @@ export class MiniAppSessionController {
    */
   @Post(MINIAPP_ROUTES.captchaRefresh)
   async captchaRefresh(@Req() request: FastifyRequest): Promise<MiniAppCaptchaResult> {
-    const call = await miniAppCall(this.container, request, { gated: false });
+    const call = await miniAppCall(this.container, request, { gated: false, shop: true });
     const { startCaptcha } = this.container;
     const key = miniAppKey(request, call, 'captcha');
     const shown = await startCaptcha.peek(call.context.scope, call.context.customer.id);
@@ -193,7 +218,7 @@ export class MiniAppSessionController {
   /** The FAQ and the support account, as the bot's support screen has them. Not gated, as there. */
   @Get(MINIAPP_ROUTES.support)
   async support(@Req() request: FastifyRequest) {
-    const call = await miniAppCall(this.container, request, { gated: false });
+    const call = await miniAppCall(this.container, request, { gated: false, shop: true });
     const screen = await this.container.supportScreen.screenFor(call.context.scope);
     return {
       faqs: screen.faqs.map((faq) => ({ question: faq.question, answer: faq.answer })),
@@ -234,6 +259,7 @@ export class MiniAppSessionController {
     const phoneNotAccepted = await this.container.miniApp.sessions.phoneNotAccepted(context);
     if (gate !== null) {
       return {
+        digitalShop: false,
         customer,
         botLink,
         phoneVerified,
@@ -275,7 +301,9 @@ export class MiniAppSessionController {
       context.customer.id,
       undefined,
     );
+    const digitalShop = await this.container.digitalShop.isOpen(context.scope);
     return {
+      digitalShop,
       customer,
       botLink,
       phoneVerified,

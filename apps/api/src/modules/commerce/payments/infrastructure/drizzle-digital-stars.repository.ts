@@ -93,6 +93,7 @@ export class DrizzleDigitalStarsRepository {
         botInstanceId: dpOrderLines.botInstanceId,
         salesChannel: dpOrderLines.salesChannel,
         starsAmount: dpOrderLines.starsAmount,
+        plan: dpOrderLines.fulfillmentPlan,
       })
       .from(dpOrderLines)
       .where(and(eq(dpOrderLines.tenantId, tenantId), eq(dpOrderLines.orderId, order.id)))

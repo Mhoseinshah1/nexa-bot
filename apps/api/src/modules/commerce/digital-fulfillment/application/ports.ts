@@ -1,7 +1,7 @@
-import type { TenantContext } from '@nexa/contracts';
+import type { DigitalFulfillmentState, TenantContext } from '@nexa/contracts';
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 
-export type DigitalFulfillmentOutcome = 'DELIVERED' | 'REFUND_REQUESTED';
+export type DigitalFulfillmentOutcome = DigitalFulfillmentState;
 
 export interface DigitalSettlementIdentity {
   orderId: string;
@@ -25,9 +25,19 @@ export interface DigitalFulfillmentRepository {
     input: DigitalSettlementIdentity & {
       lineId: string;
       outcome: DigitalFulfillmentOutcome;
-      allocationIds: readonly string[];
+      /** Codes the customer may see from now on. */
+      deliveredAllocationIds: readonly string[];
+      /** The operator's part, when the plan has one. */
+      manualStep: { readonly id: string; readonly deadline: Date } | null;
       now: Date;
     },
+    tx: TransactionScope,
+  ): Promise<void>;
+  /** Hands over codes that waited for the hand-made part of their order. */
+  releaseAllocations(
+    scope: TenantContext,
+    lineId: string,
+    at: Date,
     tx: TransactionScope,
   ): Promise<void>;
 }

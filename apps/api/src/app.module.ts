@@ -53,7 +53,7 @@ import { PaymentGatewaysController } from './surfaces/web/payment-gateways.contr
 import { DigitalAdminOrdersController } from './surfaces/web/digital-admin-orders.controller.js';
 import { DigitalPaymentsController } from './surfaces/web/digital-payments.controller.js';
 import { DigitalRefundsController } from './surfaces/web/digital-refunds.controller.js';
-import { ManualStagingController } from './surfaces/web/manual-staging.controller.js';
+import { ManualFulfillmentController } from './surfaces/web/manual-fulfillment.controller.js';
 import { FxController } from './surfaces/web/fx.controller.js';
 import { CapacityController } from './surfaces/web/capacity.controller.js';
 import { HostingController } from './surfaces/web/hosting.controller.js';
@@ -90,6 +90,7 @@ import { AudienceController } from './surfaces/web/audience.controller.js';
 import { BroadcastsController } from './surfaces/web/broadcasts.controller.js';
 import { BulkOperationsController } from './surfaces/web/bulk-operations.controller.js';
 import { TelegramWebhookController } from './surfaces/telegram/webhook.controller.js';
+import { DigitalGatewayCallbackController } from './surfaces/gateway/digital-callback.controller.js';
 import { GatewayWebhookController } from './surfaces/gateway/webhook.controller.js';
 import { TonPaysV2CallbackController } from './surfaces/gateway/tonpays-v2-callback.controller.js';
 import { GatewayReturnController } from './surfaces/gateway/return.controller.js';
@@ -196,7 +197,7 @@ export class AppModule implements NestModule {
         PaymentGatewaysController as never,
         DigitalPaymentsController as never,
         DigitalRefundsController as never,
-        ManualStagingController as never,
+        ManualFulfillmentController as never,
         DigitalAdminOrdersController as never,
         // Package FX: the central exchange rate's status and manual refresh.
         FxController as never,
@@ -259,6 +260,7 @@ export class AppModule implements NestModule {
     // on an attempt this installation created, and only by scheduling an inquiry — it
     // can settle nothing, so there is nothing to gate behind a flag.
     controllers.push(GatewayWebhookController as never);
+    controllers.push(DigitalGatewayCallbackController as never);
     controllers.push(TonPaysV2CallbackController as never);
     // A provider's browser return (CentralPay): a GET that only brings a verify forward.
     controllers.push(GatewayReturnController as never);
