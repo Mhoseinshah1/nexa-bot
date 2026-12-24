@@ -91,5 +91,9 @@ reports a refund it did not see.
 - A digital TonPays V2 invoice keeps the V2 gateway's own limits: two witnesses (the inquiry and
   the signed callback) settle it. Replacing the key acts on open invoices too; the callback secret
   it replaces stays valid for the same overlap as in the VPN shop.
-- The VPN lane of TonPays Telegram does not compare the echoed request amount, as before this work.
-  Only the digital lane does.
+- Both lanes of TonPays Telegram compare the echoed `request_amount` with what NEXA sent (the VPN
+  lane since the owner's decision of December 2026,
+  [audit §22](tonpays-telegram-gateway-audit.md)). An approval that leaves the field out is judged
+  in the VPN lane by its status, as on the website route.
+- A digital method an administrator switched on in v1.11.0, before it had a checkout, comes out of
+  the upgrade off, with an audit row (migration 0454). Telegram Stars keeps its switch.

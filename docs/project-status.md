@@ -1138,7 +1138,8 @@ accounts, keys, settings, callbacks and worker loop on the shared payment engine
 the VPN shop is built for it; the checkout alone applies the platform rule (Stars inside Telegram,
 everything else on the shop's web address); delivery is automatic, manual or both; refunds follow
 the money. Every method starts disabled, `virtual_services` stays off, and no VPN payment setting,
-key or state is changed by the migrations (0448–0453).
+key or state is changed by the migrations (0448–0454). 0454 switches off a digital method other than
+Stars that v1.11.0 had stored as enabled although nothing could pay with it.
 
 Also here: a panel can be deleted, brought back and have its credentials erased (0453); reseller and
 referral reports carry names; the reseller list tells a direct reseller from one with their own bot;

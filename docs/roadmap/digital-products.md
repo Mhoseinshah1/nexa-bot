@@ -1,6 +1,10 @@
 # Digital-products commerce roadmap
 
-Status is deferred. This roadmap is a specification for future work.
+Status: Phase 1 is built and is described in
+[digital commerce](../digital-commerce.md); digital sales stay off until an administrator turns them
+on. Of Phase 2, manual fulfillment as the fallback for automatic stock is built; supplier adapters
+and FX-based prices are not. Phase 3 is not built. What is not built is a specification for future
+work and needs its own approval.
 
 ## Phase 1 — Catalog, inventory and manual fulfillment
 
