@@ -226,6 +226,15 @@
   text-align: center;
   padding: 18px;
 }
+/* More states than a phone is wide: the switch scrolls inside itself, never the page. */
+.gl-states {
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+}
+.gl-states button {
+  flex: none;
+}
 .gl-review {
   align-self: flex-start;
   width: fit-content;

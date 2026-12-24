@@ -20,6 +20,7 @@ export const WEB_FA_DIGITAL_CATALOG = {
   'web.digital_sort': 'ترتیب نمایش',
   'web.digital_media': 'شناسه‌های فایل تلگرام، هر شناسه در یک خط',
   'web.digital_product': 'محصول',
+  'web.digital_description': 'توضیح محصول برای مشتری',
   'web.digital_form': 'نسخهٔ فرم سفارش',
   'web.digital_version': 'نسخه {version}',
   'web.digital_none': 'بدون انتخاب',
@@ -35,7 +36,7 @@ export const WEB_FA_DIGITAL_CATALOG = {
   'web.digital_unpublish': 'خروج گونه از انتشار',
   'web.digital_archive': 'بایگانی گونه',
   'web.digital_publish_blocked':
-    'انتشار گونه به تأیید فعال‌سازی همین نسخه نیاز دارد. گونهٔ آزمایشی قابل انتشار نیست.',
+    'این گونه هنوز قیمت ندارد. پس از ثبت قیمت می‌توانید آن را منتشر کنید.',
   'web.digital_duration': 'مدت به روز',
   'web.digital_denomination': 'ارزش اسمی',
   'web.digital_region': 'منطقه',

@@ -10,6 +10,7 @@ import {
   type NotificationListResponse,
   type OperationalEventListResponse,
   type OperationalSeverity,
+  type NotificationStatus,
 } from '@nexa/contracts';
 import { unreadableSecretAlertFa } from '@nexa/i18n';
 import {
@@ -18,7 +19,7 @@ import {
   fetchOpsLog,
   sendTestNotification,
 } from '../api/client';
-import { formatTimestamp } from '../format';
+import { formatNumber, formatTimestamp } from '../format';
 import { useSubmissionKey } from '../submission-key';
 import { t, type WebKey } from '../i18n/web.fa';
 import { messageFor } from './settings';
@@ -477,7 +478,7 @@ const STATUS_KEYS: Record<string, WebKey> = {
 const NOTIFICATION_DISCOVERY_MS = 30_000;
 
 export function NotificationsPage({ mayTest, denied }: { mayTest: boolean; denied: boolean }) {
-  const [statusChoice, setStatus] = useState('ALL');
+  const [statusChoice, setStatus] = useState<'ALL' | NotificationStatus>('ALL');
   const client = useQueryClient();
   const [selected, setSelected] = useState<string | null>(null);
   /**
@@ -496,10 +497,11 @@ export function NotificationsPage({ mayTest, denied }: { mayTest: boolean; denie
   const notifications = useQuery(
     keepPageWhileTurning(
       {
-        queryKey: ['notifications', cursor?.at, cursor?.id],
+        queryKey: ['notifications', statusChoice, cursor?.at, cursor?.id],
         queryFn: () =>
           fetchNotifications({
             limit: LIST_PAGE_SIZE,
+            ...(statusChoice === 'ALL' ? {} : { status: statusChoice }),
             ...(cursor ? { before: cursor.at, beforeId: cursor.id } : {}),
           }),
         enabled: !denied,
@@ -589,7 +591,16 @@ export function NotificationsPage({ mayTest, denied }: { mayTest: boolean; denie
   });
 
   const rows = notifications.data?.notifications ?? [];
-  const visibleRows = statusChoice !== 'ALL' ? rows.filter((n) => n.status === statusChoice) : rows;
+  // Kept while another status is read, so the switch does not change width under the pointer.
+  const [totals, setTotals] = useState<NotificationListResponse['totals']>(null);
+  const fresh = notifications.data?.totals ?? null;
+  if (fresh !== null && fresh !== totals) setTotals(fresh);
+  const totalOf = (key: 'ALL' | NotificationStatus) =>
+    totals === null
+      ? null
+      : key === 'ALL'
+        ? totals.PENDING + totals.SENT + totals.FAILED
+        : totals[key];
   const deliveryColumn: Column<(typeof rows)[number]> = {
     key: 'detail',
     header: t('web.word_details'),
@@ -684,9 +695,13 @@ export function NotificationsPage({ mayTest, denied }: { mayTest: boolean; denie
                 type="button"
                 key={key}
                 aria-pressed={statusChoice === key}
-                onClick={() => setStatus(key)}
+                onClick={() => {
+                  // A cursor of one list is no position in another.
+                  setTrail([]);
+                  setStatus(key);
+                }}
               >
-                {title}
+                {title} {totalOf(key) !== null && <small>{formatNumber(totalOf(key) ?? 0)}</small>}
               </button>
             ))}
           </div>
@@ -743,12 +758,12 @@ export function NotificationsPage({ mayTest, denied }: { mayTest: boolean; denie
 
       <div className="nt-log">
         <Card>
-          <StateSwitch query={notifications} denied={denied} isEmpty={visibleRows.length === 0}>
+          <StateSwitch query={notifications} denied={denied} isEmpty={rows.length === 0}>
             <DataTable
               stack="labelled"
               caption={t('web.notifications_title')}
               columns={[...columns, deliveryColumn]}
-              rows={visibleRows}
+              rows={rows}
               rowKey={(row) => row.id}
               rowClassName={(row) => (row.id === selected ? 'selected' : undefined)}
             />
@@ -765,7 +780,7 @@ export function NotificationsPage({ mayTest, denied }: { mayTest: boolean; denie
           {!denied && queryState(notifications) === 'ready' && (
             <CursorPager
               order="newest-first"
-              shown={visibleRows.length}
+              shown={rows.length}
               hasPrevious={trail.length > 0}
               // The SERVER's cursor, not a guess from the page length. `null`
               // means the last page, so "older" is never offered where there is

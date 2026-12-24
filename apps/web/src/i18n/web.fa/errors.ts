@@ -809,6 +809,9 @@ export const WEB_FA_ERRORS = {
   'web.err_ops_group_bot_not_available': 'رباتی برای گروه عملیات در دسترس نیست.',
   'web.err_ops_group_not_connected': 'گروه عملیات وصل نیست.',
   'web.err_panel_archived': 'این پنل بایگانی شده است.',
+  'web.err_panel_in_use': 'این پنل هنوز در استفاده است و حذف نمی‌شود.',
+  'web.err_panel_deleted': 'این پنل حذف شده است. اول آن را بازیابی کنید.',
+  'web.err_panel_name_mismatch': 'نامی که نوشتید با نام این پنل یکی نیست.',
   'web.err_panel_capability_unsupported': 'این پنل این کار را پشتیبانی نمی‌کند.',
   'web.err_panel_configuration_changed':
     'پیکربندی پنل در همین فاصله تغییر کرده است. صفحه را تازه کنید.',

@@ -60,6 +60,7 @@ import {
   ProviderRulesNote,
   REGISTRY_ROW_LABELS,
 } from './panel-advanced';
+import { PanelDeletionActions } from './panel-deletion';
 import { messageFor } from './settings';
 import { PanelTrialTab } from './panel-trial';
 import { DeliveryTutorialTab } from './delivery-tutorial';
@@ -307,6 +308,8 @@ export function CapacityCell({ capacity }: { capacity: PanelSummaryResponse['cap
   );
 }
 
+type PanelListMode = 'live' | 'archived' | 'deleted';
+
 export function PanelsPage({
   route,
   mayEdit,
@@ -337,7 +340,7 @@ export function PanelsPage({
    * Storing the mode WITH the trail means the mismatch cannot survive a render,
    * whichever route caused it.
    */
-  const [trail, setTrail] = useState<{ mode: 'live' | 'archived'; cursors: readonly string[] }>({
+  const [trail, setTrail] = useState<{ mode: PanelListMode; cursors: readonly string[] }>({
     mode: 'live',
     cursors: [],
   });
@@ -364,13 +367,15 @@ export function PanelsPage({
    * has been wrong about before. `/system` makes the same argument for its
    * section and correctly stops at linking and refresh.
    */
-  const archived = route.query.get('archived') === 'only';
-  const mode: 'live' | 'archived' = archived ? 'archived' : 'live';
+  const asked = route.query.get('archived');
+  const mode: PanelListMode =
+    asked === 'only' ? 'archived' : asked === 'deleted' ? 'deleted' : 'live';
+  const archived = mode === 'live' ? null : mode === 'archived' ? 'only' : 'deleted';
   // A trail from the OTHER list is not a position in this one.
   const cursors = trail.mode === mode ? trail.cursors : [];
   const cursor = cursors.length > 0 ? cursors[cursors.length - 1] : undefined;
-  const setArchived = (next: boolean) => {
-    setQuery(route, 'archived', next ? 'only' : null);
+  const setMode = (next: string) => {
+    setQuery(route, 'archived', next === 'archived' ? 'only' : next === 'deleted' ? next : null);
   };
   const pushCursor = (next: string) => setTrail({ mode, cursors: [...cursors, next] });
   const popCursor = () => setTrail({ mode, cursors: cursors.slice(0, -1) });
@@ -380,12 +385,12 @@ export function PanelsPage({
       // The mode is part of the key. Sharing one key across both lists would
       // serve the live page's rows under the archived heading for a frame, which
       // is the sort of thing an operator acts on before it corrects itself.
-      queryKey: ['panels', archived ? 'archived' : 'live', cursor ?? null],
+      queryKey: ['panels', mode, cursor ?? null],
       queryFn: () =>
         fetchPanels({
           limit: LIST_PAGE_SIZE,
           ...(cursor === undefined ? {} : { cursor }),
-          ...(archived ? { archived: 'only' as const } : {}),
+          ...(archived === null ? {} : { archived }),
         }),
       enabled: !denied,
       refetchInterval: pollUnlessFinal(PANEL_LIST_REFRESH_MS),
@@ -526,9 +531,10 @@ export function PanelsPage({
             items={[
               { key: 'live', label: t('web.panels_live') },
               { key: 'archived', label: t('web.panels_archived') },
+              { key: 'deleted', label: t('web.panels_deleted') },
             ]}
             value={mode}
-            onChange={(next) => setArchived(next === 'archived')}
+            onChange={setMode}
           />
         )}
 
@@ -537,8 +543,13 @@ export function PanelsPage({
           denied={denied}
           isEmpty={rows.length === 0}
           empty={
-            archived ? (
-              <Empty title={t('web.panels_archived_empty')} icon="archive" />
+            archived !== null ? (
+              <Empty
+                title={t(
+                  mode === 'deleted' ? 'web.panels_deleted_empty' : 'web.panels_archived_empty',
+                )}
+                icon="archive"
+              />
             ) : (
               <Empty
                 title={t('web.panels_empty')}
@@ -2280,7 +2291,8 @@ function OverviewTab({
                 onClick={() => setArchiveAsked(true)}
               />
             )}
-            {panel.status === 'ARCHIVED' && (
+            {panel.status === 'ARCHIVED' && <PanelDeletionActions panel={panel} />}
+            {panel.status === 'ARCHIVED' && panel.deletedAt === null && (
               <QuickAction
                 label={t('web.panel_restore')}
                 disabled={status.isPending}

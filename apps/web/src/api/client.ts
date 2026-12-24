@@ -346,7 +346,9 @@ import {
   type PaymentTimelineResponse,
   type PaymentResponse,
   type PaymentState,
+  type NotificationStatus,
   type RecordSource,
+  type ResellerKind,
   type ReceiptDisposition,
   type WalletEntryListResponse,
   type WalletEntryResponse,
@@ -446,6 +448,8 @@ import {
   type UpdatePanelPolicyResponse,
   panelHealthDashboardResponseSchema,
   orderPlacementResponseSchema,
+  panelDeletionReportSchema,
+  type PanelDeletionCommand,
   panelListResponseSchema,
   panelResponseSchema,
   providerListResponseSchema,
@@ -636,6 +640,29 @@ import {
   digitalReceiptPageSchema,
   digitalRouteListSchema,
   updateDigitalRouteResponseSchema,
+  DIGITAL_MANUAL_FULFILLMENT_ROUTES,
+  DIGITAL_REFUND_REQUEST_ROUTES,
+  checkDigitalGatewayResponseSchema,
+  digitalManualDetailSchema,
+  digitalManualListSchema,
+  digitalManualStatusSchema,
+  digitalOrderRefundSchema,
+  digitalRefundCommandResultSchema,
+  digitalRefundDecidedSchema,
+  digitalRefundPlanResultSchema,
+  digitalRefundRecordedSchema,
+  digitalRefundRequestListSchema,
+  digitalRefundStatusSchema,
+  digitalTransferReviewResponseSchema,
+  setDigitalGatewaySecretResponseSchema,
+  type DigitalFinancialFilters,
+  type DigitalManualCommand,
+  type DigitalManualListQuery,
+  type DigitalPaymentMethod,
+  type DigitalRefundAttemptRequest,
+  type DigitalRefundRequestState,
+  type DigitalTransferReviewRequest,
+  type SetDigitalGatewaySecretRequest,
   type UpdateDigitalRouteRequest,
   paymentGatewayListResponseSchema,
   paymentGatewayResponseSchema,
@@ -1578,12 +1605,14 @@ export function fetchNotifications(
     before?: string;
     /** Its id, which breaks ties when several intents share that timestamp. */
     beforeId?: string;
+    status?: NotificationStatus;
   } = {},
 ): Promise<NotificationListResponse> {
   const params = new URLSearchParams();
   if (query.limit !== undefined) params.set('limit', String(query.limit));
   if (query.before) params.set('before', query.before);
   if (query.beforeId) params.set('beforeId', query.beforeId);
+  if (query.status !== undefined) params.set('status', query.status);
   const suffix = params.toString();
   return authedGet(
     suffix ? `${CONTROL_ROUTES.notifications}?${suffix}` : CONTROL_ROUTES.notifications,
@@ -2747,19 +2776,134 @@ export function saveDigitalPaymentRoute(input: UpdateDigitalRouteRequest) {
   return post(DIGITAL_PAYMENT_ROUTES.settings, input, updateDigitalRouteResponseSchema);
 }
 
-export function fetchDigitalPayments(cursor: string | null) {
-  const path = DIGITAL_PAYMENT_ROUTES.payments;
+const financialQuery = (filters: DigitalFinancialFilters, cursor: string | null): string => {
+  const params = new URLSearchParams();
+  for (const [field, value] of Object.entries(filters)) {
+    if (value !== undefined) params.set(field, String(value));
+  }
+  if (cursor !== null) params.set('cursor', cursor);
+  return params.size === 0 ? '' : `?${params.toString()}`;
+};
+
+export function fetchDigitalPayments(cursor: string | null, filters: DigitalFinancialFilters = {}) {
   return authedGet(
-    cursor === null ? path : `${path}?${new URLSearchParams({ cursor })}`,
+    DIGITAL_PAYMENT_ROUTES.payments + financialQuery(filters, cursor),
     digitalPaymentPageSchema,
   );
 }
 
-export function fetchDigitalReceipts(cursor: string | null) {
-  const path = DIGITAL_PAYMENT_ROUTES.receipts;
+export function fetchDigitalReceipts(cursor: string | null, filters: DigitalFinancialFilters = {}) {
   return authedGet(
-    cursor === null ? path : `${path}?${new URLSearchParams({ cursor })}`,
+    DIGITAL_PAYMENT_ROUTES.receipts + financialQuery(filters, cursor),
     digitalReceiptPageSchema,
+  );
+}
+
+/** The filtered list as a CSV file. */
+export const digitalFinancialExportUrl = (
+  kind: 'payments' | 'receipts',
+  filters: DigitalFinancialFilters,
+): string =>
+  API_PREFIX +
+  (kind === 'payments'
+    ? DIGITAL_PAYMENT_ROUTES.paymentsExport
+    : DIGITAL_PAYMENT_ROUTES.receiptsExport) +
+  financialQuery(filters, null);
+
+export function setDigitalGatewaySecret(input: SetDigitalGatewaySecretRequest) {
+  return post(DIGITAL_PAYMENT_ROUTES.secret, input, setDigitalGatewaySecretResponseSchema);
+}
+
+export function checkDigitalGateway(provider: DigitalPaymentMethod) {
+  return post(DIGITAL_PAYMENT_ROUTES.check, { provider }, checkDigitalGatewayResponseSchema);
+}
+
+export function reviewDigitalTransfer(input: DigitalTransferReviewRequest) {
+  return post(DIGITAL_PAYMENT_ROUTES.reviewReceipt, input, digitalTransferReviewResponseSchema);
+}
+
+export function fetchManualDeliveries(
+  state: DigitalManualListQuery['state'],
+  cursor: string | null,
+) {
+  const params = new URLSearchParams({ state, ...(cursor === null ? {} : { cursor }) });
+  return authedGet(
+    `${DIGITAL_MANUAL_FULFILLMENT_ROUTES.list}?${params.toString()}`,
+    digitalManualListSchema,
+  );
+}
+
+export function fetchManualDelivery(id: string) {
+  return authedGet(
+    DIGITAL_MANUAL_FULFILLMENT_ROUTES.detail.replace(':stepId', encodeURIComponent(id)),
+    digitalManualDetailSchema,
+  );
+}
+
+export function commandManualDelivery(id: string, command: DigitalManualCommand) {
+  return post(
+    DIGITAL_MANUAL_FULFILLMENT_ROUTES.command.replace(':stepId', encodeURIComponent(id)),
+    command,
+    digitalManualStatusSchema,
+  );
+}
+
+export function fetchDigitalRefundRequests(
+  state: DigitalRefundRequestState | null,
+  cursor: string | null,
+) {
+  const params = new URLSearchParams({
+    ...(state === null ? {} : { state }),
+    ...(cursor === null ? {} : { cursor }),
+  });
+  return authedGet(
+    `${DIGITAL_REFUND_REQUEST_ROUTES.list}?${params.toString()}`,
+    digitalRefundRequestListSchema,
+  );
+}
+
+export function decideDigitalRefundRequest(input: {
+  requestId: string;
+  decision: 'ACCEPT' | 'DECLINE';
+  note?: string;
+  idempotencyKey: string;
+}) {
+  return post(DIGITAL_REFUND_REQUEST_ROUTES.decide, input, digitalRefundDecidedSchema);
+}
+
+export function fetchDigitalOrderRefund(orderId: string) {
+  return authedGet(
+    DIGITAL_REFUND_REQUEST_ROUTES.order.replace(':id', encodeURIComponent(orderId)),
+    digitalOrderRefundSchema,
+  );
+}
+
+export function recordDigitalRefund(input: {
+  orderId: string;
+  externalReference?: string;
+  note: string;
+  idempotencyKey: string;
+}) {
+  return post(DIGITAL_REFUND_REQUEST_ROUTES.record, input, digitalRefundRecordedSchema);
+}
+
+export function planDigitalStarsRefund(input: { orderId: string; idempotencyKey: string }) {
+  return post(DIGITAL_PAYMENT_ROUTES.refundPlan, input, digitalRefundPlanResultSchema);
+}
+
+export function dispatchDigitalStarsRefund(input: DigitalRefundAttemptRequest) {
+  return post(DIGITAL_PAYMENT_ROUTES.refundDispatch, input, digitalRefundCommandResultSchema);
+}
+
+/** Asks Telegram what became of an attempt already sent. Nothing is sent again. */
+export function reconcileDigitalStarsRefund(input: DigitalRefundAttemptRequest) {
+  return post(DIGITAL_PAYMENT_ROUTES.refundReconcile, input, digitalRefundCommandResultSchema);
+}
+
+export function fetchDigitalStarsRefund(refundId: string) {
+  return authedGet(
+    DIGITAL_PAYMENT_ROUTES.refundStatus.replace(':refundId', encodeURIComponent(refundId)),
+    digitalRefundStatusSchema,
   );
 }
 
@@ -3200,6 +3344,14 @@ export function setPanelStatus(input: {
 }): Promise<PanelResponse> {
   const { id, ...body } = input;
   return post(PANEL_ROUTES.status(id), body, panelResponseSchema);
+}
+
+export function fetchPanelDeletion(id: string) {
+  return authedGet(PANEL_ROUTES.deletion(id), panelDeletionReportSchema);
+}
+/** Delete, recover or erase the keys: the server asks for a step-up first. */
+export function changePanelDeletion(id: string, command: PanelDeletionCommand) {
+  return post(PANEL_ROUTES.deletion(id), command, panelDeletionReportSchema);
 }
 
 /**
@@ -4148,6 +4300,7 @@ export function fetchResellers(
     search?: string;
     /** Only rows from this source (the source filter). */
     source?: RecordSource;
+    kind?: ResellerKind;
   } = {},
 ): Promise<ResellerListResponse> {
   const params = new URLSearchParams();
@@ -4156,6 +4309,7 @@ export function fetchResellers(
   if (query.status !== undefined) params.set('status', query.status);
   if (query.tierId !== undefined && query.tierId !== '') params.set('tierId', query.tierId);
   if (query.source !== undefined) params.set('source', query.source);
+  if (query.kind !== undefined) params.set('kind', query.kind);
   if (query.search !== undefined && query.search.trim() !== '') {
     params.set('search', query.search.trim());
   }
@@ -4431,8 +4585,15 @@ export function fetchReportReferrals(
   );
 }
 
-export function fetchReportResellers(s: ReportRangeSelection): Promise<ReportResellersResponse> {
-  return reportGet(REPORT_ROUTES.resellers, reportResellersResponseSchema, reportParams(s));
+export function fetchReportResellers(
+  s: ReportRangeSelection,
+  kind?: ResellerKind,
+): Promise<ReportResellersResponse> {
+  return reportGet(
+    REPORT_ROUTES.resellers,
+    reportResellersResponseSchema,
+    reportParams(s, { kind }),
+  );
 }
 
 export function fetchReportFailures(s: ReportRangeSelection): Promise<ReportFailuresResponse> {
@@ -4461,8 +4622,10 @@ export function reportExportUrl(
   format: ReportExportFormat,
   /** FINANCIAL only: the bucket size the page shows, so the file is the page. */
   granularity?: FinancialGranularity,
+  /** RESELLERS only: the page's filter. */
+  kind?: ResellerKind,
 ): string {
-  return `${API_PREFIX}${REPORT_ROUTES.export}?${reportParams(s, { report, format, granularity }).toString()}`;
+  return `${API_PREFIX}${REPORT_ROUTES.export}?${reportParams(s, { report, format, granularity, kind }).toString()}`;
 }
 
 // --- Dashboard and sidebar counters (round W) ----------------------------------

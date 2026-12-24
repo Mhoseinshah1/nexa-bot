@@ -2,8 +2,13 @@ import { useState, type FormEvent, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   CURRENCY_CODES,
+  DIGITAL_PAYMENT_METHODS,
+  PAYMENT_STATES,
+  digitalFinancialExportQuerySchema,
   DIGITAL_ADAPTER_CAPABILITIES,
   digitalRouteSettingsSchema,
+  type DigitalFinancialFilters,
+  type DigitalGatewayConfig,
   type DigitalPaymentMethod,
   type DigitalRouteSettings,
   type DigitalRouteStatus,
@@ -12,14 +17,15 @@ import {
 import {
   fetchDigitalPaymentRoutes,
   fetchDigitalPayments,
+  digitalFinancialExportUrl,
   fetchDigitalReceipts,
+  reviewDigitalTransfer,
   saveDigitalPaymentRoute,
 } from '../api/client';
 import { formatMoneyText, formatNumber, formatTimestamp } from '../format';
 import { t, type WebKey } from '../i18n/web.fa';
 import {
   PAYMENT_GATEWAY_LABELS,
-  PAYMENT_METHOD_LABELS,
   PAYMENT_RECEIPT_KIND_LABELS,
   PAYMENT_STATE_LABELS,
 } from '../payment-labels';
@@ -39,6 +45,7 @@ import {
   Select,
   StateSwitch,
 } from '../ui/kit';
+import { DateField } from '../ui/date-field';
 import { ConfirmDialog } from '../ui/confirm-dialog';
 import { Icon, type IconName } from '../ui/icons';
 import { Drawer } from '../ui/overlays';
@@ -46,9 +53,11 @@ import { SearchField } from '../ui/search-field';
 import { matchesText } from '../ui/search-text';
 import { Sheet } from '../ui/sheet';
 import { useLinkHandler } from '../router';
-import { CopyIdButton } from '../ui/record-ref';
+import { CodeText, CopyIdButton } from '../ui/record-ref';
 import { useConfirmedClose, useUnsavedChanges } from '../ui/unsaved';
 import { mayRequest } from '../view-state';
+import { fulfillmentLabel } from './digital-admin-orders';
+import { AccountFields, AccountSecrets, configFrom, missingText } from './digital-gateway-account';
 import { messageFor } from './settings';
 
 const channels: Readonly<Record<SalesChannel, WebKey>> = {
@@ -84,9 +93,7 @@ export function DigitalPaymentSettingsPage({
     enabled: !denied,
   });
   const routes = result.data?.routes ?? [];
-  const available = routes.filter((route) => route.channels.length > 0);
-  const unavailable = routes.filter((route) => route.channels.length === 0);
-  const selected = available.find(({ provider }) => provider === editing);
+  const selected = routes.find(({ provider }) => provider === editing);
   return (
     <>
       <PageHead title={t('web.digital_payment_settings')} />
@@ -102,7 +109,7 @@ export function DigitalPaymentSettingsPage({
           )}
           <Card className="dg-card" tight>
             <RouteTable
-              routes={available}
+              routes={routes}
               mayEdit={mayEdit}
               editing={editing !== null}
               edit={(provider) => {
@@ -123,18 +130,6 @@ export function DigitalPaymentSettingsPage({
                 setSaved(changed);
               }}
             />
-          )}
-          {unavailable.length > 0 && (
-            <Card
-              title={t('web.digital_payment_unavailable')}
-              hint={t('web.digital_payment_unavailable_reason')}
-            >
-              <p>
-                {unavailable
-                  .map(({ provider }) => providerName(provider))
-                  .join(t('web.list_separator'))}
-              </p>
-            </Card>
           )}
         </>
       </StateSwitch>
@@ -172,6 +167,7 @@ function RouteDrawer({
           ) : (
             <DigitalSettingsDetails route={route} onClose={onClose} />
           )}
+          {mayEdit && <AccountSecrets route={route} />}
         </div>
       </Drawer>
       {dialog}
@@ -204,8 +200,12 @@ function useSaveRoute(onSaved: (changed: boolean) => void) {
   });
   return {
     save,
-    send: (provider: DigitalPaymentMethod, settings: DigitalRouteSettings) => {
-      const body = { provider, settings };
+    send: (
+      provider: DigitalPaymentMethod,
+      settings: DigitalRouteSettings,
+      config?: DigitalGatewayConfig,
+    ) => {
+      const body = { provider, settings, ...(config === undefined ? {} : { config }) };
       save.mutate({ ...body, idempotencyKey: submission.current(body) });
     },
   };
@@ -297,6 +297,9 @@ function RouteTable({
                   {t(rolloutLabels[rolloutOf(route)])}
                 </Badge>
                 {route.needsCorrection && <p>{t('web.digital_payment_needs_correction')}</p>}
+                {route.missing.length > 0 && (
+                  <p>{t('web.digital_gateway_missing').replace('{items}', missingText(route))}</p>
+                )}
               </>
             ),
           },
@@ -323,7 +326,8 @@ function RouteTable({
                       onClick={() => {
                         if (route.enabled) turn(route, false);
                         // Its limits were never entered, so there is nothing to switch on yet.
-                        else if (route.settings === null) edit(route.provider);
+                        else if (route.settings === null || route.missing.length > 0)
+                          edit(route.provider);
                         else setAsking(route);
                       }}
                     >
@@ -490,9 +494,10 @@ function DigitalSettingsEditor({
         }),
       ),
     });
-    setInvalid(!parsed.success);
-    if (!parsed.success) return;
-    send(route.provider, parsed.data);
+    const config = configFrom(route.provider, form);
+    setInvalid(!parsed.success || config === null);
+    if (!parsed.success || config === null) return;
+    send(route.provider, parsed.data, config);
   }
 
   return (
@@ -565,6 +570,7 @@ function DigitalSettingsEditor({
                 />
               </Field>
             ))}
+            <AccountFields route={route} />
           </div>
         </fieldset>
         {invalid && <Banner tone="danger">{t('web.digital_payment_invalid')}</Banner>}
@@ -587,50 +593,86 @@ type ReceiptRow = Awaited<ReturnType<typeof fetchDigitalReceipts>>['items'][numb
 
 const paymentTones = {
   PENDING: 'warn',
+  UNKNOWN: 'warn',
   CONFIRMED: 'ok',
 } as const satisfies Partial<Record<PaymentRow['state'], string>>;
 const paymentTone = (state: PaymentRow['state']) =>
   state in paymentTones ? paymentTones[state as keyof typeof paymentTones] : 'neutral';
-const paymentMethod = (row: PaymentRow) =>
-  row.provider === null ? t(PAYMENT_METHOD_LABELS[row.method]) : providerName(row.provider);
 
-/**
- * The digital payments, newest first, a page at a time. The rows carry what the endpoint
- * returns and nothing more: it has no search, no filter and no product name, so none is drawn.
- */
+function PaymentState({ value }: { readonly value: PaymentRow['state'] }) {
+  return (
+    <Badge dot tone={paymentTone(value)}>
+      {t(PAYMENT_STATE_LABELS[value])}
+    </Badge>
+  );
+}
+
+/** Who and what a payment is for: the same two lines in both lists. */
+function Subject({ row }: { readonly row: PaymentRow | ReceiptRow }) {
+  return (
+    <span className="ld-main">
+      <b>{row.productTitle}</b>
+      {row.orderCode !== null && <CodeText code={row.orderCode} />}
+    </span>
+  );
+}
+function Buyer({ customer }: { readonly customer: PaymentRow['customer'] }) {
+  return (
+    <span className="ld-main">
+      {customer.name ?? t('web.digital_payment_no_name')}
+      <Ltr>{customer.telegramUserId}</Ltr>
+    </span>
+  );
+}
+
+/** The digital payments: searched, filtered and sorted on the server, a page at a time. */
 export function DigitalPaymentRecordsPage({
   denied,
   mayViewReceipts,
   mayViewOrders,
+  mayReview,
 }: {
   readonly denied: boolean;
   readonly mayViewReceipts: boolean;
   readonly mayViewOrders: boolean;
+  /** `receipts.review`: may approve or reject a transfer to the shop's card. */
+  readonly mayReview: boolean;
 }) {
   const [chosen, setChosen] = useState<PaymentRow | null>(null);
   return (
     <>
       <DigitalFinancialPage
+        kind="payments"
         title="web.digital_payments"
         empty={t('web.digital_payment_empty')}
         denied={denied}
         load={fetchDigitalPayments}
         {...(mayViewReceipts ? { sibling: receiptsLink } : {})}
         columns={[
-          'web.digital_payment_record',
+          'web.digital_payment_for',
+          'web.digital_payment_buyer',
+          'web.digital_payment_provider',
           'web.digital_payment_state',
           'web.digital_payment_amount',
           'web.digital_payment_recorded_at',
           'web.digital_payment_record_details',
         ]}
         cells={(row) => [
-          <RecordMark icon="payments" name={paymentMethod(row)} id={row.id} />,
-          <Badge dot tone={paymentTone(row.state)}>
-            {t(PAYMENT_STATE_LABELS[row.state])}
-          </Badge>,
+          <Subject row={row} />,
+          <Buyer customer={row.customer} />,
+          providerName(row.method),
+          <>
+            <PaymentState value={row.state} />
+            {row.paidLate && <p>{t('web.digital_payment_paid_late')}</p>}
+          </>,
           <span className="ld-amount">{formatMoneyText(row.amount)}</span>,
           <bdi dir="ltr">{formatTimestamp(row.createdAt)}</bdi>,
-          <Button size="sm" icon="eye" onClick={() => setChosen(row)}>
+          <Button
+            size="sm"
+            icon="eye"
+            aria-label={`${t('web.digital_payment_record_details')} ${row.code}`}
+            onClick={() => setChosen(row)}
+          >
             {t('web.digital_payment_record_details')}
           </Button>,
         ]}
@@ -639,14 +681,27 @@ export function DigitalPaymentRecordsPage({
         <Sheet title={t('web.digital_payment_record_details')} close={() => setChosen(null)}>
           <dl className="ld-info">
             <InfoLine label="web.digital_payment_state">
-              <Badge dot tone={paymentTone(chosen.state)}>
-                {t(PAYMENT_STATE_LABELS[chosen.state])}
-              </Badge>
+              <PaymentState value={chosen.state} />
             </InfoLine>
-            <InfoLine label="web.digital_payment_provider">{paymentMethod(chosen)}</InfoLine>
+            {chosen.fulfillment !== null && (
+              <InfoLine label="web.digital_order_fulfillment">
+                {t(fulfillmentLabel(chosen.fulfillment))}
+              </InfoLine>
+            )}
+            <InfoLine label="web.digital_payment_for">
+              <Subject row={chosen} />
+            </InfoLine>
+            <InfoLine label="web.digital_payment_buyer">
+              <Buyer customer={chosen.customer} />
+            </InfoLine>
+            <InfoLine label="web.digital_payment_provider">{providerName(chosen.method)}</InfoLine>
             <InfoLine label="web.digital_payment_amount">
               <b>{formatMoneyText(chosen.amount)}</b>
             </InfoLine>
+            <InfoLine label="web.digital_payment_order_amount">
+              {formatMoneyText(chosen.orderAmount)}
+            </InfoLine>
+            <InfoLine label="web.digital_receipts">{formatNumber(chosen.receipts)}</InfoLine>
             <InfoLine label="web.digital_payment_recorded_at">
               <bdi dir="ltr">{formatTimestamp(chosen.createdAt)}</bdi>
             </InfoLine>
@@ -655,12 +710,71 @@ export function DigitalPaymentRecordsPage({
               <CopyIdButton id={chosen.orderId} />
             </InfoLine>
             <InfoLine label="web.digital_payment_id">
+              <CodeText code={chosen.code} />
               <CopyIdButton id={chosen.id} />
             </InfoLine>
           </dl>
+          {chosen.paidLate && (
+            <Banner tone="warn">{t('web.digital_payment_paid_late_help')}</Banner>
+          )}
+          {mayReview && chosen.method === 'MANUAL_TRANSFER' && chosen.state === 'PENDING' && (
+            <TransferReview paymentId={chosen.id} onDone={() => setChosen(null)} />
+          )}
         </Sheet>
       )}
     </>
+  );
+}
+
+/** An operator's word on a transfer to the shop's card. Approving it pays the order. */
+function TransferReview({
+  paymentId,
+  onDone,
+}: {
+  readonly paymentId: string;
+  readonly onDone: () => void;
+}) {
+  const [note, setNote] = useState('');
+  const submission = useSubmissionKey();
+  const client = useQueryClient();
+  const review = useMutation({
+    mutationFn: reviewDigitalTransfer,
+    onSuccess: async () => {
+      submission.settle();
+      await client.invalidateQueries({ queryKey: ['digital-financial'] });
+      onDone();
+    },
+    onError: (error) => submission.settleOn(error),
+  });
+  const send = (decision: 'APPROVE' | 'REJECT') => {
+    const body = { paymentId, decision, note: note.trim() };
+    review.mutate({ ...body, idempotencyKey: submission.current(body) });
+  };
+  const blocked = note.trim() === '' || review.isPending;
+  return (
+    <form onSubmit={(event) => event.preventDefault()}>
+      <Field
+        label={t('web.digital_transfer_note')}
+        htmlFor="digital-transfer-note"
+        hint={t('web.digital_transfer_note_hint')}
+      >
+        <Input
+          id="digital-transfer-note"
+          value={note}
+          maxLength={300}
+          onChange={(event) => setNote(event.target.value)}
+        />
+      </Field>
+      {review.isError && <ErrorBanner error={review.error} />}
+      <div className="form-actions">
+        <Button variant="primary" disabled={blocked} onClick={() => send('APPROVE')}>
+          {t('web.digital_transfer_approve')}
+        </Button>
+        <Button variant="danger" disabled={blocked} onClick={() => send('REJECT')}>
+          {t('web.digital_transfer_reject')}
+        </Button>
+      </div>
+    </form>
   );
 }
 
@@ -669,7 +783,7 @@ const receiptKindIcons = { PHOTO: 'eye', DOCUMENT: 'content' } as const satisfie
   IconName
 >;
 
-/** Receipt METADATA: the endpoint returns no image and no amount, so neither is suggested. */
+/** The receipts filed for digital payments, with the same search as the payments. */
 export function DigitalReceiptRecordsPage({
   denied,
   mayViewPayments,
@@ -679,6 +793,7 @@ export function DigitalReceiptRecordsPage({
 }) {
   return (
     <DigitalFinancialPage
+      kind="receipts"
       title="web.digital_receipts"
       empty={t('web.digital_receipt_empty')}
       denied={denied}
@@ -686,6 +801,10 @@ export function DigitalReceiptRecordsPage({
       {...(mayViewPayments ? { sibling: paymentsLink } : {})}
       columns={[
         'web.digital_payment_receipt_kind',
+        'web.digital_payment_for',
+        'web.digital_payment_buyer',
+        'web.digital_payment_order_amount',
+        'web.digital_payment_state',
         'web.digital_payment_id',
         'web.digital_payment_recorded_at',
       ]}
@@ -696,7 +815,11 @@ export function DigitalReceiptRecordsPage({
           name={t(PAYMENT_RECEIPT_KIND_LABELS[row.kind])}
           id={row.id}
         />,
-        <CopyIdButton id={row.paymentId} />,
+        <Subject row={row} />,
+        <Buyer customer={row.customer} />,
+        <span className="ld-amount">{formatMoneyText(row.orderAmount)}</span>,
+        <PaymentState value={row.state} />,
+        <CodeText code={row.paymentCode} />,
         <bdi dir="ltr">{formatTimestamp(row.createdAt)}</bdi>,
       ]}
     />
@@ -726,13 +849,13 @@ function RecordMark({
   id,
 }: {
   readonly icon: IconName;
-  readonly kind?: ReceiptRow['kind'];
+  readonly kind: ReceiptRow['kind'];
   readonly name: string;
   readonly id: string;
 }) {
   return (
     <span className="ld-main">
-      <span className={kind === undefined ? 'ld-ico' : `ld-ico ${kind}`} aria-hidden="true">
+      <span className={`ld-ico ${kind}`} aria-hidden="true">
         <Icon name={icon} size={18} />
       </span>
       <b>{name}</b>
@@ -758,7 +881,126 @@ function OrderLink({ id }: { readonly id: string }) {
   );
 }
 
+const SORTS: Readonly<Record<NonNullable<DigitalFinancialFilters['sort']>, WebKey>> = {
+  NEWEST: 'web.digital_sort_newest',
+  OLDEST: 'web.digital_sort_oldest',
+  AMOUNT_DESC: 'web.digital_sort_amount_desc',
+  AMOUNT_ASC: 'web.digital_sort_amount_asc',
+};
+
+function FinancialFilters({
+  kind,
+  onApply,
+}: {
+  readonly kind: 'payments' | 'receipts';
+  readonly onApply: (filters: DigitalFinancialFilters) => void;
+}) {
+  const [from, setFrom] = useState('');
+  const [through, setThrough] = useState('');
+  const [applied, setApplied] = useState<DigitalFinancialFilters>({});
+  const apply = (next: DigitalFinancialFilters) => {
+    setApplied(next);
+    onApply(next);
+  };
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const given = Object.fromEntries(
+      [...form.entries()].filter(([, value]) => String(value).trim() !== ''),
+    );
+    const parsed = digitalFinancialExportQuerySchema.safeParse({
+      ...given,
+      ...(from === '' ? {} : { from }),
+      ...(through === '' ? {} : { through }),
+    });
+    if (parsed.success) {
+      const { sort, ...rest } = parsed.data;
+      apply({ ...rest, ...(sort === 'NEWEST' ? {} : { sort }) });
+    }
+  };
+  const id = (name: string) => `digital-${kind}-${name}`;
+  return (
+    <Card className="dg-order-filter">
+      <form
+        onSubmit={submit}
+        onReset={() => {
+          setFrom('');
+          setThrough('');
+          apply({});
+        }}
+      >
+        <div className="row">
+          <Field label={t('web.digital_payment_search')} htmlFor={id('q')}>
+            <Input id={id('q')} name="q" type="search" dir="rtl" maxLength={120} />
+          </Field>
+          <Field label={t('web.digital_payment_state')} htmlFor={id('state')}>
+            <Select id={id('state')} name="state">
+              <option value="">{t('web.all')}</option>
+              {PAYMENT_STATES.map((state) => (
+                <option key={state} value={state}>
+                  {t(PAYMENT_STATE_LABELS[state])}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label={t('web.digital_payment_provider')} htmlFor={id('method')}>
+            <Select id={id('method')} name="method">
+              <option value="">{t('web.all')}</option>
+              {DIGITAL_PAYMENT_METHODS.map((method) => (
+                <option key={method} value={method}>
+                  {providerName(method)}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label={t('web.digital_payment_late_filter')} htmlFor={id('late')}>
+            <Select id={id('late')} name="late">
+              <option value="">{t('web.all')}</option>
+              <option value="true">{t('web.digital_payment_paid_late')}</option>
+            </Select>
+          </Field>
+          <Field label={t('web.digital_sort_by')} htmlFor={id('sort')}>
+            <Select id={id('sort')} name="sort" defaultValue="NEWEST">
+              {Object.entries(SORTS).map(([value, label]) => (
+                <option key={value} value={value}>
+                  {t(label)}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label={t('web.digital_orders_from_utc')} htmlFor={id('from')}>
+            <DateField
+              id={id('from')}
+              value={from}
+              onChange={setFrom}
+              label={t('web.digital_orders_from_utc')}
+            />
+          </Field>
+          <Field label={t('web.digital_orders_through_utc')} htmlFor={id('through')}>
+            <DateField
+              id={id('through')}
+              value={through}
+              onChange={setThrough}
+              label={t('web.digital_orders_through_utc')}
+            />
+          </Field>
+        </div>
+        <div className="row">
+          <Button type="submit" variant="primary">
+            {t('web.filters_show_result')}
+          </Button>
+          <Button type="reset">{t('web.filters_clear_all')}</Button>
+          <a className="btn" href={digitalFinancialExportUrl(kind, applied)} download>
+            {t('web.digital_payment_export')}
+          </a>
+        </div>
+      </form>
+    </Card>
+  );
+}
+
 function DigitalFinancialPage<Row extends { readonly id: string }>({
+  kind,
   title,
   empty,
   denied,
@@ -767,19 +1009,24 @@ function DigitalFinancialPage<Row extends { readonly id: string }>({
   columns,
   cells,
 }: {
+  readonly kind: 'payments' | 'receipts';
   readonly sibling?: Sibling;
   readonly title: WebKey;
   readonly empty: string;
   readonly denied: boolean;
-  readonly load: (cursor: string | null) => Promise<{ items: Row[]; nextCursor: string | null }>;
+  readonly load: (
+    cursor: string | null,
+    filters: DigitalFinancialFilters,
+  ) => Promise<{ items: Row[]; nextCursor: string | null }>;
   readonly columns: readonly WebKey[];
   readonly cells: (row: Row) => readonly ReactNode[];
 }) {
   const [history, setHistory] = useState<string[]>([]);
+  const [filters, setFilters] = useState<DigitalFinancialFilters>({});
   const cursor = history.at(-1) ?? null;
   const result = useQuery({
-    queryKey: ['digital-financial', title, cursor],
-    queryFn: () => load(cursor),
+    queryKey: ['digital-financial', title, cursor, filters],
+    queryFn: () => load(cursor, filters),
     enabled: !denied,
   });
   const next = result.data?.nextCursor ?? null;
@@ -799,11 +1046,22 @@ function DigitalFinancialPage<Row extends { readonly id: string }>({
               ),
             })}
       />
+      {!denied && (
+        <FinancialFilters
+          kind={kind}
+          onApply={(next) => {
+            setHistory([]);
+            setFilters(next);
+          }}
+        />
+      )}
       <StateSwitch
         query={result}
         denied={denied}
         isEmpty={result.data?.items.length === 0}
-        empty={<Empty title={empty} />}
+        empty={
+          <Empty title={Object.keys(filters).length === 0 ? empty : t('web.digital_filter_none')} />
+        }
       >
         {result.data !== undefined && (
           <Card className="dg-card ld-card" tight>

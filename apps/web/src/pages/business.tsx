@@ -22,6 +22,8 @@ import {
   type ReportReferrerRanking,
   type ReportTrendMetric,
   type WalletReportGroup,
+  RESELLER_KINDS,
+  type ResellerKind,
 } from '@nexa/contracts';
 import {
   fetchReportFailures,
@@ -93,7 +95,7 @@ import { CostRules } from './costs';
 import { GrowthTab } from './growth';
 import { STATE_LABELS as SERVICE_STATE_LABELS } from './services';
 import { STATUS_LABELS as PRODUCT_STATUS_LABELS } from './products';
-import { RESELLER_STATUS_LABELS } from './resellers';
+import { RESELLER_KIND_LABELS, RESELLER_STATUS_LABELS } from './resellers';
 
 /**
  * WP12's business analytics in the Web Admin (`docs/wp12-business-analytics-audit.md`).
@@ -679,21 +681,31 @@ function ExportButtons({
   selection,
   report,
   granularity,
+  kind,
 }: {
   selection: ReportRangeSelection;
   report: ReportExportKind;
   /** The financial statement's bucket size, so the file holds the rows the page shows. */
   granularity?: FinancialGranularity | undefined;
+  kind?: ResellerKind | undefined;
 }) {
   const allowed = useContext(ReportExportAllowed);
   if (!allowed || !rangeIsComplete(selection)) return null;
   return (
     <>
-      <a className="btn sm" href={reportExportUrl(selection, report, 'csv', granularity)} download>
+      <a
+        className="btn sm"
+        href={reportExportUrl(selection, report, 'csv', granularity, kind)}
+        download
+      >
         <Icon name="download" />
         {t('web.report_export_csv')}
       </a>
-      <a className="btn sm" href={reportExportUrl(selection, report, 'xlsx', granularity)} download>
+      <a
+        className="btn sm"
+        href={reportExportUrl(selection, report, 'xlsx', granularity, kind)}
+        download
+      >
         <Icon name="download" />
         {t('web.report_export_xlsx')}
       </a>
@@ -1578,17 +1590,25 @@ function InfrastructureReport({ selection }: { selection: ReportRangeSelection }
 }
 
 function ResellersReport({ selection }: { selection: ReportRangeSelection }) {
+  const [kind, setKind] = useState<ResellerKind | undefined>();
   const resellers = useReport(
-    ['resellers', selection],
-    () => fetchReportResellers(selection),
+    ['resellers', selection, kind],
+    () => fetchReportResellers(selection, kind),
     rangeIsComplete(selection),
   );
   const data = resellers.data;
   return (
     <Card
       title={t('web.report_resellers_title')}
-      actions={<ExportButtons selection={selection} report="RESELLERS" />}
+      actions={<ExportButtons selection={selection} report="RESELLERS" kind={kind} />}
     >
+      <FilterChips label={t('web.reseller_kind')}>
+        {[undefined, ...RESELLER_KINDS].map((one) => (
+          <FilterChip key={one ?? 'ALL'} pressed={kind === one} onClick={() => setKind(one)}>
+            {t(one === undefined ? 'web.all' : RESELLER_KIND_LABELS[one])}
+          </FilterChip>
+        ))}
+      </FilterChips>
       <StateSwitch
         query={resellers}
         isEmpty={(data?.rows.length ?? 0) === 0}
@@ -1603,12 +1623,20 @@ function ResellersReport({ selection }: { selection: ReportRangeSelection }) {
                 render: (r) => (
                   // The customer page, whose reseller card shows the standing: there is
                   // no `/resellers/:id` route, and this link resolved to Not Found (D1).
-                  <RecordLink
-                    href={recordHref.customer(r.resellerCustomerId)}
-                    id={r.resellerCustomerId}
-                    code={null}
-                  />
+                  <span className="ld-main">
+                    {r.resellerName !== null && <b dir="auto">{r.resellerName}</b>}
+                    <RecordLink
+                      href={recordHref.customer(r.resellerCustomerId)}
+                      id={r.resellerCustomerId}
+                      code={null}
+                    />
+                  </span>
                 ),
+              },
+              {
+                key: 'kind',
+                header: t('web.reseller_kind'),
+                render: (r) => t(RESELLER_KIND_LABELS[r.kind]),
               },
               {
                 key: 'tier',
@@ -1761,17 +1789,18 @@ export function ReferralAnalytics({
                     render: (r) => (
                       <div className="gl-party">
                         <a href={`/users/${r.referrerId}`} onClick={onLink}>
-                          <Ltr>{r.referrerId.slice(-8)}</Ltr>
+                          {r.referrerName === null ? (
+                            <Ltr>{r.referrerId.slice(-8)}</Ltr>
+                          ) : (
+                            <span dir="auto">{r.referrerName}</span>
+                          )}
                         </a>
                         <button
                           className="gl-idlink"
                           type="button"
                           title={t('web.report_filter_by_referrer')}
                           aria-label={t('web.report_filter_by_referrer')}
-                          onClick={() => {
-                            setQueries(route, [['referrerId', r.referrerId]]);
-                            document.getElementById('main')?.scrollTo(0, 0);
-                          }}
+                          onClick={() => setQueries(route, [['referrerId', r.referrerId]])}
                         >
                           <Icon name="filter" size={12} />
                         </button>

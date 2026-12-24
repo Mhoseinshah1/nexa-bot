@@ -97,6 +97,7 @@ import { CustomServicePage } from './pages/custom-service';
 import { ReferralsPage } from './pages/referrals';
 import { LuckyWheelPage } from './pages/lucky-wheel';
 import { DigitalAdminOrderDetailPage, DigitalAdminOrdersPage } from './pages/digital-admin-orders';
+import { DigitalDeliveriesPage, DigitalRefundRequestsPage } from './pages/digital-deliveries';
 import { DigitalInventoryPage } from './pages/digital-inventory';
 import { DigitalOverviewPage, DigitalSectionCards } from './pages/digital-overview';
 import { GiftCardsPage } from './pages/gift-cards';
@@ -248,6 +249,8 @@ export const ROUTE_PATTERNS: readonly string[] = [
   '/virtual-services/payment-settings',
   '/virtual-services/payments',
   '/virtual-services/payment-receipts',
+  '/virtual-services/deliveries',
+  '/virtual-services/refund-requests',
   // Item 8: each payment method's own view (`payment-method-routes.ts` names the slugs).
   '/payment-gateways/:provider',
   '/bots',
@@ -929,6 +932,7 @@ export function resolve(
           denied={!may('digital.payments.view')}
           mayViewReceipts={may('digital.receipts.view')}
           mayViewOrders={may('digital.orders.view')}
+          mayReview={may('receipts.review')}
         />
       ),
       crumbs: [{ label: title }],
@@ -1125,6 +1129,27 @@ export function resolve(
     };
   }
 
+  if (route.path === '/virtual-services/deliveries') {
+    const title = t('web.digital_deliveries');
+    return {
+      element: (
+        <DigitalDeliveriesPage
+          denied={!may('digital.fulfillment.manage') && !may('digital.reconcile')}
+          mayReconcile={may('digital.reconcile')}
+        />
+      ),
+      crumbs: [{ label: title }],
+      title,
+    };
+  }
+  if (route.path === '/virtual-services/refund-requests') {
+    const title = t('web.digital_refund_requests');
+    return {
+      element: <DigitalRefundRequestsPage denied={!may('digital.refunds.manage')} />,
+      crumbs: [{ label: title }],
+      title,
+    };
+  }
   if (route.path === '/virtual-services/overview') {
     const title = t('web.digital_overview');
     return {
@@ -1161,6 +1186,8 @@ export function resolve(
         <DigitalAdminOrderDetailPage
           denied={!may('digital.orders.view')}
           id={digitalAdminOrder['id'] ?? ''}
+          mayRefund={may('digital.refunds.manage')}
+          mayReconcile={may('digital.reconcile')}
         />
       ),
       crumbs: [nav('digital-orders'), { label: title }],

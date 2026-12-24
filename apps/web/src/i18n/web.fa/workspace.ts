@@ -1,7 +1,7 @@
 /** The workspace tools: pinned pages, page sections, menu search, and how lists are drawn. */
 export const WEB_FA_WORKSPACE = {
   'web.notification_attempts_open': 'تلاش‌های ارسال',
-  'web.notification_page_filter': 'وضعیت ارسال در این صفحه',
+  'web.notification_page_filter': 'وضعیت ارسال',
   'web.notification_no_attempts': 'هنوز تلاشی ثبت نشده است',
   'web.search_clear': 'پاک کردن جست‌وجو',
   'web.wheel_preview_label': 'پیش‌نمایش گردونه',

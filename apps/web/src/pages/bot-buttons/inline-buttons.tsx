@@ -94,6 +94,7 @@ const GROUP_TITLE: Readonly<Record<InlineButtonGroup, WebKey>> = {
   TERMS: 'web.ib_group_terms',
   CAPTCHA: 'web.ib_group_captcha',
   LUCKY_WHEEL: 'web.ib_group_lucky_wheel',
+  DIGITAL_SHOP: 'web.ib_group_digital_shop',
 };
 
 /** The four styles Telegram accepts, by their builder names. */
@@ -286,6 +287,25 @@ export const INLINE_BUTTON_NAME: Readonly<Record<InlineButtonKey, WebKey>> = {
   'wheel.forfeit': 'web.ib_button_wheel_forfeit',
   'wheel.confirm': 'web.ib_button_wheel_confirm',
   'wheel.other_service': 'web.ib_button_wheel_other_service',
+  'shop.category': 'web.ib_button_shop_category',
+  'shop.item': 'web.ib_button_shop_item',
+  'shop.sold_out': 'web.ib_button_shop_sold_out',
+  'shop.order': 'web.ib_button_shop_order',
+  'shop.more': 'web.ib_button_shop_more',
+  'shop.home': 'web.ib_button_shop_home',
+  'shop.orders': 'web.ib_button_shop_orders',
+  'shop.fewer': 'web.ib_button_shop_fewer',
+  'shop.add': 'web.ib_button_shop_add',
+  'shop.buy': 'web.ib_button_shop_buy',
+  'shop.fill_form': 'web.ib_button_shop_fill_form',
+  'shop.receive': 'web.ib_button_shop_receive',
+  'shop.refresh': 'web.ib_button_shop_refresh',
+  'shop.cancel': 'web.ib_button_shop_cancel',
+  'shop.cancel_confirm': 'web.ib_button_shop_cancel_confirm',
+  'shop.refund': 'web.ib_button_shop_refund',
+  'shop.refund_broken': 'web.ib_button_shop_refund_broken',
+  'shop.refund_late': 'web.ib_button_shop_refund_late',
+  'shop.refund_mistake': 'web.ib_button_shop_refund_mistake',
 };
 
 /** The stored value, canonical: only the buttons whose style is not their default. */

@@ -457,6 +457,22 @@ export const NAV: readonly NavEntry[] = [
     group: 'web.navgroup_virtual_services',
   },
   {
+    id: 'digital-deliveries',
+    path: '/virtual-services/deliveries',
+    label: 'web.digital_deliveries',
+    icon: 'check',
+    permission: ['digital.fulfillment.manage', 'digital.reconcile'],
+    group: 'web.navgroup_virtual_services',
+  },
+  {
+    id: 'digital-refund-requests',
+    path: '/virtual-services/refund-requests',
+    label: 'web.digital_refund_requests',
+    icon: 'undo',
+    permission: 'digital.refunds.manage',
+    group: 'web.navgroup_virtual_services',
+  },
+  {
     id: 'digital-payment-settings',
     path: '/virtual-services/payment-settings',
     label: 'web.digital_payment_settings',

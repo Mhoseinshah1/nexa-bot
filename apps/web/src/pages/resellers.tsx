@@ -27,6 +27,8 @@ import {
   type ResellerTierSummaryResponse,
   type ResellerUpdateRequest,
   type CustomerSummaryResponse,
+  RESELLER_KINDS,
+  type ResellerKind,
 } from '@nexa/contracts';
 import { fetchCustomer, fetchResellerTiers, fetchResellers, registerReseller } from '../api/client';
 import { CustomerIdentity, CustomerPicker } from './customer-picker';
@@ -97,6 +99,10 @@ import { ErrorRef } from '../ui/technical-details';
 // contract without a label is a compile error rather than a blank cell.
 // ---------------------------------------------------------------------------
 
+export const RESELLER_KIND_LABELS: Readonly<Record<ResellerKind, WebKey>> = {
+  DIRECT: 'web.reseller_kind_direct',
+  OWN_BOT: 'web.reseller_kind_own_bot',
+};
 export const RESELLER_STATUS_LABELS: Readonly<Record<ResellerStatus, WebKey>> = {
   ACTIVE: 'web.reseller_status_active',
   SUSPENDED: 'web.reseller_status_suspended',
@@ -305,7 +311,8 @@ export function ResellersPage({
 
   const [status, setStatus] = useState<StatusFilter>('ALL');
   const [tierId, setTierId] = useState('');
-  const signature = `${applied}|${status}|${tierId}`;
+  const [kind, setKind] = useState<ResellerKind | null>(null);
+  const signature = `${applied}|${status}|${tierId}|${kind ?? ''}`;
   const trail = useTrail(signature);
 
   const tiers = useQuery({
@@ -324,6 +331,7 @@ export function ResellersPage({
           ...(trail.cursor === undefined ? {} : { cursor: trail.cursor }),
           ...(status === 'ALL' ? {} : { status }),
           ...(tierId === '' ? {} : { tierId }),
+          ...(kind === null ? {} : { kind }),
           ...(applied === '' ? {} : { search: applied }),
         }),
       enabled: !denied,
@@ -341,12 +349,13 @@ export function ResellersPage({
   const reset = () => {
     setStatus('ALL');
     setTierId('');
+    setKind(null);
     setDraft({ applied: '', value: '' });
     if (applied !== '') setQueries(route, [['search', null]]);
   };
 
   const nextCursor = resellers.data?.nextCursor ?? null;
-  const filtered = applied !== '' || status !== 'ALL' || tierId !== '';
+  const filtered = applied !== '' || status !== 'ALL' || tierId !== '' || kind !== null;
 
   /** The reseller whose edit form is open, as the server last described it. */
   const [editing, setEditing] = useState<ResellerSummaryResponse | null>(null);
@@ -433,6 +442,11 @@ export function ResellersPage({
           {row.tier.name}
         </Badge>
       ),
+    },
+    {
+      key: 'kind',
+      header: t('web.reseller_kind'),
+      render: (row) => t(RESELLER_KIND_LABELS[row.kind]),
     },
     {
       key: 'status',
@@ -674,6 +688,17 @@ export function ResellersPage({
                 items: RESELLER_STATUSES.map((one) => ({
                   id: one as StatusFilter,
                   label: t(RESELLER_STATUS_LABELS[one]),
+                })),
+              }),
+              chipFilter<ResellerKind>({
+                key: 'kind',
+                label: t('web.reseller_kind'),
+                value: kind,
+                allLabel: t('web.all'),
+                onChange: setKind,
+                items: RESELLER_KINDS.map((one) => ({
+                  id: one,
+                  label: t(RESELLER_KIND_LABELS[one]),
                 })),
               }),
               {

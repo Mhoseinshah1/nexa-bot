@@ -26,6 +26,12 @@ export const SECRET_PURPOSE_LABELS: Readonly<Record<SecretPurpose, WebKey>> = {
   'reseller_web.totp_secret': 'web.secret_purpose_reseller_web_totp',
   'digital_inventory.code': 'web.secret_purpose_digital_inventory_code',
   'digital_order.input': 'web.secret_purpose_digital_order_input',
+  'digital_order.delivery': 'web.secret_purpose_digital_order_delivery',
+  'digital_gateway.api_key': 'web.secret_purpose_digital_gateway_api_key',
+  'digital_gateway.webhook_secret': 'web.secret_purpose_digital_gateway_webhook_secret',
+  'digital_gateway.previous_webhook_secret':
+    'web.secret_purpose_digital_gateway_previous_webhook_secret',
+  'digital_gateway.verify_key': 'web.secret_purpose_digital_gateway_verify_key',
 };
 
 /**
@@ -42,6 +48,8 @@ export function secretReentryHref(item: SecretReentryItem): string {
       const slug = item.provider === null ? null : paymentMethodSlugOf(item.provider);
       return slug === null ? '/payment-gateways' : `/payment-gateways/${slug}`;
     }
+    case 'digital-payments':
+      return '/virtual-services/payment-settings';
     case 'recovery':
       return '/recovery';
     case 'support-ai':

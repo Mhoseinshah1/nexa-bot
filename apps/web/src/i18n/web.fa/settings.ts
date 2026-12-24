@@ -751,6 +751,9 @@ export const WEB_FA_SETTINGS = {
   'web.feature_virtual_services_summary': 'ایجاد سفارش جدید خدمات دیجیتال برای این مستأجر.',
   'web.feature_virtual_services_off_effect':
     'سفارش جدید پذیرفته نمی‌شود. سفارش‌های پرداخت‌شده همچنان قابل پیگیری و تحویل‌اند.',
+  'web.setting_dp_manual_delivery_hours': 'مهلت تحویل دستی',
+  'web.setting_dp_manual_delivery_hours_desc':
+    'اپراتور پس از پرداخت سفارش دیجیتالِ تحویل دستی این مدت فرصت دارد آن را تحویل دهد.',
   'web.setting_dp_reservation_minutes': 'مدت رزرو موجودی دیجیتال',
   'web.setting_dp_reservation_minutes_desc':
     'مدت نگه‌داری موجودی و مهلت پرداخت استارز برای سفارش جدید.',

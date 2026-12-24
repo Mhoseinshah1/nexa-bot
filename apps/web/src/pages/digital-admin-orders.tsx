@@ -2,19 +2,29 @@ import { DigitalOrderState, OrderList } from './digital-parts';
 import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  DIGITAL_FULFILLMENT_STATES,
   ORDER_STATES,
   digitalAdminOrderFiltersSchema,
   type DigitalAdminOrderFilters,
+  type DigitalAdminOrderPage,
   type DigitalAdminOrderRow,
+  type DigitalOrderRefund,
   type SalesChannel,
 } from '@nexa/contracts';
 import {
   closeUncertainDigitalPayment,
+  dispatchDigitalStarsRefund,
+  fetchDigitalOrderRefund,
+  fetchDigitalStarsRefund,
+  planDigitalStarsRefund,
+  reconcileDigitalStarsRefund,
+  recordDigitalRefund,
   fetchDigitalAdminOrder,
   fetchDigitalAdminOrders,
 } from '../api/client';
-import { formatTimestamp } from '../format';
+import { formatMoneyText, formatNumber, formatTimestamp } from '../format';
 import { t, type WebKey } from '../i18n/web.fa';
+import { useScrollHold } from '../ui/scroll-hold';
 import { useSubmissionKey } from '../submission-key';
 import { DateField } from '../ui/date-field';
 import {
@@ -45,9 +55,18 @@ const CHANNEL_LABELS: Record<SalesChannel, WebKey> = {
 };
 
 export function fulfillmentLabel(fulfillment: DigitalAdminOrderRow['fulfillment']): WebKey {
-  if (fulfillment === 'DELIVERED') return 'web.digital_order_delivered';
-  if (fulfillment === 'REFUND_REQUESTED') return 'web.digital_order_refund_requested';
-  return 'web.digital_order_no_fulfillment';
+  switch (fulfillment) {
+    case 'AWAITING_DELIVERY':
+      return 'web.digital_order_awaiting_delivery';
+    case 'PARTIALLY_DELIVERED':
+      return 'web.digital_order_partly_delivered';
+    case 'DELIVERED':
+      return 'web.digital_order_delivered';
+    case 'REFUND_REQUESTED':
+      return 'web.digital_order_refund_requested';
+    case null:
+      return 'web.digital_order_no_fulfillment';
+  }
 }
 
 export function DigitalAdminOrdersPage({
@@ -60,11 +79,15 @@ export function DigitalAdminOrdersPage({
   const [submitted, setSubmitted] = useState<DigitalAdminOrderFilters>({});
   const filters = mayFilterCustomer ? submitted : { ...submitted, customerTelegramId: undefined };
   const submitFilters = (next: DigitalAdminOrderFilters) => {
+    place.release();
     setSubmitted(next);
     setHistory([]);
   };
   const [history, setHistory] = useState<string[]>([]);
   const cursor = history.at(-1) ?? null;
+  const [totals, setTotals] = useState<DigitalAdminOrderPage['totals'] | null>(null);
+  // The switch sits over the list it empties: the page keeps its place while the next one is read.
+  const place = useScrollHold('main', filters.fulfillment);
   const page = useQuery({
     queryKey: ['digital-admin-orders', filters, cursor],
     queryFn: () => fetchDigitalAdminOrders(cursor, filters),
@@ -73,11 +96,34 @@ export function DigitalAdminOrdersPage({
   if (denied) return <PermissionDeniedState />;
 
   const items = page.data?.items;
+  // Kept while the next answer is read: the same filters count the same orders.
+  if (page.data !== undefined && page.data.totals !== totals) setTotals(page.data.totals);
   const nextCursor = page.data?.nextCursor;
   return (
     <>
       <PageHead title={t('web.digital_orders_title')} />
-      <OrderFilters mayFilterCustomer={mayFilterCustomer} onApply={submitFilters} />
+      <div className="stack">
+        <OrderFilters
+          mayFilterCustomer={mayFilterCustomer}
+          onApply={(next) =>
+            submitFilters({
+              ...next,
+              ...(filters.fulfillment === undefined ? {} : { fulfillment: filters.fulfillment }),
+            })
+          }
+        />
+        <div>
+          <DeliverySwitch
+            totals={totals}
+            chosen={filters.fulfillment}
+            choose={(fulfillment) => {
+              const { fulfillment: _previous, ...rest } = submitted;
+              submitFilters({ ...rest, ...(fulfillment === undefined ? {} : { fulfillment }) });
+              place.hold();
+            }}
+          />
+        </div>
+      </div>
       <StateSwitch
         query={page}
         isEmpty={items?.length === 0}
@@ -101,9 +147,46 @@ export function DigitalAdminOrdersPage({
           </Button>
         )}
       </div>
+      {place.spacer}
     </>
   );
 }
+
+const DELIVERY_STATES = [...DIGITAL_FULFILLMENT_STATES, 'UNRECORDED'] as const;
+
+/** Where delivery stands, with how many orders the filters above hold in each. */
+function DeliverySwitch({
+  totals,
+  chosen,
+  choose,
+}: {
+  totals: DigitalAdminOrderPage['totals'] | null;
+  chosen: DigitalAdminOrderFilters['fulfillment'];
+  choose: (state: DigitalAdminOrderFilters['fulfillment']) => void;
+}) {
+  const count = (state: DigitalAdminOrderFilters['fulfillment']) =>
+    totals === null ? null : state === undefined ? sum(Object.values(totals)) : totals[state];
+  return (
+    <div className="lc-seg gl-states" role="group" aria-label={t('web.digital_order_fulfillment')}>
+      {[undefined, ...DELIVERY_STATES].map((state) => (
+        <button
+          key={state ?? 'ALL'}
+          type="button"
+          aria-pressed={chosen === state}
+          onClick={() => choose(state)}
+        >
+          {t(
+            state === undefined
+              ? 'web.all'
+              : fulfillmentLabel(state === 'UNRECORDED' ? null : state),
+          )}{' '}
+          {count(state) !== null && <small>{formatNumber(count(state) ?? 0)}</small>}
+        </button>
+      ))}
+    </div>
+  );
+}
+const sum = (values: readonly number[]) => values.reduce((total, one) => total + one, 0);
 
 function OrderFilters({
   mayFilterCustomer,
@@ -158,14 +241,6 @@ function OrderFilters({
               ))}
             </Select>
           </Field>
-          <Field label={t('web.digital_order_fulfillment')} htmlFor="digital-orders-fulfillment">
-            <Select id="digital-orders-fulfillment" name="fulfillment">
-              <option value="">{t('web.all')}</option>
-              <option value="DELIVERED">{t('web.digital_order_delivered')}</option>
-              <option value="REFUND_REQUESTED">{t('web.digital_order_refund_requested')}</option>
-              <option value="UNRECORDED">{t('web.digital_order_no_fulfillment')}</option>
-            </Select>
-          </Field>
           {mayFilterCustomer ? (
             <Field label={t('web.digital_order_customer_filter')} htmlFor="digital-orders-customer">
               <Input
@@ -210,7 +285,19 @@ function OrderFilters({
   );
 }
 
-export function DigitalAdminOrderDetailPage({ denied, id }: { denied: boolean; id: string }) {
+export function DigitalAdminOrderDetailPage({
+  denied,
+  id,
+  mayRefund,
+  mayReconcile,
+}: {
+  denied: boolean;
+  id: string;
+  /** `digital.refunds.manage` */
+  mayRefund: boolean;
+  /** `digital.reconcile` */
+  mayReconcile: boolean;
+}) {
   const detail = useQuery({
     queryKey: ['digital-admin-order', id],
     queryFn: () => fetchDigitalAdminOrder(id),
@@ -240,6 +327,9 @@ export function DigitalAdminOrderDetailPage({ denied, id }: { denied: boolean; i
                 ]}
               />
             </Card>
+            {mayRefund && (
+              <OrderRefund key={`refund-${id}`} orderId={id} mayReconcile={mayReconcile} />
+            )}
             <UncertainPayment key={id} orderId={id} paymentId={data.uncertainPaymentId} />
             <Card title={t('web.digital_order_lines')}>
               {data.lines.length === 0 ? (
@@ -278,6 +368,185 @@ export function DigitalAdminOrderDetailPage({ denied, id }: { denied: boolean; i
         )}
       </StateSwitch>
     </>
+  );
+}
+
+const REFUND_CHANNEL: Readonly<Record<NonNullable<DigitalOrderRefund['channel']>, WebKey>> = {
+  PROVIDER: 'web.digital_refund_by_stars',
+  WALLET_CREDIT: 'web.digital_refund_by_wallet',
+  EXTERNAL_MANUAL: 'web.digital_refund_by_hand',
+};
+
+/**
+ * The money an order is owed back. The way is the payment's own: Telegram returns Stars, a wallet
+ * payment goes back to the wallet, and any other is returned by a person who records it here.
+ */
+function OrderRefund({ orderId, mayReconcile }: { orderId: string; mayReconcile: boolean }) {
+  const client = useQueryClient();
+  const queryKey = ['digital-order-refund', orderId];
+  const query = useQuery({ queryKey, queryFn: () => fetchDigitalOrderRefund(orderId) });
+  const [reference, setReference] = useState('');
+  const [note, setNote] = useState('');
+  const submission = useSubmissionKey();
+  const refresh = () => void client.invalidateQueries({ queryKey });
+  const record = useMutation({
+    mutationFn: recordDigitalRefund,
+    onSuccess: () => {
+      submission.settle();
+      refresh();
+    },
+    onError: (error) => submission.settleOn(error, { onConflict: refresh }),
+  });
+  const stars = useMutation({
+    mutationFn: async () => {
+      const plan = await planDigitalStarsRefund({
+        orderId,
+        idempotencyKey: submission.current({ orderId, step: 'plan' }),
+      });
+      if (plan.status === 'UNAVAILABLE') return plan;
+      const { attempt } = await fetchDigitalStarsRefund(plan.refundId);
+      const body = { refundId: plan.refundId, attemptNumber: attempt.number };
+      return dispatchDigitalStarsRefund({
+        ...body,
+        idempotencyKey: `digital-stars:${plan.refundId}:${String(attempt.number)}`,
+      });
+    },
+    onSuccess: () => {
+      submission.settle();
+      refresh();
+    },
+    onError: (error) => submission.settleOn(error, { onConflict: refresh }),
+  });
+  const data = query.data;
+  const sent = data?.channel === 'PROVIDER' ? (data.refund?.id ?? null) : null;
+  const attempt = useQuery({
+    queryKey: ['digital-stars-refund', sent],
+    queryFn: () => fetchDigitalStarsRefund(sent ?? ''),
+    enabled: sent !== null && data?.refund?.state !== 'COMPLETED',
+  });
+  const ask = useMutation({
+    mutationFn: reconcileDigitalStarsRefund,
+    onSettled: () => {
+      submission.settle();
+      refresh();
+      void attempt.refetch();
+    },
+  });
+  if (data === undefined || data.channel === null) {
+    return query.isError ? (
+      <Banner tone="danger">
+        {messageFor(query.error)} <ErrorRef error={query.error} />
+      </Banner>
+    ) : null;
+  }
+  const owed = data.fulfillment === 'REFUND_REQUESTED' && data.refund?.state !== 'COMPLETED';
+  if (!owed && data.refund === null) return null;
+  const failure = record.error ?? stars.error ?? attempt.error ?? ask.error;
+  const step = attempt.data?.attempt;
+  const byHand = data.channel === 'EXTERNAL_MANUAL';
+  const ready = note.trim().length >= 3 && (!byHand || reference.trim() !== '');
+  return (
+    <Card title={t('web.digital_refund_title')}>
+      <KV
+        columns
+        items={[
+          [t('web.digital_refund_way'), t(REFUND_CHANNEL[data.channel])],
+          [
+            t('web.digital_payment_amount'),
+            data.amountMinor === null || data.currency === null
+              ? '—'
+              : formatMoneyText({ amountMinor: data.amountMinor, currency: data.currency }),
+          ],
+          ...(data.refund === null
+            ? []
+            : ([
+                [
+                  t('web.status'),
+                  t(
+                    data.refund.state === 'COMPLETED'
+                      ? 'web.digital_delivery_refunded'
+                      : 'web.digital_refund_in_progress',
+                  ),
+                ],
+                [t('web.digital_payment_recorded_at'), formatTimestamp(data.refund.at)],
+                [t('web.digital_refund_reference'), data.refund.externalReference ?? '—'],
+              ] as [string, string][])),
+        ]}
+      />
+      {owed && step !== undefined && step.state !== 'PLANNED' && (
+        <Banner tone={step.state === 'FAILED' ? 'danger' : 'info'}>
+          {t(
+            step.state === 'FAILED' ? 'web.digital_refund_refused' : 'web.digital_refund_awaiting',
+          )}
+        </Banner>
+      )}
+      {owed && mayReconcile && (step?.state === 'IN_FLIGHT' || step?.state === 'UNKNOWN') && (
+        <Button
+          disabled={ask.isPending}
+          onClick={() => {
+            const body = { refundId: sent ?? '', attemptNumber: step.number };
+            ask.mutate({ ...body, idempotencyKey: submission.current({ ...body, step: 'ask' }) });
+          }}
+        >
+          {t('web.digital_refund_ask')}
+        </Button>
+      )}
+      {owed && data.channel === 'PROVIDER' && (sent === null || step?.state === 'PLANNED') && (
+        <Button variant="primary" disabled={stars.isPending} onClick={() => stars.mutate()}>
+          {t('web.digital_refund_send_stars')}
+        </Button>
+      )}
+      {owed && data.channel !== 'PROVIDER' && (
+        <form
+          className="form-grid"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!ready) return;
+            const body = {
+              orderId,
+              note: note.trim(),
+              ...(byHand ? { externalReference: reference.trim() } : {}),
+            };
+            record.mutate({ ...body, idempotencyKey: submission.current(body) });
+          }}
+        >
+          {byHand && (
+            <Field
+              label={t('web.digital_refund_reference')}
+              htmlFor="digital-refund-reference"
+              hint={t('web.digital_refund_reference_hint')}
+            >
+              <Input
+                id="digital-refund-reference"
+                dir="ltr"
+                value={reference}
+                maxLength={140}
+                onChange={(event) => setReference(event.target.value)}
+              />
+            </Field>
+          )}
+          <Field label={t('web.digital_transfer_note')} htmlFor="digital-refund-note">
+            <Input
+              id="digital-refund-note"
+              value={note}
+              maxLength={500}
+              onChange={(event) => setNote(event.target.value)}
+            />
+          </Field>
+          <Button type="submit" variant="primary" disabled={!ready || record.isPending}>
+            {t(byHand ? 'web.digital_refund_record' : 'web.digital_refund_to_wallet')}
+          </Button>
+        </form>
+      )}
+      {stars.data?.status === 'UNAVAILABLE' && (
+        <Banner tone="warn">{t('web.digital_refund_unavailable')}</Banner>
+      )}
+      {failure !== null && (
+        <Banner tone="danger">
+          {messageFor(failure)} <ErrorRef error={failure} />
+        </Banner>
+      )}
+    </Card>
   );
 }
 

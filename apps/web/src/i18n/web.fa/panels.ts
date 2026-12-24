@@ -182,6 +182,30 @@ export const WEB_FA_PANELS = {
   'web.panels_live': 'در سرویس',
   'web.panels_archived': 'بایگانی‌شده',
   'web.panels_archived_empty': 'پنل بایگانی‌شده‌ای نیست.',
+  'web.panels_deleted': 'حذف‌شده',
+  'web.panels_deleted_empty': 'پنل حذف‌شده‌ای نیست.',
+  'web.panel_delete': 'حذف پنل',
+  'web.panel_delete_body':
+    'پنل از همهٔ فهرست‌ها کنار می‌رود. سرویس‌ها، سفارش‌ها و پرداخت‌های گذشته دست‌نخورده می‌مانند و پنل را می‌توانید از بخش «حذف‌شده» بازیابی کنید.',
+  'web.panel_delete_go': 'حذف شود',
+  'web.panel_delete_blocked': 'این پنل هنوز در استفاده است و فعلاً حذف نمی‌شود:',
+  'web.panel_delete_not_archived': 'اول پنل را بایگانی کنید.',
+  'web.panel_delete_live_services': '{count} سرویس تمام‌نشده روی این پنل است.',
+  'web.panel_delete_open_orders': '{count} سفارش باز روی این پنل جا نگه داشته است.',
+  'web.panel_delete_products': '{count} محصول یا افزودنی هنوز از این پنل تحویل می‌شود.',
+  'web.panel_delete_kept_services': 'سرویس‌هایی که در سوابق می‌مانند',
+  'web.panel_delete_kept_orders': 'سفارش‌هایی که در سوابق می‌مانند',
+  'web.panel_delete_type_name': 'برای تأیید، نام پنل را بنویسید: {name}',
+  'web.panel_deleted_at': 'زمان حذف و حذف‌کننده',
+  'web.panel_recover': 'بازیابی پنل',
+  'web.panel_recover_body':
+    'پنل به بایگانی برمی‌گردد. برای استفادهٔ دوباره، بعد از آن «بازگردانی از بایگانی» را بزنید.',
+  'web.panel_recover_go': 'بازیابی شود',
+  'web.panel_erase': 'پاک‌کردن همیشگی کلیدها',
+  'web.panel_erase_body':
+    'نام کاربری، رمز و توکن ذخیره‌شدهٔ این پنل برای همیشه پاک می‌شود و راه برگشتی ندارد. سوابق پنل می‌ماند. اگر بعداً پنل را بازیابی کنید، باید کلیدها را دوباره وارد کنید.',
+  'web.panel_erase_go': 'برای همیشه پاک شود',
+  'web.panel_erase_nothing': 'کلیدی برای این پنل ذخیره نشده است.',
   // Why no connection test is offered, and why the monitor will not probe it
   // either: the stored credentials do not satisfy the provider's shape, so
   // every probe would answer 412 `panel.credentials_missing`.
