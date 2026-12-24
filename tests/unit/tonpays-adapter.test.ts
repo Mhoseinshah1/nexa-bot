@@ -699,6 +699,17 @@ describe('the TonPays rules', () => {
     });
     expect(judge(1n, 500n, 'rejected')).toEqual({ verdict: 'UNSUCCESSFUL', mismatchReason: null });
     expect(judge(1n, 500n, 'pending')).toEqual({ verdict: 'OPEN', mismatchReason: null });
+    // An amount that was named and cannot be read is not an amount that was left out.
+    const unreadable = (status: string) =>
+      tonpaysInquiryVerdict({
+        status,
+        paid: true,
+        requestAmount: null,
+        requestAmountUnreadable: true,
+        sentAmount: 500n,
+      }).verdict;
+    expect(unreadable('completed')).toBe('MISMATCH');
+    expect(unreadable('pending')).toBe('OPEN');
   });
 
   it('makes a 20-character order id from random bytes, never from anything else', () => {

@@ -40,6 +40,8 @@ export interface FakeTelegramInvoice {
   status: string;
   paid: unknown;
   finalAmount: number;
+  /** What the inquiry answers as `request_amount`; the invoiced amount unless a case sets it. */
+  requestAmount?: unknown;
   cards: string[];
   /** The buyer this invoice was created for (`buyer_chat_id`), for the one-open-invoice rule. */
   buyer: number;
@@ -209,7 +211,7 @@ export class FakeTonPaysTelegram {
       return json(200, {
         invoice_id: invoice.invoiceId,
         order_id: invoice.orderId,
-        request_amount: invoice.amount,
+        request_amount: 'requestAmount' in invoice ? invoice.requestAmount : invoice.amount,
         final_amount: invoice.finalAmount,
         status: invoice.status,
         paid: invoice.paid,

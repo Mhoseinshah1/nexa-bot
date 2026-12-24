@@ -32,6 +32,7 @@ import type {
   GatewayCardInstructions,
   GatewayCreateOutcome,
   GatewayCreateRequest,
+  GatewayInquiryContext,
   GatewayInquiryOutcome,
   GatewayProviderFacts,
   GatewayReceiptFile,
@@ -45,7 +46,7 @@ import {
   TONPAYS_ORDER_ID_RANDOM_BYTES,
   tomanAmountOf,
   tonpaysOrderId,
-  tonpaysVerdict,
+  tonpaysInquiryVerdict,
 } from '../domain/tonpays.js';
 import {
   classifyTonPaysTelegramError,
@@ -351,7 +352,11 @@ export class TonPaysTelegramAdapter implements CardTransferGatewayAdapter {
     };
   }
 
-  async inquire(apiKey: string, invoiceId: string): Promise<GatewayInquiryOutcome> {
+  async inquire(
+    apiKey: string,
+    invoiceId: string,
+    context?: GatewayInquiryContext,
+  ): Promise<GatewayInquiryOutcome> {
     assertOutsideTransaction('A TonPays Telegram call');
     if (!isSafeInvoiceId(invoiceId)) return { kind: 'FAILED', code: 'nexa.invoice_id_unsafe' };
     const raw = await this.call(
@@ -376,14 +381,29 @@ export class TonPaysTelegramAdapter implements CardTransferGatewayAdapter {
           ),
         };
       }
+      const requestAmount = metadataAmount(parsed.data.request_amount);
+      /*
+       * Owner decision, December 2026: an approval stands only for the amount Nexa sent, as on
+       * the website route. One whose `request_amount` differs, or cannot be read, is a MISMATCH:
+       * held for an operator, never settled, credited or failed. `final_amount` is the
+       * provider's own transfer figure, differs in ordinary payments, and is never compared.
+       */
+      const judged = tonpaysInquiryVerdict({
+        status: parsed.data.status,
+        paid: parsed.data.paid,
+        requestAmount,
+        requestAmountUnreadable: requestAmount === null && parsed.data.request_amount != null,
+        sentAmount: context?.sentAmount ?? null,
+      });
       return {
         kind: 'OBSERVED',
         invoiceId: parsed.data.invoice_id,
         orderId: parsed.data.order_id,
         status: parsed.data.status,
         paid: typeof parsed.data.paid === 'boolean' ? parsed.data.paid : null,
-        verdict: tonpaysVerdict(parsed.data.status, parsed.data.paid),
-        requestAmount: metadataAmount(parsed.data.request_amount),
+        verdict: judged.verdict,
+        ...(judged.mismatchReason === null ? {} : { mismatchReason: judged.mismatchReason }),
+        requestAmount,
         finalAmount: metadataAmount(parsed.data.final_amount),
         facts: providerFactsOf(
           parsed.data.status,

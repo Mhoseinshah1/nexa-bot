@@ -2503,8 +2503,7 @@ export class GatewayPaymentService {
       : (outcome.mismatchReason ?? null);
     /*
      * The digital shop settles no approval whose echoed request amount is not what was asked
-     * for, whichever provider answers. TonPays Telegram's adapter compares none, and the VPN
-     * shop's lane keeps that behaviour unchanged.
+     * for, whichever provider answers. In the VPN shop's lane each adapter applies its own rule.
      */
     if (
       this.deps.lane === 'DIGITAL' &&
@@ -2963,7 +2962,10 @@ export class GatewayPaymentService {
        */
       const reason = mismatchReason ?? 'PROVIDER_AMOUNT_MISMATCH';
       if (eligible) {
-        return (await this.holdMismatch(scope, actor, invoice, outcome.status, reason))
+        return (await this.holdMismatch(scope, actor, invoice, outcome.status, reason, {
+          sentAmount: invoice.sentAmount.toString(),
+          providerRequestAmount: outcome.requestAmount?.toString() ?? null,
+        }))
           ? 'HELD'
           : 'ERROR';
       }
@@ -3721,6 +3723,8 @@ export class GatewayPaymentService {
     invoice: GatewayInvoiceRecord,
     providerStatus: string,
     reason = 'PROVIDER_AMOUNT_MISMATCH',
+    /** What was asked for and what the provider said it was asked for, in its own unit. */
+    amounts: Readonly<Record<string, string | null>> = {},
   ): Promise<boolean> {
     const now = this.deps.clock.now();
     const held = await this.deps.uow.run(scope, async (tx) => {
@@ -3740,6 +3744,7 @@ export class GatewayPaymentService {
             gatewayProvider: payment.gatewayProvider,
             reason,
             providerStatus,
+            ...amounts,
           },
           result: 'SUCCESS',
         },
@@ -3772,6 +3777,7 @@ export class GatewayPaymentService {
             provider: payment.gatewayProvider,
             reason,
             providerStatus,
+            ...amounts,
           },
         },
         tx,

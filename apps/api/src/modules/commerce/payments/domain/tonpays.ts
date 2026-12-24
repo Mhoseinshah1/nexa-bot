@@ -47,7 +47,8 @@ export function tonpaysVerdict(status: string, paid: unknown): GatewayApprovalVe
 }
 
 /**
- * R12 F1 item 5: the verdict of a TonPays (website) inquiry, the AMOUNT included.
+ * R12 F1 item 5: the verdict of a TonPays inquiry, the AMOUNT included. The website route's
+ * first; TonPays Telegram's too since the owner's decision of December 2026.
  *
  * `tonpaysVerdict` decides by `status` and `paid`; an approval it gives stands only when the
  * provider's `request_amount` — its echo of what Nexa asked for, in Toman, the provider's unit
@@ -64,6 +65,8 @@ export function tonpaysInquiryVerdict(input: {
   readonly paid: unknown;
   readonly requestAmount: bigint | null;
   readonly sentAmount: bigint | null;
+  /** The answer named an amount that is not a whole number, so nothing can be compared with it. */
+  readonly requestAmountUnreadable?: boolean;
 }): {
   readonly verdict: GatewayApprovalVerdict;
   readonly mismatchReason: 'PROVIDER_AMOUNT_MISMATCH' | null;
@@ -72,8 +75,8 @@ export function tonpaysInquiryVerdict(input: {
   if (
     verdict === 'APPROVED' &&
     input.sentAmount !== null &&
-    input.requestAmount !== null &&
-    input.requestAmount !== input.sentAmount
+    (input.requestAmountUnreadable === true ||
+      (input.requestAmount !== null && input.requestAmount !== input.sentAmount))
   ) {
     return { verdict: 'MISMATCH', mismatchReason: 'PROVIDER_AMOUNT_MISMATCH' };
   }
