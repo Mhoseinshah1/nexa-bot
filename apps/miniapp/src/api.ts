@@ -1,4 +1,5 @@
 import {
+  DIGITAL_SHOP_ROUTES,
   MINIAPP_API_PREFIX,
   MINIAPP_IDEMPOTENCY_HEADER,
   MINIAPP_ROUTES,
@@ -35,6 +36,25 @@ export function botIdFromLocation(pathname: string): string | null {
   return match?.[1] ?? null;
 }
 
+/** The shop's web address: `/miniapp/<botInstanceId>/shop`, opened in an ordinary browser. */
+export function isWebShop(pathname: string): boolean {
+  return /^\/miniapp\/[0-9a-f-]{36}\/shop\/?$/u.test(pathname);
+}
+
+/** What Telegram Login put in the address when it sent the visitor back, or null. */
+export function loginFromHash(hash: string): unknown {
+  const encoded = /^#tgAuthResult=([A-Za-z0-9_-]+)=*$/u.exec(hash)?.[1];
+  if (encoded === undefined) return null;
+  try {
+    const bytes = atob(encoded.replace(/-/gu, '+').replace(/_/gu, '/'));
+    return JSON.parse(new TextDecoder().decode(Uint8Array.from(bytes, (c) => c.charCodeAt(0))));
+  } catch (error) {
+    // Not Telegram's: the visitor is asked to sign in, as if nothing had come back.
+    if (error instanceof SyntaxError || error instanceof DOMException) return null;
+    throw error;
+  }
+}
+
 export function newKey(): string {
   return crypto.randomUUID();
 }
@@ -58,6 +78,21 @@ export class MiniAppApi {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ initData }),
+      },
+    );
+    const body = await this.read(response, miniAppSessionResponseSchema);
+    this.token = body.token;
+    writeToken(this.botId, body.token);
+  }
+
+  /** Telegram Login's signed answer at the shop's web address, for a session of its own kind. */
+  async signInWeb(login: unknown): Promise<void> {
+    const response = await fetch(
+      `${MINIAPP_API_PREFIX}${miniAppPath(DIGITAL_SHOP_ROUTES.webSession, { botInstanceId: this.botId })}`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(login),
       },
     );
     const body = await this.read(response, miniAppSessionResponseSchema);

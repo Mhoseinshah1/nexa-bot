@@ -5,7 +5,7 @@ import {
   type MiniAppCardInstruction,
   type MiniAppMeResponse,
 } from '@nexa/contracts';
-import { ApiError, MiniAppApi, botIdFromLocation } from './api.js';
+import { ApiError, MiniAppApi, botIdFromLocation, isWebShop, loginFromHash } from './api.js';
 import { applyTheme, webApp } from './telegram.js';
 import { t } from './i18n/t.js';
 import { Gate } from './screens/gate.js';
@@ -24,7 +24,14 @@ import { Support } from './screens/support.js';
 import { NewTicket, Ticket } from './screens/ticket.js';
 import { Apps } from './screens/apps.js';
 import { NotificationBell, Notifications } from './screens/notifications.js';
-import { Message, TabBar } from './ui.js';
+import {
+  DigitalOrder,
+  DigitalOrders,
+  DigitalProduct,
+  DigitalShop,
+} from './screens/digital-shop.js';
+import { WebLogin } from './screens/web-login.js';
+import { Button, Message, TabBar } from './ui.js';
 
 /**
  * The shell: the Telegram handshake, the session, the gate, and a screen stack driven by
@@ -49,13 +56,19 @@ export type Route =
   | { readonly name: 'ticket-new'; readonly previousTicketId?: string }
   | { readonly name: 'ticket'; readonly ticketId: string }
   | { readonly name: 'apps' }
-  | { readonly name: 'notifications' };
+  | { readonly name: 'notifications' }
+  | { readonly name: 'digital' }
+  | { readonly name: 'digital-product'; readonly productId: string }
+  | { readonly name: 'digital-orders' }
+  | { readonly name: 'digital-order'; readonly orderId: string };
 
 export type Tab = 'home' | 'store' | 'services' | 'wallet' | 'profile';
 
 interface AppContextValue {
   readonly api: MiniAppApi;
   readonly me: MiniAppMeResponse;
+  /** The digital shop in an ordinary browser, outside Telegram: the shop and nothing else. */
+  readonly outside: boolean;
   readonly refreshMe: () => Promise<void>;
   readonly navigate: (route: Route) => void;
   readonly replace: (route: Route) => void;
@@ -73,6 +86,7 @@ export function useApp(): AppContextValue {
 type Boot =
   | { readonly state: 'loading' }
   | { readonly state: 'outside' }
+  | { readonly state: 'login'; readonly botId: string; readonly failed: boolean }
   | { readonly state: 'failed'; readonly message: Parameters<typeof t>[0] }
   | { readonly state: 'ready'; readonly api: MiniAppApi; readonly me: MiniAppMeResponse };
 
@@ -102,6 +116,46 @@ function bootOnce(botId: string, initData: string) {
   return handshake;
 }
 
+/** The web shop's handshake: a session kept for the tab, else Telegram Login's answer, else null. */
+let webHandshake: Promise<{ api: MiniAppApi; me: MiniAppMeResponse } | null> | null = null;
+
+function bootWeb(botId: string) {
+  webHandshake ??= (async () => {
+    const api = new MiniAppApi(botId);
+    const me = () => api.get(MINIAPP_ROUTES.me, {}, miniAppMeResponseSchema);
+    const login = loginFromHash(window.location.hash);
+    if (login !== null) {
+      // The answer is spent by the server; it must not stay in the address or the history.
+      window.history.replaceState(null, '', window.location.pathname);
+      await api.signInWeb(login);
+      return { api, me: await me() };
+    }
+    if (!api.hasSession()) return null;
+    try {
+      return { api, me: await me() };
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.code !== 'miniapp.session_invalid') throw error;
+      return null;
+    }
+  })();
+  return webHandshake;
+}
+
+const OUTSIDE = isWebShop(window.location.pathname);
+
+/** Where the bot's own buttons open the app: one product to order, or one order to collect. */
+function openedAt(): readonly Route[] {
+  if (OUTSIDE) return [{ name: 'digital' }];
+  const asked = new URLSearchParams(window.location.search);
+  const productId = asked.get('product');
+  const orderId = asked.get('order');
+  return [
+    { name: 'home' },
+    ...(productId === null ? [] : [{ name: 'digital-product', productId } as const]),
+    ...(orderId === null ? [] : [{ name: 'digital-order', orderId } as const]),
+  ];
+}
+
 async function signIn(api: MiniAppApi, initData: string): Promise<MiniAppMeResponse> {
   const me = () => api.get(MINIAPP_ROUTES.me, {}, miniAppMeResponseSchema);
   if (api.hasSession()) {
@@ -117,12 +171,29 @@ async function signIn(api: MiniAppApi, initData: string): Promise<MiniAppMeRespo
 
 export function App() {
   const [boot, setBoot] = useState<Boot>({ state: 'loading' });
-  const [stack, setStack] = useState<readonly Route[]>([{ name: 'home' }]);
+  const [stack, setStack] = useState(openedAt);
 
   useEffect(() => {
     const app = webApp();
     applyTheme(app);
     const botId = botIdFromLocation(window.location.pathname);
+    if (OUTSIDE && botId !== null) {
+      bootWeb(botId).then(
+        (ready) =>
+          setBoot(
+            ready === null
+              ? { state: 'login', botId, failed: false }
+              : { state: 'ready', ...ready },
+          ),
+        (error: unknown) =>
+          setBoot(
+            error instanceof ApiError && error.status === 401
+              ? { state: 'login', botId, failed: true }
+              : { state: 'failed', message: bootFailure(error) },
+          ),
+      );
+      return;
+    }
     if (app === null || app.initData === '' || botId === null) {
       setBoot({ state: 'outside' });
       return;
@@ -167,13 +238,14 @@ export function App() {
   const context = useMemo<AppContextValue | null>(
     () =>
       boot.state === 'ready'
-        ? { api: boot.api, me: boot.me, refreshMe, navigate, replace, back }
+        ? { api: boot.api, me: boot.me, outside: OUTSIDE, refreshMe, navigate, replace, back }
         : null,
     [boot, refreshMe, navigate, replace, back],
   );
 
   if (boot.state === 'loading') return <Message text={t('miniapp.loading')} />;
   if (boot.state === 'outside') return <Message text={t('miniapp.open_from_telegram')} />;
+  if (boot.state === 'login') return <WebLogin botId={boot.botId} failed={boot.failed} />;
   if (boot.state === 'failed') return <Message text={t(boot.message)} />;
   if (context === null) return null;
 
@@ -193,6 +265,13 @@ export function App() {
         <Gate gate={context.me.gate} />
       ) : (
         <div className="screen">
+          {OUTSIDE && stack.length > 1 && (
+            <div className="web-back">
+              <Button small onClick={back}>
+                {t('miniapp.digital_back')}
+              </Button>
+            </div>
+          )}
           {tab !== null && <NotificationBell />}
           {route.name === 'home' && <Home />}
           {route.name === 'store' && <Store />}
@@ -218,6 +297,10 @@ export function App() {
           {route.name === 'ticket' && <Ticket ticketId={route.ticketId} />}
           {route.name === 'apps' && <Apps />}
           {route.name === 'notifications' && <Notifications />}
+          {route.name === 'digital' && <DigitalShop />}
+          {route.name === 'digital-product' && <DigitalProduct productId={route.productId} />}
+          {route.name === 'digital-orders' && <DigitalOrders />}
+          {route.name === 'digital-order' && <DigitalOrder orderId={route.orderId} />}
           {tab !== null && <TabBar current={tab} onSelect={(next) => setStack([{ name: next }])} />}
         </div>
       )}

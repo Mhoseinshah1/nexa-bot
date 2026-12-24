@@ -195,3 +195,8 @@
 .friend-name {
   overflow-wrap: anywhere;
 }
+
+/* The shop's web address has no Telegram back button: its own sits in the page's gutter. */
+.web-back {
+  padding: 12px var(--gutter) 0;
+}
