@@ -202,6 +202,7 @@ describe('NEXA v099 — a non-Iranian number under IRAN_ONLY is stored, not acce
       sessionId: 'v099-session',
       customer,
       telegramUserId: TG.customer,
+      outsideTelegram: false,
     };
     const sessions = f.ctx.container.miniApp.sessions;
     return {

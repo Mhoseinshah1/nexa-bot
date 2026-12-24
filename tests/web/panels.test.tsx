@@ -1739,6 +1739,83 @@ describe('the panel detail', () => {
     });
   });
 
+  it('deletes an archived panel only by its typed name, and never one still in use', async () => {
+    const report = {
+      deletedAt: null,
+      deletedBy: null,
+      blockers: [],
+      kept: { services: 12, orders: 30 },
+      hasCredentials: true,
+    };
+    const api = stubApi([
+      ...detail({ status: 'ARCHIVED' }),
+      { url: `/panels/${PANEL_ID}/deletion`, method: 'GET', body: report },
+      { url: `/panels/${PANEL_ID}/deletion`, method: 'POST', body: report },
+    ]);
+    const page = renderPage(<PanelDetailPage id="p1" mayEdit mayRotate denied={false} />);
+    fireEvent.click(
+      await screen.findByRole('button', { name: new RegExp(`^${t('web.panel_delete')}`) }),
+    );
+    const go = await screen.findByRole('button', { name: t('web.panel_delete_go') });
+    const name = await screen.findByRole('textbox', { name: /Frankfurt A/ });
+    expect(go).toBeDisabled();
+    fireEvent.change(name, { target: { value: 'Frankfurt' } });
+    expect(go).toBeDisabled();
+    fireEvent.change(name, { target: { value: 'Frankfurt A' } });
+    fireEvent.click(go);
+    await waitFor(() =>
+      expect(api.calls.find((call) => call.method === 'POST')?.body).toMatchObject({
+        action: 'DELETE',
+        confirmName: 'Frankfurt A',
+      }),
+    );
+    page.unmount();
+
+    const inUse = [{ kind: 'LIVE_SERVICES', count: 3 }];
+    stubApi([
+      ...detail({ status: 'ARCHIVED' }),
+      { url: `/panels/${PANEL_ID}/deletion`, body: { ...report, blockers: inUse } },
+    ]);
+    renderPage(<PanelDetailPage id="p1" mayEdit mayRotate denied={false} />);
+    fireEvent.click(
+      await screen.findByRole('button', { name: new RegExp(`^${t('web.panel_delete')}`) }),
+    );
+    expect(
+      await screen.findByText(t('web.panel_delete_live_services').replace('{count}', '3')),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: t('web.panel_delete_go') })).toBeDisabled();
+    expect(screen.queryByRole('textbox', { name: /Frankfurt A/ })).toBeNull();
+  });
+
+  it('offers a deleted panel its recovery and the erasing of its keys, and no restore', async () => {
+    const at = '2026-12-20T10:00:00.000Z';
+    const api = stubApi([
+      ...detail({ status: 'ARCHIVED', deletedAt: at }),
+      {
+        url: `/panels/${PANEL_ID}/deletion`,
+        body: {
+          deletedAt: at,
+          deletedBy: 'مالک',
+          blockers: [],
+          kept: { services: 0, orders: 0 },
+          hasCredentials: true,
+        },
+      },
+    ]);
+    renderPage(<PanelDetailPage id="p1" mayEdit mayRotate denied={false} />);
+    fireEvent.click(await screen.findByRole('button', { name: t('web.panel_recover') }));
+    expect(screen.queryByRole('button', { name: t('web.panel_restore') })).toBeNull();
+    expect(
+      screen.getByRole('button', { name: new RegExp(`^${t('web.panel_erase')}`) }),
+    ).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: t('web.panel_recover_go') }));
+    await waitFor(() =>
+      expect(api.calls.find((call) => call.method === 'POST')?.body).toMatchObject({
+        action: 'RECOVER',
+      }),
+    );
+  });
+
   it('refuses to send a restore whose replacement name is empty', async () => {
     /*
      * The rule the Restore button carries once the rename field is open:

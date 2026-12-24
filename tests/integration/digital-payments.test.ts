@@ -159,11 +159,13 @@ describe('virtual services payment admin', () => {
         settings: { ...starsSettings, ...settings },
         idempotencyKey: randomUUID(),
       });
-    for (const provider of DIGITAL_PAYMENT_METHODS.filter((one) => one !== 'TELEGRAM_STARS')) {
+    for (const provider of DIGITAL_PAYMENT_METHODS.filter(
+      (one) => one !== 'TELEGRAM_STARS' && one !== 'WALLET',
+    )) {
       const refused = await save(provider, {});
       expect(refused.statusCode).toBe(400);
       expect(refused.json()).toMatchObject({
-        error: { details: { reason: 'DIGITAL_METHOD_NOT_SUPPORTED', provider } },
+        error: { details: { reason: 'DIGITAL_SETUP_INCOMPLETE', provider } },
       });
     }
     for (const unsupported of [{ customerFeeBps: 25 }, { receiptRequired: true }]) {
@@ -182,7 +184,10 @@ describe('virtual services payment admin', () => {
       `UPDATE payment_gateway_domain_settings SET enabled = true, customer_fee_bps = 25`,
     );
     const byProvider = new Map((await policy()).routes.map((route) => [route.provider, route]));
-    expect(byProvider.get('WALLET')).toMatchObject({ enabled: false, channels: [] });
+    expect(byProvider.get('WALLET')).toMatchObject({
+      enabled: false,
+      channels: ['EXTERNAL_WEB'],
+    });
     expect(byProvider.get('TELEGRAM_STARS')).toMatchObject({
       enabled: false,
       needsCorrection: true,
@@ -384,15 +389,18 @@ describe('virtual services payment admin', () => {
          FROM payments WHERE id = $2`,
       [second, a.digital],
     );
-    const [later, earlier] = [a.digital, second].sort().reverse();
+    // Newest first by the time it was recorded.
+    const [later, earlier] = [second, a.digital];
     const initial = await get(`${DIGITAL_PAYMENT_ROUTES.payments}?limit=1`);
     expect(initial.statusCode).toBe(200);
     const money = digitalPaymentPageSchema.parse(initial.json());
     expect(money.items).toMatchObject([
       { id: later, orderId: a.order, amount: { amountMinor: '100', currency: 'IRT' } },
     ]);
-    expect(money.nextCursor).toBe(later);
-    const next = await get(`${DIGITAL_PAYMENT_ROUTES.payments}?limit=1&cursor=${later}`);
+    expect(money.nextCursor).toContain(later);
+    const next = await get(
+      `${DIGITAL_PAYMENT_ROUTES.payments}?limit=1&cursor=${encodeURIComponent(money.nextCursor ?? '')}`,
+    );
     expect(digitalPaymentPageSchema.parse(next.json())).toMatchObject({
       items: [{ id: earlier, orderId: a.order }],
       nextCursor: null,
@@ -402,8 +410,38 @@ describe('virtual services payment admin', () => {
     expect(output.statusCode).toBe(200);
     const receipts = digitalReceiptPageSchema.parse(output.json());
     expect(receipts.items).toEqual([
-      { id: a.receipt, paymentId: a.digital, kind: 'PHOTO', createdAt: expect.any(String) },
+      {
+        id: a.receipt,
+        paymentId: a.digital,
+        paymentCode: expect.any(String),
+        kind: 'PHOTO',
+        orderId: a.order,
+        orderCode: expect.any(String),
+        productTitle: 'Digital fixture',
+        orderAmount: { amountMinor: '100', currency: 'IRT' },
+        customer: { id: expect.any(String), telegramUserId: '66601', name: null },
+        method: 'MANUAL_TRANSFER',
+        state: 'PENDING',
+        fulfillment: null,
+        createdAt: expect.any(String),
+      },
     ]);
+    // The product, the buyer and the method each find it; another shop's buyer never does.
+    for (const [query, found] of [
+      ['q=fixture', 2],
+      ['q=66601&sort=AMOUNT_DESC', 2],
+      ['method=MANUAL_TRANSFER&state=PENDING&late=false', 2],
+      ['method=TELEGRAM_STARS', 0],
+      ['late=true', 0],
+      ['q=%25', 0],
+    ] as const) {
+      const page = await get(`${DIGITAL_PAYMENT_ROUTES.payments}?${query}`);
+      expect(digitalPaymentPageSchema.parse(page.json()).items, query).toHaveLength(found);
+    }
+    const file = await get(`${DIGITAL_PAYMENT_ROUTES.paymentsExport}?q=fixture`);
+    expect(file.statusCode).toBe(200);
+    expect(file.body).toContain('Digital fixture');
+    expect(file.body).not.toContain(b.digital);
     expect(output.body).not.toContain('private-file-handle');
     expect(output.body).not.toContain('private-caption');
     expect(output.body).not.toContain(b.receipt);

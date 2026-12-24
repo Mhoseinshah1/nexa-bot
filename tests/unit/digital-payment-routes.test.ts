@@ -32,24 +32,40 @@ describe('digital payment routes', () => {
     accountAgeDays: 3,
   };
 
+  /** A method whose account is complete. */
+  const ready = { missing: [], secrets: [], callbackUrl: null, lastCheck: null };
+  const stored = (settings: DigitalRouteSettings) => ({ settings, config: {} });
+
   it.each(DIGITAL_PAYMENT_METHODS)(
-    '%s is on only when the owner enabled it and its checkout exists',
+    '%s is on only when the owner enabled it and its own account is complete',
     (method) => {
-      const built = method === 'TELEGRAM_STARS';
-      expect(digitalRouteStatus(method, enabled)).toMatchObject({
-        channels: built ? ['TELEGRAM_BOT', 'TELEGRAM_MINIAPP'] : [],
-        enabled: built,
+      const stars = method === 'TELEGRAM_STARS';
+      const channels = stars ? ['TELEGRAM_BOT', 'TELEGRAM_MINIAPP'] : ['EXTERNAL_WEB'];
+      expect(digitalRouteStatus(method, stored(enabled), ready)).toMatchObject({
+        channels,
+        enabled: true,
         needsCorrection: false,
-        latePaymentPolicy: built ? 'NATIVE_REFUND' : 'REVIEW',
+        latePaymentPolicy: stars ? 'NATIVE_REFUND' : 'REVIEW',
       });
-      expect(digitalRouteStatus(method, { ...enabled, enabled: false }).enabled).toBe(false);
-      expect(digitalRouteStatus(method, null)).toMatchObject({ enabled: false, settings: null });
+      expect(
+        digitalRouteStatus(method, stored({ ...enabled, enabled: false }), ready).enabled,
+      ).toBe(false);
+      expect(digitalRouteStatus(method, null, ready)).toMatchObject({
+        enabled: false,
+        settings: null,
+      });
+      expect(
+        digitalRouteStatus(method, stored(enabled), { ...ready, missing: ['API_KEY'] }).enabled,
+      ).toBe(false);
       for (const channel of SALES_CHANNELS) {
-        const works = built && channel !== 'EXTERNAL_WEB';
+        const permitted = channels.includes(channel);
         expect(digitalRouteBlockers(method, enabled, channel, facts)).toEqual(
-          works ? [] : ['NOT_SUPPORTED'],
+          permitted ? [] : ['NOT_SUPPORTED'],
         );
         expect(digitalRouteBlockers(method, null, channel, facts)).toContain('DOMAIN_DISABLED');
+        expect(
+          digitalRouteBlockers(method, enabled, channel, facts, { setupComplete: false }),
+        ).toContain('SETUP_INCOMPLETE');
       }
     },
   );
@@ -58,7 +74,7 @@ describe('digital payment routes', () => {
     'never calls Stars enabled with a setting its checkout cannot honour: %o',
     (unsupported) => {
       const settings = { ...enabled, ...unsupported };
-      expect(digitalRouteStatus('TELEGRAM_STARS', settings)).toMatchObject({
+      expect(digitalRouteStatus('TELEGRAM_STARS', stored(settings), ready)).toMatchObject({
         enabled: false,
         needsCorrection: true,
       });

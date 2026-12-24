@@ -57,6 +57,14 @@ const BEFORE: readonly [
   // Phase 6B PR-3: «خروجی داده», a hosted bot's owner taking a plain copy of their data.
   ['data-export', '/data-export', 'web.nav_data_export', 'download', 'data.export', false],
   [
+    'digital-deliveries',
+    '/virtual-services/deliveries',
+    'web.digital_deliveries',
+    'check',
+    ['digital.fulfillment.manage', 'digital.reconcile'],
+    false,
+  ],
+  [
     'digital-inventory',
     '/virtual-services/inventory',
     'web.nav_digital_inventory',
@@ -109,6 +117,14 @@ const BEFORE: readonly [
     'web.digital_payments',
     'payments',
     'digital.payments.view',
+    false,
+  ],
+  [
+    'digital-refund-requests',
+    '/virtual-services/refund-requests',
+    'web.digital_refund_requests',
+    'undo',
+    'digital.refunds.manage',
     false,
   ],
   ['discounts', '/discounts', 'web.nav_discounts', 'discounts', 'catalog.view', false],
@@ -334,6 +350,8 @@ const GROUPS: readonly [string, readonly string[]][] = [
       'virtual-services-forms',
       'digital-inventory',
       'digital-orders',
+      'digital-deliveries',
+      'digital-refund-requests',
       'digital-payment-settings',
       'digital-payments',
       'digital-payment-receipts',

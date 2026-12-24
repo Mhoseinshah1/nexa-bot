@@ -233,6 +233,7 @@ const gate = (service: MiniAppSessionService, record: CustomerRecord) =>
       sessionId: 's',
       customer: record,
       telegramUserId: '42',
+      outsideTelegram: false,
     },
     'c' as CorrelationId,
   );

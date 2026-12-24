@@ -17,6 +17,7 @@ const PROTECTED: readonly { readonly call: string; readonly file: string }[] = [
   { call: 'paymentGateways.setWebhookSecret(', file: 'payment-gateways.controller.ts' },
   { call: 'paymentGateways.setVerifyKey(', file: 'payment-gateways.controller.ts' },
   { call: 'paymentGateways.setEndpoint(', file: 'payment-gateways.controller.ts' },
+  { call: 'panelDeletion.execute(', file: 'panels.controller.ts' },
   { call: 'bulkOperations.create(', file: 'bulk-operations.controller.ts' },
   { call: 'bulkOperations.retry(', file: 'bulk-operations.controller.ts' },
   { call: 'adminManagement.create(', file: 'admins.controller.ts' },

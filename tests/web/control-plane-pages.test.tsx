@@ -978,6 +978,32 @@ describe('the notifications page', () => {
     expect(await screen.findByText('event.panel.unreachable')).toBeInTheDocument();
   });
 
+  it('asks the server for one status and shows its totals, never a count of the page', async () => {
+    const totals = { PENDING: 0, SENT: 1204, FAILED: 7 };
+    const api = stubApi([
+      {
+        url: '/notifications',
+        body: { notifications: [notification()], nextCursor: null, totals },
+      },
+      {
+        url: '/notifications?limit=20&status=FAILED',
+        body: { notifications: [], nextCursor: null, totals },
+      },
+    ]);
+    renderPage(<NotificationsPage mayTest={false} denied={false} />);
+    await screen.findByText('event.panel.unreachable');
+    const group = within(screen.getByRole('group', { name: t('web.notification_page_filter') }));
+    expect(group.getAllByRole('button').map((one) => one.textContent)).toEqual([
+      `${t('web.word_all')} 1,211`,
+      `${t('web.word_sent')} 1,204`,
+      `${t('web.word_failed')} 7`,
+      `${t('web.word_waiting')} 0`,
+    ]);
+    fireEvent.click(group.getByRole('button', { name: new RegExp(t('web.word_failed')) }));
+    await waitFor(() => expect(api.calls.at(-1)?.url).toContain('status=FAILED'));
+    expect(group.getByText('1,204')).toBeInTheDocument();
+  });
+
   /**
    * Selecting a notification does something visible immediately.
    *

@@ -249,6 +249,13 @@ describe('digital administration order reads', () => {
       ),
     ).toEqual([paid]);
     expect(await ids('fulfillment=UNRECORDED')).toEqual([pending]);
+    // The totals follow every filter but the delivery state itself, and are never a page's.
+    const totals = async (query: string) =>
+      digitalAdminOrderPageSchema.parse((await get(`${route}?${query}`)).json()).totals;
+    const all = await totals('limit=1');
+    expect(all).toMatchObject({ REFUND_REQUESTED: 1, UNRECORDED: 1, DELIVERED: 0 });
+    expect(await totals('fulfillment=UNRECORDED')).toEqual(all);
+    expect(await totals('state=PAID')).toMatchObject({ REFUND_REQUESTED: 1, UNRECORDED: 0 });
     expect(await ids('product=%25')).toEqual([]);
     expect(await ids('through=2026-12-19')).toEqual([]);
     expect((await get(`${route}?tenantId=${SEED_IDS.tenantB}`)).statusCode).toBe(400);

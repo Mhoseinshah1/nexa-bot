@@ -529,6 +529,7 @@ describe('the /start captcha (R10 D5 a)', () => {
       sessionId: 'session',
       customer: record,
       telegramUserId: String(customer),
+      outsideTelegram: false,
     };
     const correlationId = 'captcha-miniapp' as CorrelationId;
     const sessions = api.container.miniApp.sessions;

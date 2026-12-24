@@ -303,8 +303,14 @@ export const SYSTEM_PATH_ALLOWLIST: readonly string[] = [
   'reason: digital order: persist confirmed terms',
   'reason: digital order: inventory custody',
   'reason: digital fulfillment: record the paid order outcome',
-  'reason: digital staging: lock the tenant manual step',
-  'reason: digital staging: write the authorized manual step and evidence',
+  'reason: digital fulfillment: hand over the waiting codes',
+  // The hand-made part: the operator's permission, the claim and the tenant are checked before
+  // each, and every statement names the tenant with the step or the order it changes.
+  'reason: digital delivery: lock the tenant manual step',
+  'reason: digital delivery: write the authorized manual step and evidence',
+  'reason: digital delivery: the order follows its manual part',
+  // A refund that was authorized puts its own order in the refund state, and nothing else.
+  'reason: digital refund: the order is owed its money',
   'reason: tenant archive: global key collisions before restore',
   // Phase 6B, replace (ADR-0039 § 4, § 10): restoring a hosted archive over the SAME hosted
   // bot. Installation work on a hosted tenant's rows: the dry run reads the bot it writes over

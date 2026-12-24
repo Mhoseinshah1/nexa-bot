@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  APPROVED_SCROLLS,
+  approvedScroll,
   CLICKABLES,
   JUMP_TOLERANCE_PX,
   NO_SCROLL_VIEWS,
@@ -39,8 +41,35 @@ describe('a click that scrolls the page', () => {
     expect(isJump(at(0), { ...at(640), contentMax: 640 })).toBe(true);
   });
 
+  it('is not a jump when the page grew above the pressed button and it stayed in place', () => {
+    const before = { ...at(1755), contentMax: 2228, anchor: 400 };
+    expect(isJump(before, { ...at(1846), contentMax: 2319, anchor: 400 })).toBe(false);
+    // The button moved on the screen, or is gone, or the page did not change height: a jump.
+    expect(isJump(before, { ...at(1846), contentMax: 2319, anchor: 309 })).toBe(true);
+    expect(isJump(before, { ...at(1846), contentMax: 2319, anchor: null })).toBe(true);
+    expect(isJump(before, { ...at(1846), contentMax: 2228, anchor: 400 })).toBe(true);
+  });
+
   it('is not a jump when the click navigated: the next route starts at its own top', () => {
     expect(isJump(at(0, 0, '/users/x'), at(500, 0, '/services/y'))).toBe(false);
+  });
+});
+
+/** The owner's exception, exactly as wide as it was given (docs/web-redesign/glass-admin-v5.md). */
+describe('the approved scrolling', () => {
+  it('is these three buttons on these two pages, and no other', () => {
+    expect(APPROVED_SCROLLS).toEqual([
+      { route: '/', button: 'نمودارها' },
+      { route: '/', button: 'وضعیت سامانه' },
+      { route: '/discounts', button: 'پیش‌نمایش قیمت' },
+    ]);
+  });
+
+  it('excuses neither the same words elsewhere nor another button beside them', () => {
+    expect(approvedScroll('/', 'نمودارها')).toBeDefined();
+    expect(approvedScroll('/reports', 'نمودارها')).toBeUndefined();
+    expect(approvedScroll('/', 'گزارش مالی')).toBeUndefined();
+    expect(approvedScroll('/discounts', 'کمپین › پیش‌نمایش قیمت')).toBeUndefined();
   });
 });
 

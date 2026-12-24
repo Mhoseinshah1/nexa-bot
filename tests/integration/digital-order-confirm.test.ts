@@ -197,6 +197,7 @@ describe('digital order confirmation on isolated RLS-bound PostgreSQL', () => {
       enabled: async () => enabled,
       starsEligible: async () => starsEligible,
       reservationPolicy: async () => ({ minutes: 15, marginMs: 30_000 }),
+      webPaymentMinutes: async () => 60,
       reserve: (scope, hold, tx) => stock.reserve(scope, hold, tx),
       openAttempt: async (scope, order, { tx }) => {
         const id = container.ids.uuid();

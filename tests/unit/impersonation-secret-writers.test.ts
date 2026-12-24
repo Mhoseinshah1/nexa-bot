@@ -56,6 +56,14 @@ const WRITERS: Readonly<Record<ActiveSecretPurpose, string>> = {
     'modules/commerce/digital-inventory/application/digital-inventory.service.ts',
   'digital_order.input':
     'modules/commerce/digital-orders/application/digital-order-confirm.service.ts',
+  'digital_order.delivery':
+    'modules/commerce/digital-fulfillment/application/manual-fulfillment.service.ts',
+  'digital_gateway.api_key': 'modules/commerce/payments/application/digital-payments.service.ts',
+  'digital_gateway.webhook_secret':
+    'modules/commerce/payments/application/digital-payments.service.ts',
+  'digital_gateway.previous_webhook_secret':
+    'modules/commerce/payments/application/digital-payments.service.ts',
+  'digital_gateway.verify_key': 'modules/commerce/payments/application/digital-payments.service.ts',
   'gift_card.batch_export': 'modules/commerce/gift-cards/application/gift-card-admin.service.ts',
   'hosting.totp_secret': 'modules/platform/hosting/application/hosting-section.service.ts',
   'hosting.archive_password': 'modules/platform/hosting/application/hosted-backup.service.ts',
@@ -97,13 +105,15 @@ const ENCRYPT_SITES: Readonly<Record<string, string>> = {
   'modules/control/support-ai/infrastructure/drizzle-support-ai.repository.ts':
     'reached from support-ai-config.service.ts setCredential (refuses)',
   'modules/commerce/payments/infrastructure/drizzle-gateway-credentials.ts':
-    'reached from payment-gateway.service.ts setCredential / setWebhookSecret / setVerifyKey (refuse)',
+    'reached from payment-gateway.service.ts setCredential / setWebhookSecret / setVerifyKey, and from digital-payments.service.ts setSecret for the digital accounts (all refuse)',
   'modules/commerce/payments/infrastructure/refund-card-sealer.ts':
     'reached from gateway-receipt-capture.service.ts requestRefund (refuses)',
   'modules/commerce/digital-inventory/application/digital-inventory.service.ts':
     'writer: digital_inventory.code',
   'modules/commerce/digital-orders/application/digital-order-confirm.service.ts':
     'writer: digital_order.input',
+  'modules/commerce/digital-fulfillment/application/manual-fulfillment.service.ts':
+    'writer: digital_order.delivery',
   'modules/commerce/gift-cards/infrastructure/secret-cipher-gift-card-sealer.ts':
     'reached from gift-card-admin.service.ts create (refuses)',
   'modules/platform/opslog/application/unreadable-secret-reporter.ts':

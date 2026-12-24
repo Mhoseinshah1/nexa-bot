@@ -109,7 +109,7 @@ describe('the end of an unpaid digital Stars order', () => {
     await at(due, () => Promise.all([sweep(checkout), sweep(checkout)]));
     await at(due + 5 * 24 * 60 * MINUTE, () => sweep(checkout));
     expect(await checkout.state()).toMatchObject({ order: 'AWAITING_PAYMENT', payment: 'UNKNOWN' });
-    expect(await audits(checkout, 'payment.lose_track', checkout.confirmed.paymentId)).toBe(1);
+    expect(await audits(checkout, 'payment.lose_track', checkout.confirmed.paymentId!)).toBe(1);
     expect(await conditions(checkout, key)).toMatchObject([{ resolved: false }]);
     // A second approval would let Telegram charge twice for one order.
     expect(await checkout.preCheckout()).toBe(false);
@@ -183,7 +183,7 @@ describe('the end of an unpaid digital Stars order', () => {
     expect(
       await container.gatewayPayments.settleRecorded(
         owner.scope,
-        asId<'PaymentId'>(checkout.confirmed.paymentId),
+        asId<'PaymentId'>(checkout.confirmed.paymentId!),
       ),
     ).toBe('LATE');
     expect(

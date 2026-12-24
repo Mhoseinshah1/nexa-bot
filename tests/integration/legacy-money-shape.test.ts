@@ -379,12 +379,18 @@ describe('the real package money shape through the .nxpkg import (integration)',
     await assertMoneyExact();
     expect(await rig.count('legacy_import_runs', "mode = 'APPLY' AND status = 'RUNNING'")).toBe(1);
 
-    // Restore the protective backup (into this test database: see the header).
+    /*
+     * Restore the protective backup (into this test database: see the header), with the
+     * product's own rule: the first error is the restore's failure. Not in ONE transaction,
+     * which the product never does either: dropping and re-creating the whole schema in one
+     * holds a lock on every object until the end — 15,150 measured, 42 without it — and a
+     * server's lock table is sized for about 6,400 by default (64 × 100 connections).
+     */
     await run('pg_restore', [
       '--clean',
       '--if-exists',
       '--no-owner',
-      '--single-transaction',
+      '--exit-on-error',
       '--dbname',
       url,
       dump,

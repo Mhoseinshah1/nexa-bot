@@ -280,6 +280,7 @@ describe('a Telegram turn, decided before any I/O', () => {
       'bot.menu.tickets',
       'bot.menu.reseller_request',
       'bot.menu.lucky_wheel',
+      'bot.menu.digital_shop',
     ]);
     // The referral button names its flag; the trial button (F5) waits for a panel offering
     // a trial and names no flag; every other button is always drawn.
@@ -291,6 +292,7 @@ describe('a Telegram turn, decided before any I/O', () => {
     ).toEqual([
       ['referral', 'referrals'],
       ['reseller_request', 'reseller_requests'],
+      ['digital_shop', 'virtual_services'],
     ]);
     expect(
       MAIN_MENU_BUTTONS.filter((button) => button.needsTrialOffer).map((button) => button.id),
@@ -1383,6 +1385,62 @@ describe('profile metadata, normalised before it is ever stored', () => {
        * removing one is a contract change of its own — and nothing here sends them.
        */
       'bot.service.tutorial_button',
+      /*
+       * The digital shop. Reviewed against this case's rule: it promises an invoice in this chat
+       * (the Stars lane sends one for every open attempt), the Mini App for a form and for what was
+       * bought (both buttons open it), and a message when an order is ready (the order lane's own).
+       */
+      'bot.shop.add_button',
+      'bot.shop.buy_button',
+      'bot.shop.by_hand',
+      'bot.shop.cancel_ask',
+      'bot.shop.cancel_button',
+      'bot.shop.cancel_confirm_button',
+      'bot.shop.category',
+      'bot.shop.changed',
+      'bot.shop.closed',
+      'bot.shop.detail_duration',
+      'bot.shop.detail_region',
+      'bot.shop.detail_value',
+      'bot.shop.detail_warranty',
+      'bot.shop.empty',
+      'bot.shop.fewer_button',
+      'bot.shop.fill_form_button',
+      'bot.shop.home',
+      'bot.shop.home_button',
+      'bot.shop.instant',
+      'bot.shop.item_button',
+      'bot.shop.missing',
+      'bot.shop.more_button',
+      'bot.shop.no_orders',
+      'bot.shop.note_pay',
+      'bot.shop.note_receive',
+      'bot.shop.note_refund_asked',
+      'bot.shop.note_refund_declined',
+      'bot.shop.note_wait',
+      'bot.shop.note_web',
+      'bot.shop.order',
+      'bot.shop.order_button',
+      'bot.shop.orders',
+      'bot.shop.orders_button',
+      'bot.shop.out_of_stock',
+      'bot.shop.price_stars',
+      'bot.shop.product',
+      'bot.shop.receive_button',
+      'bot.shop.refresh_button',
+      'bot.shop.refund_ask',
+      'bot.shop.refund_button',
+      'bot.shop.sold_out_button',
+      'bot.shop.state_awaiting',
+      'bot.shop.state_cancelled',
+      'bot.shop.state_delivered',
+      'bot.shop.state_expired',
+      'bot.shop.state_paid',
+      'bot.shop.state_partial',
+      'bot.shop.state_preparing',
+      'bot.shop.state_refunded',
+      'bot.shop.state_refunding',
+      'bot.shop.variant',
       'bot.start.welcome',
       'bot.start.welcome_back',
       'bot.support.contact',

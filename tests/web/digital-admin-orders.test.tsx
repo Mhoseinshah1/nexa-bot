@@ -13,6 +13,13 @@ const ORDER = {
   createdAt: '2026-12-20T12:00:00.123456Z',
   settledAt: '2026-12-20T13:00:00.000Z',
 };
+const TOTALS = {
+  AWAITING_DELIVERY: 4,
+  PARTIALLY_DELIVERED: 1,
+  DELIVERED: 250,
+  REFUND_REQUESTED: 1,
+  UNRECORDED: 0,
+};
 const PATH = '/virtual-services/orders';
 const URL = `${API_PREFIX}/virtual-services/orders`;
 
@@ -28,7 +35,10 @@ afterEach(() => vi.unstubAllGlobals());
 describe('virtual services overview', () => {
   it('shows permitted cards and links recent scoped orders without exposing internal IDs', async () => {
     const api = stubApi([
-      { url: URL, body: { businessDomain: 'DIGITAL', items: [ORDER], nextCursor: null } },
+      {
+        url: URL,
+        body: { businessDomain: 'DIGITAL', items: [ORDER], nextCursor: null, totals: TOTALS },
+      },
     ]);
     renderRoute('/virtual-services/overview');
     const cards = within(
@@ -74,10 +84,18 @@ describe('digital admin orders', () => {
       fulfillment: null,
     };
     const api = stubApi([
-      { url: URL, body: { businessDomain: 'DIGITAL', items: [ORDER], nextCursor: 'next-page' } },
+      {
+        url: URL,
+        body: {
+          businessDomain: 'DIGITAL',
+          items: [ORDER],
+          nextCursor: 'next-page',
+          totals: TOTALS,
+        },
+      },
       {
         url: `${URL}?cursor=next-page`,
-        body: { businessDomain: 'DIGITAL', items: [later], nextCursor: null },
+        body: { businessDomain: 'DIGITAL', items: [later], nextCursor: null, totals: TOTALS },
       },
     ]);
     renderRoute(PATH);
@@ -101,7 +119,7 @@ describe('digital admin orders', () => {
   });
 
   it('applies scoped filters on the first page, clears them, and hides the customer field without permission', async () => {
-    const page = { businessDomain: 'DIGITAL', items: [ORDER], nextCursor: null };
+    const page = { businessDomain: 'DIGITAL', items: [ORDER], nextCursor: null, totals: TOTALS };
     const api = stubApi([
       { url: `${URL}?state=PAID&product=Frozen`, body: { ...page, items: [] } },
       { url: URL, body: page },
@@ -119,6 +137,29 @@ describe('digital admin orders', () => {
     expect(screen.getByLabelText(t('web.status'))).toHaveValue('');
     expect(await screen.findByRole('link', { name: ORDER.code })).toBeInTheDocument();
     expect(api.calls.some(({ url }) => url === `${URL}?state=PAID&product=Frozen`)).toBe(true);
+  });
+
+  it('switches the delivery state with the server’s totals, keeping the other filters', async () => {
+    const page = { businessDomain: 'DIGITAL', items: [ORDER], nextCursor: null, totals: TOTALS };
+    const api = stubApi([{ url: URL, body: page }]);
+    renderRoute(PATH);
+    await screen.findByRole('link', { name: ORDER.code });
+    const group = within(screen.getByRole('group', { name: t('web.digital_order_fulfillment') }));
+    // Not the one row of the page: every order the other filters hold.
+    expect(group.getByRole('button', { name: new RegExp(`^${t('web.all')}`) })).toHaveTextContent(
+      '256',
+    );
+    const delivered = group.getByRole('button', {
+      name: new RegExp(`^${t('web.digital_order_delivered')}`),
+    });
+    expect(delivered).toHaveTextContent('250');
+    fireEvent.change(screen.getByLabelText(t('web.status')), { target: { value: 'PAID' } });
+    fireEvent.click(screen.getByRole('button', { name: t('web.filters_show_result') }));
+    fireEvent.click(delivered);
+    await vi.waitFor(() =>
+      expect(api.calls.at(-1)?.url).toBe(`${URL}?state=PAID&fulfillment=DELIVERED`),
+    );
+    expect(delivered).toHaveAttribute('aria-pressed', 'true');
   });
 
   it('renders the actual frozen line and leaves settlement and fulfillment actions absent', async () => {
