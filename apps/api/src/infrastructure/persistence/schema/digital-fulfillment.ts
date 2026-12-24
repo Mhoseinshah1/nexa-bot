@@ -1,21 +1,25 @@
+import { DIGITAL_FULFILLMENT_STATES, DIGITAL_REFUND_REQUEST_STATES } from '@nexa/contracts';
 import { sql } from 'drizzle-orm';
 import {
   check,
   foreignKey,
+  index,
   pgPolicy,
   pgTable,
   primaryKey,
   text,
   unique,
+  uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
 import { TENANT_POLICY, TENANT_POLICY_PREDICATE } from '../row-level-security.js';
 import { enumCheck, timestamptz } from './_shared.js';
 import { dpOrderLines } from './digital-products.js';
+import { admins } from './identity.js';
 import { orders } from './orders.js';
 import { payments } from './payments.js';
 
-const states = ['DELIVERED', 'REFUND_REQUESTED'] as const;
+const states = DIGITAL_FULFILLMENT_STATES;
 const system = sql`(SELECT nexa_rls_system_path())`;
 
 /** Settlement result and the durable queue of paid digital orders requiring PR 8 handling. */
@@ -78,6 +82,56 @@ export const dpOrderFulfillments = pgTable(
       as: 'restrictive',
       for: 'delete',
       using: system,
+    }),
+  ],
+).enableRLS();
+
+/**
+ * A customer asking for their money back on a paid digital order. It moves no money: accepting it
+ * starts the refund its payment method has, and declining it says why.
+ */
+export const dpRefundRequests = pgTable(
+  'dp_refund_requests',
+  {
+    tenantId: uuid('tenant_id').notNull(),
+    id: uuid('id').notNull(),
+    orderId: uuid('order_id').notNull(),
+    customerId: uuid('customer_id').notNull(),
+    reason: text('reason').notNull(),
+    state: text('state', { enum: DIGITAL_REFUND_REQUEST_STATES }).notNull().default('REQUESTED'),
+    decidedByAdminId: uuid('decided_by_admin_id'),
+    decidedAt: timestamptz('decided_at'),
+    /** Shown to the customer when the request is declined. */
+    decisionNote: text('decision_note'),
+    createdAt: timestamptz('created_at').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.tenantId, table.id] }),
+    foreignKey({
+      name: 'dp_refund_requests_order_fk',
+      columns: [table.tenantId, table.orderId, table.customerId],
+      foreignColumns: [orders.tenantId, orders.id, orders.customerId],
+    }),
+    foreignKey({
+      name: 'dp_refund_requests_admin_fk',
+      columns: [table.tenantId, table.decidedByAdminId],
+      foreignColumns: [admins.tenantId, admins.id],
+    }),
+    uniqueIndex('dp_refund_requests_one_open')
+      .on(table.tenantId, table.orderId)
+      .where(sql`state = 'REQUESTED'`),
+    index('dp_refund_requests_order_idx').on(table.tenantId, table.orderId, table.createdAt),
+    check('dp_refund_requests_state_check', enumCheck('state', DIGITAL_REFUND_REQUEST_STATES)),
+    check(
+      'dp_refund_requests_shape_check',
+      sql`char_length(btrim(reason)) BETWEEN 3 AND 500
+          AND (state = 'REQUESTED') = (decided_at IS NULL)
+          AND (decided_at IS NULL) = (decided_by_admin_id IS NULL)
+          AND (decision_note IS NULL OR (decided_at IS NOT NULL AND char_length(btrim(decision_note)) BETWEEN 1 AND 500))`,
+    ),
+    pgPolicy(TENANT_POLICY, {
+      using: sql.raw(TENANT_POLICY_PREDICATE),
+      withCheck: sql.raw(TENANT_POLICY_PREDICATE),
     }),
   ],
 ).enableRLS();

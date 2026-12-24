@@ -43,6 +43,8 @@ const constraints = [
   ['lucky_wheel_awards', 'lucky_wheel_awards_status_check'],
   ['lucky_wheel_test_awards', 'lucky_wheel_test_awards_status_check'],
   ['gateway_invoices', 'gateway_invoices_card_check'],
+  ['gateway_invoices', 'gateway_invoices_digital_account_fk'],
+  ['gateway_invoices', 'gateway_invoices_payment_lane_check'],
   ['customer_notifications', 'customer_notifications_kind_check'],
   ['refund_provider_attempts', 'refund_provider_attempts_inquiries_check'],
   ['refund_provider_attempts', 'refund_provider_attempts_evidence_check'],

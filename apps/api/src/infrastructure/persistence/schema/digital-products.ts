@@ -112,6 +112,8 @@ export const dpProducts = pgTable(
     categoryId: uuid('category_id').notNull(),
     titleFa: text('title_fa').notNull(),
     titleEn: text('title_en'),
+    /** Shown to the customer above the variants. */
+    descriptionFa: text('description_fa'),
     mediaFileIds: text('media_file_ids')
       .array()
       .notNull()
@@ -127,6 +129,10 @@ export const dpProducts = pgTable(
       foreignColumns: [dpCategories.tenantId, dpCategories.id],
     }),
     index('dp_products_browse_idx').on(table.tenantId, table.categoryId, table.sortOrder, table.id),
+    check(
+      'dp_products_description_check',
+      sql`description_fa IS NULL OR char_length(description_fa) BETWEEN 1 AND 2000`,
+    ),
     check(
       'dp_products_media_check',
       sql`cardinality(media_file_ids) <= 10 AND array_position(media_file_ids, NULL) IS NULL`,

@@ -3137,6 +3137,48 @@
       "when": 1798021806442,
       "tag": "0447_lucky_wheel_forfeit",
       "breakpoints": true
+    },
+    {
+      "idx": 448,
+      "version": "7",
+      "when": 1798089196944,
+      "tag": "0448_digital_gateway_accounts",
+      "breakpoints": true
+    },
+    {
+      "idx": 449,
+      "version": "7",
+      "when": 1798089767836,
+      "tag": "0449_digital_delivery",
+      "breakpoints": true
+    },
+    {
+      "idx": 450,
+      "version": "7",
+      "when": 1798091356171,
+      "tag": "0450_digital_tonpays_v2_callbacks",
+      "breakpoints": true
+    },
+    {
+      "idx": 451,
+      "version": "7",
+      "when": 1798092771454,
+      "tag": "0451_miniapp_web_sessions",
+      "breakpoints": true
+    },
+    {
+      "idx": 452,
+      "version": "7",
+      "when": 1798095269923,
+      "tag": "0452_digital_product_description",
+      "breakpoints": true
+    },
+    {
+      "idx": 453,
+      "version": "7",
+      "when": 1798096094683,
+      "tag": "0453_panel_deletion",
+      "breakpoints": true
     }
   ]
 }

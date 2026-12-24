@@ -1,0 +1,1 @@
+ALTER TABLE "miniapp_sessions" ADD COLUMN "outside_telegram" boolean DEFAULT false NOT NULL;

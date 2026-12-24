@@ -27,10 +27,10 @@ import { admins } from './identity.js';
 const tenantPredicate = sql.raw(TENANT_POLICY_PREDICATE);
 const system = sql`(SELECT nexa_rls_system_path())`;
 
-const stagingPolicy = () =>
+const tenantPolicy = () =>
   pgPolicy(TENANT_POLICY, { using: tenantPredicate, withCheck: tenantPredicate });
 
-/** Confined staging work. Production settlement does not create these rows. */
+/** The hand-made part of one paid order line. Settlement creates it; an operator delivers it. */
 export const dpManualSteps = pgTable(
   'dp_manual_steps',
   {
@@ -43,7 +43,7 @@ export const dpManualSteps = pgTable(
       .notNull()
       .default('DIGITAL'),
     state: text('state', { enum: DIGITAL_MANUAL_FULFILLMENT_STATES }).notNull().default('QUEUED'),
-    // Supplied by the isolated fixture; no production fulfillment duration is defaulted.
+    // `dp_manual_delivery_hours` after payment. An operator may move it later, never earlier.
     deadline: timestamptz('deadline').notNull(),
     leaseVersion: integer('lease_version').notNull().default(0),
     createdAt: timestamptz('created_at').notNull(),
@@ -75,8 +75,7 @@ export const dpManualSteps = pgTable(
       'dp_manual_steps_window_check',
       sql`lease_version >= 0 AND deadline > created_at AND updated_at >= created_at`,
     ),
-    stagingPolicy(),
-    // Stage cases originate in synthetic database setup, not an operator command.
+    tenantPolicy(),
     pgPolicy('nexa_dp_manual_step_insert', { as: 'restrictive', for: 'insert', withCheck: system }),
     pgPolicy('nexa_dp_manual_step_update', {
       as: 'restrictive',
@@ -125,7 +124,7 @@ export const dpManualClaims = pgTable(
       OR (state = 'LAPSED' AND closed_at IS NOT NULL AND closed_at >= expires_at AND release_reason IS NULL)
       OR (state = 'CONCLUDED' AND closed_at IS NOT NULL AND closed_at >= created_at AND release_reason IS NULL))`,
     ),
-    stagingPolicy(),
+    tenantPolicy(),
     pgPolicy('nexa_dp_manual_claim_insert', {
       as: 'restrictive',
       for: 'insert',
@@ -173,7 +172,7 @@ export const dpExecutionIntents = pgTable(
       sql`(state IN ('COMMITTED', 'UNCERTAIN') AND resolved_at IS NULL AND reviewer_id IS NULL AND decision_reason IS NULL)
     OR (state IN ('EXECUTED', 'NOT_EXECUTED') AND resolved_at IS NOT NULL AND resolved_at >= created_at AND reviewer_id IS NOT NULL AND decision_reason IS NOT NULL AND char_length(btrim(decision_reason)) BETWEEN 1 AND 300)`,
     ),
-    stagingPolicy(),
+    tenantPolicy(),
     pgPolicy('nexa_dp_execution_intent_insert', {
       as: 'restrictive',
       for: 'insert',
@@ -190,5 +189,49 @@ export const dpExecutionIntents = pgTable(
       for: 'delete',
       using: system,
     }),
+  ],
+).enableRLS();
+
+/** What the customer received by hand. The text is encrypted; the note is for operators only. */
+export const dpManualDeliveries = pgTable(
+  'dp_manual_deliveries',
+  {
+    tenantId: uuid('tenant_id').notNull(),
+    stepId: uuid('step_id').notNull(),
+    bodyCiphertext: text('body_ciphertext').notNull(),
+    bodyKeyId: text('body_key_id').notNull(),
+    note: text('note'),
+    deliveredByAdminId: uuid('delivered_by_admin_id').notNull(),
+    deliveredAt: timestamptz('delivered_at').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.tenantId, table.stepId] }),
+    foreignKey({
+      name: 'dp_manual_deliveries_step_fk',
+      columns: [table.tenantId, table.stepId],
+      foreignColumns: [dpManualSteps.tenantId, dpManualSteps.id],
+    }),
+    foreignKey({
+      name: 'dp_manual_deliveries_admin_fk',
+      columns: [table.tenantId, table.deliveredByAdminId],
+      foreignColumns: [admins.tenantId, admins.id],
+    }),
+    check(
+      'dp_manual_deliveries_note_check',
+      sql`note IS NULL OR char_length(btrim(note)) BETWEEN 1 AND 500`,
+    ),
+    tenantPolicy(),
+    pgPolicy('nexa_dp_manual_delivery_insert', {
+      as: 'restrictive',
+      for: 'insert',
+      withCheck: system,
+    }),
+    pgPolicy('nexa_dp_manual_delivery_update', {
+      as: 'restrictive',
+      for: 'update',
+      using: system,
+      withCheck: system,
+    }),
+    pgPolicy('nexa_dp_manual_delivery_delete', { as: 'restrictive', for: 'delete', using: system }),
   ],
 ).enableRLS();

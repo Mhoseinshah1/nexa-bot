@@ -49,6 +49,7 @@ import {
 import { enumCheck, nullableEnumCheck, timestamptz } from './_shared.js';
 import { botInstances, tenants } from './tenancy.js';
 import { customers } from './customers.js';
+import { digitalGatewayCredentials } from './digital-gateways.js';
 import { payments } from './payments.js';
 import { paymentGatewayCredentials } from './gateways.js';
 
@@ -122,6 +123,16 @@ export const gatewayInvoices = pgTable(
     requestAmount: bigint('request_amount', { mode: 'bigint' }),
     finalAmount: bigint('final_amount', { mode: 'bigint' }),
     tonPaysV2AccountId: uuid('tonpays_v2_account_id'),
+    /**
+     * Which engine instance runs this invoice, and so whose account it was opened with. `DIGITAL`:
+     * the digital shop's own account. Stars invoices are `ORDINARY` in both shops, since the bot's
+     * own webhook records their charge. Written once (`nexa_gateway_invoices_lane_guard`).
+     */
+    paymentLane: text('payment_lane', { enum: ['ORDINARY', 'DIGITAL'] })
+      .notNull()
+      .default('ORDINARY'),
+    /** The TonPays V2 account of a `DIGITAL` invoice. */
+    digitalAccountId: uuid('digital_account_id'),
     tonPaysV2Mode: jsonb('tonpays_v2_mode'),
     tonPaysV2PaidAmount: bigint('tonpays_v2_paid_amount', { mode: 'bigint' }),
     tonPaysV2RemainingAmount: bigint('tonpays_v2_remaining_amount', { mode: 'bigint' }),
@@ -324,9 +335,23 @@ export const gatewayInvoices = pgTable(
       ],
       name: 'gateway_invoices_tonpays_v2_account_fk',
     }),
+    foreignKey({
+      columns: [table.tenantId, table.provider, table.digitalAccountId],
+      foreignColumns: [
+        digitalGatewayCredentials.tenantId,
+        digitalGatewayCredentials.provider,
+        digitalGatewayCredentials.id,
+      ],
+      name: 'gateway_invoices_digital_account_fk',
+    }),
+    check(
+      'gateway_invoices_payment_lane_check',
+      enumCheck('payment_lane', ['ORDINARY', 'DIGITAL']),
+    ),
     check(
       'gateway_invoices_tonpays_v2_scope_check',
-      sql`(provider = 'TONPAYS_V2') = (tonpays_v2_account_id IS NOT NULL)
+      sql`(provider = 'TONPAYS_V2' AND payment_lane = 'ORDINARY') = (tonpays_v2_account_id IS NOT NULL)
+          AND (provider = 'TONPAYS_V2' AND payment_lane = 'DIGITAL') = (digital_account_id IS NOT NULL)
           AND (provider = 'TONPAYS_V2') = (tonpays_v2_mode IS NOT NULL)
           AND (provider <> 'TONPAYS_V2' OR
             (provider_unit = 'IRR' AND conversion_policy = 'SAME_UNIT'
