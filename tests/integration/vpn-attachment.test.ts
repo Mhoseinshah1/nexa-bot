@@ -610,6 +610,41 @@ describe('attaching an existing VPN account', () => {
       expect(await written()).toEqual(nothing);
     });
 
+    it('never tells a shop which other shop holds a name, whichever one it names', async () => {
+      const adminB = await createAdmin(ctx.container, tenantB, {
+        username: 'importer-b',
+        roleKeys: ['owner'],
+      });
+      await seedFinishedImport(db(), tenantB.tenantId as string, adminB.id);
+      await archived({}, tenantB);
+      /** The question as the application's own role asks it, bound to `session`. */
+      const ask = async (session: string | null, named: string) => {
+        const client = await ctx.applicationDatabase.pool.connect();
+        try {
+          await client.query('BEGIN');
+          await client.query(`SELECT set_config('app.current_tenant_id', $1, true)`, [
+            session ?? '',
+          ]);
+          const { rows: answers } = await client.query<{ held: boolean }>(
+            'SELECT public.nexa_legacy_name_held_elsewhere($1, $2::uuid) AS held',
+            ['existing_ali7', named],
+          );
+          return answers[0]?.held;
+        } finally {
+          await client.query('ROLLBACK');
+          client.release();
+        }
+      };
+      const [a, b] = [String(tenantA.tenantId), String(tenantB.tenantId)];
+      expect(await ask(a, a)).toBe(true);
+      // Naming the shop that holds it answers the same as naming any other.
+      expect(await ask(a, b)).toBe(true);
+      expect(await ask(a, ctx.container.ids.uuid())).toBe(true);
+      expect(await ask(null, b)).toBe(true);
+      // The holder itself reads its own archive, so its own name is left out.
+      expect(await ask(b, b)).toBe(false);
+    });
+
     it('is refused where this shop already has an ended service of that name', async () => {
       await archived();
       const ended = await fx.service({ customerId: rightful, panelId: panel, productId: product });

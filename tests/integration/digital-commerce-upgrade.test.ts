@@ -12,7 +12,8 @@ import { testConfig } from './harness';
  * Installing the digital commerce migrations (0448–0453) over each state this release can start
  * from: nothing, v1.11.0 (0443) and the previous combined delivery (0447). The ordinary payment
  * accounts and their invoices come through byte for byte, and nothing digital is switched on or
- * given a key.
+ * given a key. A digital method switched on while it had no checkout comes out off, with an audit
+ * row; Telegram Stars, which did have one, keeps its switch.
  */
 const TENANT = '019290ab-cdef-7012-8345-6789abcdef02';
 const url = (name: string) => {
@@ -52,6 +53,14 @@ const SEED = `
       'CREATING', 'IRT', 125000);
   INSERT INTO feature_flag_states (id, tenant_id, flag_key, enabled)
     VALUES (gen_random_uuid(), '${TENANT}', 'virtual_services', false);
+  INSERT INTO payment_gateway_domain_settings
+      (tenant_id, provider, enabled, rollout_audience, bounds_currency, pending_lifetime_minutes,
+       late_payment_policy) VALUES
+    ('${TENANT}', 'TELEGRAM_STARS', true, 'ALL', 'IRT', 15, 'NATIVE_REFUND'),
+    ('${TENANT}', 'WALLET', true, 'ALL', 'IRT', 15, 'REVIEW'),
+    ('${TENANT}', 'NOWPAYMENTS', true, 'ALL', 'IRT', 15, 'REVIEW'),
+    ('${TENANT}', 'TONPAYS_V2', false, 'AUTHORIZED_ADMINS', 'IRT', 15, 'REVIEW'),
+    ('${TENANT}', 'CENTRALPAY', false, 'ALL', 'IRT', 15, 'REVIEW');
 `;
 
 describe('installing the digital commerce migrations', () => {
@@ -105,7 +114,8 @@ describe('installing the digital commerce migrations', () => {
         before = await read();
       }
       await migrate(handle.db, { migrationsFolder: migrationsFolder() });
-      if (from === null) await client.query(SEED);
+      if (from === null)
+        await client.query(SEED.replace(/INSERT INTO payment_gateway_domain_settings[^;]*;/u, ''));
       const count = async (query: string) =>
         Number((await client.query<{ n: string }>(query)).rows[0]?.n);
       return {
@@ -117,9 +127,18 @@ describe('installing the digital commerce migrations', () => {
           )
         ).rows as unknown[],
         digitalKeys: await count(`SELECT count(*) AS n FROM digital_gateway_credentials`),
-        digitalSettings: await count(
-          `SELECT count(*) AS n FROM payment_gateway_domain_settings WHERE enabled`,
-        ),
+        digitalSettings: (
+          await client.query(
+            `SELECT provider, enabled, rollout_audience AS audience
+               FROM payment_gateway_domain_settings ORDER BY provider`,
+          )
+        ).rows as unknown[],
+        switchedOff: (
+          await client.query(
+            `SELECT entity_id, before, after FROM audit_logs
+              WHERE actor_label = 'migration:0454_review_corrections' ORDER BY entity_id`,
+          )
+        ).rows as unknown[],
         columns: (
           await client.query(`SELECT table_name, column_name, data_type, is_nullable, column_default
             FROM information_schema.columns WHERE table_schema = 'public' ORDER BY 1, 2`)
@@ -145,11 +164,26 @@ describe('installing the digital commerce migrations', () => {
       expect(upgraded).toMatchObject({
         lanes: [{ payment_lane: 'ORDINARY', digital_account_id: null }],
         digitalKeys: 0,
-        digitalSettings: 0,
+        digitalSettings: [
+          { provider: 'CENTRALPAY', enabled: false, audience: 'ALL' },
+          { provider: 'NOWPAYMENTS', enabled: false, audience: 'ALL' },
+          { provider: 'TELEGRAM_STARS', enabled: true, audience: 'ALL' },
+          { provider: 'TONPAYS_V2', enabled: false, audience: 'ALL' },
+          { provider: 'WALLET', enabled: false, audience: 'ALL' },
+        ],
+        switchedOff: [
+          ['NOWPAYMENTS', true, 'ALL'],
+          ['TONPAYS_V2', false, 'AUTHORIZED_ADMINS'],
+          ['WALLET', true, 'ALL'],
+        ].map(([provider, enabled, rolloutAudience]) => ({
+          entity_id: `DIGITAL:${String(provider)}`,
+          before: { enabled, rolloutAudience },
+          after: { enabled: false, rolloutAudience: 'ALL' },
+        })),
       });
       expect(upgraded.columns).toEqual(clean.columns);
       expect(upgraded.constraints).toEqual(clean.constraints);
     }
-    expect(clean).toMatchObject({ digitalKeys: 0, digitalSettings: 0 });
+    expect(clean).toMatchObject({ digitalKeys: 0, digitalSettings: [], switchedOff: [] });
   }, 600_000);
 });
