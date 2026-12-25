@@ -58,7 +58,11 @@ import {
   type WalletReportGroup,
   EXPENSE_PAGE,
   expenseQuerySchema,
+  CUSTOMER_PURCHASES_TOP,
   profitMissingQuerySchema,
+  type BusinessDomain,
+  type CustomerPurchasesReport,
+  type CustomerPurchasesReportQuery,
   type ExpensePage,
   type ProfitLines,
   type ProfitMissingPage,
@@ -79,6 +83,7 @@ import type {
   CurrencyAmount,
   ExpenseRepository,
   ExportCell,
+  CustomerPurchaseReader,
   ProfitReader,
   ExportCellKind,
   ExportColumnKey,
@@ -117,6 +122,7 @@ export interface ReportingServiceDeps {
   readonly salesCurrency: SalesCurrencyReader;
   readonly writer: ReportExportWriter;
   readonly profit: ProfitReader;
+  readonly customerPurchases: Pick<CustomerPurchaseReader, 'period'>;
   readonly expenses: Pick<ExpenseRepository, 'page' | 'totals'>;
   readonly clock: Clock;
 }
@@ -864,6 +870,55 @@ export class ReportingService {
     return this.deps.profit.facts(scope, boundariesOf(side.buckets, side.effectiveEnd));
   }
 
+  /** Who bought in the period, from which section and how much (`customer-purchases.ts`). */
+  async customerPurchases(
+    scope: TenantContext,
+    actor: ActorContext,
+    request: ReportRangeRequest,
+    query: CustomerPurchasesReportQuery,
+  ): Promise<CustomerPurchasesReport> {
+    const r = await this.prepareFinancial(
+      scope,
+      actor,
+      request,
+      REPORTS_VIEW_PERMISSION,
+      query.granularity,
+    );
+    const side = r.period.current;
+    const currency = query.currency ?? (await this.deps.salesCurrency.salesCurrency(scope));
+    const facts = await this.deps.customerPurchases.period(
+      scope,
+      boundariesOf(side.buckets, side.effectiveEnd),
+      currency,
+      CUSTOMER_PURCHASES_TOP,
+    );
+    const { vpnOnly, digitalOnly, both } = facts.buyers;
+    const total = vpnOnly + digitalOnly + both;
+    const net = facts.net.reduce((sum, one) => sum + one.amount, 0n);
+    const of = (bucket: number, section: BusinessDomain) =>
+      String(
+        facts.net.find((one) => one.bucket === bucket && one.section === section)?.amount ?? 0n,
+      );
+    return {
+      period: r.wire,
+      granularity: r.period.granularity as FinancialGranularity,
+      currency,
+      currencies: [...facts.currencies],
+      buyers: { total, vpnOnly, digitalOnly, both },
+      orders: facts.orders,
+      netMinor: String(net),
+      averageMinor: total === 0 ? null : String(net / BigInt(total)),
+      buckets: side.buckets.map((bucket) => ({
+        index: bucket.index,
+        label: bucket.label,
+        net: begun(bucket, side)
+          ? { VPN: of(bucket.index, 'VPN'), DIGITAL: of(bucket.index, 'DIGITAL') }
+          : null,
+      })),
+      top: facts.top,
+    };
+  }
+
   /** The orders of the period whose cost is not known, for the owner to state it. */
   async ordersWithoutCost(
     scope: TenantContext,
@@ -1559,7 +1614,8 @@ export function salesKindCounts(
 }
 
 /** `<instant>|<uuid>`, as a list's own cursor writes it. Anything else is no position. */
-function positionOf(cursor: string | undefined): { at: string; id: string } | null {
+/** Where a page starts: `instant|id`, as the last row of the page before said it. */
+export function positionOf(cursor: string | undefined): { at: string; id: string } | null {
   if (cursor === undefined) return null;
   const [at, id] = cursor.split('|');
   if (

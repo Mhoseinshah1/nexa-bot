@@ -7494,3 +7494,33 @@ export function fetchWelcomeMessage() {
 export function testWelcomeMessage(input: { key: string; idempotencyKey: string }) {
   return post(WELCOME_MESSAGE_ROUTES.test, input, welcomeMessageTestedSchema);
 }
+
+import {
+  CUSTOMER_PURCHASE_ROUTES,
+  customerPurchasesPageSchema,
+  customerPurchasesReportSchema,
+  type CustomerPurchasesQuery,
+} from '@nexa/contracts';
+
+export function fetchCustomerPurchases(customerId: string, query: CustomerPurchasesQuery) {
+  const params = new URLSearchParams({ section: query.section });
+  if (query.cursor !== undefined) params.set('cursor', query.cursor);
+  return authedGet(
+    `${CUSTOMER_PURCHASE_ROUTES.customer(customerId)}?${params.toString()}`,
+    customerPurchasesPageSchema,
+  );
+}
+
+export function fetchCustomerPurchasesReport(
+  selection: ReportRangeSelection,
+  query: {
+    granularity: FinancialGranularity | undefined;
+    currency: CurrencyCode | undefined;
+  },
+) {
+  return reportGet(
+    CUSTOMER_PURCHASE_ROUTES.report,
+    customerPurchasesReportSchema,
+    reportParams(selection, query),
+  );
+}

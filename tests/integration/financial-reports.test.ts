@@ -9,6 +9,9 @@ import {
   type FinancialLines,
   type ReportFinancialResponse,
   COST_ROUTES,
+  CUSTOMER_PURCHASE_ROUTES,
+  customerPurchasesPageSchema,
+  customerPurchasesReportSchema,
   PROFIT_ROUTES,
   expensePageSchema,
   profitMissingPageSchema,
@@ -918,6 +921,72 @@ describe('Phase E2: the financial statement', () => {
       expect(total.walletSpending, total.currency).toBe(mine.spending.toString());
     }
     expect(report.totals.map((total) => total.currency).sort()).toEqual([...sums.keys()].sort());
+  });
+
+  describe('customer purchases', () => {
+    const list = async (customerId: string, query = '', cookie = ownerCookie) => {
+      const response = await get(
+        `${CUSTOMER_PURCHASE_ROUTES.customer(customerId)}?${query}`,
+        cookie,
+      );
+      expect(response.statusCode, response.body).toBe(200);
+      return customerPurchasesPageSchema.parse(response.json());
+    };
+
+    it('adds up to the profit report over the same days', async () => {
+      const response = await get(
+        `${CUSTOMER_PURCHASE_ROUTES.report}?${RANGE}&granularity=DAY&currency=IRT`,
+      );
+      expect(response.statusCode, response.body).toBe(200);
+      const report = customerPurchasesReportSchema.parse(response.json());
+      const profit = profitReportSchema.parse(
+        (await get(`${PROFIT_ROUTES.report}?${RANGE}&granularity=DAY&currency=IRT`)).json(),
+      );
+      expect(report).toMatchObject({
+        orders: profit.totals.orders,
+        netMinor: profit.totals.netRevenue,
+        buyers: { total: 2, vpnOnly: 2, digitalOnly: 0, both: 0 },
+        averageMinor: '445000',
+      });
+      expect(report.buckets.map((bucket) => bucket.net?.VPN ?? '0')).toEqual(
+        profit.buckets.map((bucket) => bucket.lines?.netRevenue ?? '0'),
+      );
+      expect(report.top.reduce((sum, row) => sum + BigInt(row.netMinor), 0n)).toBe(890_000n);
+      for (const cookie of [observerCookie]) {
+        const refused = await get(`${CUSTOMER_PURCHASE_ROUTES.report}?${RANGE}`, cookie);
+        expect(refused.statusCode).toBe(403);
+      }
+      const other = await get(`${CUSTOMER_PURCHASE_ROUTES.report}?${RANGE}`, foreignCookie);
+      expect(JSON.stringify(other.json())).not.toContain(ids.c1);
+    });
+
+    it('lists one customer across pages without a gap, and never another shop', async () => {
+      for (let i = 0; i < 25; i += 1) {
+        // The same instant: the page must turn on the order's id too.
+        await order({ customerId: ids.c2, subtotal: 1_000 + i, settledAt: at(5) });
+      }
+      const first = await list(ids.c2);
+      const seen = [...first.items];
+      let next = first.nextCursor;
+      while (next !== null) {
+        const page = await list(ids.c2, `cursor=${encodeURIComponent(next)}`);
+        seen.push(...page.items);
+        next = page.nextCursor;
+      }
+      expect(new Set(seen.map((row) => row.orderId)).size).toBe(seen.length);
+      const [total] = first.totals;
+      expect(total).toMatchObject({ section: 'VPN', currency: 'IRT', orders: seen.length });
+      const sum = (pick: (row: (typeof seen)[number]) => string) =>
+        String(seen.reduce((all, row) => all + BigInt(pick(row)), 0n));
+      expect(total?.paidMinor).toBe(sum((row) => row.paidMinor));
+      expect(total?.refundedMinor).toBe(sum((row) => row.refundedMinor));
+      expect((await list(ids.c2, 'section=DIGITAL')).items).toEqual([]);
+
+      const path = CUSTOMER_PURCHASE_ROUTES.customer(ids.c2);
+      expect((await get(path, foreignCookie)).statusCode).toBe(404);
+      expect((await get(path, '')).statusCode).toBe(401);
+      expect((await get(`${path}?cursor=nonsense`)).statusCode).toBe(400);
+    });
   });
 
   describe('profit and loss', () => {

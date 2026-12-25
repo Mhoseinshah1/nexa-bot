@@ -19,6 +19,7 @@ import { ListFilterBar, type ListFilter } from '../ui/filter-bar';
 import { ListExportBar, useRowSelection, type ExportColumn } from '../ui/row-export';
 import { SavedViewsMenu } from '../ui/saved-views-menu';
 import { routeViewRegistration, type ViewPreset } from '../ui/saved-views';
+import { UsersViews } from './customer-purchases';
 import { ChipGroup, useListClearAll } from './commerce-parts';
 import { StatusBadge, avatarTint, displayName, initialOf } from './customer-parts';
 import { TagCatalogueModal, tagCatalogueQuery, useTagCatalogue } from './customer-360-crm';
@@ -132,6 +133,7 @@ export function UsersPage({
   route,
   maySearch,
   mayManageTags = false,
+  mayViewPurchases = false,
   denied,
 }: {
   route: Route;
@@ -144,6 +146,8 @@ export function UsersPage({
   maySearch: boolean;
   /** `users.tags.manage`: offer the tenant's tag catalogue editor (program §8). */
   mayManageTags?: boolean;
+  /** The owner's figures (`/reports`): offer the second view, what customers bought. */
+  mayViewPurchases?: boolean;
   denied: boolean;
 }) {
   const onLink = useLinkHandler();
@@ -459,6 +463,7 @@ export function UsersPage({
           </>
         }
       />
+      {mayViewPurchases && <UsersViews route={route} value="list" />}
       <TagCatalogueModal
         open={mayManageTags && managingTags}
         onClose={() => setManagingTags(false)}

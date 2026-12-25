@@ -5,6 +5,10 @@ import type {
   ExpenseCategory,
   ExpenseScope,
   ProfitMissingPage,
+  BusinessDomain,
+  CustomerPurchasesPage,
+  CustomerPurchasesReport,
+  UserId,
   ProfitSection,
   ResellerKind,
   AdminId,
@@ -681,6 +685,46 @@ export interface ProfitReader {
     },
     limit: number,
   ): Promise<readonly (ProfitMissingPage['items'][number] & { readonly cursor: string })[]>;
+}
+
+/** What customers bought in a period, in one currency (`customer-purchases.ts`). */
+export interface CustomerPurchaseFacts {
+  readonly currencies: readonly CurrencyCode[];
+  readonly buyers: {
+    readonly vpnOnly: number;
+    readonly digitalOnly: number;
+    readonly both: number;
+  };
+  readonly orders: number;
+  readonly net: readonly {
+    readonly bucket: number;
+    readonly section: BusinessDomain;
+    readonly amount: bigint;
+  }[];
+  readonly top: CustomerPurchasesReport['top'];
+}
+export interface CustomerPurchaseReader {
+  period(
+    scope: TenantContext,
+    boundaries: readonly Date[],
+    currency: CurrencyCode,
+    top: number,
+  ): Promise<CustomerPurchaseFacts>;
+  /** One customer's, newest first. */
+  purchases(
+    scope: TenantContext,
+    customerId: UserId,
+    filter: {
+      readonly sections: readonly BusinessDomain[];
+      readonly after: { readonly at: string; readonly id: string } | null;
+    },
+    limit: number,
+  ): Promise<readonly (CustomerPurchasesPage['items'][number] & { readonly cursor: string })[]>;
+  totals(
+    scope: TenantContext,
+    customerId: UserId,
+    sections: readonly BusinessDomain[],
+  ): Promise<CustomerPurchasesPage['totals']>;
 }
 
 export interface ExpenseRow {

@@ -36,6 +36,7 @@ import { WEB_FA_DATA_EXPORT } from './web.fa/data-export';
 import { WEB_FA_REDESIGN_KIT } from './web.fa/redesign-kit';
 import { WEB_FA_RESELLER_PANEL } from './web.fa/reseller-panel';
 import { WEB_FA_WELCOME } from './web.fa/welcome-message';
+import { WEB_FA_CUSTOMER_PURCHASES } from './web.fa/customer-purchases';
 import { WEB_FA_PROFIT } from './web.fa/profit';
 import { WEB_FA_DIGITAL_SUBSCRIPTIONS } from './web.fa/digital-subscriptions';
 import { WEB_FA_DIGITAL_INVENTORY } from './web.fa/digital-inventory';
@@ -79,6 +80,7 @@ export const WEB_FA = {
   ...WEB_FA_DIGITAL_INVENTORY,
   ...WEB_FA_DIGITAL_SUBSCRIPTIONS,
   ...WEB_FA_PROFIT,
+  ...WEB_FA_CUSTOMER_PURCHASES,
   ...WEB_FA_WELCOME,
   ...WEB_FA_COSTS,
   ...WEB_FA_GROWTH,

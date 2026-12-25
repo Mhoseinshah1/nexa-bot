@@ -179,7 +179,7 @@ export const FEATURE_PRESENTATION: Readonly<Record<FeatureFlagKey, FeaturePresen
     where: ['bot'],
     offEffect: 'web.feature_start_welcome_image_off_effect',
     related: { path: '/welcome-message', label: 'web.nav_welcome' },
-    disableEffect: 'web.feature_start_welcome_image_off_effect',
+    disableEffect: null,
     confirmEnable: null,
   },
   digital_subscription_reminders: {

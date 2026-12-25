@@ -13,6 +13,8 @@ import {
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import {
   API_PREFIX,
+  CUSTOMER_PURCHASE_ROUTES,
+  customerPurchasesReportQuerySchema,
   PROFIT_ROUTES,
   profitQuerySchema,
   REPORT_ROUTES,
@@ -97,6 +99,15 @@ export class ReportsController {
     const { scope, actor } = await authenticateAdmin(this.container, request);
     const query = profitQuerySchema.parse(pick(raw, ['section', 'granularity', 'currency']));
     return this.container.reports.profit(scope, actor, rangeOf(raw), query);
+  }
+
+  /** Who bought, from which section and how much (`customer-purchases.ts`). */
+  @Get(CUSTOMER_PURCHASE_ROUTES.report)
+  @Header('Cache-Control', 'no-store')
+  async customerPurchases(@Req() request: FastifyRequest, @Query() raw: Record<string, unknown>) {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    const query = customerPurchasesReportQuerySchema.parse(pick(raw, ['granularity', 'currency']));
+    return this.container.reports.customerPurchases(scope, actor, rangeOf(raw), query);
   }
 
   @Get(PROFIT_ROUTES.missing)

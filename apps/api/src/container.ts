@@ -17,6 +17,8 @@ import { DrizzleGrowthRepository } from './modules/commerce/growth/infrastructur
 import { WelcomeMessageService } from './modules/commerce/messaging/application/welcome-message.service.js';
 import { ExpenseService } from './modules/commerce/reporting/application/expense.service.js';
 import { DrizzleExpenseRepository } from './modules/commerce/reporting/infrastructure/drizzle-expense.repository.js';
+import { CustomerPurchasesService } from './modules/commerce/reporting/application/customer-purchases.service.js';
+import { DrizzleCustomerPurchasesReader } from './modules/commerce/reporting/infrastructure/drizzle-customer-purchases.reader.js';
 import { DrizzleProfitReader } from './modules/commerce/reporting/infrastructure/drizzle-profit.reader.js';
 import { CostService } from './modules/commerce/costs/application/cost.service.js';
 import { DrizzleCostRepository } from './modules/commerce/costs/infrastructure/drizzle-cost.repository.js';
@@ -1710,6 +1712,8 @@ export interface Container {
   readonly customerCrm: CustomerCrmService;
   /** Customer 360 (§11.7, §11.10): exact aggregates and the management timeline. */
   readonly customerInsights: CustomerInsightService;
+  /** One customer's VPN and digital purchases together. */
+  readonly customerPurchases: CustomerPurchasesService;
   /** Customer 360 (§11.5): moving a customer's holdings to another Telegram identity. */
   readonly customerAccountTransfers: CustomerAccountTransferService;
   /** Phase A2: «ارسال پیام» — one operator-written message to one customer. */
@@ -7211,6 +7215,7 @@ export function createContainer(
     scopeActivity: tenants,
   });
   const expenseRepository = new DrizzleExpenseRepository(database.db);
+  const customerPurchasesReader = new DrizzleCustomerPurchasesReader(database.db);
   const reportingService = new ReportingService({
     ownerAlerts,
     access: reportAccess,
@@ -7222,6 +7227,7 @@ export function createContainer(
     },
     writer: new DefaultReportExportWriter(),
     profit: new DrizzleProfitReader(database.db),
+    customerPurchases: customerPurchasesReader,
     expenses: expenseRepository,
     clock,
   });
@@ -12273,6 +12279,11 @@ export function createContainer(
     customerControls: customerControlService,
     customerCrm: customerCrmService,
     customerInsights: customerInsightService,
+    customerPurchases: new CustomerPurchasesService({
+      guard,
+      customers: customerRepository,
+      reader: customerPurchasesReader,
+    }),
     customerAccountTransfers: customerAccountTransferService,
     customerDirectMessages: customerDirectMessageService,
     manualOrders: manualOrderService,

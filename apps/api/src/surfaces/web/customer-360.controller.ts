@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Header, Inject, Param, Post, Req } from '@nestjs/common';
+import { Body, Controller, Get, Header, Inject, Param, Post, Query, Req } from '@nestjs/common';
 import type { FastifyRequest } from 'fastify';
 import {
   maskPhoneNumber,
@@ -18,6 +18,7 @@ import {
   type CustomerFinancialSummaryResponse,
   type CustomerManualOrderResponse,
   type CustomerOverviewResponse,
+  type CustomerPurchasesPage,
   type CustomerServicesToggleResponse,
   type CustomerTimelineResponse,
   type CustomerWorkspaceResponse,
@@ -336,6 +337,18 @@ export class Customer360Controller {
               },
       },
     };
+  }
+
+  /** VPN and digital purchases in one list (`customer-purchases.ts`). */
+  @Get('users/:id/purchases')
+  @Header('Cache-Control', 'no-store')
+  async purchases(
+    @Req() request: FastifyRequest,
+    @Param('id') id: string,
+    @Query() query: Record<string, unknown>,
+  ): Promise<CustomerPurchasesPage> {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    return this.container.customerPurchases.list(scope, actor, id, query);
   }
 
   @Get('users/:id/financial-summary')

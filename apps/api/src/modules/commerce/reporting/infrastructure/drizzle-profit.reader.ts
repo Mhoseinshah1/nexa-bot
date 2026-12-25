@@ -38,11 +38,11 @@ const UNCLASSIFIED: readonly LedgerReason[] = [
 ];
 
 /** An order that sold something, of either section. */
-const SALE = sql`(o.state IN ('PAID', 'REFUNDED') AND o.origin = ANY(${list(SALE_ORDER_ORIGINS)})
+export const SALE = sql`(o.state IN ('PAID', 'REFUNDED') AND o.origin = ANY(${list(SALE_ORDER_ORIGINS)})
   AND (o.business_domain = 'DIGITAL' OR o.purpose = ANY(${list(SALE_ORDER_PURPOSES)})))`;
 
 /** What an order `o` sold, by the names a report uses. Joined with `ITEM_JOINS`. */
-const ITEM = sql`o.business_domain AS section,
+export const ITEM = sql`o.business_domain AS section,
   CASE WHEN o.business_domain = 'DIGITAL' THEN dl.variant_id::text
        ELSE COALESCE(o.product_id::text, o.purpose) END AS item_key,
   CASE WHEN o.business_domain <> 'DIGITAL' THEN o.line_title
@@ -50,7 +50,7 @@ const ITEM = sql`o.business_domain AS section,
        ELSE dl.product_title || ' · ' || dl.variant_title END AS title,
   CASE WHEN o.business_domain = 'DIGITAL' THEN dc.id::text ELSE pc.id::text END AS category_key,
   CASE WHEN o.business_domain = 'DIGITAL' THEN dc.title_fa ELSE pc.name END AS category`;
-const ITEM_JOINS = sql`
+export const ITEM_JOINS = sql`
   LEFT JOIN products pr ON pr.tenant_id = o.tenant_id AND pr.id = o.product_id
   LEFT JOIN product_categories pc ON pc.tenant_id = o.tenant_id AND pc.id = pr.category_id
   LEFT JOIN dp_order_lines dl ON dl.tenant_id = o.tenant_id AND dl.order_id = o.id

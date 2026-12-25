@@ -66,7 +66,7 @@ import { minorOf } from './costs';
 import { messageFor } from './settings';
 
 const KEY = 'reports';
-const GRANULARITY: Readonly<Record<FinancialGranularity, WebKey>> = {
+export const GRANULARITY_LABELS: Readonly<Record<FinancialGranularity, WebKey>> = {
   DAY: 'web.finance_daily',
   WEEK: 'web.finance_weekly',
   MONTH: 'web.finance_monthly',
@@ -242,7 +242,10 @@ function Report({
             <Pills
               value={data.granularity}
               onChange={onGranularity}
-              items={FINANCIAL_GRANULARITIES.map((id) => ({ id, label: t(GRANULARITY[id]) }))}
+              items={FINANCIAL_GRANULARITIES.map((id) => ({
+                id,
+                label: t(GRANULARITY_LABELS[id]),
+              }))}
             />
           }
         >

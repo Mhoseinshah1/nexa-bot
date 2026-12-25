@@ -519,6 +519,9 @@ describe('the feature presentation catalogue', () => {
       'customer_marketing_opt_out',
       // Round 11 B6: off reminds again every customer who had turned reminders off.
       'customer_reminder_opt_out',
+      // V5: messages a digital customer relies on, like the service families below.
+      'digital_subscription_ended_notice',
+      'digital_subscription_reminders',
       // R10 D4: off stops redemptions, and a code whose expiry passes meanwhile is lost.
       'gift_cards',
       // Round 9, C5: off takes the menu button away and closes the mini app mid-checkout.

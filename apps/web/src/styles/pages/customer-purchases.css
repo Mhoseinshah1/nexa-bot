@@ -1,0 +1,69 @@
+/* What customers bought (`pages/customer-purchases.tsx`). */
+.cp-page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--gap);
+}
+.cp-page > *,
+.cp-charts > * {
+  margin-block: 0;
+}
+.cp-page .kpi-row {
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+}
+.cp-page .kpi-row + .muted {
+  margin-block: 10px 0;
+}
+.cp-filter {
+  padding: 10px 14px;
+}
+/* Two cards of one height: the ring stands over its legend and fills the card the chart sets. */
+.cp-charts {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr);
+  gap: var(--gap);
+  align-items: stretch;
+}
+.cp-kinds {
+  display: flex;
+  flex-direction: column;
+}
+.cp-kinds > .card-body {
+  flex: 1;
+  display: grid;
+  align-content: center;
+}
+.cp-kinds .donut .row {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 20px;
+}
+.cp-kinds .donut-svg {
+  width: 176px;
+  height: 176px;
+  align-self: center;
+}
+.cp-kinds .donut-legend {
+  gap: 0;
+}
+.cp-kinds .donut-legend li {
+  align-items: center;
+  padding-block: 7px;
+  border-block-start: 1px solid var(--line);
+}
+@media (max-width: 1100px) {
+  .cp-charts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (min-width: 641px) and (max-width: 1100px) {
+  .cp-kinds .donut .row {
+    flex-direction: row;
+    align-items: center;
+  }
+}
+@media (max-width: 640px) {
+  .cp-page .kpi-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

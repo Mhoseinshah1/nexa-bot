@@ -3,7 +3,7 @@ import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { profitReportSchema, type ProfitQuery } from '@nexa/contracts';
 import { DigitalWorld } from '../support/digital-world';
-import { tenantA, type TestContext } from './harness';
+import { adminActorFor, createAdmin, tenantA, type TestContext } from './harness';
 
 /** Digital sales in the profit report, each made and paid through the shop itself. */
 describe('digital sales in the profit report', () => {
@@ -93,5 +93,77 @@ describe('digital sales in the profit report', () => {
       directCost: '400',
       grossProfit: '-400',
     });
+  });
+
+  it('reads a customer who bought from both sections as one customer', async () => {
+    const token = await world.session(9003);
+    const order = await world.order(
+      token,
+      await world.variant('هوش مصنوعی', { price: 700, stock: 2 }),
+      2,
+    );
+    await world.pay(token, order);
+    const back = await world.order(token, await world.variant('پس‌گرفته', { price: 500 }));
+    await world.pay(token, back);
+    await world.refund(token, back);
+    const [row] = await world.rows(sql`SELECT customer_id FROM orders WHERE id = ${order}`);
+    const customer = String(row?.['customer_id']);
+    const [panel, product, vpn] = [randomUUID(), randomUUID(), randomUUID()];
+    await world.rows(sql`INSERT INTO panels (id, tenant_id, name, provider_type, base_url, status)
+      VALUES (${panel}, ${tenantA.tenantId}, 'P', 'sanaei', 'https://p.example.test', 'ACTIVE')`);
+    await world.rows(sql`INSERT INTO products (id, tenant_id, title, status, duration_days,
+        traffic_bytes, panel_id, price_amount, price_currency)
+      VALUES (${product}, ${tenantA.tenantId}, 'VPN', 'ACTIVE', 30, 1, ${panel}, 3000, 'IRT')`);
+    await world.rows(sql`INSERT INTO orders (id, tenant_id, customer_id, state, purpose, product_id,
+        panel_id, line_title, line_duration_days, line_traffic_bytes, line_quantity,
+        line_unit_price_amount, subtotal_amount, discount_amount, total_amount, currency, quote,
+        confirmed_at, settled_at)
+      VALUES (${vpn}, ${tenantA.tenantId}, ${customer}, 'PAID', 'NEW_SERVICE', ${product}, ${panel},
+        'یک‌ماهه', 30, 1, 1, 3000, 3000, 0, 3000, 'IRT', '{}'::jsonb, now(), now())`);
+
+    const all = await ctx.container.customerPurchases.list(tenantA, world.owner, customer, {});
+    expect(all.items.map((one) => [one.section, one.title, one.quantity, one.paidMinor])).toEqual([
+      ['VPN', 'یک‌ماهه', 1, '3000'],
+      ['DIGITAL', 'پس‌گرفته · یک‌ماهه', 1, '500'],
+      ['DIGITAL', 'هوش مصنوعی · یک‌ماهه', 2, '1400'],
+    ]);
+    expect(all.items.map((one) => one.refundedMinor)).toEqual(['0', '500', '0']);
+    expect(all.totals).toMatchObject([
+      { section: 'VPN', orders: 1, paidMinor: '3000', refundedMinor: '0' },
+      { section: 'DIGITAL', orders: 2, paidMinor: '1900', refundedMinor: '500' },
+    ]);
+    const digital = { section: 'DIGITAL' };
+    expect(
+      (await ctx.container.customerPurchases.list(tenantA, world.owner, customer, digital)).items,
+    ).toHaveLength(2);
+
+    const summary = await ctx.container.reports.customerPurchases(
+      tenantA,
+      world.owner,
+      { range: 'TODAY' },
+      {},
+    );
+    expect(summary).toMatchObject({
+      buyers: { total: 1, vpnOnly: 0, digitalOnly: 0, both: 1 },
+      orders: 3,
+      netMinor: '4400',
+      averageMinor: '4400',
+      top: [{ customerId: customer, vpnMinor: '3000', digitalMinor: '1400', netMinor: '4400' }],
+    });
+    expect(summary.netMinor).toBe((await report()).totals.netRevenue);
+
+    // Each section under its own permission: without it, neither its rows nor its sums.
+    const operator = adminActorFor(
+      await createAdmin(ctx.container, tenantA, { username: 'operator', roleKeys: ['operator'] }),
+    );
+    const partial = await ctx.container.customerPurchases.list(tenantA, operator, customer, {});
+    expect(partial).toMatchObject({ withheld: ['DIGITAL'], totals: [{ section: 'VPN' }] });
+    expect(partial.items.map((one) => one.section)).toEqual(['VPN']);
+    const nobody = adminActorFor(
+      await createAdmin(ctx.container, tenantA, { username: 'nobody', roleKeys: [] }),
+    );
+    await expect(
+      ctx.container.customerPurchases.list(tenantA, nobody, customer, {}),
+    ).rejects.toThrow();
   });
 });

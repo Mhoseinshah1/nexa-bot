@@ -960,6 +960,7 @@ describe('Customer 360 — tabs and the action panel', () => {
     expect(tabs.map((tab) => tab.textContent)).toEqual([
       'نمای کلی',
       'سرویس‌ها و سفارش‌ها',
+      'خریدها و اشتراک‌ها',
       'مالی',
       'محدودیت‌ها و کنترل‌ها',
       'تاریخچهٔ مدیریتی',

@@ -89,6 +89,7 @@ import { ExtraPackagesPage } from './pages/extra-packages';
 import { ServiceLocationsPage } from './pages/service-locations';
 import { OrderDetailPage, OrdersPage } from './pages/orders';
 import { ServiceDetailPage, ServicesPage } from './pages/services';
+import { CustomerPurchasesOverview } from './pages/customer-purchases';
 import { UsersPage, UserDetailPage, customersFirstScreen } from './pages/users';
 import { TrialsPage } from './pages/trials';
 import { DiscountsPage } from './pages/discounts';
@@ -366,6 +367,14 @@ export function resolve(
   }
 
   if (route.path === '/users') {
+    const mayViewPurchases = superAdmin && may('users.view');
+    if (mayViewPurchases && route.query.get('view') === 'purchases') {
+      return {
+        element: <CustomerPurchasesOverview route={route} />,
+        crumbs: [{ label: t('web.users_title') }],
+        title: t('web.users_title'),
+      };
+    }
     return {
       element: (
         <UsersPage
@@ -376,6 +385,7 @@ export function resolve(
           // Collapsing them would hide a capability the server permits.
           maySearch={may('users.search')}
           mayManageTags={may('users.tags.manage')}
+          mayViewPurchases={mayViewPurchases}
           denied={!may('users.view')}
         />
       ),
@@ -430,6 +440,7 @@ export function resolve(
           mayViewPayments={may('payments.view')}
           mayViewTickets={may('tickets.view')}
           mayViewBusinessChats={may('business_chats.view')}
+          mayManageSubscriptions={may('digital.fulfillment.manage')}
           denied={!may('users.view')}
         />
       ),
