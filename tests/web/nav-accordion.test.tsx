@@ -57,7 +57,6 @@ const BEFORE: readonly [
   // Phase 6B PR-3: «خروجی داده», a hosted bot's owner taking a plain copy of their data.
   ['data-export', '/data-export', 'web.nav_data_export', 'download', 'data.export', false],
   [
-    'digital-subscriptions',
     'digital-deliveries',
     '/virtual-services/deliveries',
     'web.digital_deliveries',
@@ -126,6 +125,14 @@ const BEFORE: readonly [
     'web.digital_refund_requests',
     'undo',
     'digital.refunds.manage',
+    false,
+  ],
+  [
+    'digital-subscriptions',
+    '/virtual-services/subscriptions',
+    'web.dsub_title',
+    'clock',
+    'digital.orders.view',
     false,
   ],
   ['discounts', '/discounts', 'web.nav_discounts', 'discounts', 'catalog.view', false],
@@ -312,6 +319,7 @@ const BEFORE: readonly [
     'digital.catalog.view',
     false,
   ],
+  ['welcome-message', '/welcome-message', 'web.nav_welcome', 'message', 'settings.view', false],
 ];
 
 const GROUPS: readonly [string, readonly string[]][] = [
@@ -367,7 +375,10 @@ const GROUPS: readonly [string, readonly string[]][] = [
     'web.navgroup_resellers',
     ['resellers', 'reseller-tiers', 'reseller-plans', 'reseller-requests'],
   ],
-  ['web.navgroup_bot', ['bots', 'bot-buttons', 'appearance', 'content', 'terms', 'client-apps']],
+  [
+    'web.navgroup_bot',
+    ['bots', 'welcome-message', 'bot-buttons', 'appearance', 'content', 'terms', 'client-apps'],
+  ],
   ['web.navgroup_infra', ['panels', 'panel-health', 'providers']],
   [
     'web.navgroup_system',

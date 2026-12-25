@@ -44,6 +44,7 @@ import {
   KV,
 } from '../ui/kit';
 import { CodeText } from '../ui/record-ref';
+import { OrderCostCard } from './costs';
 import { STATE_LABELS } from './orders';
 import { messageFor } from './settings';
 
@@ -290,9 +291,14 @@ export function DigitalAdminOrderDetailPage({
   id,
   mayRefund,
   mayReconcile,
+  mayViewCosts = false,
+  mayEditCosts = false,
 }: {
   denied: boolean;
   id: string;
+  /** The owner's alone, as on every other order. */
+  mayViewCosts?: boolean;
+  mayEditCosts?: boolean;
   /** `digital.refunds.manage` */
   mayRefund: boolean;
   /** `digital.reconcile` */
@@ -331,6 +337,9 @@ export function DigitalAdminOrderDetailPage({
               <OrderRefund key={`refund-${id}`} orderId={id} mayReconcile={mayReconcile} />
             )}
             <UncertainPayment key={id} orderId={id} paymentId={data.uncertainPaymentId} />
+            {mayViewCosts && data.order.settledAt !== null && (
+              <OrderCostCard orderId={id} mayEdit={mayEditCosts} />
+            )}
             <Card title={t('web.digital_order_lines')}>
               {data.lines.length === 0 ? (
                 <Empty title={t('web.digital_order_no_lines')} />

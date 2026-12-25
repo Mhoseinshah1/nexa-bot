@@ -221,8 +221,8 @@ describe('the trend chart', () => {
     // A bucket that has not started is a gap, shown as a dash, never as zero.
     fireEvent.mouseEnter(screen.getByTestId('trend-slot-2'));
     expect(document.querySelector('.trend-readout')?.textContent).toContain('02:00: —');
-    expect(document.querySelectorAll('polyline.current').length).toBeGreaterThan(0);
-    expect(document.querySelectorAll('polyline.previous').length).toBeGreaterThan(0);
+    expect(document.querySelectorAll('path.trend-line.current').length).toBeGreaterThan(0);
+    expect(document.querySelectorAll('path.trend-line.previous').length).toBeGreaterThan(0);
     // No inline style anywhere: the production policy is style-src 'self'.
     expect(document.querySelector('[style]')).toBeNull();
   });
@@ -247,7 +247,7 @@ describe('the trend chart', () => {
     expect(texts).toContain('00:00');
     expect(texts).toContain('02:00');
     // The current period's area, filled; never the previous period's.
-    expect(document.querySelectorAll('polygon.trend-area')).toHaveLength(1);
+    expect(document.querySelectorAll('path.trend-area')).toHaveLength(1);
     // The card's legend names the periods; the chart draws no second legend under itself.
     expect(document.querySelector('figcaption')).toBeNull();
   });

@@ -323,6 +323,8 @@ export interface CustomerFileMessage {
   readonly captionWhole?: true;
   /** An inline keyboard on the file, with `CustomerMessage.buttons`' rules. */
   readonly buttons?: readonly CustomerButton[];
+  /** The persistent keyboard under the chat, as `CustomerMessage.keyboard`. Not beside `buttons`. */
+  readonly keyboard?: CustomerReplyKeyboard;
 }
 
 /**

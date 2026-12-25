@@ -97,6 +97,7 @@ import { CustomServicePage } from './pages/custom-service';
 import { ReferralsPage } from './pages/referrals';
 import { LuckyWheelPage } from './pages/lucky-wheel';
 import { DigitalAdminOrderDetailPage, DigitalAdminOrdersPage } from './pages/digital-admin-orders';
+import { WelcomeMessagePage } from './pages/welcome-message';
 import { DigitalSubscriptionsPage } from './pages/digital-subscriptions';
 import { DigitalDeliveriesPage, DigitalRefundRequestsPage } from './pages/digital-deliveries';
 import { DigitalInventoryPage } from './pages/digital-inventory';
@@ -267,6 +268,7 @@ export const ROUTE_PATTERNS: readonly string[] = [
   '/virtual-services/orders',
   '/virtual-services/orders/:id',
   '/virtual-services/subscriptions',
+  '/welcome-message',
   '/virtual-services/inventory',
   '/resellers',
   '/reseller-tiers',
@@ -1190,6 +1192,8 @@ export function resolve(
           id={digitalAdminOrder['id'] ?? ''}
           mayRefund={may('digital.refunds.manage')}
           mayReconcile={may('digital.reconcile')}
+          mayViewCosts={superAdmin && may('reports.view')}
+          mayEditCosts={superAdmin && may('settings.edit')}
         />
       ),
       crumbs: [nav('digital-orders'), { label: title }],
@@ -1554,6 +1558,20 @@ export function resolve(
     };
   }
 
+  if (route.path === '/welcome-message') {
+    return {
+      element: (
+        <WelcomeMessagePage
+          denied={!may('settings.view')}
+          mayEdit={may('settings.edit')}
+          mayViewTemplates={may('templates.view')}
+          mayEditTemplates={may('templates.edit')}
+        />
+      ),
+      crumbs: [{ label: t('web.nav_welcome') }],
+      title: t('web.nav_welcome'),
+    };
+  }
   if (route.path === '/bot-buttons') {
     return {
       element: (

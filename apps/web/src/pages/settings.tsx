@@ -385,6 +385,7 @@ const FLAG_LABELS: Readonly<Record<string, WebKey>> = {
   service_usage_reminders: 'web.flag_service_usage_reminders',
   // WP-A9.
   service_expiry_day_reminder: 'web.flag_service_expiry_day_reminder',
+  start_welcome_image: 'web.welcome_image_switch',
   digital_subscription_reminders: 'web.flag_digital_subscription_reminders',
   digital_subscription_ended_notice: 'web.flag_digital_subscription_ended_notice',
   wallet_low_balance_reminders: 'web.flag_wallet_low_balance_reminders',

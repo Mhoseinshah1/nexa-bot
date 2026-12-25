@@ -92,6 +92,7 @@ import { QuickFilters } from '../ui/redesign';
 import { ListFilterBar } from '../ui/filter-bar';
 import { TrendChart } from '../ui/trend-chart';
 import { CostRules } from './costs';
+import { ExpensesTab, ProfitTab } from './profit';
 import { GrowthTab } from './growth';
 import { STATE_LABELS as SERVICE_STATE_LABELS } from './services';
 import { STATUS_LABELS as PRODUCT_STATUS_LABELS } from './products';
@@ -891,6 +892,7 @@ function Stat({ label, value }: { label: string; value: number }) {
 
 const REPORT_TABS = [
   'sales',
+  'profit',
   // Phase E2: the financial statement (`docs/financial-reports.md`).
   'finance',
   'products',
@@ -898,6 +900,7 @@ const REPORT_TABS = [
   'payments',
   'wallet',
   'costs',
+  'expenses',
   'growth',
   'infrastructure',
   'resellers',
@@ -907,12 +910,14 @@ type ReportTab = (typeof REPORT_TABS)[number];
 
 const TAB_LABELS: Readonly<Record<ReportTab, WebKey>> = {
   sales: 'web.report_tab_sales',
+  profit: 'web.report_tab_profit',
   finance: 'web.report_tab_finance',
   products: 'web.report_tab_products',
   services: 'web.report_tab_services',
   payments: 'web.report_tab_payments',
   wallet: 'web.report_tab_wallet',
   costs: 'web.report_tab_costs',
+  expenses: 'web.report_tab_expenses',
   growth: 'web.report_tab_growth',
   infrastructure: 'web.report_tab_infrastructure',
   resellers: 'web.report_tab_resellers',
@@ -1009,6 +1014,23 @@ export function ReportsPage({
                 </div>
                 <OrdersDrilldown selection={selection} />
               </>
+            )}
+            {tab === 'profit' && (
+              <ProfitTab
+                route={route}
+                selection={selection}
+                mayEdit={mayEditCosts}
+                exports={(granularity) => (
+                  <ExportButtons selection={selection} report="PROFIT" granularity={granularity} />
+                )}
+              />
+            )}
+            {tab === 'expenses' && (
+              <ExpensesTab
+                selection={selection}
+                mayEdit={mayEditCosts}
+                exports={<ExportButtons selection={selection} report="EXPENSES" />}
+              />
             )}
             {tab === 'finance' && <FinancialReport selection={selection} route={route} />}
             {tab === 'products' && <TopProducts selection={selection} />}

@@ -793,6 +793,7 @@ const QUEUE_HINTS: Readonly<Record<PaymentOpsQueue, WebKey>> = {
 /** The created-at presets the workspace offers; the server resolves each in the tenant calendar. */
 const RANGE_LABELS: readonly (readonly [ReportRange, WebKey])[] = [
   ['TODAY', 'web.payment_ops_range_today'],
+  ['YESTERDAY', 'web.payment_ops_range_yesterday'],
   ['LAST_7_DAYS', 'web.payment_ops_range_7d'],
   ['LAST_30_DAYS', 'web.payment_ops_range_30d'],
   ['THIS_MONTH', 'web.payment_ops_range_month'],

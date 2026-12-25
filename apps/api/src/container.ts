@@ -14,6 +14,7 @@ import {
   RECOVERY_SWEEP_INTERVAL_MS,
 } from './modules/commerce/growth/application/purchase-recovery.service.js';
 import { DrizzleGrowthRepository } from './modules/commerce/growth/infrastructure/drizzle-growth.repository.js';
+import { WelcomeMessageService } from './modules/commerce/messaging/application/welcome-message.service.js';
 import { ExpenseService } from './modules/commerce/reporting/application/expense.service.js';
 import { DrizzleExpenseRepository } from './modules/commerce/reporting/infrastructure/drizzle-expense.repository.js';
 import { DrizzleProfitReader } from './modules/commerce/reporting/infrastructure/drizzle-profit.reader.js';
@@ -1838,6 +1839,8 @@ export interface Container {
   readonly giftCardRedemption: GiftCardRedemptionService;
   readonly giftCardSweepLoop: GiftCardSweepLoop;
   readonly tenantMedia: TenantMediaService;
+  /** The `/start` greeting and its picture. */
+  readonly welcomeMessage: WelcomeMessageService;
   /** Phase 2 item 4: the Web Admin's preview of the QR on the tenant's background. */
   readonly deliveryQrPreview: QrTemplatePreviewService;
   /** Phase 2 item 4: the one renderer every customer QR the delivery lane sends goes through. */
@@ -8306,6 +8309,22 @@ export function createContainer(
   });
 
   const broadcastRepository = new DrizzleBroadcastRepository(database.db);
+  const welcomeMessage = new WelcomeMessageService({
+    media: tenantMediaRepository,
+    features: featureFlagResolver,
+    render: (scope, key, values) => templateResolver.render(scope, key, values),
+    messenger: customerMessenger,
+    testTargetFor: (scope, adminId) => broadcastRepository.testTargetFor(scope, adminId),
+    salesCurrency: (scope) => settingsResolver.valueOf<CurrencyCode>(scope, 'sales.currency'),
+    guard,
+    audit,
+    opsLog: opsLogWriter,
+    sessions,
+    idempotency,
+    scopeActivity: tenants,
+    uow,
+    clock,
+  });
   const customerNotificationLoop = new CustomerNotificationLoop(
     new CustomerNotificationService({
       notifications: customerNotificationRepository,
@@ -12337,6 +12356,7 @@ export function createContainer(
     giftCardRedemption: giftCardRedemptionService,
     giftCardSweepLoop,
     tenantMedia: tenantMediaService,
+    welcomeMessage,
     deliveryQrPreview,
     deliveryQr: deliveryQrRenderer,
     resellers: resellerService,
@@ -12567,6 +12587,7 @@ export function createContainer(
       referralGifts: referralSignupGiftService,
       giftCards: giftCardRedemptionService,
       media: tenantMediaService,
+      welcome: welcomeMessage,
       /*
        * The one write the turn makes after its Telegram send, and the transaction
        * it needs, kept OUT of the surface.

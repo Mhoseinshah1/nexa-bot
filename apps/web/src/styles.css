@@ -32,6 +32,8 @@
 @import './styles/redesign-kit.css';
 @import './styles/pages/w-customers.css';
 @import './styles/pages/w-money.css';
+@import './styles/pages/profit.css';
+@import './styles/pages/welcome-message.css';
 @import './styles/pages/w-marketing.css';
 @import './styles/pages/w-ops.css';
 @import './styles/pages/w-errors.css';

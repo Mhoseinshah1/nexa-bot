@@ -7424,3 +7424,73 @@ export function setDigitalSubscriptionReminders(input: {
 }) {
   return post(DIGITAL_SUBSCRIPTION_ROUTES.reminders, input, digitalSubscriptionDetailSchema);
 }
+
+import {
+  PROFIT_ROUTES,
+  expensePageSchema,
+  expenseRecordedSchema,
+  profitMissingPageSchema,
+  profitReportSchema,
+  type ExpenseCategory,
+  type ExpenseScope,
+  type ProfitSection,
+} from '@nexa/contracts';
+
+export function fetchProfit(
+  selection: ReportRangeSelection,
+  query: {
+    section: ProfitSection;
+    granularity: FinancialGranularity | undefined;
+    currency: CurrencyCode | undefined;
+  },
+) {
+  return reportGet(PROFIT_ROUTES.report, profitReportSchema, reportParams(selection, query));
+}
+
+export function fetchOrdersWithoutCost(
+  selection: ReportRangeSelection,
+  query: { section: ProfitSection; currency: CurrencyCode; cursor: string | undefined },
+) {
+  return reportGet(PROFIT_ROUTES.missing, profitMissingPageSchema, reportParams(selection, query));
+}
+
+export function fetchExpenses(
+  selection: ReportRangeSelection,
+  query: {
+    category: ExpenseCategory | undefined;
+    search: string | undefined;
+    cursor: string | undefined;
+  },
+) {
+  return reportGet(PROFIT_ROUTES.expenses, expensePageSchema, reportParams(selection, query));
+}
+
+export function recordExpense(input: {
+  title: string;
+  category: ExpenseCategory;
+  scope: ExpenseScope;
+  amountMinor: string;
+  currency: CurrencyCode;
+  day: string;
+  idempotencyKey: string;
+}) {
+  return post(PROFIT_ROUTES.recordExpense, input, expenseRecordedSchema);
+}
+
+export function voidExpense(input: { id: string; reason: string; idempotencyKey: string }) {
+  return post(PROFIT_ROUTES.voidExpense, input, expenseRecordedSchema);
+}
+
+import {
+  WELCOME_MESSAGE_ROUTES,
+  welcomeMessageStateSchema,
+  welcomeMessageTestedSchema,
+} from '@nexa/contracts';
+
+export function fetchWelcomeMessage() {
+  return authedGet(WELCOME_MESSAGE_ROUTES.state, welcomeMessageStateSchema);
+}
+
+export function testWelcomeMessage(input: { key: string; idempotencyKey: string }) {
+  return post(WELCOME_MESSAGE_ROUTES.test, input, welcomeMessageTestedSchema);
+}

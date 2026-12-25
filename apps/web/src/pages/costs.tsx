@@ -87,7 +87,7 @@ const STATUSES: Readonly<Record<OrderCostStatus, WebKey>> = {
 };
 
 /** «2.5» of a currency with two decimals is `250`; more decimals than it has is no amount. */
-function minorOf(text: string, currency: CurrencyCode): string | null {
+export function minorOf(text: string, currency: CurrencyCode): string | null {
   const exponent = CURRENCY_EXPONENT[currency];
   const match = /^(\d+)(?:\.(\d+))?$/u.exec(latinDigits(text.trim()).replace(/\u066B/gu, '.'));
   const fraction = match?.[2] ?? '';

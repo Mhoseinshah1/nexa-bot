@@ -706,15 +706,23 @@ export function textMessageBody(input: {
   if (input.buttons !== undefined && input.buttons.length > 0) {
     body.reply_markup = { inline_keyboard: telegramButtonMarkup(input.buttons) };
   } else if (input.keyboard !== undefined && input.keyboard.length > 0) {
-    body.reply_markup = {
-      keyboard: input.keyboard.map((row) => row.map(replyKeyboardButtonMarkup)),
-      resize_keyboard: true,
-      is_persistent: input.persistentKeyboard ?? true,
-      one_time_keyboard: false,
-      selective: false,
-    };
+    body.reply_markup = replyKeyboardMarkup(input.keyboard, input.persistentKeyboard);
   }
   return body;
+}
+
+/** The persistent keyboard under the chat, on a text or on a file alike. */
+function replyKeyboardMarkup(
+  rows: readonly (readonly (string | TelegramReplyKeyboardButton)[])[],
+  persistent = true,
+): Record<string, unknown> {
+  return {
+    keyboard: rows.map((row) => row.map(replyKeyboardButtonMarkup)),
+    resize_keyboard: true,
+    is_persistent: persistent,
+    one_time_keyboard: false,
+    selective: false,
+  };
 }
 
 /**
@@ -762,6 +770,9 @@ export function fileMessageBody(input: {
   readonly caption?: string;
   readonly html?: boolean;
   readonly buttons?: readonly TelegramButton[];
+  /** The persistent keyboard under the chat. Inline `buttons` win: a message holds one markup. */
+  readonly keyboard?: readonly (readonly (string | TelegramReplyKeyboardButton)[])[];
+  readonly persistentKeyboard?: boolean;
 }): Record<string, unknown> {
   return {
     chat_id: input.chatId,
@@ -778,6 +789,9 @@ function captionAndKeyboardFields(input: {
   readonly caption?: string;
   readonly html?: boolean;
   readonly buttons?: readonly TelegramButton[];
+  /** The persistent keyboard under the chat. Inline `buttons` win: a message holds one markup. */
+  readonly keyboard?: readonly (readonly (string | TelegramReplyKeyboardButton)[])[];
+  readonly persistentKeyboard?: boolean;
   /** Round N (F2): a PLAIN caption's formatting, as entities; ignored for HTML. */
   readonly captionEntities?: readonly TelegramMessageEntity[];
 }): Record<string, unknown> {
@@ -791,6 +805,8 @@ function captionAndKeyboardFields(input: {
   }
   if (input.buttons !== undefined && input.buttons.length > 0) {
     fields.reply_markup = { inline_keyboard: telegramButtonMarkup(input.buttons) };
+  } else if (input.keyboard !== undefined && input.keyboard.length > 0) {
+    fields.reply_markup = replyKeyboardMarkup(input.keyboard, input.persistentKeyboard);
   }
   return fields;
 }
@@ -916,6 +932,9 @@ export function fileUploadBody(input: {
   readonly caption?: string;
   readonly html?: boolean;
   readonly buttons?: readonly TelegramButton[];
+  /** The persistent keyboard under the chat. Inline `buttons` win: a message holds one markup. */
+  readonly keyboard?: readonly (readonly (string | TelegramReplyKeyboardButton)[])[];
+  readonly persistentKeyboard?: boolean;
   readonly captionEntities?: readonly TelegramMessageEntity[];
 }): TelegramMultipartBody {
   const fields: Record<string, string> = { chat_id: input.chatId };

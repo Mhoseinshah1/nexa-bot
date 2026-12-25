@@ -42,14 +42,14 @@ export class ExpenseService {
 
   async record(scope: TenantContext, actor: ActorContext, body: unknown): Promise<{ id: string }> {
     const { idempotencyKey, ...input } = expenseRecordSchema.parse(body);
-    const presentation = await this.deps.presentation.presentationFor(scope);
+    const { timezone } = await this.deps.presentation.presentationFor(scope);
     return this.once(scope, actor, 'expense.record', null, idempotencyKey, input, async (write) => {
       const { now, adminId, tx } = write;
-      // The shop's own day, by the calendar its reports are read in.
+      // Where that day begins in the shop's own time zone, by the rule its reports use.
       const incurredAt = this.deps.periods.resolve(
         { range: 'CUSTOM', from: input.day, to: input.day },
         now,
-        presentation,
+        { timezone, calendar: 'gregorian' },
       ).current.start;
       if (
         incurredAt > now ||

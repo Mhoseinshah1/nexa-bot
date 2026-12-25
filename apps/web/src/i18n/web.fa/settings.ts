@@ -494,6 +494,9 @@ export const WEB_FA_SETTINGS = {
   'web.feature_reseller_minimum_achieved_notices_title': 'پیام رسیدن به حداقل فروش ماهانه',
   'web.feature_reseller_minimum_achieved_notices_summary':
     'وقتی فروش ماهانهٔ نماینده به حداقل او برسد، یک بار در ماه به او خبر داده می‌شود.',
+  'web.feature_start_welcome_image_title': 'تصویر پیام خوش‌آمد',
+  'web.feature_start_welcome_image_summary': 'پیام /start با تصویر و متن خوش‌آمد فرستاده می‌شود.',
+  'web.feature_start_welcome_image_off_effect': 'پیام خوش‌آمد فقط متن است.',
   'web.feature_digital_subscription_reminders_title': 'یادآوری پایان اشتراک خدمات مجازی',
   'web.feature_digital_subscription_reminders_summary':
     'چند روز پیش از پایان اشتراک خدمات مجازی به مشتری خبر می‌دهد.',

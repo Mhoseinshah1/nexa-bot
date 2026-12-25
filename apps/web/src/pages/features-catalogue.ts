@@ -172,6 +172,16 @@ export const FEATURE_PRESENTATION: Readonly<Record<FeatureFlagKey, FeaturePresen
     disableEffect: 'web.feature_service_expiry_day_reminder_off_effect',
     confirmEnable: null,
   },
+  start_welcome_image: {
+    title: 'web.feature_start_welcome_image_title',
+    summary: 'web.feature_start_welcome_image_summary',
+    category: 'bot',
+    where: ['bot'],
+    offEffect: 'web.feature_start_welcome_image_off_effect',
+    related: { path: '/welcome-message', label: 'web.nav_welcome' },
+    disableEffect: 'web.feature_start_welcome_image_off_effect',
+    confirmEnable: null,
+  },
   digital_subscription_reminders: {
     title: 'web.feature_digital_subscription_reminders_title',
     summary: 'web.feature_digital_subscription_reminders_summary',

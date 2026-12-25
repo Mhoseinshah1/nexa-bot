@@ -1333,7 +1333,7 @@ export function Pills<T extends string>({
 
 /* ---------------------------------------------------------------- period --- */
 
-export const PERIOD_PRESETS = ['today', '7d', '30d', 'month', 'custom'] as const;
+export const PERIOD_PRESETS = ['today', 'yesterday', '7d', '30d', 'month', 'custom'] as const;
 export type PeriodPreset = (typeof PERIOD_PRESETS)[number];
 
 /* ----------------------------------------------------------------- forms --- */

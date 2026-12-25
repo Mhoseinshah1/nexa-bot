@@ -530,7 +530,7 @@ const MIME_LABELS: Readonly<Record<TenantMediaMimeType, string>> = {
   'video/mp4': 'MP4',
 };
 
-const FILE_PROBLEMS = {
+export const FILE_PROBLEMS = {
   TYPE: 'web.referral_banner_file_invalid_type',
   SIZE: 'web.referral_banner_file_too_large',
   UNREADABLE: 'web.referral_banner_file_unreadable',

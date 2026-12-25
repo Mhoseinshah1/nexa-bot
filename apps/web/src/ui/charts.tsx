@@ -1,3 +1,4 @@
+import { ChartTip, smoothPath } from './chart-tip';
 import { useId, useMemo, useState, type ReactNode } from 'react';
 import { t } from '../i18n/web.fa';
 import { formatNumber } from '../format';
@@ -337,6 +338,7 @@ export function LineChart({
   gradient = false,
   axisFormat,
   tight = false,
+  signed = false,
 }: {
   labels: readonly string[];
   series: readonly LineSeries[];
@@ -351,6 +353,8 @@ export function LineChart({
   axisFormat?: (value: number) => string;
   /** A ceiling just above the peak (`tightCeiling`) instead of a "nice" round one. */
   tight?: boolean;
+  /** Values below zero are drawn below the axis, not clipped to it. */
+  signed?: boolean;
 }) {
   const [active, setActive] = useState<number | null>(null);
   const gradientId = svgId(useId());
@@ -360,10 +364,13 @@ export function LineChart({
   const padR = 12;
   const padT = 12;
   const padB = 28;
-  const max = (tight ? tightCeiling : niceCeiling)(Math.max(0, ...known));
+  const ceiling = tight ? tightCeiling : niceCeiling;
+  const max = ceiling(Math.max(0, ...known));
+  const lowest = signed ? Math.min(0, ...known) : 0;
+  const min = lowest < 0 ? -ceiling(-lowest) : 0;
   const slots = labels.length;
   const x = (i: number) => padL + (slots <= 1 ? 0 : (i / (slots - 1)) * (WIDTH - padL - padR));
-  const y = (v: number) => padT + (1 - v / max) * (height - padT - padB);
+  const y = (v: number) => padT + (1 - (v - min) / (max - min)) * (height - padT - padB);
   const slotW = slots <= 1 ? WIDTH - padL - padR : (WIDTH - padL - padR) / (slots - 1);
   const labelled = axisLabelSlots(slots, Math.max(3, Math.round(WIDTH / 90)));
 
@@ -390,7 +397,16 @@ export function LineChart({
             ))}
           </defs>
         )}
-        <Grid max={max} y={y} padL={padL} padR={padR} format={axisFormat ?? format} width={WIDTH} />
+        <Grid
+          max={max}
+          y={y}
+          padL={padL}
+          padR={padR}
+          format={axisFormat ?? format}
+          width={WIDTH}
+          {...(min < 0 ? { ticks: [min / max, 0, 0.5, 1] } : {})}
+        />
+        {min < 0 && <line className="axis" x1={padL} x2={WIDTH - padR} y1={y(0)} y2={y(0)} />}
         {labels.map((label, i) =>
           labelled.has(i) ? (
             <text key={i} x={x(i)} y={height - 8} textAnchor="middle">
@@ -404,12 +420,7 @@ export function LineChart({
           return (
             <g key={one.name} className={one.dashed === true ? 'muted-series' : `s${tone}`}>
               {runs.map((run) => {
-                const d = run
-                  .map(
-                    (i, n) =>
-                      `${n === 0 ? 'M' : 'L'}${x(i).toFixed(1)},${y(one.values[i] as number).toFixed(1)}`,
-                  )
-                  .join(' ');
+                const d = smoothPath(run.map((i) => [x(i), y(one.values[i] as number)] as const));
                 const first = run[0] as number;
                 const last = run[run.length - 1] as number;
                 return (
@@ -435,6 +446,19 @@ export function LineChart({
         {active !== null && (
           <line className="cursor" x1={x(active)} x2={x(active)} y1={padT} y2={height - padB} />
         )}
+        {active !== null &&
+          series.map((one, index) => {
+            const value = one.values[active];
+            return value == null ? null : (
+              <circle
+                key={one.name}
+                className={`chart-dot ${one.dashed === true ? 'muted-series' : `s${String(one.tone ?? (index % 6) + 1)}`}`}
+                cx={x(active)}
+                cy={y(value)}
+                r={4}
+              />
+            );
+          })}
         {labels.map((label, i) => (
           <rect
             key={i}
@@ -451,6 +475,19 @@ export function LineChart({
             onBlur={() => setActive(null)}
           />
         ))}
+        {active !== null && (
+          <ChartTip
+            at={x(active)}
+            chartWidth={WIDTH}
+            height={height}
+            title={labels[active] ?? ''}
+            rows={series.map((one, index) => ({
+              name: one.name,
+              value: valueText(one, active, format),
+              tone: one.dashed === true ? null : (one.tone ?? (((index % 6) + 1) as SeriesTone)),
+            }))}
+          />
+        )}
       </svg>
       <Readout active={active} labels={labels} series={series} format={format} />
       <DataTableFor caption={caption} labels={labels} series={series} format={format} />

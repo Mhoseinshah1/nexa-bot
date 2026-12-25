@@ -10,11 +10,12 @@ import { REPORT_RANGE_LABELS } from '../report-view';
 
 const quick = [
   ['TODAY', t('web.report_period_today')],
+  ['YESTERDAY', t('web.report_period_yesterday')],
   ['LAST_7_DAYS', t('web.report_period_7d')],
   ['LAST_30_DAYS', t('web.report_period_30d')],
   ['THIS_MONTH', t('web.report_period_month')],
 ] as const;
-const other = ['YESTERDAY', 'PREVIOUS_MONTH', 'THIS_YEAR'] as const;
+const other = ['PREVIOUS_MONTH', 'THIS_YEAR'] as const;
 function normal(s: string) {
   return latinDigits(s)
     .trim()

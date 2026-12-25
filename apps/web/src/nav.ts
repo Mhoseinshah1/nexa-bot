@@ -570,6 +570,15 @@ export const NAV: readonly NavEntry[] = [
     group: 'web.navgroup_bot',
   },
   {
+    // The answer to /start: its picture and its two texts.
+    id: 'welcome-message',
+    path: '/welcome-message',
+    label: 'web.nav_welcome',
+    icon: 'message',
+    permission: 'settings.view',
+    group: 'web.navgroup_bot',
+  },
+  {
     // R1: the customer main menu — order, switches (a setting) and labels (templates).
     id: 'bot-buttons',
     path: '/bot-buttons',

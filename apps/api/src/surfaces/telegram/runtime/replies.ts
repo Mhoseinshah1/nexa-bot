@@ -1,5 +1,6 @@
 // The reply shapes a turn produces and the generic reply builders.
 // Moved verbatim out of bot-runtime.ts, which still re-exports every name it exported.
+import type { WelcomeImage } from '../../../modules/commerce/messaging/application/welcome-message.service.js';
 import {
   ANTI_SPAM_BLOCK_REASON,
   type BotInstanceId,
@@ -141,6 +142,11 @@ export interface PendingReply {
    * `key`/`values` go out as text, so the customer is never left unanswered.
    */
   readonly mediaBytes?: ReplyMediaBytes;
+  /**
+   * The picture of the `/start` greeting: ONE photo message with `key`/`values` as its caption
+   * and `keyboard` on it (`WelcomeImageSender` states when the text goes alone).
+   */
+  readonly welcomeImage?: WelcomeImage;
   /**
    * Further files, sent bare after the reply: a payment's second and later receipts. Best
    * effort and not the turn's outcome, like `followUpKey`.

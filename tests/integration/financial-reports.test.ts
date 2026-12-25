@@ -1035,14 +1035,14 @@ describe('Phase E2: the financial statement', () => {
         scope: 'SHARED',
         amountMinor: '20000',
         currency: 'IRT',
-        day: '1405-06-11',
+        day: '2026-09-02',
       };
       expect((await post(PROFIT_ROUTES.recordExpense, cost)).statusCode).toBe(200);
       await post(PROFIT_ROUTES.recordExpense, {
         ...cost,
         scope: 'VPN',
         amountMinor: '30000',
-        day: '1405-06-12',
+        day: '2026-09-03',
         category: 'STAFF',
       });
       const wrong = await post(PROFIT_ROUTES.recordExpense, { ...cost, amountMinor: '99999' });
@@ -1070,7 +1070,7 @@ describe('Phase E2: the financial statement', () => {
       ]);
       expect(listed.totals).toMatchObject([{ currency: 'IRT', count: 2, amountMinor: '50000' }]);
       // Not tomorrow's cost, and not a cost of nothing.
-      for (const bad of [{ day: '1500-01-01' }, { amountMinor: '0' }]) {
+      for (const bad of [{ day: '2099-01-01' }, { amountMinor: '0' }]) {
         const refused = await post(PROFIT_ROUTES.recordExpense, { ...cost, ...bad });
         expect([400, 409]).toContain(refused.statusCode);
       }
@@ -1154,7 +1154,7 @@ describe('Phase E2: the financial statement', () => {
         scope: 'SHARED',
         amountMinor: '5',
         currency: 'IRT',
-        day: '1405-06-11',
+        day: '2026-09-02',
       };
       for (const path of [PROFIT_ROUTES.report, PROFIT_ROUTES.missing, PROFIT_ROUTES.expenses]) {
         expect((await get(`${path}?${RANGE}`, observerCookie)).statusCode, path).toBe(403);

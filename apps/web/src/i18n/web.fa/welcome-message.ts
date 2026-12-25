@@ -1,0 +1,37 @@
+export const WEB_FA_WELCOME = {
+  'web.nav_welcome': 'پیام خوش‌آمد',
+  'web.welcome_image': 'تصویر پیام خوش‌آمد',
+  'web.welcome_image_hint':
+    'با زدن /start، مشتری یک پیام می‌گیرد: تصویر بالا، متن خوش‌آمد زیر آن و منوی ربات.',
+  'web.welcome_image_switch': 'نمایش تصویر در پیام خوش‌آمد',
+  'web.welcome_image_none': 'تصویری ثبت نشده است؛ پیام خوش‌آمد فقط متن است.',
+  'web.welcome_image_file': 'تصویر',
+  'web.welcome_image_file_hint': 'PNG یا JPEG، حداکثر 1 مگابایت.',
+  'web.welcome_image_upload': 'ذخیره تصویر',
+  'web.welcome_image_replace': 'جایگزین کردن تصویر',
+  'web.welcome_image_remove': 'حذف تصویر',
+  'web.welcome_image_remove_question': 'تصویر حذف شود؟ از این پس پیام خوش‌آمد فقط متن خواهد بود.',
+  'web.welcome_image_saved': 'تصویر ذخیره شد.',
+  'web.welcome_image_removed': 'تصویر حذف شد.',
+  'web.welcome_image_off_note': 'تصویر ذخیره است، ولی تا روشن نشود برای مشتری فرستاده نمی‌شود.',
+  'web.welcome_preview': 'پیش‌نمایش پیام',
+  'web.welcome_preview_hint': 'با مشخصات یک مشتری نمونه.',
+  'web.welcome_preview_alt': 'تصویر پیام خوش‌آمد',
+  'web.welcome_preview_menu': 'منوی ربات زیر همین پیام نمایش داده می‌شود.',
+  'web.welcome_kind': 'پیام برای',
+  'web.welcome_kind_first': 'مشتری تازه',
+  'web.welcome_kind_back': 'مشتری قبلی',
+  'web.welcome_length': '{n} از 1024 نویسه',
+  'web.welcome_too_long':
+    'این متن برای زیر تصویر بلند است. تا کوتاه نشود، فقط متن فرستاده می‌شود و تصویر همراه آن نمی‌رود.',
+  'web.welcome_test': 'فرستادن آزمایشی برای خودم',
+  'web.welcome_test_none':
+    'برای آزمایش، تلگرام خود را به حساب مدیر وصل کنید و یک بار ربات را استارت بزنید.',
+  'web.welcome_test_SENT': 'پیام آزمایشی به تلگرام شما رسید.',
+  'web.welcome_test_TEXT_ONLY': 'تلگرام تصویر را نپذیرفت و فقط متن فرستاده شد.',
+  'web.welcome_test_UNCONFIRMED':
+    'پاسخ تلگرام نرسید. شاید پیام رسیده باشد؛ پیش از تکرار، گفتگوی ربات را ببینید.',
+  'web.welcome_test_RATE_LIMITED': 'تلگرام فعلاً پیام تازه نمی‌پذیرد. کمی بعد دوباره امتحان کنید.',
+  'web.welcome_test_NOT_SENT': 'پیام فرستاده نشد. اتصال ربات و تصویر را بررسی کنید.',
+  'web.welcome_texts': 'متن پیام خوش‌آمد',
+} as const;

@@ -612,7 +612,7 @@ function useRefresh(): () => Promise<void> {
  * the flags it asks it for (`FEATURE_PRESENTATION[key].disableEffect`), so the two screens
  * cannot disagree about which switch-offs deserve one. Turning one ON asks nothing.
  */
-function FlagRow({
+export function FlagRow({
   flag,
   label,
   hint,
@@ -1313,7 +1313,7 @@ function asMoney(value: unknown): MoneyWire {
  * the same validation, preview, history and revert, so this is integration rather than a
  * second editor.
  */
-function TemplateBlock({
+export function TemplateBlock({
   templates,
   mayView,
   mayEdit,

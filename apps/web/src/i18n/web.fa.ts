@@ -35,6 +35,8 @@ import { WEB_FA_HOSTING_BACKUP } from './web.fa/hosting-backup';
 import { WEB_FA_DATA_EXPORT } from './web.fa/data-export';
 import { WEB_FA_REDESIGN_KIT } from './web.fa/redesign-kit';
 import { WEB_FA_RESELLER_PANEL } from './web.fa/reseller-panel';
+import { WEB_FA_WELCOME } from './web.fa/welcome-message';
+import { WEB_FA_PROFIT } from './web.fa/profit';
 import { WEB_FA_DIGITAL_SUBSCRIPTIONS } from './web.fa/digital-subscriptions';
 import { WEB_FA_DIGITAL_INVENTORY } from './web.fa/digital-inventory';
 import { WEB_FA_COSTS } from './web.fa/costs';
@@ -76,6 +78,8 @@ export const WEB_FA = {
   ...WEB_FA_RESELLER_PANEL,
   ...WEB_FA_DIGITAL_INVENTORY,
   ...WEB_FA_DIGITAL_SUBSCRIPTIONS,
+  ...WEB_FA_PROFIT,
+  ...WEB_FA_WELCOME,
   ...WEB_FA_COSTS,
   ...WEB_FA_GROWTH,
   ...WEB_FA_LUCKY_WHEEL,

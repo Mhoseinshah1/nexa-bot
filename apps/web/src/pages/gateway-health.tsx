@@ -105,8 +105,10 @@ const CARD_QUEUES: readonly (readonly [PaymentOpsQueue, WebKey])[] = [
 
 const RANGES: readonly (readonly [ReportRange, WebKey])[] = [
   ['TODAY', 'web.payment_ops_range_today'],
+  ['YESTERDAY', 'web.payment_ops_range_yesterday'],
   ['LAST_7_DAYS', 'web.payment_ops_range_7d'],
   ['LAST_30_DAYS', 'web.payment_ops_range_30d'],
+  ['THIS_MONTH', 'web.payment_ops_range_month'],
 ];
 
 /** The range in the URL; absent is the last seven days, `ALL` is no bound. */

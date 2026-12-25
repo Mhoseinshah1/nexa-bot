@@ -1,0 +1,112 @@
+/* Profit and loss, and running costs (`pages/profit.tsx`). */
+.pl-page {
+  display: grid;
+  gap: var(--gap);
+}
+.pl-page > * {
+  margin-block: 0;
+}
+.pl-bar,
+.pl-bar-end {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.pl-bar-end {
+  margin-inline-start: auto;
+}
+.pl-page .kpi-row {
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+}
+.pl-result .kpi-cell:last-child {
+  background: var(--accent-soft);
+}
+.pl-result .muted {
+  margin-block: 10px 0;
+}
+/* Two columns of one height: the steps, and beside them what the figures rest on. */
+.pl-two {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--gap);
+  align-items: stretch;
+}
+.pl-side {
+  display: grid;
+  grid-template-rows: 1fr auto;
+  gap: var(--gap);
+}
+.pl-two .card {
+  margin-block: 0;
+}
+.pl-two > .card {
+  display: flex;
+  flex-direction: column;
+}
+.pl-two > .card > .card-body {
+  flex: 1;
+  display: grid;
+}
+.pl-steps {
+  width: 100%;
+  border-collapse: collapse;
+}
+.pl-steps th,
+.pl-steps td {
+  padding: 9px 4px;
+  border-block-end: 1px solid var(--line);
+  font-weight: 400;
+  text-align: start;
+}
+.pl-steps th {
+  padding-inline-start: 16px;
+  color: var(--fg-2);
+}
+.pl-steps th .muted {
+  display: block;
+}
+.pl-steps td {
+  text-align: end;
+  white-space: nowrap;
+}
+.pl-steps .sum th,
+.pl-steps .sum td {
+  padding-inline-start: 4px;
+  color: var(--fg);
+  font-weight: 700;
+  background: color-mix(in srgb, var(--accent-soft) 45%, transparent);
+}
+.pl-steps tr:last-child > * {
+  border-block-end: 0;
+}
+.pl-quality {
+  display: grid;
+  gap: 12px;
+  margin-block-end: 12px;
+}
+.pl-quality > div {
+  display: grid;
+  gap: 6px;
+}
+.pl-quality > div > span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.pl-quality b {
+  margin-inline-start: auto;
+}
+@media (max-width: 1100px) {
+  .pl-two {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 640px) {
+  .pl-page .kpi-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .pl-bar-end {
+    margin-inline-start: 0;
+  }
+}
