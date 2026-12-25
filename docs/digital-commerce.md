@@ -76,6 +76,30 @@ returned by Telegram; any other goes to «پرداخت‌های دیجیتال»
 No provider but Telegram offers a refund call this shop makes. NEXA says so on the order and never
 reports a refund it did not see.
 
+## Timed products and reminders
+
+A variant with a duration gives each completed order one period (`dp_subscriptions`).
+
+- **Start.** «هنگام تحویل» starts it when the delivery is COMPLETED. «پس از تأیید فعال‌سازی» leaves it
+  waiting until an operator confirms the activation. Payment never starts it.
+- **State.** Waiting, active, ending (seven days or less), ended, or taken back. The last is read from
+  the order's refund; it is not stored twice.
+- **Correction.** An operator with `digital.fulfillment.manage` may move the end, with a reason. It is
+  audited, and it renews nothing at the supplier.
+- **Reminders.** `reminders.digital_subscription_days` (7, 3 and 1 days) unless the variant names its
+  own days; an empty list switches them off for it. Each step goes out once per order and end date,
+  outside the quiet hours, only while the order stands. `digital_subscription_reminders` starts on,
+  the message at the end (`digital_subscription_ended_notice`) starts off.
+- **Upgrade.** Migration 0456 gives a period to timed orders already delivered. A reminder whose time
+  had passed before the upgrade is never sent.
+
+## Warranty
+
+A delivered order of a variant with `warrantyDays` shows «درخواست ضمانت» in the bot until the
+warranty ends. The request opens an ordinary support ticket about that order: one open ticket per
+order, asked again it names that ticket. It decides nothing by itself; the claim and any refund go
+through the operator's existing pages.
+
 ## Turning it on
 
 1. «تنظیمات پرداخت دیجیتال»: enter each method's own key, register the callback address the page shows at
@@ -93,7 +117,7 @@ reports a refund it did not see.
   it replaces stays valid for the same overlap as in the VPN shop.
 - Both lanes of TonPays Telegram compare the echoed `request_amount` with what NEXA sent (the VPN
   lane since the owner's decision of December 2026,
-  [audit §22](tonpays-telegram-gateway-audit.md)). An approval that leaves the field out is judged
-  in the VPN lane by its status, as on the website route.
+  [audit §22](tonpays-telegram-gateway-audit.md)). An approval that leaves the field out, or whose
+  amount cannot be read, is held for an operator, on every TonPays route of both lanes.
 - A digital method an administrator switched on in v1.11.0, before it had a checkout, comes out of
   the upgrade off, with an audit row (migration 0454). Telegram Stars keeps its switch.

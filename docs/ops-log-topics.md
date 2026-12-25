@@ -35,6 +35,26 @@ pins every code in `OPS_ERROR_EVENTS` to its topic.
 The names are templates (`ops.group.topic_name.*`), editable in the Web Admin; a new
 name applies when a topic is next created or recreated.
 
+## The digital shop's topics
+
+Five topics in the SAME group, beside the ones above. They are filled by type, not by code prefix
+(`OPS_LOG_TYPES`), and each of the fourteen types has its own switch and may be sent to another topic
+(`ops.log.type_topics`, on the group's page).
+
+| Topic              | Types                                                                                                                       |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------- |
+| `DIGITAL_ORDERS`   | new order; order cancelled or expired                                                                                       |
+| `DIGITAL_PAYMENTS` | paid; receipt to review; a payment that needs an operator                                                                   |
+| `DIGITAL_DELIVERY` | delivered from stock; waiting for an operator; delivered by an operator; delivery failed                                    |
+| `DIGITAL_REFUNDS`  | refund asked; refunded; warranty claim                                                                                      |
+| `DIGITAL_SUPPLY`   | supplier purchase. The topic and the switch exist so the arrangement does not move later; nothing writes it in this release |
+
+The fourteenth type, an operational alert of the digital shop, goes to `ERRORS`. Every report leads to
+its page in the panel. None holds a delivered code, a key or a card number.
+
+While a digital topic cannot be used, its reports go to the nearest topic above
+(`OPS_LOG_TOPIC_FALLBACK`): a report about money or delivery is not held back for want of a topic.
+
 ## What did not get a topic, and why
 
 The owner's list also named `SUPPORT`, `BROADCAST` and `AUDIT`. Support's own codes
@@ -61,6 +81,13 @@ the database pins only the shape of a category key.
   create a topic exactly once. A creation Telegram refuses is not retried every pass:
   the group is sent back for a full check, which records `TOPIC_CREATE_FAILED` and is
   rechecked on the five-minute problem schedule.
+- **An unanswered creation is never repeated.** `creation_asked_at` is written before Telegram is
+  called. When no answer comes, or the worker stops in between, the topic becomes `UNKNOWN`: it may
+  exist. An administrator then links it (its number, or the link Telegram copies; the server checks
+  that it belongs to this group) or states that it is not there and asks again. The event
+  `ops_group.topic_unknown` says so. Reports use the fallback topic meanwhile.
+- **Automatic creation** can be switched off (`ops.log.auto_topics`). Topics are then created from the
+  group's page only.
 - **Fallback.** An event whose code no route claims goes to SYSTEM. A stored category a
   later release wrote (and this one does not know) is read as SYSTEM too, so a rollback
   keeps delivering rather than failing the message. With no group connected at all, an
@@ -77,3 +104,9 @@ security, backups — go to their own topics from then on; messages already queu
 the topic they were queued for. The existing SYSTEM topic keeps the name it was created
 with («⚙️ سیستم و خطاها»); rename it in Telegram if you like — Nexa tracks topics by
 thread id, never by name.
+
+From v1.11.0 or the previous digital delivery: migration 0455 changes the table and calls nobody.
+After the upgrade the worker's maintenance pass creates the five digital topics in the connected
+group, each once, without anyone pressing a button. A creation claim held at the moment of the upgrade
+is marked as asked and waits for an administrator. Existing topics keep their thread ids, names,
+routes and switches. With no group connected, the topics are created when one is.
