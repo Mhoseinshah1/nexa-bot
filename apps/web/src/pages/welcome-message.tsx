@@ -90,7 +90,7 @@ export function WelcomeMessagePage({
         {state.data === undefined ? null : (
           <DirtyScope report={report}>
             <div className="wm-two">
-              <ImageCard state={state.data} mayEdit={mayEdit}>
+              <ImageCard welcome={state.data} mayEdit={mayEdit}>
                 <FlagRow
                   flag={flag}
                   label={t('web.welcome_image_switch')}
@@ -100,7 +100,7 @@ export function WelcomeMessagePage({
               </ImageCard>
               <Preview
                 key={revision}
-                state={state.data}
+                welcome={state.data}
                 shown={flag?.enabled === true}
                 mayTest={mayEdit}
               />
@@ -120,11 +120,11 @@ export function WelcomeMessagePage({
 }
 
 function ImageCard({
-  state,
+  welcome,
   mayEdit,
   children,
 }: {
-  state: WelcomeMessageState;
+  welcome: WelcomeMessageState;
   mayEdit: boolean;
   children: React.ReactNode;
 }) {
@@ -161,7 +161,7 @@ function ImageCard({
     mutationFn: () =>
       clearTenantMedia({
         purpose: SLOT,
-        idempotencyKey: removal.current({ clear: state.image?.version ?? null }),
+        idempotencyKey: removal.current({ clear: welcome.image?.version ?? null }),
       }),
     onSuccess: () => {
       removal.settle();
@@ -175,7 +175,7 @@ function ImageCard({
   return (
     <Card title={t('web.welcome_image')} hint={t('web.welcome_image_hint')} actions={children}>
       <div className="stack">
-        {state.image === null && <Empty title={t('web.welcome_image_none')} variant="compact" />}
+        {welcome.image === null && <Empty title={t('web.welcome_image_none')} variant="compact" />}
         {mayEdit && (
           <>
             <Field
@@ -201,9 +201,11 @@ function ImageCard({
                 disabled={busy || picked.kind !== 'READY'}
                 onClick={() => picked.kind === 'READY' && upload.mutate(picked)}
               >
-                {t(state.image === null ? 'web.welcome_image_upload' : 'web.welcome_image_replace')}
+                {t(
+                  welcome.image === null ? 'web.welcome_image_upload' : 'web.welcome_image_replace',
+                )}
               </Button>
-              {state.image !== null && (
+              {welcome.image !== null && (
                 <Button
                   variant="danger"
                   icon="trash"
@@ -240,11 +242,11 @@ function ImageCard({
 }
 
 function Preview({
-  state,
+  welcome,
   shown,
   mayTest,
 }: {
-  state: WelcomeMessageState;
+  welcome: WelcomeMessageState;
   shown: boolean;
   mayTest: boolean;
 }) {
@@ -252,11 +254,14 @@ function Preview({
   const submission = useSubmissionKey();
   const test = useMutation({
     mutationFn: () =>
-      testWelcomeMessage({ key, idempotencyKey: submission.current({ key, state: state.image }) }),
+      testWelcomeMessage({
+        key,
+        idempotencyKey: submission.current({ key, image: welcome.image }),
+      }),
     onSettled: () => submission.settle(),
   });
-  const message = state.messages.find((one) => one.key === key);
-  const { image } = state;
+  const message = welcome.messages.find((one) => one.key === key);
+  const { image } = welcome;
   return (
     <Card
       title={t('web.welcome_preview')}
@@ -298,14 +303,14 @@ function Preview({
           <div className="row">
             <Button
               icon="send"
-              disabled={!state.mayTest || test.isPending}
+              disabled={!welcome.mayTest || test.isPending}
               onClick={() => test.mutate()}
             >
               {t('web.welcome_test')}
             </Button>
           </div>
         )}
-        {mayTest && !state.mayTest && <p className="muted small">{t('web.welcome_test_none')}</p>}
+        {mayTest && !welcome.mayTest && <p className="muted small">{t('web.welcome_test_none')}</p>}
         {test.data !== undefined && (
           <Banner tone={TEST_TONE[test.data.outcome]} role="status">
             {t(`web.welcome_test_${test.data.outcome}`)}
