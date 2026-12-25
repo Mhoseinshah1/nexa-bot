@@ -771,6 +771,7 @@ import { LedgerLogConsumer } from './modules/commerce/ops-log/application/ledger
 import { CustomerLogConsumer } from './modules/commerce/ops-log/application/customer-log.consumer.js';
 import { ServiceLogConsumer } from './modules/commerce/ops-log/application/service-log.consumer.js';
 import { AdminLogConsumer } from './modules/commerce/ops-log/application/admin-log.consumer.js';
+import { DigitalLogConsumer } from './modules/commerce/ops-log/application/digital-log.consumer.js';
 import { FailureLogConsumer } from './modules/commerce/ops-log/application/failure-log.consumer.js';
 import { OperationalEventPresenter } from './modules/commerce/ops-log/application/event-presenter.js';
 import { NightlyReportService } from './modules/commerce/ops-log/application/nightly-report.service.js';
@@ -3167,6 +3168,8 @@ export function createContainer(
       new ServiceLogConsumer({ lane: opsLogLane, facts: opsLogFacts, words: i18nOpsLogWords }),
       new AdminLogConsumer({ lane: opsLogLane, facts: opsLogFacts, words: i18nOpsLogWords }),
       new FailureLogConsumer({ lane: opsLogLane, facts: opsLogFacts, words: i18nOpsLogWords }),
+      // The digital shop's orders, payments, deliveries, refunds and warranty tickets.
+      new DigitalLogConsumer({ lane: opsLogLane, facts: opsLogFacts, words: i18nOpsLogWords }),
       /*
        * PR-2: «درخواست نمایندگی» — a request filed, the applicant's reply and the decision →
        * the operations log group, with the approve / reject / message buttons.

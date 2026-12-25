@@ -568,6 +568,9 @@ import {
   opsConnectCodeResponseSchema,
   opsGroupRequeueResponseSchema,
   opsGroupTestResponseSchema,
+  opsTopicActionResponseSchema,
+  type OpsTopicActionRequest,
+  type OpsTopicActionResponse,
   opsLogGroupResponseSchema,
   type OpsConnectCodeResponse,
   type OpsGroupRequeueResponse,
@@ -4855,6 +4858,18 @@ export function opsGroupAction(
 
 export function testOpsGroup(idempotencyKey: string): Promise<OpsGroupTestResponse> {
   return post(OPS_GROUP_ROUTES.test, { idempotencyKey }, opsGroupTestResponseSchema);
+}
+
+/** One topic: test it, point it at an existing one, or ask for a new one. */
+export function actOnOpsTopic(
+  category: string,
+  command: OpsTopicActionRequest,
+): Promise<OpsTopicActionResponse> {
+  return post(
+    OPS_GROUP_ROUTES.topic.replace(':category', encodeURIComponent(category)),
+    command,
+    opsTopicActionResponseSchema,
+  );
 }
 
 /** Put the preserved, unsent reports back in the queue. */

@@ -4,6 +4,8 @@ import {
   OPS_LOG_TOPIC_CATEGORIES,
   OPS_LOG_TYPES,
   OPS_LOG_TYPE_IDS,
+  opsLogTypeIsRoutable,
+  opsLogTypeTopicIn,
   type OpsLogTopicCategory,
   type OpsLogTypeId,
 } from '@nexa/contracts';
@@ -28,7 +30,8 @@ import { TimeField24 } from '../ui/time-field24';
  * `settings.edit` for every write.
  */
 
-const TOPIC_NAME: Readonly<Record<OpsLogTopicCategory, WebKey>> = {
+/** Each topic's Persian name; the group page draws the same one. */
+export const OPS_TOPIC_NAME: Readonly<Record<OpsLogTopicCategory, WebKey>> = {
   SYSTEM: 'web.opsgroup_topic_system',
   ERRORS: 'web.opsgroup_topic_errors',
   PAYMENTS: 'web.opsgroup_topic_payments',
@@ -39,6 +42,11 @@ const TOPIC_NAME: Readonly<Record<OpsLogTopicCategory, WebKey>> = {
   BACKUPS: 'web.opsgroup_topic_backups',
   USERS: 'web.opsgroup_topic_users',
   REPORTS: 'web.opsgroup_topic_reports',
+  DIGITAL_ORDERS: 'web.opsgroup_topic_digital_orders',
+  DIGITAL_PAYMENTS: 'web.opsgroup_topic_digital_payments',
+  DIGITAL_DELIVERY: 'web.opsgroup_topic_digital_delivery',
+  DIGITAL_REFUNDS: 'web.opsgroup_topic_digital_refunds',
+  DIGITAL_SUPPLY: 'web.opsgroup_topic_digital_supply',
 };
 
 /** The Persian name of each log type, as the owner reviewed it. */
@@ -72,6 +80,20 @@ export const OPS_LOG_TYPE_LABEL: Readonly<Record<OpsLogTypeId, WebKey>> = {
   PANEL_STATE: 'web.opslog_type_panel_state',
   TICKET_NEW: 'web.opslog_type_ticket_new',
   RESELLER_REQUEST: 'web.opslog_type_reseller_request',
+  DIGITAL_ORDER_NEW: 'web.opslog_type_digital_order_new',
+  DIGITAL_ORDER_CLOSED: 'web.opslog_type_digital_order_closed',
+  DIGITAL_PAID: 'web.opslog_type_digital_paid',
+  DIGITAL_RECEIPT: 'web.opslog_type_digital_receipt',
+  DIGITAL_PAYMENT_PROBLEM: 'web.opslog_type_digital_payment_problem',
+  DIGITAL_DELIVERED_AUTO: 'web.opslog_type_digital_delivered_auto',
+  DIGITAL_DELIVERY_NEEDED: 'web.opslog_type_digital_delivery_needed',
+  DIGITAL_DELIVERY_DONE: 'web.opslog_type_digital_delivery_done',
+  DIGITAL_DELIVERY_FAILED: 'web.opslog_type_digital_delivery_failed',
+  DIGITAL_REFUND_REQUESTED: 'web.opslog_type_digital_refund_requested',
+  DIGITAL_REFUNDED: 'web.opslog_type_digital_refunded',
+  DIGITAL_WARRANTY: 'web.opslog_type_digital_warranty',
+  DIGITAL_SUPPLY_EVENT: 'web.opslog_type_digital_supply_event',
+  DIGITAL_ALERT: 'web.opslog_type_digital_alert',
   REPORT_SUMMARY: 'web.opslog_type_report_summary',
   REPORT_FINANCIAL: 'web.opslog_type_report_financial',
   REPORT_PANELS: 'web.opslog_type_report_panels',
@@ -79,6 +101,7 @@ export const OPS_LOG_TYPE_LABEL: Readonly<Record<OpsLogTypeId, WebKey>> = {
 };
 
 const DISABLED_KEY = 'ops.log.disabled_types';
+const TOPICS_KEY = 'ops.log.type_topics';
 
 /** The types grouped by topic, in the order the topics are listed. */
 export function opsLogTypesByTopic(): readonly {
@@ -159,18 +182,23 @@ function Switches({ rows, mayManage }: { rows: readonly SettingRow[]; mayManage:
             variant="boxed"
             summary={
               <>
-                <span className="ops-log-topic-name">{t(TOPIC_NAME[group.topic])}</span>
+                <span className="ops-log-topic-name">{t(OPS_TOPIC_NAME[group.topic])}</span>
                 <span className="ops-log-topic-count muted small">
                   <Num value={on} /> / <Num value={group.types.length} />
                 </span>
               </>
             }
           >
-            <section aria-label={t(TOPIC_NAME[group.topic])}>
+            <section aria-label={t(OPS_TOPIC_NAME[group.topic])}>
               {group.types.map((id) => (
                 <ToggleRow
                   key={id}
                   title={t(OPS_LOG_TYPE_LABEL[id])}
+                  {...(opsLogTypeIsRoutable(id)
+                    ? {
+                        description: <TypeTopic id={id} rows={rows} mayManage={mayManage} />,
+                      }
+                    : {})}
                   checked={!disabled.includes(id)}
                   onChange={(next) => toggle(id, next)}
                   disabled={!mayManage || save.isPending}
@@ -195,6 +223,62 @@ function Switches({ rows, mayManage }: { rows: readonly SettingRow[]; mayManage:
         <LogOptions rows={rows} mayManage={mayManage} />
       </Disclosure>
     </div>
+  );
+}
+
+/**
+ * Where one digital report goes. Its own topic unless an administrator chose another; the choice
+ * is stored by type, and choosing the type's own topic removes it.
+ */
+function TypeTopic({
+  id,
+  rows,
+  mayManage,
+}: {
+  id: OpsLogTypeId;
+  rows: readonly SettingRow[];
+  mayManage: boolean;
+}) {
+  const queries = useQueryClient();
+  const notify = useToast();
+  const submission = useSubmissionKey();
+  const row = rows.find((candidate) => candidate.key === TOPICS_KEY);
+  const chosen = (row?.value ?? {}) as Readonly<Record<string, string>>;
+  const save = useMutation({
+    mutationFn: (topic: string) => {
+      const { [id]: _previous, ...rest } = chosen;
+      const value = topic === OPS_LOG_TYPES[id].topic ? rest : { ...rest, [id]: topic };
+      return saveSetting({
+        key: TOPICS_KEY,
+        value,
+        expectedVersion: row?.version ?? null,
+        idempotencyKey: submission.current({ key: TOPICS_KEY, value }),
+      });
+    },
+    onSuccess: () => {
+      submission.settle();
+      notify({ tone: 'ok', message: t('web.opslog_types_saved') });
+    },
+    onError: (error) => {
+      submission.settleOn(error);
+      notify({ tone: 'danger', message: messageFor(error), error });
+    },
+    onSettled: () => queries.invalidateQueries({ queryKey: ['settings'] }),
+  });
+  return (
+    <select
+      className="input sm ops-log-type-topic"
+      aria-label={t('web.opslog_type_topic_of').replace('{name}', t(OPS_LOG_TYPE_LABEL[id]))}
+      value={opsLogTypeTopicIn(chosen, id)}
+      disabled={!mayManage || save.isPending}
+      onChange={(event) => save.mutate(event.target.value)}
+    >
+      {OPS_LOG_TOPIC_CATEGORIES.map((topic) => (
+        <option key={topic} value={topic}>
+          {t(OPS_TOPIC_NAME[topic])}
+        </option>
+      ))}
+    </select>
   );
 }
 

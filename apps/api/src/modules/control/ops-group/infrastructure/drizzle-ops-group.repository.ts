@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, isNull, lt, ne, or, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, isNotNull, isNull, lt, ne, or, sql } from 'drizzle-orm';
 import type {
   OpsLogGroupHealth,
   OpsLogGroupProblem,
@@ -57,6 +57,8 @@ function toTopic(row: TopicRow): OpsTopicRecord {
     messageThreadId: row.messageThreadId,
     creationClaimToken: row.creationClaimToken,
     creationClaimedUntil: row.creationClaimedUntil,
+    creationAskedAt: row.creationAskedAt,
+    mappedByAdminId: row.mappedByAdminId,
     recreatedCount: row.recreatedCount,
     lastDeliveredAt: row.lastDeliveredAt,
   };
@@ -449,7 +451,9 @@ export class DrizzleOpsGroupRepository implements OpsGroupRepository {
         and(
           eq(opsLogTopics.tenantId, tenantId),
           eq(opsLogTopics.id, input.topicId),
-          ne(opsLogTopics.state, 'READY'),
+          inArray(opsLogTopics.state, ['PENDING', 'MISSING']),
+          // Asked and never answered: that is `UNKNOWN`, not a free claim.
+          isNull(opsLogTopics.creationAskedAt),
           or(
             isNull(opsLogTopics.creationClaimedUntil),
             lt(opsLogTopics.creationClaimedUntil, input.now),
@@ -478,6 +482,8 @@ export class DrizzleOpsGroupRepository implements OpsGroupRepository {
         messageThreadId: input.threadId,
         creationClaimToken: null,
         creationClaimedUntil: null,
+        creationAskedAt: null,
+        mappedByAdminId: null,
         ...(input.recreated ? { recreatedCount: sql`${opsLogTopics.recreatedCount} + 1` } : {}),
         updatedAt: input.now,
       })
@@ -500,7 +506,12 @@ export class DrizzleOpsGroupRepository implements OpsGroupRepository {
     const tenantId = requireTenantId(scope);
     await this.db
       .update(opsLogTopics)
-      .set({ creationClaimToken: null, creationClaimedUntil: null, updatedAt: input.now })
+      .set({
+        creationClaimToken: null,
+        creationClaimedUntil: null,
+        creationAskedAt: null,
+        updatedAt: input.now,
+      })
       .where(
         and(
           eq(opsLogTopics.tenantId, tenantId),
@@ -508,5 +519,115 @@ export class DrizzleOpsGroupRepository implements OpsGroupRepository {
           eq(opsLogTopics.creationClaimToken, input.token),
         ),
       );
+  }
+
+  async markCreationAsked(
+    scope: ScopeContext,
+    input: { readonly topicId: string; readonly token: string; readonly now: Date },
+  ): Promise<boolean> {
+    const tenantId = requireTenantId(scope);
+    const rows = await this.db
+      .update(opsLogTopics)
+      .set({ creationAskedAt: input.now, updatedAt: input.now })
+      .where(
+        and(
+          eq(opsLogTopics.tenantId, tenantId),
+          eq(opsLogTopics.id, input.topicId),
+          eq(opsLogTopics.creationClaimToken, input.token),
+          inArray(opsLogTopics.state, ['PENDING', 'MISSING']),
+        ),
+      )
+      .returning({ id: opsLogTopics.id });
+    return rows.length > 0;
+  }
+
+  async markCreationUnknown(
+    scope: ScopeContext,
+    input: { readonly topicId: string; readonly token: string | null; readonly now: Date },
+  ): Promise<boolean> {
+    const tenantId = requireTenantId(scope);
+    const rows = await this.db
+      .update(opsLogTopics)
+      .set({ state: 'UNKNOWN', updatedAt: input.now })
+      .where(
+        and(
+          eq(opsLogTopics.tenantId, tenantId),
+          eq(opsLogTopics.id, input.topicId),
+          inArray(opsLogTopics.state, ['PENDING', 'MISSING']),
+          isNotNull(opsLogTopics.creationAskedAt),
+          input.token === null
+            ? lt(opsLogTopics.creationClaimedUntil, input.now)
+            : eq(opsLogTopics.creationClaimToken, input.token),
+        ),
+      )
+      .returning({ id: opsLogTopics.id });
+    return rows.length > 0;
+  }
+
+  async linkTopic(
+    scope: ScopeContext,
+    input: {
+      readonly topicId: string;
+      readonly threadId: number;
+      readonly adminId: string;
+      readonly now: Date;
+    },
+    tx: unknown,
+  ): Promise<void> {
+    const tenantId = requireTenantId(scope);
+    await executorOf(this.db, tx)
+      .update(opsLogTopics)
+      .set({
+        state: 'READY',
+        messageThreadId: input.threadId,
+        mappedByAdminId: input.adminId,
+        creationClaimToken: null,
+        creationClaimedUntil: null,
+        creationAskedAt: null,
+        updatedAt: input.now,
+      })
+      .where(and(eq(opsLogTopics.tenantId, tenantId), eq(opsLogTopics.id, input.topicId)));
+  }
+
+  async oweNewTopic(
+    scope: ScopeContext,
+    input: {
+      readonly topicId: string;
+      readonly expectedState: OpsLogTopicState;
+      readonly expectedThreadId: number | null;
+      readonly now: Date;
+    },
+    tx: unknown,
+  ): Promise<boolean> {
+    const tenantId = requireTenantId(scope);
+    const rows = await executorOf(this.db, tx)
+      .update(opsLogTopics)
+      .set({
+        // A row that had a thread keeps it, so its replacement counts as a recreation.
+        state: input.expectedThreadId === null ? 'PENDING' : 'MISSING',
+        mappedByAdminId: null,
+        creationClaimToken: null,
+        creationClaimedUntil: null,
+        creationAskedAt: null,
+        updatedAt: input.now,
+      })
+      .where(
+        and(
+          eq(opsLogTopics.tenantId, tenantId),
+          eq(opsLogTopics.id, input.topicId),
+          eq(opsLogTopics.state, input.expectedState),
+          input.expectedThreadId === null
+            ? isNull(opsLogTopics.messageThreadId)
+            : eq(opsLogTopics.messageThreadId, input.expectedThreadId),
+          // Never under a creation that is running right now.
+          or(
+            eq(opsLogTopics.state, 'UNKNOWN'),
+            isNull(opsLogTopics.creationClaimedUntil),
+            lt(opsLogTopics.creationClaimedUntil, input.now),
+          ),
+        ),
+      )
+      .returning({ id: opsLogTopics.id });
+    return rows.length > 0;
   }
 }

@@ -645,6 +645,7 @@ describe('focus after a confirmed write', () => {
       topics: [],
       queue: { pending: 0, preserved: 0 },
       laneEnabled: true,
+      autoTopics: true,
       pendingCodeExpiresAt: null,
       bots: [],
       manual: { configured: false, inUse: false },

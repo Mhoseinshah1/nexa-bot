@@ -24,6 +24,22 @@ import type { NightlyReportData } from './nightly-report.js';
 // Facts
 // ---------------------------------------------------------------------------
 
+/** The closed set of Persian headings and causes the digital reports choose from. */
+export type OpsDigitalWord =
+  | 'CANCELLED'
+  | 'EXPIRED'
+  | 'PAYMENT_FAILED'
+  | 'PAYMENT_UNSETTLED'
+  | 'CAUSE_REJECTED'
+  | 'CAUSE_GATEWAY_FAILED'
+  | 'CAUSE_UNKNOWN'
+  | 'CAUSE_MISMATCH'
+  | 'CAUSE_LATE'
+  | 'DELIVERY_NO_STOCK'
+  | 'DELIVERY_GIVEN_UP'
+  | 'REFUND_WALLET'
+  | 'REFUND_EXTERNAL';
+
 export interface CustomerFact {
   readonly id: string;
   readonly telegramUserId: string;
@@ -226,7 +242,50 @@ export interface GiftCardBatchFact {
   readonly createdByAdminId: string | null;
 }
 
+/**
+ * A digital order as its reports print it: what was bought, by whom, for how much, how it was paid
+ * and what was promised. Deliberately without the buyer's form answers and without anything that
+ * was delivered; neither may reach a chat.
+ */
+export interface DigitalOrderFact {
+  readonly id: string;
+  readonly code: string | null;
+  readonly customerId: string;
+  readonly title: string;
+  readonly quantity: number;
+  readonly amount: Money;
+  /** The latest payment: its method and public tracking code; null before there is one. */
+  readonly payment: {
+    readonly id: string;
+    readonly method: string;
+    readonly gatewayProvider: string | null;
+    readonly reference: string;
+  } | null;
+  /** When an operator promised to have delivered it; null for an order no operator delivers. */
+  readonly deadline: Date | null;
+  /** When its warranty ends: from completed delivery. Null without one, or before delivery. */
+  readonly warrantyUntil: Date | null;
+}
+
 export interface OpsLogFacts {
+  /** A digital order, or null for any other order. */
+  digitalOrder(
+    scope: TenantContext,
+    orderId: string,
+    tx: TransactionScope,
+  ): Promise<DigitalOrderFact | null>;
+  /** The digital order a payment is for, or null when the payment is not a digital one. */
+  digitalOrderOfPayment(
+    scope: TenantContext,
+    paymentId: string,
+    tx: TransactionScope,
+  ): Promise<string | null>;
+  /** The order a ticket is about and the ticket's number, or null when it names none. */
+  orderOfTicket(
+    scope: TenantContext,
+    ticketId: string,
+    tx: TransactionScope,
+  ): Promise<{ readonly orderId: string; readonly number: string } | null>;
   customer(scope: TenantContext, id: string, tx: TransactionScope): Promise<CustomerFact | null>;
   /** R10 D4: the redeemed code's batch label, last four symbols and surface; null for none. */
   giftCardRedemption(
@@ -445,6 +504,8 @@ export interface OpsLogFacts {
  * may not import the catalogue package; the container binds the real table.
  */
 export interface OpsLogWords {
+  /** Digital commerce: a heading or cause its messages choose between. */
+  digital(key: OpsDigitalWord): string;
   readonly noName: string;
   readonly noUsername: string;
   readonly noTelegram: string;

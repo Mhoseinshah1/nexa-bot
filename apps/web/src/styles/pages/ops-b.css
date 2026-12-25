@@ -955,6 +955,19 @@ form.set-row > * + * {
   flex: 1 1 auto;
   min-width: 120px;
 }
+.ops-group-topic-acts {
+  display: inline-flex;
+  gap: 4px;
+}
+.ops-topic-how {
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+.ops-log-type-topic {
+  width: min(100%, 240px);
+  margin-block-start: 6px;
+}
 /* The connection card and the topics-and-queue column share the row equally (one column
    where the shell stacks every two-column layout). */
 @media (min-width: 981px) {

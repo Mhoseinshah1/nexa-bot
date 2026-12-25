@@ -28,6 +28,7 @@ export const i18nOpsLogWords: OpsLogWords = {
   noName: W.noName,
   noUsername: W.noUsername,
   noTelegram: W.noTelegram,
+  digital: (key) => W.digital[key],
   none: W.none,
   methodName(method, gatewayProvider) {
     if (method === 'GATEWAY' && gatewayProvider !== null) return this.gatewayName(gatewayProvider);

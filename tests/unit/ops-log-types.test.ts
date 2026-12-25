@@ -51,7 +51,9 @@ describe('the log types registry', () => {
     // Types added after the owner's Appendix L review name the item that brought them.
     const later = all.filter((item) => !/^L[0-9]+$/u.test(item));
     // PR-3 and PR-2 (owner batch 1) logs, beside the gift cards'.
-    expect(later).toEqual(['R10-D4', 'PR3-AUTO-DELETE', 'PR2']);
+    // Digital commerce's fourteen, and no more: the owner approved exactly these.
+    const digital = Array.from({ length: 14 }, (_, index) => `DG${String(index + 1)}`);
+    expect(later).toEqual(['R10-D4', 'PR3-AUTO-DELETE', 'PR2', ...digital]);
     const items = all.filter((item) => /^L[0-9]+$/u.test(item));
     const wanted = Array.from({ length: 31 }, (_, index) => `L${String(index + 1)}`).filter(
       (item) => item !== 'L30',
@@ -114,7 +116,9 @@ describe('the log types registry', () => {
     expect(schema.safeParse('23:59').success).toBe(true);
     expect(schema.safeParse('24:00').success).toBe(false);
     expect(schema.safeParse('9:5').success).toBe(false);
-    expect(SETTINGS.filter((setting) => setting.key.startsWith('ops.log.'))).toHaveLength(6);
+    expect(SETTINGS.filter((setting) => setting.key.startsWith('ops.log.'))).toHaveLength(8);
+    expect(value('ops.log.type_topics')).toEqual({});
+    expect(value('ops.log.auto_topics')).toBe(true);
   });
 });
 

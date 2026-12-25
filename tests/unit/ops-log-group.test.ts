@@ -8,6 +8,7 @@ import {
   OPS_CONNECT_CODE_LENGTH,
   OPS_GROUP_MANAGED_SETTING_KEYS,
   OPS_LOG_TOPIC_CATEGORIES,
+  OPS_LOG_TYPES,
   OPS_LOG_TOPIC_NAME_TEMPLATES,
   OPS_LOG_TOPIC_ROUTES,
   settingDefinition,
@@ -161,7 +162,11 @@ describe('routing, not severity', () => {
   it('gives every topic a route, a Persian name and its own template', () => {
     // A category nothing routes to is a topic that is created and stays empty — except
     // SYSTEM, the explicit fallback, which needs no route of its own.
-    const routed = new Set(OPS_LOG_TOPIC_ROUTES.map((route) => route.category));
+    // The digital topics are fed by their own log types rather than by an event code's prefix.
+    const routed = new Set([
+      ...OPS_LOG_TOPIC_ROUTES.map((route) => route.category),
+      ...Object.values(OPS_LOG_TYPES).map((type) => type.topic),
+    ]);
     for (const category of OPS_LOG_TOPIC_CATEGORIES) {
       if (category !== 'SYSTEM') expect(routed.has(category), category).toBe(true);
     }

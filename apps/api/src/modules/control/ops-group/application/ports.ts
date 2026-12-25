@@ -37,6 +37,8 @@ export interface OpsTopicRecord {
   readonly messageThreadId: number | null;
   readonly creationClaimToken: string | null;
   readonly creationClaimedUntil: Date | null;
+  readonly creationAskedAt: Date | null;
+  readonly mappedByAdminId: string | null;
   readonly recreatedCount: number;
   readonly lastDeliveredAt: Date | null;
 }
@@ -198,6 +200,45 @@ export interface OpsGroupRepository {
     scope: ScopeContext,
     input: { readonly topicId: string; readonly token: string; readonly now: Date },
   ): Promise<void>;
+  /** The claim's holder is about to ask Telegram. False when the claim is no longer its own. */
+  markCreationAsked(
+    scope: ScopeContext,
+    input: { readonly topicId: string; readonly token: string; readonly now: Date },
+  ): Promise<boolean>;
+  /**
+   * The topic is `UNKNOWN`. With a token: its holder got no usable answer. Without one: whoever
+   * asked is gone (its claim lapsed after it asked). The token is KEPT, so an answer that still
+   * arrives is recorded. True when this call moved the row.
+   */
+  markCreationUnknown(
+    scope: ScopeContext,
+    input: { readonly topicId: string; readonly token: string | null; readonly now: Date },
+  ): Promise<boolean>;
+  /** Points the topic at a thread an administrator chose, whatever its state was. */
+  linkTopic(
+    scope: ScopeContext,
+    input: {
+      readonly topicId: string;
+      readonly threadId: number;
+      readonly adminId: string;
+      readonly now: Date;
+    },
+    tx: unknown,
+  ): Promise<void>;
+  /**
+   * An administrator wants a NEW topic: the row is owed again, only while it still is what they
+   * decided on. This is the one way out of `UNKNOWN` that creates anything.
+   */
+  oweNewTopic(
+    scope: ScopeContext,
+    input: {
+      readonly topicId: string;
+      readonly expectedState: OpsLogTopicState;
+      readonly expectedThreadId: number | null;
+      readonly now: Date;
+    },
+    tx: unknown,
+  ): Promise<boolean>;
 }
 
 /** Outcome shape shared by every Telegram call the ops group makes. */
@@ -209,6 +250,12 @@ export type OpsTelegramFailure = {
   readonly errorMessage: string;
   /** Telegram's own `retry_after` of a 429, in ms, when it named one (B8's pacing honours it). */
   readonly retryAfterMs?: number;
+  /**
+   * Telegram may have done what was asked: no answer came, or none that could be read. Set by
+   * `createTopic`, whose repeat would make a second topic. Absent, a retryable failure that is
+   * not a rate limit counts as uncertain.
+   */
+  readonly uncertain?: boolean;
 };
 
 /**

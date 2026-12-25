@@ -223,6 +223,12 @@ export class NotifyingOperationalEventRecorder implements OperationalEventRecord
       ...(event.severity === 'CRITICAL' ? { urgent: true } : {}),
       ...(flapping && condition.recovery ? { holdMs: RECOVERY_CONFIRM_MS } : {}),
     };
+    // The digital shop's own alerts are one log type with one switch and one topic, whatever
+    // code raised them; every other event keeps the topic its code names.
+    const digital = isDigitalOpsEvent(event);
+    const route = digital
+      ? { logType: 'DIGITAL_ALERT' as const }
+      : { opsTopic: opsLogTopicForCode(recorded.code) };
     await this.uow.runNested(scope, tx, async (nested) => {
       if (
         flapping &&
@@ -247,12 +253,12 @@ export class NotifyingOperationalEventRecorder implements OperationalEventRecord
             dedupeKey: `opslog:${recorded.id}:${recorded.occurrenceCount}`,
             templateKey: presented.templateKey,
             values: presented.values,
-            ...(presented.logType === undefined ? {} : { logType: presented.logType }),
+            ...(digital || presented.logType === undefined ? {} : { logType: presented.logType }),
             ...(presented.buttons === undefined ? {} : { buttons: presented.buttons }),
             ...(presented.storm === undefined ? {} : { storm: presented.storm }),
             ...lane,
             ...(event.correlationId ? { correlationId: event.correlationId } : {}),
-            opsTopic: opsLogTopicForCode(recorded.code),
+            ...route,
           },
           nested,
         );
@@ -272,7 +278,7 @@ export class NotifyingOperationalEventRecorder implements OperationalEventRecord
           // which resolves and recurs is announced again, while the same open
           // condition firing repeatedly is not.
           dedupeKey: `opslog:${recorded.id}:${recorded.occurrenceCount}`,
-          templateKey: 'ops.notification.operational_event',
+          templateKey: digital ? 'ops.digital.alert' : 'ops.notification.operational_event',
           values: {
             // FIX-05: the CLASS (`SECURITY` for an access or abuse event), not the raw column.
             severity:
@@ -296,10 +302,15 @@ export class NotifyingOperationalEventRecorder implements OperationalEventRecord
           },
           ...(event.correlationId ? { correlationId: event.correlationId } : {}),
           ...lane,
-          opsTopic: opsLogTopicForCode(recorded.code),
+          ...route,
         },
         nested,
       );
     });
   }
+}
+
+/** An event the digital payment lane raised (it stamps the context), or a `digital_` code. */
+function isDigitalOpsEvent(event: OperationalEventInput): boolean {
+  return event.code.startsWith('digital_') || event.context?.['businessDomain'] === 'DIGITAL';
 }

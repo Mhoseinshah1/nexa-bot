@@ -396,6 +396,18 @@ export const SETTING_PRESENTATION: Readonly<Record<SettingKey, SettingPresentati
     group: 'ops',
     control: { kind: 'integer', unit: 'web.unit_messages' },
   },
+  'ops.log.type_topics': {
+    title: 'web.opslog_type_topics',
+    description: 'web.opslog_type_topics_hint',
+    group: 'ops',
+    control: { kind: 'text' },
+  },
+  'ops.log.auto_topics': {
+    title: 'web.opsgroup_auto_topics',
+    description: 'web.opsgroup_auto_topics_hint',
+    group: 'ops',
+    control: { kind: 'boolean', on: 'web.backup_schedule_on', off: 'web.backup_schedule_off' },
+  },
   'ops.log.storm_window_minutes': {
     title: 'web.opslog_storm_window',
     description: 'web.opslog_storm_window_hint',
