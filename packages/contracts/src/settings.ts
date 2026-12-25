@@ -17,6 +17,7 @@ import {
   USAGE_SYNC_MINUTES_MAX,
   USAGE_SYNC_MINUTES_MIN,
 } from './provisioning.js';
+import { digitalReminderDaysSchema } from './digital-subscriptions.js';
 import { CUSTOMER_NOTICES_PAUSE_SETTING_KEY } from './customer-notifications.js';
 import {
   RESELLER_BOT_GRACE_DAYS_DEFAULT,
@@ -783,7 +784,7 @@ export const SETTINGS = [
       .record(z.string().min(1).max(48), z.string().regex(/^[A-Z][A-Z0-9_]{0,31}$/u))
       .refine((value) => Object.keys(value).length <= 64),
     defaultValue: {} as Record<string, string>,
-    zeroMeaning: 'NOT_APPLICABLE',
+    zeroMeaning: 'LITERAL',
     mutability: 'RUNTIME',
     classification: 'PUBLIC',
     configures: 'ops_notifications',
@@ -2347,6 +2348,21 @@ export const SETTINGS = [
     defaultValue: 10,
     configures: 'payment_pending_reminders',
     zeroMeaning: 'NOT_APPLICABLE',
+    mutability: 'RUNTIME',
+    classification: 'PUBLIC',
+    consumer: 'ACTIVE',
+  },
+  {
+    key: 'reminders.digital_subscription_days',
+    description:
+      'How many days before a timed digital product ends its customer is told, up to five ' +
+      'steps. A step not smaller than the product\u2019s own duration is skipped. A product may ' +
+      'carry its own days instead. Empty sends nothing. Inert while ' +
+      'digital_subscription_reminders is off.',
+    schema: digitalReminderDaysSchema,
+    defaultValue: [7, 3, 1],
+    configures: 'digital_subscription_reminders',
+    zeroMeaning: 'LITERAL',
     mutability: 'RUNTIME',
     classification: 'PUBLIC',
     consumer: 'ACTIVE',

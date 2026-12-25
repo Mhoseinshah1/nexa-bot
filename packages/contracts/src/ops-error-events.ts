@@ -674,6 +674,8 @@ export const OPS_ERROR_EVENTS: readonly OpsErrorEventDefinition[] = [
   failure(CUSTOMER_NOTICES_PAUSED_CODE, 'NOTIFICATIONS', 'CONDITION'),
   recovery(CUSTOMER_NOTICES_RESUMED_CODE, 'NOTIFICATIONS', CUSTOMER_NOTICES_PAUSED_CODE),
   fact('ops_group.topic_recreated', 'NOTIFICATIONS', 'PER_OCCURRENCE'),
+  // Telegram did not say whether it created the topic: an administrator links or asks again.
+  fact('ops_group.topic_unknown', 'NOTIFICATIONS', 'PER_OCCURRENCE'),
 
   // --- Jobs and the worker ----------------------------------------------------------------
   failure(JOB_LOOP_STALLED_CODE, 'JOBS', 'CONDITION'),

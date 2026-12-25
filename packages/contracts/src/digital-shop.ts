@@ -1,3 +1,4 @@
+import { digitalShopSubscriptionSchema } from './digital-subscriptions.js';
 import { z } from 'zod';
 import { currencyCodeSchema } from './money.js';
 import { digitalFormFieldSchema } from './digital-catalog.js';
@@ -31,6 +32,7 @@ export const DIGITAL_SHOP_ROUTES = {
   receipt: '/digital-orders/:orderId/receipt',
   starsInvoice: '/digital-orders/:orderId/stars-invoice',
   refund: '/digital-orders/:orderId/refund-request',
+  warranty: '/digital-orders/:orderId/warranty-request',
   revealCode: '/digital-orders/:orderId/allocations/:allocationId/reveal',
   revealDelivery: '/digital-orders/:orderId/delivery/reveal',
 } as const;
@@ -156,7 +158,28 @@ export const digitalShopOrderDetailSchema = z.strictObject({
     .pick({ state: true, reason: true, createdAt: true, decisionNote: true })
     .nullable(),
   mayRequestRefund: z.boolean(),
+  /**
+   * The three below are optional so that a client built before them still reads this answer. Absent
+   * is «not said»; null is «this order has none».
+   */
+  subscription: digitalShopSubscriptionSchema.nullable().optional(),
+  /** Until when a warranty request is accepted; null when it is not covered. */
+  warrantyUntil: z.iso.datetime().nullable().optional(),
+  mayClaimWarranty: z.boolean().optional(),
 });
+/**
+ * A warranty request is a support ticket about the order. One open ticket per order: asked again
+ * while it is open, the answer names that ticket.
+ */
+export const DIGITAL_WARRANTY_REASONS = ['broken', 'stopped', 'other'] as const;
+export const digitalWarrantyAskSchema = z.strictObject({
+  reason: z.enum(DIGITAL_WARRANTY_REASONS),
+  /** The customer's own words, added below the reason. */
+  note: z.string().trim().min(1).max(1000).optional(),
+  idempotencyKey: z.string().min(8).max(128),
+});
+export type DigitalWarrantyReason = (typeof DIGITAL_WARRANTY_REASONS)[number];
+export const digitalWarrantyAskedSchema = z.strictObject({ ticketId: z.uuid() });
 export type DigitalShopOrderDetail = z.infer<typeof digitalShopOrderDetailSchema>;
 
 export const digitalShopMethodSchema = z.strictObject({

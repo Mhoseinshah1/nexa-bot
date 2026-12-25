@@ -447,6 +447,10 @@ export const INLINE_BUTTONS = [
   button('shop.refund_broken', 'DIGITAL_SHOP', 'bot.shop.refund_broken_button'),
   button('shop.refund_late', 'DIGITAL_SHOP', 'bot.shop.refund_late_button'),
   button('shop.refund_mistake', 'DIGITAL_SHOP', 'bot.shop.refund_mistake_button'),
+  button('shop.warranty', 'DIGITAL_SHOP', 'bot.shop.warranty_button'),
+  button('shop.warranty_broken', 'DIGITAL_SHOP', 'bot.shop.warranty_broken_button'),
+  button('shop.warranty_stopped', 'DIGITAL_SHOP', 'bot.shop.warranty_stopped_button'),
+  button('shop.warranty_other', 'DIGITAL_SHOP', 'bot.shop.warranty_other_button'),
 ] as const satisfies readonly InlineButtonDefinition[];
 
 export type InlineButtonKey = (typeof INLINE_BUTTONS)[number]['key'];

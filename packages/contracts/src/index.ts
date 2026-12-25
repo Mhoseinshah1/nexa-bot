@@ -68,6 +68,7 @@ export * from './digital-payment-routing.js';
 export * from './digital-manual-fulfillment.js';
 export * from './digital-refund-requests.js';
 export * from './digital-shop.js';
+export * from './digital-subscriptions.js';
 export * from './customer-notifications.js';
 export * from './menu-appearance.js';
 export * from './bot-commands.js';

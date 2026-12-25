@@ -1837,6 +1837,8 @@ export const TICKET_ERROR_CODES = {
   TICKET_ATTACHMENT_REFUSED: 'ticket.attachment_refused',
   /** The customer already has `TICKET_OPEN_MAX_PER_CUSTOMER` open tickets. */
   TICKET_OPEN_LIMIT: 'ticket.open_limit',
+  /** An open ticket about the same order exists: its request belongs there. */
+  TICKET_ORDER_OPEN: 'ticket.order_open',
   /** The ticket already holds `TICKET_MESSAGES_MAX_PER_TICKET` messages. */
   TICKET_MESSAGE_LIMIT: 'ticket.message_limit',
   /** No ACTIVE category with that id in this tenant. */

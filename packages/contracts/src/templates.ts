@@ -8031,6 +8031,50 @@ export const TEMPLATES = [
     ],
   },
   {
+    key: 'bot.digital.subscription_ending',
+    description:
+      'Sent once for each reminder step before a timed digital product ends. Re-checked at send time.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'product',
+        type: 'STRING',
+        description: 'The product.',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'days',
+        type: 'NUMBER',
+        description: 'Whole days left, rounded up.',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'until',
+        type: 'DATE',
+        description: 'When it ends.',
+        required: false,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.digital.subscription_ended',
+    description:
+      'Sent once when a timed digital product ends, while digital_subscription_ended_notice is on.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'product',
+        type: 'STRING',
+        description: 'The product.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
     key: 'bot.payment.pending_reminder',
     description:
       'Sent once, reminders.payment_pending_minutes before a card-to-card payment\u2019s ' +
@@ -16151,6 +16195,118 @@ export const TEMPLATES = [
     placeholders: [],
   },
   {
+    key: 'bot.shop.note_period',
+    description: 'A line of a delivered order: until when its period runs.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'until',
+        type: 'DATE',
+        description: 'When it ends.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.shop.note_period_pending',
+    description:
+      'A line of a delivered order whose period starts once the shop confirms the activation.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.shop.note_period_ended',
+    description: 'A line of a delivered order whose period has ended.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'until',
+        type: 'DATE',
+        description: 'When it ends.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.shop.note_warranty',
+    description: 'A line of a delivered order: until when a warranty request is accepted.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'until',
+        type: 'DATE',
+        description: 'When it ends.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.shop.note_warranty_open',
+    description: 'A line of an order that has an open support ticket.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.shop.warranty_ask',
+    description: 'Asks what is wrong before a warranty request opens a support ticket.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'product',
+        type: 'STRING',
+        description: 'The product.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.shop.warranty_message',
+    description:
+      'The first message of the support ticket a warranty request opens, as the shop reads it.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'product',
+        type: 'STRING',
+        description: 'The product.',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'code',
+        type: 'STRING',
+        description: 'The order code.',
+        required: false,
+        repeatable: false,
+      },
+      {
+        token: 'reason',
+        type: 'STRING',
+        description: 'The reason the customer pressed.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.shop.warranty_opened',
+    description: 'A warranty request was sent to support as a ticket.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'product',
+        type: 'STRING',
+        description: 'The product.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
     key: 'bot.shop.note_refund_asked',
     description: 'A refund request is waiting for the shop.',
     format: 'PLAIN_TEXT',
@@ -16345,6 +16501,30 @@ export const TEMPLATES = [
   {
     key: 'bot.shop.refund_button',
     description: 'Asks for a refund.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.shop.warranty_button',
+    description: 'Button under a delivered order still under warranty.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.shop.warranty_broken_button',
+    description: 'A reason for a warranty request, sent to support as it reads.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.shop.warranty_stopped_button',
+    description: 'A reason for a warranty request, sent to support as it reads.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.shop.warranty_other_button',
+    description: 'A reason for a warranty request, sent to support as it reads.',
     format: 'PLAIN_TEXT',
     placeholders: [],
   },
@@ -17406,6 +17586,8 @@ const CUSTOMER_DIRECT_EMOJI_TEMPLATES = new Set<TemplateKey>([
   'bot.wallet.summary',
   'bot.wallet.history',
   'bot.wallet.low_balance',
+  'bot.digital.subscription_ending',
+  'bot.digital.subscription_ended',
   'bot.wallet.topup_credited',
   'bot.wallet.topup_gift_credited',
   'bot.wallet.referral_commission_credited',

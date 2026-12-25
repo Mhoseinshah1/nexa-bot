@@ -105,6 +105,8 @@ export const FEATURE_FLAGS = [
       'ops.notifications.max_attempts',
       'ops.notifications.max_per_minute',
       'ops.log.disabled_types',
+      'ops.log.type_topics',
+      'ops.log.auto_topics',
       'ops.log.storm_rollup_enabled',
       'ops.log.storm_threshold',
       'ops.log.storm_window_minutes',
@@ -186,6 +188,25 @@ export const FEATURE_FLAGS = [
       'the owner\u2019s schedule of 7, 3 and 1 days before and the day of expiry asks. ' +
       'Independent of service_expiry_reminders and of service_expired_notice.',
     defaultEnabled: true,
+    blastRadius: 'TENANT_WIDE',
+    configuredBy: [],
+  },
+  {
+    key: 'digital_subscription_reminders',
+    description:
+      'Tell a customer before a timed digital product they bought ends, on the days in ' +
+      'reminders.digital_subscription_days or the product\u2019s own. Each step of a period is ' +
+      'sent once. On by default; it concerns only delivered digital orders with a duration.',
+    defaultEnabled: true,
+    blastRadius: 'TENANT_WIDE',
+    configuredBy: ['reminders.digital_subscription_days'],
+  },
+  {
+    key: 'digital_subscription_ended_notice',
+    description:
+      'Tell a customer, once, that a timed digital product they bought has ended. OFF by ' +
+      'default. Independent of digital_subscription_reminders.',
+    defaultEnabled: false,
     blastRadius: 'TENANT_WIDE',
     configuredBy: [],
   },

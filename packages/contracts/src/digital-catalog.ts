@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { digitalPeriodStartSchema, digitalReminderDaysSchema } from './digital-subscriptions.js';
 import { CURRENCY_CODES } from './money.js';
 import { digitalVariantStateSchema } from './virtual-services.js';
 
@@ -170,6 +171,10 @@ const variantShape = z
     ...titles,
     productId: id,
     durationDays: positiveInt.nullable(),
+    /** When a timed product's period begins. Without a duration it means nothing. */
+    periodStart: digitalPeriodStartSchema.default('DELIVERY'),
+    /** Days before the end to remind at: null follows the shop's own, an empty list is never. */
+    reminderDays: digitalReminderDaysSchema.nullable().default(null),
     denomination: title.nullable(),
     region: z.string().trim().min(1).max(64).nullable(),
     minQuantity: positiveInt,
