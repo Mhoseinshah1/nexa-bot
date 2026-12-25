@@ -20,7 +20,7 @@
     button,
   .glass-ui.glass-ui.glass-ui :is(.lc-quick, .lc-line) :is(button, select),
   .glass-ui.glass-ui.glass-ui
-    :is(.lc-search, .lc-find, .lc-inputs, .lc-inline, .gl-searchrow)
+    :is(.lc-search, .lc-find, .lc-inputs, .lc-inline, .lc-input, .gl-searchrow)
     input,
   .glass-ui.glass-ui.glass-ui :is(.lc-search, .lc-find, .gl-searchrow) button,
   .glass-ui.glass-ui.glass-ui :is(.lc-chip, .lc-link, .lc-go, .lc-query-x, .lc-tool, .lc-advanced),
