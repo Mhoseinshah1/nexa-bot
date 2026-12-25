@@ -43,7 +43,7 @@ export const WEB_FA_DIGITAL_SUBSCRIPTIONS = {
   'web.dsub_history': 'تاریخچه',
   'web.dsub_event_delivered': 'سفارش تحویل شد',
   'web.dsub_event_started': 'مدت اشتراک شروع شد',
-  'web.dsub_event_activated': 'فعال‌سازی را {admin} تأیید کرد',
+  'web.dsub_event_activated': '{admin} فعال‌سازی را تأیید کرد',
   'web.dsub_event_corrected': 'تاریخ پایان تغییر کرد: {reason}',
   'web.dsub_event_reminded': 'یادآوری {days} روز مانده',
   'web.dsub_event_ended_told': 'پیام پایان اشتراک',

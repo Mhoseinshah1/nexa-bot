@@ -95,7 +95,7 @@ export const REPORT_EXPORT_HEADERS_FA = {
   rewards: 'کش‌بک و هدیهٔ کیف پول',
   grossProfit: 'سود ناخالص',
   expenses: 'هزینهٔ عملیاتی',
-  operatingProfit: 'سود عملیاتی',
+  operatingProfit: 'سود نهایی',
   incurredAtUtc: 'روز هزینه (UTC)',
   scope: 'مربوط به',
   recordedBy: 'ثبت‌کننده',
