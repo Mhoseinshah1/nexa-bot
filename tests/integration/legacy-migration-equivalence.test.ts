@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { sql } from 'drizzle-orm';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { LEGACY_NXPKG_AUDIT_ACTIONS } from '@nexa/contracts';
 import { canonicalJsonString } from '../../apps/api/src/infrastructure/nxpkg/canonical-json';
 import {
@@ -132,6 +132,16 @@ describe('legacy migration: the speed work writes exactly what the per-row impor
   let rig: MigrationRig;
 
   beforeAll(async () => {
+    /*
+     * The package's services end on 2027-01-01. Which reminders an adoption marks as already due
+     * depends on how near that is, so from seven days before it the same import wrote other
+     * audit rows. The clock starts where it was when the digests were pinned, and runs.
+     */
+    vi.useFakeTimers({
+      toFake: ['Date'],
+      now: Date.UTC(2026, 11, 20),
+      shouldAdvanceTime: true,
+    });
     work = await mkdtemp(join(tmpdir(), 'lmig-eq-'));
     migrationRoot = await mkdtemp(join(tmpdir(), 'lmig-eq-root-'));
     ctx = await createTestContext({
@@ -144,6 +154,7 @@ describe('legacy migration: the speed work writes exactly what the per-row impor
   }, 600_000);
 
   afterAll(async () => {
+    vi.useRealTimers();
     await rig?.closePanels();
     await ctx?.close();
     for (const dir of [work, migrationRoot]) await rm(dir, { recursive: true, force: true });
