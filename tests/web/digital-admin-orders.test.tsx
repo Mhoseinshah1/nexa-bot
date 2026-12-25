@@ -44,8 +44,11 @@ describe('virtual services overview', () => {
     const cards = within(
       screen.getByRole('navigation', { name: t('web.navgroup_virtual_services') }),
     );
-    expect(cards.getAllByRole('link')).toHaveLength(1);
-    expect(cards.getByRole('link')).toHaveAttribute('href', PATH);
+    // The orders, and the periods of the timed ones: both are read under the same permission.
+    expect(cards.getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual([
+      PATH,
+      '/virtual-services/subscriptions',
+    ]);
     expect(await screen.findByRole('link', { name: ORDER.code })).toHaveAttribute(
       'href',
       `${PATH}/${ORDER.id}`,

@@ -64,6 +64,7 @@ import { DateField } from '../ui/date-field';
 import { Drawer, Modal } from '../ui/overlays';
 import { CodeText } from '../ui/record-ref';
 import { AttentionStrip, KpiRow, QuickFilters } from '../ui/redesign';
+import { ErrorRef } from '../ui/technical-details';
 import { SearchField } from '../ui/search-field';
 import { fill } from './bot-buttons/canvas';
 import { minorOf } from './costs';
@@ -685,7 +686,11 @@ function StateCost({ order, onClose }: { order: MissingOrder; onClose: () => voi
           />
         </Field>
         <p className="muted small">{t('web.profit_state_cost_partly')}</p>
-        {save.isError && <Banner tone="danger">{messageFor(save.error)}</Banner>}
+        {save.isError && (
+          <Banner tone="danger">
+            {messageFor(save.error)} <ErrorRef error={save.error} />
+          </Banner>
+        )}
       </div>
     </Modal>
   );
@@ -1020,7 +1025,8 @@ function ExpenseForm({
         )}
         {save.isError && (
           <Banner tone="danger">
-            {refusedDay ? t('web.expense_day_refused') : messageFor(save.error)}
+            {refusedDay ? t('web.expense_day_refused') : messageFor(save.error)}{' '}
+            <ErrorRef error={save.error} />
           </Banner>
         )}
       </div>
@@ -1106,7 +1112,11 @@ function VoidExpense({ row, onClose }: { row: Expense; onClose: () => void }) {
             onChange={(event) => setReason(event.target.value)}
           />
         </Field>
-        {save.isError && <Banner tone="danger">{messageFor(save.error)}</Banner>}
+        {save.isError && (
+          <Banner tone="danger">
+            {messageFor(save.error)} <ErrorRef error={save.error} />
+          </Banner>
+        )}
       </div>
     </Modal>
   );
