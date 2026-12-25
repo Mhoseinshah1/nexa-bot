@@ -11,7 +11,8 @@ import { CALENDARS } from './time.js';
  *
  * Reporting only. Every figure on the wire is a named derivation from a persisted row;
  * the audit maps each one, and `METRIC_DEFINITIONS` registers each one by name. There is
- * no field here for profit, margin or cost, and no money beside a panel, provider or
+ * no field here for profit, margin or cost (those are `profit.ts`, from recorded costs only), and
+ * no money beside a panel, provider or
  * location — both are forbidden by the owner, and a field that does not exist cannot
  * be filled by a later convenience.
  */
@@ -283,6 +284,9 @@ export const REPORT_EXPORT_KINDS = [
   'RESELLERS',
   // Phase E2: the financial statement, one row per bucket and currency; the columns sum to the totals.
   'FINANCIAL',
+  // Profit and loss, one row per bucket; and the running costs of the period.
+  'PROFIT',
+  'EXPENSES',
 ] as const;
 export type ReportExportKind = (typeof REPORT_EXPORT_KINDS)[number];
 
@@ -407,10 +411,13 @@ export const reportExportQuerySchema = z
     message: 'kind is accepted only with report=RESELLERS',
     path: ['kind'],
   })
-  .refine((query) => query.granularity === undefined || query.report === 'FINANCIAL', {
-    message: 'granularity is accepted only with report=FINANCIAL',
-    path: ['granularity'],
-  });
+  .refine(
+    (query) => query.granularity === undefined || ['FINANCIAL', 'PROFIT'].includes(query.report),
+    {
+      message: 'granularity is accepted only with report=FINANCIAL or PROFIT',
+      path: ['granularity'],
+    },
+  );
 
 // --- Responses ------------------------------------------------------------------
 

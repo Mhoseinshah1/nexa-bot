@@ -86,6 +86,22 @@ export const REPORT_EXPORT_HEADERS_FA = {
   cashbackNet: 'کش‌بک خالص',
   commissionNet: 'پورسانت خالص',
   gifts: 'هدیه',
+  section: 'بخش',
+  listed: 'فروش به قیمت فهرست',
+  netRevenue: 'درآمد خالص',
+  revenueWithoutCost: 'درآمد سفارش‌های بدون هزینهٔ ثبت‌شده',
+  directCost: 'هزینهٔ مستقیم',
+  gatewayFees: 'کارمزد درگاه (خالص)',
+  commission: 'پورسانت معرفی',
+  rewards: 'کش‌بک و هدیهٔ کیف پول',
+  grossProfit: 'سود ناخالص',
+  expenses: 'هزینهٔ عملیاتی',
+  operatingProfit: 'سود عملیاتی',
+  incurredAtUtc: 'روز هزینه (UTC)',
+  scope: 'مربوط به',
+  recordedBy: 'ثبت‌کننده',
+  state: 'وضعیت',
+  voidReason: 'دلیل باطل کردن',
 } as const;
 export type ReportExportHeaderKey = keyof typeof REPORT_EXPORT_HEADERS_FA;
 
@@ -98,4 +114,6 @@ export const REPORT_EXPORT_SHEETS_FA = {
   REFERRALS: 'معرفی',
   RESELLERS: 'نمایندگان',
   FINANCIAL: 'صورت مالی',
+  PROFIT: 'سود و زیان',
+  EXPENSES: 'هزینه‌های عملیاتی',
 } as const;

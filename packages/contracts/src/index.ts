@@ -249,5 +249,6 @@ export * from './ticket-reply-intent.js';
 export * from './digital-inventory.js';
 export * from './addon-rates.js';
 export * from './costs.js';
+export * from './profit.js';
 export * from './growth.js';
 export * from './lucky-wheel.js';
