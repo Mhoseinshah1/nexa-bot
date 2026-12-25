@@ -1,8 +1,9 @@
-import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import type { ReportBucket } from '@nexa/contracts';
 import { t } from '../i18n/web.fa';
 import { formatNumber } from '../format';
 import { seriesValues } from '../report-view';
+import { useBoxWidth } from './box-width';
 import { axisLabel } from '../dashboard-view';
 import { ChartTip, smoothPath } from './chart-tip';
 import { axisLabelSlots, niceCeiling, tightCeiling } from './charts';
@@ -46,28 +47,6 @@ export interface TrendChartProps {
   readonly axisFormat?: (value: number) => string;
   /** A ceiling just above the peak (`tightCeiling`), as the demo draws it. */
   readonly tight?: boolean;
-}
-
-/**
- * The rendered width of the chart's box, so the geometry is drawn at the size it is shown and
- * the axis text keeps its true size on a phone and on a wide card alike.
- */
-function useBoxWidth(fallback: number) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(fallback);
-  useLayoutEffect(() => {
-    const box = ref.current;
-    if (box === null || typeof ResizeObserver === 'undefined') return undefined;
-    const measure = () => {
-      const next = Math.round(box.getBoundingClientRect().width);
-      if (next > 0) setWidth((now) => (Math.abs(now - next) > 2 ? next : now));
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(box);
-    return () => observer.disconnect();
-  }, []);
-  return { ref, width };
 }
 
 export function TrendChart({

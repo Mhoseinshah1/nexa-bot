@@ -1,7 +1,7 @@
 import { sql, type SQL } from 'drizzle-orm';
 import {
   TICKET_AWAITING_SUPPORT_STATUSES,
-  type OrderPurpose,
+  type CommercialOrderPurpose,
   type OrderState,
   type PaymentMethod,
   type PaymentState,
@@ -35,12 +35,19 @@ export class DrizzleCustomerInsightReader
   async orders(scope: TenantContext, customerId: UserId): Promise<readonly OrderAggregateRow[]> {
     const tenantId = requireTenantId(scope);
     const result = await this.db.execute(sql`
-      SELECT state, purpose, currency, count(*)::int AS count,
+      SELECT held.state, purpose, currency, count(*)::int AS count,
              coalesce(sum(total_amount), 0)::text AS total,
              coalesce(sum(discount_amount), 0)::text AS discount
-      FROM orders
-      WHERE tenant_id = ${tenantId} AND customer_id = ${customerId}
-      GROUP BY state, purpose, currency
+      FROM orders o
+      -- A digital order keeps PAID when it is refunded; its refunds say that it was.
+      CROSS JOIN LATERAL (SELECT CASE WHEN o.business_domain = 'DIGITAL' AND o.state = 'PAID'
+          AND o.total_amount > 0 AND o.total_amount <= (
+            SELECT sum(r.amount) FROM payments p
+              JOIN refunds r ON r.tenant_id = p.tenant_id AND r.payment_id = p.id
+             WHERE p.tenant_id = o.tenant_id AND p.order_id = o.id AND r.state = 'COMPLETED')
+          THEN 'REFUNDED' ELSE o.state END AS state) held
+      WHERE o.tenant_id = ${tenantId} AND o.customer_id = ${customerId}
+      GROUP BY held.state, purpose, currency
     `);
     return (result.rows as Record<string, unknown>[]).map((row) => ({
       state: String(row.state),
@@ -230,7 +237,7 @@ export class DrizzleCustomerInsightReader
       id: String(row.id),
       code: row.code === null ? null : String(row.code),
       lineTitle: String(row.line_title),
-      purpose: String(row.purpose) as OrderPurpose,
+      purpose: String(row.purpose) as CommercialOrderPurpose,
       state: String(row.state) as OrderState,
       totalAmount: BigInt(String(row.total_amount)),
       currency: String(row.currency),

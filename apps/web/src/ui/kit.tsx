@@ -163,7 +163,7 @@ export function Money({ value }: { value: MoneyWire }) {
   const { amount, unit } = formatMoney(value);
   return (
     <span className="money" title={formatMoneyText(value)}>
-      {amount}
+      {value.amountMinor.startsWith('-') ? <span className="num signed">{amount}</span> : amount}
       <span className="unit">{unit}</span>
     </span>
   );
@@ -2780,6 +2780,7 @@ export {
   BarChart,
   LineChart,
   Donut,
+  FittedChart,
   Legend,
   axisLabelSlots,
   compactAxis,

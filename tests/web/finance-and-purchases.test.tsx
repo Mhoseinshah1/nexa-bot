@@ -131,8 +131,8 @@ describe('profit and loss', () => {
     expect(result.textContent).toMatch(/[-−]\s*99,000|99,000\s*[-−]/u);
     // The day that has not begun is not drawn as a day of nothing.
     const chart = figuresOf(t('web.profit_trend'));
-    expect(within(chart).queryByText('1405/07/03')).toBeNull();
-    expect(within(chart).getByText('1405/07/02')).toBeTruthy();
+    expect(within(chart).queryByText('07/03')).toBeNull();
+    expect(within(chart).getByText('07/02')).toBeTruthy();
   });
 
   it('lets only the owner of the settings state a missing cost', async () => {

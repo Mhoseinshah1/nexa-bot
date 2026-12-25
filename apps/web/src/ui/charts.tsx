@@ -1,5 +1,6 @@
 import { ChartTip, smoothPath } from './chart-tip';
 import { useId, useMemo, useState, type ReactNode } from 'react';
+import { useBoxWidth } from './box-width';
 import { t } from '../i18n/web.fa';
 import { formatNumber } from '../format';
 
@@ -409,7 +410,7 @@ export function LineChart({
         {min < 0 && <line className="axis" x1={padL} x2={WIDTH - padR} y1={y(0)} y2={y(0)} />}
         {labels.map((label, i) =>
           labelled.has(i) ? (
-            <text key={i} x={x(i)} y={height - 8} textAnchor="middle">
+            <text key={i} {...edgeLabel(x(i), i === slots - 1 && slots > 1, WIDTH)} y={height - 8}>
               {label}
             </text>
           ) : null,
@@ -504,6 +505,24 @@ export interface BarSeries {
   readonly tone?: SeriesTone;
 }
 
+/** Draws a chart at the width of the card it stands in (`useBoxWidth`). */
+export function FittedChart({ children }: { children: (width: number) => ReactNode }) {
+  const box = useBoxWidth(DEFAULT_WIDTH);
+  return (
+    <div ref={box.ref} className="chart-fit">
+      {children(box.width)}
+    </div>
+  );
+}
+
+const BAR_MAX = 72;
+
+/** The last label ends at the chart's edge: a long date centred there would leave the card. */
+const edgeLabel = (x: number, last: boolean, width: number) =>
+  last && x > width - 40
+    ? ({ x: width, textAnchor: 'end' } as const)
+    : ({ x, textAnchor: 'middle' } as const);
+
 /** Columns per category, grouped side by side or stacked. */
 export function BarChart({
   labels,
@@ -547,7 +566,8 @@ export function BarChart({
   const anything = series.some((one) => one.values.some((v) => v !== null));
   const max = (tight ? tightCeiling : niceCeiling)(Math.max(0, ...totals));
   const slot = slots === 0 ? 0 : (WIDTH - padL - padR) / slots;
-  const bw = stacked ? slot * 0.55 : (slot * 0.7) / Math.max(1, series.length);
+  // A few categories in a wide card stay columns, not slabs.
+  const bw = Math.min(BAR_MAX, stacked ? slot * 0.55 : (slot * 0.7) / Math.max(1, series.length));
   const y = (v: number) => padT + (1 - v / max) * (height - padT - padB);
   const labelled = axisLabelSlots(slots, Math.max(3, Math.round(WIDTH / 72)));
 
@@ -591,7 +611,7 @@ export function BarChart({
                 );
               })}
               {labelled.has(i) && (
-                <text x={cx} y={height - 8} textAnchor="middle">
+                <text {...edgeLabel(cx, i === slots - 1 && slots > 1, WIDTH)} y={height - 8}>
                   {label}
                 </text>
               )}
@@ -713,7 +733,8 @@ interface TextedSeries {
 function valueText(one: TextedSeries, i: number, format: (value: number) => string): string {
   const value = one.values[i];
   if (value === null || value === undefined) return '—';
-  return one.texts?.[i] ?? format(value);
+  // A minus before Latin digits is on their left, in a right-to-left sentence too.
+  return (one.texts?.[i] ?? format(value)).replace(/^−/u, '\u200E−');
 }
 
 function ChartEmpty() {

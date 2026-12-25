@@ -1,6 +1,7 @@
 /* Profit and loss, and running costs (`pages/profit.tsx`). */
 .pl-page {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--gap);
 }
 .pl-page > * {
@@ -33,9 +34,20 @@
   align-items: stretch;
 }
 .pl-side {
-  display: grid;
-  grid-template-rows: 1fr auto;
+  display: flex;
+  flex-direction: column;
   gap: var(--gap);
+}
+/* The last card takes what the steps beside it leave, with its content in the middle. */
+.pl-side > .card:last-child {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+.pl-split > .card-body {
+  flex: 1;
+  display: grid;
+  align-content: center;
 }
 .pl-two .card {
   margin-block: 0;
@@ -54,7 +66,7 @@
 }
 .pl-steps th,
 .pl-steps td {
-  padding: 9px 4px;
+  padding: 8px 4px;
   border-block-end: 1px solid var(--line);
   font-weight: 400;
   text-align: start;
@@ -103,6 +115,13 @@
   }
 }
 @media (max-width: 640px) {
+  .pl-split .donut .row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .pl-split .donut-svg {
+    align-self: center;
+  }
   .pl-page .kpi-row {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

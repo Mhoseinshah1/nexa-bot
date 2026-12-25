@@ -152,6 +152,25 @@ describe('digital sales in the profit report', () => {
     });
     expect(summary.netMinor).toBe((await report()).totals.netRevenue);
 
+    // The customer page's own card, which refuses an order that does not name its section.
+    const workspace = await ctx.container.customerInsights.workspace(
+      tenantA,
+      world.owner,
+      customer,
+    );
+    expect(workspace.orders?.latest.map((one) => one.purpose).sort()).toEqual([
+      'DIGITAL_PRODUCT',
+      'DIGITAL_PRODUCT',
+      'NEW_SERVICE',
+    ]);
+    const money = await ctx.container.customerInsights.financialSummary(
+      tenantA,
+      world.owner,
+      customer,
+    );
+    expect(money.orders?.purchases).toEqual([{ currency: 'IRT', count: 2, amount: 4400n }]);
+    expect(money.orders?.refunded).toEqual([{ currency: 'IRT', count: 1, amount: 500n }]);
+
     // Each section under its own permission: without it, neither its rows nor its sums.
     const operator = adminActorFor(
       await createAdmin(ctx.container, tenantA, { username: 'operator', roleKeys: ['operator'] }),

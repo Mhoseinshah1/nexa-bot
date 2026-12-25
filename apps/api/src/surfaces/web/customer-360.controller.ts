@@ -329,6 +329,9 @@ export class Customer360Controller {
                   code: row.code,
                   lineTitle: row.lineTitle,
                   purpose: row.purpose,
+                  // The contract refuses a digital purchase that does not say so.
+                  businessDomain:
+                    row.purpose === 'DIGITAL_PRODUCT' ? ('DIGITAL' as const) : ('VPN' as const),
                   state: row.state,
                   totalAmount: row.totalAmount.toString(),
                   currency: row.currency as CurrencyCode,

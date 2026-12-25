@@ -27,6 +27,7 @@ import {
   type ReportRangeSelection,
 } from '../api/client';
 import { currencyLabel, formatDate, formatMoneyText, formatNumber } from '../format';
+import { axisLabel } from '../dashboard-view';
 import { t, type WebKey } from '../i18n/web.fa';
 import { setQueries, useLinkHandler, type Route } from '../router';
 import { rangeIsComplete } from '../report-view';
@@ -39,8 +40,10 @@ import {
   Card,
   ChartCard,
   DataTable,
+  Donut,
   Empty,
   Field,
+  FittedChart,
   Input,
   KV,
   Legend,
@@ -56,6 +59,7 @@ import {
   type Column,
   type Tone,
 } from '../ui/kit';
+import type { SeriesTone } from '../ui/charts';
 import { DateField } from '../ui/date-field';
 import { Drawer, Modal } from '../ui/overlays';
 import { CodeText } from '../ui/record-ref';
@@ -68,7 +72,7 @@ import { messageFor } from './settings';
 const KEY = 'reports';
 export const GRANULARITY_LABELS: Readonly<Record<FinancialGranularity, WebKey>> = {
   DAY: 'web.finance_daily',
-  WEEK: 'web.finance_weekly',
+  WEEK: 'web.profit_weekly',
   MONTH: 'web.finance_monthly',
 };
 const oneOf = <T extends string>(values: readonly T[], raw: string | null): T | undefined =>
@@ -76,7 +80,7 @@ const oneOf = <T extends string>(values: readonly T[], raw: string | null): T | 
 const negated = (minor: string) =>
   minor === '0' ? minor : minor.startsWith('-') ? minor.slice(1) : `-${minor}`;
 const ratio = (part: bigint, whole: bigint): string =>
-  whole <= 0n ? '—' : `${formatNumber(Number((part * 1000n) / whole) / 10)}%`;
+  whole <= 0n ? '—' : `${formatNumber(Math.round(Number((part * 10_000n) / whole) / 10) / 10)}%`;
 
 /** `/reports?tab=profit`. Every figure is the server's; the page draws and never adds. */
 export function ProfitTab({
@@ -249,19 +253,23 @@ function Report({
             />
           }
         >
-          <LineChart
-            caption={t('web.profit_trend')}
-            labels={shown.map((bucket) => bucket.label)}
-            width={1080}
-            height={250}
-            gradient
-            signed
-            axisFormat={compactAxis}
-            series={[
-              { name: t('web.profit_net_revenue'), tone: 1, ...series('netRevenue') },
-              { name: t('web.profit_operating'), tone: 2, ...series('operatingProfit') },
-            ]}
-          />
+          <FittedChart>
+            {(width) => (
+              <LineChart
+                caption={t('web.profit_trend')}
+                labels={shown.map((bucket) => axisLabel(bucket.label))}
+                width={width}
+                height={250}
+                gradient
+                signed
+                axisFormat={compactAxis}
+                series={[
+                  { name: t('web.profit_net_revenue'), tone: 1, ...series('netRevenue') },
+                  { name: t('web.profit_operating'), tone: 2, ...series('operatingProfit') },
+                ]}
+              />
+            )}
+          </FittedChart>
         </ChartCard>
       )}
       <div className="pl-two">
@@ -271,6 +279,7 @@ function Report({
         <div className="pl-side">
           <Quality data={data} money={m} />
           {data.sections.length > 0 && <Sections data={data} money={m} />}
+          <CostSplit totals={totals} text={text} />
         </div>
       </div>
       <Products data={data} money={m} />
@@ -302,7 +311,7 @@ function Steps({ totals, whole, money }: { totals: ProfitLines; whole: boolean; 
   ];
   return (
     <table className="pl-steps">
-      <caption className="sr-only">{t('web.profit_steps')}</caption>
+      <caption className="visually-hidden">{t('web.profit_steps')}</caption>
       <tbody>
         {rows.map(([label, value, kind, hint]) => (
           <tr key={label} className={kind === 'sum' ? 'sum' : undefined}>
@@ -356,6 +365,34 @@ function Quality({ data, money }: { data: ProfitReport; money: MoneyOf }) {
         ]}
       />
       <p className="muted small">{t('web.profit_wallet_note')}</p>
+    </Card>
+  );
+}
+
+/** What the costs were made of. A part that gave money back is no share of them. */
+function CostSplit({ totals, text }: { totals: ProfitLines; text: (minor: string) => string }) {
+  const slices = (
+    [
+      ['web.profit_direct_cost', totals.directCost],
+      ['web.profit_expenses', totals.expenses],
+      ['web.profit_fees', totals.gatewayFees],
+      ['web.profit_commission', totals.commission],
+      ['web.profit_rewards', totals.rewards],
+    ] as const
+  ).flatMap(([label, minor], index) =>
+    BigInt(minor) > 0n
+      ? [{ key: label, label: t(label), value: Number(minor), tone: (index + 1) as SeriesTone }]
+      : [],
+  );
+  if (slices.length < 2) return null;
+  return (
+    <Card title={t('web.profit_cost_split')} className="pl-split">
+      <Donut
+        caption={t('web.profit_cost_split')}
+        slices={slices}
+        center=""
+        format={(value) => text(String(value))}
+      />
     </Card>
   );
 }
@@ -848,22 +885,26 @@ export function ExpensesTab({
         .filter((total) => total.byCategory.length > 1)
         .map((total) => (
           <ChartCard key={total.currency} title={t('web.expense_by_category')}>
-            <BarChart
-              caption={t('web.expense_by_category')}
-              labels={total.byCategory.map((row) => t(`web.expense_cat_${row.category}`))}
-              width={1080}
-              axisFormat={compactAxis}
-              series={[
-                {
-                  name: t('web.profit_expenses'),
-                  tone: 4,
-                  values: total.byCategory.map((row) => Number(row.amountMinor)),
-                  texts: total.byCategory.map((row) =>
-                    formatMoneyText({ amountMinor: row.amountMinor, currency: total.currency }),
-                  ),
-                },
-              ]}
-            />
+            <FittedChart>
+              {(width) => (
+                <BarChart
+                  caption={t('web.expense_by_category')}
+                  labels={total.byCategory.map((row) => t(`web.expense_cat_${row.category}`))}
+                  width={width}
+                  axisFormat={compactAxis}
+                  series={[
+                    {
+                      name: t('web.profit_expenses'),
+                      tone: 4,
+                      values: total.byCategory.map((row) => Number(row.amountMinor)),
+                      texts: total.byCategory.map((row) =>
+                        formatMoneyText({ amountMinor: row.amountMinor, currency: total.currency }),
+                      ),
+                    },
+                  ]}
+                />
+              )}
+            </FittedChart>
           </ChartCard>
         ))}
       {adding && (

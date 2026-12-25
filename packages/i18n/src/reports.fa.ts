@@ -92,7 +92,6 @@ export const REPORT_EXPORT_HEADERS_FA = {
   revenueWithoutCost: 'درآمد سفارش‌های بدون هزینهٔ ثبت‌شده',
   directCost: 'هزینهٔ مستقیم',
   gatewayFees: 'کارمزد درگاه (خالص)',
-  commission: 'پورسانت معرفی',
   rewards: 'کش‌بک و هدیهٔ کیف پول',
   grossProfit: 'سود ناخالص',
   expenses: 'هزینهٔ عملیاتی',

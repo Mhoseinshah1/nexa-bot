@@ -11,6 +11,7 @@ import {
 } from '@nexa/contracts';
 import { fetchCustomerPurchases, fetchCustomerPurchasesReport } from '../api/client';
 import { currencyLabel, formatDate, formatMoneyText, formatNumber } from '../format';
+import { axisLabel } from '../dashboard-view';
 import { t } from '../i18n/web.fa';
 import { rangeFromRoute, rangeIsComplete } from '../report-view';
 import { setQueries, useLinkHandler, type Route } from '../router';
@@ -23,6 +24,7 @@ import {
   DataTable,
   Donut,
   Empty,
+  FittedChart,
   Legend,
   LineChart,
   Money,
@@ -133,9 +135,8 @@ function Overview({
   }));
   const chart = {
     caption: t('web.cp_trend'),
-    labels: shown.map((one) => one.label),
+    labels: shown.map((one) => axisLabel(one.label)),
     series,
-    width: 720,
     height: 260,
     axisFormat: compactAxis,
   };
@@ -192,7 +193,15 @@ function Overview({
             />
           }
         >
-          {negative ? <LineChart {...chart} signed /> : <BarChart {...chart} stacked />}
+          <FittedChart>
+            {(width) =>
+              negative ? (
+                <LineChart {...chart} width={width} signed />
+              ) : (
+                <BarChart {...chart} width={width} stacked />
+              )
+            }
+          </FittedChart>
         </ChartCard>
         <Card title={t('web.cp_kinds')} className="cp-kinds">
           <Donut

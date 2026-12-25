@@ -52,6 +52,8 @@ export const WEB_FA_PROFIT = {
   'web.profit_state_cost_saved': 'هزینه ثبت شد و گزارش به‌روز شد.',
   'web.profit_state_cost_partly':
     'اگر بخش دیگری از هزینه این سفارش هنوز نامشخص باشد، در همین فهرست می‌ماند. جزئیات در صفحه سفارش است.',
+  'web.profit_weekly': 'هفتگی',
+  'web.profit_cost_split': 'هزینه‌ها از چه تشکیل شده‌اند؟',
   'web.profit_sections': 'مقایسه بخش‌ها',
   'web.profit_products': 'سودآوری محصولات',
   'web.profit_by_product': 'محصول',

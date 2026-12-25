@@ -10,7 +10,7 @@ export const WEB_FA_AUDIT_REPORTS = {
   'web.report_change_new': 'جدید',
   'web.report_chart_current': 'دورهٔ جاری',
   'web.report_chart_previous': 'دورهٔ قبل',
-  'web.report_chart_hover_hint': 'برای دیدن ارقام دقیق هر دو دوره، نشانگر را روی نمودار ببرید.',
+  'web.report_chart_hover_hint': 'برای دیدن رقم دقیق، نشانگر را روی نمودار ببرید.',
   'web.report_col_active_services': 'سرویس فعال',
   'web.report_col_amount': 'مبلغ',
   'web.report_col_attempts': 'تلاش‌ها',
