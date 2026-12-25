@@ -325,6 +325,8 @@ export const TENANT_TABLES: readonly string[] = [
   'dp_manual_deliveries',
   'dp_refund_requests',
   'dp_reveal_audits',
+  // expenses.ts
+  'operating_expenses',
   // digital-subscriptions.ts
   'dp_subscriptions',
   'dp_subscription_reminders',

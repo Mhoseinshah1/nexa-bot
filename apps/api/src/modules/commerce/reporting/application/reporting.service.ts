@@ -56,8 +56,17 @@ import {
   type ReportWalletResponse,
   type TenantContext,
   type WalletReportGroup,
+  EXPENSE_PAGE,
+  expenseQuerySchema,
+  profitMissingQuerySchema,
+  type ExpensePage,
+  type ProfitLines,
+  type ProfitMissingPage,
+  type ProfitQuery,
+  type ProfitReport,
 } from '@nexa/contracts';
 import { creditAllowanceOf, creditFigures } from '../../resellers/domain/reseller-credit.js';
+import { profitStatement, type ProfitFacts } from './profit-statement.js';
 import { financialStatement, linesOnWire, type Statement } from './financial-statement.js';
 import {
   REPORTS_EXPORT_PERMISSION,
@@ -68,7 +77,9 @@ import type {
   BucketBounds,
   CountedAmount,
   CurrencyAmount,
+  ExpenseRepository,
   ExportCell,
+  ProfitReader,
   ExportCellKind,
   ExportColumnKey,
   ExportTable,
@@ -105,6 +116,8 @@ export interface ReportingServiceDeps {
   readonly presentation: ReportPresentationReader;
   readonly salesCurrency: SalesCurrencyReader;
   readonly writer: ReportExportWriter;
+  readonly profit: ProfitReader;
+  readonly expenses: Pick<ExpenseRepository, 'page' | 'totals'>;
   readonly clock: Clock;
 }
 
@@ -803,6 +816,117 @@ export class ReportingService {
 
   // --- Export -------------------------------------------------------------------
 
+  // --- Profit and loss (`packages/contracts/src/profit.ts` says how it is computed) ----
+
+  async profit(
+    scope: TenantContext,
+    actor: ActorContext,
+    request: ReportRangeRequest,
+    query: ProfitQuery,
+  ): Promise<ProfitReport> {
+    const r = await this.prepareFinancial(
+      scope,
+      actor,
+      request,
+      REPORTS_VIEW_PERMISSION,
+      query.granularity,
+    );
+    const side = r.period.current;
+    const currency = query.currency ?? (await this.deps.salesCurrency.salesCurrency(scope));
+    const statement = profitStatement(await this.profitFacts(scope, r), currency, query.section);
+    return {
+      period: r.wire,
+      granularity: r.period.granularity as FinancialGranularity,
+      section: query.section,
+      currency,
+      currencies: [...statement.currencies],
+      totals: statement.totals,
+      quality: statement.quality,
+      sharedCosts: statement.sharedCosts,
+      unclassifiedCredit: statement.unclassifiedCredit,
+      buckets: side.buckets.map((bucket) => ({
+        index: bucket.index,
+        start: bucket.start.toISOString(),
+        end: bucket.end.toISOString(),
+        label: bucket.label,
+        lines: begun(bucket, side) ? statement.lines(bucket.index) : null,
+      })),
+      sections: [...statement.sections],
+      products: statement.products.slice(0, REPORT_ENTITY_ROWS_MAX),
+      categories: statement.categories
+        .slice(0, REPORT_ENTITY_ROWS_MAX)
+        .map((row) => ({ ...row, title: row.title === '' ? null : row.title })),
+    };
+  }
+
+  private profitFacts(scope: TenantContext, r: Resolved): Promise<ProfitFacts> {
+    const side = r.period.current;
+    return this.deps.profit.facts(scope, boundariesOf(side.buckets, side.effectiveEnd));
+  }
+
+  /** The orders of the period whose cost is not known, for the owner to state it. */
+  async ordersWithoutCost(
+    scope: TenantContext,
+    actor: ActorContext,
+    request: ReportRangeRequest,
+    input: unknown,
+  ): Promise<ProfitMissingPage> {
+    const r = await this.prepare(scope, actor, request, REPORTS_VIEW_PERMISSION);
+    const { section, currency, cursor } = profitMissingQuerySchema.parse(input);
+    const rows = await this.deps.profit.ordersWithoutCost(
+      scope,
+      r.current,
+      {
+        section,
+        currency: currency ?? (await this.deps.salesCurrency.salesCurrency(scope)),
+        after: positionOf(cursor),
+      },
+      EXPENSE_PAGE + 1,
+    );
+    const page = rows.slice(0, EXPENSE_PAGE);
+    return {
+      items: page.map(({ cursor: _cursor, ...item }) => item),
+      nextCursor: rows.length > EXPENSE_PAGE ? (page.at(-1)?.cursor ?? null) : null,
+    };
+  }
+
+  async expenses(
+    scope: TenantContext,
+    actor: ActorContext,
+    request: ReportRangeRequest,
+    input: unknown,
+  ): Promise<ExpensePage> {
+    const r = await this.prepare(scope, actor, request, REPORTS_VIEW_PERMISSION);
+    const { cursor, ...filter } = expenseQuerySchema.parse(input);
+    const [rows, totals] = await Promise.all([
+      this.deps.expenses.page(
+        scope,
+        r.current,
+        { ...filter, after: positionOf(cursor) },
+        EXPENSE_PAGE + 1,
+      ),
+      this.deps.expenses.totals(scope, r.current),
+    ]);
+    const page = rows.slice(0, EXPENSE_PAGE);
+    return {
+      period: r.wire,
+      items: page.map(({ expense }) => expense),
+      nextCursor: rows.length > EXPENSE_PAGE ? (page.at(-1)?.cursor ?? null) : null,
+      totals: [...new Set(totals.map((row) => row.currency))].map((currency) => {
+        const mine = totals.filter((row) => row.currency === currency);
+        return {
+          currency,
+          count: mine.reduce((sum, row) => sum + row.count, 0),
+          amountMinor: mine.reduce((sum, row) => sum + row.amount, 0n).toString(),
+          byCategory: mine.map((row) => ({
+            category: row.category,
+            amountMinor: row.amount.toString(),
+          })),
+        };
+      }),
+    };
+  }
+
   /**
    * One report, rendered to a file on the server (spec §19).
    *
@@ -821,7 +945,7 @@ export class ReportingService {
   ): Promise<ReportExportFile> {
     // The financial file is bucketed as the page is, by the same resolution.
     const r =
-      report === 'FINANCIAL'
+      report === 'FINANCIAL' || report === 'PROFIT'
         ? await this.prepareFinancial(scope, actor, request, REPORTS_EXPORT_PERMISSION, granularity)
         : await this.prepare(scope, actor, request, REPORTS_EXPORT_PERMISSION);
     const presentation = { timezone: r.period.timezone, calendar: r.period.calendar };
@@ -1197,6 +1321,84 @@ export class ReportingService {
           out,
         );
       }
+      case 'PROFIT': {
+        // As FINANCIAL: a row per begun bucket and currency and no total row, so a column's sum
+        // is the figure the page shows.
+        const facts = await this.profitFacts(scope, r);
+        const side = r.period.current;
+        const out: Record<string, ExportCell>[] = [];
+        for (const currency of profitStatement(facts, 'IRT', 'ALL').currencies) {
+          for (const section of ['VPN', 'DIGITAL', 'ALL'] as const) {
+            const statement = profitStatement(facts, currency, section);
+            for (const bucket of side.buckets.filter((one) => begun(one, side))) {
+              const { orders, ...lines } = statement.lines(bucket.index);
+              out.push({
+                bucket: bucket.label,
+                bucketStartUtc: bucket.start.toISOString(),
+                bucketEndUtc: bucket.end.toISOString(),
+                section,
+                currency,
+                orders,
+                ...Object.fromEntries(
+                  Object.entries(lines).map(([key, value]): [string, ExportCell] => [
+                    key,
+                    { amountMinor: BigInt(value), currency },
+                  ]),
+                ),
+              });
+            }
+          }
+        }
+        return table(
+          sheetName,
+          [
+            ['bucket', 'text'],
+            ['bucketStartUtc', 'text'],
+            ['bucketEndUtc', 'text'],
+            ['section', 'text'],
+            ['currency', 'text'],
+            ['orders', 'number'],
+            ...PROFIT_MONEY_COLUMNS.map((key) => [key, 'money'] as const),
+          ],
+          out,
+        );
+      }
+      case 'EXPENSES': {
+        const out: Record<string, ExportCell>[] = [];
+        let after: { at: string; id: string } | null = null;
+        do {
+          const rows = await this.deps.expenses.page(scope, r.current, { after }, 1_000);
+          for (const { expense } of rows) {
+            out.push({
+              incurredAtUtc: expense.incurredAt,
+              title: expense.title,
+              category: expense.category,
+              scope: expense.scope,
+              amount: { amountMinor: BigInt(expense.amountMinor), currency: expense.currency },
+              currency: expense.currency,
+              recordedBy: expense.recordedBy ?? '',
+              state: expense.voided === null ? 'RECORDED' : 'VOIDED',
+              voidReason: expense.voided?.reason ?? '',
+            });
+          }
+          after = rows.length < 1_000 ? null : positionOf(rows.at(-1)?.cursor);
+        } while (after !== null && out.length < cap);
+        return table(
+          sheetName,
+          [
+            ['incurredAtUtc', 'text'],
+            ['title', 'text'],
+            ['category', 'text'],
+            ['scope', 'text'],
+            ['amount', 'money'],
+            ['currency', 'text'],
+            ['recordedBy', 'text'],
+            ['state', 'text'],
+            ['voidReason', 'text'],
+          ],
+          out,
+        );
+      }
       default: {
         const unreachable: never = report;
         throw new Error(`unknown report ${String(unreachable)}`);
@@ -1355,6 +1557,36 @@ export function salesKindCounts(
   }
   return out;
 }
+
+/** `<instant>|<uuid>`, as a list's own cursor writes it. Anything else is no position. */
+function positionOf(cursor: string | undefined): { at: string; id: string } | null {
+  if (cursor === undefined) return null;
+  const [at, id] = cursor.split('|');
+  if (
+    at === undefined ||
+    Number.isNaN(Date.parse(at)) ||
+    id === undefined ||
+    !/^[0-9a-f-]{36}$/u.test(id)
+  ) {
+    throw errors.validation(CONTROL_ERROR_CODES.INVALID_VALUE, 'This page no longer exists.');
+  }
+  return { at, id };
+}
+
+const PROFIT_MONEY_COLUMNS = [
+  'listed',
+  'discounts',
+  'refunds',
+  'netRevenue',
+  'revenueWithoutCost',
+  'directCost',
+  'gatewayFees',
+  'commission',
+  'rewards',
+  'grossProfit',
+  'expenses',
+  'operatingProfit',
+] as const satisfies readonly Exclude<keyof ProfitLines, 'orders'>[];
 
 /** Whether a bucket has begun before its side's cut; one that has not is unknown, never zero. */
 function begun(bucket: BucketBounds, side: PeriodSide): boolean {

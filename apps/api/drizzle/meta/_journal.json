@@ -3200,6 +3200,13 @@
       "when": 1798191323495,
       "tag": "0456_digital_subscriptions",
       "breakpoints": true
+    },
+    {
+      "idx": 457,
+      "version": "7",
+      "when": 1798193092425,
+      "tag": "0457_operating_expenses",
+      "breakpoints": true
     }
   ]
 }

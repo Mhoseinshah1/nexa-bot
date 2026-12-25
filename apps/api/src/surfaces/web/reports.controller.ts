@@ -1,7 +1,20 @@
-import { Controller, Get, Inject, Query, Req, Res } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Header,
+  HttpCode,
+  Inject,
+  Post,
+  Query,
+  Req,
+  Res,
+} from '@nestjs/common';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import {
   API_PREFIX,
+  PROFIT_ROUTES,
+  profitQuerySchema,
   REPORT_ROUTES,
   reportExportQuerySchema,
   reportFinancialQuerySchema,
@@ -38,7 +51,7 @@ import type { KeysetPosition } from '../../modules/commerce/reporting/applicatio
 /**
  * WP12's business reports, over HTTP (`docs/wp12-business-analytics-audit.md` §7).
  *
- * Every route is a GET and every one is Super Admin only. Authentication happens here;
+ * Every route but the two that record a running cost is a GET, and every one is Super Admin only. Authentication happens here;
  * AUTHORITY is charged by `ReportingService` — `reports.view` (or `reports.export`) AND the
  * owner role — before it reads anything, so hiding the page in the Web Admin protects
  * nothing and is not relied on. The tenant comes from the session, never from the request.
@@ -75,6 +88,53 @@ export class ReportsController {
     const { scope, actor } = await authenticateAdmin(this.container, request);
     const query = reportFinancialQuerySchema.parse(pick(raw, ['granularity']));
     return this.container.reports.financial(scope, actor, rangeOf(raw), query.granularity);
+  }
+
+  /** Profit and loss (`packages/contracts/src/profit.ts`). */
+  @Get(PROFIT_ROUTES.report)
+  @Header('Cache-Control', 'no-store')
+  async profit(@Req() request: FastifyRequest, @Query() raw: Record<string, unknown>) {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    const query = profitQuerySchema.parse(pick(raw, ['section', 'granularity', 'currency']));
+    return this.container.reports.profit(scope, actor, rangeOf(raw), query);
+  }
+
+  @Get(PROFIT_ROUTES.missing)
+  @Header('Cache-Control', 'no-store')
+  async ordersWithoutCost(@Req() request: FastifyRequest, @Query() raw: Record<string, unknown>) {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    return this.container.reports.ordersWithoutCost(
+      scope,
+      actor,
+      rangeOf(raw),
+      pick(raw, ['section', 'currency', 'cursor']),
+    );
+  }
+
+  @Get(PROFIT_ROUTES.expenses)
+  @Header('Cache-Control', 'no-store')
+  async expenses(@Req() request: FastifyRequest, @Query() raw: Record<string, unknown>) {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    return this.container.reports.expenses(
+      scope,
+      actor,
+      rangeOf(raw),
+      pick(raw, ['category', 'search', 'cursor']),
+    );
+  }
+
+  @Post(PROFIT_ROUTES.recordExpense)
+  @HttpCode(200)
+  async recordExpense(@Req() request: FastifyRequest, @Body() body: unknown) {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    return this.container.expenses.record(scope, actor, body);
+  }
+
+  @Post(PROFIT_ROUTES.voidExpense)
+  @HttpCode(200)
+  async voidExpense(@Req() request: FastifyRequest, @Body() body: unknown) {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    return this.container.expenses.void(scope, actor, body);
   }
 
   @Get(REPORT_ROUTES.products)

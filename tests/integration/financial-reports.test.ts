@@ -8,6 +8,12 @@ import {
   reportFinancialResponseSchema,
   type FinancialLines,
   type ReportFinancialResponse,
+  COST_ROUTES,
+  PROFIT_ROUTES,
+  expensePageSchema,
+  profitMissingPageSchema,
+  profitReportSchema,
+  type ProfitReport,
 } from '@nexa/contracts';
 import type { ApiApp } from '../../apps/api/src/bootstrap';
 import { seed } from '../../apps/api/src/infrastructure/persistence/seed';
@@ -912,5 +918,288 @@ describe('Phase E2: the financial statement', () => {
       expect(total.walletSpending, total.currency).toBe(mine.spending.toString());
     }
     expect(report.totals.map((total) => total.currency).sort()).toEqual([...sums.keys()].sort());
+  });
+
+  describe('profit and loss', () => {
+    const profit = async (query: string, cookie = ownerCookie): Promise<ProfitReport> => {
+      const response = await get(`${PROFIT_ROUTES.report}?${query}`, cookie);
+      expect(response.statusCode, response.body).toBe(200);
+      return profitReportSchema.parse(response.json());
+    };
+    const post = (path: string, payload: object, cookie = ownerCookie) =>
+      inject({
+        method: 'POST',
+        url: `${API_PREFIX}${path}`,
+        headers: { cookie, origin: ORIGIN },
+        payload: { idempotencyKey: uuid(), ...payload },
+      });
+    const orderOf = async (total: number): Promise<string> => {
+      const found = await run(sql`SELECT id FROM orders
+        WHERE tenant_id = ${tenantA.tenantId} AND total_amount = ${total}`);
+      return String((found.rows[0] as { id: string }).id);
+    };
+    /** What settlement stated; `null` is an amount no rate could convert. */
+    const stated = async (total: number, amounts: readonly (number | null)[]): Promise<void> => {
+      const id = await orderOf(total);
+      const status =
+        amounts.length === 0 ? 'UNKNOWN' : amounts.includes(null) ? 'PARTIAL' : 'RECORDED';
+      await run(sql`INSERT INTO order_cost_snapshots (tenant_id, order_id, status, captured_at)
+        VALUES (${tenantA.tenantId}, ${id}, ${status}, now())`);
+      for (const [index, amount] of amounts.entries()) {
+        await run(sql`INSERT INTO order_cost_lines (tenant_id, order_id, line_no, component, source,
+            basis, unit_amount, currency, amount, converted_amount)
+          VALUES (${tenantA.tenantId}, ${id}, ${index}, ${index === 0 ? 'PROVIDER' : 'SUPPLIER'},
+            'DIGITAL_VARIANT', 'PER_UNIT', 1, ${amount === null ? 'USD' : 'IRT'}, ${amount ?? 1}, ${amount})`);
+      }
+    };
+    const charged = async (
+      total: number,
+      component: string,
+      amount: number | null,
+      supersedes: string | null = null,
+    ): Promise<string> => {
+      const id = uuid();
+      await run(sql`INSERT INTO order_cost_observations (tenant_id, id, order_id, component, amount,
+          currency, converted_amount, evidence, reference, observed_at, recorded_at,
+          recorded_by_admin_id, supersedes_id)
+        VALUES (${tenantA.tenantId}, ${id}, ${await orderOf(total)}, ${component}, ${amount}, 'IRT',
+          ${amount}, 'INVOICE', ${id}, now(), now(), ${ownerId}, ${supersedes})`);
+      return id;
+    };
+    /** Seven sales: four whose cost is known, three whose cost is not, in three different ways. */
+    beforeEach(async () => {
+      await stated(300_000, [100_000]);
+      await stated(40_000, [15_000]);
+      await charged(40_000, 'PROVIDER', 10_000); // the invoice replaces its own estimate
+      await stated(200_000, [50_000]);
+      await charged(200_000, 'PAYMENT_FEE', 3_000); // the customer paid 4 000 on top
+      await stated(400_000, [80_000]);
+      const wrong = await charged(400_000, 'PROVIDER', 30_000);
+      await charged(400_000, 'PROVIDER', null, wrong); // withdrawn: the estimate stands again
+      // 90 000: nothing was captured. 150 000: captured and unknown. 60 000: half of it unknown.
+      await stated(150_000, []);
+      await stated(60_000, [5_000, null]);
+    });
+
+    it('takes every cost once, and leaves out the revenue whose cost is not known', async () => {
+      const report = await profit(`${RANGE}&granularity=DAY`);
+      expect(report.totals).toEqual({
+        orders: 7,
+        listed: '1290000',
+        discounts: '50000',
+        refunds: '350000',
+        netRevenue: '890000',
+        revenueWithoutCost: String(90_000 + 150_000 + 60_000),
+        directCost: String(100_000 + 10_000 + 50_000 + 80_000),
+        gatewayFees: String(3_000 - 4_000),
+        commission: '6250',
+        rewards: '12500',
+        grossProfit: String(890_000 - 300_000 - 240_000 + 1_000 - 6_250 - 12_500),
+        expenses: '0',
+        operatingProfit: '332250',
+      });
+      expect(report.quality).toEqual({
+        actual: 1,
+        estimated: 3,
+        missing: 3,
+        estimatedCost: '230000',
+        ordersWithoutFee: 0,
+      });
+      // The same sales and refunds as the statement beside it, whatever they cost.
+      const statement = irt((await financial(`${RANGE}&granularity=DAY`)).totals);
+      expect(report.totals.netRevenue).toBe(statement.netSales);
+      expect(report.totals.listed).toBe(statement.grossSales);
+      expect(report.sections).toEqual([
+        { section: 'VPN', lines: report.totals },
+        expect.objectContaining({ section: 'DIGITAL' }),
+      ]);
+    });
+
+    it('takes a refund out of the revenue whose cost is not known when it was such an order', async () => {
+      await run(sql`ALTER TABLE order_cost_lines DISABLE TRIGGER USER`);
+      try {
+        await run(sql`DELETE FROM order_cost_lines WHERE order_id = ${await orderOf(400_000)}`);
+      } finally {
+        await run(sql`ALTER TABLE order_cost_lines ENABLE TRIGGER USER`);
+      }
+      const { totals } = await profit(RANGE);
+      expect(totals.netRevenue).toBe('890000');
+      expect(totals.revenueWithoutCost).toBe(String(300_000 + 400_000 - 150_000));
+      expect(totals.directCost).toBe('160000');
+    });
+
+    it('takes a running cost from its own day and section, and a shared one from the shop only', async () => {
+      const cost = {
+        title: 'اجاره سرور',
+        category: 'INFRASTRUCTURE',
+        scope: 'SHARED',
+        amountMinor: '20000',
+        currency: 'IRT',
+        day: '1405-06-11',
+      };
+      expect((await post(PROFIT_ROUTES.recordExpense, cost)).statusCode).toBe(200);
+      await post(PROFIT_ROUTES.recordExpense, {
+        ...cost,
+        scope: 'VPN',
+        amountMinor: '30000',
+        day: '1405-06-12',
+        category: 'STAFF',
+      });
+      const wrong = await post(PROFIT_ROUTES.recordExpense, { ...cost, amountMinor: '99999' });
+      const { id } = wrong.json<{ id: string }>();
+      const voiding = { id, reason: 'دوبار ثبت شده' };
+      expect((await post(PROFIT_ROUTES.voidExpense, voiding)).statusCode).toBe(200);
+      expect((await post(PROFIT_ROUTES.voidExpense, voiding)).statusCode).toBe(409);
+
+      const all = await profit(`${RANGE}&granularity=DAY`);
+      expect(all.totals.expenses).toBe('50000');
+      expect(all.totals.operatingProfit).toBe(String(332_250 - 50_000));
+      expect(all.sharedCosts).toBeNull();
+      expect(all.buckets.map((bucket) => bucket.lines?.expenses)).toEqual(['0', '20000', '30000']);
+      const vpn = await profit(`${RANGE}&section=VPN`);
+      expect(vpn.totals.operatingProfit).toBe(String(332_250 - 30_000));
+      expect(vpn.sharedCosts).toBe('20000');
+      expect((await profit(`${RANGE}&section=DIGITAL`)).totals.operatingProfit).toBe('0');
+
+      const listed = expensePageSchema.parse(
+        (await get(`${PROFIT_ROUTES.expenses}?${RANGE}`)).json(),
+      );
+      expect(listed.items).toHaveLength(3);
+      expect(listed.items.filter((row) => row.voided !== null)).toMatchObject([
+        { voided: { by: 'owner', reason: 'دوبار ثبت شده' } },
+      ]);
+      expect(listed.totals).toMatchObject([{ currency: 'IRT', count: 2, amountMinor: '50000' }]);
+      // Not tomorrow's cost, and not a cost of nothing.
+      for (const bad of [{ day: '1500-01-01' }, { amountMinor: '0' }]) {
+        const refused = await post(PROFIT_ROUTES.recordExpense, { ...cost, ...bad });
+        expect([400, 409]).toContain(refused.statusCode);
+      }
+    });
+
+    it('is the exact sum of its buckets, its products and its categories', async () => {
+      for (const granularity of ['DAY', 'WEEK', 'MONTH']) {
+        const report = await profit(`${RANGE}&granularity=${granularity}`);
+        const keys = Object.keys(report.totals) as (keyof ProfitReport['totals'])[];
+        const sum = (rows: readonly ProfitReport['totals'][], key: keyof ProfitReport['totals']) =>
+          rows.reduce((total, row) => total + BigInt(row[key]), 0n).toString();
+        for (const key of keys) {
+          const wanted = String(report.totals[key]);
+          const buckets = report.buckets.flatMap((bucket) => bucket.lines ?? []);
+          expect(sum(buckets, key), `${granularity} ${key}`).toBe(wanted);
+          expect(
+            sum(
+              report.products.map((row) => row.lines),
+              key,
+            ),
+            key,
+          ).toBe(wanted);
+          expect(
+            sum(
+              report.categories.map((row) => row.lines),
+              key,
+            ),
+            key,
+          ).toBe(wanted);
+        }
+      }
+    });
+
+    it('lists the orders whose cost is not known, newest first, and takes one stated for them', async () => {
+      const missing = async (cursor = '') =>
+        profitMissingPageSchema.parse(
+          (await get(`${PROFIT_ROUTES.missing}?${RANGE}${cursor}`)).json(),
+        );
+      const found = await missing();
+      expect(found.items.map((row) => row.paidMinor).sort()).toEqual(['150000', '60000', '90000']);
+      const times = found.items.map((row) => row.settledAt);
+      expect([...times].sort().reverse()).toEqual(times);
+      const observed = await post(
+        COST_ROUTES.observations.replace(':orderId', await orderOf(90_000)),
+        {
+          component: 'PROCUREMENT',
+          amountMinor: '30000',
+          currency: 'IRT',
+          evidence: 'STATEMENT',
+          reference: 'x',
+          observedAt: new Date().toISOString(),
+        },
+      );
+      expect(observed.statusCode, observed.body).toBe(200);
+      expect((await missing()).items).toHaveLength(2);
+      const { totals, quality } = await profit(RANGE);
+      expect(totals.revenueWithoutCost).toBe('210000');
+      expect(totals.directCost).toBe('270000');
+      expect(quality).toMatchObject({ actual: 2, missing: 2 });
+    });
+
+    it('keeps currencies apart and says what credit it did not count', async () => {
+      const usd = await profit(`${RANGE}&currency=USD`);
+      expect(usd.totals.netRevenue).toBe('0');
+      await entry({
+        customerId: ids.c1,
+        direction: 'CREDIT',
+        reason: 'ADMIN_CREDIT',
+        amount: 7_000,
+        at: at(1, 5),
+      });
+      const report = await profit(RANGE);
+      expect(report.unclassifiedCredit).toBe('7000');
+      expect(report.totals.operatingProfit).toBe('332250');
+    });
+
+    it('is the owner’s alone, in their own shop', async () => {
+      const cost = {
+        title: 'هزینه',
+        category: 'OTHER',
+        scope: 'SHARED',
+        amountMinor: '5',
+        currency: 'IRT',
+        day: '1405-06-11',
+      };
+      for (const path of [PROFIT_ROUTES.report, PROFIT_ROUTES.missing, PROFIT_ROUTES.expenses]) {
+        expect((await get(`${path}?${RANGE}`, observerCookie)).statusCode, path).toBe(403);
+      }
+      expect((await post(PROFIT_ROUTES.recordExpense, cost, observerCookie)).statusCode).toBe(403);
+      const mine = await post(PROFIT_ROUTES.recordExpense, cost);
+      expect(
+        (
+          await post(
+            PROFIT_ROUTES.voidExpense,
+            { id: mine.json<{ id: string }>().id, reason: 'از فروشگاه دیگر' },
+            foreignCookie,
+          )
+        ).statusCode,
+      ).toBe(404);
+      const theirs = await profit(RANGE, foreignCookie);
+      expect(theirs.totals).toMatchObject({ netRevenue: '777000', directCost: '0', expenses: '0' });
+      expect(theirs.quality.missing).toBe(1);
+    });
+
+    it('exports the same figures', async () => {
+      const report = await profit(`${RANGE}&granularity=DAY`);
+      const response = await get(
+        `${REPORT_ROUTES.export}?${RANGE}&report=PROFIT&format=csv&granularity=DAY`,
+      );
+      expect(response.statusCode, response.body).toBe(200);
+      const [header = '', ...data] = response.body
+        .replace(/^\uFEFF/u, '')
+        .trimEnd()
+        .split('\r\n');
+      const columns = header.split(',');
+      const cell = (row: string, title: string) => row.split(',')[columns.indexOf(title)] ?? '';
+      const all = data.filter(
+        (row) => cell(row, 'بخش') === 'ALL' && cell(row, 'واحد پول') === 'IRT',
+      );
+      for (const [title, key] of [
+        ['سود ناخالص', 'grossProfit'],
+        ['سود عملیاتی', 'operatingProfit'],
+        ['هزینهٔ مستقیم', 'directCost'],
+      ] as const) {
+        const sum = all.reduce((total, row) => total + BigInt(cell(row, title)), 0n);
+        expect(sum.toString(), title).toBe(report.totals[key]);
+      }
+      const expenses = await get(`${REPORT_ROUTES.export}?${RANGE}&report=EXPENSES&format=csv`);
+      expect(expenses.statusCode, expenses.body).toBe(200);
+    });
   });
 });

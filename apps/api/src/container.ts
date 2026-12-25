@@ -14,6 +14,9 @@ import {
   RECOVERY_SWEEP_INTERVAL_MS,
 } from './modules/commerce/growth/application/purchase-recovery.service.js';
 import { DrizzleGrowthRepository } from './modules/commerce/growth/infrastructure/drizzle-growth.repository.js';
+import { ExpenseService } from './modules/commerce/reporting/application/expense.service.js';
+import { DrizzleExpenseRepository } from './modules/commerce/reporting/infrastructure/drizzle-expense.repository.js';
+import { DrizzleProfitReader } from './modules/commerce/reporting/infrastructure/drizzle-profit.reader.js';
 import { CostService } from './modules/commerce/costs/application/cost.service.js';
 import { DrizzleCostRepository } from './modules/commerce/costs/infrastructure/drizzle-cost.repository.js';
 import { LuckyWheelEconomicsService } from './modules/commerce/lucky-wheel/application/lucky-wheel-economics.service.js';
@@ -1919,6 +1922,8 @@ export interface Container {
   readonly luckyWheelEconomics: LuckyWheelEconomicsService;
   readonly luckyWheelTest: LuckyWheelTestService;
   readonly costs: CostService;
+  /** The running costs the owner records. */
+  readonly expenses: ExpenseService;
   /** W09, W10, W11: the funnel, campaign links and purchase recovery, for their owner. */
   readonly growth: GrowthService;
   readonly growthRecorder: GrowthRecorder;
@@ -7202,6 +7207,7 @@ export function createContainer(
     idempotency,
     scopeActivity: tenants,
   });
+  const expenseRepository = new DrizzleExpenseRepository(database.db);
   const reportingService = new ReportingService({
     ownerAlerts,
     access: reportAccess,
@@ -7212,7 +7218,24 @@ export function createContainer(
       salesCurrency: (scope) => settingsResolver.valueOf<CurrencyCode>(scope, 'sales.currency'),
     },
     writer: new DefaultReportExportWriter(),
+    profit: new DrizzleProfitReader(database.db),
+    expenses: expenseRepository,
     clock,
+  });
+  const expenseService = new ExpenseService({
+    repository: expenseRepository,
+    access: reportAccess,
+    periods: new IntlReportPeriodResolver(),
+    presentation: templatePresentation,
+    guard,
+    audit,
+    opsLog: opsLogWriter,
+    sessions,
+    idempotency,
+    scopeActivity: tenants,
+    uow,
+    clock,
+    ids,
   });
   const operationsOverview = new OperationsOverviewService({
     permissions: guard,
@@ -12357,6 +12380,7 @@ export function createContainer(
     luckyWheelEconomics,
     luckyWheelTest,
     costs: costService,
+    expenses: expenseService,
     growth: growthService,
     growthRecorder,
     purchaseRecovery,

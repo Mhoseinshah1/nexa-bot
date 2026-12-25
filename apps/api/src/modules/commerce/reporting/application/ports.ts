@@ -1,4 +1,11 @@
+import type { ProfitFacts } from './profit-statement.js';
+import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 import type {
+  Expense,
+  ExpenseCategory,
+  ExpenseScope,
+  ProfitMissingPage,
+  ProfitSection,
   ResellerKind,
   AdminId,
   Calendar,
@@ -615,6 +622,23 @@ export const REPORT_EXPORT_COLUMN_KEYS = [
   'cashbackNet',
   'commissionNet',
   'gifts',
+  // Profit and loss, and running costs.
+  'section',
+  'listed',
+  'netRevenue',
+  'revenueWithoutCost',
+  'directCost',
+  'gatewayFees',
+  'commission',
+  'rewards',
+  'grossProfit',
+  'expenses',
+  'operatingProfit',
+  'incurredAtUtc',
+  'scope',
+  'recordedBy',
+  'state',
+  'voidReason',
 ] as const;
 export type ExportColumnKey = (typeof REPORT_EXPORT_COLUMN_KEYS)[number];
 
@@ -641,4 +665,69 @@ export interface ExportTable {
 export interface ReportExportWriter {
   csv(table: ExportTable): Uint8Array;
   xlsx(table: ExportTable): Uint8Array;
+}
+
+/** The facts of a profit and loss, for the buckets between these thresholds. */
+export interface ProfitReader {
+  facts(scope: TenantContext, boundaries: readonly Date[]): Promise<ProfitFacts>;
+  /** Newest first. */
+  ordersWithoutCost(
+    scope: TenantContext,
+    window: Window,
+    filter: {
+      readonly section: ProfitSection;
+      readonly currency: CurrencyCode;
+      readonly after: { readonly at: string; readonly id: string } | null;
+    },
+    limit: number,
+  ): Promise<readonly (ProfitMissingPage['items'][number] & { readonly cursor: string })[]>;
+}
+
+export interface ExpenseRow {
+  readonly expense: Expense;
+  readonly cursor: string;
+}
+export interface ExpenseRepository {
+  page(
+    scope: TenantContext,
+    window: Window,
+    filter: {
+      readonly category?: ExpenseCategory | undefined;
+      readonly search?: string | undefined;
+      readonly after: { readonly at: string; readonly id: string } | null;
+    },
+    limit: number,
+  ): Promise<readonly ExpenseRow[]>;
+  /** Without voided rows. */
+  totals(
+    scope: TenantContext,
+    window: Window,
+  ): Promise<
+    readonly {
+      readonly currency: CurrencyCode;
+      readonly category: ExpenseCategory;
+      readonly count: number;
+      readonly amount: bigint;
+    }[]
+  >;
+  insert(
+    scope: TenantContext,
+    input: {
+      readonly id: string;
+      readonly title: string;
+      readonly category: ExpenseCategory;
+      readonly scope: ExpenseScope;
+      readonly amount: bigint;
+      readonly currency: CurrencyCode;
+      readonly incurredAt: Date;
+      readonly adminId: string;
+      readonly at: Date;
+    },
+    tx: TransactionScope,
+  ): Promise<void>;
+  void(
+    scope: TenantContext,
+    input: { id: string; reason: string; adminId: string; at: Date },
+    tx: TransactionScope,
+  ): Promise<'VOIDED' | 'ALREADY' | 'ABSENT'>;
 }
