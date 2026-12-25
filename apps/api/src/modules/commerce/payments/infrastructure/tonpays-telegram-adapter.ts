@@ -384,7 +384,7 @@ export class TonPaysTelegramAdapter implements CardTransferGatewayAdapter {
       const requestAmount = metadataAmount(parsed.data.request_amount);
       /*
        * Owner decision, December 2026: an approval stands only for the amount Nexa sent, as on
-       * the website route. One whose `request_amount` differs, or cannot be read, is a MISMATCH:
+       * the website route. One whose `request_amount` is missing, unreadable or different is a MISMATCH:
        * held for an operator, never settled, credited or failed. `final_amount` is the
        * provider's own transfer figure, differs in ordinary payments, and is never compared.
        */
@@ -392,7 +392,6 @@ export class TonPaysTelegramAdapter implements CardTransferGatewayAdapter {
         status: parsed.data.status,
         paid: parsed.data.paid,
         requestAmount,
-        requestAmountUnreadable: requestAmount === null && parsed.data.request_amount != null,
         sentAmount: context?.sentAmount ?? null,
       });
       return {
