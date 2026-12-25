@@ -18,7 +18,6 @@ export const WEB_FA_WELCOME = {
   'web.welcome_preview_hint': 'با مشخصات یک مشتری نمونه.',
   'web.welcome_preview_alt': 'تصویر پیام خوش‌آمد',
   'web.welcome_preview_menu': 'منوی ربات زیر همین پیام نمایش داده می‌شود.',
-  'web.welcome_kind': 'پیام برای',
   'web.welcome_kind_first': 'مشتری تازه',
   'web.welcome_kind_back': 'مشتری قبلی',
   'web.welcome_length': '{n} از 1024 نویسه',

@@ -170,15 +170,15 @@ export class DrizzleDigitalSubscriptionRepository implements DigitalSubscription
              }
            ORDER BY s.created_at DESC, s.order_id DESC LIMIT ${query.limit}`,
     );
-    const counted = await this.rows<{ state: DigitalSubscriptionState; total: number }>(
+    const counted = await this.rows<{ state: DigitalSubscriptionState; orders: number }>(
       tx,
-      sql`SELECT ${stateOf(now)} AS state, count(*)::int AS total FROM ${FROM}
+      sql`SELECT ${stateOf(now)} AS state, count(*)::int AS orders FROM ${FROM}
            WHERE ${matching} GROUP BY 1`,
     );
     const totals = Object.fromEntries(
       DIGITAL_SUBSCRIPTION_STATES.map((state) => [
         state,
-        counted.find((one) => one.state === state)?.total ?? 0,
+        counted.find((one) => one.state === state)?.orders ?? 0,
       ]),
     ) as Record<DigitalSubscriptionState, number>;
     return { rows: found.map(toRow), totals };

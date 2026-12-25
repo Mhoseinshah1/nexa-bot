@@ -524,7 +524,6 @@ export const WEB_FA_SYSTEM = {
   'web.opsgroup_topic_test': 'آزمایش',
   'web.opsgroup_topic_change': 'تغییر مقصد',
   'web.opsgroup_topic_decide': 'تعیین تکلیف',
-  'web.opsgroup_topic_create': 'ساخت',
   'web.opsgroup_topic_how': 'این گزارش‌ها به کدام تاپیک بروند؟',
   'web.opsgroup_topic_link': 'تاپیکی که در گروه هست',
   'web.opsgroup_topic_new': 'یک تاپیک تازه',

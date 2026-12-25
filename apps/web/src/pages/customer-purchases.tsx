@@ -270,7 +270,7 @@ function Top({ rows, currency }: { rows: readonly TopRow[]; currency: CurrencyCo
   );
 }
 
-/** Customer 360, «خریدها و اشتراک‌ها»: both sections' purchases, and the digital subscriptions. */
+/** Customer 360's purchases tab: both sections' purchases, and the digital subscriptions. */
 export function CustomerPurchasesTab({
   customerId,
   mayManageSubscriptions,

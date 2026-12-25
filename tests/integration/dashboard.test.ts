@@ -727,6 +727,10 @@ describe('Round W dashboard', () => {
       },
       salesCurrency: { salesCurrency: async () => 'IRT' },
       writer: new DefaultReportExportWriter(),
+      // Not read here.
+      profit: undefined as never,
+      customerPurchases: undefined as never,
+      expenses: undefined as never,
       clock: new StoppedClock(new Date(at(15))),
     });
     const owner = {

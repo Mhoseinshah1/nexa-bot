@@ -172,6 +172,8 @@ describe('digital catalogue HTTP on the isolated tenant database', () => {
         titleEn: null,
         productId: product.id,
         durationDays: 30,
+        periodStart: 'DELIVERY',
+        reminderDays: null,
         denomination: null,
         region: null,
         minQuantity: 1,

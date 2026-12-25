@@ -118,6 +118,10 @@ describe('reporting service rules', () => {
       } as never,
       salesCurrency: { salesCurrency: async () => 'IRT' } as never,
       writer: {} as never,
+      // Not read here.
+      profit: undefined as never,
+      customerPurchases: undefined as never,
+      expenses: undefined as never,
       clock: { now: () => now } as never,
     });
     const body = await service.trend(scope, actor, { range: 'TODAY' }, 'SALES');

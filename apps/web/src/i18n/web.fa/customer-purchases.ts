@@ -20,7 +20,6 @@ export const WEB_FA_CUSTOMER_PURCHASES = {
   'web.cp_only_vpn': 'فقط VPN',
   'web.cp_only_digital': 'فقط خدمات مجازی',
   'web.cp_kind_both': 'هر دو بخش',
-  'web.cp_buyers_unit': '{n} خریدار',
   'web.cp_top': 'بیشترین خرید',
   'web.cp_customer': 'مشتری',
   'web.cp_no_name': 'بدون نام',

@@ -1261,7 +1261,7 @@ describe('Phase E2: the financial statement', () => {
       );
       for (const [title, key] of [
         ['سود ناخالص', 'grossProfit'],
-        ['سود عملیاتی', 'operatingProfit'],
+        ['سود نهایی', 'operatingProfit'],
         ['هزینهٔ مستقیم', 'directCost'],
       ] as const) {
         const sum = all.reduce((total, row) => total + BigInt(cell(row, title)), 0n);
