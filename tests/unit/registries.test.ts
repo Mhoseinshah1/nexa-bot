@@ -428,6 +428,8 @@ describe('the feature flag registry', () => {
       // R10 D5 (a). Off by default; the captcha gate in front of a new customer's turns
       // and the mini app's matching gate are reachable, and with it off nobody is asked.
       'start_captcha',
+      // V5. Off by default; the picture on the /start message is reachable behind it.
+      'start_welcome_image',
       'template_overrides',
       // Program §6. Off by default; the one Telegram gate it switches on is reachable, and
       // with no published version it stops nobody.

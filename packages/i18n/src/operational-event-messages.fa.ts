@@ -169,6 +169,8 @@ export const OPERATIONAL_EVENT_MESSAGES_FA: Readonly<Record<string, string>> = {
   'bot.token_replacement_completed': 'توکن و وب‌هوک تلگرام ربات با تلگرام بررسی و ذخیره شد.',
   'bot.token_replacement_incomplete': 'جایگزینی توکن ربات کامل نشد؛ وضعیت وب‌هوک را بررسی کنید.',
   'ops_group.topic_recreated': 'یک موضوع گروه گزارش که حذف شده بود دوباره ساخته شد.',
+  'ops_group.topic_unknown':
+    'تلگرام جواب نداد که یک موضوع گروه گزارش ساخته شد یا نه. برای جلوگیری از ساخت موضوع تکراری، نکسا دوباره درخواست نمی‌دهد؛ در صفحهٔ گروه گزارش آن را وصل کنید یا از نو بسازید.',
   'telegram.ops_group_update_failed': 'یک به‌روزرسانی تلگرام برای گروه گزارش پردازش نشد.',
   'telegram.turn_failed': 'یک به‌روزرسانی تلگرام پردازش نشد.',
   'notification.sweep_withdrawn':

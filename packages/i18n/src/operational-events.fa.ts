@@ -87,6 +87,7 @@ export const OPERATIONAL_EVENT_LABELS_FA: Readonly<Record<string, string>> = {
   'notification.reminder_burst': 'تعداد یادآوری‌های خودکار از سقف هشدار گذشت',
   'notification.reminder_burst_cleared': 'تعداد یادآوری‌های خودکار به حالت عادی برگشت',
   'ops_group.topic_recreated': 'موضوع گروه عملیات دوباره ساخته شد',
+  'ops_group.topic_unknown': 'نتیجهٔ ساخت موضوع گروه عملیات نامشخص است',
   'order.refunded_undeliverable': 'سفارش تحویل‌نشدنی بازپرداخت شد',
   'outbox.message_exhausted': 'تلاش‌های ارسال پیام تمام شد',
   'panel.capacity.full': 'ظرفیت پنل پر شد',
