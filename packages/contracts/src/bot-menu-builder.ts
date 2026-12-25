@@ -597,6 +597,8 @@ const DEFAULT_MAIN_MENU_STYLES: Readonly<Record<MainMenuButtonId, MainMenuButton
   tickets: 'default',
   reseller_request: 'danger',
   lucky_wheel: 'primary',
+  virtual_catalog: 'primary',
+  virtual_orders: 'default',
 };
 
 /**

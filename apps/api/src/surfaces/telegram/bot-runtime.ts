@@ -1,3 +1,5 @@
+import { digitalBrowse, digitalDelivery } from './runtime/digital-browse-flow.js';
+import { digitalCheckout } from './runtime/digital-checkout-flow.js';
 import {
   APPEARANCE_TEST_REPLY_PREFIX,
   COMMERCE_ERROR_CODES,
@@ -1622,6 +1624,16 @@ export class BotRuntime {
      */
     if (command.intent === 'UNSUPPORTED' && isCallbackQueryUpdate(input.update)) {
       return staleCallbackReply();
+    }
+    if (command.intent === 'DIGITAL_BROWSE' && command.digital !== undefined) {
+      const target = command.digital;
+      if (target.kind === 'checkout-start' || target.kind === 'checkout-turn') {
+        return digitalCheckout(this, scope, actor, customer.id, target, input);
+      }
+      if (target.kind === 'deliveries' || target.kind === 'reveal') {
+        return digitalDelivery(this, scope, actor, customer, target, input);
+      }
+      return digitalBrowse(this, scope, customer.id, target);
     }
     if (command.intent === 'LUCKY_WHEEL') {
       return wheelFlow.liveTurn(

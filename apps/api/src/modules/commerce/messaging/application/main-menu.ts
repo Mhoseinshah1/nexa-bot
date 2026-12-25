@@ -314,6 +314,8 @@ export class MainMenuLayout {
         : [
             ...resolveMainMenuLayout(snapshot.legacy),
             resolveMainMenuItem({ button: 'lucky_wheel', enabled: false }),
+            resolveMainMenuItem({ button: 'virtual_catalog', enabled: false }),
+            resolveMainMenuItem({ button: 'virtual_orders', enabled: false }),
           ];
     const restricted =
       items.some((item) => item.enabled && item.audience === 'ADMINS_ONLY') ||

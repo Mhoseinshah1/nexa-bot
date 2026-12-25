@@ -11,7 +11,12 @@ import {
 } from '../../../../infrastructure/persistence/schema.js';
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 
-import type { InventoryRepository, NewStockItem, RevealReceipt } from '../application/ports.js';
+import type {
+  DeliveredInventoryOwner,
+  InventoryRepository,
+  NewStockItem,
+  RevealReceipt,
+} from '../application/ports.js';
 
 const STOCK_PAGE_SIZE = 200;
 
@@ -99,19 +104,43 @@ export class DrizzleDigitalInventory implements InventoryRepository {
   }
 
   async findDelivered(
-    input: {
-      tenantId: string;
-      customerId: string;
-      botInstanceId: string;
-      orderId: string;
-      allocationId: string;
-      now: Date;
-    },
+    input: DeliveredInventoryOwner & { allocationId: string },
     tx: TransactionScope,
   ) {
-    const { tenantId, customerId, botInstanceId, orderId, allocationId, now } = input;
-    const [item] = await tx.tx
+    const [item] = await this.deliveredInventory(input, tx)
+      .where(
+        and(eq(dpAllocations.tenantId, input.tenantId), eq(dpAllocations.id, input.allocationId)),
+      )
+      .for('share', { of: orders });
+    return item;
+  }
+
+  deliveredAllocationIds(
+    input: DeliveredInventoryOwner,
+    after: string | null,
+    limit: number,
+    tx: TransactionScope,
+  ) {
+    const delivered = this.deliveredInventory(input, tx)
+      .where(
+        and(
+          eq(dpAllocations.tenantId, input.tenantId),
+          after === null ? undefined : gt(dpAllocations.id, after),
+        ),
+      )
+      .as('delivered_inventory');
+    return tx.tx
+      .select({ id: delivered.allocationId })
+      .from(delivered)
+      .orderBy(asc(delivered.allocationId))
+      .limit(limit);
+  }
+
+  private deliveredInventory(input: DeliveredInventoryOwner, tx: TransactionScope) {
+    const { tenantId, customerId, botInstanceId, orderId, now } = input;
+    return tx.tx
       .select({
+        allocationId: sql<string>`${dpAllocations.id}`.as('allocation_id'),
         id: dpInventoryItems.id,
         ciphertext: dpInventoryItems.codeCiphertext,
         keyId: dpInventoryItems.codeKeyId,
@@ -153,10 +182,7 @@ export class DrizzleDigitalInventory implements InventoryRepository {
           eq(orders.businessDomain, 'DIGITAL'),
           eq(orders.state, 'PAID'),
         ),
-      )
-      .where(and(eq(dpAllocations.tenantId, tenantId), eq(dpAllocations.id, allocationId)))
-      .for('share', { of: orders });
-    return item;
+      );
   }
 
   async revealReplay(

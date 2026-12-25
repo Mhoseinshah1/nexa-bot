@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -14,6 +15,18 @@ import {
 } from '@nexa/contracts';
 import { CATALOGUE_FA } from '@nexa/i18n';
 import type { ApiApp } from '../../apps/api/src/bootstrap';
+import { createDatabase } from '../../apps/api/src/infrastructure/persistence/database';
+import {
+  dpCategories,
+  dpActivationRecords,
+  dpInputSchemas,
+  dpInventoryItems,
+  dpOrderLines,
+  dpProducts,
+  dpVariants,
+  orders,
+} from '../../apps/api/src/infrastructure/persistence/schema';
+import { DrizzleDigitalTelegramReader } from '../../apps/api/src/modules/commerce/digital-catalog/infrastructure/drizzle-digital-telegram-reader';
 import {
   CUSTOMER_SEND_FAILED_CODE,
   CUSTOMER_SEND_OK_CODE,
@@ -27,6 +40,7 @@ import {
   migrateOnce,
   resetDatabase,
   tenantA,
+  testAppDatabaseUrl,
   testConfig,
 } from './harness';
 import { customerText } from '../support/customer-text';
@@ -276,6 +290,8 @@ describe('the customer Telegram turn', () => {
       'apps',
       'tickets',
       'reseller_request',
+      'virtual_catalog',
+      'virtual_orders',
       'lucky_wheel',
     ]);
     expect(MAIN_MENU_BUTTONS.find(({ id }) => id === 'lucky_wheel')).toMatchObject({
@@ -306,6 +322,545 @@ describe('the customer Telegram turn', () => {
     expect(markup?.is_persistent).toBe(true);
     expect(markup?.resize_keyboard).toBe(true);
     expect(markup?.one_time_keyboard).toBe(false);
+  });
+
+  it('keeps the virtual catalog closed by default and pages eight ordered tenant categories when enabled', async () => {
+    const owner = adminActorFor(
+      await createAdmin(api.container, tenantA, { username: 'virtual-owner', roleKeys: ['owner'] }),
+    );
+    const turnText = () =>
+      sent.filter(({ url }) => url.endsWith('/sendMessage')).at(-1)?.body['text'];
+    const buttonLabels = () => {
+      const last = sent
+        .filter(({ url }) => url.endsWith('/sendMessage') || url.endsWith('/editMessageText'))
+        .at(-1);
+      const markup = last?.body['reply_markup'] as
+        { inline_keyboard: { text: string; callback_data: string }[][] } | undefined;
+      return markup?.inline_keyboard.flat() ?? [];
+    };
+    const flag = (await api.container.featureFlags.list(tenantA, owner)).find(
+      ({ key }) => key === 'virtual_services',
+    );
+    expect(flag?.enabled).toBe(false);
+    await start({ text: '/virtual_catalog' });
+    expect(turnText()).toBe(customerText(CATALOGUE_FA['bot.virtual.closed']));
+    sent = [];
+    await start({ text: '/virtual_orders' });
+    expect(turnText()).toBe(customerText(CATALOGUE_FA['bot.virtual.empty']));
+
+    await api.container.database.db.execute(sql`
+      insert into dp_categories (tenant_id, id, sort_order, title_fa, created_at)
+      select ${tenantA.tenantId}, cast('018f1140-740a-7000-8000-00000000000' || n as uuid),
+             10 - n, 'دسته آزمایشی ' || n, now()
+      from generate_series(1, 9) n
+    `);
+    await api.container.database.db.execute(sql`
+      insert into dp_categories (tenant_id, id, sort_order, title_fa, created_at)
+      values (${SEED_IDS.tenantB}, '018f1140-740a-7000-8000-000000000001', 0, 'دسته مستأجر دیگر', now())
+    `);
+    await api.container.featureFlags.set(tenantA, owner, {
+      key: 'virtual_services',
+      enabled: true,
+      expectedVersion: flag?.version ?? null,
+      reason: 'virtual catalog test',
+      idempotencyKey: 'virtual-catalog-flag-on',
+    });
+
+    sent = [];
+    await start({ text: '/virtual_catalog' });
+    const page = buttonLabels();
+    expect(
+      page
+        .filter(
+          ({ callback_data }) =>
+            callback_data.startsWith('d9:c:') && !callback_data.startsWith('d9:c:~'),
+        )
+        .map(({ text }) => text),
+    ).toEqual(Array.from({ length: 8 }, (_, i) => `دسته آزمایشی ${9 - i}`));
+    const next = page.find(({ callback_data }) => callback_data.startsWith('d9:c:~'));
+    expect(next).toBeDefined();
+    sent = [];
+    const id = (updateId += 1);
+    const response = await inject({
+      method: 'POST',
+      url: `/telegram/webhook/${BOT_A}`,
+      headers: { [TELEGRAM_SECRET_TOKEN_HEADER]: WEBHOOK_SECRET },
+      payload: {
+        update_id: id,
+        callback_query: {
+          id: `cbq-${id}`,
+          chat_instance: 'ci',
+          from: { id: 5551234567, is_bot: false, first_name: 'Ali' },
+          message: { message_id: id, date: 0, chat: { id: 4242, type: 'private' }, text: 'page' },
+          data: next?.callback_data,
+        },
+      },
+    });
+    expect(response.statusCode).toBe(201);
+    expect(sent.some(({ url }) => url.endsWith('/editMessageText'))).toBe(true);
+    expect(
+      buttonLabels()
+        .filter(({ callback_data }) => callback_data.startsWith('d9:c:'))
+        .map(({ text }) => text),
+    ).toEqual(['دسته آزمایشی 1']);
+  });
+
+  it('scopes digital history and details to both the customer and bot in the same tenant', async () => {
+    const purchaser = 5551234567;
+    const otherPurchaser = 5551234568;
+    await start();
+    await start({ from: { id: otherPurchaser, is_bot: false, first_name: 'Other fixture' } });
+    const customer = await customerIdOf(String(purchaser));
+    const otherCustomer = await customerIdOf(String(otherPurchaser));
+    const scope = { ...tenantA, botInstanceId: BOT_A as BotInstanceId };
+    const secondBot = { ...scope, botInstanceId: BOT_A2 as BotInstanceId };
+    const [categoryId, productId, variantId] = [randomUUID(), randomUUID(), randomUUID()];
+    const createdAt = new Date();
+    const tenantId = scope.tenantId;
+    const title = 'سفارش آزمایشی';
+    const plan = {
+      strategy: 'INVENTORY',
+      revealAfter: 'ALLOCATION',
+      steps: [{ kind: 'ALLOCATE_INVENTORY' }],
+    };
+    const first = { id: randomUUID(), customerId: customer, bot: scope.botInstanceId };
+    const anotherCustomer = {
+      id: randomUUID(),
+      customerId: otherCustomer,
+      bot: scope.botInstanceId,
+    };
+    const anotherBot = { id: randomUUID(), customerId: customer, bot: secondBot.botInstanceId };
+    const fixture = [first, anotherCustomer, anotherBot];
+    await api.container.database.db.transaction(async (tx) => {
+      await tx.insert(dpCategories).values({ tenantId, id: categoryId, titleFa: title, createdAt });
+      await tx.insert(dpProducts).values({
+        tenantId,
+        id: productId,
+        categoryId,
+        titleFa: title,
+        createdAt,
+      });
+      await tx.insert(dpVariants).values({
+        tenantId,
+        id: variantId,
+        productId,
+        titleFa: title,
+        priceAmount: 1000n,
+        currency: 'IRT',
+        fulfillmentPlan: plan,
+        createdAt,
+      });
+      await tx.insert(orders).values(
+        fixture.map(({ id, customerId }) => ({
+          tenantId,
+          id,
+          customerId,
+          businessDomain: 'DIGITAL' as const,
+          purpose: 'DIGITAL_PRODUCT',
+          state: 'PAID',
+          lineTitle: title,
+          lineUnitPriceAmount: 1000n,
+          subtotalAmount: 1000n,
+          totalAmount: 1000n,
+          currency: 'IRT',
+          quote: { businessDomain: 'DIGITAL', amountMinor: '1000', currency: 'IRT' },
+          confirmedAt: createdAt,
+          settledAt: createdAt,
+          createdAt,
+          updatedAt: createdAt,
+          sourceSurface: 'TELEGRAM',
+        })),
+      );
+      await tx.insert(dpOrderLines).values(
+        fixture.map(({ id, bot }) => ({
+          tenantId,
+          id: randomUUID(),
+          orderId: id,
+          variantId,
+          variantRevision: 1,
+          productTitle: title,
+          variantTitle: title,
+          quantity: 1,
+          unitPriceAmount: 1000n,
+          currency: 'IRT',
+          policy: {},
+          fulfillmentPlan: plan,
+          termsTextHash: '0'.repeat(64),
+          botInstanceId: bot,
+          salesChannel: 'TELEGRAM_BOT' as const,
+          createdAt,
+        })),
+      );
+    });
+
+    const appDatabase = createDatabase(testAppDatabaseUrl(), 1);
+    try {
+      expect(await appDatabase.scopeEnforcement()).toBe('enforcing');
+      const reader = new DrizzleDigitalTelegramReader(appDatabase.db, async () => false);
+      const history = await reader.orders(scope, customer, null);
+      expect(history.items.map(({ id }) => id)).toEqual([first.id]);
+      expect(await reader.order(scope, customer, first.id)).toMatchObject({
+        id: first.id,
+        title,
+        quantity: 1,
+        state: 'PAID',
+      });
+      expect(await reader.order(scope, customer, anotherCustomer.id)).toBeNull();
+      expect(await reader.order(scope, customer, anotherBot.id)).toBeNull();
+      const otherHistory = await reader.orders(scope, otherCustomer, null);
+      expect(otherHistory.items.map(({ id }) => id)).toEqual([anotherCustomer.id]);
+      const secondBotHistory = await reader.orders(secondBot, customer, null);
+      expect(secondBotHistory.items.map(({ id }) => id)).toEqual([anotherBot.id]);
+      expect(await reader.order(scope, otherCustomer, anotherCustomer.id)).toMatchObject({
+        id: anotherCustomer.id,
+      });
+      expect(await reader.order(secondBot, customer, anotherBot.id)).toMatchObject({
+        id: anotherBot.id,
+      });
+    } finally {
+      await appDatabase.close();
+    }
+  });
+
+  it('creates one fixed-Stars digital attempt after in-chat confirmation and fulfills the paid order once', async () => {
+    const admin = await createAdmin(api.container, tenantA, {
+      username: 'virtual-checkout-owner',
+      roleKeys: ['owner'],
+    });
+    const actor = adminActorFor(admin);
+    await start();
+    const customer = await customerIdOf('5551234567');
+    const [categoryId, productId, variantId, formId, stockId] = [
+      randomUUID(),
+      randomUUID(),
+      randomUUID(),
+      randomUUID(),
+      randomUUID(),
+    ];
+    const tenantId = tenantA.tenantId;
+    const createdAt = new Date();
+    const title = 'خرید دیجیتال آزمایشی';
+    const plan = {
+      strategy: 'INVENTORY',
+      revealAfter: 'ALLOCATION',
+      steps: [{ kind: 'ALLOCATE_INVENTORY' }],
+    };
+    const stockContent = 'synthetic-checkout-stock <gift>&{icon:star}';
+    const stock = api.container.cipher.encrypt(stockContent, {
+      tenantId,
+      entityId: stockId,
+      purpose: 'digital_inventory.code',
+    });
+    const { db } = api.container.database;
+    await db.transaction(async (tx) => {
+      // The seed's second bot is stopped. Make it reachable so the same-tenant
+      // request exercises inventory entitlement after the webhook gate.
+      await tx.execute(sql`
+        UPDATE bot_instances SET status = 'ACTIVE' WHERE tenant_id = ${tenantId} AND id = ${BOT_A2}
+      `);
+      await tx.insert(dpCategories).values({ tenantId, id: categoryId, titleFa: title, createdAt });
+      await tx.insert(dpProducts).values({
+        tenantId,
+        id: productId,
+        categoryId,
+        titleFa: title,
+        createdAt,
+      });
+      await tx.insert(dpInputSchemas).values({
+        tenantId,
+        id: formId,
+        version: 1,
+        createdAt,
+        fields: [
+          {
+            key: 'accept',
+            titleFa: 'دریافت آزمایشی',
+            titleEn: null,
+            helpFa: null,
+            helpEn: null,
+            kind: 'ACKNOWLEDGMENT',
+            classification: 'PUBLIC_IDENTIFIER',
+            required: true,
+            requiresWhen: null,
+            options: [],
+            playerId: null,
+          },
+        ],
+      });
+      await tx.insert(dpVariants).values({
+        tenantId,
+        id: variantId,
+        productId,
+        titleFa: title,
+        priceAmount: 1000n,
+        currency: 'IRT',
+        fixedStars: 5n,
+        fulfillmentPlan: plan,
+        stockSource: 'INVENTORY',
+        status: 'PUBLISHED',
+        publishable: true,
+        formId,
+        formVersion: 1,
+        policy: { termsFa: 'شرایط خرید آزمایشی', warrantyDays: null },
+        availability: { startsAt: null, endsAt: null },
+        purchaseLimits: { perCustomer: null },
+        createdAt,
+      });
+      await tx.insert(dpActivationRecords).values({
+        tenantId,
+        variantId,
+        revision: 1,
+        adminId: admin.id,
+        activatedAt: createdAt,
+      });
+      await tx.insert(dpInventoryItems).values({
+        tenantId,
+        id: stockId,
+        variantId,
+        codeCiphertext: stock.ciphertext,
+        codeKeyId: stock.keyId,
+        createdAt,
+      });
+    });
+    await api.container.digitalPayments.configure(tenantA, actor, {
+      provider: 'TELEGRAM_STARS',
+      idempotencyKey: randomUUID(),
+      settings: {
+        enabled: true,
+        minAmountMinor: '0',
+        maxAmountMinor: '0',
+        boundsCurrency: 'IRT',
+        customerFeeBps: 0,
+        sortOrder: 0,
+        pendingLifetimeMinutes: 15,
+        receiptRequired: false,
+        activateAfterPayments: 0,
+        deactivateAfterPayments: 0,
+        activateAfterAccountDays: 0,
+      },
+    });
+
+    const submitTap = async (
+      data: string,
+      options: { bot?: string; user?: number; chatId?: number; chatType?: string } = {},
+    ) => {
+      const id = (updateId += 1);
+      const user = options.user ?? 5551234567;
+      sent = [];
+      const result = await inject({
+        method: 'POST',
+        url: `/telegram/webhook/${options.bot ?? BOT_A}`,
+        headers: { [TELEGRAM_SECRET_TOKEN_HEADER]: WEBHOOK_SECRET },
+        payload: {
+          update_id: id,
+          callback_query: {
+            id: `virtual-checkout-${id}`,
+            chat_instance: 'ci',
+            from: { id: user, is_bot: false, first_name: 'Ali' },
+            message: {
+              message_id: 11,
+              date: 0,
+              chat: { id: options.chatId ?? user, type: options.chatType ?? 'private' },
+              text: title,
+            },
+            data,
+          },
+        },
+      });
+      expect(result.statusCode).toBe(201);
+    };
+    const tap = async (data: string) => {
+      await submitTap(data);
+      const body = sent.find(({ url }) => url.endsWith('/editMessageText'))?.body;
+      expect(body).toBeDefined();
+      return body;
+    };
+    const action = (
+      body: Record<string, unknown> | undefined,
+      match: (data: string) => boolean,
+    ) => {
+      const markup = body?.['reply_markup'] as
+        { inline_keyboard: { callback_data: string }[][] } | undefined;
+      const button = markup?.inline_keyboard
+        .flat()
+        .find(({ callback_data }) => match(callback_data));
+      if (button === undefined) throw new Error('Missing synthetic checkout button');
+      return button.callback_data;
+    };
+    async function setCheckout(enabled: boolean) {
+      const current = await api.container.featureFlagResolver.resolve(tenantA, 'virtual_services');
+      await api.container.featureFlags.set(tenantA, actor, {
+        key: 'virtual_services',
+        enabled,
+        expectedVersion: current.version,
+        reason: 'Synthetic checkout fixture',
+        idempotencyKey: randomUUID(),
+      });
+    }
+    const flag = await api.container.featureFlagResolver.resolve(tenantA, 'virtual_services');
+    expect(flag.enabled).toBe(false);
+    const detail = `d9:i:${variantId}:1`;
+    expect((await tap(detail))?.['text']).toBe(customerText(CATALOGUE_FA['bot.virtual.closed']));
+    await setCheckout(true);
+    sent = [];
+    await start({ text: '/virtual_catalog' });
+    const catalog = sent.find(({ url }) => url.endsWith('/sendMessage'))?.body;
+    const products = await tap(action(catalog, (data) => data === `d9:c:${categoryId}`));
+    const variants = await tap(action(products, (data) => data === `d9:v:${productId}`));
+    const variant = await tap(action(variants, (data) => data === detail));
+    const form = await tap(action(variant, (data) => data.startsWith('d9:b:')));
+    const preview = await tap(action(form, (data) => data.endsWith(':ack')));
+    expect(preview?.['text']).toContain('شرایط خرید آزمایشی');
+    const orderCount = () =>
+      db.execute(sql`
+      select id from orders where tenant_id = ${tenantId} and customer_id = ${customer}
+      and business_domain = 'DIGITAL'
+    `);
+    expect((await orderCount()).rows).toHaveLength(0);
+    const confirm = action(preview, (data) => data.endsWith(':buy'));
+    await setCheckout(false);
+    expect((await tap(confirm))?.['text']).toBe(
+      customerText(CATALOGUE_FA['bot.virtual.checkout_unavailable']),
+    );
+    expect((await orderCount()).rows).toHaveLength(0);
+    await setCheckout(true);
+    expect((await tap(confirm))?.['text']).toContain('سفارش ثبت شد');
+    expect((await tap(confirm))?.['text']).toContain('سفارش ثبت شد');
+    expect((await orderCount()).rows).toHaveLength(1);
+    const attempt = await db.execute(sql`
+      select invoice.provider, invoice.sent_amount::text
+      from gateway_invoices invoice
+      join payments payment on payment.tenant_id = invoice.tenant_id and payment.id = invoice.payment_id
+      where payment.tenant_id = ${tenantId} and payment.customer_id = ${customer}
+      and payment.business_domain = 'DIGITAL'
+    `);
+    expect(attempt.rows).toEqual([{ provider: 'TELEGRAM_STARS', sent_amount: '5' }]);
+
+    sent = [];
+    await api.container.gatewayPayments.runOnce(tenantA);
+    const invoices = sent.filter(({ url }) => url.endsWith('/sendInvoice'));
+    expect(invoices).toHaveLength(1);
+    const payload = invoices[0]?.body['payload'];
+    if (typeof payload !== 'string') throw new Error('Missing synthetic invoice reference');
+    const from = { id: 5551234567, is_bot: false, first_name: 'Ali' };
+    const webhook = (update: Record<string, unknown>) =>
+      inject({
+        method: 'POST',
+        url: `/telegram/webhook/${BOT_A}`,
+        headers: { [TELEGRAM_SECRET_TOKEN_HEADER]: WEBHOOK_SECRET },
+        payload: { update_id: ++updateId, ...update },
+      });
+    const precheckout = await webhook({
+      pre_checkout_query: {
+        id: 'synthetic-virtual-precheckout',
+        from,
+        currency: 'XTR',
+        total_amount: 5,
+        invoice_payload: payload,
+      },
+    });
+    expect(precheckout.statusCode).toBe(201);
+    expect(sent.find(({ url }) => url.endsWith('/answerPreCheckoutQuery'))?.body['ok']).toBe(true);
+
+    const charge = {
+      currency: 'XTR',
+      total_amount: 5,
+      invoice_payload: payload,
+      telegram_payment_charge_id: randomUUID(),
+      provider_payment_charge_id: '',
+    };
+    for (const messageId of [750_001, 750_002]) {
+      const callback = await webhook({
+        message: {
+          message_id: messageId,
+          date: Math.floor(Date.now() / 1000),
+          chat: { id: 4242, type: 'private' },
+          from,
+          successful_payment: charge,
+        },
+      });
+      expect(callback.statusCode).toBe(201);
+    }
+    const delivered = await db.execute(sql`
+      select o.id, o.state, p.state as payment, f.state as fulfillment, a.item_id
+      from orders o
+      join payments p on p.tenant_id = o.tenant_id and p.order_id = o.id
+      join dp_order_fulfillments f on f.tenant_id = o.tenant_id and f.order_id = o.id
+      join dp_order_lines l on l.tenant_id = o.tenant_id and l.order_id = o.id
+      join dp_allocations a on a.tenant_id = l.tenant_id and a.order_line_id = l.id
+      where o.tenant_id = ${tenantId} and o.customer_id = ${customer} and o.business_domain = 'DIGITAL'
+    `);
+    expect(delivered.rows).toEqual([
+      {
+        id: expect.any(String),
+        state: 'PAID',
+        payment: 'CONFIRMED',
+        fulfillment: 'DELIVERED',
+        item_id: stockId,
+      },
+    ]);
+    await setCheckout(false);
+    sent = [];
+    await start({ text: '/virtual_orders' });
+    const history = sent.find(({ url }) => url.endsWith('/sendMessage'))?.body;
+    const orderId = delivered.rows[0]?.['id'];
+    const paid = await tap(action(history, (data) => data.startsWith(`d9:o:${String(orderId)}:`)));
+    expect(paid?.['text']).toContain(CATALOGUE_FA['bot.order.digital_delivered']);
+    expect(paid?.['text']).not.toContain('synthetic-checkout-stock');
+    const delivery = await tap(action(paid, (data) => data.startsWith('d9:d:')));
+    const reveal = action(delivery, (data) => data.startsWith('d9:r:'));
+    expect(delivery?.['text']).not.toContain('synthetic-checkout-stock');
+    expect(reveal).not.toContain('synthetic-checkout-stock');
+    expect(Buffer.byteLength(reveal)).toBeLessThanOrEqual(64);
+
+    for (const invalid of [
+      { user: 5551234568 },
+      { bot: BOT_A2 },
+      { bot: BOT_B },
+      { chatId: 5551234568 },
+      { chatId: -4567, chatType: 'group' },
+    ]) {
+      await submitTap(reveal, invalid);
+      expect(JSON.stringify(sent.map(({ body }) => body))).not.toContain(
+        'synthetic-checkout-stock',
+      );
+    }
+
+    await submitTap(reveal);
+    const protectedMessages = sent.filter(
+      ({ url, body }) => url.endsWith('/sendMessage') && body['protect_content'] === true,
+    );
+    expect(protectedMessages).toHaveLength(1);
+    expect(protectedMessages[0]?.body).toMatchObject({
+      chat_id: '5551234567',
+      parse_mode: 'HTML',
+      link_preview_options: { is_disabled: true },
+    });
+    expect(protectedMessages[0]?.body['text']).toContain(
+      '<pre>synthetic-checkout-stock &lt;gift&gt;&amp;{icon:star}</pre>',
+    );
+    expect(protectedMessages[0]?.body['reply_markup']).toBeUndefined();
+    const receipts = await db.execute(sql`
+      select customer_id, allocation_id, request_key
+      from dp_reveal_audits where tenant_id = ${tenantId}
+    `);
+    expect(receipts.rows).toHaveLength(1);
+    expect(receipts.rows[0]).toMatchObject({
+      customer_id: customer,
+      allocation_id: expect.any(String),
+    });
+    const revealAudit = await db.execute(sql`
+      select result, source_surface, "before", "after" from audit_logs
+      where action = 'digital_inventory.reveal' and tenant_id = ${tenantId}
+    `);
+    expect(revealAudit.rows.filter((row) => row['result'] === 'DENIED')).toHaveLength(2);
+    expect(revealAudit.rows).toContainEqual({
+      result: 'SUCCESS',
+      source_surface: 'TELEGRAM',
+      before: null,
+      after: { orderId },
+    });
+    expect(JSON.stringify([...receipts.rows, ...revealAudit.rows])).not.toContain(stockContent);
   });
 
   it('draws the tenant’s own main menu — order, switches, flags, labels — and routes a renamed button (R1)', async () => {

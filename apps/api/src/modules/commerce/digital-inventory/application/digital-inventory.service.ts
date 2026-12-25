@@ -34,11 +34,13 @@ import { rememberOnce } from '../../../platform/idempotency/application/remember
 import { hashRequest } from '../../../platform/idempotency/infrastructure/drizzle-idempotency-store.js';
 import { refuseImpersonatedSecretWrite } from '../../../platform/identity/application/impersonation.js';
 import type { ScopeActivityReader } from '../../../platform/system/application/record-ping.service.js';
+import type { CustomerRecord } from '../../customers/application/ports.js';
 import type { MiniAppContext } from '../../miniapp/application/miniapp-session.service.js';
 import type { InventoryRepository } from './ports.js';
 
 const PREVIEW_TTL_SECONDS = 10 * 60;
 const REVEALS_PER_MINUTE = 10;
+const TELEGRAM_DELIVERY_PAGE_SIZE = 6;
 const INTAKE_ACTION = 'digital.inventory.ingest';
 const INTAKE_ENTITY = 'DigitalInventoryIntake';
 const INTAKE_DENIAL = { action: INTAKE_ACTION, entityType: INTAKE_ENTITY, entityId: null };
@@ -49,6 +51,19 @@ const sealedPreview = digitalInventoryPreviewSchema.extend({
   expiresPreviewAt: z.number().int(),
 });
 type PreviewInput = z.infer<typeof digitalInventoryPreviewSchema>;
+
+interface TelegramDeliveryContext {
+  scope: TenantContext;
+  customer: Pick<CustomerRecord, 'id' | 'telegramUserId'>;
+  privateChatId: string;
+  updateKey: string;
+}
+
+interface RevealInput {
+  orderId: string;
+  allocationId: string;
+  requestKey: string;
+}
 
 interface PreviewCache {
   put(key: string, value: string, ttlSeconds: number): Promise<void>;
@@ -217,15 +232,9 @@ export class DigitalInventoryService {
   async reveal(
     context: Pick<MiniAppContext, 'scope' | 'customer' | 'botInstanceId' | 'sessionId'>,
     actor: ActorContext,
-    input: {
-      orderId: string;
-      allocationId: string;
-      requestKey: string;
-    },
+    input: RevealInput,
   ): Promise<DigitalInventoryReveal> {
     const { scope, botInstanceId, sessionId, customer } = context;
-    const customerId = customer.id;
-    const tenantId = requireTenantId(scope);
     if (
       actor.type !== 'SYSTEM_JOB' ||
       actor.surface !== 'MINI_APP' ||
@@ -233,6 +242,80 @@ export class DigitalInventoryService {
     ) {
       throw revealNotFound();
     }
+    return this.disclose(scope, actor, customer.id, botInstanceId, input);
+  }
+
+  async telegramDeliveryPage(
+    context: TelegramDeliveryContext,
+    actor: ActorContext,
+    input: { orderId: string; after: string | null },
+  ) {
+    const botInstanceId = this.telegramDeliveryBot(context, actor);
+    const { scope, customer } = context;
+    const tenantId = requireTenantId(scope);
+    return this.deps.uow.runSnapshot(scope, async (tx) => {
+      await this.deps.guard.check(scope, actor, 'maintenance.run', tx);
+      if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) throw revealNotFound();
+      const rows = await this.deps.repository.deliveredAllocationIds(
+        {
+          tenantId,
+          customerId: customer.id,
+          botInstanceId,
+          orderId: input.orderId,
+          now: this.deps.clock.now(),
+        },
+        input.after,
+        TELEGRAM_DELIVERY_PAGE_SIZE + 1,
+        tx,
+      );
+      const items = rows.slice(0, TELEGRAM_DELIVERY_PAGE_SIZE);
+      return {
+        items,
+        next: rows.length > TELEGRAM_DELIVERY_PAGE_SIZE ? (items.at(-1)?.id ?? null) : null,
+      };
+    });
+  }
+
+  revealForTelegram(
+    context: TelegramDeliveryContext,
+    actor: ActorContext,
+    input: Omit<RevealInput, 'requestKey'>,
+  ): Promise<DigitalInventoryReveal> {
+    const botInstanceId = this.telegramDeliveryBot(context, actor);
+    return this.disclose(context.scope, actor, context.customer.id, botInstanceId, {
+      ...input,
+      requestKey: context.updateKey,
+    });
+  }
+
+  private telegramDeliveryBot(context: TelegramDeliveryContext, actor: ActorContext): string {
+    const { botInstanceId } = context.scope;
+    if (botInstanceId === null || context.privateChatId !== context.customer.telegramUserId) {
+      throw revealNotFound();
+    }
+    const prefix = `telegram:${botInstanceId}:update:`;
+    const updateId = context.updateKey.startsWith(prefix)
+      ? context.updateKey.slice(prefix.length)
+      : '';
+    if (
+      actor.type !== 'SYSTEM_JOB' ||
+      actor.surface !== 'TELEGRAM' ||
+      !/^\d{1,20}$/u.test(updateId) ||
+      actor.id !== `telegram-update:${botInstanceId}:${updateId}`
+    ) {
+      throw revealNotFound();
+    }
+    return botInstanceId;
+  }
+
+  private async disclose(
+    scope: TenantContext,
+    actor: ActorContext,
+    customerId: string,
+    botInstanceId: string,
+    input: RevealInput,
+  ): Promise<DigitalInventoryReveal> {
+    const tenantId = requireTenantId(scope);
     const { allocationId } = input;
     // The audit stores a stable reference, never a request-header value supplied by the browser.
     const requestKey = hashRequest(input.requestKey);

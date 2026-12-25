@@ -1,3 +1,4 @@
+import type { DigitalBrowseTarget } from './digital-browse-callback.js';
 // The closed intent vocabulary and the command shape the runtime dispatches on.
 // Moved verbatim out of bot-runtime.ts, which still re-exports every name it exported.
 import type { Money } from '@nexa/contracts';
@@ -323,6 +324,7 @@ export const BOT_INTENTS = [
    */
   'CUSTOM_MENU_BUTTON',
   'LUCKY_WHEEL',
+  'DIGITAL_BROWSE',
   'TICKET_NEW',
   'TICKET_CATEGORY',
   'TICKET_VIEW',
@@ -593,6 +595,7 @@ export type BotIntent = (typeof BOT_INTENTS)[number];
  * it outlives the question it was asked for.
  */
 export interface BotCommand {
+  readonly digital?: DigitalBrowseTarget;
   readonly intent: BotIntent;
   readonly targetId: string | null;
   /**

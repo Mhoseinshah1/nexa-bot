@@ -182,7 +182,12 @@ describe('C-1 legacy → explicit: identical keyboard with every gate open', () 
     }
     expect(explicit.buttons.find((one) => one.button === 'wallet')?.appearanceSlot).toBe('payment');
     // A legacy "off" is unplaced: in the pool, not on a row.
-    expect(unplacedMainMenuButtons(explicit)).toEqual(['catalog', 'lucky_wheel']);
+    expect(unplacedMainMenuButtons(explicit)).toEqual([
+      'catalog',
+      'lucky_wheel',
+      'virtual_catalog',
+      'virtual_orders',
+    ]);
     expect(explicit.buttons.map((one) => one.button)).toEqual([...LEGACY_MAIN_MENU_BUTTON_IDS]);
   });
 
@@ -257,13 +262,14 @@ describe('C-2 the compatibility projection parses under the PREVIOUS release’s
       expect(projection.map((entry) => entry.button).sort()).toEqual(
         [...LEGACY_MAIN_MENU_BUTTON_IDS].sort(),
       );
-      const drawnExplicit = customerRowsOf(explicit, allOpen)
+      const drawnExplicitLegacy = customerRowsOf(explicit, allOpen)
         .flat()
+        .filter((one) => LEGACY_MAIN_MENU_BUTTON_IDS.some((id) => id === one.button))
         .map((one) => one.button);
       const drawnByOld = resolveMainMenuLayout(projection)
         .filter((item) => item.enabled)
         .map((item) => item.button);
-      expect(drawnByOld).toEqual(drawnExplicit);
+      expect(drawnByOld).toEqual(drawnExplicitLegacy);
     }
   });
 
@@ -592,6 +598,7 @@ describe('customerRowsOf — the one rendering rule (runtime and preview)', () =
       'trial',
       'referral',
       'reseller_request',
+      'virtual_catalog',
     ]);
   });
 });

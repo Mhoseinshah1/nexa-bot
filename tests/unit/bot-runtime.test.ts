@@ -279,6 +279,8 @@ describe('a Telegram turn, decided before any I/O', () => {
       'bot.menu.apps',
       'bot.menu.tickets',
       'bot.menu.reseller_request',
+      'bot.menu.virtual_catalog',
+      'bot.menu.virtual_orders',
       'bot.menu.lucky_wheel',
     ]);
     // The referral button names its flag; the trial button (F5) waits for a panel offering
@@ -291,6 +293,7 @@ describe('a Telegram turn, decided before any I/O', () => {
     ).toEqual([
       ['referral', 'referrals'],
       ['reseller_request', 'reseller_requests'],
+      ['virtual_catalog', 'virtual_services'],
     ]);
     expect(
       MAIN_MENU_BUTTONS.filter((button) => button.needsTrialOffer).map((button) => button.id),
@@ -907,6 +910,7 @@ describe('profile metadata, normalised before it is ever stored', () => {
        * «🏠 منوی اصلی» is `mm:` — and none says money was or was not taken.
        */
       'bot.order.cancelled_screen',
+      'bot.order.digital_delivered',
       'bot.order.expired',
       'bot.order.expired_screen',
       // R12 F3: «بازگشت به پیش‌فاکتور» (`ib:`) re-draws the order’s current screen and closes the text window; pays nothing.
@@ -1452,6 +1456,43 @@ describe('profile metadata, normalised before it is ever stored', () => {
       'bot.username.stale',
       'bot.username.taken',
       'bot.username.unavailable',
+      // The digital catalogue is gated, and a requested Stars invoice makes no claim of payment.
+      'bot.virtual.catalog',
+      'bot.virtual.catalog_home_button',
+      'bot.virtual.checkout_ack',
+      'bot.virtual.checkout_back',
+      'bot.virtual.checkout_confirm',
+      'bot.virtual.checkout_field',
+      'bot.virtual.checkout_order',
+      'bot.virtual.checkout_pending',
+      'bot.virtual.checkout_preview',
+      'bot.virtual.checkout_requested',
+      'bot.virtual.checkout_skip',
+      'bot.virtual.checkout_start',
+      'bot.virtual.checkout_unavailable',
+      'bot.virtual.closed',
+      'bot.virtual.deliveries',
+      'bot.virtual.deliveries_button',
+      'bot.virtual.delivery_content',
+      'bot.virtual.delivery_item_button',
+      'bot.virtual.delivery_rate_limited',
+      'bot.virtual.empty',
+      'bot.virtual.history_button',
+      'bot.virtual.order',
+      'bot.virtual.orders',
+      'bot.virtual.products',
+      'bot.virtual.products_button',
+      'bot.virtual.stale',
+      'bot.virtual.status_cancelled',
+      'bot.virtual.status_expired',
+      'bot.virtual.status_other',
+      'bot.virtual.status_paid',
+      'bot.virtual.status_pending',
+      'bot.virtual.status_refund_requested',
+      'bot.virtual.status_refunded',
+      'bot.virtual.variant',
+      'bot.virtual.variant_available',
+      'bot.virtual.variants',
       // R10 D4: gift cards — the wallet button, the ask, and the three answers.
       'bot.wallet.gift_card_ask',
       'bot.wallet.gift_card_button',
