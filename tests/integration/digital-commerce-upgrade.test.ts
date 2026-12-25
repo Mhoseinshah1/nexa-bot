@@ -9,8 +9,8 @@ import { migrationsFolder } from '../../apps/api/src/infrastructure/persistence/
 import { testConfig } from './harness';
 
 /**
- * Installing the digital commerce migrations (0448–0453) over each state this release can start
- * from: nothing, v1.11.0 (0443) and the previous combined delivery (0447). The ordinary payment
+ * Installing the digital commerce migrations (0448–0458) over each state this release can start
+ * from: nothing, v1.11.0 (0443), the previous combined delivery (0447) and the last one (0454). The ordinary payment
  * accounts and their invoices come through byte for byte, and nothing digital is switched on or
  * given a key. A digital method switched on while it had no checkout comes out off, with an audit
  * row; Telegram Stars, which did have one, keeps its switch.
@@ -87,7 +87,10 @@ describe('installing the digital commerce migrations', () => {
     return dir;
   }
 
-  async function installed(from: number | null) {
+  async function installed(
+    from: number | null,
+    extra: { seed: string; read: string } | null = null,
+  ) {
     const name = `nexa_digital_upgrade_${String(from ?? 'clean')}_${String(Date.now())}`;
     const admin = new Client(testConfig().DATABASE_URL);
     await admin.connect();
@@ -111,6 +114,7 @@ describe('installing the digital commerce migrations', () => {
       if (from !== null) {
         await migrate(handle.db, { migrationsFolder: upTo(from) });
         await client.query(SEED);
+        if (extra !== null) await client.query(extra.seed);
         before = await read();
       }
       await migrate(handle.db, { migrationsFolder: migrationsFolder() });
@@ -139,6 +143,7 @@ describe('installing the digital commerce migrations', () => {
               WHERE actor_label = 'migration:0454_review_corrections' ORDER BY entity_id`,
           )
         ).rows as unknown[],
+        extra: extra === null ? null : ((await client.query(extra.read)).rows as unknown[]),
         columns: (
           await client.query(`SELECT table_name, column_name, data_type, is_nullable, column_default
             FROM information_schema.columns WHERE table_schema = 'public' ORDER BY 1, 2`)
@@ -185,5 +190,42 @@ describe('installing the digital commerce migrations', () => {
       expect(upgraded.constraints).toEqual(clean.constraints);
     }
     expect(clean).toMatchObject({ digitalKeys: 0, digitalSettings: [], switchedOff: [] });
+  }, 600_000);
+
+  it('keeps every choice made since the last delivery, and turns nothing new on', async () => {
+    const group = '00000000-0000-4000-8000-0000000000a0';
+    const topic = (n: number, category: string, rest: string) =>
+      `INSERT INTO ops_log_topics (id, tenant_id, group_id, chat_id, category, state,
+         message_thread_id, creation_claim_token, creation_claimed_until, updated_at)
+       VALUES ('00000000-0000-4000-8000-0000000000b${String(n)}', '${TENANT}', '${group}',
+         '-100123', '${category}', ${rest}, '2026-12-01T00:00:00Z');`;
+    const clean = await installed(null);
+    const upgraded = await installed(454, {
+      seed: `INSERT INTO bot_instances (id, tenant_id, username, token_ciphertext, token_key_id)
+          VALUES ('${group}', '${TENANT}', 'upgrade_bot', 'sealed', 'k1');
+        INSERT INTO ops_log_groups (id, tenant_id, bot_instance_id, chat_id, title, status, connected_at)
+          VALUES ('${group}', '${TENANT}', '${group}', '-100123', 'Reports', 'CONNECTED', now());
+        ${topic(1, 'PAYMENTS', "'READY', 77, NULL, NULL")}
+        ${topic(2, 'ORDERS', "'PENDING', NULL, '00000000-0000-4000-8000-0000000000c1', '2026-12-01T00:01:00Z'")}`,
+      read: `SELECT category, state, message_thread_id::int AS thread,
+          creation_asked_at IS NOT NULL AS asked FROM ops_log_topics ORDER BY category`,
+    });
+    expect(upgraded.after).toEqual(upgraded.before);
+    expect(upgraded.columns).toEqual(clean.columns);
+    expect(upgraded.constraints).toEqual(clean.constraints);
+    // The digital methods are as the owner left them: nothing is switched on or off again.
+    expect(upgraded.digitalSettings).toEqual([
+      { provider: 'CENTRALPAY', enabled: false, audience: 'ALL' },
+      { provider: 'NOWPAYMENTS', enabled: true, audience: 'ALL' },
+      { provider: 'TELEGRAM_STARS', enabled: true, audience: 'ALL' },
+      { provider: 'TONPAYS_V2', enabled: false, audience: 'AUTHORIZED_ADMINS' },
+      { provider: 'WALLET', enabled: true, audience: 'ALL' },
+    ]);
+    // The topics that exist keep their ids, a request that may have reached Telegram is not
+    // repeated, and the migration adds no topic: the worker does, after the upgrade.
+    expect(upgraded.extra).toEqual([
+      { category: 'ORDERS', state: 'PENDING', thread: null, asked: true },
+      { category: 'PAYMENTS', state: 'READY', thread: 77, asked: false },
+    ]);
   }, 600_000);
 });
