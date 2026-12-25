@@ -326,10 +326,11 @@ describe('/services/:id (A1, §B)', () => {
 });
 
 describe('/users/:id (A1, §B)', () => {
-  it('names the demo’s tabs', () => {
+  it('names the demo’s tabs, and the purchases of both sections', () => {
     expect(customerTabs(true).map((tab) => tab.label)).toEqual([
       'نمای کلی',
       'سرویس‌ها و سفارش‌ها',
+      'خریدها و اشتراک‌ها',
       'مالی',
       'محدودیت‌ها و کنترل‌ها',
       'تاریخچهٔ مدیریتی',
