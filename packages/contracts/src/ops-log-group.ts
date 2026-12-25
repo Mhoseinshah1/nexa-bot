@@ -41,6 +41,14 @@ export const OPS_LOG_TOPIC_CATEGORIES = [
   // replica reads the two as SYSTEM (`opsLogTopicCategoryOf`).
   'USERS',
   'REPORTS',
+  // Digital commerce: five topics of its own, so the VPN shop's reports are never mixed with it.
+  // Appended for the same reason as the two above. An installation that upgrades is owed them,
+  // and the worker's pass creates them; no migration calls Telegram.
+  'DIGITAL_ORDERS',
+  'DIGITAL_PAYMENTS',
+  'DIGITAL_DELIVERY',
+  'DIGITAL_REFUNDS',
+  'DIGITAL_SUPPLY',
 ] as const;
 export type OpsLogTopicCategory = (typeof OPS_LOG_TOPIC_CATEGORIES)[number];
 
@@ -69,8 +77,11 @@ export function opsLogTopicCategoryOf(value: string): OpsLogTopicCategory {
  * - `READY`: created, and its thread id is the one Nexa posts to.
  * - `MISSING`: Telegram said the thread is gone (an operator deleted the topic). The next
  *   send recreates it, exactly once for that stale thread id.
+ * - `UNKNOWN`: Telegram was asked to create the topic and its answer never arrived, so the topic
+ *   may exist. Telegram has no way to list a group's topics, so nothing automatic may ask again:
+ *   an administrator links the topic they can see, or says plainly that a new one is wanted.
  */
-export const OPS_LOG_TOPIC_STATES = ['PENDING', 'READY', 'MISSING'] as const;
+export const OPS_LOG_TOPIC_STATES = ['PENDING', 'READY', 'MISSING', 'UNKNOWN'] as const;
 export type OpsLogTopicState = (typeof OPS_LOG_TOPIC_STATES)[number];
 
 /** The template each owned topic is NAMED from, in Telegram. */
@@ -85,7 +96,47 @@ export const OPS_LOG_TOPIC_NAME_TEMPLATES = {
   BACKUPS: 'ops.group.topic_name.backups',
   USERS: 'ops.group.topic_name.users',
   REPORTS: 'ops.group.topic_name.reports',
+  DIGITAL_ORDERS: 'ops.group.topic_name.digital_orders',
+  DIGITAL_PAYMENTS: 'ops.group.topic_name.digital_payments',
+  DIGITAL_DELIVERY: 'ops.group.topic_name.digital_delivery',
+  DIGITAL_REFUNDS: 'ops.group.topic_name.digital_refunds',
+  DIGITAL_SUPPLY: 'ops.group.topic_name.digital_supply',
 } as const satisfies Record<OpsLogTopicCategory, string>;
+
+/**
+ * Where a digital report goes while its own topic cannot be used (its creation is unanswered, or
+ * automatic creation is switched off): the shop topic nearest to it. A report about a customer's
+ * money or delivery is never held back for want of a topic.
+ */
+export const OPS_LOG_TOPIC_FALLBACK: Readonly<
+  Partial<Record<OpsLogTopicCategory, OpsLogTopicCategory>>
+> = {
+  DIGITAL_ORDERS: 'SERVICES',
+  DIGITAL_PAYMENTS: 'PAYMENTS',
+  DIGITAL_DELIVERY: 'SERVICES',
+  DIGITAL_REFUNDS: 'PAYMENTS',
+  DIGITAL_SUPPLY: 'SERVICES',
+};
+
+/**
+ * The topic an administrator points at: its number, or the link Telegram copies for it
+ * (`https://t.me/c/<chat>/<topic>`, optionally followed by a message). `chat` is the group the
+ * link names, to be compared with the connected one; null when only a number was given.
+ */
+export function opsTopicReferenceOf(
+  raw: string,
+): { readonly chat: string | null; readonly threadId: number } | null {
+  const text = raw.trim();
+  const link =
+    /^(?:https?:\/\/)?t\.me\/c\/([0-9]{1,20})\/([0-9]{1,15})(?:\/[0-9]{1,15})?(?:\?.*)?$/iu.exec(
+      text,
+    );
+  const digits = link === null ? (/^[0-9]{1,15}$/u.test(text) ? text : null) : (link[2] as string);
+  if (digits === null) return null;
+  const threadId = Number(digits);
+  if (!Number.isSafeInteger(threadId) || threadId <= 0) return null;
+  return { chat: link === null ? null : `-100${link[1] as string}`, threadId };
+}
 
 // ---------------------------------------------------------------------------
 // Routing — explicit event → topic, not a severity threshold
@@ -317,6 +368,8 @@ export const OPS_GROUP_MANAGED_SETTING_KEYS = [
   // Round 4 PR-D: the log types' switches and options are edited on the group's own page,
   // beside the topics they belong to, never on the generic settings page.
   'ops.log.disabled_types',
+  'ops.log.type_topics',
+  'ops.log.auto_topics',
   'ops.log.storm_rollup_enabled',
   'ops.log.storm_threshold',
   'ops.log.storm_window_minutes',
@@ -336,6 +389,16 @@ export const OPS_GROUP_ERROR_CODES = {
   BOT_NOT_AVAILABLE: 'ops_group.bot_not_available',
   /** An action that needs a group, with none ever connected. */
   NOT_CONNECTED: 'ops_group.not_connected',
+  /** The reference is not a topic number or link, or it names another group. */
+  TOPIC_REFERENCE_INVALID: 'ops_group.topic_reference_invalid',
+  /** Another report topic already posts into that thread. */
+  TOPIC_IN_USE: 'ops_group.topic_in_use',
+  /** Telegram answered that the thread does not exist in the connected group. */
+  TOPIC_NOT_FOUND: 'ops_group.topic_not_found',
+  /** Telegram refused, or did not answer, the check message; nothing was changed. */
+  TOPIC_CHECK_FAILED: 'ops_group.topic_check_failed',
+  /** The topic changed since the page was read. */
+  TOPIC_CHANGED: 'ops_group.topic_changed',
 } as const;
 
 // ---------------------------------------------------------------------------
@@ -352,6 +415,10 @@ export const opsLogTopicViewSchema = z.object({
   lastDeliveredAt: isoInstant.nullable(),
   /** How many times Nexa has had to recreate it after it was deleted. */
   recreatedCount: z.number().int().nonnegative(),
+  /** The topic's number in Telegram, which is not a secret; null until there is one. */
+  threadId: z.number().int().positive().nullable(),
+  /** An administrator chose this thread. Automatic provisioning never replaces a working one. */
+  mapped: z.boolean(),
 });
 export type OpsLogTopicView = z.infer<typeof opsLogTopicViewSchema>;
 
@@ -381,6 +448,8 @@ export const opsLogGroupViewSchema = z.object({
   }),
   /** Whether the `ops_notifications` feature is on. Off queues nothing at all. */
   laneEnabled: z.boolean(),
+  /** Whether missing topics are created without being asked for (`ops.log.auto_topics`). */
+  autoTopics: z.boolean(),
   /** A connection code is outstanding until this instant. The code itself is not echoed. */
   pendingCodeExpiresAt: isoInstant.nullable(),
   /** The tenant's ACTIVE bots, for choosing which one joins the group. */
@@ -418,6 +487,35 @@ export type OpsConnectCodeResponse = z.infer<typeof opsConnectCodeResponseSchema
 export const opsGroupActionRequestSchema = z.object({ idempotencyKey });
 export type OpsGroupActionRequest = z.infer<typeof opsGroupActionRequestSchema>;
 
+/**
+ * One topic's own actions. `LINK` posts a short check message into the named thread and records it
+ * only once Telegram accepted that message; `CREATE` asks for a new topic, and is the only way an
+ * `UNKNOWN` one is ever created again; `TEST` sends a test message into it.
+ */
+export const opsTopicActionRequestSchema = z.discriminatedUnion('action', [
+  z.strictObject({ action: z.literal('TEST'), idempotencyKey }),
+  z.strictObject({
+    action: z.literal('LINK'),
+    idempotencyKey,
+    reference: z.string().min(1).max(200),
+  }),
+  z.strictObject({
+    action: z.literal('CREATE'),
+    idempotencyKey,
+    /** The state the administrator decided on; refused when it has moved since. */
+    expectedState: z.enum(OPS_LOG_TOPIC_STATES),
+    expectedThreadId: z.number().int().positive().nullable(),
+  }),
+]);
+export type OpsTopicActionRequest = z.infer<typeof opsTopicActionRequestSchema>;
+export const opsTopicActionResponseSchema = z.object({
+  opsGroup: opsLogGroupViewSchema,
+  category: z.enum(OPS_LOG_TOPIC_CATEGORIES),
+  outcome: z.enum(['SENT', 'LINKED', 'CREATED', 'UNKNOWN', 'FAILED']),
+  errorCode: z.string().nullable(),
+});
+export type OpsTopicActionResponse = z.infer<typeof opsTopicActionResponseSchema>;
+
 export const opsGroupTestResponseSchema = z.object({
   opsGroup: opsLogGroupViewSchema,
   results: z.array(
@@ -446,4 +544,5 @@ export const OPS_GROUP_ROUTES = {
   reconnect: '/ops-group/reconnect',
   disconnect: '/ops-group/disconnect',
   requeue: '/ops-group/requeue',
+  topic: '/ops-group/topics/:category',
 } as const;

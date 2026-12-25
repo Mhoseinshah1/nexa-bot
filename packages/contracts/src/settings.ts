@@ -774,6 +774,35 @@ export const SETTINGS = [
     consumer: 'ACTIVE',
   },
   {
+    key: 'ops.log.type_topics',
+    description:
+      'The topic an administrator chose for a digital commerce log type, by type. A type that is ' +
+      'absent goes to its own topic; a name this release does not know is kept and ignored. ' +
+      'Edited on the operations log group page, beside the type’s switch.',
+    schema: z
+      .record(z.string().min(1).max(48), z.string().regex(/^[A-Z][A-Z0-9_]{0,31}$/u))
+      .refine((value) => Object.keys(value).length <= 64),
+    defaultValue: {} as Record<string, string>,
+    zeroMeaning: 'NOT_APPLICABLE',
+    mutability: 'RUNTIME',
+    classification: 'PUBLIC',
+    configures: 'ops_notifications',
+    consumer: 'ACTIVE',
+  },
+  {
+    key: 'ops.log.auto_topics',
+    description:
+      'Whether a topic the operations log group lacks is created without being asked for, after ' +
+      'an upgrade or once one was deleted. Off, topics are created only from the group page.',
+    schema: z.boolean(),
+    defaultValue: true,
+    zeroMeaning: 'NOT_APPLICABLE',
+    mutability: 'RUNTIME',
+    classification: 'PUBLIC',
+    configures: 'ops_notifications',
+    consumer: 'ACTIVE',
+  },
+  {
     key: 'ops.log.storm_rollup_enabled',
     description:
       'Whether identical error reports are merged during a storm. Off — the default — every ' +

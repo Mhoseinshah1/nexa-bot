@@ -146,9 +146,44 @@ export const OPS_LOG_BODIES_FA = {
   'ops.log.hosted_backup_caption':
     '💾 بکاپ ربات — {at}\n📦 {fileName} · {size}\n✅ رمزگذاری و بازیابی آزمایشی موفق\n🔐 رمز این فایل نزد میزبان است.\nSHA-256: {checksum}',
 
+  // --- Digital commerce -------------------------------------------------------------------
+  'ops.digital.order_new':
+    '🛒 سفارش تازهٔ خدمات مجازی\n\n👤 {displayName} · {username} · {telegramId}\n📦 {productTitle} × {quantity}\n🔖 سفارش: {orderCode}\n💰 مبلغ: {amount}\n🕒 {at}',
+  'ops.digital.order_closed':
+    '🚫 {heading}\n\n👤 {displayName} · {username} · {telegramId}\n📦 {productTitle} × {quantity}\n🔖 سفارش: {orderCode}\n💰 مبلغ: {amount}\n🕒 {at}',
+  'ops.digital.payment_confirmed':
+    '✅ پرداخت سفارش خدمات مجازی تأیید شد\n\n👤 {displayName} · {username} · {telegramId}\n📦 {productTitle} × {quantity}\n🔖 سفارش: {orderCode}\n💠 روش: {method}\n💰 مبلغ: {amount}\n🧾 کد پیگیری پرداخت: {reference}\n🕒 {at}',
+  'ops.digital.receipt_waiting':
+    '🧾 رسید سفارش خدمات مجازی منتظر بررسی است\n\n👤 {displayName} · {username} · {telegramId}\n📦 {productTitle} × {quantity}\n🔖 سفارش: {orderCode}\n💠 روش: {method}\n💰 مبلغ: {amount}\n🧾 کد پیگیری پرداخت: {reference}\n🕒 {at}',
+  'ops.digital.payment_problem':
+    '⚠️ {heading}\n\n❗ علت: {cause}\n👤 {displayName} · {username} · {telegramId}\n📦 {productTitle} × {quantity}\n🔖 سفارش: {orderCode}\n💠 روش: {method}\n💰 مبلغ: {amount}\n🧾 کد پیگیری پرداخت: {reference}\n🕒 {at}',
+  'ops.digital.delivered_auto':
+    '📦 سفارش خودکار تحویل شد\n\n👤 {displayName} · {username} · {telegramId}\n📦 {productTitle} × {quantity}\n🔖 سفارش: {orderCode}\n💰 مبلغ: {amount}\n🕒 {at}',
+  'ops.digital.delivery_needed':
+    '🙋 سفارش منتظر تحویل دستی است\n\n👤 {displayName} · {username} · {telegramId}\n📦 {productTitle} × {quantity}\n🔖 سفارش: {orderCode}\n💰 مبلغ: {amount}\n⏳ مهلت تحویل: {deadline}\n🕒 {at}',
+  'ops.digital.delivery_done':
+    '✅ تحویل دستی کامل شد\n\n👤 {displayName} · {username} · {telegramId}\n📦 {productTitle} × {quantity}\n🔖 سفارش: {orderCode}\n💰 مبلغ: {amount}\n🕒 {at}',
+  'ops.digital.delivery_failed':
+    '🚨 سفارش تحویل نشد؛ باید پول برگردد\n\n❗ علت: {cause}\n👤 {displayName} · {username} · {telegramId}\n📦 {productTitle} × {quantity}\n🔖 سفارش: {orderCode}\n💰 مبلغ: {amount}\n🕒 {at}',
+  'ops.digital.refund_requested':
+    '↩️ مشتری درخواست بازگشت وجه داد\n\n👤 {displayName} · {username} · {telegramId}\n📦 {productTitle} × {quantity}\n🔖 سفارش: {orderCode}\n💰 مبلغ: {amount}\n🕒 {at}',
+  'ops.digital.refund_done':
+    '✅ بازگشت وجه ثبت شد\n\n👤 {displayName} · {username} · {telegramId}\n📦 {productTitle} × {quantity}\n🔖 سفارش: {orderCode}\n💰 مبلغ: {amount}\n📍 مقصد: {channel}\n🕒 {at}',
+  'ops.digital.warranty_claim':
+    '🛠 درخواست ضمانت در تیکت #{ticketNumber}\n\n👤 {displayName} · {username} · {telegramId}\n📦 {productTitle} × {quantity}\n🔖 سفارش: {orderCode}\n🛡 پایان ضمانت: {warrantyUntil}\n🕒 {at}',
+  'ops.digital.supply_event':
+    '🏷 {heading}\n\n📦 {productTitle}\n🔖 سفارش: {orderCode}\n💰 مبلغ: {amount}\n🧾 شناسه: {reference}\n🕒 {at}',
+  'ops.digital.alert':
+    '🛍 خدمات مجازی · {severity} — {heading}\n\n🔧 {technical}\n👤 نام کاربری سرویس: {serviceUsername}\n{details}\n🔁 تعداد رخداد (مجموع از نخستین بار): {occurrences}\n🕒 نخستین بار: {firstSeenAt}\n🕒 این بار: {lastSeenAt}',
+
   // --- Topic names ------------------------------------------------------------------------
   'ops.group.topic_name.users': '👥 کاربران',
   'ops.group.topic_name.reports': '📊 گزارش‌ها',
+  'ops.group.topic_name.digital_orders': '🛒 سفارش‌های خدمات مجازی',
+  'ops.group.topic_name.digital_payments': '🧾 پرداخت خدمات مجازی',
+  'ops.group.topic_name.digital_delivery': '📦 تحویل خدمات مجازی',
+  'ops.group.topic_name.digital_refunds': '↩️ بازگشت وجه و ضمانت',
+  'ops.group.topic_name.digital_supply': '🏷 تأمین‌کننده‌ها',
 } as const;
 
 /**
@@ -156,6 +191,22 @@ export const OPS_LOG_BODIES_FA = {
  * the `OpsLogWords` port and never imports this package.
  */
 export const OPS_LOG_WORDS_FA = {
+  /** Digital commerce: the headings and causes its messages choose between. */
+  digital: {
+    CANCELLED: 'سفارش پرداخت‌نشده لغو شد',
+    EXPIRED: 'مهلت پرداخت سفارش تمام شد',
+    PAYMENT_FAILED: 'پرداخت سفارش خدمات مجازی ناموفق بود',
+    PAYMENT_UNSETTLED: 'پرداخت سفارش خدمات مجازی نیاز به رسیدگی دارد',
+    CAUSE_REJECTED: 'رسید یا پرداخت رد شد',
+    CAUSE_GATEWAY_FAILED: 'درگاه پرداخت را ناموفق اعلام کرد',
+    CAUSE_UNKNOWN: 'نتیجهٔ پرداخت معلوم نیست؛ با درگاه بررسی کنید',
+    CAUSE_MISMATCH: 'مبلغی که درگاه اعلام کرد با سفارش یکی نیست',
+    CAUSE_LATE: 'پرداخت پس از پایان مهلت سفارش رسید',
+    DELIVERY_NO_STOCK: 'موجودی کافی نبود',
+    DELIVERY_GIVEN_UP: 'تحویل دستی انجام نشد یا بازگشت وجه پذیرفته شد',
+    REFUND_WALLET: 'کیف پول مشتری',
+    REFUND_EXTERNAL: 'بیرون از ربات (ثبت‌شده توسط ادمین)',
+  },
   /** What a missing name, username or Telegram id reads as: a word, never a dash. */
   noName: 'بدون نام',
   noUsername: 'بدون یوزرنیم',
@@ -561,4 +612,6 @@ export const OPS_LOG_BUTTON_LABELS_FA: Readonly<Record<OpsLogButtonKind, string>
   RESELLER_REQUEST_APPROVE: '✅ تأیید',
   RESELLER_REQUEST_REJECT: '❌ رد',
   RESELLER_REQUEST_MESSAGE: '💬 پیام به متقاضی',
+  DIGITAL_ORDER: '🔎 جزئیات سفارش',
+  DIGITAL_RECEIPTS: '🧾 بررسی رسیدها',
 };

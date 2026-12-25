@@ -1208,6 +1208,41 @@ export const TEMPLATES = [
     placeholders: [],
   },
   {
+    key: 'ops.group.topic_name.digital_orders',
+    description:
+      'The name Nexa gives the operations log group topic for digital commerce new and closed orders.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'ops.group.topic_name.digital_payments',
+    description:
+      'The name Nexa gives the operations log group topic for digital commerce payments, receipts to review and payment problems.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'ops.group.topic_name.digital_delivery',
+    description:
+      'The name Nexa gives the operations log group topic for digital commerce automatic and manual deliveries and their failures.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'ops.group.topic_name.digital_refunds',
+    description:
+      'The name Nexa gives the operations log group topic for digital commerce refund requests, refunds and warranty tickets.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'ops.group.topic_name.digital_supply',
+    description:
+      'The name Nexa gives the operations log group topic for digital commerce purchases from suppliers.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
     key: 'ops.group.topic_name.backups',
     description:
       'The name Nexa gives the operations log group topic that receives the encrypted backup ' +
