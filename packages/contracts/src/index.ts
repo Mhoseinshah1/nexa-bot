@@ -251,5 +251,6 @@ export * from './addon-rates.js';
 export * from './costs.js';
 export * from './welcome-message.js';
 export * from './profit.js';
+export * from './customer-purchases.js';
 export * from './growth.js';
 export * from './lucky-wheel.js';

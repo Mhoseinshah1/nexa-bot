@@ -1,0 +1,117 @@
+import { z } from 'zod';
+import { BUSINESS_DOMAINS } from './business-domain.js';
+import type { BusinessDomain } from './business-domain.js';
+import { currencyCodeSchema } from './money.js';
+import type { PermissionKey } from './permissions.js';
+import { FINANCIAL_GRANULARITIES, reportPeriodSchema } from './reporting.js';
+
+/**
+ * What customers bought from the whole shop: VPN and digital purchases read together.
+ *
+ * A purchase is a sale as the profit report counts one: an order that settled, whether it was
+ * refunded later or not, without trials, prizes and imported history. `net` is what was paid for
+ * it less what was refunded. Charging the wallet buys nothing and is in no figure.
+ */
+export const CUSTOMER_PURCHASES_PAGE = 20;
+export const CUSTOMER_PURCHASES_TOP = 10;
+
+/** The permission each section's purchases are read under: the page its rows link to. */
+export const CUSTOMER_PURCHASE_PERMISSIONS: Readonly<Record<BusinessDomain, PermissionKey>> = {
+  VPN: 'orders.view',
+  DIGITAL: 'digital.orders.view',
+};
+
+export const CUSTOMER_PURCHASE_ROUTES = {
+  /** One customer's purchases (`users.view`, and each section under its own permission). */
+  customer: (id: string) => `/users/${encodeURIComponent(id)}/purchases`,
+  /** Every customer's, over a period (the owner's, as every financial report). */
+  report: '/reports/customer-purchases',
+} as const;
+
+const count = z.number().int().nonnegative();
+const signed = z.string().regex(/^-?(?:0|[1-9][0-9]*)$/u);
+const section = z.enum(BUSINESS_DOMAINS);
+
+export const customerPurchasesQuerySchema = z.strictObject({
+  section: z.enum(['ALL', ...BUSINESS_DOMAINS]).default('ALL'),
+  cursor: z.string().min(1).max(120).optional(),
+});
+export type CustomerPurchasesQuery = z.infer<typeof customerPurchasesQuerySchema>;
+
+export const customerPurchasesPageSchema = z.strictObject({
+  items: z.array(
+    z.strictObject({
+      orderId: z.uuid(),
+      code: z.string().nullable(),
+      section,
+      /** What was bought, as the order froze it. */
+      title: z.string(),
+      quantity: z.number().int().positive(),
+      settledAt: z.iso.datetime(),
+      currency: currencyCodeSchema,
+      paidMinor: signed,
+      refundedMinor: signed,
+    }),
+  ),
+  nextCursor: z.string().nullable(),
+  /** Over every purchase of the sections the viewer may read, whatever the filter. */
+  totals: z.array(
+    z.strictObject({
+      section,
+      currency: currencyCodeSchema,
+      orders: count,
+      paidMinor: signed,
+      refundedMinor: signed,
+      lastAt: z.iso.datetime(),
+    }),
+  ),
+  /** Sections left out because the viewer may not read their orders. */
+  withheld: z.array(section),
+});
+export type CustomerPurchasesPage = z.infer<typeof customerPurchasesPageSchema>;
+
+/** Beside the period's own keys (`reportRangeQuerySchema`). */
+export const customerPurchasesReportQuerySchema = z.strictObject({
+  granularity: z.enum(FINANCIAL_GRANULARITIES).optional(),
+  /** Absent: the currency the shop sells in. */
+  currency: currencyCodeSchema.optional(),
+});
+export type CustomerPurchasesReportQuery = z.infer<typeof customerPurchasesReportQuerySchema>;
+
+export const customerPurchasesReportSchema = z.strictObject({
+  period: reportPeriodSchema,
+  granularity: z.enum(FINANCIAL_GRANULARITIES),
+  currency: currencyCodeSchema,
+  /** Every currency with a purchase or refund in the period, so none is left out silently. */
+  currencies: z.array(currencyCodeSchema),
+  /** Customers with a purchase that settled in the period. The three kinds add up to `total`. */
+  buyers: z.strictObject({ total: count, vpnOnly: count, digitalOnly: count, both: count }),
+  orders: count,
+  /** Paid in the period less refunded in the period, as the profit report's net revenue. */
+  netMinor: signed,
+  /** `net` over `buyers.total`, rounded down; null when nobody bought. */
+  averageMinor: signed.nullable(),
+  buckets: z.array(
+    z.strictObject({
+      index: count,
+      label: z.string(),
+      /** Null for a bucket that has not begun. */
+      net: z.strictObject({ VPN: signed, DIGITAL: signed }).nullable(),
+    }),
+  ),
+  /** The customers whose purchases came to the most, largest first. */
+  top: z
+    .array(
+      z.strictObject({
+        customerId: z.uuid(),
+        name: z.string().nullable(),
+        username: z.string().nullable(),
+        orders: count,
+        vpnMinor: signed,
+        digitalMinor: signed,
+        netMinor: signed,
+      }),
+    )
+    .max(CUSTOMER_PURCHASES_TOP),
+});
+export type CustomerPurchasesReport = z.infer<typeof customerPurchasesReportSchema>;
