@@ -291,6 +291,8 @@ export function faqNumberMarker(position: number): string {
 export const TENANT_MEDIA_PURPOSES = [
   'REFERRAL_BANNER',
   'QR_BACKGROUND',
+  // The picture `/start` carries (`welcome-message.ts`).
+  'START_WELCOME',
   // The lucky wheel's own pictures. Every one is optional: an empty result slot falls back to
   // the general win slot, and an empty slot after that to a plain message or, for the spin
   // itself, to the neutral animation the application ships.
@@ -334,6 +336,7 @@ export const TENANT_MEDIA_PURPOSE_MIME_TYPES: Readonly<
 > = {
   REFERRAL_BANNER: ['image/png', 'image/jpeg'],
   QR_BACKGROUND: ['image/png'],
+  START_WELCOME: ['image/png', 'image/jpeg'],
   WHEEL_HOME: WHEEL_ART,
   WHEEL_ODDS: WHEEL_ART,
   // Shown while the wheel spins, so it has to move.

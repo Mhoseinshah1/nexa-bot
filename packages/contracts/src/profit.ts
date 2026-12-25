@@ -6,7 +6,6 @@ import { costAmountSchema } from './costs.js';
 import {
   FINANCIAL_GRANULARITIES,
   REPORT_CUSTOM_RANGE_MAX_DAYS,
-  reportLocalDateSchema,
   reportPeriodSchema,
 } from './reporting.js';
 
@@ -219,8 +218,8 @@ export const expenseRecordSchema = z.strictObject({
   scope: z.enum(EXPENSE_SCOPES),
   amountMinor: costAmountSchema.refine((value) => value !== '0', 'A cost of nothing is no cost.'),
   currency: currencyCodeSchema,
-  /** The day it belongs to, in the shop's own calendar. Not after today. */
-  day: reportLocalDateSchema,
+  /** The day it belongs to: an ISO date, in the shop's own time zone. Not after today. */
+  day: z.iso.date(),
   idempotencyKey: key,
 });
 export const expenseVoidSchema = z.strictObject({

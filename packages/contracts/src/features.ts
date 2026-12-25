@@ -826,6 +826,18 @@ export const FEATURE_FLAGS = [
     configuredBy: ['reseller_request.cooldown_days'],
   },
   {
+    key: 'start_welcome_image',
+    description:
+      'Send the picture stored in the START_WELCOME media slot with the answer to /start, as ONE ' +
+      'photo message whose caption is the greeting and whose keyboard is the main menu. OFF by ' +
+      'default, and without a stored picture it changes nothing: the greeting is the text message ' +
+      'it always was.',
+    defaultEnabled: false,
+    // LOCAL: how one message is drawn.
+    blastRadius: 'LOCAL',
+    configuredBy: [],
+  },
+  {
     key: 'persistent_bottom_menu',
     description:
       'Small-fix round, B3: «منوی پایین همیشه نمایش داده شود». The bot’s main-menu keyboard ' +
