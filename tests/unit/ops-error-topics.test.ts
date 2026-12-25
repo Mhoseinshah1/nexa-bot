@@ -123,6 +123,7 @@ const EXPECTED: Readonly<Record<string, OpsLogTopicCategory>> = {
   'notification.reminder_burst': 'ERRORS',
   'notification.reminder_burst_cleared': 'ERRORS',
   'ops_group.topic_recreated': 'SYSTEM',
+  'ops_group.topic_unknown': 'SYSTEM',
   'job.loop_stalled': 'SYSTEM',
   'job.loop_recovered': 'SYSTEM',
   'process.restart_storm': 'SYSTEM',
