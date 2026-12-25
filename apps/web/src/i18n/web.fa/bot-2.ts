@@ -300,6 +300,10 @@ export const WEB_FA_BOT_2 = {
   'web.ib_button_shop_refund_broken': 'دلیل: محصول کار نکرد',
   'web.ib_button_shop_refund_late': 'دلیل: تحویل طول کشید',
   'web.ib_button_shop_refund_mistake': 'دلیل: خرید اشتباه',
+  'web.ib_button_shop_warranty': 'درخواست ضمانت خدمات مجازی',
+  'web.ib_button_shop_warranty_broken': 'ضمانت: محصول کار نمی‌کند',
+  'web.ib_button_shop_warranty_stopped': 'ضمانت: بعد از مدتی قطع شد',
+  'web.ib_button_shop_warranty_other': 'ضمانت: مشکل دیگر',
   // Round P: target, appearance slot, the Telegram command menu and its sync per bot.
   'web.bot_buttons_label_default': 'متن پیش‌فرض:',
   'web.bot_buttons_target': 'مقصد',

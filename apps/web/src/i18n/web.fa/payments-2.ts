@@ -507,6 +507,8 @@ export const WEB_FA_PAYMENTS_2 = {
   'web.pay_notice_digital_order_preparing': 'آماده‌سازی سفارش دیجیتال',
   'web.pay_notice_digital_order_refunded': 'بازپرداخت سفارش دیجیتال',
   'web.pay_notice_digital_stars_refund_completed': 'بازپرداخت استارز سفارش دیجیتال',
+  'web.pay_notice_digital_subscription_ending': 'یادآوری پایان اشتراک خدمات مجازی',
+  'web.pay_notice_digital_subscription_ended': 'پایان اشتراک خدمات مجازی',
   'web.pay_notice_order_cancelled': 'لغو سفارش',
   'web.pay_notice_wallet_topup_credited': 'شارژ کیف پول',
   'web.pay_notice_order_refunded_to_wallet': 'بازگشت مبلغ سفارش به کیف پول',

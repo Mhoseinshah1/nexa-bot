@@ -184,6 +184,9 @@ describe('which kinds quiet hours hold', () => {
       [
         ...Object.values(SERVICE_REMINDER_NOTIFICATION_KINDS),
         'WALLET_LOW_BALANCE',
+        // The two reminders of a timed digital product.
+        'DIGITAL_SUBSCRIPTION_ENDING',
+        'DIGITAL_SUBSCRIPTION_ENDED',
         'PAYMENT_PENDING_REMINDER',
         'ORDER_PENDING_REMINDER',
         // Round N, package D: the reseller month-end reminder (never the achievement).

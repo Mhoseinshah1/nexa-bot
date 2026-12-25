@@ -239,6 +239,8 @@ export interface TicketRepository {
    * row to lock before the first ticket exists.
    */
   lockCustomer(scope: TenantContext, customerId: UserId, tx: unknown): Promise<void>;
+  /** Whether a ticket about this order is still open. Read with the customer's openings held. */
+  hasActiveForOrder(scope: TenantContext, orderId: string, tx: unknown): Promise<boolean>;
   /** The customer's active tickets IN ONE BOT — the desk a customer sees is that bot's. */
   countActiveForCustomer(
     scope: TenantContext,
@@ -258,6 +260,7 @@ export interface TicketRepository {
       readonly subject: string | null;
       readonly openingKey: string;
       readonly previousTicketId?: string;
+      readonly orderId?: string;
       /** Defaults to `BOT`. */
       readonly origin?: TicketOrigin;
       /** Round 9, C5: the creating actor's surface; absent writes null (unknown). */

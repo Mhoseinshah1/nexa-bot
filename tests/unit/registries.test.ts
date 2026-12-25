@@ -341,6 +341,9 @@ describe('the feature flag registry', () => {
       'customer_reminder_opt_out',
       // R10 D4: gift cards (wallet top-up codes). Off by default; the Web Admin's batches,
       // the bot's capture window and the mini app's field are reachable behind it.
+      // The two reminders of a timed digital product; the ended notice is off by default.
+      'digital_subscription_ended_notice',
+      'digital_subscription_reminders',
       'gift_cards',
       // R11 B4. Off by default; the remaining-changes line it switches on is drawn by the bot
       // service card and the mini app, and only where location change is enabled with a limit.

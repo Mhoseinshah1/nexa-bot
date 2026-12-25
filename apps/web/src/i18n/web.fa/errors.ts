@@ -920,6 +920,7 @@ export const WEB_FA_ERRORS = {
   'web.err_ticket_message_invalid': 'متن پیام درست نیست.',
   'web.err_ticket_message_limit': 'به سقف پیام‌های این تیکت رسیده‌اید.',
   'web.err_ticket_not_found': 'تیکت پیدا نشد.',
+  'web.err_ticket_order_open': 'برای این سفارش یک تیکت باز وجود دارد.',
   'web.err_ticket_open_limit': 'به سقف تیکت‌های باز رسیده‌اید.',
   'web.err_ticket_transition_invalid': 'این تغییر از وضعیت فعلی تیکت ممکن نیست.',
   'web.err_unknown': 'پاسخ سرور قابل خواندن نبود. دوباره تلاش کنید.',

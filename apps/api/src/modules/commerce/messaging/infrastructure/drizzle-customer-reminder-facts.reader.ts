@@ -9,6 +9,7 @@ import {
   type TemplateValues,
   type TenantContext,
 } from '@nexa/contracts';
+import { digitalSubscriptionReminderValues } from '../../digital-subscriptions/infrastructure/subscription-reminder-facts.js';
 import type { Database } from '../../../../infrastructure/persistence/database.js';
 import { requireTenantId } from '../../../../infrastructure/persistence/unit-of-work.js';
 import { resellerMinimumValues } from '../../resellers/infrastructure/drizzle-reseller-minimum-facts.js';
@@ -51,6 +52,9 @@ export class DrizzleCustomerReminderFactsReader {
         expiresAt,
         minutes: minutesLeft(expiresAt, now),
       };
+    }
+    if (kind === 'DIGITAL_SUBSCRIPTION_ENDING' || kind === 'DIGITAL_SUBSCRIPTION_ENDED') {
+      return digitalSubscriptionReminderValues(this.db, tenantId, kind, subjectId, now);
     }
     // W10: what the order was for and what it came to, as they were quoted.
     if (kind === 'RECOVERY_INACTIVE') return {};

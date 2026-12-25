@@ -160,13 +160,14 @@ export class DigitalWorld {
       VALUES (${tenantId}, ${productId}, ${categoryId}, ${title}, now())`);
     await this.rows(sql`INSERT INTO dp_variants (tenant_id, id, product_id, title_fa, price_amount,
         currency, max_quantity, duration_days, availability, purchase_limits, policy,
-        fulfillment_plan, stock_source, publishable, status, cost_amount, cost_currency, created_at)
+        fulfillment_plan, stock_source, publishable, status, cost_amount, cost_currency, period_start,
+        created_at)
       VALUES (${tenantId}, ${variantId}, ${productId}, 'یک‌ماهه', ${options.price ?? 1000}, 'IRT', 3,
         ${options.days ?? null}, '{"startsAt":null,"endsAt":null}', '{"perCustomer":null}',
         ${JSON.stringify({ termsFa: 'شرایط آزمایشی', warrantyDays: options.warrantyDays ?? null })}::jsonb,
         ${JSON.stringify({ strategy, steps, revealAfter: 'COMPLETION' })}::jsonb,
         ${strategy}, true, 'PUBLISHED', ${options.cost ?? null},
-        ${options.cost == null ? null : 'IRT'}, now())`);
+        ${options.cost == null ? null : 'IRT'}, ${options.start ?? 'DELIVERY'}, now())`);
     await this.rows(sql`INSERT INTO dp_activation_records
       (tenant_id, variant_id, revision, admin_id, activated_at)
       VALUES (${tenantId}, ${variantId}, 1, ${this.owner.id}, now())`);

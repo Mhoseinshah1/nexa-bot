@@ -457,6 +457,14 @@ export const NAV: readonly NavEntry[] = [
     group: 'web.navgroup_virtual_services',
   },
   {
+    id: 'digital-subscriptions',
+    path: '/virtual-services/subscriptions',
+    label: 'web.dsub_title',
+    icon: 'clock',
+    permission: 'digital.orders.view',
+    group: 'web.navgroup_virtual_services',
+  },
+  {
     id: 'digital-deliveries',
     path: '/virtual-services/deliveries',
     label: 'web.digital_deliveries',

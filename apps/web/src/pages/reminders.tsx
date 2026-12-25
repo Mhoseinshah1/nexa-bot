@@ -1,5 +1,13 @@
 import { PageMoreMenu } from '../ui/page-more-menu';
-import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   CONTROL_ERROR_CODES,
@@ -15,6 +23,8 @@ import {
   type ResolvedSettingResponse,
   type SalesCurrencyCode,
   type TemplateViewResponse,
+  DIGITAL_SUBSCRIPTION_DAYS_KEY,
+  type SettingKey,
 } from '@nexa/contracts';
 import {
   ApiError,
@@ -84,6 +94,10 @@ const USAGE_TEMPLATES = [
   'bot.service.usage_final',
 ] as const;
 const WALLET_TEMPLATES = ['bot.wallet.low_balance'] as const;
+const DIGITAL_TEMPLATES = [
+  'bot.digital.subscription_ending',
+  'bot.digital.subscription_ended',
+] as const;
 const PENDING_TEMPLATES = ['bot.payment.pending_reminder', 'bot.order.pending_reminder'] as const;
 const USAGE_ROWS = [
   ['reminders.usage_first_percent', 'web.reminders_usage_first'],
@@ -127,6 +141,8 @@ export function RemindersPage({
     early.value <= first.value;
   const absoluteUsage = settingOf(ABSOLUTE_USAGE_SETTING);
   const absoluteThresholds = Array.isArray(absoluteUsage?.value) ? absoluteUsage.value : [];
+  const digitalValue = settingOf(DIGITAL_SUBSCRIPTION_DAYS_KEY)?.value;
+  const digitalDays = Array.isArray(digitalValue) ? digitalValue : [];
   const selling = (settingOf('sales.currency')?.value ?? 'IRT') as SalesCurrencyCode;
 
   const { dirty, report } = useDirtySet();
@@ -137,6 +153,7 @@ export function RemindersPage({
   const summaries = {
     expiry: t('web.reminders_expiry_note'),
     usage: t('web.reminders_usage_note'),
+    digital: t('web.reminders_digital_note'),
     wallet: t('web.reminders_wallet_note'),
     pending: t('web.reminders_pending_note'),
     quiet: t('web.reminders_quiet_note'),
@@ -256,7 +273,14 @@ export function RemindersPage({
         ),
       body: (
         <>
-          <AbsoluteUsageRow setting={absoluteUsage} mayEdit={mayEdit} />
+          <NumberListRow
+            settingKey={ABSOLUTE_USAGE_SETTING}
+            setting={absoluteUsage}
+            label={t('web.reminders_absolute_gb')}
+            hint={t('web.reminders_absolute_gb_hint')}
+            invalid={t('web.reminders_absolute_gb_invalid')}
+            mayEdit={mayEdit}
+          />
           {absoluteThresholds.length === 0 &&
             USAGE_ROWS.map(([settingKey, label]) => (
               <NumberRow
@@ -273,6 +297,41 @@ export function RemindersPage({
                 mayEdit={mayEdit}
               />
             ))}
+        </>
+      ),
+    },
+    {
+      id: 'digital',
+      title: t('web.reminders_digital_title'),
+      hint: t('web.reminders_digital_hint'),
+      main: {
+        key: 'digital_subscription_reminders',
+        label: t('web.flag_digital_subscription_reminders'),
+      },
+      flags: ['digital_subscription_reminders', 'digital_subscription_ended_notice'],
+      keys: [DIGITAL_SUBSCRIPTION_DAYS_KEY],
+      templates: DIGITAL_TEMPLATES,
+      summary: (
+        <>
+          <bdi dir="rtl">{digitalDays.length === 0 ? '—' : digitalDays.join(' · ')}</bdi>{' '}
+          {t('web.reminders_unit_days')}
+        </>
+      ),
+      body: (
+        <>
+          <FlagRow
+            flag={flagOf('digital_subscription_ended_notice')}
+            label={t('web.flag_digital_subscription_ended_notice')}
+            mayEdit={mayEdit}
+          />
+          <NumberListRow
+            settingKey={DIGITAL_SUBSCRIPTION_DAYS_KEY}
+            setting={settingOf(DIGITAL_SUBSCRIPTION_DAYS_KEY)}
+            label={t('web.reminders_digital_days')}
+            hint={t('web.reminders_digital_days_hint')}
+            invalid={t('web.reminders_digital_days_invalid')}
+            mayEdit={mayEdit}
+          />
         </>
       ),
     },
@@ -515,7 +574,7 @@ export function RemindersPage({
   );
 }
 
-type ReminderSection = 'expiry' | 'usage' | 'wallet' | 'pending' | 'quiet';
+type ReminderSection = 'expiry' | 'usage' | 'digital' | 'wallet' | 'pending' | 'quiet';
 
 /** One reminder family: its card on the page and what its sheets hold. */
 interface ReminderSectionView {
@@ -840,11 +899,19 @@ function rangeText(min: number, max: number): string {
  * `toShown` and `toStored` are the presentation conversion and nothing else; the server's
  * schema and guard decide validity, and a refusal is shown in its own words.
  */
-function AbsoluteUsageRow({
+function NumberListRow({
+  settingKey,
   setting,
+  label,
+  hint,
+  invalid,
   mayEdit,
 }: {
+  settingKey: SettingKey;
   setting: ResolvedSettingResponse | undefined;
+  label: string;
+  hint: string;
+  invalid: string;
   mayEdit: boolean;
 }) {
   const { draft, setDraft, unsaved, discard, expectedVersion, adopt, followConflict } = useRowDraft(
@@ -853,14 +920,13 @@ function AbsoluteUsageRow({
   );
   const refresh = useRefresh();
   const submission = useSubmissionKey();
-  const label = t('web.reminders_absolute_gb');
   const toasts = useSaveToasts(label);
   const save = useMutation({
     mutationFn: (command: {
       idempotencyKey: string;
       value: readonly number[];
       expectedVersion: number | null;
-    }) => saveSetting({ key: ABSOLUTE_USAGE_SETTING, ...command }),
+    }) => saveSetting({ key: settingKey, ...command }),
     onSuccess: async (result) => {
       submission.settle();
       adopt(result.setting);
@@ -874,7 +940,7 @@ function AbsoluteUsageRow({
       void refresh();
     },
   });
-  useReportDirty(ABSOLUTE_USAGE_SETTING, unsaved);
+  useReportDirty(settingKey, unsaved);
   if (setting === undefined) return null;
   const text = latinDigits(draft).trim();
   const values =
@@ -883,14 +949,14 @@ function AbsoluteUsageRow({
       : text
           .split(/[,\u060C]/u)
           .map((token) => (/^\d+$/u.test(token.trim()) ? Number(token) : NaN));
-  const valid = settingDefinition(ABSOLUTE_USAGE_SETTING).schema.safeParse(values).success;
-  const id = 'reminder-usage-absolute';
+  const valid = settingDefinition(settingKey).schema.safeParse(values).success;
+  const id = useId();
   return (
     <RowShell
       id={id}
       label={label}
-      hint={t('web.reminders_absolute_gb_hint')}
-      problem={valid ? null : t('web.reminders_absolute_gb_invalid')}
+      hint={hint}
+      problem={valid ? null : invalid}
       unsaved={unsaved}
       onDiscard={discard}
       mayEdit={mayEdit}

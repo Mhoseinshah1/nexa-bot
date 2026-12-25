@@ -721,6 +721,7 @@ export const ERROR_TEXT = {
   'ticket.message_limit': 'web.err_ticket_message_limit',
   'ticket.not_found': 'web.err_ticket_not_found',
   'ticket.open_limit': 'web.err_ticket_open_limit',
+  'ticket.order_open': 'web.err_ticket_order_open',
   'ticket.transition_invalid': 'web.err_ticket_transition_invalid',
   unknown: 'web.err_unknown',
   ACCESS_DENIED: 'web.err_tonpays_access_denied',

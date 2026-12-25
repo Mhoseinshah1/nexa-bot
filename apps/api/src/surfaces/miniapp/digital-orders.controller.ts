@@ -117,7 +117,11 @@ export class MiniAppDigitalOrdersController {
       customer.id,
       parseWith(id, orderId),
     );
-    const [request_] = await this.container.digitalRefundDesk.forOrder(scope, orderId);
+    const [[request_], subscription, warranty] = await Promise.all([
+      this.container.digitalRefundDesk.forOrder(scope, orderId),
+      this.container.digitalSubscriptions.forOrder(scope, orderId),
+      this.container.digitalWarrantyTickets.forOrder(scope, orderId),
+    ]);
     return {
       ...found,
       payment: latestPaymentId === null ? null : await this.payment(call, latestPaymentId),
@@ -131,6 +135,9 @@ export class MiniAppDigitalOrdersController {
               decisionNote: request_.decisionNote,
             },
       mayRequestRefund: mayAskDigitalRefund(found.order, request_?.state),
+      subscription,
+      warrantyUntil: warranty.until?.toISOString() ?? null,
+      mayClaimWarranty: warranty.mayClaim,
     };
   }
 
@@ -314,6 +321,25 @@ export class MiniAppDigitalOrdersController {
     );
     if (latestPaymentId === null) throw notFound();
     return this.container.digitalStarsInvoice.linkFor(call.context, call.actor, latestPaymentId);
+  }
+
+  /** Opens a support ticket about the order, or answers with the one that is open. */
+  @Post(DIGITAL_SHOP_ROUTES.warranty)
+  @HttpCode(200)
+  async warranty(
+    @Req() request: FastifyRequest,
+    @Param('orderId') orderId: string,
+    @Body() body: unknown,
+  ) {
+    const call = await miniAppCall(this.container, request, SHOP);
+    const { scope, customer, botInstanceId } = call.context;
+    return this.container.digitalWarrantyTickets.ask(
+      scope,
+      call.actor,
+      { id: customer.id, botInstanceId },
+      parseWith(id, orderId),
+      body,
+    );
   }
 
   @Post(DIGITAL_SHOP_ROUTES.refund)

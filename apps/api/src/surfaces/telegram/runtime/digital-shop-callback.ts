@@ -1,3 +1,4 @@
+import { DIGITAL_WARRANTY_REASONS, type DigitalWarrantyReason } from '@nexa/contracts';
 import { decodeId, encodeId } from './lucky-wheel-callback.js';
 
 /** One tap in the digital shop. A tap names what to show or do; the services decide whether. */
@@ -17,15 +18,26 @@ export type ShopAction =
     }
   | { readonly action: 'ORDERS'; readonly after: string | null }
   | {
-      readonly action: 'ORDER' | 'CANCEL_ASK' | 'CANCEL' | 'REFUND_ASK';
+      readonly action: 'ORDER' | 'CANCEL_ASK' | 'CANCEL' | 'REFUND_ASK' | 'WARRANTY_ASK';
       readonly orderId: string;
     }
-  | { readonly action: 'REFUND'; readonly orderId: string; readonly reason: RefundReason };
+  | { readonly action: 'REFUND'; readonly orderId: string; readonly reason: RefundReason }
+  | {
+      readonly action: 'WARRANTY';
+      readonly orderId: string;
+      readonly reason: DigitalWarrantyReason;
+    };
 
 export const REFUND_REASONS = ['broken', 'late', 'mistake'] as const;
 export type RefundReason = (typeof REFUND_REASONS)[number];
 
-const ORDER_CODES = { ORDER: 'i', CANCEL_ASK: 'x', CANCEL: 'k', REFUND_ASK: 'r' } as const;
+const ORDER_CODES = {
+  ORDER: 'i',
+  CANCEL_ASK: 'x',
+  CANCEL: 'k',
+  REFUND_ASK: 'r',
+  WARRANTY_ASK: 'w',
+} as const;
 const MAX = 2_147_483_647;
 const num = (value: number) => value.toString(36);
 function numberOf(raw: string | undefined, max = MAX): number | null {
@@ -76,6 +88,8 @@ export function shopCallbackData(input: ShopAction): string {
       return input.after === null ? 'ds:o' : `ds:o:${packInstant(input.after)}`;
     case 'REFUND':
       return `ds:q:${encodeId(input.orderId)}:${num(REFUND_REASONS.indexOf(input.reason))}`;
+    case 'WARRANTY':
+      return `ds:g:${encodeId(input.orderId)}:${num(DIGITAL_WARRANTY_REASONS.indexOf(input.reason))}`;
     default:
       return `ds:${ORDER_CODES[input.action]}:${encodeId(input.orderId)}`;
   }
@@ -122,6 +136,10 @@ function parse(data: string): ShopAction | null {
   if (code === 'q') {
     const reason = REFUND_REASONS[numberOf(second) ?? REFUND_REASONS.length];
     return reason === undefined ? null : { action: 'REFUND', orderId: id, reason };
+  }
+  if (code === 'g') {
+    const reason = DIGITAL_WARRANTY_REASONS[numberOf(second) ?? DIGITAL_WARRANTY_REASONS.length];
+    return reason === undefined ? null : { action: 'WARRANTY', orderId: id, reason };
   }
   for (const [action, letter] of Object.entries(ORDER_CODES)) {
     if (letter === code) return { action: action as keyof typeof ORDER_CODES, orderId: id };

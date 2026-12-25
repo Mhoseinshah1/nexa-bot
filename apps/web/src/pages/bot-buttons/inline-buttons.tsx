@@ -306,6 +306,10 @@ export const INLINE_BUTTON_NAME: Readonly<Record<InlineButtonKey, WebKey>> = {
   'shop.refund_broken': 'web.ib_button_shop_refund_broken',
   'shop.refund_late': 'web.ib_button_shop_refund_late',
   'shop.refund_mistake': 'web.ib_button_shop_refund_mistake',
+  'shop.warranty': 'web.ib_button_shop_warranty',
+  'shop.warranty_broken': 'web.ib_button_shop_warranty_broken',
+  'shop.warranty_stopped': 'web.ib_button_shop_warranty_stopped',
+  'shop.warranty_other': 'web.ib_button_shop_warranty_other',
 };
 
 /** The stored value, canonical: only the buttons whose style is not their default. */

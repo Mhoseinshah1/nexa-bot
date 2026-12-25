@@ -409,6 +409,8 @@ export class TicketService {
       readonly botInstanceId: BotInstanceId;
       readonly categoryId: string;
       readonly previousTicketId?: string;
+      /** The customer's own order this is about. One active ticket per order. */
+      readonly orderId?: string;
       readonly text: string | null;
       readonly file: InboundTicketFile | null;
       readonly idempotencyKey: string;
@@ -454,6 +456,7 @@ export class TicketService {
           ...(input.previousTicketId === undefined
             ? {}
             : { previousTicketId: input.previousTicketId }),
+          ...(input.orderId === undefined ? {} : { orderId: input.orderId }),
           body: content.body,
           file: content.attachment?.fileUniqueId ?? null,
         });
@@ -487,6 +490,16 @@ export class TicketService {
         ) {
           throw this.notFound();
         }
+        if (input.orderId !== undefined) {
+          const owner = await this.deps.context.ownerOf(scope, 'ORDER', input.orderId, tx);
+          if (owner !== input.customerId) throw this.notFound();
+          if (await this.deps.tickets.hasActiveForOrder(scope, input.orderId, tx)) {
+            throw errors.conflict(
+              TICKET_ERROR_CODES.TICKET_ORDER_OPEN,
+              'This order already has an open ticket.',
+            );
+          }
+        }
         const open = await this.deps.tickets.countActiveForCustomer(
           scope,
           input.customerId,
@@ -512,6 +525,7 @@ export class TicketService {
             subject: ticketSubjectOf(content.body),
             openingKey: input.idempotencyKey,
             ...(previous === null ? {} : { previousTicketId: previous.id }),
+            ...(input.orderId === undefined ? {} : { orderId: input.orderId }),
             // Round 9, C5: «منبع: مینی‌اپ» for a ticket the mini app opened.
             sourceSurface: actor.surface,
             now,

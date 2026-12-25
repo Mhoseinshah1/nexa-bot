@@ -22,6 +22,8 @@ export const CUSTOMER_NOTIFICATION_KIND_NAMES_FA: Readonly<
   DIGITAL_ORDER_PREPARING: 'آماده‌سازی سفارش دیجیتال',
   DIGITAL_ORDER_REFUNDED: 'بازپرداخت سفارش دیجیتال',
   DIGITAL_STARS_REFUND_COMPLETED: 'بازپرداخت استارز سفارش دیجیتال',
+  DIGITAL_SUBSCRIPTION_ENDING: 'یادآوری پایان اشتراک خدمات مجازی',
+  DIGITAL_SUBSCRIPTION_ENDED: 'پایان اشتراک خدمات مجازی',
   ORDER_CANCELLED: 'لغو سفارش',
   WALLET_TOPUP_CREDITED: 'شارژ کیف پول',
   ORDER_REFUNDED_TO_WALLET: 'بازگشت مبلغ سفارش به کیف پول',

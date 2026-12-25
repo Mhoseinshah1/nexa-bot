@@ -771,6 +771,11 @@ import { LedgerLogConsumer } from './modules/commerce/ops-log/application/ledger
 import { CustomerLogConsumer } from './modules/commerce/ops-log/application/customer-log.consumer.js';
 import { ServiceLogConsumer } from './modules/commerce/ops-log/application/service-log.consumer.js';
 import { AdminLogConsumer } from './modules/commerce/ops-log/application/admin-log.consumer.js';
+import { DigitalSubscriptionConsumer } from './modules/commerce/digital-subscriptions/application/digital-subscription.consumer.js';
+import { DigitalSubscriptionService } from './modules/commerce/digital-subscriptions/application/digital-subscription.service.js';
+import { DrizzleDigitalSubscriptionRepository } from './modules/commerce/digital-subscriptions/infrastructure/drizzle-digital-subscription.repository.js';
+import { DigitalWarrantyTicketService } from './modules/commerce/digital-warranty/application/warranty-ticket.service.js';
+import { DrizzleOrderWarrantyReader } from './modules/commerce/digital-warranty/infrastructure/drizzle-order-warranty.reader.js';
 import { DigitalLogConsumer } from './modules/commerce/ops-log/application/digital-log.consumer.js';
 import { FailureLogConsumer } from './modules/commerce/ops-log/application/failure-log.consumer.js';
 import { OperationalEventPresenter } from './modules/commerce/ops-log/application/event-presenter.js';
@@ -1542,6 +1547,10 @@ export interface Container {
   readonly digitalReceiptUploads: MiniAppReceiptService;
   readonly digitalProviderReceipts: DigitalProviderReceiptService;
   readonly digitalRefundDesk: DigitalRefundDeskService;
+  /** The periods of timed digital products, and their reminders. */
+  readonly digitalSubscriptions: DigitalSubscriptionService;
+  /** A warranty request, as a support ticket about its order. */
+  readonly digitalWarrantyTickets: DigitalWarrantyTicketService;
   readonly digitalWebCheckout: DigitalWebCheckoutService;
   readonly digitalRefundOperator: DigitalRefundOperatorService;
   readonly manualFulfillment: ManualFulfillmentService;
@@ -3168,6 +3177,10 @@ export function createContainer(
       new ServiceLogConsumer({ lane: opsLogLane, facts: opsLogFacts, words: i18nOpsLogWords }),
       new AdminLogConsumer({ lane: opsLogLane, facts: opsLogFacts, words: i18nOpsLogWords }),
       new FailureLogConsumer({ lane: opsLogLane, facts: opsLogFacts, words: i18nOpsLogWords }),
+      new DigitalSubscriptionConsumer({
+        repository: new DrizzleDigitalSubscriptionRepository(database.db),
+        clock,
+      }),
       // The digital shop's orders, payments, deliveries, refunds and warranty tickets.
       new DigitalLogConsumer({ lane: opsLogLane, facts: opsLogFacts, words: i18nOpsLogWords }),
       /*
@@ -6847,6 +6860,21 @@ export function createContainer(
     uow,
     clock,
   });
+  const digitalSubscriptions = new DigitalSubscriptionService({
+    repository: new DrizzleDigitalSubscriptionRepository(database.db),
+    notifier: customerNotifier,
+    settings: settingsResolver,
+    features: featureFlagResolver,
+    guard,
+    audit,
+    opsLog: opsLogWriter,
+    sessions,
+    idempotency,
+    scopeActivity: tenants,
+    uow,
+    clock,
+    ids,
+  });
   const walletLowBalanceSweep = new WalletLowBalanceService({
     alerts: new DrizzleWalletThresholdAlertRepository(database.db),
     settings: settingsResolver,
@@ -7001,6 +7029,11 @@ export function createContainer(
           const report = await pendingPaymentReminderSweep.runOnce(scope);
           return report.payments + report.orders;
         },
+      },
+      {
+        name: 'digital-subscriptions',
+        everyMs: SERVICE_REMINDER_INTERVAL_MS,
+        runOnce: (scope) => digitalSubscriptions.runOnce(scope),
       },
       {
         name: 'wallet-low-balance',
@@ -11898,6 +11931,13 @@ export function createContainer(
     uow,
     clock,
   });
+  const digitalWarrantyTickets = new DigitalWarrantyTicketService({
+    orders: new DrizzleOrderWarrantyReader(database.db),
+    tickets: ticketService,
+    categories: ticketCategoryService,
+    render: (scope, key, values) => templateResolver.render(scope, key, values ?? {}),
+    clock,
+  });
   const digitalReceiptUploader = new TelegramReceiptUploader({
     bots: botInstances,
     apiBaseUrl: config.TELEGRAM_API_BASE_URL,
@@ -12120,6 +12160,8 @@ export function createContainer(
     digitalReceiptUploads,
     digitalProviderReceipts,
     digitalRefundDesk,
+    digitalSubscriptions,
+    digitalWarrantyTickets,
     digitalWebCheckout,
     digitalRefundOperator,
     manualFulfillment,
@@ -12384,6 +12426,8 @@ export function createContainer(
         checkout: digitalOrderConfirm,
         cancellation: digitalOrderCancellation,
         refunds: digitalRefundDesk,
+        subscriptions: digitalSubscriptions,
+        warranty: digitalWarrantyTickets,
         render: (scope, key, values) => templateResolver.render(scope, key, values ?? {}),
         money: formatMoney,
       },

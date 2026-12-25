@@ -879,6 +879,9 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
   'bot.wallet.topup_gift_credited':
     '{icon:referral} مبلغ {amount} نیز بابت هدیهٔ شارژ به کیف پول شما واریز شد.',
   /* WP-A9: sent once per fall below the tenant's threshold. */
+  'bot.digital.subscription_ending':
+    '{icon:warning} {days} روز تا پایان اشتراک {product} مانده است.\nتاریخ پایان: {until}',
+  'bot.digital.subscription_ended': 'مدت اشتراک {product} تمام شد.',
   'bot.wallet.low_balance':
     '{icon:warning} موجودی کیف پول شما به {balance} رسیده و کمتر از {threshold} است.\n' +
     'برای خرید و تمدید بدون وقفه، کیف پول خود را شارژ کنید.',
@@ -1918,6 +1921,17 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
   'bot.shop.note_wait': 'نیازی به کار دیگری نیست. پس از آماده‌شدن در همین گفتگو خبر می‌دهیم.',
   'bot.shop.note_receive':
     'برای دیدن محصول، «دریافت محصول» را بزنید. محتوای آن در گفتگو فرستاده نمی‌شود.',
+  'bot.shop.note_period': 'مدت اشتراک تا {until}',
+  'bot.shop.note_period_pending': 'مدت اشتراک پس از تأیید فعال‌سازی شروع می‌شود.',
+  'bot.shop.note_period_ended': 'مدت اشتراک در {until} تمام شد.',
+  'bot.shop.note_warranty': 'ضمانت تا {until}',
+  'bot.shop.note_warranty_open':
+    'برای این سفارش تیکت بازی در پشتیبانی دارید؛ پاسخ در همان تیکت می‌آید.',
+  'bot.shop.warranty_ask':
+    'مشکل {product} چیست؟ با انتخاب هر گزینه یک تیکت پشتیبانی برای همین سفارش باز می‌شود.',
+  'bot.shop.warranty_message': 'درخواست ضمانت برای {product}\nکد سفارش: {code}\nمشکل: {reason}',
+  'bot.shop.warranty_opened':
+    'درخواست ضمانت {product} برای پشتیبانی فرستاده شد. می‌توانید در همان تیکت توضیح یا عکس بفرستید.',
   'bot.shop.note_refund_asked': 'درخواست بازپرداخت شما ثبت شده و در انتظار بررسی است.',
   'bot.shop.note_refund_declined': 'درخواست بازپرداخت پذیرفته نشد: {reason}',
   'bot.shop.cancel_ask': 'سفارش {product} لغو شود؟ مبلغی از شما کم نشده است.',
@@ -1942,6 +1956,10 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
   'bot.shop.refund_broken_button': 'محصول کار نکرد',
   'bot.shop.refund_late_button': 'تحویل طول کشید',
   'bot.shop.refund_mistake_button': 'اشتباه خریدم',
+  'bot.shop.warranty_button': '🛡 درخواست ضمانت',
+  'bot.shop.warranty_broken_button': 'محصول کار نمی‌کند',
+  'bot.shop.warranty_stopped_button': 'بعد از مدتی قطع شد',
+  'bot.shop.warranty_other_button': 'مشکل دیگری دارم',
   'bot.menu.miniapp_button': '📱 مینی‌اپ',
   'bot.menu.miniapp_open': 'برای باز کردن مینی‌اپ، روی دکمهٔ زیر بزنید.',
   'bot.menu.miniapp_unavailable': 'مینی‌اپ این ربات در دسترس نیست.',

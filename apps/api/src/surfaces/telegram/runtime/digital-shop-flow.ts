@@ -1,9 +1,13 @@
 import {
+  DIGITAL_WARRANTY_REASONS,
   isNexaError,
   money,
+  TICKET_ERROR_CODES,
+  TICKET_OPEN_MAX_PER_CUSTOMER,
   type ActorContext,
   type BotInstanceId,
   type DigitalShopOrder,
+  type DigitalShopSubscription,
   type DigitalShopVariant,
   type InlineButtonKey,
   type Money,
@@ -25,6 +29,8 @@ import {
 } from '../../../modules/commerce/messaging/application/inline-buttons.js';
 import type { CustomerButton } from '../../../modules/commerce/messaging/application/ports.js';
 import type { DigitalRefundDeskService } from '../../../modules/commerce/payments/application/digital-refund-desk.service.js';
+import type { DigitalSubscriptionService } from '../../../modules/commerce/digital-subscriptions/application/digital-subscription.service.js';
+import type { DigitalWarrantyTicketService } from '../../../modules/commerce/digital-warranty/application/warranty-ticket.service.js';
 import type { BotRuntime } from '../bot-runtime.js';
 import {
   REFUND_REASONS,
@@ -49,6 +55,8 @@ export interface BotDigitalShop {
   readonly checkout: Pick<DigitalOrderConfirmService, 'confirm'>;
   readonly cancellation: Pick<DigitalOrderCancellationService, 'cancel'>;
   readonly refunds: Pick<DigitalRefundDeskService, 'ask' | 'forOrder'>;
+  readonly subscriptions: Pick<DigitalSubscriptionService, 'forOrder'>;
+  readonly warranty: Pick<DigitalWarrantyTicketService, 'ask' | 'forOrder'>;
   readonly render: (
     scope: TenantContext,
     key: TemplateKey,
@@ -66,6 +74,7 @@ interface Turn {
   readonly scope: TenantContext;
   readonly actor: ActorContext;
   readonly customerId: UserId;
+  readonly botInstanceId: BotInstanceId;
   readonly appUrl: string | null;
   readonly now: Date;
   readonly idempotencyKey: string;
@@ -104,6 +113,7 @@ export async function digitalShopTurn(
     // The turn's own actor names the job; where the sale happens decides how it is priced.
     actor: { ...actor, surface: 'TELEGRAM' },
     customerId: customer.id as UserId,
+    botInstanceId,
     appUrl: (await rt.deps.miniAppLaunchUrl?.(scope, botInstanceId)) ?? null,
     now: rt.deps.clock.now(),
     idempotencyKey: `${idempotencyKey}:digital-shop`,
@@ -113,6 +123,12 @@ export async function digitalShopTurn(
   } catch (error) {
     if (isNexaError(error) && error.kind === 'NOT_FOUND') {
       return screen('bot.shop.missing', {}, [HOME(), ORDERS()]);
+    }
+    if (isNexaError(error) && error.code === TICKET_ERROR_CODES.TICKET_OPEN_LIMIT) {
+      return screen('bot.ticket.open_limit', { max: TICKET_OPEN_MAX_PER_CUSTOMER }, [
+        ORDERS(),
+        ticketDeskButton(),
+      ]);
     }
     if (isNexaError(error) && error.kind === 'CONFLICT') {
       return screen('bot.shop.changed', {}, [HOME(), ORDERS()]);
@@ -145,6 +161,10 @@ function act(turn: Turn, action: ShopAction): Promise<PendingReply> {
       return refundAsk(turn, action.orderId);
     case 'REFUND':
       return refund(turn, action);
+    case 'WARRANTY_ASK':
+      return warrantyAsk(turn, action.orderId);
+    case 'WARRANTY':
+      return warranty(turn, action);
   }
 }
 
@@ -385,7 +405,11 @@ export function stateKey({
 async function orderScreen(turn: Turn, orderId: string): Promise<PendingReply> {
   const { scope, customerId, shop, appUrl } = turn;
   const { order, codes, handDelivered } = await shop.shop.order(scope, customerId, orderId);
-  const [request] = await shop.refunds.forOrder(scope, orderId);
+  const [[request], period, cover] = await Promise.all([
+    shop.refunds.forOrder(scope, orderId),
+    shop.subscriptions.forOrder(scope, orderId),
+    shop.warranty.forOrder(scope, orderId),
+  ]);
   const waiting = order.state === 'AWAITING_PAYMENT';
   const receivable = codes.length > 0 || handDelivered;
   const note = async (): Promise<string | null> => {
@@ -404,7 +428,14 @@ async function orderScreen(turn: Turn, orderId: string): Promise<PendingReply> {
       ? shop.render(scope, 'bot.shop.note_wait')
       : null;
   };
-  const said = await note();
+  const said = [
+    await note(),
+    await periodNote(turn, period),
+    cover.mayClaim && cover.until !== null
+      ? await shop.render(scope, 'bot.shop.note_warranty', { until: cover.until })
+      : null,
+    cover.openTicketId === null ? null : await shop.render(scope, 'bot.shop.note_warranty_open'),
+  ].filter((line) => line !== null);
   const { price } = order;
   const at = { orderId } as const;
   return {
@@ -420,7 +451,7 @@ async function orderScreen(turn: Turn, orderId: string): Promise<PendingReply> {
             ? await shop.render(scope, 'bot.shop.price_stars', { stars: price.stars })
             : shop.money(money(BigInt(price.money.amountMinor), price.money.currency)),
         status: await shop.render(scope, stateKey(order)),
-        ...(said === null ? {} : { note: said }),
+        ...(said.length === 0 ? {} : { note: said.join('\n') }),
       },
       [
         ...(receivable && appUrl !== null
@@ -433,6 +464,7 @@ async function orderScreen(turn: Turn, orderId: string): Promise<PendingReply> {
         ...(mayAskDigitalRefund(order, request?.state)
           ? [tap('shop.refund', { action: 'REFUND_ASK', ...at })]
           : []),
+        ...(cover.mayClaim ? [tap('shop.warranty', { action: 'WARRANTY_ASK', ...at })] : []),
         ORDERS(),
         ticketDeskButton(),
       ],
@@ -487,4 +519,47 @@ async function refund(
     reason: await shop.render(scope, `bot.shop.refund_${reason}_button`),
   });
   return orderScreen(turn, orderId);
+}
+
+/** What a timed product's period says; nothing for an order that has none or was taken back. */
+async function periodNote(
+  { shop, scope }: Turn,
+  period: DigitalShopSubscription | null,
+): Promise<string | null> {
+  if (period === null || period.state === 'CANCELLED') return null;
+  if (period.endsAt === null) return shop.render(scope, 'bot.shop.note_period_pending');
+  return shop.render(
+    scope,
+    period.state === 'ENDED' ? 'bot.shop.note_period_ended' : 'bot.shop.note_period',
+    { until: new Date(period.endsAt) },
+  );
+}
+
+async function warrantyAsk(turn: Turn, orderId: string): Promise<PendingReply> {
+  const { order } = await turn.shop.shop.order(turn.scope, turn.customerId, orderId);
+  if (!(await turn.shop.warranty.forOrder(turn.scope, orderId)).mayClaim) {
+    return orderScreen(turn, orderId);
+  }
+  return screen('bot.shop.warranty_ask', { product: order.productTitle }, [
+    ...DIGITAL_WARRANTY_REASONS.map((reason) =>
+      tap(`shop.warranty_${reason}`, { action: 'WARRANTY', orderId, reason }),
+    ),
+    tap('shop.refresh', { action: 'ORDER', orderId }),
+  ]);
+}
+
+async function warranty(
+  turn: Turn,
+  { orderId, reason }: Extract<ShopAction, { action: 'WARRANTY' }>,
+): Promise<PendingReply> {
+  const { scope, actor, customerId, botInstanceId, shop } = turn;
+  const { order } = await shop.shop.order(scope, customerId, orderId);
+  await shop.warranty.ask(scope, actor, { id: customerId, botInstanceId }, orderId, {
+    reason,
+    idempotencyKey: turn.idempotencyKey,
+  });
+  return screen('bot.shop.warranty_opened', { product: order.productTitle }, [
+    ticketDeskButton(),
+    tap('shop.refresh', { action: 'ORDER', orderId }),
+  ]);
 }

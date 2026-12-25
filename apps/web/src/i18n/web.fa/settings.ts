@@ -494,6 +494,19 @@ export const WEB_FA_SETTINGS = {
   'web.feature_reseller_minimum_achieved_notices_title': 'پیام رسیدن به حداقل فروش ماهانه',
   'web.feature_reseller_minimum_achieved_notices_summary':
     'وقتی فروش ماهانهٔ نماینده به حداقل او برسد، یک بار در ماه به او خبر داده می‌شود.',
+  'web.feature_digital_subscription_reminders_title': 'یادآوری پایان اشتراک خدمات مجازی',
+  'web.feature_digital_subscription_reminders_summary':
+    'چند روز پیش از پایان اشتراک خدمات مجازی به مشتری خبر می‌دهد.',
+  'web.feature_digital_subscription_reminders_off_effect':
+    'یادآوری پایان اشتراک خدمات مجازی فرستاده نمی‌شود.',
+  'web.feature_digital_subscription_ended_notice_title': 'پیام پایان اشتراک خدمات مجازی',
+  'web.feature_digital_subscription_ended_notice_summary':
+    'هنگام تمام شدن اشتراک خدمات مجازی یک پیام به مشتری می‌فرستد.',
+  'web.feature_digital_subscription_ended_notice_off_effect':
+    'هنگام پایان اشتراک پیامی فرستاده نمی‌شود.',
+  'web.setting_reminders_digital_subscription_days': 'روزهای یادآوری پایان اشتراک خدمات مجازی',
+  'web.setting_reminders_digital_subscription_days_desc':
+    'چند روز مانده به پایان، تا پنج نوبت و از بزرگ به کوچک.',
   'web.feature_wallet_low_balance_reminders_title': 'هشدار کمبود موجودی کیف پول',
   'web.feature_wallet_low_balance_reminders_summary':
     'وقتی موجودی کیف پول مشتری از مبلغ تعیین‌شده در تنظیمات کمتر شود، یک بار به او هشدار داده می‌شود.',
@@ -780,6 +793,8 @@ export const WEB_FA_SETTINGS = {
     'اگر در یک ساعت بیش از این تعداد یادآور تازه ساخته و فرستاده شود، یک بار در تاپیک خطاهای گروه گزارش خبر داده می‌شود و وقتی یک ساعت زیر این عدد بگذرد، رفع آن هم اعلام می‌شود. یادآورهایی که ساعت سکوت نگه داشته بود حساب نمی‌شوند. صفر یعنی هشدار خاموش است؛ سقف دقیقه‌ای همچنان اعمال می‌شود.',
   'web.setting_wallet_low_balance_threshold': 'آستانهٔ هشدار کمبود موجودی کیف پول',
   'web.flag_service_expiry_day_reminder': 'یادآور روز انقضای سرویس',
+  'web.flag_digital_subscription_reminders': 'یادآوری پایان اشتراک خدمات مجازی',
+  'web.flag_digital_subscription_ended_notice': 'پیام پایان اشتراک خدمات مجازی',
   'web.flag_wallet_low_balance_reminders': 'هشدار کمبود موجودی کیف پول',
   'web.flag_payment_pending_reminders': 'یادآور پرداخت در انتظار',
   // HF-A9: quiet hours.

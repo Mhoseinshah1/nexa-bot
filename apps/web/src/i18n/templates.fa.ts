@@ -115,6 +115,7 @@ export const TEMPLATE_GROUPS_FA: readonly TemplateGroupDefinition[] = [
       'bot.service.usage_',
       // WP-A9: the other automated reminders, beside the ones they are configured with.
       'bot.wallet.low_balance',
+      'bot.digital.',
       'bot.payment.pending_reminder',
       'bot.order.pending_reminder',
       // W10: the owner's purchase-recovery messages.
@@ -242,6 +243,11 @@ export const TEMPLATE_GROUPS_FA: readonly TemplateGroupDefinition[] = [
     id: 'ops_financial',
     label: 'گزارش‌های مالی گروه لاگ',
     prefixes: ['ops.financial.'],
+  },
+  {
+    id: 'ops_digital',
+    label: 'گزارش‌های خدمات مجازی گروه لاگ',
+    prefixes: ['ops.digital.'],
   },
   // WP-A4: what Nexa itself says in the operations log group it manages.
   {
@@ -1569,6 +1575,17 @@ export const TEMPLATE_COPY_FA: Partial<Record<TemplateKey, TemplateCopyEntry>> =
     'در صفحهٔ سفارش پرداخت‌شده‌ای که هنوز تحویل نشده است.',
   ],
   'bot.shop.note_receive': ['راهنمای دریافت', 'در صفحهٔ سفارش تحویل‌شده.'],
+  'bot.shop.note_period': ['تاریخ پایان اشتراک', 'در صفحهٔ سفارش تحویل‌شدهٔ مدت‌دار.'],
+  'bot.shop.note_period_pending': [
+    'اشتراک در انتظار فعال‌سازی',
+    'وقتی مدت پس از تأیید فعال‌سازی شروع می‌شود.',
+  ],
+  'bot.shop.note_period_ended': ['اشتراک تمام‌شده', 'در صفحهٔ سفارشی که مدتش تمام شده است.'],
+  'bot.shop.note_warranty': ['پایان ضمانت', 'در صفحهٔ سفارش تحویل‌شدهٔ دارای ضمانت.'],
+  'bot.shop.note_warranty_open': ['تیکت باز سفارش', 'وقتی برای سفارش یک تیکت باز هست.'],
+  'bot.shop.warranty_ask': ['پرسش مشکل برای ضمانت', 'وقتی مشتری درخواست ضمانت می‌دهد.'],
+  'bot.shop.warranty_message': ['متن تیکت ضمانت', 'اولین پیام تیکتی که درخواست ضمانت باز می‌کند.'],
+  'bot.shop.warranty_opened': ['درخواست ضمانت ثبت شد', 'پس از باز شدن تیکت ضمانت.'],
   'bot.shop.note_refund_asked': ['درخواست بازپرداخت ثبت شد', 'پس از ثبت درخواست بازپرداخت.'],
   'bot.shop.note_refund_declined': [
     'درخواست بازپرداخت رد شد',
@@ -1593,6 +1610,10 @@ export const TEMPLATE_COPY_FA: Partial<Record<TemplateKey, TemplateCopyEntry>> =
   'bot.shop.cancel_confirm_button': ['دکمهٔ «بله، لغو شود»', 'دکمهٔ فروشگاه خدمات مجازی.'],
   'bot.shop.refund_button': ['دکمهٔ «درخواست بازپرداخت»', 'دکمهٔ فروشگاه خدمات مجازی.'],
   'bot.shop.refund_broken_button': ['دکمهٔ «محصول کار نکرد»', 'دکمهٔ فروشگاه خدمات مجازی.'],
+  'bot.shop.warranty_button': ['دکمهٔ «درخواست ضمانت»', 'دکمهٔ فروشگاه خدمات مجازی.'],
+  'bot.shop.warranty_broken_button': ['دکمهٔ «محصول کار نمی‌کند»', 'دکمهٔ فروشگاه خدمات مجازی.'],
+  'bot.shop.warranty_stopped_button': ['دکمهٔ «بعد از مدتی قطع شد»', 'دکمهٔ فروشگاه خدمات مجازی.'],
+  'bot.shop.warranty_other_button': ['دکمهٔ «مشکل دیگری دارم»', 'دکمهٔ فروشگاه خدمات مجازی.'],
   'bot.shop.refund_late_button': ['دکمهٔ «تحویل طول کشید»', 'دکمهٔ فروشگاه خدمات مجازی.'],
   'bot.shop.refund_mistake_button': ['دکمهٔ «اشتباه خریدم»', 'دکمهٔ فروشگاه خدمات مجازی.'],
   'bot.menu.lucky_wheel': ['دکمهٔ گردونه شانس', 'دکمهٔ منوی اصلی که گردونه شانس را باز می‌کند.'],
@@ -3574,6 +3595,14 @@ export const TEMPLATE_COPY_FA: Partial<Record<TemplateKey, TemplateCopyEntry>> =
   'bot.service.auto_renew_price_changed': [
     'تغییر مبلغ تمدید خودکار',
     'یک بار، وقتی تمدید خودکار انجام نشد چون مبلغ تمدید از مبلغی که مشتری هنگام فعال‌سازی پذیرفته بود بیشتر شده است؛ مبلغی کسر نشده است.',
+  ],
+  'bot.digital.subscription_ending': [
+    'یادآوری پایان اشتراک خدمات مجازی',
+    'چند روز پیش از پایان اشتراک، برای هر نوبت یک بار فرستاده می‌شود.',
+  ],
+  'bot.digital.subscription_ended': [
+    'پایان اشتراک خدمات مجازی',
+    'هنگام پایان اشتراک، یک بار فرستاده می‌شود؛ اگر این پیام روشن باشد.',
   ],
   'bot.wallet.low_balance': [
     'هشدار کمبود موجودی کیف پول',

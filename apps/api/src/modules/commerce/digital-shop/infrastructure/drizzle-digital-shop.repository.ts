@@ -207,6 +207,8 @@ export class DrizzleDigitalShopRepository implements DigitalShopRepository {
           titleFa: data.titleFa,
           titleEn: data.titleEn,
           durationDays: data.durationDays,
+          periodStart: data.periodStart,
+          reminderDays: data.reminderDays,
           denomination: data.denomination,
           region: data.region,
           minQuantity: data.minQuantity,

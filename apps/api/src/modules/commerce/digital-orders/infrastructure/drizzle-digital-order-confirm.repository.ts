@@ -114,6 +114,8 @@ export class DrizzleDigitalOrderConfirmRepository
       titleFa: data.titleFa,
       titleEn: data.titleEn,
       durationDays: data.durationDays,
+      periodStart: data.periodStart,
+      reminderDays: data.reminderDays,
       denomination: data.denomination,
       region: data.region,
       minQuantity: data.minQuantity,
@@ -253,6 +255,8 @@ export class DrizzleDigitalOrderConfirmRepository
           id: variant.id,
           revision: variant.revision,
           durationDays: variant.durationDays,
+          // When its period begins is a term of the sale: a later edit is not this order's.
+          periodStart: variant.periodStart,
           denomination: variant.denomination,
         },
       },

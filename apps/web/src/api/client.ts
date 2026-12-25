@@ -7374,3 +7374,53 @@ export function fetchOrderCost(orderId: string) {
 export function recordCostObservation(orderId: string, command: RecordCostObservationRequest) {
   return post(COST_ROUTES.observations.replace(':orderId', orderId), command, recordedCostSchema);
 }
+
+import {
+  DIGITAL_SUBSCRIPTION_ROUTES,
+  digitalSubscriptionDetailSchema,
+  digitalSubscriptionListSchema,
+  type DigitalSubscriptionListQuery,
+} from '@nexa/contracts';
+
+export function fetchDigitalSubscriptions(query: Partial<DigitalSubscriptionListQuery>) {
+  const params = new URLSearchParams(
+    Object.entries(query).map(([key, value]) => [key, String(value)]),
+  );
+  return authedGet(
+    `${DIGITAL_SUBSCRIPTION_ROUTES.list}?${params.toString()}`,
+    digitalSubscriptionListSchema,
+  );
+}
+
+export function fetchDigitalSubscription(orderId: string) {
+  return authedGet(
+    DIGITAL_SUBSCRIPTION_ROUTES.detail.replace(':orderId', encodeURIComponent(orderId)),
+    digitalSubscriptionDetailSchema,
+  );
+}
+
+export function activateDigitalSubscription(input: {
+  orderId: string;
+  startsAt: string;
+  idempotencyKey: string;
+}) {
+  return post(DIGITAL_SUBSCRIPTION_ROUTES.activate, input, digitalSubscriptionDetailSchema);
+}
+
+export function correctDigitalSubscriptionEnd(input: {
+  orderId: string;
+  expectedEndsAt: string;
+  endsAt: string;
+  reason: string;
+  idempotencyKey: string;
+}) {
+  return post(DIGITAL_SUBSCRIPTION_ROUTES.correct, input, digitalSubscriptionDetailSchema);
+}
+
+export function setDigitalSubscriptionReminders(input: {
+  orderId: string;
+  enabled: boolean;
+  idempotencyKey: string;
+}) {
+  return post(DIGITAL_SUBSCRIPTION_ROUTES.reminders, input, digitalSubscriptionDetailSchema);
+}

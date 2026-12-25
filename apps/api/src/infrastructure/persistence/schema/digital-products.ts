@@ -1,6 +1,7 @@
 import {
   CURRENCY_CODES,
   DIGITAL_INVENTORY_STATES,
+  DIGITAL_PERIOD_STARTS,
   DIGITAL_VARIANT_STATES,
   SALES_CHANNELS,
 } from '@nexa/contracts';
@@ -166,6 +167,11 @@ export const dpVariants = pgTable(
     titleFa: text('title_fa').notNull(),
     titleEn: text('title_en'),
     durationDays: integer('duration_days'),
+    periodStart: text('period_start', { enum: DIGITAL_PERIOD_STARTS })
+      .notNull()
+      .default('DELIVERY'),
+    /** Null follows the shop's own reminder days; empty is never. */
+    reminderDays: integer('reminder_days').array(),
     denomination: text('denomination'),
     region: text('region'),
     minQuantity: integer('min_quantity').notNull().default(1),
@@ -201,6 +207,12 @@ export const dpVariants = pgTable(
     }),
     index('dp_variants_product_idx').on(table.tenantId, table.productId, table.status, table.id),
     check('dp_variants_status_check', enumCheck('status', DIGITAL_VARIANT_STATES)),
+    check('dp_variants_period_start_check', enumCheck('period_start', DIGITAL_PERIOD_STARTS)),
+    check(
+      'dp_variants_reminder_days_check',
+      sql`reminder_days IS NULL OR (cardinality(reminder_days) <= 5
+    AND array_position(reminder_days, NULL) IS NULL)`,
+    ),
     check('dp_variants_currency_check', enumCheck('currency', CURRENCY_CODES)),
     check('dp_variants_cost_currency_check', enumCheck('cost_currency', CURRENCY_CODES)),
     check(

@@ -97,6 +97,7 @@ import { CustomServicePage } from './pages/custom-service';
 import { ReferralsPage } from './pages/referrals';
 import { LuckyWheelPage } from './pages/lucky-wheel';
 import { DigitalAdminOrderDetailPage, DigitalAdminOrdersPage } from './pages/digital-admin-orders';
+import { DigitalSubscriptionsPage } from './pages/digital-subscriptions';
 import { DigitalDeliveriesPage, DigitalRefundRequestsPage } from './pages/digital-deliveries';
 import { DigitalInventoryPage } from './pages/digital-inventory';
 import { DigitalOverviewPage, DigitalSectionCards } from './pages/digital-overview';
@@ -265,6 +266,7 @@ export const ROUTE_PATTERNS: readonly string[] = [
   '/virtual-services/overview',
   '/virtual-services/orders',
   '/virtual-services/orders/:id',
+  '/virtual-services/subscriptions',
   '/virtual-services/inventory',
   '/resellers',
   '/reseller-tiers',
@@ -1191,6 +1193,22 @@ export function resolve(
         />
       ),
       crumbs: [nav('digital-orders'), { label: title }],
+      title,
+    };
+  }
+
+  if (route.path === '/virtual-services/subscriptions') {
+    const title = t('web.dsub_title');
+    return {
+      element: (
+        <DigitalSubscriptionsPage
+          route={route}
+          denied={!may('digital.orders.view')}
+          mayManage={may('digital.fulfillment.manage')}
+          mayViewCatalog={may('digital.catalog.view')}
+        />
+      ),
+      crumbs: [{ label: title }],
       title,
     };
   }

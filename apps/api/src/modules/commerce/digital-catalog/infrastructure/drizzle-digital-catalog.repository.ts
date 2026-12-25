@@ -65,6 +65,8 @@ function variant(row: typeof dpVariants.$inferSelect) {
     titleFa: row.titleFa,
     titleEn: row.titleEn,
     durationDays: row.durationDays,
+    periodStart: row.periodStart,
+    reminderDays: row.reminderDays,
     denomination: row.denomination,
     region: row.region,
     minQuantity: row.minQuantity,
