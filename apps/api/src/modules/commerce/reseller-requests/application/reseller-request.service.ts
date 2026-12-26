@@ -619,6 +619,7 @@ export class ResellerRequestService {
     actor: ActorContext,
     input: {
       readonly customerId: UserId;
+      readonly botInstanceId: BotInstanceId;
       readonly requestId: string;
       readonly text: string | null;
       readonly attachment: MessageAttachment | null;
@@ -626,7 +627,11 @@ export class ResellerRequestService {
     },
   ): Promise<{ readonly message: MessageRecord; readonly replayed: boolean }> {
     const body = normalizeMessage(input.text);
-    if ((input.text !== null && body === null) || (body === null && input.attachment === null)) {
+    if (
+      (input.text !== null && body === null) ||
+      (body === null && input.attachment === null) ||
+      (input.attachment !== null && input.attachment.botInstanceId !== input.botInstanceId)
+    ) {
       throw this.messageInvalid();
     }
     const requestHash = hashRequest({
@@ -648,7 +653,12 @@ export class ResellerRequestService {
       async (tx) => {
         await this.assertScopeActive(scope, tx);
         const request = await this.lockedRequestOf(scope, input.requestId, tx);
-        if (request === null || request.customerId !== input.customerId) throw this.notFound();
+        if (
+          request === null ||
+          request.customerId !== input.customerId ||
+          request.botInstanceId !== input.botInstanceId
+        )
+          throw this.notFound();
         const key = `customer:${input.idempotencyKey}`;
         const written = await this.deps.requests.findMessageByKey(scope, key, tx);
         if (written !== null) {
@@ -761,7 +771,7 @@ export class ResellerRequestService {
       request.tierId === null ? null : await this.deps.resellers.findTier(scope, request.tierId);
     return {
       request,
-      conversing: messages.some((one) => one.senderType === 'ADMIN'),
+      conversing: request.status === 'PENDING' && messages.at(-1)?.senderType === 'ADMIN',
       customer: await this.deps.requests.customerFacts(scope, request.customerId),
       decidedByName:
         request.decidedByAdminId === null ? null : (names.get(request.decidedByAdminId) ?? null),

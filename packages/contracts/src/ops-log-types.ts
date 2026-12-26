@@ -243,6 +243,8 @@ export const OPS_LOG_TYPES = {
       'ops.reseller_request.new',
       'ops.reseller_request.reply',
       'ops.reseller_request.decided',
+      'ops.reseller_request.review',
+      'ops.reseller_request.private_review',
     ],
   },
 } as const satisfies Record<OpsLogTypeId, OpsLogTypeDefinition>;
@@ -587,6 +589,7 @@ const TOKENS = {
   remainingBytes: ['BYTES', 'The traffic left; zero is zero bytes, never NaN.'],
   remainingTime: ['STRING', 'The time left, in Persian.'],
   lastConnection: ['DATETIME', 'When the service last connected; absent when never read.'],
+  requestCustomerId: ['STRING', 'The applicant’s NEXA customer identifier.'],
   // Generic operational events.
   severity: ['STRING', 'The class the event is presented as, in Persian.'],
   details: ['STRING', 'Safe structured detail, one `name: value` per line; no ids.'],
@@ -940,6 +943,16 @@ export const OPS_LOG_TEMPLATES = [
     'ops.reseller_request.decided',
     'Log (PR-2, درخواست نمایندگی): the request was approved or rejected — by whom, on which tier, and the reason.',
     [...req('requestNumber', 'outcome', 'at'), ...WHO(), ...opt('tierName', 'adminName', 'reason')],
+  ),
+  logTemplate(
+    'ops.reseller_request.review',
+    'A minimal group notice that a reseller request is ready for review.',
+    req('requestNumber', 'at'),
+  ),
+  logTemplate(
+    'ops.reseller_request.private_review',
+    'One page of a reseller request for a currently authorized bound Telegram administrator.',
+    [...req('requestNumber', 'requestCustomerId', 'at'), ...WHO(), ...opt('qa')],
   ),
   // --- New log types -----------------------------------------------------------------------
   logTemplate(

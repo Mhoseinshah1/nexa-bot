@@ -445,16 +445,16 @@ export class DrizzleResellerRequestRepository implements ResellerRequestReposito
     },
   ): Promise<readonly RequestListItem[]> {
     const tenantId = requireTenantId(scope);
-    const spoke = sql`EXISTS (SELECT 1 FROM reseller_request_messages m
+    const waiting = sql`COALESCE((SELECT m.sender_type = 'ADMIN' FROM reseller_request_messages m
         WHERE m.tenant_id = ${resellerRequests.tenantId} AND m.request_id = ${resellerRequests.id}
-          AND m.sender_type = 'ADMIN')`;
+        ORDER BY m.seq DESC LIMIT 1), false)`;
     const filter =
       query.filter === null
         ? undefined
         : query.filter === 'PENDING'
-          ? and(eq(resellerRequests.status, 'PENDING'), sql`NOT ${spoke}`)
+          ? and(eq(resellerRequests.status, 'PENDING'), sql`NOT ${waiting}`)
           : query.filter === 'CONVERSING'
-            ? and(eq(resellerRequests.status, 'PENDING'), spoke)
+            ? and(eq(resellerRequests.status, 'PENDING'), waiting)
             : eq(resellerRequests.status, query.filter);
     const rows = await this.db
       .select({
@@ -462,7 +462,7 @@ export class DrizzleResellerRequestRepository implements ResellerRequestReposito
         firstName: sql<string | null>`c.first_name`,
         lastName: sql<string | null>`c.last_name`,
         username: sql<string | null>`c.username`,
-        conversing: sql<boolean>`(${resellerRequests.status} = 'PENDING' AND ${spoke})`,
+        conversing: sql<boolean>`(${resellerRequests.status} = 'PENDING' AND ${waiting})`,
       })
       .from(resellerRequests)
       .innerJoin(
@@ -500,15 +500,15 @@ export class DrizzleResellerRequestRepository implements ResellerRequestReposito
     const tenantId = requireTenantId(scope);
     const result = await this.db.execute(sql`
       SELECT
-        count(*) FILTER (WHERE r.status = 'PENDING' AND NOT s.spoke)::int AS pending,
-        count(*) FILTER (WHERE r.status = 'PENDING' AND s.spoke)::int AS conversing,
+        count(*) FILTER (WHERE r.status = 'PENDING' AND NOT s.waiting)::int AS pending,
+        count(*) FILTER (WHERE r.status = 'PENDING' AND s.waiting)::int AS conversing,
         count(*) FILTER (WHERE r.status = 'APPROVED')::int AS approved,
         count(*) FILTER (WHERE r.status = 'REJECTED')::int AS rejected
       FROM reseller_requests r
       CROSS JOIN LATERAL (
-        SELECT EXISTS (SELECT 1 FROM reseller_request_messages m
+        SELECT COALESCE((SELECT m.sender_type = 'ADMIN' FROM reseller_request_messages m
                         WHERE m.tenant_id = r.tenant_id AND m.request_id = r.id
-                          AND m.sender_type = 'ADMIN') AS spoke
+                        ORDER BY m.seq DESC LIMIT 1), false) AS waiting
       ) s
       WHERE r.tenant_id = ${tenantId}`);
     const row = (result.rows[0] ?? {}) as Record<string, unknown>;

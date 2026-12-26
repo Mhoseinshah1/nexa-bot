@@ -15,6 +15,7 @@ import {
   isMissingForumTopicError,
   telegramSend,
   textMessageBody,
+  type TelegramSendOutcome,
 } from '../../../../infrastructure/telegram/send-message.js';
 
 import {
@@ -147,16 +148,16 @@ export class TelegramNotificationTransport implements NotificationTransport {
         : NO_DECORATION;
     const marked = markOperationsIcons(message.text, decoration);
     const format = message.html ? 'TELEGRAM_HTML' : 'PLAIN_TEXT';
-    const request = ({ text, entities }: DecoratedText) => {
+    const request = ({ text, entities }: DecoratedText, selected = buttons) => {
       const body = textMessageBody({
         chatId,
         text,
         entities,
         html: message.html,
-        ...(buttons === undefined || buttons.length === 0
+        ...(selected === undefined || selected.length === 0
           ? {}
           : {
-              buttons: buttons.map((button) =>
+              buttons: selected.map((button) =>
                 button.data !== undefined
                   ? { text: button.text, data: button.data, row: button.row }
                   : { text: button.text, url: button.url, row: button.row },
@@ -164,9 +165,37 @@ export class TelegramNotificationTransport implements NotificationTransport {
             }),
       });
       if (topicId !== null) body.message_thread_id = topicId;
+      if (message.authorizePrivateSend !== undefined) body.protect_content = true;
       return { token, apiBaseUrl: this.apiBaseUrl, timeoutMs: this.timeoutMs, body };
     };
-    const send = async (request: Parameters<typeof telegramSend>[0]) => {
+    const send = async (
+      request: Parameters<typeof telegramSend>[0],
+    ): Promise<TelegramSendOutcome> => {
+      if (message.authorizePrivateSend !== undefined) {
+        try {
+          const decision = await message.authorizePrivateSend();
+          if (decision === 'TENANT_INACTIVE') {
+            return {
+              outcome: 'FAILED_RETRYABLE',
+              errorCode: 'notification.private_tenant_inactive',
+              errorMessage: 'The tenant is currently inactive.',
+            };
+          }
+          if (decision !== 'AUTHORIZED') {
+            return {
+              outcome: 'FAILED_PERMANENT',
+              errorCode: 'notification.private_recipient_revoked',
+              errorMessage: 'The private recipient is no longer authorized.',
+            };
+          }
+        } catch {
+          return {
+            outcome: 'FAILED_RETRYABLE',
+            errorCode: 'notification.private_recipient_unavailable',
+            errorMessage: 'The private recipient could not be verified.',
+          };
+        }
+      }
       const done = onNetworkWait?.(request.timeoutMs);
       try {
         return await telegramSend(request);
@@ -183,7 +212,7 @@ export class TelegramNotificationTransport implements NotificationTransport {
             marked,
             format,
             decoration,
-            request,
+            (body) => request(body),
             false,
             send,
           );
@@ -200,27 +229,12 @@ export class TelegramNotificationTransport implements NotificationTransport {
     ) {
       // Only the link buttons were the courtesy: the actions (PR-2) stay.
       const actions = buttons.filter((button) => button.data !== undefined);
-      const plain = textMessageBody({
-        chatId,
-        text: decorateAppearance(marked, format, NO_DECORATION).text,
-        html: message.html,
-        ...(actions.length === 0
-          ? {}
-          : {
-              buttons: actions.map((button, row) => ({
-                text: button.text,
-                data: button.data as string,
-                row,
-              })),
-            }),
-      });
-      if (topicId !== null) plain.message_thread_id = topicId;
-      result = await send({
-        token,
-        apiBaseUrl: this.apiBaseUrl,
-        timeoutMs: this.timeoutMs,
-        body: plain,
-      });
+      result = await send(
+        request(
+          decorateAppearance(marked, format, NO_DECORATION),
+          actions.map((button, row) => ({ ...button, row })),
+        ),
+      );
     }
     // The transport's own result shape carries no message id, so it is dropped here
     // rather than widened: a notification's identity is its row, and an operations

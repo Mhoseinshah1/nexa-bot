@@ -5,6 +5,8 @@ import {
   opsLogTopicCategoryOf,
   OPS_LOG_BUTTONS_PAYLOAD_KEY,
   OPS_GROUP_ERROR_CODES,
+  GROUP_RESELLER_REVIEW_TEMPLATE,
+  PRIVATE_RESELLER_REVIEW_TEMPLATE,
   templateDefinition,
   type Clock,
   type CorrelationId,
@@ -19,6 +21,7 @@ import {
   type TemplateValue,
   type TemplateValues,
   type TenantId,
+  type TenantContext,
 } from '@nexa/contracts';
 import { asId } from '@nexa/contracts';
 import type { SettingsResolver } from '../../settings/application/settings-resolver.js';
@@ -51,6 +54,15 @@ export interface DispatcherOptions {
   readonly leaseMs: number;
   readonly baseBackoffMs: number;
   readonly maxBackoffMs: number;
+}
+
+export interface PrivateResellerReviewRecipient {
+  prepare(
+    scope: TenantContext,
+    values: Readonly<Record<string, unknown>>,
+    chatId: string,
+    correlationId: CorrelationId,
+  ): Promise<{ values: TemplateValues; stillAuthorized: () => Promise<boolean> } | null>;
 }
 
 /**
@@ -253,6 +265,7 @@ export class NotificationDispatcher {
      * sends every message without buttons, as before.
      */
     private readonly opsButtons: OpsButtonResolver | null = null,
+    private readonly privateResellerReview: PrivateResellerReviewRecipient | null = null,
   ) {
     this.progress = new LoopProgress(options.pollIntervalMs);
   }
@@ -775,7 +788,7 @@ export class NotificationDispatcher {
   }
 
   private async deliver(intent: NotificationIntent): Promise<DeliveryOutcomeReport> {
-    const scope: ScopeContext = {
+    const scope: TenantContext = {
       tenantId: asId<'TenantId'>(intent.tenantId) as TenantId,
       botInstanceId: null,
     };
@@ -784,6 +797,8 @@ export class NotificationDispatcher {
     let text: string;
     let definition;
     let destination: NotificationDestination;
+    let restrictedReview: Awaited<ReturnType<PrivateResellerReviewRecipient['prepare']>> = null;
+    const privateReview = intent.templateKey === PRIVATE_RESELLER_REVIEW_TEMPLATE;
     try {
       // The destination, checked here rather than when the row was read.
       //
@@ -805,19 +820,52 @@ export class NotificationDispatcher {
       // chat id that turns out to be stored as a number, would have passed the
       // guard while the transport still received the number.
       destination = parsed.data;
+      const values = deserialiseValues(intent);
+      if (privateReview) {
+        if (
+          this.privateResellerReview === null ||
+          this.transport.kind !== 'TELEGRAM' ||
+          destination.transport !== 'TELEGRAM' ||
+          destination.chatId === null ||
+          destination.topicId !== null ||
+          destination.opsTopic !== undefined ||
+          !/^[1-9]\d{0,19}$/u.test(destination.chatId)
+        )
+          return this.refusePrivateReview(intent, startedAt);
+        try {
+          restrictedReview = await this.privateResellerReview.prepare(
+            scope,
+            intent.payload,
+            destination.chatId,
+            asId<'CorrelationId'>(intent.correlationId ?? intent.id),
+          );
+        } catch {
+          return this.refusePrivateReview(intent, startedAt, true);
+        }
+        if (restrictedReview === null) return this.refusePrivateReview(intent, startedAt);
+      }
+      // Older queued group alerts can still carry application answers. Deliver the safe
+      // group summary and leave those answers to an authorized private recipient.
+      const legacyReview =
+        intent.templateKey === 'ops.reseller_request.new' ||
+        intent.templateKey === 'ops.reseller_request.reply';
+      const renderKey = legacyReview ? GROUP_RESELLER_REVIEW_TEMPLATE : intent.templateKey;
 
       // Inside the try. `templateDefinition` throws for a key the frozen
       // catalogue no longer declares, which a PENDING row can outlive across a
       // release, and a throw out here would take the whole batch with it.
-      definition = templateDefinition(intent.templateKey);
+      definition = templateDefinition(renderKey);
       // Rendering reads the tenant's override, so an operator who reworded the
       // alert gets their wording. It happens before the send and outside any
       // transaction — a template read is cheap, and holding a transaction across
       // the send is the thing this class exists to avoid.
       text = await this.templates.render(
         scope,
-        intent.templateKey,
-        deserialiseValues(intent),
+        renderKey,
+        restrictedReview?.values ??
+          (legacyReview
+            ? { requestNumber: values['requestNumber'] ?? '', at: values['at'] ?? startedAt }
+            : values),
         DEFAULT_TEMPLATE_LOCALE,
       );
     } catch (error) {
@@ -829,7 +877,11 @@ export class NotificationDispatcher {
         {
           outcome: 'FAILED_PERMANENT',
           errorCode: 'notification.render_failed',
-          errorMessage: error instanceof Error ? error.message : String(error),
+          errorMessage: privateReview
+            ? 'Could not render a private reseller review.'
+            : error instanceof Error
+              ? error.message
+              : String(error),
         },
         startedAt,
       );
@@ -908,7 +960,39 @@ export class NotificationDispatcher {
 
     const html = definition.format === 'TELEGRAM_HTML';
     const buttons = await this.buttonsOf(scope, intent);
-    let result = await this.sendOnce(intent, destination, text, html, botInstanceId, buttons);
+    if (restrictedReview !== null) {
+      try {
+        if (!(await restrictedReview.stillAuthorized())) {
+          return this.refusePrivateReview(intent, startedAt);
+        }
+      } catch {
+        return this.refusePrivateReview(intent, startedAt, true);
+      }
+      if (!(await this.stillActive(intent))) return { result: 'RELEASED', reachedTransport: false };
+    }
+    const authorizeRecipient = restrictedReview?.stillAuthorized;
+    const authorizePrivateSend: OutboundMessage['authorizePrivateSend'] =
+      authorizeRecipient === undefined
+        ? undefined
+        : async () => {
+            if (!(await this.stillActive(intent))) return 'TENANT_INACTIVE';
+            return (await authorizeRecipient()) ? 'AUTHORIZED' : 'REVOKED';
+          };
+    let result = await this.sendOnce(
+      intent,
+      destination,
+      text,
+      html,
+      botInstanceId,
+      buttons,
+      authorizePrivateSend,
+    );
+    if (privateReview && result.outcome !== 'SUCCEEDED') {
+      if (result.errorCode === 'notification.private_tenant_inactive') {
+        return { result: 'RELEASED', reachedTransport: false };
+      }
+      result = { ...result, errorMessage: 'Could not deliver a private reseller review.' };
+    }
 
     if (category !== null && this.opsRouter !== null && result.outcome !== 'SUCCEEDED') {
       const router = this.opsRouter;
@@ -1011,6 +1095,23 @@ export class NotificationDispatcher {
     };
   }
 
+  private async refusePrivateReview(
+    intent: NotificationIntent,
+    startedAt: Date,
+    retryable = false,
+  ): Promise<DeliveryOutcomeReport> {
+    const result = await this.record(
+      intent,
+      {
+        outcome: retryable ? 'FAILED_RETRYABLE' : 'FAILED_PERMANENT',
+        errorCode: 'notification.private_review_unavailable',
+        errorMessage: 'The private reseller review is unavailable.',
+      },
+      startedAt,
+    );
+    return { result, reachedTransport: false };
+  }
+
   /**
    * An operations-group message spent its whole allowance on failures that were not about
    * the message itself (HF-A4). It is preserved, and the group is asked to be checked
@@ -1066,6 +1167,7 @@ export class NotificationDispatcher {
     html: boolean,
     botInstanceId: string | undefined,
     buttons: OutboundMessage['buttons'],
+    authorizePrivateSend?: OutboundMessage['authorizePrivateSend'],
   ): Promise<TransportResult> {
     try {
       const result = await this.transport.send(
@@ -1074,6 +1176,7 @@ export class NotificationDispatcher {
           text,
           html,
           tenantId: intent.tenantId,
+          ...(authorizePrivateSend === undefined ? {} : { authorizePrivateSend }),
           ...(botInstanceId !== undefined ? { botInstanceId } : {}),
           ...(buttons !== undefined && buttons.length > 0 ? { buttons } : {}),
         },
@@ -1110,8 +1213,14 @@ export class NotificationDispatcher {
     if (this.opsButtons === null || !Array.isArray(stored) || stored.length === 0) return undefined;
     const parsed = opsLogButtonSchema.array().safeParse(stored);
     if (!parsed.success) return undefined;
+    const legacy =
+      intent.templateKey === 'ops.reseller_request.new' ||
+      intent.templateKey === 'ops.reseller_request.reply';
+    const buttons = legacy
+      ? parsed.data.filter((one) => one.kind === 'RESELLER_REQUEST')
+      : parsed.data;
     try {
-      return await this.opsButtons.resolve(scope, parsed.data);
+      return await this.opsButtons.resolve(scope, buttons);
     } catch (error) {
       this.logger.warn(
         { err: error instanceof Error ? error.message : String(error), notificationId: intent.id },
