@@ -12868,7 +12868,7 @@ export const TEMPLATES = [
         token: 'amountRial',
         type: 'STRING',
         description:
-          'v0.8.2 hotfix: the remainder still to be transferred, in RIAL: TonPays’ `remaining_amount` (Toman) times ten, in Persian digits grouped by thousands (`۵۳٬۶۸۰`) and with no unit, which the body writes. The copy button carries the same figure as bare ASCII digits (`53680`). TonPays’ figure for the next transfer — display only, never what Nexa settles, credits or refunds.',
+          'v0.8.2 hotfix: the remainder still to be transferred, in RIAL: TonPays’ `remaining_amount` (Toman) times ten, in Latin digits grouped by thousands (`53,680`) and with no unit, which the body writes. The copy button carries the same figure as bare ASCII digits (`53680`). TonPays’ figure for the next transfer — display only, never what Nexa settles, credits or refunds.',
         required: true,
         repeatable: false,
       },
@@ -12876,7 +12876,7 @@ export const TEMPLATES = [
         token: 'amountToman',
         type: 'STRING',
         description:
-          'v0.8.2 hotfix: the same remainder in TOMAN, Persian digits grouped by thousands, no unit. A line holding only it is dropped when there is none.',
+          'v0.8.2 hotfix: the same remainder in TOMAN, Latin digits grouped by thousands, no unit. A line holding only it is dropped when there is none.',
         required: false,
         repeatable: false,
       },
@@ -12930,7 +12930,7 @@ export const TEMPLATES = [
         token: 'amountRial',
         type: 'STRING',
         description:
-          'v0.8.2 hotfix: the remainder still to be transferred, in RIAL: TonPays’ `remaining_amount` (Toman) times ten, in Persian digits grouped by thousands (`۵۳٬۶۸۰`) and with no unit, which the body writes. The copy button carries the same figure as bare ASCII digits (`53680`). TonPays’ figure for the next transfer — display only, never what Nexa settles, credits or refunds.',
+          'v0.8.2 hotfix: the remainder still to be transferred, in RIAL: TonPays’ `remaining_amount` (Toman) times ten, in Latin digits grouped by thousands (`53,680`) and with no unit, which the body writes. The copy button carries the same figure as bare ASCII digits (`53680`). TonPays’ figure for the next transfer — display only, never what Nexa settles, credits or refunds.',
         required: false,
         repeatable: false,
       },
@@ -12938,7 +12938,7 @@ export const TEMPLATES = [
         token: 'amountToman',
         type: 'STRING',
         description:
-          'v0.8.2 hotfix: the same remainder in TOMAN, Persian digits grouped by thousands, no unit. A line holding only it is dropped when there is none.',
+          'v0.8.2 hotfix: the same remainder in TOMAN, Latin digits grouped by thousands, no unit. A line holding only it is dropped when there is none.',
         required: false,
         repeatable: false,
       },
