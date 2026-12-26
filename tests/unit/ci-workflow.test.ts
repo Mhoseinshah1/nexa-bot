@@ -835,8 +835,8 @@ describe('the CI workflow', () => {
     };
     const missing: string[] = [];
     let checked = 0;
+    const asked = new Map<string, Record<string, string>>();
     for (const [output, sources] of Object.entries(readers)) {
-      const asked = new Map<string, boolean>();
       for (const file of sources.flatMap(files)) {
         if (!/\.(m?ts|tsx|m?js|sh|ya?ml|caddy)$|\/bin\/[\w-]+$|Caddyfile/u.test(file)) continue;
         let text: string;
@@ -854,12 +854,15 @@ describe('the CI workflow', () => {
             const probe = /\.\w+$|^Dockerfile|^\.dockerignore/u.test(named.split('/').pop()!)
               ? named
               : `${named}/__probe__`;
-            if (!asked.has(probe)) {
-              const decided = scope('pull_request', probe);
-              asked.set(probe, decided.full === 'true' || decided[output] === 'true');
+            let decided = asked.get(probe);
+            if (decided === undefined) {
+              decided = scope('pull_request', probe);
+              asked.set(probe, decided);
             }
             checked += 1;
-            if (!asked.get(probe)) missing.push(`${output}: ${file}:${i + 1} reads ${named}`);
+            if (decided.full !== 'true' && decided[output] !== 'true') {
+              missing.push(`${output}: ${file}:${i + 1} reads ${named}`);
+            }
           }
         });
       }

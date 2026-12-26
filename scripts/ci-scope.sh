@@ -43,7 +43,8 @@ source="${2:-}"
 # a closed pipe (EPIPE) because the event alone settled the answer.
 paths=''
 if [ "$source" = "--stdin" ]; then
-  paths="$(cat)"
+  mapfile -t stdin_paths
+  printf -v paths '%s\n' "${stdin_paths[@]}"
 fi
 
 ENGINE_MARIADB='{"label":"mariadb-10.11","image":"mariadb:10.11","health":"healthcheck.sh --connect --innodb_initialized"}'

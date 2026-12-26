@@ -262,10 +262,12 @@ describe('the falsification checker, on sources that look like this repository',
      * the defect this file is full of corrections for.
      */
     const walk = (dir: string): string[] =>
-      readdirSync(dir).flatMap((entry) => {
-        const path = join(dir, entry);
-        if (statSync(path).isDirectory()) return walk(path);
-        return /\.tsx?$/.test(entry) ? [path] : [];
+      readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+        const path = join(dir, entry.name);
+        if (entry.isDirectory() || (entry.isSymbolicLink() && statSync(path).isDirectory())) {
+          return walk(path);
+        }
+        return /\.tsx?$/.test(entry.name) ? [path] : [];
       });
     const files = walk('tests');
     expect(files.length).toBeGreaterThan(80);

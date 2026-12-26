@@ -759,7 +759,13 @@ export function onlyMarkers(text, fileName = 'source.tsx') {
  * nothing today and refuses to be silently wrong the day somebody writes one.
  */
 export function unresolvedModifiers(text, fileName = 'source.tsx') {
+  // The mask only erases source characters. It cannot create a modifier name.
+  if (!/skip|only|todo|runIf/u.test(text)) return [];
   const masked = maskLiterals(text, fileName);
+  const matches = [
+    ...masked.matchAll(/([A-Za-z_$][\w$]*)\s*\.\s*(skip|only|todo|skipIf|runIf)\s*\(/g),
+  ];
+  if (matches.length === 0) return [];
   const { always, describeLike } = skippingOpeners(masked, text);
   /*
    * `it` and `test` are not describe-like — they take no suite — but they
@@ -769,9 +775,7 @@ export function unresolvedModifiers(text, fileName = 'source.tsx') {
    */
   const resolved = new Set([...always, ...describeLike, 'it', 'test', 'bench', 'suite']);
   const found = [];
-  for (const match of masked.matchAll(
-    /([A-Za-z_$][\w$]*)\s*\.\s*(skip|only|todo|skipIf|runIf)\s*\(/g,
-  )) {
+  for (const match of matches) {
     if (resolved.has(match[1])) continue;
     found.push(`${masked.slice(0, match.index).split('\n').length}  ${match[1]}.${match[2]}(`);
   }
