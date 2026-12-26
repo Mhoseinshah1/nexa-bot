@@ -1,4 +1,6 @@
 import {
+  digitalInventoryRevealSchema,
+  type DigitalInventoryReveal,
   MINIAPP_API_PREFIX,
   MINIAPP_IDEMPOTENCY_HEADER,
   MINIAPP_ROUTES,
@@ -28,6 +30,7 @@ export class ApiError extends Error {
 }
 
 const TOKEN_KEY = (botId: string) => `nexa.miniapp.session.${botId}`;
+let nextSessionContext = 0;
 
 /** The bot this document was opened for: `/miniapp/<botInstanceId>/…`. */
 export function botIdFromLocation(pathname: string): string | null {
@@ -41,17 +44,31 @@ export function newKey(): string {
 
 export class MiniAppApi {
   private token: string | null;
+  private sessionContext: number | null;
+  private readonly sessionListeners = new Set<() => void>();
 
   constructor(private readonly botId: string) {
     this.token = readToken(botId);
+    this.sessionContext = this.token === null ? null : ++nextSessionContext;
   }
 
   hasSession(): boolean {
     return this.token !== null;
   }
 
+  // Identifies this in-memory API session without sending or exposing its credential.
+  getSessionContext = (): number | null => this.sessionContext;
+
+  subscribeSession = (listener: () => void): (() => void) => {
+    this.sessionListeners.add(listener);
+    return () => {
+      this.sessionListeners.delete(listener);
+    };
+  };
+
   /** One Telegram launch for one session. A launch already used is refused by the server. */
   async signIn(initData: string): Promise<void> {
+    const context = this.sessionContext;
     const response = await fetch(
       `${MINIAPP_API_PREFIX}${miniAppPath(MINIAPP_ROUTES.session, { botInstanceId: this.botId })}`,
       {
@@ -60,14 +77,20 @@ export class MiniAppApi {
         body: JSON.stringify({ initData }),
       },
     );
-    const body = await this.read(response, miniAppSessionResponseSchema);
-    this.token = body.token;
-    writeToken(this.botId, body.token);
+    const body = await this.read(response, miniAppSessionResponseSchema, context);
+    this.setSession(body.token);
   }
 
   forget(): void {
-    this.token = null;
-    writeToken(this.botId, null);
+    this.setSession(null);
+  }
+
+  private setSession(token: string | null): void {
+    if (token === this.token) return;
+    this.token = token;
+    this.sessionContext = token === null ? null : ++nextSessionContext;
+    writeToken(this.botId, token);
+    this.sessionListeners.forEach((listener) => listener());
   }
 
   get<T>(route: string, params: Record<string, string>, schema: Schema<T>, query?: string) {
@@ -84,17 +107,39 @@ export class MiniAppApi {
     return this.send('POST', route, params, schema, body ?? {}, undefined, idempotencyKey);
   }
 
+  revealDigitalInventory(target: ReturnType<typeof digitalInventoryRevealSchema.parse>) {
+    return this.post(
+      '/digital-orders/:orderId/allocations/:allocationId/reveal',
+      digitalInventoryRevealSchema.parse(target),
+      {
+        parse(value: unknown): DigitalInventoryReveal {
+          if (
+            typeof value !== 'object' ||
+            value === null ||
+            !('code' in value) ||
+            typeof value.code !== 'string' ||
+            value.code.length === 0
+          ) {
+            throw new TypeError('Invalid digital delivery response.');
+          }
+          return { code: value.code };
+        },
+      },
+    );
+  }
+
   put<T>(route: string, params: Record<string, string>, schema: Schema<T>, body: unknown) {
     return this.send('PUT', route, params, schema, body);
   }
 
   /** A binary answer (the QR image) as an object URL; the caller revokes it. */
   async blob(route: string, params: Record<string, string>): Promise<string> {
+    const context = this.sessionContext;
     const response = await fetch(`${MINIAPP_API_PREFIX}${miniAppPath(route, params)}`, {
       headers: this.headers(false),
       cache: 'no-store',
     });
-    if (!response.ok) await this.read(response, { parse: () => null });
+    if (!response.ok) await this.read(response, { parse: () => null }, context);
     return URL.createObjectURL(await response.blob());
   }
 
@@ -108,12 +153,13 @@ export class MiniAppApi {
     idempotencyKey?: string,
   ): Promise<T> {
     const url = `${MINIAPP_API_PREFIX}${miniAppPath(route, params)}${query === undefined ? '' : `?${query}`}`;
+    const context = this.sessionContext;
     const response = await fetch(url, {
       method,
       headers: this.headers(method !== 'GET', idempotencyKey),
       ...(method === 'GET' ? {} : { body: JSON.stringify(body) }),
     });
-    return this.read(response, schema);
+    return this.read(response, schema, context);
   }
 
   private headers(write: boolean, idempotencyKey?: string): Record<string, string> {
@@ -128,7 +174,7 @@ export class MiniAppApi {
     };
   }
 
-  private async read<T>(response: Response, schema: Schema<T>): Promise<T> {
+  private async read<T>(response: Response, schema: Schema<T>, context: number | null): Promise<T> {
     const text = await response.text();
     let json: unknown = null;
     if (text !== '') {
@@ -141,7 +187,7 @@ export class MiniAppApi {
     if (!response.ok) {
       const parsed = miniAppErrorSchema.safeParse(json);
       const code = parsed.success ? parsed.data.error.code : 'http.error';
-      if (code === 'miniapp.session_invalid') this.forget();
+      if (code === 'miniapp.session_invalid' && context === this.sessionContext) this.forget();
       throw new ApiError(
         response.status,
         code,

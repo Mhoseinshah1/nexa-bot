@@ -661,6 +661,7 @@ import {
 } from '@nexa/contracts';
 import { DigitalOrderConfirmService } from './modules/commerce/digital-orders/application/digital-order-confirm.service.js';
 import { DrizzleDigitalOrderConfirmRepository } from './modules/commerce/digital-orders/infrastructure/drizzle-digital-order-confirm.repository.js';
+import { DrizzleMiniAppDigitalReader } from './modules/commerce/digital-orders/infrastructure/drizzle-miniapp-digital-reader.js';
 import { DrizzleDigitalOrderStock } from './modules/commerce/digital-order-stock/stock.repository.js';
 import { DigitalFulfillmentService } from './modules/commerce/digital-fulfillment/application/digital-fulfillment.service.js';
 import { DrizzleDigitalFulfillmentRepository } from './modules/commerce/digital-fulfillment/infrastructure/drizzle-digital-fulfillment.repository.js';
@@ -1889,6 +1890,7 @@ export interface Container {
   readonly paymentGateways: PaymentGatewayService;
   readonly digitalPayments: DigitalPaymentsService;
   readonly digitalOrderConfirm: DigitalOrderConfirmService;
+  readonly miniAppDigitalReader: DrizzleMiniAppDigitalReader;
   readonly digitalOrderCancellation: DigitalOrderCancellationService;
   readonly digitalCheckoutReview: DigitalCheckoutReviewService;
   readonly tetraPay: TetraPayService;
@@ -4643,8 +4645,9 @@ export function createContainer(
       );
     },
   });
+  const digitalOrderConfirmRepository = new DrizzleDigitalOrderConfirmRepository();
   const digitalOrderConfirm = new DigitalOrderConfirmService({
-    repository: new DrizzleDigitalOrderConfirmRepository(),
+    repository: digitalOrderConfirmRepository,
     wallet: walletRepository,
     uow,
     clock,
@@ -11918,6 +11921,12 @@ export function createContainer(
     digitalPayments,
     digitalCheckoutReview,
     digitalOrderConfirm,
+    miniAppDigitalReader: new DrizzleMiniAppDigitalReader(
+      uow,
+      clock,
+      digitalCheckoutEnabled,
+      digitalOrderConfirmRepository,
+    ),
     digitalOrderCancellation,
     tetraPay,
     refunds: refundService,

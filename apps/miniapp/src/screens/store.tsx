@@ -13,6 +13,7 @@ import { formatDurationDays } from '@nexa/i18n';
 import type { MiniAppApi } from '../api.js';
 import { useApp } from '../app.js';
 import { t } from '../i18n/t.js';
+import { DigitalStoreLinks } from './digital-store.js';
 import { money, trafficLimit } from '../format.js';
 import { Button, Card, Loading, PersonalPrice, appendPage, errorText, useLoad } from '../ui.js';
 
@@ -42,6 +43,7 @@ export function Store() {
   const [category, setCategory] = useState<CategoryRow | null>(null);
   return (
     <main className="page">
+      <DigitalStoreLinks />
       <Loading loaded={loaded} reload={reload}>
         {(servers) => {
           if (servers.step && server === null) {
