@@ -64,6 +64,7 @@ export * from './business-domain.js';
 export * from './virtual-services.js';
 export * from './digital-admin-orders.js';
 export * from './digital-catalog.js';
+export * from './digital-order-support.js';
 export * from './digital-payment-routing.js';
 export * from './digital-manual-fulfillment.js';
 export * from './customer-notifications.js';

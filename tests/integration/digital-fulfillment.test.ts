@@ -1,5 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import {
+  DEFAULT_DIGITAL_SUPPORT_POLICY,
+  miniAppDigitalOrderSupportSchema,
+  type DigitalSupportPolicy,
   errors,
   PLATFORM_ERROR_CODES,
   systemJobActor,
@@ -25,6 +28,8 @@ import {
   withSystemScopeIn,
   withTenantScopeIn,
 } from '../../apps/api/src/infrastructure/persistence/database-scope';
+import { DigitalSupportService } from '../../apps/api/src/modules/control/support/application/digital-support.service';
+import { DrizzleDigitalSupportOrderReader } from '../../apps/api/src/modules/control/support/infrastructure/drizzle-digital-support-order.reader';
 import {
   createDatabase,
   type DatabaseHandle,
@@ -138,6 +143,74 @@ describe('paid digital fulfillment', () => {
   }
 
   type Fixture = Awaited<ReturnType<typeof seed>>;
+
+  it('projects only owned digital support facts, using the database app role and a human route', async () => {
+    const fixture = await seed(1, 1);
+    const outsider = await seed(1, 0);
+    const result = await owner.db.execute<{ code: string }>(sql`
+      SELECT code FROM orders WHERE tenant_id = ${fixture.scope.tenantId} AND id = ${fixture.orderId}`);
+    const code = result.rows[0]?.code;
+    if (code === undefined) throw new Error('Synthetic order code is missing.');
+
+    await settle(fixture);
+    await owner.db.execute(sql`
+      INSERT INTO refunds (id, tenant_id, customer_id, payment_id, order_id, channel, amount, currency, reason)
+      VALUES (${randomUUID()}, ${fixture.scope.tenantId}, ${fixture.customerId},
+        ${fixture.paymentId}, ${fixture.orderId}, 'PROVIDER', 50, 'IRT', 'Synthetic reason')`);
+    let supportReads = 0;
+    let policy: DigitalSupportPolicy = DEFAULT_DIGITAL_SUPPORT_POLICY;
+    const support = new DigitalSupportService(
+      new DrizzleDigitalSupportOrderReader(app.db),
+      async () => {
+        supportReads += 1;
+        return ['@digital_support'];
+      },
+      async () => policy,
+    );
+    const customer = fixture.customerId as UserId;
+    const response = await support.forOrder(fixture.scope, customer, ` #${code.toLowerCase()} `);
+    expect(miniAppDigitalOrderSupportSchema.parse(response)).toEqual({
+      businessDomain: 'DIGITAL',
+      mode: 'HUMAN_HANDOFF_ONLY',
+      orderCode: code,
+      order: {
+        productTitle: 'Synthetic',
+        variantTitle: 'Synthetic',
+        region: null,
+        quantity: 1,
+        orderState: 'PAID',
+        paymentStates: ['CONFIRMED'],
+        fulfillmentState: 'DELIVERED',
+        refundStates: ['REQUESTED'],
+      },
+      supportUrl: 'https://t.me/digital_support',
+    });
+    expect(await support.forOrder(fixture.scope, outsider.customerId as UserId, code)).toBeNull();
+    expect(await support.forOrder(outsider.scope, customer, code)).toBeNull();
+    expect(
+      await support.forOrder(
+        { ...fixture.scope, botInstanceId: outsider.scope.botInstanceId },
+        customer,
+        code,
+      ),
+    ).toBeNull();
+    expect(await support.forOrder(fixture.scope, customer, 'not a code')).toBeNull();
+    policy = {
+      mode: 'DISABLED',
+      topics: { ...policy.topics, orderTracking: true, paymentQuestions: true },
+    };
+    const disabled = miniAppDigitalOrderSupportSchema.parse(
+      await support.forOrder(fixture.scope, customer, code),
+    );
+    expect(disabled).toEqual({ ...response, mode: 'DISABLED', supportUrl: null });
+    expect(
+      miniAppDigitalOrderSupportSchema.safeParse({
+        ...disabled,
+        supportUrl: 'https://t.me/digital_support',
+      }).success,
+    ).toBe(false);
+    expect(supportReads).toBe(1);
+  });
 
   async function manualCase(strategy: 'MANUAL' | 'INVENTORY_THEN_MANUAL', startedAt = new Date()) {
     const steps = strategy === 'MANUAL' ? [] : [{ kind: 'ALLOCATE_INVENTORY' }];

@@ -652,8 +652,10 @@ import {
 } from './modules/commerce/payments/application/payment-gateway.service.js';
 import {
   DIGITAL_RESERVATION_MINUTES_SETTING,
+  DIGITAL_SUPPORT_POLICY_SETTING_KEY,
   TELEGRAM_STARS_PRE_CHECKOUT_MARGIN_MS,
   VIRTUAL_SERVICES_FLAG,
+  type DigitalSupportPolicy,
   type Money,
   type PermissionKey,
   type SalesChannel,
@@ -699,6 +701,8 @@ import {
   SupportFaqSeeder,
   SupportScreenReader,
 } from './modules/control/support/application/support-screen.reader.js';
+import { DigitalSupportService } from './modules/control/support/application/digital-support.service.js';
+import { DrizzleDigitalSupportOrderReader } from './modules/control/support/infrastructure/drizzle-digital-support-order.reader.js';
 import type {
   CustomerContactReader,
   DeliveryQrRenderer,
@@ -2053,6 +2057,7 @@ export interface Container {
   readonly termsAcceptance: TermsAcceptanceService;
   /** The customer's support screen: active FAQ in order, and the first support account's URL. */
   readonly supportScreen: SupportScreenReader;
+  readonly digitalSupport: DigitalSupportService;
   /** WP-A10: the tenant's client apps as the operator maintains them. */
   readonly clientApps: ClientAppService;
   /** Spec §7: the tutorial videos set from Telegram. */
@@ -7232,6 +7237,7 @@ export function createContainer(
    * through the same notifier every other producer uses.
    */
   const ticketRepository = new DrizzleTicketRepository(database.db);
+  const ticketContext = new DrizzleTicketContextReader(database.db);
   const ticketCategoryRepository = new DrizzleTicketCategoryRepository(database.db);
   const ticketCategoryService = new TicketCategoryService({
     categories: ticketCategoryRepository,
@@ -7286,7 +7292,17 @@ export function createContainer(
     escalations: businessEscalationRepository,
     categorySeeder: ticketCategoryService,
     customers: customerRepository,
-    context: new DrizzleTicketContextReader(database.db),
+    context: ticketContext,
+    digitalOrderForOpening: async (scope, customerId, code, tx) => {
+      const { mode } = await settingsResolver.valueOf<DigitalSupportPolicy>(
+        scope,
+        DIGITAL_SUPPORT_POLICY_SETTING_KEY,
+        tx,
+      );
+      return mode === 'DISABLED'
+        ? null
+        : ticketContext.ownDigitalOrderId(scope, customerId, code, tx);
+    },
     admins,
     permissions: permissionResolver,
     notifier: customerNotifier,
@@ -12267,6 +12283,12 @@ export function createContainer(
     terms: termsService,
     termsAcceptance: termsAcceptanceService,
     supportScreen: supportScreenReader,
+    digitalSupport: new DigitalSupportService(
+      new DrizzleDigitalSupportOrderReader(database.db),
+      (scope) => settingsResolver.valueOf<readonly string[]>(scope, 'support.accounts'),
+      (scope) =>
+        settingsResolver.valueOf<DigitalSupportPolicy>(scope, DIGITAL_SUPPORT_POLICY_SETTING_KEY),
+    ),
     clientApps: clientAppService,
     clientAppVideos: clientAppVideoService,
     clientAppVideoWeb: clientAppVideoWebService,

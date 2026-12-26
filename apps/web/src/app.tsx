@@ -65,6 +65,7 @@ import {
   DigitalPaymentRecordsPage,
   DigitalReceiptRecordsPage,
 } from './pages/digital-payments';
+import { DigitalSupportSettingsPage } from './pages/digital-support-settings';
 import { SupportPage } from './pages/support';
 import { TermsPage } from './pages/terms';
 import { ClientAppsPage } from './pages/client-apps';
@@ -245,6 +246,7 @@ export const ROUTE_PATTERNS: readonly string[] = [
   '/payment-accounts',
   '/payment-gateways',
   '/virtual-services/payment-settings',
+  '/virtual-services/support',
   '/virtual-services/payments',
   '/virtual-services/payment-receipts',
   // Item 8: each payment method's own view (`payment-method-routes.ts` names the slugs).
@@ -906,6 +908,19 @@ export function resolve(
     };
   }
 
+  if (route.path === '/virtual-services/support') {
+    const title = t('web.digital_support_settings');
+    return {
+      element: (
+        <DigitalSupportSettingsPage
+          denied={!may('settings.view')}
+          mayEdit={may('settings.edit') && may('settings.destructive')}
+        />
+      ),
+      crumbs: [{ label: title }],
+      title,
+    };
+  }
   if (route.path === '/virtual-services/payment-settings') {
     const title = t('web.digital_payment_settings');
     return {

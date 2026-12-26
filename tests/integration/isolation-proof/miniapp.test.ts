@@ -1,7 +1,13 @@
 import { createHmac } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { MINIAPP_API_PREFIX, MINIAPP_ROUTES, miniAppPath } from '@nexa/contracts';
+import {
+  MINIAPP_API_PREFIX,
+  MINIAPP_DIGITAL_ORDER_SUPPORT_ROUTE,
+  MINIAPP_ERROR_CODES,
+  MINIAPP_ROUTES,
+  miniAppPath,
+} from '@nexa/contracts';
 import { resetAntiSpamWindows } from '../harness';
 import {
   buildWorld,
@@ -91,6 +97,25 @@ describe('isolation proof (PR-5) — the Mini App', () => {
       },
       ...(payload === undefined ? {} : { payload }),
     });
+
+  it('authenticates digital order support before looking up an order', async () => {
+    const path = miniAppPath(MINIAPP_DIGITAL_ORDER_SUPPORT_ROUTE, { orderCode: 'ZZZZ2345' });
+    const unauthenticated = await world.inject({
+      method: 'GET',
+      url: `${MINIAPP_API_PREFIX}${path}`,
+    });
+    expect(unauthenticated.statusCode).toBe(401);
+    expect(unauthenticated.json()).toMatchObject({
+      error: { code: MINIAPP_ERROR_CODES.MINIAPP_SESSION_INVALID },
+    });
+
+    const missing = await call(await sessionOf(world.tenants.PRIMARY), 'GET', path);
+    expect(missing.statusCode).toBe(404);
+    expect(missing.headers['cache-control']).toBe('no-store');
+    expect(missing.json()).toMatchObject({
+      error: { code: MINIAPP_ERROR_CODES.MINIAPP_NOT_FOUND },
+    });
+  });
 
   /** The victim's records, each by its own id, through the mini app's own routes. */
   const BY_ID: readonly ((v: TenantWorld) => string)[] = [

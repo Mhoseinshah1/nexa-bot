@@ -1,5 +1,6 @@
 import { useRef, useState, type FormEvent } from 'react';
 import {
+  MINIAPP_DIGITAL_ORDER_TICKET_ROUTE,
   MINIAPP_ROUTES,
   TICKET_MESSAGE_MAX_LENGTH,
   miniAppTicketCategoriesResponseSchema,
@@ -10,7 +11,7 @@ import { useApp } from '../app.js';
 import { ApiError, newKey } from '../api.js';
 import { t, type MiniAppKey } from '../i18n/t.js';
 import { dateTime } from '../format.js';
-import { Button, Card, Loading, errorText, useLoad } from '../ui.js';
+import { Button, Card, Loading, Ltr, errorText, useLoad } from '../ui.js';
 import { statusBadge } from './support.js';
 
 const TICKET_ERRORS: Readonly<Record<string, MiniAppKey>> = {
@@ -30,7 +31,13 @@ function ticketErrorText(error: unknown): string {
 }
 
 /** The new-ticket form: a category and the first message, as the bot's ticket flow asks for them. */
-export function NewTicket({ previousTicketId }: { readonly previousTicketId?: string }) {
+export function NewTicket({
+  previousTicketId,
+  orderCode,
+}: {
+  readonly previousTicketId?: string;
+  readonly orderCode?: string;
+}) {
   const { api, replace } = useApp();
   const { loaded, reload } = useLoad(
     () => api.get(MINIAPP_ROUTES.ticketCategories, {}, miniAppTicketCategoriesResponseSchema),
@@ -40,7 +47,7 @@ export function NewTicket({ previousTicketId }: { readonly previousTicketId?: st
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const followUpKey = useRef<{ fingerprint: string; key: string } | null>(null);
+  const submissionKey = useRef<{ fingerprint: string; key: string } | null>(null);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -48,25 +55,38 @@ export function NewTicket({ previousTicketId }: { readonly previousTicketId?: st
     setError(null);
     try {
       const body = { categoryId, text };
-      const fingerprint = JSON.stringify([previousTicketId, categoryId, text]);
-      if (previousTicketId !== undefined && followUpKey.current?.fingerprint !== fingerprint) {
-        followUpKey.current = { fingerprint, key: newKey() };
+      const fingerprint = JSON.stringify([orderCode, previousTicketId, categoryId, text]);
+      if (
+        (previousTicketId !== undefined || orderCode !== undefined) &&
+        submissionKey.current?.fingerprint !== fingerprint
+      ) {
+        submissionKey.current = { fingerprint, key: newKey() };
       }
-      const opened =
-        previousTicketId === undefined
-          ? await api.post(MINIAPP_ROUTES.tickets, {}, miniAppTicketDetailSchema, body)
-          : await api.post(
-              MINIAPP_ROUTES.ticketFollowUp,
-              { ticketId: previousTicketId },
-              miniAppTicketDetailSchema,
-              body,
-              followUpKey.current?.key,
-            );
-      followUpKey.current = null;
+      let opened: MiniAppTicketDetail;
+      if (orderCode !== undefined) {
+        opened = await api.post(
+          MINIAPP_DIGITAL_ORDER_TICKET_ROUTE,
+          { orderCode },
+          miniAppTicketDetailSchema,
+          body,
+          submissionKey.current?.key,
+        );
+      } else if (previousTicketId !== undefined) {
+        opened = await api.post(
+          MINIAPP_ROUTES.ticketFollowUp,
+          { ticketId: previousTicketId },
+          miniAppTicketDetailSchema,
+          body,
+          submissionKey.current?.key,
+        );
+      } else {
+        opened = await api.post(MINIAPP_ROUTES.tickets, {}, miniAppTicketDetailSchema, body);
+      }
+      submissionKey.current = null;
       replace({ name: 'ticket', ticketId: opened.id });
     } catch (failure) {
       if (failure instanceof ApiError && failure.status >= 400 && failure.status < 500) {
-        followUpKey.current = null;
+        submissionKey.current = null;
       }
       setError(ticketErrorText(failure));
       setBusy(false);
@@ -76,6 +96,11 @@ export function NewTicket({ previousTicketId }: { readonly previousTicketId?: st
   return (
     <main className="page">
       <h1 className="title">{t('miniapp.ticket_new_title')}</h1>
+      {orderCode !== undefined && (
+        <p>
+          {t('miniapp.digital_support_code')} <Ltr>{orderCode}</Ltr>
+        </p>
+      )}
       <Loading loaded={loaded} reload={reload}>
         {(result) =>
           result.items.length === 0 ? (

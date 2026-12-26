@@ -3,6 +3,7 @@ import type { FastifyRequest } from 'fastify';
 import {
   CLIENT_APP_PLATFORMS,
   MINIAPP_API_PREFIX,
+  MINIAPP_DIGITAL_ORDER_TICKET_ROUTE,
   MINIAPP_ERROR_CODES,
   MINIAPP_ROUTES,
   TICKET_SYSTEM_EVENTS,
@@ -18,6 +19,7 @@ import {
   miniAppTopupRequestSchema,
   miniAppTrialClaimRequestSchema,
   money,
+  publicCodeFromSearch,
   ticketCodeOf,
   type ClientAppPlatform,
   type MiniAppGiftCardResponse,
@@ -393,6 +395,28 @@ export class MiniAppAccountController {
     @Body() body: unknown,
   ): Promise<MiniAppTicketDetail> {
     return this.ticketOpening(request, body);
+  }
+
+  @Post(MINIAPP_DIGITAL_ORDER_TICKET_ROUTE)
+  async openDigitalOrderTicket(
+    @Req() request: FastifyRequest,
+    @Param('orderCode') orderCode: string,
+    @Body() body: unknown,
+  ): Promise<MiniAppTicketDetail> {
+    const call = await miniAppCall(this.container, request, { gated: true });
+    const code = orderCode.length <= 32 ? publicCodeFromSearch(orderCode) : null;
+    if (code === null) throw notFound();
+    const input = parseWith(miniAppTicketCreateRequestSchema.strict(), body);
+    const posted = await this.container.tickets.openByCustomer(call.context.scope, call.actor, {
+      customerId: call.context.customer.id,
+      botInstanceId: call.context.botInstanceId,
+      categoryId: input.categoryId,
+      digitalOrderCode: code,
+      text: input.text,
+      file: null,
+      idempotencyKey: miniAppKey(request, call, 'digital-order-ticket-open'),
+    });
+    return this.ticketDetail(call, posted.ticket.id);
   }
 
   @Post(MINIAPP_ROUTES.ticketFollowUp)

@@ -11,6 +11,15 @@ import { t } from '../i18n/t.js';
 import { dateTime } from '../format.js';
 import { openExternal, openTelegram } from '../telegram.js';
 import { Button, Card, Loading, useLoad } from '../ui.js';
+import { DigitalOrderSupportPanel } from './digital-order-support.js';
+
+const supportTabs = {
+  tickets: 'miniapp.support_tab_tickets',
+  faq: 'miniapp.support_tab_faq',
+  digital: 'miniapp.support_tab_digital',
+} as const;
+
+type SupportTab = keyof typeof supportTabs;
 
 /**
  * پشتیبانی: the customer's tickets (opened through THIS bot), the operator's FAQ, and the
@@ -20,7 +29,7 @@ import { Button, Card, Loading, useLoad } from '../ui.js';
  */
 export function Support() {
   const { api, navigate } = useApp();
-  const [tab, setTab] = useState<'tickets' | 'faq'>('tickets');
+  const [tab, setTab] = useState<SupportTab>('tickets');
   const categories = useLoad(
     () => api.get(MINIAPP_ROUTES.ticketCategories, {}, miniAppTicketCategoriesResponseSchema),
     [api],
@@ -30,14 +39,14 @@ export function Support() {
     <main className="page">
       <div className="page-head">
         <h1 className="title">{t('miniapp.support_title')}</h1>
-        {canOpen && (
+        {canOpen && tab !== 'digital' && (
           <Button primary onClick={() => navigate({ name: 'ticket-new' })}>
             {t('miniapp.support_new_ticket')}
           </Button>
         )}
       </div>
       <div className="segments" role="tablist">
-        {(['tickets', 'faq'] as const).map((which) => (
+        {(['tickets', 'faq', 'digital'] as const).map((which) => (
           <button
             key={which}
             type="button"
@@ -46,11 +55,13 @@ export function Support() {
             className={tab === which ? 'segment segment-on' : 'segment'}
             onClick={() => setTab(which)}
           >
-            {which === 'tickets' ? t('miniapp.support_tab_tickets') : t('miniapp.support_tab_faq')}
+            {t(supportTabs[which])}
           </button>
         ))}
       </div>
-      {tab === 'tickets' ? <Tickets /> : <Faq />}
+      {tab === 'tickets' && <Tickets />}
+      {tab === 'faq' && <Faq />}
+      {tab === 'digital' && <DigitalOrderSupportPanel />}
     </main>
   );
 }

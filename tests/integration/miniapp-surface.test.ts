@@ -1,5 +1,5 @@
 import { encodeIdPair } from '../../apps/api/src/surfaces/telegram/bot-runtime';
-import { createHmac } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,8 +8,12 @@ import { sql } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   EMPTY_PRODUCT_DISPLAY,
+  DEFAULT_DIGITAL_SUPPORT_POLICY,
+  DIGITAL_SUPPORT_POLICY_SETTING_KEY,
   errors,
   MINIAPP_API_PREFIX,
+  MINIAPP_DIGITAL_ORDER_SUPPORT_ROUTE,
+  MINIAPP_DIGITAL_ORDER_TICKET_ROUTE,
   MINIAPP_ROUTES,
   MINIAPP_RECEIPT_MAX_BYTES,
   miniAppCardInstructionSchema,
@@ -1812,6 +1816,100 @@ describe('the mini-app surface', () => {
   // =====================================================================================
 
   describe('ownership', () => {
+    it('opens a human digital support ticket on explicit submit for the exact customer and bot', async () => {
+      const aliceUserId = 700405;
+      const alice = await sessionFor(aliceUserId);
+      const bob = await sessionFor(700406);
+      await ctx.container.database.db.execute(
+        sql`UPDATE bot_instances SET status = 'ACTIVE' WHERE id = ${BOT_A2}`,
+      );
+      const otherBot = await mint(
+        BOT_A2,
+        initDataFor({ id: aliceUserId, first_name: 'Synthetic' }, { token: TOKEN_A2 }),
+      );
+      expect(otherBot.statusCode, otherBot.body).toBe(201);
+      const otherBotToken = (otherBot.json() as { token: string }).token;
+      const customerId = await customerIdOf(aliceUserId);
+      const tenantId = tenantA.tenantId;
+      const orderId = randomUUID();
+      const categoryId = randomUUID();
+      const productId = randomUUID();
+      const variantId = randomUUID();
+      const fulfillment = JSON.stringify({
+        strategy: 'INVENTORY',
+        steps: [{ kind: 'ALLOCATE_INVENTORY' }],
+        revealAfter: 'COMPLETION',
+      });
+      const db = ctx.container.database.db;
+      const orderCode = await db.transaction(async (tx) => {
+        await tx.execute(sql`
+          INSERT INTO dp_categories (tenant_id, id, title_fa, created_at)
+          VALUES (${tenantId}, ${categoryId}, 'Synthetic', now())`);
+        await tx.execute(sql`
+          INSERT INTO dp_products (tenant_id, id, category_id, title_fa, created_at)
+          VALUES (${tenantId}, ${productId}, ${categoryId}, 'Synthetic', now())`);
+        await tx.execute(sql`
+          INSERT INTO dp_variants (tenant_id, id, product_id, title_fa, price_amount, currency, fulfillment_plan, created_at)
+          VALUES (${tenantId}, ${variantId}, ${productId}, 'Synthetic', 100, 'IRT', ${fulfillment}::jsonb, now())`);
+        const inserted = await tx.execute<{ code: string }>(sql`
+          INSERT INTO orders (id, tenant_id, customer_id, purpose, business_domain,
+            state, confirmed_at, settled_at, line_title, line_unit_price_amount, line_quantity,
+            subtotal_amount, total_amount, currency, quote)
+          VALUES (${orderId}, ${tenantId}, ${customerId}, 'DIGITAL_PRODUCT', 'DIGITAL',
+            'PAID', now(), now(), 'Synthetic', 100, 1, 100, 100, 'IRT', '{}')
+          RETURNING code`);
+        await tx.execute(sql`
+          INSERT INTO dp_order_lines (tenant_id, id, order_id, variant_id, variant_revision, product_title,
+            variant_title, quantity, unit_price_amount, currency, policy, fulfillment_plan,
+            terms_text_hash, bot_instance_id, sales_channel, created_at)
+          VALUES (${tenantId}, ${randomUUID()}, ${orderId}, ${variantId}, 1, 'Synthetic product',
+            'Synthetic variant', 1, 100, 'IRT', '{"warrantyDays":14}', ${fulfillment}::jsonb,
+            repeat('a',64), ${BOT_A1}, 'TELEGRAM_MINIAPP', now())`);
+        return inserted.rows[0]?.code;
+      });
+      if (orderCode === undefined) throw new Error('Missing synthetic order code.');
+      const categories = await call(alice, 'GET', MINIAPP_ROUTES.ticketCategories);
+      const ticketCategory = (categories.json() as { items: { id: string }[] }).items[0]?.id;
+      if (ticketCategory === undefined) throw new Error('Missing ticket category.');
+      const path = MINIAPP_DIGITAL_ORDER_TICKET_ROUTE;
+      const body = { categoryId: ticketCategory, text: 'Synthetic support request' };
+      for (const token of [bob, otherBotToken]) {
+        expect((await call(token, 'POST', path, { orderCode }, body)).statusCode).toBe(404);
+      }
+      const openingKey = key();
+      const open = (payload: unknown) =>
+        inject({
+          method: 'POST',
+          url: `${MINIAPP_API_PREFIX}${miniAppPath(path, { orderCode })}`,
+          headers: { authorization: `Bearer ${alice}`, 'idempotency-key': openingKey },
+          payload,
+        });
+      const opened = await open(body);
+      expect(opened.statusCode, opened.body).toBe(201);
+      const ticketId = (opened.json() as { id: string }).id;
+      expect((await open(body)).json()).toMatchObject({ id: ticketId });
+      expect((await open({ ...body, text: 'Changed request' })).statusCode).toBe(409);
+      expect((await call(bob, 'GET', MINIAPP_ROUTES.ticket, { ticketId })).statusCode).toBe(404);
+      expect(
+        (await db.execute(sql`SELECT id, order_id FROM tickets WHERE tenant_id = ${tenantId}`))
+          .rows,
+      ).toEqual([{ id: ticketId, order_id: orderId }]);
+      await ctx.container.settingsService.set(tenantA, owner, {
+        key: DIGITAL_SUPPORT_POLICY_SETTING_KEY,
+        value: { ...DEFAULT_DIGITAL_SUPPORT_POLICY, mode: 'DISABLED' },
+        expectedVersion: null,
+        idempotencyKey: key(),
+      });
+      expect((await call(alice, 'POST', path, { orderCode }, body)).statusCode).toBe(404);
+      expect((await open(body)).json()).toMatchObject({ id: ticketId });
+      expect(
+        (await call(alice, 'GET', MINIAPP_DIGITAL_ORDER_SUPPORT_ROUTE, { orderCode })).json(),
+      ).toMatchObject({
+        mode: 'DISABLED',
+        order: { productTitle: 'Synthetic product', warrantyDays: 14 },
+      });
+    });
+
     it("answers another customer's order, service and ticket as not found", async () => {
       const panelId = await marzbanPanel();
       const productId = await product(panelId);

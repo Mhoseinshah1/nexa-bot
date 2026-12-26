@@ -3,6 +3,7 @@ import {
   BACKUP_PART_SIZE_SETTING_KEY,
   BACKUP_SCHEDULE_SETTING_KEYS,
   CARD_SWITCH_SETTING_KEYS,
+  DIGITAL_SUPPORT_POLICY_SETTING_KEY,
   LATE_CREDIT_SETTING_KEYS,
   type LatePaymentPolicy,
   LATE_CREDIT_WINDOW_SETTING_KEY,
@@ -129,6 +130,7 @@ export type SettingControl =
  * «دکمه‌های ربات» page beside the labels it arranges.
  */
 export const SETTINGS_MANAGED_ELSEWHERE: readonly SettingKey[] = [
+  DIGITAL_SUPPORT_POLICY_SETTING_KEY,
   'reminders.usage_remaining_gb',
   // R5A item 4: each gateway's late-credit switch, and the one polling window, are drawn on
   // that gateway's own page («پرداخت دیرهنگام»), beside the route they govern.
@@ -936,6 +938,12 @@ export const SETTING_PRESENTATION: Readonly<Record<SettingKey, SettingPresentati
     description: 'web.setting_wallet_low_balance_threshold_desc',
     group: 'wallet',
     control: { kind: 'money' },
+  },
+  [DIGITAL_SUPPORT_POLICY_SETTING_KEY]: {
+    title: 'web.digital_support_settings',
+    description: 'web.digital_support_policy_hint',
+    group: 'support',
+    control: { kind: 'text' },
   },
   /*
    * R1: the main menu's arrangement. Edited on the «دکمه‌های ربات» page, never here

@@ -101,6 +101,12 @@ const CLOSE_PERMISSION = 'tickets.close' satisfies PermissionKey;
  * is the authorization; the guard still runs, deny by default.
  */
 const CUSTOMER_PERMISSION: PermissionKey = 'maintenance.run';
+// The opening key keeps the human-only lane even if an operator later changes the links.
+const DIGITAL_ORDER_OPENING_KEY_PREFIX = 'digital-order:';
+
+export function isDigitalOrderTicket(ticket: Pick<TicketRecord, 'openingKey'>): boolean {
+  return ticket.openingKey.startsWith(DIGITAL_ORDER_OPENING_KEY_PREFIX);
+}
 
 /** A file from Telegram, as the surface read it. Nothing here is trusted until judged. */
 export interface InboundTicketFile {
@@ -148,6 +154,12 @@ export interface TicketServiceDeps {
   readonly categorySeeder: { seedIn(scope: TenantContext, tx: TransactionScope): Promise<void> };
   readonly customers: Pick<CustomerRepository, 'findById' | 'list'>;
   readonly context: TicketContextReader;
+  readonly digitalOrderForOpening?: (
+    scope: TenantContext,
+    customerId: UserId,
+    code: string,
+    tx: TransactionScope,
+  ) => Promise<string | null>;
   readonly intentRouting?: {
     enabled(scope: TenantContext, tx: TransactionScope): Promise<boolean>;
     autoCloseHours(scope: TenantContext, tx: TransactionScope): Promise<number | null>;
@@ -409,12 +421,17 @@ export class TicketService {
       readonly botInstanceId: BotInstanceId;
       readonly categoryId: string;
       readonly previousTicketId?: string;
+      readonly digitalOrderCode?: string;
       readonly text: string | null;
       readonly file: InboundTicketFile | null;
       readonly idempotencyKey: string;
     },
   ): Promise<TicketPosted> {
     const denial = { action: 'ticket.open', entityType: 'Ticket', entityId: null };
+    const openingKey =
+      input.digitalOrderCode === undefined
+        ? input.idempotencyKey
+        : `${DIGITAL_ORDER_OPENING_KEY_PREFIX}${input.idempotencyKey}`;
     return runAuthorizedMutation(
       this.mutationDeps(),
       scope,
@@ -427,7 +444,7 @@ export class TicketService {
         // Serialise this customer's openings first, so the replay check and the open-ticket
         // rail below both see a concurrent opening that committed while this one waited.
         await this.deps.tickets.lockCustomer(scope, input.customerId, tx);
-        const replayed = await this.deps.tickets.findByOpeningKey(scope, input.idempotencyKey, tx);
+        const replayed = await this.deps.tickets.findByOpeningKey(scope, openingKey, tx);
         /*
          * The category is decided BEFORE the content (Codex review of #96): a category hidden
          * since the prompt is an answer ("choose again"), and judging the words first would
@@ -454,11 +471,14 @@ export class TicketService {
           ...(input.previousTicketId === undefined
             ? {}
             : { previousTicketId: input.previousTicketId }),
+          ...(input.digitalOrderCode === undefined
+            ? {}
+            : { digitalOrderCode: input.digitalOrderCode }),
           body: content.body,
           file: content.attachment?.fileUniqueId ?? null,
         });
         if (replayed !== null) {
-          const first = await this.deps.tickets.findMessageByKey(scope, input.idempotencyKey, tx);
+          const first = await this.deps.tickets.findMessageByKey(scope, openingKey, tx);
           if (
             first === null ||
             replayed.customerId !== input.customerId ||
@@ -471,6 +491,19 @@ export class TicketService {
         }
         /* istanbul ignore next -- refused above whenever there is no replay. */
         if (category === null) throw this.notFound();
+        let orderId: string | undefined;
+        if (input.digitalOrderCode !== undefined) {
+          if (scope.botInstanceId !== input.botInstanceId || input.previousTicketId !== undefined)
+            throw this.notFound();
+          const found = await this.deps.digitalOrderForOpening?.(
+            scope,
+            input.customerId,
+            input.digitalOrderCode,
+            tx,
+          );
+          if (found == null) throw this.notFound();
+          orderId = found;
+        }
         const previous =
           input.previousTicketId === undefined
             ? null
@@ -510,7 +543,8 @@ export class TicketService {
             categoryId: category.id,
             categoryTitle: category.title,
             subject: ticketSubjectOf(content.body),
-            openingKey: input.idempotencyKey,
+            openingKey,
+            ...(orderId === undefined ? {} : { orderId }),
             ...(previous === null ? {} : { previousTicketId: previous.id }),
             // Round 9, C5: «منبع: مینی‌اپ» for a ticket the mini app opened.
             sourceSurface: actor.surface,
@@ -532,7 +566,7 @@ export class TicketService {
               text: content.body,
               hasAttachment: content.attachment !== null,
             }),
-            idempotencyKey: input.idempotencyKey,
+            idempotencyKey: openingKey,
             requestHash,
             now,
           },
@@ -563,17 +597,20 @@ export class TicketService {
               categoryId: ticket.categoryId,
               messageId: message.id,
               attachment: message.attachment?.kind ?? null,
+              ...(orderId === undefined ? {} : { orderId }),
               ...(previous === null ? {} : { previousTicketId: previous.id }),
             },
             result: 'SUCCESS',
           },
           tx,
         );
-        await this.deps.supportAi?.customerMessagePosted(
-          scope,
-          { ticket, message, ...(previous === null ? {} : { previousTicket: previous }) },
-          tx,
-        );
+        if (orderId === undefined) {
+          await this.deps.supportAi?.customerMessagePosted(
+            scope,
+            { ticket, message, ...(previous === null ? {} : { previousTicket: previous }) },
+            tx,
+          );
+        }
         return { ticket, message, replayed: false };
       },
     );
@@ -636,7 +673,11 @@ export class TicketService {
           requestHash,
           audit: 'ticket.customer_message',
         });
-        if (!posted.replayed && posted.message.alertSuppressed !== true) {
+        if (
+          !posted.replayed &&
+          posted.message.alertSuppressed !== true &&
+          !isDigitalOrderTicket(ticket)
+        ) {
           await this.deps.supportAi?.customerMessagePosted(
             scope,
             { ticket: posted.ticket, message: posted.message },
@@ -779,9 +820,9 @@ export class TicketService {
       return null;
     const window = (await this.deps.intentRouting?.reopenWindowDays(scope, tx)) ?? 0;
     if (window <= 0) return null;
-    return this.deps.clock.now().getTime() <= ticket.closedAt.getTime() + window * 86_400_000
-      ? 'REOPEN'
-      : 'FOLLOW_UP';
+    if (this.deps.clock.now().getTime() <= ticket.closedAt.getTime() + window * 86_400_000)
+      return 'REOPEN';
+    return isDigitalOrderTicket(ticket) ? null : 'FOLLOW_UP';
   }
 
   async setKeepOpen(

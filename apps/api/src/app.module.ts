@@ -26,6 +26,7 @@ import { CustomServiceController } from './surfaces/web/custom-service.controlle
 import { ReferralsController } from './surfaces/web/referrals.controller.js';
 import { DigitalInventoryController } from './surfaces/web/digital-inventory.controller.js';
 import { MiniAppDigitalOrdersController } from './surfaces/miniapp/digital-orders.controller.js';
+import { MiniAppDigitalSupportController } from './surfaces/miniapp/digital-support.controller.js';
 import { MiniAppDigitalInventoryController } from './surfaces/miniapp/digital-inventory.controller.js';
 import { GiftCardsController } from './surfaces/web/gift-cards.controller.js';
 // Round N, C1.
@@ -278,6 +279,7 @@ export class AppModule implements NestModule {
       MiniAppAccountController as never,
       MiniAppDigitalInventoryController as never,
       MiniAppDigitalOrdersController as never,
+      MiniAppDigitalSupportController as never,
       MiniAppNotificationsController as never,
       MiniAppStaticController as never,
     );

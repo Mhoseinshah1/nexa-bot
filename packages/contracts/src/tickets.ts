@@ -3,6 +3,7 @@ import {
   supportTroubleshootingOperatorViewSchema,
 } from './support-troubleshooting.js';
 import { supportAiHandoffQualitySchema } from './support-ai.js';
+import { digitalSupportOrderFactsSchema } from './digital-order-support.js';
 import { TICKET_REPLY_INTENTS } from './ticket-reply-intent.js';
 import { z } from 'zod';
 import { uuidV7Schema, type Branded } from './ids.js';
@@ -767,6 +768,7 @@ export const ticketEscalationViewSchema = z.object({
 export type TicketEscalationView = z.infer<typeof ticketEscalationViewSchema>;
 
 export const ticketDetailResponseSchema = z.object({
+  digitalOrder: digitalSupportOrderFactsSchema.optional(),
   troubleshooting: supportTroubleshootingOperatorViewSchema.optional(),
   troubleshootingAccount: supportTroubleshootingAccountSchema.optional(),
   ticket: ticketSummarySchema.extend({
