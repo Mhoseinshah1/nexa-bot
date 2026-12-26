@@ -532,7 +532,14 @@ export class DrizzleGatewayProviderRequestRepository implements GatewayProviderR
       refundAmount: facts.refundAmount,
       refundPending: facts.refundPending,
       rejectReasons: [...facts.rejectReasons],
-      observedAt: now,
+      // A repeated inquiry must not move the boundary used to identify supplemental receipts.
+      observedAt:
+        existing?.need === 'LESS' &&
+        facts.need === 'LESS' &&
+        existing.remainingInvoiceId === facts.remainingInvoiceId &&
+        existing.remainingAmount === facts.remainingAmount
+          ? existing.observedAt
+          : now,
     };
     if (existing === undefined) {
       await executor.insert(gatewayInvoiceProviderFacts).values({ tenantId, paymentId, ...values });
@@ -591,6 +598,7 @@ export class DrizzleGatewayProviderRequestRepository implements GatewayProviderR
       remainingCardHolder: row.remainingCardHolder,
       remainingInvoiceId: row.remainingInvoiceId,
       remainingReceiptReceived: row.remainingReceiptReceived,
+      ...(row.need === 'LESS' ? { remainingStageStartedAt: row.observedAt } : {}),
       refundAmount: row.refundAmount,
       refundPending: row.refundPending,
       rejectReasons: Array.isArray(row.rejectReasons)

@@ -182,9 +182,10 @@ class DocumentedTonPays {
     if (init.method === 'POST' && path === `/invoices/${INVOICE}/receipt/`) {
       if (locked) return this.refuse(403, 'verification_required', this.verificationField());
       this.status = 'processing';
-      this.receipts = [
-        { file: 'https://api.tonpays.org/media/r.jpg', created_at: this.at.toISOString() },
-      ];
+      this.receipts.push({
+        file: `https://api.tonpays.org/media/r${this.receipts.length}.jpg`,
+        created_at: this.at.toISOString(),
+      });
       return ok(201);
     }
     if (init.method === 'POST' && path === `/invoices/${INVOICE}/cancel/`) {
@@ -530,6 +531,62 @@ describe('TonPays V2 custom checkout in the bot', () => {
     await pass();
     await later();
     expect((await moneyMoved()).payments).toEqual([{ state: 'CONFIRMED' }]);
+  });
+
+  it('asks for the V2 remainder after the original receipt and binds the next receipt to that ask', async () => {
+    const { paymentId, message } = await choose();
+    const sendPhoto = (id: string) => {
+      telegram.files.set(id, JPEG_BYTES);
+      return handle({
+        message: {
+          message_id: updateSeq + 1,
+          date: 0,
+          chat,
+          from: person,
+          photo: [{ file_id: id, file_unique_id: id, width: 800, height: 1200, file_size: 4_096 }],
+        },
+      });
+    };
+    expect((await tapOn(message, `gr:${paymentId}`)).replyKey).toBe(
+      'bot.payment.gateway_receipt_prompt',
+    );
+    expect((await sendPhoto('original')).replyKey).toBe('bot.payment.gateway_receipt_queued');
+    await pass();
+    expect(provider.receipts).toHaveLength(1);
+    provider.status = 'need_action_less';
+    provider.paid = provider.final - 65_003;
+    const beforeAnnouncement = telegram.sent.length;
+    await later();
+    const announcement = telegram.sent
+      .slice(beforeAnnouncement)
+      .find((body) => typeof body['sentMessageId'] === 'number');
+    expect(announcement).toBeDefined();
+    const step = Number(announcement?.['sentMessageId']);
+    const screen = JSON.stringify(announcement);
+    const current = await tapOn(step, `gc:${paymentId}`);
+    expect(current.replyKey).toBe('bot.payment.gateway_card_underpaid');
+    expect(screen).toContain('65,003');
+    expect(screen).toContain('65003');
+    expect(screen).toContain(CARDS[0]);
+    expect(screen).toContain(`gr:${paymentId}`);
+    expect(screen).toContain(`gc:${paymentId}`);
+    expect(provider.receipts).toHaveLength(1);
+    expect(await moneyMoved()).toEqual(UNPAID);
+
+    await later();
+    expect((await tapOn(step, `gr:${paymentId}`)).replyKey).toBe(
+      'bot.payment.gateway_receipt_prompt',
+    );
+    expect((await sendPhoto('supplemental')).replyKey).toBe('bot.payment.gateway_receipt_queued');
+    expect((await tapOn(step, `gc:${paymentId}`)).replyKey).toBe(
+      'bot.payment.gateway_card_underpaid_receipt_sent',
+    );
+    expect((await tapOn(step, `gr:${paymentId}`)).replyKey).not.toBe(
+      'bot.payment.gateway_receipt_prompt',
+    );
+    await pass();
+    expect(provider.receipts).toHaveLength(2);
+    expect(await moneyMoved()).toEqual(UNPAID);
   });
 
   it('an underpaid rejection fails the payment, credits nothing, and links the refund page', async () => {

@@ -10,6 +10,7 @@ import {
   type PaymentGatewayProvider,
   paymentRouteAmountLimitDetailsSchema,
   paymentTrackingCode,
+  PERSIAN_THOUSANDS,
   plainAmount,
   RIALIT_AMOUNT_OUT_OF_RANGE_STORED,
   RIALIT_DOUBLE_FEE_STORED,
@@ -40,17 +41,22 @@ import {
   tonPaysV2VerifiedOverpayment,
 } from '../../../modules/commerce/payments/application/tonpays-v2-refund.ports.js';
 import {
+  asciiDigits,
   cancelAvailable,
   cardChangeOffered,
   createEndedRateLimited,
   customerMessageKeyOfError,
   isBuyerConflictCode,
+  legacyRemainderInvoiceId,
+  legacyRemainderReceiptSubmitted,
   receiptUploadAvailable,
   refundCardAvailable,
   remainderReceiptAvailable,
 } from '../../../modules/commerce/payments/domain/tonpays-telegram.js';
 import {
   tonPaysV2ReceiptAvailable,
+  tonPaysV2RemainderFacts,
+  tonPaysV2RemainderReceiptSubmitted,
   tonPaysV2Unverified,
 } from '../../../modules/commerce/payments/domain/tonpays-v2.js';
 import { gatewaySettlementDeadline } from '../../../modules/commerce/payments/domain/settlement.js';
@@ -578,7 +584,11 @@ function providerNeedScreen(
   if (isV2) {
     const mode = invoice.tonPaysV2?.paymentMode;
     const customTelegram = mode?.mode === 'custom' && mode.source === 'telegram';
-    if (invoice.botInstanceId === null || !customTelegram) {
+    if (
+      invoice.botInstanceId === null ||
+      !customTelegram ||
+      tonPaysV2Unverified(invoice.tonPaysV2Verification)
+    ) {
       return null;
     }
   }
@@ -606,32 +616,26 @@ function providerNeedScreen(
     const remaining = isV2
       ? (invoice.tonPaysV2RemainingAmount ?? null)
       : (provider?.remainingAmount ?? null);
-    const remainder =
-      remaining === null || (isV2 && remaining <= 0n) ? null : money(remaining, amountUnit);
+    const remainder = remaining === null || remaining <= 0n ? null : money(remaining, amountUnit);
+    const figures = remainder === null ? null : cardInvoiceAmountValues(remainder);
     const shortfall =
-      remainder === null ? {} : { shortfall: remainder, ...cardInvoiceAmountValues(remainder) };
-    // Only a receipt aimed at the REMAINDER invoice says the remainder was paid: the original's
-    // accepted receipt is how the shortfall was found, not an answer to it.
+      remainder === null || figures === null
+        ? {}
+        : {
+            shortfall: remainder,
+            amountRial: asciiDigits(figures.amountRial).replaceAll(PERSIAN_THOUSANDS, ','),
+            ...(figures.amountToman === undefined
+              ? {}
+              : {
+                  amountToman: asciiDigits(figures.amountToman).replaceAll(PERSIAN_THOUSANDS, ','),
+                }),
+          };
     const remainderInvoiceId = isV2
       ? invoice.providerInvoiceId
-      : (provider?.remainingInvoiceId ?? null);
-    const remainderNewest =
-      remainderInvoiceId === null
-        ? null
-        : (submissions
-            .filter(
-              (one) =>
-                one.providerInvoiceId === remainderInvoiceId &&
-                (!isV2 || invoice.lastInquiryAt === null || one.createdAt >= invoice.lastInquiryAt),
-            )
-            .at(-1) ?? null);
-    const sending =
-      (remainderNewest !== null &&
-        (remainderNewest.state === 'QUEUED' ||
-          remainderNewest.state === 'SENDING' ||
-          remainderNewest.state === 'ACCEPTED' ||
-          (remainderNewest.state === 'UNKNOWN' && remainderNewest.inquiryResolvedAt === null))) ||
-      provider?.remainingReceiptReceived === true;
+      : legacyRemainderInvoiceId(invoice, provider);
+    const sending = isV2
+      ? tonPaysV2RemainderReceiptSubmitted(invoice, provider, submissions)
+      : legacyRemainderReceiptSubmitted(invoice, provider, submissions);
     if (sending) {
       return {
         key: 'bot.payment.gateway_card_underpaid_receipt_sent',
@@ -641,8 +645,11 @@ function providerNeedScreen(
         wizard,
       };
     }
-    const remainingCardNumber = provider?.remainingCardNumber ?? (isV2 ? invoice.cardNumber : null);
-    const remainingCardHolder = provider?.remainingCardHolder ?? (isV2 ? invoice.cardName : null);
+    const remainderFacts = isV2 ? tonPaysV2RemainderFacts(invoice, provider) : provider;
+    const remainingCardNumber =
+      remainderFacts?.remainingCardNumber ?? (isV2 ? invoice.cardNumber : null);
+    const remainingCardHolder =
+      remainderFacts?.remainingCardHolder ?? (isV2 ? invoice.cardName : null);
     if (remainder === null || remainingCardNumber === null || remainderInvoiceId === null) {
       // TonPays said "less" without a usable remainder: nothing is invented.
       return {
@@ -664,8 +671,7 @@ function providerNeedScreen(
       key: 'bot.payment.gateway_card_underpaid',
       values: {
         ...base,
-        shortfall: remainder,
-        ...cardInvoiceAmountValues(remainder),
+        ...shortfall,
         cardNumber: remainingCardNumber,
         ...(remainingCardHolder === null ? {} : { cardName: remainingCardHolder }),
       },

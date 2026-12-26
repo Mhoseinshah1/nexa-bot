@@ -12,6 +12,7 @@ import type { CustomerRecord } from '../../apps/api/src/modules/commerce/custome
 import type {
   GatewayInvoiceRecord,
   GatewayProviderRequestRecord,
+  GatewayReceiptSubmissionRecord,
 } from '../../apps/api/src/modules/commerce/payments/application/gateway-invoice-ports';
 import type { GatewayCardFacts } from '../../apps/api/src/modules/commerce/payments/application/gateway-payment.service';
 import type { PaymentRecord } from '../../apps/api/src/modules/commerce/payments/application/ports';
@@ -248,12 +249,69 @@ describe('TonPays V2 Telegram payment presentation', () => {
   it('shows only the authoritative remaining rial amount for a supplemental payment', () => {
     const reply = render({ providerStatus: 'need_action_less', tonPaysV2RemainingAmount: 65_003n });
     expect(reply.key).toBe('bot.payment.gateway_card_underpaid');
-    expect(reply.values).toMatchObject({ amountRial: '۶۵٬۰۰۳', shortfall: money(65_003n, 'IRR') });
+    expect(reply.values).toMatchObject({ amountRial: '65,003', shortfall: money(65_003n, 'IRR') });
     expect(reply.buttons).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ copyText: '65003' }),
         expect.objectContaining({ data: `gr:${PAYMENT_ID}` }),
       ]),
+    );
+  });
+
+  it('binds supplemental receipts to the current shortfall on the reused V2 invoice', () => {
+    const stage = new Date(AT.getTime() - 3_000);
+    const underpayment = {
+      providerStatus: 'need_action_less',
+      tonPaysV2RemainingAmount: 65_003n,
+      lastInquiryAt: stage,
+    };
+    const submission = {
+      providerInvoiceId: 'TP-SYNTHETIC',
+      createdAt: stage,
+      state: 'ACCEPTED',
+      receiptReceived: true,
+      inquiryResolvedAt: null,
+    } as GatewayReceiptSubmissionRecord;
+    const facts = {
+      ...CARD_FACTS,
+      providerFacts: {
+        ...OVERPAYMENT_FACTS.providerFacts!,
+        need: 'LESS' as const,
+        remainingAmount: 65_003n,
+        remainingInvoiceId: 'TP-SYNTHETIC',
+        remainingStageStartedAt: stage,
+        remainingReceiptReceived: null,
+        refundAmount: null,
+        refundPending: null,
+      },
+      submissions: [submission],
+    };
+    const actionable = render(underpayment, {}, facts);
+    expect(actionable.key).toBe('bot.payment.gateway_card_underpaid');
+    expect(actionable.values).toMatchObject({ cardNumber: EXAMPLE_CARD });
+    expect(actionable.buttons).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ copyText: '65003' }),
+        expect.objectContaining({ copyText: EXAMPLE_CARD }),
+        expect.objectContaining({ data: `gr:${PAYMENT_ID}` }),
+        expect.objectContaining({ data: `gc:${PAYMENT_ID}` }),
+      ]),
+    );
+
+    const supplemental = { ...submission, createdAt: new Date(AT.getTime() - 2_000) };
+    const laterInquiry = { ...underpayment, lastInquiryAt: new Date(AT.getTime() - 1_000) };
+    const submitted = render(
+      laterInquiry,
+      {},
+      { ...facts, submissions: [submission, supplemental] },
+    );
+    expect(submitted.key).toBe('bot.payment.gateway_card_underpaid_receipt_sent');
+    expect(submitted.buttons).not.toContainEqual(
+      expect.objectContaining({ data: `gr:${PAYMENT_ID}` }),
+    );
+    const resolved = { ...supplemental, state: 'UNKNOWN' as const, inquiryResolvedAt: AT };
+    expect(render(laterInquiry, {}, { ...facts, submissions: [submission, resolved] }).key).toBe(
+      'bot.payment.gateway_card_underpaid',
     );
   });
 

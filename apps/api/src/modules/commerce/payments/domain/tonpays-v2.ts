@@ -7,7 +7,16 @@ import {
   type TonPaysV2VerificationStatus,
 } from '@nexa/contracts';
 import { rialOfToman } from './tetrapay.js';
-import { asciiDigits, type RefundCardInput } from './tonpays-telegram.js';
+import type {
+  GatewayInvoiceRecord,
+  GatewayProviderFacts,
+  GatewayReceiptSubmissionRecord,
+} from '../application/gateway-invoice-ports.js';
+import {
+  asciiDigits,
+  receiptSubmissionRecorded,
+  type RefundCardInput,
+} from './tonpays-telegram.js';
 
 export const TONPAYS_V2_MINIMUM_RIAL = 100_000n;
 export const TONPAYS_V2_MAXIMUM_RIAL = 100_000_000n;
@@ -164,6 +173,44 @@ export function tonPaysV2InvoiceVerdict(
     case 'processing':
       return 'OPEN';
   }
+}
+
+/** V2 keeps the original invoice ID when it asks for more money. Match the current ask. */
+export function tonPaysV2RemainderFacts(
+  invoice: Pick<
+    GatewayInvoiceRecord,
+    'providerStatus' | 'providerInvoiceId' | 'tonPaysV2RemainingAmount'
+  >,
+  facts: GatewayProviderFacts | null,
+): GatewayProviderFacts | null {
+  return invoice.providerStatus === 'need_action_less' &&
+    invoice.providerInvoiceId !== null &&
+    facts?.need === 'LESS' &&
+    facts.remainingInvoiceId === invoice.providerInvoiceId &&
+    facts.remainingAmount === invoice.tonPaysV2RemainingAmount
+    ? facts
+    : null;
+}
+
+export function tonPaysV2RemainderReceiptSubmitted(
+  invoice: Pick<
+    GatewayInvoiceRecord,
+    'providerStatus' | 'providerInvoiceId' | 'tonPaysV2RemainingAmount'
+  >,
+  facts: GatewayProviderFacts | null,
+  submissions: readonly GatewayReceiptSubmissionRecord[],
+): boolean {
+  const stage = tonPaysV2RemainderFacts(invoice, facts)?.remainingStageStartedAt;
+  // A receipt with the same timestamp as the provider observation cannot prove it followed it.
+  return (
+    stage !== undefined &&
+    submissions.some(
+      (one) =>
+        one.providerInvoiceId === invoice.providerInvoiceId &&
+        one.createdAt > stage &&
+        receiptSubmissionRecorded(one),
+    )
+  );
 }
 
 export function tonPaysV2ReceiptAvailable(

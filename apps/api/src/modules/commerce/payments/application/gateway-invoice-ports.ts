@@ -364,6 +364,8 @@ export interface GatewayProviderFacts {
   /** Path-safe (`isSafeInvoiceId`), or null. The invoice a remainder's receipt is sent to. */
   readonly remainingInvoiceId: string | null;
   readonly remainingReceiptReceived: boolean | null;
+  /** First persisted observation of this remainder identity and amount. */
+  readonly remainingStageStartedAt?: Date;
   readonly refundAmount: bigint | null;
   readonly refundPending: boolean | null;
   /** Sanitised (`parseRejectReasons`); empty when the provider named none. */

@@ -63,6 +63,7 @@ import {
 import {
   buyerConflictRetryAllowed,
   isBuyerConflictCode,
+  legacyRemainderInvoiceId,
   receiptAcknowledged,
   receiptFileName,
   reviewInquiryNextAt,
@@ -91,7 +92,6 @@ import type {
 import {
   gatewayInvoiceHasCardTransfer,
   GATEWAY_HELD_RETRY_MIN_MS,
-  tonPaysV2HasPaymentNeed,
   tonPaysV2WriteContext,
 } from './gateway-invoice-ports.js';
 import type {
@@ -2846,7 +2846,11 @@ export class GatewayPaymentService {
        * reach the verdict above. The reasons are written to the payment's audit once, when
        * they first appear or change, not once per inquiry.
        */
-      if (this.deps.providerRequests !== undefined && outcome.facts !== undefined) {
+      if (
+        this.deps.providerRequests !== undefined &&
+        outcome.facts !== undefined &&
+        (tonPaysV2 === undefined || verdict !== 'MISMATCH')
+      ) {
         const recorded = await this.deps.providerRequests.recordFacts(
           scope,
           invoice.paymentId,
@@ -4134,18 +4138,12 @@ export class GatewayPaymentService {
     target: string,
     tx?: TransactionScope,
   ): Promise<boolean> {
-    if (invoice.providerInvoiceId === target) return true;
-    if (invoice.tonPaysV2 !== undefined) return false;
-    const requests = this.deps.providerRequests;
-    if (
-      requests === undefined ||
-      (invoice.providerStatus !== TONPAYS_TELEGRAM_STATUS_LESS &&
-        !tonPaysV2HasPaymentNeed(invoice, 'less'))
-    ) {
-      return false;
+    if (invoice.providerStatus !== TONPAYS_TELEGRAM_STATUS_LESS) {
+      return invoice.providerInvoiceId === target;
     }
-    const facts = await requests.factsFor(scope, invoice.paymentId, tx);
-    return facts?.need === 'LESS' && facts.remainingInvoiceId === target;
+    const facts =
+      (await this.deps.providerRequests?.factsFor(scope, invoice.paymentId, tx)) ?? null;
+    return legacyRemainderInvoiceId(invoice, facts) === target;
   }
 
   /** A card change whose answer was lost: the card is hidden and the operator told. */

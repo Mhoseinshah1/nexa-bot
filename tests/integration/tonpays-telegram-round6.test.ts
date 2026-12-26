@@ -359,8 +359,15 @@ describe('TonPays Telegram Round 6: remainder, refund, cancel', () => {
   // ------------------------------------------------------------------------------------
 
   it('underpay: the remainder, its card and exact amount (tap to copy) and a remainder-receipt button replace the plain open invoice; nothing settles', async () => {
-    const { paymentId } = await cardOnScreen();
-    firstInvoice().status = 'processing';
+    const { paymentId, message } = await cardOnScreen();
+    expect((await tapOn(message, `gr:${paymentId}`)).replyKey).toBe(
+      'bot.payment.gateway_receipt_prompt',
+    );
+    expect((await sendPhoto('original-underpaid')).replyKey).toBe(
+      'bot.payment.gateway_receipt_queued',
+    );
+    await lane.runOnce(tenantA);
+    expect(fake.receipts).toHaveLength(1);
     fake.underpay(firstInvoice().invoiceId, 12_000);
     await inquireNow();
     const step = nextStepMessage();
@@ -370,8 +377,8 @@ describe('TonPays Telegram Round 6: remainder, refund, cancel', () => {
     expect(text).toContain('6219861012345678');
     expect(text).toContain('Shop Card');
     // v0.8.2 hotfix: TonPays' 12,000 Toman is shown as 120,000 RIAL, Toman only in brackets.
-    expect(text).toContain('مبلغ مابقی قابل واریز: ۱۲۰٬۰۰۰ ریال\n(معادل ۱۲٬۰۰۰ تومان)');
-    expect(text).not.toContain('12,000');
+    expect(text).toContain('مبلغ مابقی قابل واریز: 120,000 ریال\n(معادل 12,000 تومان)');
+    expect(text.split('12,000').length - 1).toBe(1);
     const markup = markupOf(screen);
     expect(markup).toContain('"copy_text":{"text":"6219861012345678"}'); // the card
     expect(markup).toContain('"copy_text":{"text":"120000"}'); // the remainder, in rial digits
@@ -401,7 +408,7 @@ describe('TonPays Telegram Round 6: remainder, refund, cancel', () => {
     const text = withoutRtlMarks(String(lastOn(step)?.['text']));
     expect(text).toContain('رسید مابقی');
     expect(text).toContain('در انتظار پاسخ');
-    expect(text).toContain('مبلغ مابقی: ۱۲۰٬۰۰۰ ریال\n(معادل ۱۲٬۰۰۰ تومان)');
+    expect(text).toContain('مبلغ مابقی: 120,000 ریال\n(معادل 12,000 تومان)');
     expect(firstInvoice().status).toBe('action_required_less');
     expect((await paymentOf(paymentId)).state).toBe('PENDING');
 
@@ -1025,7 +1032,7 @@ describe('TonPays Telegram Round 6: remainder, refund, cancel', () => {
     const text = withoutRtlMarks(String(sent[0]!['text']));
     expect(text).toContain('کمتر از مبلغ فاکتور بود');
     expect(text).toContain('6219861012345678');
-    expect(text).toContain('۱۲۰٬۰۰۰ ریال');
+    expect(text).toContain('120,000 ریال');
     expect(markupOf(sent[0])).toContain(`gr:${paymentId}`);
     // The provider says the same again (a second inquiry, a second replica): never asked twice.
     await inquireNow();
@@ -1090,7 +1097,7 @@ describe('TonPays Telegram Round 6: remainder, refund, cancel', () => {
     firstInvoice().remainingAmount = 3_000;
     await inquireNow();
     expect(newMessages().length).toBe(first + 1);
-    expect(String(newMessages().at(-1)!['text'])).toContain('۳۰٬۰۰۰ ریال'); // 3,000 Toman
+    expect(String(newMessages().at(-1)!['text'])).toContain('30,000 ریال'); // 3,000 Toman
     expect((await attention(paymentId)).map((one) => one.payload.reason)).toEqual([
       'UNDERPAID',
       'UNDERPAID',
