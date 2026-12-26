@@ -470,6 +470,8 @@ import { DigitalAdminOrdersService } from './modules/commerce/digital-orders/app
 import { DrizzleDigitalAdminOrdersRepository } from './modules/commerce/digital-orders/infrastructure/drizzle-digital-admin-orders.repository.js';
 import { DigitalInventoryService } from './modules/commerce/digital-inventory/application/digital-inventory.service.js';
 import { DrizzleDigitalInventory } from './modules/commerce/digital-inventory/infrastructure/drizzle-digital-inventory.js';
+import { DigitalWarrantySubmitService } from './modules/commerce/digital-warranty/application/digital-warranty-submit.service.js';
+import { DrizzleDigitalWarrantySubmissionRepository } from './modules/commerce/digital-warranty/infrastructure/drizzle-digital-warranty-submission.repository.js';
 import { GiftCardAdminService } from './modules/commerce/gift-cards/application/gift-card-admin.service.js';
 import { GiftCardRedemptionService } from './modules/commerce/gift-cards/application/gift-card-redemption.service.js';
 import {
@@ -1768,6 +1770,7 @@ export interface Container {
   readonly giftCards: GiftCardAdminService;
   readonly digitalInventory: DigitalInventoryService;
   readonly digitalAdminOrders: DigitalAdminOrdersService;
+  readonly digitalWarrantySubmit: DigitalWarrantySubmitService;
   readonly giftCardRedemption: GiftCardRedemptionService;
   readonly giftCardSweepLoop: GiftCardSweepLoop;
   readonly tenantMedia: TenantMediaService;
@@ -5045,6 +5048,19 @@ export function createContainer(
       get: (key) => redis.client.get(key),
     },
     cipher,
+    guard,
+    audit,
+    opsLog,
+    sessions,
+    scopeActivity: tenants,
+    uow,
+    idempotency,
+    outbox,
+    clock,
+    ids,
+  });
+  const digitalWarrantySubmit = new DigitalWarrantySubmitService({
+    repository: new DrizzleDigitalWarrantySubmissionRepository(),
     guard,
     audit,
     opsLog,
@@ -11856,6 +11872,7 @@ export function createContainer(
     giftCards: giftCardAdminService,
     digitalInventory,
     digitalAdminOrders,
+    digitalWarrantySubmit,
     giftCardRedemption: giftCardRedemptionService,
     giftCardSweepLoop,
     tenantMedia: tenantMediaService,

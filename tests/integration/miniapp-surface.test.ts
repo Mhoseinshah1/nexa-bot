@@ -1812,6 +1812,25 @@ describe('the mini-app surface', () => {
   // =====================================================================================
 
   describe('ownership', () => {
+    it('requires authentication and an idempotency key before a warranty claim', async () => {
+      const lineId = '01900000-0000-7000-8000-00000000ffff';
+      const path = MINIAPP_ROUTES.digitalWarrantySubmit;
+      const url = `${MINIAPP_API_PREFIX}${miniAppPath(path, { lineId })}`;
+      const anonymous = await inject({ method: 'POST', url });
+      expect(anonymous.statusCode).toBe(401);
+      const token = await sessionFor(700407);
+      const noKey = await inject({
+        method: 'POST',
+        url,
+        headers: { authorization: `Bearer ${token}` },
+      });
+      expect(noKey.statusCode).toBe(400);
+      expect(noKey.body).toContain('miniapp.request_invalid');
+      const absent = await call(token, 'POST', path, { lineId });
+      expect(absent.statusCode, absent.body).toBe(404);
+      expect(absent.headers['cache-control']).toBe('no-store');
+    });
+
     it("answers another customer's order, service and ticket as not found", async () => {
       const panelId = await marzbanPanel();
       const productId = await product(panelId);
