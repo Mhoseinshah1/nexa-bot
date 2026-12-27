@@ -9,6 +9,8 @@ import {
   MINIAPP_APPEARANCE_ROUTES,
   MINIAPP_PATH,
   SESSION_COOKIE_NAME,
+  VIRTUAL_SERVICES_FLAG,
+  type ActorContext,
   type MiniAppAppearance,
 } from '@nexa/contracts';
 import type { ApiApp } from '../../apps/api/src/bootstrap';
@@ -39,6 +41,7 @@ const image = (data: Buffer) => ({ mimeType: 'image/png', contentBase64: data.to
 describe('Mini App appearance over HTTP', () => {
   let api: ApiApp;
   let ownerCookie: string;
+  let ownerActor: ActorContext;
   let observerCookie: string;
   let sequence = 0;
   const key = () => `miniapp-design-save-${++sequence}`;
@@ -79,13 +82,14 @@ describe('Mini App appearance over HTTP', () => {
       username: 'owner-mini-design',
       roleKeys: ['owner'],
     });
+    ownerActor = adminActorFor(owner);
     const observer = await createAdmin(api.container, tenantA, {
       username: 'observer-mini-design',
       roleKeys: ['observer'],
     });
     const flag = await api.container.featureFlagResolver.resolve(tenantA, 'mini_app');
     if (!flag.enabled) {
-      await api.container.featureFlags.set(tenantA, adminActorFor(owner), {
+      await api.container.featureFlags.set(tenantA, ownerActor, {
         key: 'mini_app',
         enabled: true,
         expectedVersion: flag.version,
@@ -191,6 +195,34 @@ describe('Mini App appearance over HTTP', () => {
     expect(audit.rows).toHaveLength(2);
     expect(JSON.stringify(audit.rows)).not.toContain(banner.toString('base64'));
     expect(JSON.stringify(audit.rows)).not.toContain('contentBase64');
+  });
+
+  it('serves digital artwork in the web shop when the Telegram Mini App is disabled', async () => {
+    const digital = png(80);
+    const vpn = png(90);
+    expect(
+      (await save(draft({ images: { digital: image(digital), vpn: image(vpn) } }))).statusCode,
+    ).toBe(201);
+    async function setFlag(flag: 'mini_app' | typeof VIRTUAL_SERVICES_FLAG.key, enabled: boolean) {
+      const current = await api.container.featureFlagResolver.resolve(tenantA, flag);
+      if (current.enabled !== enabled) {
+        await api.container.featureFlags.set(tenantA, ownerActor, {
+          key: flag,
+          enabled,
+          expectedVersion: current.version,
+          idempotencyKey: key(),
+          reason: 'exercise web-only artwork',
+        });
+      }
+    }
+    await setFlag(VIRTUAL_SERVICES_FLAG.key, true);
+    await setFlag('mini_app', false);
+    const response = await get(assetPath(SEED_IDS.botA1, 'digital', digest(digital)));
+    expect(response.statusCode).toBe(200);
+    expect(response.rawPayload).toEqual(digital);
+    expect((await get(assetPath(SEED_IDS.botA1, 'vpn', digest(vpn)))).statusCode).toBe(404);
+    await setFlag(VIRTUAL_SERVICES_FLAG.key, false);
+    expect((await get(assetPath(SEED_IDS.botA1, 'digital', digest(digital)))).statusCode).toBe(404);
   });
 
   it('keeps tenant and bot appearance separate and refuses a write without permission', async () => {

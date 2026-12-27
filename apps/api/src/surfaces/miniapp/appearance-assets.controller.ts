@@ -5,6 +5,7 @@ import {
   MINIAPP_APPEARANCE_IMAGE_TYPES,
   MINIAPP_ERROR_CODES,
   MINIAPP_PATH,
+  VIRTUAL_SERVICES_FLAG,
   errors,
   miniAppImageDigestSchema,
   miniAppImageSlotSchema,
@@ -23,11 +24,16 @@ export class MiniAppAppearanceAssetsController {
     @Param('digest') digest: string,
     @Res() reply: FastifyReply,
   ): Promise<void> {
-    const { bot, scope } = await this.container.miniApp.sessions.liveBot(id);
+    const imageSlot = miniAppImageSlotSchema.parse(slot);
+    const { bot, scope } = await this.container.miniApp.sessions.liveBot(
+      id,
+      'mini_app',
+      imageSlot === 'digital' ? VIRTUAL_SERVICES_FLAG.key : undefined,
+    );
     const image = await this.container.miniAppAppearance.publishedImage(
       scope,
       bot.id,
-      miniAppImageSlotSchema.parse(slot),
+      imageSlot,
       miniAppImageDigestSchema.parse(digest),
     );
     if (image === null || !MINIAPP_APPEARANCE_IMAGE_TYPES.includes(image.mimeType)) {
