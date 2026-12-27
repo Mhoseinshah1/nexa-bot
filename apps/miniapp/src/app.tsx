@@ -270,7 +270,7 @@ export function App() {
               </Button>
             </div>
           )}
-          {tab !== null && <NotificationBell />}
+          {tab !== null && route.name !== 'home' && <NotificationBell />}
           {route.name === 'home' && <Home />}
           {route.name === 'store' && <Store />}
           {route.name === 'services' && <Services />}

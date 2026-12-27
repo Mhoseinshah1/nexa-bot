@@ -13,10 +13,12 @@ export function ServiceCard({
   service,
   onOpen,
   now,
+  tank = false,
 }: {
   service: MiniAppServiceSummary;
   onOpen?: () => void;
   now: Date;
+  tank?: boolean;
 }) {
   const share = usedShare(service.trafficUsedBytes, service.trafficLimitBytes);
   const days = service.expiresAt === null ? null : daysUntil(service.expiresAt, now);
@@ -34,6 +36,9 @@ export function ServiceCard({
         : service.state === 'SUSPENDED'
           ? 'off'
           : 'muted';
+  const allowance = BigInt(service.trafficLimitBytes);
+  const used = BigInt(service.trafficUsedBytes);
+  const remaining = allowance > 0n ? (used < allowance ? allowance - used : 0n) : null;
   const body = (
     <>
       <div className="card-head">
@@ -51,7 +56,32 @@ export function ServiceCard({
           <bdi dir="auto">{service.customerNote}</bdi>
         </p>
       )}
-      <UsageBar share={share} />
+      {tank && remaining !== null && (
+        <strong className="home-tank-left">
+          {t('miniapp.service_left', { left: traffic(remaining) })}
+        </strong>
+      )}
+      {tank && share !== null ? (
+        <svg
+          className="home-tank-gauge"
+          viewBox="0 0 120 8"
+          preserveAspectRatio="none"
+          aria-hidden="true"
+        >
+          {Array.from({ length: 20 }, (_, index) => (
+            <rect
+              key={index}
+              x={index * 6}
+              width="4.25"
+              height="8"
+              rx="1"
+              className={index >= Math.ceil(share * 20) ? 'home-tank-fill' : undefined}
+            />
+          ))}
+        </svg>
+      ) : (
+        <UsageBar share={share} />
+      )}
       <div className="service-figures">
         <span>
           {t('miniapp.service_used_of', {
@@ -79,7 +109,14 @@ export function ServiceCard({
       )}
     </>
   );
-  const klass = inactive ? 'glass service service-muted' : 'glass service';
+  const klass = [
+    'glass service',
+    inactive && 'service-muted',
+    tank && 'home-tank',
+    tank && ending && 'home-tank-ending',
+  ]
+    .filter(Boolean)
+    .join(' ');
   return onOpen === undefined ? (
     <section className={klass}>{body}</section>
   ) : (
