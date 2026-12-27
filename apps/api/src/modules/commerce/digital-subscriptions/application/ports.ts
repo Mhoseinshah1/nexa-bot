@@ -38,7 +38,7 @@ export interface DigitalSubscriptionRepository {
   open(scope: TenantContext, orderId: string, now: Date, tx: TransactionScope): Promise<boolean>;
   page(
     scope: TenantContext,
-    query: DigitalSubscriptionListQuery,
+    query: DigitalSubscriptionListQuery & { readonly searchCustomer: boolean },
     now: Date,
     tx: TransactionScope,
   ): Promise<{

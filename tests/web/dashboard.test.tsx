@@ -11,6 +11,8 @@ import {
   reportFailuresResponseSchema,
   reportProductsResponseSchema,
   reportSummaryResponseSchema,
+  CUSTOMER_PURCHASE_ROUTES,
+  customerPurchasesReportSchema,
   type PermissionKey,
 } from '@nexa/contracts';
 import { DashboardPage, healthSlices, providerSlices } from '../../apps/web/src/pages/dashboard';
@@ -165,6 +167,39 @@ const REPORT_SUMMARY = reportSummaryResponseSchema.parse({
   activeCustomers: 318,
 });
 
+const EMPTY_BUSINESS_SUMMARY = dashboardSummaryResponseSchema.parse({
+  ...SUMMARY,
+  selected: {
+    ...SUMMARY.selected,
+    revenue: [],
+    sales: count(0, 0),
+    renewals: count(0, 0),
+    newCustomers: count(0, 0),
+    failedPayments: count(0, 0),
+    revenueSeries: { current: [bucket(0, '0')], previous: [bucket(0, '0')] },
+    paymentMethods: [],
+  },
+});
+
+const DIGITAL_PURCHASE_REPORT = customerPurchasesReportSchema.parse({
+  period: REPORT_PERIOD,
+  granularity: 'DAY',
+  currency: 'IRT',
+  currencies: ['IRT'],
+  buyers: { total: 1, vpnOnly: 0, digitalOnly: 1, both: 0 },
+  orders: 1,
+  netMinor: '250000',
+  averageMinor: '250000',
+  digitalSales: {
+    buyers: 1,
+    totals: [
+      { currency: 'IRT', orders: 1, paidMinor: '250000', refundedMinor: '0', netMinor: '250000' },
+    ],
+  },
+  buckets: [{ index: 0, label: '1405/06/13', net: { VPN: '0', DIGITAL: '250000' } }],
+  top: [],
+});
+
 const PRODUCTS = reportProductsResponseSchema.parse({
   period: REPORT_PERIOD,
   by: 'REVENUE',
@@ -245,6 +280,18 @@ afterEach(() => {
 });
 
 describe('the owner dashboard', () => {
+  it('keeps digital sales visible when the legacy VPN summary is empty', async () => {
+    stubApi([
+      ...OWNER_ROUTES.filter((route) => route.url !== '/dashboard/summary'),
+      { url: '/dashboard/summary', body: EMPTY_BUSINESS_SUMMARY },
+      { url: CUSTOMER_PURCHASE_ROUTES.report, body: DIGITAL_PURCHASE_REPORT },
+    ]);
+    ownerPage();
+    expect(await screen.findByText(t('web.digital_sales_metrics'))).toBeInTheDocument();
+    await waitFor(() => expect(document.body.textContent).toContain('250,000'));
+    expect(document.querySelector('.dash-empty-period')).toBeNull();
+  });
+
   it('draws the figures exactly, never abbreviated', async () => {
     stubApi(OWNER_ROUTES);
     const { container } = ownerPage();

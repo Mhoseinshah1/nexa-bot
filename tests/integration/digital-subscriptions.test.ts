@@ -60,6 +60,19 @@ describe('digital subscriptions and warranty', () => {
         starts_at = now() - interval '40 days', period_set_at = now() - interval '40 days',
         ends_at = now() + make_interval(secs => ${days * 86_400 - 60}) WHERE order_id = ${orderId}`);
 
+  it('exports only matching subscriptions in the tenant', async () => {
+    const one = await bought(await world.variant('اشتراک صادرات', { days: 30 }));
+    const other = await bought(
+      await world.variant('اشتراک دیگر', { days: 30, start: 'ACTIVATION' }),
+    );
+    const exported = await subscriptions().exportRows(tenantA, world.owner, { state: 'ACTIVE' });
+    expect(exported.map((item) => item.orderId)).toContain(one.orderId);
+    expect(exported.map((item) => item.orderId)).not.toContain(other.orderId);
+    await expect(
+      subscriptions().exportRows(tenantA, world.owner, { cursor: 'bad' }),
+    ).rejects.toThrow();
+  });
+
   it('starts a period at the completed delivery and never at the payment', async () => {
     const instant = await bought(await world.variant('فوری', { days: 30 }));
     const opened = await row(instant.orderId);
@@ -281,6 +294,12 @@ describe('digital subscriptions and warranty', () => {
       (tenant_id, admin_id, permission_key, effect, reason)
       VALUES (${tenantA.tenantId}, ${reader.id}, 'digital.orders.view', 'GRANT', 't')`);
     expect((await list({}, reader)).items.every((item) => item.customer === null)).toBe(true);
+    expect((await list({ search: '8101' }, reader)).items).toEqual([]);
+    expect((await list({ search: code }, reader)).items).toHaveLength(1);
+    expect(await subscriptions().exportRows(tenantA, reader, { search: '8101' })).toEqual([]);
+    expect(await subscriptions().exportRows(tenantA, reader, { search: code })).toMatchObject([
+      { orderCode: code, customer: null },
+    ]);
     await expect(
       subscriptions().setReminders(tenantA, reader, {
         orderId: one.orderId,

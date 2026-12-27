@@ -131,7 +131,7 @@ export const NAV: readonly NavEntry[] = [
     path: '/orders',
     label: 'web.nav_orders',
     icon: 'orders',
-    permission: 'orders.view',
+    permission: ['orders.view', 'digital.orders.view'],
     group: 'web.navgroup_customers',
   },
   {

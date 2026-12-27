@@ -191,7 +191,7 @@ const BEFORE: readonly [
     ['settings.view', 'opslog.view', 'settings.edit'],
     false,
   ],
-  ['orders', '/orders', 'web.nav_orders', 'orders', 'orders.view', false],
+  ['orders', '/orders', 'web.nav_orders', 'orders', ['orders.view', 'digital.orders.view'], false],
   ['panel-health', '/panel-health', 'web.nav_panel_health', 'activity', 'panels.view', false],
   ['panels', '/panels', 'web.nav_panels', 'panels', ['panels.view', 'panels.edit'], false],
   [
@@ -473,6 +473,14 @@ describe('the navigation’s information architecture', () => {
       ]);
     expect(now).toEqual(BEFORE);
     for (const entry of NAV) expect(ROUTE_PATTERNS, entry.path).toContain(entry.path);
+  });
+
+  it('shows orders navigation for either independent order permission', () => {
+    const entry = NAV.find((one) => one.id === 'orders');
+    expect(entry).toBeDefined();
+    expect(navPermitted(entry!, ['orders.view'])).toBe(true);
+    expect(navPermitted(entry!, ['digital.orders.view'])).toBe(true);
+    expect(navPermitted(entry!, [])).toBe(false);
   });
 
   it('draws the eleven groups in the owner’s order, each holding the owner’s entries in order', () => {

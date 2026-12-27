@@ -689,6 +689,7 @@ export interface ProfitReader {
 
 /** What customers bought in a period, in one currency (`customer-purchases.ts`). */
 export interface CustomerPurchaseFacts {
+  readonly digitalSales: NonNullable<CustomerPurchasesReport['digitalSales']>;
   readonly currencies: readonly CurrencyCode[];
   readonly buyers: {
     readonly vpnOnly: number;

@@ -307,6 +307,7 @@ export const TENANT_TABLES: readonly string[] = [
   // digital-payments.ts
   'payment_gateway_domain_settings',
   'refund_provider_attempts',
+  'digital_stars_wallet_consents',
   // digital-products.ts
   'dp_categories',
   'dp_products',

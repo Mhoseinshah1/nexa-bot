@@ -1,4 +1,5 @@
 import { DashRail } from '../workspace';
+import { DigitalSalesCard, useDigitalSalesMetrics } from './digital-sales-metrics';
 import { useLayoutEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -136,6 +137,7 @@ export function DashboardPage({
   const selection = dashboardSelection(route);
   const compare = compareFromRoute(route);
   const complete = rangeIsComplete(selection);
+  const digitalSales = useDigitalSalesMetrics(selection, superAdmin);
 
   const readiness = useQuery({
     queryKey: ['readiness'],
@@ -195,7 +197,11 @@ export function DashboardPage({
   };
 
   const periodEmpty =
-    superAdmin && complete && shownSummary !== undefined && periodHasNothing(shownSummary);
+    superAdmin &&
+    complete &&
+    shownSummary !== undefined &&
+    periodHasNothing(shownSummary) &&
+    digitalSales.data?.digitalSales?.totals.length === 0;
 
   // The shell keeps one scroller for every page, so a page left half-way down used to open
   // the dashboard at that offset: its title and the header's controls sat above the fold,
@@ -305,6 +311,8 @@ export function DashboardPage({
               <SalesByKindChart data={shownSummary} />
             </div>
           )}
+
+          {superAdmin && complete && <DigitalSalesCard query={digitalSales} />}
 
           {superAdmin && complete && (
             <div className="dash-row">

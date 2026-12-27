@@ -76,6 +76,13 @@ returned by Telegram; any other goes to «پرداخت‌های دیجیتال»
 No provider but Telegram offers a refund call this shop makes. NEXA says so on the order and never
 reports a refund it did not see.
 
+For a settled digital order, a definitively failed Stars refund can be compensated by an operator
+with `digital.refunds.manage` after the customer accepts the wallet credit in the original bot.
+The credit uses the original NEXA payment principal and currency and requires an exact match to
+the customer's wallet currency. It records consent, the failed provider refund, the completed wallet
+refund and the associated ledger entry. A missing or incomplete Telegram history, an interrupted
+request or an unresolved attempt leaves the refund on the provider lane. See [M-2](project-status.md#m-2--telegram-stars-refunds-logical-pr-8).
+
 ## Timed products and reminders
 
 A variant with a duration gives each completed order one period (`dp_subscriptions`).

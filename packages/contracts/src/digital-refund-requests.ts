@@ -13,6 +13,7 @@ export const DIGITAL_REFUND_REQUEST_ROUTES = {
   /** What is owed on one order, and how it can be given back. */
   order: '/virtual-services/orders/:id/refund',
   record: '/virtual-services/refunds/record',
+  compensateStars: '/virtual-services/refunds/stars-wallet-compensation',
 } as const;
 
 const key = z.string().min(8).max(128);
@@ -68,6 +69,12 @@ export const digitalRefundRecordedSchema = z.strictObject({
  */
 export const digitalOrderRefundSchema = z.strictObject({
   orderId: z.uuid(),
+  starsWalletCompensation: z
+    .strictObject({
+      providerRefundId: z.uuid(),
+      consentedAt: z.iso.datetime().nullable(),
+    })
+    .optional(),
   fulfillment: z.enum(DIGITAL_FULFILLMENT_STATES).nullable(),
   method: z.enum(DIGITAL_PAYMENT_METHODS).nullable(),
   channel: z.enum(REFUND_CHANNELS).nullable(),
@@ -89,6 +96,13 @@ export type DigitalOrderRefund = z.infer<typeof digitalOrderRefundSchema>;
 export const digitalRefundRecordSchema = z.strictObject({
   orderId: z.uuid(),
   externalReference: z.string().trim().min(1).max(140).optional(),
+  note: words,
+  idempotencyKey: key,
+});
+
+export const digitalStarsWalletCompensationSchema = z.strictObject({
+  orderId: z.uuid(),
+  providerRefundId: z.uuid(),
   note: words,
   idempotencyKey: key,
 });

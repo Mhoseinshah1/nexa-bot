@@ -89,10 +89,18 @@ export class DrizzleDigitalRefundDeskRepository implements DigitalRefundDeskRepo
               and(
                 eq(refunds.tenantId, tenantId),
                 eq(refunds.paymentId, payment.id),
-                inArray(refunds.state, ['REQUESTED', 'AWAITING_EXTERNAL', 'COMPLETED']),
+                inArray(refunds.state, [
+                  'REQUESTED',
+                  'AWAITING_EXTERNAL',
+                  'COMPLETED',
+                  ...(payment.provider === 'TELEGRAM_STARS' ? ['FAILED'] : []),
+                ]),
               ),
             )
-            .orderBy(desc(refunds.createdAt))
+            .orderBy(
+              sql`CASE WHEN ${refunds.state} = 'FAILED' THEN 1 ELSE 0 END`,
+              desc(refunds.createdAt),
+            )
             .limit(1);
     const [step] = await tx
       .select({ state: dpManualSteps.state })

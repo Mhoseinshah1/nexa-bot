@@ -8,6 +8,7 @@ import { alias } from 'drizzle-orm/pg-core';
 import {
   botInstances,
   customers,
+  digitalStarsWalletConsents,
   dpOrderFulfillments,
   dpOrderLines,
   gatewayInvoices,
@@ -26,6 +27,7 @@ import type {
   DigitalRefundCharge,
   DigitalRefundPositiveEvidence,
 } from '../application/digital-refund-attempt.js';
+import type { DigitalStarsWalletTarget } from '../application/digital-refund-desk.service.js';
 import { STARS_REFUNDED_STATUS } from '../domain/telegram-stars.js';
 
 export class DrizzleDigitalRefundAttemptStore implements DigitalRefundAttemptStore {
@@ -125,6 +127,122 @@ export class DrizzleDigitalRefundAttemptStore implements DigitalRefundAttemptSto
       updatedAt: at,
     });
     return { refundId: ids.refundId, created: true };
+  }
+
+  async walletTarget(
+    scope: TenantContext,
+    orderId: string,
+    context: TransactionScope,
+  ): Promise<DigitalStarsWalletTarget | null> {
+    const { tx } = context;
+    const tenantId = requireTenantId(scope);
+    const [target] = await tx
+      .select({ id: refunds.id, paymentId: refunds.paymentId })
+      .from(refunds)
+      .where(
+        and(
+          eq(refunds.tenantId, tenantId),
+          eq(refunds.orderId, orderId),
+          eq(refunds.channel, 'PROVIDER'),
+          eq(refunds.state, 'FAILED'),
+        ),
+      )
+      .limit(1);
+    if (target === undefined) return null;
+    // The provider completion, dispatch and this credit take the same locks in the same order.
+    const locked = await this.lockObligation(scope, target.paymentId, context);
+    if (
+      locked === null ||
+      locked.orderId !== orderId ||
+      locked.orderState !== 'PAID' ||
+      locked.providerAlreadyRefunded
+    )
+      return null;
+    const [refund, competing] = await this.lockRefunds(locked, context);
+    if (
+      competing !== undefined ||
+      refund?.id !== target.id ||
+      refund.state !== 'FAILED' ||
+      !matchesRefund(locked, refund)
+    )
+      return null;
+    const attempts = await tx
+      .select({
+        n: refundProviderAttempts.n,
+        state: refundProviderAttempts.state,
+        evidence: refundProviderAttempts.evidenceKind,
+        sentAt: refundProviderAttempts.requestSentAt,
+      })
+      .from(refundProviderAttempts)
+      .where(
+        and(
+          eq(refundProviderAttempts.tenantId, tenantId),
+          eq(refundProviderAttempts.refundId, refund.id),
+        ),
+      )
+      .orderBy(asc(refundProviderAttempts.n))
+      .limit(4);
+    if (
+      attempts.length === 0 ||
+      attempts.length > 3 ||
+      attempts.some(
+        (attempt, index) =>
+          attempt.n !== index + 1 ||
+          attempt.state !== 'FAILED' ||
+          attempt.evidence !== 'PROVEN_NOT_EXECUTED' ||
+          attempt.sentAt === null,
+      )
+    )
+      return null;
+    const [consent] = await tx
+      .select({ acceptedAt: digitalStarsWalletConsents.acceptedAt })
+      .from(digitalStarsWalletConsents)
+      .where(
+        and(
+          eq(digitalStarsWalletConsents.tenantId, tenantId),
+          eq(digitalStarsWalletConsents.providerRefundId, refund.id),
+        ),
+      );
+    return {
+      providerRefundId: refund.id,
+      orderId,
+      paymentId: target.paymentId,
+      customerId: locked.customerId,
+      botInstanceId: locked.charge.botInstanceId,
+      principal: locked.principal,
+      currency: locked.currency,
+      consentedAt: consent?.acceptedAt ?? null,
+    };
+  }
+
+  async acceptWallet(
+    scope: TenantContext,
+    providerRefundId: string,
+    at: Date,
+    { tx }: TransactionScope,
+  ) {
+    const rows = await tx
+      .insert(digitalStarsWalletConsents)
+      .values({ tenantId: requireTenantId(scope), providerRefundId, acceptedAt: at })
+      .onConflictDoNothing()
+      .returning({ id: digitalStarsWalletConsents.providerRefundId });
+    return rows.length === 1;
+  }
+
+  async finishWallet(scope: TenantContext, orderId: string, at: Date, { tx }: TransactionScope) {
+    const rows = await tx
+      .update(orders)
+      .set({ state: 'REFUNDED', refundedAt: at, updatedAt: at })
+      .where(
+        and(
+          eq(orders.tenantId, requireTenantId(scope)),
+          eq(orders.id, orderId),
+          eq(orders.businessDomain, 'DIGITAL'),
+          eq(orders.state, 'PAID'),
+        ),
+      )
+      .returning({ id: orders.id });
+    return rows.length === 1;
   }
 
   private lockRefunds(locked: LockedObligation, { tx }: TransactionScope) {

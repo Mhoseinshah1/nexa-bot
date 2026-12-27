@@ -10,6 +10,8 @@ import {
   reportSummaryResponseSchema,
   reportTrendResponseSchema,
   PROVIDER_FAILURE_KINDS,
+  CUSTOMER_PURCHASE_ROUTES,
+  customerPurchasesReportSchema,
 } from '@nexa/contracts';
 import { NAV, navPermitted, resolve } from '../../apps/web/src/app';
 import { DashboardPage } from '../../apps/web/src/pages/dashboard';
@@ -299,6 +301,46 @@ describe('report formatting', () => {
 });
 
 describe('the Reports page', () => {
+  it('shows digital net sales on the legacy sales tab', async () => {
+    const digital = customerPurchasesReportSchema.parse({
+      period: PERIOD,
+      granularity: 'DAY',
+      currency: 'IRT',
+      currencies: ['IRT'],
+      buyers: { total: 1, vpnOnly: 0, digitalOnly: 1, both: 0 },
+      orders: 1,
+      netMinor: '250000',
+      averageMinor: '250000',
+      digitalSales: {
+        buyers: 1,
+        totals: [
+          {
+            currency: 'IRT',
+            orders: 1,
+            paidMinor: '250000',
+            refundedMinor: '0',
+            netMinor: '250000',
+          },
+        ],
+      },
+      buckets: [{ index: 0, label: '1405/07/03', net: { VPN: '0', DIGITAL: '250000' } }],
+      top: [],
+    });
+    stubApi([
+      ...BUSINESS_ROUTES,
+      { url: '/reports/orders', body: { period: PERIOD, rows: [], nextCursor: null } },
+      { url: CUSTOMER_PURCHASE_ROUTES.report, body: digital },
+    ]);
+    renderPage(
+      <ReportsPage
+        route={{ path: '/reports', query: new URLSearchParams('range=TODAY') }}
+        denied={false}
+      />,
+    );
+    expect(await screen.findByText(t('web.digital_sales_metrics'))).toBeInTheDocument();
+    await waitFor(() => expect(document.body.textContent).toContain('250,000'));
+  });
+
   it('offers CSV and XLSX exports on the sales tab', async () => {
     stubApi([
       ...BUSINESS_ROUTES,

@@ -11,6 +11,7 @@ import {
   SESSION_COOKIE_NAME,
   money,
   orderListResponseSchema,
+  unifiedOrderListResponseSchema,
   orderResponseSchema,
   type ActorContext,
   type BotInstanceId,
@@ -198,6 +199,64 @@ describe('order HTTP surface', () => {
   // -------------------------------------------------------------------------
   // Reading
   // -------------------------------------------------------------------------
+
+  it('unifies orders with independent domain permissions and cursor traversal', async () => {
+    const product = await sellableProduct(tenantA, panelA);
+    const vpn = await draftFor(tenantA, customerA, product.id);
+    const digitalId = api.container.ids.uuid();
+    await api.container.database.db.execute(sql`
+      INSERT INTO orders (id, tenant_id, customer_id, purpose, business_domain, state,
+        line_title, line_unit_price_amount, line_quantity, subtotal_amount, total_amount, currency, quote)
+      VALUES (${digitalId}, ${tenantA.tenantId}, ${customerA}, 'DIGITAL_PRODUCT', 'DIGITAL', 'DRAFT',
+        'Private digital item', 100, 1, 100, 100, 'IRT', '{}')`);
+    async function custom(name: string, permissions: readonly string[]) {
+      const role = api.container.ids.uuid();
+      await api.container.database.db
+        .execute(sql`INSERT INTO roles (id, tenant_id, key, name, is_system)
+        VALUES (${role}, ${tenantA.tenantId}, ${name}, ${name}, false)`);
+      for (const permission of permissions)
+        await api.container.database.db.execute(
+          sql`INSERT INTO role_permissions (tenant_id, role_id, permission_key) VALUES (${tenantA.tenantId}, ${role}, ${permission})`,
+        );
+      const admin = await createAdmin(api.container, tenantA, {
+        username: name,
+        password: 'synthetic-password',
+      });
+      await api.container.database.db.execute(
+        sql`INSERT INTO admin_roles (tenant_id, admin_id, role_id) VALUES (${tenantA.tenantId}, ${admin.id}, ${role})`,
+      );
+      return cookieFor(name, 'synthetic-password');
+    }
+    const digital = await custom('digital_order_reader', ['digital.orders.view']);
+    const both = await custom('both_order_reader', ['orders.view', 'digital.orders.view']);
+    const vpnPage = unifiedOrderListResponseSchema.parse(
+      (await get(ORDER_ROUTES.unified, viewerCookie)).json(),
+    );
+    expect(vpnPage.orders.map((row) => row.order.id)).toEqual([vpn.id]);
+    const digitalResponse = await get(ORDER_ROUTES.unified, digital);
+    const digitalPage = unifiedOrderListResponseSchema.parse(digitalResponse.json());
+    expect(digitalPage.orders.map((row) => row.order.id)).toEqual([digitalId]);
+    expect(digitalResponse.body).not.toContain(customerA);
+    expect(digitalResponse.body).not.toContain('Private digital item');
+    const customerSearch = await get(`${ORDER_ROUTES.unified}?q=${customerA}`, digital);
+    expect(unifiedOrderListResponseSchema.parse(customerSearch.json()).orders).toEqual([]);
+    expect((await get(ORDER_ROUTES.unified, technicalCookie)).statusCode).toBe(403);
+    const first = unifiedOrderListResponseSchema.parse(
+      (await get(`${ORDER_ROUTES.unified}?limit=1`, both)).json(),
+    );
+    expect(first.nextCursor).not.toBeNull();
+    const second = unifiedOrderListResponseSchema.parse(
+      (
+        await get(
+          `${ORDER_ROUTES.unified}?limit=1&cursor=${encodeURIComponent(first.nextCursor!)}`,
+          both,
+        )
+      ).json(),
+    );
+    expect(new Set([...first.orders, ...second.orders].map((row) => row.order.id))).toEqual(
+      new Set([vpn.id, digitalId]),
+    );
+  });
 
   it('lists orders, and the response is exactly what the contract declares', async () => {
     const product = await sellableProduct(tenantA, panelA);

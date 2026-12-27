@@ -54,7 +54,10 @@ export interface BotDigitalShop {
   >;
   readonly checkout: Pick<DigitalOrderConfirmService, 'confirm'>;
   readonly cancellation: Pick<DigitalOrderCancellationService, 'cancel'>;
-  readonly refunds: Pick<DigitalRefundDeskService, 'ask' | 'forOrder'>;
+  readonly refunds: Pick<
+    DigitalRefundDeskService,
+    'ask' | 'forOrder' | 'walletConsentOffer' | 'consentToStarsWallet'
+  >;
   readonly subscriptions: Pick<DigitalSubscriptionService, 'forOrder'>;
   readonly warranty: Pick<DigitalWarrantyTicketService, 'ask' | 'forOrder'>;
   readonly render: (
@@ -159,6 +162,8 @@ function act(turn: Turn, action: ShopAction): Promise<PendingReply> {
       return cancel(turn, action.orderId);
     case 'REFUND_ASK':
       return refundAsk(turn, action.orderId);
+    case 'STARS_WALLET_CONSENT':
+      return acceptStarsWallet(turn, action);
     case 'REFUND':
       return refund(turn, action);
     case 'WARRANTY_ASK':
@@ -418,10 +423,13 @@ export function stateKey({
 async function orderScreen(turn: Turn, orderId: string): Promise<PendingReply> {
   const { scope, customerId, shop, appUrl } = turn;
   const { order, codes, handDelivered } = await shop.shop.order(scope, customerId, orderId);
-  const [[request], period, cover] = await Promise.all([
+  const [[request], period, cover, walletOffer] = await Promise.all([
     shop.refunds.forOrder(scope, orderId),
     shop.subscriptions.forOrder(scope, orderId),
     shop.warranty.forOrder(scope, orderId),
+    order.fulfillment === 'REFUND_REQUESTED' && !order.refunded
+      ? shop.refunds.walletConsentOffer(scope, customerId, orderId)
+      : null,
   ]);
   const waiting = order.state === 'AWAITING_PAYMENT';
   const receivable = codes.length > 0 || handDelivered;
@@ -443,6 +451,13 @@ async function orderScreen(turn: Turn, orderId: string): Promise<PendingReply> {
   };
   const said = [
     await note(),
+    walletOffer === null
+      ? null
+      : walletOffer.consentedAt === null
+        ? await shop.render(scope, 'bot.shop.note_stars_wallet_offer', {
+            amount: shop.money(money(walletOffer.principal, walletOffer.currency)),
+          })
+        : await shop.render(scope, 'bot.shop.note_stars_wallet_consented'),
     await periodNote(turn, period),
     cover.mayClaim && cover.until !== null
       ? await shop.render(scope, 'bot.shop.note_warranty', { until: cover.until })
@@ -477,6 +492,15 @@ async function orderScreen(turn: Turn, orderId: string): Promise<PendingReply> {
         ...(mayAskDigitalRefund(order, request?.state)
           ? [tap('shop.refund', { action: 'REFUND_ASK', ...at })]
           : []),
+        ...(walletOffer !== null && walletOffer.consentedAt === null
+          ? [
+              tap('shop.stars_wallet_consent', {
+                action: 'STARS_WALLET_CONSENT',
+                ...at,
+                providerRefundId: walletOffer.providerRefundId,
+              }),
+            ]
+          : []),
         ...(cover.mayClaim ? [tap('shop.warranty', { action: 'WARRANTY_ASK', ...at })] : []),
         ORDERS(),
         ticketDeskButton(),
@@ -507,6 +531,19 @@ async function cancel(turn: Turn, orderId: string): Promise<PendingReply> {
       `order:${orderId}`,
     );
   }
+  return orderScreen(turn, orderId);
+}
+
+async function acceptStarsWallet(
+  turn: Turn,
+  { orderId, providerRefundId }: Extract<ShopAction, { action: 'STARS_WALLET_CONSENT' }>,
+): Promise<PendingReply> {
+  const { shop, scope, actor, customerId } = turn;
+  await shop.refunds.consentToStarsWallet(scope, actor, customerId, {
+    orderId,
+    providerRefundId,
+    idempotencyKey: turn.idempotencyKey,
+  });
   return orderScreen(turn, orderId);
 }
 

@@ -1,5 +1,6 @@
 import {
   COMMERCE_ERROR_CODES,
+  CONTROL_ERROR_CODES,
   DIGITAL_SUBSCRIPTION_DAYS_KEY,
   digitalSubscriptionActivateSchema,
   digitalSubscriptionCorrectSchema,
@@ -80,7 +81,7 @@ export class DigitalSubscriptionService {
     const { rows, totals } = await this.deps.uow.run(scope, (tx) =>
       this.deps.repository.page(
         scope,
-        { ...query, limit: query.limit + 1 },
+        { ...query, limit: query.limit + 1, searchCustomer: named },
         this.deps.clock.now(),
         tx,
       ),
@@ -91,6 +92,71 @@ export class DigitalSubscriptionService {
       nextCursor: rows.length > query.limit ? (page.at(-1)?.cursor ?? null) : null,
       totals,
     };
+  }
+
+  /** Export the complete filtered result, subject to the same visibility rules as the list. */
+  async exportRows(
+    scope: TenantContext,
+    actor: ActorContext,
+    input: unknown,
+  ): Promise<readonly DigitalSubscription[]> {
+    const action = 'digital_subscription.export';
+    const denial = {
+      action,
+      entityType: 'Order',
+      entityId: null,
+      relatedPermissions: [CUSTOMERS] as const,
+    };
+    return runAuthorizedMutation(this.deps, scope, actor, VIEW, denial, async (tx) => {
+      const query = digitalSubscriptionListQuerySchema
+        .omit({ cursor: true, limit: true })
+        .parse(input);
+      const named = await this.deps.guard.has(scope, actor, CUSTOMERS, tx);
+      if (!named && query.customerId !== undefined) {
+        await this.deps.guard.check(scope, actor, CUSTOMERS, tx);
+      }
+      const limit = 10_000;
+      const now = this.deps.clock.now();
+      const items: DigitalSubscription[] = [];
+      let cursor: string | undefined;
+      do {
+        const result = await this.deps.repository.page(
+          scope,
+          {
+            ...query,
+            limit: 101,
+            searchCustomer: named,
+            ...(cursor === undefined ? {} : { cursor }),
+          },
+          now,
+          tx,
+        );
+        const page = result.rows.slice(0, 100);
+        items.push(...page.map((row) => view(row, named)));
+        if (items.length > limit || (items.length === limit && result.rows.length > 100)) {
+          throw errors.validation(
+            CONTROL_ERROR_CODES.INVALID_VALUE,
+            `This export has more than ${String(limit)} rows. Narrow the filters.`,
+            { limit },
+          );
+        }
+        cursor = result.rows.length > 100 ? page.at(-1)?.cursor : undefined;
+      } while (cursor !== undefined);
+      await this.deps.audit.record(
+        scope,
+        actor,
+        {
+          action,
+          entityType: 'Order',
+          entityId: null,
+          before: null,
+          after: { rows: items.length, filters: query },
+          result: 'SUCCESS',
+        },
+        tx,
+      );
+      return items;
+    });
   }
 
   async detail(

@@ -1,4 +1,5 @@
 export const WEB_FA_DIGITAL_SUBSCRIPTIONS = {
+  'web.dsub_export': 'دریافت CSV',
   'web.dsub_title': 'اشتراک‌ها',
   'web.dsub_list': 'فهرست اشتراک‌ها',
   'web.dsub_rules': 'مدت و یادآوری محصولات',
@@ -10,6 +11,7 @@ export const WEB_FA_DIGITAL_SUBSCRIPTIONS = {
   'web.dsub_state_ENDING': 'رو به پایان',
   'web.dsub_state_ENDED': 'تمام‌شده',
   'web.dsub_state_CANCELLED': 'پس‌گرفته‌شده',
+  'web.dsub_search_order_code': 'کد سفارش',
   'web.dsub_search_hint': 'کد سفارش، نام یا آیدی تلگرام مشتری',
   'web.dsub_customer': 'مشتری',
   'web.dsub_product': 'محصول',

@@ -139,6 +139,21 @@ export const customerPurchasesReportSchema = z.strictObject({
   currencies: z.array(currencyCodeSchema),
   /** Customers with a purchase that settled in the period. The three kinds add up to `total`. */
   buyers: z.strictObject({ total: count, vpnOnly: count, digitalOnly: count, both: count }),
+  /** Digital sales across native currencies, independent of the selected chart currency. */
+  digitalSales: z
+    .strictObject({
+      buyers: count,
+      totals: z.array(
+        z.strictObject({
+          currency: currencyCodeSchema,
+          orders: count,
+          paidMinor: signed,
+          refundedMinor: signed,
+          netMinor: signed,
+        }),
+      ),
+    })
+    .optional(),
   orders: count,
   /** Paid in the period less refunded in the period, as the profit report's net revenue. */
   netMinor: signed,

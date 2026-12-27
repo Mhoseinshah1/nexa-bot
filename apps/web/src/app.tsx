@@ -1,3 +1,4 @@
+import { OrdersLandingPage } from './pages/unified-orders';
 import { Workspace } from './workspace';
 import { SavedViewsScope, type SavedViewsScopeValue } from './ui/saved-views-menu';
 import { useEffect, useLayoutEffect, useMemo, useState, type FormEvent, useRef } from 'react';
@@ -87,7 +88,7 @@ import { ProductDetailPage, ProductsPage } from './pages/products';
 import { ProductCategoriesPage } from './pages/product-categories';
 import { ExtraPackagesPage } from './pages/extra-packages';
 import { ServiceLocationsPage } from './pages/service-locations';
-import { OrderDetailPage, OrdersPage } from './pages/orders';
+import { OrderDetailPage } from './pages/orders';
 import { ServiceDetailPage, ServicesPage } from './pages/services';
 import { CustomerPurchasesOverview } from './pages/customer-purchases';
 import { UsersPage, UserDetailPage, customersFirstScreen } from './pages/users';
@@ -580,7 +581,13 @@ export function resolve(
 
   if (route.path === '/orders') {
     return {
-      element: <OrdersPage route={route} denied={!may('orders.view')} />,
+      element: (
+        <OrdersLandingPage
+          route={route}
+          mayViewVpn={may('orders.view')}
+          mayViewDigital={may('digital.orders.view')}
+        />
+      ),
       crumbs: [{ label: t('web.orders_title') }],
       title: t('web.orders_title'),
     };
@@ -1242,6 +1249,7 @@ export function resolve(
           denied={!may('digital.orders.view')}
           mayManage={may('digital.fulfillment.manage')}
           mayViewCatalog={may('digital.catalog.view')}
+          mayViewCustomers={may('users.view')}
         />
       ),
       crumbs: [{ label: title }],

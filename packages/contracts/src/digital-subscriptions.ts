@@ -42,6 +42,7 @@ export type DigitalSubscriptionState = z.infer<typeof digitalSubscriptionStateSc
 
 export const DIGITAL_SUBSCRIPTION_ROUTES = {
   list: '/virtual-services/subscriptions',
+  export: '/virtual-services/subscriptions/export',
   detail: '/virtual-services/subscriptions/:orderId',
   activate: '/virtual-services/subscriptions/activate',
   correct: '/virtual-services/subscriptions/correct-end',

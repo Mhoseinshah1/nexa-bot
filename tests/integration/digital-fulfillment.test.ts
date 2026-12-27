@@ -36,6 +36,10 @@ import {
   DigitalRefundAttemptExecution,
   type DigitalRefundAttemptTransport,
 } from '../../apps/api/src/modules/commerce/payments/application/digital-refund-attempt';
+import { DigitalRefundDeskService } from '../../apps/api/src/modules/commerce/payments/application/digital-refund-desk.service';
+import { DrizzleDigitalRefundDeskRepository } from '../../apps/api/src/modules/commerce/payments/infrastructure/drizzle-digital-refund-desk.repository';
+import { DrizzleRefundRepository } from '../../apps/api/src/modules/commerce/payments/infrastructure/drizzle-refund.repository';
+import { DrizzleWalletRepository } from '../../apps/api/src/modules/commerce/wallet/infrastructure/drizzle-wallet.repository';
 import { DrizzleDigitalRefundAttemptStore } from '../../apps/api/src/modules/commerce/payments/infrastructure/drizzle-digital-refund-attempt.store';
 import { DrizzleIdempotencyStore } from '../../apps/api/src/modules/platform/idempotency/infrastructure/drizzle-idempotency-store';
 import { Uuidv7IdGenerator } from '../../apps/api/src/infrastructure/ids';
@@ -806,6 +810,163 @@ describe('paid digital fulfillment', () => {
   });
 
   const atMinute = (minutes: number) => new Date(now.getTime() + minutes * 60_000);
+
+  it('compensates a definitively failed Stars refund once, for the consented original principal', async () => {
+    const fixture = await seedRefundAttempt('IN_FLIGHT');
+    const unrelated = await seedRefundAttempt();
+    const { scope, orderId, refundId, paymentId } = fixture;
+    const customerId = fixture.customerId as UserId;
+    const adminId = randomUUID();
+    await owner.db.execute(sql`
+      INSERT INTO admins (id, tenant_id, username, display_name, password_hash, password_updated_at)
+      VALUES (${adminId}, ${scope.tenantId}, ${adminId}, 'Synthetic reviewer', 'fixture', now())`);
+    const reviewer: ActorContext = {
+      type: 'WEB_ADMIN',
+      id: adminId,
+      label: null,
+      surface: 'WEB',
+      correlationId: randomUUID() as CorrelationId,
+    };
+    const customer: ActorContext = {
+      ...reviewer,
+      type: 'CUSTOMER',
+      id: customerId,
+      surface: 'TELEGRAM',
+    };
+    const system = systemJobActor('fixture-refund', randomUUID() as CorrelationId);
+    const ids = new Uuidv7IdGenerator();
+    const notifications = vi.fn();
+    const audit = vi.fn();
+    let walletCurrency = 'IRT';
+    const desk = new DigitalRefundDeskService({
+      repository: new DrizzleDigitalRefundDeskRepository(),
+      starsWallet: new DrizzleDigitalRefundAttemptStore(),
+      refunds: new DrizzleRefundRepository(app.db),
+      wallet: new DrizzleWalletRepository(app.db),
+      settings: { valueOf: vi.fn(async () => walletCurrency) } as never,
+      idempotency: new DrizzleIdempotencyStore(app.db, ids),
+      ids,
+      uow: new DrizzleUnitOfWork(app.db, UNGATED),
+      clock: { now: () => atMinute(6) },
+      scopeActivity: { scopeIsActive: async () => true },
+      sessions: { isLive: vi.fn(async () => true) } as never,
+      guard: {
+        check: vi.fn(async (_scope, actor: ActorContext, permission: PermissionKey) => {
+          if (permission === 'digital.refunds.manage' && actor.id !== adminId) {
+            throw errors.permissionDenied(
+              PLATFORM_ERROR_CODES.PERMISSION_DENIED,
+              'Synthetic denial',
+              { permission },
+            );
+          }
+        }),
+        denialEvent: vi.fn(() => ({ code: 'access.permission_denied' })),
+      } as never,
+      opsLog: { record: vi.fn() } as never,
+      audit: { record: audit },
+      outbox: { write: vi.fn() },
+      notifier: { notifyThrough: notifications },
+    });
+    const compensate = (idempotencyKey: string = randomUUID()) =>
+      desk.compensateStars(scope, reviewer, {
+        orderId,
+        providerRefundId: refundId,
+        note: 'Synthetic compensation',
+        idempotencyKey,
+      });
+    const observe = vi.fn<DigitalRefundAttemptTransport['read']>();
+    const execution = refundExecution({ send: vi.fn(), read: observe }, atMinute(5));
+    observe.mockResolvedValueOnce(null);
+    expect(await execution.reconcileDue(scope, system, refundId)).toBe('UNVERIFIED');
+    expect(await desk.walletConsentOffer(scope, customerId, orderId)).toBeNull();
+    await expect(compensate()).rejects.toMatchObject({
+      details: { reason: 'STARS_WALLET_UNAVAILABLE' },
+    });
+    observe.mockImplementation(async ({ charge, attemptKey }) => ({
+      kind: 'PROVEN_NOT_EXECUTED',
+      charge,
+      attemptKey,
+      retrySafe: false,
+      retryNotBefore: null,
+    }));
+    expect(
+      await refundExecution({ send: vi.fn(), read: observe }, atMinute(15)).reconcileDue(
+        scope,
+        system,
+        refundId,
+      ),
+    ).toBe('FAILED');
+    expect(await desk.walletConsentOffer(unrelated.scope, customerId, orderId)).toBeNull();
+    expect(
+      await desk.walletConsentOffer(scope, unrelated.customerId as UserId, orderId),
+    ).toBeNull();
+    walletCurrency = 'IRR';
+    expect(await desk.walletConsentOffer(scope, customerId, orderId)).toBeNull();
+    walletCurrency = 'IRT';
+    expect(await desk.walletConsentOffer(scope, customerId, orderId)).toMatchObject({
+      principal: 100n,
+      currency: 'IRT',
+      consentedAt: null,
+    });
+    await expect(compensate()).rejects.toMatchObject({
+      details: { reason: 'STARS_WALLET_UNAVAILABLE' },
+    });
+    const consent = { orderId, providerRefundId: refundId, idempotencyKey: randomUUID() };
+    await expect(
+      desk.consentToStarsWallet(scope, reviewer, customerId, consent),
+    ).rejects.toMatchObject({ kind: 'NOT_FOUND' });
+    await expect(
+      desk.consentToStarsWallet(scope, customer, customerId, {
+        ...consent,
+        providerRefundId: unrelated.refundId,
+      }),
+    ).rejects.toMatchObject({ kind: 'NOT_FOUND' });
+    await desk.consentToStarsWallet(scope, customer, customerId, consent);
+    await desk.consentToStarsWallet(scope, customer, customerId, consent);
+    await expect(
+      desk.compensateStars(scope, customer, {
+        orderId,
+        providerRefundId: refundId,
+        note: 'Synthetic denial',
+        idempotencyKey: randomUUID(),
+      }),
+    ).rejects.toMatchObject({ kind: 'PERMISSION_DENIED' });
+
+    const firstKey = randomUUID();
+    const secondKey = randomUUID();
+    const results = await Promise.allSettled([compensate(firstKey), compensate(secondKey)]);
+    const winner = results.findIndex((result) => result.status === 'fulfilled');
+    expect(winner).toBeGreaterThanOrEqual(0);
+    expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+    expect(await compensate(winner === 0 ? firstKey : secondKey)).toEqual(
+      expect.objectContaining({ channel: 'WALLET_CREDIT' }),
+    );
+    expect(await execution.dispatch(scope, system, refundId)).toBe('UNAVAILABLE');
+    await expect(
+      desk.consentToStarsWallet(scope, customer, customerId, consent),
+    ).resolves.toBeUndefined();
+    await expect(
+      desk.consentToStarsWallet(scope, customer, customerId, {
+        ...consent,
+        providerRefundId: unrelated.refundId,
+      }),
+    ).rejects.toMatchObject({ code: PLATFORM_ERROR_CODES.IDEMPOTENCY_PAYLOAD_MISMATCH });
+    expect(await counts(fixture)).toMatchObject({ order_state: 'REFUNDED', wallet: 1 });
+    const ledger = await owner.db.execute(sql`
+      SELECT amount, currency, reason FROM wallet_entries
+      WHERE tenant_id = ${scope.tenantId} AND payment_id = ${paymentId}`);
+    expect(ledger.rows).toEqual([{ amount: 100n, currency: 'IRT', reason: 'REFUND' }]);
+    expect(
+      audit.mock.calls.filter(([, , record]) => record.action === 'digital_refund.wallet_consent'),
+    ).toHaveLength(1);
+    expect(
+      audit.mock.calls.filter(
+        ([, , record]) =>
+          record.action === 'digital_refund.stars_wallet_compensate' && record.result === 'SUCCESS',
+      ),
+    ).toHaveLength(1);
+    expect(notifications).toHaveBeenCalledTimes(1);
+  });
 
   it('PR 8 recovers an in-flight attempt at the approved schedule and completes only matching evidence', async () => {
     const fixture = await seedRefundAttempt('IN_FLIGHT');

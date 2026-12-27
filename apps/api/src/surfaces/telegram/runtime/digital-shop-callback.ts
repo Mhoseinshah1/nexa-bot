@@ -24,6 +24,11 @@ export type ShopAction =
     }
   | { readonly action: 'REFUND'; readonly orderId: string; readonly reason: RefundReason }
   | {
+      readonly action: 'STARS_WALLET_CONSENT';
+      readonly orderId: string;
+      readonly providerRefundId: string;
+    }
+  | {
       readonly action: 'WARRANTY';
       readonly orderId: string;
       readonly reason: DigitalWarrantyReason;
@@ -88,6 +93,8 @@ export function shopCallbackData(input: ShopAction): string {
       ].join(':');
     case 'ORDERS':
       return input.after === null ? 'ds:o' : `ds:o:${packInstant(input.after)}`;
+    case 'STARS_WALLET_CONSENT':
+      return `ds:f:${encodeId(input.orderId)}:${encodeId(input.providerRefundId)}`;
     case 'REFUND':
       return `ds:q:${encodeId(input.orderId)}:${num(REFUND_REASONS.indexOf(input.reason))}`;
     case 'WARRANTY':
@@ -143,6 +150,12 @@ function parse(data: string): ShopAction | null {
           drawn,
           ...(offer === undefined ? {} : { offer }),
         };
+  }
+  if (code === 'f') {
+    const providerRefundId = decodeId(second);
+    return providerRefundId === null
+      ? null
+      : { action: 'STARS_WALLET_CONSENT', orderId: id, providerRefundId };
   }
   if (code === 'q') {
     const reason = REFUND_REASONS[numberOf(second) ?? REFUND_REASONS.length];

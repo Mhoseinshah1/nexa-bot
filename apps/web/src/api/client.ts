@@ -516,6 +516,8 @@ import {
   type ProductCategoryResponse,
   ORDER_ROUTES,
   orderListResponseSchema,
+  unifiedOrderListResponseSchema,
+  type UnifiedOrderListResponse,
   orderResponseSchema,
   type OrderListResponse,
   type OrderResponse,
@@ -2043,6 +2045,26 @@ export function fetchOrders(
   );
 }
 
+export function fetchUnifiedOrders(query: {
+  chronology?: 'newest' | 'oldest';
+  limit?: number;
+  cursor?: string;
+  state?: OrderState;
+  q?: string;
+}): Promise<UnifiedOrderListResponse> {
+  const params = new URLSearchParams();
+  if (query.chronology !== undefined) params.set('chronology', query.chronology);
+  if (query.limit !== undefined) params.set('limit', String(query.limit));
+  if (query.cursor !== undefined) params.set('cursor', query.cursor);
+  if (query.state !== undefined) params.set('state', query.state);
+  if (query.q !== undefined && query.q !== '') params.set('q', query.q);
+  const suffix = params.toString();
+  return authedGet(
+    suffix === '' ? ORDER_ROUTES.unified : `${ORDER_ROUTES.unified}?${suffix}`,
+    unifiedOrderListResponseSchema,
+  );
+}
+
 export function fetchOrder(id: string): Promise<OrderResponse> {
   return authedGet(ORDER_ROUTES.detail(id), orderResponseSchema);
 }
@@ -2891,6 +2913,15 @@ export function recordDigitalRefund(input: {
   idempotencyKey: string;
 }) {
   return post(DIGITAL_REFUND_REQUEST_ROUTES.record, input, digitalRefundRecordedSchema);
+}
+
+export function compensateDigitalStarsRefund(input: {
+  orderId: string;
+  providerRefundId: string;
+  note: string;
+  idempotencyKey: string;
+}) {
+  return post(DIGITAL_REFUND_REQUEST_ROUTES.compensateStars, input, digitalRefundRecordedSchema);
 }
 
 export function planDigitalStarsRefund(input: { orderId: string; idempotencyKey: string }) {
@@ -7393,6 +7424,13 @@ export function fetchDigitalSubscriptions(query: Partial<DigitalSubscriptionList
     `${DIGITAL_SUBSCRIPTION_ROUTES.list}?${params.toString()}`,
     digitalSubscriptionListSchema,
   );
+}
+
+export function digitalSubscriptionExportUrl(query: Partial<DigitalSubscriptionListQuery>) {
+  const params = new URLSearchParams(
+    Object.entries(query).map(([key, value]) => [key, String(value)]),
+  );
+  return `${API_PREFIX}${DIGITAL_SUBSCRIPTION_ROUTES.export}?${params.toString()}`;
 }
 
 export function fetchDigitalSubscription(orderId: string) {

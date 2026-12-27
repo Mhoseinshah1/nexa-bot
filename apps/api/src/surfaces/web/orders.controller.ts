@@ -11,6 +11,7 @@ import {
   type OrderPlacementEnvelope,
   type OrderResponse,
   type OrderSummaryResponse,
+  type UnifiedOrderListResponse,
   type ProductId,
   type TenantContext,
   type UserId,
@@ -102,6 +103,50 @@ export class OrdersController {
       nextCursor: result.nextCursor === null ? null : encodeKeysetCursor(result.nextCursor),
       // Omitted, not null, when none could be produced in time (`listTotalSchema`).
       ...(result.total === null ? {} : { total: result.total }),
+    };
+  }
+
+  @Get(ORDER_ROUTES.unified)
+  async unified(
+    @Req() request: FastifyRequest,
+    @Query() raw: Record<string, unknown>,
+  ): Promise<UnifiedOrderListResponse> {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    const query = singleValued(raw);
+    const page = orderListQuerySchema.parse(query);
+    const text = page.q === undefined ? null : classifyListSearch(page.q);
+    const result = await this.container.orders.listUnified(scope, actor, {
+      ...(page.limit === undefined ? {} : { limit: page.limit }),
+      ...(page.cursor === undefined ? {} : { cursor: orderCursorFrom(page.cursor) }),
+      search: {
+        chronology: page.chronology ?? 'newest',
+        ...(page.state === undefined ? {} : { state: page.state }),
+        ...(page.customerId === undefined ? {} : { customerId: page.customerId as UserId }),
+        ...(page.productId === undefined ? {} : { productId: page.productId as ProductId }),
+        ...(page.source === undefined ? {} : { source: page.source }),
+        ...(text === null ? {} : { text }),
+      },
+    });
+    const vpn = result.items.flatMap((item) => (item.businessDomain === 'VPN' ? [item.order] : []));
+    const identities =
+      vpn.length === 0
+        ? new Map()
+        : await this.container.orders.customerIdentities(scope, actor, vpn);
+    const labels = vpn.length === 0 ? null : await this.labels(scope, actor, vpn);
+    await this.container.ownerAlerts.rowsRead(scope, actor, {
+      resource: 'orders',
+      rows: result.items.length,
+    });
+    return {
+      orders: result.items.map((item) =>
+        item.businessDomain === 'DIGITAL'
+          ? item
+          : {
+              businessDomain: 'VPN' as const,
+              order: toSummary(item.order, identities.get(item.order.customerId), labels!),
+            },
+      ),
+      nextCursor: result.nextCursor === null ? null : encodeKeysetCursor(result.nextCursor),
     };
   }
 

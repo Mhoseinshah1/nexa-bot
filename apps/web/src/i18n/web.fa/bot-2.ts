@@ -297,6 +297,7 @@ export const WEB_FA_BOT_2 = {
   'web.ib_button_shop_cancel': 'لغو سفارش خدمات مجازی',
   'web.ib_button_shop_cancel_confirm': 'تأیید لغو سفارش خدمات مجازی',
   'web.ib_button_shop_refund': 'درخواست بازپرداخت خدمات مجازی',
+  'web.ib_button_shop_stars_wallet_consent': 'پذیرش بازپرداخت استارز به کیف پول',
   'web.ib_button_shop_refund_broken': 'دلیل: محصول کار نکرد',
   'web.ib_button_shop_refund_late': 'دلیل: تحویل طول کشید',
   'web.ib_button_shop_refund_mistake': 'دلیل: خرید اشتباه',

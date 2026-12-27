@@ -93,6 +93,7 @@ import { ListFilterBar } from '../ui/filter-bar';
 import { TrendChart } from '../ui/trend-chart';
 import { CostRules } from './costs';
 import { ExpensesTab, ProfitTab } from './profit';
+import { DigitalSalesMetrics } from './digital-sales-metrics';
 import { GrowthTab } from './growth';
 import { STATE_LABELS as SERVICE_STATE_LABELS } from './services';
 import { STATUS_LABELS as PRODUCT_STATUS_LABELS } from './products';
@@ -1009,6 +1010,7 @@ export function ReportsPage({
             {tab === 'sales' && (
               <>
                 <SummaryCards selection={selection} />
+                <DigitalSalesMetrics selection={selection} />
                 <div className={compare ? 'rt-pass' : 'rt-no-compare'}>
                   <TrendCard selection={selection} />
                 </div>

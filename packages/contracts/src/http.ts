@@ -4526,6 +4526,25 @@ export const orderListResponseSchema = z.object({
 });
 export type OrderListResponse = z.infer<typeof orderListResponseSchema>;
 
+/** A unified list keeps the digital projection as narrow as its own admin list. */
+export const unifiedOrderRowSchema = z.discriminatedUnion('businessDomain', [
+  z.object({ businessDomain: z.literal('VPN'), order: orderSummarySchema }),
+  z.object({
+    businessDomain: z.literal('DIGITAL'),
+    order: z.object({
+      id: z.string(),
+      code: z.string().nullable(),
+      state: z.enum(ORDER_STATES),
+      createdAt: z.iso.datetime(),
+    }),
+  }),
+]);
+export const unifiedOrderListResponseSchema = z.object({
+  orders: z.array(unifiedOrderRowSchema),
+  nextCursor: z.string().nullable(),
+});
+export type UnifiedOrderListResponse = z.infer<typeof unifiedOrderListResponseSchema>;
+
 export const orderResponseSchema = z.object({ order: orderSummarySchema });
 export type OrderResponse = z.infer<typeof orderResponseSchema>;
 
@@ -4578,6 +4597,7 @@ export type OrderPlacementEnvelope = z.infer<typeof orderPlacementResponseSchema
 
 export const ORDER_ROUTES = {
   list: '/orders',
+  unified: '/orders/unified',
   detail: (id: string) => `/orders/${encodeURIComponent(id)}`,
   /** Phase C3: the balancing decision, or `null` for an order routed explicitly. `orders.view`. */
   placement: (id: string) => `/orders/${encodeURIComponent(id)}/placement`,
