@@ -130,6 +130,7 @@ export class DrizzleCustomerPurchasesReader implements CustomerPurchaseReader {
       return {
         currencies: [],
         buyers: { vpnOnly: 0, digitalOnly: 0, both: 0 },
+        digitalSales: { buyers: 0, totals: [] },
         orders: 0,
         net: [],
         top: [],
@@ -144,6 +145,7 @@ export class DrizzleCustomerPurchasesReader implements CustomerPurchaseReader {
       orders: number;
       net: { bucket: number; section: BusinessDomain; amount: string }[];
       top: CustomerPurchasesReport['top'];
+      digitalSales: NonNullable<CustomerPurchasesReport['digitalSales']>;
     }>(sql`
       WITH moved AS MATERIALIZED (
         SELECT o.customer_id, o.business_domain AS section, o.currency, o.settled_at AS at,
@@ -176,6 +178,17 @@ export class DrizzleCustomerPurchasesReader implements CustomerPurchaseReader {
            'digitalOnly', count(*) FILTER (WHERE any_digital AND NOT any_vpn),
            'both', count(*) FILTER (WHERE any_vpn AND any_digital)) FROM person) AS buyers,
         (SELECT COALESCE(sum(orders), 0)::int FROM person) AS orders,
+        json_build_object(
+          'buyers', (SELECT count(DISTINCT customer_id)::int FROM moved
+                     WHERE section = 'DIGITAL' AND bought = 1),
+          'totals', (SELECT COALESCE(json_agg(t ORDER BY t.currency), '[]') FROM (
+            SELECT currency, sum(bought)::int AS orders,
+              COALESCE(sum(amount) FILTER (WHERE bought = 1), 0)::text AS "paidMinor",
+              COALESCE(-sum(amount) FILTER (WHERE bought = 0), 0)::text AS "refundedMinor",
+              sum(amount)::text AS "netMinor"
+            FROM moved WHERE section = 'DIGITAL' GROUP BY currency
+          ) t)
+        ) AS "digitalSales",
         (SELECT COALESCE(json_agg(b), '[]') FROM (
            SELECT (width_bucket(at, ${bounds}) - 1)::int AS bucket, section,
                   sum(amount)::text AS amount

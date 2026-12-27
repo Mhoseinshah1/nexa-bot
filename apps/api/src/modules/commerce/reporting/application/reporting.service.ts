@@ -905,6 +905,7 @@ export class ReportingService {
       currency,
       currencies: [...facts.currencies],
       buyers: { total, vpnOnly, digitalOnly, both },
+      digitalSales: facts.digitalSales,
       orders: facts.orders,
       netMinor: String(net),
       averageMinor: total === 0 ? null : String(net / BigInt(total)),
