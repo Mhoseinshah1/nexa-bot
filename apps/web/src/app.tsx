@@ -301,6 +301,7 @@ export const ROUTE_PATTERNS: readonly string[] = [
   '/incidents',
   '/incidents/:id',
   '/appearance',
+  '/miniapp-appearance',
   '/ops-group',
   '/recovery',
   '/hosting',

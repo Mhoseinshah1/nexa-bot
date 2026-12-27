@@ -29,11 +29,12 @@ import {
   Badge,
   Banner,
   Card,
+  ErrorRef,
   Field,
   PageHead,
   StateSwitch,
-  useToast,
   useDiscardGuard,
+  useToast,
   useUnsavedChanges,
 } from '../ui/kit';
 import { FilePicker } from '../ui/file-picker';
@@ -294,6 +295,7 @@ export function MiniAppAppearancePage({ denied, mayEdit }: { denied: boolean; ma
                   }
                 >
                   {versionConflict ? t('web.miniapp_appearance_conflict') : messageFor(save.error)}
+                  <ErrorRef error={save.error} />
                 </Banner>
               )}
               <div className="miniapp-appearance-grid">

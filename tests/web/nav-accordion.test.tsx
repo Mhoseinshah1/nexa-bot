@@ -184,6 +184,14 @@ const BEFORE: readonly [
     false,
   ],
   [
+    'miniapp-appearance',
+    '/miniapp-appearance',
+    'web.nav_miniapp_appearance',
+    'palette',
+    'settings.view',
+    false,
+  ],
+  [
     'ops-group',
     '/ops-group',
     'web.nav_ops_group',
@@ -386,7 +394,16 @@ const GROUPS: readonly [string, readonly string[]][] = [
   ],
   [
     'web.navgroup_bot',
-    ['bots', 'welcome-message', 'bot-buttons', 'appearance', 'content', 'terms', 'client-apps'],
+    [
+      'bots',
+      'welcome-message',
+      'bot-buttons',
+      'appearance',
+      'miniapp-appearance',
+      'content',
+      'terms',
+      'client-apps',
+    ],
   ],
   ['web.navgroup_infra', ['panels', 'panel-health', 'providers']],
   [

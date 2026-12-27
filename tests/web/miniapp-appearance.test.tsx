@@ -199,6 +199,8 @@ describe('Mini App appearance', () => {
     fireEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
 
     expect(await screen.findByText(/نسخهٔ تازه را بارگیری کنید/u)).toBeInTheDocument();
+    expect(screen.getByText('control.version_conflict')).toBeInTheDocument();
+    expect(screen.getByText('miniapp-appearance-conflict')).toBeInTheDocument();
     expect(screen.getByLabelText('عنوان بنر')).toHaveValue('پیشنهاد من');
     fireEvent.click(screen.getByRole('button', { name: 'بارگیری نسخهٔ تازه' }));
     expect(await screen.findByRole('alertdialog')).toBeInTheDocument();
