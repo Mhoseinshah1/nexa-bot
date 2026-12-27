@@ -15,6 +15,7 @@ import {
 } from '@nexa/contracts';
 import { z } from 'zod';
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
+import { isUniqueViolation } from '../../../../infrastructure/persistence/sqlstate.js';
 import {
   runAuthorizedMutation,
   type AuthorizedMutationDeps,
@@ -53,22 +54,32 @@ export class SupplierPurchasesService {
   async configure(scope: TenantContext, actor: ActorContext, input: unknown): Promise<Recorded> {
     const command = digitalSupplierCommandSchema.parse(input);
     const id = 'id' in command ? command.id : this.deps.ids.uuid();
-    return this.write(
-      scope,
-      actor,
-      CONFIGURE,
-      'digital.supplier.configure',
-      id,
-      command,
-      async (tx) => {
-        if (
-          !(await this.deps.repository.configure(scope, command, id, this.deps.clock.now(), tx))
-        ) {
-          throw conflict('The supplier, mapping, or digital variant is unavailable.');
-        }
-        return { id };
-      },
-    );
+    try {
+      return await this.write(
+        scope,
+        actor,
+        CONFIGURE,
+        'digital.supplier.configure',
+        id,
+        command,
+        async (tx) => {
+          if (
+            !(await this.deps.repository.configure(scope, command, id, this.deps.clock.now(), tx))
+          ) {
+            throw conflict('The supplier, mapping, or digital variant is unavailable.');
+          }
+          return { id };
+        },
+      );
+    } catch (error) {
+      if (
+        isUniqueViolation(error, 'dp_suppliers_name_key') ||
+        isUniqueViolation(error, 'dp_supplier_mappings_sku_key')
+      ) {
+        throw conflict('The supplier name or mapping is already in use.');
+      }
+      throw error;
+    }
   }
 
   async options(scope: TenantContext, actor: ActorContext, input: unknown) {
