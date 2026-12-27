@@ -497,7 +497,14 @@ export async function gatewayCheck(
     };
   }
   await rt.deps.gateway.requestCheck(scope, view);
-  return gatewayAttemptReply(rt, { ...view, reissued: true }, view.payment.orderId, scope);
+  const reply = await gatewayAttemptReply(
+    rt,
+    { ...view, reissued: true },
+    view.payment.orderId,
+    scope,
+  );
+  // A status tap can also refresh an old V2 invoice without a wizard record.
+  return view.invoice.provider === 'TONPAYS_V2' ? { ...reply, edit: true } : reply;
 }
 
 /** An external-gateway attempt, as the customer sees it: `gatewayAttemptScreen`, now. */

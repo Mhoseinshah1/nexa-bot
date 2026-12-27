@@ -2206,7 +2206,7 @@ export class BotRuntime {
         command.targetId,
         customer,
         input.botInstanceId,
-        command.secondaryId,
+        command.gatewayReceiptAction,
       );
     }
     if (command.intent === 'GATEWAY_CARD_CHANGE' && command.targetId !== null) {
@@ -2227,6 +2227,7 @@ export class BotRuntime {
         command.targetId,
         customer,
         input.botInstanceId,
+        command.gatewayWithdraw,
       );
     }
     if (command.intent === 'GATEWAY_CANCEL' && command.targetId !== null) {

@@ -334,12 +334,13 @@ export async function gatewayCancelAsk(
   paymentId: string,
   customer: CustomerRecord,
   botInstanceId: BotInstanceId,
+  withdraw = false,
 ): Promise<PendingReply> {
   const view = await rt.deps.gateway.attemptFor(scope, customer.id, paymentId);
   if (
     view === null ||
-    !cardActionMatchesBot(view, botInstanceId) ||
-    rt.deps.gatewayReceipts === undefined
+    !cardActionMatchesBot(view, botInstanceId, withdraw) ||
+    (!withdraw && rt.deps.gatewayReceipts === undefined)
   ) {
     return {
       key: 'bot.payment.gateway_closed',
@@ -348,7 +349,36 @@ export async function gatewayCancelAsk(
       orderId: null,
     };
   }
-  const offered = await rt.deps.gatewayReceipts.cancelOffered(scope, {
+  if (withdraw) {
+    const { invoice, payment } = view;
+    if (
+      invoice.provider !== 'TONPAYS_V2' ||
+      invoice.creationState !== 'CREATED' ||
+      invoice.providerStatus !== 'need_action_less' ||
+      invoice.tonPaysV2RefundUrl === undefined
+    ) {
+      return gatewayAttemptReply(rt, { ...view, reissued: true }, payment.orderId, scope);
+    }
+    return {
+      key: 'bot.payment.tonpays_v2_withdraw_confirm',
+      values: { reference: paymentTrackingCode(payment) },
+      buttons: [
+        {
+          ...inlineLabel('payment.tonpays_withdraw_continue'),
+          url: invoice.tonPaysV2RefundUrl,
+        },
+        cardCheck(payment.id),
+        mainMenuButton(),
+      ],
+      orderId: payment.orderId,
+      wizard: {
+        kind: payment.orderId === null ? 'TOPUP' : 'ORDER',
+        step: 'INVOICE',
+        paymentId: payment.id,
+      },
+    };
+  }
+  const offered = await rt.deps.gatewayReceipts?.cancelOffered(scope, {
     customerId: customer.id,
     paymentId: view.payment.id,
     botInstanceId,
@@ -646,8 +676,18 @@ export async function gatewayReceiptPhoto(
       return reply('bot.payment.gateway_receipt_queued');
     case 'ALREADY_SENT':
       return reply('bot.payment.gateway_receipt_already_sent');
-    case 'PHOTO_ONLY':
+    case 'PHOTO_ONLY': {
+      if (window !== null) {
+        const view = await rt.deps.gateway.attemptFor(scope, customer.id, window.paymentId);
+        if (view?.invoice.provider === 'TONPAYS_V2') {
+          return {
+            ...reply('bot.payment.tonpays_v2_receipt_prompt'),
+            values: { closesAt: window.expiresAt },
+          };
+        }
+      }
       return reply('bot.payment.gateway_receipt_photo_only');
+    }
     case 'TOO_LARGE':
       return reply('bot.payment.gateway_receipt_too_large');
     case 'CLOSED':

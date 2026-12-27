@@ -790,7 +790,15 @@ describe('TonPays V2 custom checkout in the bot', () => {
     expect(screen).toContain('65,003');
     expect(screen).toContain('65003');
     expect(screen).toContain(CARDS[0]);
-    expect(screen).toContain(REFUND_URL);
+    const withdrawAction = `gq:${paymentId}.withdraw`;
+    expect(screen).toContain(withdrawAction);
+    expect(screen).toContain('انصراف و درخواست بازگشت وجه');
+    expect(screen).not.toContain(REFUND_URL);
+    await tapOn(step, withdrawAction);
+    expect(lastOn(step)).toContain('تأیید و ادامه در تون‌پیز');
+    expect(lastOn(step)).toContain(REFUND_URL);
+    await tapOn(step, `gc:${paymentId}`);
+    expect(lastOn(step)).not.toContain(REFUND_URL);
     const remainderAction = screen.match(/gr:[^".]+\.r[0-9a-z]+/)?.[0];
     expect(remainderAction).toBeDefined();
     expect(screen).toContain(`gc:${paymentId}`);
@@ -801,14 +809,24 @@ describe('TonPays V2 custom checkout in the bot', () => {
     await tapOn(message, `gr:${paymentId}`);
     expect(lastOn(message)).toContain(remainderAction);
     expect(lastReply()).not.toContain('لطفاً تصویر رسید واریز را همین‌جا بفرستید');
+    provider.paid = provider.final - 31_001;
+    await later();
     await tapOn(step, remainderAction!);
+    expect(lastReply()).not.toContain('لطفاً تصویر رسید واریز را همین‌جا بفرستید');
+    const newRemainderAction = lastOn(step).match(/gr:[^".]+\.r[0-9a-z]+/)?.[0];
+    expect(newRemainderAction).toBeDefined();
+    expect(newRemainderAction).not.toBe(remainderAction);
+    expect(lastOn(step)).toContain('31001');
+
+    await later();
+    await tapOn(step, newRemainderAction!);
     expect(lastReply()).toContain('لطفاً تصویر رسید واریز را همین‌جا بفرستید');
     await sendPhoto('supplemental');
     expect(lastReply()).toContain('رسید شما دریافت شد');
     await tapOn(step, `gc:${paymentId}`);
     expect(lastReply()).toContain('رسید مابقی شما برای تون‌پی ارسال شد');
     const beforeRepeatedTap = telegram.sent.length;
-    await tapOn(step, remainderAction!);
+    await tapOn(step, newRemainderAction!);
     expect(JSON.stringify(telegram.sent.slice(beforeRepeatedTap))).not.toContain(
       'لطفاً تصویر رسید واریز را همین‌جا بفرستید',
     );
@@ -846,6 +864,22 @@ describe('TonPays V2 custom checkout in the bot', () => {
     const optionsMessage = Number(telegram.sent.at(-1)?.['sentMessageId']);
     await tapOn(optionsMessage, `gr:${paymentId}.supplement`);
     expect(lastReply()).toContain('لطفاً تصویر رسید واریز را همین‌جا بفرستید');
+    await handle({
+      message: {
+        message_id: updateSeq + 1,
+        date: 0,
+        chat,
+        from: person,
+        document: {
+          file_id: 'gif',
+          file_unique_id: 'gif',
+          mime_type: 'image/gif',
+          file_size: 4_096,
+        },
+      },
+    });
+    expect(lastReply()).toContain('JPEG، PNG و WebP');
+    expect(provider.receipts).toHaveLength(1);
     await sendPhoto('extra-evidence');
     await pass();
     expect(provider.receipts).toHaveLength(2);

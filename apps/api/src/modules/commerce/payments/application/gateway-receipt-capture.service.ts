@@ -265,7 +265,7 @@ export class GatewayReceiptCaptureService {
               ? 'supplement'
               : status === 'need_action_less' && stage !== undefined
                 ? `r${stage.getTime().toString(36)}`
-                : status === 'pending' || status === 'expired'
+                : status === null || status === 'pending' || status === 'expired'
                   ? 'initial'
                   : null;
           if (action !== shownAction) return null;
@@ -500,6 +500,7 @@ export class GatewayReceiptCaptureService {
         );
         return 'CLOSED';
       }
+      if (v2 && input.file.mimeType?.toLowerCase() === 'image/gif') return 'PHOTO_ONLY';
       if (
         v2
           ? tonPaysV2RemainderReceiptSubmitted(invoice, facts, submissions) ||

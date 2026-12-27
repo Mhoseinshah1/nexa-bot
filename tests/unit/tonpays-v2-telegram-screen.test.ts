@@ -297,6 +297,15 @@ describe('TonPays V2 Telegram payment presentation', () => {
       ]),
     );
 
+    const expired = render(
+      underpayment,
+      { state: 'EXPIRED' },
+      { ...facts, tonPaysV2ReceiptOffered: true },
+    );
+    expect(expired.key).toBe('bot.payment.tonpays_v2_waiting_for_evidence');
+    expect(expired.buttons).toContainEqual(expect.objectContaining({ data: receiptButton }));
+    expect(expired.buttons.some(({ copyText }) => copyText !== undefined)).toBe(false);
+
     const supplemental = { ...submission, createdAt: new Date(AT.getTime() - 2_000) };
     const laterInquiry = { ...underpayment, lastInquiryAt: new Date(AT.getTime() - 1_000) };
     const submitted = render(
