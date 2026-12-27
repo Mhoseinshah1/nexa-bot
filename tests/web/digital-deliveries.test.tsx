@@ -64,9 +64,10 @@ const open = async (one: DigitalManualDetail, mayReconcile = true) => {
   const api = stubApi([
     { url: DIGITAL_MANUAL_FULFILLMENT_ROUTES.list, body: list },
     { url, method: 'GET', body: one },
+    { url: `${url}/suppliers`, method: 'GET', body: { items: [] } },
     { url, method: 'POST', body: one },
   ]);
-  renderPage(<DigitalDeliveriesPage denied={false} mayReconcile={mayReconcile} />);
+  renderPage(<DigitalDeliveriesPage denied={false} mayReconcile={mayReconcile} mayManage />);
   fireEvent.click(
     await screen.findByRole('button', { name: `${t('web.digital_delivery_work')} ORD-12` }),
   );

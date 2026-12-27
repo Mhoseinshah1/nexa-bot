@@ -7524,3 +7524,42 @@ export function fetchCustomerPurchasesReport(
     reportParams(selection, query),
   );
 }
+
+import {
+  DIGITAL_SUPPLIER_ROUTES,
+  digitalSupplierCatalogSchema,
+  digitalSupplierOptionsSchema,
+  expenseRecordedSchema,
+  digitalSupplierPurchasePageSchema,
+  type DigitalSupplierCommand,
+} from '@nexa/contracts';
+
+export const fetchDigitalSuppliers = () =>
+  authedGet(DIGITAL_SUPPLIER_ROUTES.catalog, digitalSupplierCatalogSchema);
+export const saveDigitalSupplier = (command: DigitalSupplierCommand) =>
+  post(DIGITAL_SUPPLIER_ROUTES.catalog, command, expenseRecordedSchema);
+export const fetchDeliverySupplierOptions = (stepId: string) =>
+  authedGet(
+    DIGITAL_SUPPLIER_ROUTES.options.replace(':stepId', encodeURIComponent(stepId)),
+    digitalSupplierOptionsSchema,
+  );
+export function fetchSupplierPurchases(status: string | null, cursor: string | null) {
+  const query = new URLSearchParams({
+    ...(status === null ? {} : { status }),
+    ...(cursor === null ? {} : { cursor }),
+  });
+  return authedGet(
+    `${DIGITAL_SUPPLIER_ROUTES.purchases}?${query.toString()}`,
+    digitalSupplierPurchasePageSchema,
+  );
+}
+export function reconcileSupplierPurchase(
+  intentId: string,
+  input: { actualTotalMinor: string; reference: string; idempotencyKey: string },
+) {
+  return post(
+    DIGITAL_SUPPLIER_ROUTES.reconcile.replace(':intentId', encodeURIComponent(intentId)),
+    input,
+    expenseRecordedSchema,
+  );
+}

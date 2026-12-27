@@ -101,6 +101,7 @@ import { DigitalAdminOrderDetailPage, DigitalAdminOrdersPage } from './pages/dig
 import { WelcomeMessagePage } from './pages/welcome-message';
 import { DigitalSubscriptionsPage } from './pages/digital-subscriptions';
 import { DigitalDeliveriesPage, DigitalRefundRequestsPage } from './pages/digital-deliveries';
+import { DigitalSuppliersPage } from './pages/digital-suppliers';
 import { DigitalInventoryPage } from './pages/digital-inventory';
 import { DigitalOverviewPage, DigitalSectionCards } from './pages/digital-overview';
 import { GiftCardsPage } from './pages/gift-cards';
@@ -253,6 +254,7 @@ export const ROUTE_PATTERNS: readonly string[] = [
   '/virtual-services/payments',
   '/virtual-services/payment-receipts',
   '/virtual-services/deliveries',
+  '/virtual-services/suppliers',
   '/virtual-services/refund-requests',
   // Item 8: each payment method's own view (`payment-method-routes.ts` names the slugs).
   '/payment-gateways/:provider',
@@ -1145,6 +1147,21 @@ export function resolve(
     };
   }
 
+  if (route.path === '/virtual-services/suppliers') {
+    const title = t('web.supplier_title');
+    return {
+      element: (
+        <DigitalSuppliersPage
+          denied={!superAdmin || !may('reports.view')}
+          mayEdit={superAdmin && may('reports.view') && may('digital.catalog.edit')}
+          mayReconcile={superAdmin && may('reports.view') && may('digital.reconcile')}
+          mayViewCatalog={may('digital.catalog.view')}
+        />
+      ),
+      crumbs: [{ label: title }],
+      title,
+    };
+  }
   if (route.path === '/virtual-services/deliveries') {
     const title = t('web.digital_deliveries');
     return {
@@ -1152,6 +1169,7 @@ export function resolve(
         <DigitalDeliveriesPage
           denied={!may('digital.fulfillment.manage') && !may('digital.reconcile')}
           mayReconcile={may('digital.reconcile')}
+          mayManage={may('digital.fulfillment.manage')}
         />
       ),
       crumbs: [{ label: title }],
