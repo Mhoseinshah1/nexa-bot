@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { withinTransaction } from '../../apps/api/src/infrastructure/transaction-boundary';
+import { TonPaysV2Adapter } from '../../apps/api/src/modules/commerce/payments/infrastructure/tonpays-v2-adapter';
 import {
   TONPAYS_V2_MAXIMUM_RIAL,
   TONPAYS_V2_MINIMUM_RIAL,
@@ -254,6 +255,22 @@ describe('TonPays V2 HTTP transport with provider fixtures', () => {
     ]);
   });
 
+  it('uses migrated API keys unchanged and reads only provider refund links', async () => {
+    const apiKey = 'synthetic-migrated-key';
+    const refundUrl = 'https://refund.tonpays.org/r/123?t=synthetic';
+    const { fetch } = clientFor(
+      success({ ...hostedInvoice, web_refund_url: refundUrl }, 200),
+      success({ ...hostedInvoice, web_refund_url: 'https://unrelated.example/refund' }, 200),
+    );
+    const client = new TonPaysV2Client({ apiKey, fetch });
+    expect((await client.getInvoice(INVOICE)).web_refund_url).toBe(refundUrl);
+    expect((await client.getInvoice(INVOICE)).web_refund_url).toBeNull();
+    expect(new Headers(fetch.mock.calls[0]?.[1].headers).get('X-API-Key')).toBe(apiKey);
+    expect(() => new TonPaysV2Client({ apiKey: 'synthetic key', fetch })).toThrow(
+      'invalid_configuration',
+    );
+  });
+
   it('uses the single multipart file field and never forwards the original filename', async () => {
     const { client, fetch } = clientFor(success({ ...hostedInvoice, status: 'processing' }));
     const bytes = Uint8Array.of(0xff, 0xd8, 0xff, 0xdb);
@@ -277,7 +294,49 @@ describe('TonPays V2 HTTP transport with provider fixtures', () => {
     ).rejects.toMatchObject({
       code: 'invalid_request',
     });
+    await expect(
+      client.submitReceipt(ORDER, {
+        bytes: new TextEncoder().encode('GIF89a synthetic fixture'),
+        contentType: 'image/gif',
+      }),
+    ).rejects.toMatchObject({ code: 'invalid_request' });
     expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('holds an upload response that repeats only the original receipt', async () => {
+    const originalReceipt = { file: 'https://api.tonpays.org/synthetic.jpg', created_at: CREATED };
+    const shortfall = {
+      ...hostedInvoice,
+      paid_amount: 2_500_000,
+      remaining_amount: 9_250,
+      status: 'need_action_less',
+      receipts: [originalReceipt],
+    };
+    const { fetch } = clientFor(
+      success(shortfall, 200),
+      success({ ...shortfall, status: 'processing' }),
+    );
+    const adapter = new TonPaysV2Adapter(fetch);
+    const result = await adapter.uploadReceipt(
+      API_KEY,
+      INVOICE,
+      {
+        bytes: Uint8Array.of(0xff, 0xd8, 0xff, 0xdb),
+        mimeType: 'image/jpeg',
+        fileName: 'receipt.jpg',
+      },
+      {
+        accountId: 'synthetic-merchant',
+        paymentMode: { mode: 'custom', source: 'telegram', returnUrl: null },
+        orderId: ORDER,
+        payer: PAYER,
+        sentAmount: 2_500_000n,
+        finalAmount: 2_509_250n,
+        overpaymentAmount: null,
+      },
+    );
+    expect(result.kind).toBe('UNKNOWN');
+    expect(fetch.mock.calls.map(([, request]) => request.method)).toEqual(['GET', 'POST']);
   });
 
   it('cancels without a request body and sends the documented custom-card reason', async () => {

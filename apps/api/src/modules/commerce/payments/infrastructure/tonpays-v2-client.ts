@@ -124,6 +124,11 @@ const invoiceSchema = z
     remaining_amount: z.number().int(),
     web_invoice_url: webLink,
     bot_invoice_url: telegramLink,
+    web_refund_url: z
+      .string()
+      .nullable()
+      .transform((url) => (url !== null && isTonPaysPage(url) ? url : null))
+      .optional(),
     callback_url: optionalUrl(200),
     return_url: optionalUrl(500),
     status: tonPaysV2InvoiceStatusSchema,
@@ -221,6 +226,8 @@ const providerErrorCodeSchema = z.enum([
   'validation_failed',
   'order_id_already_used',
   'source_required',
+  'origin_required',
+  'origin_mismatch',
   'amount_below_minimum',
   'amount_above_maximum',
   'invoice_creation_disabled',
@@ -238,6 +245,7 @@ const providerErrorCodeSchema = z.enum([
   'card_change_too_soon',
   'refund_destination_already_set',
   'refund_not_pending',
+  'refund_not_allowed',
 ]);
 
 const errorEnvelopeSchema = z.object({
@@ -412,6 +420,7 @@ export class TonPaysV2Client {
     if (
       receipt.bytes.byteLength > PAYMENT_RECEIPT_MAX_BYTES ||
       mimeType === null ||
+      mimeType === 'image/gif' ||
       mimeType !== receipt.contentType
     ) {
       requestError();

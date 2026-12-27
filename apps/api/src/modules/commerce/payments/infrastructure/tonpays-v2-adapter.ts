@@ -188,6 +188,13 @@ export class TonPaysV2Adapter implements CardTransferGatewayAdapter {
       const verdict = duplicateFee
         ? 'MISMATCH'
         : tonPaysV2InvoiceVerdict(expected, observed, attempt.signedApproval);
+      const refundUrl =
+        verdict !== 'MISMATCH' &&
+        invoice.web_refund_url === undefined &&
+        observed.status === 'rejected' &&
+        observed.rejectionCode === 'underpaid'
+          ? await refundPage(client, observed.invoiceId, source)
+          : invoice.web_refund_url;
       return {
         kind: 'OBSERVED',
         invoiceId: observed.invoiceId,
@@ -206,9 +213,7 @@ export class TonPaysV2Adapter implements CardTransferGatewayAdapter {
           : {
               tonPaysV2: {
                 ...observed,
-                ...(observed.status === 'rejected' && observed.rejectionCode === 'underpaid'
-                  ? { refundUrl: await refundPage(client, observed.invoiceId, source) }
-                  : {}),
+                ...(refundUrl === undefined ? {} : { refundUrl }),
                 merchantFeeAmount:
                   verdict === 'APPROVED'
                     ? (attempt.signedApproval?.merchantFeeAmount ?? null)
@@ -326,7 +331,7 @@ export class TonPaysV2Adapter implements CardTransferGatewayAdapter {
       if (
         !matchesWrite(context, invoiceId, observed) ||
         observed.status !== 'processing' ||
-        invoice.receipts.length === 0
+        invoice.receipts.length <= before.receipts.length
       ) {
         return writeMismatch;
       }
@@ -517,12 +522,12 @@ async function refundPage(
   client: TonPaysV2Client,
   invoiceId: string,
   source: 'telegram' | 'web' | undefined,
-): Promise<string | null> {
+): Promise<string | undefined> {
   try {
     const refund = await client.getRefund(invoiceId, source);
-    return refund.invoice_id === invoiceId ? refund.web_refund_url : null;
+    return refund.invoice_id === invoiceId ? (refund.web_refund_url ?? undefined) : undefined;
   } catch {
-    return null;
+    return undefined;
   }
 }
 

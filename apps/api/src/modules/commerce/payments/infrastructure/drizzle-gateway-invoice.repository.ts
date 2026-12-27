@@ -68,8 +68,8 @@ function tonPaysV2Figures(observed: TonPaysV2InvoiceObservation | undefined) {
     ...(observed.verification === undefined
       ? {}
       : { tonPaysV2Verification: observed.verification }),
-    // Once given it stands: a later answer without the link does not take it away.
-    ...(observed.refundUrl == null ? {} : { tonPaysV2RefundUrl: observed.refundUrl }),
+    // Omission is compatible with older responses. Explicit null withdraws the link.
+    ...(observed.refundUrl === undefined ? {} : { tonPaysV2RefundUrl: observed.refundUrl }),
   };
 }
 

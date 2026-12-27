@@ -345,6 +345,26 @@ describe('the TonPays Telegram payment screen', () => {
     expect(approvedButPending.key).not.toBe('bot.payment.gateway_confirmed');
   });
 
+  it('shows the provider refund page for a settled V2 invoice with a later refund', () => {
+    const url = 'https://refund.tonpays.org/r/123?t=synthetic';
+    const reply = gatewayAttemptScreen(
+      {
+        payment: payment({ state: 'CONFIRMED', gatewayProvider: 'TONPAYS_V2' }),
+        invoice: invoice({
+          provider: 'TONPAYS_V2',
+          providerStatus: 'approved',
+          providerPaid: true,
+          tonPaysV2RefundUrl: url,
+        }),
+      },
+      'o',
+      AT,
+      NO_FACTS,
+    );
+    expect(reply.key).toBe('bot.payment.gateway_confirmed');
+    expect(reply.buttons).toContainEqual(expect.objectContaining({ url }));
+  });
+
   // -------------------------------------------------------------------------------------
   // Round 6: under- and overpayment, cancel, a rejection, a buyer who holds an invoice
   // -------------------------------------------------------------------------------------

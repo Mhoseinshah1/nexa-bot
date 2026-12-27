@@ -24,10 +24,7 @@ export const TONPAYS_V2_RECEIPT_LIMIT = 3;
 export const TONPAYS_V2_CARD_CHANGE_COOLDOWN_SECONDS = 60;
 
 export function isTonPaysV2ApiKey(value: string): boolean {
-  return (
-    value.length <= PAYMENT_GATEWAY_API_KEY_MAX_LENGTH &&
-    /^tpk_[\x21-\x7e]+_[\x21-\x7e]+$/u.test(value)
-  );
+  return value.length <= PAYMENT_GATEWAY_API_KEY_MAX_LENGTH && /^[\x21-\x7e]+$/u.test(value);
 }
 
 export function isTonPaysV2SigningSecret(value: string): boolean {

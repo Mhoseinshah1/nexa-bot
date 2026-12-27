@@ -479,6 +479,12 @@ function cancelNoticeKey(
   return null;
 }
 
+function tonPaysV2RefundPageButton(invoice: GatewayInvoiceRecord): CustomerButton[] {
+  return invoice.provider === 'TONPAYS_V2' && invoice.tonPaysV2RefundUrl !== undefined
+    ? [{ ...inlineLabel('payment.tonpays_refund_page'), url: invoice.tonPaysV2RefundUrl }]
+    : [];
+}
+
 /**
  * An under- or overpaid TonPays Telegram invoice (Round 6): `action_required_less` shows the
  * remainder, the card to pay it to (tap-to-copy buttons for the card and the exact amount) and
@@ -502,7 +508,7 @@ function tonPaysV2OverpaymentScreen(
     return null;
   const latest = facts.latestRefund ?? null;
   const reference = paymentTrackingCode(payment);
-  const tail = [cardCheck(payment.id), mainMenuButton()];
+  const tail = [...tonPaysV2RefundPageButton(invoice), cardCheck(payment.id), mainMenuButton()];
   const heading = {
     orderId,
     wizard: {
@@ -602,7 +608,7 @@ function providerNeedScreen(
   const provider = facts.providerFacts ?? null;
   const amountUnit = isV2 ? 'IRR' : 'IRT';
   const base = { expiresAt: deadline, reference };
-  const tail = [cardCheck(payment.id), mainMenuButton()];
+  const tail = [...tonPaysV2RefundPageButton(invoice), cardCheck(payment.id), mainMenuButton()];
   const submissions = facts.submissions;
   if (less) {
     /*
@@ -1135,9 +1141,10 @@ export function gatewayAttemptScreen(
   if (payment.state === 'CONFIRMED') {
     const observedOverpayment =
       invoice.provider === 'TONPAYS_V2' && (invoice.tonPaysV2OverpaymentAmount ?? 0n) > 0n;
+    const refund = tonPaysV2RefundPageButton(invoice);
     return observedOverpayment
-      ? screen('bot.payment.gateway_confirmed', [check], 'INVOICE')
-      : screen('bot.payment.gateway_confirmed', [], 'CLOSED');
+      ? screen('bot.payment.gateway_confirmed', [...refund, check], 'INVOICE')
+      : screen('bot.payment.gateway_confirmed', refund, 'CLOSED');
   }
   /*
    * R5A item 4: the gateway approved after the payment closed and the amount went to the
@@ -1145,7 +1152,11 @@ export function gatewayAttemptScreen(
    * still tell this customer the payment is open, expired or lost. It offers no way to pay.
    */
   if (invoice.outcome === 'LATE_CREDITED') {
-    return screen('bot.payment.gateway_late_credited_screen', [], 'CLOSED');
+    return screen(
+      'bot.payment.gateway_late_credited_screen',
+      tonPaysV2RefundPageButton(invoice),
+      'CLOSED',
+    );
   }
   const isV2 = invoice.provider === 'TONPAYS_V2';
   const v2Configuration = invoice.tonPaysV2?.paymentMode;
@@ -1268,7 +1279,7 @@ export function gatewayAttemptScreen(
           ? 'bot.payment.gateway_busy'
           : 'bot.payment.gateway_unavailable'
         : 'bot.payment.gateway_failed',
-      [retry],
+      [...tonPaysV2RefundPageButton(invoice), retry],
       'NOTICE',
     );
   }
@@ -1277,7 +1288,11 @@ export function gatewayAttemptScreen(
     payment.expiresAt === null ||
     payment.expiresAt.getTime() <= at.getTime()
   ) {
-    return screen('bot.payment.gateway_closed', [retry], 'NOTICE');
+    return screen(
+      'bot.payment.gateway_closed',
+      [...tonPaysV2RefundPageButton(invoice), retry],
+      'NOTICE',
+    );
   }
   /*
    * Telegram Stars (Package A): the invoice is its own Telegram message, sent by this bot —

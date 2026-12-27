@@ -2765,6 +2765,14 @@ export class GatewayPaymentService {
       ) {
         await this.recordTonPaysV2UnverifiedLateApproval(scope, invoice.paymentId, tx);
       }
+      const refundUrl = outcome.tonPaysV2?.refundUrl;
+      if (
+        verdict !== 'MISMATCH' &&
+        refundUrl !== undefined &&
+        refundUrl !== (invoice.tonPaysV2RefundUrl ?? null)
+      ) {
+        screenChanged = true;
+      }
       const verification = outcome.tonPaysV2?.verification;
       if (
         verdict !== 'MISMATCH' &&

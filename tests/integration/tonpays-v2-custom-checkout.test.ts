@@ -60,6 +60,7 @@ class DocumentedTonPays {
   rejection: { code: string; user_message: string } | null = null;
   paid = 0;
   card = 0;
+  refundUrl: string | null | undefined;
   receipts: { file: string; created_at: string }[] = [];
   readonly creates: Record<string, unknown>[] = [];
   readonly calls: string[] = [];
@@ -73,6 +74,7 @@ class DocumentedTonPays {
     this.paid = 0;
     this.card = 0;
     this.receipts = [];
+    this.refundUrl = undefined;
     this.creates.length = 0;
     this.calls.length = 0;
     this.at = at;
@@ -119,6 +121,7 @@ class DocumentedTonPays {
       rejection: this.rejection,
       verification: this.verificationField(),
       receipts: this.receipts,
+      ...(this.refundUrl === undefined ? {} : { web_refund_url: this.refundUrl }),
       created_at: this.at.toISOString(),
       expires_at:
         this.status === 'pending' ? new Date(this.at.getTime() + 3_600_000).toISOString() : null,
@@ -555,6 +558,7 @@ describe('TonPays V2 custom checkout in the bot', () => {
     expect(provider.receipts).toHaveLength(1);
     provider.status = 'need_action_less';
     provider.paid = provider.final - 65_003;
+    provider.refundUrl = REFUND_URL;
     const beforeAnnouncement = telegram.sent.length;
     await later();
     const announcement = telegram.sent
@@ -568,6 +572,7 @@ describe('TonPays V2 custom checkout in the bot', () => {
     expect(screen).toContain('65,003');
     expect(screen).toContain('65003');
     expect(screen).toContain(CARDS[0]);
+    expect(screen).toContain(REFUND_URL);
     expect(screen).toContain(`gr:${paymentId}`);
     expect(screen).toContain(`gc:${paymentId}`);
     expect(provider.receipts).toHaveLength(1);

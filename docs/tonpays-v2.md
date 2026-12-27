@@ -2,7 +2,7 @@
 
 TonPays V2 uses the separate provider key `TONPAYS_V2` and starts disabled. A tenant configures its own API key, webhook signing secret, payment mode, and channel. Existing TonPays Web and TonPays Telegram attempts, credentials, and history retain their original provider identifiers.
 
-The wire contract is TonPays API V2 dated 1 Dey 1405, 67 pages. The supplied PDF has SHA-256 `3ba36cb58ae9d5f5492b239e034cd7fe407ececc73620cd601685262a39299fd`. It replaces the 60-page document of 29 Azar 1405 (`f7251226d5d2bf17a1b86b25c0c991a4c4cc4c8fb79db563bd32d2a5f857232b`). An answer without the fields it added is still read.
+The wire contract is TonPays API V2 dated 3 Dey 1405, 72 pages, SHA-256 `3bd1b76b695d4624ceaf4007f383dd3b8df8dd36a2ed67e346b55fbbe7b5e8a4`. It replaces the 67-page revision of 1 Dey 1405. Existing invoices and older responses remain readable. Migrated API keys are sent unchanged and need no `tpk_` prefix.
 
 ## Checkout and evidence
 
@@ -16,7 +16,7 @@ Each invoice freezes its mode, provider account reference, opaque payer, order i
 
 The provider does not publish an authenticated merchant-ID lookup. Nexa blocks an API-key replacement while this merchant has an unresolved invoice or overpayment and keeps the existing key available to the worker. After remaining obligations are resolved, use the same merchant's replacement key. Signing-key rotation remains independent. If a credential epoch nevertheless changes through recovery, a not-found response for an earlier unresolved create cannot trigger a second create using the new key.
 
-Receipt and card operations recheck the authenticated invoice identity and current provider state before sending a write. Expired and supplemental receipt uploads remain subject to scope, receipt limits and the configured Nexa late-receipt window. Expiry alone is not a payment verdict. The configured Nexa late-payment policy applies only to authoritative matched evidence and defaults to operator review.
+Receipt and card operations recheck the authenticated invoice identity and current provider state before sending a write. Expired and supplemental receipt uploads remain subject to scope, receipt limits and the configured Nexa late-receipt window. V2 accepts JPEG, PNG and WebP. A receipt acknowledgement must report a new receipt in the invoice. An authenticated invoice can supply a provider-hosted refund link. In Telegram the link accompanies the underpayment and overpayment choices, including when a supplemental receipt is already queued. TonPays handles any cancellation and refund consent on that page. Expiry alone is not a payment verdict. The configured Nexa late-payment policy applies only to authoritative matched evidence and defaults to operator review.
 
 Overpayment returns are separate provider obligations. A customer can confirm a destination for a verified overpayment after the purchase deadline without reopening the order. The worker honors `Retry-After` on a definite rate refusal and only accepts a fresh customer confirmation. An uncertain destination write blocks further writes while authenticated inquiry reconciles the result. A recorded destination or an approved purchase is not proof of payout. A matched authenticated refund inquiry with status `paid` records payout completion. A missing refund, timeout, or conflicting evidence stays unresolved, with no automatic second payout or wallet adjustment.
 
