@@ -1,6 +1,7 @@
 import { fireEvent, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import {
+  API_PREFIX,
   DIGITAL_MANUAL_FULFILLMENT_ROUTES,
   DIGITAL_REFUND_REQUEST_ROUTES,
   type DigitalManualDetail,
@@ -368,7 +369,7 @@ describe('an order’s refund', () => {
       fireEvent.click(button);
       await vi.waitFor(() =>
         expect(api.calls.find(({ method }) => method === 'POST')).toMatchObject({
-          url: DIGITAL_REFUND_REQUEST_ROUTES.compensateStars,
+          url: `${API_PREFIX}${DIGITAL_REFUND_REQUEST_ROUTES.compensateStars}`,
           body: { orderId, providerRefundId: id, note: 'جبران با موافقت ثبت‌شده' },
         }),
       );

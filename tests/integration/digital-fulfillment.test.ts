@@ -942,7 +942,7 @@ describe('paid digital fulfillment', () => {
     const ledger = await owner.db.execute(sql`
       SELECT amount, currency, reason FROM wallet_entries
       WHERE tenant_id = ${scope.tenantId} AND payment_id = ${paymentId}`);
-    expect(ledger.rows).toEqual([{ amount: '100', currency: 'IRT', reason: 'REFUND' }]);
+    expect(ledger.rows).toEqual([{ amount: 100n, currency: 'IRT', reason: 'REFUND' }]);
     expect(
       audit.mock.calls.filter(([, , record]) => record.action === 'digital_refund.wallet_consent'),
     ).toHaveLength(1);
