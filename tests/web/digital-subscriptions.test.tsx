@@ -65,8 +65,32 @@ const open = async (one: DigitalSubscriptionDetail, mayManage = true) => {
 };
 
 describe('the digital subscriptions page', () => {
-  it('exports the active filters without a page cursor', async () => {
-    await open(detail());
+  it('exports the active filters without a page cursor', () => {
+    const path = DIGITAL_SUBSCRIPTION_ROUTES.list;
+    stubApi([
+      {
+        url: path,
+        body: {
+          items: [],
+          nextCursor: null,
+          totals: {
+            PENDING: 0,
+            ACTIVE: 0,
+            ENDING: 0,
+            ENDED: 0,
+            CANCELLED: 0,
+          },
+        },
+      },
+    ]);
+    renderPage(
+      <DigitalSubscriptionsPage
+        route={{ path, query: new URLSearchParams() }}
+        denied={false}
+        mayManage={false}
+        mayViewCatalog={false}
+      />,
+    );
     fireEvent.click(screen.getByRole('button', { name: /رو به پایان/u }));
     const link = screen.getByRole('link', { name: t('web.dsub_export') });
     expect(link.getAttribute('href')).toContain(
