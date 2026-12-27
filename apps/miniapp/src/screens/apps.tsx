@@ -9,6 +9,7 @@ import { useApp } from '../app.js';
 import { t } from '../i18n/t.js';
 import { openExternal } from '../telegram.js';
 import { Button, Card, Loading, useLoad } from '../ui.js';
+import '../styles/approved-account.css';
 
 /**
  * آموزش اتصال: the platforms the customer's services can be used on, and for each the apps
@@ -25,7 +26,7 @@ export function Apps() {
   const { api, navigate } = useApp();
   const guide = useLoad(() => api.get(MINIAPP_ROUTES.guide, {}, miniAppGuideResponseSchema), [api]);
   return (
-    <main className="page">
+    <main className="page account-page guide-page">
       <h1 className="title">{t('miniapp.apps_title')}</h1>
       <Loading loaded={guide.loaded} reload={guide.reload}>
         {(result) =>
@@ -45,7 +46,7 @@ function Platforms({ platforms }: { platforms: readonly ClientAppPlatform[] }) {
   const [chosen, setChosen] = useState<ClientAppPlatform>(platforms[0] ?? 'ANDROID');
   return (
     <>
-      <div className="chips" role="tablist">
+      <div className="chips guide-platforms" role="tablist" aria-label={t('miniapp.apps_title')}>
         {platforms.map((platform) => (
           <button
             key={platform}
@@ -80,7 +81,7 @@ function Platform({ platform }: { platform: ClientAppPlatform }) {
         return (
           <>
             {result.apps.length > 0 && (
-              <Card>
+              <Card className="guide-apps-card">
                 <h2>{t('miniapp.apps_section_apps')}</h2>
                 {result.apps.map((app) => (
                   <div key={app.id} className="app-row">
@@ -108,7 +109,7 @@ function Platform({ platform }: { platform: ClientAppPlatform }) {
               </Card>
             )}
             {(guides.length > 0 || result.fallbackGuide !== null) && (
-              <Card>
+              <Card className="guide-steps-card">
                 <h2>{t('miniapp.apps_section_steps')}</h2>
                 {guides.map((app) => (
                   <div key={app.id} className="app-row">

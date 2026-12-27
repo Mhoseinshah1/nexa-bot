@@ -9,6 +9,7 @@ import { useApp } from '../app.js';
 import { t } from '../i18n/t.js';
 import { Button, Loading, appendPage, errorText, useLoad, useReloadWhenVisible } from '../ui.js';
 import { ServiceCard } from './service-card.js';
+import '../styles/approved-services.css';
 
 /**
  * The services list: the customer's services, the server's pages in the server's order.
@@ -20,7 +21,7 @@ export function Services() {
   const [query, setQuery] = useState('');
   const term = text.trim();
   return (
-    <main className="page">
+    <main className="page approved-services">
       <h1 className="title">{t('miniapp.services_title')}</h1>
       <form
         className="glass service-search"
@@ -123,6 +124,7 @@ function ServicePages({ query }: { query: string }) {
               key={service.id}
               service={service}
               now={now}
+              tank
               onOpen={() => navigate({ name: 'service', serviceId: service.id })}
             />
           ))}

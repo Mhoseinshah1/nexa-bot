@@ -118,6 +118,14 @@ export function UsageBar({ share }: { share: number | null }) {
   );
 }
 
+const TAB_ICON: Readonly<Record<Tab, string>> = {
+  home: 'm3 10 9-7 9 7v9a2 2 0 0 1-2 2h-4v-7H9v7H5a2 2 0 0 1-2-2z',
+  store: 'M6 7h12l2 14H4L6 7zm3 2V6a3 3 0 0 1 6 0v3',
+  services: 'm12 3 9 5-9 5-9-5zm9 9-9 5-9-5m18 4-9 5-9-5',
+  wallet: 'M4 5h14a2 2 0 0 1 2 2v12H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zm16 6h-5a2 2 0 0 0 0 4h5',
+  profile: 'M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0zM4 21a8 8 0 0 1 16 0',
+};
+
 const TABS: readonly { readonly tab: Tab; readonly label: MiniAppKey }[] = [
   { tab: 'home', label: 'miniapp.tab_home' },
   { tab: 'store', label: 'miniapp.tab_store' },
@@ -137,7 +145,18 @@ export function TabBar({ current, onSelect }: { current: Tab; onSelect: (tab: Ta
           aria-current={tab === current ? 'page' : undefined}
           onClick={() => onSelect(tab)}
         >
-          {t(label)}
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.7"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <path d={TAB_ICON[tab]} />
+          </svg>
+          <span>{t(label)}</span>
         </button>
       ))}
     </nav>

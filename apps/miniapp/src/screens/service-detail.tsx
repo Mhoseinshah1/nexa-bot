@@ -36,6 +36,7 @@ import { ServiceCard } from './service-card.js';
 import { QrSheet } from './qr-sheet.js';
 import { LocationSheet } from './location-sheet.js';
 import { UsageChart } from './usage-chart.js';
+import '../styles/approved-services.css';
 
 /**
  * جزئیات سرویس: the same facts the bot's service card shows — usage with the moment it was
@@ -59,7 +60,7 @@ export function ServiceDetail({ serviceId }: { serviceId: string }) {
   );
   useReloadWhenVisible(reload);
   return (
-    <main className="page">
+    <main className="page approved-service-detail">
       <Loading loaded={loaded} reload={reload}>
         {(service) => <Detail service={service} onChanged={reload} />}
       </Loading>
@@ -92,14 +93,11 @@ function Detail({
       ? BigInt(service.trafficLimitBytes) - BigInt(service.trafficUsedBytes)
       : null;
   return (
-    <>
-      <ServiceCard service={service} now={new Date()} />
-      {service.blockManagement === true && (
-        <ServiceBlocks key={service.id} serviceId={service.id} />
-      )}
+    <div className="approved-service-content">
       {service.customerNote !== undefined && (
         <NoteEditor serviceId={service.id} note={service.customerNote} onChanged={onChanged} />
       )}
+      <ServiceCard service={service} now={new Date()} />
       <Card>
         {left !== null && left >= 0n && <p>{t('miniapp.service_left', { left: traffic(left) })}</p>}
         <p className="muted">
@@ -120,7 +118,6 @@ function Detail({
           )}
         </p>
       </Card>
-      {service.usageChart && <UsageChart serviceId={service.id} />}
       {service.connectionFiles !== undefined && (
         <Card>
           <h2>{t('miniapp.service_files')}</h2>
@@ -195,6 +192,10 @@ function Detail({
           </Button>
         </div>
       </Card>
+      {service.usageChart && <UsageChart serviceId={service.id} />}
+      {service.blockManagement === true && (
+        <ServiceBlocks key={service.id} serviceId={service.id} />
+      )}
       {sheet === 'qr' && subscriptionUrl !== null && (
         <QrSheet
           serviceId={service.id}
@@ -210,7 +211,7 @@ function Detail({
           onRequested={onChanged}
         />
       )}
-    </>
+    </div>
   );
 }
 

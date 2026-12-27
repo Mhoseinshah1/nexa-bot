@@ -1,0 +1,83 @@
+.screen[data-dock='false'] {
+  padding-block-end: max(var(--gutter), env(safe-area-inset-bottom, 0px));
+}
+
+.page {
+  padding-inline-start: max(var(--gutter), env(safe-area-inset-right, 0px));
+  padding-inline-end: max(var(--gutter), env(safe-area-inset-left, 0px));
+}
+
+.btn {
+  border-radius: 13px;
+}
+
+.btn-primary {
+  background: var(--primary-fill, var(--accent));
+}
+
+.tabbar {
+  inset-inline: max(10px, env(safe-area-inset-right, 0px)) max(10px, env(safe-area-inset-left, 0px));
+  max-inline-size: 530px;
+  margin-inline: auto;
+  padding: 4px;
+  border-radius: var(--radius-pill);
+  z-index: 4;
+  box-shadow:
+    inset 0 1px 2px var(--spec),
+    var(--card-shadow);
+}
+
+.tab {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 2px;
+  min-inline-size: 0;
+  min-block-size: var(--ctl-h);
+  padding: 2px;
+  border-radius: var(--radius-pill);
+  font-size: 11px;
+  line-height: 1.25;
+}
+
+.tab svg {
+  inline-size: 19px;
+  block-size: 19px;
+}
+
+.tab-current {
+  background: var(--nav-active, var(--glass-2));
+  color: var(--nav-active-text, var(--fg));
+  box-shadow: inset 0 1px 1px var(--spec);
+}
+
+.appearance-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(100px, 1fr));
+  gap: 6px;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+
+.appearance-options legend {
+  margin-block-end: 6px;
+  font-weight: 600;
+}
+
+.appearance-options > label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-block-size: var(--ctl-h);
+  padding: 4px 8px;
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  background: var(--glass);
+  cursor: pointer;
+}
+
+.appearance-options > label:has(input:checked) {
+  border-color: var(--accent);
+  background: var(--glass-2);
+}

@@ -10,6 +10,7 @@ import { useApp } from '../app.js';
 import { t } from '../i18n/t.js';
 import { dateTime } from '../format.js';
 import { Button, Card, Message, errorText } from '../ui.js';
+import '../styles/approved-account.css';
 
 /** The most the bell's badge writes before it says «more than»: a counter, not a statistic. */
 const BADGE_MAX = 99;
@@ -24,7 +25,7 @@ export function NotificationBell() {
   if (me.notifications === null) return null;
   const unread = me.notifications.unreadCount;
   return (
-    <header className="topbar">
+    <div className="topbar">
       <button
         type="button"
         className="bell"
@@ -51,7 +52,7 @@ export function NotificationBell() {
           </span>
         )}
       </button>
-    </header>
+    </div>
   );
 }
 
@@ -201,8 +202,8 @@ export function Notifications() {
     });
 
   return (
-    <main className="page">
-      <div className="section-head">
+    <main className="page account-page notifications-page">
+      <div className="section-head notification-head">
         <h1 className="title">{t('miniapp.notifications_title')}</h1>
         <Button onClick={() => void readAll()} disabled={busy || ready.unread === 0}>
           {t('miniapp.notifications_read_all')}
@@ -218,7 +219,7 @@ export function Notifications() {
           <p className="muted">{t('miniapp.notifications_empty')}</p>
         </Card>
       ) : (
-        <Card className="notices">
+        <Card className="notices notification-list">
           {ready.items.map((item) => (
             <button
               key={item.id}

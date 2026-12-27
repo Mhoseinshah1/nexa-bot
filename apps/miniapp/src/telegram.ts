@@ -49,13 +49,62 @@ export function webApp(): TelegramWebApp | null {
   return app !== undefined && typeof app.initData === 'string' ? app : null;
 }
 
-/**
- * The theme follows the customer's Telegram: dark is the Liquid Glass primary, light reads
- * Telegram's own `--tg-theme-*` colours (which `telegram-web-app.js` sets on the root) with
- * the tokens' light values beneath them. `data-theme` is always written, as in the admin.
- */
+export const APPEARANCE_MODES = ['telegram', 'light', 'dark'] as const;
+export const APPEARANCE_ACCENTS = [
+  'mono',
+  'cobalt',
+  'emerald',
+  'violet',
+  'gold',
+  'teal',
+  'orange',
+  'sapphire',
+  'burgundy',
+  'indigo',
+] as const;
+
+export interface Appearance {
+  readonly mode: (typeof APPEARANCE_MODES)[number];
+  readonly accent: (typeof APPEARANCE_ACCENTS)[number];
+}
+
+const appearanceKey = 'nexa.miniapp.appearance';
+let appearance: Appearance = { mode: 'telegram', accent: 'mono' };
+
+export function readAppearance(): Appearance {
+  return appearance;
+}
+
+export function initializeAppearance(): void {
+  try {
+    const saved = window.localStorage.getItem(appearanceKey);
+    if (saved !== null) {
+      const [savedMode, savedAccent] = saved.split(':');
+      appearance = {
+        mode: APPEARANCE_MODES.find((mode) => mode === savedMode) ?? 'telegram',
+        accent: APPEARANCE_ACCENTS.find((accent) => accent === savedAccent) ?? 'mono',
+      };
+    }
+  } catch {
+    // Telegram can restrict storage; appearance still works for the open app.
+  }
+}
+
+export function setAppearance(next: Appearance): void {
+  appearance = next;
+  applyTheme(webApp());
+  try {
+    window.localStorage.setItem(appearanceKey, `${next.mode}:${next.accent}`);
+  } catch {
+    // The local appearance setting is optional.
+  }
+}
+
+/** Telegram controls the light/dark mode until the customer chooses an override. */
 export function applyTheme(app: TelegramWebApp | null): void {
-  document.documentElement.dataset['theme'] = app?.colorScheme === 'light' ? 'light' : 'dark';
+  const resolved = appearance.mode === 'telegram' ? (app?.colorScheme ?? 'dark') : appearance.mode;
+  document.documentElement.dataset['theme'] = resolved;
+  document.documentElement.dataset['accent'] = appearance.accent;
 }
 
 /** Opens a provider's payment page or any other link the server handed back. */

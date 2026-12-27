@@ -1,4 +1,6 @@
-import { useState, type ChangeEvent } from 'react';
+import '../styles/digital-shop.css';
+import digitalBox from '../assets/digital-box.webp';
+import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   DIGITAL_SHOP_ROUTES,
   MINIAPP_RECEIPT_IMAGE_TYPES,
@@ -13,6 +15,7 @@ import {
   digitalShopPayResponseSchema,
   digitalShopProductSchema,
   digitalShopRevealSchema,
+  digitalWarrantyAskedSchema,
   miniAppStarsInvoiceSchema,
   type DigitalFormField,
   type DigitalPaymentMethod,
@@ -21,12 +24,14 @@ import {
   type DigitalShopOrderDetail,
   type DigitalShopPrice,
   type DigitalShopVariant,
+  type DigitalWarrantyReason,
 } from '@nexa/contracts';
 import { newKey } from '../api.js';
 import { useApp } from '../app.js';
 import { dateTime, money } from '../format.js';
 import { t, type MiniAppKey } from '../i18n/t.js';
 import { base64Of } from '../receipt-file.js';
+import { ShopSwitch } from './shop-switch.js';
 import { openExternal, openStarsInvoice, openTelegram } from '../telegram.js';
 import {
   Button,
@@ -106,15 +111,19 @@ export function DigitalShop() {
     setCursor(null);
   };
   return (
-    <main className="page">
-      <div className="section-head">
+    <main className="page ds-page">
+      <div className="section-head ds-heading">
         <h1 className="title">{t('miniapp.digital_title')}</h1>
         <button type="button" className="link" onClick={() => navigate({ name: 'digital-orders' })}>
           {t('miniapp.digital_orders')}
         </button>
       </div>
+      <ShopSwitch current="digital" />
+      <div className="ds-banner" aria-hidden="true">
+        <img src={digitalBox} alt="" decoding="async" />
+      </div>
       <form
-        className="inline-form"
+        className="inline-form ds-search"
         role="search"
         onSubmit={(event) => {
           event.preventDefault();
@@ -126,6 +135,7 @@ export function DigitalShop() {
           <span>{t('miniapp.digital_search')}</span>
           <input
             type="search"
+            placeholder={t('miniapp.digital_search')}
             value={typed}
             maxLength={80}
             onChange={(event) => setTyped(event.target.value)}
@@ -145,9 +155,9 @@ export function DigitalShop() {
           const level = page.categories.filter(({ parentId }) => parentId === categoryId);
           const current = page.categories.find(({ id }) => id === categoryId);
           return (
-            <section className="section">
+            <section className="section ds-catalog">
               {(level.length > 0 || current !== undefined) && (
-                <div className="chips">
+                <div className="chips ds-categories">
                   {current !== undefined && (
                     <button
                       type="button"
@@ -180,26 +190,37 @@ export function DigitalShop() {
                   {t(q === '' ? 'miniapp.digital_empty' : 'miniapp.digital_none_found')}
                 </p>
               )}
-              {shown.map((product) => (
-                <Card key={product.id} className="plan">
-                  <div className="card-head">
-                    <strong className="plan-title">{product.title}</strong>
-                    <strong className="price">{priceText(product.fromPrice)}</strong>
-                  </div>
-                  <div className="plan-foot">
-                    <span className="muted">
-                      {product.available ? '' : t('miniapp.digital_sold_out')}
-                    </span>
-                    <Button
-                      primary
-                      small
-                      onClick={() => navigate({ name: 'digital-product', productId: product.id })}
-                    >
-                      {t('miniapp.digital_view')}
-                    </Button>
-                  </div>
-                </Card>
-              ))}
+              <div className="ds-products">
+                {shown.map((product) => {
+                  const category = page.categories.find(({ id }) => id === product.categoryId);
+                  return (
+                    <article key={product.id} className="ds-product">
+                      <div className="ds-product-art" aria-hidden="true">
+                        <img src={digitalBox} alt="" loading="lazy" decoding="async" />
+                      </div>
+                      <div className="ds-product-body">
+                        {category !== undefined && (
+                          <small className="muted">{category.title}</small>
+                        )}
+                        <strong className="ds-product-title">{product.title}</strong>
+                        {!product.available && (
+                          <span className="ds-availability">{t('miniapp.digital_sold_out')}</span>
+                        )}
+                        <strong className="price">{priceText(product.fromPrice)}</strong>
+                        <Button
+                          primary
+                          small
+                          onClick={() =>
+                            navigate({ name: 'digital-product', productId: product.id })
+                          }
+                        >
+                          {t('miniapp.digital_view')}
+                        </Button>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
               {page.nextCursor !== null && (
                 <Button
                   onClick={() => {
@@ -239,7 +260,7 @@ export function DigitalProduct({ productId }: { productId: string }) {
   );
   const [picked, setPicked] = useState<string | null>(null);
   return (
-    <main className="page">
+    <main className="page ds-detail">
       <Loading loaded={loaded} reload={reload}>
         {(product) => {
           const variant =
@@ -248,20 +269,32 @@ export function DigitalProduct({ productId }: { productId: string }) {
             product.variants[0];
           return (
             <>
-              <h1 className="title">{product.title}</h1>
-              {product.description !== null && <p className="prose">{product.description}</p>}
+              <div className="ds-detail-art" aria-hidden="true">
+                <img src={digitalBox} alt="" decoding="async" />
+              </div>
+              <div className="ds-detail-intro">
+                <h1 className="title">{product.title}</h1>
+                {product.description !== null && <p className="prose">{product.description}</p>}
+              </div>
               {product.variants.length > 1 && (
-                <div className="chips" role="radiogroup" aria-label={t('miniapp.digital_variant')}>
+                <div
+                  className="ds-variants"
+                  role="radiogroup"
+                  aria-label={t('miniapp.digital_variant')}
+                >
                   {product.variants.map((one) => (
                     <button
                       key={one.id}
                       type="button"
                       role="radio"
                       aria-checked={one.id === variant?.id}
-                      className={one.id === variant?.id ? 'chip chip-on' : 'chip'}
+                      className={one.id === variant?.id ? 'ds-variant ds-variant-on' : 'ds-variant'}
                       onClick={() => setPicked(one.id)}
                     >
-                      {one.title}
+                      <strong>{one.title}</strong>
+                      <span>
+                        {one.available ? priceText(one.price) : t('miniapp.digital_sold_out')}
+                      </span>
                     </button>
                   ))}
                 </div>
@@ -342,7 +375,7 @@ function Order({
         void place();
       }}
     >
-      <Card>
+      <Card className="ds-facts">
         <Row
           label={t('miniapp.digital_price')}
           value={<strong>{priceText(variant.price)}</strong>}
@@ -496,7 +529,7 @@ export function DigitalOrders() {
     [api, cursor],
   );
   return (
-    <main className="page">
+    <main className="page ds-orders">
       <h1 className="title">{t('miniapp.digital_orders')}</h1>
       <Loading loaded={loaded} reload={reload}>
         {(page) => {
@@ -508,13 +541,20 @@ export function DigitalOrders() {
             <section className="section">
               {shown.length === 0 && <p className="muted">{t('miniapp.digital_no_orders')}</p>}
               {shown.map((order) => (
-                <Card key={order.id} className="plan">
-                  <div className="card-head">
-                    <strong className="plan-title">{order.productTitle}</strong>
+                <Card key={order.id} className="ds-order-card">
+                  <div className="ds-order-header">
+                    <div className="ds-order-art" aria-hidden="true">
+                      <img src={digitalBox} alt="" loading="lazy" />
+                    </div>
+                    <div className="ds-order-name">
+                      <strong>{order.productTitle}</strong>
+                      <small className="muted">{order.variantTitle}</small>
+                    </div>
                     <span className="badge">{t(orderStateKey(order))}</span>
                   </div>
-                  <div className="plan-foot">
+                  <div className="ds-order-footer">
                     <span className="muted">{dateTime(order.createdAt)}</span>
+                    <strong>{priceText(order.price)}</strong>
                     <Button
                       small
                       onClick={() => navigate({ name: 'digital-order', orderId: order.id })}
@@ -559,15 +599,17 @@ export function DigitalOrder({ orderId }: { orderId: string }) {
       .finally(() => setBusy(false));
   };
   return (
-    <main className="page">
+    <main className="page ds-order-detail">
       <Loading loaded={loaded} reload={reload}>
         {(detail) => {
           const { order } = detail;
           const waiting = order.state === 'AWAITING_PAYMENT';
           return (
             <>
-              <h1 className="title">{order.productTitle}</h1>
-              <Card>
+              <div className="ds-detail-intro">
+                <h1 className="title">{order.productTitle}</h1>
+              </div>
+              <Card className="ds-order-summary">
                 <Row
                   label={t('miniapp.digital_status')}
                   value={<span className="badge">{t(orderStateKey(order))}</span>}
@@ -607,13 +649,116 @@ export function DigitalOrder({ orderId }: { orderId: string }) {
                   )}
                 </Card>
               )}
+              {detail.subscription?.endsAt != null && (
+                <p className="muted">
+                  {t('miniapp.digital_subscription_until', {
+                    at: dateTime(detail.subscription.endsAt),
+                  })}
+                </p>
+              )}
+              {detail.warrantyUntil != null && (
+                <p className="muted">
+                  {t('miniapp.digital_warranty_until', { at: dateTime(detail.warrantyUntil) })}
+                </p>
+              )}
+              {detail.terms !== '' && (
+                <Card>
+                  <details>
+                    <summary>{t('miniapp.digital_terms_at_purchase')}</summary>
+                    <p className="prose">{detail.terms}</p>
+                  </details>
+                </Card>
+              )}
               {detail.mayRequestRefund && <AskRefund orderId={order.id} busy={busy} act={act} />}
+              {detail.mayClaimWarranty === true && <WarrantyRequest orderId={order.id} />}
               <OrderSupport />
             </>
           );
         }}
       </Loading>
     </main>
+  );
+}
+
+const WARRANTY_REASONS: readonly { value: DigitalWarrantyReason; label: MiniAppKey }[] = [
+  { value: 'broken', label: 'miniapp.digital_warranty_broken' },
+  { value: 'stopped', label: 'miniapp.digital_warranty_stopped' },
+  { value: 'other', label: 'miniapp.digital_warranty_other' },
+];
+
+/** A warranty request uses the customer's real order and creates or returns its open ticket. */
+function WarrantyRequest({ orderId }: { orderId: string }) {
+  const { api, navigate, outside } = useApp();
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState<DigitalWarrantyReason | ''>('');
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [sent, setSent] = useState(false);
+  const request = useRef<{ fingerprint: string; key: string } | null>(null);
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (reason === '' || busy) return;
+    const trimmed = note.trim();
+    const fingerprint = JSON.stringify([orderId, reason, trimmed]);
+    if (request.current?.fingerprint !== fingerprint)
+      request.current = { fingerprint, key: newKey() };
+    const key = request.current.key;
+    setBusy(true);
+    setError(null);
+    try {
+      const answer = await api.post(
+        DIGITAL_SHOP_ROUTES.warranty,
+        { orderId },
+        digitalWarrantyAskedSchema,
+        { reason, ...(trimmed === '' ? {} : { note: trimmed }), idempotencyKey: key },
+        key,
+      );
+      if (outside) setSent(true);
+      else navigate({ name: 'ticket', ticketId: answer.ticketId });
+    } catch (failure) {
+      setError(errorText(failure));
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (sent) return <p role="status">{t('miniapp.digital_warranty_sent')}</p>;
+  if (!open)
+    return <Button onClick={() => setOpen(true)}>{t('miniapp.digital_warranty_claim')}</Button>;
+  return (
+    <Card>
+      <form className="section" onSubmit={(event) => void submit(event)}>
+        <label className="field">
+          <span>{t('miniapp.digital_warranty_reason')}</span>
+          <select
+            value={reason}
+            required
+            disabled={busy}
+            onChange={(event) => setReason(event.target.value as DigitalWarrantyReason | '')}
+          >
+            <option value="">{t('miniapp.digital_choose')}</option>
+            {WARRANTY_REASONS.map((one) => (
+              <option key={one.value} value={one.value}>
+                {t(one.label)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="field">
+          <span>{t('miniapp.digital_warranty_note')}</span>
+          <textarea
+            value={note}
+            maxLength={1000}
+            disabled={busy}
+            onChange={(event) => setNote(event.target.value)}
+          />
+        </label>
+        {error !== null && <p className="error">{error}</p>}
+        <Button type="submit" primary disabled={busy || reason === ''}>
+          {t('miniapp.digital_warranty_send')}
+        </Button>
+      </form>
+    </Card>
   );
 }
 

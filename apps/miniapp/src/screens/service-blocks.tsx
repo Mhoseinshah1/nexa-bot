@@ -20,7 +20,7 @@ type View = {
   fetchedAt: number;
 };
 
-const number = new Intl.NumberFormat('fa-IR');
+const number = new Intl.NumberFormat('fa-IR-u-nu-latn');
 
 function ServiceBlocksDetails({ serviceId, onBack }: { serviceId: string; onBack: () => void }) {
   const { api } = useApp();
@@ -197,7 +197,9 @@ function ServiceBlocksDetails({ serviceId, onBack }: { serviceId: string; onBack
                   <li key={key}>
                     <bdi>{name}</bdi>
                     {' · '}
-                    {restrictionCooldownFa(seconds)}
+                    {restrictionCooldownFa(seconds).replace(/[\u06f0-\u06f9]/gu, (digit) =>
+                      String(digit.charCodeAt(0) - 0x06f0),
+                    )}
                   </li>
                 ))}
               </ul>

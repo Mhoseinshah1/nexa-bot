@@ -50,7 +50,12 @@ beforeEach(() => {
     }),
   );
   navigate = vi.fn();
-  state.ctx = { api: new MiniAppApi(BOT), navigate };
+  state.ctx = {
+    api: new MiniAppApi(BOT),
+    navigate,
+    me: { digitalShop: false },
+    outside: false,
+  };
   routes['GET /catalogue/categories'] = (url) => ({
     items:
       url.searchParams.get('serverId') === S2
@@ -120,6 +125,22 @@ describe('the store steps', () => {
   it('a failing servers read falls back to the categories', async () => {
     render(<Store />);
     await screen.findByRole('button', { name: '🔥 ماهانه' });
+  });
+
+  it('switches to the digital catalogue only when the Telegram shop is enabled', () => {
+    const replace = vi.fn();
+    state.ctx = {
+      api: new MiniAppApi(BOT),
+      navigate,
+      replace,
+      me: { digitalShop: true },
+      outside: false,
+    };
+    render(<Store />);
+    const selected = screen.getByRole('button', { name: fa('miniapp.home_vpn_title') });
+    expect(selected).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getByRole('button', { name: fa('miniapp.digital_title') }));
+    expect(replace).toHaveBeenCalledWith({ name: 'digital' });
   });
 
   it('step true: servers, categories and plans carry serverId; a server change resets the category', async () => {

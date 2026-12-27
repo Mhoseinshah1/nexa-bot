@@ -122,7 +122,7 @@ export function TonPaysV2Status({
   };
 
   return (
-    <Card>
+    <Card className="tonpays-payment-panel">
       {view.finalAmountRial !== null && (
         <Row label={t('miniapp.tonpays_final_amount')} value={rial(view.finalAmountRial)} />
       )}

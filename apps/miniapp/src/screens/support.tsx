@@ -11,6 +11,7 @@ import { t } from '../i18n/t.js';
 import { dateTime } from '../format.js';
 import { openExternal, openTelegram } from '../telegram.js';
 import { Button, Card, Loading, useLoad } from '../ui.js';
+import '../styles/approved-account.css';
 
 /**
  * پشتیبانی: the customer's tickets (opened through THIS bot), the operator's FAQ, and the
@@ -27,8 +28,8 @@ export function Support() {
   );
   const canOpen = categories.loaded.state === 'ready' && categories.loaded.data.items.length > 0;
   return (
-    <main className="page">
-      <div className="page-head">
+    <main className="page account-page support-page">
+      <div className="page-head support-head">
         <h1 className="title">{t('miniapp.support_title')}</h1>
         {canOpen && (
           <Button primary onClick={() => navigate({ name: 'ticket-new' })}>
@@ -36,7 +37,7 @@ export function Support() {
           </Button>
         )}
       </div>
-      <div className="segments" role="tablist">
+      <div className="segments support-tabs" role="tablist">
         {(['tickets', 'faq'] as const).map((which) => (
           <button
             key={which}
@@ -75,7 +76,7 @@ function Tickets() {
         result.items.length === 0 ? (
           <p className="muted">{t('miniapp.support_no_tickets')}</p>
         ) : (
-          <Card>
+          <Card className="support-ticket-list">
             <ul className="tickets">
               {result.items.map((ticket) => (
                 <li key={ticket.id}>
