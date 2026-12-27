@@ -1596,7 +1596,17 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
   'bot.payment.tonpays_v2_verify_button': '🔐 احراز هویت در تون‌پیز',
   'bot.payment.tonpays_v2_verification_blocked':
     '{icon:warning} تلاش‌های احراز هویت این فاکتور تمام شده و دیگر قابل پرداخت نیست. مبلغی از شما کسر نشده است.\nاین فاکتور را لغو کنید و دوباره پرداخت را آغاز کنید، یا روش دیگری را انتخاب کنید.\nکد پیگیری پرداخت: {reference}',
-  'bot.payment.tonpays_v2_refund_page_button': '↩️ دریافت مبلغ واریزی',
+  'bot.payment.tonpays_v2_receipt_options_button': 'گزینه‌های رسید',
+  'bot.payment.tonpays_v2_receipt_options':
+    'اگر برای همین واریز مدرک دیگری دارید، می‌توانید تا پایان بررسی آن را به‌عنوان رسید تکمیلی بفرستید. لطفاً دوباره واریز نکنید.\n\nکد پیگیری پرداخت: {reference}',
+  'bot.payment.tonpays_v2_supplemental_receipt_button': '📎 ارسال رسید تکمیلی',
+  'bot.payment.tonpays_v2_receipt_prompt':
+    '📤 تصویر رسید واریز را همین‌جا بفرستید. قالب‌های JPEG، PNG و WebP تا ۱۰ مگابایت پذیرفته می‌شوند.\n\nمهلت ارسال تصویر: {closesAt}',
+  'bot.payment.tonpays_v2_withdraw_button': 'انصراف و درخواست بازگشت وجه',
+  'bot.payment.tonpays_v2_withdraw_confirm':
+    'از ادامهٔ این پرداخت منصرف می‌شوید؟ پس از ثبت کارت مقصد در تون‌پیز، فاکتور بسته می‌شود و بازگشت تمام مبلغ واریزشده درخواست می‌شود.\n\nاگر منصرف شده‌اید، «تأیید و ادامه در تون‌پیز» را بزنید. برای ادامهٔ پرداخت، «بررسی وضعیت» را بزنید.\n\nکد پیگیری پرداخت: {reference}',
+  'bot.payment.tonpays_v2_withdraw_continue_button': 'تأیید و ادامه در تون‌پیز',
+  'bot.payment.tonpays_v2_refund_page_button': '↩️ پیگیری بازگشت وجه',
   'bot.payment.tonpays_v2_waiting_for_evidence':
     '{icon:time} تأیید معتبر پرداخت هنوز دریافت نشده است. سفارش با این فاکتور پرداخت نشده و اعتباری به کیف پول اضافه نشده است. لطفاً دوباره پرداخت نکنید و وضعیت همین فاکتور را بررسی کنید.\n\nکد پیگیری پرداخت: {reference}',
   'bot.payment.tonpays_v2_refund_card_prompt':
