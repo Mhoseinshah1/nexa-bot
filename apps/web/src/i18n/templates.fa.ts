@@ -1586,6 +1586,18 @@ export const TEMPLATE_COPY_FA: Partial<Record<TemplateKey, TemplateCopyEntry>> =
   'bot.shop.warranty_ask': ['پرسش مشکل برای ضمانت', 'وقتی مشتری درخواست ضمانت می‌دهد.'],
   'bot.shop.warranty_message': ['متن تیکت ضمانت', 'اولین پیام تیکتی که درخواست ضمانت باز می‌کند.'],
   'bot.shop.warranty_opened': ['درخواست ضمانت ثبت شد', 'پس از باز شدن تیکت ضمانت.'],
+  'bot.shop.note_stars_wallet_offer': [
+    'پیشنهاد جبران بازپرداخت استارز',
+    'مبلغ اصلی پیش از پذیرش مشتری نشان داده می‌شود.',
+  ],
+  'bot.shop.note_stars_wallet_consented': [
+    'موافقت با واریز به کیف پول',
+    'پس از ثبت موافقت مشتری و پیش از اقدام مدیر.',
+  ],
+  'bot.shop.stars_wallet_consent_button': [
+    'دکمهٔ «پذیرش بازپرداخت به کیف پول»',
+    'موافقت مشتری را برای همین بازپرداخت ثبت می‌کند.',
+  ],
   'bot.shop.note_refund_asked': ['درخواست بازپرداخت ثبت شد', 'پس از ثبت درخواست بازپرداخت.'],
   'bot.shop.note_refund_declined': [
     'درخواست بازپرداخت رد شد',

@@ -1932,6 +1932,11 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
   'bot.shop.warranty_message': 'درخواست ضمانت برای {product}\nکد سفارش: {code}\nمشکل: {reason}',
   'bot.shop.warranty_opened':
     'درخواست ضمانت {product} برای پشتیبانی فرستاده شد. می‌توانید در همان تیکت توضیح یا عکس بفرستید.',
+  'bot.shop.note_stars_wallet_offer':
+    'بازپرداخت استارز ناموفق بوده است. با انتخاب گزینهٔ پذیرش، موافقت می‌کنید مبلغ اصلی سفارش، {amount}، به کیف پول نکسا برگردد.',
+  'bot.shop.note_stars_wallet_consented':
+    'موافقت شما ثبت شد. واریز به کیف پول در انتظار بررسی مدیر است.',
+  'bot.shop.stars_wallet_consent_button': 'پذیرش بازپرداخت به کیف پول',
   'bot.shop.note_refund_asked': 'درخواست بازپرداخت شما ثبت شده و در انتظار بررسی است.',
   'bot.shop.note_refund_declined': 'درخواست بازپرداخت پذیرفته نشد: {reason}',
   'bot.shop.cancel_ask': 'سفارش {product} لغو شود؟ مبلغی از شما کم نشده است.',

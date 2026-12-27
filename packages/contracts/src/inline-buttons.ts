@@ -444,6 +444,7 @@ export const INLINE_BUTTONS = [
   button('shop.cancel', 'DIGITAL_SHOP', 'bot.shop.cancel_button'),
   button('shop.cancel_confirm', 'DIGITAL_SHOP', 'bot.shop.cancel_confirm_button'),
   button('shop.refund', 'DIGITAL_SHOP', 'bot.shop.refund_button'),
+  button('shop.stars_wallet_consent', 'DIGITAL_SHOP', 'bot.shop.stars_wallet_consent_button'),
   button('shop.refund_broken', 'DIGITAL_SHOP', 'bot.shop.refund_broken_button'),
   button('shop.refund_late', 'DIGITAL_SHOP', 'bot.shop.refund_late_button'),
   button('shop.refund_mistake', 'DIGITAL_SHOP', 'bot.shop.refund_mistake_button'),

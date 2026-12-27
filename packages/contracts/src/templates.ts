@@ -16307,6 +16307,32 @@ export const TEMPLATES = [
     ],
   },
   {
+    key: 'bot.shop.note_stars_wallet_offer',
+    description: 'Shows the original principal before the customer accepts wallet compensation.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'amount',
+        type: 'STRING',
+        description: 'The exact wallet credit.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.shop.note_stars_wallet_consented',
+    description: 'The customer has accepted wallet compensation and it awaits an operator.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.shop.stars_wallet_consent_button',
+    description: 'Explicitly accepts wallet compensation for this Stars refund.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
     key: 'bot.shop.note_refund_asked',
     description: 'A refund request is waiting for the shop.',
     format: 'PLAIN_TEXT',
