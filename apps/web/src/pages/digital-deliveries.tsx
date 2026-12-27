@@ -501,46 +501,47 @@ function SupplierStart({
           });
       }}
     >
-      {options.isError && <Failure error={options.error} />}
-      {options.data !== undefined && options.data.items.length > 0 && (
-        <>
-          <Field label={t('web.supplier_choose_optional')} htmlFor="supplier-start-mapping">
-            <Select
-              id="supplier-start-mapping"
-              value={mappingId}
-              onChange={(event) => {
-                setMappingId(event.target.value);
-                setAmount('');
-                onTyping();
-              }}
-            >
-              <option value="">{t('web.supplier_none')}</option>
-              {options.data.items.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.supplierName} · {item.sku} · {item.currency}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          {selected !== undefined && (
-            <Field
-              label={`${t('web.supplier_estimated_minor')} (${selected.currency})`}
-              htmlFor="supplier-start-amount"
-            >
-              <Input
-                id="supplier-start-amount"
-                dir="ltr"
-                inputMode="numeric"
-                value={amount}
+      <StateSwitch query={options}>
+        {options.data !== undefined && options.data.items.length > 0 && (
+          <>
+            <Field label={t('web.supplier_choose_optional')} htmlFor="supplier-start-mapping">
+              <Select
+                id="supplier-start-mapping"
+                value={mappingId}
                 onChange={(event) => {
-                  setAmount(latinDigits(event.target.value));
+                  setMappingId(event.target.value);
+                  setAmount('');
                   onTyping();
                 }}
-              />
+              >
+                <option value="">{t('web.supplier_none')}</option>
+                {options.data.items.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.supplierName} · {item.sku} · {item.currency}
+                  </option>
+                ))}
+              </Select>
             </Field>
-          )}
-        </>
-      )}
+            {selected !== undefined && (
+              <Field
+                label={`${t('web.supplier_estimated_minor')} (${selected.currency})`}
+                htmlFor="supplier-start-amount"
+              >
+                <Input
+                  id="supplier-start-amount"
+                  dir="ltr"
+                  inputMode="numeric"
+                  value={amount}
+                  onChange={(event) => {
+                    setAmount(latinDigits(event.target.value));
+                    onTyping();
+                  }}
+                />
+              </Field>
+            )}
+          </>
+        )}
+      </StateSwitch>
       <Button
         type="submit"
         variant="primary"

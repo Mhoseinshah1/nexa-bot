@@ -1,12 +1,13 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import {
   CURRENCY_CODES,
   customerPurchaseFilterSchema,
   type CustomerPurchaseFilter,
 } from '@nexa/contracts';
 import { t } from '../i18n/web.fa';
+import { DateField } from './date-field';
 import { latinDigits } from './jalali';
-import { Button, Input, Select } from './kit';
+import { Button, Field, Input, Select } from './kit';
 
 export function PurchaseFilterForm({
   initial,
@@ -17,6 +18,8 @@ export function PurchaseFilterForm({
   onApply: (value: CustomerPurchaseFilter) => void;
   disabled?: boolean;
 }) {
+  const fromId = useId();
+  const beforeId = useId();
   const [from, setFrom] = useState(initial?.from?.slice(0, 10) ?? '');
   const [before, setBefore] = useState(initial?.before?.slice(0, 10) ?? '');
   const [minCount, setMinCount] = useState(initial?.minCount?.toString() ?? '');
@@ -44,24 +47,12 @@ export function PurchaseFilterForm({
   };
   return (
     <div>
-      <label>
-        {t('web.users_purchase_from')}
-        <Input
-          disabled={disabled}
-          type="date"
-          value={from}
-          onChange={(e) => setFrom(e.target.value)}
-        />
-      </label>
-      <label>
-        {t('web.users_purchase_before')}
-        <Input
-          disabled={disabled}
-          type="date"
-          value={before}
-          onChange={(e) => setBefore(e.target.value)}
-        />
-      </label>
+      <Field label={t('web.users_purchase_from')} htmlFor={fromId}>
+        <DateField id={fromId} disabled={disabled} value={from} onChange={setFrom} />
+      </Field>
+      <Field label={t('web.users_purchase_before')} htmlFor={beforeId}>
+        <DateField id={beforeId} disabled={disabled} value={before} onChange={setBefore} />
+      </Field>
       <label>
         {t('web.users_purchase_count_min')}
         <Input

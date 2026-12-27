@@ -91,18 +91,17 @@ export function customersQuery(input: {
   // Joined on `|`, which a status literal cannot contain; the search text is LAST, so
   // whatever it contains, no two (status, tag, search) triples produce the same signature.
   const order = customerListOrder(appliedStatus, sort);
-  const searchSignature = [
-    order,
-    appliedStatus ?? '',
-    appliedTag ?? '',
-    JSON.stringify(purchaseFilter ?? null),
-    appliedSearch,
-  ].join('|');
+  const searchSignature = [order, appliedStatus ?? '', appliedTag ?? '', appliedSearch].join('|');
   return {
     // The search is part of the key. Sharing one key across filters would serve
     // the previous result under the new heading for a frame, which is the sort
     // of thing an operator acts on before it corrects itself.
-    queryKey: ['customers', searchSignature, cursor ?? null],
+    queryKey: [
+      'customers',
+      searchSignature,
+      cursor ?? null,
+      ...(purchaseFilter === undefined ? [] : [purchaseFilter]),
+    ],
     queryFn: () =>
       fetchCustomers({
         limit: LIST_PAGE_SIZE,

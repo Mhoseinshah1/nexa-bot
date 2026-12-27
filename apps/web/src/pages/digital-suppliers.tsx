@@ -120,9 +120,8 @@ export function DigitalSuppliersPage({
             <Card title={t('web.supplier_mappings')}>
               {catalog.data.mappings.map((item) => (
                 <p key={item.id}>
-                  {catalog.data?.suppliers.find((s) => s.id === item.supplierId)?.name ??
-                    item.supplierId}{' '}
-                  · {item.sku} · {item.currency} ·{' '}
+                  {catalog.data?.suppliers.find((s) => s.id === item.supplierId)?.name ?? '—'} ·{' '}
+                  {item.sku} · {item.currency} ·{' '}
                   {t(item.enabled ? 'web.supplier_enabled' : 'web.supplier_disabled')}{' '}
                   {mayEdit && (
                     <Button size="sm" disabled={mapping !== null} onClick={() => setMapping(item)}>
@@ -373,7 +372,7 @@ function MappingForm({
           />
         </Field>
         {mayViewCatalog && (
-          <>
+          <StateSwitch query={variants}>
             <Field label={t('web.supplier_variant_pick')} htmlFor="mapping-variant-pick">
               <Select
                 id="mapping-variant-pick"
@@ -393,7 +392,6 @@ function MappingForm({
                 })}
               </Select>
             </Field>
-            {variants.isError && <Failure error={variants.error} />}
             <Button disabled={pages.length === 0} onClick={() => setPages(pages.slice(0, -1))}>
               {t('web.digital_payment_previous_page')}
             </Button>{' '}
@@ -405,7 +403,7 @@ function MappingForm({
             >
               {t('web.digital_payment_next_page')}
             </Button>
-          </>
+          </StateSwitch>
         )}
         <Field label={t('web.supplier_sku')} htmlFor="mapping-sku">
           <Input
@@ -500,12 +498,12 @@ function PurchaseRow({
         {row.supplierName} · {row.sku} · {t(STATUS[row.status])}
       </p>
       <p>
-        {mayViewOrders ? (
-          <DigLink to={`orders/${row.orderId}`}>{t('web.order_detail')}</DigLink>
-        ) : (
-          <bdi dir="ltr">{row.orderId}</bdi>
-        )}{' '}
-        · {formatTimestamp(row.createdAt)}
+        {mayViewOrders && (
+          <>
+            <DigLink to={`orders/${row.orderId}`}>{t('web.order_detail')}</DigLink> ·{' '}
+          </>
+        )}
+        {formatTimestamp(row.createdAt)}
       </p>
       <p>
         {t('web.supplier_estimated')}:{' '}

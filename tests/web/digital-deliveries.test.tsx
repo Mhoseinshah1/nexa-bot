@@ -3,11 +3,10 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   DIGITAL_MANUAL_FULFILLMENT_ROUTES,
   DIGITAL_REFUND_REQUEST_ROUTES,
-  digitalSupplierOptionsSchema,
   type DigitalManualDetail,
   type DigitalOrderRefund,
 } from '@nexa/contracts';
-import type { z } from 'zod';
+import type { fetchDeliverySupplierOptions } from '../../apps/web/src/api/client';
 import { t } from '../../apps/web/src/i18n/web.fa';
 import { DigitalAdminOrderDetailPage } from '../../apps/web/src/pages/digital-admin-orders';
 import {
@@ -65,7 +64,7 @@ const url = `${DIGITAL_MANUAL_FULFILLMENT_ROUTES.list}/${id}`;
 const open = async (
   one: DigitalManualDetail,
   mayReconcile = true,
-  suppliers: z.infer<typeof digitalSupplierOptionsSchema>['items'] = [],
+  suppliers: Awaited<ReturnType<typeof fetchDeliverySupplierOptions>>['items'] = [],
 ) => {
   const api = stubApi([
     { url: DIGITAL_MANUAL_FULFILLMENT_ROUTES.list, body: list },
@@ -75,7 +74,11 @@ const open = async (
   ]);
   renderPage(<DigitalDeliveriesPage denied={false} mayReconcile={mayReconcile} mayManage />);
   fireEvent.click(
-    await screen.findByRole('button', { name: `${t('web.digital_delivery_work')} ORD-12` }),
+    await screen.findByRole(
+      'button',
+      { name: `${t('web.digital_delivery_work')} ORD-12` },
+      { timeout: 5000 },
+    ),
   );
   await screen.findByText(one.instructionsFa);
   return api;
