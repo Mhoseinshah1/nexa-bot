@@ -253,7 +253,9 @@ describe('TonPays V2 Telegram payment presentation', () => {
     expect(reply.buttons).toEqual(
       expect.arrayContaining([expect.objectContaining({ copyText: '65003' })]),
     );
-    expect(reply.buttons.some(({ data }) => data?.startsWith('gr:'))).toBe(false);
+    expect(reply.buttons.some((button) => 'data' in button && button.data.startsWith('gr:'))).toBe(
+      false,
+    );
   });
 
   it('binds supplemental receipts to the current shortfall on the reused V2 invoice', () => {
@@ -304,7 +306,7 @@ describe('TonPays V2 Telegram payment presentation', () => {
     );
     expect(expired.key).toBe('bot.payment.tonpays_v2_waiting_for_evidence');
     expect(expired.buttons).toContainEqual(expect.objectContaining({ data: receiptButton }));
-    expect(expired.buttons.some(({ copyText }) => copyText !== undefined)).toBe(false);
+    expect(expired.buttons.some((button) => 'copyText' in button)).toBe(false);
 
     const supplemental = { ...submission, createdAt: new Date(AT.getTime() - 2_000) };
     const laterInquiry = { ...underpayment, lastInquiryAt: new Date(AT.getTime() - 1_000) };
@@ -326,9 +328,9 @@ describe('TonPays V2 Telegram payment presentation', () => {
     const facts = { ...CARD_FACTS, tonPaysV2ReceiptOffered: true };
     for (const providerReviewUntil of [null, new Date(AT.getTime() + 30_000)]) {
       const review = render(invoice, { providerReviewUntil }, facts);
-      expect(review.buttons.filter(({ data }) => data?.startsWith('gr:'))).toEqual([
-        expect.objectContaining({ data: `gr:${PAYMENT_ID}.options` }),
-      ]);
+      expect(
+        review.buttons.filter((button) => 'data' in button && button.data.startsWith('gr:')),
+      ).toEqual([expect.objectContaining({ data: `gr:${PAYMENT_ID}.options` })]);
     }
   });
 
