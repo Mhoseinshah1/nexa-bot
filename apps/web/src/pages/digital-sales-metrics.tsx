@@ -1,4 +1,3 @@
-import { useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { fetchCustomerPurchasesReport, type ReportRangeSelection } from '../api/client';
 import { currencyLabel } from '../format';
@@ -11,38 +10,28 @@ import { Card, DataTable, Money, Num, StateSwitch } from '../ui/kit';
  * digital section totals by native currency so currencies never mix.
  * The host pages render this only inside their existing reports.view gate.
  */
-export function DigitalSalesMetrics({
-  selection,
-  onActivity,
-}: {
-  selection: ReportRangeSelection;
-  onActivity?: (hasActivity: boolean | undefined) => void;
-}) {
-  const complete = rangeIsComplete(selection);
-  const discovery = useQuery({
+export function useDigitalSalesMetrics(selection: ReportRangeSelection, permitted = true) {
+  return useQuery({
     queryKey: ['reports', 'customer-purchases', selection, '', ''],
     queryFn: () =>
       fetchCustomerPurchasesReport(selection, { granularity: undefined, currency: undefined }),
-    enabled: complete,
+    enabled: permitted && rangeIsComplete(selection),
   });
-  const digitalSales = discovery.data?.digitalSales;
-  const hasActivity =
-    digitalSales !== undefined &&
-    (digitalSales.buyers > 0 ||
-      digitalSales.totals.some(
-        (row) => row.orders > 0 || BigInt(row.paidMinor) !== 0n || BigInt(row.refundedMinor) !== 0n,
-      ));
-  useEffect(() => {
-    if (discovery.data !== undefined)
-      onActivity?.(digitalSales === undefined ? undefined : hasActivity);
-  }, [discovery.data, digitalSales, hasActivity, onActivity]);
+}
 
+export function DigitalSalesMetrics({ selection }: { selection: ReportRangeSelection }) {
+  const query = useDigitalSalesMetrics(selection);
+  return <DigitalSalesCard query={query} />;
+}
+
+export function DigitalSalesCard({ query }: { query: ReturnType<typeof useDigitalSalesMetrics> }) {
+  const digitalSales = query.data?.digitalSales;
   return (
     <Card title={t('web.digital_sales_metrics')}>
       <p className="muted small">{t('web.digital_sales_vpn_note')}</p>
       <StateSwitch
-        query={discovery}
-        isEmpty={digitalSales !== undefined && !hasActivity}
+        query={query}
+        isEmpty={digitalSales?.totals.length === 0}
         empty={<p className="muted small">{t('web.digital_sales_empty')}</p>}
       >
         {digitalSales === undefined ? (

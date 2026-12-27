@@ -6,6 +6,7 @@ import { formatTimestampNumeric } from '../format';
 import { t } from '../i18n/web.fa';
 import { setQuery, useLinkHandler, type Route } from '../router';
 import { appliedListSearch, ListSearchBox } from '../ui/list-search';
+import { keepPageWhileTurning } from '../ui/paging';
 import {
   Card,
   CursorPager,
@@ -71,17 +72,19 @@ export function UnifiedOrdersPage({ route }: { route: Route }) {
   if (trail.signature !== signature) setTrail({ signature, cursors: [] });
   const cursors = trail.signature === signature ? trail.cursors : [];
   const cursor = cursors.at(-1);
-  const query = useQuery({
-    queryKey: ['unified-orders', signature, cursor ?? null],
-    queryFn: () =>
-      fetchUnifiedOrders({
-        limit: LIST_PAGE_SIZE,
-        chronology: oldest ? 'oldest' : 'newest',
-        ...(state === undefined ? {} : { state: state as OrderState }),
-        ...(search === '' ? {} : { q: search }),
-        ...(cursor === undefined ? {} : { cursor }),
-      }),
-  });
+  const query = useQuery(
+    keepPageWhileTurning({
+      queryKey: ['unified-orders', signature, cursor ?? null],
+      queryFn: () =>
+        fetchUnifiedOrders({
+          limit: LIST_PAGE_SIZE,
+          chronology: oldest ? 'oldest' : 'newest',
+          ...(state === undefined ? {} : { state: state as OrderState }),
+          ...(search === '' ? {} : { q: search }),
+          ...(cursor === undefined ? {} : { cursor }),
+        }),
+    }),
+  );
   const rows = query.data?.orders ?? [];
   const columns: readonly Column<Row>[] = [
     {

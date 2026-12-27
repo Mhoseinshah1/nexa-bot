@@ -1,5 +1,6 @@
 import {
   PAYMENT_OPS_QUEUES,
+  customerPurchasesReportSchema,
   dashboardOperationsResponseSchema,
   dashboardSummaryResponseSchema,
   navCountersResponseSchema,
@@ -235,7 +236,22 @@ const CONDITIONS = [
   ['payments.gateway_inquiry_failing', 'WARN', 'The gateway inquiry is failing.', 1800],
 ] as const;
 
+const EMPTY_DIGITAL_SALES = fixture('/reports/customer-purchases', customerPurchasesReportSchema, {
+  period: REPORT_PERIOD,
+  granularity: 'DAY',
+  currency: 'IRT',
+  currencies: [],
+  buyers: { total: 0, vpnOnly: 0, digitalOnly: 0, both: 0 },
+  orders: 0,
+  netMinor: '0',
+  averageMinor: null,
+  digitalSales: { buyers: 0, totals: [] },
+  buckets: [],
+  top: [],
+});
+
 export const DEMO_DASHBOARD: readonly ShotFixture[] = [
+  EMPTY_DIGITAL_SALES,
   fixture('/dashboard/summary', dashboardSummaryResponseSchema, SUMMARY),
   fixture('/dashboard/operations', dashboardOperationsResponseSchema, {
     generatedAt: SHOT_NOW,
@@ -408,6 +424,7 @@ const EMPTY_SUMMARY = {
 };
 
 export const DEMO_DASHBOARD_EMPTY: readonly ShotFixture[] = [
+  EMPTY_DIGITAL_SALES,
   fixture('/dashboard/summary', dashboardSummaryResponseSchema, EMPTY_SUMMARY),
   fixture('/dashboard/operations', dashboardOperationsResponseSchema, {
     generatedAt: SHOT_NOW,
