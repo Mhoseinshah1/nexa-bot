@@ -31,6 +31,7 @@ import { useApp } from '../app.js';
 import { dateTime, money } from '../format.js';
 import { t, type MiniAppKey } from '../i18n/t.js';
 import { base64Of } from '../receipt-file.js';
+import { ShopSwitch } from './shop-switch.js';
 import { openExternal, openStarsInvoice, openTelegram } from '../telegram.js';
 import {
   Button,
@@ -117,6 +118,7 @@ export function DigitalShop() {
           {t('miniapp.digital_orders')}
         </button>
       </div>
+      <ShopSwitch current="digital" />
       <div className="ds-banner" aria-hidden="true">
         <img src={digitalBox} alt="" decoding="async" />
       </div>

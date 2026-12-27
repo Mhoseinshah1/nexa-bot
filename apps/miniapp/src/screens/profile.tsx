@@ -5,24 +5,10 @@ import { useApp } from '../app.js';
 import { t } from '../i18n/t.js';
 import { Button, Card, Ltr, errorText, useLoad } from '../ui.js';
 import { useTrialOffers } from './entry-points.js';
+import { AppearanceSettings } from './appearance-settings.js';
 import '../styles/approved-account.css';
 
-/**
- * پروفایل: who the bot knows the customer as (name and username from the Telegram profile
- * the launch carried), the reseller tier when the customer is an ACTIVE reseller, and the
- * ways into the wallet history, the referral program and — only while a panel offers one,
- * and only once that read succeeded — the free trial (a failed read hides that one row),
- * and — Round 11 B6, only while the installation offers it (`customer_reminder_opt_out`) —
- * the customer's own switch for the expiry and volume reminders.
- *
- * Not drawn, because nothing backs them: the default service username (the username is
- * chosen per order), the notifications row and its unread count (there is no in-app
- * notification store), «کدهای تخفیف من» (codes are typed at checkout, never listed), the
- * order count (no customer-own count), the marketing switch (no mini-app endpoint), the required-channels status (only missing
- * channels are returned), the terms row (the published terms are read only at the gate),
- * and the reseller panel (credit was removed; there is no sales or customer read) — the
- * tier is a label here, never a door.
- */
+/** Customer identity, account shortcuts, and personal display and reminder settings. */
 export function Profile() {
   const { me, navigate } = useApp();
   const { loaded } = useTrialOffers();
@@ -92,6 +78,7 @@ export function Profile() {
         </button>
       </Card>
       <Reminders />
+      <AppearanceSettings />
     </main>
   );
 }

@@ -139,10 +139,8 @@ export function Home() {
               </Card>
             ) : (
               <div className="home-services-rail">
-                {page.items
-                  .toSorted(
-                    (left, right) => servicePriority(left, now) - servicePriority(right, now),
-                  )
+                {[...page.items]
+                  .sort((left, right) => servicePriority(left, now) - servicePriority(right, now))
                   .slice(0, 3)
                   .map((service) => (
                     <ServiceCard
