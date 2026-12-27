@@ -112,7 +112,7 @@ export function Home() {
           className="home-pending"
           onClick={() => navigate({ name: 'pay', paymentId: pending.id })}
         >
-          <strong>{t('miniapp.pay_waiting')}</strong>
+          <strong>{t('miniapp.home_pending_payment')}</strong>
           <bdi>{money(pending.amount)}</bdi>
           <span>{t('miniapp.pay_check')}</span>
         </button>

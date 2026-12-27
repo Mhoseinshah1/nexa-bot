@@ -788,7 +788,7 @@ describe('home', () => {
       }),
     });
     await mount();
-    fireEvent.click(await screen.findByRole('button', { name: /10,000/u }));
+    fireEvent.click(await screen.findByRole('button', { name: /پرداخت در جریان.*10,000/u }));
     await waitFor(() => {
       expect(calls.some(({ route }) => route === `/payments/${pending}`)).toBe(true);
     });

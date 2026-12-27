@@ -54,6 +54,7 @@ export const MINIAPP_FA = {
   'miniapp.home_no_services': 'هنوز سرویسی ندارید.',
   'miniapp.home_vpn_title': 'اشتراک VPN',
   'miniapp.home_vpn_catalogue': 'مشاهدهٔ پلن‌ها و لوکیشن‌ها',
+  'miniapp.home_pending_payment': 'پرداخت در جریان',
   'miniapp.home_quick_links': 'دسترسی سریع',
   'miniapp.home_reseller': 'نمایندگی: {tier}',
 
