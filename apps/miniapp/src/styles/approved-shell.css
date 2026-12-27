@@ -3,6 +3,7 @@
 }
 
 .page {
+  padding-block-start: max(var(--gutter), env(safe-area-inset-top, 0px));
   padding-inline-start: max(var(--gutter), env(safe-area-inset-right, 0px));
   padding-inline-end: max(var(--gutter), env(safe-area-inset-left, 0px));
 }
@@ -80,4 +81,41 @@
 .appearance-options > label:has(input:checked) {
   border-color: var(--accent);
   background: var(--glass-2);
+}
+
+/* A wider workspace for the screens that have independent content sections. */
+@media (min-width: 720px) {
+  .screen[data-route='home'] .page,
+  .screen[data-route='store'] .page,
+  .screen[data-route='services'] .page,
+  .screen[data-route='service'] .page,
+  .screen[data-route='digital'] .page,
+  .screen[data-route='profile'] .page,
+  .screen[data-route='wallet'] .page {
+    max-inline-size: 1120px;
+  }
+}
+
+.tabbar {
+  grid-auto-columns: minmax(0, 1fr);
+}
+
+.tab span {
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+}
+
+.tab:focus-visible {
+  outline-offset: -3px;
+}
+
+@media (min-width: 720px) {
+  .tabbar {
+    max-inline-size: 620px;
+  }
+
+  .tab svg {
+    inline-size: 21px;
+    block-size: 21px;
+  }
 }

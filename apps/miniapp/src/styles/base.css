@@ -633,3 +633,32 @@ h2 {
 .restriction-notice {
   white-space: pre-line;
 }
+
+/* Let long names, monetary values and technical strings wrap inside flex rows. */
+.page,
+.glass,
+.row > *,
+.card-head > *,
+.card-meta > * {
+  min-inline-size: 0;
+}
+
+.row-value,
+.card-meta > *,
+.service-title {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 360px) {
+  .row {
+    flex-wrap: wrap;
+  }
+}
+
+.price,
+.personal-price-was,
+.personal-price-now,
+.personal-price-tag {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

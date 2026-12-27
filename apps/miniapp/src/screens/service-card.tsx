@@ -96,6 +96,11 @@ export function ServiceCard({
               ? t('miniapp.service_days_left', { days })
               : t('miniapp.service_expired_at', { at: dateTime(service.expiresAt) })}
         </span>
+        {service.expiresAt !== null && days !== null && days > 0 && (
+          <span className="service-expiry">
+            {t('miniapp.service_expired_at', { at: dateTime(service.expiresAt) })}
+          </span>
+        )}
       </div>
       {(service.locationLabel !== null || service.deviceLimit !== null) && (
         <div className="card-meta">

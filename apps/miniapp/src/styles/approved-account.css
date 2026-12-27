@@ -488,3 +488,33 @@
     transition: none;
   }
 }
+
+@media (min-width: 720px) {
+  .profile-page,
+  .wallet-page {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    gap: 16px;
+  }
+
+  .profile-page > .title,
+  .profile-page > .account-identity,
+  .wallet-page > .title,
+  .wallet-page > .account-wallet-hero,
+  .wallet-page > .wallet-history {
+    grid-column: 1 / -1;
+  }
+
+  .profile-page > *,
+  .wallet-page > * {
+    min-inline-size: 0;
+  }
+}
+
+.account-identity > div,
+.account-transactions .tx-main,
+.account-transactions .amount {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}

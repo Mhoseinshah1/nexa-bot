@@ -85,7 +85,7 @@
   color: var(--warn);
   font-size: var(--fs-sm);
 }
-@media (max-width: 320px) {
+@media (max-width: 360px) {
   .ds-products {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -175,4 +175,23 @@
 .ds-order-footer {
   flex-wrap: wrap;
   justify-content: space-between;
+}
+
+.ds-product-body,
+.ds-order-footer > *,
+.ds-order-header > * {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (min-width: 720px) {
+  .ds-products {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 1050px) {
+  .ds-products {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
 }
