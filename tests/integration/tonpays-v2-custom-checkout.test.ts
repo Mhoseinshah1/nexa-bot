@@ -1,9 +1,15 @@
+import { createHmac } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   EMPTY_PRODUCT_DISPLAY,
+  MINIAPP_API_PREFIX,
+  MINIAPP_ROUTES,
+  TELEGRAM_SECRET_TOKEN_HEADER,
+  miniAppPath,
   money,
   type ActorContext,
+  type AdminId,
   type BotInstanceId,
   type CorrelationId,
   type PanelId,
@@ -15,15 +21,18 @@ import {
 import { DrizzleProductRepository } from '../../apps/api/src/modules/commerce/catalog/infrastructure/drizzle-product.repository';
 import { timestampedSignatureOf } from '../../apps/api/src/modules/commerce/payments/infrastructure/timestamped-webhook-signature';
 import type { FetchLike } from '../../apps/api/src/modules/commerce/payments/infrastructure/tonpays-adapter';
+import { seed } from '../../apps/api/src/infrastructure/persistence/seed';
 import { startFakeMarzban, type FakeMarzban } from '../support/fake-marzban';
 import {
   adminActorFor,
   createAdmin,
-  createTestContext,
+  createApiApp,
+  migrateOnce,
+  resetDatabase,
+  testConfig,
   validatePanelConnection,
   SEED_IDS,
   tenantA,
-  type TestContext,
 } from './harness';
 import { JPEG_BYTES, startFakeTelegram, useClock } from './tonpays-telegram-fixture';
 
@@ -36,6 +45,9 @@ import { JPEG_BYTES, startFakeTelegram, useClock } from './tonpays-telegram-fixt
 const BOT = SEED_IDS.botA1 as BotInstanceId;
 const SCOPE = { tenantId: tenantA.tenantId, botInstanceId: BOT };
 const CUSTOMER = '910914';
+const OTHER_CUSTOMER = 910915;
+const WEBHOOK_SECRET = 'synthetic-telegram-webhook-tonpays-v2';
+const TOPUP_AMOUNT = { amountMinor: '250000', currency: 'IRT' };
 const API_KEY = 'tpk_synthetic_CustomCheckout';
 const SIGNING_KEY = 'whsec_SyntheticCustomCheckout';
 const INVOICE = 'TP-CUSTOM0001';
@@ -201,11 +213,12 @@ class DocumentedTonPays {
 
 describe('TonPays V2 custom checkout in the bot', () => {
   const provider = new DocumentedTonPays();
-  let ctx: TestContext;
+  let ctx: Awaited<ReturnType<typeof createApiApp>>;
   let telegram: Awaited<ReturnType<typeof startFakeTelegram>>;
   let panel: FakeMarzban;
   let panelId: string;
   let owner: ActorContext;
+  let ownerId: AdminId;
   let customer: UserId;
   let clock: ReturnType<typeof useClock>;
   let seq = 0;
@@ -214,10 +227,14 @@ describe('TonPays V2 custom checkout in the bot', () => {
 
   beforeAll(async () => {
     telegram = await startFakeTelegram();
-    ctx = await createTestContext(
-      { PANEL_HTTP_ALLOW_LOOPBACK: 'true', TELEGRAM_API_BASE_URL: telegram.base },
-      { tonPaysV2Fetch: provider.fetch },
-    );
+    const config = testConfig({
+      PANEL_HTTP_ALLOW_LOOPBACK: 'true',
+      TELEGRAM_API_BASE_URL: telegram.base,
+      TELEGRAM_WEBHOOK_ENABLED: 'true',
+      TELEGRAM_WEBHOOK_SECRET: WEBHOOK_SECRET,
+    });
+    await migrateOnce(config.DATABASE_URL);
+    ctx = await createApiApp(config, { tonPaysV2Fetch: provider.fetch });
   }, 120_000);
 
   afterAll(async () => {
@@ -231,15 +248,20 @@ describe('TonPays V2 custom checkout in the bot', () => {
   });
 
   beforeEach(async () => {
-    await ctx.reset();
+    await resetDatabase(ctx.container.database.db);
+    await seed(ctx.container.database.db, ctx.container.cipher);
     ctx.container.setInstallationTenant(tenantA.tenantId);
     clock = useClock(ctx);
     shifted = 0;
     provider.reset(ctx.container.clock.now());
     panel = await startFakeMarzban({ host: '127.0.0.2' });
-    owner = adminActorFor(
-      await createAdmin(ctx.container, tenantA, { username: 'owner-v2c', roleKeys: ['owner'] }),
-    );
+    const administrator = await createAdmin(ctx.container, tenantA, {
+      username: 'owner-v2c',
+      roleKeys: ['owner'],
+      telegramUserId: CUSTOMER,
+    });
+    ownerId = administrator.id;
+    owner = adminActorFor(administrator);
     const created = await ctx.container.panels.create(tenantA, owner, {
       name: 'Marzban A',
       providerType: 'marzban',
@@ -300,48 +322,62 @@ describe('TonPays V2 custom checkout in the bot', () => {
       ...provide,
       idempotencyKey: key(),
       status: 'ACTIVE',
+      rolloutAudience: 'AUTHORIZED_ADMINS',
     });
     telegram.sent.length = 0;
     telegram.files.clear();
   });
 
-  const handle = (update: Record<string, unknown>) => {
-    updateSeq += 1;
-    return ctx.container.botRuntime.handle(SCOPE, systemActor('bot'), {
-      idempotencyKey: `v2c-update-${String(updateSeq)}`,
-      botInstanceId: BOT,
-      update: { update_id: updateSeq, ...update },
-      telegramUserId: CUSTOMER,
-      from: { id: Number(CUSTOMER), first_name: 'مشتری' },
+  const inject = (options: Record<string, unknown>) =>
+    ctx.app
+      .getHttpAdapter()
+      .getInstance()
+      .inject(options as never);
+
+  const handle = async (update: Record<string, unknown>, id = ++updateSeq) => {
+    const response = await inject({
+      method: 'POST',
+      url: `/telegram/webhook/${BOT}`,
+      headers: { [TELEGRAM_SECRET_TOKEN_HEADER]: WEBHOOK_SECRET },
+      payload: { update_id: id, ...update },
     });
+    expect(response.statusCode, response.body).toBe(201);
+    expect(response.json()).toEqual({ ok: true });
   };
   const person = { id: Number(CUSTOMER), first_name: 'مشتری', is_bot: false };
   const chat = { id: Number(CUSTOMER), type: 'private' };
-  const tapOn = (messageId: number | null, data: string) =>
-    handle({
-      callback_query: {
-        id: `cbq-${String(updateSeq + 1)}`,
-        from: person,
-        data,
-        message: {
-          message_id: messageId ?? updateSeq + 1,
-          date: 0,
-          chat,
-          from: { id: 999999, is_bot: true, first_name: 'Nexa' },
+  const tapOn = (
+    messageId: number | null,
+    data: string,
+    { id = ++updateSeq, from = person.id }: { id?: number; from?: number } = {},
+  ) =>
+    handle(
+      {
+        callback_query: {
+          id: `cbq-${id}`,
+          from: { ...person, id: from },
+          data,
+          message: {
+            message_id: messageId ?? id,
+            date: 0,
+            chat: { ...chat, id: from },
+            from: { id: 999999, is_bot: true, first_name: 'Nexa' },
+          },
         },
       },
-    });
+      id,
+    );
   const rows = async <T>(query: ReturnType<typeof sql>): Promise<T[]> =>
     (await ctx.container.database.db.execute(query)).rows as T[];
   const pass = async () => {
     const report = await ctx.container.gatewayPayments.runOnce(tenantA);
     expect(report).toMatchObject({ laneFailures: 0, rowFailures: 0 });
   };
+  const lastReply = () => String(telegram.sent.at(-1)?.['text']);
   const lastOn = (message: number) =>
     JSON.stringify(telegram.sent.filter((body) => body['message_id'] === message).at(-1) ?? {});
 
-  /** The customer's own path: the plan, its pre-invoice, this method, and the worker's create. */
-  async function choose(): Promise<{ paymentId: PaymentId; message: number }> {
+  async function draftOrder(from = person.id): Promise<string> {
     const products = new DrizzleProductRepository(ctx.container.database.db);
     const product = await products.create(tenantA, {
       id: ctx.container.ids.uuid() as ProductId,
@@ -359,18 +395,41 @@ describe('TonPays V2 custom checkout in the bot', () => {
       now: ctx.container.clock.now(),
     });
     await products.setStatus(tenantA, product.id, 'INACTIVE', 'ACTIVE', ctx.container.clock.now());
-    await tapOn(null, `p:${product.id}`);
+    await tapOn(null, `p:${product.id}`, { from });
     const [draft] = await rows<{ id: string }>(
-      sql`SELECT id FROM orders WHERE customer_id = ${customer} ORDER BY created_at DESC LIMIT 1`,
+      sql`SELECT orders.id FROM orders JOIN customers ON customers.id = orders.customer_id
+          WHERE orders.tenant_id = ${tenantA.tenantId} AND customers.telegram_user_id = ${String(from)}`,
     );
-    await tapOn(null, `Z:${draft!.id}`);
-    await tapOn(null, `gp:${draft!.id}.TONPAYS_V2`);
+    expect(draft).toBeDefined();
+    await tapOn(null, `Z:${draft!.id}`, { from });
+    return draft!.id;
+  }
+
+  async function choose(): Promise<{ paymentId: PaymentId; message: number; orderId: string }> {
+    const orderId = await draftOrder();
+    await tapOn(null, `gp:${orderId}.TONPAYS_V2`);
     const message = updateSeq;
     const [payment] = await rows<{ id: string }>(
-      sql`SELECT id FROM payments WHERE order_id = ${draft!.id} AND method = 'GATEWAY'`,
+      sql`SELECT id FROM payments WHERE order_id = ${orderId} AND method = 'GATEWAY'`,
     );
+    expect(payment, lastOn(message)).toBeDefined();
     await pass();
-    return { paymentId: payment!.id as PaymentId, message };
+    return { paymentId: payment!.id as PaymentId, message, orderId };
+  }
+
+  async function topupCallback(): Promise<string> {
+    await ctx.container.database.db.execute(sql`
+      INSERT INTO setting_values (id, tenant_id, setting_key, value, version, updated_at)
+      VALUES (${ctx.container.ids.uuid()}, ${tenantA.tenantId}, 'wallet.topup.presets',
+              ${JSON.stringify([TOPUP_AMOUNT])}::jsonb, 1, now())
+      ON CONFLICT (tenant_id, setting_key)
+        DO UPDATE SET value = EXCLUDED.value, version = setting_values.version + 1
+    `);
+    await tapOn(null, 'o:');
+    await tapOn(null, `y:${TOPUP_AMOUNT.amountMinor}`);
+    const data = lastOn(updateSeq).match(/"callback_data":"(tp:[^"]+\.TONPAYS_V2)"/u)?.[1];
+    expect(data, lastOn(updateSeq)).toBeDefined();
+    return data!;
   }
 
   /** A signed callback, as pp. 39-47 describe it. */
@@ -424,7 +483,26 @@ describe('TonPays V2 custom checkout in the bot', () => {
   };
 
   it('shows the destination card, the exact amount and the ways on, on the tapped message', async () => {
-    const { paymentId, message } = await choose();
+    const { paymentId, message, orderId } = await choose();
+    await tapOn(message, `gp:${orderId}.TONPAYS_V2`, { id: message });
+    await tapOn(message, `gp:${orderId}.TONPAYS_V2`);
+    await pass();
+    expect(provider.creates).toHaveLength(1);
+    expect(
+      await rows(sql`
+      SELECT tenant_id, actor_type, actor_id, source_surface, correlation_id
+      FROM audit_logs WHERE entity_id = ${paymentId} AND action = 'payment.gateway_request'
+    `),
+    ).toEqual([
+      {
+        tenant_id: tenantA.tenantId,
+        actor_type: 'SYSTEM_JOB',
+        actor_id: `telegram-update:${BOT}:${message}`,
+        source_surface: 'TELEGRAM',
+        correlation_id: expect.any(String),
+      },
+    ]);
+    expect(await moneyMoved()).toEqual(UNPAID);
     expect(provider.creates[0]).toMatchObject({
       mode: 'custom',
       source: 'telegram',
@@ -439,6 +517,146 @@ describe('TonPays V2 custom checkout in the bot', () => {
     // Changing the card is offered once an inquiry has said the invoice is still pending.
     await later();
     expect(lastOn(message)).toContain(`gk:${paymentId}`);
+  });
+
+  it('creates exactly one wallet top-up invoice from a pilot admin webhook, including redelivery', async () => {
+    const data = await topupCallback();
+    await tapOn(null, data);
+    const message = updateSeq;
+    await pass();
+    expect(lastOn(message)).toContain('6104 3378 1234 5678');
+
+    await tapOn(message, data, { id: message });
+    await pass();
+    expect(provider.creates).toEqual([
+      expect.objectContaining({
+        mode: 'custom',
+        source: 'telegram',
+        payer: CUSTOMER,
+        amount: 2_500_000,
+      }),
+    ]);
+    const payments = await rows(sql`
+      SELECT tenant_id, customer_id, order_id, state, amount, source_surface
+      FROM payments WHERE method = 'GATEWAY'
+    `);
+    expect(payments).toEqual([
+      {
+        tenant_id: tenantA.tenantId,
+        customer_id: customer,
+        order_id: null,
+        state: 'PENDING',
+        amount: BigInt(TOPUP_AMOUNT.amountMinor),
+        source_surface: 'TELEGRAM',
+      },
+    ]);
+    expect(await moneyMoved()).toEqual(UNPAID);
+
+    provider.status = 'approved';
+    provider.paid = provider.final;
+    expect(await deliver('invoice.approved')).toBe('STORED');
+    expect(await deliver('invoice.approved')).toBe('DUPLICATE');
+    await later();
+    await later();
+    expect(
+      await rows(sql`
+      SELECT amount, currency FROM wallet_entries
+      WHERE tenant_id = ${tenantA.tenantId} AND customer_id = ${customer}
+    `),
+    ).toEqual([{ amount: BigInt(TOPUP_AMOUNT.amountMinor), currency: TOPUP_AMOUNT.currency }]);
+  });
+
+  it('rechecks the pilot audience on a regular customer purchase and a stale admin top-up button', async () => {
+    const orderId = await draftOrder(OTHER_CUSTOMER);
+    await tapOn(null, `gp:${orderId}.TONPAYS_V2`, { from: OTHER_CUSTOMER });
+    expect(lastReply()).toContain('این روش پرداخت در حال حاضر در دسترس نیست');
+
+    const data = await topupCallback();
+    await createAdmin(ctx.container, tenantA, { username: 'other-owner-v2c', roleKeys: ['owner'] });
+    await ctx.container.admins.setStatus(tenantA, ownerId, 'DISABLED', ctx.container.clock.now());
+    await tapOn(null, data);
+    expect(lastOn(updateSeq)).toContain('روش پرداخت را انتخاب کنید');
+    expect(lastOn(updateSeq)).not.toContain('TONPAYS_V2');
+    await pass();
+    expect(provider.calls).not.toContain('POST /invoices/');
+    expect(await moneyMoved()).toEqual({ payments: [], entries: [], services: [] });
+  });
+
+  it('keeps CUSTOM TELEGRAM separate from the Mini App for the same pilot admin', async () => {
+    const orderId = await draftOrder();
+    const flag = await ctx.container.featureFlagResolver.resolve(tenantA, 'mini_app');
+    await ctx.container.featureFlags.set(tenantA, owner, {
+      key: 'mini_app',
+      enabled: true,
+      expectedVersion: flag.version,
+      idempotencyKey: key(),
+      reason: 'exercise TonPays channel separation',
+    });
+    const data = {
+      auth_date: String(Math.floor(ctx.container.clock.now().getTime() / 1000)),
+      query_id: key(),
+      user: JSON.stringify(person),
+    };
+    const check = Object.entries(data)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([name, value]) => `${name}=${value}`)
+      .join('\n');
+    const secret = createHmac('sha256', 'WebAppData').update('000000:seed-token-acme-1').digest();
+    const hash = createHmac('sha256', secret).update(check).digest('hex');
+    const session = await inject({
+      method: 'POST',
+      url: MINIAPP_API_PREFIX + miniAppPath(MINIAPP_ROUTES.session, { botInstanceId: BOT }),
+      payload: { initData: new URLSearchParams({ ...data, hash }).toString() },
+    });
+    expect(session.statusCode, session.body).toBe(201);
+    const { token } = session.json() as { token: string };
+    const requests = [
+      { method: 'GET', route: miniAppPath(MINIAPP_ROUTES.orderRoutes, { orderId }) },
+      { method: 'POST', route: MINIAPP_ROUTES.walletTopupQuote, payload: { amount: TOPUP_AMOUNT } },
+      {
+        method: 'POST',
+        route: miniAppPath(MINIAPP_ROUTES.orderPayGateway, { orderId }),
+        payload: { provider: 'TONPAYS_V2' },
+      },
+      {
+        method: 'POST',
+        route: MINIAPP_ROUTES.walletTopup,
+        payload: { provider: 'TONPAYS_V2', amount: TOPUP_AMOUNT },
+      },
+    ] as const;
+    for (const [index, request] of requests.entries()) {
+      const response = await inject({
+        method: request.method,
+        url: MINIAPP_API_PREFIX + request.route,
+        headers: { authorization: `Bearer ${token}`, 'idempotency-key': ctx.container.ids.uuid() },
+        ...('payload' in request ? { payload: request.payload } : {}),
+      });
+      if (index < 2) {
+        expect(response.statusCode, response.body).toBe(request.method === 'GET' ? 200 : 201);
+        expect(response.json()).toMatchObject({ routes: expect.any(Array) });
+        expect(response.body).not.toContain('TONPAYS_V2');
+      } else {
+        expect(response.statusCode, response.body).toBe(409);
+        expect(response.json()).toMatchObject({ error: { code: 'miniapp.route_unavailable' } });
+      }
+    }
+    await pass();
+    expect(provider.calls).not.toContain('POST /invoices/');
+    expect(await moneyMoved()).toEqual({ payments: [], entries: [], services: [] });
+  });
+
+  it('reports a refused top-up invoice in Telegram without crediting the wallet', async () => {
+    provider.refusal = { status: 400, code: 'invoice_creation_disabled' };
+    await tapOn(null, await topupCallback());
+    const message = updateSeq;
+    await pass();
+    expect(lastOn(message)).toContain('این روش پرداخت در حال حاضر در دسترس نیست');
+    expect(lastOn(message)).toContain('o:');
+    expect(lastOn(message)).not.toContain(CARDS[0]);
+    expect(await rows(sql`SELECT creation_state FROM gateway_invoices`)).toEqual([
+      { creation_state: 'CREATE_FAILED' },
+    ]);
+    expect((await moneyMoved()).entries).toEqual([]);
   });
 
   it('sends the payer to verify, shows no card before it, and takes nothing for it', async () => {
@@ -550,10 +768,10 @@ describe('TonPays V2 custom checkout in the bot', () => {
         },
       });
     };
-    expect((await tapOn(message, `gr:${paymentId}`)).replyKey).toBe(
-      'bot.payment.gateway_receipt_prompt',
-    );
-    expect((await sendPhoto('original')).replyKey).toBe('bot.payment.gateway_receipt_queued');
+    await tapOn(message, `gr:${paymentId}`);
+    expect(lastReply()).toContain('لطفاً تصویر رسید واریز را همین‌جا بفرستید');
+    await sendPhoto('original');
+    expect(lastReply()).toContain('رسید شما دریافت شد');
     await pass();
     expect(provider.receipts).toHaveLength(1);
     provider.status = 'need_action_less';
@@ -567,8 +785,8 @@ describe('TonPays V2 custom checkout in the bot', () => {
     expect(announcement).toBeDefined();
     const step = Number(announcement?.['sentMessageId']);
     const screen = JSON.stringify(announcement);
-    const current = await tapOn(step, `gc:${paymentId}`);
-    expect(current.replyKey).toBe('bot.payment.gateway_card_underpaid');
+    await tapOn(step, `gc:${paymentId}`);
+    expect(lastReply()).toContain('مبلغ واریزی شما کمتر از مبلغ فاکتور بود');
     expect(screen).toContain('65,003');
     expect(screen).toContain('65003');
     expect(screen).toContain(CARDS[0]);
@@ -579,15 +797,16 @@ describe('TonPays V2 custom checkout in the bot', () => {
     expect(await moneyMoved()).toEqual(UNPAID);
 
     await later();
-    expect((await tapOn(step, `gr:${paymentId}`)).replyKey).toBe(
-      'bot.payment.gateway_receipt_prompt',
-    );
-    expect((await sendPhoto('supplemental')).replyKey).toBe('bot.payment.gateway_receipt_queued');
-    expect((await tapOn(step, `gc:${paymentId}`)).replyKey).toBe(
-      'bot.payment.gateway_card_underpaid_receipt_sent',
-    );
-    expect((await tapOn(step, `gr:${paymentId}`)).replyKey).not.toBe(
-      'bot.payment.gateway_receipt_prompt',
+    await tapOn(step, `gr:${paymentId}`);
+    expect(lastReply()).toContain('لطفاً تصویر رسید واریز را همین‌جا بفرستید');
+    await sendPhoto('supplemental');
+    expect(lastReply()).toContain('رسید شما دریافت شد');
+    await tapOn(step, `gc:${paymentId}`);
+    expect(lastReply()).toContain('رسید مابقی شما برای تون‌پی ارسال شد');
+    const beforeRepeatedTap = telegram.sent.length;
+    await tapOn(step, `gr:${paymentId}`);
+    expect(JSON.stringify(telegram.sent.slice(beforeRepeatedTap))).not.toContain(
+      'لطفاً تصویر رسید واریز را همین‌جا بفرستید',
     );
     await pass();
     expect(provider.receipts).toHaveLength(2);
@@ -620,6 +839,7 @@ describe('TonPays V2 custom checkout in the bot', () => {
       provider.refusal = { status, code };
       const { message } = await choose();
       const screen = lastOn(message);
+      expect(screen).toContain('این روش پرداخت در حال حاضر در دسترس نیست');
       expect(screen).toContain('pm:');
       expect(screen).not.toContain(code);
       expect(
