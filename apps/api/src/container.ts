@@ -5076,6 +5076,8 @@ export function createContainer(
   });
   const digitalRefundDesk = new DigitalRefundDeskService({
     repository: new DrizzleDigitalRefundDeskRepository(),
+    starsWallet: digitalRefundStore,
+    settings: settingsResolver,
     refunds: refundRepository,
     wallet: walletRepository,
     notifier: customerNotifier,

@@ -36,6 +36,11 @@ describe('digital shop callback data', () => {
     { action: 'CANCEL', orderId: id },
     { action: 'REFUND_ASK', orderId: id },
     { action: 'REFUND', orderId: id, reason: 'mistake' },
+    {
+      action: 'STARS_WALLET_CONSENT',
+      orderId: id,
+      providerRefundId: '0190f8a5-c1ab-7d3a-8b2f-1a2b3c4d5e6f',
+    },
   ];
 
   it.each(actions)('reads back what it wrote within Telegram’s 64 bytes: %o', (action) => {
@@ -53,6 +58,7 @@ describe('digital shop callback data', () => {
     'ds:b:AZD4pHwefTqLLxorPE1ebw:1:1',
     'ds:b:AZD4pHwefTqLLxorPE1ebw:1:1:1:not-a-quote',
     'ds:q:AZD4pHwefTqLLxorPE1ebw:9',
+    'ds:f:AZD4pHwefTqLLxorPE1ebw',
     'ds:i:AZD4pHwefTqLLxorPE1ebw:extra',
     'ds:v:AZD4pHwefTqLLxorPE1ebw:-1',
     'wl:m',

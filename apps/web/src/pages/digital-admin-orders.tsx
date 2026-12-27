@@ -13,6 +13,7 @@ import {
 } from '@nexa/contracts';
 import {
   closeUncertainDigitalPayment,
+  compensateDigitalStarsRefund,
   dispatchDigitalStarsRefund,
   fetchDigitalOrderRefund,
   fetchDigitalStarsRefund,
@@ -434,7 +435,18 @@ function OrderRefund({ orderId, mayReconcile }: { orderId: string; mayReconcile:
     onError: (error) => submission.settleOn(error, { onConflict: refresh }),
   });
   const data = query.data;
-  const sent = data?.channel === 'PROVIDER' ? (data.refund?.id ?? null) : null;
+  const wallet = data?.starsWalletCompensation;
+  const sent =
+    data?.channel === 'PROVIDER' ? (wallet?.providerRefundId ?? data.refund?.id ?? null) : null;
+  const compensate = useMutation({
+    mutationFn: compensateDigitalStarsRefund,
+    onSuccess: () => {
+      submission.settle();
+      refresh();
+      void client.invalidateQueries({ queryKey: ['digital-admin-order', orderId] });
+    },
+    onError: (error) => submission.settleOn(error, { onConflict: refresh }),
+  });
   const attempt = useQuery({
     queryKey: ['digital-stars-refund', sent],
     queryFn: () => fetchDigitalStarsRefund(sent ?? ''),
@@ -457,7 +469,7 @@ function OrderRefund({ orderId, mayReconcile }: { orderId: string; mayReconcile:
   }
   const owed = data.fulfillment === 'REFUND_REQUESTED' && data.refund?.state !== 'COMPLETED';
   if (!owed && data.refund === null) return null;
-  const failure = record.error ?? stars.error ?? attempt.error ?? ask.error;
+  const failure = record.error ?? stars.error ?? attempt.error ?? ask.error ?? compensate.error;
   const step = attempt.data?.attempt;
   const byHand = data.channel === 'EXTERNAL_MANUAL';
   const ready = note.trim().length >= 3 && (!byHand || reference.trim() !== '');
@@ -481,7 +493,9 @@ function OrderRefund({ orderId, mayReconcile }: { orderId: string; mayReconcile:
                   t(
                     data.refund.state === 'COMPLETED'
                       ? 'web.digital_delivery_refunded'
-                      : 'web.digital_refund_in_progress',
+                      : data.refund.state === 'FAILED'
+                        ? 'web.digital_refund_failed_state'
+                        : 'web.digital_refund_in_progress',
                   ),
                 ],
                 [t('web.digital_payment_recorded_at'), formatTimestamp(data.refund.at)],
@@ -507,11 +521,52 @@ function OrderRefund({ orderId, mayReconcile }: { orderId: string; mayReconcile:
           {t('web.digital_refund_ask')}
         </Button>
       )}
-      {owed && data.channel === 'PROVIDER' && (sent === null || step?.state === 'PLANNED') && (
-        <Button variant="primary" disabled={stars.isPending} onClick={() => stars.mutate()}>
-          {t('web.digital_refund_send_stars')}
-        </Button>
-      )}
+      {owed &&
+        wallet === undefined &&
+        data.channel === 'PROVIDER' &&
+        (sent === null || step?.state === 'PLANNED') && (
+          <Button variant="primary" disabled={stars.isPending} onClick={() => stars.mutate()}>
+            {t('web.digital_refund_send_stars')}
+          </Button>
+        )}
+      {owed &&
+        wallet !== undefined &&
+        (wallet.consentedAt === null ? (
+          <Banner tone="info">{t('web.digital_stars_wallet_waiting_consent')}</Banner>
+        ) : (
+          <form
+            className="form-grid"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (note.trim().length < 3) return;
+              const body = {
+                orderId,
+                providerRefundId: wallet.providerRefundId,
+                note: note.trim(),
+              };
+              compensate.mutate({ ...body, idempotencyKey: submission.current(body) });
+            }}
+          >
+            <p>
+              {t('web.digital_stars_wallet_consent_at')} {formatTimestamp(wallet.consentedAt)}
+            </p>
+            <Field label={t('web.digital_transfer_note')} htmlFor="digital-stars-wallet-note">
+              <Input
+                id="digital-stars-wallet-note"
+                value={note}
+                maxLength={500}
+                onChange={(event) => setNote(event.target.value)}
+              />
+            </Field>
+            <Button
+              type="submit"
+              variant="primary"
+              disabled={note.trim().length < 3 || compensate.isPending}
+            >
+              {t('web.digital_refund_to_wallet')}
+            </Button>
+          </form>
+        ))}
       {owed && data.channel !== 'PROVIDER' && (
         <form
           className="form-grid"

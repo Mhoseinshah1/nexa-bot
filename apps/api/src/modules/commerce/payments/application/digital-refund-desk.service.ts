@@ -3,8 +3,11 @@ import {
   digitalRefundAskSchema,
   digitalRefundDecisionSchema,
   digitalRefundRecordSchema,
+  digitalStarsWalletCompensationSchema,
   digitalRefundRequestListQuerySchema,
   errors,
+  money,
+  salesCurrencyCodeSchema,
   type ActorContext,
   type AdminId,
   type BotInstanceId,
@@ -22,6 +25,7 @@ import {
   type PaymentId,
   type RefundChannel,
   type RefundId,
+  type SalesCurrencyCode,
   type TenantContext,
   type UserId,
 } from '@nexa/contracts';
@@ -34,11 +38,12 @@ import {
 import type { OutboxWriter } from '../../../platform/eventing/infrastructure/outbox-writer.js';
 import { rememberOnce } from '../../../platform/idempotency/application/remember-once.js';
 import { hashRequest } from '../../../platform/idempotency/infrastructure/drizzle-idempotency-store.js';
+import type { SettingsResolver } from '../../../control/settings/application/settings-resolver.js';
 import type { ScopeActivityReader } from '../../../platform/system/application/record-ping.service.js';
 import type { CustomerNotifier } from '../../messaging/application/customer-notifier.js';
 import type { WalletRepository } from '../../wallet/application/ports.js';
 import { PAYMENT_PLACE_PERMISSION } from './payment.service.js';
-import type { RefundRepository } from './refund-ports.js';
+import type { RefundRecord, RefundRepository } from './refund-ports.js';
 
 const PERMISSION = 'digital.refunds.manage';
 
@@ -97,8 +102,39 @@ export interface DigitalRefundDeskRepository {
   owe(scope: TenantContext, orderId: string, at: Date, tx: TransactionScope): Promise<void>;
 }
 
+export interface DigitalStarsWalletTarget {
+  readonly providerRefundId: string;
+  readonly orderId: string;
+  readonly paymentId: string;
+  readonly customerId: string;
+  readonly botInstanceId: string;
+  readonly principal: bigint;
+  readonly currency: string;
+  readonly consentedAt: Date | null;
+}
+
 interface Deps extends AuthorizedMutationDeps {
   readonly repository: DigitalRefundDeskRepository;
+  readonly starsWallet: {
+    walletTarget(
+      scope: TenantContext,
+      orderId: string,
+      tx: TransactionScope,
+    ): Promise<DigitalStarsWalletTarget | null>;
+    acceptWallet(
+      scope: TenantContext,
+      providerRefundId: string,
+      at: Date,
+      tx: TransactionScope,
+    ): Promise<boolean>;
+    finishWallet(
+      scope: TenantContext,
+      orderId: string,
+      at: Date,
+      tx: TransactionScope,
+    ): Promise<boolean>;
+  };
+  readonly settings: Pick<SettingsResolver, 'valueOf'>;
   readonly refunds: Pick<RefundRepository, 'create' | 'lockPayment' | 'consumptionFor'>;
   readonly wallet: Pick<WalletRepository, 'lockCustomer' | 'append'>;
   readonly notifier: Pick<CustomerNotifier, 'notifyThrough'>;
@@ -270,16 +306,25 @@ export class DigitalRefundDeskService {
     orderId: string,
   ): Promise<DigitalOrderRefund> {
     await this.deps.guard.check(scope, actor, PERMISSION);
-    const target = await this.deps.uow.run(scope, (tx) =>
-      this.deps.repository.target(scope, orderId, false, tx),
-    );
+    const { target, compensation } = await this.deps.uow.run(scope, async (tx) => ({
+      target: await this.deps.repository.target(scope, orderId, false, tx),
+      compensation: await this.walletTarget(scope, orderId, tx),
+    }));
     if (target === null) throw notFound();
     const { payment, fulfillment, refund } = target;
     return {
       orderId,
       fulfillment,
       method: payment?.method ?? null,
-      channel: payment === null ? null : digitalRefundChannel(payment.method),
+      channel: refund?.channel ?? (payment === null ? null : digitalRefundChannel(payment.method)),
+      ...(compensation === null
+        ? {}
+        : {
+            starsWalletCompensation: {
+              providerRefundId: compensation.providerRefundId,
+              consentedAt: compensation.consentedAt?.toISOString() ?? null,
+            },
+          }),
       amountMinor: payment?.amount.amountMinor.toString() ?? null,
       currency: (payment?.amount.currency ?? null) as CurrencyCode | null,
       refund,
@@ -336,38 +381,7 @@ export class DigitalRefundDeskService {
           tx,
         );
         if (channel === 'WALLET_CREDIT') {
-          await this.deps.wallet.lockCustomer(scope, customerId, tx);
-          const { entry, inserted } = await this.deps.wallet.append(
-            scope,
-            {
-              id: this.deps.ids.uuid(),
-              customerId,
-              direction: 'CREDIT',
-              reason: 'REFUND',
-              amount: payment.amount,
-              reference: `${refund.id}:refund`,
-              orderId: orderId as OrderId,
-              paymentId,
-              actorAdminId: adminId,
-              note,
-              now: at,
-            },
-            tx,
-          );
-          if (!inserted) throw new Error('A digital refund met an earlier credit of its own.');
-          await this.deps.outbox.write(tx, actor, {
-            eventType: 'WalletEntryRecorded',
-            aggregateType: 'Wallet',
-            aggregateId: entry.customerId,
-            payload: {
-              customerId: entry.customerId,
-              entryId: entry.id,
-              direction: entry.direction,
-              reason: entry.reason,
-              amountMinor: entry.amount.amountMinor.toString(),
-              currency: entry.amount.currency,
-            },
-          });
+          await this.creditWallet(scope, actor, refund, adminId, at, tx);
         }
         await this.record(
           scope,
@@ -407,6 +421,196 @@ export class DigitalRefundDeskService {
         return { refundId: refund.id as string, channel };
       },
     );
+  }
+
+  /** The customer sees the immutable principal before explicitly accepting this refund. */
+  async walletConsentOffer(scope: TenantContext, customerId: UserId, orderId: string) {
+    return this.deps.uow.run(scope, async (tx) => {
+      const offer = await this.walletTarget(scope, orderId, tx);
+      if (offer?.customerId !== customerId) return null;
+      return offer;
+    });
+  }
+
+  async consentToStarsWallet(
+    scope: TenantContext,
+    actor: ActorContext,
+    customerId: UserId,
+    orderId: string,
+    providerRefundId: string,
+  ): Promise<void> {
+    const action = 'digital_refund.wallet_consent';
+    await this.mutate(scope, actor, PAYMENT_PLACE_PERMISSION, action, orderId, async (tx) => {
+      if (actor.type !== 'CUSTOMER' || actor.id !== customerId || scope.botInstanceId === null) {
+        throw notFound();
+      }
+      const offer = await this.walletTarget(scope, orderId, tx);
+      if (offer?.customerId !== customerId || offer.providerRefundId !== providerRefundId) {
+        throw notFound();
+      }
+      const at = this.deps.clock.now();
+      if (await this.deps.starsWallet.acceptWallet(scope, providerRefundId, at, tx)) {
+        await this.record(
+          scope,
+          actor,
+          action,
+          orderId,
+          null,
+          {
+            providerRefundId,
+            paymentId: offer.paymentId,
+            customerId,
+            amountMinor: offer.principal.toString(),
+            currency: offer.currency,
+          },
+          tx,
+        );
+      }
+    });
+  }
+
+  async compensateStars(scope: TenantContext, actor: ActorContext, input: unknown) {
+    const action = 'digital_refund.stars_wallet_compensate';
+    const adminId = await this.admit(scope, actor, action);
+    const { idempotencyKey, ...command } = digitalStarsWalletCompensationSchema.parse(input);
+    const { orderId, providerRefundId, note } = command;
+    return this.once(scope, actor, action, orderId, idempotencyKey, command, async (tx) => {
+      const target = await this.walletTarget(scope, orderId, tx);
+      if (target?.providerRefundId !== providerRefundId || target.consentedAt === null) {
+        throw refused('STARS_WALLET_UNAVAILABLE');
+      }
+      const paymentId = target.paymentId as PaymentId;
+      const { consumedMinor } = await this.deps.refunds.consumptionFor(scope, paymentId, tx);
+      if (consumedMinor !== 0n) throw refused('ALREADY_REFUNDED');
+      const at = this.deps.clock.now();
+      const customerId = target.customerId as UserId;
+      const refund = await this.deps.refunds.create(
+        scope,
+        {
+          id: this.deps.ids.uuid() as RefundId,
+          paymentId,
+          orderId: orderId as OrderId,
+          customerId,
+          state: 'COMPLETED',
+          channel: 'WALLET_CREDIT',
+          amount: money(target.principal, target.currency),
+          reason: note,
+          requestedByAdminId: adminId as AdminId,
+          completedByAdminId: adminId as AdminId,
+          completedAt: at,
+          externalReference: null,
+          now: at,
+        },
+        tx,
+      );
+      await this.creditWallet(scope, actor, refund, adminId, at, tx);
+      if (!(await this.deps.starsWallet.finishWallet(scope, orderId, at, tx))) {
+        throw refused('STARS_WALLET_UNAVAILABLE');
+      }
+      const evidence = {
+        providerRefundId,
+        amountMinor: refund.amount.amountMinor.toString(),
+        currency: refund.amount.currency,
+      };
+      await this.record(
+        scope,
+        actor,
+        action,
+        orderId,
+        {
+          ...evidence,
+          state: 'FAILED',
+          consentedAt: target.consentedAt.toISOString(),
+        },
+        {
+          ...evidence,
+          refundId: refund.id,
+          state: 'REFUNDED',
+          channel: refund.channel,
+        },
+        tx,
+      );
+      await this.deps.outbox.write(tx, actor, {
+        eventType: 'RefundCompleted',
+        aggregateType: 'Payment',
+        aggregateId: paymentId,
+        payload: {
+          refundId: refund.id,
+          paymentId,
+          orderId,
+          customerId,
+          channel: refund.channel,
+          amountMinor: evidence.amountMinor,
+          currency: evidence.currency,
+        },
+      });
+      await this.deps.notifier.notifyThrough(
+        scope,
+        customerId,
+        target.botInstanceId as BotInstanceId,
+        'DIGITAL_ORDER_REFUNDED',
+        orderId,
+        at,
+        tx,
+      );
+      return { refundId: refund.id as string, channel: refund.channel };
+    });
+  }
+
+  private async walletTarget(scope: TenantContext, orderId: string, tx: TransactionScope) {
+    const target = await this.deps.starsWallet.walletTarget(scope, orderId, tx);
+    if (target === null || target.principal <= 0n) return null;
+    const currency = salesCurrencyCodeSchema.safeParse(target.currency);
+    if (!currency.success) return null;
+    const walletCurrency = await this.deps.settings.valueOf<SalesCurrencyCode>(
+      scope,
+      'sales.currency',
+      tx,
+    );
+    return currency.data === walletCurrency ? { ...target, currency: currency.data } : null;
+  }
+
+  private async creditWallet(
+    scope: TenantContext,
+    actor: ActorContext,
+    refund: RefundRecord,
+    adminId: string,
+    now: Date,
+    tx: TransactionScope,
+  ): Promise<void> {
+    const present = await this.deps.wallet.lockCustomer(scope, refund.customerId, tx);
+    if (!present) throw notFound();
+    const { entry, inserted } = await this.deps.wallet.append(
+      scope,
+      {
+        id: this.deps.ids.uuid(),
+        customerId: refund.customerId,
+        direction: 'CREDIT',
+        reason: 'REFUND',
+        amount: refund.amount,
+        reference: `${refund.id}:refund`,
+        orderId: refund.orderId,
+        paymentId: refund.paymentId,
+        actorAdminId: adminId,
+        note: refund.reason,
+        now,
+      },
+      tx,
+    );
+    if (!inserted) throw new Error('A digital refund met an earlier credit of its own.');
+    await this.deps.outbox.write(tx, actor, {
+      eventType: 'WalletEntryRecorded',
+      aggregateType: 'Wallet',
+      aggregateId: entry.customerId,
+      payload: {
+        customerId: entry.customerId,
+        entryId: entry.id,
+        direction: entry.direction,
+        reason: entry.reason,
+        amountMinor: entry.amount.amountMinor.toString(),
+        currency: entry.amount.currency,
+      },
+    });
   }
 
   private async admit(scope: TenantContext, actor: ActorContext, action: string): Promise<string> {

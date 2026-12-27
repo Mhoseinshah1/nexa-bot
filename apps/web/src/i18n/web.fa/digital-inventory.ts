@@ -74,6 +74,10 @@ export const WEB_FA_DIGITAL_INVENTORY = {
   'web.digital_refund_by_wallet': 'بازگشت به کیف پول مشتری',
   'web.digital_refund_by_hand': 'بازگشت دستی از درگاه یا بانک و ثبت در اینجا',
   'web.digital_refund_in_progress': 'در حال انجام',
+  'web.digital_refund_failed_state': 'ناموفق',
+  'web.digital_stars_wallet_waiting_consent':
+    'بازپرداخت استارز ناموفق بوده است. واریز به کیف پول پس از ثبت موافقت مشتری ممکن می‌شود.',
+  'web.digital_stars_wallet_consent_at': 'زمان ثبت موافقت مشتری',
   'web.digital_refund_reference': 'شمارهٔ پیگیری بازپرداخت',
   'web.digital_refund_reference_hint':
     'اول مبلغ را از پنل درگاه یا بانک برگردانید، بعد شمارهٔ پیگیری آن را ثبت کنید.',

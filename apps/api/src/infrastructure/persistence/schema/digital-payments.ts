@@ -201,3 +201,22 @@ export const refundProviderAttempts = pgTable(
     tenantPolicy(),
   ],
 ).enableRLS();
+
+/** The authenticated customer accepted wallet credit for this immutable provider refund. */
+export const digitalStarsWalletConsents = pgTable(
+  'digital_stars_wallet_consents',
+  {
+    tenantId: uuid('tenant_id').notNull(),
+    providerRefundId: uuid('provider_refund_id').notNull(),
+    acceptedAt: timestamptz('accepted_at').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.tenantId, table.providerRefundId] }),
+    foreignKey({
+      name: 'digital_stars_wallet_consents_refund_fk',
+      columns: [table.tenantId, table.providerRefundId],
+      foreignColumns: [refunds.tenantId, refunds.id],
+    }),
+    tenantPolicy(),
+  ],
+).enableRLS();

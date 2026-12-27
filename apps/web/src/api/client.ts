@@ -2893,6 +2893,15 @@ export function recordDigitalRefund(input: {
   return post(DIGITAL_REFUND_REQUEST_ROUTES.record, input, digitalRefundRecordedSchema);
 }
 
+export function compensateDigitalStarsRefund(input: {
+  orderId: string;
+  providerRefundId: string;
+  note: string;
+  idempotencyKey: string;
+}) {
+  return post(DIGITAL_REFUND_REQUEST_ROUTES.compensateStars, input, digitalRefundRecordedSchema);
+}
+
 export function planDigitalStarsRefund(input: { orderId: string; idempotencyKey: string }) {
   return post(DIGITAL_PAYMENT_ROUTES.refundPlan, input, digitalRefundPlanResultSchema);
 }

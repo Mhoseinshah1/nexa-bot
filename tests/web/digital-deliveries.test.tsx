@@ -323,6 +323,58 @@ describe('an order’s refund', () => {
     );
   });
 
+  it.each([null, at])(
+    'only offers wallet compensation after recorded customer consent (%s)',
+    async (consentedAt) => {
+      const { api, card } = await show(
+        {
+          ...owed,
+          method: 'TELEGRAM_STARS',
+          channel: 'PROVIDER',
+          starsWalletCompensation: { providerRefundId: id, consentedAt },
+        },
+        [
+          {
+            url: `/virtual-services/refunds/${id}`,
+            body: {
+              state: 'FAILED',
+              completedAt: null,
+              attempt: {
+                number: 1,
+                state: 'FAILED',
+                requestSentAt: at,
+                nextActionAt: null,
+                resolvedAt: at,
+                escalatedAt: null,
+              },
+            },
+          },
+          {
+            url: DIGITAL_REFUND_REQUEST_ROUTES.compensateStars,
+            method: 'POST',
+            body: { refundId: intentId, channel: 'WALLET_CREDIT' },
+          },
+        ],
+      );
+      expect(card.queryByRole('button', { name: t('web.digital_refund_send_stars') })).toBeNull();
+      if (consentedAt === null) {
+        expect(card.getByText(t('web.digital_stars_wallet_waiting_consent'))).toBeVisible();
+        expect(card.queryByRole('button', { name: t('web.digital_refund_to_wallet') })).toBeNull();
+        return;
+      }
+      const button = card.getByRole('button', { name: t('web.digital_refund_to_wallet') });
+      expect(button).toBeDisabled();
+      type('web.digital_transfer_note', 'جبران با موافقت ثبت‌شده');
+      fireEvent.click(button);
+      await vi.waitFor(() =>
+        expect(api.calls.find(({ method }) => method === 'POST')).toMatchObject({
+          url: DIGITAL_REFUND_REQUEST_ROUTES.compensateStars,
+          body: { orderId, providerRefundId: id, note: 'جبران با موافقت ثبت‌شده' },
+        }),
+      );
+    },
+  );
+
   it.each([
     ['UNKNOWN', 'web.digital_refund_awaiting', true],
     ['FAILED', 'web.digital_refund_refused', false],

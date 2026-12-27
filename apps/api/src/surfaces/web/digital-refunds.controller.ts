@@ -81,6 +81,14 @@ export class DigitalRefundsController {
     );
   }
 
+  @Post(DIGITAL_REFUND_REQUEST_ROUTES.compensateStars)
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  async compensateStars(@Req() request: FastifyRequest, @Body() input: unknown) {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    return this.container.digitalRefundDesk.compensateStars(scope, actor, input);
+  }
+
   @Post(DIGITAL_REFUND_REQUEST_ROUTES.record)
   @HttpCode(200)
   async recordRefund(@Req() request: FastifyRequest, @Body() input: unknown) {
