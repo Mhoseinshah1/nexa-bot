@@ -1,9 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
-import {
-  DEFAULT_MINIAPP_DESIGN,
-  miniAppAppearanceSchema,
-} from '@nexa/contracts';
+import { DEFAULT_MINIAPP_DESIGN, miniAppAppearanceSchema } from '@nexa/contracts';
 import { MiniAppAppearancePage } from '../../apps/web/src/pages/miniapp-appearance';
 import { renderPage, stubApi } from './harness';
 
@@ -13,7 +10,12 @@ const bot = {
   username: 'nexa_test_bot',
   telegramBotId: '123456789',
   status: 'ACTIVE',
-  tenant: { id: '01900000-0000-7000-8000-0000000000b1', slug: 'test', displayName: 'فروشگاه آزمایشی', kind: 'PRIMARY' },
+  tenant: {
+    id: '01900000-0000-7000-8000-0000000000b1',
+    slug: 'test',
+    displayName: 'فروشگاه آزمایشی',
+    kind: 'PRIMARY',
+  },
   createdAt: '2026-01-01T00:00:00Z',
   updatedAt: '2026-01-01T00:00:00Z',
   webhook: { registeredAt: null, url: null, secret: 'UNKNOWN' },
@@ -28,7 +30,13 @@ const appearance = miniAppAppearanceSchema.parse({
 
 function routes(next = appearance) {
   return [
-    { url: '/bots', body: { bots: [bot], installation: { webhookRouteEnabled: true, webhookSecretConfigured: true } } },
+    {
+      url: '/bots',
+      body: {
+        bots: [bot],
+        installation: { webhookRouteEnabled: true, webhookSecretConfigured: true },
+      },
+    },
     { url: `/miniapp-appearance/${BOT}`, method: 'GET', body: next },
     { url: `/miniapp-appearance/${BOT}`, method: 'POST', body: next },
   ] as const;
@@ -53,7 +61,9 @@ describe('Mini App appearance', () => {
     expect(preview).toHaveClass('accent-emerald');
     expect(preview?.textContent).toContain('اتصال امن');
     expect(preview?.textContent).toContain('کد دیجیتال');
-    expect(within(list).getAllByRole('listitem')[1]).toHaveTextContent(firstSection.textContent ?? '');
+    expect(within(list).getAllByRole('listitem')[1]).toHaveTextContent(
+      firstSection.textContent ?? '',
+    );
     expect(screen.getByRole('button', { name: 'ذخیره' })).toBeEnabled();
   });
 
@@ -63,18 +73,28 @@ describe('Mini App appearance', () => {
     const title = await screen.findByLabelText('عنوان بنر');
     fireEvent.change(title, { target: { value: 'پیشنهاد ویژه' } });
     const picker = document.getElementById('miniapp-appearance-banner') as HTMLInputElement;
-    const oversized = new File([new Uint8Array(192 * 1024 + 1)], 'too-large.png', { type: 'image/png' });
+    const oversized = new File([new Uint8Array(192 * 1024 + 1)], 'too-large.png', {
+      type: 'image/png',
+    });
     fireEvent.change(picker, { target: { files: [oversized] } });
     expect(screen.getByRole('button', { name: 'ذخیره' })).toBeDisabled();
-    const image = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], 'banner.png', { type: 'image/png' });
+    const image = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], 'banner.png', {
+      type: 'image/png',
+    });
     fireEvent.change(picker, { target: { files: [image] } });
     expect(await screen.findAllByAltText('تصویر بنر')).toHaveLength(2);
     fireEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
 
     await waitFor(() => expect(api.calls.some((call) => call.method === 'POST')).toBe(true));
     const write = api.calls.find((call) => call.method === 'POST');
-    expect(write?.body).toMatchObject({ expectedVersion: 3, design: { banner: { title: 'پیشنهاد ویژه' } } });
-    expect((write?.body as { images: { banner: { mimeType: string; contentBase64: string } } }).images.banner).toMatchObject({ mimeType: 'image/png' });
+    expect(write?.body).toMatchObject({
+      expectedVersion: 3,
+      design: { banner: { title: 'پیشنهاد ویژه' } },
+    });
+    expect(
+      (write?.body as { images: { banner: { mimeType: string; contentBase64: string } } }).images
+        .banner,
+    ).toMatchObject({ mimeType: 'image/png' });
   });
 
   it('honors read-only permission by disabling all design controls', async () => {
@@ -88,7 +108,12 @@ describe('Mini App appearance', () => {
   it('keeps the typed draft on a version conflict until the operator explicitly reloads', async () => {
     stubApi([
       ...routes().filter((route) => route.method !== 'POST'),
-      { url: `/miniapp-appearance/${BOT}`, method: 'POST', status: 409, body: {} },
+      {
+        url: `/miniapp-appearance/${BOT}`,
+        method: 'POST',
+        status: 409,
+        body: { error: { code: 'control.version_conflict', message: 'Conflict' } },
+      },
     ]);
     renderPage(<MiniAppAppearancePage denied={false} mayEdit />);
     const title = await screen.findByLabelText('عنوان بنر');
