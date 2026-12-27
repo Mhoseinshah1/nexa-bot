@@ -216,6 +216,7 @@ export function AudienceConditions({
 }: AudienceConditionsProps<AudienceDraft>) {
   const options = useQuery({ queryKey: ['audience-options'], queryFn: fetchAudienceOptions });
   const opts: AudienceOptionsResponse | undefined = options.data;
+  const canEditPurchases = mayUsePurchaseFilters || opts?.mayUsePurchaseFilters === true;
   const [added, setAdded] = useState<readonly string[]>([]);
   const [editing, setEditing] = useState<string | null>(null);
   const [menu, setMenu] = useState(false);
@@ -790,19 +791,19 @@ export function AudienceConditions({
     return value.service === null ? value : { ...value, service: { ...value.service, ...patch } };
   }
 
-  if (mayUsePurchaseFilters || value.purchaseFilter !== null) {
+  if (canEditPurchases || value.purchaseFilter != null) {
     conditions.push({
       id: 'purchaseFilter',
       group: 'money',
       label: t('web.users_purchase_filter'),
-      on: value.purchaseFilter !== null,
+      on: value.purchaseFilter != null,
       summary: () => t('web.users_purchase_applied'),
       reset: () => ({ ...value, purchaseFilter: null }),
       editor: () => (
         <PurchaseFilterForm
           key={JSON.stringify(value.purchaseFilter)}
           initial={value.purchaseFilter ?? undefined}
-          disabled={disabled || !mayUsePurchaseFilters}
+          disabled={disabled || !canEditPurchases}
           onApply={(purchaseFilter) => set({ purchaseFilter })}
         />
       ),

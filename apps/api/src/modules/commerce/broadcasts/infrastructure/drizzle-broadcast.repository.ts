@@ -860,7 +860,7 @@ export class DrizzleBroadcastRepository implements BroadcastRepository {
     return rows.length;
   }
 
-  async counts(scope: TenantContext, ids: readonly string[]) {
+  async counts(scope: TenantContext, ids: readonly string[], hidePurchaseAudiences = false) {
     const tenantId = requireTenantId(scope);
     const result = new Map<string, BroadcastCounts>();
     if (ids.length === 0) return result;
@@ -877,6 +877,12 @@ export class DrizzleBroadcastRepository implements BroadcastRepository {
             FROM broadcast_recipients
            WHERE tenant_id = ${tenantId}::uuid
              AND broadcast_id = ANY(${sql.param([...ids])}::uuid[])
+             ${
+               hidePurchaseAudiences
+                 ? sql`AND EXISTS (SELECT 1 FROM broadcasts b WHERE b.tenant_id = ${tenantId}::uuid
+                     AND b.id = broadcast_recipients.broadcast_id AND NOT (b.audience_definition ? 'purchaseFilter'))`
+                 : sql``
+             }
            GROUP BY broadcast_id, state`,
     );
     for (const id of ids) result.set(id, { ...EMPTY_COUNTS });
@@ -910,6 +916,7 @@ export class DrizzleBroadcastRepository implements BroadcastRepository {
     scope: TenantContext,
     limit: number,
     cursor: { readonly createdAt: Date; readonly id: string } | null,
+    hidePurchaseAudiences = false,
   ) {
     const tenantId = requireTenantId(scope);
     const after =
@@ -918,7 +925,8 @@ export class DrizzleBroadcastRepository implements BroadcastRepository {
         : sql`(b.created_at, b.id) < (${cursor.createdAt.toISOString()}::timestamptz, ${cursor.id}::uuid)`;
     const rows = await this.rows<BroadcastRow>(
       this.selectBroadcast(
-        sql`b.tenant_id = ${tenantId}::uuid AND ${after}`,
+        sql`b.tenant_id = ${tenantId}::uuid AND ${after}
+          ${hidePurchaseAudiences ? sql`AND NOT (b.audience_definition ? 'purchaseFilter')` : sql``}`,
         sql`ORDER BY b.created_at DESC, b.id DESC LIMIT ${limit}`,
       ),
     );

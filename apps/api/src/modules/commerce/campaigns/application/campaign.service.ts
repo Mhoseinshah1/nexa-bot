@@ -46,7 +46,9 @@ import type { BroadcastService } from '../../broadcasts/application/broadcast.se
 import type { BulkOperationService } from '../../bulk-operations/application/bulk-operation.service.js';
 import {
   AUDIENCE_PREVIEW_PERMISSION,
+  assertAudiencePurchaseAccess,
   freezeAudience,
+  mayUseAudiencePurchaseFilter,
   toPreview,
   type AudienceService,
 } from '../../audience/application/audience.service.js';
@@ -259,9 +261,15 @@ export class CampaignService {
   }> {
     await this.deps.guard.check(scope, actor, CAMPAIGN_VIEW_PERMISSION);
     const limit = Math.min(Math.max(query.limit ?? CAMPAIGN_PAGE_DEFAULT, 1), CAMPAIGN_PAGE_MAX);
+    const mayUsePurchases = mayUseAudiencePurchaseFilter(
+      await this.deps.guard.permissionsOf(scope, actor),
+    );
     const page = await this.deps.campaigns.list(
       scope,
-      query.state === undefined ? {} : { state: query.state },
+      {
+        ...(query.state === undefined ? {} : { state: query.state }),
+        hidePurchaseAudiences: !mayUsePurchases,
+      },
       limit,
       query.cursor ?? null,
     );
@@ -281,7 +289,9 @@ export class CampaignService {
 
   async get(scope: TenantContext, actor: ActorContext, id: string): Promise<CampaignDetail> {
     await this.deps.guard.check(scope, actor, CAMPAIGN_VIEW_PERMISSION);
-    return this.detailOf(scope, this.campaignId(id));
+    const detail = await this.detailOf(scope, this.campaignId(id));
+    await assertAudiencePurchaseAccess(this.deps.guard, scope, actor, detail.campaign.audience);
+    return detail;
   }
 
   /** The persisted outcome of every linked rule. A read; writes nothing. */
@@ -290,6 +300,7 @@ export class CampaignService {
     const campaignId = this.campaignId(id);
     const campaign = await this.deps.campaigns.findById(scope, campaignId);
     if (campaign === null) throw notFound();
+    await assertAudiencePurchaseAccess(this.deps.guard, scope, actor, campaign.audience);
     const actions = await this.deps.campaigns.actionsOf(scope, campaignId);
     const discountId = actions.find((a) => a.kind === 'DISCOUNT')?.discountId ?? null;
     const cashbackRuleId = actions.find((a) => a.kind === 'CASHBACK')?.cashbackRuleId ?? null;
@@ -366,6 +377,7 @@ export class CampaignService {
     const campaignId = this.campaignId(id);
     const campaign = await this.deps.campaigns.findById(scope, campaignId);
     if (campaign === null) throw notFound();
+    await assertAudiencePurchaseAccess(this.deps.guard, scope, actor, campaign.audience);
     const actions = await this.deps.campaigns.actionsOf(scope, campaignId);
     const evaluation = await this.deps.audience.evaluate(scope, campaign.audience);
     const sample = await this.deps.audience.sampleOf(
@@ -425,6 +437,12 @@ export class CampaignService {
     const requestHash = hashRequest({ draft: serialisableDraft(input.draft) });
     const denial = { action: 'campaign.create', entityType: 'Campaign', entityId: null };
     await this.authorize(scope, actor, denial);
+    await assertAudiencePurchaseAccess(
+      this.deps.guard,
+      scope,
+      actor,
+      freezeAudience(input.draft.audience).definition,
+    );
 
     const replay = await this.deps.idempotency.find<{ campaignId: string }>(
       scope,
@@ -448,6 +466,7 @@ export class CampaignService {
       async (tx) => {
         await this.assertScopeActive(scope, tx);
         // A draft may only hold what its author may do: refused now, not at the schedule.
+        await assertAudiencePurchaseAccess(this.deps.guard, scope, actor, write.audience, tx);
         await this.checkActionPermissions(scope, actor, write.actions, tx);
         await this.assertActionReferences(scope, write.actions, tx);
         const row = await this.deps.campaigns.insertDraft(
@@ -502,6 +521,12 @@ export class CampaignService {
     const requestHash = hashRequest({ campaignId, draft: serialisableDraft(input.draft) });
     const denial = { action: 'campaign.update', entityType: 'Campaign', entityId: campaignId };
     await this.authorize(scope, actor, denial);
+    await assertAudiencePurchaseAccess(
+      this.deps.guard,
+      scope,
+      actor,
+      freezeAudience(input.draft.audience).definition,
+    );
 
     const replay = await this.deps.idempotency.find<{ campaignId: string }>(
       scope,
@@ -527,6 +552,7 @@ export class CampaignService {
         if (before === null) throw notFound();
         if (before.state !== 'DRAFT') throw notEditable();
         const beforeActions = await this.deps.campaigns.actionsOf(scope, campaignId, tx);
+        await assertAudiencePurchaseAccess(this.deps.guard, scope, actor, write.audience, tx);
         await this.checkActionPermissions(scope, actor, write.actions, tx);
         await this.assertActionReferences(scope, write.actions, tx);
         const replaced = await this.deps.campaigns.replaceDraft(
@@ -641,6 +667,7 @@ export class CampaignService {
         await this.assertScopeActive(scope, tx);
         const campaign = await this.deps.campaigns.lockById(scope, campaignId, tx);
         if (campaign === null) throw notFound();
+        await assertAudiencePurchaseAccess(this.deps.guard, scope, actor, campaign.audience, tx);
         if (campaign.state !== 'DRAFT') throw transitionInvalid();
         if (campaign.updatedAt.getTime() !== draft.updatedAt.getTime()) {
           // Edited between the gift check above and this lock: preview again.
@@ -816,6 +843,7 @@ export class CampaignService {
     const id = this.campaignId(campaignId);
     const campaign = await this.deps.campaigns.findById(scope, id);
     if (campaign === null) throw notFound();
+    await assertAudiencePurchaseAccess(this.deps.guard, scope, actor, campaign.audience);
     if (!['SCHEDULED', 'ACTIVE', 'PAUSED'].includes(campaign.state))
       return this.detailOf(scope, id);
     const actions = await this.deps.campaigns.actionsOf(scope, id);
@@ -1773,6 +1801,15 @@ export class CampaignService {
   ): Promise<void> {
     try {
       await this.deps.guard.check(scope, actor, CAMPAIGN_MANAGE_PERMISSION);
+      if (denial.entityId !== null) {
+        const campaign = await this.deps.campaigns.findById(
+          scope,
+          this.campaignId(denial.entityId),
+        );
+        if (campaign !== null) {
+          await assertAudiencePurchaseAccess(this.deps.guard, scope, actor, campaign.audience);
+        }
+      }
     } catch (error) {
       await recordMutationDenial(
         this.mutationDeps(),

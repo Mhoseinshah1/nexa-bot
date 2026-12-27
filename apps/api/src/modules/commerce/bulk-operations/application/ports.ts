@@ -129,11 +129,17 @@ export interface BulkOperationRepository {
     scope: TenantContext,
     limit: number,
     cursor: { readonly createdAt: Date; readonly id: string } | null,
+    hidePurchaseAudiences?: boolean,
   ): Promise<readonly BulkOperationRecord[]>;
-  counts(scope: TenantContext, ids: readonly string[]): Promise<ReadonlyMap<string, BulkCounts>>;
+  counts(
+    scope: TenantContext,
+    ids: readonly string[],
+    hidePurchaseAudiences?: boolean,
+  ): Promise<ReadonlyMap<string, BulkCounts>>;
   creditedTotals(
     scope: TenantContext,
     ids: readonly string[],
+    hidePurchaseAudiences?: boolean,
   ): Promise<ReadonlyMap<string, bigint>>;
   items(
     scope: TenantContext,

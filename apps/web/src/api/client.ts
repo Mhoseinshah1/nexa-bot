@@ -1690,7 +1690,7 @@ export function fetchProviders(): Promise<ProviderListResponse> {
  */
 export function fetchCustomers(
   query: {
-    purchaseFilter?: import('@nexa/contracts').CustomerPurchaseFilter;
+    purchaseFilter?: CustomerPurchaseFilter;
     limit?: number;
     sort?: CustomerSort;
     cursor?: string;
@@ -7502,6 +7502,7 @@ import {
   CUSTOMER_PURCHASE_ROUTES,
   customerPurchasesPageSchema,
   customerPurchasesReportSchema,
+  type CustomerPurchaseFilter,
   type CustomerPurchasesQuery,
 } from '@nexa/contracts';
 
@@ -7532,7 +7533,6 @@ import {
   DIGITAL_SUPPLIER_ROUTES,
   digitalSupplierCatalogSchema,
   digitalSupplierOptionsSchema,
-  expenseRecordedSchema,
   digitalSupplierPurchasePageSchema,
   type DigitalSupplierCommand,
 } from '@nexa/contracts';

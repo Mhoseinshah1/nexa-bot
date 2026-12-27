@@ -5,6 +5,7 @@ import {
   type CustomerPurchaseFilter,
 } from '@nexa/contracts';
 import { t } from '../i18n/web.fa';
+import { latinDigits } from './jalali';
 import { Button, Input, Select } from './kit';
 
 export function PurchaseFilterForm({
@@ -67,7 +68,7 @@ export function PurchaseFilterForm({
           disabled={disabled}
           inputMode="numeric"
           value={minCount}
-          onChange={(e) => setMinCount(e.target.value)}
+          onChange={(e) => setMinCount(latinDigits(e.target.value))}
         />
       </label>
       <label>
@@ -76,7 +77,7 @@ export function PurchaseFilterForm({
           disabled={disabled}
           inputMode="numeric"
           value={maxCount}
-          onChange={(e) => setMaxCount(e.target.value)}
+          onChange={(e) => setMaxCount(latinDigits(e.target.value))}
         />
       </label>
       <label>
@@ -96,7 +97,7 @@ export function PurchaseFilterForm({
           disabled={disabled}
           inputMode="numeric"
           value={minMinor}
-          onChange={(e) => setMinMinor(e.target.value)}
+          onChange={(e) => setMinMinor(latinDigits(e.target.value))}
         />
       </label>
       <label>
@@ -105,11 +106,11 @@ export function PurchaseFilterForm({
           disabled={disabled}
           inputMode="numeric"
           value={maxMinor}
-          onChange={(e) => setMaxMinor(e.target.value)}
+          onChange={(e) => setMaxMinor(latinDigits(e.target.value))}
         />
       </label>
       {invalid && <p role="alert">{t('web.users_purchase_invalid')}</p>}
-      <Button disabled={disabled} size="sm" onClick={apply}>
+      <Button type="button" disabled={disabled} size="sm" onClick={apply}>
         {t('web.users_purchase_apply')}
       </Button>
     </div>

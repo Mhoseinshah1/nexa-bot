@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import {
   AUDIENCE_ERROR_CODES,
   AUDIENCE_SAMPLE_SIZE,
+  CUSTOMER_PURCHASE_PERMISSIONS,
   FROZEN_AUDIENCE_RELEASE_AFTER_DAYS,
   canonicalAudienceDefinition,
   errors,
@@ -34,6 +35,29 @@ import type {
  * own keys and call `evaluate`, which checks nothing because its caller already did.
  */
 export const AUDIENCE_PREVIEW_PERMISSION: PermissionKey = 'users.view';
+
+const PURCHASE_FILTER_PERMISSIONS = [
+  AUDIENCE_PREVIEW_PERMISSION,
+  CUSTOMER_PURCHASE_PERMISSIONS.VPN,
+  CUSTOMER_PURCHASE_PERMISSIONS.DIGITAL,
+] as const;
+
+export function mayUseAudiencePurchaseFilter(held: ReadonlySet<PermissionKey>): boolean {
+  return PURCHASE_FILTER_PERMISSIONS.every((permission) => held.has(permission));
+}
+
+export async function assertAudiencePurchaseAccess(
+  guard: Pick<PermissionGuard, 'check'>,
+  scope: TenantContext,
+  actor: ActorContext,
+  definition: AudienceDefinition,
+  tx?: TransactionScope,
+): Promise<void> {
+  if (definition.purchaseFilter == null) return;
+  for (const permission of PURCHASE_FILTER_PERMISSIONS) {
+    await guard.check(scope, actor, permission, tx);
+  }
+}
 
 /**
  * The builder's options are the names a definition is written in — reseller tiers, products
@@ -125,7 +149,9 @@ export class AudienceService {
     options: AudienceEvaluationOptions = {},
   ): Promise<AudiencePreview> {
     await this.deps.guard.check(scope, actor, AUDIENCE_PREVIEW_PERMISSION);
-    const result = await this.evaluate(scope, input, undefined, undefined, options);
+    const definition = freezeAudience(input).definition;
+    await assertAudiencePurchaseAccess(this.deps.guard, scope, actor, definition);
+    const result = await this.evaluate(scope, definition, undefined, undefined, options);
     const sample = await this.deps.reader.sample(
       scope,
       result.audience.definition,
@@ -298,7 +324,9 @@ export class AudienceService {
   async options(
     scope: TenantContext,
     actor: ActorContext,
-  ): Promise<AudienceOptions & { readonly currency: CurrencyCode }> {
+  ): Promise<
+    AudienceOptions & { readonly currency: CurrencyCode; readonly mayUsePurchaseFilters?: true }
+  > {
     const held = await this.deps.guard.permissionsOf(scope, actor);
     if (!AUDIENCE_OPTIONS_PERMISSIONS.some((permission) => held.has(permission))) {
       // The guard's own denial: the same 403 and the same operational event as any refusal.
@@ -308,7 +336,11 @@ export class AudienceService {
       this.deps.reader.options(scope),
       this.deps.sellingCurrency(scope),
     ]);
-    return { ...options, currency };
+    return {
+      ...options,
+      currency,
+      ...(mayUseAudiencePurchaseFilter(held) ? { mayUsePurchaseFilters: true } : {}),
+    };
   }
 }
 

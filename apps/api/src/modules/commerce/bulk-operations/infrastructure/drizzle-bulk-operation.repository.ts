@@ -237,6 +237,7 @@ export class DrizzleBulkOperationRepository implements BulkOperationRepository {
     scope: TenantContext,
     limit: number,
     cursor: { readonly createdAt: Date; readonly id: string } | null,
+    hidePurchaseAudiences = false,
   ) {
     const tenantId = requireTenantId(scope);
     const after =
@@ -245,14 +246,15 @@ export class DrizzleBulkOperationRepository implements BulkOperationRepository {
         : sql`(o.created_at, o.id) < (${cursor.createdAt.toISOString()}::timestamptz, ${cursor.id}::uuid)`;
     const rows = await this.rows<OperationRow>(
       this.select(
-        sql`o.tenant_id = ${tenantId}::uuid AND ${after}`,
+        sql`o.tenant_id = ${tenantId}::uuid AND ${after}
+          ${hidePurchaseAudiences ? sql`AND NOT (o.audience_definition ? 'purchaseFilter')` : sql``}`,
         sql`ORDER BY o.created_at DESC, o.id DESC LIMIT ${limit}`,
       ),
     );
     return rows.map(toRecord);
   }
 
-  async counts(scope: TenantContext, ids: readonly string[]) {
+  async counts(scope: TenantContext, ids: readonly string[], hidePurchaseAudiences = false) {
     const tenantId = requireTenantId(scope);
     const result = new Map<string, BulkCounts>();
     if (ids.length === 0) return result;
@@ -275,6 +277,7 @@ export class DrizzleBulkOperationRepository implements BulkOperationRepository {
             ${NOTICE_JOIN}
            WHERE i.tenant_id = ${tenantId}::uuid
              AND i.bulk_operation_id = ANY(${sql.param([...ids])}::uuid[])
+             ${hidePurchaseAudiences ? this.withoutPurchaseFilter() : sql``}
            GROUP BY i.bulk_operation_id, i.state`,
     );
     for (const row of rows) {
@@ -293,7 +296,17 @@ export class DrizzleBulkOperationRepository implements BulkOperationRepository {
     return result;
   }
 
-  async creditedTotals(scope: TenantContext, ids: readonly string[]) {
+  private withoutPurchaseFilter() {
+    return sql`AND EXISTS (SELECT 1 FROM bulk_operations o
+      WHERE o.tenant_id = i.tenant_id AND o.id = i.bulk_operation_id
+        AND NOT (o.audience_definition ? 'purchaseFilter'))`;
+  }
+
+  async creditedTotals(
+    scope: TenantContext,
+    ids: readonly string[],
+    hidePurchaseAudiences = false,
+  ) {
     const tenantId = requireTenantId(scope);
     const result = new Map<string, bigint>();
     if (ids.length === 0) return result;
@@ -303,6 +316,7 @@ export class DrizzleBulkOperationRepository implements BulkOperationRepository {
             JOIN wallet_entries w ON w.tenant_id = i.tenant_id AND w.id = i.wallet_entry_id
            WHERE i.tenant_id = ${tenantId}::uuid
              AND i.bulk_operation_id = ANY(${sql.param([...ids])}::uuid[])
+             ${hidePurchaseAudiences ? this.withoutPurchaseFilter() : sql``}
            GROUP BY i.bulk_operation_id`,
     );
     for (const id of ids) result.set(id, 0n);

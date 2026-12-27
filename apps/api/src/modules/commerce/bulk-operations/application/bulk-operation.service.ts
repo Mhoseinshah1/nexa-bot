@@ -42,7 +42,9 @@ import type { ScopeActivityReader } from '../../../platform/system/application/r
 import type { OutboxWriter } from '../../../platform/eventing/infrastructure/outbox-writer.js';
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 import {
+  assertAudiencePurchaseAccess,
   freezeAudience,
+  mayUseAudiencePurchaseFilter,
   type AudienceService,
   type FrozenAudience,
 } from '../../audience/application/audience.service.js';
@@ -164,7 +166,7 @@ export class BulkOperationService {
 
   async get(scope: TenantContext, actor: ActorContext, id: string): Promise<BulkOperationRecord> {
     await this.deps.guard.check(scope, actor, BULK_VIEW);
-    return this.require(scope, id);
+    return this.requireVisibleAudience(scope, actor, id);
   }
 
   async list(
@@ -176,7 +178,10 @@ export class BulkOperationService {
     },
   ): Promise<readonly BulkOperationRecord[]> {
     await this.deps.guard.check(scope, actor, BULK_VIEW);
-    return this.deps.repository.list(scope, input.limit, input.cursor);
+    const mayUsePurchases = mayUseAudiencePurchaseFilter(
+      await this.deps.guard.permissionsOf(scope, actor),
+    );
+    return this.deps.repository.list(scope, input.limit, input.cursor, !mayUsePurchases);
   }
 
   /** Per-state item counts and, for a wallet credit, what the ledger actually holds. */
@@ -189,9 +194,12 @@ export class BulkOperationService {
     readonly credited: ReadonlyMap<string, bigint>;
   }> {
     await this.deps.guard.check(scope, actor, BULK_VIEW);
+    const hidePurchases = !mayUseAudiencePurchaseFilter(
+      await this.deps.guard.permissionsOf(scope, actor),
+    );
     const [counts, credited] = await Promise.all([
-      this.deps.repository.counts(scope, ids),
-      this.deps.repository.creditedTotals(scope, ids),
+      this.deps.repository.counts(scope, ids, hidePurchases),
+      this.deps.repository.creditedTotals(scope, ids, hidePurchases),
     ]);
     return { counts, credited };
   }
@@ -207,7 +215,7 @@ export class BulkOperationService {
     },
   ): Promise<readonly BulkItemPageRow[]> {
     await this.deps.guard.check(scope, actor, BULK_VIEW);
-    await this.require(scope, id);
+    await this.requireVisibleAudience(scope, actor, id);
     return this.deps.repository.items(scope, id, input);
   }
 
@@ -224,6 +232,7 @@ export class BulkOperationService {
     if (companion !== null) await this.deps.guard.check(scope, actor, companion);
     const grant = await this.checkedGrant(scope, input.grant);
     const audience = freezeAudience(input.definition);
+    await assertAudiencePurchaseAccess(this.deps.guard, scope, actor, audience.definition);
     const asOf = this.deps.clock.now();
     const evaluation = {
       tenantId: scope.tenantId as string,
@@ -297,6 +306,7 @@ export class BulkOperationService {
     }
     const grant = await this.checkedGrant(scope, input.grant);
     const audience = freezeAudience(input.definition);
+    await assertAudiencePurchaseAccess(this.deps.guard, scope, actor, audience.definition);
     const note = input.note.trim();
     if (note.length === 0) {
       throw errors.validation(COMMERCE_ERROR_CODES.COMMERCE_REQUEST_INVALID, 'Give a reason.');
@@ -367,6 +377,7 @@ export class BulkOperationService {
       permission,
       denial,
       async (tx) => {
+        await assertAudiencePurchaseAccess(this.deps.guard, scope, actor, audience.definition, tx);
         if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) {
           throw errors.conflict(
             COMMERCE_ERROR_CODES.COMMERCE_REQUEST_INVALID,
@@ -592,6 +603,13 @@ export class BulkOperationService {
     tx: TransactionScope,
   ): Promise<FrozenAudienceRecord> {
     await this.deps.guard.check(scope, actor, permissionFor(input.grant.kind), tx);
+    await assertAudiencePurchaseAccess(
+      this.deps.guard,
+      scope,
+      actor,
+      freezeAudience(input.definition).definition,
+      tx,
+    );
     const grant = await this.checkedGrant(scope, input.grant);
     if (grant.kind !== 'SERVICE_TRAFFIC' && grant.kind !== 'SERVICE_TIME') {
       throw errors.validation(
@@ -856,7 +874,7 @@ export class BulkOperationService {
     // The view key BEFORE the row is read (Codex review of #157): otherwise "not found"
     // and "denied" would tell a caller with no access which ids exist.
     await this.deps.guard.check(scope, actor, BULK_VIEW);
-    const existing = await this.require(scope, id);
+    const existing = await this.requireVisibleAudience(scope, actor, id);
     await this.deps.guard.check(scope, actor, permissionFor(existing.kind));
     const companion = companionPermissionFor(existing.kind);
     if (companion !== null) await this.deps.guard.check(scope, actor, companion);
@@ -1066,10 +1084,27 @@ export class BulkOperationService {
   ): Promise<void> {
     try {
       await this.deps.guard.check(scope, actor, permission);
+      if (denial.entityId !== null) {
+        const record = await this.deps.repository.find(scope, denial.entityId);
+        if (record !== null) {
+          await assertAudiencePurchaseAccess(
+            this.deps.guard,
+            scope,
+            actor,
+            record.audienceDefinition,
+          );
+        }
+      }
     } catch (error) {
       await recordMutationDenial(this.mutationDeps(), scope, actor, permission, denial, error);
       throw error;
     }
+  }
+
+  private async requireVisibleAudience(scope: TenantContext, actor: ActorContext, id: string) {
+    const operation = await this.require(scope, id);
+    await assertAudiencePurchaseAccess(this.deps.guard, scope, actor, operation.audienceDefinition);
+    return operation;
   }
 
   private mutationDeps() {

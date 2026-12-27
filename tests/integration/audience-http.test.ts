@@ -5,9 +5,11 @@ import {
   AUDIENCE_ERROR_CODES,
   AUDIENCE_ROUTES,
   AUTH_ROUTES,
+  BROADCAST_ROUTES,
   SESSION_COOKIE_NAME,
   audienceOptionsResponseSchema,
   audiencePreviewResponseSchema,
+  broadcastResponseSchema,
   errorResponseSchema,
 } from '@nexa/contracts';
 import type { ApiApp } from '../../apps/api/src/bootstrap';
@@ -168,6 +170,83 @@ describe('audience HTTP surface', () => {
       url: `${API_PREFIX}${AUDIENCE_ROUTES.options}`,
       headers: { cookie, origin: ORIGIN },
     });
+
+  it('only exposes purchase criteria to operators who can read both order domains', async () => {
+    const definition = {
+      version: 1,
+      purchaseFilter: {
+        from: null,
+        before: null,
+        minCount: 1,
+        maxCount: null,
+        currency: null,
+        minMinor: null,
+        maxMinor: null,
+      },
+    };
+    for (const [index, orderPermission] of ['orders.view', 'digital.orders.view'].entries()) {
+      const cookie = await customCookie(`one-domain-${index}`, ['users.view', orderPermission]);
+      expect(
+        audienceOptionsResponseSchema.parse((await options(cookie)).json()).mayUsePurchaseFilters,
+      ).toBeUndefined();
+      expect((await post(AUDIENCE_ROUTES.preview, cookie, { definition })).statusCode).toBe(403);
+      expect(
+        (await post(AUDIENCE_ROUTES.preview, cookie, { definition: { version: 1 } })).statusCode,
+      ).toBe(201);
+    }
+    const cookie = await customCookie('both-order-domains', [
+      'users.view',
+      'orders.view',
+      'digital.orders.view',
+    ]);
+    expect(
+      audienceOptionsResponseSchema.parse((await options(cookie)).json()).mayUsePurchaseFilters,
+    ).toBe(true);
+    expect((await post(AUDIENCE_ROUTES.preview, cookie, { definition })).statusCode).toBe(201);
+  });
+
+  it('guards authoring and inspecting a broadcast that targets purchase figures', async () => {
+    const cookie = await customCookie('broadcast-one-domain', [
+      'users.view',
+      'orders.view',
+      'broadcasts.view',
+      'broadcasts.send',
+    ]);
+    const draft = {
+      idempotencyKey: 'audience-purchase-broadcast',
+      title: 'Synthetic targeting',
+      contentKind: 'TEXT',
+      body: 'آزمایش',
+      buttons: [],
+      audience: {
+        version: 1,
+        purchaseFilter: {
+          from: null,
+          before: null,
+          minCount: 1,
+          maxCount: null,
+          currency: null,
+          minMinor: null,
+          maxMinor: null,
+        },
+      },
+    };
+    expect((await post(BROADCAST_ROUTES.create, cookie, draft)).statusCode).toBe(403);
+    const created = await post(BROADCAST_ROUTES.create, ownerCookie, draft);
+    expect(created.statusCode).toBe(201);
+    const { id } = broadcastResponseSchema.parse(created.json()).broadcast;
+    const headers = { origin: ORIGIN, cookie };
+    expect(
+      (await inject({ method: 'GET', url: `${API_PREFIX}/broadcasts/${id}`, headers })).statusCode,
+    ).toBe(403);
+    const list = await inject({
+      method: 'GET',
+      url: `${API_PREFIX}${BROADCAST_ROUTES.list}`,
+      headers,
+    });
+    expect(list.statusCode).toBe(200);
+    expect(list.body).not.toContain(id);
+  });
 
   // Codex R1 on PR #117: the options are the vocabulary of every consumer's form, so a role
   // that may run the action reads them without being handed the customer list.

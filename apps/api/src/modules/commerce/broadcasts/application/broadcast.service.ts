@@ -58,7 +58,9 @@ import {
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 import { recipientFactsOptions } from './broadcast-dispatcher.js';
 import {
+  assertAudiencePurchaseAccess,
   freezeAudience,
+  mayUseAudiencePurchaseFilter,
   toPreview,
   type AudienceService,
 } from '../../audience/application/audience.service.js';
@@ -223,7 +225,7 @@ export class BroadcastService {
 
   async get(scope: TenantContext, actor: ActorContext, id: string): Promise<BroadcastRecord> {
     await this.deps.guard.check(scope, actor, BROADCAST_VIEW);
-    return this.require(scope, id);
+    return this.requireVisibleAudience(scope, actor, id);
   }
 
   async draftEmojiUsage(
@@ -282,7 +284,10 @@ export class BroadcastService {
     },
   ): Promise<readonly BroadcastRecord[]> {
     await this.deps.guard.check(scope, actor, BROADCAST_VIEW);
-    return this.deps.repository.list(scope, input.limit, input.cursor);
+    const mayUsePurchases = mayUseAudiencePurchaseFilter(
+      await this.deps.guard.permissionsOf(scope, actor),
+    );
+    return this.deps.repository.list(scope, input.limit, input.cursor, !mayUsePurchases);
   }
 
   /**
@@ -297,7 +302,10 @@ export class BroadcastService {
   /** Per-state recipient counts for the given broadcasts, for a list or a detail view. */
   async counts(scope: TenantContext, actor: ActorContext, ids: readonly string[]) {
     await this.deps.guard.check(scope, actor, BROADCAST_VIEW);
-    return this.deps.repository.counts(scope, ids);
+    const mayUsePurchases = mayUseAudiencePurchaseFilter(
+      await this.deps.guard.permissionsOf(scope, actor),
+    );
+    return this.deps.repository.counts(scope, ids, !mayUsePurchases);
   }
 
   async recipients(
@@ -311,7 +319,7 @@ export class BroadcastService {
     },
   ): Promise<readonly RecipientPageRow[]> {
     await this.deps.guard.check(scope, actor, BROADCAST_VIEW);
-    await this.require(scope, id);
+    await this.requireVisibleAudience(scope, actor, id);
     return this.deps.repository.recipients(scope, id, input);
   }
 
@@ -321,7 +329,7 @@ export class BroadcastService {
    */
   async failureReasons(scope: TenantContext, actor: ActorContext, id: string) {
     await this.deps.guard.check(scope, actor, BROADCAST_VIEW);
-    await this.require(scope, id);
+    await this.requireVisibleAudience(scope, actor, id);
     return this.deps.repository.failureReasons(scope, id);
   }
 
@@ -335,7 +343,7 @@ export class BroadcastService {
     id: string,
   ): Promise<readonly BotDeliveryRow[]> {
     await this.deps.guard.check(scope, actor, BROADCAST_VIEW);
-    await this.require(scope, id);
+    await this.requireVisibleAudience(scope, actor, id);
     return this.deps.repository.botDelivery(scope, id, this.deps.clock.now());
   }
 
@@ -354,7 +362,7 @@ export class BroadcastService {
     id: string,
   ): Promise<{ readonly entries: readonly BroadcastHistoryRecord[]; readonly truncated: boolean }> {
     await this.deps.guard.check(scope, actor, BROADCAST_VIEW);
-    await this.require(scope, id);
+    await this.requireVisibleAudience(scope, actor, id);
     if (this.deps.auditHistory === undefined) return { entries: [], truncated: false };
     const audited = await this.deps.guard.has(scope, actor, AUDIT_VIEW_PERMISSION);
     /*
@@ -424,6 +432,7 @@ export class BroadcastService {
     const content = this.checkedContent(input);
     const denial = { action: 'broadcast.create', entityType: 'Broadcast', entityId: null };
     await this.authorize(scope, actor, denial);
+    await assertAudiencePurchaseAccess(this.deps.guard, scope, actor, content.audience.definition);
     const frozenAudienceId = input.frozenAudienceId ?? null;
     const requestHash = hashRequest({
       title: content.title,
@@ -453,6 +462,13 @@ export class BroadcastService {
       BROADCAST_SEND,
       denial,
       async (tx) => {
+        await assertAudiencePurchaseAccess(
+          this.deps.guard,
+          scope,
+          actor,
+          content.audience.definition,
+          tx,
+        );
         await this.assertScopeActive(scope, tx);
         // A frozen audience is checked at creation and again at the launch: the draft is
         // bound to it, and the record it names must be this tenant's, of customers, held.
@@ -523,6 +539,7 @@ export class BroadcastService {
     const content = this.checkedContent(input);
     const denial = { action: 'broadcast.update', entityType: 'Broadcast', entityId: id };
     await this.authorize(scope, actor, denial);
+    await assertAudiencePurchaseAccess(this.deps.guard, scope, actor, content.audience.definition);
     const now = this.deps.clock.now();
     await runAuthorizedMutation(
       this.mutationDeps(),
@@ -531,6 +548,13 @@ export class BroadcastService {
       BROADCAST_SEND,
       denial,
       async (tx) => {
+        await assertAudiencePurchaseAccess(
+          this.deps.guard,
+          scope,
+          actor,
+          content.audience.definition,
+          tx,
+        );
         await this.assertScopeActive(scope, tx);
         const current = await this.deps.repository.lock(scope, id, tx);
         if (current === null) throw this.notFound();
@@ -717,7 +741,7 @@ export class BroadcastService {
    */
   async preview(scope: TenantContext, actor: ActorContext, id: string): Promise<AudiencePreview> {
     await this.deps.guard.check(scope, actor, BROADCAST_SEND);
-    const record = await this.require(scope, id);
+    const record = await this.requireVisibleAudience(scope, actor, id);
     this.assertPreparationCleared(record);
     if (record.frozenAudienceId !== null) {
       // A frozen draft's preview IS its frozen header: the launch copies those members.
@@ -951,6 +975,7 @@ export class BroadcastService {
     // Capture destinations in one scoped MVCC read before taking the authorization fence.
     // The write re-checks authority, draft version, and the exact confirmed fingerprint.
     const draft = await this.require(scope, id);
+    await assertAudiencePurchaseAccess(this.deps.guard, scope, actor, draft.audienceDefinition);
     this.assertPreparationCleared(draft);
     const frozen = await this.deps.uow.run(scope, (tx) =>
       this.deps.repository.captureAudience(
@@ -975,6 +1000,13 @@ export class BroadcastService {
         await this.assertScopeActive(scope, tx);
         const current = await this.deps.repository.lock(scope, id, tx);
         if (current === null) throw this.notFound();
+        await assertAudiencePurchaseAccess(
+          this.deps.guard,
+          scope,
+          actor,
+          current.audienceDefinition,
+          tx,
+        );
         const already = await this.deps.idempotency.find<{ broadcastId: string }>(
           scope,
           NAMESPACE,
@@ -1507,10 +1539,27 @@ export class BroadcastService {
   ): Promise<void> {
     try {
       await this.deps.guard.check(scope, actor, BROADCAST_SEND);
+      if (denial.entityId !== null) {
+        const record = await this.deps.repository.find(scope, denial.entityId);
+        if (record !== null) {
+          await assertAudiencePurchaseAccess(
+            this.deps.guard,
+            scope,
+            actor,
+            record.audienceDefinition,
+          );
+        }
+      }
     } catch (error) {
       await recordMutationDenial(this.mutationDeps(), scope, actor, BROADCAST_SEND, denial, error);
       throw error;
     }
+  }
+
+  private async requireVisibleAudience(scope: TenantContext, actor: ActorContext, id: string) {
+    const record = await this.require(scope, id);
+    await assertAudiencePurchaseAccess(this.deps.guard, scope, actor, record.audienceDefinition);
+    return record;
   }
 
   private async assertScopeActive(scope: TenantContext, tx: TransactionScope): Promise<void> {

@@ -87,17 +87,25 @@ describe('the shared audience', () => {
       state: 'REFUNDED',
       settledAt: new Date('2026-01-03T00:00:00.000Z'),
     });
+    const { sql } = await import('drizzle-orm');
+    const id = ctx.container.ids.uuid();
+    await ctx.container.database.db.execute(sql`
+      INSERT INTO orders (id, tenant_id, customer_id, purpose, business_domain,
+        state, confirmed_at, settled_at, line_title, line_unit_price_amount, line_quantity,
+        subtotal_amount, total_amount, currency, quote)
+      VALUES (${id}, ${tenantA.tenantId}, ${buyer}, 'DIGITAL_PRODUCT', 'DIGITAL', 'PAID',
+        '2026-01-02T12:00:00Z', '2026-01-02T12:00:00Z', 'Synthetic', 25000, 1, 25000, 25000, 'IRT', '{}')`);
     const { DrizzleCustomerRepository } =
       await import('../../apps/api/src/modules/commerce/customers/infrastructure/drizzle-customer.repository');
     const repository = new DrizzleCustomerRepository(ctx.container.database.db);
     const purchaseFilter = {
       from: '2026-01-02T00:00:00.000Z',
       before: '2026-01-03T00:00:00.000Z',
-      minCount: 1,
-      maxCount: 1,
+      minCount: 2,
+      maxCount: 2,
       currency: 'IRT' as const,
-      minMinor: '250000',
-      maxMinor: '250000',
+      minMinor: '275000',
+      maxMinor: '275000',
     };
     const page = await repository.list(tenantA, { purchaseFilter }, 100, null);
     expect(page.items.map((row) => row.id)).toEqual([buyer]);
