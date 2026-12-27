@@ -11,12 +11,9 @@ import {
   or,
   sql,
 } from 'drizzle-orm';
-import { isSystemContext, money, type CurrencyCode, type TenantContext } from '@nexa/contracts';
+import { money, type CurrencyCode, type TenantContext } from '@nexa/contracts';
 import type { Database } from '../../../../infrastructure/persistence/database.js';
-import {
-  ScopeBound,
-  withSystemScopeIn,
-} from '../../../../infrastructure/persistence/database-scope.js';
+import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
 import {
   dpInventoryItems,
   dpOrderLines,
@@ -171,31 +168,6 @@ export class DrizzleDigitalWebOrders implements DigitalWebOrders {
         ),
       );
     return rows.length === 0 ? 'NONE' : rows.some(({ claimed }) => claimed) ? 'CLAIMED' : 'OPEN';
-  }
-
-  async deferStockRenewal(
-    scope: TenantContext,
-    lineId: string,
-    at: Date,
-    { tx, scope: txScope }: TransactionScope,
-  ) {
-    const tenantId = requireTenantId(scope);
-    if (!isSystemContext(txScope) && requireTenantId(txScope) !== tenantId) {
-      throw new Error('Digital checkout transaction scope mismatch.');
-    }
-    await withSystemScopeIn(tx, 'digital checkout: schedule a stock renewal retry', async () => {
-      const { rowCount } = await tx
-        .update(dpOrderLines)
-        .set({ stockRenewalRetryAt: at })
-        .where(
-          and(
-            eq(dpOrderLines.tenantId, tenantId),
-            eq(dpOrderLines.id, lineId),
-            eq(dpOrderLines.salesChannel, 'EXTERNAL_WEB'),
-          ),
-        );
-      if (rowCount !== 1) throw new Error('The locked digital order line could not be deferred.');
-    });
   }
 
   async close(

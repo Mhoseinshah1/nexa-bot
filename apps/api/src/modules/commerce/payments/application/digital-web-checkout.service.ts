@@ -87,12 +87,6 @@ export interface DigitalWebOrders {
     orderId: string,
     tx: TransactionScope,
   ): Promise<'NONE' | 'OPEN' | 'CLAIMED'>;
-  deferStockRenewal(
-    scope: TenantContext,
-    lineId: string,
-    at: Date,
-    tx: TransactionScope,
-  ): Promise<void>;
   close(
     scope: TenantContext,
     orderId: string,
@@ -325,14 +319,14 @@ export class DigitalWebCheckoutService {
             // Money may still arrive or already be under review.
             if (order.stockRenewalRetryAt !== null && order.stockRenewalRetryAt > now) return false;
             const until = new Date(now.getTime() + REVIEW_HOLD_MS);
-            if (!(await this.renewStock(scope, order, now, until, tx))) {
-              await this.deps.orders.deferStockRenewal(
-                scope,
-                order.lineId,
-                new Date(now.getTime() + HOLD_RETRY_MS),
-                tx,
-              );
-            }
+            await this.renewStock(
+              scope,
+              order,
+              now,
+              until,
+              tx,
+              new Date(now.getTime() + HOLD_RETRY_MS),
+            );
             return false;
           }
           if (order.expiresAt > now) return false;
@@ -351,6 +345,7 @@ export class DigitalWebCheckoutService {
     now: Date,
     until: Date,
     tx: TransactionScope,
+    retryAtOnFailure?: Date,
   ): Promise<boolean> {
     const plan = digitalCheckoutPlan(order.plan);
     if (plan !== null && !planUsesStock(plan)) return Promise.resolve(true);
@@ -361,6 +356,7 @@ export class DigitalWebCheckoutService {
         now,
         until,
         sellableThrough: new Date(until.getTime() + SELLABLE_MARGIN_MS),
+        ...(retryAtOnFailure === undefined ? {} : { retryAtOnFailure }),
       },
       tx,
     );
