@@ -90,6 +90,7 @@ export const digitalShopVariantSchema = z.strictObject({
   instant: z.boolean(),
   terms: z.string(),
   termsTextHash: z.string(),
+  resellerOffer: z.literal(true).optional(),
   warrantyDays: z.number().int().nullable(),
   form: z
     .strictObject({
