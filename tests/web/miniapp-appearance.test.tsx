@@ -28,17 +28,21 @@ const appearance = miniAppAppearanceSchema.parse({
   images: { banner: null, vpn: null, digital: null },
 });
 
-function routes(next = appearance) {
+function routes(
+  next = appearance,
+  saveReply = { ...next, changed: true },
+  bots: (typeof bot)[] = [bot],
+) {
   return [
     {
       url: '/bots',
       body: {
-        bots: [bot],
+        bots,
         installation: { webhookRouteEnabled: true, webhookSecretConfigured: true },
       },
     },
     { url: `/miniapp-appearance/${BOT}`, method: 'GET', body: next },
-    { url: `/miniapp-appearance/${BOT}`, method: 'POST', body: next },
+    { url: `/miniapp-appearance/${BOT}`, method: 'POST', body: saveReply },
   ] as const;
 }
 
@@ -47,6 +51,7 @@ describe('Mini App appearance', () => {
     stubApi(routes());
     renderPage(<MiniAppAppearancePage denied={false} mayEdit />);
 
+    await screen.findByLabelText('عنوان بنر');
     const shopFields = await screen.findAllByLabelText('عنوان بخش');
     fireEvent.change(shopFields[0]!, { target: { value: 'اتصال امن' } });
     fireEvent.change(shopFields[1]!, { target: { value: 'کد دیجیتال' } });
@@ -105,6 +110,72 @@ describe('Mini App appearance', () => {
     expect(screen.getByRole('button', { name: 'ذخیره' })).toBeDisabled();
   });
 
+  it('asks before switching bots when a local appearance draft would be discarded', async () => {
+    const secondBot = { ...bot, id: '01900000-0000-7000-8000-0000000000a2', username: 'other_bot' };
+    const secondAppearance = miniAppAppearanceSchema.parse({
+      ...appearance,
+      design: {
+        ...DEFAULT_MINIAPP_DESIGN,
+        banner: { title: 'دوم', text: '', action: { kind: 'NONE' } },
+      },
+    });
+    stubApi([
+      ...routes(appearance, { ...appearance, changed: true }, [bot, secondBot]).filter(
+        (route) => route.url !== `/miniapp-appearance/${BOT}`,
+      ),
+      { url: `/miniapp-appearance/${BOT}`, method: 'GET', body: appearance },
+      {
+        url: `/miniapp-appearance/${secondBot.id}`,
+        method: 'GET',
+        body: secondAppearance,
+      },
+    ]);
+    renderPage(<MiniAppAppearancePage denied={false} mayEdit />);
+
+    fireEvent.change(await screen.findByLabelText('عنوان بنر'), {
+      target: { value: 'پیشنهاد من' },
+    });
+    fireEvent.change(screen.getByLabelText('ربات'), { target: { value: secondBot.id } });
+    expect(await screen.findByRole('alertdialog')).toBeInTheDocument();
+    expect(screen.getByLabelText('عنوان بنر')).toHaveValue('پیشنهاد من');
+    fireEvent.click(screen.getByRole('button', { name: 'ماندن و ادامهٔ ویرایش' }));
+    expect(screen.getByLabelText('عنوان بنر')).toHaveValue('پیشنهاد من');
+
+    fireEvent.change(screen.getByLabelText('ربات'), { target: { value: secondBot.id } });
+    fireEvent.click(await screen.findByRole('button', { name: 'دورانداختن تغییرات' }));
+    await waitFor(() => expect(screen.getByLabelText('عنوان بنر')).toHaveValue('دوم'));
+  });
+
+  it('shows an explicit remove action for a saved image and submits its removal', async () => {
+    const withBanner = miniAppAppearanceSchema.parse({
+      ...appearance,
+      images: {
+        ...appearance.images,
+        banner: { mimeType: 'image/png', byteLength: 4, sha256: 'a'.repeat(64) },
+      },
+    });
+    const api = stubApi(routes(withBanner));
+    renderPage(<MiniAppAppearancePage denied={false} mayEdit />);
+    fireEvent.click(await screen.findByRole('button', { name: 'حذف تصویر' }));
+    expect(await screen.findByText('این تصویر پس از ذخیره حذف می‌شود.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
+
+    await waitFor(() => expect(api.calls.some((call) => call.method === 'POST')).toBe(true));
+    const write = api.calls.find((call) => call.method === 'POST');
+    expect(write?.body).toMatchObject({ images: { banner: null } });
+  });
+
+  it('shows the localized no-change status when the server reports changed false', async () => {
+    stubApi(routes(appearance, { ...appearance, changed: false }));
+    renderPage(<MiniAppAppearancePage denied={false} mayEdit />);
+    fireEvent.change(await screen.findByLabelText('عنوان بنر'), {
+      target: { value: 'همان مقدار' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
+
+    expect(await screen.findByText('ثبت شد، اما مقداری تغییر نکرد.')).toBeInTheDocument();
+  });
+
   it('keeps the typed draft on a version conflict until the operator explicitly reloads', async () => {
     stubApi([
       ...routes().filter((route) => route.method !== 'POST'),
@@ -130,6 +201,9 @@ describe('Mini App appearance', () => {
     expect(await screen.findByText(/نسخهٔ تازه را بارگیری کنید/u)).toBeInTheDocument();
     expect(screen.getByLabelText('عنوان بنر')).toHaveValue('پیشنهاد من');
     fireEvent.click(screen.getByRole('button', { name: 'بارگیری نسخهٔ تازه' }));
+    expect(await screen.findByRole('alertdialog')).toBeInTheDocument();
+    expect(screen.getByLabelText('عنوان بنر')).toHaveValue('پیشنهاد من');
+    fireEvent.click(screen.getByRole('button', { name: 'دورانداختن تغییرات' }));
     await waitFor(() => expect(screen.getByLabelText('عنوان بنر')).toHaveValue(''));
   });
 });

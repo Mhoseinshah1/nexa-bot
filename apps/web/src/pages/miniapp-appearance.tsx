@@ -33,6 +33,7 @@ import {
   PageHead,
   StateSwitch,
   useToast,
+  useDiscardGuard,
   useUnsavedChanges,
 } from '../ui/kit';
 import { FilePicker } from '../ui/file-picker';
@@ -160,6 +161,7 @@ export function MiniAppAppearancePage({ denied, mayEdit }: { denied: boolean; ma
   const persisted = baseline ?? stored;
   const dirty =
     baseline !== null && (!same(design, baseline.design) || Object.keys(draftImages).length > 0);
+  const discard = useDiscardGuard(mayEdit && dirty);
   const invalidImage = Object.values(draftImages).some(
     (file) =>
       file instanceof File &&
@@ -193,13 +195,17 @@ export function MiniAppAppearancePage({ denied, mayEdit }: { denied: boolean; ma
       return saveMiniAppAppearance(botId, body as Parameters<typeof saveMiniAppAppearance>[1]);
     },
     onSuccess: (next) => {
+      const { changed = true, ...saved } = next as MiniAppAppearance & { changed?: boolean };
       submission.settle();
-      setDesign(copy(next.design));
-      setBaseline(next);
+      setDesign(copy(saved.design));
+      setBaseline(saved);
       setDraftImages({});
       setInitializedFor(botId);
-      client.setQueryData(['miniapp-appearance', botId], next);
-      toast({ tone: 'ok', message: t('web.miniapp_appearance_saved') });
+      client.setQueryData(['miniapp-appearance', botId], saved);
+      toast({
+        tone: changed ? 'ok' : 'info',
+        message: t(changed ? 'web.miniapp_appearance_saved' : 'web.unchanged'),
+      });
     },
     onError: (error) => {
       submission.settleOn(error);
@@ -238,11 +244,14 @@ export function MiniAppAppearancePage({ denied, mayEdit }: { denied: boolean; ma
               value={botId}
               disabled={save.isPending}
               onChange={(event) => {
-                setSelectedBot(event.target.value);
-                setInitializedFor('');
-                setBaseline(null);
-                setDraftImages({});
-                save.reset();
+                const nextBot = event.target.value;
+                discard.confirmDiscard(() => {
+                  setSelectedBot(nextBot);
+                  setInitializedFor('');
+                  setBaseline(null);
+                  setDraftImages({});
+                  save.reset();
+                });
               }}
             >
               {botRows.map((bot) => (
@@ -264,16 +273,20 @@ export function MiniAppAppearancePage({ denied, mayEdit }: { denied: boolean; ma
                       <button
                         type="button"
                         className="secondary"
-                        onClick={async () => {
-                          const result = await appearance.refetch();
-                          if (result.isSuccess) {
-                            setDesign(copy(result.data.design));
-                            setBaseline(result.data);
-                            setDraftImages({});
-                            setInitializedFor(botId);
-                            save.reset();
-                          }
-                        }}
+                        onClick={() =>
+                          discard.confirmDiscard(() => {
+                            void (async () => {
+                              const result = await appearance.refetch();
+                              if (result.isSuccess) {
+                                setDesign(copy(result.data.design));
+                                setBaseline(result.data);
+                                setDraftImages({});
+                                setInitializedFor(botId);
+                                save.reset();
+                              }
+                            })();
+                          })
+                        }
                       >
                         {t('web.miniapp_appearance_reload')}
                       </button>
@@ -629,6 +642,7 @@ export function MiniAppAppearancePage({ denied, mayEdit }: { denied: boolean; ma
           )}
         </StateSwitch>
       </StateSwitch>
+      {discard.dialog}
     </div>
   );
 }
@@ -667,6 +681,16 @@ function ImageControl({
         />
       ) : null}
       {draft === null && <p className="muted">{t('web.miniapp_appearance_image_removed')}</p>}
+      {draft === undefined && stored.images[slot] !== null && (
+        <button
+          type="button"
+          className="secondary"
+          disabled={disabled}
+          onClick={() => onChange(null)}
+        >
+          {t('web.client_apps_image_clear')}
+        </button>
+      )}
       <Field
         label={t('web.miniapp_appearance_choose_image')}
         htmlFor={`miniapp-appearance-${slot}`}
