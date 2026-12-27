@@ -3,7 +3,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { DigitalShopOrderDetail, DigitalShopVariant } from '@nexa/contracts';
 import { MiniAppApi, isWebShop, loginFromHash } from '../../apps/miniapp/src/api';
 import { MINIAPP_FA } from '../../apps/miniapp/src/i18n/miniapp.fa';
-import { DigitalOrder, DigitalProduct } from '../../apps/miniapp/src/screens/digital-shop';
+import {
+  DigitalOrder,
+  DigitalProduct,
+  DigitalShop,
+} from '../../apps/miniapp/src/screens/digital-shop';
 
 const state = vi.hoisted(() => ({ ctx: null as unknown }));
 vi.mock('../../apps/miniapp/src/app', () => ({ useApp: () => state.ctx }));
@@ -102,6 +106,37 @@ const detail = (over: Partial<DigitalShopOrderDetail>): DigitalShopOrderDetail =
 });
 
 describe('the digital shop’s screens', () => {
+  it('renders only the real catalog and opens the selected product', async () => {
+    serve(
+      {
+        'GET /digital-shop': {
+          channel: 'TELEGRAM_MINIAPP',
+          open: true,
+          categories: [{ id: OTHER, parentId: null, title: 'نرم‌افزار' }],
+          products: [
+            {
+              id: ID,
+              title: 'محصول واقعی',
+              categoryId: OTHER,
+              fromPrice: { kind: 'STARS', stars: '15' },
+              available: true,
+            },
+          ],
+          nextCursor: null,
+        },
+      },
+      false,
+    );
+    render(<DigitalShop />);
+    expect(await screen.findByText('محصول واقعی')).toBeTruthy();
+    expect(screen.getAllByText('نرم‌افزار').length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole('button', { name: fa('miniapp.digital_view') }));
+    expect((state.ctx as { navigate: ReturnType<typeof vi.fn> }).navigate).toHaveBeenCalledWith({
+      name: 'digital-product',
+      productId: ID,
+    });
+  });
+
   it('sends exactly the revision, terms and answers the buyer saw', async () => {
     serve({
       [`GET /digital-shop/products/${ID}`]: {

@@ -1,3 +1,5 @@
+import '../styles/digital-shop.css';
+import digitalBox from '../assets/digital-box.webp';
 import { useState, type ChangeEvent } from 'react';
 import {
   DIGITAL_SHOP_ROUTES,
@@ -106,15 +108,18 @@ export function DigitalShop() {
     setCursor(null);
   };
   return (
-    <main className="page">
-      <div className="section-head">
+    <main className="page ds-page">
+      <div className="section-head ds-heading">
         <h1 className="title">{t('miniapp.digital_title')}</h1>
         <button type="button" className="link" onClick={() => navigate({ name: 'digital-orders' })}>
           {t('miniapp.digital_orders')}
         </button>
       </div>
+      <div className="ds-banner" aria-hidden="true">
+        <img src={digitalBox} alt="" decoding="async" />
+      </div>
       <form
-        className="inline-form"
+        className="inline-form ds-search"
         role="search"
         onSubmit={(event) => {
           event.preventDefault();
@@ -126,6 +131,7 @@ export function DigitalShop() {
           <span>{t('miniapp.digital_search')}</span>
           <input
             type="search"
+            placeholder={t('miniapp.digital_search')}
             value={typed}
             maxLength={80}
             onChange={(event) => setTyped(event.target.value)}
@@ -145,9 +151,9 @@ export function DigitalShop() {
           const level = page.categories.filter(({ parentId }) => parentId === categoryId);
           const current = page.categories.find(({ id }) => id === categoryId);
           return (
-            <section className="section">
+            <section className="section ds-catalog">
               {(level.length > 0 || current !== undefined) && (
-                <div className="chips">
+                <div className="chips ds-categories">
                   {current !== undefined && (
                     <button
                       type="button"
@@ -180,26 +186,37 @@ export function DigitalShop() {
                   {t(q === '' ? 'miniapp.digital_empty' : 'miniapp.digital_none_found')}
                 </p>
               )}
-              {shown.map((product) => (
-                <Card key={product.id} className="plan">
-                  <div className="card-head">
-                    <strong className="plan-title">{product.title}</strong>
-                    <strong className="price">{priceText(product.fromPrice)}</strong>
-                  </div>
-                  <div className="plan-foot">
-                    <span className="muted">
-                      {product.available ? '' : t('miniapp.digital_sold_out')}
-                    </span>
-                    <Button
-                      primary
-                      small
-                      onClick={() => navigate({ name: 'digital-product', productId: product.id })}
-                    >
-                      {t('miniapp.digital_view')}
-                    </Button>
-                  </div>
-                </Card>
-              ))}
+              <div className="ds-products">
+                {shown.map((product) => {
+                  const category = page.categories.find(({ id }) => id === product.categoryId);
+                  return (
+                    <article key={product.id} className="ds-product">
+                      <div className="ds-product-art" aria-hidden="true">
+                        <img src={digitalBox} alt="" loading="lazy" decoding="async" />
+                      </div>
+                      <div className="ds-product-body">
+                        {category !== undefined && (
+                          <small className="muted">{category.title}</small>
+                        )}
+                        <strong className="ds-product-title">{product.title}</strong>
+                        {!product.available && (
+                          <span className="ds-availability">{t('miniapp.digital_sold_out')}</span>
+                        )}
+                        <strong className="price">{priceText(product.fromPrice)}</strong>
+                        <Button
+                          primary
+                          small
+                          onClick={() =>
+                            navigate({ name: 'digital-product', productId: product.id })
+                          }
+                        >
+                          {t('miniapp.digital_view')}
+                        </Button>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
               {page.nextCursor !== null && (
                 <Button
                   onClick={() => {
