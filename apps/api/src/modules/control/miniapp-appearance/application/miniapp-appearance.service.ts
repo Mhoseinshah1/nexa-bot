@@ -1,0 +1,271 @@
+import { createHash } from 'node:crypto';
+import {
+  COMMERCE_ERROR_CODES,
+  CONTROL_ERROR_CODES,
+  DEFAULT_MINIAPP_DESIGN,
+  MINIAPP_APPEARANCE_IMAGE_MAX_BYTES,
+  MINIAPP_IMAGE_SLOTS,
+  PLATFORM_ERROR_CODES,
+  errors,
+  miniAppAppearanceSchema,
+  type ActorContext,
+  type AuditWriter,
+  type BotInstanceId,
+  type Clock,
+  type IdempotencyStore,
+  type MiniAppAppearance,
+  type MiniAppImageSlot,
+  type OperationalEventRecorder,
+  type SaveMiniAppAppearance,
+  type TenantContext,
+  type UnitOfWork,
+} from '@nexa/contracts';
+import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
+import {
+  recordMutationDenial,
+  runAuthorizedMutation,
+} from '../../../platform/access/application/authorized-mutation.js';
+import type { PermissionGuard } from '../../../platform/access/application/permission-guard.js';
+import type { SessionRepository } from '../../../platform/identity/application/ports.js';
+import { rememberOnce } from '../../../platform/idempotency/application/remember-once.js';
+import { hashRequest } from '../../../platform/idempotency/infrastructure/drizzle-idempotency-store.js';
+import type { ScopeActivityReader } from '../../../platform/system/application/record-ping.service.js';
+import { decodeVerified } from '../../media/application/tenant-media.service.js';
+import type {
+  AppearanceImage,
+  AppearanceImageChanges,
+  MiniAppAppearanceRepository,
+} from './ports.js';
+
+interface Dependencies {
+  readonly repository: MiniAppAppearanceRepository;
+  readonly guard: PermissionGuard;
+  readonly audit: AuditWriter;
+  readonly opsLog: OperationalEventRecorder;
+  readonly sessions: SessionRepository;
+  readonly scopeActivity: ScopeActivityReader;
+  readonly uow: UnitOfWork<TransactionScope>;
+  readonly idempotency: IdempotencyStore;
+  readonly clock: Clock;
+}
+
+function unpackImages(input: SaveMiniAppAppearance['images']): AppearanceImageChanges {
+  const changes: AppearanceImageChanges = {};
+  for (const slot of MINIAPP_IMAGE_SLOTS) {
+    const upload = input[slot];
+    if (upload === undefined) continue;
+    if (upload === null) {
+      changes[slot] = null;
+      continue;
+    }
+    const bytes = decodeVerified(upload.mimeType, upload.contentBase64);
+    if (bytes.byteLength > MINIAPP_APPEARANCE_IMAGE_MAX_BYTES) {
+      throw errors.validation(
+        COMMERCE_ERROR_CODES.MEDIA_INVALID,
+        'The image exceeds the size limit.',
+        {
+          reason: 'TOO_LARGE',
+          maxBytes: MINIAPP_APPEARANCE_IMAGE_MAX_BYTES,
+        },
+      );
+    }
+    if (Buffer.from(bytes).toString('base64') !== upload.contentBase64) {
+      throw errors.validation(
+        COMMERCE_ERROR_CODES.MEDIA_INVALID,
+        'The image must be valid Base64.',
+        {
+          reason: 'INVALID_BASE64',
+        },
+      );
+    }
+    changes[slot] = {
+      bytes,
+      mimeType: upload.mimeType,
+      byteLength: bytes.byteLength,
+      sha256: createHash('sha256').update(bytes).digest('hex'),
+    };
+  }
+  return changes;
+}
+
+const DEFAULT_APPEARANCE: MiniAppAppearance = {
+  version: 0,
+  design: DEFAULT_MINIAPP_DESIGN,
+  images: { banner: null, vpn: null, digital: null },
+};
+
+export class MiniAppAppearanceService {
+  constructor(private readonly deps: Dependencies) {}
+
+  async view(
+    scope: TenantContext,
+    actor: ActorContext,
+    botId: BotInstanceId,
+  ): Promise<MiniAppAppearance> {
+    await this.deps.guard.check(scope, actor, 'settings.view');
+    await this.requireBot(scope, botId);
+    return (await this.deps.repository.read(scope, botId)) ?? DEFAULT_APPEARANCE;
+  }
+
+  async forShop(scope: TenantContext, botId: BotInstanceId): Promise<MiniAppAppearance | null> {
+    const saved = miniAppAppearanceSchema.safeParse(await this.deps.repository.read(scope, botId));
+    return saved.success ? saved.data : null;
+  }
+
+  async imageForAdmin(
+    scope: TenantContext,
+    actor: ActorContext,
+    botId: BotInstanceId,
+    slot: MiniAppImageSlot,
+  ): Promise<AppearanceImage | null> {
+    await this.deps.guard.check(scope, actor, 'settings.view');
+    await this.requireBot(scope, botId);
+    return this.deps.repository.image(scope, botId, slot);
+  }
+
+  async publishedImage(
+    scope: TenantContext,
+    botId: BotInstanceId,
+    slot: MiniAppImageSlot,
+    digest: string,
+  ): Promise<AppearanceImage | null> {
+    const image = await this.deps.repository.image(scope, botId, slot);
+    return image?.sha256 === digest ? image : null;
+  }
+
+  async save(
+    scope: TenantContext,
+    actor: ActorContext,
+    botId: BotInstanceId,
+    input: SaveMiniAppAppearance,
+  ): Promise<MiniAppAppearance> {
+    const denial = {
+      action: 'miniapp_appearance.save',
+      entityType: 'MiniAppAppearance',
+      entityId: botId,
+    };
+    try {
+      await this.deps.guard.check(scope, actor, 'settings.edit');
+    } catch (error) {
+      await recordMutationDenial(this.deps, scope, actor, 'settings.edit', denial, error);
+      throw error;
+    }
+    await this.requireBot(scope, botId);
+    const changes = unpackImages(input.images);
+    // Retain only metadata in hashes, audit and idempotency responses.
+    const imageMetadata: Partial<MiniAppAppearance['images']> = {};
+    for (const slot of MINIAPP_IMAGE_SLOTS) {
+      const change = changes[slot];
+      if (change !== undefined) {
+        imageMetadata[slot] =
+          change === null
+            ? null
+            : {
+                mimeType: change.mimeType,
+                byteLength: change.byteLength,
+                sha256: change.sha256,
+              };
+      }
+    }
+    const requestHash = hashRequest({
+      action: denial.action,
+      botId,
+      expectedVersion: input.expectedVersion,
+      design: input.design,
+      images: imageMetadata,
+    });
+    const replay = (tx?: TransactionScope) =>
+      this.deps.idempotency.find<MiniAppAppearance>(
+        scope,
+        actor.surface,
+        input.idempotencyKey,
+        requestHash,
+        tx,
+      );
+    const recorded = await replay();
+    if (recorded !== null) return recorded.result;
+
+    return runAuthorizedMutation(this.deps, scope, actor, 'settings.edit', denial, async (tx) => {
+      if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) {
+        throw errors.conflict(
+          COMMERCE_ERROR_CODES.COMMERCE_REQUEST_INVALID,
+          'This installation has stopped accepting work.',
+        );
+      }
+      await this.requireBot(scope, botId, tx);
+      const before = (await this.deps.repository.read(scope, botId, tx)) ?? DEFAULT_APPEARANCE;
+      if (before.version !== input.expectedVersion) return this.concurrent(replay, tx);
+      const next = {
+        version: before.version + 1,
+        design: input.design,
+        images: { ...before.images, ...imageMetadata },
+      };
+      if (
+        hashRequest({ design: before.design, images: before.images }) ===
+        hashRequest({ design: next.design, images: next.images })
+      ) {
+        await rememberOnce(
+          this.deps.idempotency,
+          scope,
+          actor.surface,
+          input.idempotencyKey,
+          requestHash,
+          before,
+          tx,
+        );
+        return before;
+      }
+      if (
+        !(await this.deps.repository.save(
+          scope,
+          botId,
+          before.version,
+          next,
+          changes,
+          this.deps.clock.now(),
+          tx,
+        ))
+      ) {
+        return this.concurrent(replay, tx);
+      }
+      await this.deps.audit.record(
+        scope,
+        actor,
+        { ...denial, before, after: next, result: 'SUCCESS' },
+        tx,
+      );
+      await rememberOnce(
+        this.deps.idempotency,
+        scope,
+        actor.surface,
+        input.idempotencyKey,
+        requestHash,
+        next,
+        tx,
+      );
+      return next;
+    });
+  }
+
+  private async concurrent(
+    replay: (tx: TransactionScope) => Promise<{ result: MiniAppAppearance } | null>,
+    tx: TransactionScope,
+  ): Promise<MiniAppAppearance> {
+    const recorded = await replay(tx);
+    if (recorded !== null) return recorded.result;
+    throw errors.conflict(
+      CONTROL_ERROR_CODES.VERSION_CONFLICT,
+      'The Mini App design changed since it was opened.',
+    );
+  }
+
+  private async requireBot(
+    scope: TenantContext,
+    botId: BotInstanceId,
+    tx?: TransactionScope,
+  ): Promise<void> {
+    if (!(await this.deps.repository.botExists(scope, botId, tx))) {
+      throw errors.notFound(PLATFORM_ERROR_CODES.TENANT_NOT_FOUND, 'Unknown bot instance.');
+    }
+  }
+}

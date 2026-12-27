@@ -440,6 +440,7 @@ export const TENANT_TABLES: readonly string[] = [
   // tenancy.ts
   'bot_instances',
   'bot_command_syncs',
+  'miniapp_appearances',
   'tenant_media_assets',
   // wallet.ts
   'wallet_entries',

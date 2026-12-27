@@ -462,6 +462,8 @@ import { QuietHoursGuard } from './modules/control/settings/application/quiet-ho
 import { DrizzleQuietHoursLock } from './modules/control/settings/infrastructure/drizzle-quiet-hours.lock.js';
 import { SignupGiftTermsGuard } from './modules/control/settings/application/signup-gift-terms.guard.js';
 import { SignupGiftActivationGuard } from './modules/control/features/application/signup-gift-activation.guard.js';
+import { MiniAppAppearanceService } from './modules/control/miniapp-appearance/application/miniapp-appearance.service.js';
+import { DrizzleMiniAppAppearanceRepository } from './modules/control/miniapp-appearance/infrastructure/drizzle-miniapp-appearance.repository.js';
 import { TenantMediaService } from './modules/control/media/application/tenant-media.service.js';
 import { DrizzleTenantMediaRepository } from './modules/control/media/infrastructure/drizzle-tenant-media.repository.js';
 import {
@@ -1846,6 +1848,7 @@ export interface Container {
   readonly giftCardRedemption: GiftCardRedemptionService;
   readonly giftCardSweepLoop: GiftCardSweepLoop;
   readonly tenantMedia: TenantMediaService;
+  readonly miniAppAppearance: MiniAppAppearanceService;
   /** The `/start` greeting and its picture. */
   readonly welcomeMessage: WelcomeMessageService;
   /** Phase 2 item 4: the Web Admin's preview of the QR on the tenant's background. */
@@ -5270,6 +5273,18 @@ export function createContainer(
     outbox,
     clock,
     ids,
+  });
+
+  const miniAppAppearance = new MiniAppAppearanceService({
+    repository: new DrizzleMiniAppAppearanceRepository(database.db),
+    guard,
+    audit,
+    opsLog,
+    sessions,
+    scopeActivity: tenants,
+    uow,
+    idempotency,
+    clock,
   });
 
   /* The tenant's media slots (customer UX §I): the referral banner, bytes in the database. */
@@ -12391,6 +12406,7 @@ export function createContainer(
     giftCardRedemption: giftCardRedemptionService,
     giftCardSweepLoop,
     tenantMedia: tenantMediaService,
+    miniAppAppearance,
     welcomeMessage,
     deliveryQrPreview,
     deliveryQr: deliveryQrRenderer,

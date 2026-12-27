@@ -3242,6 +3242,13 @@
       "when": 1798357659693,
       "tag": "0462_stars_wallet_consent",
       "breakpoints": true
+    },
+    {
+      "idx": 463,
+      "version": "7",
+      "when": 1798380436224,
+      "tag": "0463_miniapp_appearance",
+      "breakpoints": true
     }
   ]
 }

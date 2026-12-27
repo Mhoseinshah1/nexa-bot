@@ -32,6 +32,8 @@ import { GiftCardsController } from './surfaces/web/gift-cards.controller.js';
 import { CampaignsController } from './surfaces/web/campaigns.controller.js';
 import { ReportsController } from './surfaces/web/reports.controller.js';
 import { DashboardController } from './surfaces/web/dashboard.controller.js';
+import { AdminMiniAppAppearanceController } from './surfaces/web/miniapp-appearance.controller.js';
+import { MiniAppAppearanceAssetsController } from './surfaces/miniapp/appearance-assets.controller.js';
 import { TenantMediaController } from './surfaces/web/tenant-media.controller.js';
 import { ResellersController } from './surfaces/web/resellers.controller.js';
 import { OrdersController } from './surfaces/web/orders.controller.js';
@@ -180,6 +182,7 @@ export class AppModule implements NestModule {
         ReportsController as never,
         DashboardController as never,
         TenantMediaController as never,
+        AdminMiniAppAppearanceController as never,
         ResellersController as never,
         OrdersController as never,
         GlobalSearchController as never,
@@ -286,6 +289,7 @@ export class AppModule implements NestModule {
       MiniAppDigitalOrdersController as never,
       MiniAppNotificationsController as never,
       MiniAppStaticController as never,
+      MiniAppAppearanceAssetsController as never,
     );
 
     /*

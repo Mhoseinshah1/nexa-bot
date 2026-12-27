@@ -6,8 +6,11 @@
 import {
   boolean,
   check,
+  foreignKey,
   index,
   integer,
+  jsonb,
+  pgPolicy,
   pgTable,
   primaryKey,
   text,
@@ -17,6 +20,8 @@ import {
 import { sql } from 'drizzle-orm';
 import {
   BOT_INSTANCE_STATUSES,
+  MINIAPP_APPEARANCE_IMAGE_MAX_BYTES,
+  type MiniAppAppearance,
   CALENDARS,
   CURRENCY_CODES,
   TENANT_KINDS,
@@ -29,6 +34,7 @@ import {
   TELEGRAM_MENU_BUTTON_MODES,
   type TelegramMenuButtonMode,
 } from '@nexa/contracts';
+import { TENANT_POLICY, TENANT_POLICY_PREDICATE } from '../row-level-security.js';
 import { bytea, enumCheck, nullableEnumCheck, timestamptz } from './_shared.js';
 
 // ---------------------------------------------------------------------------
@@ -377,3 +383,38 @@ export const tenantMediaAssets = pgTable(
     check('tenant_media_assets_version_check', sql`version >= 1`),
   ],
 );
+
+/** Public Mini App presentation, configured separately for each tenant's bot. */
+export const miniAppAppearances = pgTable(
+  'miniapp_appearances',
+  {
+    tenantId: uuid('tenant_id').notNull(),
+    botInstanceId: uuid('bot_instance_id').notNull(),
+    version: integer('version').notNull(),
+    design: jsonb('design').$type<MiniAppAppearance['design']>().notNull(),
+    images: jsonb('images').$type<MiniAppAppearance['images']>().notNull(),
+    bannerImage: bytea('banner_image'),
+    vpnImage: bytea('vpn_image'),
+    digitalImage: bytea('digital_image'),
+    updatedAt: timestamptz('updated_at').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.tenantId, table.botInstanceId] }),
+    foreignKey({
+      name: 'miniapp_appearances_bot_fk',
+      columns: [table.tenantId, table.botInstanceId],
+      foreignColumns: [botInstances.tenantId, botInstances.id],
+    }).onDelete('cascade'),
+    check('miniapp_appearances_version_check', sql`${table.version} >= 1`),
+    check(
+      'miniapp_appearances_image_size_check',
+      sql`coalesce(octet_length(${table.bannerImage}), 0) <= ${sql.raw(String(MINIAPP_APPEARANCE_IMAGE_MAX_BYTES))}
+          AND coalesce(octet_length(${table.vpnImage}), 0) <= ${sql.raw(String(MINIAPP_APPEARANCE_IMAGE_MAX_BYTES))}
+          AND coalesce(octet_length(${table.digitalImage}), 0) <= ${sql.raw(String(MINIAPP_APPEARANCE_IMAGE_MAX_BYTES))}`,
+    ),
+    pgPolicy(TENANT_POLICY, {
+      using: sql.raw(TENANT_POLICY_PREDICATE),
+      withCheck: sql.raw(TENANT_POLICY_PREDICATE),
+    }),
+  ],
+).enableRLS();
