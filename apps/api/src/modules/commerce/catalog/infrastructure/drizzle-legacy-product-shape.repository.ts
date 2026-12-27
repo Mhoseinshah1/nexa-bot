@@ -188,6 +188,7 @@ export class DrizzleLegacyProductShapeRepository implements LegacyProductShapeRe
       .where(
         and(
           eq(products.tenantId, tenantId),
+          isNull(products.deletedAt),
           eq(products.trafficBytes, shape.trafficBytes),
           eq(products.durationDays, shape.durationDays),
         ),
@@ -229,6 +230,7 @@ export class DrizzleLegacyProductShapeRepository implements LegacyProductShapeRe
           eq(products.tenantId, tenantId),
           eq(products.id, productId),
           eq(products.audience, 'HIDDEN'),
+          isNull(products.deletedAt),
           isNull(products.categoryId),
         ),
       )

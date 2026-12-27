@@ -65,9 +65,11 @@ describe('R0 VPN operational SQL', () => {
       new URL('payments/infrastructure/drizzle-gateway-provider-request.repository.ts', commerce),
       'utf8',
     );
-    expect(source).toContain("${payments.businessDomain} = 'VPN'");
+    // One class, one lane each: VPN unless the digital lane is asked for by name.
+    expect(source).toContain('${payments.businessDomain} = ${domain}');
+    expect(source).toContain("private readonly domain: 'VPN' | 'DIGITAL' = 'VPN'");
     const claim = source.split('  async claim(')[1]?.split('  async claimedById(')[0];
-    expect(claim).toContain('vpnRequestScope(tenantId)');
+    expect(claim).toContain('requestScope(this.domain, tenantId)');
     expect(claim).toContain('.where(claimable)');
     expect(claim).toContain('.where(and(claimable,');
   });

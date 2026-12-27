@@ -204,7 +204,7 @@ describe('managing cards in their new place', () => {
     await screen.findByText('old');
     expect(container.textContent).not.toMatch(/حذف/u);
 
-    const rows = screen.getAllByRole('row');
+    const rows = screen.getAllByRole('listitem');
     const live = rows.find((row) => within(row).queryByText('main')) as HTMLElement;
     fireEvent.click(within(live).getByRole('button', { name: t('web.payment_account_disable') }));
     await waitFor(() => expect(posts(api)).toHaveLength(1));
@@ -264,7 +264,7 @@ describe('managing cards in their new place', () => {
     ]);
     renderPage(<Section denied={false} mayEdit />);
     await screen.findByText('primary');
-    const rows = screen.getAllByRole('row');
+    const rows = screen.getAllByRole('listitem');
     const primary = rows.find((row) => within(row).queryByText('primary')) as HTMLElement;
     expect(
       within(primary).queryByRole('button', { name: t('web.payment_account_disable') }),
@@ -303,7 +303,7 @@ describe('the card-to-card view, from the route', () => {
     const api = stubApi(accounts());
     renderPage(resolve(route, ['payments.accounts.view']).element as ReactElement);
     await screen.findByText('Bank Melli');
-    expect(screen.queryByText(t('web.payment_method_settings'))).toBeNull();
+    expect(screen.queryByText(t('web.payment_gateway_settings_heading'))).toBeNull();
     // Neither the routes nor their health were asked for: those are not this role's.
     expect(api.calls.some((call) => call.url.includes('/payment-gateways'))).toBe(false);
   });

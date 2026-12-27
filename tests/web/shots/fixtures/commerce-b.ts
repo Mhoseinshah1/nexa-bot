@@ -35,6 +35,7 @@ import {
   discountListResponseSchema,
   customServiceRuleListResponseSchema,
   productCategoryListResponseSchema,
+  productCategoryResponseSchema,
   productListResponseSchema,
   productResponseSchema,
   resellerTierListResponseSchema,
@@ -1519,6 +1520,14 @@ export const COMMERCE_B: readonly ShotFixture[] = [
     ],
   }),
   fixture('/product-categories', productCategoryListResponseSchema, { categories: CATEGORIES }),
+  ...['show', 'hide'].map((which) =>
+    fixture(
+      `/product-categories/:id/${which}`,
+      productCategoryResponseSchema,
+      { category: CATEGORIES[0] },
+      { method: 'POST' },
+    ),
+  ),
   fixture('/products', productListResponseSchema, {
     products: PRODUCTS,
     nextCursor: 'cursor-products-2',

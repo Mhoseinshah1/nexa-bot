@@ -47,21 +47,23 @@ export function tonpaysVerdict(status: string, paid: unknown): GatewayApprovalVe
 }
 
 /**
- * R12 F1 item 5: the verdict of a TonPays (website) inquiry, the AMOUNT included.
+ * R12 F1 item 5: the verdict of a TonPays inquiry, the AMOUNT included, for both routes.
  *
  * `tonpaysVerdict` decides by `status` and `paid`; an approval it gives stands only when the
- * provider's `request_amount` — its echo of what Nexa asked for, in Toman, the provider's unit
- * — is ABSENT or EQUAL to the amount Nexa sent. A present echo that differs means the invoice
- * is not provably this attempt's: the answer is a MISMATCH (`PROVIDER_AMOUNT_MISMATCH`), held
- * for an operator and never settled. The same rule the late credit applies
- * (`lateCreditAmountMatches`), now applied to the ordinary settlement too. `final_amount` is
- * still metadata (a unique transfer figure, a fee) and is never compared.
+ * provider's `request_amount` — its echo of what Nexa asked for, in Toman, the provider's unit —
+ * is there and EQUALS the amount Nexa sent. Owner decision, 25 December 2026: an approval whose
+ * echo is missing, cannot be read as a whole number, or differs proves nothing about this
+ * attempt's money, so it is a MISMATCH (`PROVIDER_AMOUNT_MISMATCH`), held for an operator and
+ * never settled, credited or failed. The same rule the late credit applies
+ * (`lateCreditAmountMatches`). `final_amount` is the provider's own transfer figure, differs in
+ * ordinary payments, and is never compared.
  *
  * `sentAmount` null (an inquiry with no attempt context) compares nothing: the status decides.
  */
 export function tonpaysInquiryVerdict(input: {
   readonly status: string;
   readonly paid: unknown;
+  /** Null for an echo that is absent or is not a whole number. */
   readonly requestAmount: bigint | null;
   readonly sentAmount: bigint | null;
 }): {
@@ -72,7 +74,6 @@ export function tonpaysInquiryVerdict(input: {
   if (
     verdict === 'APPROVED' &&
     input.sentAmount !== null &&
-    input.requestAmount !== null &&
     input.requestAmount !== input.sentAmount
   ) {
     return { verdict: 'MISMATCH', mismatchReason: 'PROVIDER_AMOUNT_MISMATCH' };

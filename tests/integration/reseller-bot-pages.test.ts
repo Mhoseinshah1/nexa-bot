@@ -6,6 +6,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   systemJobActor,
   type CorrelationId,
+  type ResellerKind,
   type TenantContext,
   type UserId,
 } from '@nexa/contracts';
@@ -17,6 +18,8 @@ import {
   resellerBotRequests,
   tenants,
 } from '../../apps/api/src/infrastructure/persistence/schema';
+import { DrizzleResellerRepository } from '../../apps/api/src/modules/commerce/resellers/infrastructure/drizzle-reseller.repository';
+import { DrizzleReportingRepository } from '../../apps/api/src/modules/commerce/reporting/infrastructure/drizzle-reporting.repository';
 import { DrizzleResellerBotRepository } from '../../apps/api/src/modules/commerce/reseller-bots/infrastructure/drizzle-reseller-bot.repository';
 import { DrizzleCustomerRepository } from '../../apps/api/src/modules/commerce/customers/infrastructure/drizzle-customer.repository';
 import { DrizzleHostingRepository } from '../../apps/api/src/modules/platform/hosting/infrastructure/drizzle-hosting.repository';
@@ -220,6 +223,30 @@ describe('reseller bot request pages, history and bounded enrichment', () => {
     await expect(
       service().adminList(tenantA, actor, null, { cursor: 'invalid' }),
     ).rejects.toThrow();
+  });
+
+  it('tells a reseller with a bot of their own from a direct one, in the list and in the report', async () => {
+    // A request alone is not a bot, and a deleted bot is none either.
+    await requests(1, { customer: otherCustomerId });
+    await requests(1, { linked: true });
+    const resellers = new DrizzleResellerRepository(db());
+    const reports = new DrizzleReportingRepository(db());
+    const window = { from: new Date('2026-01-01T00:00:00Z'), to: new Date('2027-01-01T00:00:00Z') };
+    const both = async (kind?: ResellerKind) => {
+      const filter = kind === undefined ? {} : { kind };
+      const listed = (await resellers.list(tenantA, filter, 50, null)).items;
+      const reported = await reports.resellers(tenantA, window, 'IRT', 50, kind);
+      expect(reported.map(({ name }) => name)).toEqual(listed.map(() => 'List Fixture'));
+      expect(new Set(reported.map((row) => `${row.resellerCustomerId}:${row.kind}`))).toEqual(
+        new Set(listed.map((row) => `${row.customerId}:${row.kind}`)),
+      );
+      return listed.map((row) => row.customerId);
+    };
+    expect(await both('OWN_BOT')).toEqual([customerId]);
+    expect(await both('DIRECT')).toEqual([otherCustomerId]);
+    expect(await both()).toHaveLength(2);
+    await db().execute(sql`UPDATE hosted_bots SET state = 'DELETED', deleted_at = now()`);
+    expect(await both('OWN_BOT')).toEqual([]);
   });
 
   it('keeps complete own history and same-time timeline construction without another customer or tenant', async () => {

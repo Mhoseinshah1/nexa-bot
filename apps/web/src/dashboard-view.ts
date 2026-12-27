@@ -28,6 +28,7 @@ import type { PeriodPreset, StatDelta } from './ui/kit';
  */
 export const DASHBOARD_PRESET_RANGES: Readonly<Record<PeriodPreset, ReportRange>> = {
   today: 'TODAY',
+  yesterday: 'YESTERDAY',
   '7d': 'LAST_7_DAYS',
   '30d': 'LAST_30_DAYS',
   month: 'THIS_MONTH',
@@ -41,8 +42,8 @@ export const DASHBOARD_DEFAULT_RANGE: ReportRange = 'LAST_30_DAYS';
  * The period the dashboard asks for, read from its URL (`?range=`, and `from`/`to`
  * for CUSTOM) so it survives a reload and can be linked.
  *
- * Only the five ranges the control offers. A report range the control has no
- * button for (yesterday, last month, this year) falls back to the default rather
+ * Only the ranges the control offers. A report range the control has no
+ * button for (last month, this year) falls back to the default rather
  * than drawing figures for a period no pressed button names; those ranges stay
  * one click away on `/reports`.
  */

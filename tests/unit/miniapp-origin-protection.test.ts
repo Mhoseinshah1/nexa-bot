@@ -24,6 +24,8 @@ function sources(dir: string): { file: string; text: string }[] {
     .map((f) => ({ file: f, text: readFileSync(join(dir, f), 'utf8') }));
 }
 
+const WEB_LOGIN = 'screens/web-login.tsx';
+
 describe('the Mini App stays a single origin', () => {
   const files = sources(SRC);
 
@@ -41,10 +43,27 @@ describe('the Mini App stays a single origin', () => {
       /<a\b[^>]*\bhref=/i,
     ];
     for (const { file, text } of files) {
+      if (file === WEB_LOGIN) continue;
       for (const pattern of forbidden) {
         expect(text, `${file} matches ${String(pattern)}`).not.toMatch(pattern);
       }
     }
+  });
+
+  /*
+   * The shop's web address serves the same bundle to an ordinary browser, which has no Telegram
+   * object and no Mini App view: signing in there goes to Telegram's own page and back. That one
+   * screen may navigate, once, and is reached only outside Telegram.
+   */
+  it('leaves the page only to sign in at the shop’s web address, never inside Telegram', () => {
+    const login = files.find(({ file }) => file === WEB_LOGIN)?.text ?? '';
+    expect(login.match(/\blocation\b/g)).toHaveLength(1);
+    expect(login).toContain('window.location.assign(url)');
+    expect(login).not.toMatch(/<iframe|<frame\b|document\.write/i);
+    const app = files.find(({ file }) => file === 'app.tsx')?.text ?? '';
+    const [inTelegram] = app.split('if (app === null || app.initData').slice(1);
+    expect(app).toMatch(/if \(OUTSIDE && botId !== null\) \{\s*bootWeb\(botId\)/);
+    expect(inTelegram?.split('const navigate')[0]).not.toContain("'login'");
   });
 
   it('opens a new window only as the outside-Telegram fallback in telegram.ts', () => {

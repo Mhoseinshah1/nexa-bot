@@ -176,3 +176,48 @@ and granularity. `granularity` on any other export is a 400.
 - Manual: open `/reports?tab=finance` as the owner on a real installation at 390px and on a
   desktop, switch day/week/month, export CSV and XLSX and confirm the Persian headers and
   that the column sums equal the page.
+
+## 9. Profit and loss, and running costs (`/reports?tab=profit`, `?tab=expenses`)
+
+Defined in `packages/contracts/src/profit.ts`, computed by the pure `application/profit-statement.ts`
+from the facts `drizzle-profit.reader.ts` reads. Both shops, together or one at a time, one currency
+at a time. Same gate as every report above; recording or voiding a cost also takes `settings.edit`.
+
+| Line             | Rule                                                                                        |
+| ---------------- | ------------------------------------------------------------------------------------------- |
+| Net revenue      | list price − discounts − refunds. A sale counts when it settles, a refund when it completes |
+| Without a cost   | the revenue of orders whose cost is not known. Taken out before profit, never read as free  |
+| Direct cost      | the recorded charge of a component, otherwise what settlement stated for it                 |
+| Gateway fees     | what the provider charged − what the customer paid on top for the same payment              |
+| Commission       | referral commission, less its reversals                                                     |
+| Rewards          | cashback and wallet gifts, less their reversals                                             |
+| Gross profit     | net revenue − all of the above                                                              |
+| Running costs    | `operating_expenses`: rent, advertising, staff. Kept, voided with a reason, never edited    |
+| Operating profit | gross profit − running costs                                                                |
+
+- A purchase from the wallet is revenue once, at the order. Charging or moving the wallet is neither
+  revenue nor cost.
+- A cost shared by the whole shop is taken only from the whole shop. It is never divided between the
+  sections by a rule nobody chose; one section states the amount left out.
+- Gift cards redeemed and credit an operator gave are stated beside the figures and are in none:
+  whether they were sold or given is not recorded.
+- The page says how much of the profit rests on recorded charges, on estimates, and on nothing, and
+  lists the orders without a cost so the owner can state it.
+- The file has a row per bucket, currency and section and no total row.
+
+## 10. Customer purchases (`/users?view=purchases`, a customer's «خریدها و اشتراک‌ها»)
+
+Defined in `packages/contracts/src/customer-purchases.ts`. A purchase is the profit report's sale,
+so the net of every customer adds up to the net revenue of the same days
+(`financial-reports.test.ts` holds the two together).
+
+- One customer: `GET /users/:id/purchases`, `users.view`, and each section only for a viewer who may
+  open its orders (`orders.view`, `digital.orders.view`). A section left out is named.
+- All customers: `GET /reports/customer-purchases`, the owner's, over a period.
+- The older order list, sales report, dashboard and audience filters still count VPN orders only.
+
+## 11. «دیروز»
+
+`YESTERDAY` is the whole previous calendar day in the shop's time zone, resolved by the server like
+every other range. It stands beside today in the dashboard, the reports, purchases, payment
+operations, gateway health and support analytics; the files take the same range.

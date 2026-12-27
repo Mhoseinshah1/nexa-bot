@@ -1,3 +1,5 @@
+import { formatNumber } from '../format';
+import { foldText } from '../ui/search-text';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -17,7 +19,18 @@ import { fetchEmojiPreviews, fetchSettings, saveSetting } from '../api/client';
 import { t } from '../i18n/web.fa';
 import { useSubmissionKey } from '../submission-key';
 import { FilePicker } from '../ui/file-picker';
-import { Banner, Button, Card, Disclosure, ErrorRef, Field, Ltr, StateSwitch } from '../ui/kit';
+import {
+  Banner,
+  Button,
+  Card,
+  Drawer,
+  useToast,
+  Disclosure,
+  ErrorRef,
+  Field,
+  Ltr,
+  StateSwitch,
+} from '../ui/kit';
 import { useUnsavedChanges } from '../ui/unsaved';
 import { messageFor } from './settings';
 import { EmojiLibraryUsage } from './emoji-library-usage';
@@ -152,6 +165,9 @@ export function EmojiLibraryPicker({
   );
 }
 
+/** Drawn at once; the search narrows a longer library, and the count beside it is the whole. */
+const LIBRARY_SHOWN = 60;
+
 export function CustomEmojiLibrary({
   mayEdit,
   mayViewTemplates = false,
@@ -166,6 +182,10 @@ export function CustomEmojiLibrary({
   const settings = useQuery({ queryKey: ['settings'], queryFn: fetchSettings });
   const row = libraryRow(settings.data);
   const entries = emojiLibraryEntries(settings.data);
+  const [query, search] = useState('');
+  const [target, setTarget] = useState<CustomEmojiLibraryEntry | null>(null);
+  const [question, ask] = useState<'' | 'discard' | 'remove'>('');
+  const notify = useToast();
   const [draft, setDraft] = useState(EMPTY_ENTRY);
   const [basis, setBasis] = useState<number | null>(null);
   const [batch, setBatch] = useState('');
@@ -196,7 +216,10 @@ export function CustomEmojiLibrary({
   const client = useQueryClient();
   const submission = useSubmissionKey();
   useUnsavedChanges(
-    mayEdit && (Object.values(draft).some(Boolean) || batch !== '' || review !== null),
+    mayEdit &&
+      ((target !== null && JSON.stringify(target) !== JSON.stringify(draft)) ||
+        batch !== '' ||
+        review !== null),
   );
 
   const save = useMutation({
@@ -206,13 +229,17 @@ export function CustomEmojiLibrary({
         key: CUSTOM_EMOJI_LIBRARY_SETTING_KEY,
         idempotencyKey: submission.current(command),
       }),
-    onSuccess: async (_result, command) => {
+    onSuccess: async (_result) => {
       submission.settle();
       await Promise.all([
         client.invalidateQueries({ queryKey: ['settings'] }),
         client.invalidateQueries({ queryKey: ['appearance'] }),
       ]);
-      if (command.value.some(({ id }) => id === draft.id.trim())) setDraft(EMPTY_ENTRY);
+      setDraft(EMPTY_ENTRY);
+      setTarget(null);
+      ask('');
+      search('');
+      notify({ tone: 'ok', message: t('web.emoji_library_saved') });
     },
     onError: (error) => submission.settleOn(error),
   });
@@ -245,8 +272,153 @@ export function CustomEmojiLibrary({
     });
   };
 
+  // Asked for only when pressed, for the entries on screen: each is a read from Telegram.
+  const thumbnails = useMutation({ mutationFn: fetchEmojiPreviews });
+  const thumbnailOf = (one: CustomEmojiLibraryEntry) => {
+    const image = thumbnails.data?.previews.find(({ id }) => id === one.id);
+    return image === undefined ? (
+      one.fallback
+    ) : (
+      <img
+        width={20}
+        height={20}
+        alt={one.fallback}
+        src={`data:${image.mimeType};base64,${image.contentBase64}`}
+      />
+    );
+  };
+  /** Telegram's own number for the emoji, which the operator copied from it: no record's id. */
+  const emojiNumber = draft.id;
+  const dirty = target !== null && JSON.stringify(target) !== JSON.stringify(draft);
+  const duplicate = target?.id === '' && entries.some((e) => e.id === draft.id.trim());
+  const form = row && (
+    <form
+      className="ba-form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (canSaveEntry && entry.success && !save.isPending && !duplicate) {
+          save.mutate({
+            value: target?.id
+              ? entries.map((e) => (e.id === target.id ? entry.data : e))
+              : [...entries.filter(({ id }) => id !== entry.data.id), entry.data],
+            expectedVersion: basis,
+          });
+        }
+      }}
+    >
+      <Field label={t('web.emoji_library_name')} htmlFor="emoji-library-name">
+        <input
+          id="emoji-library-name"
+          maxLength={64}
+          value={draft.name}
+          disabled={save.isPending}
+          onChange={(event) => setEntry({ ...draft, name: event.target.value })}
+        />
+      </Field>
+      <Field label={t('web.bc_custom_emoji_id')} htmlFor="emoji-library-id">
+        <input
+          id="emoji-library-id"
+          readOnly={!!target?.id}
+          dir="ltr"
+          inputMode="numeric"
+          maxLength={96}
+          value={draft.id}
+          disabled={save.isPending}
+          onChange={(event) => {
+            const pasted = parsePastedButtonEmoji(event.target.value);
+            setEntry(
+              pasted === null ? { ...draft, id: event.target.value } : { ...draft, ...pasted },
+            );
+          }}
+        />
+      </Field>
+      <Field label={t('web.bc_emoji_fallback')} htmlFor="emoji-library-fallback">
+        <input
+          id="emoji-library-fallback"
+          maxLength={4}
+          value={draft.fallback}
+          disabled={save.isPending}
+          onChange={(event) => setEntry({ ...draft, fallback: event.target.value })}
+        />
+      </Field>
+      <Field label={t('web.appearance_emoji_category')} htmlFor="emoji-library-category">
+        <input
+          id="emoji-library-category"
+          maxLength={32}
+          value={draft.category ?? ''}
+          onChange={(event) => setEntry({ ...draft, category: event.target.value })}
+        />
+      </Field>
+      <Field label={t('web.appearance_emoji_tags')} htmlFor="emoji-library-tags">
+        <input
+          id="emoji-library-tags"
+          maxLength={199}
+          value={draft.tags?.join('\u060c') ?? ''}
+          onChange={(event) => setEntry({ ...draft, tags: event.target.value.split(/[\u060c,]/u) })}
+        />
+      </Field>
+      {duplicate && <span className="warn small">{t('web.emoji_library_duplicate')}</span>}
+      {!entry.success && draft.id && draft.name && draft.fallback && (
+        <span className="warn small">{t('web.emoji_library_check_fields')}</span>
+      )}
+      <Button
+        type="submit"
+        variant={'primary'}
+        disabled={!canSaveEntry || save.isPending || duplicate || !dirty || !!question}
+      >
+        {t('web.emoji_library_save')}
+      </Button>
+    </form>
+  );
+  const usage = (
+    <>
+      {draft.id !== '' && (
+        <EmojiLibraryUsage
+          key={draft.id}
+          mayViewBroadcasts={mayViewBroadcasts}
+          mayViewCategories={mayViewCategories}
+          id={draft.id}
+          settings={settings.data}
+          mayViewTemplates={mayViewTemplates}
+        />
+      )}
+    </>
+  );
+  const start = (x: CustomEmojiLibraryEntry) => {
+    setBasis(row?.version ?? null);
+    setDraft(x);
+    setTarget(x);
+    ask('');
+    save.reset();
+  };
+  const finish = () => {
+    setDraft(EMPTY_ENTRY);
+    setTarget(null);
+    ask('');
+    save.reset();
+  };
+  const close = () => {
+    if (save.isPending) return;
+    if (dirty) ask('discard');
+    else finish();
+  };
+  const visible = entries.filter((e) =>
+    foldText([e.name, e.category, e.id, e.fallback, ...(e.tags || [])].join(' ')).includes(
+      foldText(query),
+    ),
+  );
   return (
-    <Card title={t('web.emoji_library_title')} hint={t('web.emoji_library_hint')}>
+    <Card
+      className="ba-library"
+      title={t('web.emoji_library_title')}
+      actions={
+        mayEdit && row ? (
+          <Button type="button" size="sm" icon="plus" onClick={() => start(EMPTY_ENTRY)}>
+            {t('web.word_add')}
+          </Button>
+        ) : undefined
+      }
+    >
       <StateSwitch query={settings}>
         <EmojiLibraryOptions id="appearance-custom-emoji-library" entries={entries} />
         {row?.storedValueInvalid && <Banner tone="warn">{t('web.stored_value_invalid')}</Banner>}
@@ -255,110 +427,138 @@ export function CustomEmojiLibrary({
             {messageFor(save.error)} <ErrorRef error={save.error} />
           </Banner>
         )}
-        {mayEdit ? (
-          <EmojiLibraryPicker entries={entries} onSelect={setEntry} />
-        ) : entries.length > 0 ? (
-          <ul>
-            {entries.map(({ id: customEmojiId, fallback, name }) => (
-              <li key={customEmojiId}>
-                {fallback} {name} <Ltr>{customEmojiId}</Ltr>
-              </li>
-            ))}
-          </ul>
-        ) : null}
-        {mayEdit && row !== undefined && (
-          <form
-            className="form-grid"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (canSaveEntry && entry.success && !save.isPending) {
-                save.mutate({
-                  value: [...entries.filter(({ id }) => id !== entry.data.id), entry.data],
-                  expectedVersion: basis,
-                });
+        <div className="ba-library-grid">
+          <div className="ba-find">
+            <input
+              value={query}
+              type="search"
+              dir="rtl"
+              placeholder={t('web.emoji_library_search_hint')}
+              aria-label={t('web.emoji_library_search')}
+              className="input sm"
+              onChange={(e) => search(e.target.value)}
+            />
+            <small>
+              {formatNumber(visible.length)} {t('web.word_items')}
+            </small>
+          </div>
+          {visible.length > 0 && (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              disabled={thumbnails.isPending}
+              onClick={() =>
+                thumbnails.mutate(visible.slice(0, APPEARANCE_PREVIEW_BATCH).map(({ id }) => id))
               }
-            }}
-          >
-            <Field label={t('web.emoji_library_name')} htmlFor="emoji-library-name">
-              <input
-                id="emoji-library-name"
-                maxLength={64}
-                value={draft.name}
-                disabled={save.isPending}
-                onChange={(event) => setEntry({ ...draft, name: event.target.value })}
-              />
-            </Field>
-            <Field label={t('web.bc_custom_emoji_id')} htmlFor="emoji-library-id">
-              <input
-                id="emoji-library-id"
-                dir="ltr"
-                inputMode="numeric"
-                maxLength={96}
-                value={draft.id}
-                disabled={save.isPending}
-                onChange={(event) => {
-                  const pasted = parsePastedButtonEmoji(event.target.value);
-                  setEntry(
-                    pasted === null
-                      ? { ...draft, id: event.target.value }
-                      : { ...draft, ...pasted },
-                  );
-                }}
-              />
-            </Field>
-            <Field label={t('web.bc_emoji_fallback')} htmlFor="emoji-library-fallback">
-              <input
-                id="emoji-library-fallback"
-                maxLength={4}
-                value={draft.fallback}
-                disabled={save.isPending}
-                onChange={(event) => setEntry({ ...draft, fallback: event.target.value })}
-              />
-            </Field>
-            <Field label={t('web.appearance_emoji_category')} htmlFor="emoji-library-category">
-              <input
-                id="emoji-library-category"
-                maxLength={32}
-                value={draft.category ?? ''}
-                onChange={(event) => setEntry({ ...draft, category: event.target.value })}
-              />
-            </Field>
-            <Field label={t('web.appearance_emoji_tags')} htmlFor="emoji-library-tags">
-              <input
-                id="emoji-library-tags"
-                maxLength={199}
-                value={draft.tags?.join('\u060c') ?? ''}
-                onChange={(event) =>
-                  setEntry({ ...draft, tags: event.target.value.split(/[\u060c,]/u) })
-                }
-              />
-            </Field>
-            <Button type="submit" disabled={!canSaveEntry || save.isPending}>
-              {t('web.emoji_library_save')}
+            >
+              {t('web.emoji_library_load_images')}
             </Button>
-            {entries.some(({ id }) => id === draft.id.trim()) && (
-              <Button
-                type="button"
-                variant="ghost"
-                disabled={row.storedValueInvalid || save.isPending}
-                onClick={() =>
-                  save.mutate(
-                    {
-                      value: entries.filter(({ id }) => id !== draft.id.trim()),
-                      expectedVersion: basis,
-                    },
-                    { onSuccess: () => setDraft(EMPTY_ENTRY) },
-                  )
-                }
-              >
-                {t('web.emoji_library_remove')}
-              </Button>
-            )}
-            {entries.some(({ id }) => id === draft.id.trim()) && (
-              <span className="muted small">{t('web.appearance_emoji_remove_note')}</span>
-            )}
-          </form>
-        )}
+          )}
+          {visible.length > LIBRARY_SHOWN && (
+            <p className="muted small">
+              {t('web.emoji_library_first').replace('{n}', formatNumber(LIBRARY_SHOWN))}
+            </p>
+          )}
+          {visible.length ? (
+            <div className="ba-library-list">
+              {visible.slice(0, LIBRARY_SHOWN).map((e) => (
+                <button
+                  type="button"
+                  key={e.id}
+                  title={e.name + ' · ' + e.id}
+                  aria-label={e.name}
+                  onClick={() => start(e)}
+                >
+                  <b>{thumbnailOf(e)}</b>
+                  <span>{e.name}</span>
+                </button>
+              ))}
+            </div>
+          ) : (
+            <p className="muted small">
+              {query ? t('web.emoji_library_none') : t('web.emoji_library_has_none')}
+            </p>
+          )}
+          <Drawer
+            open={target !== null}
+            title={
+              target?.id
+                ? mayEdit
+                  ? t('web.emoji_library_edit')
+                  : t('web.emoji_library_details')
+                : t('web.emoji_library_add')
+            }
+            onClose={close}
+            foot={
+              question ? (
+                <div className="ba-confirm">
+                  <strong>
+                    {question === 'discard'
+                      ? t('web.discard_draft_question')
+                      : t('web.emoji_library_remove_question')}
+                  </strong>
+                  <button type="button" className="btn sm" onClick={() => ask('')}>
+                    {t('web.word_cancel')}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn sm danger"
+                    disabled={save.isPending}
+                    onClick={() => {
+                      if (question === 'discard') finish();
+                      else
+                        save.mutate({
+                          value: entries.filter((e) => e.id !== target?.id),
+                          expectedVersion: basis,
+                        });
+                    }}
+                  >
+                    {question === 'discard'
+                      ? t('web.emoji_library_close_unsaved')
+                      : t('web.emoji_library_remove')}
+                  </button>
+                </div>
+              ) : (
+                <div className="ba-confirm">
+                  <button type="button" className="btn sm ghost" onClick={close}>
+                    {t('web.close')}
+                  </button>
+                  {mayEdit && !!target?.id && (
+                    <button
+                      type="button"
+                      className="btn sm danger"
+                      disabled={save.isPending || row?.storedValueInvalid}
+                      onClick={() => ask('remove')}
+                    >
+                      {t('web.emoji_library_remove')}
+                    </button>
+                  )}
+                </div>
+              )
+            }
+          >
+            <div className="ba-editor">
+              <div className="ba-emoji-head">
+                <b>{draft.fallback || '✦'}</b>
+                <div>
+                  <strong>{draft.name || t('web.emoji_library_new')}</strong>
+                  <small>
+                    {draft.category || t('web.emoji_library_no_group')}{' '}
+                    {emojiNumber && <bdi dir="ltr">{emojiNumber}</bdi>}
+                  </small>
+                </div>
+              </div>
+              {mayEdit && form}
+              {save.isError && (
+                <Banner tone="danger">
+                  {messageFor(save.error)} <ErrorRef error={save.error} />
+                </Banner>
+              )}
+              {usage}
+            </div>
+          </Drawer>
+        </div>
         {row !== undefined && (
           <Button
             type="button"
@@ -378,16 +578,7 @@ export function CustomEmojiLibrary({
           </Button>
         )}
         {exportBlocked && <Banner tone="warn">{t('web.emoji_library_export_private')}</Banner>}
-        {draft.id !== '' && (
-          <EmojiLibraryUsage
-            key={draft.id}
-            mayViewBroadcasts={mayViewBroadcasts}
-            mayViewCategories={mayViewCategories}
-            id={draft.id}
-            settings={settings.data}
-            mayViewTemplates={mayViewTemplates}
-          />
-        )}
+
         {mayEdit && row !== undefined && (
           <Disclosure size="sm" summary={t('web.appearance_emoji_batch')}>
             <textarea

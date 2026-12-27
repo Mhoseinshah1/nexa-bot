@@ -3,6 +3,7 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import { ActionPanel } from '../../apps/web/src/ui/action-panel';
 import { Button } from '../../apps/web/src/ui/kit';
 import { t } from '../../apps/web/src/i18n/web.fa';
+import { getActionGroup } from './ui-helpers';
 
 /** W1.5 — one framed panel of titled groups; the page's own buttons, only placed. */
 
@@ -26,11 +27,11 @@ describe('the action panel', () => {
         ]}
       />,
     );
-    const panel = screen.getByRole('region', { name: 'عملیات روی این سرویس' });
-    const group = within(panel).getByRole('group', { name: 'پنل و همگام‌سازی' });
+    expect(screen.getByRole('region', { name: 'عملیات روی این سرویس' })).toBeInTheDocument();
+    const group = getActionGroup('پنل و همگام‌سازی');
     fireEvent.click(within(group).getByRole('button', { name: 'همگام‌سازی' }));
     expect(synced).toBe(1);
-    expect(within(panel).getByRole('group', { name: 'لینک اشتراک' })).toBeInTheDocument();
+    expect(getActionGroup('لینک اشتراک')).toBeInTheDocument();
   });
 
   it('defaults its title to «عملیات»', () => {
@@ -50,7 +51,7 @@ describe('the action panel', () => {
       />,
     );
     expect(screen.queryByRole('group', { name: 'الف' })).toBeNull();
-    expect(screen.getByRole('group', { name: 'ب' })).toBeInTheDocument();
+    expect(getActionGroup('ب')).toBeInTheDocument();
     rerender(
       <ActionPanel groups={[{ key: 'a', title: 'الف', actions: [null] }]} sensitive={[false]} />,
     );
@@ -68,7 +69,7 @@ describe('the action panel', () => {
         ]}
       />,
     );
-    const strip = screen.getByRole('group', { name: t('web.action_panel_sensitive') });
+    const strip = getActionGroup(t('web.action_panel_sensitive'));
     expect(strip).toHaveClass('danger');
     expect(within(strip).getByRole('button', { name: 'حذف سرویس' })).toBeInTheDocument();
   });

@@ -7,7 +7,7 @@ import {
   errors,
   SALE_ORDER_PURPOSES,
   type CustomerWorkspaceSection,
-  type OrderPurpose,
+  type CommercialOrderPurpose,
   type OrderState,
   type PaymentMethod,
   type PaymentState,
@@ -66,7 +66,7 @@ export interface WorkspaceOrderRow {
   /** The order's short public code (PR-C). */
   readonly code: string | null;
   readonly lineTitle: string;
-  readonly purpose: OrderPurpose;
+  readonly purpose: CommercialOrderPurpose;
   readonly state: OrderState;
   readonly totalAmount: bigint;
   readonly currency: string;
@@ -216,22 +216,8 @@ export class CustomerInsightService {
         orders === null
           ? null
           : {
-              purchases: perCurrency(
-                orders.filter(
-                  (row) =>
-                    row.state === 'PAID' &&
-                    SALE_ORDER_PURPOSES.some((purpose) => purpose === row.purpose),
-                ),
-                (row) => row.total,
-              ),
-              discounts: perCurrency(
-                orders.filter(
-                  (row) =>
-                    row.state === 'PAID' &&
-                    SALE_ORDER_PURPOSES.some((purpose) => purpose === row.purpose),
-                ),
-                (row) => row.discount,
-              ),
+              purchases: perCurrency(orders.filter(isPurchase), (row) => row.total),
+              discounts: perCurrency(orders.filter(isPurchase), (row) => row.discount),
               refunded: perCurrency(
                 orders.filter((row) => row.state === 'REFUNDED' && row.purpose !== 'WHEEL_PRIZE'),
                 (row) => row.total,
@@ -330,6 +316,15 @@ export class CustomerInsightService {
     }
     return parsed.data;
   }
+}
+
+/** An order that sold something of either section, and stayed sold. */
+function isPurchase(row: OrderAggregateRow): boolean {
+  return (
+    row.state === 'PAID' &&
+    (row.purpose === 'DIGITAL_PRODUCT' ||
+      SALE_ORDER_PURPOSES.some((purpose) => purpose === row.purpose))
+  );
 }
 
 function sumCount(rows: readonly { readonly count: number }[]): number {

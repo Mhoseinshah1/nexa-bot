@@ -224,62 +224,74 @@ export function BackupScheduleCard({
   const dailyInForce = status.scheduleSource.dailyTime === 'SETTING' && status.dailyTime !== null;
   const intervalChanged = parsed.ok && (parsed.minutes !== effectiveMinutes || dailyInForce);
 
-  return (
-    <div className="stack">
-      <ToggleRow
-        title={t('web.backup_schedule_auto')}
-        description={
-          <>
-            {t('web.backup_schedule_auto_hint')}{' '}
-            <Badge tone={status.scheduleSource.enabled === 'SETTING' ? 'info' : 'neutral'}>
-              {t(SOURCE_LABEL[status.scheduleSource.enabled])}
+  const [mode, setMode] = useState<'interval' | 'daily'>(status.dailyTime ? 'daily' : 'interval');
+  useEffect(() => setMode(status.dailyTime ? 'daily' : 'interval'), [status.dailyTime]);
+  const automatic = (
+    <ToggleRow
+      title={t('web.backup_schedule_auto')}
+      description={
+        <>
+          <Badge tone={status.scheduleEnabled ? 'ok' : 'neutral'}>
+            {t(status.scheduleEnabled ? 'web.backup_schedule_on' : 'web.backup_schedule_off')}
+          </Badge>{' '}
+          {status.dailyTime !== null ? (
+            <>
+              {t('web.backup_schedule_daily_at')} <Ltr>{status.dailyTime}</Ltr>
+            </>
+          ) : (
+            <>
+              {t('web.backup_schedule_every')} <Duration ms={status.intervalMs} />
+            </>
+          )}
+        </>
+      }
+      checked={status.scheduleEnabled}
+      disabled={!editable || save.isPending}
+      onChange={(next) => write(enabledRow, next)}
+    />
+  );
+  const summary = (
+    <KV
+      items={[
+        [
+          t('web.backup_schedule_interval'),
+          <span key="interval">
+            <Duration ms={status.intervalMs} />{' '}
+            <Badge tone={status.scheduleSource.interval === 'SETTING' ? 'info' : 'neutral'}>
+              {t(SOURCE_LABEL[status.scheduleSource.interval])}
             </Badge>
-          </>
-        }
-        checked={status.scheduleEnabled}
-        disabled={!editable || save.isPending}
-        onChange={(next) => write(enabledRow, next)}
-      />
-
-      <KV
-        items={[
-          [
-            t('web.backup_schedule_interval'),
-            <span key="interval">
-              <Duration ms={status.intervalMs} />{' '}
-              <Badge tone={status.scheduleSource.interval === 'SETTING' ? 'info' : 'neutral'}>
-                {t(SOURCE_LABEL[status.scheduleSource.interval])}
-              </Badge>
-            </span>,
-          ],
-          [
-            t('web.backup_schedule_daily'),
-            <span key="daily">
-              {status.dailyTime === null ? (
-                t('web.backup_schedule_daily_none')
-              ) : (
-                <Ltr>{status.dailyTime}</Ltr>
-              )}{' '}
-              <Badge tone={status.scheduleSource.dailyTime === 'SETTING' ? 'info' : 'neutral'}>
-                {t(SOURCE_LABEL[status.scheduleSource.dailyTime])}
-              </Badge>
-            </span>,
-          ],
-          [
-            t('web.backup_destination'),
-            <Badge key="destination" tone={status.deliveryDestination === 'NONE' ? 'warn' : 'ok'}>
-              {t(DESTINATION_LABEL[status.deliveryDestination])}
-            </Badge>,
-          ],
-        ]}
-      />
+          </span>,
+        ],
+        [
+          t('web.backup_schedule_daily'),
+          <span key="daily">
+            {status.dailyTime === null ? t('web.word_unset') : <Ltr>{status.dailyTime}</Ltr>}{' '}
+            <Badge tone={status.scheduleSource.dailyTime === 'SETTING' ? 'info' : 'neutral'}>
+              {t(SOURCE_LABEL[status.scheduleSource.dailyTime])}
+            </Badge>
+          </span>,
+        ],
+        [
+          t('web.backup_destination'),
+          <Badge key="destination" tone={status.deliveryDestination === 'NONE' ? 'warn' : 'ok'}>
+            {t(DESTINATION_LABEL[status.deliveryDestination])}
+          </Badge>,
+        ],
+      ]}
+    />
+  );
+  const missingDestination = (
+    <>
       {status.deliveryDestination === 'NONE' && (
         <Banner tone="warn">{t('web.backup_destination_none_hint')}</Banner>
       )}
-
+    </>
+  );
+  const localCopy = (
+    <>
       <ToggleRow
         title={t('web.backup_keep_on_host')}
-        description={t('web.backup_keep_on_host_hint')}
+        description={t('web.backup_keep_on_host_short')}
         checked={keepOnHost}
         disabled={!mayEdit || keepOnHostRow === undefined || save.isPending}
         onChange={(next) => {
@@ -296,7 +308,7 @@ export function BackupScheduleCard({
         <KV
           items={[
             [
-              t('web.setting_backup_keep_count'),
+              t('web.backup_keep_recent'),
               keepCountRow === undefined ? (
                 '—'
               ) : (
@@ -304,7 +316,7 @@ export function BackupScheduleCard({
               ),
             ],
             [
-              t('web.setting_backup_keep_days'),
+              t('web.backup_keep_days_short'),
               keepDaysRow === undefined ? (
                 '—'
               ) : (
@@ -328,178 +340,176 @@ export function BackupScheduleCard({
           onCancel={() => setConfirmKeepOff(false)}
         />
       )}
-
-      {/* NEXA-BACKUP-DELIVERY: the size a large archive is split into for Telegram. */}
-      <form
-        className="stack"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (partSizeChanged) write(partSizeRow, partSizeParsed);
-        }}
+    </>
+  );
+  const parts = (
+    <form
+      className="bk-parts"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (partSizeChanged) write(partSizeRow, partSizeParsed);
+      }}
+    >
+      <Field
+        label={t('web.backup_part_size_mb')}
+        hint={t('web.backup_part_size_range')}
+        htmlFor="backup-part-size"
+        {...(partSizeText.trim() === '' || partSizeValid
+          ? {}
+          : { error: t('web.backup_part_size_invalid') })}
       >
-        <Field
-          label={t('web.backup_part_size')}
-          hint={t('web.backup_part_size_hint')}
-          htmlFor="backup-part-size"
-          {...(partSizeText.trim() === '' || partSizeValid
-            ? {}
-            : { error: t('web.backup_part_size_invalid') })}
-        >
-          <Input
-            id="backup-part-size"
-            inputMode="numeric"
-            dir="ltr"
-            value={partSizeText}
-            disabled={!mayEdit || partSizeRow === undefined}
-            onChange={(event) => setPartSizeText(event.target.value)}
-          />
-        </Field>
-        {mayEdit && partSizeRow !== undefined && (
-          <div className="btn-group">
-            <button
-              type="submit"
-              className="btn primary"
-              disabled={!partSizeChanged || save.isPending}
-            >
-              {t('web.backup_part_size_save')}
-            </button>
-          </div>
-        )}
-      </form>
-
-      {editable && dailyRow !== undefined && (
-        <form
-          className="stack"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (dailyChanged) write(dailyRow, dailyTrimmed);
-          }}
-        >
-          <Field
-            label={t('web.backup_schedule_daily_edit')}
-            hint={t('web.backup_schedule_daily_hint')}
-            htmlFor="backup-daily-time-h"
-            {...(dailyTrimmed === '' || dailyValid
-              ? {}
-              : { error: t('web.backup_schedule_daily_invalid') })}
+        <Input
+          id="backup-part-size"
+          inputMode="numeric"
+          dir="ltr"
+          value={partSizeText}
+          disabled={!mayEdit || partSizeRow === undefined}
+          onChange={(event) => setPartSizeText(event.target.value)}
+        />
+      </Field>
+      {mayEdit && partSizeRow !== undefined && (
+        <div className="btn-group">
+          <button
+            type="submit"
+            className="btn primary"
+            disabled={!partSizeChanged || save.isPending}
           >
-            {/* The Persian 24-hour picker, like campaigns, reminders and the ops group: the value
+            {t('web.backup_part_size_save')}
+          </button>
+        </div>
+      )}
+    </form>
+  );
+  const dailyForm = editable && dailyRow !== undefined && (
+    <form
+      className="stack"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (dailyChanged) write(dailyRow, dailyTrimmed);
+      }}
+    >
+      <Field
+        label={t('web.backup_daily_time_label')}
+        hint={t('web.backup_daily_time_note')}
+        htmlFor="backup-daily-time-h"
+        {...(dailyTrimmed === '' || dailyValid
+          ? {}
+          : { error: t('web.backup_schedule_daily_invalid') })}
+      >
+        {/* The Persian 24-hour picker, like campaigns, reminders and the ops group: the value
                 is still the wire's own HH:MM, so the pattern, the request and the save are as before. */}
-            <TimeField24
-              id="backup-daily-time"
-              label={t('web.backup_schedule_daily_edit')}
-              value={dailyText}
-              onChange={setDailyText}
-            />
-          </Field>
-          <div className="btn-group">
-            <button
-              type="submit"
-              className="btn primary"
-              disabled={!dailyChanged || save.isPending}
-            >
-              {t('web.backup_schedule_daily_save')}
-            </button>
-            {status.scheduleSource.dailyTime === 'SETTING' && (
-              <button
-                type="button"
-                className="btn"
-                disabled={save.isPending}
-                onClick={() => write(dailyRow, null)}
-              >
-                {t('web.backup_schedule_reset_daily')}
-              </button>
-            )}
-          </div>
-        </form>
-      )}
-
-      {editable && (
-        <form
-          className="stack"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (parsed.ok && intervalChanged) {
-              // A stored daily time beats any interval, so choosing an interval clears it.
-              if (dailyInForce) write(dailyRow, null);
-              write(intervalRow, parsed.minutes);
-            }
-          }}
-        >
-          <Field
-            label={t('web.backup_schedule_interval_edit')}
-            hint={t('web.backup_interval_bounds')}
+        <TimeField24
+          id="backup-daily-time"
+          label={t('web.backup_daily_time_label')}
+          value={dailyText}
+          onChange={setDailyText}
+        />
+      </Field>
+      <div className="btn-group">
+        <button type="submit" className="btn primary" disabled={!dailyChanged || save.isPending}>
+          {t('web.backup_schedule_daily_save')}
+        </button>
+        {status.scheduleSource.dailyTime === 'SETTING' && (
+          <button
+            type="button"
+            className="btn"
+            disabled={save.isPending}
+            onClick={() => write(dailyRow, null)}
           >
-            <Pills<BackupIntervalChoice>
-              value={choice}
-              onChange={setChoice}
-              items={[...BACKUP_INTERVAL_PRESETS.map((preset) => preset.id), 'custom' as const].map(
-                (id) => ({ id, label: t(PRESET_LABEL[id]) }),
-              )}
+            {t('web.backup_daily_time_default')}
+          </button>
+        )}
+      </div>
+    </form>
+  );
+  const intervalForm = editable && (
+    <form
+      className="stack"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (parsed.ok && intervalChanged) {
+          // A stored daily time beats any interval, so choosing an interval clears it.
+          if (dailyInForce) write(dailyRow, null);
+          write(intervalRow, parsed.minutes);
+        }
+      }}
+    >
+      <Field
+        label={t('web.backup_interval_from_last')}
+        hint={
+          dailyInForce ? t('web.backup_interval_clears_daily') : t('web.backup_interval_bounds')
+        }
+      >
+        <Pills<BackupIntervalChoice>
+          value={choice}
+          onChange={setChoice}
+          items={[...BACKUP_INTERVAL_PRESETS.map((preset) => preset.id), 'custom' as const].map(
+            (id) => ({ id, label: t(PRESET_LABEL[id]) }),
+          )}
+        />
+      </Field>
+      {choice === 'custom' && (
+        <div className="field-row">
+          <Field
+            label={t('web.backup_interval_value')}
+            htmlFor="backup-interval-value"
+            {...(parsed.ok ? {} : { error: t(PROBLEM_LABEL[parsed.problem]) })}
+          >
+            <Input
+              id="backup-interval-value"
+              inputMode="numeric"
+              value={customText}
+              onChange={(event) => setCustomText(event.target.value)}
             />
           </Field>
-          {choice === 'custom' && (
-            <div className="field-row">
-              <Field
-                label={t('web.backup_interval_value')}
-                htmlFor="backup-interval-value"
-                {...(parsed.ok ? {} : { error: t(PROBLEM_LABEL[parsed.problem]) })}
-              >
-                <Input
-                  id="backup-interval-value"
-                  inputMode="numeric"
-                  value={customText}
-                  onChange={(event) => setCustomText(event.target.value)}
-                />
-              </Field>
-              <Field label={t('web.backup_interval_unit')} htmlFor="backup-interval-unit">
-                <Select
-                  id="backup-interval-unit"
-                  value={custom.unit}
-                  onChange={(event) =>
-                    setCustom({ ...custom, unit: event.target.value as BackupIntervalUnit })
-                  }
-                >
-                  {BACKUP_INTERVAL_UNITS.map((unit) => (
-                    <option key={unit} value={unit}>
-                      {t(UNIT_LABEL[unit])}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-            </div>
-          )}
-          <div className="btn-group">
-            <button
-              type="submit"
-              className="btn primary"
-              disabled={!parsed.ok || !intervalChanged || save.isPending}
+          <Field label={t('web.backup_interval_unit')} htmlFor="backup-interval-unit">
+            <Select
+              id="backup-interval-unit"
+              value={custom.unit}
+              onChange={(event) =>
+                setCustom({ ...custom, unit: event.target.value as BackupIntervalUnit })
+              }
             >
-              {t('web.backup_interval_save')}
-            </button>
-            {(status.scheduleSource.enabled === 'SETTING' ||
-              status.scheduleSource.interval === 'SETTING') && (
-              <button
-                type="button"
-                className="btn"
-                disabled={save.isPending}
-                onClick={() => {
-                  // Back to the installation's default, one value at a time: each is its
-                  // own versioned write, exactly as each is its own setting.
-                  if (status.scheduleSource.enabled === 'SETTING') write(enabledRow, null);
-                  else write(intervalRow, null);
-                }}
-              >
-                {t(
-                  status.scheduleSource.enabled === 'SETTING'
-                    ? 'web.backup_schedule_reset_enabled'
-                    : 'web.backup_schedule_reset_interval',
-                )}
-              </button>
-            )}
-          </div>
-        </form>
+              {BACKUP_INTERVAL_UNITS.map((unit) => (
+                <option key={unit} value={unit}>
+                  {t(UNIT_LABEL[unit])}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        </div>
       )}
+      <div className="btn-group">
+        <button
+          type="submit"
+          className="btn primary"
+          disabled={!parsed.ok || !intervalChanged || save.isPending}
+        >
+          {t('web.backup_interval_save')}
+        </button>
+        {(status.scheduleSource.enabled === 'SETTING' ||
+          status.scheduleSource.interval === 'SETTING') && (
+          <button
+            type="button"
+            className="btn"
+            disabled={save.isPending}
+            onClick={() => {
+              // Back to the installation's default, one value at a time: each is its
+              // own versioned write, exactly as each is its own setting.
+              if (status.scheduleSource.enabled === 'SETTING') write(enabledRow, null);
+              else write(intervalRow, null);
+            }}
+          >
+            {status.scheduleSource.enabled === 'SETTING'
+              ? t('web.backup_schedule_state_default')
+              : t('web.backup_interval_default')}
+          </button>
+        )}
+      </div>
+    </form>
+  );
+  const feedback = (
+    <>
       {/*
         The editor needs the two rows' versions. While they load, or when the read failed,
         say so — with the retry every other settings consumer offers — rather than leave a
@@ -514,31 +524,73 @@ export function BackupScheduleCard({
           <ErrorRef error={save.error} />
         </Banner>
       )}
+    </>
+  );
+  const technical = (
+    <Disclosure summary={t('web.settings_technical')} variant="boxed">
+      {summary}
+      <p className="muted small">{t('web.backup_schedule_technical')}</p>
+      <KV
+        items={[
+          [
+            t('web.backup_schedule_auto'),
+            <Ltr key="e">BACKUP_SCHEDULE_ENABLED · {BACKUP_SCHEDULE_SETTING_KEYS.enabled}</Ltr>,
+          ],
+          [
+            t('web.backup_schedule_daily'),
+            <Ltr key="d">
+              BACKUP_DAILY_TIME · {BACKUP_SCHEDULE_SETTING_KEYS.dailyTime} (HH:MM, Asia/Tehran)
+            </Ltr>,
+          ],
+          [
+            t('web.backup_schedule_interval'),
+            <Ltr key="i">
+              BACKUP_INTERVAL_MS · {BACKUP_SCHEDULE_SETTING_KEYS.intervalMinutes} (
+              {BACKUP_INTERVAL_MINUTES_MIN}–{BACKUP_INTERVAL_MINUTES_MAX})
+            </Ltr>,
+          ],
+        ]}
+      />
+    </Disclosure>
+  );
 
-      <Disclosure summary={t('web.settings_technical')} variant="boxed">
-        <p className="muted small">{t('web.backup_schedule_technical')}</p>
-        <KV
-          items={[
-            [
-              t('web.backup_schedule_auto'),
-              <Ltr key="e">BACKUP_SCHEDULE_ENABLED · {BACKUP_SCHEDULE_SETTING_KEYS.enabled}</Ltr>,
-            ],
-            [
-              t('web.backup_schedule_daily'),
-              <Ltr key="d">
-                BACKUP_DAILY_TIME · {BACKUP_SCHEDULE_SETTING_KEYS.dailyTime} (HH:MM, Asia/Tehran)
-              </Ltr>,
-            ],
-            [
-              t('web.backup_schedule_interval'),
-              <Ltr key="i">
-                BACKUP_INTERVAL_MS · {BACKUP_SCHEDULE_SETTING_KEYS.intervalMinutes} (
-                {BACKUP_INTERVAL_MINUTES_MIN}–{BACKUP_INTERVAL_MINUTES_MAX})
-              </Ltr>,
-            ],
-          ]}
-        />
-      </Disclosure>
+  return (
+    <div className="bk-sched">
+      <div className="bk-sched-grid">
+        <section className="bk-control">
+          {automatic}
+          {editable && dailyRow !== undefined && (
+            <div className="bk-modes" role="group" aria-label={t('web.backup_schedule_kind')}>
+              <button
+                type="button"
+                aria-pressed={mode === 'interval'}
+                onClick={() => setMode('interval')}
+              >
+                {t('web.backup_schedule_by_interval')}
+              </button>
+              <button
+                type="button"
+                aria-pressed={mode === 'daily'}
+                onClick={() => setMode('daily')}
+              >
+                {t('web.backup_schedule_by_time')}
+              </button>
+            </div>
+          )}
+          {mode === 'daily' && dailyRow !== undefined ? dailyForm : intervalForm}
+        </section>
+        <section className="bk-control">
+          {localCopy}
+          <div className="bk-destination">
+            <strong>{t('web.backup_destination_heading')}</strong>
+            <span>{t(DESTINATION_LABEL[status.deliveryDestination])}</span>
+          </div>
+          {missingDestination}
+          {parts}
+        </section>
+      </div>
+      {feedback}
+      {technical}
     </div>
   );
 }

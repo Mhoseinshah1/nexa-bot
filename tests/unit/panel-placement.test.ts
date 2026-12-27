@@ -180,6 +180,7 @@ describe('PanelPlacementService.place', () => {
           template: null,
         },
         archivedAt: null,
+        deletedAt: null,
         drain: null,
         balancingGroup: 'eu',
         filesOnlyDelivery: false,

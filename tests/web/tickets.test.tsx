@@ -13,7 +13,7 @@ import { NAV, navPermitted, resolve } from '../../apps/web/src/app';
 import { HANDOFF_LABELS } from '../../apps/web/src/pages/handoff-labels';
 import { ticketViews } from '../../apps/web/src/pages/tickets';
 import { renderPage, stubApi } from './harness';
-import { openFilterPanel } from './ui-helpers';
+import { findAction, getAction, openFilterPanel, openFold, queryAction } from './ui-helpers';
 import { sourceFilterAbsent, rowHasBadge } from './source-helpers';
 
 /**
@@ -176,12 +176,11 @@ describe('the ticket inbox', () => {
     fireEvent.click(within(chips).getByRole('button', { name: t('web.ticket_status_open') }));
     expect(new URLSearchParams(window.location.search).get('status')).toBe('OPEN');
     expect(new URLSearchParams(window.location.search).get('awaiting')).toBeNull();
-    // No restating subtitle: the intro sits in a fold; the categories table is on the page.
-    expect(screen.getByText(t('web.tickets_about_fold'))).toBeTruthy();
+    // The categories are on the page, under their own title.
+    await openFold(t('web.ticket_manage_categories'));
     expect(
       await screen.findByRole('table', { name: t('web.ticket_categories_title') }),
     ).toBeTruthy();
-    expect(screen.queryByRole('button', { name: t('web.ticket_categories_title') })).toBeNull();
     // Status, priority, last message and created are columns of their own.
     const headers = within(screen.getAllByRole('table')[0]!)
       .getAllByRole('columnheader')
@@ -196,7 +195,7 @@ describe('the ticket inbox', () => {
     }
   });
 
-  it('has no search row of its own: the customer field is a filter in the «فیلترها» panel', async () => {
+  it('puts the customer field on the bar as the list’s search', async () => {
     stubApi([
       { url: '/tickets', body: { tickets: [summary()], nextCursor: null } },
       { url: '/ticket-categories', body: categories },
@@ -210,13 +209,13 @@ describe('the ticket inbox', () => {
       />,
     );
     await screen.findByRole('link', { name: '#42' });
-    // Demo parity (DIFFS tickets #1): the toolbar is the filters and the saved filters only.
-    expect(container.querySelector('.lfb-search')).toBeNull();
-    expect(document.getElementById('tickets-customer')).toBeNull();
-    // The applied customer reads as a removable chip, and the field is in the panel.
-    expect(container.querySelector('.lfb-chip')?.textContent).toContain('951001');
-    const panel = openFilterPanel();
-    expect(within(panel).getByLabelText(t('web.ticket_customer'))).toBeTruthy();
+    const field = within(container.querySelector<HTMLElement>('.lc-ticket-search')!).getByLabelText(
+      t('web.ticket_customer'),
+    );
+    expect(field).toHaveValue('951001');
+    // It is one control: neither a chip nor a second field in the panel.
+    expect(container.querySelector('.lc-chip')).toBeNull();
+    expect(within(openFilterPanel()).queryByLabelText(t('web.ticket_customer'))).toBeNull();
   });
 
   it('sends every filter it holds, the date range as a half-open interval', async () => {
@@ -320,7 +319,7 @@ describe('the ticket inbox', () => {
     );
     // Demo parity: the categories table is on the page, with no button to open it.
     await screen.findAllByText('مشکل اتصال');
-    expect(screen.queryByRole('button', { name: t('web.ticket_category_add') })).toBeNull();
+    expect(queryAction(t('web.ticket_category_add'))).toBeNull();
     unmount();
 
     const api = stubApi([
@@ -337,7 +336,7 @@ describe('the ticket inbox', () => {
     ]);
     renderPage(<TicketsPage route={route()} denied={false} mayAssign={false} mayEditCategories />);
     // W3: the create form opens from the card's «افزودن دسته» button, in a drawer.
-    fireEvent.click(await screen.findByRole('button', { name: t('web.ticket_category_add') }));
+    fireEvent.click(await findAction(t('web.ticket_category_add')));
     const drawer = await screen.findByRole('dialog', { name: t('web.ticket_category_add') });
     const add = within(drawer).getByRole('button', { name: t('web.ticket_category_add') });
     expect((add as HTMLButtonElement).disabled).toBe(true);
@@ -380,6 +379,7 @@ describe('the ticket inbox', () => {
       },
     ]);
     renderPage(<TicketsPage route={route()} denied={false} mayAssign={false} mayEditCategories />);
+    await openFold(t('web.ticket_manage_categories'));
     const table = await screen.findByRole('table', { name: t('web.ticket_categories_title') });
     // Demo parity: the order is an input in the row and ONE «ذخیرهٔ ترتیب» saves the changed rows.
     const order = within(table).getByLabelText(
@@ -417,9 +417,10 @@ describe('the ticket inbox', () => {
     renderPage(
       <TicketsPage route={route()} denied={false} mayAssign={false} mayEditCategories={false} />,
     );
+    await openFold(t('web.ticket_manage_categories'));
     const table = await screen.findByRole('table', { name: t('web.ticket_categories_title') });
     expect(within(table).queryByRole('textbox')).toBeNull();
-    expect(screen.queryByRole('button', { name: t('web.ticket_category_reorder') })).toBeNull();
+    expect(queryAction(t('web.ticket_category_reorder'))).toBeNull();
     expect(within(table).getByText('10')).toBeTruthy();
   });
 
@@ -511,7 +512,7 @@ describe('one ticket', () => {
     expect(screen.getByRole('button', { name: t('web.ticket_attachment_download') })).toBeTruthy();
     // Without the keys, no reply form and no status buttons.
     expect(screen.queryByLabelText(t('web.ticket_reply_text'))).toBeNull();
-    expect(screen.queryByRole('button', { name: t('web.ticket_action_close') })).toBeNull();
+    expect(queryAction(t('web.ticket_action_close'))).toBeNull();
   });
 
   it('labels the support assistant’s answer as the AI’s — never as an administrator’s — with its delivery', async () => {
@@ -881,10 +882,10 @@ describe('one ticket', () => {
         mayClose
       />,
     );
-    const close = await screen.findByRole('button', { name: t('web.ticket_action_close') });
+    const close = await findAction(t('web.ticket_action_close'));
     expect(screen.getByRole('button', { name: t('web.ticket_action_wait_customer') })).toBeTruthy();
     expect(screen.getByRole('button', { name: t('web.ticket_action_wait_support') })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: t('web.ticket_action_reopen') })).toBeNull();
+    expect(queryAction(t('web.ticket_action_reopen'))).toBeNull();
     fireEvent.click(close);
     await waitFor(() =>
       expect(api.calls.find((call) => call.url.endsWith('/status'))?.body).toEqual({
@@ -900,11 +901,11 @@ describe('one ticket', () => {
     );
     // Demo parity (A1): «مدیریت تیکت» is a framed box (a titled section), not a toolbar strip.
     const bar = await screen.findByRole('region', { name: t('web.ticket_actions') });
-    expect(
-      within(bar).getByRole('button', { name: t('web.ticket_action_close') }).className,
-    ).toContain('danger');
-    expect(within(bar).getByRole('button', { name: t('web.ticket_assignee_change') })).toBeTruthy();
-    expect(within(bar).getByRole('button', { name: t('web.ticket_priority_change') })).toBeTruthy();
+    const close = getAction(t('web.ticket_action_close'));
+    expect(bar).toContainElement(close);
+    expect(close.className).toContain('danger');
+    expect(bar).toContainElement(getAction(t('web.ticket_assignee_change')));
+    expect(bar).toContainElement(getAction(t('web.ticket_priority_change')));
     // One level-one heading, the head card's.
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
   });
@@ -919,8 +920,8 @@ describe('one ticket', () => {
     renderPage(
       <TicketDetailPage id={TICKET_ID} denied={false} mayReply mayAssign={false} mayClose />,
     );
-    expect(await screen.findByRole('button', { name: t('web.ticket_action_reopen') })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: t('web.ticket_action_close') })).toBeNull();
+    expect(await findAction(t('web.ticket_action_reopen'))).toBeTruthy();
+    expect(queryAction(t('web.ticket_action_close'))).toBeNull();
     expect(screen.getByText(t('web.ticket_reply_closed'))).toBeTruthy();
     expect(screen.queryByLabelText(t('web.ticket_reply_text'))).toBeNull();
   });
@@ -961,7 +962,7 @@ describe('one ticket', () => {
     }
     // W3: «مسئول پاسخ…» opens the select in a drawer; a choice still applies at once.
     expect(screen.queryByLabelText(t('web.ticket_assignee'), { selector: 'select' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: t('web.ticket_assignee_change') }));
+    fireEvent.click(getAction(t('web.ticket_assignee_change')));
     const select = await screen.findByLabelText(t('web.ticket_assignee'), { selector: 'select' });
     await screen.findByRole('option', { name: 'پشتیبان (@support1)' });
     fireEvent.change(select, { target: { value: ADMIN_ID } });

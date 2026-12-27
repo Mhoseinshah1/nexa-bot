@@ -92,12 +92,12 @@ describe('what a sale cost, in the Web Admin', () => {
     const api = stubApi([
       { url: API_PREFIX + COST_ROUTES.rules, method: 'GET', body: { items: [], nextCursor: null } },
       {
-        url: `${API_PREFIX}/products?limit=100`,
+        url: `${API_PREFIX}/products?limit=100&sellable=true`,
         method: 'GET',
         body: { products: [], nextCursor: 'second-page' },
       },
       {
-        url: `${API_PREFIX}/products?limit=100&cursor=second-page`,
+        url: `${API_PREFIX}/products?limit=100&cursor=second-page&sellable=true`,
         method: 'GET',
         body: { products: [product({ id: PRODUCT, title: 'پلن آزمایشی' })], nextCursor: null },
       },
@@ -105,6 +105,7 @@ describe('what a sale cost, in the Web Admin', () => {
     ]);
     renderPage(<CostRules mayEdit />);
     expect(await screen.findByText(t('web.cost_rules_empty'))).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: t('web.cost_rule_add') }));
     const field = (label: Parameters<typeof t>[0]) => screen.getByLabelText(t(label));
     await waitFor(() => expect(field('web.cost_subject')).toBeInTheDocument());
     const submit = screen.getByRole('button', { name: t('web.cost_rule_save') });

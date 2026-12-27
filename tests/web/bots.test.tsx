@@ -6,6 +6,7 @@ import { t } from '../../apps/web/src/i18n/web.fa';
 import { BotsPage } from '../../apps/web/src/pages/bots';
 import { resolve } from '../../apps/web/src/app';
 import { renderPage, stubApi } from './harness';
+import { getAction } from './ui-helpers';
 
 /**
  * The Bots page (WP13, `docs/wp13-bots-management-audit.md`).
@@ -298,7 +299,7 @@ describe('the Bots page', () => {
       },
     ]);
     renderPage(page({ mayOperate: true }));
-    fireEvent.click(await screen.findByRole('button', { name: 'بررسی زنده با تلگرام' }));
+    fireEvent.click(await screen.findByRole('button', { name: t('web.payment_gateway_check') }));
 
     const result = await screen.findByTestId('bot-diagnostic');
     expect(within(result).getByText('تلگرام توکن را پذیرفت.')).toBeInTheDocument();
@@ -348,7 +349,7 @@ describe('the Bots page', () => {
       },
     ]);
     renderPage(page({ mayOperate: true }));
-    fireEvent.click(await screen.findByRole('button', { name: 'بررسی زنده با تلگرام' }));
+    fireEvent.click(await screen.findByRole('button', { name: t('web.payment_gateway_check') }));
     const result = await screen.findByTestId('bot-diagnostic');
     expect(within(result).getByText('با نشانی ثبت‌شده در این نصب یکی نیست')).toBeInTheDocument();
     expect(result.textContent).toContain('این نصب هنوز نشانی عمومی خود را ثبت نکرده است');
@@ -401,7 +402,7 @@ describe('the Bots page', () => {
       },
     ]);
     renderPage(page({ mayOperate: true, mayReplaceToken: true }));
-    fireEvent.click(await screen.findByRole('button', { name: 'بررسی زنده با تلگرام' }));
+    fireEvent.click(await screen.findByRole('button', { name: t('web.payment_gateway_check') }));
     expect(await screen.findByTestId('bot-diagnostic')).toBeInTheDocument();
 
     const { input, submit } = openToken();
@@ -565,10 +566,10 @@ describe('the Bots page', () => {
       },
     ]);
     renderPage(page({ mayOperate: true }));
-    fireEvent.click(await screen.findByRole('button', { name: 'بررسی زنده با تلگرام' }));
+    fireEvent.click(await screen.findByRole('button', { name: t('web.payment_gateway_check') }));
     expect(await screen.findByTestId('bot-diagnostic')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'توقف ربات' }));
+    fireEvent.click(getAction('توقف ربات'));
     const confirm = await screen.findAllByRole('button', { name: /توقف/u });
     fireEvent.click(confirm[confirm.length - 1] as HTMLElement);
     await waitFor(() => expect(screen.queryByTestId('bot-diagnostic')).toBeNull());
@@ -623,13 +624,6 @@ describe('the Bots page', () => {
     expect(screen.getByTestId('bots-summary')).toHaveTextContent(/[0۰]\s*نیازمند توجه/u);
   });
 
-  it('draws «افزودن ربات» as its own titled card', async () => {
-    stubApi([listRoute([bot()])]);
-    renderPage(page({}));
-    await screen.findByText('@acme_store_bot');
-    expect(screen.getByRole('region', { name: 'افزودن ربات' })).toHaveTextContent('ربات اصلی');
-  });
-
   it('fetches nothing for a role without settings.view', () => {
     const api = stubApi([listRoute()]);
     renderPage(page({ denied: true }));
@@ -637,7 +631,7 @@ describe('the Bots page', () => {
   });
 
   /** Owner revision 20 — no "primary bot" to add; the page carries no note about unbuilt bots. */
-  it('records the add-flow decision at /bots, and offers no way to add a bot', async () => {
+  it('offers no way to add a bot, and writes no note about it', async () => {
     stubApi([listRoute()]);
     const resolved = resolve({ path: '/bots', query: new URLSearchParams() }, [
       'settings.view',
@@ -647,8 +641,6 @@ describe('the Bots page', () => {
     const { container } = renderPage(resolved.element as ReactElement);
     await screen.findByText('@acme_store_bot');
     const text = container.textContent ?? '';
-    expect(text).toContain('ربات اصلی');
-    expect(text).toContain('وجود نخواهد داشت');
     // C6: no meta note about what is not built yet, and no talk of a missing add button.
     expect(text).not.toContain('هنوز ساخته نشده');
     expect(text).not.toContain('دکمهٔ افزودن وجود ندارد');

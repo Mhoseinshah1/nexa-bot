@@ -484,8 +484,8 @@ export class TonPaysAdapter implements ExternalGatewayAdapter {
       }
       const requestAmount = metadataAmount(parsed.data.request_amount);
       /*
-       * R12 F1 item 5: an approval whose `request_amount` is present and is not the amount
-       * Nexa sent (Toman, the provider's unit) is a MISMATCH, held and never settled.
+       * R12 F1 item 5: an approval whose `request_amount` is missing, unreadable or not the
+       * amount Nexa sent (Toman, the provider's unit) is a MISMATCH, held and never settled.
        */
       const judged = tonpaysInquiryVerdict({
         status: parsed.data.status,

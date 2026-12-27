@@ -1,0 +1,320 @@
+import { sql, type SQL } from 'drizzle-orm';
+import {
+  ledgerReasonsIn,
+  SALE_ORDER_ORIGINS,
+  SALE_ORDER_PURPOSES,
+  type BusinessDomain,
+  type CurrencyCode,
+  type ExpenseCategory,
+  type ExpenseScope,
+  type LedgerReason,
+  type ProfitMissingPage,
+  type ProfitSection,
+  type TenantContext,
+} from '@nexa/contracts';
+import type { Database } from '../../../../infrastructure/persistence/database.js';
+import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
+import { requireTenantId } from '../../../../infrastructure/persistence/unit-of-work.js';
+import type { ProfitFacts, ProfitItem } from '../application/profit-statement.js';
+import type { ProfitReader, Window } from '../application/ports.js';
+
+const list = (values: readonly string[]) =>
+  sql`ARRAY[${sql.join(
+    values.map((value) => sql`${value}`),
+    sql`, `,
+  )}]::text[]`;
+const COMMISSION: readonly LedgerReason[] = [
+  ...ledgerReasonsIn('REFERRAL_COMMISSION'),
+  ...ledgerReasonsIn('REFERRAL_COMMISSION_REVERSAL'),
+];
+const REWARD: readonly LedgerReason[] = [
+  ...ledgerReasonsIn('CASHBACK'),
+  ...ledgerReasonsIn('CASHBACK_REVERSAL'),
+  ...ledgerReasonsIn('GIFT'),
+];
+const UNCLASSIFIED: readonly LedgerReason[] = [
+  ...ledgerReasonsIn('GIFT_CARD'),
+  ...ledgerReasonsIn('ADMINISTRATIVE'),
+];
+
+/** An order that sold something, of either section. */
+export const SALE = sql`(o.state IN ('PAID', 'REFUNDED') AND o.origin = ANY(${list(SALE_ORDER_ORIGINS)})
+  AND (o.business_domain = 'DIGITAL' OR o.purpose = ANY(${list(SALE_ORDER_PURPOSES)})))`;
+
+/** What an order `o` sold, by the names a report uses. Joined with `ITEM_JOINS`. */
+export const ITEM = sql`o.business_domain AS section,
+  CASE WHEN o.business_domain = 'DIGITAL' THEN dl.variant_id::text
+       ELSE COALESCE(o.product_id::text, o.purpose) END AS item_key,
+  CASE WHEN o.business_domain <> 'DIGITAL' THEN o.line_title
+       WHEN dl.product_title = dl.variant_title THEN dl.product_title
+       ELSE dl.product_title || ' · ' || dl.variant_title END AS title,
+  CASE WHEN o.business_domain = 'DIGITAL' THEN dc.id::text ELSE pc.id::text END AS category_key,
+  CASE WHEN o.business_domain = 'DIGITAL' THEN dc.title_fa ELSE pc.name END AS category`;
+export const ITEM_JOINS = sql`
+  LEFT JOIN products pr ON pr.tenant_id = o.tenant_id AND pr.id = o.product_id
+  LEFT JOIN product_categories pc ON pc.tenant_id = o.tenant_id AND pc.id = pr.category_id
+  LEFT JOIN dp_order_lines dl ON dl.tenant_id = o.tenant_id AND dl.order_id = o.id
+  LEFT JOIN dp_variants dv ON dv.tenant_id = o.tenant_id AND dv.id = dl.variant_id
+  LEFT JOIN dp_products dp ON dp.tenant_id = o.tenant_id AND dp.id = dv.product_id
+  LEFT JOIN dp_categories dc ON dc.tenant_id = o.tenant_id AND dc.id = dp.category_id`;
+
+/**
+ * `cost`: one row for each order of `sold` that has any cost on record, as `effectiveCosts` reads
+ * it. A component charged for real is its charges; another is what settlement stated. `unknown`
+ * says that a component has no amount in the order's currency.
+ */
+const COST_CTES = sql`
+  charged AS (
+    SELECT ob.order_id, ob.component,
+           CASE WHEN bool_or(ob.converted_amount IS NULL) THEN NULL
+                ELSE sum(ob.converted_amount) END AS amount
+      FROM order_cost_observations ob JOIN sold ON sold.id = ob.order_id
+     WHERE ob.tenant_id = sold.tenant_id AND ob.amount IS NOT NULL
+       AND NOT EXISTS (SELECT 1 FROM order_cost_observations later
+                        WHERE later.tenant_id = ob.tenant_id AND later.supersedes_id = ob.id)
+     GROUP BY 1, 2
+  ), stated AS (
+    SELECT cl.order_id, cl.component,
+           CASE WHEN bool_or(cl.converted_amount IS NULL) THEN NULL
+                ELSE sum(cl.converted_amount) END AS amount
+      FROM order_cost_lines cl JOIN sold ON sold.id = cl.order_id
+     WHERE cl.tenant_id = sold.tenant_id
+     GROUP BY 1, 2
+  ), effective AS (
+    SELECT COALESCE(c.order_id, s.order_id) AS order_id,
+           COALESCE(c.component, s.component) AS component,
+           c.order_id IS NOT NULL AS actual,
+           CASE WHEN c.order_id IS NOT NULL THEN c.amount ELSE s.amount END AS amount
+      FROM charged c FULL JOIN stated s ON s.order_id = c.order_id AND s.component = c.component
+  ), cost AS (
+    SELECT order_id,
+           count(*) FILTER (WHERE component <> 'PAYMENT_FEE') AS parts,
+           bool_or(amount IS NULL) FILTER (WHERE component <> 'PAYMENT_FEE') AS unknown,
+           bool_and(actual) FILTER (WHERE component <> 'PAYMENT_FEE') AS actual,
+           sum(amount) FILTER (WHERE component <> 'PAYMENT_FEE') AS total,
+           sum(amount) FILTER (WHERE component <> 'PAYMENT_FEE' AND NOT actual) AS estimated,
+           sum(amount) FILTER (WHERE component = 'PAYMENT_FEE') AS fee
+      FROM effective GROUP BY 1
+  )`;
+const MISSING = sql`(COALESCE(k.parts, 0) = 0 OR k.unknown)`;
+
+interface ItemRow {
+  readonly bucket: number;
+  readonly currency: CurrencyCode;
+  readonly section: BusinessDomain | null;
+  readonly item_key: string;
+  readonly title: string;
+  readonly category_key: string | null;
+  readonly category: string | null;
+}
+const itemOf = (row: ItemRow, section: BusinessDomain): ProfitItem => ({
+  bucket: row.bucket,
+  currency: row.currency,
+  section,
+  itemKey: row.item_key,
+  title: row.title,
+  categoryKey: row.category_key,
+  category: row.category,
+});
+
+/** The facts of a profit and loss, each on its own date. It reads and never decides. */
+@ScopeBound()
+export class DrizzleProfitReader implements ProfitReader {
+  constructor(private readonly db: Database) {}
+
+  private async rows<T>(query: SQL): Promise<readonly T[]> {
+    return (await this.db.execute(query)).rows as unknown as readonly T[];
+  }
+
+  async facts(scope: TenantContext, boundaries: readonly Date[]): Promise<ProfitFacts> {
+    const [from, to] = [boundaries[0], boundaries.at(-1)];
+    if (from === undefined || to === undefined || boundaries.length < 2) {
+      return { sales: [], refunds: [], credits: [], expenses: [] };
+    }
+    const tenantId = requireTenantId(scope);
+    const window: Window = { from, to };
+    const bounds = sql`${sql.param(boundaries.map((at) => at.toISOString()))}::timestamptz[]`;
+    const bucket = (at: SQL) => sql`(width_bucket(${at}, ${bounds}) - 1)::int`;
+    const during = (at: SQL) => sql`${at} >= ${window.from} AND ${at} < ${window.to}`;
+    const [sales, refunds, credits, expenses] = await Promise.all([
+      this.rows<
+        ItemRow & {
+          section: BusinessDomain;
+          orders: number;
+          listed: string;
+          discounts: string;
+          paid_without_cost: string;
+          cost: string;
+          estimated_cost: string;
+          fees: string;
+          actual: number;
+          estimated: number;
+          missing: number;
+          without_fee: number;
+        }
+      >(sql`
+        WITH sold AS MATERIALIZED (
+          SELECT o.tenant_id, o.id, ${bucket(sql`o.settled_at`)} AS bucket, o.currency,
+                 o.subtotal_amount, o.discount_amount, o.total_amount, o.settled_at, ${ITEM}
+            FROM orders o ${ITEM_JOINS}
+           WHERE o.tenant_id = ${tenantId} AND ${SALE} AND ${during(sql`o.settled_at`)}
+        ), ${COST_CTES}, paid AS (
+          SELECT p.order_id, sum(p.customer_fee_amount) AS customer_fee,
+                 bool_or(p.method = 'GATEWAY'
+                   AND p.gateway_provider IS DISTINCT FROM 'MANUAL_TRANSFER') AS gateway
+            FROM payments p JOIN sold ON sold.id = p.order_id
+           WHERE p.tenant_id = sold.tenant_id AND p.state = 'CONFIRMED'
+             AND p.currency = sold.currency
+           GROUP BY 1
+        )
+        SELECT s.bucket, s.currency, s.section, s.item_key, s.category_key,
+               (array_agg(s.title ORDER BY s.settled_at DESC, s.id))[1] AS title,
+               (array_agg(s.category ORDER BY s.settled_at DESC, s.id))[1] AS category,
+               count(*)::int AS orders, sum(s.subtotal_amount)::text AS listed,
+               sum(s.discount_amount)::text AS discounts,
+               COALESCE(sum(s.total_amount) FILTER (WHERE ${MISSING}), 0)::text AS paid_without_cost,
+               COALESCE(sum(k.total) FILTER (WHERE NOT ${MISSING}), 0)::text AS cost,
+               COALESCE(sum(k.estimated) FILTER (WHERE NOT ${MISSING}), 0)::text AS estimated_cost,
+               COALESCE(sum(k.fee - COALESCE(p.customer_fee, 0)), 0)::text AS fees,
+               count(*) FILTER (WHERE NOT ${MISSING} AND k.actual)::int AS actual,
+               count(*) FILTER (WHERE NOT ${MISSING} AND NOT k.actual)::int AS estimated,
+               count(*) FILTER (WHERE ${MISSING})::int AS missing,
+               count(*) FILTER (WHERE p.gateway AND k.fee IS NULL)::int AS without_fee
+          FROM sold s
+          LEFT JOIN cost k ON k.order_id = s.id
+          LEFT JOIN paid p ON p.order_id = s.id
+         GROUP BY 1, 2, 3, 4, 5`),
+      this.rows<ItemRow & { section: BusinessDomain; amount: string; without_cost: string }>(sql`
+        WITH back AS MATERIALIZED (
+          SELECT r.amount, r.currency AS refund_currency, ${bucket(sql`r.completed_at`)} AS bucket,
+                 COALESCE(r.order_id, p.order_id) AS order_id
+            FROM refunds r
+            JOIN payments p ON p.tenant_id = r.tenant_id AND p.id = r.payment_id
+           WHERE r.tenant_id = ${tenantId} AND r.state = 'COMPLETED' AND ${during(sql`r.completed_at`)}
+        ), sold AS MATERIALIZED (
+          SELECT DISTINCT o.tenant_id, o.id, ${ITEM}
+            FROM back JOIN orders o ON o.tenant_id = ${tenantId} AND o.id = back.order_id
+            ${ITEM_JOINS}
+           WHERE ${SALE}
+        ), ${COST_CTES}
+        SELECT b.bucket, b.refund_currency AS currency, s.section, s.item_key, s.title,
+               s.category_key, s.category, sum(b.amount)::text AS amount,
+               COALESCE(sum(b.amount) FILTER (WHERE ${MISSING}), 0)::text AS without_cost
+          FROM back b JOIN sold s ON s.id = b.order_id
+          LEFT JOIN cost k ON k.order_id = s.id
+         GROUP BY 1, 2, 3, 4, 5, 6, 7`),
+      this.rows<ItemRow & { kind: 'COMMISSION' | 'REWARD' | 'UNCLASSIFIED'; amount: string }>(sql`
+        SELECT e.bucket, e.currency, e.kind, e.section, e.item_key, e.title, e.category_key,
+               e.category, sum(e.signed)::text AS amount
+          FROM (
+            SELECT ${bucket(sql`w.created_at`)} AS bucket, w.currency,
+                   CASE WHEN w.reason = ANY(${list(COMMISSION)}) THEN 'COMMISSION'
+                        WHEN w.reason = ANY(${list(REWARD)}) THEN 'REWARD'
+                        ELSE 'UNCLASSIFIED' END AS kind,
+                   CASE WHEN w.direction = 'CREDIT' THEN w.amount ELSE -w.amount END AS signed,
+                   ${ITEM}
+              FROM wallet_entries w
+              LEFT JOIN orders o ON o.tenant_id = w.tenant_id AND o.id = w.order_id
+              ${ITEM_JOINS}
+             WHERE w.tenant_id = ${tenantId} AND ${during(sql`w.created_at`)}
+               AND w.reason = ANY(${list([...COMMISSION, ...REWARD, ...UNCLASSIFIED])})
+          ) e
+         GROUP BY 1, 2, 3, 4, 5, 6, 7, 8`),
+      this.rows<{
+        bucket: number;
+        currency: CurrencyCode;
+        scope: ExpenseScope;
+        category: ExpenseCategory;
+        amount: string;
+      }>(sql`
+        SELECT ${bucket(sql`x.incurred_at`)} AS bucket, x.currency, x.scope, x.category,
+               sum(x.amount)::text AS amount
+          FROM operating_expenses x
+         WHERE x.tenant_id = ${tenantId} AND x.voided_at IS NULL AND ${during(sql`x.incurred_at`)}
+         GROUP BY 1, 2, 3, 4`),
+    ]);
+    return {
+      sales: sales.map((row) => ({
+        ...itemOf(row, row.section),
+        orders: row.orders,
+        listed: BigInt(row.listed),
+        discounts: BigInt(row.discounts),
+        paidWithoutCost: BigInt(row.paid_without_cost),
+        cost: BigInt(row.cost),
+        estimatedCost: BigInt(row.estimated_cost),
+        fees: BigInt(row.fees),
+        actual: row.actual,
+        estimated: row.estimated,
+        missing: row.missing,
+        withoutFee: row.without_fee,
+      })),
+      refunds: refunds.map((row) => ({
+        ...itemOf(row, row.section),
+        amount: BigInt(row.amount),
+        amountWithoutCost: BigInt(row.without_cost),
+      })),
+      credits: credits.map((row) => ({
+        bucket: row.bucket,
+        currency: row.currency,
+        kind: row.kind,
+        item: row.section === null ? null : itemOf(row, row.section),
+        amount: BigInt(row.amount),
+      })),
+      expenses: expenses.map(({ amount, ...row }) => ({ ...row, amount: BigInt(amount) })),
+    };
+  }
+
+  async ordersWithoutCost(
+    scope: TenantContext,
+    window: Window,
+    filter: {
+      readonly section: ProfitSection;
+      readonly currency: CurrencyCode;
+      readonly after: { readonly at: string; readonly id: string } | null;
+    },
+    limit: number,
+  ): Promise<readonly (ProfitMissingPage['items'][number] & { readonly cursor: string })[]> {
+    const tenantId = requireTenantId(scope);
+    const rows = await this.rows<{
+      id: string;
+      code: string | null;
+      section: BusinessDomain;
+      purpose: ProfitMissingPage['items'][number]['purpose'];
+      title: string;
+      settled_at: string;
+      currency: CurrencyCode;
+      total_amount: string;
+      position: string;
+    }>(sql`
+      WITH sold AS MATERIALIZED (
+        SELECT o.tenant_id, o.id, o.code, o.purpose, o.settled_at, o.currency, o.total_amount, ${ITEM}
+          FROM orders o ${ITEM_JOINS}
+         WHERE o.tenant_id = ${tenantId} AND ${SALE} AND o.currency = ${filter.currency}
+           AND o.settled_at >= ${window.from} AND o.settled_at < ${window.to}
+           ${filter.section === 'ALL' ? sql`` : sql`AND o.business_domain = ${filter.section}`}
+           ${
+             filter.after === null
+               ? sql``
+               : sql`AND (o.settled_at, o.id) < (${filter.after.at}::timestamptz, ${filter.after.id}::uuid)`
+           }
+      ), ${COST_CTES}
+      SELECT s.id, s.code, s.section, s.purpose, s.title, s.settled_at, s.currency,
+             s.total_amount::text AS total_amount,
+             to_char(s.settled_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
+               || '|' || s.id AS position
+        FROM sold s LEFT JOIN cost k ON k.order_id = s.id
+       WHERE ${MISSING}
+       ORDER BY s.settled_at DESC, s.id DESC LIMIT ${limit}`);
+    return rows.map((row) => ({
+      orderId: row.id,
+      code: row.code,
+      section: row.section,
+      purpose: row.purpose,
+      title: row.title,
+      settledAt: new Date(row.settled_at).toISOString(),
+      currency: row.currency,
+      paidMinor: row.total_amount,
+      cursor: row.position,
+    }));
+  }
+}

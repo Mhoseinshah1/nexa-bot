@@ -274,8 +274,8 @@ describe('the sidebar', () => {
       },
     ]);
     const { container } = renderPage(<App />);
-    // Both groups are folded: each shows the amber dot, the links' badges are inside.
-    await waitFor(() => expect(screen.getAllByTestId('nav-group-dot')).toHaveLength(2));
+    // Both groups are folded: each shows its own sum, the links' badges are inside.
+    await waitFor(() => expect(container.querySelectorAll('.ws-count')).toHaveLength(2));
     // Both groups are folded on the dashboard: open each to read its link's own counter.
     fireEvent.click(navGroupHeader('web.navgroup_customers') as HTMLElement);
     const services = container.querySelector('.nav a[href="/services"]') as HTMLElement;
@@ -315,7 +315,7 @@ describe('the sidebar', () => {
       },
     ]);
     const { container } = renderPage(<App />);
-    await waitFor(() => expect(screen.queryByTestId('nav-group-dot')).not.toBeNull());
+    await waitFor(() => expect(container.querySelector('.ws-count')).not.toBeNull());
     fireEvent.click(navGroupHeader('web.navgroup_system') as HTMLElement);
     const badge = container.querySelector('.nav a .cnt') as HTMLElement;
     const capped = formatNumber(COUNTER_CAP);

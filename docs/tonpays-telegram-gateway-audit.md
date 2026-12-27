@@ -1457,3 +1457,22 @@ three TonPays rules are unchanged; a cancel moves no money in either direction.
    explicit request, and an automatic repeat is exactly what rule three of the gateway forbids.
 3. **No feature flag.** This restores a button the owner expects; it moves no money and sends no
    new message by itself.
+
+## 22. Final review (December 2026): an approval stands only for the amount Nexa sent
+
+Owner decision: an ordinary payment through this route must match the expected amount. A mismatch
+never settles, provisions, credits a wallet or triggers a refund by itself; it is kept for an
+operator, with its evidence, and recorded once.
+
+- **What is compared.** The inquiry's `request_amount` with `gateway_invoices.sent_amount`, both in
+  Toman, by the website route's own rule (`tonpaysInquiryVerdict`). `final_amount` is TonPays' own
+  transfer figure, differs from the invoiced amount in ordinary payments, and is never compared.
+- **Different, unreadable or absent:** `MISMATCH`. Inside the deadline the payment becomes
+  `UNKNOWN`, with one `payment.lose_track` audit row naming both amounts, one
+  `PaymentOutcomeUnknown` and the operator's condition `payments.gateway_review_unresolved`. An
+  operator then reconciles it (`payments.reconcile`). On a payment already closed it is recorded as
+  a late completion, which neither the automatic late credit nor an operator's late decision can
+  spend.
+- **Absent:** held the same way, on this route and on the website route (owner decision, 25 December
+  2026; it replaces the earlier rule that judged such an answer by `status` and `paid`). The
+  provider's document lists the field on every inquiry, so an answer without it is unexpected.

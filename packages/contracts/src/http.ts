@@ -1,3 +1,4 @@
+import { resellerKindSchema } from './reporting.js';
 import { TETRAPAY_ENVIRONMENTS } from './tetrapay.js';
 import { z } from 'zod';
 import {
@@ -1272,6 +1273,11 @@ export const notificationListResponseSchema = z.object({
    * that had the alerts pager offering an "older" page that did not exist.
    */
   nextCursor: z.object({ at: isoTimestamp, id: z.string() }).nullable(),
+  /** Every message of this shop, by status: not of the page, and not of the status asked for. */
+  totals: z
+    .record(z.enum(NOTIFICATION_STATUSES), z.number().int().nonnegative())
+    .nullable()
+    .default(null),
 });
 /**
  * The bounded page size a notification list accepts.
@@ -1286,6 +1292,7 @@ export const notificationListResponseSchema = z.object({
 export const notificationListQuerySchema = z
   .object({
     limit: z.coerce.number().int().positive().max(200).optional(),
+    status: z.enum(NOTIFICATION_STATUSES).optional(),
     /**
      * The keyset cursor: the `createdAt` of the oldest intent already shown,
      * and its id.
@@ -1724,6 +1731,8 @@ export const panelSummarySchema = z.object({
   /** «نام پروفایل در sing-box»: DEFAULT, USERNAME or CUSTOM, and the owner's text for CUSTOM. */
   singboxNameMode: z.enum(SINGBOX_NAME_MODES),
   singboxNameCustom: z.string().nullable(),
+  /** Set while the panel is deleted and recoverable. */
+  deletedAt: isoTimestamp.nullable().default(null),
   createdAt: isoTimestamp,
   updatedAt: isoTimestamp,
 });
@@ -1746,7 +1755,8 @@ export type PanelSummaryResponse = z.infer<typeof panelSummarySchema>;
  * question, and it is the one an operator looking for something to restore
  * would have to filter by eye.
  */
-export const PANEL_LIST_ARCHIVED_MODES = ['exclude', 'only'] as const;
+/** `deleted`: the recoverable deletions, which neither other list shows. */
+export const PANEL_LIST_ARCHIVED_MODES = ['exclude', 'only', 'deleted'] as const;
 export type PanelListArchivedMode = (typeof PANEL_LIST_ARCHIVED_MODES)[number];
 
 /**
@@ -2072,6 +2082,56 @@ export const setPanelStatusRequestSchema = z.object({
 export type SetPanelStatusRequest = z.infer<typeof setPanelStatusRequestSchema>;
 
 /**
+ * Taking a finished panel out of sight. Three acts, from the lightest to the one with no way back:
+ * ARCHIVE stops using it (`status`); DELETE hides it everywhere and RECOVER brings it back to the
+ * archive; ERASE destroys the stored connection keys of a deleted panel, for good. None removes
+ * a service, an order, a payment or a customer: the panel's row stays for them to name.
+ */
+export const PANEL_DELETION_BLOCKERS = [
+  'NOT_ARCHIVED',
+  /** Services on it that have not ended. */
+  'LIVE_SERVICES',
+  /** Unpaid or unfulfilled orders holding a place on it. */
+  'OPEN_ORDERS',
+  /** Products and add-ons still set to be delivered from it. */
+  'PRODUCTS',
+] as const;
+export type PanelDeletionBlocker = (typeof PANEL_DELETION_BLOCKERS)[number];
+export const panelDeletionReportSchema = z.object({
+  deletedAt: z.iso.datetime().nullable(),
+  deletedBy: z.string().nullable(),
+  /** What stands in the way now. Empty: it can be deleted. */
+  blockers: z.array(
+    z.object({ kind: z.enum(PANEL_DELETION_BLOCKERS), count: z.number().int().positive() }),
+  ),
+  /** What stays in the records and keeps naming this panel. */
+  kept: z.object({
+    services: z.number().int().nonnegative(),
+    orders: z.number().int().nonnegative(),
+  }),
+  hasCredentials: z.boolean(),
+});
+export type PanelDeletionReport = z.infer<typeof panelDeletionReportSchema>;
+export const panelDeletionCommandSchema = z.discriminatedUnion('action', [
+  z.strictObject({
+    action: z.literal('DELETE'),
+    /** The panel's name, typed by the operator. */
+    confirmName: z.string().trim().min(1).max(255),
+    idempotencyKey: z.string().min(8).max(255),
+  }),
+  z.strictObject({
+    action: z.literal('RECOVER'),
+    idempotencyKey: z.string().min(8).max(255),
+  }),
+  z.strictObject({
+    action: z.literal('ERASE_CREDENTIALS'),
+    confirmName: z.string().trim().min(1).max(255),
+    idempotencyKey: z.string().min(8).max(255),
+  }),
+]);
+export type PanelDeletionCommand = z.infer<typeof panelDeletionCommandSchema>;
+
+/**
  * A connection test.
  *
  * Idempotency-keyed like every other state-changing command, because it IS one:
@@ -2189,6 +2249,7 @@ export const PANEL_ROUTES = {
   update: (id: string) => `/panels/${encodeURIComponent(id)}`,
   credentials: (id: string) => `/panels/${encodeURIComponent(id)}/credentials`,
   status: (id: string) => `/panels/${encodeURIComponent(id)}/status`,
+  deletion: (id: string) => `/panels/${encodeURIComponent(id)}/deletion`,
   test: (id: string) => `/panels/${encodeURIComponent(id)}/test`,
   /** Track 3 §2: the panel's PANEL-scoped settings. `panels.view`; a write `panels.edit`. */
   settings: (id: string) => `/panels/${encodeURIComponent(id)}/settings`,
@@ -2595,6 +2656,12 @@ export const productListQuerySchema = z.object({
   source: recordSourceSchema.optional(),
   /** The current products or the import's historical archive (`PRODUCT_LIST_VIEWS`); absent is both. */
   view: z.enum(PRODUCT_LIST_VIEWS).optional(),
+  /**
+   * `true`: only what a customer or a reseller could be sold today — ACTIVE, priced in the
+   * currency the shop sells in, filed under an ACTIVE category and on a panel that is ACTIVE and
+   * not archived. For a selector that configures future sales; a history reads by id instead.
+   */
+  sellable: z.literal('true').optional(),
   status: z.enum(PRODUCT_STATUSES).optional(),
   audience: z.enum(PRODUCT_AUDIENCES).optional(),
   title: z.string().max(PRODUCT_TITLE_MAX_LENGTH).optional(),
@@ -2632,6 +2699,16 @@ export const productStatusRequestSchema = z.object({
 });
 export type ProductStatusRequest = z.infer<typeof productStatusRequestSchema>;
 
+/**
+ * Deleting a product, a package or a custom rate, which take the body above.
+ *
+ * Deleted for good as far as anybody administering the shop is concerned: it leaves every list and
+ * selector and is never sold again. The row stays, because orders, services, costs and audit
+ * records name it.
+ */
+export const catalogItemDeletedResponseSchema = z.object({ deleted: z.literal(true) });
+export type CatalogItemDeletedResponse = z.infer<typeof catalogItemDeletedResponseSchema>;
+
 export const PRODUCT_ROUTES = {
   list: '/products',
   create: '/products',
@@ -2639,6 +2716,7 @@ export const PRODUCT_ROUTES = {
   update: (id: string) => `/products/${encodeURIComponent(id)}`,
   activate: (id: string) => `/products/${encodeURIComponent(id)}/activate`,
   deactivate: (id: string) => `/products/${encodeURIComponent(id)}/deactivate`,
+  remove: (id: string) => `/products/${encodeURIComponent(id)}`,
   /** «ارسال توضیح از تلگرام»: open a capture request / read one. */
   descriptionCaptures: (id: string) => `/products/${encodeURIComponent(id)}/description-captures`,
   descriptionCapture: (id: string, captureId: string) =>
@@ -2966,6 +3044,7 @@ export const SERVICE_ADDON_ROUTES = {
   update: (id: string) => `/service-addons/${encodeURIComponent(id)}`,
   activate: (id: string) => `/service-addons/${encodeURIComponent(id)}/activate`,
   deactivate: (id: string) => `/service-addons/${encodeURIComponent(id)}/deactivate`,
+  remove: (id: string) => `/service-addons/${encodeURIComponent(id)}`,
 } as const;
 
 // --- Discounts and cashback (WP8) -------------------------------------------
@@ -3739,6 +3818,7 @@ export const resellerSummarySchema = z.object({
   source: recordSourceSchema.default(DEFAULT_RECORD_SOURCE),
   telegramUserId: z.string(),
   displayName: z.string().nullable(),
+  kind: resellerKindSchema.default('DIRECT'),
   tier: z.object({ id: z.string(), name: z.string() }),
   status: z.enum(RESELLER_STATUSES),
   pricingMode: z.enum(RESELLER_OVERRIDE_MODES),
@@ -3778,6 +3858,8 @@ export const resellerListQuerySchema = z.object({
   source: recordSourceSchema.optional(),
   status: z.enum(RESELLER_STATUSES).optional(),
   tierId: uuidV7Schema.optional(),
+  /** Resellers with a bot of their own, or those without one. */
+  kind: resellerKindSchema.optional(),
   /** A Telegram user id (digits) or part of a display name. */
   search: z.string().trim().min(1).max(64).optional(),
 });

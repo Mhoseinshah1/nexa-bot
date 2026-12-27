@@ -425,6 +425,7 @@ function asLaneContext(context: ResellerWebContext): MiniAppContext {
     botInstanceId: context.botInstanceId,
     sessionId: context.sessionId,
     customer: context.customer,
+    outsideTelegram: false,
     telegramUserId: context.customer.telegramUserId,
   };
 }

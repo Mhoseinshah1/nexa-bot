@@ -1,0 +1,546 @@
+/* One rhythm for navigation, in both colour schemes. */
+.glass-ui .sidebar:has(.ws-nav-find) .nav {
+  padding: 3px 10px 14px;
+  scroll-padding-block: 12px;
+  scrollbar-color: var(--line-2) transparent;
+}
+.glass-ui .sidebar .ws-nav-find {
+  margin-block-end: 9px;
+}
+.glass-ui .sidebar .ws-pin-links button {
+  justify-content: flex-start;
+  padding-inline: 11px;
+  gap: 8px;
+  min-height: 35px;
+}
+.glass-ui .sidebar .ws-pin-head {
+  padding-inline: 7px;
+  gap: 13px;
+}
+.glass-ui .sidebar .ws-pins {
+  padding: 0 2px 10px;
+  margin-bottom: 7px;
+}
+.glass-ui .sidebar .ws-pin-head button {
+  font-weight: 550;
+}
+.glass-ui .sidebar .ws-pin-head button[aria-pressed='true'] {
+  font-weight: 750;
+}
+.glass-ui
+  .sidebar:has(.ws-nav-find)
+  .nav
+  :is(.nav-group-head, .nav-standalone a, .nav-group-items a) {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto 14px;
+  gap: 9px;
+  min-height: 38px;
+  align-items: center;
+  width: 100%;
+  margin-block: 0;
+  padding: 6px 10px;
+  font-size: var(--fs-ui);
+  font-weight: 580;
+  text-align: start;
+  border-radius: var(--radius-ctl);
+  line-height: 1.55;
+}
+.glass-ui .sidebar .nav .nav-group-head > .chev {
+  grid-column: 4;
+  justify-self: center;
+  align-self: center;
+  opacity: 0.72;
+}
+.glass-ui .sidebar .nav .nav-group-head > .ws-group-icon,
+.glass-ui .sidebar .nav a > .ico {
+  width: 16px;
+  height: 16px;
+  justify-self: center;
+  opacity: 0.86;
+}
+.glass-ui .sidebar .nav .nav-section {
+  margin-block: 2px 0;
+}
+.glass-ui .sidebar .nav .nav-standalone + .nav-section {
+  padding-block-start: 7px;
+  margin-block-start: 6px;
+}
+.glass-ui .sidebar .nav .nav-section.open > .nav-group-head {
+  font-weight: 730;
+  color: var(--fg);
+}
+.glass-ui .sidebar .nav .nav-group-items {
+  border: 0;
+  margin: 1px 0 6px;
+  padding: 0;
+  position: relative;
+}
+.glass-ui .sidebar .nav .nav-group-items:before {
+  content: '';
+  position: absolute;
+  inset-block: 4px;
+  inset-inline-start: 18px;
+  width: 1px;
+  background: var(--line-2);
+}
+.glass-ui .sidebar:has(.ws-nav-find) .nav .nav-group-items a {
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  gap: 8px;
+  width: calc(100% - 28px);
+  margin-inline-start: 28px;
+  padding-inline: 9px 10px;
+  min-height: 35px;
+  font-weight: 510;
+}
+.glass-ui .sidebar .nav .nav-group-items a .lbl {
+  white-space: normal;
+  line-height: 1.65;
+  font-size: var(--fs-xs);
+  overflow: visible;
+}
+.glass-ui .sidebar .nav .nav-group-items a .ico {
+  width: 15px;
+  height: 15px;
+}
+.glass-ui .sidebar .nav .nav-group-items a[aria-current='page'] {
+  font-weight: 730;
+  color: var(--fg);
+  background: var(--glass-hi);
+  box-shadow:
+    inset 0 0 0 1px var(--line),
+    var(--shadow-sm);
+}
+.glass-ui .sidebar .nav .nav-group-items a[aria-current='page']::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: -11px;
+  inset-block: 22%;
+  background: var(--fg);
+  border-radius: 8px;
+  width: 3px;
+}
+.glass-ui .sidebar .nav :is(.cnt, .ws-count) {
+  justify-self: center;
+  min-width: 21px;
+  text-align: center;
+  line-height: 20px;
+  align-self: center;
+  font-size: 11.5px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  margin: 0;
+  padding-inline: 5px;
+  border-radius: 20px;
+}
+.glass-ui .sidebar .nav .nav-group-head .ws-count {
+  grid-column: 3;
+}
+.glass-ui .sidebar .nav a:focus-visible,
+.glass-ui .sidebar button:focus-visible {
+  outline: 2px solid var(--fg-2);
+  outline-offset: -2px;
+}
+.glass-ui .sidebar a:focus:not(:focus-visible) {
+  outline: none;
+}
+@media (pointer: coarse) and (hover: none) {
+  .glass-ui
+    .sidebar:has(.ws-nav-find)
+    .nav
+    :is(.nav-group-head, .nav-standalone a, .nav-group-items a) {
+    min-height: 43px;
+  }
+}
+/* Compact lookups and inline settings. */
+.glass-ui .input-group:has(> .addon) {
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-ctl);
+  box-shadow: inset 0 1px 0 var(--spec);
+  align-items: stretch;
+  overflow: hidden;
+  background: var(--glass);
+  direction: rtl;
+}
+.glass-ui .input-group:has(> .addon) > .input,
+.glass-ui .input-group:has(> .addon) > input {
+  min-width: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+  outline: 0;
+}
+.glass-ui .input-group:has(> .addon):focus-within {
+  box-shadow: 0 0 0 2px var(--fg-3);
+}
+.glass-ui .input-group > .addon {
+  border: 0;
+  border-radius: 0;
+  border-inline-start: 1px solid var(--line);
+  padding-inline: 13px;
+  background: var(--glass);
+  color: var(--fg-2);
+  font-weight: 550;
+}
+.glass-ui .ca-list-about:empty,
+.glass-ui .card:not(:has(.card-head, .card-foot)):has(> .card-body:empty) {
+  display: none;
+}
+.gl-searchrow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.gl-searchrow .lc-input {
+  min-width: 0;
+  flex: 1 1 200px;
+}
+.gl-searchrow .lc-input input {
+  min-width: 0;
+}
+.gl-searchrow .lc-query-x {
+  color: inherit;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+.gl-searchrow .lc-go {
+  flex: none;
+  color: var(--fg-3);
+}
+.gl-searchrow button.primary {
+  min-height: 38px;
+  font-size: var(--fs-ui);
+}
+.gl-flagfind {
+  padding: 14px 16px;
+}
+.gl-flagfind .lc-seg span {
+  font-size: 11px;
+  color: var(--fg-2);
+}
+.gl-none {
+  font-size: var(--fs-ui);
+  color: var(--fg-2);
+  text-align: center;
+  padding: 18px;
+}
+/* More states than a phone is wide: the switch scrolls inside itself, never the page. */
+.gl-states {
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+}
+.gl-states button {
+  flex: none;
+}
+.gl-review {
+  align-self: flex-start;
+  width: fit-content;
+  max-width: 100%;
+  gap: 3px;
+}
+.glass-ui .card.sk-filters {
+  margin-bottom: 0;
+}
+.glass-ui .sk-filters > .card-body {
+  padding: 12px 14px;
+}
+.glass-ui .sk-filters .lc-filters {
+  margin: 0;
+}
+.glass-ui .sk-filters .lc-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.gl-ref .gl-searchrow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  max-width: 100%;
+}
+.gl-ref .gl-searchrow:has(.gl-selected) {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+}
+.gl-selected,
+.gl-party,
+.gl-idlink {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: var(--fs-ui);
+}
+.gl-selected {
+  padding-inline-start: 10px;
+}
+.gl-party {
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.gl-idlink {
+  gap: 4px;
+  font: inherit;
+  color: var(--fg-2);
+  background: var(--glass);
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  padding: 3px 6px;
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
+.gl-idlink:hover {
+  background: var(--glass-hi);
+  color: var(--fg);
+}
+.gl-refrows {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.gl-refrows .cb-filters {
+  margin: 0;
+}
+.gl-refbanner {
+  padding: 10px 12px;
+  background: var(--glass);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-ctl);
+  font-size: var(--fs-ui);
+}
+.gl-refbanner summary {
+  cursor: pointer;
+}
+.gl-refbanner[open] summary {
+  margin-bottom: 12px;
+}
+@media (max-width: 820px) {
+  .gl-ref .gl-searchrow:has(.gl-selected) {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .gl-selected {
+    grid-column: 1/-1;
+    justify-content: space-between;
+  }
+  .gl-review {
+    width: 100%;
+  }
+  .gl-review button,
+  .gl-flagfind .lc-seg button {
+    flex: 1 1 auto;
+    padding-inline: 6px;
+    font-size: var(--fs-xs);
+    white-space: normal;
+  }
+  .gl-flagfind .lc-seg {
+    flex: 1 1 auto;
+  }
+  .gl-flagfind .lc-input {
+    flex-basis: 100%;
+  }
+}
+/* Digital receipts & payments */
+.ld-card {
+  container-type: inline-size;
+}
+.ld-card > .card-body {
+  padding: 0;
+}
+.ld-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.ld-main {
+  gap: 10px;
+}
+.ld-ico {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 12px;
+  background: var(--glass-hi);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.ld-ico.PHOTO {
+  color: var(--file-photo);
+  background: color-mix(in srgb, var(--file-photo) 10%, transparent);
+}
+.ld-ico.DOCUMENT {
+  color: var(--file-document);
+  background: color-mix(in srgb, var(--file-document) 11%, transparent);
+}
+.ld-amount {
+  font-weight: 610;
+}
+.ld-info > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.ld-info > div {
+  padding-block: 10px;
+}
+.ld-info > div + div {
+  border-top: 1px solid var(--line);
+}
+.ld-info > div > span:first-child {
+  color: var(--fg-2);
+}
+@container (max-width:980px) {
+  .ld-main {
+    gap: 6px;
+  }
+}
+@container (max-width:815px) {
+  .ld-main {
+    grid-area: main;
+  }
+  .ld-amount {
+    grid-area: amount;
+  }
+}
+@container (max-width:565px) {
+  .ld-amount {
+    justify-self: end;
+    text-align: end;
+    justify-items: end;
+  }
+  .ld-main {
+    gap: 4px;
+  }
+}
+.gl-row-expand {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 14px;
+  min-width: 0;
+}
+.gl-row-expand dl {
+  margin: 0;
+  display: flex;
+  flex-flow: row wrap;
+  gap: 14px 30px;
+}
+.gl-row-expand dt {
+  color: var(--fg-2);
+  font-size: var(--fs-xs);
+  margin-bottom: 4px;
+}
+.gl-row-expand dd {
+  margin: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.gl-auto [data-field='state'] > [data-lifecycle] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-width: 185px;
+}
+.glass-ui :is(.sk-candidates, .sk-articles) .tbl-wrap.stack {
+  margin-block: 0;
+}
+.glass-ui .settings-group .settings-section-body > :is(.settings-rows, .set-fold) {
+  margin-inline: -12px;
+}
+@media (min-width: 821px) and (max-width: 1420px) {
+  .gl-auto .tbl :is(td, th) {
+    padding-inline: 7px;
+  }
+  .gl-auto
+    td:is([data-field='audience'], [data-field='label'], [data-field='kind'], [data-field='name']) {
+    max-width: 165px;
+    white-space: normal;
+  }
+  .gl-auto td[data-field='price'] > .nowrap,
+  .gl-auto td[data-field='range'] > .nowrap {
+    white-space: normal;
+  }
+  .glass-ui .sk-articles .gl-auto .badge {
+    white-space: normal;
+  }
+}
+@media (max-width: 500px) {
+  .glass-ui .feature-meta dd,
+  .glass-ui .gl-refrows .kv dd.nowrap {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    min-width: 0;
+  }
+  .glass-ui .gl-refrows .kv {
+    max-width: 100%;
+    min-width: 0;
+  }
+  .glass-ui .sk-candidates .row-actions {
+    flex-wrap: wrap;
+  }
+}
+.glass-ui .settings-group .settings-section-body > :is(.settings-rows, .set-fold) {
+  margin-inline: 0;
+}
+.glass-ui .settings-group .settings-section-body {
+  margin-inline: -12px;
+}
+.glass-ui .settings-group .set-fold > summary {
+  padding-inline: 15px;
+}
+@media (min-width: 821px) and (max-width: 923px) {
+  .glass-ui .lc-main-table .tbl :is(td, th) {
+    padding-inline: 5px;
+  }
+}
+@media (max-width: 370px) {
+  .glass-ui :is(.ph-card, .gl-refbanner, .gl-refrows) dl.kv > div {
+    display: block;
+    min-width: 0;
+  }
+  .glass-ui :is(.ph-card, .gl-refbanner, .gl-refrows) dl.kv > div > dd {
+    margin-inline: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    max-width: 100%;
+    text-align: start;
+  }
+}
+@media (max-width: 440px) {
+  .glass-ui .ph-cards,
+  .glass-ui .ph-card,
+  .glass-ui .ph-card .card-body {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .glass-ui .ph-cards,
+  .glass-ui .ph-card dl.kv {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .glass-ui .ph-card .kv dd,
+  .glass-ui .gl-refbanner dl.kv dd.nowrap {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    min-width: 0;
+  }
+  .glass-ui .ph-card dl.kv > div {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 6px;
+    min-width: 0;
+  }
+  .glass-ui .gl-refbanner dl.kv {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+}
+
+/*
+ * W2 (`pnpm web:no-scroll`): the list being re-read for another tab or filter holds a
+ * screen's height, as a tab panel's placeholder does in `kit.css`, so the page keeps the
+ * offset it had. The list body between the two is why the `> .skel` rule there misses it.
+ */
+.glass-ui [role='tabpanel'] > .list-body > .skel {
+  min-block-size: 100dvh;
+}

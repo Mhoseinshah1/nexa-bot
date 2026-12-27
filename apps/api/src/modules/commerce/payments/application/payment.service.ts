@@ -236,7 +236,34 @@ export const AUTO_RENEW_WALLET_SETTLEMENT: WalletSettlementAuthority = {
   namespace: 'SCHEDULER',
 };
 
+/** What a confirmation rests on, as `confirmAndSettle` writes it. */
+export interface SettlementConfirmation {
+  readonly evidenceKind:
+    | 'WALLET_DEBIT'
+    | 'AUTHORIZED_ZERO_PRICE'
+    | 'OPERATOR_REVIEW'
+    | 'GATEWAY_INQUIRY'
+    | 'GATEWAY_CALLBACK'
+    | 'RECONCILIATION';
+  readonly evidenceNote: string | null;
+  readonly confirmedByAdminId: string | null;
+  readonly confirmedAt: Date;
+}
+
+/**
+ * The digital shop's half of a settlement: its instance of this service moves the payment by the
+ * same rules and hands over here instead of provisioning a VPN service. Runs in the settling
+ * transaction, after the payment is CONFIRMED and with its order and customer locked.
+ */
+export type SettleDigitalOrder = (
+  scope: TenantContext,
+  actor: ActorContext,
+  input: { readonly payment: PaymentRecord; readonly order: OrderRecord; readonly now: Date },
+  tx: TransactionScope,
+) => Promise<void>;
+
 export interface PaymentServiceDeps {
+  readonly settleDigital?: SettleDigitalOrder;
   readonly repository: PaymentRepository;
   readonly orders: OrderRepository;
   readonly wallet: WalletRepository;
@@ -288,7 +315,7 @@ export interface PaymentServiceDeps {
     | 'phoneVerificationRequired'
   >;
   /** Freezes that destination onto the payment, in the same transaction. */
-  readonly destinations: PaymentDestinationRepository;
+  readonly destinations: Pick<PaymentDestinationRepository, 'capture' | 'findByPayment'>;
   /**
    * Opens the receipt-upload window, in the transaction that records the claim.
    *
@@ -594,6 +621,11 @@ const LINK_INQUIRY_PROVIDERS: readonly PaymentGatewayProvider[] = PAYMENT_GATEWA
     PAYMENT_GATEWAY_DESCRIPTORS[provider].approval === 'INQUIRY' &&
     PAYMENT_GATEWAY_DESCRIPTORS[provider].invoiceForm === 'LINK',
 );
+
+/** The one TonPays V2 checkout that may name its payer by something other than a Telegram id. */
+function isCustomWeb({ paymentMode }: TonPaysV2Attempt): boolean {
+  return paymentMode.mode === 'custom' && paymentMode.source === 'web';
+}
 
 /** How many random order ids a `numericIdentity` attempt draws before refusing (§3). */
 const NUMERIC_ORDER_ID_DRAWS = 5;
@@ -3864,6 +3896,7 @@ export class PaymentService {
       readonly orderId: string;
       readonly provider: PaymentGatewayProvider;
     },
+    beforeNewAttempt?: (now: Date, expiresAt: Date, tx: TransactionScope) => Promise<void>,
   ): Promise<GatewayAttempt> {
     const orderId = this.orderId(intent.orderId);
     const denial = { action: GATEWAY_REQUEST_ACTION, entityType: 'Order', entityId: orderId };
@@ -3935,6 +3968,7 @@ export class PaymentService {
           now,
           idempotencyKey: intent.idempotencyKey,
           requestHash,
+          beforeNewAttempt,
         });
       },
     );
@@ -4862,6 +4896,21 @@ export class PaymentService {
       case 'CREDITED':
         return answer;
       case 'ALREADY_SETTLED':
+        /*
+         * Two copies of one request both missed the key above; the one that waited for the
+         * payment's lock finds the other's settlement. It is this command's own result, so it is
+         * replayed. Anybody else's decision, under another key, is still a conflict.
+         */
+        if (
+          (await this.deps.idempotency.find<{ paymentId: string }>(
+            scope,
+            OPERATOR_NAMESPACE,
+            input.idempotencyKey,
+            requestHash,
+          )) !== null
+        ) {
+          return { outcome: 'ALREADY_SETTLED', paymentId, replayed: true };
+        }
         throw errors.conflict(
           COMMERCE_ERROR_CODES.PAYMENT_STATE_INVALID,
           'This late payment was already delivered or credited.',
@@ -5946,6 +5995,19 @@ export class PaymentService {
     }
   }
 
+  /**
+   * TonPays V2, 1 Dey 1405, pp. 19 and 49: the payer is the customer's numeric Telegram id on every
+   * checkout but the custom Web one, whose payer may be the shop's own name for the customer.
+   */
+  private async telegramPayerOf(
+    scope: TenantContext,
+    customerId: UserId,
+    tx: TransactionScope,
+  ): Promise<string | null> {
+    const id = (await this.deps.customers.findById(scope, customerId, tx))?.telegramUserId ?? '';
+    return /^[1-9][0-9]{2,19}$/u.test(id) ? id : null;
+  }
+
   private async tonPaysV2Attempt(
     scope: TenantContext,
     surface: ActorContext['surface'],
@@ -6026,6 +6088,8 @@ export class PaymentService {
       readonly now: Date;
       readonly idempotencyKey: string;
       readonly requestHash: string;
+      readonly beforeNewAttempt?:
+        ((now: Date, expiresAt: Date, tx: TransactionScope) => Promise<void>) | undefined;
     },
   ): Promise<GatewayAttempt> {
     const adapter = this.deps.gatewayAdapters(input.provider);
@@ -6126,6 +6190,8 @@ export class PaymentService {
       if (conversion.policy === 'CENTRAL_FX' && conversion.quote.state === 'STALE_ALLOWED') {
         await this.deps.fx.recordStaleUse(scope, conversion.quote, tx);
       }
+      const expiresAt = new Date(input.now.getTime() + adapter.attemptLifetimeMs);
+      await input.beforeNewAttempt?.(input.now, expiresAt, tx);
       payment = await this.deps.repository.create(
         scope,
         {
@@ -6138,7 +6204,7 @@ export class PaymentService {
           amount: input.amount,
           reference: input.reference,
           // The attempt's own hard lifetime (brief §3), from its creation, no grace.
-          expiresAt: new Date(input.now.getTime() + adapter.attemptLifetimeMs),
+          expiresAt,
           gatewayProvider: input.provider,
           topupCashbackPercent: input.topupCashbackPercent,
           // The fee snapshot (WP18), frozen by 0124 in every state afterwards.
@@ -6166,6 +6232,10 @@ export class PaymentService {
           { reason: 'ENDPOINT_MISSING' },
         );
       }
+      const tonPaysV2 =
+        input.provider === 'TONPAYS_V2'
+          ? await this.tonPaysV2Attempt(scope, actor.surface, input.gateway, tx)
+          : undefined;
       let providerOrderId = adapter.newOrderId({ paymentCode: payment.code });
       let providerUserId: string | null = null;
       if (descriptor.numericIdentity) {
@@ -6190,16 +6260,18 @@ export class PaymentService {
         }
         const drawCustomer = adapter.newCustomerNumber?.bind(adapter);
         providerUserId =
-          drawCustomer === undefined
-            ? null
-            : await this.deps.gatewayInvoices.customerNumberFor(
-                scope,
-                input.provider,
-                input.customerId,
-                drawCustomer,
-                input.now,
-                tx,
-              );
+          tonPaysV2 !== undefined && !isCustomWeb(tonPaysV2)
+            ? await this.telegramPayerOf(scope, input.customerId, tx)
+            : drawCustomer === undefined
+              ? null
+              : await this.deps.gatewayInvoices.customerNumberFor(
+                  scope,
+                  input.provider,
+                  input.customerId,
+                  drawCustomer,
+                  input.now,
+                  tx,
+                );
         if (providerUserId === null) {
           throw errors.conflict(
             COMMERCE_ERROR_CODES.PAYMENT_GATEWAY_UNAVAILABLE,
@@ -6208,10 +6280,6 @@ export class PaymentService {
           );
         }
       }
-      const tonPaysV2 =
-        input.provider === 'TONPAYS_V2'
-          ? await this.tonPaysV2Attempt(scope, actor.surface, input.gateway, tx)
-          : undefined;
       invoice = await this.deps.gatewayInvoices.open(
         scope,
         {
@@ -6326,18 +6394,7 @@ export class PaymentService {
     tx: TransactionScope,
     payment: PaymentRecord,
     order: OrderRecord,
-    confirmation: {
-      readonly evidenceKind:
-        | 'WALLET_DEBIT'
-        | 'AUTHORIZED_ZERO_PRICE'
-        | 'OPERATOR_REVIEW'
-        | 'GATEWAY_INQUIRY'
-        | 'GATEWAY_CALLBACK'
-        | 'RECONCILIATION';
-      readonly evidenceNote: string | null;
-      readonly confirmedByAdminId: string | null;
-      readonly confirmedAt: Date;
-    },
+    confirmation: SettlementConfirmation,
     now: Date,
     /**
      * The audit ACTION, supplied by the caller rather than fixed here.
@@ -6479,6 +6536,17 @@ export class PaymentService {
      */
     if (!(await this.deps.wallet.lockCustomer(scope, order.customerId, tx))) {
       throw errors.notFound(COMMERCE_ERROR_CODES.CUSTOMER_NOT_FOUND, 'Unknown customer.');
+    }
+
+    if (this.deps.settleDigital !== undefined) {
+      return this.settleDigitalOrder(
+        this.deps.settleDigital,
+        scope,
+        actor,
+        tx,
+        { before: payment.state, payment: confirmed, order, now, action },
+        remember,
+      );
     }
 
     const createsNewService = orderPurposeCreatesNewService(order.purpose);
@@ -6808,6 +6876,94 @@ export class PaymentService {
     }
 
     return { payment: confirmed, order: outcome, closedSiblings };
+  }
+
+  /** The tail of `confirmAndSettle` for the digital shop's instance. */
+  private async settleDigitalOrder(
+    settle: SettleDigitalOrder,
+    scope: TenantContext,
+    actor: ActorContext,
+    tx: TransactionScope,
+    input: {
+      readonly before: string;
+      readonly payment: PaymentRecord;
+      readonly order: OrderRecord;
+      readonly now: Date;
+      readonly action: string;
+    },
+    remember:
+      | {
+          readonly idempotencyKey: string;
+          readonly requestHash: string;
+          readonly namespace: 'WEB' | 'TELEGRAM' | 'SCHEDULER';
+        }
+      | undefined,
+  ): Promise<{
+    readonly payment: PaymentRecord;
+    readonly order: OrderRecord;
+    readonly closedSiblings: readonly PaymentId[];
+  }> {
+    const { payment, order, now } = input;
+    await settle(scope, actor, { payment, order, now }, tx);
+    const closedSiblings = await this.deps.repository.closeOpenGatewaySiblings(
+      scope,
+      { orderId: order.id, exceptPaymentId: payment.id, providers: LINK_INQUIRY_PROVIDERS },
+      now,
+      tx,
+    );
+    for (const siblingId of closedSiblings) {
+      await this.deps.audit.record(
+        scope,
+        actor,
+        {
+          action: 'payment.withdraw',
+          entityType: 'Payment',
+          entityId: siblingId,
+          before: { state: 'PENDING' },
+          after: {
+            state: 'CANCELLED',
+            orderId: order.id,
+            withdrawnBy: 'ORDER_SETTLED',
+            settledByPaymentId: payment.id,
+          },
+          result: 'SUCCESS',
+        },
+        tx,
+      );
+    }
+    await this.deps.audit.record(
+      scope,
+      actor,
+      {
+        action: input.action,
+        entityType: 'Payment',
+        entityId: payment.id,
+        before: { state: input.before },
+        after: {
+          state: payment.state,
+          evidenceKind: payment.evidenceKind,
+          orderId: order.id,
+          businessDomain: 'DIGITAL',
+          amountMinor: payment.amount.amountMinor.toString(),
+          currency: payment.amount.currency,
+        },
+        result: 'SUCCESS',
+      },
+      tx,
+    );
+    if (remember !== undefined) {
+      await rememberOnce(
+        this.deps.idempotency,
+        scope,
+        remember.namespace,
+        remember.idempotencyKey,
+        remember.requestHash,
+        { paymentId: payment.id },
+        tx,
+      );
+    }
+    const settled = (await this.deps.orders.findById(scope, order.id, tx)) ?? order;
+    return { payment, order: settled, closedSiblings };
   }
 
   /**

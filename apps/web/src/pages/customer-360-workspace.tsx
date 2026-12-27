@@ -117,7 +117,11 @@ export function CustomerLatestCard({ customerId }: { customerId: string }) {
       key: 'title',
       header: t('web.order_line'),
       render: (row) => (
-        <a href={`/orders/${encodeURIComponent(row.id)}`} onClick={onLink} className="strong">
+        <a
+          href={`${row.purpose === 'DIGITAL_PRODUCT' ? '/virtual-services/orders' : '/orders'}/${encodeURIComponent(row.id)}`}
+          onClick={onLink}
+          className="strong"
+        >
           {row.lineTitle}
         </a>
       ),

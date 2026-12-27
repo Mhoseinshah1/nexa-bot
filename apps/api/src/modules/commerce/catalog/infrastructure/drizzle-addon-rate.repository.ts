@@ -1,5 +1,5 @@
 import { and, asc, count, desc, eq, isNull, or, sql } from 'drizzle-orm';
-import type { AddonRateKind, TenantContext } from '@nexa/contracts';
+import { ADDON_QUANTITY_STEP, type AddonRateKind, type TenantContext } from '@nexa/contracts';
 import type { Database, Executor } from '../../../../infrastructure/persistence/database.js';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
 import { serviceAddonRates } from '../../../../infrastructure/persistence/schema.js';
@@ -12,8 +12,15 @@ import type { AddonRateRecord, AddonRateRepository } from '../application/addon-
 const toRecord = ({
   tenantId: _tenantId,
   createdAt: _createdAt,
+  deletedAt: _deletedAt,
+  // A larger one stored before `ADDON_QUANTITY_STEP` is not obeyed any more.
+  step: _step,
   ...rate
 }: typeof serviceAddonRates.$inferSelect): AddonRateRecord => rate;
+
+/** Every rate an operator still has. A purchase carries its own copy and never reads one here. */
+const listed = (scope: TenantContext) =>
+  and(eq(serviceAddonRates.tenantId, requireTenantId(scope)), isNull(serviceAddonRates.deletedAt));
 
 @ScopeBound()
 export class DrizzleAddonRateRepository implements AddonRateRepository {
@@ -27,7 +34,7 @@ export class DrizzleAddonRateRepository implements AddonRateRepository {
     const rows = await this.db
       .select()
       .from(serviceAddonRates)
-      .where(eq(serviceAddonRates.tenantId, requireTenantId(scope)))
+      .where(listed(scope))
       .orderBy(asc(serviceAddonRates.kind), asc(serviceAddonRates.id));
     return rows.map(toRecord);
   }
@@ -36,7 +43,7 @@ export class DrizzleAddonRateRepository implements AddonRateRepository {
     const [row] = await tx.tx
       .select({ total: count() })
       .from(serviceAddonRates)
-      .where(eq(serviceAddonRates.tenantId, requireTenantId(scope)));
+      .where(listed(scope));
     return row?.total ?? 0;
   }
 
@@ -44,16 +51,17 @@ export class DrizzleAddonRateRepository implements AddonRateRepository {
     const [row] = await this.exec(tx)
       .select()
       .from(serviceAddonRates)
-      .where(
-        and(eq(serviceAddonRates.tenantId, requireTenantId(scope)), eq(serviceAddonRates.id, id)),
-      );
+      .where(and(listed(scope), eq(serviceAddonRates.id, id)));
     return row === undefined ? null : toRecord(row);
   }
 
   async insert(scope: TenantContext, rate: AddonRateRecord, tx: TransactionScope) {
-    await tx.tx
-      .insert(serviceAddonRates)
-      .values({ ...rate, tenantId: requireTenantId(scope), createdAt: rate.updatedAt });
+    await tx.tx.insert(serviceAddonRates).values({
+      ...rate,
+      step: ADDON_QUANTITY_STEP,
+      tenantId: requireTenantId(scope),
+      createdAt: rate.updatedAt,
+    });
   }
 
   async update(
@@ -64,14 +72,19 @@ export class DrizzleAddonRateRepository implements AddonRateRepository {
   ) {
     const rows = await tx.tx
       .update(serviceAddonRates)
-      .set(rate)
+      .set({ ...rate, step: ADDON_QUANTITY_STEP })
       .where(
-        and(
-          eq(serviceAddonRates.tenantId, requireTenantId(scope)),
-          eq(serviceAddonRates.id, id),
-          eq(serviceAddonRates.version, expected),
-        ),
+        and(listed(scope), eq(serviceAddonRates.id, id), eq(serviceAddonRates.version, expected)),
       )
+      .returning({ id: serviceAddonRates.id });
+    return rows.length === 1;
+  }
+
+  async delete(scope: TenantContext, id: string, now: Date, tx: TransactionScope) {
+    const rows = await tx.tx
+      .update(serviceAddonRates)
+      .set({ active: false, deletedAt: now, updatedAt: now })
+      .where(and(listed(scope), eq(serviceAddonRates.id, id)))
       .returning({ id: serviceAddonRates.id });
     return rows.length === 1;
   }

@@ -127,6 +127,7 @@ describe('digital catalogue HTTP on the isolated tenant database', () => {
       draft: {
         titleFa: 'محصول آزمایشی',
         titleEn: null,
+        descriptionFa: null,
         categoryId: nested.id,
         sortOrder: 0,
         mediaFileIds: ['synthetic_AQE'],
@@ -171,6 +172,8 @@ describe('digital catalogue HTTP on the isolated tenant database', () => {
         titleEn: null,
         productId: product.id,
         durationDays: 30,
+        periodStart: 'DELIVERY',
+        reminderDays: null,
         denomination: null,
         region: null,
         minQuantity: 1,
@@ -194,16 +197,23 @@ describe('digital catalogue HTTP on the isolated tenant database', () => {
     };
     expect((await mutate(outsider, candidate)).statusCode).toBe(404);
     const sku = await save(owner, candidate);
-    expect(sku).toMatchObject({ status: 'DRAFT', publishable: false, revision: 1 });
-    const status = await mutate(owner, {
-      action: 'SET_VARIANT_STATUS',
-      idempotencyKey: world.key(),
-      id: sku.id,
-      expectedRevision: 1,
-      expectedStatus: 'DRAFT',
-      status: 'PUBLISHED',
-    });
-    expect(status.statusCode).toBe(409);
+    expect(sku).toMatchObject({ status: 'DRAFT', publishable: true, revision: 1 });
+    const publish = (expectedRevision: number) =>
+      mutate(owner, {
+        action: 'SET_VARIANT_STATUS',
+        idempotencyKey: world.key(),
+        id: sku.id,
+        expectedRevision,
+        expectedStatus: 'DRAFT',
+        status: 'PUBLISHED',
+      });
+    // Only the revision the operator saw goes on sale, and it goes under their name.
+    expect((await publish(2)).statusCode).toBe(409);
+    expect((await publish(1)).json()).toMatchObject({ status: 'PUBLISHED', revision: 1 });
+    const activated = await world.api.container.database.db.execute(
+      sql`SELECT revision, admin_id FROM dp_activation_records WHERE variant_id = ${sku.id}`,
+    );
+    expect(activated.rows).toEqual([{ revision: 1, admin_id: expect.any(String) }]);
 
     const change = {
       action: 'REVISE_FORM' as const,
@@ -326,9 +336,12 @@ describe('digital catalogue HTTP on the isolated tenant database', () => {
     expect(JSON.stringify(mediaAudit)).not.toContain(newMedia);
     const skuAudit = await container.database.db.execute(sql`
       select after from audit_logs where tenant_id = ${owner.tenantId}
-        and entity_id = ${sku.id} and result = 'SUCCESS'
+        and entity_id = ${sku.id} and result = 'SUCCESS' order by occurred_at, id
     `);
-    expect(skuAudit.rows).toMatchObject([{ after: { id: sku.id, revision: 1, status: 'DRAFT' } }]);
+    expect(skuAudit.rows).toMatchObject([
+      { after: { id: sku.id, revision: 1, status: 'DRAFT' } },
+      { after: { id: sku.id, revision: 1, status: 'PUBLISHED' } },
+    ]);
     expect(skuAudit.rows[0]?.['after']).not.toHaveProperty('cost');
     expect(JSON.stringify(skuAudit.rows)).not.toContain(candidate.draft.policy.termsFa);
     expect(JSON.stringify(skuAudit.rows)).not.toContain('نمونه آزمایشی');

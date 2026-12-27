@@ -39,6 +39,7 @@ import {
   type ResellerPriceLayer,
   type ResellerPricingMode,
   type RecordSource,
+  type ResellerKind,
   type ResellerStatus,
   type SalesCurrencyCode,
   type TenantContext,
@@ -725,6 +726,7 @@ export class ResellerAdminService {
       readonly status?: ResellerStatus;
       readonly tierId?: string;
       readonly source?: RecordSource;
+      readonly kind?: ResellerKind;
       readonly search?: string;
     },
   ): Promise<{ readonly items: readonly ResellerListing[]; readonly next: ResellerCursor | null }> {

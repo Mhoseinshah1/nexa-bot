@@ -1,6 +1,8 @@
-import { useState } from 'react';
+import { PAYMENT_GATEWAY_PROVIDERS } from '@nexa/contracts';
+import { useContext, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { fetchPaymentGateways } from '../api/client';
+import { PaymentAppearancePreset } from './payment-appearance-preset';
 import { PaymentAppearanceCard } from './payment-appearance-card';
 import { t } from '../i18n/web.fa';
 import {
@@ -9,7 +11,7 @@ import {
   providerOfSlug,
 } from '../payment-method-routes';
 import { useLinkHandler, type Route } from '../router';
-import { Empty, PageHead } from '../ui/kit';
+import { Empty, PageHead, PageTrailContext } from '../ui/kit';
 import { Icon } from '../ui/icons';
 import { GatewayHealthPanel, PROVIDER_LABELS } from './gateway-health';
 import { CardAccountsSection } from './payment-accounts';
@@ -34,6 +36,13 @@ import { CardSwitchLimitsCard } from './card-switch-limits-card';
  * - the route's recorded health (`payments.gateways.view`, the key the health report
  *   charges), from the same report the list's health tab reads.
  */
+const PRESET_NAMES = {
+  ...Object.fromEntries(
+    PAYMENT_GATEWAY_PROVIDERS.map((provider) => [provider, t(PROVIDER_LABELS[provider])]),
+  ),
+  WALLET: t('web.payment_method_wallet'),
+} as Record<(typeof PAYMENT_GATEWAY_PROVIDERS)[number] | 'WALLET', string>;
+
 export function PaymentMethodPage({
   route,
   slug,
@@ -55,6 +64,7 @@ export function PaymentMethodPage({
   maySettingsEdit: boolean;
 }) {
   const onLink = useLinkHandler();
+  const trail = useContext(PageTrailContext);
   /*
    * A request counter, not an open/closed flag: each press asks the cards section to open
    * its new-card form through its own path, which also closes a card being edited.
@@ -65,7 +75,7 @@ export function PaymentMethodPage({
   const gateways = useQuery({
     queryKey: ['payment-gateways'],
     queryFn: () => fetchPaymentGateways(),
-    enabled: mayViewGateways && maySettingsView && provider !== null,
+    enabled: mayViewGateways && provider !== null,
   });
 
   const back = (
@@ -81,7 +91,11 @@ export function PaymentMethodPage({
       <>
         <PageHead title={name} actions={back} />
         {maySettingsView ? (
-          <PaymentAppearanceCard method="WALLET" name={name} mayEdit={maySettingsEdit} />
+          <>
+            <PaymentAppearanceCard method="WALLET" name={name} mayEdit={maySettingsEdit} />
+            {/* One look for every method at once, beside the one method that has no route. */}
+            {maySettingsEdit && <PaymentAppearancePreset names={PRESET_NAMES} />}
+          </>
         ) : (
           <Empty title={t('web.payment_method_missing')} />
         )}
@@ -111,9 +125,16 @@ export function PaymentMethodPage({
   const limits = provider === 'MANUAL_TRANSFER' && maySettingsView;
   const routeSection = mayViewGateways || !(cards || limits || maySettingsView);
 
+  const display =
+    gateways.data?.gateways.find((row) => row.provider === provider)?.displayName ??
+    t(PROVIDER_LABELS[provider]);
   return (
     <>
-      <PageHead title={t(PROVIDER_LABELS[provider])} actions={back} />
+      <PageTrailContext.Provider
+        value={trail.map((v, i) => (i === trail.length - 1 ? { ...v, label: display } : v))}
+      >
+        <PageHead title={display} actions={back} />
+      </PageTrailContext.Provider>
       {routeSection && (
         <PaymentGatewaysPage
           provider={provider}
@@ -136,30 +157,32 @@ export function PaymentMethodPage({
             : {})}
         />
       )}
-      {maySettingsView && (
-        <PaymentAppearanceCard
-          method={provider}
-          name={
-            gateways.data?.gateways.find((gateway) => gateway.provider === provider)?.displayName ??
-            t(PROVIDER_LABELS[provider])
-          }
-          mayEdit={maySettingsEdit}
-        />
-      )}
-      {mayViewGateways && (
-        <LateCreditCard
-          provider={provider}
-          maySettingsView={maySettingsView}
-          maySettingsEdit={maySettingsEdit}
-        />
-      )}
-      {provider === 'MANUAL_TRANSFER' && (
-        <CardSwitchLimitsCard
-          provider={provider}
-          maySettingsView={maySettingsView}
-          maySettingsEdit={maySettingsEdit}
-        />
-      )}
+      <div className="pm-options">
+        {maySettingsView && (
+          <PaymentAppearanceCard
+            method={provider}
+            name={
+              gateways.data?.gateways.find((gateway) => gateway.provider === provider)
+                ?.displayName ?? t(PROVIDER_LABELS[provider])
+            }
+            mayEdit={maySettingsEdit}
+          />
+        )}
+        {mayViewGateways && (
+          <LateCreditCard
+            provider={provider}
+            maySettingsView={maySettingsView}
+            maySettingsEdit={maySettingsEdit}
+          />
+        )}
+        {provider === 'MANUAL_TRANSFER' && (
+          <CardSwitchLimitsCard
+            provider={provider}
+            maySettingsView={maySettingsView}
+            maySettingsEdit={maySettingsEdit}
+          />
+        )}
+      </div>
       {cards && (
         <CardAccountsSection
           denied={!mayViewCards}

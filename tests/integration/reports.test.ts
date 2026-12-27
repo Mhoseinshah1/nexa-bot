@@ -752,6 +752,7 @@ describe('WP12 business reports', () => {
       {
         rank: 1,
         referrerId: ids.r1,
+        referrerName: expect.any(String),
         signups: 1,
         convertedBuyers: 1,
         revenue: [{ currency: 'IRT', amount: '145000' }],
@@ -774,6 +775,8 @@ describe('WP12 business reports', () => {
     expect(body.rows).toEqual([
       expect.objectContaining({
         resellerCustomerId: ids.r2,
+        resellerName: expect.any(String),
+        kind: 'DIRECT',
         tierName: 'Gold',
         orders: 1,
         sales: [{ currency: 'IRT', amount: '30000' }],

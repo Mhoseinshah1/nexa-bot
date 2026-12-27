@@ -37,13 +37,13 @@ describe('the late-payment policy card', () => {
     expect(wallet).toBeChecked();
     expect(screen.getByRole('radio', { name: t('web.late_policy_review') })).not.toBeChecked();
     expect(screen.getByRole('radio', { name: t('web.late_policy_deliver') })).not.toBeChecked();
-    for (const hint of [
-      'web.late_policy_wallet_hint',
-      'web.late_policy_review_hint',
-      'web.late_policy_deliver_hint',
-    ] as const) {
-      expect(screen.getByText(t(hint))).toBeInTheDocument();
-    }
+    // V5: what the CHOSEN policy does is said under the choices, and only that.
+    const said = [
+      'web.late_credit_wallet_note',
+      'web.late_credit_review_note',
+      'web.late_credit_deliver_note',
+    ] as const;
+    expect(said.filter((note) => screen.queryByText(t(note)) !== null)).toHaveLength(1);
   });
 
   it('saves the chosen policy as its value, at the version it was read at', async () => {

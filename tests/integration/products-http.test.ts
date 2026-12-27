@@ -545,13 +545,27 @@ describe('product HTTP surface', () => {
     );
     expect(left.rows).toHaveLength(2);
 
-    // And no surface offers a delete at all: the route does not exist.
+    // Deleting over HTTP keeps the row, and the order that names it; an operator no longer has it.
     const response = await inject({
       method: 'DELETE',
+      url: `${API_PREFIX}${PRODUCT_ROUTES.remove(ordered)}`,
+      headers: asAdmin(editorCookie),
+      payload: { idempotencyKey: 'delete-an-ordered-product' },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({ deleted: true });
+    const kept = await db.execute(
+      sql`SELECT p.status, p.deleted_at IS NOT NULL AS deleted, count(o.id)::int AS orders
+            FROM products p JOIN orders o ON o.product_id = p.id
+           WHERE p.id = ${ordered} GROUP BY p.id`,
+    );
+    expect(kept.rows).toEqual([{ status: 'INACTIVE', deleted: true, orders: 1 }]);
+    const read = await inject({
+      method: 'GET',
       url: `${API_PREFIX}${PRODUCT_ROUTES.detail(ordered)}`,
       headers: asAdmin(editorCookie),
     });
-    expect(response.statusCode).toBe(404);
+    expect(read.statusCode).toBe(404);
   });
 
   it('sees nothing of another tenant through the panel filter', async () => {

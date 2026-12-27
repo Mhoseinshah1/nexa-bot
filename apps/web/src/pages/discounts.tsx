@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { ListFilterBar, type ListFilter } from '../ui/filter-bar';
 import { Drawer } from '../ui/overlays';
+import { latinDigits } from '../ui/jalali';
 import { DateField } from '../ui/date-field';
 import { chipFilter } from './money-filters';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -34,13 +35,17 @@ import {
   type PricePreviewRuleOutcome,
   type ProductCategoryListingResponse,
   type ProductSummaryResponse,
+  SERVICE_ADDON_PAGE_MAX,
+  type ServiceAddonKind,
 } from '@nexa/contracts';
 import {
   createCashbackRule,
   createDiscount,
   fetchCashbackRules,
   fetchDiscounts,
+  fetchCustomers,
   fetchPricePreview,
+  fetchServiceAddons,
   fetchProductCategories,
   fetchProducts,
   transitionCashbackRule,
@@ -118,11 +123,14 @@ import { ErrorRef } from '../ui/technical-details';
  */
 export function DiscountsPage({
   denied,
+  mayFindCustomers = false,
   mayEditDiscounts,
   mayEditCashback,
 }: {
   /** No `catalog.view`: neither list, no edit (it opens from a row), and no preview. */
   denied: boolean;
+  /** `users.view`: the preview may take a Telegram id, read through the customer list. */
+  mayFindCustomers?: boolean;
   /** `catalog.discounts.edit` — its own server permission, never derived from `denied`. */
   mayEditDiscounts: boolean;
   /** `catalog.pricing.edit` — likewise. */
@@ -135,25 +143,30 @@ export function DiscountsPage({
       <PageHead
         title={t('web.discounts_title')}
         actions={
-          <a className="btn" href="/campaigns" onClick={onLink}>
-            <Icon name="megaphone" />
-            {t('web.nav_campaigns')}
-          </a>
+          <>
+            {!denied && (
+              <Button
+                variant="primary"
+                icon="discounts"
+                onClick={() => {
+                  document.getElementById('preview-purpose')?.focus();
+                }}
+              >
+                {t('web.preview_title')}
+              </Button>
+            )}
+            <a className="btn" href="/campaigns" onClick={onLink}>
+              <Icon name="megaphone" />
+              {t('web.nav_campaigns')}
+            </a>
+          </>
         }
       />
-      {/* Demo parity: the rules this page keeps are a section with a heading, not a collapsed fold. */}
-      <Card title={t('web.discounts_scope_title')}>
-        <p className="muted small">{t('web.discounts_intro')}</p>
-        <ul className="cb-notes">
-          <li>{t('web.discounts_rule_no_delete')}</li>
-          <li>{t('web.discounts_rule_usage')}</li>
-          <li>{t('web.discounts_rule_cashback')}</li>
-        </ul>
-      </Card>
+
       {/* Demo parity: the three sections are stacked on one page, not tabs. */}
       <DiscountRules denied={denied} mayEdit={mayEditDiscounts} options={options} />
       <CashbackRules denied={denied} mayEdit={mayEditCashback} options={options} />
-      <PricePreview denied={denied} options={options} />
+      <PricePreview denied={denied} options={options} mayFindCustomers={mayFindCustomers} />
     </>
   );
 }
@@ -681,7 +694,6 @@ function DiscountRules({
     <>
       <Card
         title={t('web.discounts_rules_title')}
-        hint={t('web.discounts_rules_hint')}
         {...(mayEdit
           ? {
               actions: (
@@ -1777,7 +1789,6 @@ function CashbackRules({
     <>
       <Card
         title={t('web.cashback_rules_title')}
-        hint={t('web.cashback_rules_hint')}
         {...(mayEdit
           ? {
               actions: (
@@ -2073,7 +2084,8 @@ interface PreviewQuery {
   purpose: PreviewPurpose;
   productId?: string;
   addonId?: string;
-  customerId?: string;
+  /** What the operator typed: a Telegram id, or a customer's internal id. */
+  customer?: string;
   code?: string;
 }
 
@@ -2082,7 +2094,18 @@ function pricedFromProduct(purpose: PreviewPurpose): boolean {
   return purpose === 'NEW_SERVICE' || purpose === 'RENEW';
 }
 
-function PricePreview({ denied, options }: { denied: boolean; options: ScopeOptions }) {
+/** A Telegram id, which the server's own customer filter resolves; anything else is an id. */
+const isTelegramId = (text: string) => /^[1-9]\d{0,19}$/u.test(text);
+
+function PricePreview({
+  denied,
+  options,
+  mayFindCustomers,
+}: {
+  denied: boolean;
+  options: ScopeOptions;
+  mayFindCustomers: boolean;
+}) {
   const [purpose, setPurpose] = useState<PreviewPurpose>('NEW_SERVICE');
   const [productId, setProductId] = useState('');
   const [addonId, setAddonId] = useState('');
@@ -2093,17 +2116,51 @@ function PricePreview({ denied, options }: { denied: boolean; options: ScopeOpti
 
   const preview = useQuery({
     queryKey: ['price-preview', asked],
-    queryFn: () => fetchPricePreview(asked as PreviewQuery),
+    queryFn: async () => {
+      const { customer, ...query } = asked as PreviewQuery;
+      if (customer === undefined) return fetchPricePreview(query);
+      if (!isTelegramId(customer)) return fetchPricePreview({ ...query, customerId: customer });
+      const found = (await fetchCustomers({ telegramUserId: customer, limit: 1 })).customers[0];
+      return found === undefined ? null : fetchPricePreview({ ...query, customerId: found.id });
+    },
     enabled: !denied && asked !== null,
   });
+  const byProduct = pricedFromProduct(purpose);
+  const addons = useQuery({
+    queryKey: ['service-addons', 'for-preview', purpose],
+    queryFn: () =>
+      fetchServiceAddons({
+        kind: purpose as ServiceAddonKind,
+        status: 'ACTIVE',
+        limit: SERVICE_ADDON_PAGE_MAX,
+      }),
+    enabled: !denied && !byProduct,
+  });
+  // One whole page is a pick list. A longer catalogue, or one that cannot be read, takes an id.
+  const addonRows =
+    queryState(addons) === 'ready' && (addons.data?.nextCursor ?? null) === null
+      ? (addons.data?.addons ?? [])
+      : null;
+  const reset = () => {
+    setPurpose('NEW_SERVICE');
+    setProductId('');
+    setAddonId('');
+    setCustomerId('');
+    setCode('');
+    setAsked(null);
+  };
 
   let problem: WebKey | null = null;
   if (pricedFromProduct(purpose) && !isUuid(productId.trim())) {
     problem = 'web.rule_problem_product';
   } else if (!pricedFromProduct(purpose) && !isUuid(addonId.trim())) {
     problem = 'web.preview_problem_addon';
-  } else if (customerId.trim() !== '' && !isUuid(customerId.trim())) {
-    problem = 'web.discount_problem_customer';
+  } else if (
+    customerId !== '' &&
+    !isUuid(customerId) &&
+    !(mayFindCustomers && isTelegramId(customerId))
+  ) {
+    problem = mayFindCustomers ? 'web.preview_problem_customer' : 'web.discount_problem_customer';
   }
 
   const run = () => {
@@ -2113,7 +2170,7 @@ function PricePreview({ denied, options }: { denied: boolean; options: ScopeOpti
       ...(pricedFromProduct(purpose)
         ? { productId: productId.trim() }
         : { addonId: addonId.trim() }),
-      ...(customerId.trim() === '' ? {} : { customerId: customerId.trim() }),
+      ...(customerId === '' ? {} : { customer: customerId }),
       ...(code.trim() === '' ? {} : { code: code.trim() }),
     });
   };
@@ -2127,108 +2184,153 @@ function PricePreview({ denied, options }: { denied: boolean; options: ScopeOpti
   }
 
   return (
-    <Card title={t('web.preview_title')} hint={t('web.preview_hint')} className="discounts-preview">
-      <div className="form-grid discounts-preview-inputs">
-        <Field label={t('web.preview_purpose')} htmlFor="preview-purpose">
-          <select
-            id="preview-purpose"
-            value={purpose}
-            onChange={(event) => setPurpose(event.target.value as PreviewPurpose)}
-          >
-            {/*
-             * WP-A6: a location change is priced from a configured location, which this
-             * preview cannot name — it asks for a product or an add-on — so it is not offered
-             * here rather than offered and always refused.
-             */}
-            {RESELLER_GRANTABLE_OPERATIONS.filter((one) => one !== 'CHANGE_LOCATION').map((one) => (
-              <option key={one} value={one}>
-                {t(PURPOSE_LABELS[one])}
-              </option>
-            ))}
-          </select>
-        </Field>
-
-        {pricedFromProduct(purpose) ? (
-          <Field
-            label={t('web.preview_product')}
-            htmlFor="preview-product"
-            {...(options.products === null ? { hint: t('web.rule_product_unreadable') } : {})}
-          >
-            {options.products === null ? (
-              <input
-                id="preview-product"
-                dir="ltr"
-                value={productId}
-                onChange={(event) => setProductId(event.target.value.trim())}
-              />
-            ) : (
-              <select
-                id="preview-product"
-                value={productId}
-                onChange={(event) => setProductId(event.target.value)}
-              >
-                <option value="" />
-                {options.products.map((row) => (
-                  <option key={row.id} value={row.id}>
-                    {row.title}
-                  </option>
-                ))}
-              </select>
-            )}
-          </Field>
-        ) : (
-          <Field
-            label={t('web.preview_addon')}
-            hint={t('web.preview_addon_hint')}
-            htmlFor="preview-addon"
-          >
-            <input
-              id="preview-addon"
-              dir="ltr"
-              value={addonId}
-              onChange={(event) => setAddonId(event.target.value.trim())}
-            />
-          </Field>
-        )}
-
-        <Field
-          label={t('web.preview_customer')}
-          hint={t('web.preview_customer_hint')}
-          htmlFor="preview-customer"
-        >
-          <input
-            id="preview-customer"
-            dir="ltr"
-            value={customerId}
-            onChange={(event) => setCustomerId(event.target.value.trim())}
-          />
-        </Field>
-        <Field
-          label={t('web.preview_code')}
-          hint={t('web.preview_code_hint')}
-          htmlFor="preview-code"
-        >
-          <input
-            id="preview-code"
-            dir="ltr"
-            value={code}
-            maxLength={DISCOUNT_CODE_MAX_LENGTH}
-            onChange={(event) => setCode(event.target.value)}
-          />
-        </Field>
-      </div>
-
-      <div className="form-actions">
-        <Button variant="primary" icon="zap" disabled={problem !== null} onClick={run}>
-          {t('web.preview_run')}
+    <Card
+      id="price-preview"
+      title={t('web.preview_title')}
+      hint={t('web.preview_hint')}
+      className="discounts-preview gr-preview"
+      actions={
+        <Button variant="ghost" size="sm" onClick={reset}>
+          {t('web.preview_reset')}
         </Button>
-      </div>
+      }
+    >
+      <div className="gr-simulator">
+        <div className="stack">
+          <div className="form-grid discounts-preview-inputs">
+            <Field label={t('web.preview_purpose')} htmlFor="preview-purpose">
+              <select
+                id="preview-purpose"
+                value={purpose}
+                onChange={(event) => {
+                  setPurpose(event.target.value as PreviewPurpose);
+                  setAddonId('');
+                }}
+              >
+                {/*
+                 * WP-A6: a location change is priced from a configured location, which this
+                 * preview cannot name — it asks for a product or an add-on — so it is not offered
+                 * here rather than offered and always refused.
+                 */}
+                {RESELLER_GRANTABLE_OPERATIONS.filter((one) => one !== 'CHANGE_LOCATION').map(
+                  (one) => (
+                    <option key={one} value={one}>
+                      {t(PURPOSE_LABELS[one])}
+                    </option>
+                  ),
+                )}
+              </select>
+            </Field>
 
-      {asked !== null && (
-        <StateSwitch query={preview}>
-          {preview.data === undefined ? null : <PreviewResult result={preview.data} />}
-        </StateSwitch>
-      )}
+            {pricedFromProduct(purpose) ? (
+              <Field
+                label={t('web.preview_product')}
+                htmlFor="preview-product"
+                {...(options.products === null ? { hint: t('web.rule_product_unreadable') } : {})}
+              >
+                {options.products === null ? (
+                  <input
+                    id="preview-product"
+                    dir="ltr"
+                    value={productId}
+                    onChange={(event) => setProductId(event.target.value.trim())}
+                  />
+                ) : (
+                  <select
+                    id="preview-product"
+                    value={productId}
+                    onChange={(event) => setProductId(event.target.value)}
+                  >
+                    <option value="" />
+                    {options.products.map((row) => (
+                      <option key={row.id} value={row.id}>
+                        {row.title}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </Field>
+            ) : (
+              <Field
+                label={t('web.preview_addon')}
+                htmlFor="preview-addon"
+                {...(addonRows === null ? { hint: t('web.preview_addon_hint') } : {})}
+              >
+                {addonRows === null ? (
+                  <input
+                    id="preview-addon"
+                    dir="ltr"
+                    value={addonId}
+                    onChange={(event) => setAddonId(event.target.value.trim())}
+                  />
+                ) : (
+                  <select
+                    id="preview-addon"
+                    value={addonId}
+                    onChange={(event) => setAddonId(event.target.value)}
+                  >
+                    <option value="" />
+                    {addonRows.map((row) => (
+                      <option key={row.id} value={row.id}>
+                        {row.title}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </Field>
+            )}
+
+            <Field
+              label={t('web.preview_customer')}
+              hint={t(
+                mayFindCustomers
+                  ? 'web.preview_customer_telegram_hint'
+                  : 'web.preview_customer_hint',
+              )}
+              htmlFor="preview-customer"
+            >
+              <input
+                id="preview-customer"
+                dir="ltr"
+                value={customerId}
+                onChange={(event) => setCustomerId(latinDigits(event.target.value).trim())}
+              />
+            </Field>
+            <Field
+              label={t('web.preview_code')}
+              hint={t('web.preview_code_hint')}
+              htmlFor="preview-code"
+            >
+              <input
+                id="preview-code"
+                dir="ltr"
+                value={code}
+                maxLength={DISCOUNT_CODE_MAX_LENGTH}
+                onChange={(event) => setCode(event.target.value)}
+              />
+            </Field>
+          </div>
+
+          <div className="form-actions">
+            <Button variant="primary" icon="zap" disabled={problem !== null} onClick={run}>
+              {t('web.preview_run')}
+            </Button>
+          </div>
+        </div>
+        <section className="gr-quote" aria-live="polite" aria-label={t('web.preview_title')}>
+          {asked === null ? (
+            <p className="muted small">{t('web.preview_not_run')}</p>
+          ) : (
+            <StateSwitch query={preview}>
+              {preview.data === undefined ? null : preview.data === null ? (
+                <Banner tone="warn">{t('web.preview_customer_unknown')}</Banner>
+              ) : (
+                <PreviewResult result={preview.data} />
+              )}
+            </StateSwitch>
+          )}
+        </section>
+      </div>
     </Card>
   );
 }

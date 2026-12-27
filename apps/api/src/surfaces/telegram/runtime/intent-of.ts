@@ -1,3 +1,4 @@
+import { parseShopCallback } from './digital-shop-callback.js';
 import { parseWheelCallback } from './lucky-wheel-callback.js';
 // Reading the intent out of a Telegram update.
 // Moved verbatim out of bot-runtime.ts, which still re-exports every name it exported.
@@ -7,6 +8,7 @@ import {
   BROADCAST_ACTIONS,
   BROADCAST_ACTION_CALLBACK,
   BROADCAST_ACTION_COMMANDS,
+  DIGITAL_SHOP_MENU_COMMAND,
   LUCKY_WHEEL_MENU_COMMAND,
   type BroadcastAction,
   REFERRAL_MENU_COMMAND,
@@ -399,6 +401,8 @@ export function intentOf(update: unknown, menu: MainMenuRoutes = NO_MENU): BotCo
     const data = typeof callback.data === 'string' ? callback.data : '';
     if (parseWheelCallback(data) !== null)
       return { intent: 'LUCKY_WHEEL', targetId: null, callbackQueryId: id };
+    if (parseShopCallback(data) !== null)
+      return { intent: 'DIGITAL_SHOP', targetId: null, callbackQueryId: id };
     /*
      * Validated here, not cast.
      *
@@ -1490,6 +1494,9 @@ export function intentOf(update: unknown, menu: MainMenuRoutes = NO_MENU): BotCo
   if (command === '/wallet') return { intent: 'WALLET', targetId: null, callbackQueryId: null };
   if (command === `/${LUCKY_WHEEL_MENU_COMMAND}`) {
     return { intent: 'LUCKY_WHEEL', targetId: null, callbackQueryId: null };
+  }
+  if (command === `/${DIGITAL_SHOP_MENU_COMMAND}`) {
+    return { intent: 'DIGITAL_SHOP', targetId: null, callbackQueryId: null };
   }
   if (command === '/services') {
     return { intent: 'SERVICES', targetId: null, callbackQueryId: null };

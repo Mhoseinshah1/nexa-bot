@@ -11,6 +11,7 @@ import { currencyLabel } from '../../apps/web/src/format';
 import { t } from '../../apps/web/src/i18n/web.fa';
 import { LuckyWheelPage } from '../../apps/web/src/pages/lucky-wheel';
 import { renderPage, stubApi } from './harness';
+import { findAction, getAction } from './ui-helpers';
 
 const URL = API_PREFIX + LUCKY_WHEEL_ROUTES.config;
 const PUBLISH_URL = API_PREFIX + LUCKY_WHEEL_ROUTES.publish;
@@ -108,11 +109,13 @@ describe('lucky wheel administration', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: t('web.lucky_wheel_wallet') }));
     expect(screen.getByRole('button', { name: t('web.lucky_wheel_publish') })).toBeDisabled();
     expect(screen.getByText('−100.00%')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: t('web.lucky_wheel_pane_published') }));
     expect(
       within(screen.getByRole('table', { name: t('web.lucky_wheel_published') })).getByText(
         'دور قبلی',
       ),
     ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: t('web.lucky_wheel_pane_prizes') }));
     fireEvent.click(screen.getByRole('button', { name: t('web.lucky_wheel_save_draft') }));
     await waitFor(() => {
       expect(api.calls.find((call) => call.method === 'PUT')?.body).toMatchObject({
@@ -141,7 +144,7 @@ describe('lucky wheel administration', () => {
     });
     fireEvent.click(within(editor).getByRole('button', { name: t('web.lucky_wheel_apply_row') }));
     expect(within(table).getByText('12.35%')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: t('web.lucky_wheel_stop') }));
+    fireEvent.click(getAction(t('web.lucky_wheel_stop')));
     await waitFor(() => {
       expect(api.calls.find((call) => call.method === 'PUT')?.body).toMatchObject({
         enabled: false,
@@ -228,6 +231,7 @@ describe('lucky wheel administration', () => {
     ]);
     renderPage(<LuckyWheelPage denied={false} mayEdit mayViewProducts={false} />);
     const slot = await screen.findByLabelText(t('web.lucky_wheel_slot'));
+    fireEvent.click(screen.getByRole('button', { name: t('web.lucky_wheel_pane_access') }));
     const png = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], 'x.png', {
       type: 'image/png',
     });
@@ -319,9 +323,7 @@ describe('lucky wheel administration', () => {
           body: { outcome: 'BLOCKED', reason: 'QUOTA_EXHAUSTED' },
         },
       ]);
-      fireEvent.click(
-        await screen.findByRole('button', { name: t('web.lucky_wheel_attention_retry') }),
-      );
+      fireEvent.click(await findAction(t('web.lucky_wheel_attention_retry')));
       expect(await screen.findByText(t('web.lucky_wheel_reason_quota'))).toBeInTheDocument();
       expect(api.calls.filter((call) => call.method === 'POST')).toEqual([
         {
@@ -340,9 +342,7 @@ describe('lucky wheel administration', () => {
           body: { outcome: 'RESOLVED', reason: null },
         },
       ]);
-      fireEvent.click(
-        await screen.findByRole('button', { name: t('web.lucky_wheel_attention_settle') }),
-      );
+      fireEvent.click(await findAction(t('web.lucky_wheel_attention_settle')));
       const dialog = within(screen.getByRole('alertdialog'));
       const statement = t('web.lucky_wheel_attention_not_delivered');
       expect(dialog.queryByLabelText(statement)).toBeNull();
@@ -371,9 +371,7 @@ describe('lucky wheel administration', () => {
           body: { outcome: 'RESOLVED', reason: null },
         },
       ]);
-      fireEvent.click(
-        await screen.findByRole('button', { name: t('web.lucky_wheel_attention_settle') }),
-      );
+      fireEvent.click(await findAction(t('web.lucky_wheel_attention_settle')));
       const dialog = within(screen.getByRole('alertdialog'));
       const confirm = dialog.getByRole('button', { name: t('web.lucky_wheel_attention_settle') });
       expect(confirm).toBeDisabled();
@@ -436,7 +434,7 @@ describe('lucky wheel administration', () => {
         t('web.lucky_wheel_budget_daily').replace('{currency}', currencyLabel('IRT')),
       );
       expect(daily).toHaveValue('');
-      const save = screen.getByRole('button', { name: t('web.lucky_wheel_budget_save') });
+      const save = getAction(t('web.lucky_wheel_budget_save'));
       fireEvent.change(daily, { target: { value: '-5' } });
       fireEvent.click(save);
       expect(await screen.findByText(t('web.lucky_wheel_budget_invalid'))).toBeInTheDocument();
@@ -474,7 +472,7 @@ describe('lucky wheel administration', () => {
       const scenario = screen.getByLabelText(t('web.lucky_wheel_try_scenario'));
       expect(within(scenario).queryByText(t('web.lucky_wheel_scenario_failure'))).toBeNull();
       fireEvent.change(scenario, { target: { value: 'BUDGET_EXHAUSTED' } });
-      fireEvent.click(screen.getByRole('button', { name: t('web.lucky_wheel_try_run') }));
+      fireEvent.click(getAction(t('web.lucky_wheel_try_run')));
       expect(await screen.findByText('متن مشتری')).toBeInTheDocument();
       expect(api.calls.find(({ method }) => method === 'POST')?.body).toEqual({
         token: expect.any(String),

@@ -18,6 +18,7 @@ export interface DigitalCatalogRepository {
     scope: TenantContext,
     command: DigitalCatalogCommand,
     createdId: string,
+    adminId: string,
     now: Date,
     tx: TransactionScope,
   ): Promise<{

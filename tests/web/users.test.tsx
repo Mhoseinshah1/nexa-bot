@@ -7,7 +7,7 @@ import { customer, order, renderPage, stubApi } from './harness';
 import { openC360Tab, openWalletDialog, submitWalletDialog } from './c360-helpers';
 import { sourceFilterAbsent, rowHasBadge } from './source-helpers';
 import { t } from '../../apps/web/src/i18n/web.fa';
-import { openFilterPanel } from './ui-helpers';
+import { findAction, openFilterPanel, queryAction } from './ui-helpers';
 
 /**
  * The Users surface, rendered against the shapes the server actually returns.
@@ -416,7 +416,7 @@ describe('the customer list', () => {
       />,
     );
     // The second render is the page whose URL carries the search.
-    fireEvent.click((await screen.findAllByText('پاک کردن')).at(-1) as HTMLButtonElement);
+    fireEvent.click(await screen.findByRole('button', { name: t('web.search_clear') }));
     await waitFor(() => {
       expect(window.location.search).toBe('?status=ACTIVE');
     });
@@ -464,7 +464,7 @@ describe('the customer list', () => {
     renderPage(<UsersPage route={LIST_ROUTE} maySearch denied={false} />);
     await screen.findByText('5551234567');
 
-    fireEvent.click(screen.getByRole('button', { name: t('web.page_older') }));
+    fireEvent.click(screen.getByRole('button', { name: t('web.page_next') }));
     await waitFor(() =>
       expect(api.calls.some((call) => call.url.includes('cursor=Y3Vyc29yLW9uZQ'))).toBe(true),
     );
@@ -472,7 +472,7 @@ describe('the customer list', () => {
     // The pager is a sibling of `StateSwitch` and is drawn only in the `ready`
     // state, so it is gone while the new page is in flight. Waiting for it back
     // is waiting for the second page to have arrived.
-    const back = await screen.findByRole('button', { name: t('web.page_newer') });
+    const back = await screen.findByRole('button', { name: t('web.page_previous') });
     // Back pops the trail rather than asking the server to reverse: a keyset
     // cursor only goes forward, and the previous page's start is a cursor this
     // component already held.
@@ -483,7 +483,7 @@ describe('the customer list', () => {
     // and in neither case by a request carrying a cursor.
     await screen.findByText('5551234567');
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: t('web.page_newer') })).toBeDisabled(),
+      expect(screen.getByRole('button', { name: t('web.page_previous') })).toBeDisabled(),
     );
     for (const call of api.calls.slice(forward)) expect(call.url).not.toContain('cursor=');
   });
@@ -492,7 +492,7 @@ describe('the customer list', () => {
     const api = stubApi(list([customer()], 'Y3Vyc29yLW9uZQ'));
     const view = renderPage(<UsersPage route={LIST_ROUTE} maySearch denied={false} />);
     await screen.findByText('5551234567');
-    fireEvent.click(screen.getByRole('button', { name: t('web.page_older') }));
+    fireEvent.click(screen.getByRole('button', { name: t('web.page_next') }));
     await waitFor(() => expect(api.calls.some((call) => call.url.includes('cursor='))).toBe(true));
     view.rerender(
       <UsersPage
@@ -538,8 +538,8 @@ describe('the customer list', () => {
     await screen.findByText('5551234567');
     // `nextCursor: null` is the last page. An enabled button here would push a
     // cursor, change the query key and issue a request for nothing.
-    expect(screen.getByRole('button', { name: t('web.page_older') })).toBeDisabled();
-    expect(screen.getByRole('button', { name: t('web.page_newer') })).toBeDisabled();
+    expect(screen.getByRole('button', { name: t('web.page_next') })).toBeDisabled();
+    expect(screen.getByRole('button', { name: t('web.page_previous') })).toBeDisabled();
   });
 
   it('says the list is empty without claiming a search found nothing', async () => {
@@ -707,7 +707,7 @@ describe('the customer detail', () => {
       />,
     );
     // Step one: the button only opens the confirmation panel. No request yet.
-    await screen.findByRole('button', { name: 'مسدود کردن…' });
+    await findAction('مسدود کردن…');
     fireEvent.click(screen.getByRole('button', { name: 'مسدود کردن…' }));
     await screen.findByText('تأیید مسدودسازی');
     expect(api.calls.find((entry) => entry.url.includes('/block'))).toBeUndefined();
@@ -745,10 +745,10 @@ describe('the customer detail', () => {
         denied={false}
       />,
     );
-    await screen.findByRole('button', { name: 'رفع مسدودی' });
+    await findAction('رفع مسدودی');
     // Never both. Two enabled controls for opposite directions is how a
     // double-click blocks and unblocks in one gesture.
-    expect(screen.queryByRole('button', { name: 'مسدود کردن…' })).toBeNull();
+    expect(queryAction('مسدود کردن…')).toBeNull();
   });
 
   it('sends no block until a non-empty reason is typed', async () => {
@@ -766,7 +766,7 @@ describe('the customer detail', () => {
         denied={false}
       />,
     );
-    await screen.findByRole('button', { name: 'مسدود کردن…' });
+    await findAction('مسدود کردن…');
     fireEvent.click(screen.getByRole('button', { name: 'مسدود کردن…' }));
     const confirm = await screen.findByRole('button', { name: 'تأیید و مسدود کردن' });
 
@@ -802,7 +802,7 @@ describe('the customer detail', () => {
         denied={false}
       />,
     );
-    await screen.findByRole('button', { name: 'مسدود کردن…' });
+    await findAction('مسدود کردن…');
     fireEvent.click(screen.getByRole('button', { name: 'مسدود کردن…' }));
     fireEvent.change(await screen.findByLabelText(LABEL), { target: { value: 'typed' } });
     fireEvent.click(screen.getByRole('button', { name: 'انصراف' }));
@@ -834,7 +834,7 @@ describe('the customer detail', () => {
         denied={false}
       />,
     );
-    await screen.findByRole('button', { name: 'رفع مسدودی' });
+    await findAction('رفع مسدودی');
     fireEvent.click(screen.getByRole('button', { name: 'رفع مسدودی' }));
     await screen.findByText('تأیید رفع مسدودی');
     expect(api.calls.find((entry) => entry.url.includes('/unblock'))).toBeUndefined();
@@ -885,8 +885,8 @@ describe('the customer detail', () => {
       />,
     );
     await screen.findByText(/users\.block/);
-    expect(screen.queryByRole('button', { name: 'مسدود کردن…' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'رفع مسدودی' })).toBeNull();
+    expect(queryAction('مسدود کردن…')).toBeNull();
+    expect(queryAction('رفع مسدودی')).toBeNull();
     // Not even the note field: a reason with nowhere to go is a form that looks
     // like it will do something.
     expect(screen.queryByLabelText(LABEL)).toBeNull();
@@ -918,7 +918,7 @@ describe('the customer detail', () => {
         denied={false}
       />,
     );
-    await screen.findByRole('button', { name: 'مسدود کردن…' });
+    await findAction('مسدود کردن…');
     fireEvent.click(screen.getByRole('button', { name: 'مسدود کردن…' }));
     fireEvent.change(await screen.findByLabelText(LABEL), { target: { value: 'spam' } });
     fireEvent.click(screen.getByRole('button', { name: 'تأیید و مسدود کردن' }));
@@ -1432,7 +1432,7 @@ describe('the wallet card', () => {
     await openC360Tab('financial');
     await screen.findByText('تاریخچه تراکنش‌ها');
 
-    fireEvent.click(await screen.findByText(t('web.page_older')));
+    fireEvent.click(await screen.findByText(t('web.page_next')));
 
     await waitFor(() => {
       expect(
@@ -1497,7 +1497,7 @@ describe('the Mirza wallet history (one-time import)', () => {
     // The ledger entry sits in the SAME table.
     expect(within(table).getAllByRole('row').length).toBe(3);
     // Its own pager, its own cursor: the ledger's is untouched.
-    const nexts = await screen.findAllByText(t('web.page_older'));
+    const nexts = await screen.findAllByText(t('web.page_next'));
     fireEvent.click(nexts[nexts.length - 1]!);
     await waitFor(() => {
       expect(api.calls.some((call) => call.url.includes('importedCursor=mirza-next'))).toBe(true);
@@ -1763,7 +1763,7 @@ describe("a customer's orders and services", () => {
     const card = screen.getByText('همهٔ سفارش‌های این مشتری').closest('section');
     expect(card).not.toBeNull();
 
-    fireEvent.click(within(card as HTMLElement).getByRole('button', { name: t('web.page_newer') }));
+    fireEvent.click(within(card as HTMLElement).getByRole('button', { name: t('web.page_next') }));
 
     await waitFor(() => {
       expect(
@@ -1794,7 +1794,7 @@ describe("a customer's orders and services", () => {
     const card = screen.getByText('همهٔ سرویس‌های این مشتری').closest('section');
     expect(card).not.toBeNull();
 
-    fireEvent.click(within(card as HTMLElement).getByRole('button', { name: t('web.page_older') }));
+    fireEvent.click(within(card as HTMLElement).getByRole('button', { name: t('web.page_next') }));
 
     await waitFor(() => {
       expect(
@@ -1819,18 +1819,18 @@ describe("a customer's orders and services", () => {
    * row-based assertion with the trail removed.
    */
   it('steps the orders pager back one page, not all the way to the first', async () => {
-    let page = 0;
-    const api = withCards([
-      {
-        url: '/orders',
-        get body() {
-          page += 1;
-          return {
-            orders: [order({ lineTitle: `plan-page-${String(page)}` })],
-            nextCursor: page < 3 ? `page-${String(page + 1)}` : null,
-          };
-        },
+    // By the cursor asked for: the customer's summary reads the first page too.
+    const pageOf = (page: number, cursor: string) => ({
+      url: `/orders${cursor}`,
+      body: {
+        orders: [order({ lineTitle: `plan-page-${String(page)}` })],
+        nextCursor: page < 3 ? `page-${String(page + 1)}` : null,
       },
+    });
+    const api = withCards([
+      pageOf(1, ''),
+      pageOf(2, `?limit=10&cursor=page-2`),
+      pageOf(3, `?limit=10&cursor=page-3`),
       { url: '/services', body: { services: [], nextCursor: null } },
     ]);
     renderPage(
@@ -1854,11 +1854,11 @@ describe("a customer's orders and services", () => {
      * still showing its skeleton and has no pager to press — which is how the first
      * version of this case failed on its second click rather than on its assertion.
      */
-    fireEvent.click(within(card).getByRole('button', { name: t('web.page_newer') }));
+    fireEvent.click(within(card).getByRole('button', { name: t('web.page_next') }));
     await screen.findByText('plan-page-2');
     expect(api.calls.some((call) => call.url.includes('cursor=page-2'))).toBe(true);
 
-    fireEvent.click(within(card).getByRole('button', { name: t('web.page_newer') }));
+    fireEvent.click(within(card).getByRole('button', { name: t('web.page_next') }));
     await screen.findByText('plan-page-3');
     expect(api.calls.some((call) => call.url.includes('cursor=page-3'))).toBe(true);
 
@@ -1868,7 +1868,7 @@ describe("a customer's orders and services", () => {
      * cached hit issues no new request.
      */
     const before = api.calls.length;
-    fireEvent.click(within(card).getByRole('button', { name: t('web.page_older') }));
+    fireEvent.click(within(card).getByRole('button', { name: t('web.page_previous') }));
     await screen.findByText('plan-page-2');
 
     const after = api.calls.slice(before);
@@ -1877,7 +1877,7 @@ describe("a customer's orders and services", () => {
       'Previous went somewhere other than the page before',
     ).toBe(true);
     /* And the first page is only reachable by pressing it again. */
-    fireEvent.click(within(card).getByRole('button', { name: t('web.page_older') }));
+    fireEvent.click(within(card).getByRole('button', { name: t('web.page_previous') }));
     await screen.findByText('plan-page-1');
   });
 

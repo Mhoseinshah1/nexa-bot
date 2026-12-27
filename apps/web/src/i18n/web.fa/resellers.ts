@@ -31,29 +31,20 @@ export const WEB_FA_RESELLERS = {
   'web.addon_prices_first_page': 'صفحهٔ اول',
   'web.addon_prices_next_page': 'صفحهٔ بعد',
   'web.resellers_title': 'نمایندگان',
-  'web.resellers_intro':
-    'مشتریانی که با قیمت نمایندگی خرید می‌کنند و سطح هر کدام. نماینده همان مشتری است با یک ردیف نمایندگی و مثل هر مشتری فقط با موجودی کیف پول خرید می‌کند.',
   'web.resellers_list_title': 'فهرست نمایندگان',
-  'web.resellers_list_hint':
-    'تازه‌ترین در بالا. قیمت‌گذاری‌ای که نشان داده می‌شود همان است که واقعاً اعمال می‌شود.',
-  'web.resellers_search': 'جست‌وجو',
   'web.resellers_search_hint': 'شناسهٔ تلگرام (دقیق) یا بخشی از نام یا نام کاربری.',
   'web.resellers_empty': 'هنوز نماینده‌ای ثبت نشده است.',
   'web.resellers_empty_hint':
     'نماینده را از همین صفحه یا از کارت «نمایندگی» در صفحهٔ مشتری ثبت کنید؛ پیش از آن دست‌کم یک سطح نمایندگی بسازید.',
-  'web.resellers_scope_title': 'قاعده‌هایی که این صفحه رعایت می‌کند',
-  'web.resellers_rule_identity':
-    'هر مشتری حداکثر یک ردیف نمایندگی دارد و فقط اپراتور آن را ثبت می‌کند. مشتری بدون ردیف یا با ردیف معلق، از هر نظر مشتری عادی است.',
-  'web.resellers_rule_credit':
-    'خرید اعتباری برای نمایندگان حذف شده است: نماینده مثل هر مشتری فقط با موجودی کیف پول خرید می‌کند و موجودی هرگز با خرید یا برداشت دستی زیر صفر نمی‌رود. ثبت نماینده هیچ تراکنشی در کیف پول نمی‌نویسد.',
-  'web.resellers_rule_suspend':
-    'تعلیق فقط امتیازهای نمایندگی را برمی‌دارد؛ مسدود کردن مشتری اهرم جداگانه‌ای است که در صفحهٔ مشتری است. تغییر سطح یا نرخ فقط بر سفارش‌هایی اثر دارد که پس از آن تأیید شوند.',
   'web.resellers_tiers_link': 'سطوح نمایندگی و مجوزهای آنها',
   'web.reseller_customer': 'نماینده',
   'web.reseller_customer_page': 'صفحهٔ مشتری',
   'web.reseller_customer_id': 'مشتری',
   'web.reseller_tier': 'سطح',
   'web.reseller_tier_all': 'همهٔ سطوح',
+  'web.reseller_kind': 'نوع نماینده',
+  'web.reseller_kind_direct': 'مستقیم',
+  'web.reseller_kind_own_bot': 'با ربات اختصاصی',
   'web.reseller_status_all': 'همه',
   'web.reseller_status_active': 'فعال',
   'web.reseller_status_suspended': 'معلق',
@@ -122,38 +113,17 @@ export const WEB_FA_RESELLERS = {
   'web.reseller_problem_percent': 'درصد باید عددی صحیح از 1 تا 100 باشد.',
 
   'web.reseller_tiers_title': 'سطوح نمایندگی',
-  'web.reseller_tiers_intro':
-    'هر سطح یک نرخ قیمت و مجموعه‌ای از مجوزهاست. هر نماینده دقیقاً یک سطح دارد.',
   'web.reseller_tiers_list_title': 'سطوح',
-  'web.reseller_tiers_list_hint':
-    'به ترتیب ساخت. مجوزی که قرمز است یعنی آن سطح از آن نوع هیچ چیزی را اجازه نمی‌دهد.',
   'web.reseller_tiers_empty': 'هنوز سطحی ساخته نشده است.',
   'web.reseller_tiers_empty_hint': 'بدون سطح نمی‌توان نماینده ثبت کرد.',
   'web.reseller_tier_name': 'نام سطح',
-  'web.reseller_tier_count': 'تعداد نمایندگان',
   'web.reseller_tier_new_title': 'سطح تازه',
-  'web.reseller_tier_new_hint': 'نرخ سطح را تعیین کنید؛ مجوزها را پس از ساخت، از فهرست بالا.',
   'web.reseller_tier_edit_title': 'ویرایش سطح',
-  'web.reseller_tier_edit_hint':
-    'تغییر فقط بر سفارش‌هایی اثر دارد که پس از آن تأیید شوند؛ سفارش تأییدشده قیمت خود را نگه می‌دارد.',
-  'web.reseller_tier_create': 'ساخت سطح',
   'web.reseller_tier_created': 'سطح ساخته شد.',
   'web.reseller_tier_saved': 'سطح ذخیره شد.',
-  'web.reseller_tier_created_empty':
-    'سطح تازه هیچ مجوزی ندارد؛ تا مجوزهایش را تعیین نکنید، نماینده‌ای در آن نمی‌تواند چیزی بخرد.',
   'web.reseller_tier_edit_denied':
     'برای ساخت یا ویرایش سطح و مجوزهای آن دسترسی resellers.edit لازم است.',
   'web.reseller_tier_problem_name': 'نام سطح نباید خالی یا بیش از اندازهٔ مجاز باشد.',
-  'web.reseller_tiers_scope_title': 'قاعده‌هایی که این صفحه رعایت می‌کند',
-  'web.reseller_tiers_rule_deny':
-    'مجوزها به‌طور پیش‌فرض بسته‌اند: نوعی که هیچ مجوزی ندارد، هیچ چیزی از آن نوع را اجازه نمی‌دهد — نه «همه» را.',
-  'web.reseller_tiers_rule_four':
-    'نماینده فقط وقتی می‌تواند بخرد که هر چهار شرط برقرار باشد: نوع خرید مجاز باشد، محصول یا دستهٔ آن مجاز باشد، پنل محصول مجاز باشد و رباتی که خرید از آن انجام می‌شود مجاز باشد.',
-  'web.reseller_tiers_rule_no_delete':
-    'سطحی که نماینده دارد حذف نمی‌شود؛ سطح در جای خود ویرایش می‌شود.',
-  'web.reseller_tiers_rule_future':
-    'تغییر نرخ یا مجوزها فقط بر اقدام‌هایی اثر دارد که پس از آن تأیید شوند؛ سفارشی که تأیید شده، شرایط خود را نگه می‌دارد.',
-  'web.reseller_tiers_resellers_link': 'فهرست نمایندگان',
 
   /*
    * WP14 — reseller phase 2 (`docs/wp14-reseller-phase2-audit.md`). Every sentence below
@@ -272,13 +242,7 @@ export const WEB_FA_RESELLERS = {
    * Overrides, monthly minimums and automatic progression for ranked tiers.
    */
   'web.reseller_plans_title': 'تنظیمات نمایندگان / پلن‌ها و حداقل فروش',
-  'web.reseller_plans_intro':
-    'اینکه هر سطح نمایندگی کدام محصولات موجود را می‌تواند بفروشد، با چه نرخی، و حداقل فروش ماهانهٔ هر نماینده چقدر است و تا کجا پیش رفته.',
   'web.reseller_plans_tiers_title': 'پلن‌های هر سطح',
-  'web.reseller_plans_tiers_hint':
-    'محصولات همان محصولات فروشگاه‌اند؛ اینجا فقط مشخص می‌شود کدام‌یک برای نمایندگان هر سطح مجاز است.',
-  'web.reseller_plans_products': 'محصولات و دسته‌های مجاز',
-  'web.reseller_plans_edit_products': 'محصولات و مجوزها',
   'web.reseller_minimum': 'حداقل فروش ماهانه',
   'web.reseller_minimum_none': 'بدون حداقل',
   'web.reseller_minimum_own_none': 'بدون حداقل (اختصاصی این نماینده)',
@@ -287,7 +251,6 @@ export const WEB_FA_RESELLERS = {
   'web.reseller_minimum_tier_hint':
     'حداقل سطح رتبه‌دار، آستانهٔ ارتقا و حفظ سطح است. حداقل اختصاصی نماینده همچنان معیار گزارش و یادآوری اوست.',
   'web.reseller_tier_progression_rank': 'رتبهٔ سطح',
-  'web.reseller_tier_progression_off': 'بدون جابه‌جایی خودکار',
   'web.reseller_tier_progression_hint':
     'رتبهٔ بزرگ‌تر یعنی سطح بالاتر. رتبه را خالی بگذارید تا این سطح وارد جابه‌جایی خودکار نشود. پیشنهاد سطح‌های 1، 2 و 3 به‌ترتیب 1، 5 و 10 میلیون تومان است.',
   'web.reseller_tier_progression_problem':
@@ -384,12 +347,8 @@ export const WEB_FA_RESELLERS = {
     'در سطح‌های رتبه‌دار، خریدی که فروش ماه را به آستانهٔ سطح بالاتر برساند، همان موقع سطح نماینده را ارتقا می‌دهد. در پایان ماه، نرسیدن به آستانه حداکثر یک پله تنزل ایجاد می‌کند. پایین‌ترین سطح حفظ می‌شود.',
   'web.reseller_minimum_rule_notices':
     'یادآوری چند روز پیش از پایان ماه (پیش‌فرض سه روز) و پیام رسیدن به حداقل، هر کدام حداکثر یک بار در ماه برای هر نماینده فرستاده می‌شوند؛ هر دو را از صفحهٔ قابلیت‌ها روشن یا خاموش کنید و تعداد روزها را از تنظیمات تغییر دهید.',
-  'web.reseller_minimum_features_link': 'قابلیت‌ها',
-  'web.reseller_minimum_settings_link': 'تنظیمات',
-  'web.reseller_policy_open': 'سیاست مؤثر',
-  'web.reseller_policy_title': 'سیاست مؤثر نماینده',
-  'web.reseller_policy_hint':
-    'آنچه از سطح به ارث رسیده، آنچه برای همین نماینده جایگزین شده، و آنچه در عمل اعمال می‌شود.',
+  'web.reseller_policy_open': 'قیمت و دسترسی‌ها',
+  'web.reseller_policy_title': 'قیمت و دسترسی‌های نماینده',
   'web.reseller_policy_suspended':
     'این نماینده معلق است: اکنون مانند مشتری عادی خرید می‌کند و این سیاست تا فعال شدن دوباره اعمال نمی‌شود.',
   'web.reseller_policy_entitlements': 'مجوزها',
@@ -410,7 +369,7 @@ export const WEB_FA_RESELLERS = {
   // --- the reseller edit view: summary, tabs, allowed products, sensitive actions ---------
   'web.rs_tab_profile': 'مشخصات',
   'web.rs_tab_pricing': 'قیمت‌گذاری',
-  'web.rs_tab_credit': 'اعتبار و حداقل خرید',
+  'web.rs_tab_credit': 'اعتبار و هدف فروش',
   'web.rs_tab_expiry': 'انقضا و وضعیت',
   'web.rs_tab_products': 'محصولات مجاز',
   'web.rs_tab_danger': 'عملیات حساس',
@@ -476,6 +435,34 @@ export const WEB_FA_RESELLERS = {
   'web.reseller_policy_save': 'ذخیرهٔ مجوزهای اختصاصی',
   'web.reseller_policy_saved': 'مجوزهای اختصاصی ذخیره شد.',
   'web.resellers_filter_empty': 'موردی با این فیلتر پیدا نشد.',
-  'web.reseller_plans_pricing_note':
-    'قیمت نماینده همان قیمت محصول است با نرخ سطح یا نرخ اختصاصی نماینده؛ هنگام خرید محاسبه و در سفارش ثبت می‌شود.',
+  'web.reseller_goal_reached': 'هدف محقق شد',
+  'web.reseller_goal_own': 'هدف اختصاصی',
+  'web.reseller_goal_tier': 'هدف سطح',
+  'web.reseller_goal_title': 'فروش دوره و حداقل فروش',
+  'web.reseller_panels_all': 'همه ·',
+  'web.reseller_panels_denied': 'دسترسی به نام پنل‌ها ندارید.',
+  'web.reseller_panels_none': 'پنلی برای این سطح انتخاب نشده است.',
+  'web.reseller_tier_fixed': 'ثابت',
+  'web.reseller_tier_sales_access': 'دسترسی فروش',
+  'web.reseller_tier_add': 'افزودن سطح',
+  'web.reseller_tier_no_grants': 'بدون مجوز',
+  'web.reseller_tier_limited': 'محدود',
+  'web.reseller_tier_grants_later': 'مجوزهای فروش را پس از ساخت سطح تنظیم کنید.',
+  'web.reseller_tier_save_new': 'ثبت سطح',
+  'web.reseller_status_and_expiry': 'وضعیت و انقضا',
+  'web.reseller_own_discount': 'تخفیف اختصاصی',
+  'web.reseller_sales_and_goal': 'فروش / هدف',
+  'web.resellers_search_label': 'نام یا شناسهٔ تلگرام نماینده',
+  'web.reseller_goal_remaining': '{amount} تا هدف',
+  'web.reseller_sales_detail': 'جزئیات فروش',
+  'web.reseller_panels_of': 'پنل‌های {name}: {summary}',
+  'web.reseller_panels_title': 'پنل‌های سطح {name}',
+  'web.reseller_discount_percent': '{n}٪ تخفیف',
+  'web.reseller_goal_suspended': 'معلق',
+  'web.reseller_goal_none': 'بدون هدف',
+  'web.reseller_products_and_grants': 'محصولات و مجوزها',
+  'web.reseller_no_expiry': 'بدون انقضا',
+  'web.reseller_pricing_column': 'قیمت‌گذاری',
+  'web.reseller_plans_and_minimum': 'پلن‌ها و حداقل فروش',
+  'web.reseller_tier_full': 'کامل',
 } as const;

@@ -63,6 +63,7 @@ import {
 import {
   buyerConflictRetryAllowed,
   isBuyerConflictCode,
+  legacyRemainderInvoiceId,
   receiptAcknowledged,
   receiptFileName,
   reviewInquiryNextAt,
@@ -91,7 +92,6 @@ import type {
 import {
   gatewayInvoiceHasCardTransfer,
   GATEWAY_HELD_RETRY_MIN_MS,
-  tonPaysV2HasPaymentNeed,
   tonPaysV2WriteContext,
 } from './gateway-invoice-ports.js';
 import type {
@@ -104,6 +104,7 @@ import {
   tonPaysV2InvoiceVerdict,
   tonPaysV2ReceiptAvailable,
   tonPaysV2ReceiptDeadline,
+  tonPaysV2Unverified,
   type TonPaysV2InvoiceObservation,
 } from '../domain/tonpays-v2.js';
 import { GatewayProviderRequestLane } from './gateway-provider-request.lane.js';
@@ -129,6 +130,7 @@ import {
   lateCreditPollAt,
   lateCreditPollingOpen,
   type LateCreditPolicy,
+  lateCreditAmountMatches,
 } from '../domain/late-credit.js';
 import { isUnreadableSecretError } from '../../../../infrastructure/lifecycle/unreadable-secret.js';
 
@@ -444,6 +446,11 @@ type DigitalStarsRecovery = Pick<
 >;
 
 export interface GatewayPaymentServiceDeps {
+  /**
+   * `DIGITAL`: this instance runs the digital shop's own accounts, and every dependency it was
+   * given reads only that lane. Default `ORDINARY`.
+   */
+  readonly lane?: 'ORDINARY' | 'DIGITAL';
   readonly digitalStars?: DigitalStarsRecovery;
   readonly tetraPay?: Pick<TetraPayRepository, 'settings' | 'recordDelivery'>;
   readonly invoices: GatewayInvoiceRepository;
@@ -1466,6 +1473,11 @@ export class GatewayPaymentService {
     };
   }
 
+  /** A digital-shop invoice at a provider's: only the shop's own instance may touch it. */
+  private isShopInvoice({ invoice, paymentBusinessDomain }: ClaimedGatewayInvoice): boolean {
+    return paymentBusinessDomain === 'DIGITAL' && invoice.provider !== 'TELEGRAM_STARS';
+  }
+
   private async processCreation(
     scope: TenantContext,
     actor: ActorContext,
@@ -1476,11 +1488,13 @@ export class GatewayPaymentService {
     const { invoice } = claimed;
     if (invoice.tetraPayEnvironment === 'SANDBOX') return 'LOST';
     const now = this.deps.clock.now();
-    const digital = claimed.paymentBusinessDomain === 'DIGITAL';
-    if (digital && invoice.provider !== 'TELEGRAM_STARS') return 'LOST';
+    const shop = this.deps.lane === 'DIGITAL';
+    if (shop !== this.isShopInvoice(claimed)) return 'LOST';
+    const digital = !shop && claimed.paymentBusinessDomain === 'DIGITAL';
     if (
       claimed.paymentBusinessDomain !== undefined &&
       !digital &&
+      !shop &&
       claimed.paymentBusinessDomain !== 'VPN'
     )
       return 'LOST';
@@ -1737,7 +1751,10 @@ export class GatewayPaymentService {
         ? null
         : invoiceForm === 'LINK' && outcome.webInvoiceUrl === null && outcome.invoiceUrl === null
           ? NO_PAYMENT_LINK_CODE
-          : invoiceForm === 'CARD_TRANSFER' && card === null
+          : invoiceForm === 'CARD_TRANSFER' &&
+              card === null &&
+              // The provider withholds the card until the payer verifies: that is a way on.
+              !tonPaysV2Unverified(outcome.tonPaysV2?.verification)
             ? NO_PAYMENT_CARD_CODE
             : null;
     const unpayable = unpayableNote !== null;
@@ -1983,7 +2000,7 @@ export class GatewayPaymentService {
     const { invoice } = claimed;
     if (
       invoice.tetraPayEnvironment === 'SANDBOX' ||
-      (claimed.paymentBusinessDomain === 'DIGITAL' && invoice.provider !== 'TELEGRAM_STARS')
+      this.isShopInvoice(claimed) !== (this.deps.lane === 'DIGITAL')
     )
       return 'LOST';
     const now = this.deps.clock.now();
@@ -2484,6 +2501,21 @@ export class GatewayPaymentService {
         ? 'PROVIDER_ORDER_ID_MISMATCH'
         : 'PROVIDER_REFERENCE_MISMATCH'
       : (outcome.mismatchReason ?? null);
+    /*
+     * The digital shop settles no approval whose echoed request amount is not what was asked
+     * for, whichever provider answers. In the VPN shop's lane each adapter applies its own rule.
+     */
+    if (
+      this.deps.lane === 'DIGITAL' &&
+      verdict === 'APPROVED' &&
+      !lateCreditAmountMatches({
+        providerRequestAmount: outcome.requestAmount,
+        sentAmount: invoice.sentAmount,
+      })
+    ) {
+      verdict = 'MISMATCH';
+      mismatchReason = 'PROVIDER_AMOUNT_MISMATCH';
+    }
     const reference = heldIdentity ? null : (outcome.providerReference ?? null);
     let screenChanged = false;
     let recoveredLateApproval = false;
@@ -2733,6 +2765,23 @@ export class GatewayPaymentService {
       ) {
         await this.recordTonPaysV2UnverifiedLateApproval(scope, invoice.paymentId, tx);
       }
+      const refundUrl = outcome.tonPaysV2?.refundUrl;
+      if (
+        verdict !== 'MISMATCH' &&
+        refundUrl !== undefined &&
+        refundUrl !== (invoice.tonPaysV2RefundUrl ?? null)
+      ) {
+        screenChanged = true;
+      }
+      const verification = outcome.tonPaysV2?.verification;
+      if (
+        verdict !== 'MISMATCH' &&
+        verification != null &&
+        (verification.status !== invoice.tonPaysV2Verification?.status ||
+          verification.attemptsLeft !== invoice.tonPaysV2Verification.attemptsLeft)
+      ) {
+        screenChanged = true;
+      }
       const observedCard = outcome.tonPaysV2Payable?.card;
       if (
         tonPaysV2?.paymentMode.mode === 'custom' &&
@@ -2746,7 +2795,22 @@ export class GatewayPaymentService {
         this.deps.cardTransfer !== undefined
       ) {
         const change = await this.deps.cardTransfer.latestCardChange(scope, invoice.paymentId, tx);
-        if (change?.state === 'UNKNOWN' && change.decidedAt !== null) {
+        if (
+          change === null &&
+          (await this.deps.invoices.cardsFor(scope, invoice.paymentId, tx)).length === 0
+        ) {
+          // The first card, given only now: the payer has verified, or the create had none.
+          await this.deps.invoices.applyCard(
+            scope,
+            invoice.paymentId,
+            observedCard.instructions,
+            'CREATE',
+            observedCard.policy,
+            at,
+            tx,
+          );
+          screenChanged = true;
+        } else if (change?.state === 'UNKNOWN' && change.decidedAt !== null) {
           const recoveryAt = new Date(
             change.decidedAt.getTime() + TONPAYS_V2_CARD_CHANGE_COOLDOWN_SECONDS * 1000,
           );
@@ -2790,7 +2854,11 @@ export class GatewayPaymentService {
        * reach the verdict above. The reasons are written to the payment's audit once, when
        * they first appear or change, not once per inquiry.
        */
-      if (this.deps.providerRequests !== undefined && outcome.facts !== undefined) {
+      if (
+        this.deps.providerRequests !== undefined &&
+        outcome.facts !== undefined &&
+        (tonPaysV2 === undefined || verdict !== 'MISMATCH')
+      ) {
         const recorded = await this.deps.providerRequests.recordFacts(
           scope,
           invoice.paymentId,
@@ -2906,7 +2974,10 @@ export class GatewayPaymentService {
        */
       const reason = mismatchReason ?? 'PROVIDER_AMOUNT_MISMATCH';
       if (eligible) {
-        return (await this.holdMismatch(scope, actor, invoice, outcome.status, reason))
+        return (await this.holdMismatch(scope, actor, invoice, outcome.status, reason, {
+          sentAmount: invoice.sentAmount.toString(),
+          providerRequestAmount: outcome.requestAmount?.toString() ?? null,
+        }))
           ? 'HELD'
           : 'ERROR';
       }
@@ -3664,6 +3735,8 @@ export class GatewayPaymentService {
     invoice: GatewayInvoiceRecord,
     providerStatus: string,
     reason = 'PROVIDER_AMOUNT_MISMATCH',
+    /** What was asked for and what the provider said it was asked for, in its own unit. */
+    amounts: Readonly<Record<string, string | null>> = {},
   ): Promise<boolean> {
     const now = this.deps.clock.now();
     const held = await this.deps.uow.run(scope, async (tx) => {
@@ -3683,6 +3756,7 @@ export class GatewayPaymentService {
             gatewayProvider: payment.gatewayProvider,
             reason,
             providerStatus,
+            ...amounts,
           },
           result: 'SUCCESS',
         },
@@ -3715,6 +3789,7 @@ export class GatewayPaymentService {
             provider: payment.gatewayProvider,
             reason,
             providerStatus,
+            ...amounts,
           },
         },
         tx,
@@ -4071,18 +4146,12 @@ export class GatewayPaymentService {
     target: string,
     tx?: TransactionScope,
   ): Promise<boolean> {
-    if (invoice.providerInvoiceId === target) return true;
-    if (invoice.tonPaysV2 !== undefined) return false;
-    const requests = this.deps.providerRequests;
-    if (
-      requests === undefined ||
-      (invoice.providerStatus !== TONPAYS_TELEGRAM_STATUS_LESS &&
-        !tonPaysV2HasPaymentNeed(invoice, 'less'))
-    ) {
-      return false;
+    if (invoice.providerStatus !== TONPAYS_TELEGRAM_STATUS_LESS) {
+      return invoice.providerInvoiceId === target;
     }
-    const facts = await requests.factsFor(scope, invoice.paymentId, tx);
-    return facts?.need === 'LESS' && facts.remainingInvoiceId === target;
+    const facts =
+      (await this.deps.providerRequests?.factsFor(scope, invoice.paymentId, tx)) ?? null;
+    return legacyRemainderInvoiceId(invoice, facts) === target;
   }
 
   /** A card change whose answer was lost: the card is hidden and the operator told. */
@@ -4340,7 +4409,8 @@ export class GatewayPaymentService {
       invoice === null ||
       invoice.creationState !== 'CREATED' ||
       invoice.providerInvoiceId === null ||
-      (v2 && !tonPaysV2ReceiptAvailable(invoice.providerStatus, [])) ||
+      (v2 &&
+        !tonPaysV2ReceiptAvailable(invoice.providerStatus, [], invoice.tonPaysV2Verification)) ||
       !(await this.receiptTargetMatches(scope, invoice, submission.providerInvoiceId)) ||
       invoice.botInstanceId !== submission.botInstanceId
     ) {
@@ -4417,7 +4487,8 @@ export class GatewayPaymentService {
         current === null ||
         current.creationState !== 'CREATED' ||
         current.providerInvoiceId === null ||
-        (v2 && !tonPaysV2ReceiptAvailable(current.providerStatus, [])) ||
+        (v2 &&
+          !tonPaysV2ReceiptAvailable(current.providerStatus, [], current.tonPaysV2Verification)) ||
         !(await this.receiptTargetMatches(scope, current, submission.providerInvoiceId, tx))
       ) {
         return 'CLOSED' as const;
@@ -4958,6 +5029,7 @@ export class GatewayPaymentService {
       | 'creationState'
       | 'creationErrorCode'
       | 'tonPaysV2'
+      | 'tonPaysV2Verification'
       | 'providerStatus'
     >,
   ): Promise<GatewayCardFacts | null> {
@@ -4989,7 +5061,11 @@ export class GatewayPaymentService {
         tonPaysV2ReceiptOffered =
           deadline !== null &&
           deadline > this.deps.clock.now() &&
-          tonPaysV2ReceiptAvailable(invoice.providerStatus, submissions);
+          tonPaysV2ReceiptAvailable(
+            invoice.providerStatus,
+            submissions,
+            invoice.tonPaysV2Verification,
+          );
       }
     }
     /*

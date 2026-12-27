@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { withinTransaction } from '../../apps/api/src/infrastructure/transaction-boundary';
+import { TonPaysV2Adapter } from '../../apps/api/src/modules/commerce/payments/infrastructure/tonpays-v2-adapter';
 import {
   TONPAYS_V2_MAXIMUM_RIAL,
   TONPAYS_V2_MINIMUM_RIAL,
@@ -11,7 +12,7 @@ import {
 
 const ORDER = 'NX000000000000000001';
 const INVOICE = 'TP-MOCKINVOICE';
-const PAYER = 'customer_27';
+const PAYER = '2700000027';
 const API_KEY = 'tpk_fixture_synthetic';
 const CREATED = '2026-12-12T14:30:23.803883+03:30';
 const UPDATED = '2026-12-12T15:02:11.204518+03:30';
@@ -34,6 +35,7 @@ const hostedInvoice = {
   return_url: null,
   status: 'pending',
   rejection: null,
+  verification: null,
   receipts: [],
   created_at: CREATED,
 };
@@ -45,6 +47,7 @@ const refund = {
   card_name: 'آزمایشی',
   amount: 500_000,
   status: 'pending',
+  web_refund_url: 'https://refund.tonpays.org/r/4800000001?t=synthetic',
   receipts: [],
   created_at: CREATED,
   updated_at: UPDATED,
@@ -149,6 +152,17 @@ describe('TonPays V2 HTTP transport with provider fixtures', () => {
     await expect(client.createInvoice({ ...CREATE, payer: '@alias' })).rejects.toMatchObject({
       code: 'invalid_request',
     });
+    // P. 49: only the custom Web gateway may name its payer by anything but a numeric id.
+    for (const payer of ['customer_27', '27']) {
+      await expect(client.createInvoice({ ...CREATE, payer })).rejects.toMatchObject({
+        code: 'invalid_request',
+      });
+    }
+    for (const expirationMinutes of [9, 4321, 60.5]) {
+      await expect(client.createInvoice({ ...CREATE, expirationMinutes })).rejects.toMatchObject({
+        code: 'invalid_request',
+      });
+    }
     await expect(client.createInvoice({ ...CREATE, orderId: ORDER + '1' })).rejects.toMatchObject({
       code: 'invalid_request',
     });
@@ -162,6 +176,67 @@ describe('TonPays V2 HTTP transport with provider fixtures', () => {
     await client.createInvoice({ ...CREATE, amount: TONPAYS_V2_MINIMUM_RIAL });
     await client.createInvoice({ ...CREATE, amount: TONPAYS_V2_MAXIMUM_RIAL });
     expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('reads an invoice whose payer has still to verify: a link, no card, and nothing lost', async () => {
+    const waiting = {
+      ...hostedInvoice,
+      verification: {
+        status: 'pending',
+        url: `https://verify.tonpays.org/v/${INVOICE}?t=synthetic`,
+        attempts_left: 3,
+      },
+      card: null,
+      can_change_card: false,
+      card_change_available_at: null,
+      expires_at: UPDATED,
+    };
+    const { client } = clientFor(success(waiting));
+    await expect(
+      client.createInvoice({ ...CREATE, mode: 'custom', source: 'telegram' }),
+    ).resolves.toEqual(waiting);
+  });
+
+  it.each([
+    'http://verify.tonpays.org/v/1',
+    'https://verify.tonpays.org.example/v/1',
+    'https://verify.tonpays.org@example.org/v/1',
+    'https://tonpays.org.evil.example/',
+    'javascript:alert(1)',
+  ])('never hands on a verification link that is not the provider’s own page: %s', async (url) => {
+    const { client } = clientFor(
+      success(
+        { ...hostedInvoice, verification: { status: 'pending', url, attempts_left: 1 } },
+        200,
+      ),
+    );
+    expect((await client.getInvoice(INVOICE)).verification).toEqual({
+      status: 'pending',
+      url: null,
+      attempts_left: 1,
+    });
+  });
+
+  it('reads a rejection for a reason nobody documented yet as a rejection', async () => {
+    const rejected = (code: string) =>
+      success(
+        { ...hostedInvoice, status: 'rejected', rejection: { code, user_message: 'x' } },
+        200,
+      );
+    const { client } = clientFor(rejected('underpaid'), rejected('something_new'));
+    expect((await client.getInvoice(INVOICE)).rejection?.code).toBe('underpaid');
+    expect((await client.getInvoice(INVOICE)).rejection?.code).toBe('other');
+  });
+
+  it('knows the refusal of a write before the payer verified as a definite one', async () => {
+    const { client } = clientFor(
+      failure('verification_required', 403, { status: 'pending', url: 'x', attempts_left: 3 }),
+    );
+    await expect(client.changeCard(INVOICE, 'other', 'telegram')).rejects.toMatchObject({
+      code: 'verification_required',
+      status: 403,
+      outcomeUnknown: false,
+    });
   });
 
   it('supports both identifiers for inquiry and reads documented numeric fields, including negative remainder', async () => {
@@ -178,6 +253,22 @@ describe('TonPays V2 HTTP transport with provider fixtures', () => {
       [`${TONPAYS_V2_BASE_URL}/invoices/${ORDER}/`, 'GET', undefined],
       [`${TONPAYS_V2_BASE_URL}/invoices/${INVOICE}/`, 'GET', undefined],
     ]);
+  });
+
+  it('uses migrated API keys unchanged and reads only provider refund links', async () => {
+    const apiKey = 'synthetic-migrated-key';
+    const refundUrl = 'https://refund.tonpays.org/r/123?t=synthetic';
+    const { fetch } = clientFor(
+      success({ ...hostedInvoice, web_refund_url: refundUrl }, 200),
+      success({ ...hostedInvoice, web_refund_url: 'https://unrelated.example/refund' }, 200),
+    );
+    const client = new TonPaysV2Client({ apiKey, fetch });
+    expect((await client.getInvoice(INVOICE)).web_refund_url).toBe(refundUrl);
+    expect((await client.getInvoice(INVOICE)).web_refund_url).toBeNull();
+    expect(new Headers(fetch.mock.calls[0]?.[1].headers).get('X-API-Key')).toBe(apiKey);
+    expect(() => new TonPaysV2Client({ apiKey: 'synthetic key', fetch })).toThrow(
+      'invalid_configuration',
+    );
   });
 
   it('uses the single multipart file field and never forwards the original filename', async () => {
@@ -203,7 +294,49 @@ describe('TonPays V2 HTTP transport with provider fixtures', () => {
     ).rejects.toMatchObject({
       code: 'invalid_request',
     });
+    await expect(
+      client.submitReceipt(ORDER, {
+        bytes: new TextEncoder().encode('GIF89a synthetic fixture'),
+        contentType: 'image/gif',
+      }),
+    ).rejects.toMatchObject({ code: 'invalid_request' });
     expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('holds an upload response that repeats only the original receipt', async () => {
+    const originalReceipt = { file: 'https://api.tonpays.org/synthetic.jpg', created_at: CREATED };
+    const shortfall = {
+      ...hostedInvoice,
+      paid_amount: 2_500_000,
+      remaining_amount: 9_250,
+      status: 'need_action_less',
+      receipts: [originalReceipt],
+    };
+    const { fetch } = clientFor(
+      success(shortfall, 200),
+      success({ ...shortfall, status: 'processing' }),
+    );
+    const adapter = new TonPaysV2Adapter(fetch);
+    const result = await adapter.uploadReceipt(
+      API_KEY,
+      INVOICE,
+      {
+        bytes: Uint8Array.of(0xff, 0xd8, 0xff, 0xdb),
+        mimeType: 'image/jpeg',
+        fileName: 'receipt.jpg',
+      },
+      {
+        accountId: 'synthetic-merchant',
+        paymentMode: { mode: 'custom', source: 'telegram', returnUrl: null },
+        orderId: ORDER,
+        payer: PAYER,
+        sentAmount: 2_500_000n,
+        finalAmount: 2_509_250n,
+        overpaymentAmount: null,
+      },
+    );
+    expect(result.kind).toBe('UNKNOWN');
+    expect(fetch.mock.calls.map(([, request]) => request.method)).toEqual(['GET', 'POST']);
   });
 
   it('cancels without a request body and sends the documented custom-card reason', async () => {

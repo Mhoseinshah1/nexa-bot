@@ -11,7 +11,8 @@ import { CALENDARS } from './time.js';
  *
  * Reporting only. Every figure on the wire is a named derivation from a persisted row;
  * the audit maps each one, and `METRIC_DEFINITIONS` registers each one by name. There is
- * no field here for profit, margin or cost, and no money beside a panel, provider or
+ * no field here for profit, margin or cost (those are `profit.ts`, from recorded costs only), and
+ * no money beside a panel, provider or
  * location — both are forbidden by the owner, and a field that does not exist cannot
  * be filled by a later convenience.
  */
@@ -283,6 +284,9 @@ export const REPORT_EXPORT_KINDS = [
   'RESELLERS',
   // Phase E2: the financial statement, one row per bucket and currency; the columns sum to the totals.
   'FINANCIAL',
+  // Profit and loss, one row per bucket; and the running costs of the period.
+  'PROFIT',
+  'EXPENSES',
 ] as const;
 export type ReportExportKind = (typeof REPORT_EXPORT_KINDS)[number];
 
@@ -358,6 +362,12 @@ export const reportReferralsQuerySchema = z.object({
   page: rankingPage,
 });
 
+/** DIRECT sells through the shop's own bot; OWN_BOT has a hosted bot of their own. */
+export const RESELLER_KINDS = ['DIRECT', 'OWN_BOT'] as const;
+export const resellerKindSchema = z.enum(RESELLER_KINDS);
+export type ResellerKind = z.infer<typeof resellerKindSchema>;
+export const reportResellersQuerySchema = z.object({ kind: resellerKindSchema.optional() });
+
 export const reportOrdersQuerySchema = z.object({
   purpose: z.enum(ORDER_PURPOSES).optional(),
   productId: z.uuid().optional(),
@@ -394,11 +404,20 @@ export const reportExportQuerySchema = z
     format: z.enum(REPORT_EXPORT_FORMATS),
     /** FINANCIAL only: the same bucket size the page shows, so the file is the page. */
     granularity: z.enum(FINANCIAL_GRANULARITIES).optional(),
+    /** RESELLERS only: the page's own filter. */
+    kind: resellerKindSchema.optional(),
   })
-  .refine((query) => query.granularity === undefined || query.report === 'FINANCIAL', {
-    message: 'granularity is accepted only with report=FINANCIAL',
-    path: ['granularity'],
-  });
+  .refine((query) => query.kind === undefined || query.report === 'RESELLERS', {
+    message: 'kind is accepted only with report=RESELLERS',
+    path: ['kind'],
+  })
+  .refine(
+    (query) => query.granularity === undefined || ['FINANCIAL', 'PROFIT'].includes(query.report),
+    {
+      message: 'granularity is accepted only with report=FINANCIAL or PROFIT',
+      path: ['granularity'],
+    },
+  );
 
 // --- Responses ------------------------------------------------------------------
 
@@ -648,8 +667,10 @@ export const reportReferralsResponseSchema = z.object({
     rows: z.array(
       z.object({
         rank: count,
-        /** A link to the canonical customer page. No name, handle or Telegram id. */
+        /** A link to the canonical customer page. */
         referrerId: z.string(),
+        /** As the customer is named now; null when Telegram gave none. */
+        referrerName: z.string().nullable().default(null),
         signups: count,
         convertedBuyers: count,
         revenue: moneyTotals,
@@ -666,6 +687,9 @@ export const reportResellersResponseSchema = z.object({
     z.object({
       /** A link to the canonical customer page. */
       resellerCustomerId: z.string(),
+      /** As the customer is named now; null when Telegram gave none. */
+      resellerName: z.string().nullable().default(null),
+      kind: resellerKindSchema.default('DIRECT'),
       tierName: z.string(),
       status: z.string(),
       orders: count,

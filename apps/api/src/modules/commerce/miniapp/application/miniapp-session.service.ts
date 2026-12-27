@@ -2,6 +2,7 @@ import type { GrowthRecorder } from '../../growth/application/growth-recorder.js
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import {
   MINIAPP_ERROR_CODES,
+  VIRTUAL_SERVICES_FLAG,
   NexaError,
   errors,
   uuidV7Schema,
@@ -16,6 +17,7 @@ import {
   type PhoneAllowedNumbers,
   type ScopeContext,
   type TelegramChannel,
+  type TelegramLogin,
   type Tenant,
   type TenantContext,
   type TenantId,
@@ -28,11 +30,14 @@ import {
   phoneGateOf,
 } from '../../customers/application/phone-verification.service.js';
 import type { ScopeActivityReader } from '../../../platform/system/application/record-ping.service.js';
-import { verifyInitData } from '../domain/init-data.js';
+import { verifyInitData, type InitDataVerdict } from '../domain/init-data.js';
+import { telegramLoginUrl, verifyTelegramLogin } from '../domain/telegram-login.js';
 import type { MiniAppSessionRecord, MiniAppSessionRepository } from './ports.js';
 
 /** The feature flag the whole mini app sits behind (default OFF). */
 export const MINIAPP_FEATURE = 'mini_app';
+/** What the shop's own web address needs instead. */
+const SHOP_FEATURE = VIRTUAL_SERVICES_FLAG.key;
 
 /**
  * The actor a mini-app request acts as: `SYSTEM_JOB`, exactly what the bot's turn acts as —
@@ -61,6 +66,8 @@ export interface MiniAppContext {
   readonly sessionId: string;
   readonly customer: CustomerRecord;
   readonly telegramUserId: string;
+  /** A browser at the shop's web address (Telegram Login), not Telegram's Mini App. */
+  readonly outsideTelegram: boolean;
 }
 
 /** Where the customer is held, if anywhere: the bot's four gates, in the bot's order. */
@@ -92,7 +99,11 @@ export interface MiniAppSessionServiceDeps {
   };
   readonly tenants: { findById(id: TenantId): Promise<Tenant | null> };
   readonly features: {
-    isEnabled(scope: TenantContext, key: typeof MINIAPP_FEATURE, tx?: unknown): Promise<boolean>;
+    isEnabled(
+      scope: TenantContext,
+      key: typeof MINIAPP_FEATURE | typeof SHOP_FEATURE,
+      tx?: unknown,
+    ): Promise<boolean>;
   };
   readonly settings: { valueOf<T>(scope: TenantContext, key: string, tx?: unknown): Promise<T> };
   /** The ONE customer resolution the bot uses — never a second lookup that skips its rules. */
@@ -115,6 +126,8 @@ export interface MiniAppSessionServiceDeps {
     findById(scope: ScopeContext, id: UserId, tx?: unknown): Promise<CustomerRecord | null>;
   };
   readonly sessions: MiniAppSessionRepository;
+  /** The digital shop's web address on this bot's host, or null while it has none. */
+  readonly shopUrlFor?: (scope: TenantContext, botInstanceId: string) => Promise<string | null>;
   /** W09, W11: that the customer came in, and by which campaign link. */
   readonly growth?: Pick<GrowthRecorder, 'entered'>;
   /** The bot's gates, through the same services the bot's router asks. */
@@ -195,7 +208,10 @@ export class MiniAppSessionService {
    * or `MINIAPP_UNAVAILABLE`, the same answer for an unknown id, a stopped bot, a stopped
    * tenant and a tenant with the flag off, so the route says nothing about which bots exist.
    */
-  async liveBot(botInstanceId: string): Promise<{ bot: BotInstance; scope: TenantContext }> {
+  async liveBot(
+    botInstanceId: string,
+    feature: typeof MINIAPP_FEATURE | typeof SHOP_FEATURE = MINIAPP_FEATURE,
+  ): Promise<{ bot: BotInstance; scope: TenantContext }> {
     const unavailable = () =>
       errors.notFound(MINIAPP_ERROR_CODES.MINIAPP_UNAVAILABLE, 'The mini app is not available.');
     const parsed = uuidV7Schema.safeParse(botInstanceId);
@@ -205,7 +221,7 @@ export class MiniAppSessionService {
     const tenant = await this.deps.tenants.findById(bot.tenantId);
     if (tenant === null || tenant.status !== 'ACTIVE') throw unavailable();
     const scope: TenantContext = { tenantId: bot.tenantId, botInstanceId: bot.id };
-    if (!(await this.deps.features.isEnabled(scope, MINIAPP_FEATURE))) throw unavailable();
+    if (!(await this.deps.features.isEnabled(scope, feature))) throw unavailable();
     return { bot, scope };
   }
 
@@ -232,6 +248,50 @@ export class MiniAppSessionService {
       'miniapp.init_data_max_age_seconds',
     );
     const verdict = verifyInitData({ raw: initData, botToken: token, now, maxAgeSeconds });
+    return this.open(bot, scope, verdict, false, correlationId);
+  }
+
+  /** Where a visitor of the shop's web address signs in: Telegram's own page. */
+  async webLoginUrl(botInstanceId: string): Promise<string> {
+    const { bot, scope } = await this.liveBot(botInstanceId, SHOP_FEATURE);
+    const shopUrl = (await this.deps.shopUrlFor?.(scope, bot.id)) ?? null;
+    const url =
+      shopUrl === null
+        ? null
+        : telegramLoginUrl(await this.deps.bots.resolveToken(scope, bot.id), shopUrl);
+    if (url === null) {
+      throw errors.notFound(MINIAPP_ERROR_CODES.MINIAPP_UNAVAILABLE, 'The shop is not available.');
+    }
+    return url;
+  }
+
+  /**
+   * One Telegram Login, one session: the same single-use, short-lived session as a launch opens,
+   * marked as outside Telegram. The mark is written here, from which signature verified, and no
+   * request can set it.
+   */
+  async mintWeb(botInstanceId: string, login: TelegramLogin, correlationId: CorrelationId) {
+    const { bot, scope } = await this.liveBot(botInstanceId, SHOP_FEATURE);
+    const verdict = verifyTelegramLogin({
+      login,
+      botToken: await this.deps.bots.resolveToken(scope, bot.id),
+      now: this.deps.clock.now(),
+      maxAgeSeconds: await this.deps.settings.valueOf<number>(
+        scope,
+        'miniapp.init_data_max_age_seconds',
+      ),
+    });
+    return this.open(bot, scope, verdict, true, correlationId);
+  }
+
+  private async open(
+    bot: BotInstance,
+    scope: TenantContext,
+    verdict: InitDataVerdict,
+    outsideTelegram: boolean,
+    correlationId: CorrelationId,
+  ): Promise<{ readonly token: string; readonly expiresAt: Date; readonly sessionId: string }> {
+    const now = this.deps.clock.now();
     if (verdict.outcome === 'INVALID') {
       throw errors.unauthenticated(
         MINIAPP_ERROR_CODES.MINIAPP_INIT_DATA_INVALID,
@@ -284,6 +344,7 @@ export class MiniAppSessionService {
       initDataHash: verdict.hash,
       tokenHash: tokenHashOf(secret),
       authDate: verdict.authDate,
+      outsideTelegram,
       createdAt: now,
       expiresAt: new Date(now.getTime() + ttlMinutes * 60_000),
     };
@@ -302,6 +363,7 @@ export class MiniAppSessionService {
             after: {
               sessionId: record.id,
               botInstanceId: bot.id,
+              ...(outsideTelegram ? { outsideTelegram } : {}),
               expiresAt: record.expiresAt.toISOString(),
             },
             result: 'SUCCESS',
@@ -349,7 +411,10 @@ export class MiniAppSessionService {
 
     let live: { bot: BotInstance; scope: TenantContext };
     try {
-      live = await this.liveBot(session.botInstanceId);
+      live = await this.liveBot(
+        session.botInstanceId,
+        session.outsideTelegram ? SHOP_FEATURE : MINIAPP_FEATURE,
+      );
     } catch (error) {
       if (error instanceof NexaError) throw invalid();
       throw error;
@@ -363,6 +428,7 @@ export class MiniAppSessionService {
       sessionId: session.id,
       customer,
       telegramUserId: session.telegramUserId,
+      outsideTelegram: session.outsideTelegram,
     };
   }
 

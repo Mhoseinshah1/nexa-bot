@@ -1,3 +1,9 @@
+import { useRoute, setQueries } from '../router';
+import { Drawer } from '../ui/overlays';
+import { useConfirmedClose } from '../ui/unsaved';
+import { formatNumber } from '../format';
+import { latinDigits } from '../ui/jalali';
+import { StockTable, type StockItem } from './digital-parts';
 import { useState, type FormEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -57,46 +63,58 @@ export function DigitalInventoryPage({
         empty={<Empty title={t('web.digital_inventory_no_variants')} />}
       >
         {stock.data === undefined ? null : (
-          <>
-            <Card>
-              <table className="table">
-                <thead>
-                  <tr>
-                    <th scope="col">{t('web.digital_inventory_product')}</th>
-                    <th scope="col">{t('web.digital_inventory_variant')}</th>
-                    <th scope="col">{t('web.digital_inventory_available')}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {stock.data.variants.map((variant) => (
-                    <tr key={variant.id}>
-                      <td>{variant.productTitle}</td>
-                      <td>{variant.title}</td>
-                      <td>
-                        <Num value={variant.availableCount} />
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </Card>
-            {mayIngest && stock.data.variants.length > 0 ? (
-              <IntakeForm variants={stock.data.variants} />
-            ) : null}
-          </>
+          <StockView variants={stock.data.variants} mayIngest={mayIngest} />
         )}
       </StateSwitch>
     </>
   );
 }
 
+function StockView({
+  variants,
+  mayIngest,
+}: {
+  variants: readonly StockItem[];
+  mayIngest: boolean;
+}) {
+  const route = useRoute();
+  const [active, setActive] = useState(
+    () => variants.find((x) => x.id === route.query.get('variant'))?.id || '',
+  );
+  const [dirty, setDirty] = useState(false);
+  const { requestClose, dialog } = useConfirmedClose(dirty, () => {
+    setActive('');
+    setDirty(false);
+    if (route.query.has('variant')) setQueries(route, [['variant', null]]);
+  });
+  return (
+    <>
+      <Card className="dg-card" tight>
+        <StockTable items={variants} manage={mayIngest ? (v) => setActive(v.id) : undefined} />
+      </Card>
+      {mayIngest && active && (
+        <Drawer open title={t('web.digital_stock_add_title')} onClose={requestClose}>
+          <div className="dg-editor">
+            <IntakeForm variants={variants} start={active} updateDirty={setDirty} />
+          </div>
+        </Drawer>
+      )}
+      {dialog}
+    </>
+  );
+}
+
 function IntakeForm({
   variants,
+  start,
+  updateDirty,
 }: {
-  variants: Awaited<ReturnType<typeof fetchDigitalInventory>>['variants'];
+  start: string;
+  updateDirty: (dirty: boolean) => void;
+  variants: readonly StockItem[];
 }) {
   const queryClient = useQueryClient();
-  const [variantId, setVariantId] = useState('');
+  const [variantId, setVariantId] = useState(start);
   const [codes, setCodes] = useState('');
   const [expires, setExpires] = useState('');
   const [preview, setPreview] = useState<DigitalInventoryPreview | null>(null);
@@ -157,6 +175,7 @@ function IntakeForm({
         typedCount: preview.newCount,
       });
       setCodes('');
+      updateDirty(false);
       setExpires('');
       setPreview(null);
       setTypedCount('');
@@ -171,6 +190,15 @@ function IntakeForm({
 
   return (
     <Card>
+      {variantId !== '' && (
+        <div className="dg-now">
+          <span>{t('web.digital_inventory_available')}</span>
+          <b>
+            {formatNumber(variants.find((v) => v.id === variantId)?.availableCount || 0)}{' '}
+            {t('web.word_code')}
+          </b>
+        </div>
+      )}
       {failure?.kind === 'INPUT' ? (
         <Banner tone="danger">{t('web.digital_inventory_invalid')}</Banner>
       ) : null}
@@ -236,6 +264,7 @@ function IntakeForm({
             required
             onChange={(event) => {
               setCodes(event.target.value);
+              updateDirty(!!event.target.value);
               resetResult();
             }}
           />
@@ -246,10 +275,22 @@ function IntakeForm({
       </form>
       {preview === null ? null : (
         <form className="form-grid" onSubmit={(event) => void commit(event)}>
-          <div role="status">
-            {t('web.digital_inventory_new_count')} <Num value={preview.newCount} />
-            {' · '}
-            {t('web.digital_inventory_duplicate_count')} <Num value={preview.duplicateCount} />
+          <div className="dg-stock-preview" role="status">
+            <div>
+              {t('web.word_new')} <b>{formatNumber(preview.newCount)}</b>
+            </div>
+            <div>
+              {t('web.digital_stock_duplicate')} <b>{formatNumber(preview.duplicateCount)}</b>
+            </div>
+            <div>
+              {t('web.digital_stock_after')}{' '}
+              <b>
+                {formatNumber(
+                  (variants.find((v) => v.id === variantId)?.availableCount || 0) +
+                    preview.newCount,
+                )}
+              </b>
+            </div>
           </div>
           {preview.newCount === 0 ? null : (
             <>
@@ -267,11 +308,15 @@ function IntakeForm({
                   disabled={busy}
                   required
                   onChange={(event) => {
-                    setTypedCount(event.target.value);
+                    setTypedCount(latinDigits(event.target.value));
                   }}
                 />
               </Field>
-              <Button type="submit" disabled={busy || typedCount !== String(preview.newCount)}>
+              <Button
+                type="submit"
+                variant="primary"
+                disabled={busy || typedCount !== String(preview.newCount)}
+              >
                 {t('web.digital_inventory_commit')}
               </Button>
             </>

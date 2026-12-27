@@ -35,7 +35,6 @@ import {
   Button,
   Card,
   CellMain,
-  Disclosure,
   ConfirmDialog,
   DataTable,
   Empty,
@@ -520,9 +519,6 @@ export function ServiceLocationsPage({
               caption={t('web.service_locations_list')}
             />
           </Card>
-          <Disclosure size="sm" summary={t('web.service_locations_about_fold')}>
-            <p className="muted small">{t('web.service_locations_subtitle')}</p>
-          </Disclosure>
         </StateSwitch>
 
         {mayEdit && (

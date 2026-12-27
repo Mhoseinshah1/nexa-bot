@@ -36,13 +36,7 @@ import {
 } from '../api/client';
 import { formatTimestamp } from '../format';
 import { t, type WebKey } from '../i18n/web.fa';
-import {
-  CardRows,
-  SettingRow,
-  SettingsSection,
-  StickySaveBar,
-  SwitchSettingRow,
-} from '../ui/redesign';
+import { SettingRow, SettingsSection, StickySaveBar, SwitchSettingRow } from '../ui/redesign';
 import { useSubmissionKey } from '../submission-key';
 import { messageFor } from './settings';
 import {
@@ -51,7 +45,6 @@ import {
   Card,
   ConfirmDialog,
   DataTable,
-  Disclosure,
   Empty,
   Field,
   KV,
@@ -285,47 +278,24 @@ export function SupportAiPage({
             {/* Cards side by side at one height, row by row (the configuration beside what it
                 needs to be ready; the credentials beside the ticket switch); the wide cards
                 — the test console and the usage table — a row each. */}
-            <CardRows
-              rows={[
-                {
-                  key: 'config',
-                  main: <ConfigCard response={data} mayAutoReply={mayAutoReply} />,
-                  side: <ReadinessCard config={data} />,
-                },
-                {
-                  key: 'credentials',
-                  main: <CredentialsCard response={data} />,
-                  side: (
-                    <TicketAiSwitchCard
-                      automatic={data.config.mode === 'AUTO_REPLY_SAFE'}
-                      mayEdit={mayAutoReply}
-                    />
-                  ),
-                },
-                {
-                  key: 'test',
-                  main: (
-                    <TestConsoleCard
-                      mode={data.config.mode}
-                      maySearchCustomers={maySearchCustomers}
-                    />
-                  ),
-                },
-                // The usage table needs the width: a row of its own.
-                { key: 'usage', main: <UsageCard /> },
-                ...(mayManagePrices
-                  ? [
-                      {
-                        key: 'prices',
-                        main: <SupportAiPriceCard providerLabels={SUPPORT_AI_PROVIDER_LABELS} />,
-                      },
-                    ]
-                  : []),
-              ]}
-            />
-            <Disclosure size="sm" summary={t('web.sai_about_fold')}>
-              <p className="muted small">{t('web.sai_intro')}</p>
-            </Disclosure>
+            <div className="gp-ai">
+              <div className="gp-ai-top">
+                <ConfigCard response={data} mayAutoReply={mayAutoReply} />
+                <div className="gp-ai-side">
+                  <ReadinessCard config={data} />
+                  <TicketAiSwitchCard
+                    automatic={data.config.mode === 'AUTO_REPLY_SAFE'}
+                    mayEdit={mayAutoReply}
+                  />
+                  <CredentialsCard response={data} />
+                </div>
+              </div>
+              <TestConsoleCard mode={data.config.mode} maySearchCustomers={maySearchCustomers} />
+              <UsageCard />
+              {mayManagePrices && (
+                <SupportAiPriceCard providerLabels={SUPPORT_AI_PROVIDER_LABELS} />
+              )}
+            </div>
           </div>
         )}
       </StateSwitch>
@@ -686,7 +656,7 @@ function ConfigCard({
   );
 
   return (
-    <Card title={t('web.sai_config')} hint={t('web.sai_config_hint')}>
+    <Card title={t('web.sai_config')}>
       {/*
         W2: out of scroll anchoring, so adding a fallback puts its row where the button was and
         the page stays put; anchored, the rows above were pushed up off the screen (390).
@@ -724,7 +694,7 @@ function ConfigCard({
                       }}
                     />{' '}
                     <strong>{t(SUPPORT_AI_MODE_LABELS[mode])}</strong>
-                    <span className="muted small"> — {t(MODE_EXPLAINED[mode])}</span>
+                    <span className="muted small">{t(MODE_EXPLAINED[mode])}</span>
                     <span className="muted small sai-mode-consequence">
                       {t(MODE_CONSEQUENCES[mode])}
                     </span>

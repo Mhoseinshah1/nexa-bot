@@ -10,8 +10,13 @@ import {
   takesCustomerFee,
   takesConversionRate,
 } from '../../apps/web/src/pages/payment-gateways';
-import { t } from '../../apps/web/src/i18n/web.fa';
+import { t, type WebKey } from '../../apps/web/src/i18n/web.fa';
 import { renderPage, stubApi } from './harness';
+import { findAction, getAction } from './ui-helpers';
+
+/** V5: each secret of a route is a line of «اتصال»: its name, then its state. */
+const credentialState = (label: WebKey): HTMLElement =>
+  screen.getByText(t(label)).closest('.pm-key') as HTMLElement;
 
 /**
  * Two rules the Codex review of the payment batch found broken on this screen.
@@ -153,7 +158,7 @@ describe('the gateway form’s top-up gift', () => {
   it('opens with the route’s gift, explains it, and saves the percentage as typed', async () => {
     const { api, input } = await open();
     expect(input.value).toBe('5');
-    expect(document.body.textContent).toContain('به‌عنوان هدیه به کیف پول مشتری واریز می‌شود');
+    expect(document.body.textContent).toContain(t('web.payment_gateway_gift_note'));
 
     fireEvent.change(input, { target: { value: '۱۲' } });
     fireEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
@@ -276,9 +281,8 @@ describe('the gateway form’s purpose switches', () => {
       name: 'برای پرداخت با این درگاه، تأیید شماره لازم است',
     });
     expect(phone).toHaveAttribute('aria-checked', 'false');
-    // The hint says what the code does: shown to all, asked when chosen, independent of A.
-    expect(screen.getByText(/به همهٔ مشتری‌ها نمایش داده می‌شود/u)).toBeTruthy();
-    expect(screen.getByText(/حتی وقتی «تأیید شماره تلفن کاربران» خاموش است/u)).toBeTruthy();
+    // The hint says what the code does: asked before paying, independent of A.
+    expect(screen.getByText(/این شرط مستقل از تنظیم کلی است/u)).toBeTruthy();
     fireEvent.click(phone);
     fireEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
     await waitFor(() => {
@@ -315,7 +319,7 @@ describe('the gateway form’s purpose switches', () => {
       expect(select.value).toBe('TELEGRAM_BOT');
       expect(screen.getByRole('option', { name: 'ربات تلگرام تون‌پیز' })).toBeTruthy();
       expect(screen.getByRole('option', { name: 'صفحهٔ وب تون‌پیز' })).toBeTruthy();
-      expect(screen.getByText(/لینک دیگر نشان داده می‌شود/u)).toBeTruthy();
+      expect(screen.getByText(/لینک دیگر نمایش داده می‌شود/u)).toBeTruthy();
       fireEvent.change(select, { target: { value: 'WEB' } });
       fireEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
       await waitFor(() => {
@@ -347,6 +351,8 @@ describe('the gateway form’s purpose switches', () => {
     const ruled = { ...GATEWAY, requiresVerifiedPhone: true };
     stubApi([{ url: '/payment-gateways', body: { gateways: [ruled] } }]);
     renderPage(<PaymentGatewaysPage denied={false} mayEdit />);
+    // V5: the conditions are in the route's «جزئیات».
+    fireEvent.click(await screen.findByRole('button', { name: /^جزئیات /u }));
     expect(await screen.findByText('📱 نیاز به تأیید شماره')).toBeTruthy();
   });
 
@@ -507,7 +513,8 @@ describe('the TonPays API key', () => {
       { url: '/payment-gateways/TONPAYS/credential', body: { gateway: configured } },
     ]);
     renderPage(<PaymentGatewaysPage provider="TONPAYS" denied={false} mayEdit />);
-    expect(await screen.findByText('تنظیم شده ••••••••')).toBeInTheDocument();
+    await screen.findByText(t('web.payment_gateway_connection'));
+    expect(credentialState('web.payment_gateway_credential')).toHaveTextContent('تنظیم شده');
 
     fireEvent.click(screen.getByRole('button', { name: 'تنظیم کلید API' }));
     const input = (await screen.findByLabelText('کلید API جدید')) as HTMLInputElement;
@@ -543,7 +550,7 @@ describe('the TonPays API key', () => {
     viewOnly.unmount();
     // Card-to-card's own view, for an editor: its own controls, and no key control.
     renderPage(<PaymentGatewaysPage provider="MANUAL_TRANSFER" denied={false} mayEdit />);
-    expect(await screen.findByText('لازم نیست')).toBeInTheDocument();
+    expect(await screen.findByText(t('web.payment_gateway_key_not_needed'))).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'ویرایش' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'تنظیم کلید API' })).toBeNull();
   });
@@ -588,8 +595,9 @@ describe('the NOWPayments key, IPN secret and credential check', () => {
   it('shows the missing IPN secret and the failed last check as states', async () => {
     stubApi([{ url: '/payment-gateways', body: { gateways: [NOWPAYMENTS] } }]);
     const view = renderPage(<PaymentGatewaysPage provider="NOWPAYMENTS" denied={false} mayEdit />);
-    expect(await screen.findByText('کلید IPN تنظیم نشده')).toBeInTheDocument();
-    expect(screen.getByText('اتصال ناموفق')).toBeInTheDocument();
+    await screen.findByText(t('web.payment_gateway_connection'));
+    expect(credentialState('web.payment_gateway_ipn_key')).toHaveTextContent('تنظیم نشده');
+    expect(credentialState('web.gateway_last_check')).toHaveTextContent('ناموفق');
     expect(view.container.textContent).toContain('refused:INVALID_API_KEY');
     expect(view.container.querySelectorAll('input[type="password"]')).toHaveLength(0);
   });
@@ -717,7 +725,8 @@ describe('the CentralPay API key and verify key', () => {
   it('shows the missing verify key as a state, offers no check and no IPN secret', async () => {
     stubApi([{ url: '/payment-gateways', body: { gateways: [CENTRALPAY] } }]);
     const view = renderPage(<PaymentGatewaysPage provider="CENTRALPAY" denied={false} mayEdit />);
-    expect(await screen.findByText('کلید تأیید تنظیم نشده')).toBeInTheDocument();
+    await screen.findByText(t('web.payment_gateway_connection'));
+    expect(credentialState('web.payment_gateway_verify_key')).toHaveTextContent('تنظیم نشده');
     expect(screen.queryByRole('button', { name: 'بررسی اتصال' })).toBeNull();
     expect(view.container.querySelectorAll('input[type="password"]')).toHaveLength(0);
   });
@@ -792,8 +801,9 @@ describe('the TetraPay page', () => {
   it('shows the webhook secret as optional (not a gap), the webhook URL with copy, the bot username and the hiding', async () => {
     stubApi([{ url: '/payment-gateways', body: { gateways: [TETRAPAY] } }]);
     const view = renderPage(<PaymentGatewaysPage provider="TETRAPAY" denied={false} mayEdit />);
-    expect(await screen.findByText('رمز وب‌هوک (اختیاری) تنظیم نشده')).toBeInTheDocument();
-    expect(screen.queryByText('کلید IPN تنظیم نشده')).toBeNull();
+    await screen.findByText(t('web.payment_gateway_connection'));
+    expect(credentialState('web.payment_gateway_webhook_key')).toHaveTextContent('اختیاری');
+    expect(screen.queryByText(t('web.payment_gateway_ipn_key'))).toBeNull();
     expect(
       await screen.findByText('https://bot.example.com/payments/webhook/tetrapay/t-1'),
     ).toBeInTheDocument();
@@ -803,7 +813,9 @@ describe('the TetraPay page', () => {
       ),
     ).not.toBeNull();
     expect(screen.getByText('@nexa_test_bot')).toBeInTheDocument();
-    expect(screen.getByText('پنهان‌شده تا (سقف روزانهٔ درگاه)')).toBeInTheDocument();
+    expect(
+      screen.getByText(t('web.payment_gateway_hidden_until'), { exact: false }),
+    ).toBeInTheDocument();
   });
 
   it('saves the webhook secret through its own empty write-only field, with TetraPay wording', async () => {
@@ -913,9 +925,9 @@ describe('the enable refusal names the missing piece', () => {
       },
     ]);
     renderPage(<PaymentGatewaysPage provider="TETRAPAY" denied={false} mayEdit />);
-    fireEvent.click(await screen.findByRole('button', { name: 'فعال کردن فقط برای مدیران مجاز' }));
-    expect(await screen.findByText('آزمایشی، فقط مدیران مجاز')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'فعال کردن برای عموم' })).toBeEnabled();
+    fireEvent.click(await findAction(t('web.payment_gateway_enable_admins')));
+    expect(await screen.findByText(t('web.payment_gateway_admins_only_long'))).toBeInTheDocument();
+    expect(getAction('فعال کردن برای عموم')).toBeEnabled();
     const post = api.calls.find((call) => call.url.endsWith('/TETRAPAY/status'));
     expect(post?.body).toMatchObject({ status: 'ACTIVE', rolloutAudience: 'AUTHORIZED_ADMINS' });
   });
@@ -963,11 +975,10 @@ describe('the Rialit page', () => {
     };
     stubApi([{ url: '/payment-gateways', body: { gateways: [rialit] } }]);
     const view = renderPage(<PaymentGatewaysPage provider="RIALIT" denied={false} mayEdit />);
-    expect(await screen.findByText('نشانی وب‌هوک (در پنل ریالیت وارد کنید)')).toBeInTheDocument();
+    expect(await screen.findByText(t('web.payment_gateway_webhook_address'))).toBeInTheDocument();
     expect(view.container.textContent).toContain(
       'https://bot.example.com/payments/webhook/rialit/t-1',
     );
-    expect(view.container.textContent).toContain('درگاه ریالیت');
     fireEvent.click(screen.getByRole('button', { name: 'تنظیم کلید API' }));
     expect(await screen.findByText(/فقط یک طرف کارمزد بگیرد/u)).toBeInTheDocument();
   });
@@ -1007,9 +1018,11 @@ describe('the custom gateway page', () => {
 
   it('names the route, shows the missing bridge address, and offers no test before a secret and an address', async () => {
     stubApi([{ url: '/payment-gateways', body: { gateways: [custom()] } }]);
-    const view = renderPage(<PaymentGatewaysPage provider="CUSTOM" denied={false} mayEdit />);
-    expect(await screen.findAllByText('نشانی پل ثبت نشده')).not.toHaveLength(0);
-    expect(view.container.textContent).toContain('درگاه کاستوم (پل پرداخت)');
+    renderPage(<PaymentGatewaysPage provider="CUSTOM" denied={false} mayEdit />);
+    const bridge = await screen.findByText(t('web.payment_gateway_bridge_address'), {
+      exact: false,
+    });
+    expect(bridge).toHaveTextContent('—');
     expect(screen.queryByRole('button', { name: 'تست اتصال' })).toBeNull();
   });
 
@@ -1172,7 +1185,7 @@ describe('the customer gateway fee', () => {
 
   it('reopens 525 basis points as 5.25 and saves a typed 7.5 as 750 basis points', async () => {
     const api = await openRoute(route('TONPAYS', 525));
-    expect(screen.getByText('5.25%')).toBeInTheDocument();
+    expect(document.body.textContent).toContain('5.25%');
     const input = (await screen.findByLabelText('کارمزد مشتری (%)')) as HTMLInputElement;
     expect(input.value).toBe('5.25');
 

@@ -14,6 +14,12 @@ import {
   RECOVERY_SWEEP_INTERVAL_MS,
 } from './modules/commerce/growth/application/purchase-recovery.service.js';
 import { DrizzleGrowthRepository } from './modules/commerce/growth/infrastructure/drizzle-growth.repository.js';
+import { WelcomeMessageService } from './modules/commerce/messaging/application/welcome-message.service.js';
+import { ExpenseService } from './modules/commerce/reporting/application/expense.service.js';
+import { DrizzleExpenseRepository } from './modules/commerce/reporting/infrastructure/drizzle-expense.repository.js';
+import { CustomerPurchasesService } from './modules/commerce/reporting/application/customer-purchases.service.js';
+import { DrizzleCustomerPurchasesReader } from './modules/commerce/reporting/infrastructure/drizzle-customer-purchases.reader.js';
+import { DrizzleProfitReader } from './modules/commerce/reporting/infrastructure/drizzle-profit.reader.js';
 import { CostService } from './modules/commerce/costs/application/cost.service.js';
 import { DrizzleCostRepository } from './modules/commerce/costs/infrastructure/drizzle-cost.repository.js';
 import { LuckyWheelEconomicsService } from './modules/commerce/lucky-wheel/application/lucky-wheel-economics.service.js';
@@ -185,6 +191,8 @@ import {
 } from './modules/platform/panels/domain/monitor-cadence.js';
 import type { MonitorCadence } from './modules/platform/panels/domain/monitor-cadence.js';
 import { DrizzlePanelCredentialStore } from './modules/platform/panels/infrastructure/drizzle-panel-credentials.js';
+import { PanelDeletionService } from './modules/platform/panels/application/panel-deletion.service.js';
+import { DrizzlePanelDeletionRepository } from './modules/platform/panels/infrastructure/drizzle-panel-deletion.repository.js';
 import { PanelService } from './modules/platform/panels/application/panel.service.js';
 import { PanelPlacementService } from './modules/platform/panels/application/panel-placement.js';
 import { DrizzleOrderPlacementRepository } from './modules/platform/panels/infrastructure/drizzle-order-placement.repository.js';
@@ -651,24 +659,53 @@ import {
   PaymentGatewayService,
 } from './modules/commerce/payments/application/payment-gateway.service.js';
 import {
+  DIGITAL_MANUAL_DELIVERY_HOURS_SETTING,
   DIGITAL_RESERVATION_MINUTES_SETTING,
   TELEGRAM_STARS_PRE_CHECKOUT_MARGIN_MS,
   VIRTUAL_SERVICES_FLAG,
   type Money,
   type PermissionKey,
+  miniAppShopPath,
+  type DigitalPaymentMethod,
+  type PaymentId,
   type SalesChannel,
   type UserId,
 } from '@nexa/contracts';
 import { DigitalOrderConfirmService } from './modules/commerce/digital-orders/application/digital-order-confirm.service.js';
 import { DrizzleDigitalOrderConfirmRepository } from './modules/commerce/digital-orders/infrastructure/drizzle-digital-order-confirm.repository.js';
 import { DrizzleDigitalOrderStock } from './modules/commerce/digital-order-stock/stock.repository.js';
+import type { PaymentRepository } from './modules/commerce/payments/application/ports.js';
+import type { OrderRepository } from './modules/commerce/orders/application/ports.js';
+import { DigitalOrderSettlement } from './modules/commerce/digital-orders/application/digital-order-settlement.js';
+import { DigitalGatewayAccounts } from './modules/commerce/payments/application/digital-gateway-accounts.js';
+import {
+  digitalConditionKey,
+  digitalGatewayCallbackUrl,
+  digitalGatewayReturnUrl,
+  digitalLaneGatewayDeps,
+  digitalLaneOpsLog,
+  digitalLanePaymentDeps,
+  digitalPaymentWindow,
+  digitalReceivingAccounts,
+} from './modules/commerce/payments/application/digital-payment-lane.js';
+import { DigitalShopService } from './modules/commerce/digital-shop/application/digital-shop.service.js';
+import { DrizzleDigitalShopRepository } from './modules/commerce/digital-shop/infrastructure/drizzle-digital-shop.repository.js';
+import { DigitalProviderReceiptService } from './modules/commerce/miniapp/application/digital-provider-receipt.service.js';
+import { DigitalRefundDeskService } from './modules/commerce/payments/application/digital-refund-desk.service.js';
+import { DrizzleDigitalRefundDeskRepository } from './modules/commerce/payments/infrastructure/drizzle-digital-refund-desk.repository.js';
+import { DigitalWebCheckoutService } from './modules/commerce/payments/application/digital-web-checkout.service.js';
+import {
+  DrizzleDigitalDestinations,
+  DrizzleDigitalPayableOrders,
+} from './modules/commerce/payments/infrastructure/drizzle-digital-order-payments.js';
+import { DrizzleDigitalWebOrders } from './modules/commerce/payments/infrastructure/drizzle-digital-web-orders.js';
 import { DigitalFulfillmentService } from './modules/commerce/digital-fulfillment/application/digital-fulfillment.service.js';
 import { DrizzleDigitalFulfillmentRepository } from './modules/commerce/digital-fulfillment/infrastructure/drizzle-digital-fulfillment.repository.js';
 import { DigitalOrderCancellationService } from './modules/commerce/payments/application/digital-order-cancellation.service.js';
 import { DigitalCheckoutReviewService } from './modules/commerce/payments/application/digital-checkout-review.service.js';
 import { DigitalStarsLifecycle } from './modules/commerce/payments/application/digital-stars-lifecycle.js';
 import { DrizzleDigitalStarsRepository } from './modules/commerce/payments/infrastructure/drizzle-digital-stars.repository.js';
-import { evaluateDigitalRoute } from './modules/commerce/payments/domain/digital-payment-routes.js';
+import { digitalRouteBlockers } from './modules/commerce/payments/domain/digital-payment-routes.js';
 import {
   DIGITAL_PAYMENT_SETTINGS_EDIT_PERMISSION,
   DigitalPaymentsService,
@@ -705,7 +742,10 @@ import type {
 } from './modules/commerce/provisioning/application/ports.js';
 import { ReceiptService } from './modules/commerce/payments/application/receipt.service.js';
 import { TelegramReceiptFiles } from './modules/commerce/payments/infrastructure/telegram-receipt-files.js';
-import { PaymentService } from './modules/commerce/payments/application/payment.service.js';
+import {
+  PaymentService,
+  type PaymentServiceDeps,
+} from './modules/commerce/payments/application/payment.service.js';
 import { CardSwitchService } from './modules/commerce/payments/application/card-switch.service.js';
 import {
   CustomerFactNoticeConsumer,
@@ -737,6 +777,12 @@ import { LedgerLogConsumer } from './modules/commerce/ops-log/application/ledger
 import { CustomerLogConsumer } from './modules/commerce/ops-log/application/customer-log.consumer.js';
 import { ServiceLogConsumer } from './modules/commerce/ops-log/application/service-log.consumer.js';
 import { AdminLogConsumer } from './modules/commerce/ops-log/application/admin-log.consumer.js';
+import { DigitalSubscriptionConsumer } from './modules/commerce/digital-subscriptions/application/digital-subscription.consumer.js';
+import { DigitalSubscriptionService } from './modules/commerce/digital-subscriptions/application/digital-subscription.service.js';
+import { DrizzleDigitalSubscriptionRepository } from './modules/commerce/digital-subscriptions/infrastructure/drizzle-digital-subscription.repository.js';
+import { DigitalWarrantyTicketService } from './modules/commerce/digital-warranty/application/warranty-ticket.service.js';
+import { DrizzleOrderWarrantyReader } from './modules/commerce/digital-warranty/infrastructure/drizzle-order-warranty.reader.js';
+import { DigitalLogConsumer } from './modules/commerce/ops-log/application/digital-log.consumer.js';
 import { FailureLogConsumer } from './modules/commerce/ops-log/application/failure-log.consumer.js';
 import { OperationalEventPresenter } from './modules/commerce/ops-log/application/event-presenter.js';
 import { NightlyReportService } from './modules/commerce/ops-log/application/nightly-report.service.js';
@@ -786,8 +832,8 @@ import { DrizzleReceiptCreditRepository } from './modules/commerce/payments/infr
 import { DrizzleRefundRepository } from './modules/commerce/payments/infrastructure/drizzle-refund.repository.js';
 import { DigitalRefundAttemptExecution } from './modules/commerce/payments/application/digital-refund-attempt.js';
 import { DigitalRefundOperatorService } from './modules/commerce/payments/application/digital-refund-operator.service.js';
-import { ManualStagingService } from './modules/commerce/digital-fulfillment/application/manual-staging.service.js';
-import { DrizzleManualStagingRepository } from './modules/commerce/digital-fulfillment/infrastructure/drizzle-manual-staging.repository.js';
+import { ManualFulfillmentService } from './modules/commerce/digital-fulfillment/application/manual-fulfillment.service.js';
+import { DrizzleManualFulfillmentRepository } from './modules/commerce/digital-fulfillment/infrastructure/drizzle-manual-fulfillment.repository.js';
 import {
   DIGITAL_REFUND_RECONCILIATION_INTERVAL_MS,
   DIGITAL_REFUND_RECONCILIATION_JOB,
@@ -895,6 +941,8 @@ import {
   GATEWAY_CARD_CHANGE_BATCH,
   GATEWAY_RECEIPT_BATCH,
   GatewayPaymentService,
+  type GatewayAttemptView,
+  type GatewayPaymentServiceDeps,
   gatewayCallbackUrl,
   gatewayReturnUrl,
 } from './modules/commerce/payments/application/gateway-payment.service.js';
@@ -1488,8 +1536,30 @@ export interface Container {
   /** TonPays Telegram: the customer's card-change and receipt commands (database writes). */
   readonly gatewayReceiptCaptures: GatewayReceiptCaptureService;
   readonly gatewayPaymentLoop: GatewayPaymentLoop;
+  /** The digital shop's lane (`PaymentLane`), beside the VPN shop's and never mixed with it. */
+  readonly digitalPaymentService: PaymentService;
+  readonly digitalGatewayPayments: GatewayPaymentService;
+  readonly digitalGatewayPaymentLoop: GatewayPaymentLoop;
+  readonly digitalReceipts: ReceiptService;
+  readonly digitalTonPaysV2Callback: {
+    receive(
+      scope: TenantContext,
+      request: Parameters<TonPaysV2CallbackIngress['receive']>[2],
+    ): ReturnType<TonPaysV2CallbackIngress['receive']>;
+  };
+  readonly digitalShop: DigitalShopService;
+  readonly digitalStarsAttempts: Pick<GatewayPaymentService, 'attemptFor'>;
+  readonly digitalStarsInvoice: MiniAppStarsInvoiceService;
+  readonly digitalReceiptUploads: MiniAppReceiptService;
+  readonly digitalProviderReceipts: DigitalProviderReceiptService;
+  readonly digitalRefundDesk: DigitalRefundDeskService;
+  /** The periods of timed digital products, and their reminders. */
+  readonly digitalSubscriptions: DigitalSubscriptionService;
+  /** A warranty request, as a support ticket about its order. */
+  readonly digitalWarrantyTickets: DigitalWarrantyTicketService;
+  readonly digitalWebCheckout: DigitalWebCheckoutService;
   readonly digitalRefundOperator: DigitalRefundOperatorService;
-  readonly manualStaging: ManualStagingService;
+  readonly manualFulfillment: ManualFulfillmentService;
   readonly digitalRefundReconciliationLoop: DigitalRefundReconciliationLoop;
   /** Package FX: the central exchange rate, and the worker's lane that keeps it fresh. */
   readonly fx: FxService;
@@ -1642,6 +1712,8 @@ export interface Container {
   readonly customerCrm: CustomerCrmService;
   /** Customer 360 (§11.7, §11.10): exact aggregates and the management timeline. */
   readonly customerInsights: CustomerInsightService;
+  /** One customer's VPN and digital purchases together. */
+  readonly customerPurchases: CustomerPurchasesService;
   /** Customer 360 (§11.5): moving a customer's holdings to another Telegram identity. */
   readonly customerAccountTransfers: CustomerAccountTransferService;
   /** Phase A2: «ارسال پیام» — one operator-written message to one customer. */
@@ -1771,6 +1843,8 @@ export interface Container {
   readonly giftCardRedemption: GiftCardRedemptionService;
   readonly giftCardSweepLoop: GiftCardSweepLoop;
   readonly tenantMedia: TenantMediaService;
+  /** The `/start` greeting and its picture. */
+  readonly welcomeMessage: WelcomeMessageService;
   /** Phase 2 item 4: the Web Admin's preview of the QR on the tenant's background. */
   readonly deliveryQrPreview: QrTemplatePreviewService;
   /** Phase 2 item 4: the one renderer every customer QR the delivery lane sends goes through. */
@@ -1855,6 +1929,8 @@ export interface Container {
   readonly luckyWheelEconomics: LuckyWheelEconomicsService;
   readonly luckyWheelTest: LuckyWheelTestService;
   readonly costs: CostService;
+  /** The running costs the owner records. */
+  readonly expenses: ExpenseService;
   /** W09, W10, W11: the funnel, campaign links and purchase recovery, for their owner. */
   readonly growth: GrowthService;
   readonly growthRecorder: GrowthRecorder;
@@ -1992,6 +2068,7 @@ export interface Container {
 
   // Control plane — Phase 2
   readonly panels: PanelService;
+  readonly panelDeletion: PanelDeletionService;
   /** Phase C2: the live fleet's health, load and failures, read-only. */
   readonly panelHealth: PanelHealthDashboardService;
   /** WP-A8: a panel's capability registry, operator policy and diagnostics. */
@@ -3112,6 +3189,12 @@ export function createContainer(
       new ServiceLogConsumer({ lane: opsLogLane, facts: opsLogFacts, words: i18nOpsLogWords }),
       new AdminLogConsumer({ lane: opsLogLane, facts: opsLogFacts, words: i18nOpsLogWords }),
       new FailureLogConsumer({ lane: opsLogLane, facts: opsLogFacts, words: i18nOpsLogWords }),
+      new DigitalSubscriptionConsumer({
+        repository: new DrizzleDigitalSubscriptionRepository(database.db),
+        clock,
+      }),
+      // The digital shop's orders, payments, deliveries, refunds and warranty tickets.
+      new DigitalLogConsumer({ lane: opsLogLane, facts: opsLogFacts, words: i18nOpsLogWords }),
       /*
        * PR-2: «درخواست نمایندگی» — a request filed, the applicant's reply and the decision →
        * the operations log group, with the approve / reject / message buttons.
@@ -4559,9 +4642,64 @@ export function createContainer(
     return admin?.permissions.has(permission) === true;
   };
 
+  /*
+   * The digital shop's own payment accounts. Its lane is a second instance of the services the
+   * VPN shop uses, over its own keys, settings, invoices and callbacks (`PaymentLane`); neither
+   * instance can read a row or a key of the other.
+   */
   const digitalRouteRepository = new DrizzleDigitalPaymentsRepository(database.db);
+  const digitalCredentialStore = new DrizzleGatewayCredentialStore(
+    database.db,
+    credentialCipher,
+    () => ids.uuid(),
+    'DIGITAL',
+  );
+  const digitalStoredRoute = (
+    scope: TenantContext,
+    provider: DigitalPaymentMethod,
+    tx?: TransactionScope,
+  ) =>
+    tx === undefined
+      ? digitalRouteRepository.stored(scope).then((routes) => routes.get(provider) ?? null)
+      : digitalRouteRepository.readSettings(scope, provider, tx);
+  const digitalCallbackUrlFor = async (
+    scope: TenantContext,
+    provider: PaymentGatewayProvider,
+    tx?: TransactionScope,
+  ): Promise<string | null> => {
+    if (gatewayAdapters(provider) === null || scope.tenantId === null) return null;
+    const origin = await publicOrigins.originFor(scope, tx);
+    if (origin === null) return null;
+    return PAYMENT_GATEWAY_DESCRIPTORS[provider].browserReturn
+      ? digitalGatewayReturnUrl(origin, provider, scope.tenantId)
+      : digitalGatewayCallbackUrl(origin, provider, scope.tenantId);
+  };
+  const digitalGatewayAccounts = new DigitalGatewayAccounts({
+    credentials: digitalCredentialStore,
+    adapters: gatewayAdapters,
+    callbackUrlFor: digitalCallbackUrlFor,
+    shopUrl: (scope, tx) => publicOrigins.shopUrlFor(scope, tx),
+    centralRateOn: (scope) => featureFlagResolver.isEnabled(scope, 'central_fx'),
+    endpointRefusal: (baseUrl) => {
+      const verdict = checkUrl(baseUrl, customGatewayUrlPolicy);
+      return verdict.allowed ? null : verdict.refusal;
+    },
+    stored: digitalStoredRoute,
+    buyer: (scope, customerId, tx) =>
+      digitalRouteRepository.buyer(scope, customerId, clock.now(), tx),
+    mayPilot: (scope, customerId, tx) =>
+      isAuthorizedGatewayPilotAdmin(
+        scope,
+        customerId,
+        DIGITAL_PAYMENT_SETTINGS_EDIT_PERMISSION,
+        tx,
+      ),
+    clock,
+  });
   const digitalPayments = new DigitalPaymentsService({
     repository: digitalRouteRepository,
+    accounts: digitalGatewayAccounts,
+    recordCheck: (...args) => digitalCredentialStore.recordCheck(...args),
     guard,
     uow,
     audit,
@@ -4571,13 +4709,17 @@ export function createContainer(
     outbox,
     scopeActivity: tenants,
     clock,
+    salesEnabled: (scope) => featureFlagResolver.isEnabled(scope, VIRTUAL_SERVICES_FLAG.key),
   });
 
   const digitalStock = new DrizzleDigitalOrderStock();
+  const digitalFulfillmentRepository = new DrizzleDigitalFulfillmentRepository();
   const digitalFulfillment = new DigitalFulfillmentService(
-    new DrizzleDigitalFulfillmentRepository(),
+    digitalFulfillmentRepository,
     digitalStock,
     ids,
+    (scope, tx) =>
+      settingsResolver.valueOf<number>(scope, DIGITAL_MANUAL_DELIVERY_HOURS_SETTING, tx),
   );
   const digitalCheckoutEnabled = (scope: TenantContext, tx: TransactionScope) =>
     featureFlagResolver.isEnabled(scope, VIRTUAL_SERVICES_FLAG.key, tx);
@@ -4589,13 +4731,10 @@ export function createContainer(
     options?: { readonly issuedAttempt: boolean },
   ) => {
     await digitalRouteRepository.lockSettings(scope, 'TELEGRAM_STARS', tx);
-    const settings = await digitalRouteRepository.readSettings(scope, 'TELEGRAM_STARS', tx);
-    if (settings === null || settings.customerFeeBps !== 0 || settings.receiptRequired) {
-      return null;
-    }
-    return evaluateDigitalRoute('TELEGRAM_STARS', settings, channel, facts, options).eligible
-      ? settings
-      : null;
+    const settings =
+      (await digitalRouteRepository.readSettings(scope, 'TELEGRAM_STARS', tx))?.settings ?? null;
+    const blockers = digitalRouteBlockers('TELEGRAM_STARS', settings, channel, facts, options);
+    return blockers.length === 0 ? settings : null;
   };
   // W12: both settlement paths copy the stated costs through this one.
   const costRepository = new DrizzleCostRepository(database.db);
@@ -4643,8 +4782,21 @@ export function createContainer(
       );
     },
   });
+  const digitalOrderRepository = new DrizzleDigitalOrderConfirmRepository();
   const digitalOrderConfirm = new DigitalOrderConfirmService({
-    repository: new DrizzleDigitalOrderConfirmRepository(),
+    repository: digitalOrderRepository,
+    webPaymentMinutes: async (scope, customerId, amount, tx) => {
+      const offered = await digitalGatewayAccounts.offered(
+        scope,
+        customerId,
+        amount,
+        'EXTERNAL_WEB',
+        tx,
+      );
+      return offered.length === 0
+        ? null
+        : Math.max(...offered.map(({ route }) => route.settings.pendingLifetimeMinutes));
+    },
     wallet: walletRepository,
     uow,
     clock,
@@ -4917,7 +5069,28 @@ export function createContainer(
     execution: digitalRefundExecution,
     idempotency,
   });
-  const manualStaging = new ManualStagingService({
+  const digitalRefundDesk = new DigitalRefundDeskService({
+    repository: new DrizzleDigitalRefundDeskRepository(),
+    refunds: refundRepository,
+    wallet: walletRepository,
+    notifier: customerNotifier,
+    outbox,
+    idempotency,
+    scopeActivity: tenants,
+    ids,
+    uow,
+    guard,
+    audit,
+    opsLog: opsLogWriter,
+    sessions,
+    clock,
+  });
+  const manualFulfillment = new ManualFulfillmentService({
+    cipher: credentialCipher,
+    outbox,
+    notifier: customerNotifier,
+    releaseAllocations: (scope, lineId, at, tx) =>
+      digitalFulfillmentRepository.releaseAllocations(scope, lineId, at, tx),
     uow,
     guard,
     audit,
@@ -4926,7 +5099,7 @@ export function createContainer(
     clock,
     scopeActivity: tenants,
     ids,
-    repository: new DrizzleManualStagingRepository(),
+    repository: new DrizzleManualFulfillmentRepository(),
     idempotency,
   });
   const digitalRefundReconciliationLoop = new DigitalRefundReconciliationLoop(
@@ -5325,7 +5498,7 @@ export function createContainer(
     clock,
     ids,
   });
-  const paymentService = new PaymentService({
+  const paymentServiceDeps: PaymentServiceDeps = {
     resellers: resellerService,
     resellerTiers: resellerTierProgression,
     costs: costCapture,
@@ -5426,7 +5599,8 @@ export function createContainer(
       quoteFor: (scope, baseAsset, now, tx) => fxRef.current.quoteFor(scope, baseAsset, now, tx),
       recordStaleUse: (scope, quote, tx) => fxRef.current.recordStaleUse(scope, quote, tx),
     },
-  });
+  };
+  const paymentService = new PaymentService(paymentServiceDeps);
   /*
    * R4 A1: «🔄 تغییر شماره کارت». Reads the accounts and the payment, writes a switch row and
    * an audit row — never an account, never the payment.
@@ -5516,7 +5690,7 @@ export function createContainer(
     description: await templateResolver.render(scope, 'bot.payment.stars_invoice_description', {}),
     priceLabel: await templateResolver.render(scope, 'bot.payment.stars_price_label', {}),
   });
-  const gatewayPayments = new GatewayPaymentService({
+  const gatewayPaymentDeps: GatewayPaymentServiceDeps = {
     digitalStars,
     invoices: gatewayInvoiceRepository,
     payments: paymentService,
@@ -5613,6 +5787,138 @@ export function createContainer(
       deliver: (scope, actor, id, input) =>
         paymentService.deliverLateGatewayApproval(scope, actor, id, input),
     },
+  };
+  const gatewayPayments = new GatewayPaymentService(gatewayPaymentDeps);
+
+  /** The digital shop's lane: the same two services over its own accounts, orders and invoices. */
+  const digitalPaymentRepository = new DrizzlePaymentRepository(database.db, 'DIGITAL');
+  const digitalInvoiceRepository = new DrizzleGatewayInvoiceRepository(database.db, 'DIGITAL');
+  const digitalCardTransferRepository = new DrizzleGatewayCardTransferRepository(
+    database.db,
+    'DIGITAL',
+  );
+  const digitalProviderRequestRepository = new DrizzleGatewayProviderRequestRepository(
+    database.db,
+    'DIGITAL',
+  );
+  const digitalOpsLog = digitalLaneOpsLog(opsLog);
+  const digitalOrderSettlement = new DigitalOrderSettlement({
+    repository: digitalOrderRepository,
+    fulfillment: digitalFulfillment,
+    costs: costCapture,
+    attribution: growthRecorder,
+    notifier: customerNotifier,
+    audit,
+    outbox,
+  });
+  const digitalPaymentService = new PaymentService({
+    ...digitalLanePaymentDeps(paymentServiceDeps),
+    settleDigital: async (scope, actor, { payment, order, now }, tx) => {
+      await digitalOrderSettlement.settle(
+        scope,
+        actor,
+        { orderId: order.id, paymentId: payment.id, customerId: order.customerId, now },
+        tx,
+      );
+    },
+    repository: digitalPaymentRepository,
+    orders: new DrizzleDigitalPayableOrders(database.db) as unknown as OrderRepository,
+    gateways: digitalGatewayAccounts.forPayments,
+    accounts: digitalReceivingAccounts(digitalStoredRoute, clock),
+    destinations: new DrizzleDigitalDestinations(database.db),
+    gatewayInvoices: digitalInvoiceRepository,
+    gatewayCredentials: digitalCredentialStore,
+    cardTransfer: digitalCardTransferRepository,
+    settings: digitalPaymentWindow(settingsResolver, digitalStoredRoute),
+    opsLog: digitalOpsLog,
+  });
+  const digitalTonPaysV2Inbox = new DrizzleTonPaysV2CallbackInbox(database.db, 'DIGITAL');
+  const digitalTonPaysV2Ingress = new TonPaysV2CallbackIngress({
+    clock,
+    uow,
+    scopeActivity: tenants,
+    inbox: digitalTonPaysV2Inbox,
+    authenticate: authenticateTonPaysV2Callback,
+    readKeys: (scope, accountId, tx) =>
+      digitalCredentialStore.readTonPaysV2CallbackKeys(scope, accountId, clock.now(), tx),
+  });
+  const digitalTonPaysV2Callback = {
+    /** The shop's address names the tenant alone: it has one account per provider. */
+    receive: async (
+      scope: TenantContext,
+      request: Parameters<TonPaysV2CallbackIngress['receive']>[2],
+    ) => {
+      const accountId = await digitalCredentialStore.accountIdFor(scope, 'TONPAYS_V2');
+      return accountId === null
+        ? ('UNVERIFIED' as const)
+        : digitalTonPaysV2Ingress.receive(scope, accountId, request);
+    },
+  };
+  const digitalConditions = new DrizzleOperationalConditionReader(database.db);
+  const digitalGatewayPayments = new GatewayPaymentService({
+    ...digitalLaneGatewayDeps(gatewayPaymentDeps),
+    lane: 'DIGITAL',
+    invoices: digitalInvoiceRepository,
+    payments: digitalPaymentService,
+    paymentRecords: digitalPaymentRepository,
+    credentials: digitalCredentialStore,
+    cardTransfer: digitalCardTransferRepository,
+    providerRequests: digitalProviderRequestRepository,
+    callbackUrlFor: digitalCallbackUrlFor,
+    conditions: {
+      conditionIsOpen: (scope, key) =>
+        digitalConditions.conditionIsOpen(scope, digitalConditionKey(key)),
+    },
+    tonPaysV2Inbox: digitalTonPaysV2Inbox,
+    tonPaysV2CallbackWorker: new TonPaysV2CallbackWorker({
+      clock,
+      uow,
+      scopeActivity: tenants,
+      inbox: digitalTonPaysV2Inbox,
+      invoices: digitalInvoiceRepository,
+      logger,
+    }),
+    // A web customer returns to the shop, not to the bot.
+    botLinkFor: (scope) => publicOrigins.shopUrlFor(scope),
+    opsLog: digitalOpsLog,
+  });
+  const digitalReceiptCaptures = new GatewayReceiptCaptureService({
+    guard,
+    uow,
+    audit,
+    opsLog: digitalOpsLog,
+    sessions,
+    scopeActivity: tenants,
+    clock,
+    ids,
+    payments: digitalPaymentRepository,
+    invoices: digitalInvoiceRepository,
+    cardTransfer: digitalCardTransferRepository,
+    providerRequests: digitalProviderRequestRepository,
+    refundCards: refundCardSealer,
+    settings: settingsResolver,
+  });
+  const digitalWebCheckout = new DigitalWebCheckoutService({
+    orders: new DrizzleDigitalWebOrders(database.db),
+    accounts: digitalGatewayAccounts,
+    payments: digitalPaymentService,
+    records: digitalPaymentRepository,
+    gatewayCancels: new GatewayExpiryCancels({
+      requests: digitalProviderRequestRepository,
+      audit,
+      ids,
+    }),
+    stock: digitalStock,
+    outbox,
+    notifier: customerNotifier,
+    scopeActivity: tenants,
+    guard,
+    uow,
+    audit,
+    opsLog,
+    sessions,
+    clock,
+    ids,
   });
   /*
    * TonPays Telegram (§8.2, §8.3): the customer's three commands — another card, the receipt
@@ -5674,10 +5980,8 @@ export function createContainer(
     ids,
     logger,
   });
-  const gatewayPaymentLoop = new GatewayPaymentLoop(gatewayPayments, {
-    scope: tenantFanOut.pass('gateway-payments', { budgetMs: GATEWAY_PAYMENT_INTERVAL_MS }),
+  const gatewayLoopOptions = {
     intervalMs: GATEWAY_PAYMENT_INTERVAL_MS,
-    sandbox: tetraPay,
     // Every call a pass may make, one after another, each allowed its whole timeout — and,
     // since R2, the Telegram edit of the invoice message each of them may be followed by.
     passBoundMs:
@@ -5692,6 +5996,17 @@ export function createContainer(
       TETRAPAY_TIMEOUT_MS,
     now: () => clock.now().getTime(),
     logger,
+  };
+  const gatewayPaymentLoop = new GatewayPaymentLoop(gatewayPayments, {
+    ...gatewayLoopOptions,
+    scope: tenantFanOut.pass('gateway-payments', { budgetMs: GATEWAY_PAYMENT_INTERVAL_MS }),
+    sandbox: tetraPay,
+  });
+  const digitalGatewayPaymentLoop = new GatewayPaymentLoop(digitalGatewayPayments, {
+    ...gatewayLoopOptions,
+    scope: tenantFanOut.pass('digital-gateway-payments', {
+      budgetMs: GATEWAY_PAYMENT_INTERVAL_MS,
+    }),
   });
 
   /*
@@ -5755,7 +6070,13 @@ export function createContainer(
    * has to stop.
    */
   const paymentExpirySweep = new PaymentExpiryService({
-    digitalStars,
+    digitalStars: {
+      sweep: async (scope, limit) => {
+        const stars = await digitalStars.sweep(scope, limit);
+        const web = await digitalWebCheckout.sweep(scope, limit);
+        return { expired: stars.expired + web.expired, review: stars.review + web.review };
+      },
+    },
     panelSales: panelSalesGate,
     usernames: usernameLane,
     payments: paymentRepository,
@@ -6063,6 +6384,19 @@ export function createContainer(
     serviceAdapterExists: (providerType) =>
       SERVICE_PROVIDER_TYPES.includes(providerType as (typeof SERVICE_PROVIDER_TYPES)[number]),
     cadence: probeCore.cadence,
+  });
+
+  const panelDeletion = new PanelDeletionService({
+    repository: new DrizzlePanelDeletionRepository(),
+    credentials: panelCredentials,
+    guard,
+    scopeActivity: tenants,
+    audit,
+    opsLog,
+    sessions,
+    uow,
+    idempotency,
+    clock,
   });
 
   /*
@@ -6538,6 +6872,21 @@ export function createContainer(
     uow,
     clock,
   });
+  const digitalSubscriptions = new DigitalSubscriptionService({
+    repository: new DrizzleDigitalSubscriptionRepository(database.db),
+    notifier: customerNotifier,
+    settings: settingsResolver,
+    features: featureFlagResolver,
+    guard,
+    audit,
+    opsLog: opsLogWriter,
+    sessions,
+    idempotency,
+    scopeActivity: tenants,
+    uow,
+    clock,
+    ids,
+  });
   const walletLowBalanceSweep = new WalletLowBalanceService({
     alerts: new DrizzleWalletThresholdAlertRepository(database.db),
     settings: settingsResolver,
@@ -6692,6 +7041,11 @@ export function createContainer(
           const report = await pendingPaymentReminderSweep.runOnce(scope);
           return report.payments + report.orders;
         },
+      },
+      {
+        name: 'digital-subscriptions',
+        everyMs: SERVICE_REMINDER_INTERVAL_MS,
+        runOnce: (scope) => digitalSubscriptions.runOnce(scope),
       },
       {
         name: 'wallet-low-balance',
@@ -6860,6 +7214,8 @@ export function createContainer(
     idempotency,
     scopeActivity: tenants,
   });
+  const expenseRepository = new DrizzleExpenseRepository(database.db);
+  const customerPurchasesReader = new DrizzleCustomerPurchasesReader(database.db);
   const reportingService = new ReportingService({
     ownerAlerts,
     access: reportAccess,
@@ -6870,7 +7226,25 @@ export function createContainer(
       salesCurrency: (scope) => settingsResolver.valueOf<CurrencyCode>(scope, 'sales.currency'),
     },
     writer: new DefaultReportExportWriter(),
+    profit: new DrizzleProfitReader(database.db),
+    customerPurchases: customerPurchasesReader,
+    expenses: expenseRepository,
     clock,
+  });
+  const expenseService = new ExpenseService({
+    repository: expenseRepository,
+    access: reportAccess,
+    periods: new IntlReportPeriodResolver(),
+    presentation: templatePresentation,
+    guard,
+    audit,
+    opsLog: opsLogWriter,
+    sessions,
+    idempotency,
+    scopeActivity: tenants,
+    uow,
+    clock,
+    ids,
   });
   const operationsOverview = new OperationsOverviewService({
     permissions: guard,
@@ -7450,7 +7824,7 @@ export function createContainer(
     movements: receiptReviewFacts,
   });
 
-  const receiptService = new ReceiptService({
+  const receiptServiceDeps = {
     captures: receiptCaptureRepository,
     receipts: paymentReceiptRepository,
     payments: paymentRepository,
@@ -7467,6 +7841,12 @@ export function createContainer(
     scopeActivity: tenants,
     clock,
     ids,
+  };
+  const receiptService = new ReceiptService(receiptServiceDeps);
+
+  const digitalReceiptService = new ReceiptService({
+    ...receiptServiceDeps,
+    payments: digitalPaymentRepository,
   });
 
   const templatesService = new TemplateManagementService(
@@ -7935,6 +8315,22 @@ export function createContainer(
   });
 
   const broadcastRepository = new DrizzleBroadcastRepository(database.db);
+  const welcomeMessage = new WelcomeMessageService({
+    media: tenantMediaRepository,
+    features: featureFlagResolver,
+    render: (scope, key, values) => templateResolver.render(scope, key, values),
+    messenger: customerMessenger,
+    testTargetFor: (scope, adminId) => broadcastRepository.testTargetFor(scope, adminId),
+    salesCurrency: (scope) => settingsResolver.valueOf<CurrencyCode>(scope, 'sales.currency'),
+    guard,
+    audit,
+    opsLog: opsLogWriter,
+    sessions,
+    idempotency,
+    scopeActivity: tenants,
+    uow,
+    clock,
+  });
   const customerNotificationLoop = new CustomerNotificationLoop(
     new CustomerNotificationService({
       notifications: customerNotificationRepository,
@@ -11400,6 +11796,10 @@ export function createContainer(
     customers: customerService,
     customerRecords: customerRepository,
     sessions: new DrizzleMiniAppSessionRepository(database.db),
+    shopUrlFor: async (scope, botId) => {
+      const origin = await publicOrigins.originForBot(scope, botId);
+      return origin === null ? null : `${origin}${miniAppShopPath(botId)}`;
+    },
     membership: channelMembership,
     terms: termsAcceptanceService,
     // R10 D5 (a): the bot's /start captcha, as a gate the mini app holds too.
@@ -11571,6 +11971,95 @@ export function createContainer(
       clock,
     }),
   };
+  const digitalShop = new DigitalShopService({
+    repository: new DrizzleDigitalShopRepository(database.db),
+    enabled: (scope) => featureFlagResolver.isEnabled(scope, VIRTUAL_SERVICES_FLAG.key),
+    cipher: credentialCipher,
+    audit,
+    uow,
+    clock,
+  });
+  const digitalWarrantyTickets = new DigitalWarrantyTicketService({
+    orders: new DrizzleOrderWarrantyReader(database.db),
+    tickets: ticketService,
+    categories: ticketCategoryService,
+    render: (scope, key, values) => templateResolver.render(scope, key, values ?? {}),
+    clock,
+  });
+  const digitalReceiptUploader = new TelegramReceiptUploader({
+    bots: botInstances,
+    apiBaseUrl: config.TELEGRAM_API_BASE_URL,
+    timeoutMs: config.NOTIFICATION_SEND_TIMEOUT_MS,
+    logger,
+  });
+  const digitalReceiptUploads = new MiniAppReceiptService({
+    payments: digitalPaymentService,
+    receipts: digitalReceiptService,
+    uploader: digitalReceiptUploader,
+    idempotency,
+  });
+  const digitalProviderReceipts = new DigitalProviderReceiptService({
+    captures: digitalReceiptCaptures,
+    uploader: digitalReceiptUploader,
+    idempotency,
+  });
+  /** The Mini App's in-place Stars invoice, for a digital order instead of a VPN one. */
+  const digitalStarsPayments: Pick<PaymentRepository, 'findById'> = new DrizzlePaymentRepository(
+    database.db,
+    'DIGITAL_STARS',
+  );
+  const digitalStarsAttempts = {
+    attemptFor: async (
+      scope: TenantContext,
+      customerId: UserId,
+      paymentId: string,
+    ): Promise<GatewayAttemptView | null> => {
+      const payment = await digitalStarsPayments.findById(scope, paymentId as PaymentId);
+      if (payment?.customerId !== customerId) return null;
+      const invoice = await gatewayInvoiceRepository.findByPayment(scope, payment.id);
+      return invoice === null ? null : { payment, invoice };
+    },
+  };
+  const digitalStarsInvoice = new MiniAppStarsInvoiceService({
+    features: featureFlagResolver,
+    attempts: {
+      // Whether this attempt may be charged now is the Stars lane's own rule, asked every time.
+      attemptFor: async (scope, customerId, paymentId) => {
+        const attempt = await digitalStarsAttempts.attemptFor(scope, customerId, paymentId);
+        return attempt !== null && (await digitalStars.maySend(scope, attempt.invoice))
+          ? attempt
+          : null;
+      },
+    },
+    orders: {
+      orderForCustomer: async (scope, _actor, { customerId, orderId }) => {
+        const { order } = await digitalShop.order(scope, customerId, orderId);
+        return { state: order.state, totals: { total: money(1n, 'IRT') } } as never;
+      },
+    },
+    checkout: {
+      // Decided above, for the attempt itself.
+      gatewayRouteFor: () => Promise.resolve('TELEGRAM_STARS'),
+    },
+    links: new TelegramStarsInvoiceLinkCreator({
+      bots: {
+        tokenForBotInstance: (scope, botInstanceId) =>
+          botInstances.tokenForBotInstance(scope, botInstanceId),
+      },
+      presentation: starsInvoicePresentation,
+      apiBaseUrl: config.TELEGRAM_API_BASE_URL,
+      timeoutMs: config.NOTIFICATION_SEND_TIMEOUT_MS,
+    }),
+    idempotency,
+    scopeActivity: tenants,
+    guard,
+    uow,
+    audit,
+    opsLog,
+    sessions,
+    clock,
+    logger,
+  });
   const miniApp: MiniAppSurfaceDeps = {
     async paymentMethodAppearancesFor(scope) {
       try {
@@ -11708,8 +12197,22 @@ export function createContainer(
     tonPaysV2Customer,
     gatewayReceiptCaptures,
     gatewayPaymentLoop,
+    digitalPaymentService,
+    digitalGatewayPayments,
+    digitalGatewayPaymentLoop,
+    digitalReceipts: digitalReceiptService,
+    digitalTonPaysV2Callback,
+    digitalShop,
+    digitalStarsAttempts,
+    digitalStarsInvoice,
+    digitalReceiptUploads,
+    digitalProviderReceipts,
+    digitalRefundDesk,
+    digitalSubscriptions,
+    digitalWarrantyTickets,
+    digitalWebCheckout,
     digitalRefundOperator,
-    manualStaging,
+    manualFulfillment,
     digitalRefundReconciliationLoop,
     fx: fxService,
     fxRefreshLoop,
@@ -11776,6 +12279,11 @@ export function createContainer(
     customerControls: customerControlService,
     customerCrm: customerCrmService,
     customerInsights: customerInsightService,
+    customerPurchases: new CustomerPurchasesService({
+      guard,
+      customers: customerRepository,
+      reader: customerPurchasesReader,
+    }),
     customerAccountTransfers: customerAccountTransferService,
     customerDirectMessages: customerDirectMessageService,
     manualOrders: manualOrderService,
@@ -11859,6 +12367,7 @@ export function createContainer(
     giftCardRedemption: giftCardRedemptionService,
     giftCardSweepLoop,
     tenantMedia: tenantMediaService,
+    welcomeMessage,
     deliveryQrPreview,
     deliveryQr: deliveryQrRenderer,
     resellers: resellerService,
@@ -11902,6 +12411,7 @@ export function createContainer(
     luckyWheelEconomics,
     luckyWheelTest,
     costs: costService,
+    expenses: expenseService,
     growth: growthService,
     growthRecorder,
     purchaseRecovery,
@@ -11966,6 +12476,16 @@ export function createContainer(
     botRuntime: new BotRuntime({
       luckyWheel,
       luckyWheelCopy,
+      digitalShop: {
+        shop: digitalShop,
+        checkout: digitalOrderConfirm,
+        cancellation: digitalOrderCancellation,
+        refunds: digitalRefundDesk,
+        subscriptions: digitalSubscriptions,
+        warranty: digitalWarrantyTickets,
+        render: (scope, key, values) => templateResolver.render(scope, key, values ?? {}),
+        money: formatMoney,
+      },
       // PR-4: «ورود به پنل وب».
       resellerWeb: resellerWebAccess,
       // NEXA-OWNER-BATCH-1 PR-1: the services list's search row (two flags, default off).
@@ -12078,6 +12598,7 @@ export function createContainer(
       referralGifts: referralSignupGiftService,
       giftCards: giftCardRedemptionService,
       media: tenantMediaService,
+      welcome: welcomeMessage,
       /*
        * The one write the turn makes after its Telegram send, and the transaction
        * it needs, kept OUT of the surface.
@@ -12240,6 +12761,7 @@ export function createContainer(
       purchaseTitle,
     }),
     panels: panelService,
+    panelDeletion,
     /*
      * Over the SAME panel service — its list charges `panels.view` and computes the
      * health, capacity, sellability and drain every other screen shows.
@@ -12457,6 +12979,7 @@ export function createContainer(
       await directMessageFileSweeper.stop();
       await paymentExpiryLoop.stop();
       await gatewayPaymentLoop.stop();
+      await digitalGatewayPaymentLoop.stop();
       await digitalRefundReconciliationLoop.stop();
       await serviceReminderLoop.stop();
       await nightlyReportLoop.stop();

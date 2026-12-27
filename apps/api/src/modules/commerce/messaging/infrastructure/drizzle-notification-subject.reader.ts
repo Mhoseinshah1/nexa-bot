@@ -14,6 +14,7 @@ import {
   USAGE_REMINDER_KINDS,
   USAGE_REMINDER_STATES,
 } from '@nexa/contracts';
+import { digitalSubscriptionReminderHolds } from '../../digital-subscriptions/infrastructure/subscription-reminder-facts.js';
 import type { Database } from '../../../../infrastructure/persistence/database.js';
 import { requireTenantId } from '../../../../infrastructure/persistence/unit-of-work.js';
 import { importedServiceNoticeRefused } from '../../../../infrastructure/persistence/imported-notice-guard.js';
@@ -59,6 +60,9 @@ const ANSWERABLE_KINDS: readonly CustomerNotificationKind[] = [
   // WP-A9: every service reminder, the wallet alert and the two pending reminders.
   ...REMINDER_KIND_OF.keys(),
   'WALLET_LOW_BALANCE',
+  // Answered from the step's row, its subscription and the order's delivery.
+  'DIGITAL_SUBSCRIPTION_ENDING',
+  'DIGITAL_SUBSCRIPTION_ENDED',
   'PAYMENT_PENDING_REMINDER',
   'ORDER_PENDING_REMINDER',
   // Round N R2: answered from the notice row, the reseller and the month's sales.
@@ -144,6 +148,9 @@ export class DrizzleNotificationSubjectReader implements NotificationSubjectRead
       return (await this.recovery?.holds(scope, kind, subjectId, now)) ?? false;
     }
     if (kind === 'WALLET_LOW_BALANCE') return this.walletStillLow(tenantId, subjectId, now);
+    if (kind === 'DIGITAL_SUBSCRIPTION_ENDING' || kind === 'DIGITAL_SUBSCRIPTION_ENDED') {
+      return digitalSubscriptionReminderHolds(this.db, tenantId, subjectId, now);
+    }
     if (kind === 'PAYMENT_PENDING_REMINDER')
       return this.paymentStillPending(tenantId, subjectId, now);
     if (kind === 'ORDER_PENDING_REMINDER') return this.orderStillPending(tenantId, subjectId, now);

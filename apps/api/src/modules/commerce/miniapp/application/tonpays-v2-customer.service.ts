@@ -99,6 +99,12 @@ export class TonPaysV2CustomerService {
       overpaymentAmountRial: invoice.tonPaysV2OverpaymentAmount?.toString() ?? null,
       rejectionCode: (facts?.rejectReasons[0] ?? null) as MiniAppTonPaysV2Payment['rejectionCode'],
       refundStatus: refund?.status ?? null,
+      ...(invoice.tonPaysV2Verification === undefined
+        ? {}
+        : { verification: invoice.tonPaysV2Verification }),
+      ...(invoice.tonPaysV2RefundUrl === undefined
+        ? {}
+        : { refundUrl: invoice.tonPaysV2RefundUrl }),
     };
     if (config.mode === 'hosted') {
       return {

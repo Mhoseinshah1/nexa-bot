@@ -1,9 +1,11 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import type { ReportBucket } from '@nexa/contracts';
 import { t } from '../i18n/web.fa';
 import { formatNumber } from '../format';
 import { seriesValues } from '../report-view';
+import { useBoxWidth } from './box-width';
 import { axisLabel } from '../dashboard-view';
+import { ChartTip, smoothPath } from './chart-tip';
 import { axisLabelSlots, niceCeiling, tightCeiling } from './charts';
 
 /**
@@ -47,28 +49,6 @@ export interface TrendChartProps {
   readonly tight?: boolean;
 }
 
-/**
- * The rendered width of the chart's box, so the geometry is drawn at the size it is shown and
- * the axis text keeps its true size on a phone and on a wide card alike.
- */
-function useBoxWidth(fallback: number) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(fallback);
-  useLayoutEffect(() => {
-    const box = ref.current;
-    if (box === null || typeof ResizeObserver === 'undefined') return undefined;
-    const measure = () => {
-      const next = Math.round(box.getBoundingClientRect().width);
-      if (next > 0) setWidth((now) => (Math.abs(now - next) > 2 ? next : now));
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(box);
-    return () => observer.disconnect();
-  }, []);
-  return { ref, width };
-}
-
 export function TrendChart({
   current,
   previous,
@@ -78,6 +58,7 @@ export function TrendChart({
   tight = false,
 }: TrendChartProps) {
   const [active, setActive] = useState<number | null>(null);
+  const gradientId = `trend-${useId().replace(/[^a-z0-9]/giu, '')}`;
   const box = useBoxWidth(FALLBACK_WIDTH);
   const WIDTH = box.width;
   const slots = Math.max(current.length, previous.length);
@@ -104,6 +85,12 @@ export function TrendChart({
           role="img"
           aria-label={caption}
         >
+          <defs>
+            <linearGradient id={gradientId} className="grad s1" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stopOpacity={0.34} />
+              <stop offset="1" stopOpacity={0} />
+            </linearGradient>
+          </defs>
           {TICKS.map((tick) => (
             <g key={tick}>
               <line
@@ -126,24 +113,25 @@ export function TrendChart({
             ) : null,
           )}
           {segments(b).map((segment) => (
-            <polyline
+            <path
               key={`p-${segment[0]}`}
               className="trend-line previous"
-              points={segment.map((i) => `${x(i)},${y(b[i] as number)}`).join(' ')}
+              d={smoothPath(segment.map((i) => [x(i), y(b[i] as number)] as const))}
             />
           ))}
           {segments(a).map((segment) => {
             const first = segment[0] as number;
             const last = segment[segment.length - 1] as number;
-            const points = segment.map((i) => `${x(i)},${y(a[i] as number)}`).join(' ');
+            const line = smoothPath(segment.map((i) => [x(i), y(a[i] as number)] as const));
             return (
               <g key={`c-${first}`}>
                 {/* The filled area under the current period, down to the axis (demo). */}
-                <polygon
-                  className="trend-area"
-                  points={`${points} ${x(last)},${y(0)} ${x(first)},${y(0)}`}
+                <path
+                  className="trend-area graded"
+                  fill={`url(#${gradientId})`}
+                  d={`${line} L${x(last)},${y(0)} L${x(first)},${y(0)} Z`}
                 />
-                <polyline className="trend-line current" points={points} />
+                <path className="trend-line current" d={line} />
               </g>
             );
           })}
@@ -156,6 +144,18 @@ export function TrendChart({
               y2={HEIGHT - PAD_B}
             />
           )}
+          {active !== null &&
+            ([a[active], b[active]] as const).map((value, index) =>
+              value == null ? null : (
+                <circle
+                  key={index}
+                  className={index === 0 ? 'chart-dot s1' : 'chart-dot muted-series'}
+                  cx={x(active)}
+                  cy={y(value)}
+                  r={4}
+                />
+              ),
+            )}
           {Array.from({ length: slots }, (_, i) => (
             <rect
               key={i}
@@ -173,6 +173,26 @@ export function TrendChart({
               onBlur={() => setActive(null)}
             />
           ))}
+          {active !== null && shown !== null && (
+            <ChartTip
+              at={x(active)}
+              chartWidth={WIDTH}
+              height={HEIGHT}
+              title={shown.now?.label ?? shown.before?.label ?? ''}
+              rows={[
+                {
+                  name: t('web.report_chart_current'),
+                  value: shown.now?.value == null ? '—' : format(shown.now.value),
+                  tone: 1,
+                },
+                {
+                  name: t('web.report_chart_previous'),
+                  value: shown.before?.value == null ? '—' : format(shown.before.value),
+                  tone: null,
+                },
+              ]}
+            />
+          )}
         </svg>
       </div>
       {/* The two periods are named by the card's own legend, above the chart, as the demo

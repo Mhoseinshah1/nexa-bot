@@ -4,6 +4,7 @@ import {
   STORED_PROVIDER_USERNAME_MAX_LENGTH,
   customerVpnAttachmentPreviewRequestSchema,
   type CustomerVpnAttachResponse,
+  type VpnAttachRefusal,
   type CustomerVpnAttachmentPreviewRequest,
   type CustomerVpnAttachmentPreviewResponse,
   type ProviderAccountStatus,
@@ -45,6 +46,19 @@ const attachLabels: Record<Exclude<CustomerVpnAttachResponse['outcome'], 'ATTACH
   UNSUPPORTED: 'web.c360_vpn_attach_unsupported',
   CHANGED: 'web.c360_vpn_attach_changed',
   INCOMPLETE: 'web.c360_vpn_attach_not_exact',
+};
+
+const refusalLabels: Record<VpnAttachRefusal, WebKey> = {
+  CUSTOMER_INACTIVE: 'web.c360_vpn_refusal_customer',
+  PRODUCT_INACTIVE: 'web.c360_vpn_refusal_product',
+  PANEL_INACTIVE: 'web.c360_vpn_refusal_panel',
+  ALREADY_ATTACHED: 'web.c360_vpn_refusal_attached',
+  SERVICE_ENDED: 'web.c360_vpn_refusal_ended',
+  NAME_HELD: 'web.c360_vpn_refusal_held',
+  LEGACY_OTHER_OWNER: 'web.c360_vpn_refusal_legacy_owner',
+  LEGACY_AMBIGUOUS: 'web.c360_vpn_refusal_legacy_ambiguous',
+  LEGACY_OTHER_PANEL: 'web.c360_vpn_refusal_legacy_panel',
+  LEGACY_REVIEW: 'web.c360_vpn_refusal_legacy_review',
 };
 
 async function activeLookupPanels() {
@@ -261,7 +275,11 @@ function VpnAttachStep({
       )}
       {attach.data !== undefined && (
         <Banner tone="warn" role="status">
-          {t(attachLabels[attach.data.outcome])}
+          {t(
+            attach.data.outcome === 'UNAVAILABLE' && attach.data.reason !== undefined
+              ? refusalLabels[attach.data.reason]
+              : attachLabels[attach.data.outcome],
+          )}
         </Banner>
       )}
     </form>

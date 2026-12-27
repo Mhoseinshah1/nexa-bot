@@ -5,6 +5,7 @@ import {
   tonPaysV2InvoiceBreakdown,
   type TonPaysV2InvoiceObservation,
 } from '../domain/tonpays-v2.js';
+import type { PaymentLane } from './drizzle-payment.repository.js';
 import type {
   FxBaseAsset,
   FxSource,
@@ -64,6 +65,11 @@ function tonPaysV2Figures(observed: TonPaysV2InvoiceObservation | undefined) {
       : { tonPaysV2MerchantFee: observed.merchantFeeAmount }),
     tonPaysV2UniqueAmount: amounts.uniqueAmountAdjustment,
     tonPaysV2OverpaymentAmount: amounts.overpaymentAmount,
+    ...(observed.verification === undefined
+      ? {}
+      : { tonPaysV2Verification: observed.verification }),
+    // Omission is compatible with older responses. Explicit null withdraws the link.
+    ...(observed.refundUrl === undefined ? {} : { tonPaysV2RefundUrl: observed.refundUrl }),
   };
 }
 
@@ -117,6 +123,7 @@ function fxSnapshotOf(row: Row): GatewayInvoiceFxSnapshot | null {
 }
 
 function toRecord(row: Row): GatewayInvoiceRecord {
+  const v2AccountId = row.tonPaysV2AccountId ?? row.digitalAccountId;
   const v2Mode = row.tonPaysV2Mode as (TonPaysV2PaymentMode & { credentialSetAt?: string }) | null;
   return {
     paymentId: row.paymentId as PaymentId,
@@ -137,11 +144,11 @@ function toRecord(row: Row): GatewayInvoiceRecord {
     webInvoiceUrl: row.webInvoiceUrl,
     // Constrained by a CHECK built from the contract enum.
     paymentLink: row.paymentLink as TonPaysPaymentLink,
-    ...(row.tonPaysV2AccountId === null || v2Mode === null
+    ...(v2AccountId === null || v2Mode === null
       ? {}
       : {
           tonPaysV2: {
-            accountId: row.tonPaysV2AccountId,
+            accountId: v2AccountId,
             paymentMode: v2Mode,
             ...(v2Mode.credentialSetAt === undefined
               ? {}
@@ -154,6 +161,10 @@ function toRecord(row: Row): GatewayInvoiceRecord {
     ...(row.tonPaysV2CardBankName === null
       ? {}
       : { tonPaysV2CardBankName: row.tonPaysV2CardBankName }),
+    ...(row.tonPaysV2Verification === null
+      ? {}
+      : { tonPaysV2Verification: row.tonPaysV2Verification }),
+    ...(row.tonPaysV2RefundUrl === null ? {} : { tonPaysV2RefundUrl: row.tonPaysV2RefundUrl }),
     ...(row.tonPaysV2PaidAmount === null ? {} : { tonPaysV2PaidAmount: row.tonPaysV2PaidAmount }),
     ...(row.tonPaysV2RemainingAmount === null
       ? {}
@@ -228,7 +239,15 @@ function cooldownUntil(policy: GatewayCardChangePolicy | null, now: Date): Date 
  */
 @ScopeBound()
 export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository {
-  constructor(private readonly db: Database) {}
+  constructor(
+    private readonly db: Database,
+    /** The payments whose provider side this instance runs; see `PaymentLane`. */
+    private readonly lane: PaymentLane = 'ORDINARY',
+  ) {}
+
+  private mine(tenantId: string) {
+    return and(eq(gatewayInvoices.tenantId, tenantId), eq(gatewayInvoices.paymentLane, this.lane));
+  }
 
   private exec(tx?: unknown): Executor {
     return (tx as TransactionScope | undefined)?.tx ?? this.db;
@@ -261,6 +280,7 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
       .values({
         paymentId: input.paymentId,
         tenantId,
+        paymentLane: this.lane,
         provider: input.provider,
         providerOrderId: input.providerOrderId,
         providerUserId: input.providerUserId ?? null,
@@ -268,7 +288,9 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
         endpointBaseUrl: input.endpointBaseUrl ?? null,
         // The route's TonPays link choice, frozen with the attempt.
         paymentLink: input.paymentLink ?? DEFAULT_TONPAYS_PAYMENT_LINK,
-        tonPaysV2AccountId: input.tonPaysV2?.accountId,
+        ...(this.lane === 'DIGITAL'
+          ? { digitalAccountId: input.tonPaysV2?.accountId }
+          : { tonPaysV2AccountId: input.tonPaysV2?.accountId }),
         tonPaysV2Mode:
           input.tonPaysV2 === undefined
             ? undefined
@@ -319,7 +341,7 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
     const [row] = await this.exec(tx)
       .select()
       .from(gatewayInvoices)
-      .where(and(eq(gatewayInvoices.tenantId, tenantId), eq(gatewayInvoices.paymentId, paymentId)))
+      .where(and(this.mine(tenantId), eq(gatewayInvoices.paymentId, paymentId)))
       .limit(1);
     return row === undefined ? null : toRecord(row);
   }
@@ -335,7 +357,7 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
       .set({ tetraPayAppliedWallet: actual })
       .where(
         and(
-          eq(gatewayInvoices.tenantId, requireTenantId(scope)),
+          this.mine(requireTenantId(scope)),
           eq(gatewayInvoices.paymentId, paymentId),
           eq(gatewayInvoices.provider, 'TETRAPAY'),
           isNull(gatewayInvoices.tetraPayAppliedWallet),
@@ -357,7 +379,7 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
       .from(gatewayInvoices)
       .where(
         and(
-          eq(gatewayInvoices.tenantId, tenantId),
+          this.mine(tenantId),
           eq(gatewayInvoices.provider, provider),
           eq(gatewayInvoices.providerOrderId, providerOrderId),
         ),
@@ -378,7 +400,7 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
       .from(gatewayInvoices)
       .where(
         and(
-          eq(gatewayInvoices.tenantId, tenantId),
+          this.mine(tenantId),
           eq(gatewayInvoices.provider, provider),
           eq(gatewayInvoices.providerOrderId, providerOrderId),
         ),
@@ -400,7 +422,7 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
       .from(gatewayInvoices)
       .where(
         and(
-          eq(gatewayInvoices.tenantId, tenantId),
+          this.mine(tenantId),
           eq(gatewayInvoices.provider, provider),
           eq(gatewayInvoices.providerChargeId, chargeId),
         ),
@@ -490,7 +512,7 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
       .set({ providerChargeId: reference, updatedAt: now })
       .where(
         and(
-          eq(gatewayInvoices.tenantId, tenantId),
+          this.mine(tenantId),
           eq(gatewayInvoices.paymentId, paymentId),
           eq(gatewayInvoices.provider, provider),
           isNull(gatewayInvoices.providerChargeId),
@@ -527,7 +549,7 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
       })
       .where(
         and(
-          eq(gatewayInvoices.tenantId, tenantId),
+          this.mine(tenantId),
           eq(gatewayInvoices.paymentId, paymentId),
           isNull(gatewayInvoices.providerChargeId),
         ),
@@ -557,7 +579,7 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
      * later `successful_payment` of the same charge a duplicate of a refunded charge.
      */
     const identity = and(
-      eq(gatewayInvoices.tenantId, tenantId),
+      this.mine(tenantId),
       eq(gatewayInvoices.paymentId, paymentId),
       or(eq(gatewayInvoices.providerChargeId, chargeId), isNull(gatewayInvoices.providerChargeId)),
     );
@@ -611,7 +633,7 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
     const tenantId = requireTenantId(scope);
     const leaseUntil = new Date(now.getTime() + leaseMs);
     const claimable = and(
-      eq(gatewayInvoices.tenantId, tenantId),
+      this.mine(tenantId),
       // Only providers this binary has a descriptor for (Codex review of #141): after a
       // rollback, a newer provider's row must not stall the whole lane on every pass.
       inArray(gatewayInvoices.provider, [...PAYMENT_GATEWAY_PROVIDERS]),
@@ -656,7 +678,7 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
       })
       .where(
         and(
-          eq(gatewayInvoices.tenantId, tenantId),
+          this.mine(tenantId),
           eq(gatewayInvoices.paymentId, paymentId),
           eq(gatewayInvoices.creationState, 'CREATING'),
           isNull(gatewayInvoices.creationSentAt),
@@ -731,7 +753,7 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
       })
       .where(
         and(
-          eq(gatewayInvoices.tenantId, tenantId),
+          this.mine(tenantId),
           eq(gatewayInvoices.paymentId, paymentId),
           created.recoverTonPaysV2 === true
             ? and(
@@ -772,7 +794,7 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
     const [locked] = await this.exec(tx)
       .select({ paymentId: gatewayInvoices.paymentId })
       .from(gatewayInvoices)
-      .where(and(eq(gatewayInvoices.tenantId, tenantId), eq(gatewayInvoices.paymentId, paymentId)))
+      .where(and(this.mine(tenantId), eq(gatewayInvoices.paymentId, paymentId)))
       .for('update');
     if (locked === undefined) throw new Error('applyCard: no gateway invoice for this payment');
     const [last] = await this.exec(tx)
@@ -800,6 +822,8 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
         cardNumber: card.cardNumber,
         cardName: card.cardName,
         tonPaysV2CardBankName: card.bankName,
+        // An invoice created without a card is payable from the moment it has one.
+        creationErrorCode: null,
         cardSeq: seq,
         cardReceivedAt: now,
         // The provider is authoritative: what it said now replaces what it said before.
@@ -810,7 +834,7 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
         ...(finalAmount === null ? {} : { finalAmount }),
         updatedAt: now,
       })
-      .where(and(eq(gatewayInvoices.tenantId, tenantId), eq(gatewayInvoices.paymentId, paymentId)));
+      .where(and(this.mine(tenantId), eq(gatewayInvoices.paymentId, paymentId)));
     return seq;
   }
 
@@ -838,7 +862,7 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
       })
       .where(
         and(
-          eq(gatewayInvoices.tenantId, requireTenantId(scope)),
+          this.mine(requireTenantId(scope)),
           eq(gatewayInvoices.paymentId, paymentId),
           eq(gatewayInvoices.provider, 'TONPAYS_V2'),
           isNull(gatewayInvoices.cardSeq),
@@ -863,7 +887,7 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
       })
       .where(
         and(
-          eq(gatewayInvoices.tenantId, requireTenantId(scope)),
+          this.mine(requireTenantId(scope)),
           eq(gatewayInvoices.paymentId, paymentId),
           eq(gatewayInvoices.provider, 'TONPAYS_V2'),
         ),
@@ -888,7 +912,7 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
       })
       .where(
         and(
-          eq(gatewayInvoices.tenantId, tenantId),
+          this.mine(tenantId),
           eq(gatewayInvoices.paymentId, paymentId),
           isNotNull(gatewayInvoices.cardSeq),
         ),
@@ -940,7 +964,7 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
       })
       .where(
         and(
-          eq(gatewayInvoices.tenantId, tenantId),
+          this.mine(tenantId),
           eq(gatewayInvoices.paymentId, paymentId),
           or(
             isNotNull(gatewayInvoices.providerInvoiceId),
@@ -996,7 +1020,7 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
       })
       .where(
         and(
-          eq(gatewayInvoices.tenantId, tenantId),
+          this.mine(tenantId),
           eq(gatewayInvoices.paymentId, paymentId),
           eq(gatewayInvoices.creationState, 'CREATING'),
         ),
@@ -1033,7 +1057,7 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
       })
       .where(
         and(
-          eq(gatewayInvoices.tenantId, tenantId),
+          this.mine(tenantId),
           eq(gatewayInvoices.paymentId, paymentId),
           eq(gatewayInvoices.creationState, 'CREATING'),
         ),
@@ -1082,7 +1106,7 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
   /** What makes a row's inquiry claimable now: due, unleased, and something to ask about. */
   private inquiryClaimable(tenantId: string, now: Date) {
     return and(
-      eq(gatewayInvoices.tenantId, tenantId),
+      this.mine(tenantId),
       inArray(gatewayInvoices.provider, [...PAYMENT_GATEWAY_PROVIDERS]),
       isNotNull(gatewayInvoices.nextInquiryAt),
       lte(gatewayInvoices.nextInquiryAt, now),
@@ -1218,7 +1242,7 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
       )
       .where(
         and(
-          eq(gatewayInvoices.tenantId, tenantId),
+          this.mine(tenantId),
           inArray(gatewayInvoices.paymentId, [...paymentIds]),
           eq(column, leaseUntil),
         ),
@@ -1254,7 +1278,7 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
             })
             .where(
               and(
-                eq(gatewayInvoices.tenantId, tenantId),
+                this.mine(tenantId),
                 eq(gatewayInvoices.paymentId, paymentId),
                 eq(gatewayInvoices.creationState, 'CREATING'),
                 eq(gatewayInvoices.creationClaimedUntil, leaseUntil),
@@ -1279,7 +1303,7 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
             })
             .where(
               and(
-                eq(gatewayInvoices.tenantId, tenantId),
+                this.mine(tenantId),
                 eq(gatewayInvoices.paymentId, paymentId),
                 eq(gatewayInvoices.inquiryClaimedUntil, leaseUntil),
                 // Still scheduled and undecided: an unscheduled row is never re-scheduled here.
@@ -1302,7 +1326,7 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
       .set({ rowFailures: 0 })
       .where(
         and(
-          eq(gatewayInvoices.tenantId, tenantId),
+          this.mine(tenantId),
           eq(gatewayInvoices.paymentId, paymentId),
           gt(gatewayInvoices.rowFailures, 0),
         ),
@@ -1323,7 +1347,7 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
       .from(gatewayInvoices)
       .where(
         and(
-          eq(gatewayInvoices.tenantId, tenantId),
+          this.mine(tenantId),
           eq(gatewayInvoices.paymentId, paymentId),
           eq(gatewayInvoices.inquiryClaimedUntil, leaseUntil),
         ),
@@ -1473,7 +1497,7 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
       })
       .where(
         and(
-          eq(gatewayInvoices.tenantId, tenantId),
+          this.mine(tenantId),
           eq(gatewayInvoices.paymentId, paymentId),
           // FIX10 R1: fenced on the claim it was asked under, when the caller holds one.
           result.claimedUntil === undefined
@@ -1498,7 +1522,7 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
       .set({ outcome, outcomeAt: now, nextInquiryAt: null, updatedAt: now })
       .where(
         and(
-          eq(gatewayInvoices.tenantId, tenantId),
+          this.mine(tenantId),
           eq(gatewayInvoices.paymentId, paymentId),
           isNull(gatewayInvoices.outcome),
         ),
@@ -1519,7 +1543,7 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
       .set({ outcome: 'LATE_CREDITED', outcomeAt: now, nextInquiryAt: null, updatedAt: now })
       .where(
         and(
-          eq(gatewayInvoices.tenantId, tenantId),
+          this.mine(tenantId),
           eq(gatewayInvoices.paymentId, paymentId),
           or(
             isNull(gatewayInvoices.outcome),
@@ -1543,7 +1567,7 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
       .set({ lateCompletionObservedAt: now, nextInquiryAt: null, updatedAt: now })
       .where(
         and(
-          eq(gatewayInvoices.tenantId, tenantId),
+          this.mine(tenantId),
           eq(gatewayInvoices.paymentId, paymentId),
           isNull(gatewayInvoices.lateCompletionObservedAt),
         ),
@@ -1560,12 +1584,7 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
     const [row] = await this.exec(tx)
       .select({ creditAmount: gatewayInvoices.creditAmount })
       .from(gatewayInvoices)
-      .where(
-        and(
-          eq(gatewayInvoices.tenantId, requireTenantId(scope)),
-          eq(gatewayInvoices.paymentId, paymentId),
-        ),
-      )
+      .where(and(this.mine(requireTenantId(scope)), eq(gatewayInvoices.paymentId, paymentId)))
       .for('update')
       .limit(1);
     return row?.creditAmount ?? null;
@@ -1617,7 +1636,7 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
       })
       .where(
         and(
-          eq(gatewayInvoices.tenantId, tenantId),
+          this.mine(tenantId),
           eq(gatewayInvoices.paymentId, paymentId),
           // A redelivery of the delivery already recorded is a duplicate and changes nothing.
           hint.deliveryId === null
@@ -1647,7 +1666,7 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
       })
       .where(
         and(
-          eq(gatewayInvoices.tenantId, tenantId),
+          this.mine(tenantId),
           eq(gatewayInvoices.paymentId, paymentId),
           eq(gatewayInvoices.creationState, 'CREATED'),
           isNull(gatewayInvoices.outcome),
@@ -1683,7 +1702,7 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
       )
       .where(
         and(
-          eq(gatewayInvoices.tenantId, tenantId),
+          this.mine(tenantId),
           eq(gatewayInvoices.provider, input.provider),
           inArray(
             gatewayInvoices.creationState,

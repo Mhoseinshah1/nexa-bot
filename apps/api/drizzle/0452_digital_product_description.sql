@@ -1,0 +1,2 @@
+ALTER TABLE "dp_products" ADD COLUMN "description_fa" text;--> statement-breakpoint
+ALTER TABLE "dp_products" ADD CONSTRAINT "dp_products_description_check" CHECK (description_fa IS NULL OR char_length(description_fa) BETWEEN 1 AND 2000);

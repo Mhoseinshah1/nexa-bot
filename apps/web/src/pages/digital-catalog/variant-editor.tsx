@@ -1,6 +1,12 @@
 import { useState } from 'react';
-import { CURRENCY_CODES, type CurrencyCode } from '@nexa/contracts';
+import {
+  CURRENCY_CODES,
+  DIGITAL_PERIOD_STARTS,
+  type CurrencyCode,
+  type DigitalPeriodStart,
+} from '@nexa/contracts';
 import { t, type WebKey } from '../../i18n/web.fa';
+import { latinDigits } from '../../ui/jalali';
 import { Banner, Badge, Button, ConfirmDialog } from '../../ui/kit';
 import {
   CatalogDateTime,
@@ -58,6 +64,9 @@ function variantInput(row: VariantRow | null) {
     productId: row?.productId ?? '',
     denomination: row?.denomination ?? '',
     duration: String(row?.durationDays ?? ''),
+    periodStart: row?.periodStart ?? ('DELIVERY' as DigitalPeriodStart),
+    reminder: row?.reminderDays == null ? 'SHOP' : row.reminderDays.length === 0 ? 'OFF' : 'OWN',
+    reminderDays: (row?.reminderDays ?? []).join(', '),
     region: row?.region ?? '',
     minimum: String(row?.minQuantity ?? 1),
     maximum: String(row?.maxQuantity ?? 1),
@@ -98,6 +107,15 @@ function formRef(key: string) {
 
 function numberOrNull(value: string) {
   return value === '' ? null : Number(value);
+}
+
+/** Null follows the shop's own days; an empty list reminds of nothing. */
+function reminderDaysOf(input: ReturnType<typeof variantInput>): number[] | null {
+  if (input.duration === '' || input.reminder === 'SHOP') return null;
+  if (input.reminder === 'OFF') return [];
+  return [...new Set((latinDigits(input.reminderDays).match(/\d+/gu) ?? []).map(Number))].sort(
+    (a, b) => b - a,
+  );
 }
 
 function timeOrNull(value: string) {
@@ -157,16 +175,18 @@ function StatusActions({
 }
 
 export function VariantEditor({
+  defaultProduct = '',
   row,
   products,
   forms,
   ...editor
 }: EditorBase & {
+  defaultProduct?: string;
   row: VariantRow | null;
   products: ProductRow[];
   forms: FormRow[];
 }) {
-  const initial = variantInput(row);
+  const initial = { ...variantInput(row), productId: row?.productId || defaultProduct };
   const [input, setInput] = useState(initial);
   const editable = row?.status !== 'PUBLISHED' && row?.status !== 'ARCHIVED';
   const dirty = JSON.stringify(initial) !== JSON.stringify(input);
@@ -214,7 +234,7 @@ export function VariantEditor({
   return (
     <>
       {row !== null && <Badge>{t(statusLabels[row.status])}</Badge>}
-      {row?.publishable !== true && <Banner slim>{t('web.digital_publish_blocked')}</Banner>}
+      {row && !row.publishable && <Banner slim>{t('web.digital_publish_blocked')}</Banner>}
       <Editor
         {...editor}
         initial={initial}
@@ -245,6 +265,8 @@ export function VariantEditor({
             productId: input.productId,
             denomination: optional(input.denomination),
             durationDays: numberOrNull(input.duration),
+            periodStart: input.duration === '' ? ('DELIVERY' as const) : input.periodStart,
+            reminderDays: reminderDaysOf(input),
             region: optional(input.region),
             minQuantity: Number(input.minimum),
             maxQuantity: Number(input.maximum),
@@ -354,6 +376,47 @@ export function VariantEditor({
               />
             )}
           </div>
+          <fieldset className="digital-editor-fields">
+            <b>{t('web.dsub_editor_title')}</b>
+            {input.duration === '' ? (
+              <p className="muted small">{t('web.dsub_editor_none')}</p>
+            ) : (
+              <div className="grid c2">
+                <ChoiceInput
+                  label={t('web.dsub_rule')}
+                  value={input.periodStart}
+                  choices={DIGITAL_PERIOD_STARTS.map((value) => ({
+                    value,
+                    label: t(`web.dsub_rule_${value}`),
+                  }))}
+                  change={(periodStart) =>
+                    setInput({ ...input, periodStart: periodStart as DigitalPeriodStart })
+                  }
+                />
+                <ChoiceInput
+                  label={t('web.dsub_editor_reminder')}
+                  value={input.reminder}
+                  choices={[
+                    { value: 'SHOP', label: t('web.dsub_editor_reminder_shop') },
+                    { value: 'OWN', label: t('web.dsub_editor_reminder_own') },
+                    { value: 'OFF', label: t('web.dsub_remind_never') },
+                  ]}
+                  change={(reminder) => setInput({ ...input, reminder })}
+                />
+                {input.reminder === 'OWN' && (
+                  <Text
+                    label={t('web.dsub_editor_days')}
+                    value={input.reminderDays}
+                    required
+                    change={(reminderDays) => setInput({ ...input, reminderDays })}
+                  />
+                )}
+                {input.reminder === 'OWN' && (
+                  <p className="muted small">{t('web.dsub_editor_days_hint')}</p>
+                )}
+              </div>
+            )}
+          </fieldset>
           {text('web.digital_terms', 'terms', { multiline: true, required: true })}
           {input.strategy !== 'INVENTORY' &&
             text('web.digital_instructions', 'instructions', { multiline: true, required: true })}

@@ -23,16 +23,19 @@ import {
   tonPaysV2InvoiceVerdict,
   tonPaysV2MatchesInvoice,
   tonPaysV2ReceiptAvailable,
+  tonPaysV2Unverified,
   TONPAYS_V2_CARD_CHANGE_COOLDOWN_SECONDS,
   TONPAYS_V2_RECEIPT_LIMIT,
   type TonPaysV2InvoiceIdentity,
   type TonPaysV2InvoiceObservation,
+  type TonPaysV2Verification,
 } from '../domain/tonpays-v2.js';
 import { TonPaysV2Client, TonPaysV2Error, type TonPaysV2Invoice } from './tonpays-v2-client.js';
 import { CENTRALPAY_INTEGER_RANDOM_BYTES, centralpayInteger } from '../domain/centralpay.js';
 
 type ClientOptions = ConstructorParameters<typeof TonPaysV2Client>[0];
 
+const ATTEMPT_LIFETIME_MINUTES = 60;
 const RECEIPT_LIMIT_BYTES = 10 * 1024 * 1024;
 const missingOperation = {
   kind: 'REFUSED',
@@ -40,6 +43,12 @@ const missingOperation = {
   configuration: true,
 } as const;
 const writeMismatch = { kind: 'UNKNOWN', code: 'nexa.tonpays_v2_write_mismatch' } as const;
+/** P. 37: a receipt and a card change are refused until the payer has verified. */
+const verificationRequired = {
+  kind: 'REFUSED',
+  code: 'verification_required',
+  configuration: false,
+} as const;
 const writeUnavailable = {
   kind: 'REFUSED',
   code: 'nexa.tonpays_v2_state_changed',
@@ -49,7 +58,7 @@ const writeUnavailable = {
 export class TonPaysV2Adapter implements CardTransferGatewayAdapter {
   readonly provider = 'TONPAYS_V2' as const;
   readonly unit = 'IRR' as const;
-  readonly attemptLifetimeMs = 60 * 60_000;
+  readonly attemptLifetimeMs = ATTEMPT_LIFETIME_MINUTES * 60_000;
   // Local worker budgets, separate from the provider's dynamic rate limits.
   readonly callBudgetPerMinute = 20;
   readonly inquiryBudgetPerMinute = 12;
@@ -91,6 +100,8 @@ export class TonPaysV2Adapter implements CardTransferGatewayAdapter {
         ...(config.mode === 'custom' ? { source: config.source } : {}),
         callbackUrl: request.callbackUrl,
         ...(config.returnUrl === null ? {} : { returnUrl: config.returnUrl }),
+        // The invoice closes when this attempt does, whatever the merchant's panel is set to.
+        expirationMinutes: ATTEMPT_LIFETIME_MINUTES,
       });
       const observed = invoiceObservation(invoice);
       if (
@@ -162,10 +173,9 @@ export class TonPaysV2Adapter implements CardTransferGatewayAdapter {
     }
     const config = attempt.paymentMode;
     try {
-      const invoice = await this.client(apiKey, config).getInvoice(
-        invoiceId,
-        config.mode === 'custom' ? config.source : undefined,
-      );
+      const client = this.client(apiKey, config);
+      const source = config.mode === 'custom' ? config.source : undefined;
+      const invoice = await client.getInvoice(invoiceId, source);
       const observed = invoiceObservation(invoice);
       const expected: TonPaysV2InvoiceIdentity = {
         invoiceId: context.byOrderId === true ? null : invoiceId,
@@ -178,6 +188,13 @@ export class TonPaysV2Adapter implements CardTransferGatewayAdapter {
       const verdict = duplicateFee
         ? 'MISMATCH'
         : tonPaysV2InvoiceVerdict(expected, observed, attempt.signedApproval);
+      const refundUrl =
+        verdict !== 'MISMATCH' &&
+        invoice.web_refund_url === undefined &&
+        observed.status === 'rejected' &&
+        observed.rejectionCode === 'underpaid'
+          ? await refundPage(client, observed.invoiceId, source)
+          : invoice.web_refund_url;
       return {
         kind: 'OBSERVED',
         invoiceId: observed.invoiceId,
@@ -196,6 +213,7 @@ export class TonPaysV2Adapter implements CardTransferGatewayAdapter {
           : {
               tonPaysV2: {
                 ...observed,
+                ...(refundUrl === undefined ? {} : { refundUrl }),
                 merchantFeeAmount:
                   verdict === 'APPROVED'
                     ? (attempt.signedApproval?.merchantFeeAmount ?? null)
@@ -235,6 +253,7 @@ export class TonPaysV2Adapter implements CardTransferGatewayAdapter {
       const client = this.client(apiKey, context.paymentMode);
       const before = await client.getInvoice(invoiceId, source);
       if (!matchesWrite(context, invoiceId, invoiceObservation(before))) return writeMismatch;
+      if (tonPaysV2Unverified(verificationOf(before))) return verificationRequired;
       if (
         before.status !== 'pending' ||
         before.paid_amount !== 0 ||
@@ -290,8 +309,11 @@ export class TonPaysV2Adapter implements CardTransferGatewayAdapter {
       const client = this.client(apiKey, context.paymentMode);
       const before = await client.getInvoice(invoiceId, source);
       if (!matchesWrite(context, invoiceId, invoiceObservation(before))) return writeMismatch;
+      if (tonPaysV2Unverified(verificationOf(before))) {
+        return { ...verificationRequired, receiptRefused: false };
+      }
       if (
-        !tonPaysV2ReceiptAvailable(before.status, []) ||
+        !tonPaysV2ReceiptAvailable(before.status, [], verificationOf(before)) ||
         before.receipts.length >= TONPAYS_V2_RECEIPT_LIMIT
       ) {
         return { ...writeUnavailable, receiptRefused: false };
@@ -309,7 +331,7 @@ export class TonPaysV2Adapter implements CardTransferGatewayAdapter {
       if (
         !matchesWrite(context, invoiceId, observed) ||
         observed.status !== 'processing' ||
-        invoice.receipts.length === 0
+        invoice.receipts.length <= before.receipts.length
       ) {
         return writeMismatch;
       }
@@ -476,12 +498,42 @@ function invoiceObservation(invoice: TonPaysV2Invoice): TonPaysV2InvoiceObservat
     payerFeeAmount: BigInt(invoice.payer_fee_amount),
     merchantFeeAmount: null,
     remainingAmount: BigInt(invoice.remaining_amount),
+    rejectionCode: invoice.rejection?.code ?? null,
+    verification: verificationOf(invoice),
   };
+}
+
+function verificationOf(invoice: TonPaysV2Invoice): TonPaysV2Verification | null {
+  const { verification } = invoice;
+  return verification === null
+    ? null
+    : {
+        status: verification.status,
+        url: verification.url,
+        attemptsLeft: verification.attempts_left,
+      };
+}
+
+/**
+ * The provider's own page for getting back what it did not accept (p. 59). A read, and a courtesy:
+ * failing to find it changes nothing about the invoice.
+ */
+async function refundPage(
+  client: TonPaysV2Client,
+  invoiceId: string,
+  source: 'telegram' | 'web' | undefined,
+): Promise<string | undefined> {
+  try {
+    const refund = await client.getRefund(invoiceId, source);
+    return refund.invoice_id === invoiceId ? (refund.web_refund_url ?? undefined) : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function invoiceCard(invoice: TonPaysV2Invoice): GatewayCardInstructions | null {
   const card = invoice.card;
-  return card == null
+  return card == null || tonPaysV2Unverified(verificationOf(invoice))
     ? null
     : { cardNumber: card.card_number, cardName: card.card_name, bankName: card.bank_name };
 }

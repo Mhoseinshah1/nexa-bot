@@ -105,7 +105,7 @@ export class CustomAddonPolicy {
       const rule = withAddonQuantityCap(rate, Math.min(...caps));
       return rule === null
         ? null
-        : { min: rule.min, max: rule.max, step: rule.step, rate, unitPrice: priceOf(rate) };
+        : { min: rule.min, max: rule.max, rate, unitPrice: priceOf(rate) };
     };
     const panelBytes = policyMaxTrafficBytes(policy);
     const traffic =

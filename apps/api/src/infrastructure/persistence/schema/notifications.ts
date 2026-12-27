@@ -559,6 +559,13 @@ export const opsLogTopics = pgTable(
     /** Who is creating the topic right now, and until when that claim holds. */
     creationClaimToken: uuid('creation_claim_token'),
     creationClaimedUntil: timestamptz('creation_claimed_until'),
+    /**
+     * Set just before Telegram is asked to create the topic, and cleared by an answer. A claim
+     * that lapsed with it set may have made a topic, so it is never simply taken again.
+     */
+    creationAskedAt: timestamptz('creation_asked_at'),
+    /** The administrator who chose this thread; null for one Nexa created. */
+    mappedByAdminId: uuid('mapped_by_admin_id'),
     recreatedCount: integer('recreated_count').notNull().default(0),
     lastDeliveredAt: timestamptz('last_delivered_at'),
     createdAt: timestamptz('created_at').notNull().defaultNow(),
@@ -574,6 +581,11 @@ export const opsLogTopics = pgTable(
       columns: [table.tenantId, table.groupId],
       foreignColumns: [opsLogGroups.tenantId, opsLogGroups.id],
       name: 'ops_log_topics_group_fk',
+    }),
+    foreignKey({
+      columns: [table.tenantId, table.mappedByAdminId],
+      foreignColumns: [admins.tenantId, admins.id],
+      name: 'ops_log_topics_mapped_admin_fk',
     }),
     check('ops_log_topics_state_check', enumCheck('state', OPS_LOG_TOPIC_STATES)),
     check('ops_log_topics_category_check', sql`category ~ '^[A-Z][A-Z0-9_]{0,31}$'`),

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { digitalPeriodStartSchema, digitalReminderDaysSchema } from './digital-subscriptions.js';
 import { CURRENCY_CODES } from './money.js';
 import { digitalVariantStateSchema } from './virtual-services.js';
 
@@ -122,6 +123,8 @@ const productDraft = z
   .object({
     ...titles,
     categoryId: id,
+    /** What the customer reads about the product, above its variants. */
+    descriptionFa: z.string().trim().min(1).max(2000).nullable().default(null),
     sortOrder: position,
     mediaFileIds: z.array(z.string().regex(/^[A-Za-z0-9_-]{1,512}$/u)).max(10),
   })
@@ -168,6 +171,10 @@ const variantShape = z
     ...titles,
     productId: id,
     durationDays: positiveInt.nullable(),
+    /** When a timed product's period begins. Without a duration it means nothing. */
+    periodStart: digitalPeriodStartSchema.default('DELIVERY'),
+    /** Days before the end to remind at: null follows the shop's own, an empty list is never. */
+    reminderDays: digitalReminderDaysSchema.nullable().default(null),
     denomination: title.nullable(),
     region: z.string().trim().min(1).max(64).nullable(),
     minQuantity: positiveInt,
@@ -263,6 +270,7 @@ export const digitalProductSchema = productDraft.extend(catalogRow);
 export const digitalFormSchema = z
   .object({ ...catalogRow, version, fields: digitalFormFieldsSchema })
   .strict();
+export type DigitalVariant = z.infer<typeof digitalVariantSchema>;
 export const digitalVariantSchema = variantShape.extend({
   ...catalogRow,
   status: digitalVariantStateSchema,

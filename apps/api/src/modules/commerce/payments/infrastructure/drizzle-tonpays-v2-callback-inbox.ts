@@ -3,11 +3,15 @@ import { and, asc, eq, gt, isNull, lte, or, sql } from 'drizzle-orm';
 import type { TenantContext } from '@nexa/contracts';
 import type { Database } from '../../../../infrastructure/persistence/database.js';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
-import { tonPaysV2CallbackInbox as inbox } from '../../../../infrastructure/persistence/schema.js';
+import {
+  digitalTonPaysV2CallbackInbox,
+  tonPaysV2CallbackInbox,
+} from '../../../../infrastructure/persistence/schema.js';
 import {
   requireTenantId,
   type TransactionScope,
 } from '../../../../infrastructure/persistence/unit-of-work.js';
+import type { PaymentLane } from './drizzle-payment.repository.js';
 import type {
   TonPaysV2CallbackClaim,
   TonPaysV2CallbackEvidence,
@@ -41,7 +45,7 @@ function digestOf(evidence: TonPaysV2CallbackEvidence): string {
     .digest('hex');
 }
 
-function evidenceOf(row: typeof inbox.$inferSelect): TonPaysV2CallbackEvidence {
+function evidenceOf(row: typeof tonPaysV2CallbackInbox.$inferSelect): TonPaysV2CallbackEvidence {
   return {
     providerAccountId: row.providerAccountId,
     deliveryId: row.deliveryId,
@@ -63,7 +67,14 @@ function evidenceOf(row: typeof inbox.$inferSelect): TonPaysV2CallbackEvidence {
 
 @ScopeBound()
 export class DrizzleTonPaysV2CallbackInbox implements TonPaysV2CallbackInbox {
-  constructor(private readonly db: Database) {}
+  private readonly inbox: typeof tonPaysV2CallbackInbox;
+
+  constructor(
+    private readonly db: Database,
+    lane: PaymentLane = 'ORDINARY',
+  ) {
+    this.inbox = lane === 'DIGITAL' ? digitalTonPaysV2CallbackInbox : tonPaysV2CallbackInbox;
+  }
 
   async record(
     scope: TenantContext,
@@ -71,6 +82,7 @@ export class DrizzleTonPaysV2CallbackInbox implements TonPaysV2CallbackInbox {
     transaction: TransactionScope,
   ): Promise<'STORED' | 'DUPLICATE' | 'CONFLICT'> {
     const tenantId = requireTenantId(scope);
+    const { inbox } = this;
     const exec = transaction.tx;
     const evidenceDigest = digestOf(evidence);
     const [inserted] = await exec
@@ -108,6 +120,7 @@ export class DrizzleTonPaysV2CallbackInbox implements TonPaysV2CallbackInbox {
     transaction: TransactionScope,
   ): Promise<readonly TonPaysV2CallbackClaim[]> {
     const tenantId = requireTenantId(scope);
+    const { inbox } = this;
     const exec = transaction.tx;
     const { at, leaseUntil, limit } = options;
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 || !(leaseUntil > at)) {
@@ -149,8 +162,9 @@ export class DrizzleTonPaysV2CallbackInbox implements TonPaysV2CallbackInbox {
     transaction: TransactionScope,
   ): Promise<boolean> {
     const tenantId = requireTenantId(scope);
+    const { inbox } = this;
     const exec = transaction.tx;
-    let update: Partial<typeof inbox.$inferInsert>;
+    let update: Partial<typeof tonPaysV2CallbackInbox.$inferInsert>;
     switch (disposition.kind) {
       case 'SCHEDULED':
         update = { scheduledAt: disposition.at };
@@ -190,6 +204,7 @@ export class DrizzleTonPaysV2CallbackInbox implements TonPaysV2CallbackInbox {
     transaction?: TransactionScope,
   ): Promise<(TonPaysV2CallbackEvidence & { readonly event: 'invoice.approved' }) | null> {
     const tenantId = requireTenantId(scope);
+    const { inbox } = this;
     const [row] = await (transaction?.tx ?? this.db)
       .select()
       .from(inbox)

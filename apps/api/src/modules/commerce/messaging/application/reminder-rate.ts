@@ -156,6 +156,8 @@ export const REMINDER_KIND_FLAGS: Readonly<
   SERVICE_USAGE_SECOND: 'service_usage_reminders',
   SERVICE_USAGE_FINAL: 'service_usage_reminders',
   WALLET_LOW_BALANCE: 'wallet_low_balance_reminders',
+  DIGITAL_SUBSCRIPTION_ENDING: 'digital_subscription_reminders',
+  DIGITAL_SUBSCRIPTION_ENDED: 'digital_subscription_ended_notice',
   PAYMENT_PENDING_REMINDER: 'payment_pending_reminders',
   ORDER_PENDING_REMINDER: 'payment_pending_reminders',
   RESELLER_MINIMUM_REMINDER: 'reseller_minimum_reminders',

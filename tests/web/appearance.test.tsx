@@ -80,13 +80,6 @@ describe('the appearance page', () => {
       { url: '/appearance/emoji-previews', body: { previews: [] } },
     ]);
     renderPage(<CustomEmojiLibrary mayEdit />);
-    const disclosure = await screen.findByText(t('web.emoji_library_title'), {
-      selector: 'summary',
-    });
-    const details = disclosure.closest('details');
-    expect(details).not.toBeNull();
-    details!.open = true;
-    fireEvent(details!, new Event('toggle'));
     const search = await screen.findByRole('searchbox');
     expect(api.calls.filter(({ method }) => method === 'POST')).toEqual([]);
     fireEvent.click(screen.getByRole('button', { name: t('web.emoji_library_load_images') }));
@@ -97,13 +90,16 @@ describe('the appearance page', () => {
     );
     fireEvent.change(search, { target: { value: '1499' } });
     fireEvent.click(await screen.findByRole('button', { name: /مورد 500/u }));
+    // An existing entry keeps its id: the id is what templates and buttons refer to.
     expect(screen.getByLabelText(t('web.bc_custom_emoji_id'))).toHaveValue('1499');
+    expect(screen.getByLabelText(t('web.bc_custom_emoji_id'))).toHaveAttribute('readonly');
     expect(api.calls.filter(({ method }) => method === 'POST')).toHaveLength(1);
-    expect(screen.getByRole('button', { name: t('web.emoji_library_save') })).toBeEnabled();
-    fireEvent.change(screen.getByLabelText(t('web.bc_custom_emoji_id')), {
-      target: { value: '1500' },
-    });
+    // Nothing changed yet, so nothing to save.
     expect(screen.getByRole('button', { name: t('web.emoji_library_save') })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText(t('web.emoji_library_name')), {
+      target: { value: 'نام تازه' },
+    });
+    expect(screen.getByRole('button', { name: t('web.emoji_library_save') })).toBeEnabled();
   });
 
   it('saves a named custom emoji at the version read from the tenant settings', async () => {
@@ -121,6 +117,8 @@ describe('the appearance page', () => {
     ]);
     renderPage(<AppearancePage denied={false} mayEdit />);
 
+    // The button is drawn once the stored library was read: a save needs its version.
+    fireEvent.click(await screen.findByRole('button', { name: t('web.word_add') }));
     fireEvent.change(await screen.findByLabelText(t('web.emoji_library_name')), {
       target: { value: newEntry.name },
     });

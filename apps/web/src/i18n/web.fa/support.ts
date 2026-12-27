@@ -34,9 +34,6 @@ export const WEB_FA_SUPPORT = {
   'web.channel_enforcement_hint':
     'ربات باید در هر کانال اجباری مدیر باشد. برای کانال خصوصی، شناسهٔ عددی و لینک عضویت را وارد کنید.',
   'web.support_title': 'پشتیبانی',
-  'web.support_about_fold': 'دربارهٔ این فهرست',
-  'web.support_subtitle':
-    'سوالات متداولی که ربات به مشتری نشان می‌دهد، به همان ترتیب، و راه ارتباط با پشتیبانی.',
   'web.support_faq_hint':
     'فقط پرسش‌های فعال به مشتری نشان داده می‌شوند، به ترتیب عدد «ترتیب». بار اول نه پرسش پیش‌فرض ساخته می‌شود؛ از آن پس فهرست مال شماست و خودبه‌خود پر نمی‌شود.',
   'web.support_destination_note':
@@ -71,17 +68,13 @@ export const WEB_FA_SUPPORT = {
   'web.support_faq_empty': 'هنوز پرسشی ثبت نشده است.',
   'web.support_faq_empty_hint': 'با «افزودن پرسش» نخستین پرسش را بسازید.',
   'web.tickets_title': 'تیکت‌های پشتیبانی',
-  'web.tickets_about_fold': 'دربارهٔ این فهرست',
   'web.ticket_attn_waiting_support': 'این تیکت منتظر پاسخ پشتیبانی است',
   'web.ticket_attn_unassigned': 'مسئول پاسخ تعیین نشده است',
   'web.bchats_title': 'گفتگوهای تلگرام بیزینس',
-  'web.bchats_intro':
-    'گفتگوهای خصوصی حساب تلگرام بیزینس که به ربات متصل است: چه کسی اکنون پاسخ می‌دهد و چه چیزی فرستاده شده است.',
   'web.bchats_empty': 'هنوز گفتگویی ثبت نشده است.',
   'web.bchats_filter_empty': 'گفتگویی با این وضعیت نیست.',
   'web.bchats_empty_hint': 'هر پیامی که مشتری به حساب بیزینس بفرستد، اینجا یک گفتگو می‌سازد.',
   'web.bchat_filter_all': 'همه',
-  'web.bchats_about_fold': 'دربارهٔ این فهرست',
   'web.bchat_customer_open': 'مشاهدهٔ مشتری',
   'web.bchat_group_control': 'کنترل',
   'web.bchat_takeover_disabled_human': 'گفتگو همین الان در اختیار یک انسان است.',
@@ -244,8 +237,6 @@ export const WEB_FA_SUPPORT = {
   'web.bchat_reply_text': 'متن پیام',
   'web.bchat_send': 'ارسال',
   'web.bchat_send_done': 'پیام در صف ارسال قرار گرفت.',
-  'web.tickets_intro':
-    'گفتگوهای پشتیبانی مشتریان در ربات. پاسخ شما در همین‌جا ثبت می‌شود و از طریق ربات برای مشتری فرستاده می‌شود.',
   'web.tickets_empty': 'هنوز تیکتی ثبت نشده است.',
   'web.tickets_empty_hint': 'مشتریان از بخش «🎫 پشتیبانی / تیکت‌ها» در ربات تیکت ثبت می‌کنند.',
   'web.tickets_filter_empty': 'تیکتی با این فیلترها پیدا نشد.',
@@ -500,4 +491,6 @@ export const WEB_FA_SUPPORT = {
   'web.bchat_resume_all_skipped': 'سخت و دست‌نخورده:',
   'web.bchat_resume_all_failed': 'ناموفق:',
   'web.bchat_resume_all_more': 'گفتگوهای بیشتری مانده؛ دوباره بزنید.',
+  'web.ticket_customer_search_hint': 'نام کاربری یا شناسهٔ مشتری',
+  'web.ticket_manage_categories': 'مدیریت دسته‌های تیکت',
 } as const;

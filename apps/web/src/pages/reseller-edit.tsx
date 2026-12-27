@@ -219,6 +219,7 @@ function useResellerEditForm({
       // The customer's card reads the same row, and a tier's count moves with it.
       queries.setQueryData(['customer-reseller', response.reseller.customerId], response);
       void queries.invalidateQueries({ queryKey: ['resellers'] });
+      void queries.invalidateQueries({ queryKey: ['reseller-minimums'] });
       void queries.invalidateQueries({ queryKey: ['reseller-tiers'] });
       void queries.invalidateQueries({
         queryKey: ['reseller-credit', response.reseller.customerId],

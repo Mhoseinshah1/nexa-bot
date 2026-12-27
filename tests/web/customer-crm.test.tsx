@@ -9,7 +9,7 @@ import {
 } from '../../apps/web/src/pages/customer-360-crm';
 import type { Tone } from '../../apps/web/src/ui/kit';
 import { customer, renderPage, stubApi } from './harness';
-import { openFilterPanel } from './ui-helpers';
+import { openFilterPanel, queryAction } from './ui-helpers';
 import { openC360Tab } from './c360-helpers';
 import { t } from '../../apps/web/src/i18n/web.fa';
 
@@ -167,7 +167,7 @@ describe('the customer list tag filter', () => {
       />,
     );
     await screen.findByText('5551234567');
-    expect(screen.queryByRole('button', { name: 'مدیریت برچسب‌ها' })).toBeNull();
+    expect(queryAction('مدیریت برچسب‌ها')).toBeNull();
     rerender(
       <UsersPage
         route={{ path: '/users', query: new URLSearchParams() }}
@@ -203,9 +203,9 @@ describe('Customer 360 — notes and tags', () => {
     expect(
       screen.getByText('افزودن یا برداشتن برچسب مجوز users.tags.assign می‌خواهد.'),
     ).toBeTruthy();
-    expect(screen.queryByRole('button', { name: /برداشتن برچسب/ })).toBeNull();
+    expect(queryAction(/برداشتن برچسب/)).toBeNull();
     expect(screen.queryByLabelText('یادداشت تازه')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'مدیریت برچسب‌ها' })).toBeNull();
+    expect(queryAction('مدیریت برچسب‌ها')).toBeNull();
     expect(api.calls.some((call) => call.url.includes('/notes'))).toBe(false);
     // The catalogue is read only to offer an assignment.
     expect(api.calls.some((call) => call.url.endsWith('/customer-tags'))).toBe(false);
@@ -366,12 +366,12 @@ describe('the customer notes pager', () => {
     const bodies = () =>
       Array.from(container.querySelectorAll('.crm-note-body'), (node) => node.textContent);
     await waitFor(() => expect(bodies()).toEqual(notes(25, 16).map((one) => one.body)));
-    expect(screen.queryByRole('button', { name: 'یادداشت‌های قدیمی‌تر' })).toBeNull();
-    expect(screen.getByRole('button', { name: t('web.page_newer') })).toBeDisabled();
+    expect(queryAction('یادداشت‌های قدیمی‌تر')).toBeNull();
+    expect(screen.getByRole('button', { name: t('web.page_previous') })).toBeDisabled();
 
-    fireEvent.click(screen.getByRole('button', { name: t('web.page_older') }));
+    fireEvent.click(screen.getByRole('button', { name: t('web.page_next') }));
     await waitFor(() => expect(bodies()).toEqual(notes(15, 6).map((one) => one.body)));
-    expect(screen.getByRole('button', { name: t('web.page_older') })).toBeDisabled();
+    expect(screen.getByRole('button', { name: t('web.page_next') })).toBeDisabled();
     const reads = api.calls.filter((call) => call.method === 'GET' && call.url.includes('/notes'));
     expect(reads.map((call) => call.url)).toEqual([
       expect.stringContaining(`/users/${ID}/notes?limit=10`),
@@ -379,7 +379,7 @@ describe('the customer notes pager', () => {
     ]);
     expect(reads.some((call) => /offset|page=/.test(call.url))).toBe(false);
 
-    fireEvent.click(screen.getByRole('button', { name: t('web.page_newer') }));
+    fireEvent.click(screen.getByRole('button', { name: t('web.page_previous') }));
     await waitFor(() => expect(bodies()).toEqual(notes(25, 16).map((one) => one.body)));
   });
 });

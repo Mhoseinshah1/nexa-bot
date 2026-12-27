@@ -69,6 +69,7 @@ import { ActionPanel } from '../ui/action-panel';
 import { useScrollHold } from '../ui/scroll-hold';
 // Phase A2: «ارسال پیام» — the compose modal and the history, in their own file.
 import { DirectMessageComposeModal, DirectMessagesCard } from './customer-direct-messages';
+import { CustomerPurchasesTab } from './customer-purchases';
 import { CustomerCrmSection } from './customer-360-crm';
 import { LEDGER_REASON_LABELS } from './mirza-labels';
 // Roadmap B5: the workspace — attention, the newest rows, support, shortcuts.
@@ -129,6 +130,7 @@ import { ApiErrorReport, ErrorRef } from '../ui/technical-details';
 export type CustomerTab =
   | 'overview'
   | 'services'
+  | 'purchases'
   | 'support'
   | 'financial'
   | 'controls'
@@ -143,6 +145,7 @@ export function customerTabs(messages: boolean): { id: CustomerTab; label: strin
     // The five the owner named first, then the rest.
     { id: 'overview', label: 'web.c360_tab_overview' },
     { id: 'services', label: 'web.c360_tab_services' },
+    { id: 'purchases', label: 'web.c360_tab_purchases' },
     { id: 'financial', label: 'web.c360_tab_financial' },
     { id: 'controls', label: 'web.c360_tab_controls' },
     { id: 'timeline', label: 'web.c360_tab_timeline' },
@@ -207,6 +210,7 @@ export function UserDetailPage({
   mayViewPayments = false,
   mayViewTickets = false,
   mayViewBusinessChats = false,
+  mayManageSubscriptions = false,
   initialTab = null,
   denied,
 }: {
@@ -291,6 +295,8 @@ export function UserDetailPage({
   mayViewTickets?: boolean;
   /** `business_chats.view` — the handoff inbox shortcut. */
   mayViewBusinessChats?: boolean;
+  /** `digital.fulfillment.manage`: activate or correct a digital subscription. */
+  mayManageSubscriptions?: boolean;
   /** `legacy.services.view` — the «migrated from Mirza» mark on the services card. */
   denied: boolean;
 }) {
@@ -816,6 +822,12 @@ export function UserDetailPage({
                   <CustomerServicesCard customerId={id} mayView={mayViewServices} />
                   <CustomerOrdersCard customerId={id} mayView={mayViewOrders} />
                 </div>
+              )}
+              {tab === 'purchases' && (
+                <CustomerPurchasesTab
+                  customerId={id}
+                  mayManageSubscriptions={mayManageSubscriptions}
+                />
               )}
               {tab === 'support' && (
                 <CustomerTicketsCard customerId={id} mayView={mayViewTickets} />
@@ -2035,7 +2047,6 @@ function TrialCard({ customerId, mayEdit }: { customerId: string; mayEdit: boole
                 [t('web.trial_remaining'), String(row.remaining)],
               ]}
             />
-            <p className="muted small">{t('web.trial_zero_hint')}</p>
             {mayEdit ? (
               <>
                 <FormDialog
@@ -2066,7 +2077,6 @@ function TrialCard({ customerId, mayEdit }: { customerId: string; mayEdit: boole
                     </Field>
                     {reasonField}
                   </div>
-                  <p className="muted small">{t('web.trial_zero_hint')}</p>
                   {write.error !== null && (
                     <Banner tone="danger">
                       {messageFor(write.error)}

@@ -70,6 +70,7 @@ export const TEMPLATE_CATEGORY_PREFIXES: Readonly<Record<TemplateCategory, reado
     'bot.menu.',
     'bot.command.',
     'bot.wheel.',
+    'bot.shop.',
     'bot.help',
     'bot.ping.',
     'bot.appearance.',
@@ -116,6 +117,7 @@ export const TEMPLATE_CATEGORY_PREFIXES: Readonly<Record<TemplateCategory, reado
     'bot.service.expired',
     'bot.service.usage_',
     'bot.wallet.low_balance',
+    'bot.digital.',
     'bot.payment.pending_reminder',
     'bot.order.pending_reminder',
     // W10: the owner's purchase-recovery messages.

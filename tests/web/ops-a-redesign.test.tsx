@@ -330,7 +330,7 @@ describe('the bots page, redesigned', () => {
     renderPage(page(false));
     expect(await screen.findByText(t('web.bot_read_only'))).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: t('web.bot_stop') })).toBeNull();
-    expect(screen.queryByRole('button', { name: t('web.bot_check') })).toBeNull();
+    expect(screen.queryByRole('button', { name: t('web.bot_check_connection') })).toBeNull();
   });
 });
 
@@ -471,8 +471,8 @@ describe('the FX section', () => {
     // A rate is a quantity: the body's digit shapes, not a technical Latin run.
     expect(within(strip).getByText('104,250')).toHaveClass('num');
     expect(within(strip).getByText('104,250')).not.toHaveClass('ltr');
-    expect(within(strip).getByText(t('web.fx_age'))).toBeInTheDocument();
-    expect(within(strip).getByText(t('web.fx_last_refresh'))).toBeInTheDocument();
+    const received = within(strip).getByText(t('web.fx_last_received'), { exact: false });
+    expect(received.textContent).toMatch(/\d/u);
   });
 
   it('keeps the raw identifiers behind the technical disclosure', async () => {
@@ -497,7 +497,8 @@ describe('the FX section', () => {
     expect(within(strip).getByText(t('web.fx_state_unavailable')).closest('.badge')).toHaveClass(
       'danger',
     );
-    expect(within(strip).getByText(t('web.fx_no_quote'))).toBeInTheDocument();
+    // No figure is drawn in its place.
+    expect(strip.querySelector('strong')?.textContent).toBe('—');
   });
 
   it('offers the refresh only with edit, and tells the outcome it got', async () => {
@@ -510,11 +511,11 @@ describe('the FX section', () => {
     ]);
     const view = renderPage(<PaymentGatewaysPage denied={false} mayEdit={false} />);
     await screen.findByTestId('fx-strip');
-    expect(screen.queryByRole('button', { name: t('web.fx_refresh') })).toBeNull();
+    expect(screen.queryByRole('button', { name: t('web.fx_check_now') })).toBeNull();
     view.unmount();
 
     renderPage(<PaymentGatewaysPage denied={false} mayEdit />);
-    fireEvent.click(await screen.findByRole('button', { name: t('web.fx_refresh') }));
+    fireEvent.click(await screen.findByRole('button', { name: t('web.fx_check_now') }));
     expect(await screen.findByText(t('web.fx_refresh_failed'))).toBeInTheDocument();
     expect(api.calls.filter((call) => call.url.endsWith('/fx/refresh'))).toHaveLength(1);
   });

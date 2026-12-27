@@ -3109,6 +3109,118 @@
       "when": 1797947173672,
       "tag": "0443_growth",
       "breakpoints": true
+    },
+    {
+      "idx": 444,
+      "version": "7",
+      "when": 1798017901332,
+      "tag": "0444_catalog_deletion",
+      "breakpoints": true
+    },
+    {
+      "idx": 445,
+      "version": "7",
+      "when": 1798019451849,
+      "tag": "0445_tonpays_v2_verification",
+      "breakpoints": true
+    },
+    {
+      "idx": 446,
+      "version": "7",
+      "when": 1798020787312,
+      "tag": "0446_legacy_name_held_elsewhere",
+      "breakpoints": true
+    },
+    {
+      "idx": 447,
+      "version": "7",
+      "when": 1798021806442,
+      "tag": "0447_lucky_wheel_forfeit",
+      "breakpoints": true
+    },
+    {
+      "idx": 448,
+      "version": "7",
+      "when": 1798089196944,
+      "tag": "0448_digital_gateway_accounts",
+      "breakpoints": true
+    },
+    {
+      "idx": 449,
+      "version": "7",
+      "when": 1798089767836,
+      "tag": "0449_digital_delivery",
+      "breakpoints": true
+    },
+    {
+      "idx": 450,
+      "version": "7",
+      "when": 1798091356171,
+      "tag": "0450_digital_tonpays_v2_callbacks",
+      "breakpoints": true
+    },
+    {
+      "idx": 451,
+      "version": "7",
+      "when": 1798092771454,
+      "tag": "0451_miniapp_web_sessions",
+      "breakpoints": true
+    },
+    {
+      "idx": 452,
+      "version": "7",
+      "when": 1798095269923,
+      "tag": "0452_digital_product_description",
+      "breakpoints": true
+    },
+    {
+      "idx": 453,
+      "version": "7",
+      "when": 1798096094683,
+      "tag": "0453_panel_deletion",
+      "breakpoints": true
+    },
+    {
+      "idx": 454,
+      "version": "7",
+      "when": 1798121362968,
+      "tag": "0454_review_corrections",
+      "breakpoints": true
+    },
+    {
+      "idx": 455,
+      "version": "7",
+      "when": 1798189362569,
+      "tag": "0455_digital_ops_topics",
+      "breakpoints": true
+    },
+    {
+      "idx": 456,
+      "version": "7",
+      "when": 1798191323495,
+      "tag": "0456_digital_subscriptions",
+      "breakpoints": true
+    },
+    {
+      "idx": 457,
+      "version": "7",
+      "when": 1798193092425,
+      "tag": "0457_operating_expenses",
+      "breakpoints": true
+    },
+    {
+      "idx": 458,
+      "version": "7",
+      "when": 1798194233478,
+      "tag": "0458_welcome_image",
+      "breakpoints": true
+    },
+    {
+      "idx": 459,
+      "version": "7",
+      "when": 1798348769436,
+      "tag": "0459_digital_stock_renewal_retry",
+      "breakpoints": true
     }
   ]
 }

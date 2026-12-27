@@ -1,3 +1,4 @@
+import { Workspace } from './workspace';
 import { SavedViewsScope, type SavedViewsScopeValue } from './ui/saved-views-menu';
 import { useEffect, useLayoutEffect, useMemo, useState, type FormEvent, useRef } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -88,6 +89,7 @@ import { ExtraPackagesPage } from './pages/extra-packages';
 import { ServiceLocationsPage } from './pages/service-locations';
 import { OrderDetailPage, OrdersPage } from './pages/orders';
 import { ServiceDetailPage, ServicesPage } from './pages/services';
+import { CustomerPurchasesOverview } from './pages/customer-purchases';
 import { UsersPage, UserDetailPage, customersFirstScreen } from './pages/users';
 import { TrialsPage } from './pages/trials';
 import { DiscountsPage } from './pages/discounts';
@@ -96,6 +98,9 @@ import { CustomServicePage } from './pages/custom-service';
 import { ReferralsPage } from './pages/referrals';
 import { LuckyWheelPage } from './pages/lucky-wheel';
 import { DigitalAdminOrderDetailPage, DigitalAdminOrdersPage } from './pages/digital-admin-orders';
+import { WelcomeMessagePage } from './pages/welcome-message';
+import { DigitalSubscriptionsPage } from './pages/digital-subscriptions';
+import { DigitalDeliveriesPage, DigitalRefundRequestsPage } from './pages/digital-deliveries';
 import { DigitalInventoryPage } from './pages/digital-inventory';
 import { DigitalOverviewPage, DigitalSectionCards } from './pages/digital-overview';
 import { GiftCardsPage } from './pages/gift-cards';
@@ -247,6 +252,8 @@ export const ROUTE_PATTERNS: readonly string[] = [
   '/virtual-services/payment-settings',
   '/virtual-services/payments',
   '/virtual-services/payment-receipts',
+  '/virtual-services/deliveries',
+  '/virtual-services/refund-requests',
   // Item 8: each payment method's own view (`payment-method-routes.ts` names the slugs).
   '/payment-gateways/:provider',
   '/bots',
@@ -261,6 +268,8 @@ export const ROUTE_PATTERNS: readonly string[] = [
   '/virtual-services/overview',
   '/virtual-services/orders',
   '/virtual-services/orders/:id',
+  '/virtual-services/subscriptions',
+  '/welcome-message',
   '/virtual-services/inventory',
   '/resellers',
   '/reseller-tiers',
@@ -358,6 +367,14 @@ export function resolve(
   }
 
   if (route.path === '/users') {
+    const mayViewPurchases = superAdmin && may('users.view');
+    if (mayViewPurchases && route.query.get('view') === 'purchases') {
+      return {
+        element: <CustomerPurchasesOverview route={route} />,
+        crumbs: [{ label: t('web.users_title') }],
+        title: t('web.users_title'),
+      };
+    }
     return {
       element: (
         <UsersPage
@@ -368,6 +385,7 @@ export function resolve(
           // Collapsing them would hide a capability the server permits.
           maySearch={may('users.search')}
           mayManageTags={may('users.tags.manage')}
+          mayViewPurchases={mayViewPurchases}
           denied={!may('users.view')}
         />
       ),
@@ -422,6 +440,7 @@ export function resolve(
           mayViewPayments={may('payments.view')}
           mayViewTickets={may('tickets.view')}
           mayViewBusinessChats={may('business_chats.view')}
+          mayManageSubscriptions={may('digital.fulfillment.manage')}
           denied={!may('users.view')}
         />
       ),
@@ -461,6 +480,7 @@ export function resolve(
           title={title}
           mayEdit={may('digital.catalog.edit')}
           denied={!may('digital.catalog.view')}
+          mayViewInventory={may('digital.inventory.view')}
         />
       ),
       crumbs: [{ label: title }],
@@ -922,7 +942,14 @@ export function resolve(
   if (route.path === '/virtual-services/payments') {
     const title = t('web.digital_payments');
     return {
-      element: <DigitalPaymentRecordsPage denied={!may('digital.payments.view')} />,
+      element: (
+        <DigitalPaymentRecordsPage
+          denied={!may('digital.payments.view')}
+          mayViewReceipts={may('digital.receipts.view')}
+          mayViewOrders={may('digital.orders.view')}
+          mayReview={may('receipts.review')}
+        />
+      ),
       crumbs: [{ label: title }],
       title,
     };
@@ -930,7 +957,12 @@ export function resolve(
   if (route.path === '/virtual-services/payment-receipts') {
     const title = t('web.digital_receipts');
     return {
-      element: <DigitalReceiptRecordsPage denied={!may('digital.receipts.view')} />,
+      element: (
+        <DigitalReceiptRecordsPage
+          denied={!may('digital.receipts.view')}
+          mayViewPayments={may('digital.payments.view')}
+        />
+      ),
       crumbs: [{ label: title }],
       title,
     };
@@ -994,6 +1026,7 @@ export function resolve(
       element: (
         <DiscountsPage
           denied={!may('catalog.view')}
+          mayFindCustomers={may('users.view')}
           /*
            * Two write keys, passed separately because the server charges them
            * separately: a discount on `catalog.discounts.edit`, a cashback rule on
@@ -1097,6 +1130,7 @@ export function resolve(
         <ReferralsPage
           route={route}
           denied={!may('referrals.view')}
+          mayFindCustomers={may('users.view')}
           // The banner is tenant configuration: read under `settings.view`, written under
           // `settings.edit`, both charged by `TenantMediaService` on their own.
           mayViewBanner={may('settings.view')}
@@ -1110,6 +1144,27 @@ export function resolve(
     };
   }
 
+  if (route.path === '/virtual-services/deliveries') {
+    const title = t('web.digital_deliveries');
+    return {
+      element: (
+        <DigitalDeliveriesPage
+          denied={!may('digital.fulfillment.manage') && !may('digital.reconcile')}
+          mayReconcile={may('digital.reconcile')}
+        />
+      ),
+      crumbs: [{ label: title }],
+      title,
+    };
+  }
+  if (route.path === '/virtual-services/refund-requests') {
+    const title = t('web.digital_refund_requests');
+    return {
+      element: <DigitalRefundRequestsPage denied={!may('digital.refunds.manage')} />,
+      crumbs: [{ label: title }],
+      title,
+    };
+  }
   if (route.path === '/virtual-services/overview') {
     const title = t('web.digital_overview');
     return {
@@ -1146,9 +1201,29 @@ export function resolve(
         <DigitalAdminOrderDetailPage
           denied={!may('digital.orders.view')}
           id={digitalAdminOrder['id'] ?? ''}
+          mayRefund={may('digital.refunds.manage')}
+          mayReconcile={may('digital.reconcile')}
+          mayViewCosts={superAdmin && may('reports.view')}
+          mayEditCosts={superAdmin && may('settings.edit')}
         />
       ),
       crumbs: [nav('digital-orders'), { label: title }],
+      title,
+    };
+  }
+
+  if (route.path === '/virtual-services/subscriptions') {
+    const title = t('web.dsub_title');
+    return {
+      element: (
+        <DigitalSubscriptionsPage
+          route={route}
+          denied={!may('digital.orders.view')}
+          mayManage={may('digital.fulfillment.manage')}
+          mayViewCatalog={may('digital.catalog.view')}
+        />
+      ),
+      crumbs: [{ label: title }],
       title,
     };
   }
@@ -1494,6 +1569,20 @@ export function resolve(
     };
   }
 
+  if (route.path === '/welcome-message') {
+    return {
+      element: (
+        <WelcomeMessagePage
+          denied={!may('settings.view')}
+          mayEdit={may('settings.edit')}
+          mayViewTemplates={may('templates.view')}
+          mayEditTemplates={may('templates.edit')}
+        />
+      ),
+      crumbs: [{ label: t('web.nav_welcome') }],
+      title: t('web.nav_welcome'),
+    };
+  }
   if (route.path === '/bot-buttons') {
     return {
       element: (
@@ -2142,7 +2231,7 @@ function SignedIn({
   permissions: sessionPermissions,
   impersonation = null,
 }: {
-  admin: { username: string; displayName: string; roleKeys: string[] };
+  admin: { id: string; username: string; displayName: string; roleKeys: string[] };
   permissions: string[];
   /** Phase 6B enter: the installation owner, entered into this hosted bot. */
   impersonation?: { ownerUsername: string } | null;
@@ -2276,90 +2365,105 @@ function SignedIn({
   const visible = NAV.filter((entry) => navPermitted(entry, permissions, admin.roleKeys));
 
   return (
-    <div className={`app ${collapsed ? 'collapsed' : ''}`}>
-      <a className="skip" href="#main">
-        {t('web.skip_to_content')}
-      </a>
+    <Workspace path={route.path} entries={visible} scope={`${window.location.host}:${admin.id}`}>
+      <div className={`app ${collapsed ? 'collapsed' : ''}`}>
+        <a
+          className="skip"
+          href="#main"
+          onClick={(e) => {
+            e.preventDefault();
+            const m = document.getElementById('main');
+            if (m) {
+              m.tabIndex = -1;
+              m.focus();
+            }
+          }}
+        >
+          {t('web.skip_to_content')}
+        </a>
 
-      <Sidebar
-        entries={visible}
-        currentPath={route.path}
-        collapsed={collapsed}
-        onToggle={() => choose(!collapsed)}
-        counters={counters}
-        theme={choice}
-        onTheme={setChoice}
-        drawer={narrow && !collapsed}
-        onDismiss={() => setCollapsed(true)}
-        onIntent={(path) => {
-          if (path !== route.path) prefetchNav(client, NAV_PREFETCH, path, permissions);
-        }}
-      />
-      {/* The scrim behind the sidebar drawer on a narrow screen; CSS shows it only there. */}
-      <div className="sidebar-scrim" aria-hidden="true" onClick={() => setCollapsed(true)} />
-
-      <div className="main">
-        <Topbar
+        <Sidebar
+          entries={visible}
+          currentPath={route.path}
           collapsed={collapsed}
-          // At a desk ≡ folds the sidebar to its rail (a remembered preference); below the
-          // breakpoint it opens the drawer, and the drawer's own scrim and links close it.
-          onMenu={() => (narrow ? setCollapsed(!collapsed) : choose(!collapsed))}
-          onSearch={() => setSearching(true)}
-          admin={admin}
-          onSignOut={() => leave.mutate()}
+          onToggle={() => choose(!collapsed)}
+          counters={counters}
           theme={choice}
           onTheme={setChoice}
-          bell={<NotificationBell />}
+          drawer={narrow && !collapsed}
+          onDismiss={() => setCollapsed(true)}
+          onIntent={(path) => {
+            if (path !== route.path) prefetchNav(client, NAV_PREFETCH, path, permissions);
+          }}
+        />
+        {/* The scrim behind the sidebar drawer on a narrow screen; CSS shows it only there. */}
+        <div className="sidebar-scrim" aria-hidden="true" onClick={() => setCollapsed(true)} />
+
+        <div className="main">
+          <Topbar
+            collapsed={collapsed}
+            // At a desk ≡ folds the sidebar to its rail (a remembered preference); below the
+            // breakpoint it opens the drawer, and the drawer's own scrim and links close it.
+            onMenu={() => (narrow ? setCollapsed(!collapsed) : choose(!collapsed))}
+            onSearch={() => setSearching(true)}
+            admin={admin}
+            onSignOut={() => leave.mutate()}
+            theme={choice}
+            onTheme={setChoice}
+            bell={<NotificationBell />}
+          />
+
+          <main className="content" id="main">
+            <div className="content-inner">
+              {/* Phase 6B enter (an entered session): always said, on every page, with the way out beside it.
+                The exit button is the ordinary sign-out: it ends this entered session only. */}
+              {impersonation !== null && (
+                <Banner
+                  tone="warn"
+                  role="status"
+                  title={t('web.impersonation_banner')}
+                  action={
+                    <button
+                      type="button"
+                      className="btn sm"
+                      disabled={leave.isPending}
+                      onClick={() => leave.mutate()}
+                    >
+                      {t('web.impersonation_exit')}
+                    </button>
+                  }
+                >
+                  <p className="small">
+                    {t('web.impersonation_owner')} <Ltr>{impersonation.ownerUsername}</Ltr>
+                  </p>
+                  <p className="small">{t('web.impersonation_note')}</p>
+                </Banner>
+              )}
+              {/* Phase E3: every administrator sees an ACTIVE incident that asked to be seen. */}
+              <IncidentBanner mayView={permissions.includes('incidents.view')} />
+              {/* NEXA-FIX-RESTORE-SECRETS: secrets a restore cleared and nobody re-entered yet. */}
+              <SecretReentryStrip mayView={permissions.includes('backup.view')} />
+              {/* X1: the page header's breadcrumb, derived from the navigation, for every page. */}
+              <PageTrailContext.Provider value={trail}>
+                {resolved.element}
+              </PageTrailContext.Provider>
+            </div>
+          </main>
+        </div>
+
+        {/* The phone's bottom navigation; CSS shows it only at phone widths. */}
+        <BottomNav
+          entries={visible}
+          currentPath={route.path}
+          counters={counters}
+          collapsed={collapsed}
+          onOpenMenu={() => setCollapsed(false)}
         />
 
-        <main className="content" id="main">
-          <div className="content-inner">
-            {/* Phase 6B enter (an entered session): always said, on every page, with the way out beside it.
-                The exit button is the ordinary sign-out: it ends this entered session only. */}
-            {impersonation !== null && (
-              <Banner
-                tone="warn"
-                role="status"
-                title={t('web.impersonation_banner')}
-                action={
-                  <button
-                    type="button"
-                    className="btn sm"
-                    disabled={leave.isPending}
-                    onClick={() => leave.mutate()}
-                  >
-                    {t('web.impersonation_exit')}
-                  </button>
-                }
-              >
-                <p className="small">
-                  {t('web.impersonation_owner')} <Ltr>{impersonation.ownerUsername}</Ltr>
-                </p>
-                <p className="small">{t('web.impersonation_note')}</p>
-              </Banner>
-            )}
-            {/* Phase E3: every administrator sees an ACTIVE incident that asked to be seen. */}
-            <IncidentBanner mayView={permissions.includes('incidents.view')} />
-            {/* NEXA-FIX-RESTORE-SECRETS: secrets a restore cleared and nobody re-entered yet. */}
-            <SecretReentryStrip mayView={permissions.includes('backup.view')} />
-            {/* X1: the page header's breadcrumb, derived from the navigation, for every page. */}
-            <PageTrailContext.Provider value={trail}>{resolved.element}</PageTrailContext.Provider>
-          </div>
-        </main>
+        {searching && <CommandSearch entries={visible} onClose={() => setSearching(false)} />}
+        <LeaveGuardHost />
       </div>
-
-      {/* The phone's bottom navigation; CSS shows it only at phone widths. */}
-      <BottomNav
-        entries={visible}
-        currentPath={route.path}
-        counters={counters}
-        collapsed={collapsed}
-        onOpenMenu={() => setCollapsed(false)}
-      />
-
-      {searching && <CommandSearch entries={visible} onClose={() => setSearching(false)} />}
-      <LeaveGuardHost />
-    </div>
+    </Workspace>
   );
 }
 

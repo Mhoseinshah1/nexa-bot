@@ -650,6 +650,13 @@ describe('the production Caddy routing', () => {
         constants.set(m[1]!, m[2]!);
       }
     }
+    const lane = /export const DIGITAL_LANE_SEGMENT\s*=\s*'([a-z]+)'/.exec(
+      readFileSync(
+        join(apiSrc, 'modules/commerce/payments/application/digital-payment-lane.ts'),
+        'utf8',
+      ),
+    );
+    constants.set('DIGITAL_LANE_SEGMENT', lane?.[1] ?? '');
     const healthRoutes = Object.fromEntries(
       [
         ...readFileSync(join(contractsSrc, 'http.ts'), 'utf8')
@@ -690,6 +697,8 @@ describe('the production Caddy routing', () => {
     expect(paths).toContain('/payments/return/:provider/:tenantId');
     expect(paths).toContain('/payments/webhook/:provider/:tenantId');
     expect(paths).toContain('/payments/webhook/tonpays_v2/:tenantId/:providerAccountId');
+    expect(paths).toContain('/payments/webhook/digital/:provider/:tenantId');
+    expect(paths).toContain('/payments/return/digital/:provider/:tenantId');
     expect(paths).toContain('/telegram/webhook/:botInstanceId');
     expect(paths).toContain('/health/ready');
 

@@ -1,5 +1,5 @@
-import { and, asc, desc, eq, ilike, inArray, or, sql, type SQL } from 'drizzle-orm';
-import { RESELLER_GRANT_DIMENSION, money } from '@nexa/contracts';
+import { and, asc, desc, eq, ilike, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
+import { RESELLER_GRANT_DIMENSION, money, type ResellerKind } from '@nexa/contracts';
 import type {
   Calendar,
   CurrencyCode,
@@ -133,6 +133,14 @@ function displayName(row: {
   const name = [row.firstName, row.lastName].filter((p) => p !== null && p !== '').join(' ');
   if (name !== '') return name;
   return row.username !== null && row.username !== '' ? row.username : null;
+}
+
+/** The reseller's request for a bot of their own was approved and that bot exists. */
+export function resellerOwnsBot(tenantId: SQL, customerId: SQL): SQL {
+  return sql`EXISTS (SELECT 1 FROM reseller_bot_requests own_bot
+    JOIN hosted_bots h ON h.tenant_id = own_bot.tenant_id
+      AND h.hosted_tenant_id = own_bot.hosted_tenant_id AND h.deleted_at IS NULL
+    WHERE own_bot.tenant_id = ${tenantId} AND own_bot.customer_id = ${customerId})`;
 }
 
 /** Tiers, grants, resellers and purchase terms, in PostgreSQL. Every query carries the tenant. */
@@ -610,6 +618,7 @@ export class DrizzleResellerRepository implements ResellerRepository {
     const conditions: (SQL | undefined)[] = [
       eq(products.tenantId, tenantId),
       sql`NOT ${archivedClause()}`,
+      isNull(products.deletedAt),
       filter.categoryId === undefined ? undefined : eq(products.categoryId, filter.categoryId),
     ];
     if (cursor !== null) {
@@ -788,6 +797,7 @@ export class DrizzleResellerRepository implements ResellerRepository {
         firstName: customers.firstName,
         lastName: customers.lastName,
         username: customers.username,
+        ownBot: sql<boolean>`${resellerOwnsBot(sql`${resellers.tenantId}`, sql`${resellers.customerId}`)}`,
       })
       .from(resellers)
       .innerJoin(
@@ -808,11 +818,13 @@ export class DrizzleResellerRepository implements ResellerRepository {
     firstName: string | null;
     lastName: string | null;
     username: string | null;
+    ownBot: boolean;
   }): ResellerListing {
     return {
       ...toReseller(row.reseller),
       telegramUserId: String(row.telegramUserId),
       displayName: displayName(row),
+      kind: row.ownBot ? 'OWN_BOT' : 'DIRECT',
       tier: toTier(row.tier),
     };
   }
@@ -831,6 +843,7 @@ export class DrizzleResellerRepository implements ResellerRepository {
         firstName: customers.firstName,
         lastName: customers.lastName,
         username: customers.username,
+        ownBot: sql<boolean>`${resellerOwnsBot(sql`${resellers.tenantId}`, sql`${resellers.customerId}`)}`,
       })
       .from(resellers)
       .innerJoin(
@@ -851,6 +864,7 @@ export class DrizzleResellerRepository implements ResellerRepository {
       readonly status?: ResellerStatus;
       readonly tierId?: string;
       readonly source?: RecordSource;
+      readonly kind?: ResellerKind;
       readonly search?: string;
     },
     limit: number,
@@ -860,6 +874,10 @@ export class DrizzleResellerRepository implements ResellerRepository {
     const conditions: (SQL | undefined)[] = [eq(resellers.tenantId, tenantId)];
     if (filter.status !== undefined) conditions.push(eq(resellers.status, filter.status));
     if (filter.tierId !== undefined) conditions.push(eq(resellers.tierId, filter.tierId));
+    if (filter.kind !== undefined) {
+      const own = resellerOwnsBot(sql`${resellers.tenantId}`, sql`${resellers.customerId}`);
+      conditions.push(filter.kind === 'OWN_BOT' ? own : sql`NOT ${own}`);
+    }
     if (filter.source !== undefined) conditions.push(eq(resellers.source, filter.source));
     if (filter.search !== undefined) {
       const term = filter.search.trim();
@@ -1108,6 +1126,7 @@ export class DrizzleResellerRepository implements ResellerRepository {
         firstName: customers.firstName,
         lastName: customers.lastName,
         username: customers.username,
+        ownBot: sql<boolean>`${resellerOwnsBot(sql`${resellers.tenantId}`, sql`${resellers.customerId}`)}`,
       })
       .from(resellers)
       .innerJoin(
@@ -1145,6 +1164,7 @@ export class DrizzleResellerRepository implements ResellerRepository {
         firstName: customers.firstName,
         lastName: customers.lastName,
         username: customers.username,
+        ownBot: sql<boolean>`${resellerOwnsBot(sql`${resellers.tenantId}`, sql`${resellers.customerId}`)}`,
       })
       .from(resellers)
       .innerJoin(

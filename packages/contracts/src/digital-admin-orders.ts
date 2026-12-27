@@ -2,19 +2,19 @@ import { z } from 'zod';
 import { orderStateSchema } from './commerce.js';
 import { publicCodeSchema } from './public-code.js';
 import { telegramUserIdSchema } from './customer.js';
-import { salesChannelSchema } from './virtual-services.js';
+import { DIGITAL_FULFILLMENT_STATES, salesChannelSchema } from './virtual-services.js';
 
 export const DIGITAL_ADMIN_ORDER_ROUTES = {
   list: '/virtual-services/orders',
   detail: '/virtual-services/orders/:id',
 } as const;
 
-export const digitalAdminOrderFulfillmentSchema = z.enum(['DELIVERED', 'REFUND_REQUESTED']);
+export const digitalAdminOrderFulfillmentSchema = z.enum(DIGITAL_FULFILLMENT_STATES);
 const utcDay = z.iso.date().refine((value) => !value.startsWith('0000-'));
 const filters = z.strictObject({
   code: z.string().trim().toUpperCase().pipe(publicCodeSchema).optional(),
   state: orderStateSchema.optional(),
-  fulfillment: z.enum(['DELIVERED', 'REFUND_REQUESTED', 'UNRECORDED']).optional(),
+  fulfillment: z.enum([...DIGITAL_FULFILLMENT_STATES, 'UNRECORDED']).optional(),
   product: z.string().trim().min(1).max(120).optional(),
   customerTelegramId: telegramUserIdSchema.optional(),
   from: utcDay.optional(),
@@ -50,6 +50,11 @@ export const digitalAdminOrderPageSchema = z.strictObject({
   businessDomain: z.literal('DIGITAL'),
   items: z.array(digitalAdminOrderRowSchema),
   nextCursor: z.string().nullable(),
+  /** What the other filters match, by delivery state: never a count of the page. */
+  totals: z.record(
+    z.enum([...DIGITAL_FULFILLMENT_STATES, 'UNRECORDED']),
+    z.number().int().nonnegative(),
+  ),
 });
 
 export const digitalAdminOrderDetailSchema = z.strictObject({

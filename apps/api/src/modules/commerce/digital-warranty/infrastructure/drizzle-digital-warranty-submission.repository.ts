@@ -13,7 +13,7 @@ import {
   requireTenantId,
   type TransactionScope,
 } from '../../../../infrastructure/persistence/unit-of-work.js';
-import { supportsDigitalCheckoutPlan } from '../../digital-fulfillment/domain/checkout-plan.js';
+import { digitalCheckoutPlan } from '../../digital-fulfillment/domain/checkout-plan.js';
 import type { DigitalWarrantySubmissionRepository } from '../application/digital-warranty-submit.service.js';
 
 export class DrizzleDigitalWarrantySubmissionRepository implements DigitalWarrantySubmissionRepository {
@@ -70,7 +70,7 @@ export class DrizzleDigitalWarrantySubmissionRepository implements DigitalWarran
       );
     // Manual and hybrid completion require their own verified delivery evidence.
     let deliveredAt: Date | null = null;
-    if (supportsDigitalCheckoutPlan(line.fulfillmentPlan)) {
+    if (digitalCheckoutPlan(line.fulfillmentPlan)?.strategy === 'INVENTORY') {
       const [delivery] = await tx
         .select({
           allocated: count(dpAllocations.id),

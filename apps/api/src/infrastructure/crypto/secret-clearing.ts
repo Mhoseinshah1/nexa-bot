@@ -19,10 +19,10 @@ import type { SecretRowQueryable, UnreadableSecret } from './secret-trial.js';
  *   and `tokenForBotInstance` select ACTIVE only), and the unreadable ciphertext stays
  *   until the token is replaced on «ربات‌ها». It is returned as `kept`, so the rewrap and
  *   its proof leave exactly those rows alone.
- * - `panel.*`, `payment_gateway.webhook_secret`/`verify_key`, `gift_card.batch_export`,
+ * - `panel.*`, `payment_gateway.webhook_secret`/`verify_key` (and `digital_gateway.*`), `gift_card.batch_export`,
  *   `legacy_migration.package_key` — nullable: ciphertext, key id (and set-at where the
  *   column has one) set to NULL, which is the column's own "not set".
- * - `payment_gateway.api_key`, `support_ai_provider.api_key` — NOT NULL on a pure
+ * - `payment_gateway.api_key`, `digital_gateway.api_key`, `support_ai_provider.api_key` — NOT NULL on a pure
  *   credential row whose documented "not configured" is no row: the row is deleted. A
  *   gateway row holding ANOTHER secret that does read is refused instead (deleting it
  *   would lose a value nobody acknowledged).
@@ -35,7 +35,7 @@ import type { SecretRowQueryable, UnreadableSecret } from './secret-trial.js';
  * - `payment_gateway.refund_card` — REFUSED. The sealed card exists exactly while a
  *   refund is REQUESTED (a CHECK), so clearing it means changing a refund's state, and a
  *   restore never moves money.
- * - `digital_inventory.code`, `digital_order.input` — REFUSED. The encrypted values are
+ * - `digital_inventory.code`, `digital_order.input`, `digital_order.delivery` — REFUSED. The encrypted values are
  *   part of the stock and order records and must survive the restore.
  */
 
@@ -103,6 +103,25 @@ const NULLABLE_COLUMNS: Readonly<
     entity: 'id',
     columns: ['verify_key_ciphertext', 'verify_key_key_id', 'verify_key_set_at'],
   },
+  'digital_gateway.webhook_secret': {
+    table: 'digital_gateway_credentials',
+    entity: 'id',
+    columns: ['webhook_secret_ciphertext', 'webhook_secret_key_id', 'webhook_secret_set_at'],
+  },
+  'digital_gateway.previous_webhook_secret': {
+    table: 'digital_gateway_credentials',
+    entity: 'id',
+    columns: [
+      'tonpays_v2_previous_webhook_secret_ciphertext',
+      'tonpays_v2_previous_webhook_secret_key_id',
+      'tonpays_v2_previous_webhook_secret_until',
+    ],
+  },
+  'digital_gateway.verify_key': {
+    table: 'digital_gateway_credentials',
+    entity: 'id',
+    columns: ['verify_key_ciphertext', 'verify_key_key_id', 'verify_key_set_at'],
+  },
   'legacy_migration.package_key': {
     table: 'legacy_nxpkg_imports',
     entity: 'id',
@@ -117,9 +136,15 @@ const NULLABLE_COLUMNS: Readonly<
 
 /** The other secrets a payment gateway credential row carries, besides its API key. */
 const GATEWAY_SIBLINGS = [
-  { purpose: 'payment_gateway.webhook_secret', column: 'webhook_secret_ciphertext' },
-  { purpose: 'payment_gateway.verify_key', column: 'verify_key_ciphertext' },
+  { secret: 'webhook_secret', column: 'webhook_secret_ciphertext' },
+  { secret: 'verify_key', column: 'verify_key_ciphertext' },
 ] as const;
+
+/** The two tables of provider accounts: the VPN shop's, and the digital shop's own. */
+const GATEWAY_TABLES = {
+  'payment_gateway.api_key': { table: 'payment_gateway_credentials', prefix: 'payment_gateway' },
+  'digital_gateway.api_key': { table: 'digital_gateway_credentials', prefix: 'digital_gateway' },
+} as const;
 
 interface ItemRow {
   readonly tenantId: string;
@@ -148,15 +173,15 @@ export async function clearUnreadableSecrets(
   try {
     // Gateway providers read BEFORE any write: clearing the API key deletes the row,
     // and its webhook/verify items still need the provider to say where to re-enter.
-    const gatewayIds = input.unreadable
-      .filter((row) => row.table === 'payment_gateway_credentials')
-      .map((row) => row.entityId);
     const providers = new Map<string, string>();
     const deletedGatewayRows = new Set<string>();
-    if (gatewayIds.length > 0) {
+    for (const { table } of Object.values(GATEWAY_TABLES)) {
+      const gatewayIds = input.unreadable
+        .filter((row) => row.table === table)
+        .map((row) => row.entityId);
+      if (gatewayIds.length === 0) continue;
       const found = await db.query<{ id: string; provider: string }>(
-        `SELECT id::text AS id, provider FROM payment_gateway_credentials
-          WHERE id::text = ANY($1::text[])`,
+        `SELECT id::text AS id, provider FROM ${table} WHERE id::text = ANY($1::text[])`,
         [gatewayIds],
       );
       for (const entry of found.rows) providers.set(entry.id, entry.provider);
@@ -203,10 +228,12 @@ export async function clearUnreadableSecrets(
           items.push({ ...identity(row, 'bot_instances'), entityKey: null });
           break;
         }
-        case 'payment_gateway.api_key': {
+        case 'payment_gateway.api_key':
+        case 'digital_gateway.api_key': {
+          const { table, prefix } = GATEWAY_TABLES[row.purpose];
           const siblings = await db.query<Record<string, string | null>>(
             `SELECT provider, webhook_secret_ciphertext, verify_key_ciphertext
-               FROM payment_gateway_credentials WHERE id::text = $1 AND tenant_id::text = $2`,
+               FROM ${table} WHERE id::text = $1 AND tenant_id::text = $2`,
             where,
           );
           const found = siblings.rows[0];
@@ -218,19 +245,19 @@ export async function clearUnreadableSecrets(
           for (const sibling of GATEWAY_SIBLINGS) {
             if (
               found[sibling.column] !== null &&
-              !unreadableKey.has(`${sibling.purpose}|${row.entityId}`)
+              !unreadableKey.has(`${prefix}.${sibling.secret}|${row.entityId}`)
             ) {
               throw new SecretClearingRefused(row.purpose, 'readable_sibling');
             }
           }
           await db.query(
-            'DELETE FROM payment_gateway_credentials WHERE id::text = $1 AND tenant_id::text = $2',
+            `DELETE FROM ${table} WHERE id::text = $1 AND tenant_id::text = $2`,
             where,
           );
           deletedGatewayRows.add(`${row.entityId}|${row.tenantId}`);
           cleared += 1;
           items.push({
-            ...identity(row, 'payment_gateway_credentials'),
+            ...identity(row, table),
             entityKey: providers.get(row.entityId) ?? found.provider ?? null,
           });
           break;

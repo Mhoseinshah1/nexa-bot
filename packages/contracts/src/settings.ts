@@ -1,5 +1,8 @@
 import { z } from 'zod';
 import {
+  DIGITAL_MANUAL_DELIVERY_HOURS_DEFAULT,
+  DIGITAL_MANUAL_DELIVERY_HOURS_MAX,
+  DIGITAL_MANUAL_DELIVERY_HOURS_SETTING,
   DIGITAL_RESERVATION_MINUTES_DEFAULT,
   DIGITAL_RESERVATION_MINUTES_MAX,
   DIGITAL_RESERVATION_MINUTES_SETTING,
@@ -14,6 +17,7 @@ import {
   USAGE_SYNC_MINUTES_MAX,
   USAGE_SYNC_MINUTES_MIN,
 } from './provisioning.js';
+import { digitalReminderDaysSchema } from './digital-subscriptions.js';
 import { CUSTOMER_NOTICES_PAUSE_SETTING_KEY } from './customer-notifications.js';
 import {
   RESELLER_BOT_GRACE_DAYS_DEFAULT,
@@ -624,6 +628,18 @@ export const SETTING_ENABLE_PERMISSIONS: Readonly<Record<string, string>> = {
 
 export const SETTINGS = [
   {
+    key: DIGITAL_MANUAL_DELIVERY_HOURS_SETTING,
+    description:
+      'How many hours an operator has to hand over the part of a paid digital order that is delivered by hand.',
+    schema: z.number().int().min(1).max(DIGITAL_MANUAL_DELIVERY_HOURS_MAX),
+    defaultValue: DIGITAL_MANUAL_DELIVERY_HOURS_DEFAULT,
+    zeroMeaning: 'NOT_APPLICABLE',
+    mutability: 'RUNTIME',
+    classification: 'PUBLIC',
+    configures: VIRTUAL_SERVICES_FLAG.key,
+    consumer: 'ACTIVE',
+  },
+  {
     key: DIGITAL_RESERVATION_MINUTES_SETTING,
     description: 'How many minutes stock and a new Stars payment are held for a digital order.',
     schema: z
@@ -753,6 +769,35 @@ export const SETTINGS = [
     defaultValue: [] as string[],
     // An empty list is the default and means "every type is posted".
     zeroMeaning: 'LITERAL',
+    mutability: 'RUNTIME',
+    classification: 'PUBLIC',
+    configures: 'ops_notifications',
+    consumer: 'ACTIVE',
+  },
+  {
+    key: 'ops.log.type_topics',
+    description:
+      'The topic an administrator chose for a digital commerce log type, by type. A type that is ' +
+      'absent goes to its own topic; a name this release does not know is kept and ignored. ' +
+      'Edited on the operations log group page, beside the type’s switch.',
+    schema: z
+      .record(z.string().min(1).max(48), z.string().regex(/^[A-Z][A-Z0-9_]{0,31}$/u))
+      .refine((value) => Object.keys(value).length <= 64),
+    defaultValue: {} as Record<string, string>,
+    zeroMeaning: 'LITERAL',
+    mutability: 'RUNTIME',
+    classification: 'PUBLIC',
+    configures: 'ops_notifications',
+    consumer: 'ACTIVE',
+  },
+  {
+    key: 'ops.log.auto_topics',
+    description:
+      'Whether a topic the operations log group lacks is created without being asked for, after ' +
+      'an upgrade or once one was deleted. Off, topics are created only from the group page.',
+    schema: z.boolean(),
+    defaultValue: true,
+    zeroMeaning: 'NOT_APPLICABLE',
     mutability: 'RUNTIME',
     classification: 'PUBLIC',
     configures: 'ops_notifications',
@@ -2303,6 +2348,21 @@ export const SETTINGS = [
     defaultValue: 10,
     configures: 'payment_pending_reminders',
     zeroMeaning: 'NOT_APPLICABLE',
+    mutability: 'RUNTIME',
+    classification: 'PUBLIC',
+    consumer: 'ACTIVE',
+  },
+  {
+    key: 'reminders.digital_subscription_days',
+    description:
+      'How many days before a timed digital product ends its customer is told, up to five ' +
+      'steps. A step not smaller than the product\u2019s own duration is skipped. A product may ' +
+      'carry its own days instead. Empty sends nothing. Inert while ' +
+      'digital_subscription_reminders is off.',
+    schema: digitalReminderDaysSchema,
+    defaultValue: [7, 3, 1],
+    configures: 'digital_subscription_reminders',
+    zeroMeaning: 'LITERAL',
     mutability: 'RUNTIME',
     classification: 'PUBLIC',
     consumer: 'ACTIVE',

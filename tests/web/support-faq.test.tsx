@@ -285,7 +285,7 @@ describe('the support page', () => {
   });
 });
 
-describe('demo parity: one list card, the way to reach support a line under it, the intro a fold', () => {
+describe('demo parity: one list card, the way to reach support a line under it', () => {
   it('draws the destination as a line in the list card, with no heading of its own', async () => {
     stubApi([listAndRow([faq()], faq())]);
     renderPage(<SupportPage denied={false} mayEdit={false} />);
@@ -295,6 +295,5 @@ describe('demo parity: one list card, the way to reach support a line under it, 
     const link = screen.getByRole('link', { name: t('web.support_destination_link') });
     expect(link).toHaveAttribute('href', '/settings');
     expect(link.closest('.card')?.textContent).toContain('آیا آی‌پی ثابت است؟');
-    expect(screen.getByText(t('web.support_about_fold'))).toBeInTheDocument();
   });
 });

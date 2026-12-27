@@ -20,8 +20,9 @@ export const WEB_FA_CUSTOMERS = {
     'آنچه در این فرم نوشته‌اید هنوز ذخیره نشده است. اگر بسته شود از بین می‌رود.',
   'web.period_label': 'بازهٔ زمانی',
   'web.period_today': 'امروز',
-  'web.period_7d': '7 روز',
-  'web.period_30d': '30 روز',
+  'web.period_yesterday': 'دیروز',
+  'web.period_7d': '7 روز اخیر',
+  'web.period_30d': '30 روز اخیر',
   'web.period_month': 'این ماه',
   'web.period_custom': 'دلخواه',
   'web.period_compare': 'مقایسه با دورهٔ قبل',
@@ -34,7 +35,6 @@ export const WEB_FA_CUSTOMERS = {
 
   // --- Customers (Phase 4A) ------------------------------------------------
   'web.users_title': 'کاربران',
-  'web.users_intro': 'مشتریان ثبت‌شده از طریق ربات تلگرام، و وضعیت دسترسی آنها.',
   'web.users_empty': 'هنوز هیچ مشتری‌ای ثبت نشده است.',
   'web.users_empty_hint': 'مشتری با نخستین پیام /start به ربات ساخته می‌شود.',
   'web.users_search_empty': 'هیچ مشتری‌ای با این جست‌وجو پیدا نشد.',
@@ -44,6 +44,7 @@ export const WEB_FA_CUSTOMERS = {
     'شناسهٔ عددی تلگرام (دقیق)، ‎@نام کاربری، یا ابتدای نام یا نام خانوادگی.',
   // Spec §10: the one search box every list page draws (`ui/list-search.tsx`).
   'web.list_search_label': 'جست‌وجو',
+  'web.list_search_submit': 'اعمال جست‌وجو',
   'web.list_search_reads_telegram': 'به‌عنوان شناسهٔ عددی تلگرام جست‌وجو می‌شود.',
   'web.list_search_reads_id': 'به‌عنوان شناسهٔ داخلی جست‌وجو می‌شود.',
   'web.list_search_reads_username': 'به‌عنوان ابتدای نام کاربری تلگرام جست‌وجو می‌شود.',
@@ -72,8 +73,6 @@ export const WEB_FA_CUSTOMERS = {
    */
   'web.user_first_seen': 'اولین فعالیت',
   'web.user_last_seen': 'آخرین فعالیت',
-  'web.users_activity_note':
-    '«اولین فعالیت» و «آخرین فعالیت» زمان نخستین و آخرین پیام یا فشردن دکمه‌ای است که مشتری در ربات فرستاده است؛ کارهای مدیر روی حساب مشتری آنها را تغییر نمی‌دهد. برای مشتری منتقل‌شده از سامانهٔ قبلی، «اولین فعالیت» و، تا نخستین پیام او در ربات، «آخرین فعالیت» هم زمان انتقال است، نه فعالیت او در آن سامانه.',
   'web.user_status_active': 'فعال',
   'web.user_status_blocked': 'مسدود',
   'web.user_detail': 'مشتری',
@@ -349,8 +348,7 @@ export const WEB_FA_CUSTOMERS = {
   'web.user_orders_title': 'سفارش‌های این مشتری',
   'web.user_orders_empty': 'این مشتری هنوز سفارشی ثبت نکرده است.',
   'web.user_orders_denied': 'برای دیدن سفارش‌های این مشتری دسترسی orders.view لازم است.',
-  'web.user_orders_hint':
-    'این فهرست از قدیمی‌ترین سفارش شروع می‌شود؛ دکمهٔ «تازه‌تر» به سفارش‌های جدیدتر می‌رود.',
+  'web.user_orders_hint': 'سفارش‌ها از قدیمی‌ترین به جدیدترین مرتب شده‌اند.',
   'web.user_orders_all': 'همهٔ سفارش‌های این مشتری',
   'web.user_services_title': 'سرویس‌های این مشتری',
   'web.user_services_denied': 'برای دیدن سرویس‌های این مشتری دسترسی services.view لازم است.',
@@ -361,8 +359,6 @@ export const WEB_FA_CUSTOMERS = {
   'web.user_services_ended_empty': 'این مشتری سرویس پایان‌یافته‌ای ندارد.',
   // Program §6: the terms and rules.
   'web.terms_page_title': 'قوانین و مقررات',
-  'web.terms_about_fold': 'دربارهٔ این صفحه',
-  'web.terms_page_subtitle': 'متن قوانین ربات، نسخه‌های منتشرشده و پذیرش آن توسط مشتریان.',
   'web.terms_enforcement_label': 'الزام پذیرش قوانین',
   'web.terms_enforcement_hint':
     'وقتی روشن است، مشتری‌ای که هنوز قوانین را نپذیرفته پیش از هر کاری در ربات، متن قوانین و دکمهٔ پذیرش را می‌بیند. کسی که یک بار پذیرفته (در این ربات یا در ربات قبلی) با ویرایش قوانین دوباره پرسیده نمی‌شود، مگر قابلیت «درخواست پذیرش دوباره پس از انتشار نسخهٔ تازه» روشن باشد. پشتیبانی و راهنما همیشه در دسترس می‌ماند.',
@@ -437,15 +433,12 @@ export const WEB_FA_CUSTOMERS = {
   'web.c360_action_terms_accept': 'پذیرش قوانین',
   // Commerce A redesign: labels the detail heads' summary strips need.
   'web.user_stat_trial_remaining': 'سرویس آزمایشی باقی‌مانده',
-  'web.ph_subtitle':
-    'آخرین نتیجهٔ بررسی هر پنل، بار، خطاهای ساخت سرویس و هشدارهای باز. فقط آخرین وضعیت نگه داشته می‌شود؛ روند و تاریخچه نمایش داده نمی‌شود.',
   'web.ph_summary_label': 'خلاصهٔ وضعیت پنل‌های این صفحه',
   'web.ph_sum_online': 'آنلاین',
   'web.ph_sum_degraded': 'ناقص',
   'web.ph_sum_offline': 'آفلاین',
   'web.ph_sum_unchecked': 'بررسی‌نشده یا غیرفعال',
   'web.ph_sum_draining': 'در حالت توقف فروش',
-  'web.ph_page_note': 'شمارش‌های بالا مربوط به پنل‌های همین صفحه است.',
   'web.ph_empty': 'هنوز پنلی ثبت نشده است.',
   'web.ph_last_healthy': 'آخرین پاسخ موفق',
   'web.ph_never': 'هرگز',
@@ -465,10 +458,7 @@ export const WEB_FA_CUSTOMERS = {
   'web.ph_conditions': 'هشدارهای فعلی',
   'web.ph_no_conditions': 'این پنل الان هشدار فعالی ندارد.',
   'web.ph_conditions_history': 'سابقه — در انتظار بسته‌شدن',
-  'web.ph_conditions_history_hint':
-    'این هشدارها مربوط به خطایی قبلی‌اند که پنل از آن عبور کرده است؛ خرابی فعلی نیستند. با بررسی سالم بعدی (پایش خودکار یا «آزمایش اتصال») خودکار بسته می‌شوند.',
   'web.ph_condition_historical': 'سابقه',
-  'web.ph_conditions_resolved_hint': 'سابقهٔ هشدارهای برطرف‌شده:',
   'web.ph_since': 'از',
   'web.ph_times': 'بار',
   'web.ph_drain_badge': 'فروش جدید متوقف',
@@ -735,7 +725,6 @@ export const WEB_FA_CUSTOMERS = {
   'web.c360_toggle_refused_order_state': 'وضعیت سفارش این سرویس اجازه نمی‌دهد',
   'web.c360_action_busy': 'یک درخواست در حال ثبت است؛ پس از پایان آن دوباره امتحان کنید.',
   'web.wallet_imported_badge': 'واردشده',
-  'web.users_about_fold': 'دربارهٔ این فهرست',
   'web.c360_vpn_attachment_preview': 'استعلام سرویس موجود VPN',
   'web.c360_vpn_attach_panel': 'پنل سرویس',
   'web.c360_vpn_attach_select_panel': 'پنل را انتخاب کنید',
@@ -772,6 +761,23 @@ export const WEB_FA_CUSTOMERS = {
     'اطلاعات سرویس در پنل پس از استعلام تغییر کرده است. چیزی ثبت نشد؛ دوباره استعلام کنید.',
   'web.c360_vpn_attach_refused':
     'اتصال انجام نشد. ممکن است سرویس از قبل به حسابی متصل باشد، یا پنل، پلن یا مشتری دیگر فعال نباشد.',
+  'web.c360_vpn_refusal_customer': 'اتصال انجام نشد: این مشتری فعال نیست.',
+  'web.c360_vpn_refusal_product': 'اتصال انجام نشد: محصول انتخاب‌شده فعال نیست.',
+  'web.c360_vpn_refusal_panel': 'اتصال انجام نشد: پنل انتخاب‌شده فعال نیست.',
+  'web.c360_vpn_refusal_attached':
+    'این حساب از قبل در همین فروشگاه به یک سرویس فعال متصل است. نام کاربری را در صفحهٔ سرویس‌ها جستجو کنید.',
+  'web.c360_vpn_refusal_ended':
+    'در همین فروشگاه یک سرویس پایان‌یافته با همین نام روی همین پنل ثبت است؛ اتصال دوباره از این مسیر ممکن نیست.',
+  'web.c360_vpn_refusal_held':
+    'این نام کاربری در حال حاضر رزرو یا متعلق به رکورد دیگری است و قابل اتصال نیست.',
+  'web.c360_vpn_refusal_legacy_owner':
+    'طبق آرشیو ربات قبلی، این حساب به مشتری انتخاب‌شده تعلق ندارد. شناسهٔ تلگرام مشتری را با فاکتور قدیمی مقایسه کنید.',
+  'web.c360_vpn_refusal_legacy_ambiguous':
+    'در آرشیو ربات قبلی بیش از یک فاکتور یا مالک برای این نام وجود دارد. ابتدا مالکیت را در بخش بررسی سرویس‌های قدیمی مشخص کنید.',
+  'web.c360_vpn_refusal_legacy_panel':
+    'آرشیو ربات قبلی این حساب را روی پنل دیگری ثبت کرده است. همان پنل را انتخاب کنید.',
+  'web.c360_vpn_refusal_legacy_review':
+    'فاکتور قدیمی این حساب در حال انتقال است یا تصمیم گرفته شده فقط به‌عنوان سابقه بماند. وضعیت آن را در بخش بررسی سرویس‌های قدیمی ببینید.',
   'web.c360_vpn_attach_done': 'سرویس به حساب مشتری متصل شد.',
   'web.c360_vpn_attach_done_no_link':
     'پنل لینک اشتراکی برای این سرویس نداد؛ مشتری فعلاً لینکی در ربات نمی‌بیند.',

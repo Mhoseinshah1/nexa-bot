@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { PermissionKey } from '@nexa/contracts';
 import { DashboardPage, periodHasNothing } from '../../apps/web/src/pages/dashboard';
 import { DeltaPill } from '../../apps/web/src/pages/dashboard-parts';
@@ -7,6 +7,7 @@ import { AttentionQueueCard } from '../../apps/web/src/pages/dashboard-attention
 import { AreaSpark } from '../../apps/web/src/ui/charts';
 import { kpiDelta } from '../../apps/web/src/dashboard-view';
 import { t } from '../../apps/web/src/i18n/web.fa';
+import { Workspace } from '../../apps/web/src/workspace';
 import { renderPage, stubApi } from './harness';
 import { DEMO_PARITY, DEMO_PARITY_EMPTY } from './shots/fixtures/demo-parity/index.ts';
 import type { ShotFixture } from './shots/fixture.ts';
@@ -201,7 +202,12 @@ describe('the dashboard composition', () => {
 describe('the attention queue’s layout', () => {
   it('draws severe items as tiles and the rest as rows, the first row on a line of its own', async () => {
     stubApi(routesOf(DEMO_PARITY));
-    renderPage(<AttentionQueueCard permissions={OWNER} />);
+    renderPage(
+      <Workspace entries={[]} path="/" scope="test">
+        <AttentionQueueCard permissions={OWNER} />
+      </Workspace>,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: /دستهٔ دیگر/u }));
     const list = await screen.findByRole('list', { name: t('web.dash_attn_title') });
     await waitFor(() => expect(within(list).getAllByRole('link')).toHaveLength(10));
     const items = [...list.querySelectorAll(':scope > li')];

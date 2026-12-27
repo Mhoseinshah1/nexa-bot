@@ -576,6 +576,117 @@ describe('TonPays Telegram, through the one settlement path', () => {
     });
   });
 
+  /*
+   * Owner decision of the final review: an approval whose echoed `request_amount` is not the amount
+   * Nexa sent is held for an operator. It settles nothing, delivers nothing, credits nothing and
+   * refunds nothing. `final_amount`, TonPays' own figure, is never compared.
+   */
+  describe('an approval for another amount', () => {
+    async function nothingMoved(paymentId: string) {
+      const [moved] = await rows<Record<string, number>>(sql`SELECT
+        (SELECT count(*)::int FROM services WHERE tenant_id = ${tenantA.tenantId}) AS services,
+        (SELECT count(*)::int FROM provisioning_operations WHERE tenant_id = ${tenantA.tenantId})
+          AS operations,
+        (SELECT count(*)::int FROM wallet_entries WHERE tenant_id = ${tenantA.tenantId}) AS wallet,
+        (SELECT count(*)::int FROM gateway_provider_requests
+          WHERE payment_id = ${paymentId} AND kind = 'REFUND')
+          AS refunds`);
+      expect(moved).toEqual({ services: 0, operations: 0, wallet: 0, refunds: 0 });
+      expect(fake.refunds).toHaveLength(0);
+    }
+    const holds = (paymentId: string) =>
+      rows<{ after: Record<string, unknown> }>(
+        sql`SELECT after FROM audit_logs
+             WHERE action = 'payment.lose_track' AND entity_id = ${paymentId}`,
+      );
+
+    it.each([
+      ['less than', 249_999, '249999'],
+      ['more than', 2_500_000, '2500000'],
+      ['nothing readable as', 'not-a-number', null],
+    ] as const)(
+      'holds a purchase once when TonPays approves %s the invoiced amount',
+      async (_case, answered, recorded) => {
+        const { orderId, paymentId, invoiceId } = await createdAttempt();
+        fake.invoices.get(invoiceId)!.requestAmount = answered;
+        fake.set(invoiceId, 'completed', true);
+        for (let i = 0; i < 3; i += 1) {
+          clock.shift(6 * 60_000);
+          await Promise.all([pass(), pass()]);
+        }
+        expect((await paymentOf(paymentId)).state).toBe('UNKNOWN');
+        const [order] = await rows<{ state: string }>(
+          sql`SELECT state FROM orders WHERE id = ${orderId}`,
+        );
+        expect(order?.state).toBe('AWAITING_PAYMENT');
+        await nothingMoved(paymentId);
+        expect(await holds(paymentId)).toEqual([
+          {
+            after: {
+              state: 'UNKNOWN',
+              gatewayProvider: 'TONPAYS_TELEGRAM',
+              reason: 'PROVIDER_AMOUNT_MISMATCH',
+              providerStatus: 'completed',
+              sentAmount: '250000',
+              providerRequestAmount: recorded,
+            },
+          },
+        ]);
+        expect(
+          await rows(sql`SELECT resolved_at FROM operational_events
+             WHERE dedupe_key = ${`payments.gateway_review_unresolved:${paymentId}`}`),
+        ).toEqual([{ resolved_at: null }]);
+      },
+    );
+
+    it('holds a top-up too, and credits no wallet', async () => {
+      await enable();
+      const { payment } = await ctx.container.payments.requestGatewayTopup(
+        { tenantId: tenantA.tenantId, botInstanceId: BOT_A },
+        systemActor(key()),
+        maryam,
+        { idempotencyKey: key(), amount: money(300_000n, 'IRT'), provider: 'TONPAYS_TELEGRAM' },
+      );
+      await pass();
+      const invoiceId = (await invoiceOf(payment.id)).provider_invoice_id!;
+      fake.invoices.get(invoiceId)!.requestAmount = 30_000;
+      fake.set(invoiceId, 'completed', true);
+      clock.shift(6 * 60_000);
+      await pass();
+      expect((await paymentOf(payment.id)).state).toBe('UNKNOWN');
+      await nothingMoved(payment.id);
+    });
+
+    it('records one that arrives after the attempt closed, and no late decision can spend it', async () => {
+      const { orderId, paymentId, invoiceId } = await createdAttempt();
+      fake.invoices.get(invoiceId)!.requestAmount = 100_000;
+      fake.set(invoiceId, 'completed', true);
+      await ctx.container.database.db.execute(
+        sql`UPDATE payments SET expires_at = now() - interval '1 second' WHERE id = ${paymentId}`,
+      );
+      await ctx.container.database.db.execute(
+        sql`UPDATE orders SET expires_at = now() - interval '1 second' WHERE id = ${orderId}`,
+      );
+      await ctx.container.paymentExpirySweep.runOnce(tenantA);
+      expect((await paymentOf(paymentId)).state).toBe('EXPIRED');
+      clock.shift(80 * 60_000);
+      await pass();
+      clock.shift(6 * 60_000);
+      await pass();
+      expect((await paymentOf(paymentId)).state).toBe('EXPIRED');
+      expect((await invoiceOf(paymentId)).outcome).toBe('LATE_COMPLETION');
+      for (const choice of ['WALLET', 'DELIVER'] as const) {
+        await expect(
+          ctx.container.payments.decideLateCompletion(tenantA, owner, paymentId, {
+            choice,
+            idempotencyKey: key(),
+          }),
+        ).rejects.toMatchObject({ kind: 'CONFLICT' });
+      }
+      await nothingMoved(paymentId);
+    });
+  });
+
   describe('the money, on a top-up', () => {
     /*
      * An order settles against its own total, so a provider figure that reached the payment

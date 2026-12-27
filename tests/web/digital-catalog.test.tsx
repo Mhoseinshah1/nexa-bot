@@ -69,14 +69,12 @@ describe('digital catalog admin pages', () => {
     renderPage(
       <DigitalCatalogPage resource="products" title="محصولات و گونه‌ها" mayEdit denied={false} />,
     );
-    const heading = await screen.findByRole('heading', { name: t('web.digital_variants') });
-    const panel = within(heading.closest('section')!);
-    fireEvent.click(await panel.findByRole('button', { name: t('web.digital_add') }));
+    // V5: a variant is added from its product's own card, with that product already chosen.
+    fireEvent.click(await screen.findByRole('button', { name: t('web.digital_variant_add') }));
+    const panel = within(screen.getByRole('dialog'));
+    expect(panel.getByLabelText(t('web.digital_product'))).toHaveValue(product.id);
     fireEvent.change(panel.getByLabelText(t('web.digital_title_fa')), {
       target: { value: 'گونه آزمایشی' },
-    });
-    fireEvent.change(panel.getByLabelText(t('web.digital_product')), {
-      target: { value: product.id },
     });
     fireEvent.change(panel.getByLabelText(t('web.digital_form')), {
       target: { value: `${form.id}/1` },

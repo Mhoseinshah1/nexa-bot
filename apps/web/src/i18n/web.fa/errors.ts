@@ -11,8 +11,6 @@ export const WEB_FA_ERRORS = {
   'web.err_legacy_compaction_phrase_invalid': 'عبارت تأیید درست نوشته نشده است.',
   'web.err_legacy_compaction_active': 'فشرده‌سازی در جریان است یا قبلاً انجام شده است.',
   'web.rr_title': 'درخواست‌های نمایندگی',
-  'web.rr_subtitle':
-    'درخواست مشتریانی که می‌خواهند نماینده شوند؛ پیش از تصمیم می‌توانید با آن‌ها گفتگو کنید.',
   'web.rr_tabs_label': 'بخش‌های درخواست‌های نمایندگی',
   'web.rr_tab_requests': 'درخواست‌ها',
   'web.rr_tab_questions': 'سؤال‌ها',
@@ -35,7 +33,6 @@ export const WEB_FA_ERRORS = {
   'web.rr_detail': 'درخواست نمایندگی',
   'web.rr_answers': 'پاسخ‌های متقاضی',
   'web.rr_no_answers': 'پاسخی برای این درخواست ثبت نشده است.',
-  'web.rr_detail_action': 'مشاهدهٔ درخواست',
   'web.rr_answer_completed': 'پاسخ داده شده',
   'web.rr_answer_skipped': 'رد شده (اختیاری)',
   'web.rr_answer_unanswered': 'بی‌پاسخ',
@@ -812,6 +809,9 @@ export const WEB_FA_ERRORS = {
   'web.err_ops_group_bot_not_available': 'رباتی برای گروه عملیات در دسترس نیست.',
   'web.err_ops_group_not_connected': 'گروه عملیات وصل نیست.',
   'web.err_panel_archived': 'این پنل بایگانی شده است.',
+  'web.err_panel_in_use': 'این پنل هنوز در استفاده است و حذف نمی‌شود.',
+  'web.err_panel_deleted': 'این پنل حذف شده است. اول آن را بازیابی کنید.',
+  'web.err_panel_name_mismatch': 'نامی که نوشتید با نام این پنل یکی نیست.',
   'web.err_panel_capability_unsupported': 'این پنل این کار را پشتیبانی نمی‌کند.',
   'web.err_panel_configuration_changed':
     'پیکربندی پنل در همین فاصله تغییر کرده است. صفحه را تازه کنید.',
@@ -920,6 +920,7 @@ export const WEB_FA_ERRORS = {
   'web.err_ticket_message_invalid': 'متن پیام درست نیست.',
   'web.err_ticket_message_limit': 'به سقف پیام‌های این تیکت رسیده‌اید.',
   'web.err_ticket_not_found': 'تیکت پیدا نشد.',
+  'web.err_ticket_order_open': 'برای این سفارش یک تیکت باز وجود دارد.',
   'web.err_ticket_open_limit': 'به سقف تیکت‌های باز رسیده‌اید.',
   'web.err_ticket_transition_invalid': 'این تغییر از وضعیت فعلی تیکت ممکن نیست.',
   'web.err_unknown': 'پاسخ سرور قابل خواندن نبود. دوباره تلاش کنید.',
@@ -983,7 +984,9 @@ export const WEB_FA_ERRORS = {
     'نوع کلید API درست نیست: کلید وب‌سایت و کلید تلگرام جابه‌جا شده‌اند.',
   // --- Web Admin demo (marketing) ---
   'web.bx_tab_problem': 'نیاز به اصلاح',
-  'web.bx_referrals_filter_apply': 'جست‌وجو',
-  'web.bx_referrals_filter_clear': 'پاک کردن',
   'web.bx_referrals_filter_empty': 'موردی با این فیلتر پیدا نشد.',
+  'web.rr_answers_label': 'پاسخ به سؤال‌ها',
+  'web.rr_all_requests': 'همهٔ درخواست‌ها',
+  'web.rr_open_conversation': 'گفت‌وگو',
+  'web.rr_open_review': 'بررسی',
 } as const;

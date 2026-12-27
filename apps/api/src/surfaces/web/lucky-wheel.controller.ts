@@ -40,7 +40,7 @@ export class LuckyWheelController {
     const { scope, actor } = await authenticateAdmin(this.container, request);
     const { award, ...result } = await this.container.luckyWheelTest.run(scope, actor, body);
     const copy = this.container.luckyWheelCopy(scope);
-    const customerText = await testedCustomerText(copy, award, this.container.clock.now());
+    const customerText = await testedCustomerText(copy, award);
     return { ...result, customerText };
   }
 

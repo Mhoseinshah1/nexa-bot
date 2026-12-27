@@ -112,13 +112,11 @@ const flag = (key: string, enabled = false) =>
   });
 
 describe('/features one list', () => {
-  it('draws no category tabs, no on/off chips and no search; «همهٔ قابلیت‌ها» heads one list', async () => {
+  it('draws no category tabs: one list, with a search over it', async () => {
     stubApi([{ url: '/features', body: { flags: FEATURE_FLAGS.map((f) => flag(f.key)) } }]);
     renderPage(<FeaturesPage mayEdit denied={false} />);
-    await screen.findByRole('heading', { name: t('web.features_list_title') });
+    await screen.findByLabelText(t('web.features_search'));
     expect(screen.queryByRole('tablist')).toBeNull();
-    expect(screen.queryByRole('searchbox')).toBeNull();
-    expect(screen.queryByRole('group', { name: /وضعیت/u })).toBeNull();
     expect(document.querySelectorAll('ul.feature-list')).toHaveLength(1);
   });
 
@@ -196,16 +194,11 @@ const renderResellers = () =>
   );
 
 describe('/resellers', () => {
-  it('has the rules block as a heading with its rules, and «فهرست نمایندگان» as the list heading', async () => {
+  it('goes straight to the list', async () => {
     stubApi(resellerRoutes);
     renderResellers();
     await screen.findByText('Reza Reseller');
-    const rules = screen.getByRole('heading', { name: t('web.resellers_scope_title') });
-    const card = rules.closest('section') as HTMLElement;
-    // Not folded: the rules are on the page.
-    expect(card.querySelector('details')).toBeNull();
-    expect(within(card).getByText(t('web.resellers_rule_credit'))).toBeVisible();
-    expect(screen.getByRole('heading', { name: t('web.resellers_list_title') })).toBeTruthy();
+    expect(screen.getAllByRole('table')[0]).toHaveTextContent('Reza Reseller');
   });
 
   it('has the page-head «بیشتر» menu, and the status filter inside «فیلترها» instead of a chip row', async () => {
@@ -227,7 +220,7 @@ describe('/resellers', () => {
 });
 
 describe('/reseller-tiers', () => {
-  it('has the rules block as a heading and «سطوح» as the list heading', async () => {
+  it('draws the tiers’ table and no form under it', async () => {
     stubApi([{ url: '/reseller-tiers', body: { tiers: [tier()] } }]);
     renderPage(
       <ResellerTiersPage
@@ -239,9 +232,9 @@ describe('/reseller-tiers', () => {
       />,
     );
     await screen.findByText('Gold');
-    const rules = screen.getByRole('heading', { name: t('web.reseller_tiers_scope_title') });
-    expect(rules.closest('section')!.querySelector('details')).toBeNull();
-    expect(screen.getByRole('heading', { name: t('web.reseller_tiers_list_title') })).toBeTruthy();
+    expect(screen.getByRole('table', { name: t('web.reseller_tiers_list_title') })).toBeTruthy();
+    // The form for a new tier is behind its button, not under the list.
+    expect(document.getElementById('tier-create-name')).toBeNull();
   });
 });
 

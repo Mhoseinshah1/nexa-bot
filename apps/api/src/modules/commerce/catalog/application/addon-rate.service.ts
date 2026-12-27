@@ -1,16 +1,20 @@
 import {
+  ADDON_QUANTITY_STEP,
   ADDON_RATES_MAX,
   COMMERCE_ERROR_CODES,
   PLATFORM_ERROR_CODES,
   errors,
+  productStatusRequestSchema,
   saveAddonRateRequestSchema,
   type ActorContext,
   type AddonRate,
   type AddonRateKind,
+  type CatalogItemDeletedResponse,
   type IdGenerator,
   type IdempotencyStore,
   type SalesCurrencyCode,
   type TenantContext,
+  uuidV7Schema,
 } from '@nexa/contracts';
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 import type { SettingsResolver } from '../../../control/settings/application/settings-resolver.js';
@@ -35,7 +39,6 @@ export interface AddonRateRecord {
   readonly currency: SalesCurrencyCode;
   readonly min: number;
   readonly max: number;
-  readonly step: number;
   readonly version: number;
   readonly updatedAt: Date;
 }
@@ -52,6 +55,8 @@ export interface AddonRateRepository {
     expected: number,
     tx: TransactionScope,
   ): Promise<boolean>;
+  /** Withdraws it for good and keeps the row. False when there was nothing left to delete. */
+  delete(scope: TenantContext, id: string, now: Date, tx: TransactionScope): Promise<boolean>;
   /** The one active rate for a service: its product's before its panel's before everybody's. */
   rateFor(
     scope: TenantContext,
@@ -64,6 +69,7 @@ export interface AddonRateRepository {
 
 const view = ({ unitPrice, updatedAt, ...rate }: AddonRateRecord): AddonRate => ({
   ...rate,
+  step: ADDON_QUANTITY_STEP,
   unitPriceMinor: unitPrice.toString(),
   updatedAt: updatedAt.toISOString(),
 });
@@ -87,8 +93,13 @@ export class AddonRateService {
   }
 
   async save(scope: TenantContext, actor: ActorContext, body: unknown): Promise<AddonRate> {
-    const { idempotencyKey, current, unitPriceMinor, ...fields } =
-      saveAddonRateRequestSchema.parse(body);
+    const {
+      idempotencyKey,
+      current,
+      unitPriceMinor,
+      step: _step,
+      ...fields
+    } = saveAddonRateRequestSchema.parse(body);
     const { repository, idempotency, audit, clock, ids } = this.deps;
     const action = current === null ? 'addon_rate.create' : 'addon_rate.update';
     const key = `${action}:${actor.id}:${idempotencyKey}`;
@@ -111,7 +122,7 @@ export class AddonRateService {
         await this.assertSellable(scope, fields, tx);
         const before = current === null ? null : await repository.findById(scope, current.id, tx);
         if (current !== null && before === null) {
-          throw errors.notFound(COMMERCE_ERROR_CODES.ADDON_NOT_FOUND, 'Unknown rate.');
+          throw unknownRate();
         }
         if (before !== null && before.kind !== fields.kind) {
           throw invalid('A rate keeps the kind it was made for.');
@@ -154,6 +165,54 @@ export class AddonRateService {
     );
   }
 
+  /**
+   * Deletes a rate. A purchase already confirmed carries its own price and is delivered as sold; a
+   * draft made from it is refused at confirmation, as for a rate that was switched off.
+   */
+  async remove(
+    scope: TenantContext,
+    actor: ActorContext,
+    id: string,
+    body: unknown,
+  ): Promise<CatalogItemDeletedResponse> {
+    const { idempotencyKey } = productStatusRequestSchema.parse(body);
+    if (!uuidV7Schema.safeParse(id).success) throw unknownRate();
+    const { repository, idempotency, audit, clock } = this.deps;
+    const action = 'addon_rate.delete';
+    const denial = { action, entityType: 'ServiceAddonRate', entityId: id };
+    const key = `${action}:${actor.id}:${idempotencyKey}`;
+    const hash = hashRequest({ id });
+    return runAuthorizedMutation(
+      this.deps,
+      scope,
+      actor,
+      PRODUCT_EDIT_PERMISSION,
+      denial,
+      async (tx) => {
+        if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) {
+          throw errors.notFound(
+            PLATFORM_ERROR_CODES.TENANT_NOT_FOUND,
+            'This scope is not accepting work.',
+          );
+        }
+        const result = { deleted: true } as const;
+        if ((await idempotency.find(scope, 'WEB', key, hash, tx)) !== null) return result;
+        const before = await repository.findById(scope, id, tx);
+        if (before === null || !(await repository.delete(scope, id, clock.now(), tx))) {
+          throw unknownRate();
+        }
+        await audit.record(
+          scope,
+          actor,
+          { ...denial, before: { ...view(before) }, after: { ...result }, result: 'SUCCESS' },
+          tx,
+        );
+        await rememberOnce(idempotency, scope, 'WEB', key, hash, result, tx);
+        return result;
+      },
+    );
+  }
+
   private async assertSellable(
     scope: TenantContext,
     rate: Pick<AddonRateRecord, 'currency' | 'panelId' | 'productId'>,
@@ -178,6 +237,10 @@ export class AddonRateService {
       throw invalid('There is no such product.', 'productId');
     }
   }
+}
+
+function unknownRate() {
+  return errors.notFound(COMMERCE_ERROR_CODES.ADDON_NOT_FOUND, 'Unknown rate.');
 }
 
 function invalid(message: string, field?: string) {

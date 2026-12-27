@@ -104,12 +104,24 @@ class FakeOpsTelegram implements OpsGroupTelegram {
   }
   /** Refuses `createForumTopic`, as Telegram does for a bot without the right. */
   createRefused = false;
+  /** The next N creations get no answer: the topic may or may not exist. */
+  unanswered = 0;
   /** Every createForumTopic asked of Telegram, refused or not. */
   createAttempts = 0;
   async createTopic(_token: string, chatId: string, name: string) {
     this.createAttempts += 1;
     if (this.createDelayMs > 0)
       await new Promise((resolve) => setTimeout(resolve, this.createDelayMs));
+    if (this.unanswered > 0) {
+      this.unanswered -= 1;
+      return {
+        outcome: 'FAILED' as const,
+        retryable: true,
+        uncertain: true,
+        errorCode: 'telegram.unreachable',
+        errorMessage: 'The Telegram request was aborted.',
+      };
+    }
     if (this.createRefused) {
       return {
         outcome: 'FAILED' as const,
@@ -475,6 +487,268 @@ describe('the operations log group (WP-A4)', () => {
   });
 
   // -------------------------------------------------------------------------
+  // Digital topics: upgrades, and an answer that never came
+  // -------------------------------------------------------------------------
+
+  describe('topics after an upgrade, and creations Telegram never answered', () => {
+    const DIGITAL = OPS_LOG_TOPIC_CATEGORIES.filter((one) => one.startsWith('DIGITAL_'));
+    const rows = async (query: string) =>
+      (
+        (await ctx.container.database.db.execute(query as never)) as unknown as {
+          rows: Record<string, unknown>[];
+        }
+      ).rows;
+    const registry = () =>
+      rows(`SELECT category, state, message_thread_id::int AS thread, creation_asked_at IS NOT NULL
+              AS asked, mapped_by_admin_id IS NOT NULL AS mapped
+              FROM ops_log_topics ORDER BY category`);
+    /** The group exactly as the previous release left it: ten topics, and no digital row. */
+    async function installedBefore() {
+      await connectHealthy();
+      await rows(`DELETE FROM ops_log_topics WHERE category LIKE 'DIGITAL_%'`);
+      telegram.created = [];
+      telegram.createAttempts = 0;
+      return registry();
+    }
+    const act = (category: string, command: Record<string, unknown>, actor = owner) =>
+      service.topicAction(tenantA, actor, category, { idempotencyKey: key('topic'), ...command });
+
+    it('creates only the missing digital topics, and nothing on any later pass', async () => {
+      const before = await installedBefore();
+      expect(before).toHaveLength(OPS_LOG_TOPIC_CATEGORIES.length - DIGITAL.length);
+      await service.maintain(tenantA, system());
+      const after = await registry();
+      // Every earlier row is the row it was: same thread, same state.
+      expect(after.filter((row) => !String(row['category']).startsWith('DIGITAL_'))).toEqual(
+        before,
+      );
+      expect(telegram.created).toHaveLength(DIGITAL.length);
+      for (let restart = 0; restart < 3; restart += 1) await service.maintain(tenantA, system());
+      expect(telegram.createAttempts).toBe(DIGITAL.length);
+      expect(await registry()).toEqual(after);
+    });
+
+    it('lets replicas that start together create each topic once', async () => {
+      await installedBefore();
+      telegram.createDelayMs = 15;
+      await Promise.all(Array.from({ length: 4 }, () => service.maintain(tenantA, system())));
+      telegram.createDelayMs = 0;
+      await service.maintain(tenantA, system());
+      expect(telegram.created.map((topic) => topic.name).sort()).toEqual(
+        [...new Set(telegram.created.map((topic) => topic.name))].sort(),
+      );
+      expect(telegram.created).toHaveLength(DIGITAL.length);
+    });
+
+    it('never asks again for a topic Telegram did not answer about, and still creates the rest', async () => {
+      await installedBefore();
+      telegram.unanswered = 1;
+      for (let pass = 0; pass < 6; pass += 1) {
+        await service.maintain(tenantA, system());
+        clock.advance(10 * 60_000);
+      }
+      expect(telegram.createAttempts).toBe(DIGITAL.length);
+      const states = (await registry()).filter((row) => row['state'] === 'UNKNOWN');
+      expect(states).toHaveLength(1);
+      expect(states[0]).toMatchObject({ thread: null, asked: true });
+      const view = await service.view(tenantA, owner);
+      expect(view.health).toBe('HEALTHY');
+      expect(view.topics.filter((topic) => topic.state === 'READY')).toHaveLength(
+        OPS_LOG_TOPIC_CATEGORIES.length - 1,
+      );
+      // Neither a test send nor a report asks for it.
+      await service.sendTest(tenantA, owner, { idempotencyKey: key('test') });
+      expect(telegram.createAttempts).toBe(DIGITAL.length);
+      const event = await rows(
+        `SELECT severity FROM operational_events WHERE code = 'ops_group.topic_unknown'`,
+      );
+      expect(event).toEqual([{ severity: 'WARN' }]);
+    });
+
+    it('treats a creator that died after asking as unanswered, and one that died before as free', async () => {
+      const group = async () => (await repository.findGroup(tenantA))!;
+      await installedBefore();
+      const claim = async (category: 'DIGITAL_ORDERS' | 'DIGITAL_PAYMENTS', asked: boolean) => {
+        const row = await repository.ensureTopicRow(tenantA, {
+          id: ctx.container.ids.uuid(),
+          groupId: (await group()).id,
+          chatId: GROUP_CHAT,
+          category,
+          now: clock.now(),
+        });
+        const token = ctx.container.ids.uuid();
+        const at = { topicId: row.id, token, now: clock.now() };
+        await repository.claimTopicCreation(tenantA, {
+          ...at,
+          until: new Date(clock.now().getTime() + 60_000),
+        });
+        if (asked) expect(await repository.markCreationAsked(tenantA, at)).toBe(true);
+        return at;
+      };
+      const died = await claim('DIGITAL_ORDERS', true);
+      await claim('DIGITAL_PAYMENTS', false);
+      clock.advance(61_000);
+      await service.maintain(tenantA, system());
+      const state = async (category: string) =>
+        (await registry()).find((row) => row['category'] === category);
+      expect(await state('DIGITAL_ORDERS')).toMatchObject({ state: 'UNKNOWN' });
+      expect(await state('DIGITAL_PAYMENTS')).toMatchObject({ state: 'READY' });
+      expect(telegram.created).toHaveLength(DIGITAL.length - 1);
+      // Its answer, however late, is still the topic it made.
+      expect(
+        await repository.completeTopicCreation(tenantA, {
+          ...died,
+          threadId: 900,
+          recreated: false,
+        }),
+      ).toBe(true);
+      expect(await state('DIGITAL_ORDERS')).toMatchObject({ state: 'READY', thread: 900 });
+    });
+
+    it('creates nothing without the right to, says so, and recovers by itself once granted', async () => {
+      await installedBefore();
+      telegram.createRefused = true;
+      telegram.member = { ...telegram.member, canManageTopics: false };
+      await service.maintain(tenantA, system());
+      await service.maintain(tenantA, system());
+      expect((await service.view(tenantA, owner)).problems).toEqual(['CANNOT_MANAGE_TOPICS']);
+      expect(telegram.created).toHaveLength(0);
+      telegram.createRefused = false;
+      telegram.member = { ...telegram.member, canManageTopics: true };
+      clock.advance(6 * 60_000);
+      await service.maintain(tenantA, system());
+      expect(telegram.created).toHaveLength(DIGITAL.length);
+      expect((await service.view(tenantA, owner)).health).toBe('HEALTHY');
+    });
+
+    it('waits for an administrator when automatic creation is off, and sends digital reports nearby', async () => {
+      await installedBefore();
+      await ctx.container.settingsService.set(tenantA, owner, {
+        key: 'ops.log.auto_topics',
+        value: false,
+        expectedVersion: null,
+        idempotencyKey: key('auto'),
+      });
+      await service.maintain(tenantA, system());
+      expect(telegram.createAttempts).toBe(0);
+      const thread = async (category: string) =>
+        (await registry()).find((row) => row['category'] === category)?.['thread'];
+      expect(await service.route(tenantA, system(), 'DIGITAL_PAYMENTS', null)).toMatchObject({
+        kind: 'ROUTED',
+        topicId: await thread('PAYMENTS'),
+      });
+      expect(
+        await act('DIGITAL_PAYMENTS', {
+          action: 'CREATE',
+          expectedState: 'PENDING',
+          expectedThreadId: null,
+        }),
+      ).toMatchObject({ outcome: 'CREATED' });
+      expect(telegram.createAttempts).toBe(1);
+      expect(await service.route(tenantA, system(), 'DIGITAL_PAYMENTS', null)).toMatchObject({
+        topicId: await thread('DIGITAL_PAYMENTS'),
+      });
+    });
+
+    describe('the administrator’s own choice', () => {
+      async function undecided() {
+        await installedBefore();
+        telegram.unanswered = 1;
+        await service.maintain(tenantA, system());
+        await service.maintain(tenantA, system());
+        const row = (await registry()).find((one) => one['state'] === 'UNKNOWN');
+        return String(row?.['category']);
+      }
+
+      it('links the topic that is already there, after posting into it, and keeps it through every pass', async () => {
+        const category = await undecided();
+        expect(
+          await act(category, { action: 'LINK', reference: 'https://t.me/c/9999999999/500' }).catch(
+            (error: unknown) => (error as { code: string }).code,
+          ),
+        ).toBe('ops_group.topic_reference_invalid');
+        const attempts = telegram.createAttempts;
+        const link = `https://t.me/c/${GROUP_CHAT.replace('-100', '')}/500`;
+        const done = await act(category, { action: 'LINK', reference: link });
+        expect(done.outcome).toBe('LINKED');
+        expect(telegram.sent.at(-1)).toMatchObject({ threadId: 500 });
+        expect(done.opsGroup.topics.find((one) => one.category === category)).toMatchObject({
+          state: 'READY',
+          threadId: 500,
+          mapped: true,
+        });
+        for (let pass = 0; pass < 3; pass += 1) await service.maintain(tenantA, system());
+        expect(telegram.createAttempts).toBe(attempts);
+        expect((await registry()).find((one) => one['category'] === category)).toMatchObject({
+          thread: 500,
+          mapped: true,
+        });
+      });
+
+      it('refuses a thread that is not there or serves another report, and changes nothing', async () => {
+        const category = await undecided();
+        telegram.deletedThreads.add(777);
+        expect(await act(category, { action: 'LINK', reference: '777' })).toMatchObject({
+          outcome: 'FAILED',
+          errorCode: 'ops_group.topic_not_found',
+        });
+        const taken = (await registry()).find((one) => one['category'] === 'PAYMENTS')?.['thread'];
+        await expect(
+          act(category, { action: 'LINK', reference: String(taken) }),
+        ).rejects.toMatchObject({ code: 'ops_group.topic_in_use' });
+        expect((await registry()).find((one) => one['category'] === category)).toMatchObject({
+          state: 'UNKNOWN',
+          mapped: false,
+        });
+      });
+
+      it('creates a new one only on an explicit request, once however often it is pressed', async () => {
+        const category = await undecided();
+        const attempts = telegram.createAttempts;
+        const command = {
+          action: 'CREATE',
+          expectedState: 'UNKNOWN',
+          expectedThreadId: null,
+          idempotencyKey: key('create'),
+        };
+        telegram.createDelayMs = 20;
+        const other = { ...command, idempotencyKey: key('create') };
+        const keys = [command, command, other];
+        const pressed = await Promise.allSettled(keys.map((one) => act(category, one)));
+        telegram.createDelayMs = 0;
+        expect(pressed.filter((one) => one.status === 'fulfilled')).toHaveLength(1);
+        expect(telegram.createAttempts).toBe(attempts + 1);
+        const won = keys[pressed.findIndex((one) => one.status === 'fulfilled')];
+        expect(await act(category, won ?? command)).toMatchObject({ outcome: 'CREATED' });
+        expect(telegram.createAttempts).toBe(attempts + 1);
+      });
+
+      it('is refused without settings.edit and is not reachable from another tenant', async () => {
+        const category = await undecided();
+        const observer = adminActorFor(
+          await createAdmin(ctx.container, tenantA, {
+            username: 'topic-watcher',
+            roleKeys: ['observer'],
+          }),
+        );
+        await expect(act(category, { action: 'TEST' }, observer)).rejects.toSatisfy(
+          (error: unknown) => isNexaError(error) && error.kind === 'PERMISSION_DENIED',
+        );
+        const other = adminActorFor(
+          await createAdmin(ctx.container, tenantB, { username: 'b-owner', roleKeys: ['owner'] }),
+        );
+        await expect(
+          service.topicAction(tenantB, other, category, {
+            action: 'LINK',
+            reference: '500',
+            idempotencyKey: key('b'),
+          }),
+        ).rejects.toMatchObject({ code: 'ops_group.not_connected' });
+      });
+    });
+  });
+
+  // -------------------------------------------------------------------------
   // Permission verification
   // -------------------------------------------------------------------------
 
@@ -504,6 +778,12 @@ describe('the operations log group (WP-A4)', () => {
           '💾 بکاپ‌ها',
           '👥 کاربران',
           '📊 گزارش‌ها',
+          // Digital commerce: five topics of its own.
+          '🛒 سفارش‌های خدمات مجازی',
+          '🧾 پرداخت خدمات مجازی',
+          '📦 تحویل خدمات مجازی',
+          '↩️ بازگشت وجه و ضمانت',
+          '🏷 تأمین‌کننده‌ها',
         ].sort(),
       );
       const view = await service.view(tenantA, owner);

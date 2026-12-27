@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { OpsLogTopicCategory } from './ops-log-group.js';
+import { isOpsLogTopicCategory, type OpsLogTopicCategory } from './ops-log-group.js';
 import { paymentMethodSlugOf } from './payment-gateways.js';
 import type { PlaceholderDefinition, PlaceholderType, TemplateDefinition } from './templates.js';
 
@@ -72,6 +72,21 @@ export const OPS_LOG_TYPE_IDS = [
   'SERVICE_AUTO_DELETED', // NEXA-OWNER-BATCH-1 PR-3
   // USERS — owner batch 1, PR-2
   'RESELLER_REQUEST',
+  // Digital commerce: fourteen events over its five topics (and ERRORS for the alerts).
+  'DIGITAL_ORDER_NEW',
+  'DIGITAL_ORDER_CLOSED',
+  'DIGITAL_PAID',
+  'DIGITAL_RECEIPT',
+  'DIGITAL_PAYMENT_PROBLEM',
+  'DIGITAL_DELIVERED_AUTO',
+  'DIGITAL_DELIVERY_NEEDED',
+  'DIGITAL_DELIVERY_DONE',
+  'DIGITAL_DELIVERY_FAILED',
+  'DIGITAL_REFUND_REQUESTED',
+  'DIGITAL_REFUNDED',
+  'DIGITAL_WARRANTY',
+  'DIGITAL_SUPPLY_EVENT',
+  'DIGITAL_ALERT',
 ] as const;
 export type OpsLogTypeId = (typeof OPS_LOG_TYPE_IDS)[number];
 
@@ -245,10 +260,102 @@ export const OPS_LOG_TYPES = {
       'ops.reseller_request.decided',
     ],
   },
+  DIGITAL_ORDER_NEW: {
+    l: 'DG1',
+    topic: 'DIGITAL_ORDERS',
+    templates: ['ops.digital.order_new'],
+  },
+  DIGITAL_ORDER_CLOSED: {
+    l: 'DG2',
+    topic: 'DIGITAL_ORDERS',
+    templates: ['ops.digital.order_closed'],
+  },
+  DIGITAL_PAID: {
+    l: 'DG3',
+    topic: 'DIGITAL_PAYMENTS',
+    templates: ['ops.digital.payment_confirmed'],
+  },
+  DIGITAL_RECEIPT: {
+    l: 'DG4',
+    topic: 'DIGITAL_PAYMENTS',
+    templates: ['ops.digital.receipt_waiting'],
+  },
+  DIGITAL_PAYMENT_PROBLEM: {
+    l: 'DG5',
+    topic: 'DIGITAL_PAYMENTS',
+    templates: ['ops.digital.payment_problem'],
+  },
+  DIGITAL_DELIVERED_AUTO: {
+    l: 'DG6',
+    topic: 'DIGITAL_DELIVERY',
+    templates: ['ops.digital.delivered_auto'],
+  },
+  DIGITAL_DELIVERY_NEEDED: {
+    l: 'DG7',
+    topic: 'DIGITAL_DELIVERY',
+    templates: ['ops.digital.delivery_needed'],
+  },
+  DIGITAL_DELIVERY_DONE: {
+    l: 'DG8',
+    topic: 'DIGITAL_DELIVERY',
+    templates: ['ops.digital.delivery_done'],
+  },
+  DIGITAL_DELIVERY_FAILED: {
+    l: 'DG9',
+    topic: 'DIGITAL_DELIVERY',
+    templates: ['ops.digital.delivery_failed'],
+  },
+  DIGITAL_REFUND_REQUESTED: {
+    l: 'DG10',
+    topic: 'DIGITAL_REFUNDS',
+    templates: ['ops.digital.refund_requested'],
+  },
+  DIGITAL_REFUNDED: {
+    l: 'DG11',
+    topic: 'DIGITAL_REFUNDS',
+    templates: ['ops.digital.refund_done'],
+  },
+  DIGITAL_WARRANTY: {
+    l: 'DG12',
+    topic: 'DIGITAL_REFUNDS',
+    templates: ['ops.digital.warranty_claim'],
+  },
+  /*
+   * Buying from a supplier. The type, its switch and its topic exist with the other thirteen, so
+   * the structure an operator arranges does not move later; nothing writes it until the supplier
+   * module does.
+   */
+  DIGITAL_SUPPLY_EVENT: {
+    l: 'DG13',
+    topic: 'DIGITAL_SUPPLY',
+    templates: ['ops.digital.supply_event'],
+  },
+  /* An operational event of the digital payment lane, or of a `digital_` code. */
+  DIGITAL_ALERT: { l: 'DG14', topic: 'ERRORS', templates: ['ops.digital.alert'] },
 } as const satisfies Record<OpsLogTypeId, OpsLogTypeDefinition>;
 
 export function opsLogTypeTopic(id: OpsLogTypeId): OpsLogTopicCategory {
   return OPS_LOG_TYPES[id].topic;
+}
+
+/**
+ * The types whose topic an administrator may change (`ops.log.type_topics`). The digital ones
+ * only: every other type keeps the topic it has always had.
+ */
+export function opsLogTypeIsRoutable(id: OpsLogTypeId): boolean {
+  return id.startsWith('DIGITAL_');
+}
+
+/**
+ * Where a type goes given the stored choices. A type that is not routable, a type nobody chose
+ * for, or a topic this release does not know all read as the type's own topic.
+ */
+export function opsLogTypeTopicIn(
+  chosen: Readonly<Record<string, string>>,
+  id: OpsLogTypeId,
+): OpsLogTopicCategory {
+  const choice = opsLogTypeIsRoutable(id) ? chosen[id] : undefined;
+  return choice !== undefined && isOpsLogTopicCategory(choice) ? choice : opsLogTypeTopic(id);
 }
 
 /** Whether the type is an error report the optional storm roll-up may merge. */
@@ -316,6 +423,9 @@ export const OPS_LOG_BUTTON_KINDS = [
   'RESELLER_REQUEST_APPROVE',
   'RESELLER_REQUEST_REJECT',
   'RESELLER_REQUEST_MESSAGE',
+  // Digital commerce: an order's page, and the receipts waiting for review.
+  'DIGITAL_ORDER',
+  'DIGITAL_RECEIPTS',
 ] as const;
 export type OpsLogButtonKind = (typeof OPS_LOG_BUTTON_KINDS)[number];
 
@@ -393,6 +503,12 @@ export function opsLogButtonPath(button: OpsLogButton): string | null {
     case 'RESELLER_REQUEST_REJECT':
     case 'RESELLER_REQUEST_MESSAGE':
       return null;
+    case 'DIGITAL_ORDER': {
+      const id = needsRef();
+      return id === null ? null : `/virtual-services/orders/${id}`;
+    }
+    case 'DIGITAL_RECEIPTS':
+      return '/virtual-services/payment-receipts';
     case 'DASHBOARD':
       return '/';
     case 'NOTIFICATIONS':
@@ -456,6 +572,9 @@ const TOKENS = {
   orderCode: ['STRING', 'The order’s 8-character public code.'],
   serviceCode: ['STRING', 'The service’s 8-character public code.'],
   ticketNumber: ['STRING', 'The ticket’s number.'],
+  quantity: ['NUMBER', 'Digital commerce: how many units of the product the order has.'],
+  deadline: ['DATETIME', 'Digital commerce: when the promised delivery time ends.'],
+  warrantyUntil: ['DATETIME', 'Digital commerce: when the order’s warranty ends.'],
   requestNumber: ['STRING', 'PR-2: the reseller request’s number.'],
   servicesCount: ['NUMBER', 'PR-2: how many services the customer has.'],
   totalPaid: ['MONEY', 'PR-2: what the customer has paid in all.'],
@@ -1340,6 +1459,96 @@ export const OPS_LOG_TEMPLATES = [
     [
       ...req('codeCount', 'amount', 'faceTotal', 'expiry', 'at'),
       ...opt('batchLabel', 'adminName', 'adminUsername', 'adminTelegramId', 'reason'),
+    ],
+  ),
+  logTemplate(
+    'ops.digital.order_new',
+    'Digital commerce: a customer placed an order and has not paid it yet.',
+    [...req('amount', 'at'), ...WHO(), ...opt('orderCode', 'productTitle', 'quantity')],
+  ),
+  logTemplate(
+    'ops.digital.order_closed',
+    'Digital commerce: an unpaid order was cancelled, or its payment window closed.',
+    [...req('heading', 'amount', 'at'), ...WHO(), ...opt('orderCode', 'productTitle', 'quantity')],
+  ),
+  logTemplate(
+    'ops.digital.payment_confirmed',
+    'Digital commerce: an order was paid. No payment secret is ever a value here.',
+    [
+      ...req('amount', 'at'),
+      ...WHO(),
+      ...opt('orderCode', 'productTitle', 'quantity', 'method', 'reference'),
+    ],
+  ),
+  logTemplate(
+    'ops.digital.receipt_waiting',
+    'Digital commerce: a transfer receipt is waiting to be reviewed. The picture stays in the Web Admin.',
+    [
+      ...req('at'),
+      ...WHO(),
+      ...opt('orderCode', 'productTitle', 'quantity', 'amount', 'method', 'reference'),
+    ],
+  ),
+  logTemplate(
+    'ops.digital.payment_problem',
+    'Digital commerce: a payment failed, or its outcome is not settled and needs an operator.',
+    [
+      ...req('heading', 'cause', 'at'),
+      ...WHO(),
+      ...opt('orderCode', 'productTitle', 'quantity', 'amount', 'method', 'reference'),
+    ],
+  ),
+  logTemplate(
+    'ops.digital.delivered_auto',
+    'Digital commerce: an order was delivered from stock without an operator. What was delivered is never a value here.',
+    [...req('at'), ...WHO(), ...opt('orderCode', 'productTitle', 'quantity', 'amount')],
+  ),
+  logTemplate(
+    'ops.digital.delivery_needed',
+    'Digital commerce: a paid order waits for an operator to deliver it, with the time promised.',
+    [...req('at'), ...WHO(), ...opt('orderCode', 'productTitle', 'quantity', 'amount', 'deadline')],
+  ),
+  logTemplate(
+    'ops.digital.delivery_done',
+    'Digital commerce: an operator completed a delivery. What was delivered is never a value here.',
+    [...req('at'), ...WHO(), ...opt('orderCode', 'productTitle', 'quantity', 'amount')],
+  ),
+  logTemplate(
+    'ops.digital.delivery_failed',
+    'Digital commerce: a paid order could not be delivered and its money is owed back.',
+    [...req('cause', 'at'), ...WHO(), ...opt('orderCode', 'productTitle', 'quantity', 'amount')],
+  ),
+  logTemplate(
+    'ops.digital.refund_requested',
+    'Digital commerce: a customer asked for their money back. Their own words stay in the Web Admin.',
+    [...req('at'), ...WHO(), ...opt('orderCode', 'productTitle', 'quantity', 'amount')],
+  ),
+  logTemplate(
+    'ops.digital.refund_done',
+    'Digital commerce: a refund was recorded, and where the money went.',
+    [...req('channel', 'at'), ...WHO(), ...opt('orderCode', 'productTitle', 'quantity', 'amount')],
+  ),
+  logTemplate(
+    'ops.digital.warranty_claim',
+    'Digital commerce: a customer opened a support ticket about an order that is still under warranty.',
+    [
+      ...req('at'),
+      ...WHO(),
+      ...opt('orderCode', 'productTitle', 'quantity', 'ticketNumber', 'warrantyUntil'),
+    ],
+  ),
+  logTemplate(
+    'ops.digital.supply_event',
+    'Digital commerce: a purchase from a supplier was made, failed, or is unresolved. Reserved for the supplier module.',
+    [...req('heading', 'at'), ...opt('amount', 'productTitle', 'orderCode', 'reference')],
+  ),
+  logTemplate(
+    'ops.digital.alert',
+    'Digital commerce: an operational event of the digital shop, in the same shape as every other operational event.',
+    [
+      ...req('severity'),
+      ...opt('heading', 'technical', 'details', 'occurrences', 'firstSeenAt', 'lastSeenAt'),
+      ...opt('serviceUsername', 'code', 'message'),
     ],
   ),
 ] as const;

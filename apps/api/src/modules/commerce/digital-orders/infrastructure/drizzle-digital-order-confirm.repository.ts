@@ -20,13 +20,16 @@ import {
   requireTenantId,
   type TransactionScope,
 } from '../../../../infrastructure/persistence/unit-of-work.js';
+import type { DigitalOrderSettlementRepository } from '../application/digital-order-settlement.js';
 import type {
   DigitalCheckoutOrder,
   DigitalOrderConfirmRepository,
 } from '../application/digital-order-confirm.service.js';
 
 @ScopeBound()
-export class DrizzleDigitalOrderConfirmRepository implements DigitalOrderConfirmRepository {
+export class DrizzleDigitalOrderConfirmRepository
+  implements DigitalOrderConfirmRepository, DigitalOrderSettlementRepository
+{
   async buyer(
     scope: TenantContext,
     customerId: string,
@@ -111,6 +114,8 @@ export class DrizzleDigitalOrderConfirmRepository implements DigitalOrderConfirm
       titleFa: data.titleFa,
       titleEn: data.titleEn,
       durationDays: data.durationDays,
+      periodStart: data.periodStart,
+      reminderDays: data.reminderDays,
       denomination: data.denomination,
       region: data.region,
       minQuantity: data.minQuantity,
@@ -250,6 +255,8 @@ export class DrizzleDigitalOrderConfirmRepository implements DigitalOrderConfirm
           id: variant.id,
           revision: variant.revision,
           durationDays: variant.durationDays,
+          // When its period begins is a term of the sale: a later edit is not this order's.
+          periodStart: variant.periodStart,
           denomination: variant.denomination,
         },
       },
@@ -293,5 +300,29 @@ export class DrizzleDigitalOrderConfirmRepository implements DigitalOrderConfirm
         createdAt: snapshot.createdAt,
       }),
     );
+  }
+
+  async markPaid(scope: TenantContext, orderId: string, now: Date, { tx }: TransactionScope) {
+    const tenantId = requireTenantId(scope);
+    const [paid] = await tx
+      .update(orders)
+      .set({ state: 'PAID', settledAt: now, updatedAt: now })
+      .where(
+        and(
+          eq(orders.tenantId, tenantId),
+          eq(orders.id, orderId),
+          eq(orders.businessDomain, 'DIGITAL'),
+          eq(orders.purpose, 'DIGITAL_PRODUCT'),
+          eq(orders.state, 'AWAITING_PAYMENT'),
+        ),
+      )
+      .returning({ id: orders.id });
+    if (paid === undefined) return null;
+    const [line] = await tx
+      .select({ botInstanceId: dpOrderLines.botInstanceId })
+      .from(dpOrderLines)
+      .where(and(eq(dpOrderLines.tenantId, tenantId), eq(dpOrderLines.orderId, orderId)))
+      .limit(1);
+    return line ?? null;
   }
 }

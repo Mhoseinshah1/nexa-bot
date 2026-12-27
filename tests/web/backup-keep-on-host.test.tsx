@@ -241,20 +241,18 @@ describe('the Recovery page when the host holds no archive', () => {
         permissions={ALL}
       />,
     );
-  /** Whether the restore card comes before the schedule card in the document. */
-  const restoreLeads = (): boolean => {
-    const restore = document.querySelector('.recovery-operations');
-    const schedule = screen.getAllByText(t('web.backup_schedule_title'))[0];
-    if (restore === null || schedule === undefined) throw new Error('both cards are drawn');
-    return Boolean(restore.compareDocumentPosition(schedule) & Node.DOCUMENT_POSITION_FOLLOWING);
-  };
+  /** Whether the first view itself offers the way to the restore. */
+  const toRestore = () => screen.queryByRole('button', { name: t('web.recovery_open_restore') });
 
   it('leads with «بارگذاری فایل بکاپ» and says where the file is', async () => {
     stubApi(pageRoutes([run(false)]));
     render();
     expect(await screen.findByText('بارگذاری فایل بکاپ')).toBeInTheDocument();
-    expect(screen.getByText(t('web.recovery_upload_default_hint'))).toBeInTheDocument();
-    expect(restoreLeads()).toBe(true);
+    expect(screen.getAllByText(t('web.recovery_upload_default_hint'))).not.toHaveLength(0);
+    // V5: the backups are one view and the restore another; the first one leads to it.
+    fireEvent.click(toRestore()!);
+    expect(screen.getByLabelText(t('web.recovery_upload_choose'))).toBeVisible();
+    expect(document.getElementById('bk-overview')).not.toBeVisible();
   });
 
   it('keeps today’s page while an archive is on the host', async () => {
@@ -263,6 +261,6 @@ describe('the Recovery page when the host holds no archive', () => {
     await screen.findByLabelText(t('web.recovery_upload_choose'));
     await screen.findAllByRole('link', { name: new RegExp(t('web.recovery_download')) });
     expect(screen.queryByText('بارگذاری فایل بکاپ')).toBeNull();
-    expect(restoreLeads()).toBe(false);
+    expect(toRestore()).toBeNull();
   });
 });

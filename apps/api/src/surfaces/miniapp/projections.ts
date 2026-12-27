@@ -1,5 +1,6 @@
 import {
   orderCodeOf,
+  money,
   paymentTrackingCode,
   plainAmount,
   toWire,
@@ -146,6 +147,37 @@ export function instructionWire(instruction: ManualTransferInstruction): MiniApp
             holderName: destination.holderName === '' ? null : destination.holderName,
             bankName: destination.bankName === '' ? null : destination.bankName,
           },
+  };
+}
+
+/** A provider's own card (TonPays Telegram) as the same instruction, or null when it gave none. */
+export function providerCardWire({
+  payment,
+  invoice,
+}: GatewayAttemptView): MiniAppCardInstruction | null {
+  if (invoice.creationState !== 'CREATED' || invoice.cardNumber === null) return null;
+  const figure = invoice.finalAmount ?? invoice.sentAmount;
+  // The provider's exact figure is what identifies the transfer, so it is what is shown.
+  const amount =
+    invoice.providerUnit === 'IRR' || invoice.providerUnit === 'IRT'
+      ? money(figure, invoice.providerUnit)
+      : amountToTransfer(payment);
+  const figures = transferFigures(amount);
+  return {
+    paymentId: payment.id,
+    orderId: payment.orderId,
+    amount: wire(amount),
+    copyAmount: figures?.copyRial ?? plainAmount(amount),
+    amountRial: figures?.amountRial ?? null,
+    amountToman: figures?.amountToman ?? null,
+    reference: paymentTrackingCode(payment),
+    expiresAt: payment.expiresAt?.toISOString() ?? null,
+    destination: {
+      cardNumber: invoice.cardNumber,
+      copyCardNumber: cardNumberToCopy(invoice.cardNumber),
+      holderName: invoice.cardName === '' ? null : invoice.cardName,
+      bankName: null,
+    },
   };
 }
 

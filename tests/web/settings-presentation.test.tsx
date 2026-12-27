@@ -72,11 +72,26 @@ const OPS_GROUP_VIEW = {
   checkedAt: null,
   lastDeliveredAt: null,
   topics: [
-    { category: 'SYSTEM', state: 'READY', lastDeliveredAt: null, recreatedCount: 0 },
-    { category: 'PAYMENTS', state: 'READY', lastDeliveredAt: null, recreatedCount: 0 },
+    {
+      category: 'SYSTEM',
+      state: 'READY',
+      lastDeliveredAt: null,
+      recreatedCount: 0,
+      threadId: null,
+      mapped: false,
+    },
+    {
+      category: 'PAYMENTS',
+      state: 'READY',
+      lastDeliveredAt: null,
+      recreatedCount: 0,
+      threadId: null,
+      mapped: false,
+    },
   ],
   queue: { pending: 0, preserved: 0 },
   laneEnabled: true,
+  autoTopics: true,
   pendingCodeExpiresAt: null,
   bots: [],
   manual: { configured: false, inUse: false },
@@ -133,13 +148,11 @@ describe('the settings presentation registry', () => {
 });
 
 describe('the settings page', () => {
-  it('shows the operator header and no developer metadata', async () => {
+  it('shows no developer metadata', async () => {
     stubApi(ROUTES);
     const { container } = renderPage(<SettingsPage mayEdit denied={false} />);
     await openSettingsGroupOf('ops.notifications.max_per_minute');
     await screen.findByRole('heading', { name: t('web.setting_ops_max_per_minute') });
-
-    expect(screen.getByText('تنظیمات موردنظر را تغییر دهید و ذخیره کنید.')).toBeInTheDocument();
 
     const text = visibleText(container);
     for (const definition of SETTINGS) {

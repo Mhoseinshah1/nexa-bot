@@ -5,6 +5,7 @@ import {
   type ActorContext,
   type DigitalAdminOrderDetail,
   type DigitalAdminOrderFilters,
+  type DigitalAdminOrderPage,
   type DigitalAdminOrderRow,
   type TenantContext,
   type UnitOfWork,
@@ -25,6 +26,11 @@ export interface DigitalAdminOrdersRepository {
     filters: DigitalAdminOrderFilters,
     tx: TransactionScope,
   ): Promise<DigitalAdminOrderRow[]>;
+  totals(
+    scope: TenantContext,
+    filters: DigitalAdminOrderFilters,
+    tx: TransactionScope,
+  ): Promise<DigitalAdminOrderPage['totals']>;
   detail(
     scope: TenantContext,
     id: string,
@@ -54,11 +60,12 @@ export class DigitalAdminOrdersService {
     await this.guard.check(scope, actor, 'digital.orders.view');
     if (filters.customerTelegramId !== undefined)
       await this.guard.check(scope, actor, 'users.view');
-    const items = await this.uow.runSnapshot(scope, (tx) =>
-      this.repository.list(scope, limit + 1, cursor, filters, tx),
-    );
+    const { items, totals } = await this.uow.runSnapshot(scope, async (tx) => ({
+      items: await this.repository.list(scope, limit + 1, cursor, filters, tx),
+      totals: await this.repository.totals(scope, filters, tx),
+    }));
     const page = items.slice(0, limit);
-    return { items: page, next: items.length > limit ? (page.at(-1) ?? null) : null };
+    return { items: page, next: items.length > limit ? (page.at(-1) ?? null) : null, totals };
   }
 
   async detail(

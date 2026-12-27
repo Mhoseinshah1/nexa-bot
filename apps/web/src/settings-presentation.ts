@@ -130,6 +130,7 @@ export type SettingControl =
  */
 export const SETTINGS_MANAGED_ELSEWHERE: readonly SettingKey[] = [
   'reminders.usage_remaining_gb',
+  'reminders.digital_subscription_days',
   // R5A item 4: each gateway's late-credit switch, and the one polling window, are drawn on
   // that gateway's own page («پرداخت دیرهنگام»), beside the route they govern.
   LATE_CREDIT_SETTING_KEYS.TONPAYS,
@@ -395,6 +396,18 @@ export const SETTING_PRESENTATION: Readonly<Record<SettingKey, SettingPresentati
     description: 'web.opslog_storm_threshold_hint',
     group: 'ops',
     control: { kind: 'integer', unit: 'web.unit_messages' },
+  },
+  'ops.log.type_topics': {
+    title: 'web.opslog_type_topics',
+    description: 'web.opslog_type_topics_hint',
+    group: 'ops',
+    control: { kind: 'text' },
+  },
+  'ops.log.auto_topics': {
+    title: 'web.opsgroup_auto_topics',
+    description: 'web.opsgroup_auto_topics_hint',
+    group: 'ops',
+    control: { kind: 'boolean', on: 'web.backup_schedule_on', off: 'web.backup_schedule_off' },
   },
   'ops.log.storm_window_minutes': {
     title: 'web.opslog_storm_window',
@@ -821,6 +834,12 @@ export const SETTING_PRESENTATION: Readonly<Record<SettingKey, SettingPresentati
     group: 'reminders',
     control: { kind: 'integer', unit: 'web.unit_days' },
   },
+  'reminders.digital_subscription_days': {
+    title: 'web.setting_reminders_digital_subscription_days',
+    description: 'web.setting_reminders_digital_subscription_days_desc',
+    group: 'reminders',
+    control: { kind: 'text' },
+  },
   'reminders.usage_remaining_gb': {
     title: 'web.reminders_absolute_gb',
     description: 'web.reminders_absolute_gb_hint',
@@ -859,6 +878,12 @@ export const SETTING_PRESENTATION: Readonly<Record<SettingKey, SettingPresentati
     control: { kind: 'integer', unit: 'web.unit_minutes' },
   },
   // PR-2: the wait after a rejected reseller request.
+  dp_manual_delivery_hours: {
+    title: 'web.setting_dp_manual_delivery_hours',
+    description: 'web.setting_dp_manual_delivery_hours_desc',
+    group: 'sales',
+    control: { kind: 'integer', unit: 'web.unit_hours' },
+  },
   dp_reservation_minutes: {
     title: 'web.setting_dp_reservation_minutes',
     description: 'web.setting_dp_reservation_minutes_desc',

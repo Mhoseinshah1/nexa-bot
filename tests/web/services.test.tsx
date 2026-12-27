@@ -17,7 +17,7 @@ import { massDefinitionOf, type ServiceFilters } from '../../apps/web/src/pages/
 import { resolve } from '../../apps/web/src/app';
 import { PLANNED_SURFACES } from '../../apps/web/src/pages/planned';
 import { renderPage, stubApi } from './harness';
-import { openFilterPanel } from './ui-helpers';
+import { findAction, getAction, getActionGroup, openFilterPanel, queryAction } from './ui-helpers';
 import { t, type WebKey } from '../../apps/web/src/i18n/web.fa';
 import { sourceFilterAbsent, rowHasBadge } from './source-helpers';
 
@@ -601,7 +601,7 @@ describe('the service detail', () => {
       'موقتاً غیرفعال کن',
       'دوباره فعال کن',
     ]) {
-      expect(screen.getByRole('button', { name: label }), label).toBeInTheDocument();
+      expect(getAction(label), label).toBeInTheDocument();
     }
   });
 
@@ -623,7 +623,7 @@ describe('the service detail', () => {
     renderPage(<ServiceDetailPage id={SERVICE_ID} denied={false} mayEdit mayTerminate />);
     await screen.findAllByText('nx-7f3a91');
 
-    expect(screen.getByRole('button', { name: 'موقتاً غیرفعال کن' })).toBeDisabled();
+    expect(getAction('موقتاً غیرفعال کن')).toBeDisabled();
     // The reason is on the button itself (hover and focus) and in the folded list.
     expect(screen.getByRole('button', { name: 'موقتاً غیرفعال کن' })).toHaveAccessibleDescription(
       /نوع پنل این سرویس چنین کاری را پشتیبانی نمی‌کند/,
@@ -643,7 +643,7 @@ describe('the service detail', () => {
       actionRoute('suspend', { state: 'ACTIVE' }),
     ]);
     renderPage(<ServiceDetailPage id={SERVICE_ID} denied={false} mayEdit mayTerminate />);
-    const button = await screen.findByRole('button', { name: 'موقتاً غیرفعال کن' });
+    const button = await findAction('موقتاً غیرفعال کن');
 
     fireEvent.click(button);
 
@@ -667,7 +667,7 @@ describe('the service detail', () => {
     ]);
     renderPage(<ServiceDetailPage id={SERVICE_ID} denied={false} mayEdit mayTerminate />);
 
-    fireEvent.click(await screen.findByRole('button', { name: 'موقتاً غیرفعال کن' }));
+    fireEvent.click(await findAction('موقتاً غیرفعال کن'));
 
     expect(await screen.findByText(/درخواست ثبت شد/)).toBeInTheDocument();
   });
@@ -680,7 +680,7 @@ describe('the service detail', () => {
     ]);
     renderPage(<ServiceDetailPage id={SERVICE_ID} denied={false} mayEdit mayTerminate />);
 
-    fireEvent.click(await screen.findByRole('button', { name: 'ارسال مجدد لینک به مشتری' }));
+    fireEvent.click(await findAction('ارسال مجدد لینک به مشتری'));
 
     expect(await screen.findByText(/لینک برای مشتری فرستاده شد/)).toBeInTheDocument();
   });
@@ -704,7 +704,7 @@ describe('the service detail', () => {
     await screen.findAllByText('nx-7f3a91');
 
     expect(screen.getAllByText(/به دسترسی «ویرایش سرویس» نیاز دارید/).length).toBeGreaterThan(0);
-    expect(screen.getByRole('button', { name: 'موقتاً غیرفعال کن' })).toBeDisabled();
+    expect(getAction('موقتاً غیرفعال کن')).toBeDisabled();
     expect(api.calls.map((call) => call.method)).toEqual(['GET', 'GET']);
   });
 
@@ -750,10 +750,10 @@ describe('the service detail', () => {
     renderPage(<ServiceDetailPage id={SERVICE_ID} denied={false} mayEdit mayTerminate={false} />);
     await screen.findAllByText('nx-7f3a91');
 
-    expect(screen.getByRole('button', { name: 'موقتاً غیرفعال کن' })).toBeEnabled();
+    expect(getAction('موقتاً غیرفعال کن')).toBeEnabled();
     expect(screen.getByText(/پایان دادن به سرویس دسترسی جداگانه‌ای دارد/)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'پایان بده' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'حذف سرویس…' })).toBeNull();
+    expect(queryAction('پایان بده')).toBeNull();
+    expect(queryAction('حذف سرویس…')).toBeNull();
   });
 
   it('keeps the terminate button unpressable until the phrase matches exactly', async () => {
@@ -771,7 +771,7 @@ describe('the service detail', () => {
     await screen.findAllByText('nx-7f3a91');
 
     // Item 11: «حذف سرویس…» opens the modal; «فقط حذف سرویس» is the default option.
-    fireEvent.click(screen.getByRole('button', { name: 'حذف سرویس…' }));
+    fireEvent.click(getAction('حذف سرویس…'));
     const dialog = await screen.findByRole('dialog');
     const button = screen.getByRole('button', { name: 'پایان بده' });
     expect(button).toBeDisabled();
@@ -795,7 +795,7 @@ describe('the service detail', () => {
     renderPage(<ServiceDetailPage id={SERVICE_ID} denied={false} mayEdit mayTerminate />);
     await screen.findAllByText('nx-7f3a91');
 
-    fireEvent.click(screen.getByRole('button', { name: 'حذف سرویس…' }));
+    fireEvent.click(getAction('حذف سرویس…'));
     const dialog = await screen.findByRole('dialog');
     const input = dialog.querySelector('input[dir="ltr"]');
     if (input === null) throw new Error('no confirmation input');
@@ -822,7 +822,7 @@ describe('the service detail', () => {
       actionRoute('suspend', { state: 'ACTIVE' }),
     ]);
     renderPage(<ServiceDetailPage id={SERVICE_ID} denied={false} mayEdit mayTerminate />);
-    fireEvent.click(await screen.findByRole('button', { name: 'موقتاً غیرفعال کن' }));
+    fireEvent.click(await findAction('موقتاً غیرفعال کن'));
     await screen.findByText(/درخواست ثبت شد/);
 
     await waitFor(() => {
@@ -840,7 +840,7 @@ describe('the service detail', () => {
     // Package F built the CUSTOMER's transfer, from the bot. The operator page has no
     // transfer, not even a disabled one, and no longer narrates the absence.
     expect(screen.queryByText(/انتقال سرویس از پنل مدیریت ساخته نشده است/)).toBeNull();
-    expect(screen.queryByRole('button', { name: /انتقال/ })).toBeNull();
+    expect(queryAction(/انتقال/)).toBeNull();
   });
 
   it('says a service has no operations rather than drawing an empty history', async () => {
@@ -964,7 +964,7 @@ describe('the promotion of /services', () => {
     expect(pager).not.toBeNull();
     const labels = [...pager!.querySelectorAll('button')].map((b) => b.textContent ?? '');
     // «تازه‌تر» goes back to the newer page; «قدیمی‌تر» is the next one (X2).
-    expect(labels).toEqual([t('web.page_newer'), t('web.page_older')]);
+    expect(labels).toEqual([t('web.page_previous'), t('web.page_next')]);
   });
 
   it('refuses to render the list at all without services.view', () => {
@@ -998,7 +998,11 @@ describe('the service action panel', () => {
     renderPage(<ServiceDetailPage id={SERVICE_ID} denied={false} mayEdit mayTerminate mayGrant />);
     await screen.findAllByText('nx-7f3a91');
     const panel = screen.getByRole('region', { name: t('web.service_action_panel_title') });
-    const group = (key: WebKey) => within(panel).getByRole('group', { name: t(key) });
+    const group = (key: WebKey) => {
+      const box = getActionGroup(t(key));
+      expect(panel).toContainElement(box);
+      return box;
+    };
     expect(
       within(group('web.service_group_panel')).getByRole('button', {
         name: t('web.service_action_sync_usage'),
@@ -1032,7 +1036,7 @@ describe('the service action panel', () => {
     stubApi(detail({ actions: actionsWith({ TERMINATE: 'AVAILABLE' }) }));
     renderPage(<ServiceDetailPage id={SERVICE_ID} denied={false} mayEdit mayTerminate />);
     await screen.findAllByText('nx-7f3a91');
-    fireEvent.click(screen.getByRole('button', { name: 'حذف سرویس…' }));
+    fireEvent.click(getAction('حذف سرویس…'));
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByText(t('web.service_terminate_danger'))).toBeInTheDocument();
   });
@@ -1041,7 +1045,7 @@ describe('the service action panel', () => {
     stubApi(detail({ actions: actionsWith({ TERMINATE: 'IN_PROGRESS' }) }));
     renderPage(<ServiceDetailPage id={SERVICE_ID} denied={false} mayEdit mayTerminate />);
     await screen.findAllByText('nx-7f3a91');
-    const terminate = screen.getByRole('button', { name: 'حذف سرویس…' });
+    const terminate = getAction('حذف سرویس…');
     expect(terminate).toBeDisabled();
     expect(terminate).toHaveAccessibleDescription(t('web.service_blocker_in_progress'));
   });
@@ -1145,6 +1149,14 @@ describe('rows imported from Mirza', () => {
  * server's order (by the ORIGINAL purchase) drawn as it arrives, and the tab carried into what a
  * mass action selects.
  */
+/** V5: «near its end» is a tab of its own beside the server's three lifecycles. */
+const LIFECYCLE_LABELS = [
+  t('web.services_scope_live'),
+  t('web.services_scope_expiring'),
+  'پایان‌یافته',
+  'همه',
+];
+
 describe('the lifecycle tabs', () => {
   // Demo parity: real tabs again (the redesign had made them chips).
   const lifecycleChips = () => screen.getByRole('tablist', { name: t('web.services_title') });
@@ -1162,8 +1174,8 @@ describe('the lifecycle tabs', () => {
 
     expect(listParams(api.calls).map((params) => params.get('lifecycle'))).toEqual(['LIVE']);
     const chips = within(lifecycleChips()).getAllByRole('tab');
-    expect(chips.map((chip) => chip.textContent)).toEqual(['فعال', 'پایان‌یافته', 'همه']);
-    expect(chipNamed('فعال').getAttribute('aria-selected')).toBe('true');
+    expect(chips.map((chip) => chip.textContent)).toEqual(LIFECYCLE_LABELS);
+    expect(chipNamed(t('web.services_scope_live')).getAttribute('aria-selected')).toBe('true');
   });
 
   /*
@@ -1198,7 +1210,7 @@ describe('the lifecycle tabs', () => {
         within(lifecycleChips())
           .getAllByRole('tab', { selected: true })
           .map((chip) => chip.textContent),
-      ).toEqual([{ LIVE: 'فعال', ENDED: 'پایان‌یافته', ALL: 'همه' }[tab]]);
+      ).toEqual([{ LIVE: t('web.services_scope_live'), ENDED: 'پایان‌یافته', ALL: 'همه' }[tab]]);
       unmount();
     }
   });
@@ -1252,7 +1264,7 @@ describe('the lifecycle tabs', () => {
       />,
     );
     await screen.findAllByText('nx-7f3a91');
-    fireEvent.click(chipNamed('فعال'));
+    fireEvent.click(chipNamed(t('web.services_scope_live')));
     await waitFor(() => expect(window.location.search).toBe(''));
   });
 

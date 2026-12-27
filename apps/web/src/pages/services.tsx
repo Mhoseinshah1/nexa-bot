@@ -608,6 +608,40 @@ export function ServicesPage({
     ...extraRows,
   ];
 
+  type Scope = ServiceListLifecycle | 'EXPIRING';
+  const soon = lifecycle === 'LIVE' && filters.expiringWithinHours === 72;
+  const scopes: { id: Scope; label: string }[] = LIFECYCLE_TABS.map((tab) => ({
+    id: tab.id,
+    label: tab.id === 'LIVE' ? t('web.services_scope_live') : t(tab.label),
+  }));
+
+  scopes.splice(1, 0, { id: 'EXPIRING', label: t('web.services_scope_expiring') });
+
+  const lifeTabs = !denied ? (
+    <Tabs<Scope>
+      value={soon ? 'EXPIRING' : lifecycle}
+      onChange={(next) => {
+        if (next === 'EXPIRING')
+          setQueries(route, [
+            ['lifecycle', null],
+            ['state', null],
+            ['expiring', '72'],
+            ['cursor', null],
+          ]);
+        else if (soon || (next === 'ENDED' && filters.expiringWithinHours !== null))
+          setQueries(route, [
+            ['lifecycle', next === 'LIVE' ? null : next],
+            ['expiring', null],
+            ['state', knownState && LIFECYCLE_STATES[next].includes(knownState) ? state : null],
+            ['cursor', null],
+          ]);
+        else selectLifecycle(next);
+      }}
+      items={scopes}
+      panelId={LIFECYCLE_PANEL_ID}
+      label={t('web.services_title')}
+    />
+  ) : null;
   return (
     <>
       <PageHead
@@ -636,17 +670,10 @@ export function ServicesPage({
       <Card className="ca-list">
         {/* Track 3 §3: the lifecycle is in the URL, and the server filters and orders by it.
             Demo parity: real tabs again (live / ended / all), not chips. */}
-        {!denied && (
-          <Tabs
-            value={lifecycle}
-            onChange={selectLifecycle}
-            items={LIFECYCLE_TABS.map((tab) => ({ id: tab.id, label: t(tab.label) }))}
-            panelId={LIFECYCLE_PANEL_ID}
-            label={t('web.services_title')}
-          />
-        )}
+        {toolbarHidden && lifeTabs}
         <div hidden={toolbarHidden}>
           <ListFilterBar
+            primary={lifeTabs}
             first="search"
             label={t('web.services_title')}
             search={
@@ -678,7 +705,10 @@ export function ServicesPage({
           />
         </div>
 
-        <TabPanel id={LIFECYCLE_PANEL_ID} labelledBy={`${LIFECYCLE_PANEL_ID}-tab-${lifecycle}`}>
+        <TabPanel
+          id={LIFECYCLE_PANEL_ID}
+          labelledBy={`${LIFECYCLE_PANEL_ID}-tab-${soon ? 'EXPIRING' : lifecycle}`}
+        >
           <div className="list-body">
             <StateSwitch query={services} denied={denied}>
               {services.data === undefined ? null : services.data.services.length === 0 ? (
@@ -693,6 +723,7 @@ export function ServicesPage({
               ) : (
                 <>
                   <DataTable
+                    displayOptions
                     stack="labelled"
                     caption={t('web.services_title')}
                     columns={columns}
@@ -1163,7 +1194,6 @@ export function ServiceDetailPage({
       <StateSwitch query={service} denied={denied}>
         {row === undefined ? null : (
           <>
-            <TechnicalIds id={row.id} />
             {row.blockManagement === true && (
               <ServiceBlocksCard serviceId={row.id} mayEdit={mayEdit} />
             )}
@@ -1186,6 +1216,7 @@ export function ServiceDetailPage({
               }
               meta={<ServiceMetaLine row={row} />}
             />
+            <TechnicalIds id={row.id} />
             {/*
               Track 3 §3: one quiet line for an IMPORTED service — the date the list orders it by.
               The API normalises `originalStartedAt` to `createdAt` for a native service, so the

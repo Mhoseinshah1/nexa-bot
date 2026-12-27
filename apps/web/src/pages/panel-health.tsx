@@ -38,7 +38,6 @@ import {
   PageHead,
   Quantity,
   RefLink,
-  Disclosure,
   StateSwitch,
   Textarea,
   useToast,
@@ -133,10 +132,7 @@ export function PanelHealthPage({
         title={t('web.nav_panel_health')}
         actions={<ListFreshness query={health} hidden={denied} />}
       />
-      <Disclosure size="sm" summary={t('web.ph_rules_fold')}>
-        <p className="muted small">{t('web.ph_subtitle')}</p>
-        <p className="muted small">{t('web.ph_page_note')}</p>
-      </Disclosure>
+
       <StateSwitch
         query={health}
         denied={denied}
@@ -475,7 +471,6 @@ function PanelConditions({ conditions }: { conditions: PanelHealthRow['condition
       {history.length > 0 && (
         <>
           <h3 className="small">{t('web.ph_conditions_history')}</h3>
-          <p className="faint small">{t('web.ph_conditions_history_hint')}</p>
           <ul className="ph-conditions-history" aria-label={t('web.ph_conditions_history')}>
             {history.map((condition) => (
               <li key={condition.code}>
@@ -487,9 +482,8 @@ function PanelConditions({ conditions }: { conditions: PanelHealthRow['condition
         </>
       )}
       <p className="faint small">
-        {t('web.ph_conditions_resolved_hint')}{' '}
-        <a href="/notification-center" onClick={onLink}>
-          {t('web.nav_inbox')}
+        <a href="/notification-center?filter=recorded" onClick={onLink}>
+          {t('web.nc_alert_history')}
         </a>
       </p>
     </div>

@@ -1,3 +1,4 @@
+import { digitalDeliveredAt } from '../../digital-fulfillment/infrastructure/delivered-at-sql.js';
 import { sql } from 'drizzle-orm';
 import {
   maskPhoneNumber,
@@ -18,6 +19,7 @@ import type {
   AdminFact,
   BalanceAround,
   CustomerFact,
+  DigitalOrderFact,
   GiftCardBatchFact,
   GiftCardRedemptionFact,
   LedgerEntryFact,
@@ -356,6 +358,87 @@ export class DrizzleOpsLogFacts implements OpsLogFacts {
       before: money(afterMinor - ownMinor, currency),
       after: money(afterMinor, currency),
     };
+  }
+
+  async digitalOrder(
+    scope: TenantContext,
+    orderId: string,
+    tx: TransactionScope,
+  ): Promise<DigitalOrderFact | null> {
+    const tenantId = requireTenantId(scope);
+    const [row] = await this.rows(
+      tx,
+      sql`SELECT o.id, o.code, o.customer_id, o.total_amount, o.currency,
+                 l.product_title, l.variant_title, l.quantity,
+                 p.id AS payment_id, p.method, p.gateway_provider, p.code AS payment_code,
+                 p.reference AS payment_reference,
+                 (SELECT s.deadline FROM dp_manual_steps s
+                   WHERE s.tenant_id = o.tenant_id AND s.order_id = o.id LIMIT 1) AS deadline,
+                 ${digitalDeliveredAt(sql`f`)}
+                   + make_interval(days => (l.policy ->> 'warrantyDays')::int) AS warranty_until
+            FROM orders o
+            JOIN dp_order_lines l ON l.tenant_id = o.tenant_id AND l.order_id = o.id
+            LEFT JOIN dp_order_fulfillments f ON f.tenant_id = o.tenant_id AND f.order_id = o.id
+            LEFT JOIN LATERAL (SELECT q.id, q.method, q.gateway_provider, q.code, q.reference
+                                 FROM payments q
+                                WHERE q.tenant_id = o.tenant_id AND q.order_id = o.id
+                                ORDER BY (q.state = 'CONFIRMED') DESC, q.created_at DESC, q.id DESC
+                                LIMIT 1) p ON true
+           WHERE o.tenant_id = ${tenantId} AND o.id = ${orderId} AND o.business_domain = 'DIGITAL'
+           LIMIT 1`,
+    );
+    if (row === undefined) return null;
+    const product = String(row['product_title']);
+    const variant = String(row['variant_title']);
+    return {
+      id: String(row['id']),
+      code: str(row['code']),
+      customerId: String(row['customer_id']),
+      title: product === variant ? product : `${product} — ${variant}`,
+      quantity: Number(row['quantity']),
+      amount: money(big(row['total_amount']), String(row['currency']) as CurrencyCode),
+      payment:
+        str(row['payment_id']) === null
+          ? null
+          : {
+              id: String(row['payment_id']),
+              method: String(row['method']),
+              gatewayProvider: str(row['gateway_provider']),
+              reference: str(row['payment_code']) ?? String(row['payment_reference']),
+            },
+      deadline: date(row['deadline']),
+      warrantyUntil: date(row['warranty_until']),
+    };
+  }
+
+  async digitalOrderOfPayment(
+    scope: TenantContext,
+    paymentId: string,
+    tx: TransactionScope,
+  ): Promise<string | null> {
+    const [row] = await this.rows(
+      tx,
+      sql`SELECT order_id FROM payments
+           WHERE tenant_id = ${requireTenantId(scope)} AND id = ${paymentId}
+             AND business_domain = 'DIGITAL'`,
+    );
+    return row === undefined ? null : str(row['order_id']);
+  }
+
+  async orderOfTicket(
+    scope: TenantContext,
+    ticketId: string,
+    tx: TransactionScope,
+  ): Promise<{ readonly orderId: string; readonly number: string } | null> {
+    const [row] = await this.rows(
+      tx,
+      sql`SELECT order_id, number::text AS number FROM tickets
+           WHERE tenant_id = ${requireTenantId(scope)} AND id = ${ticketId}`,
+    );
+    const orderId = row === undefined ? null : str(row['order_id']);
+    return row === undefined || orderId === null
+      ? null
+      : { orderId, number: String(row['number']) };
   }
 
   async payment(

@@ -1,3 +1,4 @@
+import { foldText } from '../ui/search-text';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -33,7 +34,6 @@ import {
   Badge,
   Banner,
   Card,
-  Disclosure,
   Drawer,
   Field,
   Ltr,
@@ -76,18 +76,19 @@ const OUTCOME_TONE: Readonly<Record<AppearanceTestOutcome, Tone>> = {
   UNREACHABLE: 'warn',
   RATE_LIMITED: 'warn',
 };
+const TOAST_LABEL: Readonly<Record<AppearanceTestOutcome, WebKey>> = {
+  SENT: 'web.appearance_test_toast_sent',
+  REJECTED: 'web.appearance_test_toast_rejected',
+  UNREACHABLE: 'web.appearance_test_toast_unreachable',
+  RATE_LIMITED: 'web.appearance_test_toast_rate_limited',
+};
+
 const KEYBOARD_PROBE_LABEL: Readonly<
   Record<Exclude<AppearanceTestResponse['keyboardProbe'], 'VERIFIED' | undefined>, WebKey>
 > = {
   UNCONFIRMED: 'web.appearance_keyboard_unconfirmed',
   REJECTED: 'web.appearance_keyboard_rejected',
   UNAVAILABLE: 'web.appearance_keyboard_unavailable',
-};
-const TOAST_LABEL: Readonly<Record<AppearanceTestOutcome, WebKey>> = {
-  SENT: 'web.appearance_test_toast_sent',
-  REJECTED: 'web.appearance_test_toast_rejected',
-  UNREACHABLE: 'web.appearance_test_toast_unreachable',
-  RATE_LIMITED: 'web.appearance_test_toast_rate_limited',
 };
 const ERROR_LABEL: Readonly<Record<AppearanceTestErrorCode, WebKey>> = {
   'appearance.custom_emoji_refused': 'web.appearance_test_error_custom_emoji_refused',
@@ -182,7 +183,13 @@ export function AppearancePage({
   );
 
   const slots = view?.slots ?? [];
-  const { rows: pageSlots, pager: slotPager } = usePagedRows(slots);
+  const [slotQuery, filterSlots] = useState('');
+  const slotList = slots.filter((x) =>
+    foldText([t(SLOT_LABEL[x.slot]), x.slot, x.customEmojiId, x.fallback].join(' ')).includes(
+      foldText(slotQuery),
+    ),
+  );
+  const { rows: pageSlots, pager: slotPager } = usePagedRows(slotList, slotQuery);
   const unsaved = slots.filter((slot) => draftState(slot, draftOf(slot, drafts)).dirty);
   // A slot edited and not saved: leaving the page asks first, whether its sheet is open or not.
   useUnsavedChanges(mayEdit && unsaved.length > 0);
@@ -190,6 +197,39 @@ export function AppearancePage({
   const stored = slots.filter((slot) => slot.customEmojiId !== null).length;
   const custom = slots.filter((slot) => slot.enabled && slot.customEmojiId !== null).length;
 
+  const extras = (
+    <>
+      <AppearanceModeCard mayEdit={mayEdit} />
+      <CustomEmojiLibrary
+        mayEdit={mayEdit}
+        mayViewTemplates={mayViewTemplates}
+        mayViewBroadcasts={mayViewBroadcasts}
+        mayViewCategories={mayViewCategories}
+      />
+    </>
+  );
+  const testWidget = view && (
+    <TestCard
+      bots={view.bots}
+      operatorTelegramBound={view.operatorTelegramBound}
+      configured={
+        (view.operatorTelegramBound && view.hasLibraryEmoji === true) ||
+        view.slots.some((slot) => slot.enabled && slot.customEmojiId !== null)
+      }
+      hasKeyboardEmojiIds={view.hasKeyboardEmojiIds === true}
+      mayEdit={mayEdit}
+      onIdCheck={(result) => {
+        if (result?.status !== 'CHECKED') return;
+        const missingSlots = new Set(result.missingSlots);
+        setMissingIds([
+          ...(result.missingButtonIds ?? []),
+          ...view.slots.flatMap((slot) =>
+            slot.customEmojiId !== null && missingSlots.has(slot.slot) ? [slot.customEmojiId] : [],
+          ),
+        ]);
+      }}
+    />
+  );
   if (denied) {
     return (
       <>
@@ -204,9 +244,7 @@ export function AppearancePage({
   return (
     <>
       <PageHead title={t('web.appearance_title')} />
-      <Disclosure size="sm" summary={t('web.appearance_about_fold')}>
-        <p className="muted small">{t('web.appearance_intro')}</p>
-      </Disclosure>
+
       <Tabs
         value={tab}
         onChange={(next) => {
@@ -235,10 +273,9 @@ export function AppearancePage({
         <div hidden={tab !== 'slots'}>
           <StateSwitch query={appearance} denied={false} isEmpty={false}>
             {view !== undefined && (
-              <div className="bx-side-split">
+              <div className="ba-appearance">
                 <Card
                   title={t('web.appearance_slots_title')}
-                  hint={t('web.appearance_slots_hint')}
                   actions={
                     <span className="bx-sum">
                       <SummaryPill
@@ -257,7 +294,21 @@ export function AppearancePage({
                     </span>
                   }
                 >
-                  <div className="tbl-wrap stack labelled">
+                  <div className="ba-slot-find">
+                    <input
+                      type="search"
+                      dir="rtl"
+                      className="input sm"
+                      placeholder={t('web.appearance_slot_search_hint')}
+                      aria-label={t('web.appearance_slot_search')}
+                      value={slotQuery}
+                      onChange={(e) => filterSlots(e.target.value)}
+                    />
+                  </div>
+                  {!slotList.length && (
+                    <p className="muted small">{t('web.appearance_slot_none')}</p>
+                  )}
+                  <div className="tbl-wrap stack labelled" hidden={!slotList.length}>
                     <table className="tbl bx-rows">
                       <caption className="visually-hidden">
                         {t('web.appearance_slots_title')}
@@ -287,38 +338,15 @@ export function AppearancePage({
                     {slotPager}
                   </div>
                 </Card>
-                <TestCard
-                  bots={view.bots}
-                  operatorTelegramBound={view.operatorTelegramBound}
-                  configured={
-                    (view.operatorTelegramBound && view.hasLibraryEmoji === true) ||
-                    view.slots.some((slot) => slot.enabled && slot.customEmojiId !== null)
-                  }
-                  hasKeyboardEmojiIds={view.hasKeyboardEmojiIds === true}
-                  mayEdit={mayEdit}
-                  onIdCheck={(result) => {
-                    if (result?.status !== 'CHECKED') return;
-                    const missingSlots = new Set(result.missingSlots);
-                    setMissingIds([
-                      ...(result.missingButtonIds ?? []),
-                      ...view.slots.flatMap((slot) =>
-                        slot.customEmojiId !== null && missingSlots.has(slot.slot)
-                          ? [slot.customEmojiId]
-                          : [],
-                      ),
-                    ]);
-                  }}
-                />
+                <aside className="ba-side">
+                  {testWidget}
+                  {extras}
+                </aside>
               </div>
             )}
           </StateSwitch>
-          <AppearanceModeCard mayEdit={mayEdit} />
-          <CustomEmojiLibrary
-            mayEdit={mayEdit}
-            mayViewTemplates={mayViewTemplates}
-            mayViewBroadcasts={mayViewBroadcasts}
-            mayViewCategories={mayViewCategories}
-          />
+          {/* Not while it is loading: moving them beside the slots would drop a draft. */}
+          {!view && (denied || !appearance.isPending) && extras}
         </div>
         {/* UX Batch 01, item 2: its own reads, so an appearance failure does not hide it. */}
         <div hidden={tab !== 'colors'}>
@@ -677,7 +705,7 @@ function TestCard({
   const missingButtonIds = test.data?.emojiIdCheck?.missingButtonIds ?? [];
 
   return (
-    <Card title={t('web.appearance_test_title')}>
+    <Card className="ba-test" title={t('web.appearance_test_title')}>
       <p className="muted small">
         {t(keyboardIdsOnly ? 'web.appearance_emoji_keyboard_hint' : 'web.appearance_test_hint')}
       </p>
@@ -691,7 +719,9 @@ function TestCard({
             ) : (
               <>
                 <Badge tone={OUTCOME_TONE[bot.customEmojiTest.outcome]}>
-                  {t(OUTCOME_LABEL[bot.customEmojiTest.outcome])}
+                  {bot.customEmojiTest.outcome === 'SENT'
+                    ? t('web.word_succeeded')
+                    : t(OUTCOME_LABEL[bot.customEmojiTest.outcome])}
                 </Badge>{' '}
                 <span className="muted">
                   {t('web.appearance_test_last')} {formatTimestamp(bot.customEmojiTest.testedAt)}

@@ -1,7 +1,12 @@
 import { ADDON_RATE_MAX_TRAFFIC_GB, customAddonRangeSchema } from './addon-rates.js';
 import { MAX_DURATION_DAYS } from './catalog.js';
 import { z } from 'zod';
-import { TONPAYS_V2_REFUND_STATES } from './tonpays-v2.js';
+import {
+  TONPAYS_V2_REFUND_STATES,
+  TONPAYS_V2_REJECTION_CODES,
+  TONPAYS_V2_VERIFICATION_STATUSES,
+  isTonPaysPage,
+} from './tonpays-v2.js';
 import { INLINE_BUTTON_STYLES } from './inline-buttons.js';
 import { moneySchema } from './money.js';
 import {
@@ -37,6 +42,12 @@ import { SERVICE_SEARCH_MAX_LENGTH, serviceLastConnectionSchema } from './custom
 
 /** Where the mini app's document is served: `/miniapp/<botInstanceId>/`. */
 export const MINIAPP_PATH = '/miniapp';
+/**
+ * The digital shop at an ordinary web address, outside Telegram: the same built app, which signs
+ * the visitor in with Telegram Login and shows the shop alone.
+ */
+export const miniAppShopPath = (botInstanceId: string): string =>
+  `${MINIAPP_PATH}/${botInstanceId}/shop`;
 
 /** Every mini-app API route is under this prefix. Not `/api/admin/v1`: no admin session reaches it. */
 export const MINIAPP_API_PREFIX = '/miniapp/api/v1';
@@ -252,6 +263,8 @@ export const miniAppMeResponseSchema = z.object({
     firstName: z.string().nullable(),
     username: z.string().nullable(),
   }),
+  /** Whether the digital shop is open, so that its entry is drawn. */
+  digitalShop: z.boolean().default(false),
   /** The bot's own `t.me` link, for the steps that continue in the chat. Null when unknown. */
   botLink: z.string().nullable(),
   /** The gate the customer is held at, or null. Every gated endpoint refuses while it is set. */
@@ -652,17 +665,17 @@ const miniAppTonPaysV2StatusFields = {
     .regex(/^-?[0-9]{1,18}$/u)
     .nullable(),
   overpaymentAmountRial: tonPaysV2RialSchema,
-  rejectionCode: z
-    .enum([
-      'receipt_amount_mismatch',
-      'duplicate_receipt',
-      'amount_not_received',
-      'fake_receipt',
-      'invalid_receipt',
-      'destination_mismatch',
-      'other',
-    ])
-    .nullable(),
+  rejectionCode: z.enum(TONPAYS_V2_REJECTION_CODES).nullable(),
+  /** Absent when this invoice asks for none. The link is the provider's own page. */
+  verification: z
+    .object({
+      status: z.enum(TONPAYS_V2_VERIFICATION_STATUSES),
+      url: z.string().refine(isTonPaysPage).nullable(),
+      attemptsLeft: z.number().int().nonnegative(),
+    })
+    .optional(),
+  /** Where the provider gives back a transfer it did not accept as a payment. */
+  refundUrl: z.string().refine(isTonPaysPage).optional(),
   refundStatus: z.enum(TONPAYS_V2_REFUND_STATES).nullable(),
 } as const;
 

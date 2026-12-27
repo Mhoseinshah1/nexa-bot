@@ -80,9 +80,18 @@ export class TelegramOpsGroup implements OpsGroupTelegram {
     const request = { ...this.base(token), chatId, name };
     const done = onNetworkWait?.(request.timeoutMs);
     const result = await telegramCreateForumTopic(request).finally(() => done?.());
-    return result.outcome === 'SUCCEEDED'
-      ? { outcome: 'OK' as const, threadId: result.messageThreadId }
-      : failure(result);
+    if (result.outcome === 'SUCCEEDED') {
+      return { outcome: 'OK' as const, threadId: result.messageThreadId };
+    }
+    // A refusal, a rate limit and a connection that was never made created nothing. Anything
+    // else - no answer, a 5xx, an answer without a thread id - may have.
+    const certain =
+      result.errorCode === 'telegram.rate_limited' ||
+      (result.outcome === 'FAILED_PERMANENT' &&
+        result.errorCode !== 'telegram.rejected.forum_topic_shape') ||
+      (result.outcome === 'FAILED_RETRYABLE' &&
+        result.transportObservation?.neverConnected === true);
+    return { ...failure(result), uncertain: !certain };
   }
 
   async send(token: string, chatId: string, threadId: number | null, text: string) {

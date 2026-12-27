@@ -1,0 +1,71 @@
+/*
+ * The glass controls under a finger. Their desk sizes are denser than a finger is, so where the
+ * primary pointer cannot hover every one of them is a 44px target, as the kit's own controls are
+ * (tokens.css). Last of the glass sheets: it only ever makes a control larger.
+ * `.glass-ui` is repeated so that it wins over the sheets it follows, whatever they nest.
+ */
+@media (pointer: coarse) and (hover: none) {
+  .glass-ui.glass-ui.glass-ui
+    :is(.ws-jump, .ws-hint, .ws-reveal, .ws-dig, .ws-top button, .ws-rail button),
+  .glass-ui.glass-ui.glass-ui
+    :is(.ws-actions, .ws-pins, .ws-pin-head, .ws-foot, .ws-rail)
+    :is(button, a),
+  .glass-ui.glass-ui.glass-ui :is(.ws-fold-btn, .ws-setting-box button, .ws-option),
+  .glass-ui.glass-ui.glass-ui
+    .sidebar
+    .nav
+    :is(.nav-group-head, .nav-standalone a, .nav-group-items a, a, button),
+  .glass-ui.glass-ui.glass-ui
+    :is(.lc-seg, .nt-switch, .bk-filter, .bk-nav, .gr-seg, .rt-presets, .tabs)
+    button,
+  .glass-ui.glass-ui.glass-ui :is(.lc-quick, .lc-line) :is(button, select),
+  .glass-ui.glass-ui.glass-ui
+    :is(.lc-search, .lc-find, .lc-inputs, .lc-inline, .lc-input, .gl-searchrow)
+    input,
+  .glass-ui.glass-ui.glass-ui :is(.lc-search, .lc-find, .gl-searchrow) button,
+  .glass-ui.glass-ui.glass-ui :is(.lc-chip, .lc-link, .lc-go, .lc-query-x, .lc-tool, .lc-advanced),
+  .glass-ui.glass-ui.glass-ui .lc-bookmark .saved-views-btn,
+  .glass-ui.glass-ui.glass-ui
+    :is(
+      .chip,
+      .pager button,
+      .tabs button,
+      .rt-cal,
+      .rt-compare,
+      .rt-other,
+      .rgoal-grants,
+      .rgoal-goal,
+      .rgoal-inspect,
+      .gl-idlink,
+      .gwh-health summary,
+      .bk-row,
+      .rt-type select
+    ),
+  .glass-ui.glass-ui.glass-ui
+    :is(.cicon-cell, .dg-acts .btn, .dg-link, .nt-title, .nt-detail, .nt-history),
+  .glass-ui.glass-ui.glass-ui :is(.pgw-acts, .pm-actions, .pac-item footer) :is(.btn, button, a),
+  .glass-ui.glass-ui.glass-ui
+    :is(.btn, select.input, input.input):not([type='checkbox'], [type='radio']),
+  .glass-ui.glass-ui.glass-ui .bk-page button {
+    min-height: 44px;
+  }
+  .glass-ui.glass-ui.glass-ui
+    :is(
+      .ws-jump,
+      .ws-hint,
+      .lc-go,
+      .lc-query-x,
+      .lc-chip,
+      .lc-tool,
+      .rt-presets button,
+      .saved-views-btn,
+      .btn,
+      .pager button,
+      .ws-pin-head button,
+      .lc-seg button,
+      .bk-filter button,
+      .gl-idlink
+    ) {
+    min-width: 44px;
+  }
+}

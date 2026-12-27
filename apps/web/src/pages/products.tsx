@@ -53,7 +53,8 @@ import { useSubmissionKey, type SubmissionKey } from '../submission-key';
 import { mayRequest, queryState } from '../view-state';
 import { t, type WebKey } from '../i18n/web.fa';
 import { CodeText, CopyCodeButton, TechnicalIds, productLabel } from '../ui/record-ref';
-import { setQuery, useLinkHandler, type Route } from '../router';
+import { navigate, setQuery, useLinkHandler, type Route } from '../router';
+import { DeleteCatalogItem } from '../ui/delete-catalog-item';
 import { messageFor } from './settings';
 import { pollUnlessFinalWhile } from '../polling';
 import {
@@ -73,7 +74,6 @@ import {
   Money,
   PageHead,
   StateSwitch,
-  Disclosure,
   useQueryTab,
   useToast,
   useUnsavedChanges,
@@ -435,7 +435,6 @@ export function ProductsPage({
   const rows = products.data?.products ?? [];
   const nextCursor = products.data?.nextCursor ?? null;
   const searching = appliedTitle !== '';
-  const clearable = searching || draftTitle !== '';
 
   const apply = (event: FormEvent) => {
     event.preventDefault();
@@ -585,42 +584,39 @@ export function ProductsPage({
             <ListFilterBar
               label={t('web.products_title')}
               search={
-                <form className="toolbar" onSubmit={apply}>
-                  <div className="search cb-search">
-                    <label className="visually-hidden" htmlFor="products-title">
-                      {t('web.products_search_title')}
-                    </label>
-                    <Icon name="search" size={14} />
-                    <input
-                      id="products-title"
-                      className="input"
-                      type="search"
-                      dir="rtl"
-                      value={draftTitle}
-                      maxLength={PRODUCT_TITLE_MAX_LENGTH}
-                      placeholder={t('web.products_search_title_hint')}
-                      title={t('web.products_search_title_hint')}
-                      onChange={(event) => {
-                        setDraft({ signature: appliedTitle, title: event.target.value });
-                        debounce.edited();
-                      }}
-                      {...debounce.composition}
-                    />
-                  </div>
-                  <button type="submit" className="btn primary sm">
-                    {t('web.users_search_apply')}
+                <form className="lc-input" onSubmit={apply}>
+                  <button className="lc-go" aria-label={t('web.list_search_submit')} type="submit">
+                    <Icon name="search" size={16} />
                   </button>
-                  <button
-                    type="button"
-                    className="btn sm ghost"
-                    disabled={!clearable}
-                    onClick={() => {
-                      setDraft({ signature: appliedTitle, title: '' });
-                      setQuery(route, 'title', null);
+                  <input
+                    id="products-title"
+
+                    type="search"
+                    dir="rtl"
+                    value={draftTitle}
+                    maxLength={PRODUCT_TITLE_MAX_LENGTH}
+                    aria-label={t('web.products_search_label')}
+                    placeholder={t('web.products_search_label')}
+                    title={t('web.products_search_title_hint')}
+                    onChange={(event) => {
+                      setDraft({ signature: appliedTitle, title: event.target.value });
+                      debounce.edited();
                     }}
-                  >
-                    {t('web.users_search_clear')}
-                  </button>
+                    {...debounce.composition}
+                  />
+                  {(draftTitle || appliedTitle) && (
+                    <button
+                      type="button"
+                      className="lc-query-x"
+                      onClick={() => {
+                        setDraft({ signature: '', title: '' });
+                        setQuery(route, 'title', null);
+                      }}
+                      aria-label={t('web.search_clear')}
+                    >
+                      <Icon name="x" size={14} />
+                    </button>
+                  )}
                 </form>
               }
               filters={[
@@ -721,9 +717,6 @@ export function ProductsPage({
           )}
         </Card>
       </div>
-      <Disclosure size="sm" summary={t('web.products_about_fold')}>
-        <p className="muted small">{t('web.products_intro')}</p>
-      </Disclosure>
 
       {!mayEdit && (
         // A sentence, not a disabled form. Both make the same claim and only one names
@@ -1921,6 +1914,17 @@ export function ProductDetailPage({
                             {t('web.product_deactivate')}
                           </Button>
                         ),
+                        <DeleteCatalogItem
+                          key="delete"
+                          kind="product"
+                          id={row.id}
+                          title={row.title}
+                          disabled={status.isPending}
+                          onDeleted={() => {
+                            void queries.invalidateQueries({ queryKey: ['products'] });
+                            navigate('/products');
+                          }}
+                        />,
                       ],
                     },
                   ]}

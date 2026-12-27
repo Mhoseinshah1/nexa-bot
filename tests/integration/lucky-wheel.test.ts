@@ -186,10 +186,10 @@ describe('wheel setup, isolation and replay', () => {
           },
         },
       });
-      expect(result).toMatchObject({ replyKey: 'bot.wheel.test_result', customerId: null });
+      expect(result).toMatchObject({ replyKey: 'bot.wheel.result', customerId: null });
       expect(send).toHaveBeenLastCalledWith(
         expect.anything(),
-        expect.objectContaining({ templateKey: 'bot.wheel.test_result' }),
+        expect.objectContaining({ templateKey: 'bot.wheel.result' }),
       );
       const customers = await ctx.container.database.db.execute(
         sql`SELECT count(*)::int AS count FROM customers WHERE telegram_user_id = ${admin}`,

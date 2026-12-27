@@ -8,7 +8,7 @@ import {
   setPaymentAccountEnabled,
   updatePaymentAccount,
 } from '../api/client';
-import { formatTimestamp } from '../format';
+import { formatTimestamp, formatNumber } from '../format';
 import { useSubmissionKey } from '../submission-key';
 import { queryState } from '../view-state';
 import { t } from '../i18n/web.fa';
@@ -19,7 +19,6 @@ import {
   Banner,
   Card,
   Copyable,
-  DataTable,
   Empty,
   Field,
   Ltr,
@@ -314,7 +313,7 @@ export function CardAccountsSection({
       // whose columns depend on the reader is a table two operators describe differently.
       render: (row) =>
         !mayEdit ? null : (
-          <RowActions>
+          <RowActions wrap>
             <button
               type="button"
               className="btn sm"
@@ -326,6 +325,7 @@ export function CardAccountsSection({
                 setMakeDefault(false);
               }}
             >
+              <Icon name="edit" size={14} />
               {t('web.payment_account_edit')}
             </button>
             {!row.isDefault && row.enabled && (
@@ -347,7 +347,7 @@ export function CardAccountsSection({
             {!row.isDefault && (
               <button
                 type="button"
-                className="btn sm"
+                className={row.enabled ? 'btn sm pac-disable' : 'btn sm'}
                 disabled={busy}
                 onClick={() => toggle.mutate({ id: row.id, enabled: !row.enabled })}
               >
@@ -359,6 +359,31 @@ export function CardAccountsSection({
     },
   ];
 
+  const buttons = (
+    <div className="pac-save">
+      <button
+        type="button"
+        className="btn primary"
+        disabled={
+          busy ||
+          (editing === null && atLimit) ||
+          form.label.trim() === '' ||
+          form.bankName.trim() === '' ||
+          form.holderName.trim() === '' ||
+          form.cardNumber.trim() === ''
+        }
+        onClick={() => save.mutate()}
+      >
+        <Icon name="check" size={15} />
+        {t('web.payment_account_save')}
+      </button>
+      <button type="button" className="btn" disabled={busy} onClick={reset}>
+        {t('web.payment_account_cancel_edit')}
+      </button>
+    </div>
+  );
+  const actionColumn = columns.find((column) => column.key === 'actions');
+  const inactiveCount = rows.filter((row) => !row.enabled).length;
   const addButton = (
     <button type="button" className="btn sm primary" disabled={busy} onClick={openAdd}>
       <Icon name="plus" />
@@ -369,8 +394,19 @@ export function CardAccountsSection({
   return (
     <>
       <Card
-        title={t('web.payment_accounts_title')}
-        hint={t('web.payment_accounts_subtitle')}
+        className="pac-accounts"
+        title={
+          <span className="pac-heading">
+            {t('web.payment_accounts_title')}
+            {!denied && rows.length > 0 && (
+              <small>
+                {t('web.payment_accounts_active_of')
+                  .replace('{active}', formatNumber(rows.length - inactiveCount))
+                  .replace('{total}', formatNumber(rows.length))}
+              </small>
+            )}
+          </span>
+        }
         {...(mayEdit ? { actions: addButton } : {})}
       >
         {rowFailure != null && (
@@ -390,13 +426,47 @@ export function CardAccountsSection({
             />
           }
         >
-          <DataTable
-            columns={columns}
-            rows={rows}
-            rowKey={(row) => row.id}
-            caption={t('web.payment_accounts_title')}
-            dense
-          />
+          <ul className="pac-grid" aria-label={t('web.payment_accounts_title')}>
+            {rows.map((row) => (
+              <li className="pac-item" key={row.id} data-enabled={row.enabled}>
+                <header className="pac-title">
+                  <strong dir="auto">{row.label}</strong>
+                  {row.isDefault && (
+                    <Badge tone="neutral">{t('web.payment_account_default')}</Badge>
+                  )}
+                  <Badge dot tone={row.enabled ? 'ok' : 'neutral'}>
+                    {t(
+                      row.enabled ? 'web.payment_account_enabled' : 'web.payment_account_disabled',
+                    )}
+                  </Badge>
+                </header>
+                <div className="pac-identity">
+                  <bdi dir="auto">
+                    <Icon name="payments" size={17} />
+                    {row.bankName}
+                  </bdi>
+                  <bdi className="pac-number" dir="ltr">
+                    {mask(row.cardNumber)}
+                  </bdi>
+                </div>
+                <div className="pac-meta">
+                  <span>{t('web.payment_account_holder_short')}</span>
+                  <strong dir="auto">{row.holderName}</strong>
+                </div>
+                <div className="pac-meta">
+                  <span>
+                    {t('web.payment_account_sort')} <bdi>{formatNumber(row.sortOrder)}</bdi>
+                  </span>
+                  <time dateTime={row.updatedAt} title={t('web.payment_account_updated')}>
+                    <Icon name="clock" size={13} />
+                    <span className="visually-hidden">{t('web.payment_account_updated')}</span>
+                    {formatTimestamp(row.updatedAt)}
+                  </time>
+                </div>
+                {mayEdit && <footer>{actionColumn?.render(row)}</footer>}
+              </li>
+            ))}
+          </ul>
         </StateSwitch>
       </Card>
       {/*
@@ -409,73 +479,43 @@ export function CardAccountsSection({
       <Drawer
         open={formOpen}
         onClose={reset}
+        foot={buttons}
         title={t(editing === null ? 'web.payment_account_new' : 'web.payment_account_editing')}
       >
-        <div className="accounts-form">
+        <div className="accounts-form pac-editor">
           <p className="muted small">{t('web.payment_account_form_hint')}</p>
           <div className="form-grid">
-            <Field label={t('web.payment_account_label')} htmlFor="pa-label">
+            <Field label={t('web.payment_account_label')} htmlFor="pa-label" required>
               <input
                 ref={firstField}
                 id="pa-label"
+                aria-required={true}
                 className="input"
                 value={form.label}
                 maxLength={80}
                 onChange={(event) => setForm({ ...form, label: event.target.value })}
               />
             </Field>
-            <Field label={t('web.payment_account_bank')} htmlFor="pa-bank">
+            <Field label={t('web.payment_account_bank')} htmlFor="pa-bank" required>
               <input
                 id="pa-bank"
+                aria-required={true}
                 className="input"
                 value={form.bankName}
                 maxLength={80}
                 onChange={(event) => setForm({ ...form, bankName: event.target.value })}
               />
             </Field>
-            <Field label={t('web.payment_account_holder')} htmlFor="pa-holder">
+            <Field label={t('web.payment_account_holder')} htmlFor="pa-holder" required>
               <input
                 id="pa-holder"
+                aria-required={true}
                 className="input"
                 value={form.holderName}
                 maxLength={120}
                 onChange={(event) => setForm({ ...form, holderName: event.target.value })}
               />
             </Field>
-            {/*
-            Sent exactly as typed. Persian digits, spaces and dashes are normalised on
-            the SERVER, inside `paymentAccountInputSchema`, so that what is stored and
-            what is frozen onto a payment are one representation decided in one place.
-          */}
-            <Field
-              label={t('web.payment_account_card')}
-              htmlFor="pa-card"
-              hint={t('web.payment_account_card_hint')}
-            >
-              <input
-                id="pa-card"
-                className="input ltr mono"
-                value={form.cardNumber}
-                maxLength={40}
-                inputMode="numeric"
-                onChange={(event) => setForm({ ...form, cardNumber: event.target.value })}
-              />
-            </Field>
-            <Field
-              label={t('web.payment_account_iban')}
-              htmlFor="pa-iban"
-              hint={t('web.payment_account_iban_hint')}
-            >
-              <input
-                id="pa-iban"
-                className="input ltr mono"
-                value={form.iban}
-                maxLength={40}
-                onChange={(event) => setForm({ ...form, iban: event.target.value })}
-              />
-            </Field>
-          </div>
-          <Disclosure summary={t('web.payment_gateway_section_advanced')}>
             <Field label={t('web.payment_account_sort')} htmlFor="pa-sort">
               <input
                 id="pa-sort"
@@ -486,7 +526,45 @@ export function CardAccountsSection({
                 onChange={(event) => setForm({ ...form, sortOrder: event.target.value })}
               />
             </Field>
-          </Disclosure>
+            {/*
+            Sent exactly as typed. Persian digits, spaces and dashes are normalised on
+            the SERVER, inside `paymentAccountInputSchema`, so that what is stored and
+            what is frozen onto a payment are one representation decided in one place.
+          */}
+            <Field
+              label={t('web.payment_account_card')}
+              htmlFor="pa-card"
+              required
+              hint={t('web.payment_account_card_format')}
+            >
+              <input
+                id="pa-card"
+                autoComplete={'off'}
+                placeholder={'••••  ••••  ••••  ••••'}
+                aria-required={true}
+                className="input ltr mono"
+                value={form.cardNumber}
+                maxLength={40}
+                inputMode="numeric"
+                onChange={(event) => setForm({ ...form, cardNumber: event.target.value })}
+              />
+            </Field>
+            <Field
+              label={t('web.payment_account_iban_optional')}
+              htmlFor="pa-iban"
+              hint={t('web.payment_account_iban_note')}
+            >
+              <input
+                id="pa-iban"
+                autoComplete={'off'}
+                placeholder={'IR'}
+                className="input ltr mono"
+                value={form.iban}
+                maxLength={40}
+                onChange={(event) => setForm({ ...form, iban: event.target.value })}
+              />
+            </Field>
+          </div>
 
           {editing === null && (
             <Checkbox
@@ -500,31 +578,13 @@ export function CardAccountsSection({
             <Banner tone="warn">{t('web.payment_account_limit')}</Banner>
           )}
 
-          <div className="form-actions">
-            <button
-              type="button"
-              className="btn primary"
-              disabled={
-                busy ||
-                (editing === null && atLimit) ||
-                form.label.trim() === '' ||
-                form.bankName.trim() === '' ||
-                form.holderName.trim() === '' ||
-                form.cardNumber.trim() === ''
-              }
-              onClick={() => save.mutate()}
-            >
-              {t('web.payment_account_save')}
-            </button>
-            <button type="button" className="btn" disabled={busy} onClick={reset}>
-              {t('web.payment_account_cancel_edit')}
-            </button>
-          </div>
-
           {editing !== null && (
-            <p className="muted small">
-              <Copyable value={editing} />
-            </p>
+            <div className="pac-archive">
+              <p>{t('web.payment_account_edit_note')}</p>
+              <Disclosure summary={t('web.payment_account_id_label')} size="sm">
+                <Copyable value={editing} />
+              </Disclosure>
+            </div>
           )}
           {save.error != null && (
             <Banner tone="danger">

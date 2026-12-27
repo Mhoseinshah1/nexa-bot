@@ -32,6 +32,8 @@ export const LUCKY_WHEEL_AWARD_STATUSES = [
   'DELIVERING',
   'DELIVERED',
   'NEEDS_ATTENTION',
+  /** Given up by its winner before it was claimed. Final: nothing was given and nothing will be. */
+  'FORFEITED',
 ] as const;
 export type LuckyWheelAwardStatus = (typeof LUCKY_WHEEL_AWARD_STATUSES)[number];
 
@@ -272,7 +274,8 @@ export type LuckyWheelPauseReason = (typeof LUCKY_WHEEL_PAUSE_REASONS)[number];
 
 /**
  * Where the rewards of one period stand. `reserved` is won and not yet known to be given —
- * a delivery whose outcome is unknown included; `released` came back by a confirmed non-delivery.
+ * a delivery whose outcome is unknown included; `released` came back by a confirmed non-delivery
+ * or because the customer gave the unclaimed reward up.
  * `remaining` is the limit less reserved and delivered, never below zero; null without a limit.
  */
 const usageOf = <T extends z.ZodType>(amount: T) =>

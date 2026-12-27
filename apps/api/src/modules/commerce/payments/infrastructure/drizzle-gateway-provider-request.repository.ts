@@ -35,14 +35,14 @@ import { ScopeBound } from '../../../../infrastructure/persistence/database-scop
 type RequestRow = typeof gatewayProviderRequests.$inferSelect;
 
 // The existing provider-request worker can send real payment operations, so its
-// claim and transition statements both require the linked payment to be VPN.
-function vpnRequestScope(tenantId: string) {
+// claim and transition statements both require the linked payment to be in its own lane.
+function requestScope(domain: 'VPN' | 'DIGITAL', tenantId: string) {
   return sql`${gatewayProviderRequests.tenantId} = ${tenantId}
     AND EXISTS (
       SELECT 1 FROM ${payments}
       WHERE ${payments.tenantId} = ${gatewayProviderRequests.tenantId}
         AND ${payments.id} = ${gatewayProviderRequests.paymentId}
-        AND ${payments.businessDomain} = 'VPN'
+        AND ${payments.businessDomain} = ${domain}
     )`;
 }
 
@@ -83,7 +83,10 @@ function recordOf(row: RequestRow): GatewayProviderRequestRecord {
  */
 @ScopeBound()
 export class DrizzleGatewayProviderRequestRepository implements GatewayProviderRequestRepository {
-  constructor(private readonly db: Database) {}
+  constructor(
+    private readonly db: Database,
+    private readonly domain: 'VPN' | 'DIGITAL' = 'VPN',
+  ) {}
 
   private exec(tx?: unknown): Executor {
     return (tx as TransactionScope | undefined)?.tx ?? this.db;
@@ -148,7 +151,7 @@ export class DrizzleGatewayProviderRequestRepository implements GatewayProviderR
        WHERE ${gi.tenantId} = ${tenantId}
          AND ${gi.paymentId} = ${input.paymentId}
          AND ${p.state} = 'EXPIRED'
-         AND ${p.businessDomain} = 'VPN'
+         AND ${p.businessDomain} = ${this.domain}
          AND ${p.method} = 'GATEWAY'
          AND ${gi.creationState} = 'CREATED'
          AND ${gi.providerInvoiceId} IS NOT NULL
@@ -181,7 +184,9 @@ export class DrizzleGatewayProviderRequestRepository implements GatewayProviderR
     const [row] = await this.exec(tx)
       .select()
       .from(gatewayProviderRequests)
-      .where(and(vpnRequestScope(requireTenantId(scope)), eq(gatewayProviderRequests.id, id)))
+      .where(
+        and(requestScope(this.domain, requireTenantId(scope)), eq(gatewayProviderRequests.id, id)),
+      )
       .limit(1);
     return row === undefined ? null : recordOf(row);
   }
@@ -216,7 +221,7 @@ export class DrizzleGatewayProviderRequestRepository implements GatewayProviderR
       .from(gatewayProviderRequests)
       .where(
         and(
-          vpnRequestScope(tenantId),
+          requestScope(this.domain, tenantId),
           eq(gatewayProviderRequests.paymentId, paymentId),
           eq(gatewayProviderRequests.kind, kind),
         ),
@@ -240,7 +245,7 @@ export class DrizzleGatewayProviderRequestRepository implements GatewayProviderR
     const tenantId = requireTenantId(scope);
     const leaseUntil = new Date(now.getTime() + leaseMs);
     const claimable = and(
-      vpnRequestScope(tenantId),
+      requestScope(this.domain, tenantId),
       inArray(gatewayProviderRequests.state, ['REQUESTED', 'SENT']),
       or(
         isNull(gatewayProviderRequests.claimedUntil),
@@ -275,7 +280,7 @@ export class DrizzleGatewayProviderRequestRepository implements GatewayProviderR
     const [row] = await this.exec(tx)
       .select()
       .from(gatewayProviderRequests)
-      .where(and(vpnRequestScope(tenantId), eq(gatewayProviderRequests.id, id)))
+      .where(and(requestScope(this.domain, tenantId), eq(gatewayProviderRequests.id, id)))
       .limit(1);
     if (row === undefined) return null;
     const [claimed] = await this.withPaymentFacts(scope, [row], tx);
@@ -296,7 +301,7 @@ export class DrizzleGatewayProviderRequestRepository implements GatewayProviderR
       })
       .where(
         and(
-          vpnRequestScope(tenantId),
+          requestScope(this.domain, tenantId),
           eq(gatewayProviderRequests.id, id),
           eq(gatewayProviderRequests.state, 'REQUESTED'),
           isNull(gatewayProviderRequests.sentAt),
@@ -319,7 +324,7 @@ export class DrizzleGatewayProviderRequestRepository implements GatewayProviderR
       .set({ state: 'REQUESTED', sentAt: null, claimedUntil: notBefore })
       .where(
         and(
-          vpnRequestScope(tenantId),
+          requestScope(this.domain, tenantId),
           eq(gatewayProviderRequests.id, id),
           eq(gatewayProviderRequests.kind, 'CANCEL'),
           eq(gatewayProviderRequests.state, 'SENT'),
@@ -352,7 +357,7 @@ export class DrizzleGatewayProviderRequestRepository implements GatewayProviderR
       })
       .where(
         and(
-          vpnRequestScope(tenantId),
+          requestScope(this.domain, tenantId),
           eq(gatewayProviderRequests.id, id),
           inArray(gatewayProviderRequests.state, ['REQUESTED', 'SENT']),
         ),
@@ -374,7 +379,7 @@ export class DrizzleGatewayProviderRequestRepository implements GatewayProviderR
       .set({ claimedUntil: null })
       .where(
         and(
-          vpnRequestScope(tenantId),
+          requestScope(this.domain, tenantId),
           inArray(gatewayProviderRequests.id, [...ids]),
           eq(gatewayProviderRequests.claimedUntil, leaseUntil),
         ),
@@ -410,7 +415,7 @@ export class DrizzleGatewayProviderRequestRepository implements GatewayProviderR
         and(
           eq(payments.tenantId, gatewayInvoices.tenantId),
           eq(payments.id, gatewayInvoices.paymentId),
-          eq(payments.businessDomain, 'VPN'),
+          eq(payments.businessDomain, this.domain),
         ),
       )
       .where(
@@ -438,7 +443,7 @@ export class DrizzleGatewayProviderRequestRepository implements GatewayProviderR
         .from(gatewayProviderRequests)
         .where(
           and(
-            vpnRequestScope(tenantId),
+            requestScope(this.domain, tenantId),
             eq(gatewayProviderRequests.paymentId, row.paymentId),
             eq(gatewayProviderRequests.kind, 'CANCEL'),
           ),
@@ -527,7 +532,14 @@ export class DrizzleGatewayProviderRequestRepository implements GatewayProviderR
       refundAmount: facts.refundAmount,
       refundPending: facts.refundPending,
       rejectReasons: [...facts.rejectReasons],
-      observedAt: now,
+      // A repeated inquiry must not move the boundary used to identify supplemental receipts.
+      observedAt:
+        existing?.need === 'LESS' &&
+        facts.need === 'LESS' &&
+        existing.remainingInvoiceId === facts.remainingInvoiceId &&
+        existing.remainingAmount === facts.remainingAmount
+          ? existing.observedAt
+          : now,
     };
     if (existing === undefined) {
       await executor.insert(gatewayInvoiceProviderFacts).values({ tenantId, paymentId, ...values });
@@ -586,6 +598,7 @@ export class DrizzleGatewayProviderRequestRepository implements GatewayProviderR
       remainingCardHolder: row.remainingCardHolder,
       remainingInvoiceId: row.remainingInvoiceId,
       remainingReceiptReceived: row.remainingReceiptReceived,
+      ...(row.need === 'LESS' ? { remainingStageStartedAt: row.observedAt } : {}),
       refundAmount: row.refundAmount,
       refundPending: row.refundPending,
       rejectReasons: Array.isArray(row.rejectReasons)
@@ -612,7 +625,7 @@ export class DrizzleGatewayProviderRequestRepository implements GatewayProviderR
       .where(
         and(
           eq(payments.tenantId, tenantId),
-          eq(payments.businessDomain, 'VPN'),
+          eq(payments.businessDomain, this.domain),
           inArray(
             payments.id,
             rows.map((row) => row.paymentId),

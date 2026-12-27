@@ -171,7 +171,7 @@ function PanelTrialsCard({
     },
   ];
   return (
-    <Card title={t('web.trials_panels_title')} hint={t('web.trials_panels_hint')}>
+    <Card title={t('web.trials_panels_title')}>
       <StateSwitch query={panels}>
         {panels.data === undefined ? null : panels.data.panels.length === 0 ? (
           <Empty title={t('web.trials_panels_empty')} />
@@ -298,7 +298,6 @@ function OverridesCard({ mayView }: { mayView: boolean }) {
           </>
         )}
       </StateSwitch>
-      <p className="muted small">{t('web.trial_zero_hint')}</p>
     </Card>
   );
 }

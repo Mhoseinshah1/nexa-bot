@@ -1,3 +1,5 @@
+import { useRoute } from '../router';
+import { Icon } from './icons';
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { t } from '../i18n/web.fa';
 import { formatNumber } from '../format';
@@ -49,6 +51,25 @@ function present(nodes: readonly ReactNode[] | undefined): ReactNode[] {
 
 export function ActionPanel({ title, groups, sensitive, disabledReasons }: ActionPanelProps) {
   const titleId = useId();
+  const { path } = useRoute();
+  const [picked, pick] = useState({ key: '', path: '' });
+  const active = picked.path === path ? picked.key : '';
+  const groupId = (key: string) => `${titleId}-${key === '!sensitive' ? 'sensitive' : key}`;
+  const trigger = (key: string, name: string, n: number) => (
+    <button
+      type="button"
+      key={key}
+      className={key === '!sensitive' ? 'ws-sensitive' : ''}
+      aria-expanded={active === key}
+      aria-controls={groupId(key)}
+      onClick={() => pick({ key: active === key ? '' : key, path })}
+    >
+      {key === '!sensitive' && <Icon name="lock" size={13} />}
+      {name}
+      <small>{formatNumber(n)}</small>
+      <Icon name="chevron" size={12} />
+    </button>
+  );
   const drawn = groups
     .map((group) => ({ ...group, actions: present(group.actions) }))
     .filter((group) => group.actions.length > 0);
@@ -71,20 +92,37 @@ export function ActionPanel({ title, groups, sensitive, disabledReasons }: Actio
   const heading = title ?? t('web.action_panel_title');
   return (
     <section ref={section} className="action-panel" aria-labelledby={titleId}>
-      <h2 className="action-panel-title" id={titleId}>
-        {heading}
-      </h2>
+      <div className="ws-action-title">
+        <h2 className="action-panel-title" id={titleId}>
+          {heading}
+        </h2>
+        <div className="ws-actions">
+          {drawn.map((g) => trigger(g.key, g.title, g.actions.length))}
+          {danger.length > 0 &&
+            trigger('!sensitive', t('web.action_panel_sensitive'), danger.length)}
+        </div>
+      </div>
       {drawn.length > 0 && (
         <div className="action-grid">
           {drawn.map((group) => (
-            <ActionGroupBox key={group.key} title={group.title}>
+            <ActionGroupBox
+              key={group.key}
+              boxId={groupId(group.key)}
+              title={group.title}
+              hidden={active !== group.key}
+            >
               {group.actions}
             </ActionGroupBox>
           ))}
         </div>
       )}
       {danger.length > 0 && (
-        <ActionGroupBox title={t('web.action_panel_sensitive')} danger>
+        <ActionGroupBox
+          title={t('web.action_panel_sensitive')}
+          danger
+          boxId={groupId('!sensitive')}
+          hidden={active !== '!sensitive'}
+        >
           {danger}
         </ActionGroupBox>
       )}
@@ -107,17 +145,27 @@ export function ActionPanel({ title, groups, sensitive, disabledReasons }: Actio
 }
 
 function ActionGroupBox({
+  boxId,
   title,
+  hidden = false,
   danger = false,
   children,
 }: {
+  boxId: string;
   title: string;
+  hidden?: boolean;
   danger?: boolean;
   children: ReactNode;
 }) {
   const id = useId();
   return (
-    <div className={`action-group${danger ? ' danger' : ''}`} role="group" aria-labelledby={id}>
+    <div
+      id={boxId}
+      hidden={hidden}
+      className={`action-group${danger ? ' danger' : ''}`}
+      role="group"
+      aria-labelledby={id}
+    >
       <h3 className="action-group-title" id={id}>
         {title}
       </h3>

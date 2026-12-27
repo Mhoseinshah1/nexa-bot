@@ -69,9 +69,6 @@ export const WEB_FA_BOT_1 = {
 
   // Templates
   'web.templates_title': 'متن‌های ربات',
-  'web.templates_about_fold': 'دربارهٔ این صفحه',
-  'web.templates_intro':
-    'پیام‌هایی که ربات برای مشتریان و مدیران می‌فرستد. آنچه در کادر ویرایش می‌بینید همان متن ذخیره‌شده است؛ متغیرهای داخل آکولاد هنگام ارسال با مقدار واقعی جایگزین می‌شوند.',
   'web.template_body': 'متن پیام',
   'web.template_default': 'متن پیش‌فرض',
   'web.placeholders': 'متغیرهای قابل استفاده',
@@ -149,20 +146,12 @@ export const WEB_FA_BOT_1 = {
 
   // Operations
   'web.notifications_title': 'اعلان‌ها',
-  'web.notifications_intro':
-    'قصد اطلاع‌رسانی و تلاش‌های ارسال دو چیز جدا هستند. اینجا هر دو دیده می‌شوند.',
   'web.status_pending': 'در انتظار',
   'web.status_sent': 'ارسال شد',
   'web.status_failed': 'ناموفق',
   'web.attempts': 'تلاش‌ها',
   'web.attempt': 'تلاش',
-  'web.outcome': 'نتیجه',
-  'web.error_code': 'کد خطا',
   'web.returned_claims': 'تلاش‌های بازگردانده‌شده',
-  'web.returned_claims_intro':
-    'تلاش‌هایی که گرفته شدند و بی‌آنکه چیزی ارسال شود پس داده شدند؛ اینها از سهم پیام کم نمی‌شوند. علت sweep.withdrawn یعنی حکم «تمام‌شدن تلاش‌ها» پس گرفته شده است: شکست دائمیِ همان شماره در جدول بالا دیگر سرنوشت این پیام نیست.',
-  'web.returned_reason': 'علت بازگرداندن',
-  'web.returned_at': 'زمان بازگرداندن',
   'web.send_test': 'ارسال پیام آزمایشی',
   'web.send_test_payments': 'ارسال پیام آزمایشی به تاپیک پرداخت‌ها',
   'web.test_sent': 'پیام آزمایشی در صف قرار گرفت.',
@@ -247,15 +236,9 @@ export const WEB_FA_BOT_1 = {
    */
 
   // --- Bots (WP13) ------------------------------------------------------------
-  'web.bots_subtitle':
-    'ربات‌های تلگرام این مجموعه: وضعیت ثبت‌شدهٔ دریافت پیام، توقف و راه‌اندازی، و جایگزینی امن توکن.',
-  'web.bots_rules_fold': 'دربارهٔ این صفحه',
   'web.bots_empty': 'هنوز رباتی برای این مجموعه پیکربندی نشده است.',
   'web.bots_empty_hint':
     'ربات اصلی را نصب‌کننده می‌سازد. اگر نصب ناتمام مانده است، دستور botctl telegram register را روی سرور اجرا کنید.',
-  'web.bots_add_title': 'افزودن ربات',
-  'web.bots_add_body':
-    'در افزودن ربات، «ربات اصلی» وجود نخواهد داشت: ربات اصلی را نصب‌کننده می‌سازد و از این صفحه ساخته نمی‌شود.',
   'web.bot_status_active': 'فعال',
   'web.bot_status_stopped': 'متوقف',
   'web.bot_status_disabled': 'غیرفعال',
@@ -263,7 +246,7 @@ export const WEB_FA_BOT_1 = {
   'web.bot_readiness_not_registered': 'وب‌هوک ثبت نشده',
   'web.bot_readiness_held': 'دریافت پیام متوقف',
   'web.bot_cause_route_disabled':
-    'مسیر وب‌هوک در این نصب خاموش است یا راز وب‌هوک تنظیم نشده است؛ هیچ پیامی از تلگرام پذیرفته نمی‌شود. TELEGRAM_WEBHOOK_ENABLED و TELEGRAM_WEBHOOK_SECRET را در nexa.env بررسی و سرویس را دوباره راه‌اندازی کنید.',
+    'مسیر وب‌هوک در این نصب خاموش است یا کلید وب‌هوک تنظیم نشده است؛ هیچ پیامی از تلگرام پذیرفته نمی‌شود. TELEGRAM_WEBHOOK_ENABLED و TELEGRAM_WEBHOOK_SECRET را در nexa.env بررسی و سرویس را دوباره راه‌اندازی کنید.',
   'web.bot_cause_tenant_inactive':
     'این مجموعه پذیرش کار را متوقف کرده است؛ تا مجموعه دوباره فعال نشود، راه‌اندازی ربات چیزی را عوض نمی‌کند.',
   'web.bot_cause_bot_not_active':
@@ -281,11 +264,9 @@ export const WEB_FA_BOT_1 = {
   'web.bot_telegram_id_unknown': 'ثبت نشده',
   'web.bot_webhook': 'آخرین ثبت وب‌هوک',
   'web.bot_webhook_never': 'هرگز ثبت نشده',
-  'web.bot_secret': 'راز وب‌هوک',
-  'web.bot_secret_matches': 'با راز فعلی ثبت شده است',
-  'web.bot_secret_differs': 'با راز دیگری ثبت شده است',
-  'web.bot_secret_unknown': 'نامعلوم',
-  'web.bot_secret_not_configured': 'در این نصب تنظیم نشده است',
+  'web.bot_secret': 'وضعیت کلید وب‌هوک',
+  'web.bot_secret_matches': 'هماهنگ',
+  'web.bot_secret_differs': 'نیازمند به‌روزرسانی',
   'web.bot_menu': 'منوی دستورها',
   'web.bot_native_menu': 'دکمهٔ منوی تلگرام',
   'web.bot_native_menu_auto': 'پیش‌فرض نصب',
@@ -322,7 +303,6 @@ export const WEB_FA_BOT_1 = {
   'web.bot_token_menu_synced': 'منوی دستورها هم با توکن جدید در تلگرام ثبت شد.',
   'web.bot_token_menu_sync_failed':
     'توکن و وب‌هوک با موفقیت جایگزین شدند، اما ثبت منوی دستورها ناموفق بود؛ در پس‌زمینه با فاصله دوباره تلاش می‌شود و در صفحهٔ «دکمه‌های ربات» دیده می‌شود.',
-  'web.bot_check': 'بررسی زنده با تلگرام',
   'web.bot_channel_check_title': 'دسترسی ربات به کانال‌های اجباری',
   'web.bot_channel_check_admin': 'ربات مدیر کانال است.',
   'web.bot_channel_check_not_admin': 'تلگرام ربات را به‌عنوان مدیر کانال نمی‌شناسد.',
@@ -398,7 +378,7 @@ export const WEB_FA_BOT_1 = {
   'web.bot_verdict_ready': 'ربات آمادهٔ دریافت پیام است.',
   'web.bot_verdict_not_ready': 'ربات هنوز آمادهٔ دریافت پیام نیست:',
   'web.bot_problem_route_disabled':
-    'مسیر وب‌هوک در این نصب خاموش است یا راز وب‌هوک تنظیم نشده است.',
+    'مسیر وب‌هوک در این نصب خاموش است یا کلید وب‌هوک تنظیم نشده است.',
   'web.bot_problem_tenant_inactive': 'این مجموعه پذیرش کار را متوقف کرده است.',
   'web.bot_problem_bot_not_active': 'ربات فعال نیست؛ برای دریافت پیام آن را راه‌اندازی کنید.',
   'web.bot_problem_token_not_accepted': 'تلگرام توکن را نپذیرفت.',
@@ -422,9 +402,6 @@ export const WEB_FA_BOT_1 = {
   'web.bot_read_only': 'برای این ربات فقط دسترسی مشاهده دارید.',
   'web.bot_check_card': 'آخرین بررسی زنده',
   'web.bot_buttons_title': 'دکمه‌های ربات',
-  'web.bot_buttons_about_fold': 'دربارهٔ این صفحه',
-  'web.bot_buttons_intro':
-    'دکمه‌های منوی اصلی ربات، یعنی کیبوردی که زیر چت مشتری نمایش داده می‌شود: ردیف‌ها، نمایش، رنگ، آیکون و متن هر دکمه، و منوی دستورهای تلگرام.',
   'web.bot_buttons_needs_trial_offer':
     'فقط وقتی دیده می‌شود که دست‌کم روی یک پنل سرویس تست روشن باشد و همین حالا ارائه شود (صفحهٔ پنل، زبانهٔ «سرویس تست»).',
   'web.bot_buttons_trial_not_offered': 'فعلاً هیچ پنلی سرویس تست ارائه نمی‌کند',
@@ -435,8 +412,6 @@ export const WEB_FA_BOT_1 = {
   'web.bot_buttons_preview_title': 'پیش‌نمایش کیبورد',
   'web.bot_buttons_preview_empty': 'با این تنظیمات هیچ دکمه‌ای نمایش داده نمی‌شود.',
   'web.bot_buttons_labels_title': 'متن دکمه‌ها',
-  'web.bot_buttons_labels_hint':
-    'متن هر دکمه همان چیزی است که مشتری می‌بیند و ربات با همان متن دکمه را می‌شناسد، پس متن دو دکمه نباید یکسان باشد. پس از تغییر متن، کیبورد جدید با پیام بعدی ربات به مشتری می‌رسد و کیبورد قبلی هم همچنان کار می‌کند.',
   'web.bot_buttons_labels_denied':
     'برای دیدن و ویرایش متن دکمه‌ها به دسترسی templates.view نیاز است.',
   'web.bot_buttons_label_duplicate': 'متن این دکمه با دکمهٔ دیگری یکسان است.',
@@ -446,8 +421,6 @@ export const WEB_FA_BOT_1 = {
     'برای هر دسته‌بندی، یک آیکون پریمیوم قبل از نام و یک ایموجی معمولی بعد از نام؛ هر دو اختیاری و مستقل از هم. نام و دکمهٔ دسته تغییری نمی‌کند.',
   'web.ci_limits':
     'محدودیت تلگرام: روی دکمه فقط یک ایموجی پریمیوم و فقط قبل از متن نمایش داده می‌شود، آن هم فقط از رباتی که آزمایش ایموجی سفارشی‌اش موفق بوده است؛ بعد از نام فقط ایموجی معمولی (یونیکد) ممکن است.',
-  'web.ci_before': 'آیکون پریمیوم قبل',
-  'web.ci_after': 'ایموجی بعد',
   'web.ci_before_placeholder': 'شناسهٔ ایموجی سفارشی (فقط رقم)',
   'web.ci_after_placeholder': 'مثلاً 🔥',
   'web.ci_remove': 'حذف',
@@ -456,13 +429,10 @@ export const WEB_FA_BOT_1 = {
     'فقط ایموجی معمولی؛ بدون متن، عدد، فاصله یا نشانه‌گذاری. سقف 8 واحد یونیکد است، نه 8 ایموجی قابل‌مشاهده: یک پرچم یا ایموجی ترکیبی (مثل خانواده) خودش چند واحد حساب می‌شود.',
   'web.ci_mark_title': 'جای آیکون پریمیوم؛ خود ایموجی فقط در تلگرام دیده می‌شود',
   'web.ci_preview': 'پیش‌نمایش دکمه',
-  'web.ci_count': '{n} دسته‌بندی آیکون یا ایموجی دارد',
-  'web.ci_empty': 'هنوز دسته‌بندی‌ای ساخته نشده است.',
   'web.ci_stored_invalid':
     'مقدار ذخیره‌شدهٔ آیکون‌ها خوانا نیست و ربات آن را نادیده می‌گیرد؛ با ذخیره، همین فهرست جایگزینش می‌شود.',
   'web.ci_denied_edit': 'برای تغییر آیکون‌ها به مجوز ویرایش تنظیمات نیاز است.',
   'web.ci_unsaved': 'تغییرات ذخیره نشده است',
-  'web.ci_save': 'ذخیرهٔ آیکون‌ها',
   'web.ci_saved': 'آیکون دسته‌بندی‌ها ذخیره شد.',
   'web.ci_unchanged': 'تغییری برای ذخیره نبود.',
   'web.ci_failed': 'ذخیرهٔ آیکون دسته‌بندی‌ها ناموفق بود.',
@@ -557,8 +527,6 @@ export const WEB_FA_BOT_1 = {
   'web.qrt_fallback_too_large': 'تصویر نهایی بیش از حد بزرگ است: QR ساده فرستاده می‌شود.',
   'web.qrt_fallback_config_unreadable': 'تنظیم جای QR خوانده نشد: QR ساده فرستاده می‌شود.',
   'web.ib_title': 'دکمه‌های شیشه‌ای ربات',
-  'web.ib_hint':
-    'متن، رنگ و آیکون پریمیوم (اختیاری) دکمه‌های شیشه‌ای (زیر پیام‌ها) را برای همهٔ صفحه‌های ربات از اینجا تنظیم کنید. کاری که هر دکمه انجام می‌دهد با تغییر متن، رنگ یا آیکون عوض نمی‌شود.',
   'web.ib_filter': 'جستجوی دکمه',
   'web.ib_filter_placeholder': 'نام یا متن دکمه…',
   'web.ib_style': 'رنگ',
@@ -600,4 +568,31 @@ export const WEB_FA_BOT_1 = {
   'web.ib_icon_remove': 'حذف آیکون',
   'web.ib_icon_invalid': 'شناسهٔ شکلک سفارشی فقط از رقم تشکیل می‌شود (حداکثر 32 رقم).',
   'web.ib_icon_count': '{n} دکمه آیکون پریمیوم دارد.',
+  'web.bot_cause_route_disabled_short': 'اتصال وب‌هوک فعال نیست. تنظیمات سرور را بررسی کنید.',
+  'web.bot_cause_stopped_short': 'ربات متوقف است و پیامی دریافت نمی‌کند.',
+  'web.bot_cause_secret_changed_short':
+    'کلید وب‌هوک تغییر کرده است. ثبت وب‌هوک را در سرور به‌روز کنید.',
+  'web.bot_cause_secret_unknown_short': 'وضعیت کلید وب‌هوک نامشخص است. تنظیمات سرور را بررسی کنید.',
+  'web.ci_premium_id': 'شناسهٔ پریمیوم',
+  'web.ci_edit': 'ویرایش آیکون',
+  'web.ci_view': 'مشاهدهٔ آیکون',
+  'web.ci_before_label': 'شناسهٔ آیکون پریمیوم پیش از نام',
+  'web.ci_after_label': 'ایموجی بعد از نام',
+  'web.ci_premium_place': 'جای آیکون پریمیوم',
+  'web.ci_premium_note': '✦ جای آیکون پریمیوم است. خود آیکون در تلگرام نمایش داده می‌شود.',
+  'web.ci_save_one': 'ذخیرهٔ آیکون',
+  'web.ci_pick_category': 'انتخاب دسته‌بندی',
+  'web.ci_search_category': 'جست‌وجوی دسته‌بندی',
+  'web.ci_search_category_hint': 'نام دسته‌بندی…',
+  'web.ci_search_category_clear': 'پاک کردن جست‌وجوی دسته‌بندی',
+  'web.ci_category_none': 'دسته‌ای با این نام پیدا نشد.',
+  'web.ci_change_category': 'تغییر دسته',
+  'web.ci_quick_emoji': 'ایموجی‌های پیشنهادی برای بعد از نام',
+  'web.ci_after_name': 'بعد از نام',
+  'web.ci_advanced': 'تنظیمات پیشرفتهٔ دکمه',
+  'web.ci_guide': 'راهنمای آیکون و محدودیت‌های تلگرام',
+  'web.ci_decorated_of': '{n} از {total} دسته آیکون دارد',
+  'web.ib_icon_guide': 'راهنمای آیکون دکمه‌ها',
+  'web.bot_check_connection': 'بررسی اتصال',
+  'web.ci_column': 'آیکون دکمه',
 } as const;

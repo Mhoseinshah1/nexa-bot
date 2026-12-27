@@ -28,6 +28,8 @@ export interface MiniAppSessionRecord {
   readonly initDataHash: string;
   readonly tokenHash: string;
   readonly authDate: Date;
+  /** Opened by Telegram Login at the shop's web address, not by a Mini App launch. */
+  readonly outsideTelegram: boolean;
   readonly createdAt: Date;
   readonly expiresAt: Date;
 }

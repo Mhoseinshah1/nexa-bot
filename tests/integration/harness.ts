@@ -177,8 +177,9 @@ export async function resetAntiSpamWindows(): Promise<void> {
 }
 
 export async function resetDatabase(db: Database): Promise<void> {
-  await db.execute(
-    `TRUNCATE TABLE
+  const truncate = () =>
+    db.execute(
+      `TRUNCATE TABLE
        audit_logs, operational_events, outbox_messages, processed_messages,
        request_idempotency, aggregate_sequences,
        notification_delivery_attempts, notification_released_claims, notifications,
@@ -301,7 +302,21 @@ export async function resetDatabase(db: Database): Promise<void> {
        hosted_bots, hosting_totp_factors, hosting_recovery_codes, hosting_sessions,
        customers
      RESTART IDENTITY CASCADE` as never,
-  );
+    ); /*
+   * A test's last operational event may still be on its way when the next test truncates, and the
+   * two take their locks in opposite order. PostgreSQL then ends one of them; the truncation asks
+   * again, which is what it documents for a deadlock's victim.
+   */
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      await truncate();
+      break;
+    } catch (error) {
+      const code = (error as { cause?: { code?: unknown } }).cause?.code;
+      if (code !== '40P01' || attempt === 5) throw error;
+    }
+  }
+
   await resetAntiSpamWindows();
 }
 

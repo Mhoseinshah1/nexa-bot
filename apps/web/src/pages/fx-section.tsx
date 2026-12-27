@@ -17,14 +17,11 @@ import {
   Badge,
   Banner,
   Card,
-  DataTable,
   KV,
   Ltr,
-  Stat,
   StateSwitch,
   Switch,
   useToast,
-  type Column,
   Num,
 } from '../ui/kit';
 import { Icon } from '../ui/icons';
@@ -195,64 +192,12 @@ export function FxSection({
     },
   });
 
-  const sourceColumns: readonly Column<FxStatusResponse['sources'][number]>[] = [
-    { key: 'source', header: t('web.fx_source_column'), render: (row) => sourceLabel(row.source) },
-    {
-      key: 'enabled',
-      header: t('web.fx_source_switch'),
-      render: (row) =>
-        maySettingsEdit ? (
-          <SourceSwitch source={row.source} mayEdit />
-        ) : (
-          <Badge tone={row.enabled ? 'ok' : 'neutral'}>
-            {t(row.enabled ? 'web.fx_enabled_on' : 'web.fx_enabled_off')}
-          </Badge>
-        ),
-    },
-    {
-      key: 'success',
-      header: t('web.fx_source_last_success'),
-      render: (row) => (row.lastSuccessAt === null ? '—' : formatTimestamp(row.lastSuccessAt)),
-    },
-    {
-      key: 'failures',
-      header: t('web.fx_source_failures'),
-      render: (row) => formatNumber(row.consecutiveFailures),
-    },
-    {
-      key: 'failure',
-      header: t('web.fx_source_last_failure'),
-      render: (row) =>
-        row.lastFailureAt === null ? (
-          '—'
-        ) : (
-          <>
-            {formatTimestamp(row.lastFailureAt)}
-            {row.lastFailureCode === null ? null : (
-              <>
-                {' '}
-                <span data-testid={`fx-error-${row.source}`}>
-                  {fxSourceErrorLabel(row.lastFailureCode)}
-                </span>{' '}
-                <ErrorCodeLabel code={row.lastFailureCode} />
-              </>
-            )}
-          </>
-        ),
-    },
-    {
-      key: 'retry',
-      header: t('web.fx_source_retry_after'),
-      render: (row) => (row.retryAfter === null ? '—' : formatTimestamp(row.retryAfter)),
-    },
-  ];
-
   return (
     <StateSwitch query={status} denied={denied}>
       {status.data !== undefined && (
         <Card
           title={t('web.fx_section_title')}
-          hint={t('web.fx_section_hint')}
+          className="pgw-fx"
           actions={
             mayEdit ? (
               <button
@@ -262,7 +207,7 @@ export function FxSection({
                 onClick={() => refresh.mutate()}
               >
                 <Icon name="refresh" />
-                {t('web.fx_refresh')}
+                {t('web.fx_check_now')}
               </button>
             ) : undefined
           }
@@ -275,144 +220,7 @@ export function FxSection({
           )}
 
           {/* The four facts an operator looks for first — every one a field of the answer. */}
-          <div className="stat-grid fx-strip" data-testid="fx-strip">
-            <Stat
-              label={t('web.fx_state')}
-              value={
-                <Badge tone={stateTone(status.data.state)} dot>
-                  {t(STATE_LABELS[status.data.state])}
-                </Badge>
-              }
-            />
-            <Stat
-              label={t('web.fx_current_rate')}
-              value={
-                status.data.quote === null ? (
-                  <span className="muted small">{t('web.fx_no_quote')}</span>
-                ) : (
-                  <Num value={formatDecimalText(status.data.quote.rate)} />
-                )
-              }
-              {...(status.data.quote === null
-                ? {}
-                : { unit: currencyLabel(status.data.quoteCurrency) })}
-            />
-            <Stat
-              label={t('web.fx_age')}
-              value={status.data.quote === null ? '—' : formatAge(status.data.quote.ageSeconds)}
-            />
-            <Stat
-              label={t('web.fx_last_refresh')}
-              value={
-                <span className="small">
-                  {status.data.quote === null ? '—' : formatTimestamp(status.data.quote.fetchedAt)}
-                </span>
-              }
-            />
-          </div>
-
-          {status.data.enabled &&
-            status.data.state === 'STALE_ALLOWED' &&
-            status.data.quote !== null && (
-              <Banner tone="warn">
-                {t('web.fx_stale_banner')
-                  .replace('{age}', formatAge(status.data.quote.ageSeconds))
-                  .replace('{limit}', formatAge(status.data.maxStaleSeconds))}
-              </Banner>
-            )}
-          {status.data.enabled && status.data.state === 'UNAVAILABLE' && (
-            <Banner tone="danger">{t('web.fx_unavailable_banner')}</Banner>
-          )}
-
-          <div className="grid-2">
-            <div>
-              <h3 className="fx-subhead">{t('web.fx_sources_policy_title')}</h3>
-              <KV
-                items={[
-                  [
-                    t('web.fx_enabled'),
-                    <Badge key="en" tone={status.data.enabled ? 'ok' : 'neutral'}>
-                      {t(status.data.enabled ? 'web.fx_enabled_on' : 'web.fx_enabled_off')}
-                    </Badge>,
-                  ],
-                  [t('web.fx_min_agreeing'), formatNumber(status.data.minAgreeingSources)],
-                  [
-                    t('web.fx_accept_single'),
-                    <Badge key="as" tone={status.data.acceptSingleSource ? 'warn' : 'neutral'}>
-                      {t(
-                        status.data.acceptSingleSource ? 'web.fx_enabled_on' : 'web.fx_enabled_off',
-                      )}
-                    </Badge>,
-                  ],
-                  [t('web.fx_primary_source'), sourceLabel(status.data.primarySource)],
-                  [t('web.fx_fallback_source'), sourceLabel(status.data.fallbackSource)],
-                  [
-                    t('web.fx_current_source'),
-                    status.data.quote === null ? '—' : sourceLabel(status.data.quote.source),
-                  ],
-                  [
-                    t('web.fx_source_time'),
-                    status.data.quote?.sourceAt === null || status.data.quote === null
-                      ? '—'
-                      : formatTimestamp(status.data.quote.sourceAt),
-                  ],
-                  [
-                    t('web.fx_ttl'),
-                    `${formatNumber(status.data.freshTtlSeconds)} ${t('web.unit_seconds')}`,
-                  ],
-                  [t('web.fx_max_stale'), formatAge(status.data.maxStaleSeconds)],
-                  [
-                    t('web.fx_last_attempt'),
-                    status.data.lastAttemptAt === null
-                      ? '—'
-                      : formatTimestamp(status.data.lastAttemptAt),
-                  ],
-                ]}
-              />
-            </div>
-            <div>
-              <h3 className="fx-subhead">{t('web.fx_stars_title')}</h3>
-              <KV
-                items={[
-                  // Spec §8: Stars are always priced by the central rate; there is no mode.
-                  [t('web.fx_stars_mode'), t('web.fx_stars_mode_central')],
-                  [
-                    t('web.fx_stars_ratio'),
-                    status.data.stars.starsPerUsdt === '' ? (
-                      <span key="ra" className="muted">
-                        {t('web.fx_stars_ratio_unset')}
-                      </span>
-                    ) : (
-                      <Num key="ra" value={formatDecimalText(status.data.stars.starsPerUsdt)} />
-                    ),
-                  ],
-                  [
-                    t('web.fx_stars_central_rate'),
-                    status.data.stars.centralRatePerStar === null ? (
-                      <span key="cr" className="muted">
-                        {t('web.fx_stars_central_rate_none')}
-                      </span>
-                    ) : (
-                      <span key="cr">
-                        <Num value={formatDecimalText(status.data.stars.centralRatePerStar)} />{' '}
-                        {currencyLabel(status.data.quoteCurrency)}
-                      </span>
-                    ),
-                  ],
-                ]}
-              />
-            </div>
-          </div>
-
-          <h3 className="fx-subhead">{t('web.fx_sources_title')}</h3>
-          <DataTable
-            stack
-            columns={sourceColumns}
-            rows={status.data.sources}
-            rowKey={(row) => row.source}
-            caption={t('web.fx_sources_title')}
-            dense
-          />
+          <Rates data={status.data} mayEdit={maySettingsEdit} />
 
           {/*
             The identifiers somebody debugging a price needs, and nobody else: behind a
@@ -449,10 +257,155 @@ export function FxSection({
               ]}
             />
           </Disclosure>
-
-          <p className="muted small">{t('web.fx_settings_link')}</p>
         </Card>
       )}
     </StateSwitch>
+  );
+}
+
+function Rates({ data, mayEdit }: { data: FxStatusResponse; mayEdit: boolean }) {
+  const { quote, stars } = data;
+  const unit = currencyLabel(data.quoteCurrency);
+  const ts = (time: string | null | undefined) =>
+    time ? <bdi dir="ltr">{formatTimestamp(time)}</bdi> : '—';
+  return (
+    <>
+      <div className="pgw-stats" data-testid="fx-strip">
+        <div>
+          <small>
+            {t('web.fx_per_usdt')}{' '}
+            <Badge tone={stateTone(data.state)} dot>
+              {t(STATE_LABELS[data.state])}
+            </Badge>
+          </small>
+          <strong>
+            {quote ? (
+              <>
+                <Num value={formatDecimalText(quote.rate)} /> <small>{unit}</small>
+              </>
+            ) : (
+              '—'
+            )}
+          </strong>
+        </div>
+        <div>
+          <small>{t('web.fx_per_star')}</small>
+          <strong>
+            {stars.centralRatePerStar !== null ? (
+              <>
+                <Num value={formatDecimalText(stars.centralRatePerStar)} /> <small>{unit}</small>
+              </>
+            ) : (
+              '—'
+            )}
+          </strong>
+        </div>
+        <div>
+          <small>{t('web.fx_rate_source')}</small>
+          <strong>{quote ? sourceLabel(quote.source) : '—'}</strong>
+        </div>
+        <div>
+          <small>
+            {t('web.fx_last_received')}{' '}
+            {quote && (
+              <span> · {t('web.fx_age_ago').replace('{age}', formatAge(quote.ageSeconds))}</span>
+            )}
+          </small>
+          <strong>{ts(quote?.fetchedAt)}</strong>
+        </div>
+      </div>
+      {data.enabled && data.state === 'STALE_ALLOWED' && quote && (
+        <Banner tone="warn">
+          {t('web.fx_stale_banner')
+            .replace('{age}', formatAge(quote.ageSeconds))
+            .replace('{limit}', formatAge(data.maxStaleSeconds))}
+        </Banner>
+      )}
+      {data.enabled && data.state === 'UNAVAILABLE' && (
+        <Banner tone="danger">{t('web.fx_unavailable_banner')}</Banner>
+      )}
+      <div className="pgw-sources">
+        {data.sources.map((s) => (
+          <article className="pgw-source" key={s.source}>
+            <div className="pgw-source-title">
+              <h3>{sourceLabel(s.source)}</h3>
+              {s.source === data.primarySource ? (
+                <Badge tone="neutral">{t('web.fx_source_primary')}</Badge>
+              ) : s.source === data.fallbackSource ? (
+                <Badge tone="neutral">{t('web.fx_source_fallback')}</Badge>
+              ) : null}
+              <span>
+                {mayEdit ? (
+                  <SourceSwitch source={s.source} mayEdit />
+                ) : (
+                  <Badge tone={s.enabled ? 'ok' : 'neutral'}>
+                    {s.enabled ? t('web.word_on') : t('web.word_off')}
+                  </Badge>
+                )}
+              </span>
+            </div>
+            <dl>
+              <div>
+                <dt>{t('web.fx_source_last_ok')}</dt>
+                <dd>{ts(s.lastSuccessAt)}</dd>
+              </div>
+              <div>
+                <dt>{t('web.fx_source_streak')}</dt>
+                <dd className={s.consecutiveFailures ? 'pgw-attention' : ''}>
+                  {formatNumber(s.consecutiveFailures)}
+                </dd>
+              </div>
+              <div>
+                <dt>{t('web.fx_last_error')}</dt>
+                <dd>
+                  <span data-testid={`fx-error-${s.source}`}>
+                    {s.lastFailureCode ? fxSourceErrorLabel(s.lastFailureCode) : '—'}
+                  </span>{' '}
+                  {s.lastFailureAt && <small>{ts(s.lastFailureAt)}</small>}
+                </dd>
+              </div>
+              <div>
+                <dt>{t('web.fx_source_retry_after')}</dt>
+                <dd>{ts(s.retryAfter)}</dd>
+              </div>
+            </dl>
+          </article>
+        ))}
+      </div>
+      <Disclosure size="sm" variant="boxed" summary={t('web.fx_policy_summary')}>
+        <div className="pgw-policy">
+          <KV
+            items={[
+              [t('web.fx_enabled'), data.enabled ? t('web.word_on') : t('web.word_off')],
+              [t('web.fx_min_agreeing'), formatNumber(data.minAgreeingSources)],
+              [
+                t('web.fx_accept_single'),
+                data.acceptSingleSource ? t('web.word_on') : t('web.word_off'),
+              ],
+              [t('web.fx_source_time'), ts(quote?.sourceAt)],
+              [t('web.fx_last_attempt'), ts(data.lastAttemptAt)],
+            ]}
+          />
+          <KV
+            items={[
+              [t('web.fx_ttl'), formatAge(data.freshTtlSeconds)],
+              [t('web.fx_max_stale'), formatAge(data.maxStaleSeconds)],
+              [
+                t('web.fx_stars_mode'),
+                stars.pricingMode === 'CENTRAL_FX_RATIO'
+                  ? t('web.fx_stars_mode_central')
+                  : t('web.fx_policy_fixed_rate'),
+              ],
+              [
+                t('web.fx_stars_ratio'),
+                stars.starsPerUsdt && stars.starsPerUsdt !== '0'
+                  ? formatDecimalText(stars.starsPerUsdt)
+                  : '—',
+              ],
+            ]}
+          />
+        </div>
+      </Disclosure>
+    </>
   );
 }

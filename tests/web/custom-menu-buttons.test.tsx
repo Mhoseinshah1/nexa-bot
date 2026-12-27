@@ -95,8 +95,11 @@ const modeButton = (name: string) =>
     { name },
   );
 
+/** The first paint waits for the page's reads; the default second is short on a busy machine. */
+const LOADED = { timeout: 10_000 };
+
 async function ready(): Promise<void> {
-  await waitFor(() => expect(chip('catalog')).not.toBeNull());
+  await waitFor(() => expect(chip('catalog')).not.toBeNull(), LOADED);
 }
 
 /** A v2 draft that places the link button under the first row. */
@@ -115,9 +118,25 @@ const customerKeys = () =>
 
 afterEach(() => cleanup());
 
+/*
+ * Role and label queries are asked of the part that holds the control, never of the whole page.
+ * jsdom works out names and labels by walking the document for every candidate, so the same query
+ * over this page cost seconds, and the suite timed out whenever the machine was busy.
+ */
+const part = (selector: string) => {
+  const found = document.querySelector<HTMLElement>(selector);
+  if (found === null) throw new Error(`${selector} is not on the page`);
+  return within(found);
+};
+const dialog = () => part('[role="dialog"]');
+const inspector = () => part('[data-testid="bb-inspector"]');
+
 /** The add button stays off until the list has loaded; clicking it earlier opens nothing. */
 async function openCreateDialog(): Promise<void> {
-  const add = (await screen.findByRole('button', { name: t('web.cmb_add') })) as HTMLButtonElement;
+  await waitFor(() => expect(document.querySelector('.cmb-card')).not.toBeNull(), LOADED);
+  const add = part('.cmb-card').getByRole('button', {
+    name: t('web.cmb_add'),
+  }) as HTMLButtonElement;
   await waitFor(() => expect(add.disabled).toBe(false));
   fireEvent.click(add);
 }
@@ -195,10 +214,10 @@ describe('custom buttons in the builder', () => {
     renderPage(page());
     await ready();
     fireEvent.focus(chipButton('lucky_wheel'));
-    expect(screen.getByLabelText(t('web.bb_audience'))).toHaveValue('ADMINS_ONLY');
+    expect(inspector().getByLabelText(t('web.bb_audience'))).toHaveValue('ADMINS_ONLY');
     for (const id of ['services', REF_LINK]) {
       fireEvent.focus(chipButton(id));
-      const audience = screen.getByLabelText(t('web.bb_audience'));
+      const audience = inspector().getByLabelText(t('web.bb_audience'));
       expect(audience).toHaveValue('ALL');
       fireEvent.change(audience, { target: { value: 'ADMINS_ONLY' } });
     }
@@ -300,10 +319,10 @@ describe('custom buttons in the builder', () => {
     expect(drawnRows()).toContainEqual(['services']);
     expect(state()).toBe('unsaved');
 
-    const item = await screen.findByTestId(`cmb-item-${ID_LINK}`);
+    const item = await screen.findByTestId(`cmb-item-${ID_LINK}`, undefined, LOADED);
     fireEvent.click(within(item).getByRole('button', { name: t('web.cmb_archive') }));
     fireEvent.click(
-      within(screen.getByRole('alertdialog')).getByRole('button', { name: t('web.cmb_archive') }),
+      part('[role="alertdialog"]').getByRole('button', { name: t('web.cmb_archive') }),
     );
     await waitFor(() => expect(drawnRows().flat()).not.toContain(REF_LINK));
     expect(pooled()).not.toContain(REF_LINK);
@@ -402,7 +421,7 @@ describe('the panel that defines the buttons', () => {
       }),
     );
     renderPage(page());
-    const list = await screen.findByTestId('cmb-list');
+    const list = await screen.findByTestId('cmb-list', undefined, LOADED);
     expect(within(list).getByText('کانال ما')).toBeTruthy();
     expect(within(list).getByText(t('web.cmb_kind_link'))).toBeTruthy();
     expect(within(list).getByText(/acme_store_bot/u)).toBeTruthy();
@@ -421,13 +440,13 @@ describe('the panel that defines the buttons', () => {
     ]);
     renderPage(page());
     await openCreateDialog();
-    fireEvent.change(screen.getByLabelText(t('web.cmb_label_label')), {
+    fireEvent.change(dialog().getByLabelText(t('web.cmb_label_label')), {
       target: { value: 'کانال ما' },
     });
-    fireEvent.change(screen.getByLabelText(t('web.cmb_url_label')), {
+    fireEvent.change(dialog().getByLabelText(t('web.cmb_url_label')), {
       target: { value: 'https://t.me/acme' },
     });
-    fireEvent.click(screen.getByRole('button', { name: t('web.cmb_save') }));
+    fireEvent.click(dialog().getByRole('button', { name: t('web.cmb_save') }));
     await waitFor(() =>
       expect(
         api.calls.filter(
@@ -499,15 +518,15 @@ describe('the panel that defines the buttons', () => {
     const mediaPuts = () =>
       api.calls.filter((call) => call.method === 'PUT' && call.url.endsWith('/media'));
     renderPage(page());
-    const item = await screen.findByTestId(`cmb-item-${ID_TEXT}`);
+    const item = await screen.findByTestId(`cmb-item-${ID_TEXT}`, undefined, LOADED);
     fireEvent.click(within(item).getByRole('button', { name: t('web.cmb_edit') }));
-    fireEvent.change(screen.getByLabelText(t('web.cmb_label_label')), {
+    fireEvent.change(dialog().getByLabelText(t('web.cmb_label_label')), {
       target: { value: 'راهنمای نو' },
     });
-    fireEvent.change(screen.getByLabelText(t('web.cmb_file_label')), {
+    fireEvent.change(dialog().getByLabelText(t('web.cmb_file_label')), {
       target: { files: [new File(['hello'], 'new.txt', { type: 'text/plain' })] },
     });
-    const save = screen.getByRole('button', { name: t('web.cmb_save') }) as HTMLButtonElement;
+    const save = dialog().getByRole('button', { name: t('web.cmb_save') }) as HTMLButtonElement;
     await waitFor(() => expect(save.disabled).toBe(false));
     fireEvent.click(save);
     await waitFor(() => expect(mediaPuts()).toHaveLength(1));
@@ -539,15 +558,17 @@ describe('the panel that defines the buttons', () => {
     ]);
     renderPage(page());
     await openCreateDialog();
-    const save = screen.getByRole('button', { name: t('web.cmb_save') }) as HTMLButtonElement;
+    const save = dialog().getByRole('button', { name: t('web.cmb_save') }) as HTMLButtonElement;
     // Nothing typed: no label, no link.
     expect(save.disabled).toBe(true);
-    fireEvent.change(screen.getByLabelText(t('web.cmb_label_label')), { target: { value: '/x' } });
+    fireEvent.change(dialog().getByLabelText(t('web.cmb_label_label')), {
+      target: { value: '/x' },
+    });
     expect(screen.getByText(t('web.cmb_label_slash'))).toBeTruthy();
-    fireEvent.change(screen.getByLabelText(t('web.cmb_label_label')), {
+    fireEvent.change(dialog().getByLabelText(t('web.cmb_label_label')), {
       target: { value: 'لینک' },
     });
-    fireEvent.change(screen.getByLabelText(t('web.cmb_url_label')), {
+    fireEvent.change(dialog().getByLabelText(t('web.cmb_url_label')), {
       target: { value: 'http://example.com' },
     });
     expect(save.disabled).toBe(false);

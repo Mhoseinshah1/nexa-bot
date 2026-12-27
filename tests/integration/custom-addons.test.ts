@@ -47,6 +47,12 @@ import {
 
 const BOT_A = SEED_IDS.botA1 as BotInstanceId;
 const DAY_MS = 86_400_000;
+const EVERY_GRANT = [
+  { kind: 'OPERATION', subject: null },
+  { kind: 'PRODUCT', subject: null },
+  { kind: 'PANEL', subject: null },
+  { kind: 'BOT', subject: null },
+] as const;
 const PLAN_BYTES = 50n * BYTES_PER_GB;
 
 const systemActor = (correlationId: string): ActorContext => ({
@@ -344,7 +350,7 @@ describe('custom traffic and time (W01, W02)', () => {
         code: COMMERCE_ERROR_CODES.SERVICE_ACTION_UNAVAILABLE,
       });
       await rate({ current: { id: made.id, version: made.version } });
-      expect((await offer()).custom?.traffic).toMatchObject({ min: 5, max: 100, step: 5 });
+      expect((await offer()).custom?.traffic).toMatchObject({ min: 5, max: 100 });
     });
 
     it('is written once per key, by one editor at a time, and audited', async () => {
@@ -365,7 +371,7 @@ describe('custom traffic and time (W01, W02)', () => {
     });
 
     it('refuses a range that cannot be reached, a foreign panel, and an admin without the permission', async () => {
-      await expect(rate({ min: 5, max: 12, step: 5 })).rejects.toThrow();
+      await expect(rate({ min: 12, max: 5 })).rejects.toThrow();
       await expect(rate({ min: 0 })).rejects.toThrow();
       await expect(rate({ unitPriceMinor: '0' })).rejects.toThrow();
       await expect(rate({ unitPriceMinor: '-5' })).rejects.toThrow();
@@ -442,7 +448,7 @@ describe('custom traffic and time (W01, W02)', () => {
       ['zero', { trafficGb: 0 }],
       ['negative', { trafficGb: -5 }],
       ['a fraction', { trafficGb: 7.5 }],
-      ['off the increment', { trafficGb: 7 }],
+      ['under the minimum', { trafficGb: 4 }],
       ['over the maximum', { trafficGb: 105 }],
       ['the wrong thing', { days: 7 }],
       ['nothing', {}],
@@ -663,19 +669,382 @@ describe('custom traffic and time (W01, W02)', () => {
     });
   });
 
+  /*
+   * Production acceptance of v1.11.0: an ACTIVE reseller typed 11 and 50 GB at 5,000 a GB and was
+   * told the price of the order had changed. Nothing had: the quote of a named amount carries
+   * formula steps and no `BASE_PRICE`, and the confirmation read only the latter as the list.
+   */
+  describe('bought by an active reseller', () => {
+    const reseller = async (percent: number | null): Promise<void> => {
+      const tier = await ctx.container.resellersAdmin.createTier(tenantA, owner, {
+        idempotencyKey: key('tier'),
+        write: {
+          name: 'نمایندگی',
+          pricingMode: percent === null ? 'LIST_PRICE' : 'PERCENTAGE_DISCOUNT',
+          discountPercentage: percent,
+          creditLimit: money(0n, 'IRT'),
+          unpricedListFallback: true,
+        },
+      });
+      await ctx.container.resellersAdmin.replaceGrants(tenantA, owner, {
+        idempotencyKey: key('grants'),
+        tierId: tier.id,
+        grants: EVERY_GRANT,
+      });
+      await ctx.container.resellersAdmin.register(tenantA, owner, {
+        idempotencyKey: key('register'),
+        customerId: customerA,
+        write: {
+          tierId: tier.id,
+          pricingMode: 'TIER',
+          discountPercentage: null,
+          creditLimit: null,
+        },
+      });
+    };
+    const productionRate = () => rate({ unitPriceMinor: '5000', min: 1, max: 1000, step: 1 });
+
+    it.each([
+      ['11', '55000'],
+      ['۵۰', '250000'],
+    ])('typing %s GB reaches the pre-invoice and settles at %s', async (typed, total) => {
+      const service = await activeService('reseller-typed');
+      await reseller(null);
+      await productionRate();
+      const handle = (update: ReturnType<typeof tapUpdate> | ReturnType<typeof say>) =>
+        runtime().handle(tenantA, systemActor(key('bot')), update);
+      await handle(tapUpdate(`ea:${service.id}`));
+      const answered = await handle(say(typed));
+      expect(answered.replyKey).not.toBe('bot.order.terms_changed');
+      const [order] = await rows<{ id: string; total: string; state: string }>(
+        sql`SELECT id, total_amount::text AS total, state FROM orders WHERE purpose = 'ADD_TRAFFIC'`,
+      );
+      expect(order?.total).toBe(total);
+      expect(['DRAFT', 'AWAITING_PAYMENT']).toContain(order?.state);
+      await confirm(order!.id);
+      await pay(order!.id);
+      await ctx.container.provisionerLoop.tick();
+      expect((await reload(service.id)).trafficLimitBytes).toBe(
+        PLAN_BYTES + (BigInt(total) / 5000n) * BYTES_PER_GB,
+      );
+    });
+
+    it('confirms days, and both at once, against the whole list price', async () => {
+      const service = await activeService('reseller-both');
+      await reseller(20);
+      await productionRate();
+      await timeRate({ min: 1, max: 365, step: 1 });
+      await allowBoth();
+      const time = await draft(service.id, 'ADD_TIME', { days: 13 });
+      expect(time.order.totals.total.amountMinor).toBe(10_400n);
+      await expect(confirm(time.order.id)).resolves.toMatchObject({ state: 'AWAITING_PAYMENT' });
+      const both = await draft(service.id, 'ADD_TRAFFIC_TIME', { trafficGb: 11, days: 13 });
+      // (11 x 5,000 + 13 x 1,000) less the tier's 20 percent.
+      expect(both.order.totals.total.amountMinor).toBe(54_400n);
+      await expect(confirm(both.order.id)).resolves.toMatchObject({ state: 'AWAITING_PAYMENT' });
+      expect(
+        await rows(sql`SELECT list_amount::text AS list, cost_amount::text AS cost,
+                              margin_amount::text AS margin FROM order_reseller_terms
+                        WHERE order_id = ${both.order.id}`),
+      ).toEqual([{ list: '68000', cost: '54400', margin: '13600' }]);
+    });
+
+    it('still refuses a quote whose reseller price really changed, and takes nothing', async () => {
+      const service = await activeService('reseller-changed');
+      await reseller(20);
+      await productionRate();
+      const { order } = await draft(service.id, 'ADD_TRAFFIC', { trafficGb: 11 });
+      const standing = await rows<{ tier_id: string }>(
+        sql`SELECT tier_id FROM resellers WHERE customer_id = ${customerA}`,
+      );
+      await ctx.container.database.db.execute(
+        sql`UPDATE reseller_tiers SET discount_percentage = 10 WHERE id = ${standing[0]!.tier_id}`,
+      );
+      await expect(confirm(order.id)).rejects.toMatchObject({
+        code: COMMERCE_ERROR_CODES.RESELLER_TERMS_CHANGED,
+      });
+      expect(
+        await count(
+          sql`SELECT count(*) AS n FROM orders WHERE id = ${order.id} AND state = 'DRAFT'`,
+        ),
+      ).toBe(1);
+      const again = await draft(service.id, 'ADD_TRAFFIC', { trafficGb: 11 });
+      expect(again.order.totals.total.amountMinor).toBe(49_500n);
+      await expect(confirm(again.order.id)).resolves.toMatchObject({ state: 'AWAITING_PAYMENT' });
+    });
+  });
+
+  describe('without a step, and without packages', () => {
+    it('reads a larger step stored by an earlier version as one, and drops it at the next save', async () => {
+      const service = await activeService('stored-step');
+      const made = await rate();
+      await ctx.container.database.db.execute(
+        sql`UPDATE service_addon_rates SET step_quantity = 5 WHERE id = ${made.id}`,
+      );
+      expect((await ctx.container.addonRates.list(tenantA, owner)).rates[0]?.step).toBe(1);
+      const { order } = await draft(service.id, 'ADD_TRAFFIC', { trafficGb: 11 });
+      expect(order.totals.total).toEqual(money(33_000n, 'IRT'));
+      await rate({ max: 97, current: { id: made.id, version: 1 } });
+      expect(
+        await rows(sql`SELECT step_quantity AS step, max_quantity AS max FROM service_addon_rates`),
+      ).toEqual([{ step: 1, max: 97 }]);
+    });
+
+    it('offers a choice again as soon as there is one', async () => {
+      const service = await activeService('choice');
+      await rate();
+      await timeRate();
+      const tap = (data: string) =>
+        runtime().handle(tenantA, systemActor(key('bot')), tapUpdate(data));
+      expect((await tap(`h:${service.id}`)).replyKey).toBe('bot.service.addon_ask_time');
+      await allowBoth();
+      expect((await tap(`h:${service.id}`)).replyKey).toBe('bot.service.addon_choice');
+      expect(drawnCallbacks()).toEqual(
+        expect.arrayContaining([`ed:${service.id}`, `eb:${service.id}`]),
+      );
+    });
+  });
+
+  describe('deleted by the owner', () => {
+    const pack = async () => {
+      const made = await ctx.container.serviceAddons.create(tenantA, owner, {
+        idempotencyKey: key('pack'),
+        draft: {
+          kind: 'ADD_TRAFFIC',
+          title: 'بسته ۱۰ گیگ',
+          sortOrder: 1,
+          specification: {
+            kind: 'ADD_TRAFFIC',
+            trafficBytes: 10n * BYTES_PER_GB,
+            durationDays: null,
+          },
+          price: money(22_000n, 'IRT'),
+          active: true,
+        },
+      });
+      return made.id;
+    };
+    const buyPack = async (serviceId: string, addonId: string) => {
+      const as = key('pack-quote');
+      const { order } = await ctx.container.commercialActions.draft(
+        tenantA,
+        systemActor(as),
+        customerA,
+        { serviceId, kind: 'ADD_TRAFFIC', addonId, idempotencyKey: as },
+      );
+      return order;
+    };
+    const audited = (action: string) =>
+      count(
+        sql`SELECT count(*) AS n FROM audit_logs WHERE action = ${action} AND result = 'SUCCESS'`,
+      );
+
+    it('a package leaves the lists and the sale, and a purchase already confirmed is delivered', async () => {
+      const service = await activeService('pack-delete');
+      const addonId = await pack();
+      const paid = await buyPack(service.id, addonId);
+      await confirm(paid.id);
+      const drafted = await buyPack(service.id, addonId);
+      const command = { idempotencyKey: 'pack-delete-key', addonId };
+      await ctx.container.serviceAddons.remove(tenantA, owner, command);
+      await expect(ctx.container.serviceAddons.remove(tenantA, owner, command)).resolves.toEqual({
+        deleted: true,
+      });
+      expect(await audited('addon.delete')).toBe(1);
+      const gone = { code: COMMERCE_ERROR_CODES.ADDON_NOT_FOUND };
+      for (const again of [
+        () =>
+          ctx.container.serviceAddons.remove(tenantA, owner, {
+            ...command,
+            idempotencyKey: key('x'),
+          }),
+        () => ctx.container.serviceAddons.get(tenantA, owner, addonId),
+        () =>
+          ctx.container.serviceAddons.activate(tenantA, owner, {
+            idempotencyKey: key('x'),
+            addonId,
+          }),
+      ]) {
+        await expect(again()).rejects.toMatchObject(gone);
+      }
+      const list = await ctx.container.serviceAddons.list(tenantA, owner, { search: {} });
+      expect(list.items).toEqual([]);
+      await expect(confirm(drafted.id)).rejects.toMatchObject({
+        code: COMMERCE_ERROR_CODES.ADDON_NOT_PURCHASABLE,
+      });
+      await pay(paid.id);
+      await ctx.container.provisionerLoop.tick();
+      expect((await reload(service.id)).trafficLimitBytes).toBe(PLAN_BYTES + 10n * BYTES_PER_GB);
+      expect(
+        await count(
+          sql`SELECT count(*) AS n FROM service_commercial_actions WHERE addon_id = ${addonId}`,
+        ),
+      ).toBe(2);
+    });
+
+    it('a rate stops selling at once, is listed no more, and frees its place', async () => {
+      const service = await activeService('rate-delete');
+      const made = await rate();
+      const { order } = await draft(service.id, 'ADD_TRAFFIC', { trafficGb: 11 });
+      const reader = adminActorFor(
+        await createAdmin(ctx.container, tenantA, { username: 'support-d', roleKeys: ['support'] }),
+      );
+      await expect(
+        ctx.container.addonRates.remove(tenantA, reader, made.id, {
+          idempotencyKey: key('denied'),
+        }),
+      ).rejects.toMatchObject({ code: PLATFORM_ERROR_CODES.PERMISSION_DENIED });
+      const other = adminActorFor(
+        await createAdmin(ctx.container, tenantB, { username: 'owner-bd', roleKeys: ['owner'] }),
+      );
+      await expect(
+        ctx.container.addonRates.remove(tenantB, other, made.id, {
+          idempotencyKey: key('foreign'),
+        }),
+      ).rejects.toMatchObject({ code: COMMERCE_ERROR_CODES.ADDON_NOT_FOUND });
+      const body = { idempotencyKey: key('rate-delete') };
+      await ctx.container.addonRates.remove(tenantA, owner, made.id, body);
+      await ctx.container.addonRates.remove(tenantA, owner, made.id, body);
+      expect(await audited('addon_rate.delete')).toBe(1);
+      expect((await ctx.container.addonRates.list(tenantA, owner)).rates).toEqual([]);
+      await expect(rate({ current: { id: made.id, version: 1 } })).rejects.toMatchObject({
+        code: COMMERCE_ERROR_CODES.ADDON_NOT_FOUND,
+      });
+      await expect(confirm(order.id)).rejects.toMatchObject({
+        code: COMMERCE_ERROR_CODES.SERVICE_ACTION_UNAVAILABLE,
+      });
+    });
+
+    it('a product keeps its services and orders, and cannot be sold, edited or brought back', async () => {
+      const service = await activeService('product-delete');
+      const productId = service.productId as ProductId;
+      const waiting = await ctx.container.orders.createDraft(tenantA, systemActor(key('d')), {
+        idempotencyKey: key('waiting'),
+        customerId: customerA,
+        productId,
+      });
+      const held = await ctx.container.orders.createDraft(tenantA, systemActor(key('d')), {
+        idempotencyKey: key('held'),
+        customerId: customerA,
+        productId,
+      });
+      await ctx.container.orders.confirm(tenantA, systemActor(key('d')), {
+        idempotencyKey: key('held-confirm'),
+        customerId: customerA,
+        orderId: held.id,
+      });
+      await rate();
+      // Two administrators at once: one deletes it and the other finds it gone.
+      const raced = await Promise.allSettled(
+        ['one', 'two'].map((name) =>
+          ctx.container.products.remove(tenantA, owner, { idempotencyKey: key(name), productId }),
+        ),
+      );
+      expect(raced.map(({ status }) => status).sort()).toEqual(['fulfilled', 'rejected']);
+      expect(await audited('product.delete')).toBe(1);
+      const gone = { code: COMMERCE_ERROR_CODES.PRODUCT_NOT_FOUND };
+      await expect(ctx.container.products.get(tenantA, owner, productId)).rejects.toMatchObject(
+        gone,
+      );
+      await expect(
+        ctx.container.products.activate(tenantA, owner, { idempotencyKey: key('x'), productId }),
+      ).rejects.toMatchObject(gone);
+      expect((await ctx.container.products.list(tenantA, owner, { search: {} })).items).toEqual([]);
+      await expect(
+        ctx.container.database.db.execute(
+          sql`UPDATE products SET status = 'ACTIVE' WHERE id = ${productId}`,
+        ),
+      ).rejects.toThrow();
+      await expect(
+        ctx.container.orders.confirm(tenantA, systemActor(key('d')), {
+          idempotencyKey: key('waiting-confirm'),
+          customerId: customerA,
+          orderId: waiting.id,
+        }),
+      ).rejects.toMatchObject({ code: COMMERCE_ERROR_CODES.PRODUCT_NOT_PURCHASABLE });
+      // What was confirmed before is still delivered, and what was sold before is still served.
+      await fund('held');
+      await pay(held.id);
+      await ctx.container.provisionerLoop.tick();
+      expect((await services.findByOrderId(tenantA, held.id))?.state).toBe('ACTIVE');
+      await buy(service.id, 'ADD_TRAFFIC', { trafficGb: 11 });
+      await ctx.container.provisionerLoop.tick();
+      expect((await reload(service.id)).trafficLimitBytes).toBe(PLAN_BYTES + 11n * BYTES_PER_GB);
+      expect(
+        await count(sql`SELECT count(*) AS n FROM orders WHERE product_id = ${productId}`),
+      ).toBeGreaterThanOrEqual(3);
+      // Its category holds nothing an operator can see, so it can go too.
+      await ctx.container.productCategories.remove(tenantA, owner, {
+        idempotencyKey: key('category'),
+        categoryId: SEED_IDS.categoryA,
+      });
+    });
+
+    it('only what can be sold today is offered to a selector for future sales', async () => {
+      const selling = (await activeService('sellable')).productId;
+      const make = async (
+        title: string,
+        over: { panel?: null; price?: null; hidden?: true } = {},
+      ) => {
+        const made = await products.create(tenantA, {
+          id: ctx.container.ids.uuid() as ProductId,
+          draft: {
+            title,
+            description: null,
+            audience: over.hidden === true ? 'HIDDEN' : 'EVERYONE',
+            sortOrder: 1,
+            panelId: over.panel === null ? null : (panelId as PanelId),
+            categoryId: SEED_IDS.categoryA as ProductCategoryId,
+            specification: { durationDays: 30, trafficBytes: 0n, deviceLimit: null },
+            price: over.price === null ? null : money(1_000n, 'IRT'),
+            display: EMPTY_PRODUCT_DISPLAY,
+          },
+          now: ctx.container.clock.now(),
+        });
+        return made.id;
+      };
+      const on = (id: ProductId) =>
+        products.setStatus(tenantA, id, 'INACTIVE', 'ACTIVE', ctx.container.clock.now());
+      await make('غیرفعال');
+      const historical = await make('تاریخی', { panel: null, hidden: true });
+      await ctx.container.database.db.execute(
+        sql`UPDATE products SET source = 'MIRZA', source_ref = 'product:1' WHERE id = ${historical}`,
+      );
+      await on(await make('بدون پنل', { panel: null }));
+      await on(await make('بدون قیمت', { price: null }));
+      const deleted = await make('حذف‌شده');
+      await on(deleted);
+      await ctx.container.products.remove(tenantA, owner, {
+        idempotencyKey: key('sellable-delete'),
+        productId: deleted,
+      });
+      const hidden = await make('پنهان ولی فعال', { hidden: true });
+      await on(hidden);
+      const page = await ctx.container.products.list(tenantA, owner, {
+        sellable: true,
+        search: {},
+      });
+      expect(page.items.map(({ id }) => id).sort()).toEqual([selling, hidden].sort());
+      const everything = await ctx.container.products.list(tenantA, owner, { search: {} });
+      expect(everything.items).toHaveLength(6);
+    });
+  });
+
   describe('typed in the bot', () => {
     it('asks, refuses a wrong figure, and drafts the right one at the quoted price', async () => {
       const service = await activeService('bot');
       await rate();
       const handle = (update: ReturnType<typeof tapUpdate> | ReturnType<typeof say>) =>
         runtime().handle(tenantA, systemActor(key('bot')), update);
-      await handle(tapUpdate(`v:${service.id}`));
-      expect(drawnCallbacks()).toContain(`ea:${service.id}`);
-      expect(drawnCallbacks().some((data) => data.startsWith('eb:'))).toBe(false);
+      // No package is for sale, so the button asks for the amount and offers no list of one.
+      expect((await handle(tapUpdate(`v:${service.id}`))).replyKey).toBe(
+        'bot.service.addon_ask_traffic',
+      );
+      expect(lastMessage()).not.toContain('گام');
       expect((await handle(tapUpdate(`ea:${service.id}`))).replyKey).toBe(
         'bot.service.addon_ask_traffic',
       );
-      expect((await handle(say('۷'))).replyKey).toBe('bot.service.addon_invalid_traffic');
+      expect((await handle(say('۴'))).replyKey).toBe('bot.service.addon_invalid_traffic');
       expect((await handle(say('-10'))).replyKey).toBe('bot.service.addon_invalid_traffic');
       const typed = say('۱۰');
       await handle(typed);
@@ -697,7 +1066,7 @@ describe('custom traffic and time (W01, W02)', () => {
         'bot.service.addon_ask_traffic',
       );
       expect((await handle(say('10'))).replyKey).toBe('bot.service.addon_ask_time');
-      expect((await handle(say('8'))).replyKey).toBe('bot.service.addon_invalid_time');
+      expect((await handle(say('6'))).replyKey).toBe('bot.service.addon_invalid_time');
       await handle(say('١٤'));
       expect(
         await rows(sql`SELECT line_traffic_bytes::text AS b, line_duration_days AS d,

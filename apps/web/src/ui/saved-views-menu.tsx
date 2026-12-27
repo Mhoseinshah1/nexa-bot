@@ -123,6 +123,10 @@ export function SavedViewsMenu({ registration }: { registration: SavedViewsRegis
     >
       <button
         ref={trigger}
+        aria-label={
+          matchName ? `${t('web.saved_views_current')} ` + matchName : t('web.saved_views')
+        }
+        title={matchName ? `${t('web.saved_views_current')} ` + matchName : t('web.saved_views')}
         type="button"
         className={`btn sm saved-views-btn${matchName === null ? '' : ' primary'}`}
         aria-haspopup="dialog"
@@ -134,6 +138,19 @@ export function SavedViewsMenu({ registration }: { registration: SavedViewsRegis
         }}
       >
         <span aria-hidden="true">★</span>
+        <svg
+          className="lc-mark"
+          viewBox="0 0 24 24"
+          width="17"
+          height="17"
+          stroke="currentColor"
+          strokeWidth="1.7"
+          fill={matchName ? 'currentColor' : 'none'}
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M6 3.5h12a1 1 0 0 1 1 1v16l-7-4.5-7 4.5v-16a1 1 0 0 1 1-1z" />
+        </svg>
         <span className="saved-views-name">{matchName ?? t('web.saved_views')}</span>
         {/* How many filters this admin has saved here — a count of their own local list,
             never a result count (the API has no field for one; redesign-status). */}

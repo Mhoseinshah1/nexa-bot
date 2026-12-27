@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Inject, Post, Req } from '@nestjs/common';
+import { Body, Controller, Get, Inject, Param, Post, Req } from '@nestjs/common';
 import type { FastifyRequest } from 'fastify';
 import {
   API_PREFIX,
@@ -7,6 +7,7 @@ import {
   type OpsGroupRequeueResponse,
   type OpsGroupTestResponse,
   type OpsLogGroupResponse,
+  type OpsTopicActionResponse,
 } from '@nexa/contracts';
 import { CONTAINER, type Container } from '../../container.js';
 import { authenticateAdmin } from './authenticated-request.js';
@@ -52,6 +53,17 @@ export class OpsGroupController {
   async test(@Req() request: FastifyRequest, @Body() body: unknown): Promise<OpsGroupTestResponse> {
     const { scope, actor } = await authenticateAdmin(this.container, request);
     return this.container.opsGroups.sendTest(scope, actor, body);
+  }
+
+  /** One topic: test it, point it at an existing one, or ask for a new one. */
+  @Post(OPS_GROUP_ROUTES.topic)
+  async topic(
+    @Req() request: FastifyRequest,
+    @Param('category') category: string,
+    @Body() body: unknown,
+  ): Promise<OpsTopicActionResponse> {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    return this.container.opsGroups.topicAction(scope, actor, category, body);
   }
 
   @Post(OPS_GROUP_ROUTES.reconnect)

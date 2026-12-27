@@ -1,0 +1,2 @@
+ALTER TABLE "tenant_media_assets" DROP CONSTRAINT "tenant_media_assets_purpose_check";--> statement-breakpoint
+ALTER TABLE "tenant_media_assets" ADD CONSTRAINT "tenant_media_assets_purpose_check" CHECK (purpose IN ('REFERRAL_BANNER', 'QR_BACKGROUND', 'START_WELCOME', 'WHEEL_HOME', 'WHEEL_ODDS', 'WHEEL_SPIN', 'WHEEL_WIN', 'WHEEL_NO_WIN', 'WHEEL_WIN_WALLET', 'WHEEL_WIN_POINTS', 'WHEEL_WIN_VOLUME', 'WHEEL_WIN_TIME', 'WHEEL_WIN_VOLUME_TIME', 'WHEEL_WIN_PLAN'));

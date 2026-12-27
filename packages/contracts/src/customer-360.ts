@@ -737,6 +737,30 @@ export const customerVpnAttachRequestSchema = customerVpnAttachmentPreviewReques
 });
 export type CustomerVpnAttachRequest = z.infer<typeof customerVpnAttachRequestSchema>;
 
+/**
+ * Why an account that the panel does have was not attached, in what an operator of THIS shop may
+ * be told. `NAME_HELD` is every hold that is not this shop's own to describe: it says no more.
+ */
+export const VPN_ATTACH_REFUSALS = [
+  'CUSTOMER_INACTIVE',
+  'PRODUCT_INACTIVE',
+  'PANEL_INACTIVE',
+  /** A live service of this shop already is this account. */
+  'ALREADY_ATTACHED',
+  /** This shop has an ended service of that name on that panel. */
+  'SERVICE_ENDED',
+  'NAME_HELD',
+  /** The imported archive says the account belongs to another customer of this shop. */
+  'LEGACY_OTHER_OWNER',
+  /** The archive has more than one invoice or owner for the name, and nobody has settled which. */
+  'LEGACY_AMBIGUOUS',
+  /** The archive puts the account on another panel than the one chosen. */
+  'LEGACY_OTHER_PANEL',
+  /** The invoice is being adopted now, or a person decided to keep it as history. */
+  'LEGACY_REVIEW',
+] as const;
+export type VpnAttachRefusal = (typeof VPN_ATTACH_REFUSALS)[number];
+
 export const customerVpnAttachResponseSchema = z.discriminatedUnion('outcome', [
   z.strictObject({
     outcome: z.literal('ATTACHED'),
@@ -748,7 +772,10 @@ export const customerVpnAttachResponseSchema = z.discriminatedUnion('outcome', [
     overCapacity: z.boolean(),
   }),
   z.strictObject({ outcome: z.literal('NOT_FOUND') }),
-  z.strictObject({ outcome: z.literal('UNAVAILABLE') }),
+  z.strictObject({
+    outcome: z.literal('UNAVAILABLE'),
+    reason: z.enum(VPN_ATTACH_REFUSALS).optional(),
+  }),
   z.strictObject({ outcome: z.literal('UNSUPPORTED') }),
   /** The panel's answer is no longer what the operator confirmed. */
   z.strictObject({ outcome: z.literal('CHANGED') }),

@@ -16,6 +16,7 @@ import {
   financialGranularityFor,
   errors,
   money,
+  type ResellerKind,
   type ActorContext,
   type Clock,
   type CountComparison,
@@ -55,8 +56,21 @@ import {
   type ReportWalletResponse,
   type TenantContext,
   type WalletReportGroup,
+  EXPENSE_PAGE,
+  expenseQuerySchema,
+  CUSTOMER_PURCHASES_TOP,
+  profitMissingQuerySchema,
+  type BusinessDomain,
+  type CustomerPurchasesReport,
+  type CustomerPurchasesReportQuery,
+  type ExpensePage,
+  type ProfitLines,
+  type ProfitMissingPage,
+  type ProfitQuery,
+  type ProfitReport,
 } from '@nexa/contracts';
 import { creditAllowanceOf, creditFigures } from '../../resellers/domain/reseller-credit.js';
+import { profitStatement, type ProfitFacts } from './profit-statement.js';
 import { financialStatement, linesOnWire, type Statement } from './financial-statement.js';
 import {
   REPORTS_EXPORT_PERMISSION,
@@ -67,7 +81,10 @@ import type {
   BucketBounds,
   CountedAmount,
   CurrencyAmount,
+  ExpenseRepository,
   ExportCell,
+  CustomerPurchaseReader,
+  ProfitReader,
   ExportCellKind,
   ExportColumnKey,
   ExportTable,
@@ -104,6 +121,9 @@ export interface ReportingServiceDeps {
   readonly presentation: ReportPresentationReader;
   readonly salesCurrency: SalesCurrencyReader;
   readonly writer: ReportExportWriter;
+  readonly profit: ProfitReader;
+  readonly customerPurchases: Pick<CustomerPurchaseReader, 'period'>;
+  readonly expenses: Pick<ExpenseRepository, 'page' | 'totals'>;
   readonly clock: Clock;
 }
 
@@ -518,6 +538,7 @@ export class ReportingService {
         rows: top.rows.map((row, i) => ({
           rank: offset + i + 1,
           referrerId: row.referrerId,
+          referrerName: row.name,
           signups: row.signups,
           convertedBuyers: row.convertedBuyers,
           revenue: row.revenue.map(toMoneyTotal),
@@ -531,6 +552,7 @@ export class ReportingService {
     scope: TenantContext,
     actor: ActorContext,
     request: ReportRangeRequest,
+    kind?: ResellerKind,
   ): Promise<ReportResellersResponse> {
     const r = await this.prepare(scope, actor, request, REPORTS_VIEW_PERMISSION);
     const selling = await this.deps.salesCurrency.salesCurrency(scope);
@@ -539,12 +561,15 @@ export class ReportingService {
       r.current,
       selling,
       REPORT_ENTITY_ROWS_MAX + 1,
+      kind,
     );
     return {
       period: r.wire,
       truncated: rows.length > REPORT_ENTITY_ROWS_MAX,
       rows: rows.slice(0, REPORT_ENTITY_ROWS_MAX).map((row) => ({
         resellerCustomerId: row.resellerCustomerId,
+        resellerName: row.name,
+        kind: row.kind,
         tierName: row.tierName,
         status: row.status,
         orders: row.orders,
@@ -797,6 +822,166 @@ export class ReportingService {
 
   // --- Export -------------------------------------------------------------------
 
+  // --- Profit and loss (`packages/contracts/src/profit.ts` says how it is computed) ----
+
+  async profit(
+    scope: TenantContext,
+    actor: ActorContext,
+    request: ReportRangeRequest,
+    query: ProfitQuery,
+  ): Promise<ProfitReport> {
+    const r = await this.prepareFinancial(
+      scope,
+      actor,
+      request,
+      REPORTS_VIEW_PERMISSION,
+      query.granularity,
+    );
+    const side = r.period.current;
+    const currency = query.currency ?? (await this.deps.salesCurrency.salesCurrency(scope));
+    const statement = profitStatement(await this.profitFacts(scope, r), currency, query.section);
+    return {
+      period: r.wire,
+      granularity: r.period.granularity as FinancialGranularity,
+      section: query.section,
+      currency,
+      currencies: [...statement.currencies],
+      totals: statement.totals,
+      quality: statement.quality,
+      sharedCosts: statement.sharedCosts,
+      unclassifiedCredit: statement.unclassifiedCredit,
+      buckets: side.buckets.map((bucket) => ({
+        index: bucket.index,
+        start: bucket.start.toISOString(),
+        end: bucket.end.toISOString(),
+        label: bucket.label,
+        lines: begun(bucket, side) ? statement.lines(bucket.index) : null,
+      })),
+      sections: [...statement.sections],
+      products: statement.products.slice(0, REPORT_ENTITY_ROWS_MAX),
+      categories: statement.categories
+        .slice(0, REPORT_ENTITY_ROWS_MAX)
+        .map((row) => ({ ...row, title: row.title === '' ? null : row.title })),
+    };
+  }
+
+  private profitFacts(scope: TenantContext, r: Resolved): Promise<ProfitFacts> {
+    const side = r.period.current;
+    return this.deps.profit.facts(scope, boundariesOf(side.buckets, side.effectiveEnd));
+  }
+
+  /** Who bought in the period, from which section and how much (`customer-purchases.ts`). */
+  async customerPurchases(
+    scope: TenantContext,
+    actor: ActorContext,
+    request: ReportRangeRequest,
+    query: CustomerPurchasesReportQuery,
+  ): Promise<CustomerPurchasesReport> {
+    const r = await this.prepareFinancial(
+      scope,
+      actor,
+      request,
+      REPORTS_VIEW_PERMISSION,
+      query.granularity,
+    );
+    const side = r.period.current;
+    const currency = query.currency ?? (await this.deps.salesCurrency.salesCurrency(scope));
+    const facts = await this.deps.customerPurchases.period(
+      scope,
+      boundariesOf(side.buckets, side.effectiveEnd),
+      currency,
+      CUSTOMER_PURCHASES_TOP,
+    );
+    const { vpnOnly, digitalOnly, both } = facts.buyers;
+    const total = vpnOnly + digitalOnly + both;
+    const net = facts.net.reduce((sum, one) => sum + one.amount, 0n);
+    const of = (bucket: number, section: BusinessDomain) =>
+      String(
+        facts.net.find((one) => one.bucket === bucket && one.section === section)?.amount ?? 0n,
+      );
+    return {
+      period: r.wire,
+      granularity: r.period.granularity as FinancialGranularity,
+      currency,
+      currencies: [...facts.currencies],
+      buyers: { total, vpnOnly, digitalOnly, both },
+      orders: facts.orders,
+      netMinor: String(net),
+      averageMinor: total === 0 ? null : String(net / BigInt(total)),
+      buckets: side.buckets.map((bucket) => ({
+        index: bucket.index,
+        label: bucket.label,
+        net: begun(bucket, side)
+          ? { VPN: of(bucket.index, 'VPN'), DIGITAL: of(bucket.index, 'DIGITAL') }
+          : null,
+      })),
+      top: facts.top,
+    };
+  }
+
+  /** The orders of the period whose cost is not known, for the owner to state it. */
+  async ordersWithoutCost(
+    scope: TenantContext,
+    actor: ActorContext,
+    request: ReportRangeRequest,
+    input: unknown,
+  ): Promise<ProfitMissingPage> {
+    const r = await this.prepare(scope, actor, request, REPORTS_VIEW_PERMISSION);
+    const { section, currency, cursor } = profitMissingQuerySchema.parse(input);
+    const rows = await this.deps.profit.ordersWithoutCost(
+      scope,
+      r.current,
+      {
+        section,
+        currency: currency ?? (await this.deps.salesCurrency.salesCurrency(scope)),
+        after: positionOf(cursor),
+      },
+      EXPENSE_PAGE + 1,
+    );
+    const page = rows.slice(0, EXPENSE_PAGE);
+    return {
+      items: page.map(({ cursor: _cursor, ...item }) => item),
+      nextCursor: rows.length > EXPENSE_PAGE ? (page.at(-1)?.cursor ?? null) : null,
+    };
+  }
+
+  async expenses(
+    scope: TenantContext,
+    actor: ActorContext,
+    request: ReportRangeRequest,
+    input: unknown,
+  ): Promise<ExpensePage> {
+    const r = await this.prepare(scope, actor, request, REPORTS_VIEW_PERMISSION);
+    const { cursor, ...filter } = expenseQuerySchema.parse(input);
+    const [rows, totals] = await Promise.all([
+      this.deps.expenses.page(
+        scope,
+        r.current,
+        { ...filter, after: positionOf(cursor) },
+        EXPENSE_PAGE + 1,
+      ),
+      this.deps.expenses.totals(scope, r.current),
+    ]);
+    const page = rows.slice(0, EXPENSE_PAGE);
+    return {
+      period: r.wire,
+      items: page.map(({ expense }) => expense),
+      nextCursor: rows.length > EXPENSE_PAGE ? (page.at(-1)?.cursor ?? null) : null,
+      totals: [...new Set(totals.map((row) => row.currency))].map((currency) => {
+        const mine = totals.filter((row) => row.currency === currency);
+        return {
+          currency,
+          count: mine.reduce((sum, row) => sum + row.count, 0),
+          amountMinor: mine.reduce((sum, row) => sum + row.amount, 0n).toString(),
+          byCategory: mine.map((row) => ({
+            category: row.category,
+            amountMinor: row.amount.toString(),
+          })),
+        };
+      }),
+    };
+  }
+
   /**
    * One report, rendered to a file on the server (spec §19).
    *
@@ -811,14 +996,15 @@ export class ReportingService {
     report: ReportExportKind,
     format: ReportExportFormat,
     granularity?: FinancialGranularity,
+    kind?: ResellerKind,
   ): Promise<ReportExportFile> {
     // The financial file is bucketed as the page is, by the same resolution.
     const r =
-      report === 'FINANCIAL'
+      report === 'FINANCIAL' || report === 'PROFIT'
         ? await this.prepareFinancial(scope, actor, request, REPORTS_EXPORT_PERMISSION, granularity)
         : await this.prepare(scope, actor, request, REPORTS_EXPORT_PERMISSION);
     const presentation = { timezone: r.period.timezone, calendar: r.period.calendar };
-    const table = await this.exportTable(scope, r, report, presentation);
+    const table = await this.exportTable(scope, r, report, presentation, kind);
     if (table.rows.length > REPORT_EXPORT_ROW_MAX) {
       throw errors.validation(
         CONTROL_ERROR_CODES.INVALID_VALUE,
@@ -847,6 +1033,7 @@ export class ReportingService {
     r: Resolved,
     report: ReportExportKind,
     presentation: { timezone: string; calendar: ResolvedPeriod['calendar'] },
+    kind?: ResellerKind,
   ): Promise<ExportTable> {
     const repo = this.deps.repository;
     const cap = REPORT_EXPORT_ROW_MAX + 1;
@@ -1052,6 +1239,7 @@ export class ReportingService {
             out.push({
               rank: i + 1,
               referrerId: row.referrerId,
+              referrerName: row.name,
               signups: row.signups,
               convertedBuyers: row.convertedBuyers,
               revenue: { amountMinor: inCurrency(row.revenue, code), currency: code },
@@ -1065,6 +1253,7 @@ export class ReportingService {
           [
             ['rank', 'number'],
             ['referrerId', 'text'],
+            ['referrerName', 'text'],
             ['signups', 'number'],
             ['convertedBuyers', 'number'],
             ['revenue', 'money'],
@@ -1076,7 +1265,7 @@ export class ReportingService {
       }
       case 'RESELLERS': {
         const selling = await this.deps.salesCurrency.salesCurrency(scope);
-        const rows = await repo.resellers(scope, r.current, selling, cap);
+        const rows = await repo.resellers(scope, r.current, selling, cap, kind);
         const out: Record<string, ExportCell>[] = [];
         for (const row of rows) {
           const sales = row.sales.length > 0 ? row.sales : [null];
@@ -1084,6 +1273,8 @@ export class ReportingService {
           for (const sale of sales) {
             out.push({
               resellerCustomerId: row.resellerCustomerId,
+              resellerName: row.name,
+              resellerKind: row.kind,
               tierName: row.tierName,
               status: row.status,
               orders: row.orders,
@@ -1098,6 +1289,8 @@ export class ReportingService {
           sheetName,
           [
             ['resellerCustomerId', 'text'],
+            ['resellerName', 'text'],
+            ['resellerKind', 'text'],
             ['tierName', 'text'],
             ['status', 'text'],
             ['orders', 'number'],
@@ -1179,6 +1372,84 @@ export class ReportingService {
             ['cashbackNet', 'money'],
             ['commissionNet', 'money'],
             ['gifts', 'money'],
+          ],
+          out,
+        );
+      }
+      case 'PROFIT': {
+        // As FINANCIAL: a row per begun bucket and currency and no total row, so a column's sum
+        // is the figure the page shows.
+        const facts = await this.profitFacts(scope, r);
+        const side = r.period.current;
+        const out: Record<string, ExportCell>[] = [];
+        for (const currency of profitStatement(facts, 'IRT', 'ALL').currencies) {
+          for (const section of ['VPN', 'DIGITAL', 'ALL'] as const) {
+            const statement = profitStatement(facts, currency, section);
+            for (const bucket of side.buckets.filter((one) => begun(one, side))) {
+              const { orders, ...lines } = statement.lines(bucket.index);
+              out.push({
+                bucket: bucket.label,
+                bucketStartUtc: bucket.start.toISOString(),
+                bucketEndUtc: bucket.end.toISOString(),
+                section,
+                currency,
+                orders,
+                ...Object.fromEntries(
+                  Object.entries(lines).map(([key, value]): [string, ExportCell] => [
+                    key,
+                    { amountMinor: BigInt(value), currency },
+                  ]),
+                ),
+              });
+            }
+          }
+        }
+        return table(
+          sheetName,
+          [
+            ['bucket', 'text'],
+            ['bucketStartUtc', 'text'],
+            ['bucketEndUtc', 'text'],
+            ['section', 'text'],
+            ['currency', 'text'],
+            ['orders', 'number'],
+            ...PROFIT_MONEY_COLUMNS.map((key) => [key, 'money'] as const),
+          ],
+          out,
+        );
+      }
+      case 'EXPENSES': {
+        const out: Record<string, ExportCell>[] = [];
+        let after: { at: string; id: string } | null = null;
+        do {
+          const rows = await this.deps.expenses.page(scope, r.current, { after }, 1_000);
+          for (const { expense } of rows) {
+            out.push({
+              incurredAtUtc: expense.incurredAt,
+              title: expense.title,
+              category: expense.category,
+              scope: expense.scope,
+              amount: { amountMinor: BigInt(expense.amountMinor), currency: expense.currency },
+              currency: expense.currency,
+              recordedBy: expense.recordedBy ?? '',
+              state: expense.voided === null ? 'RECORDED' : 'VOIDED',
+              voidReason: expense.voided?.reason ?? '',
+            });
+          }
+          after = rows.length < 1_000 ? null : positionOf(rows.at(-1)?.cursor);
+        } while (after !== null && out.length < cap);
+        return table(
+          sheetName,
+          [
+            ['incurredAtUtc', 'text'],
+            ['title', 'text'],
+            ['category', 'text'],
+            ['scope', 'text'],
+            ['amount', 'money'],
+            ['currency', 'text'],
+            ['recordedBy', 'text'],
+            ['state', 'text'],
+            ['voidReason', 'text'],
           ],
           out,
         );
@@ -1341,6 +1612,37 @@ export function salesKindCounts(
   }
   return out;
 }
+
+/** `<instant>|<uuid>`, as a list's own cursor writes it. Anything else is no position. */
+/** Where a page starts: `instant|id`, as the last row of the page before said it. */
+export function positionOf(cursor: string | undefined): { at: string; id: string } | null {
+  if (cursor === undefined) return null;
+  const [at, id] = cursor.split('|');
+  if (
+    at === undefined ||
+    Number.isNaN(Date.parse(at)) ||
+    id === undefined ||
+    !/^[0-9a-f-]{36}$/u.test(id)
+  ) {
+    throw errors.validation(CONTROL_ERROR_CODES.INVALID_VALUE, 'This page no longer exists.');
+  }
+  return { at, id };
+}
+
+const PROFIT_MONEY_COLUMNS = [
+  'listed',
+  'discounts',
+  'refunds',
+  'netRevenue',
+  'revenueWithoutCost',
+  'directCost',
+  'gatewayFees',
+  'commission',
+  'rewards',
+  'grossProfit',
+  'expenses',
+  'operatingProfit',
+] as const satisfies readonly Exclude<keyof ProfitLines, 'orders'>[];
 
 /** Whether a bucket has begun before its side's cut; one that has not is unknown, never zero. */
 function begun(bucket: BucketBounds, side: PeriodSide): boolean {

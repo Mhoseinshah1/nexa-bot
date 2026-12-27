@@ -106,7 +106,7 @@ export function ReadinessCard({ config }: { config: SupportAiConfigResponse }) {
     queryFn: fetchSupportReadiness,
   });
   return (
-    <Card title={t('web.sair_title')} hint={t('web.sair_hint')}>
+    <Card title={t('web.sair_title')}>
       <StateSwitch query={readiness}>
         {readiness.data !== undefined && (
           <ReadinessLines readiness={readiness.data} config={config} />

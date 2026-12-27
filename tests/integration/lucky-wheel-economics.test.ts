@@ -335,7 +335,38 @@ describe('what the lucky wheel may promise', () => {
     } finally {
       phone.close();
     }
-    expect(await ctx.container.luckyWheel.liveHistory(tenantA, before, 0)).toEqual([]);
+    expect((await ctx.container.luckyWheel.screen(tenantA, before))?.availableInMs).toBe(0);
+  });
+
+  it('gives quota back when the winner gives the reward up, and only then', async () => {
+    const version = await publish([prize({ kind: 'TIME', days: 3, quota: 1 })]);
+    const winner = await turn('951910');
+    const next = await turn('951911');
+    const { luckyWheel, luckyWheelEconomics } = ctx.container;
+    const won = await luckyWheel.spin(tenantA, winner, version, ctx.container.ids.uuid());
+    if (won.outcome !== 'AWARD') throw new Error('the first spin was refused');
+    const spinNext = () => luckyWheel.spin(tenantA, next, version, ctx.container.ids.uuid());
+    expect(await spinNext()).toEqual({ outcome: 'PAUSED' });
+    // Somebody else's reward is not theirs to give up.
+    expect(await luckyWheel.forfeit(tenantA, next, won.award.id)).toEqual({ outcome: 'DENIED' });
+    expect(await spinNext()).toEqual({ outcome: 'PAUSED' });
+
+    const twice = await Promise.all([
+      luckyWheel.forfeit(tenantA, winner, won.award.id),
+      luckyWheel.forfeit(tenantA, winner, won.award.id),
+    ]);
+    expect(twice.map(({ outcome }) => outcome)).toEqual(['FORFEITED', 'FORFEITED']);
+    const audited = await ctx.container.database.db.execute(
+      sql`select result from audit_logs where action = 'lucky_wheel.forfeit' and result = 'SUCCESS'`,
+    );
+    expect(audited.rows).toHaveLength(1);
+    const report = await luckyWheelEconomics.report(tenantA, owner);
+    expect(report.prizes[0]?.total).toMatchObject({ reserved: 0, delivered: 0, released: 1 });
+    expect(await spinNext()).toMatchObject({ outcome: 'AWARD' });
+    // Given up is not given back: the turn itself was used.
+    expect(await luckyWheel.spin(tenantA, winner, version, ctx.container.ids.uuid())).toMatchObject(
+      { outcome: 'WAIT' },
+    );
   });
 
   describe('a test of one prize', () => {

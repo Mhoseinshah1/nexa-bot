@@ -43,6 +43,7 @@ import {
   useToast,
   useUnsavedChanges,
   type Column,
+  Disclosure,
 } from '../ui/kit';
 import { ErrorRef } from '../ui/technical-details';
 
@@ -177,14 +178,29 @@ function Campaigns({ campaigns }: { campaigns: GrowthReport['campaigns'] }) {
     number('refunded', 'web.growth_col_refunded', (r) => r.refundedOrders),
   ];
   return (
-    <Card title={t('web.growth_campaigns_title')} hint={t('web.growth_campaigns_hint')}>
-      <Since at={campaigns.collectingSince} off={t('web.growth_campaigns_off')} />
-      {campaigns.windowHours !== null && (
-        <p className="muted small">
-          {t('web.growth_window_now').replace('{hours}', formatNumber(campaigns.windowHours))}
-        </p>
-      )}
-      <Banner tone="info">{t('web.growth_not_incremental')}</Banner>
+    <Card
+      title={t('web.growth_campaigns_title')}
+      hint={t('web.growth_campaigns_hint')}
+      actions={
+        campaigns.windowHours !== null ? (
+          <span className="gp-period">
+            {t('web.growth_attribution_window').replace(
+              '{hours}',
+              formatNumber(campaigns.windowHours),
+            )}
+          </span>
+        ) : undefined
+      }
+    >
+      <Disclosure
+        className="gp-attribution"
+        size="sm"
+        defaultOpen={campaigns.collectingSince === null}
+        summary={t('web.growth_attribution_basis')}
+      >
+        <Since at={campaigns.collectingSince} off={t('web.growth_campaigns_off')} />
+        <p className="muted small">{t('web.growth_not_incremental')}</p>
+      </Disclosure>
       {campaigns.links.length === 0 ? (
         <Empty title={t('web.growth_links_empty')} />
       ) : (

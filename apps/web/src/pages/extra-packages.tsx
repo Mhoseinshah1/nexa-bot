@@ -43,7 +43,6 @@ import {
   StateSwitch,
   ToggleRow,
   TabPanel,
-  Disclosure,
   Tabs,
   useDiscardGuard,
   useQueryTab,
@@ -55,6 +54,7 @@ import { ListFreshness } from '../ui/list-search';
 import { ErrorRef } from '../ui/technical-details';
 import { ExtraDevicesPage } from './extra-devices';
 import { CustomAddonRates } from './custom-addon-rates';
+import { DeleteCatalogItem } from '../ui/delete-catalog-item';
 import { SaveBar } from './editor-layout';
 import { messageFor } from './settings';
 
@@ -180,11 +180,6 @@ export function ExtraPackagesPage({
           />
         )}
       </TabPanel>
-      <Disclosure size="sm" summary={t('web.extra_packages_about_fold')}>
-        <p className="muted small">
-          {t(tab === 'devices' ? 'web.extra_devices_subtitle' : 'web.extra_packages_subtitle')}
-        </p>
-      </Disclosure>
     </>
   );
 }
@@ -392,6 +387,14 @@ function PackageSection({
                 row.status === 'ACTIVE' ? 'web.extra_devices_disable' : 'web.extra_devices_enable',
               )}
             </Button>
+            <DeleteCatalogItem
+              kind="addon"
+              id={row.id}
+              title={row.title}
+              size="sm"
+              disabled={busy}
+              onDeleted={refresh}
+            />
           </RowActions>
         ),
     },
@@ -401,7 +404,6 @@ function PackageSection({
   return (
     <>
       <div className="toolbar">
-        <p className="muted small">{t('web.extra_packages_scope_note')}</p>
         {!denied && <ListFreshness query={list} />}
         {mayEdit && (
           <Button

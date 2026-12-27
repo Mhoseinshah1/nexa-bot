@@ -1,0 +1,809 @@
+/* Operator lists — selected scopes, secondary filters and saved views. */
+.lc-filters {
+  container-type: inline-size;
+  container-name: control;
+  min-width: 0;
+  margin-block: 0 12px;
+  color: var(--fg);
+}
+:where(.lc-filters, .lc-seg, .lc-body, .lc-choice) button:not(.btn, .chip),
+.lc-link {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  padding: 0;
+}
+.lc-line,
+.lc-actions,
+.lc-quick,
+.lc-tool,
+.lc-input,
+.lc-ticket-search,
+.lc-query-x,
+.lc-applied,
+.lc-chip,
+.lc-inline,
+.lc-done,
+.lc-facet header,
+.lc-find,
+.lc-chosen,
+.lc-style,
+.lc-choice,
+.lc-columns label,
+.lc-seg,
+.lc-seg button,
+.lc-go {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.lc-line {
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.lc-list .lc-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+}
+.lc-list:not(.with-search) .lc-line {
+  grid-template-columns: 1fr auto;
+}
+.lc-search {
+  min-width: 0;
+  flex: 1 1 270px;
+}
+.lc-search > .toolbar {
+  margin: 0;
+  padding: 0;
+  border-bottom: 0;
+}
+.lc-search .cb-search {
+  flex: 1;
+  max-width: none;
+  min-width: 125px;
+}
+.lc-quick {
+  min-width: 0;
+}
+.lc-actions {
+  margin-inline-start: auto;
+  gap: 6px;
+  flex: none;
+}
+.lc-actions > span:empty,
+.lc-actions:empty {
+  display: none;
+}
+.lc-actions > span:not(:empty) {
+  display: flex;
+}
+.lc-line .lc-tool,
+.glass-ui .lc-bookmark .saved-views-btn,
+.lc-input,
+.lc-ticket-search,
+.lc-find {
+  background: var(--glass);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--spec) 55%, transparent),
+    inset 0 0 0 1px var(--line);
+  border: 1px solid transparent;
+  border-radius: var(--radius-ctl);
+  height: 38px;
+  min-width: 0;
+  margin: 0;
+  font: inherit;
+  color: var(--fg-2);
+}
+.lc-line .lc-tool,
+.glass-ui .lc-bookmark .saved-views-btn {
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  justify-content: center;
+  gap: 6px;
+  white-space: nowrap;
+  transition:
+    background 0.14s,
+    color 0.14s;
+}
+.lc-line .lc-tool {
+  padding: 0 11px;
+}
+.lc-line .lc-export,
+.glass-ui .lc-bookmark .saved-views-btn {
+  width: 37px;
+  padding: 0;
+}
+.lc-mark,
+.lc-bookmark .saved-views-btn > * {
+  display: none;
+}
+.lc-bookmark .saved-views-btn .lc-mark {
+  display: block;
+}
+.glass-ui .lc-bookmark .saved-views-btn.primary,
+.lc-line .lc-change {
+  color: var(--fg);
+  box-shadow: inset 0 0 0 1px var(--fg-3);
+}
+.lc-line .lc-tool:hover,
+.glass-ui .lc-bookmark .saved-views-btn:hover,
+.lc-line .lc-tool[aria-expanded='true'] {
+  background: var(--glass-hi);
+  color: var(--fg);
+}
+.lc-advanced b {
+  background: var(--fg);
+  color: var(--bg-0);
+  border-radius: 16px;
+  min-width: 17px;
+  font-size: 11px;
+  line-height: 17px;
+  padding-inline: 4px;
+}
+.lc-input,
+.lc-ticket-search,
+.lc-find {
+  position: relative;
+  gap: 0;
+  flex-wrap: nowrap;
+  background: color-mix(in srgb, var(--glass) 52%, transparent);
+  transition:
+    border-color 0.15s,
+    background 0.15s;
+  box-shadow: none;
+  border: 1px solid var(--line-2);
+}
+.lc-input:focus-within,
+.lc-ticket-search:focus-within,
+.lc-find:focus-within {
+  border-color: var(--fg-3);
+  background: var(--glass);
+}
+.lc-input > input,
+.lc-ticket-search .ops-search input.input,
+.lc-find input {
+  width: 0;
+  flex: 1;
+  height: 100%;
+  margin: 0;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  box-shadow: none;
+  color: var(--fg);
+  background: transparent;
+  font: inherit;
+  font-size: var(--fs-ui);
+  padding-block: 0;
+  padding-inline: 0 8px;
+  text-overflow: ellipsis;
+}
+.lc-input > input::placeholder,
+.lc-ticket-search input.input::placeholder,
+.lc-find input::placeholder {
+  color: var(--fg-3);
+  opacity: 1;
+  font-size: var(--fs-xs);
+}
+.lc-input input::-webkit-search-cancel-button {
+  display: none;
+}
+.lc-input .lc-go,
+.lc-ticket-search > svg,
+.lc-find > svg {
+  height: 36px;
+  width: 36px;
+  flex: none;
+  color: var(--fg-3);
+  justify-content: center;
+}
+.lc-ticket-search > svg,
+.lc-find > svg {
+  padding: 10px;
+}
+.lc-ticket-search .ops-search {
+  flex: 1;
+  display: flex;
+  min-width: 0;
+  max-width: none;
+  height: 100%;
+  margin: 0;
+  gap: 0;
+}
+.lc-ticket-search .ops-search > .btn {
+  display: none;
+}
+.lc-query-x {
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+}
+.lc-term {
+  background: var(--glass);
+  border-radius: 5px;
+  font-size: 10px;
+  padding: 3px 6px;
+  white-space: nowrap;
+  color: var(--fg-3);
+}
+.lc-line .lc-go:hover,
+.lc-query-x:hover {
+  color: var(--fg);
+}
+.lc-seg,
+.lc-quick .tabs:not(.vertical) {
+  background: color-mix(in srgb, var(--glass) 58%, transparent);
+  border-radius: var(--radius-ctl);
+  border: 1px solid var(--line);
+  margin: 0;
+  gap: 2px;
+  box-shadow: none;
+  padding: 3px;
+  height: auto;
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+.lc-quick .tabs:not(.vertical) {
+  display: flex;
+  overflow: visible;
+}
+.lc-seg button,
+.lc-quick .tabs:not(.vertical) button {
+  font: inherit;
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--fs-xs);
+  color: var(--fg-2);
+  background: none;
+  border-radius: calc(var(--radius-ctl) - 3px);
+  border: 0;
+  line-height: 1.55;
+  min-height: 30px;
+  height: auto;
+  padding: 3px 13px;
+  white-space: nowrap;
+  cursor: pointer;
+  font-weight: 550;
+  transition:
+    background 0.15s,
+    color 0.15s;
+  box-shadow: none;
+}
+.lc-seg button:hover,
+.lc-quick .tabs:not(.vertical) button:hover {
+  background: var(--glass);
+  color: var(--fg);
+}
+.lc-seg button[aria-pressed='true'],
+.lc-quick .tabs:not(.vertical) button[aria-selected='true'] {
+  background: var(--glass-hi);
+  color: var(--fg);
+  box-shadow:
+    inset 0 0 0 1px var(--line-2),
+    var(--shadow-sm);
+  font-weight: 700;
+}
+.lc-line .lc-advanced {
+  color: var(--fg);
+}
+.lc-applied {
+  margin-top: 9px;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.lc-applied .lc-chip {
+  display: inline-flex;
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+  border-radius: var(--radius-pill);
+  background: var(--glass);
+  color: var(--fg);
+  padding: 5px 10px;
+  gap: 6px;
+  max-width: 100%;
+  border: 1px solid var(--line-2);
+}
+.lc-chip span,
+.lc-chip svg {
+  color: var(--fg-3);
+}
+.lc-chip bdi {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lc-applied .lc-chip:hover {
+  background: var(--glass-hi);
+}
+.lc-applied .lc-link,
+.lc-body .lc-link,
+.lc-choice button {
+  font-size: var(--fs-xs);
+  color: var(--fg-2);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  text-decoration-color: var(--line-2);
+  padding: 3px 5px;
+}
+.lc-applied .lc-link:hover,
+.lc-body .lc-link:hover,
+.lc-choice button:hover {
+  color: var(--fg);
+  text-decoration-color: currentColor;
+}
+.lc-inline {
+  flex-wrap: wrap;
+  gap: 9px;
+}
+.lc-inline-name {
+  font-size: var(--fs-xs);
+  color: var(--fg-2);
+  font-weight: 600;
+}
+.lc-inline > .filter-row,
+.lc-inline > .ca-chips {
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+.lc-filters.is-simple:not(.with-search) .lc-inline {
+  width: auto;
+}
+.lc-filters.is-simple .lc-inline select {
+  max-width: 100%;
+}
+.lc-style,
+.lc-choice,
+.lc-facet header,
+.lc-done {
+  justify-content: space-between;
+  font-size: var(--fs-ui);
+}
+.lc-style {
+  padding-block-end: 13px;
+  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+.lc-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+  overflow: auto;
+  max-height: 43vh;
+}
+.lc-columns label {
+  border-radius: var(--radius-ctl);
+  background: var(--glass);
+  min-height: 43px;
+  padding: 8px 11px;
+  cursor: pointer;
+  font-size: var(--fs-ui);
+}
+.lc-columns label:has(input:checked) {
+  box-shadow: inset 0 0 0 1px var(--line-2);
+}
+.lc-columns label:hover {
+  background: var(--glass-hi);
+}
+.lc-columns input,
+.lc-chosen input {
+  accent-color: var(--fg);
+}
+.lc-chosen {
+  font-size: var(--fs-xs);
+  flex-wrap: wrap;
+  margin: 0 0 10px;
+  padding: 6px 10px;
+  gap: 13px;
+  border-radius: var(--radius-ctl);
+  background: var(--accent-soft);
+}
+.lc-chosen label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.lc-chosen > span {
+  margin-inline-end: auto;
+}
+.lc-main-table thead input {
+  accent-color: var(--fg);
+}
+.glass-ui .tbl-wrap.lc-main-table:not(.lc-tight) td {
+  padding-block: 10px;
+}
+.glass-ui .tbl-wrap.lc-tight tbody td {
+  padding-block: 5px;
+}
+.glass-ui .tbl-wrap.lc-main-table th {
+  vertical-align: middle;
+}
+.glass-ui .card:has(.lc-filters) > .card-body > .toolbar:empty {
+  display: none;
+}
+.lc-body {
+  padding-block: 0 6px;
+}
+.lc-done {
+  width: 100%;
+  flex-wrap: wrap;
+}
+.lc-done .btn {
+  min-height: 37px;
+}
+.lc-body .lc-find {
+  margin-bottom: 5px;
+}
+.lc-facet {
+  display: grid;
+  gap: 9px;
+  min-width: 0;
+  padding: 15px 0;
+  border-bottom: 1px solid var(--line);
+}
+.lc-facet header {
+  font-weight: 650;
+  min-height: 22px;
+}
+.lc-facet header .lc-link {
+  font-weight: 450;
+}
+.lc-facet.lc-in-use header > span {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.lc-facet.lc-in-use header > span:before {
+  content: '';
+  height: 5px;
+  width: 5px;
+  border-radius: 50%;
+  background: var(--fg);
+}
+.lc-inputs {
+  min-width: 0;
+}
+.lc-inputs :is(.filter-row, .toolbar, .ca-chips) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  width: 100%;
+  overflow: visible;
+}
+.lc-inputs .filter-row .divider {
+  display: none;
+}
+.lc-inputs .chip,
+.lc-inline .chip {
+  min-height: 32px;
+  padding: 5px 11px;
+  font-size: var(--fs-xs);
+  line-height: 1.65;
+  white-space: normal;
+  height: auto;
+}
+.lc-inputs .chip[aria-pressed='true'],
+.lc-inline .chip[aria-pressed='true'] {
+  color: var(--accent-fg);
+  background: var(--accent);
+}
+.lc-inputs .chip[aria-pressed='true'] .cnt {
+  color: var(--accent-fg);
+  background: transparent;
+}
+.lc-inputs :is(.field, .input, select) {
+  max-width: 100%;
+  min-width: 0;
+}
+.lc-inputs select,
+.lc-inputs .field:has(select) {
+  width: 100%;
+  min-height: 36px;
+}
+.lc-inputs .ops-date-range {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.lc-inputs .ops-date-range > .field {
+  flex: 1 1 140px;
+}
+.lc-inputs .ops-date-range input {
+  width: 100%;
+}
+.drawer:has(.lc-body) {
+  width: min(450px, 96vw);
+}
+.drawer:has(.lc-body) .drawer-head h2 {
+  font-size: 17px;
+}
+.drawer:has(.lc-body) .drawer-body {
+  padding-block-start: 10px;
+}
+.lc-guide h3 {
+  margin: 5px 0;
+  font-size: 14px;
+}
+.lc-guide ol {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 13px;
+  padding-inline-start: 24px;
+  color: var(--fg);
+  font-size: 14px;
+}
+.lc-filters button:focus-visible,
+.lc-style button:focus-visible,
+.lc-choice button:focus-visible,
+.lc-body button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+@container control (max-width:980px) {
+  .lc-list .lc-line {
+    gap: 8px;
+  }
+  .lc-line button.lc-view span,
+  .lc-term {
+    display: none;
+  }
+  .lc-line .lc-view {
+    width: 36px;
+    padding: 0;
+  }
+  .lc-seg button,
+  .lc-quick .tabs:not(.vertical) button {
+    padding-inline: 10px;
+  }
+}
+@container control (max-width:770px) {
+  .lc-list.with-search .lc-line {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .lc-list.with-search .lc-quick {
+    grid-column: 1/-1;
+    grid-row: 2;
+  }
+  .lc-list.with-search .lc-quick > :is(.lc-seg, .tabs) {
+    width: 100%;
+  }
+  .lc-list.with-search .lc-quick > :is(.lc-seg, .tabs) button {
+    flex: 1 1 auto;
+    padding-inline: 7px;
+  }
+  .lc-search {
+    flex: 1 1 200px;
+  }
+}
+@container control (max-width:520px) {
+  .lc-line {
+    gap: 8px;
+  }
+  .lc-actions {
+    gap: 4px;
+  }
+  .lc-line .lc-tool,
+  .glass-ui .lc-bookmark .saved-views-btn {
+    height: 36px;
+    width: 35px;
+    padding: 0;
+  }
+  .lc-line .lc-advanced {
+    position: relative;
+  }
+  .lc-line .lc-advanced b {
+    position: absolute;
+    inset-block-start: -5px;
+    inset-inline-end: -4px;
+    box-shadow: 0 0 0 2px var(--panel);
+  }
+  .lc-line .lc-advanced span {
+    display: none;
+  }
+  .lc-input .lc-go,
+  .lc-ticket-search > svg {
+    width: 29px;
+    padding-inline: 6px;
+  }
+  .lc-line .lc-go svg {
+    flex: none;
+  }
+  .lc-list .lc-input input,
+  .lc-ticket-search .ops-search input.input {
+    font-size: 14px;
+  }
+  .lc-inline {
+    width: 100%;
+    max-width: 100%;
+  }
+  .lc-inline .filter-row {
+    flex-wrap: wrap;
+    overflow: visible;
+  }
+  .lc-line .lc-quick .lc-seg {
+    gap: 1px;
+  }
+  .lc-line .lc-quick .lc-seg button {
+    font-size: 11.5px;
+    white-space: normal;
+    flex: 1 1 auto;
+    min-height: 34px;
+    line-height: 1.5;
+    padding-inline: 5px;
+  }
+  .lc-actions .lc-tool.lc-advanced:only-child {
+    width: auto;
+    padding-inline: 10px;
+  }
+  .lc-actions .lc-tool.lc-advanced:only-child span {
+    display: block;
+  }
+  .lc-filters .lc-search .toolbar {
+    max-width: 100%;
+  }
+}
+@container control (max-width:370px) {
+  .lc-line .lc-quick .lc-seg button {
+    font-size: 11px;
+    padding-inline: 4px;
+  }
+  .lc-list.with-search .lc-line {
+    column-gap: 5px;
+  }
+  .lc-line .lc-tool,
+  .glass-ui .lc-bookmark .saved-views-btn {
+    width: 32px;
+  }
+  .lc-actions {
+    gap: 3px;
+  }
+}
+@media (max-width: 820px) {
+  .glass-ui .tbl-wrap.stack.lc-main-table:not(.lc-tight) td {
+    padding-block: 5px;
+  }
+  .glass-ui .tbl-wrap.stack.lc-tight td {
+    padding-block: 2px;
+  }
+  .lc-filters {
+    margin-bottom: 8px;
+  }
+  .lc-columns {
+    grid-template-columns: repeat(auto-fit, minmax(134px, 1fr));
+  }
+  .lc-chosen {
+    gap: 7px;
+  }
+}
+@media (pointer: coarse) and (hover: none) {
+  .lc-inputs .chip,
+  .lc-done .btn,
+  .lc-body .lc-find,
+  .lc-inputs select,
+  .lc-line .lc-tool,
+  .glass-ui .lc-bookmark .saved-views-btn,
+  .lc-input,
+  .lc-ticket-search {
+    min-height: 41px;
+  }
+  .lc-quick .lc-seg button,
+  .lc-quick .tabs button {
+    min-height: 36px;
+  }
+}
+@media (min-width: 821px) {
+  .glass-ui .tbl-wrap.lc-pay .tbl :is(th, td).wrap {
+    min-width: 0;
+    max-width: 180px;
+    white-space: normal;
+    overflow-wrap: normal;
+  }
+  .glass-ui .lc-pay .tbl .wrap .badge {
+    white-space: normal;
+    overflow-wrap: normal;
+  }
+  .glass-ui .lc-pay td[data-field='amount'] {
+    font-variant-numeric: tabular-nums;
+    font-weight: 650;
+  }
+  .glass-ui .lc-pay .tbl .wrap .pay-signal-action .btn {
+    min-width: 0;
+    height: auto;
+    padding-block: 4px;
+    white-space: normal;
+  }
+}
+@container control (max-width:420px) {
+  .lc-line .lc-quick .tabs:not(.vertical) button {
+    font-size: 11.5px;
+    line-height: 1.55;
+    padding-inline: 4px;
+    white-space: normal;
+  }
+}
+.glass-ui .lc-queue-hint {
+  margin-bottom: 8px;
+  color: var(--fg-2);
+  font-size: var(--fs-xs);
+}
+.glass-ui .lc-queue-hint summary {
+  cursor: pointer;
+  width: fit-content;
+}
+.lc-user-options {
+  display: flex;
+  align-items: end;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+  padding: 10px 12px 12px;
+  border-radius: var(--radius-ctl);
+  background: var(--glass);
+}
+.lc-user-options .lc-facet {
+  border: 0;
+  padding: 0;
+  gap: 5px;
+  flex: 1 1 152px;
+  max-width: 330px;
+}
+.lc-user-options .lc-facet header {
+  font-size: var(--fs-xs);
+  min-height: 24px;
+}
+.lc-user-options .lc-facet select {
+  min-width: 0;
+  width: 100%;
+}
+.lc-user-options .lc-actions .btn {
+  min-height: 36px;
+}
+@container control (max-width:480px) {
+  .lc-user-options {
+    gap: 7px;
+  }
+  .lc-user-options .lc-facet {
+    max-width: none;
+    flex-basis: 100%;
+  }
+  .lc-user-options .lc-actions {
+    width: 100%;
+    justify-content: space-between;
+  }
+}
+.glass-ui .card-body > .cb-filters:has(.lc-filters) {
+  margin: 0;
+}
+.glass-ui .products-list-card .cb-filters:has(.lc-filters),
+.glass-ui .card-body > .cb-filters:has(.lc-input) {
+  padding-block-start: 12px;
+}
+.glass-ui .lc-filters:is([data-list='/products'], [data-list='/resellers']) .lc-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.glass-ui .appearance-bots .badge {
+  white-space: normal;
+  line-height: 1.75;
+  max-width: 100%;
+  height: auto;
+  padding-block: 2px;
+  overflow-wrap: anywhere;
+}
+
+/* A stacked table's header is out of sight, so its «select this page» box is out of reach too. */
+@media (max-width: 820px) {
+  .tbl-wrap.stack thead input {
+    visibility: hidden;
+  }
+}

@@ -4,6 +4,7 @@ import type { ReactElement } from 'react';
 import { NAV, navPermitted, resolve } from '../../apps/web/src/app';
 import { CompensationsPage } from '../../apps/web/src/pages/compensations';
 import { formatTimestampNumeric } from '../../apps/web/src/format';
+import { t } from '../../apps/web/src/i18n/web.fa';
 import { renderPage, stubApi } from './harness';
 
 /**
@@ -73,7 +74,7 @@ describe('the compensation list', () => {
       .filter((label) => label !== '');
     for (const label of labels) {
       expect(
-        ['تازه‌تر', 'قدیمی‌تر'],
+        [t('web.page_previous'), t('web.page_next')],
         `a control on the compensation list: ${label ?? ''}`,
       ).toContain(label);
     }
@@ -138,7 +139,7 @@ describe('the compensation list', () => {
     ]);
     renderPage(<CompensationsPage route={ROUTE} denied={false} />);
     await screen.findByRole('table');
-    const next = screen.getByRole('button', { name: 'تازه‌تر' });
+    const next = screen.getByRole('button', { name: t('web.page_next') });
     expect(next).toBeEnabled();
     fireEvent.click(next);
     await waitFor(() => {

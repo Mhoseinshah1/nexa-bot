@@ -27,6 +27,8 @@ import { gatewaySettlementDeadline } from '../domain/settlement.js';
 import {
   parseTonPaysV2RefundDestination,
   tonPaysV2ReceiptAvailable,
+  tonPaysV2RemainderFacts,
+  tonPaysV2RemainderReceiptSubmitted,
   tonPaysV2ReceiptDeadline,
 } from '../domain/tonpays-v2.js';
 import {
@@ -34,6 +36,7 @@ import {
   cancelRetryNotBefore,
   cardChangeAvailable,
   type CardChangeAllowance,
+  legacyRemainderInvoiceId,
   maskRefundCard,
   parseRefundCardInput,
   receiptUploadAvailable,
@@ -255,7 +258,12 @@ export class GatewayReceiptCaptureService {
         if (
           v2Deadline === null ||
           v2Deadline <= now ||
-          !tonPaysV2ReceiptAvailable(open.invoice.providerStatus, submissions)
+          tonPaysV2RemainderReceiptSubmitted(open.invoice, facts, submissions) ||
+          !tonPaysV2ReceiptAvailable(
+            open.invoice.providerStatus,
+            submissions,
+            open.invoice.tonPaysV2Verification,
+          )
         )
           return null;
         if (
@@ -271,18 +279,10 @@ export class GatewayReceiptCaptureService {
         providerInvoiceId = invoiceId;
         deadline = v2Deadline;
       } else if (facts !== null && facts.need === 'LESS') {
-        if (
-          !remainderReceiptAvailable(
-            tonPaysV2HasPaymentNeed(open.invoice, 'less')
-              ? { ...open.invoice, providerStatus: TONPAYS_TELEGRAM_STATUS_LESS }
-              : open.invoice,
-            facts,
-            submissions,
-          )
-        )
+        const target = legacyRemainderInvoiceId(open.invoice, facts);
+        if (target === null || !remainderReceiptAvailable(open.invoice, facts, submissions))
           return null;
-        if (facts.remainingInvoiceId === null) return null;
-        providerInvoiceId = facts.remainingInvoiceId;
+        providerInvoiceId = target;
         deadline = gatewaySettlementDeadline(open.payment) ?? open.payment.expiresAt;
       } else {
         if (open.payment.providerReviewUntil !== null) return null;
@@ -442,12 +442,14 @@ export class GatewayReceiptCaptureService {
           : null;
       const remainder =
         invoice !== null &&
-        (invoice.providerInvoiceId !== capture.providerInvoiceId ||
-          tonPaysV2HasPaymentNeed(invoice, 'less')) &&
-        facts !== null &&
-        facts.need === 'LESS' &&
-        facts.remainingInvoiceId === capture.providerInvoiceId;
+        invoice.providerStatus === TONPAYS_TELEGRAM_STATUS_LESS &&
+        legacyRemainderInvoiceId(invoice, facts) === capture.providerInvoiceId;
       const v2 = invoice?.tonPaysV2 !== undefined;
+      // The old prompt can still point at the same V2 invoice after a shortfall is observed.
+      const currentStage =
+        v2 && invoice !== null
+          ? tonPaysV2RemainderFacts(invoice, facts)?.remainingStageStartedAt
+          : undefined;
       const deadline =
         payment === null
           ? null
@@ -460,6 +462,7 @@ export class GatewayReceiptCaptureService {
                 : null;
       const usable =
         !otherLive &&
+        (currentStage === undefined || capture.openedAt >= currentStage) &&
         payment !== null &&
         payment.customerId === input.customerId &&
         (payment.state === 'PENDING' || (v2 && payment.state === 'EXPIRED')) &&
@@ -483,15 +486,14 @@ export class GatewayReceiptCaptureService {
       }
       if (
         v2
-          ? !tonPaysV2ReceiptAvailable(invoice.providerStatus, submissions)
+          ? tonPaysV2RemainderReceiptSubmitted(invoice, facts, submissions) ||
+            !tonPaysV2ReceiptAvailable(
+              invoice.providerStatus,
+              submissions,
+              invoice.tonPaysV2Verification,
+            )
           : remainder
-            ? !remainderReceiptAvailable(
-                tonPaysV2HasPaymentNeed(invoice, 'less')
-                  ? { ...invoice, providerStatus: TONPAYS_TELEGRAM_STATUS_LESS }
-                  : invoice,
-                facts,
-                submissions,
-              )
+            ? !remainderReceiptAvailable(invoice, facts, submissions)
             : !receiptUploadAvailable(invoice, submissions)
       ) {
         return 'DUPLICATE';
@@ -897,7 +899,11 @@ export class GatewayReceiptCaptureService {
     const deadline = await this.v2ReceiptDeadline(scope, payment);
     if (deadline === null || deadline <= this.deps.clock.now()) return false;
     const submissions = await this.deps.cardTransfer.submissionsFor(scope, payment.id);
-    return tonPaysV2ReceiptAvailable(invoice.providerStatus, submissions);
+    return tonPaysV2ReceiptAvailable(
+      invoice.providerStatus,
+      submissions,
+      invoice.tonPaysV2Verification,
+    );
   }
 
   private async canChangeV2Card(

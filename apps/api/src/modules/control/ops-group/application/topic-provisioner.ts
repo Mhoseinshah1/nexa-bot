@@ -12,7 +12,12 @@ import {
 } from '@nexa/contracts';
 import type { NetworkWaitObserver } from '../../notifications/application/ports.js';
 import type { TemplateResolver } from '../../templates/application/template-resolver.js';
-import type { OpsGroupRecord, OpsGroupRepository, OpsGroupTelegram } from './ports.js';
+import type {
+  OpsGroupRecord,
+  OpsGroupRepository,
+  OpsGroupTelegram,
+  OpsTelegramFailure,
+} from './ports.js';
 
 /**
  * How long a creation claim holds. Far longer than one `createForumTopic` can take (the
@@ -25,6 +30,11 @@ export type EnsuredTopic =
   | { readonly kind: 'READY'; readonly threadId: number; readonly created: boolean }
   /** Somebody else holds the creation claim right now. Try again later. */
   | { readonly kind: 'BUSY' }
+  /**
+   * Telegram was asked and did not answer, now (`asked`) or earlier. The topic may exist, so it
+   * is not asked for again: an administrator decides on the group page.
+   */
+  | { readonly kind: 'UNKNOWN'; readonly asked: boolean }
   | { readonly kind: 'FAILED'; readonly errorCode: string; readonly errorMessage: string };
 
 /**
@@ -42,6 +52,10 @@ export type EnsuredTopic =
  * Recovery is the same path with a stale thread id: the row is moved READY → MISSING only
  * while it still names THAT thread, so two senders that met one deleted topic recreate it
  * once — the second finds the row READY on a new thread and uses it.
+ *
+ * An answer that never came is not a refusal. `createForumTopic` makes a second topic when it is
+ * repeated and Telegram has no call that lists a group's topics, so such a row becomes `UNKNOWN`
+ * and stays that way until an administrator links a topic or asks for a new one.
  *
  * Every Telegram call is outside a transaction.
  */
@@ -92,6 +106,16 @@ export class OpsTopicProvisioner {
 
     const claimToken = this.deps.ids.uuid();
     const now = this.deps.clock.now();
+    if (
+      row.state !== 'UNKNOWN' &&
+      row.creationAskedAt !== null &&
+      (await repository.markCreationUnknown(scope, { topicId: row.id, token: null, now }))
+    ) {
+      // Whoever asked Telegram is gone without an answer.
+      await this.recordUnknown(scope, group, category, 'the process that asked did not return');
+      return { kind: 'UNKNOWN', asked: false };
+    }
+    if (row.state === 'UNKNOWN') return { kind: 'UNKNOWN', asked: false };
     const claimed = await repository.claimTopicCreation(scope, {
       topicId: row.id,
       token: claimToken,
@@ -107,7 +131,7 @@ export class OpsTopicProvisioner {
           return { kind: 'READY', threadId: current.messageThreadId, created: false };
         }
       }
-      return { kind: 'BUSY' };
+      return current?.state === 'UNKNOWN' ? { kind: 'UNKNOWN', asked: false } : { kind: 'BUSY' };
     }
     row = claimed;
     // A row that ever had a thread is being RE-created: the old one was deleted.
@@ -118,7 +142,35 @@ export class OpsTopicProvisioner {
       OPS_LOG_TOPIC_NAME_TEMPLATES[category] as TemplateKey,
       {},
     );
-    const created = await this.deps.telegram.createTopic(token, group.chatId, name, onNetworkWait);
+    // Written before the request leaves, so a process that dies from here on leaves a row that
+    // says «asked», and never one that looks free to ask again.
+    const asked = await repository.markCreationAsked(scope, {
+      topicId: row.id,
+      token: claimToken,
+      now: this.deps.clock.now(),
+    });
+    if (!asked) return { kind: 'BUSY' };
+    let created: Awaited<ReturnType<OpsGroupTelegram['createTopic']>>;
+    try {
+      created = await this.deps.telegram.createTopic(token, group.chatId, name, onNetworkWait);
+    } catch (error) {
+      created = {
+        outcome: 'FAILED',
+        retryable: true,
+        uncertain: true,
+        errorCode: 'telegram.unreachable',
+        errorMessage: error instanceof Error ? error.message : 'The request failed.',
+      };
+    }
+    if (created.outcome !== 'OK' && isUncertain(created)) {
+      await repository.markCreationUnknown(scope, {
+        topicId: row.id,
+        token: claimToken,
+        now: this.deps.clock.now(),
+      });
+      await this.recordUnknown(scope, group, category, created.errorCode);
+      return { kind: 'UNKNOWN', asked: true };
+    }
     if (created.outcome !== 'OK') {
       await repository.releaseTopicClaim(scope, {
         topicId: row.id,
@@ -147,6 +199,31 @@ export class OpsTopicProvisioner {
 
     await this.record(scope, actor, group, category, created.threadId, recreated);
     return { kind: 'READY', threadId: created.threadId, created: true };
+  }
+
+  /** Tells the operator, in the Web Admin's own log, that a decision is waiting. Never throws. */
+  private async recordUnknown(
+    scope: ScopeContext,
+    group: OpsGroupRecord,
+    category: OpsLogTopicCategory,
+    reason: string,
+  ): Promise<void> {
+    try {
+      await this.deps.opsLog.record(scope, {
+        code: 'ops_group.topic_unknown',
+        severity: 'WARN',
+        message:
+          'Telegram did not answer a request to create an operations log topic, so the topic may ' +
+          'exist. It is not requested again; link or create it on the operations log group page.',
+        context: { category, reason },
+        dedupeKey: `ops_group.topic_unknown:${group.id}:${category}`,
+      });
+    } catch (error) {
+      this.deps.logger.error(
+        { err: error instanceof Error ? error.message : String(error), category },
+        'An operations topic has an unknown outcome and it could not be recorded',
+      );
+    }
   }
 
   /** The audit row and the operational event for a topic Nexa created. Never throws. */
@@ -184,4 +261,9 @@ export class OpsTopicProvisioner {
       );
     }
   }
+}
+
+/** Whether Telegram may have created the topic although it was not answered. */
+function isUncertain(failure: OpsTelegramFailure): boolean {
+  return failure.uncertain ?? (failure.retryable && failure.errorCode !== 'telegram.rate_limited');
 }

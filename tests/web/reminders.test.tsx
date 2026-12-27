@@ -316,7 +316,6 @@ describe('the reminders screen', () => {
     ).toBeInTheDocument();
     // The card says the window in force; its sheet holds the two 24-hour times.
     const card = screen.getByTestId('reminders-quiet');
-    expect(within(card).getByText(t('web.reminders_quiet_hint'))).toBeInTheDocument();
     const toggle = screen.getByRole('switch', { name: t('web.reminders_flag_quiet') });
     expect(toggle).toHaveAttribute('aria-checked', 'false');
     expect(card).toHaveTextContent('23:00 ← 08:00');

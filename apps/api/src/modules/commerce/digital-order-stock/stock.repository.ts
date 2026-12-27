@@ -53,7 +53,22 @@ export class DrizzleDigitalOrderStock implements DigitalOrderStock {
       const sellableThrough = new Date(until.getTime() + margin);
       validateWindow(input.now, sellableThrough);
       const selection = await this.selectComplete(tenantId, { ...input, sellableThrough }, own, tx);
-      if (selection === null) return false;
+      if (selection === null) {
+        if (input.retryAtOnFailure !== undefined) {
+          const { rowCount } = await tx.tx
+            .update(dpOrderLines)
+            .set({ stockRenewalRetryAt: input.retryAtOnFailure })
+            .where(
+              and(
+                eq(dpOrderLines.tenantId, tenantId),
+                eq(dpOrderLines.id, input.lineId),
+                eq(dpOrderLines.salesChannel, 'EXTERNAL_WEB'),
+              ),
+            );
+          if (rowCount !== 1) throw invalidStockOperation();
+        }
+        return false;
+      }
 
       const { chosen, leftover } = selection;
       const ids = chosen.map((item) => item.id);

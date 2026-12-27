@@ -497,27 +497,6 @@ export const TEMPLATES = [
     ],
   },
   {
-    key: 'bot.wheel.test_menu',
-    description: 'Lucky wheel test menu.',
-    format: 'PLAIN_TEXT',
-    placeholders: [
-      {
-        token: 'status',
-        type: 'STRING',
-        description: 'Wheel display value.',
-        required: true,
-        repeatable: false,
-      },
-      {
-        token: 'preview',
-        type: 'STRING',
-        description: 'The odds, when they are shown on the wheel page itself.',
-        required: false,
-        repeatable: false,
-      },
-    ],
-  },
-  {
     key: 'bot.wheel.odds',
     description: 'Lucky wheel odds.',
     format: 'PLAIN_TEXT',
@@ -629,12 +608,6 @@ export const TEMPLATES = [
     placeholders: [],
   },
   {
-    key: 'bot.wheel.history_button',
-    description: 'Lucky wheel history button.',
-    format: 'PLAIN_TEXT',
-    placeholders: [],
-  },
-  {
     key: 'bot.wheel.back_button',
     description: 'Lucky wheel back button.',
     format: 'PLAIN_TEXT',
@@ -653,77 +626,8 @@ export const TEMPLATES = [
     placeholders: [],
   },
   {
-    key: 'bot.wheel.history',
-    description: 'Lucky wheel history.',
-    format: 'PLAIN_TEXT',
-    placeholders: [
-      {
-        token: 'rows',
-        type: 'STRING',
-        description: 'One line per won reward: its title, state and time.',
-        required: false,
-        repeatable: false,
-      },
-    ],
-  },
-  {
-    key: 'bot.wheel.test_history',
-    description: 'Lucky wheel test history.',
-    format: 'PLAIN_TEXT',
-    placeholders: [
-      {
-        token: 'rows',
-        type: 'STRING',
-        description: 'One line per won test reward: its title, state and time.',
-        required: false,
-        repeatable: false,
-      },
-    ],
-  },
-  {
-    key: 'bot.wheel.empty_history',
-    description: 'Lucky wheel empty history.',
-    format: 'PLAIN_TEXT',
-    placeholders: [],
-  },
-  {
     key: 'bot.wheel.result',
     description: 'Lucky wheel result.',
-    format: 'PLAIN_TEXT',
-    placeholders: [
-      {
-        token: 'title',
-        type: 'STRING',
-        description: 'Wheel display value.',
-        required: true,
-        repeatable: false,
-      },
-      {
-        token: 'details',
-        type: 'STRING',
-        description: 'Wheel display value.',
-        required: false,
-        repeatable: false,
-      },
-      {
-        token: 'status',
-        type: 'STRING',
-        description: 'Wheel display value.',
-        required: true,
-        repeatable: false,
-      },
-      {
-        token: 'at',
-        type: 'DATETIME',
-        description: 'When the spin was recorded; absent on the result of a spin just made.',
-        required: false,
-        repeatable: false,
-      },
-    ],
-  },
-  {
-    key: 'bot.wheel.test_result',
-    description: 'Lucky wheel test result.',
     format: 'PLAIN_TEXT',
     placeholders: [
       {
@@ -805,6 +709,58 @@ export const TEMPLATES = [
     ],
   },
   {
+    key: 'bot.wheel.claim',
+    description: 'A reward that goes to a service was won; the customer picks which.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'reward',
+        type: 'STRING',
+        description: 'The amount that was won.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.wheel.choose_button',
+    description: 'Opens the list of the services the reward can go to.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.wheel.leave_warning',
+    description: 'Said before an unclaimed reward is given up by returning to the wheel.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'reward',
+        type: 'STRING',
+        description: 'The amount that was won.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.wheel.forfeit_button',
+    description: 'Gives the unclaimed reward up and returns to the wheel.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.wheel.forfeited',
+    description: 'This reward was given up before it was claimed.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.wheel.test_mode',
+    description: 'A separate message to an administrator who starts a simulated run of the wheel.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
     key: 'bot.wheel.no_service',
     description: 'Lucky wheel no service.',
     format: 'PLAIN_TEXT',
@@ -821,20 +777,6 @@ export const TEMPLATES = [
     description: 'Lucky wheel ineligible.',
     format: 'PLAIN_TEXT',
     placeholders: [],
-  },
-  {
-    key: 'bot.wheel.test_service',
-    description: 'Lucky wheel test service.',
-    format: 'PLAIN_TEXT',
-    placeholders: [
-      {
-        token: 'number',
-        type: 'NUMBER',
-        description: 'Which of the synthetic services this is.',
-        required: false,
-        repeatable: false,
-      },
-    ],
   },
   {
     key: 'bot.wheel.plan_details',
@@ -864,26 +806,8 @@ export const TEMPLATES = [
     placeholders: [],
   },
   {
-    key: 'bot.wheel.test_spinning',
-    description: 'What the test wheel message says while it spins.',
-    format: 'PLAIN_TEXT',
-    placeholders: [],
-  },
-  {
     key: 'bot.wheel.show_result_button',
     description: 'Shows the recorded result of a spin at once.',
-    format: 'PLAIN_TEXT',
-    placeholders: [],
-  },
-  {
-    key: 'bot.wheel.spins_button',
-    description: 'Opens every past spin, rewards or not.',
-    format: 'PLAIN_TEXT',
-    placeholders: [],
-  },
-  {
-    key: 'bot.wheel.later_button',
-    description: 'Leaves the choice of a service for later.',
     format: 'PLAIN_TEXT',
     placeholders: [],
   },
@@ -896,119 +820,6 @@ export const TEMPLATES = [
   {
     key: 'bot.wheel.confirm_button',
     description: 'Gives the reward to the chosen service.',
-    format: 'PLAIN_TEXT',
-    placeholders: [],
-  },
-  {
-    key: 'bot.wheel.spins',
-    description: 'Every past spin of the customer.',
-    format: 'PLAIN_TEXT',
-    placeholders: [
-      {
-        token: 'rows',
-        type: 'STRING',
-        description: 'One line per spin: its time and result.',
-        required: true,
-        repeatable: false,
-      },
-    ],
-  },
-  {
-    key: 'bot.wheel.test_spins',
-    description: 'Every past test spin of the administrator.',
-    format: 'PLAIN_TEXT',
-    placeholders: [
-      {
-        token: 'rows',
-        type: 'STRING',
-        description: 'One line per spin: its time and result.',
-        required: true,
-        repeatable: false,
-      },
-    ],
-  },
-  {
-    key: 'bot.wheel.spin_row',
-    description: 'One line of the spin history.',
-    format: 'PLAIN_TEXT',
-    placeholders: [
-      {
-        token: 'at',
-        type: 'DATETIME',
-        description: 'When the spin was recorded.',
-        required: true,
-        repeatable: false,
-      },
-      {
-        token: 'title',
-        type: 'STRING',
-        description: 'The result as the prize table named it.',
-        required: true,
-        repeatable: false,
-      },
-    ],
-  },
-  {
-    key: 'bot.wheel.prize_row',
-    description: 'One line of the reward list.',
-    format: 'PLAIN_TEXT',
-    placeholders: [
-      {
-        token: 'title',
-        type: 'STRING',
-        description: 'The reward as the prize table named it.',
-        required: true,
-        repeatable: false,
-      },
-      {
-        token: 'status',
-        type: 'STRING',
-        description: 'The short state of its delivery.',
-        required: true,
-        repeatable: false,
-      },
-      {
-        token: 'at',
-        type: 'DATETIME',
-        description: 'When it was won.',
-        required: false,
-        repeatable: false,
-      },
-    ],
-  },
-  {
-    key: 'bot.wheel.empty_prizes',
-    description: 'No reward has been won yet.',
-    format: 'PLAIN_TEXT',
-    placeholders: [],
-  },
-  {
-    key: 'bot.wheel.short_choose',
-    description: 'Short state: waiting for the customer to choose a service.',
-    format: 'PLAIN_TEXT',
-    placeholders: [],
-  },
-  {
-    key: 'bot.wheel.short_delivering',
-    description: 'Short state: being delivered.',
-    format: 'PLAIN_TEXT',
-    placeholders: [],
-  },
-  {
-    key: 'bot.wheel.short_delivered',
-    description: 'Short state: delivered.',
-    format: 'PLAIN_TEXT',
-    placeholders: [],
-  },
-  {
-    key: 'bot.wheel.short_attention',
-    description: 'Short state: being followed up by support.',
-    format: 'PLAIN_TEXT',
-    placeholders: [],
-  },
-  {
-    key: 'bot.wheel.short_closed',
-    description: 'Short state: closed by support.',
     format: 'PLAIN_TEXT',
     placeholders: [],
   },
@@ -1393,6 +1204,41 @@ export const TEMPLATES = [
     description:
       'The name Nexa gives the operations log group topic for the nightly reports: the ' +
       'summary, the financial report and the panels and resellers report.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'ops.group.topic_name.digital_orders',
+    description:
+      'The name Nexa gives the operations log group topic for digital commerce new and closed orders.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'ops.group.topic_name.digital_payments',
+    description:
+      'The name Nexa gives the operations log group topic for digital commerce payments, receipts to review and payment problems.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'ops.group.topic_name.digital_delivery',
+    description:
+      'The name Nexa gives the operations log group topic for digital commerce automatic and manual deliveries and their failures.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'ops.group.topic_name.digital_refunds',
+    description:
+      'The name Nexa gives the operations log group topic for digital commerce refund requests, refunds and warranty tickets.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'ops.group.topic_name.digital_supply',
+    description:
+      'The name Nexa gives the operations log group topic for digital commerce purchases from suppliers.',
     format: 'PLAIN_TEXT',
     placeholders: [],
   },
@@ -8185,6 +8031,50 @@ export const TEMPLATES = [
     ],
   },
   {
+    key: 'bot.digital.subscription_ending',
+    description:
+      'Sent once for each reminder step before a timed digital product ends. Re-checked at send time.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'product',
+        type: 'STRING',
+        description: 'The product.',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'days',
+        type: 'NUMBER',
+        description: 'Whole days left, rounded up.',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'until',
+        type: 'DATE',
+        description: 'When it ends.',
+        required: false,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.digital.subscription_ended',
+    description:
+      'Sent once when a timed digital product ends, while digital_subscription_ended_notice is on.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'product',
+        type: 'STRING',
+        description: 'The product.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
     key: 'bot.payment.pending_reminder',
     description:
       'Sent once, reminders.payment_pending_minutes before a card-to-card payment\u2019s ' +
@@ -8774,8 +8664,8 @@ export const TEMPLATES = [
       {
         token: 'step',
         type: 'NUMBER',
-        description: 'The increment between two amounts that may be chosen.',
-        required: true,
+        description: 'Always 1. Kept for a text written before the increment was fixed.',
+        required: false,
         repeatable: false,
       },
       {
@@ -8816,8 +8706,8 @@ export const TEMPLATES = [
       {
         token: 'step',
         type: 'NUMBER',
-        description: 'The increment between two amounts that may be chosen.',
-        required: true,
+        description: 'Always 1. Kept for a text written before the increment was fixed.',
+        required: false,
         repeatable: false,
       },
       {
@@ -8852,8 +8742,8 @@ export const TEMPLATES = [
       {
         token: 'step',
         type: 'NUMBER',
-        description: 'The increment between two amounts that may be chosen.',
-        required: true,
+        description: 'Always 1. Kept for a text written before the increment was fixed.',
+        required: false,
         repeatable: false,
       },
       {
@@ -8888,8 +8778,8 @@ export const TEMPLATES = [
       {
         token: 'step',
         type: 'NUMBER',
-        description: 'The increment between two amounts that may be chosen.',
-        required: true,
+        description: 'Always 1. Kept for a text written before the increment was fixed.',
+        required: false,
         repeatable: false,
       },
       {
@@ -11759,6 +11649,20 @@ export const TEMPLATES = [
     placeholders: [],
   },
   {
+    key: 'bot.order.digital_preparing',
+    description:
+      'A paid digital order is waiting for an operator to deliver it, wholly or in part. Carries no order content.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.order.digital_refunded',
+    description:
+      'The money of a digital order was given back, by the way it was paid or to the wallet. Carries no amount.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
     key: 'bot.payment.digital_stars_out_of_stock',
     description:
       'An authenticated Stars pre-checkout matched its digital order, but the full quantity could no longer be reserved.',
@@ -12259,6 +12163,70 @@ export const TEMPLATES = [
         repeatable: false,
       },
     ],
+  },
+  {
+    key: 'bot.payment.tonpays_v2_verify',
+    description:
+      'TonPays V2 asks the payer to verify their card on its own page before it shows a card to ' +
+      'pay to. NEXA never asks for an identity number or a birth date.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'amountRial',
+        type: 'STRING',
+        description: 'The exact amount that will be payable, in rial.',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'attemptsLeft',
+        type: 'NUMBER',
+        description: 'How many failed attempts the provider still allows.',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'expiresAt',
+        type: 'DATETIME',
+        description: 'When this invoice stops being payable. Verifying does not extend it.',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'reference',
+        type: 'STRING',
+        description: 'Public payment tracking code.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.payment.tonpays_v2_verify_button',
+    description: 'Opens the provider’s verification page.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.payment.tonpays_v2_verification_blocked',
+    description:
+      'The payer used every verification attempt; this invoice cannot be paid. Nothing was taken.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'reference',
+        type: 'STRING',
+        description: 'Public payment tracking code.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.payment.tonpays_v2_refund_page_button',
+    description: 'Opens the provider’s page for getting back a transfer it did not accept.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
   },
   {
     key: 'bot.payment.tonpays_v2_refund_card_prompt',
@@ -12900,7 +12868,7 @@ export const TEMPLATES = [
         token: 'amountRial',
         type: 'STRING',
         description:
-          'v0.8.2 hotfix: the remainder still to be transferred, in RIAL: TonPays’ `remaining_amount` (Toman) times ten, in Persian digits grouped by thousands (`۵۳٬۶۸۰`) and with no unit, which the body writes. The copy button carries the same figure as bare ASCII digits (`53680`). TonPays’ figure for the next transfer — display only, never what Nexa settles, credits or refunds.',
+          'v0.8.2 hotfix: the remainder still to be transferred, in RIAL: TonPays’ `remaining_amount` (Toman) times ten, in Latin digits grouped by thousands (`53,680`) and with no unit, which the body writes. The copy button carries the same figure as bare ASCII digits (`53680`). TonPays’ figure for the next transfer — display only, never what Nexa settles, credits or refunds.',
         required: true,
         repeatable: false,
       },
@@ -12908,7 +12876,7 @@ export const TEMPLATES = [
         token: 'amountToman',
         type: 'STRING',
         description:
-          'v0.8.2 hotfix: the same remainder in TOMAN, Persian digits grouped by thousands, no unit. A line holding only it is dropped when there is none.',
+          'v0.8.2 hotfix: the same remainder in TOMAN, Latin digits grouped by thousands, no unit. A line holding only it is dropped when there is none.',
         required: false,
         repeatable: false,
       },
@@ -12962,7 +12930,7 @@ export const TEMPLATES = [
         token: 'amountRial',
         type: 'STRING',
         description:
-          'v0.8.2 hotfix: the remainder still to be transferred, in RIAL: TonPays’ `remaining_amount` (Toman) times ten, in Persian digits grouped by thousands (`۵۳٬۶۸۰`) and with no unit, which the body writes. The copy button carries the same figure as bare ASCII digits (`53680`). TonPays’ figure for the next transfer — display only, never what Nexa settles, credits or refunds.',
+          'v0.8.2 hotfix: the remainder still to be transferred, in RIAL: TonPays’ `remaining_amount` (Toman) times ten, in Latin digits grouped by thousands (`53,680`) and with no unit, which the body writes. The copy button carries the same figure as bare ASCII digits (`53680`). TonPays’ figure for the next transfer — display only, never what Nexa settles, credits or refunds.',
         required: false,
         repeatable: false,
       },
@@ -12970,7 +12938,7 @@ export const TEMPLATES = [
         token: 'amountToman',
         type: 'STRING',
         description:
-          'v0.8.2 hotfix: the same remainder in TOMAN, Persian digits grouped by thousands, no unit. A line holding only it is dropped when there is none.',
+          'v0.8.2 hotfix: the same remainder in TOMAN, Latin digits grouped by thousands, no unit. A line holding only it is dropped when there is none.',
         required: false,
         repeatable: false,
       },
@@ -15863,6 +15831,722 @@ export const TEMPLATES = [
     placeholders: [],
   },
   {
+    key: 'bot.menu.digital_shop',
+    description: 'Main-menu label for the digital shop. Routes exactly as /shop.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.shop.home',
+    description: 'The digital shop: categories and products to choose from.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.shop.category',
+    description: 'One category of the digital shop.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'title',
+        type: 'STRING',
+        description: 'The category.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.shop.empty',
+    description: 'Nothing is on sale in this part of the digital shop.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.shop.closed',
+    description: 'The digital shop takes no order now. Earlier orders stay reachable.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.shop.product',
+    description: 'One digital product and its variants.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'title',
+        type: 'STRING',
+        description: 'The product.',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'description',
+        type: 'STRING',
+        description: 'What the shop says about it.',
+        required: false,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.shop.variant',
+    description:
+      'The order summary of a digital product, before it is placed. Tapping the buy button accepts the terms shown here.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'product',
+        type: 'STRING',
+        description: 'The product.',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'variant',
+        type: 'STRING',
+        description: 'The variant.',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'details',
+        type: 'STRING',
+        description: 'Region, value, duration and warranty.',
+        required: false,
+        repeatable: false,
+      },
+      {
+        token: 'unit',
+        type: 'STRING',
+        description: 'Stars for one.',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'quantity',
+        type: 'NUMBER',
+        description: 'How many.',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'total',
+        type: 'STRING',
+        description: 'Stars for all of them.',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'delivery',
+        type: 'STRING',
+        description: 'At once, or prepared by the shop.',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'terms',
+        type: 'STRING',
+        description: 'The terms of sale.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.shop.detail_region',
+    description: 'A fact in the order summary.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'value',
+        type: 'STRING',
+        description: 'The region.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.shop.detail_value',
+    description: 'A fact in the order summary.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'value',
+        type: 'STRING',
+        description: 'The denomination.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.shop.detail_duration',
+    description: 'A fact in the order summary.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'days',
+        type: 'DURATION_DAYS',
+        description: 'How long it lasts.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.shop.detail_warranty',
+    description: 'A fact in the order summary.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'days',
+        type: 'DURATION_DAYS',
+        description: 'How long it is covered.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.shop.instant',
+    description: 'Delivery happens at once.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.shop.by_hand',
+    description: 'An operator prepares the order.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.shop.out_of_stock',
+    description: 'The product cannot be ordered now.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.shop.changed',
+    description: 'The product, its price or its stock changed, so nothing was ordered.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.shop.missing',
+    description: 'The order or product is not there, or is not this customer’s.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.shop.orders',
+    description: 'The customer’s digital orders.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.shop.no_orders',
+    description: 'The customer has no digital order.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.shop.order',
+    description: 'One digital order, as it stands now.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'product',
+        type: 'STRING',
+        description: 'The product.',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'variant',
+        type: 'STRING',
+        description: 'The variant.',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'code',
+        type: 'STRING',
+        description: 'The order code.',
+        required: false,
+        repeatable: false,
+      },
+      {
+        token: 'quantity',
+        type: 'NUMBER',
+        description: 'How many.',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'price',
+        type: 'STRING',
+        description: 'What it cost.',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'status',
+        type: 'STRING',
+        description: 'Where it stands.',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'note',
+        type: 'STRING',
+        description: 'What happens next.',
+        required: false,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.shop.state_awaiting',
+    description: 'Where a digital order stands.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.shop.state_paid',
+    description: 'Where a digital order stands.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.shop.state_preparing',
+    description: 'Where a digital order stands.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.shop.state_partial',
+    description: 'Where a digital order stands.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.shop.state_delivered',
+    description: 'Where a digital order stands.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.shop.state_refunding',
+    description: 'Where a digital order stands.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.shop.state_refunded',
+    description: 'Where a digital order stands.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.shop.state_expired',
+    description: 'Where a digital order stands.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.shop.state_cancelled',
+    description: 'Where a digital order stands.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.shop.note_pay',
+    description: 'An unpaid order: the Stars invoice is a message of its own.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'at',
+        type: 'DATETIME',
+        description: 'When the order closes.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.shop.note_web',
+    description: 'An unpaid order placed at the shop’s web address.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.shop.note_wait',
+    description: 'A paid order an operator is preparing.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.shop.note_receive',
+    description:
+      'A delivered order: what was bought is opened in the Mini App, not sent into the chat.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.shop.note_period',
+    description: 'A line of a delivered order: until when its period runs.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'until',
+        type: 'DATE',
+        description: 'When it ends.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.shop.note_period_pending',
+    description:
+      'A line of a delivered order whose period starts once the shop confirms the activation.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.shop.note_period_ended',
+    description: 'A line of a delivered order whose period has ended.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'until',
+        type: 'DATE',
+        description: 'When it ends.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.shop.note_warranty',
+    description: 'A line of a delivered order: until when a warranty request is accepted.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'until',
+        type: 'DATE',
+        description: 'When it ends.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.shop.note_warranty_open',
+    description: 'A line of an order that has an open support ticket.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.shop.warranty_ask',
+    description: 'Asks what is wrong before a warranty request opens a support ticket.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'product',
+        type: 'STRING',
+        description: 'The product.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.shop.warranty_message',
+    description:
+      'The first message of the support ticket a warranty request opens, as the shop reads it.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'product',
+        type: 'STRING',
+        description: 'The product.',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'code',
+        type: 'STRING',
+        description: 'The order code.',
+        required: false,
+        repeatable: false,
+      },
+      {
+        token: 'reason',
+        type: 'STRING',
+        description: 'The reason the customer pressed.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.shop.warranty_opened',
+    description: 'A warranty request was sent to support as a ticket.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'product',
+        type: 'STRING',
+        description: 'The product.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.shop.note_refund_asked',
+    description: 'A refund request is waiting for the shop.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.shop.note_refund_declined',
+    description: 'The shop declined the refund request, in its own words.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'reason',
+        type: 'STRING',
+        description: 'What the shop answered.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.shop.cancel_ask',
+    description: 'Asks before an unpaid order is cancelled.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'product',
+        type: 'STRING',
+        description: 'The product.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.shop.refund_ask',
+    description: 'Asks why a refund is wanted.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'product',
+        type: 'STRING',
+        description: 'The product.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.shop.price_stars',
+    description: 'A price in Stars.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'stars',
+        type: 'STRING',
+        description: 'How many Stars.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.shop.item_button',
+    description: 'Opens one product or variant, with its price.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'title',
+        type: 'STRING',
+        description: 'The product or variant.',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'stars',
+        type: 'STRING',
+        description: 'Stars for one.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.shop.sold_out_button',
+    description: 'A product or variant that is out of stock.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'title',
+        type: 'STRING',
+        description: 'The product or variant.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.shop.order_button',
+    description: 'Opens one order.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'title',
+        type: 'STRING',
+        description: 'The product or variant.',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'status',
+        type: 'STRING',
+        description: 'Where it stands.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.shop.more_button',
+    description: 'The next page of a shop list.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.shop.home_button',
+    description: 'Back to the digital shop.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.shop.orders_button',
+    description: 'The customer’s digital orders.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.shop.fewer_button',
+    description: 'One fewer.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.shop.add_button',
+    description: 'One more.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.shop.buy_button',
+    description: 'Accepts the terms shown and places the order.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'stars',
+        type: 'STRING',
+        description: 'Stars for all of them.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.shop.fill_form_button',
+    description: 'Opens the product in the Mini App, where its form is filled in.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.shop.receive_button',
+    description: 'Opens the delivered order in the Mini App.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.shop.refresh_button',
+    description: 'Reads the order again.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.shop.cancel_button',
+    description: 'Asks before cancelling.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.shop.cancel_confirm_button',
+    description: 'Cancels the unpaid order.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.shop.refund_button',
+    description: 'Asks for a refund.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.shop.warranty_button',
+    description: 'Button under a delivered order still under warranty.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.shop.warranty_broken_button',
+    description: 'A reason for a warranty request, sent to support as it reads.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.shop.warranty_stopped_button',
+    description: 'A reason for a warranty request, sent to support as it reads.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.shop.warranty_other_button',
+    description: 'A reason for a warranty request, sent to support as it reads.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.shop.refund_broken_button',
+    description: 'A reason for a refund, sent to the shop as it reads.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.shop.refund_late_button',
+    description: 'A reason for a refund, sent to the shop as it reads.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.shop.refund_mistake_button',
+    description: 'A reason for a refund, sent to the shop as it reads.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
     key: 'bot.menu.tickets',
     description:
       "WP-A7: the main-menu button that opens the customer's support tickets. Routes exactly as /tickets.",
@@ -16902,6 +17586,8 @@ const CUSTOMER_DIRECT_EMOJI_TEMPLATES = new Set<TemplateKey>([
   'bot.wallet.summary',
   'bot.wallet.history',
   'bot.wallet.low_balance',
+  'bot.digital.subscription_ending',
+  'bot.digital.subscription_ended',
   'bot.wallet.topup_credited',
   'bot.wallet.topup_gift_credited',
   'bot.wallet.referral_commission_credited',

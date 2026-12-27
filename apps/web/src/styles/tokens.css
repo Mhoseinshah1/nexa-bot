@@ -54,6 +54,8 @@
   --warn: #f5c56b;
   --warn-soft: rgba(245, 197, 107, 0.16);
   --danger: #f8848c;
+  --file-photo: #9fc8ff;
+  --file-document: #c8afff;
   --danger-soft: rgba(248, 132, 140, 0.16);
   --info: #d4d4d8;
   --info-soft: rgba(255, 255, 255, 0.08);
@@ -133,6 +135,8 @@
   --warn-soft: rgba(190, 120, 0, 0.12);
   /* AA on every light surface and on its own tint; the demo's #c42b35 read under 4.5 on bg-4. */
   --danger: #ba2932;
+  --file-photo: #285eae;
+  --file-document: #6d45bd;
   --danger-soft: rgba(186, 41, 50, 0.09);
   --info: #3f3f46;
   --info-soft: rgba(9, 9, 11, 0.06);
@@ -175,6 +179,18 @@
 
 /* Theme-independent scale. */
 :root {
+  /* The wheel preview's wedges: the same object in both themes, numbered in its own ink. */
+  --wheel-1: #232831;
+  --wheel-2: #b7c1d0;
+  --wheel-3: #535c72;
+  --wheel-4: #eceef6;
+  --wheel-5: #5f6c84;
+  --wheel-6: #d2d7e4;
+  --wheel-7: #31384b;
+  --wheel-8: #a6b0c8;
+  --wheel-light: #ffffff;
+  --wheel-dark: #181a23;
+
   --font-ui: 'Vazirmatn', 'IRANSans', system-ui, -apple-system, 'Segoe UI', sans-serif;
   --font-mono:
     ui-monospace, 'SFMono-Regular', 'JetBrains Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace;

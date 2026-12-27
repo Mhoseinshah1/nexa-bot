@@ -341,6 +341,9 @@ describe('the feature flag registry', () => {
       'customer_reminder_opt_out',
       // R10 D4: gift cards (wallet top-up codes). Off by default; the Web Admin's batches,
       // the bot's capture window and the mini app's field are reachable behind it.
+      // The two reminders of a timed digital product; the ended notice is off by default.
+      'digital_subscription_ended_notice',
+      'digital_subscription_reminders',
       'gift_cards',
       // R11 B4. Off by default; the remaining-changes line it switches on is drawn by the bot
       // service card and the mini app, and only where location change is enabled with a limit.
@@ -425,6 +428,8 @@ describe('the feature flag registry', () => {
       // R10 D5 (a). Off by default; the captcha gate in front of a new customer's turns
       // and the mini app's matching gate are reachable, and with it off nobody is asked.
       'start_captcha',
+      // V5. Off by default; the picture on the /start message is reachable behind it.
+      'start_welcome_image',
       'template_overrides',
       // Program §6. Off by default; the one Telegram gate it switches on is reachable, and
       // with no published version it stops nobody.

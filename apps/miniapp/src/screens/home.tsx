@@ -63,6 +63,9 @@ export function Home() {
           {t('miniapp.home_shortcut_trial')}
         </Button>
       )}
+      {me.digitalShop && (
+        <Button onClick={() => navigate({ name: 'digital' })}>{t('miniapp.digital_title')}</Button>
+      )}
       <Loading loaded={loaded} reload={reload}>
         {(page) => (
           <section className="section">

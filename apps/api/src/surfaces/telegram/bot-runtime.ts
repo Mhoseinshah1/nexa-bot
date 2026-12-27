@@ -63,6 +63,7 @@ import {
   withBlockedSupportButton,
   inPlace,
 } from './runtime/replies.js';
+import { digitalShopTurn } from './runtime/digital-shop-flow.js';
 import * as wheelFlow from './runtime/lucky-wheel-flow.js';
 import { deliverWheel, WheelReveals } from './runtime/lucky-wheel-screen.js';
 import { wheelActionOf } from './runtime/lucky-wheel-callback.js';
@@ -1012,32 +1013,47 @@ export class BotRuntime {
         ? await this.editOrSend(scope, editTarget, reply, asText)
         : reply.editOnly === true
           ? { outcome: 'REFUSED' as const, reason: 'NOT_EDITABLE' as const }
-          : reply.mediaBytes !== undefined
-            ? /*
-               * R10 D2: an owner-defined button's file, uploaded from the bytes the installation
-               * holds. A definite refusal (a broken image, a caption over the bound) falls back
-               * to the same reply as text, so the tap is always answered; UNKNOWN and rate
-               * limits are not retried as text (the file may have arrived).
-               */
-              await this.sendMediaBytes(
-                scope,
-                chatId,
-                input.botInstanceId,
-                reply,
-                reply.mediaBytes,
-                asText,
-              )
-            : reply.media === undefined
-              ? await asText()
-              : await this.deps.messenger.sendFile(scope, {
+          : reply.welcomeImage !== undefined && this.deps.welcome !== undefined
+            ? (
+                await this.deps.welcome.send(
+                  scope,
+                  {
+                    chatId,
+                    botInstanceId: input.botInstanceId,
+                    key: reply.key,
+                    values: reply.values,
+                    ...(reply.keyboard === undefined ? {} : { keyboard: reply.keyboard }),
+                  },
+                  reply.welcomeImage,
+                  asText,
+                )
+              ).result
+            : reply.mediaBytes !== undefined
+              ? /*
+                 * R10 D2: an owner-defined button's file, uploaded from the bytes the installation
+                 * holds. A definite refusal (a broken image, a caption over the bound) falls back
+                 * to the same reply as text, so the tap is always answered; UNKNOWN and rate
+                 * limits are not retried as text (the file may have arrived).
+                 */
+                await this.sendMediaBytes(
+                  scope,
                   chatId,
-                  botInstanceId: reply.media.botInstanceId,
-                  kind: reply.media.kind,
-                  source: { kind: 'FILE_ID', fileId: reply.media.fileId },
-                  caption: { templateKey: reply.key, values: reply.values },
-                  ...(reply.media.captionWhole === true ? { captionWhole: true as const } : {}),
-                  ...(reply.buttons.length === 0 ? {} : { buttons: reply.buttons }),
-                });
+                  input.botInstanceId,
+                  reply,
+                  reply.mediaBytes,
+                  asText,
+                )
+              : reply.media === undefined
+                ? await asText()
+                : await this.deps.messenger.sendFile(scope, {
+                    chatId,
+                    botInstanceId: reply.media.botInstanceId,
+                    kind: reply.media.kind,
+                    source: { kind: 'FILE_ID', fileId: reply.media.fileId },
+                    caption: { templateKey: reply.key, values: reply.values },
+                    ...(reply.media.captionWhole === true ? { captionWhole: true as const } : {}),
+                    ...(reply.buttons.length === 0 ? {} : { buttons: reply.buttons }),
+                  });
     if (navigationEdit != null && navigationEdit !== 'BUSY' && sent.outcome !== 'UNKNOWN') {
       await state?.release(scope, actor, navigationEdit).catch(() => false);
     }
@@ -1630,6 +1646,17 @@ export class BotRuntime {
         { actor, telegramUserId: input.telegramUserId },
         customer,
         input.update,
+      );
+    }
+    if (command.intent === 'DIGITAL_SHOP') {
+      return digitalShopTurn(
+        this,
+        scope,
+        actor,
+        customer,
+        input.botInstanceId,
+        input.update,
+        input.idempotencyKey,
       );
     }
     if (command.intent === 'CUSTOM_MENU_BUTTON' && command.targetId !== null) {
@@ -2381,7 +2408,7 @@ export class BotRuntime {
       const kind = command.intent === 'SERVICE_ADD_TRAFFIC' ? 'ADD_TRAFFIC' : 'ADD_TIME';
       return inCard(
         targetId,
-        await serviceActionsFlow.addonChoice(this, scope, actor, customer, targetId, kind),
+        await serviceActionsFlow.addonChoice(this, scope, actor, customer, targetId, kind, input),
       );
     }
     const named = customAddonFlow.customAddonKindOf(command.intent);
@@ -2724,7 +2751,17 @@ export class BotRuntime {
       key === 'bot.start.welcome' || key === 'bot.start.welcome_back'
         ? await startMenuFlow.startGreeting(this, scope, actor, customer, key)
         : { key, values: {} };
-    return { ...greeting, buttons: [], orderId: null, ...menu };
+    const image =
+      command.intent === 'START' && greeting.key?.startsWith('bot.start.') === true
+        ? ((await this.deps.welcome?.imageFor(scope)) ?? null)
+        : null;
+    return {
+      ...greeting,
+      buttons: [],
+      orderId: null,
+      ...menu,
+      ...(image === null ? {} : { welcomeImage: image }),
+    };
   }
 
   /** The main menu: the returning customer's greeting with the main keyboard. */

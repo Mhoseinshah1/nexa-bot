@@ -7,7 +7,6 @@ import {
   MINIAPP_RECEIPT_MAX_BYTES,
   errors,
   miniAppCursorQuerySchema,
-  miniAppReceiptRequestSchema,
   miniAppTonPaysV2ActionSchema,
   miniAppTonPaysV2PaymentSchema,
   orderCodeOf,
@@ -32,6 +31,7 @@ import {
   type MiniAppCall,
 } from './miniapp-request.js';
 import { attemptWire, wire } from './projections.js';
+import { receiptInput } from './receipt-input.js';
 
 /**
  * A customer's own payments (Round 9, C5): the status of one, the "I paid" claim, the
@@ -276,17 +276,4 @@ export class MiniAppPaymentsController {
       nextCursor: page.nextCursor === null ? null : encodeKeysetCursor(page.nextCursor),
     };
   }
-}
-
-function receiptInput(body: unknown): { bytes: Uint8Array; declaredMimeType: string } {
-  const input = parseWith(miniAppReceiptRequestSchema, body);
-  if (!/^[A-Za-z0-9+/]+={0,2}$/u.test(input.imageBase64) || input.imageBase64.length % 4 !== 0) {
-    throw errors.validation(MINIAPP_ERROR_CODES.MINIAPP_RECEIPT_REFUSED, 'Not base64.', {
-      reason: 'NOT_AN_IMAGE',
-    });
-  }
-  return {
-    bytes: new Uint8Array(Buffer.from(input.imageBase64, 'base64')),
-    declaredMimeType: input.mimeType,
-  };
 }

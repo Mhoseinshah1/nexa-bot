@@ -34,13 +34,10 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
   'bot.callback.stale': '{icon:info} این دکمه دیگر فعال نیست. برای ادامه، دکمهٔ زیر را بزنید.',
   'bot.wheel.menu':
     '{icon:account} گردونه شانس\nهر ۲۴ ساعت یک چرخش رایگان. جایزه‌های حجم و زمان به سرویس سازگار نیاز دارند.\n{status}\n{points}\n{preview}',
-  'bot.wheel.test_menu':
-    '{icon:trial} تست ادمین گردونه\nچرخش‌ها رایگان و بدون نوبت روزانه هستند. همهٔ نتایج و تحویل‌ها آزمایشی‌اند.\n{status}\n{preview}',
   'bot.wheel.odds': 'احتمال واقعی جوایز هر چرخش\n{rows}\n{note}\n{page}',
   'bot.wheel.ready': 'اکنون می‌توانید بچرخانید.',
   'bot.wheel.wait': 'تا نوبت بعدی {hours} ساعت و {minutes} دقیقه مانده است.',
-  'bot.wheel.disabled':
-    'چرخش در حال حاضر غیرفعال است. از بخش جوایز من می‌توانید نتیجه‌های قبلی را ببینید.',
+  'bot.wheel.disabled': 'چرخش در حال حاضر غیرفعال است.',
   'bot.wheel.paused':
     'گردونه موقتاً در دسترس نیست، چون یکی از جایزه‌ها فعلاً قابل تحویل نیست. نوبت چرخش شما محفوظ است؛ کمی بعد دوباره سر بزنید.',
   'bot.wheel.unpublished': 'هنوز جدول معتبر جوایز منتشر نشده است.',
@@ -50,46 +47,34 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
   'bot.wheel.spin_button': '🎡 بچرخان',
   'bot.wheel.test_button': '🧪 تست ادمین',
   'bot.wheel.odds_button': 'جوایز و احتمال‌های واقعی',
-  'bot.wheel.history_button': 'جوایز من',
   'bot.wheel.back_button': 'بازگشت به گردونه',
   'bot.wheel.next_button': 'صفحهٔ بعد',
   'bot.wheel.previous_button': 'صفحهٔ قبل',
-  'bot.wheel.history': '{icon:referral} جوایز من\n{rows}',
-  'bot.wheel.test_history': '{icon:trial} جوایز آزمایشی\n{rows}',
-  'bot.wheel.empty_history': 'هنوز نتیجه‌ای ثبت نشده است.',
   'bot.wheel.result': 'نتیجهٔ گردونه: {title}\n{details}\n{status}\n{at}',
-  'bot.wheel.test_result': '{icon:trial} نتیجهٔ آزمایشی: {title}\n{details}\n{status}\n{at}',
   'bot.wheel.no_prize': 'این چرخش جایزه‌ای نداشت.',
   'bot.wheel.delivered': 'تحویل شد. {target}',
-  'bot.wheel.delivering': '{progress}\nوضعیت آن را هر زمان در «جوایز من» ببینید.',
+  'bot.wheel.delivering': '{progress}\nبرای دیدن آخرین وضعیت، «نمایش نتیجه» را بزنید.',
+  'bot.wheel.claim':
+    'برای دریافت {reward}، اشتراک خود را انتخاب کنید.\nاگر پیش از دریافت به گردونه برگردید، این جایزه از دست می‌رود.',
+  'bot.wheel.choose_button': '📦 انتخاب اشتراک',
+  'bot.wheel.leave_warning':
+    '{icon:warning} با بازگشت به گردونه، {reward} را از دست می‌دهید و دیگر قابل دریافت نیست.\nبرای دریافت جایزه، اشتراک خود را انتخاب کنید.',
+  'bot.wheel.forfeit_button': 'صرف‌نظر از جایزه و بازگشت به گردونه',
+  'bot.wheel.forfeited': 'از این جایزه صرف‌نظر شده است و دیگر قابل دریافت نیست.',
+  'bot.wheel.test_mode':
+    '{icon:trial} حالت آزمایشی گردونه برای شما باز شد.\nصفحه‌ها همان‌هایی است که مشتری می‌بیند، ولی نتیجه‌ها فقط به‌صورت آزمایشی ثبت می‌شوند و هیچ مبلغ، حجم، زمان یا سرویسی واقعاً اضافه نمی‌شود.\nبرای گردونهٔ واقعی /wheel را بفرستید.',
   'bot.wheel.choose_service': 'یکی از سرویس‌های خود را انتخاب کنید تا {reward} به آن اضافه شود.',
   'bot.wheel.no_service':
-    'فعلاً سرویس سازگاری ندارید. جایزه در «جوایز من» می‌ماند و هر زمان سرویس داشتید از همان‌جا آن را دریافت کنید.',
+    'فعلاً سرویس سازگاری برای این جایزه ندارید. تا وقتی به گردونه برنگشته‌اید جایزه محفوظ است؛ پس از تهیهٔ سرویس، گردونه را دوباره باز کنید و اشتراک خود را انتخاب کنید.',
   'bot.wheel.needs_attention':
     'جایزهٔ شما ثبت شده و محفوظ است. پشتیبانی تحویل آن را پیگیری می‌کند.',
   'bot.wheel.ineligible': 'این مقصد در حال حاضر برای این جایزه قابل انتخاب نیست.',
-  'bot.wheel.test_service': 'سرویس آزمایشی {number}',
   'bot.wheel.plan_details': '{volume} · {days}',
   'bot.wheel.spinning':
     '🎡 گردونه در حال چرخش است…\nنتیجه همین حالا ثبت شد و تا چند لحظهٔ دیگر همین‌جا نمایش داده می‌شود.',
-  'bot.wheel.test_spinning':
-    '{icon:trial} چرخش آزمایشی در حال انجام است…\nنتیجه تا چند لحظهٔ دیگر همین‌جا نمایش داده می‌شود.',
   'bot.wheel.show_result_button': '🎁 نمایش نتیجه',
-  'bot.wheel.spins_button': '📜 تاریخچهٔ چرخش‌ها',
-  'bot.wheel.later_button': '⏳ بعداً انتخاب می‌کنم',
   'bot.wheel.other_service_button': 'انتخاب سرویس دیگر',
   'bot.wheel.confirm_button': '✅ تأیید و دریافت جایزه',
-  'bot.wheel.spins': '📜 تاریخچهٔ چرخش‌ها\n{rows}',
-  'bot.wheel.test_spins': '{icon:trial} تاریخچهٔ چرخش‌های آزمایشی\n{rows}',
-  'bot.wheel.spin_row': '• {title}\n{at}',
-  'bot.wheel.prize_row': '• {title} — {status}\n{at}',
-  'bot.wheel.empty_prizes':
-    'هنوز جایزه‌ای نبرده‌اید.\nنتیجهٔ همهٔ چرخش‌ها در «تاریخچهٔ چرخش‌ها» است.',
-  'bot.wheel.short_choose': 'در انتظار انتخاب سرویس',
-  'bot.wheel.short_delivering': 'در حال فعال‌سازی',
-  'bot.wheel.short_delivered': 'تحویل شد',
-  'bot.wheel.short_attention': 'در حال پیگیری',
-  'bot.wheel.short_closed': 'پیگیری بسته شد',
   'bot.wheel.confirm_service':
     '{reward} به این سرویس اضافه شود؟\n{service}\nپس از تأیید، سرویس این جایزه عوض نمی‌شود.',
   'bot.wheel.target_service': 'جایزه به سرویس «{service}» اضافه شد.',
@@ -894,6 +879,9 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
   'bot.wallet.topup_gift_credited':
     '{icon:referral} مبلغ {amount} نیز بابت هدیهٔ شارژ به کیف پول شما واریز شد.',
   /* WP-A9: sent once per fall below the tenant's threshold. */
+  'bot.digital.subscription_ending':
+    '{icon:warning} {days} روز تا پایان اشتراک {product} مانده است.\nتاریخ پایان: {until}',
+  'bot.digital.subscription_ended': 'مدت اشتراک {product} تمام شد.',
   'bot.wallet.low_balance':
     '{icon:warning} موجودی کیف پول شما به {balance} رسیده و کمتر از {threshold} است.\n' +
     'برای خرید و تمدید بدون وقفه، کیف پول خود را شارژ کنید.',
@@ -1202,14 +1190,14 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
   'bot.service.addon_custom_button': '✏️ مقدار دلخواه',
   'bot.service.addon_both_button': '➕ حجم و زمان با هم',
   'bot.service.addon_ask_traffic':
-    'چند گیگابایت حجم اضافه می‌خواهید؟\nاز {min} تا {max} گیگابایت، با گام {step} گیگابایت.\nقیمت هر گیگابایت: {unitPrice}\n\nفقط عدد را بفرستید.',
+    'چند گیگابایت حجم اضافه می‌خواهید؟\nاز {min} تا {max} گیگابایت.\nقیمت هر گیگابایت: {unitPrice}\n\nفقط عدد را بفرستید.',
   'bot.service.addon_ask_time':
-    '{icon:traffic} حجم انتخاب‌شده: {trafficBytes}\nچند روز زمان اضافه می‌خواهید؟\nاز {min} تا {max} روز، با گام {step} روز.\nقیمت هر روز: {unitPrice}\n\nفقط عدد را بفرستید.',
+    '{icon:traffic} حجم انتخاب‌شده: {trafficBytes}\nچند روز زمان اضافه می‌خواهید؟\nاز {min} تا {max} روز.\nقیمت هر روز: {unitPrice}\n\nفقط عدد را بفرستید.',
   'bot.service.addon_invalid_traffic':
-    'این مقدار حجم قابل خرید نیست.\nیک عدد صحیح از {min} تا {max} گیگابایت، با گام {step} گیگابایت بفرستید.\nقیمت هر گیگابایت: {unitPrice}',
+    'این مقدار حجم قابل خرید نیست.\nیک عدد صحیح از {min} تا {max} گیگابایت بفرستید.\nقیمت هر گیگابایت: {unitPrice}',
   'bot.service.addon_invalid_time':
-    'این تعداد روز قابل خرید نیست.\nیک عدد صحیح از {min} تا {max} روز، با گام {step} روز بفرستید.\nقیمت هر روز: {unitPrice}',
-  'bot.service.addon_choice': 'یکی از بسته‌های زیر را انتخاب کنید:',
+    'این تعداد روز قابل خرید نیست.\nیک عدد صحیح از {min} تا {max} روز بفرستید.\nقیمت هر روز: {unitPrice}',
+  'bot.service.addon_choice': 'یکی از گزینه‌های زیر را انتخاب کنید:',
   'bot.service.addon_option': '{title} — {price}',
   'bot.service.action_quote':
     '{productTitle}\nحجم افزوده: {trafficBytes}\nمدت افزوده: {durationDays}\nمبلغ: {total}',
@@ -1564,6 +1552,9 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
   'bot.refund.digital_stars_completed':
     'بازپرداخت سفارش دیجیتال شما در تلگرام تأیید شد و استارز به حساب تلگرام شما برگشت.',
   'bot.order.digital_delivered': 'تحویل سفارش دیجیتال شما ثبت شد.',
+  'bot.order.digital_preparing':
+    'پرداخت سفارش دیجیتال شما تأیید شد و سفارش در حال آماده‌سازی است. نتیجه را همین‌جا خبر می‌دهیم.',
+  'bot.order.digital_refunded': 'مبلغ سفارش دیجیتال شما بازگردانده شد.',
   'bot.payment.digital_stars_out_of_stock':
     'موجودی برای تعداد انتخاب‌شده کافی نیست. پرداخت انجام نشد.',
   'bot.payment.fx_unavailable':
@@ -1600,6 +1591,12 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
     'این فاکتور دیگر قابل پرداخت نیست (مهلت آن تمام شده یا بسته شده است). برای پرداخت می‌توانید دوباره اقدام کنید.\n\nکد پیگیری پرداخت: {reference}',
   'bot.payment.tonpays_v2_card_invoice':
     '{icon:invoice} فاکتور کارت‌به‌کارت تون‌پیز نسخهٔ ۲\nمبلغ دقیق قابل واریز:\n<b>{amountRial} ریال</b>\n(معادل {amountToman} تومان)\n{icon:payment} کارت مقصد: {cardGrouped}\n{icon:user} به نام: {cardName}\nبانک: {bankName}\n{icon:time} مهلت واریز: ساعت {expiresTime}\n\nدقیقاً همین مبلغ را واریز کنید و تصویر رسید را بفرستید. پرداخت پس از دریافت تأیید معتبر ثبت می‌شود.\n\nکد پیگیری پرداخت: {reference}',
+  'bot.payment.tonpays_v2_verify':
+    'برای این پرداخت، تون‌پیز پیش از نمایش کارت مقصد باید مالکیت کارت شما را تأیید کند.\n\n۱) دکمهٔ زیر را بزنید و در صفحهٔ تون‌پیز احراز هویت کنید.\n۲) به همین گفتگو برگردید و «بررسی وضعیت» را بزنید تا کارت مقصد نمایش داده شود.\n\nتا نمایش کارت هیچ مبلغی واریز نکنید.\nمبلغ قابل پرداخت: {amountRial}\nتلاش باقی‌مانده: {attemptsLeft}\nمهلت پرداخت: {expiresAt}\nکد پیگیری پرداخت: {reference}\n\nما هرگز کد ملی یا تاریخ تولد شما را در این گفتگو نمی‌پرسیم.',
+  'bot.payment.tonpays_v2_verify_button': '🔐 احراز هویت در تون‌پیز',
+  'bot.payment.tonpays_v2_verification_blocked':
+    '{icon:warning} تلاش‌های احراز هویت این فاکتور تمام شده و دیگر قابل پرداخت نیست. مبلغی از شما کسر نشده است.\nاین فاکتور را لغو کنید و دوباره پرداخت را آغاز کنید، یا روش دیگری را انتخاب کنید.\nکد پیگیری پرداخت: {reference}',
+  'bot.payment.tonpays_v2_refund_page_button': '↩️ دریافت مبلغ واریزی',
   'bot.payment.tonpays_v2_waiting_for_evidence':
     '{icon:time} تأیید معتبر پرداخت هنوز دریافت نشده است. سفارش با این فاکتور پرداخت نشده و اعتباری به کیف پول اضافه نشده است. لطفاً دوباره پرداخت نکنید و وضعیت همین فاکتور را بررسی کنید.\n\nکد پیگیری پرداخت: {reference}',
   'bot.payment.tonpays_v2_refund_card_prompt':
@@ -1887,6 +1884,82 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
     '{icon:info} در حال حاضر امکان قطع یا وصل یادآوری‌های انقضا و حجم در این ربات فعال نیست.\nاطلاع‌رسانی‌های مربوط به پرداخت، سرویس و پشتیبانی شما مثل همیشه ارسال می‌شود.',
   'bot.menu.tickets': '🎫 پشتیبانی / تیکت‌ها',
   'bot.menu.lucky_wheel': '🎡 گردونه شانس',
+  'bot.menu.digital_shop': '🛍 خدمات مجازی',
+  'bot.shop.home': '🛍 فروشگاه خدمات مجازی\nیک دسته یا محصول را انتخاب کنید.',
+  'bot.shop.category': '🛍 {title}\nمحصول را انتخاب کنید.',
+  'bot.shop.empty': 'هنوز محصولی در این بخش نیست.',
+  'bot.shop.closed':
+    'فروشگاه خدمات مجازی فعلاً سفارش جدید نمی‌پذیرد. سفارش‌های قبلی شما در دسترس است.',
+  'bot.shop.product': '{title}\n{description}\n\nنوع محصول را انتخاب کنید.',
+  'bot.shop.variant':
+    '{product} · {variant}\n{details}\n\nقیمت هر عدد: {unit} استارز\nتعداد: {quantity}\nمبلغ سفارش: {total} استارز\n{delivery}\n\nشرایط خرید:\n{terms}',
+  'bot.shop.detail_region': 'منطقه: {value}',
+  'bot.shop.detail_value': 'ارزش: {value}',
+  'bot.shop.detail_duration': 'مدت: {days}',
+  'bot.shop.detail_warranty': 'ضمانت: {days}',
+  'bot.shop.instant': 'بلافاصله پس از پرداخت تحویل می‌شود.',
+  'bot.shop.by_hand': 'پس از پرداخت، پشتیبان سفارش را آماده و تحویل می‌دهد.',
+  'bot.shop.out_of_stock': 'این محصول فعلاً موجود نیست.',
+  'bot.shop.changed':
+    'مشخصات، قیمت یا موجودی این محصول تغییر کرده یا پرداخت آن فعلاً ممکن نیست. سفارشی ثبت نشد. دوباره محصول را باز کنید.',
+  'bot.shop.missing': 'این مورد پیدا نشد.',
+  'bot.shop.orders': '📦 سفارش‌های خدمات مجازی شما',
+  'bot.shop.no_orders': 'هنوز سفارش خدمات مجازی ثبت نکرده‌اید.',
+  'bot.shop.order':
+    '{product} · {variant}\nکد سفارش: {code}\nتعداد: {quantity}\nمبلغ: {price}\nوضعیت: {status}\n\n{note}',
+  'bot.shop.state_awaiting': 'در انتظار پرداخت',
+  'bot.shop.state_paid': 'پرداخت‌شده',
+  'bot.shop.state_preparing': 'در حال آماده‌سازی',
+  'bot.shop.state_partial': 'بخشی تحویل شد',
+  'bot.shop.state_delivered': 'تحویل شد',
+  'bot.shop.state_refunding': 'در حال بازپرداخت',
+  'bot.shop.state_refunded': 'بازپرداخت شد',
+  'bot.shop.state_expired': 'مهلت پرداخت تمام شد',
+  'bot.shop.state_cancelled': 'لغو شد',
+  'bot.shop.note_pay': 'صورت‌حساب استارز در همین گفتگو برای شما فرستاده می‌شود. مهلت پرداخت: {at}',
+  'bot.shop.note_web': 'این سفارش در نشانی وب فروشگاه ثبت شده و همان‌جا پرداخت می‌شود.',
+  'bot.shop.note_wait': 'نیازی به کار دیگری نیست. پس از آماده‌شدن در همین گفتگو خبر می‌دهیم.',
+  'bot.shop.note_receive':
+    'برای دیدن محصول، «دریافت محصول» را بزنید. محتوای آن در گفتگو فرستاده نمی‌شود.',
+  'bot.shop.note_period': 'مدت اشتراک تا {until}',
+  'bot.shop.note_period_pending': 'مدت اشتراک پس از تأیید فعال‌سازی شروع می‌شود.',
+  'bot.shop.note_period_ended': 'مدت اشتراک در {until} تمام شد.',
+  'bot.shop.note_warranty': 'ضمانت تا {until}',
+  'bot.shop.note_warranty_open':
+    'برای این سفارش تیکت بازی در پشتیبانی دارید؛ پاسخ در همان تیکت می‌آید.',
+  'bot.shop.warranty_ask':
+    'مشکل {product} چیست؟ با انتخاب هر گزینه یک تیکت پشتیبانی برای همین سفارش باز می‌شود.',
+  'bot.shop.warranty_message': 'درخواست ضمانت برای {product}\nکد سفارش: {code}\nمشکل: {reason}',
+  'bot.shop.warranty_opened':
+    'درخواست ضمانت {product} برای پشتیبانی فرستاده شد. می‌توانید در همان تیکت توضیح یا عکس بفرستید.',
+  'bot.shop.note_refund_asked': 'درخواست بازپرداخت شما ثبت شده و در انتظار بررسی است.',
+  'bot.shop.note_refund_declined': 'درخواست بازپرداخت پذیرفته نشد: {reason}',
+  'bot.shop.cancel_ask': 'سفارش {product} لغو شود؟ مبلغی از شما کم نشده است.',
+  'bot.shop.refund_ask':
+    'دلیل درخواست بازپرداخت {product} را انتخاب کنید. فروشگاه درخواست را بررسی می‌کند و نتیجه را می‌فرستد.',
+  'bot.shop.price_stars': '{stars} استارز',
+  'bot.shop.item_button': '{title} · ⭐ {stars}',
+  'bot.shop.sold_out_button': '{title} · ناموجود',
+  'bot.shop.order_button': '{title} · {status}',
+  'bot.shop.more_button': 'بیشتر ⬅️',
+  'bot.shop.home_button': '🛍 صفحهٔ فروشگاه',
+  'bot.shop.orders_button': '📦 سفارش‌های من',
+  'bot.shop.fewer_button': '➖ کمتر',
+  'bot.shop.add_button': '➕ بیشتر',
+  'bot.shop.buy_button': '✅ پذیرش شرایط و خرید با ⭐ {stars}',
+  'bot.shop.fill_form_button': '📝 تکمیل مشخصات و خرید',
+  'bot.shop.receive_button': '🔑 دریافت محصول',
+  'bot.shop.refresh_button': '🔄 تازه‌سازی وضعیت',
+  'bot.shop.cancel_button': '❌ لغو سفارش',
+  'bot.shop.cancel_confirm_button': 'بله، لغو شود',
+  'bot.shop.refund_button': '↩️ درخواست بازپرداخت',
+  'bot.shop.refund_broken_button': 'محصول کار نکرد',
+  'bot.shop.refund_late_button': 'تحویل طول کشید',
+  'bot.shop.refund_mistake_button': 'اشتباه خریدم',
+  'bot.shop.warranty_button': '🛡 درخواست ضمانت',
+  'bot.shop.warranty_broken_button': 'محصول کار نمی‌کند',
+  'bot.shop.warranty_stopped_button': 'بعد از مدتی قطع شد',
+  'bot.shop.warranty_other_button': 'مشکل دیگری دارم',
   'bot.menu.miniapp_button': '📱 مینی‌اپ',
   'bot.menu.miniapp_open': 'برای باز کردن مینی‌اپ، روی دکمهٔ زیر بزنید.',
   'bot.menu.miniapp_unavailable': 'مینی‌اپ این ربات در دسترس نیست.',

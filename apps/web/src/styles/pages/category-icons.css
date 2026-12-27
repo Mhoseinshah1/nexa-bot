@@ -1,0 +1,317 @@
+.cicon-cell,
+.cicon-search button,
+.cicon-options button,
+.cicon-quick button {
+  color: var(--fg);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font: inherit;
+  cursor: pointer;
+  background: var(--glass);
+  border-radius: var(--radius-ctl);
+  border: 1px solid var(--line);
+  transition: background 0.14s ease-out;
+}
+.cicon-cell {
+  padding: 4px 11px;
+  min-height: 32px;
+  border-radius: var(--radius-pill);
+  min-width: 76px;
+  justify-content: space-between;
+}
+.cicon-cell:hover,
+.cicon-options button:hover,
+.cicon-quick button:hover {
+  background: var(--glass-hi);
+}
+.cicon-cell:focus-visible,
+.cicon-search button:focus-visible,
+.cicon-options button:focus-visible,
+.cicon-quick button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.cicon-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  line-height: 1;
+  font-size: 16px;
+}
+.cicon-mark .bb-icon-mark {
+  font-size: 12px;
+}
+.cicon-missing,
+.cicon-cell svg,
+.cicon-options button > svg {
+  color: var(--fg-2);
+  font-size: var(--fs-xs);
+}
+.cicon-body,
+.cicon-picker,
+.cicon-fields,
+.cicon-option-title,
+.cicon-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 15px;
+  min-width: 0;
+}
+.cicon-preview,
+.cicon-body > .disclosure,
+.cicon-options {
+  border-radius: var(--radius-ctl);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+  background: var(--glass);
+}
+.cicon-body > .disclosure {
+  padding: 12px 14px;
+  line-height: 1.9;
+}
+.cicon-body > .disclosure + .disclosure {
+  margin-block-start: -7px;
+}
+.cicon-body > .disclosure[open] > summary {
+  margin-bottom: 10px;
+}
+.cicon-head,
+.cicon-footer,
+.cicon-search,
+.cicon-quick {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.cicon-head strong {
+  font-size: 15px;
+  line-height: 1.8;
+  flex: 1;
+  overflow-wrap: anywhere;
+  min-width: 100px;
+}
+.cicon-head button {
+  margin-inline-start: auto;
+}
+.cicon-search {
+  background: var(--panel);
+  border-radius: var(--radius-ctl);
+  border: 1px solid var(--line-2);
+  padding-inline: 13px;
+  min-height: 43px;
+  gap: 8px;
+  color: var(--fg-3);
+}
+.cicon-search input {
+  font: inherit;
+  font-size: var(--fs-ui);
+  color: var(--fg);
+  background: transparent;
+  border: 0;
+  outline: 0;
+  min-width: 0;
+  flex: 1;
+  box-shadow: none;
+  padding: 9px 0;
+}
+.cicon-search input::placeholder {
+  color: var(--fg-3);
+}
+.cicon-search:focus-within {
+  border-color: var(--fg-2);
+}
+.cicon-search button {
+  padding: 6px;
+}
+.cicon-options {
+  padding: 5px;
+}
+.cicon-options button {
+  width: 100%;
+  text-align: start;
+  padding: 10px;
+  border: 0;
+  gap: 12px;
+  background: none;
+}
+.cicon-options button + button {
+  margin-top: 3px;
+}
+.cicon-options p {
+  padding: 16px;
+  text-align: center;
+}
+.cicon-symbol {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--glass-2);
+  width: 38px;
+  height: 38px;
+  border-radius: var(--radius-ctl);
+  font-size: 19px;
+  flex: none;
+}
+.cicon-option-title {
+  flex: 1;
+  gap: 3px;
+  overflow-wrap: anywhere;
+}
+.cicon-option-title strong {
+  line-height: 1.85;
+  font-size: var(--fs-ui);
+}
+.cicon-option-title small,
+.cicon-preview small {
+  color: var(--fg-2);
+  font-size: var(--fs-xs);
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.cicon-preview.ci-list {
+  background: color-mix(in srgb, var(--panel) 64%, transparent);
+  padding: 16px;
+  align-items: center;
+  gap: 14px;
+  text-align: center;
+}
+.cicon-preview .ib-head {
+  justify-content: center;
+  width: 100%;
+}
+.cicon-preview.ci-list .ib-head .ib-preview {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 40px;
+  padding-inline: 20px;
+  max-inline-size: 100%;
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  white-space: normal;
+}
+.cicon-preview small {
+  font-size: 11.5px;
+  line-height: 1.85;
+}
+.cicon-body .cicon-fields {
+  gap: 16px;
+}
+.cicon-fields.ci-list .ib-icon {
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+}
+.cicon-fields.ci-list .ib-icon label {
+  font-size: var(--fs-ui);
+  color: var(--fg);
+  font-weight: 550;
+}
+.cicon-fields.ci-list .ib-icon .input {
+  min-height: 40px;
+  font-size: var(--fs-ui);
+  background: var(--panel);
+}
+.cicon-fields.ci-list .ib-icon .input:not(.mono) {
+  font-size: 18px;
+}
+.cicon-fields.ci-list .ib-icon .input::placeholder {
+  font-size: var(--fs-xs);
+  font-family: Vazirmatn, sans-serif;
+}
+.cicon-fields.ci-list .ib-icon .input:last-child {
+  grid-column: 1/-1;
+}
+.cicon-quick {
+  gap: 6px;
+  margin-block-start: -9px;
+}
+.cicon-quick button {
+  font-size: 17px;
+  width: 37px;
+  min-height: 36px;
+  padding: 2px;
+  border-radius: 10px;
+}
+.cicon-quick button[aria-pressed='true'] {
+  border-color: var(--fg-2);
+  background: var(--glass-hi);
+}
+.cicon-footer {
+  width: 100%;
+  justify-content: flex-end;
+}
+.cicon-footer > span {
+  margin-inline-end: auto;
+}
+@media (max-width: 560px) {
+  .cicon-head strong {
+    font-size: 14px;
+  }
+  .cicon-cell {
+    min-height: 36px;
+  }
+  .cicon-body,
+  .cicon-picker {
+    gap: 12px;
+  }
+  .cicon-head button,
+  .cicon-fields .ib-icon button {
+    min-height: 38px;
+  }
+  .cicon-quick {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+  .cicon-quick button {
+    width: 100%;
+    height: 40px;
+  }
+  .cicon-footer > span:not(:empty) {
+    width: 100%;
+  }
+  .cicon-footer > button {
+    flex: 1;
+  }
+  .cicon-option-title small {
+    gap: 5px;
+  }
+  .cicon-options button {
+    gap: 8px;
+    padding: 10px 6px;
+  }
+  .cicon-symbol {
+    width: 30px;
+    height: 33px;
+    font-size: 16px;
+  }
+  .cicon-preview.ci-list {
+    padding: 12px;
+    gap: 10px;
+  }
+}
+.cicon-fields .ib-icon .input::placeholder {
+  direction: rtl;
+  text-align: start;
+}
+.cicon-body .cicon-quick button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+@media (min-width: 821px) and (max-width: 1270px) {
+  .glass-ui .tbl:has(.cicon-cell) td {
+    padding-inline: 6px;
+    white-space: normal;
+  }
+  .glass-ui .tbl:has(.cicon-cell) .row-actions {
+    flex-wrap: wrap;
+  }
+}
+body:has(.drawer .cicon-body) > .dialog-backdrop {
+  z-index: 140;
+}

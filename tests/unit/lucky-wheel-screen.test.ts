@@ -163,9 +163,10 @@ describe('wheel callbacks', () => {
       { test, action: 'MENU', odds: true },
       { test, action: 'MENU', odds: true, page },
       { test, action: 'SPIN', version: 2_147_483_647, token: id },
-      { test, action: 'HISTORY', page },
-      { test, action: 'SPINS', page },
-      { test, action: 'AWARD', awardId: id, page: 1_000_000 },
+      { test, action: 'AWARD', awardId: id },
+      { test, action: 'CHOOSE', awardId: id, page: 1_000_000 },
+      { test, action: 'LEAVE', awardId: id },
+      { test, action: 'FORFEIT', awardId: id },
       { test, action: 'PICK', awardId: id, serviceId: id },
       { test, action: 'SELECT', awardId: id, serviceId: id },
     ]);
@@ -174,8 +175,24 @@ describe('wheel callbacks', () => {
       expect(Buffer.byteLength(data)).toBeLessThanOrEqual(64);
       expect(parseWheelCallback(data)).toEqual(action);
     }
+    const entering: WheelAction = { test: true, action: 'MENU', odds: false, entering: true };
+    expect(parseWheelCallback(wheelCallbackData(entering))).toEqual(entering);
+    // «جوایز من», «تاریخچه» and «بعداً انتخاب می‌کنم» of messages already in a chat.
+    for (const old of ['wl:h:0', 'wl:h:3', 'wl:n:0']) {
+      expect(parseWheelCallback(old)).toEqual({ test: false, action: 'MENU', odds: false });
+    }
     expect(parseWheelCallback('wl:o')).toEqual({ test: false, action: 'MENU', odds: true });
-    for (const wrong of ['wl:o:-1', 'wl:o:1:2', 'wl:m:1', 'wl:n', 'wl:p:x:y', 'wl:z']) {
+    for (const wrong of [
+      'wl:o:-1',
+      'wl:o:1:2',
+      'wl:m:1',
+      'wl:n',
+      'wl:i',
+      'wl:f',
+      'wl:b:x',
+      'wl:p:x:y',
+      'wl:z',
+    ]) {
       expect(parseWheelCallback(wrong)).toBeNull();
     }
   });

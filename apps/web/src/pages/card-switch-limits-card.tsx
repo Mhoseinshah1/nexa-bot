@@ -1,3 +1,4 @@
+import { latinDigits } from '../ui/jalali';
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -159,7 +160,7 @@ export function CardSwitchLimitsCard({
   const allValid = FIELDS.every((field) => parsed(drafts[field.key] ?? '', field) !== null);
 
   return (
-    <Card title={t('web.card_switch_title')} hint={t('web.card_switch_hint')}>
+    <Card className="pm-limits" title={t('web.card_switch_title')}>
       <StateSwitch query={settings} denied={false}>
         <form
           className="stack"
@@ -190,7 +191,7 @@ export function CardSwitchLimitsCard({
                   value={drafts[field.key] ?? ''}
                   disabled={!editable}
                   onChange={(event) => {
-                    const next = event.target.value;
+                    const next = latinDigits(event.target.value);
                     setDrafts((current) => ({ ...current, [field.key]: next }));
                   }}
                 />

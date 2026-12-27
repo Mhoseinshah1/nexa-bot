@@ -7,6 +7,7 @@
  * namespace, and is checked by the same missing-key script.
  */
 
+import { WEB_FA_WORKSPACE } from './web.fa/workspace';
 import { WEB_FA_DIGITAL_CATALOG } from './web.fa/digital-catalog';
 import { WEB_FA_COMMON } from './web.fa/common';
 import { WEB_FA_DIGITAL_PAYMENTS } from './web.fa/digital-payments';
@@ -34,6 +35,10 @@ import { WEB_FA_HOSTING_BACKUP } from './web.fa/hosting-backup';
 import { WEB_FA_DATA_EXPORT } from './web.fa/data-export';
 import { WEB_FA_REDESIGN_KIT } from './web.fa/redesign-kit';
 import { WEB_FA_RESELLER_PANEL } from './web.fa/reseller-panel';
+import { WEB_FA_WELCOME } from './web.fa/welcome-message';
+import { WEB_FA_CUSTOMER_PURCHASES } from './web.fa/customer-purchases';
+import { WEB_FA_PROFIT } from './web.fa/profit';
+import { WEB_FA_DIGITAL_SUBSCRIPTIONS } from './web.fa/digital-subscriptions';
 import { WEB_FA_DIGITAL_INVENTORY } from './web.fa/digital-inventory';
 import { WEB_FA_COSTS } from './web.fa/costs';
 import { WEB_FA_GROWTH } from './web.fa/growth';
@@ -44,6 +49,7 @@ import { WEB_FA_LUCKY_WHEEL } from './web.fa/lucky-wheel';
  * slices. No key appears in two slices (`pnpm check:i18n` reads them all).
  */
 export const WEB_FA = {
+  ...WEB_FA_WORKSPACE,
   ...WEB_FA_COMMON,
   ...WEB_FA_DIGITAL_CATALOG,
   ...WEB_FA_DIGITAL_PAYMENTS,
@@ -72,6 +78,10 @@ export const WEB_FA = {
   ...WEB_FA_REDESIGN_KIT,
   ...WEB_FA_RESELLER_PANEL,
   ...WEB_FA_DIGITAL_INVENTORY,
+  ...WEB_FA_DIGITAL_SUBSCRIPTIONS,
+  ...WEB_FA_PROFIT,
+  ...WEB_FA_CUSTOMER_PURCHASES,
+  ...WEB_FA_WELCOME,
   ...WEB_FA_COSTS,
   ...WEB_FA_GROWTH,
   ...WEB_FA_LUCKY_WHEEL,

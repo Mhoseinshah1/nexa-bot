@@ -1,6 +1,6 @@
 import { createServer, type Server } from 'node:http';
 import { sql } from 'drizzle-orm';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   EMPTY_PRODUCT_DISPLAY,
   isNexaError,
@@ -1084,6 +1084,47 @@ describe('the late-payment policy of an online gateway', () => {
       expect(await walletTotal()).toBe(250_000n);
       expect(await serviceCount()).toBe(0);
     });
+
+    it.each(['DELIVER', 'WALLET'] as const)(
+      'one %s request arriving twice at once lands once, and both copies are told it did',
+      async (choice) => {
+        const { paymentId } = await lateCompletion();
+        const operator = await finance();
+        const k = key();
+        // Both copies look the key up before either has settled anything.
+        const store = ctx.container.idempotency;
+        const find = store.find.bind(store);
+        let waiting = 0;
+        let release: () => void = () => undefined;
+        const both = new Promise<void>((resolve) => (release = resolve));
+        const spy = vi.spyOn(store, 'find').mockImplementation(async (...args) => {
+          const found = await find(...args);
+          if (args[2] === k && waiting < 2) {
+            waiting += 1;
+            if (waiting === 2) release();
+            await both;
+          }
+          return found as never;
+        });
+        const raced = await Promise.all([
+          decide(operator, paymentId, choice, k),
+          decide(operator, paymentId, choice, k),
+        ]).finally(() => spy.mockRestore());
+        const landed = choice === 'DELIVER' ? 'DELIVERED' : 'CREDITED';
+        expect(raced.map((one) => one.outcome).sort()).toEqual(['ALREADY_SETTLED', landed]);
+        expect(raced.find((one) => one.outcome === 'ALREADY_SETTLED')).toMatchObject({
+          paymentId,
+          replayed: true,
+        });
+        expect(await serviceCount()).toBe(choice === 'DELIVER' ? 1 : 0);
+        expect(await walletTotal()).toBe(choice === 'DELIVER' ? 0n : 250_000n);
+        expect(await lateEvent(paymentId)).toHaveLength(1);
+        // Another person's request for the same payment is still a conflict.
+        await expect(decide(operator, paymentId, choice)).rejects.toMatchObject({
+          details: { reason: 'LATE_PAYMENT_ALREADY_SETTLED' },
+        });
+      },
+    );
 
     it('two operators racing on the two choices: exactly one decision lands', async () => {
       const { paymentId } = await lateCompletion();

@@ -923,6 +923,11 @@ export const miniAppSessions = pgTable(
     tokenHash: text('token_hash').notNull(),
     /** The launch's `auth_date`. */
     authDate: timestamptz('auth_date').notNull(),
+    /**
+     * True: opened by Telegram Login at the digital shop's web address. Such a session reaches
+     * the shop alone, and is the only kind that may pay for a digital order outside Stars.
+     */
+    outsideTelegram: boolean('outside_telegram').notNull().default(false),
     createdAt: timestamptz('created_at').notNull(),
     expiresAt: timestamptz('expires_at').notNull(),
   },

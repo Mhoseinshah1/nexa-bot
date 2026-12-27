@@ -23,6 +23,7 @@ const APPROVED = {
   payer_fee_amount: 9250,
   merchant_fee_amount: 375_000,
   rejection: null,
+  verification: null,
   created_at: '2026-12-12T14:30:23.803883+03:30',
   updated_at: '2026-12-12T14:41:07.552310+03:30',
 };

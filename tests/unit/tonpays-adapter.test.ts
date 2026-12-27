@@ -567,15 +567,15 @@ describe('the TonPays inquiry', () => {
         'TP-ABC123XYZ0',
         context,
       );
-    // The figure Nexa sent, or no echo at all: approved.
+    // The figure Nexa sent, and nothing less: approved.
     expect(await ask(250_000)).toMatchObject({ verdict: 'APPROVED', requestAmount: 250_000n });
     expect(await ask('250000')).toMatchObject({ verdict: 'APPROVED' });
-    expect(await ask(undefined)).toMatchObject({ verdict: 'APPROVED', requestAmount: null });
     expect((await ask(250_000)) as { mismatchReason?: unknown }).not.toHaveProperty(
       'mismatchReason',
     );
-    // Any other figure, high or low: held, with its reason.
-    for (const other of [250_001, 249_999, 1, 0, 2_500_000]) {
+    // Owner decision, 25 December 2026: any other figure, one that cannot be read, and none at
+    // all are held alike, with the reason.
+    for (const other of [250_001, 249_999, 1, 0, 2_500_000, undefined, null, '250000.5', 'n/a']) {
       expect(await ask(other), String(other)).toMatchObject({
         kind: 'OBSERVED',
         verdict: 'MISMATCH',
@@ -686,7 +686,12 @@ describe('the TonPays rules', () => {
     const judge = (requestAmount: bigint | null, sentAmount: bigint | null, status = 'completed') =>
       tonpaysInquiryVerdict({ status, paid: true, requestAmount, sentAmount });
     expect(judge(500n, 500n)).toEqual({ verdict: 'APPROVED', mismatchReason: null });
-    expect(judge(null, 500n)).toEqual({ verdict: 'APPROVED', mismatchReason: null });
+    // An echo that is absent, or could not be read, approves nothing.
+    expect(judge(null, 500n)).toEqual({
+      verdict: 'MISMATCH',
+      mismatchReason: 'PROVIDER_AMOUNT_MISMATCH',
+    });
+    expect(judge(null, 500n, 'pending')).toEqual({ verdict: 'OPEN', mismatchReason: null });
     // No attempt context: the status decides, as before.
     expect(judge(1n, null)).toEqual({ verdict: 'APPROVED', mismatchReason: null });
     expect(judge(501n, 500n)).toEqual({

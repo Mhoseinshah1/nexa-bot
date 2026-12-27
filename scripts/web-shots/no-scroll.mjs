@@ -54,6 +54,23 @@ export function tabPasses(tabs) {
   return tabs > 0 ? Array.from({ length: tabs }, (_, index) => index) : [null];
 }
 
+/**
+ * The section buttons the owner approved to scroll (docs/web-redesign/glass-admin-v5.md,
+ * «Approved scrolling»): on this route, the button with exactly this label. Nothing else on the
+ * same route is excused, and an entry whose button is gone fails the run, so the list cannot
+ * outlive what it was approved for.
+ */
+export const APPROVED_SCROLLS = [
+  { route: '/', button: 'نمودارها' },
+  { route: '/', button: 'وضعیت سامانه' },
+  { route: '/discounts', button: 'پیش‌نمایش قیمت' },
+];
+
+/** Unit-tested: the approved entry a click is, or undefined. */
+export function approvedScroll(route, button) {
+  return APPROVED_SCROLLS.find((one) => one.route === route && one.button === button);
+}
+
 /** Pixels a click may move the page by without counting as a jump (sub-pixel layout, focus rings). */
 export const JUMP_TOLERANCE_PX = 4;
 
@@ -73,6 +90,19 @@ export function allRoutes() {
  */
 export function isJump(before, after, tolerance = JUMP_TOLERANCE_PX) {
   if (before.route !== after.route) return false;
+  /*
+   * A click that made the page taller or shorter ABOVE the pressed button (a refusal shown at the
+   * top, a preview that lost a line) makes the browser shift the offset by that height so that
+   * what the reader looks at stays put. The button, or its group, is then where it was on the
+   * screen; when the page really moved, both moved with it.
+   */
+  if (
+    typeof before.anchor === 'number' &&
+    typeof after.anchor === 'number' &&
+    before.contentMax !== after.contentMax &&
+    Math.abs(after.anchor - before.anchor) <= tolerance
+  )
+    return false;
   /*
    * A click that made the page SHORTER (a shorter tab, a removed row, a last page with fewer
    * rows) leaves the browser no choice but to clamp the offset to the new end: an upward move
@@ -103,7 +133,26 @@ const POSITION = `(() => ({
   contentMax: (() => { const m = document.querySelector('#main'); return m ? m.scrollHeight - m.clientHeight : 0; })(),
   window: window.scrollY,
   windowMax: document.documentElement.scrollHeight - window.innerHeight,
+  anchor: (() => {
+    // How far the pressed button, or the group it stands in when the button went or changed
+    // line, is from where it was. Null when neither is left, or it never scrolls (sticky).
+    const fixed = (one) => {
+      for (; one && one.id !== 'main'; one = one.parentElement)
+        if (['sticky', 'fixed'].includes(getComputedStyle(one).position)) return true;
+      return false;
+    };
+    const moves = (window.__pressed ?? [])
+      .filter(([one]) => one.isConnected && one.getClientRects().length > 0 && !fixed(one))
+      .map(([one, top]) => one.getBoundingClientRect().top - top);
+    return moves.length === 0 ? null : moves.reduce((a, b) => (Math.abs(b) < Math.abs(a) ? b : a));
+  })(),
 }))()`;
+
+/** Brings `b` into view and remembers where it and the group it stands in are. */
+const REMEMBER = `if (b) b.scrollIntoView({ block: 'center' });
+  window.__pressed = b
+    ? [b, b.parentElement].map((one) => [one, one.getBoundingClientRect().top])
+    : null;`;
 
 // The items of a menu a button opened (the kit's `Menu`), inside the page content.
 const MENU_ITEMS = `[...document.querySelectorAll('#main .menu button, #main .menu a')].filter((b) =>
@@ -199,6 +248,7 @@ async function main() {
   const server = await startServer();
   const chrome = await launchChrome();
   const jumps = [];
+  const seen = new Set();
   let clicked = 0;
   try {
     const { SHOT_NOW } = await import(join(ROOT, 'tests/web/shots/index.ts'));
@@ -246,9 +296,7 @@ async function main() {
        * A tab that moves the page is a jump like any button.
        */
       const attemptTab = async (tab) => {
-        await page.evaluate(
-          `(() => { ${toTop}; const b = ${TABS}[${tab}]; if (b) b.scrollIntoView({ block: 'center' }); })()`,
-        );
+        await page.evaluate(`(() => { ${toTop}; const b = ${TABS}[${tab}]; ${REMEMBER}; })()`);
         await delay(50);
         const before = await page.evaluate(POSITION);
         const label = await page.evaluate(
@@ -272,7 +320,7 @@ async function main() {
       const attempt = async (tab, index, item) => {
         const tabLabel = await selectTab(tab);
         await page.evaluate(
-          `(() => { ${toTop}; const b = ${CLICKABLES}[${index}]; if (b) b.scrollIntoView({ block: 'center' }); })()`,
+          `(() => { ${toTop}; const b = ${CLICKABLES}[${index}]; ${REMEMBER}; })()`,
         );
         await delay(50);
         const before = await page.evaluate(POSITION);
@@ -291,7 +339,9 @@ async function main() {
         clicked += 1;
         await delay(350);
         const after = await page.evaluate(POSITION);
-        if (isJump(before, after))
+        const approved = approvedScroll(route, label);
+        if (approved !== undefined) seen.add(approved);
+        else if (isJump(before, after))
           jumps.push({ view: view.name, route, button: label, before, after });
         const items = item === undefined ? await page.evaluate(`${MENU_ITEMS}.length`) : 0;
         await escape();
@@ -341,7 +391,10 @@ async function main() {
     console.log(
       `JUMP  ${jump.view}  ${jump.route}  «${jump.button}»  ${JSON.stringify(jump.before)} → ${JSON.stringify(jump.after)}`,
     );
-  process.exit(jumps.length > 0 ? 1 : 0);
+  const gone = APPROVED_SCROLLS.filter((one) => routes.includes(one.route) && !seen.has(one));
+  for (const { route, button } of gone)
+    console.log(`GONE  ${route}  «${button}» is approved to scroll and was not found: remove it.`);
+  process.exit(jumps.length > 0 || gone.length > 0 ? 1 : 0);
 }
 
 if (resolve(process.argv[1] ?? '') === fileURLToPath(import.meta.url)) {

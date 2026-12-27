@@ -1,3 +1,4 @@
+import { latinDigits } from '../ui/jalali';
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -96,13 +97,13 @@ export function LateCreditCard({
     parsed <= LATE_CREDIT_WINDOW_HOURS_MAX;
 
   return (
-    <Card title={t('web.late_credit_title')} hint={t('web.late_credit_hint')}>
+    <Card className="pm-late" title={t('web.late_credit_title')}>
       <StateSwitch query={settings} denied={false}>
         <div className="stack">
           <fieldset className="stack" aria-describedby="late-policy-hint">
             <legend>{t('web.late_credit_switch')}</legend>
             <p id="late-policy-hint" className="muted small">
-              {t('web.late_credit_switch_hint')}
+              {t('web.late_credit_summary')}
             </p>
             {LATE_PAYMENT_POLICIES.map((policy) => (
               <div key={policy} className="stack">
@@ -116,10 +117,18 @@ export function LateCreditCard({
                     if (next !== policyValue) write(switchRow, next);
                   }}
                 />
-                <p className="muted small">{t(LATE_POLICY_HINTS[policy])}</p>
               </div>
             ))}
           </fieldset>
+          <p aria-live="polite" className="muted small pm-result">
+            {
+              {
+                WALLET: t('web.late_credit_wallet_note'),
+                REVIEW: t('web.late_credit_review_note'),
+                DELIVER: t('web.late_credit_deliver_note'),
+              }[policyValue]
+            }
+          </p>
           <form
             className="stack"
             onSubmit={(event) => {
@@ -129,7 +138,7 @@ export function LateCreditCard({
           >
             <Field
               label={t('web.late_credit_window')}
-              hint={t('web.late_credit_window_hint')}
+              hint={t('web.late_credit_window_range')}
               htmlFor="late-credit-window"
               {...(valid ? {} : { error: t('web.late_credit_window_invalid') })}
             >
@@ -138,7 +147,7 @@ export function LateCreditCard({
                 inputMode="numeric"
                 value={hoursText}
                 disabled={!editable}
-                onChange={(event) => setHoursText(event.target.value)}
+                onChange={(event) => setHoursText(latinDigits(event.target.value))}
               />
             </Field>
             {editable && (
@@ -165,10 +174,3 @@ export function LateCreditCard({
     </Card>
   );
 }
-
-/** What each policy does, in Persian, under its choice. */
-const LATE_POLICY_HINTS = {
-  WALLET: 'web.late_policy_wallet_hint',
-  REVIEW: 'web.late_policy_review_hint',
-  DELIVER: 'web.late_policy_deliver_hint',
-} as const satisfies Record<LatePaymentPolicy, string>;

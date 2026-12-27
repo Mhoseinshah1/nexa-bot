@@ -4,12 +4,15 @@ import {
   normaliseOpsConnectCode,
   opsGroupActionRequestSchema,
   opsLogTopicForCode,
+  opsTopicActionRequestSchema,
+  opsTopicReferenceOf,
   OPS_CONNECT_ADMIN_RIGHTS,
   OPS_CONNECT_CODE_TTL_MINUTES,
   OPS_CONNECT_COMMAND,
   OPS_CONNECT_START_PREFIX,
   OPS_GROUP_ERROR_CODES,
   OPS_LOG_TOPIC_CATEGORIES,
+  OPS_LOG_TOPIC_FALLBACK,
   OPS_LOG_TOPIC_NAME_TEMPLATES,
   PLATFORM_ERROR_CODES,
   type ActorContext,
@@ -26,6 +29,8 @@ import {
   type OpsLogGroupProblem,
   type OpsLogGroupView,
   type OpsLogTopicCategory,
+  type OpsTopicActionRequest,
+  type OpsTopicActionResponse,
   type PermissionKey,
   type ScopeContext,
   type SettingKey,
@@ -60,7 +65,7 @@ import type {
   OpsGroupRepository,
   OpsGroupTelegram,
 } from './ports.js';
-import type { OpsTopicProvisioner } from './topic-provisioner.js';
+import type { EnsuredTopic, OpsTopicProvisioner } from './topic-provisioner.js';
 import { claimedBotId } from '../../../platform/tenancy/domain/bot-readiness.js';
 
 /**
@@ -414,6 +419,247 @@ export class OpsGroupService {
         );
         return response;
       },
+    );
+  }
+
+  /**
+   * One topic's own action from the group page: a test message, a link to a topic that is already
+   * in the group, or a new topic.
+   *
+   * The request's key is claimed before Telegram is called, exactly as `sendTest` does and for its
+   * reason. What Telegram said is an ANSWER here and never an exception, so a repeated press reads
+   * the same one.
+   */
+  async topicAction(
+    scope: ScopeContext,
+    actor: ActorContext,
+    rawCategory: string,
+    input: unknown,
+  ): Promise<OpsTopicActionResponse> {
+    const denial = { action: 'ops_group.topic', entityType: 'OpsLogGroup', entityId: null };
+    await this.authorize(scope, actor, OPS_GROUP_MANAGE_PERMISSION, denial);
+    const category = OPS_LOG_TOPIC_CATEGORIES.find((candidate) => candidate === rawCategory);
+    const command = opsTopicActionRequestSchema.parse(input);
+    if (category === undefined) throw this.topicReferenceInvalid();
+    if (actor.type === 'SYSTEM_JOB' || actor.id === null) throw this.topicReferenceInvalid();
+    const adminId = actor.id;
+    const requestHash = hashRequest({ command: 'ops_group.topic', category, ...command });
+    const resultKey = `${command.idempotencyKey}#result`;
+    const answered = async () =>
+      this.findReplay<OpsTopicActionResponse>(
+        scope,
+        actor,
+        { idempotencyKey: resultKey },
+        requestHash,
+      );
+    if ((await this.findReplay(scope, actor, command, requestHash)) !== null) {
+      const answer = await answered();
+      if (answer !== null) return answer;
+      throw this.testInFlight(command.idempotencyKey);
+    }
+
+    const group = await this.requireConnected(scope);
+    const threadId = command.action === 'LINK' ? this.threadOf(command.reference, group) : null;
+    const row = await this.deps.repository.ensureTopicRow(scope, {
+      id: this.deps.ids.uuid(),
+      groupId: group.id,
+      chatId: group.chatId,
+      category,
+      now: this.deps.clock.now(),
+    });
+    const before = { state: row.state, messageThreadId: row.messageThreadId };
+
+    await runAuthorizedMutation(
+      this.mutationDeps(),
+      scope,
+      actor,
+      OPS_GROUP_MANAGE_PERMISSION,
+      denial,
+      async (tx) => {
+        await this.assertScopeActive(scope, tx);
+        const locked = await this.deps.repository.lockGroup(scope, tx);
+        if (locked === null || !sameBinding(locked, group)) throw this.notConnected();
+        if (threadId !== null) await this.assertThreadFree(scope, group, category, threadId, tx);
+        const stored = await this.deps.idempotency.remember(
+          scope,
+          actor.surface,
+          command.idempotencyKey,
+          requestHash,
+          { claimed: true },
+          tx,
+        );
+        if (!stored) throw this.testInFlight(command.idempotencyKey);
+        if (command.action !== 'CREATE') return;
+        const owed = await this.deps.repository.oweNewTopic(
+          scope,
+          {
+            topicId: row.id,
+            expectedState: command.expectedState,
+            expectedThreadId: command.expectedThreadId,
+            now: this.deps.clock.now(),
+          },
+          tx,
+        );
+        if (!owed) {
+          throw errors.conflict(
+            OPS_GROUP_ERROR_CODES.TOPIC_CHANGED,
+            'This topic changed since the page was read. Read it again before deciding.',
+          );
+        }
+        await this.deps.audit.record(
+          scope,
+          actor,
+          {
+            action: 'ops_group.topic_new_requested',
+            entityType: 'OpsLogGroup',
+            entityId: group.id,
+            before: { category, ...before },
+            after: { category },
+            result: 'SUCCESS',
+          },
+          tx,
+        );
+      },
+    );
+
+    const token = await this.deps.bots.tokenFor(scope, group.botInstanceId);
+    const done =
+      token === null
+        ? { outcome: 'FAILED' as const, errorCode: 'telegram.no_bot_configured' }
+        : await this.performTopicAction(scope, actor, group, category, command, threadId, token);
+
+    return runAuthorizedMutation(
+      this.mutationDeps(),
+      scope,
+      actor,
+      OPS_GROUP_MANAGE_PERMISSION,
+      denial,
+      async (tx) => {
+        await this.assertScopeActive(scope, tx);
+        let outcome: { outcome: OpsTopicActionResponse['outcome']; errorCode: string | null } =
+          done;
+        if (done.outcome === 'LINKED' && threadId !== null) {
+          const locked = await this.deps.repository.lockGroup(scope, tx);
+          if (locked === null || !sameBinding(locked, group)) {
+            outcome = { outcome: 'FAILED', errorCode: OPS_GROUP_ERROR_CODES.NOT_CONNECTED };
+          } else {
+            // Asked again under the lock: another administrator may have taken the thread.
+            await this.assertThreadFree(scope, group, category, threadId, tx);
+            await this.deps.repository.linkTopic(
+              scope,
+              { topicId: row.id, threadId, adminId, now: this.deps.clock.now() },
+              tx,
+            );
+            await this.deps.audit.record(
+              scope,
+              actor,
+              {
+                action: 'ops_group.topic_linked',
+                entityType: 'OpsLogGroup',
+                entityId: group.id,
+                before: { category, ...before },
+                after: { category, messageThreadId: threadId },
+                result: 'SUCCESS',
+              },
+              tx,
+            );
+          }
+        }
+        const response: OpsTopicActionResponse = {
+          opsGroup: await this.snapshot(scope, tx),
+          category,
+          ...outcome,
+        };
+        await rememberOnce(
+          this.deps.idempotency,
+          scope,
+          actor.surface,
+          resultKey,
+          requestHash,
+          response,
+          tx,
+        );
+        return response;
+      },
+    );
+  }
+
+  /** The Telegram half of a topic action. Outside every transaction. */
+  private async performTopicAction(
+    scope: ScopeContext,
+    actor: ActorContext,
+    group: OpsGroupRecord,
+    category: OpsLogTopicCategory,
+    command: OpsTopicActionRequest,
+    threadId: number | null,
+    token: string,
+  ): Promise<{ outcome: OpsTopicActionResponse['outcome']; errorCode: string | null }> {
+    if (command.action === 'TEST') {
+      const sent = await this.sendTestInto(
+        scope,
+        actor,
+        group,
+        category,
+        token,
+        this.deps.clock.now(),
+      );
+      return { outcome: sent.outcome, errorCode: sent.errorCode };
+    }
+    if (command.action === 'CREATE') {
+      const made = await this.deps.provisioner.ensure(scope, actor, group, category, token);
+      if (made.kind === 'READY') return { outcome: 'CREATED', errorCode: null };
+      return {
+        outcome: made.kind === 'UNKNOWN' ? 'UNKNOWN' : 'FAILED',
+        errorCode: notReadyCode(made),
+      };
+    }
+    // The only way to ask Telegram whether a thread exists is to post into it.
+    const text = await this.testText(scope, actor, category, this.deps.clock.now());
+    const sent = await this.sendPaced(token, group.chatId, threadId, text);
+    if (sent.outcome === 'OK') return { outcome: 'LINKED', errorCode: null };
+    return {
+      outcome: 'FAILED',
+      errorCode: sent.topicMissing
+        ? OPS_GROUP_ERROR_CODES.TOPIC_NOT_FOUND
+        : OPS_GROUP_ERROR_CODES.TOPIC_CHECK_FAILED,
+    };
+  }
+
+  private threadOf(reference: string, group: OpsGroupRecord): number {
+    const found = opsTopicReferenceOf(reference);
+    if (found === null || (found.chat !== null && found.chat !== group.chatId)) {
+      throw this.topicReferenceInvalid();
+    }
+    return found.threadId;
+  }
+
+  /** Two report topics never share a thread: a reader could not tell their reports apart. */
+  private async assertThreadFree(
+    scope: ScopeContext,
+    group: OpsGroupRecord,
+    category: OpsLogTopicCategory,
+    threadId: number,
+    tx: TransactionScope,
+  ): Promise<void> {
+    const topics = await this.deps.repository.listTopics(scope, group.chatId, tx);
+    const taken = topics.some(
+      (topic) =>
+        topic.category !== category &&
+        topic.state === 'READY' &&
+        topic.messageThreadId === threadId,
+    );
+    if (taken) {
+      throw errors.conflict(
+        OPS_GROUP_ERROR_CODES.TOPIC_IN_USE,
+        'Another report topic already posts into this thread.',
+      );
+    }
+  }
+
+  private topicReferenceInvalid() {
+    return errors.validation(
+      OPS_GROUP_ERROR_CODES.TOPIC_REFERENCE_INVALID,
+      'Name a topic of the connected group by its number or its Telegram link.',
     );
   }
 
@@ -930,9 +1176,11 @@ export class OpsGroupService {
     const topics = await this.deps.repository.listTopics(scope, group.chatId);
     const owed = OPS_LOG_TOPIC_CATEGORIES.filter((category) => {
       const topic = topics.find((candidate) => candidate.category === category);
+      // One Telegram never answered about is not owed: an administrator decides about it.
+      if (topic?.state === 'UNKNOWN') return false;
       return !(topic?.state === 'READY' && topic.messageThreadId !== null);
     });
-    if (owed.length === 0) return 'NONE';
+    if (owed.length === 0 || !(await this.autoTopics(scope))) return 'NONE';
     if (!(await this.deps.scopeActivity.scopeIsActive(scope))) return 'NONE';
     const token = await this.deps.bots.tokenFor(scope, group.botInstanceId);
     if (token === null) {
@@ -942,6 +1190,12 @@ export class OpsGroupService {
     let created = false;
     for (const category of owed) {
       const ensured = await this.deps.provisioner.ensure(scope, actor, group, category, token);
+      // Nothing answered. The rest wait for a check that proves the group can be reached, so
+      // one outage leaves one topic undecided and not all of them.
+      if (ensured.kind === 'UNKNOWN' && ensured.asked) {
+        await this.deps.repository.markHealthyForRecheck(scope, { now: this.deps.clock.now() });
+        return 'FAILED';
+      }
       if (ensured.kind === 'FAILED') {
         this.deps.logger.warn(
           { category, errorCode: ensured.errorCode },
@@ -1051,6 +1305,31 @@ export class OpsGroupService {
         botInstanceId: group.botInstanceId,
       };
     }
+    // A digital report whose own topic waits for a decision, or may not be created without being
+    // asked for, goes to the shop topic nearest to it rather than to nobody.
+    const nearest = OPS_LOG_TOPIC_FALLBACK[category];
+    if (topic?.state === 'UNKNOWN' || !(await this.autoTopics(scope))) {
+      const other = topics.find((candidate) => candidate.category === nearest);
+      if (nearest !== undefined && other?.state === 'READY' && other.messageThreadId !== null) {
+        return {
+          kind: 'ROUTED',
+          chatId: group.chatId,
+          topicId: other.messageThreadId,
+          botInstanceId: group.botInstanceId,
+        };
+      }
+      return topic?.state === 'UNKNOWN'
+        ? {
+            kind: 'UNAVAILABLE',
+            errorCode: 'ops_group.topic_unknown',
+            errorMessage: 'Telegram never answered whether this topic was created.',
+          }
+        : {
+            kind: 'UNAVAILABLE',
+            errorCode: 'ops_group.topic_not_created',
+            errorMessage: 'The topic does not exist and automatic creation is switched off.',
+          };
+    }
     // Creating a topic is new work for the tenant; a stopped one gets none.
     if (!(await this.deps.scopeActivity.scopeIsActive(scope))) {
       return {
@@ -1082,6 +1361,13 @@ export class OpsGroupService {
         chatId: group.chatId,
         topicId: ensured.threadId,
         botInstanceId: group.botInstanceId,
+      };
+    }
+    if (ensured.kind === 'UNKNOWN') {
+      return {
+        kind: 'UNAVAILABLE',
+        errorCode: 'ops_group.topic_unknown',
+        errorMessage: 'Telegram did not answer whether this topic was created.',
       };
     }
     return ensured.kind === 'BUSY'
@@ -1213,7 +1499,7 @@ export class OpsGroupService {
     // lease has lapsed, instead of committing HEALTHY over a PENDING topic that nothing
     // would revisit (Codex review #1 of PR #99).
     let incomplete = false;
-    if (problems.length === 0) {
+    if (problems.length === 0 && (await this.autoTopics(scope))) {
       for (const category of OPS_LOG_TOPIC_CATEGORIES) {
         const ensured = await this.deps.provisioner.ensure(scope, actor, group, category, token);
         if (ensured.kind === 'FAILED') {
@@ -1221,6 +1507,11 @@ export class OpsGroupService {
           break;
         }
         if (ensured.kind === 'BUSY') incomplete = true;
+        // As in `provisionOwed`: stop at the first silence and check again before going on.
+        if (ensured.kind === 'UNKNOWN' && ensured.asked) {
+          incomplete = true;
+          break;
+        }
       }
     }
 
@@ -1365,6 +1656,11 @@ export class OpsGroupService {
     );
   }
 
+  /** Whether missing topics are created without an administrator asking. */
+  private autoTopics(scope: ScopeContext, tx?: unknown): Promise<boolean> {
+    return this.deps.settings.valueOf<boolean>(scope, 'ops.log.auto_topics' as SettingKey, tx);
+  }
+
   private pause(ms: number): Promise<void> {
     return (
       this.deps.sleep ??
@@ -1413,22 +1709,9 @@ export class OpsGroupService {
   ): Promise<OpsGroupTestResponse['results'][number]> {
     let ensured = await this.deps.provisioner.ensure(scope, actor, group, category, token);
     if (ensured.kind !== 'READY') {
-      return {
-        category,
-        outcome: 'FAILED',
-        errorCode: ensured.kind === 'BUSY' ? 'ops_group.topic_pending' : ensured.errorCode,
-      };
+      return { category, outcome: 'FAILED', errorCode: notReadyCode(ensured) };
     }
-    const topicName = await this.deps.templates.render(
-      scope,
-      OPS_LOG_TOPIC_NAME_TEMPLATES[category] as TemplateKey,
-      {},
-    );
-    const text = await this.deps.templates.render(scope, 'ops.group.test' as TemplateKey, {
-      topic: topicName,
-      requestedBy: actor.label ?? actor.type,
-      at: now,
-    });
+    const text = await this.testText(scope, actor, category, now);
     let sent = await this.sendPaced(token, group.chatId, ensured.threadId, text);
     if (sent.outcome !== 'OK' && sent.topicMissing) {
       ensured = await this.deps.provisioner.ensure(
@@ -1440,11 +1723,7 @@ export class OpsGroupService {
         ensured.threadId,
       );
       if (ensured.kind !== 'READY') {
-        return {
-          category,
-          outcome: 'FAILED',
-          errorCode: ensured.kind === 'BUSY' ? 'ops_group.topic_pending' : ensured.errorCode,
-        };
+        return { category, outcome: 'FAILED', errorCode: notReadyCode(ensured) };
       }
       sent = await this.sendPaced(token, group.chatId, ensured.threadId, text);
     }
@@ -1464,6 +1743,24 @@ export class OpsGroupService {
       at: this.deps.clock.now(),
     });
     return { category, outcome: 'SENT', errorCode: null };
+  }
+
+  private async testText(
+    scope: ScopeContext,
+    actor: ActorContext,
+    category: OpsLogTopicCategory,
+    now: Date,
+  ): Promise<string> {
+    const topic = await this.deps.templates.render(
+      scope,
+      OPS_LOG_TOPIC_NAME_TEMPLATES[category] as TemplateKey,
+      {},
+    );
+    return this.deps.templates.render(scope, 'ops.group.test' as TemplateKey, {
+      topic,
+      requestedBy: actor.label ?? actor.type,
+      at: now,
+    });
   }
 
   private async replyInGroup(
@@ -1536,10 +1833,13 @@ export class OpsGroupService {
           state: topic?.state ?? 'PENDING',
           lastDeliveredAt: topic?.lastDeliveredAt?.toISOString() ?? null,
           recreatedCount: topic?.recreatedCount ?? 0,
+          threadId: topic?.state === 'READY' ? topic.messageThreadId : null,
+          mapped: topic?.state === 'READY' && topic.mappedByAdminId !== null,
         };
       }),
       queue,
       laneEnabled,
+      autoTopics: await this.autoTopics(scope, tx),
       pendingCodeExpiresAt: pendingCode?.toISOString() ?? null,
       bots: bots.map((bot) => ({ id: bot.id, username: bot.username })),
       manual: { configured: manualConfigured, inUse: manualConfigured && !connected },
@@ -1632,6 +1932,12 @@ export class OpsGroupService {
       clock: this.deps.clock,
     };
   }
+}
+
+/** Why a topic cannot be posted to right now, as a machine code. */
+function notReadyCode(ensured: Exclude<EnsuredTopic, { kind: 'READY' }>): string {
+  if (ensured.kind === 'BUSY') return 'ops_group.topic_pending';
+  return ensured.kind === 'UNKNOWN' ? 'ops_group.topic_unknown' : ensured.errorCode;
 }
 
 /**

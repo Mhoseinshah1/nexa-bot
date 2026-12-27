@@ -1,7 +1,12 @@
-import { digitalVariantSchema } from '@nexa/contracts';
+import { digitalVariantSchema, type DigitalVariant } from '@nexa/contracts';
 
-/** PR 7 can complete a single inventory step. Manual execution is reserved for PR 10. */
-export function supportsDigitalCheckoutPlan(plan: unknown): boolean {
+type Plan = DigitalVariant['fulfillmentPlan'];
+
+/** The delivery plan of an order line, or null when it is not one this release can carry out. */
+export function digitalCheckoutPlan(plan: unknown): Plan | null {
   const parsed = digitalVariantSchema.shape.fulfillmentPlan.safeParse(plan);
-  return parsed.success && parsed.data.strategy === 'INVENTORY';
+  return parsed.success ? parsed.data : null;
 }
+
+/** Whether a plan hands over a code from stock. Hand-made delivery needs no stock at all. */
+export const planUsesStock = (plan: Plan): boolean => plan.strategy !== 'MANUAL';

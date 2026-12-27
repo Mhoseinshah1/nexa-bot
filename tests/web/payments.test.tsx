@@ -2060,12 +2060,12 @@ describe('the redesigned payments list (PR-2)', () => {
     stubApi(list([payment()]));
     renderPage(<PaymentsPage route={LIST_ROUTE} denied={false} />);
     await screen.findByText('a1b2c3d4e5f60718');
-    const bar = screen.getByRole('group', { name: t('web.export_bar') });
-    expect(within(bar).getByRole('button', { name: t('web.export_csv') })).toBeEnabled();
-    expect(within(bar).queryByRole('button', { name: t('web.kit_selection_clear') })).toBeNull();
+    const clear = { name: t('web.kit_selection_clear') };
+    expect(screen.getByRole('button', { name: t('web.export_csv') })).toBeEnabled();
+    expect(screen.queryByRole('button', clear)).toBeNull();
     fireEvent.click(screen.getByLabelText(t('web.export_select_row')));
-    fireEvent.click(within(bar).getByRole('button', { name: t('web.kit_selection_clear') }));
-    expect(within(bar).queryByRole('button', { name: t('web.kit_selection_clear') })).toBeNull();
+    fireEvent.click(screen.getByRole('button', clear));
+    expect(screen.queryByRole('button', clear)).toBeNull();
   });
 });
 

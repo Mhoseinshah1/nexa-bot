@@ -100,7 +100,7 @@ interface Spec {
    * The pager's "next" button — «تازه‌تر» on an ascending list, «قدیمی‌تر» on a descending
    * one (X2) — and the request parameter its cursor travels in.
    */
-  readonly next: 'web.page_newer' | 'web.page_older';
+  readonly next: 'web.page_previous' | 'web.page_next';
   readonly cursorParam: string;
 }
 
@@ -216,7 +216,7 @@ const SPECS: readonly Spec[] = [
     body: (rows, next) => ({ payments: rowsOf(PAYMENT, rows), nextCursor: next ? 'C2' : null }),
     terms: ['ali', 'alireza'],
     paste: '  5551234567 \n',
-    next: 'web.page_older',
+    next: 'web.page_next',
     cursorParam: 'cursor',
   },
   {
@@ -236,7 +236,7 @@ const SPECS: readonly Spec[] = [
       url.pathname.endsWith('/product-categories') ? { categories: [] } : undefined,
     terms: ['پلن', 'پلن یک'],
     paste: '  پلن یک‌ماهه \n',
-    next: 'web.page_newer',
+    next: 'web.page_previous',
     cursorParam: 'cursor',
   },
   {
@@ -269,7 +269,7 @@ const SPECS: readonly Spec[] = [
     extras: (url) => (url.pathname.endsWith('/reseller-tiers') ? { tiers: [] } : undefined),
     terms: ['رضا', 'رضا رس'],
     paste: '  5551234567 \n',
-    next: 'web.page_older',
+    next: 'web.page_next',
     cursorParam: 'cursor',
   },
   {
@@ -297,7 +297,7 @@ const SPECS: readonly Spec[] = [
     extras: (url) => (url.pathname.endsWith('/ticket-categories') ? { categories: [] } : undefined),
     terms: ['mar', 'mary'],
     paste: '  951001 \n',
-    next: 'web.page_older',
+    next: 'web.page_next',
     cursorParam: 'before',
   },
   {
@@ -312,7 +312,7 @@ const SPECS: readonly Spec[] = [
     body: (rows, next) => ({ entries: rowsOf(AUDIT_ENTRY, rows), nextCursor: next ? 'C2' : null }),
     terms: ['own', 'owner'],
     paste: '  owner \n',
-    next: 'web.page_older',
+    next: 'web.page_next',
     cursorParam: 'cursor',
   },
   {
@@ -336,7 +336,7 @@ const SPECS: readonly Spec[] = [
     // Only a complete id is a referrer filter: both terms are ids.
     terms: [UUID_A, UUID_B],
     paste: `  ${UUID_A} \n`,
-    next: 'web.page_older',
+    next: 'web.page_next',
     cursorParam: 'cursor',
   },
 ];
@@ -467,7 +467,7 @@ describe.each(SPECS)('$name: the search applies itself (FIX-01)', (spec) => {
   it('cursor: a new term starts at the first page', async () => {
     const calls = serve(spec, 1, true);
     await open(spec, () => calls);
-    fireEvent.click(await screen.findByRole('button', { name: t(spec.next) }));
+    fireEvent.click(await screen.findByRole('button', { name: t('web.page_next') }));
     await waitFor(() =>
       expect(listReads(calls, spec).at(-1)!.url).toContain(`${spec.cursorParam}=`),
     );

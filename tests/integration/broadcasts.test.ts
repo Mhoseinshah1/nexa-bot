@@ -587,6 +587,9 @@ describe('broadcast', () => {
     await launchNow(broadcast.id);
     // One is delivered; the other is held back by a rate limit and still waiting.
     transport.script('881001', { outcome: 'RATE_LIMITED', retryAfterMs: 60_000 });
+    // The two workers race: a rate limit answered before the other send starts holds the whole
+    // bot, so that one would rightly not be sent. This case is about the one already sent.
+    transport.answerAfter('881001', '881000');
     await dispatcher.pass(tenantA);
     await ctx.container.broadcasts.cancel(tenantA, owner, broadcast.id);
     clock.advance(61_000);

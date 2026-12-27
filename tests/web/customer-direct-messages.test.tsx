@@ -6,6 +6,7 @@ import { UserDetailPage } from '../../apps/web/src/pages/users';
 import { customer, renderPage, stubApi } from './harness';
 import { openC360Tab } from './c360-helpers';
 import { t } from '../../apps/web/src/i18n/web.fa';
+import { findAction, queryAction } from './ui-helpers';
 
 /*
  * The file read, held open by the test: each pick's `readReplyFile` resolves only when the
@@ -116,7 +117,7 @@ describe('Phase A2 — direct message on Customer 360', () => {
     const api = stubApi(routes());
     renderPage(<UserDetailPage id={ID} {...OFF} denied={false} />);
     await screen.findByRole('tablist');
-    expect(screen.queryByRole('button', { name: 'ارسال پیام' })).toBeNull();
+    expect(queryAction('ارسال پیام')).toBeNull();
     // No «پیام‌ها» tab at all without either permission.
     expect(screen.queryByRole('tab', { name: t('web.c360_tab_messages') })).toBeNull();
     expect(screen.queryByText('پیام‌های مستقیم')).toBeNull();
@@ -166,7 +167,7 @@ describe('Phase A2 — direct message on Customer 360', () => {
     expect(within(card).getByText('guide.png')).toBeTruthy();
     // Telegram tells a bot it accepted a message, nothing more: no state claims more than that.
     expect(within(card).queryByText(/^(تحویل|خوانده|رسید)/u)).toBeNull();
-    expect(screen.queryByRole('button', { name: 'ارسال پیام' })).toBeNull();
+    expect(queryAction('ارسال پیام')).toBeNull();
   });
 
   it('writes, previews and only then sends — once, with an idempotency key', async () => {
@@ -174,7 +175,7 @@ describe('Phase A2 — direct message on Customer 360', () => {
       routes([{ url: `/users/${ID}/direct-messages`, body: { messages: [], nextCursor: null } }]),
     );
     renderPage(<UserDetailPage id={ID} {...OFF} mayMessage mayViewMessages denied={false} />);
-    const [open] = await screen.findAllByRole('button', { name: 'ارسال پیام' });
+    const open = await findAction('ارسال پیام');
     fireEvent.click(open as HTMLElement);
     const dialog = await screen.findByRole('dialog');
     const preview = within(dialog).getByRole('button', { name: 'پیش‌نمایش' });
@@ -199,9 +200,7 @@ describe('Phase A2 — direct message on Customer 360', () => {
       ]),
     );
     renderPage(<UserDetailPage id={ID} {...OFF} mayMessage denied={false} />);
-    fireEvent.click(
-      (await screen.findAllByRole('button', { name: 'ارسال پیام' }))[0] as HTMLElement,
-    );
+    fireEvent.click(await findAction('ارسال پیام'));
     const dialog = await screen.findByRole('dialog');
     fireEvent.change(within(dialog).getByLabelText('متن پیام'), {
       target: { value: 'سرویس شما تمدید شد.' },
@@ -235,9 +234,7 @@ describe('Phase A2 — direct message on Customer 360', () => {
       ]),
     );
     renderPage(<UserDetailPage id={ID} {...OFF} mayMessage denied={false} />);
-    fireEvent.click(
-      (await screen.findAllByRole('button', { name: 'ارسال پیام' }))[0] as HTMLElement,
-    );
+    fireEvent.click(await findAction('ارسال پیام'));
     const dialog = await screen.findByRole('dialog');
     fireEvent.change(within(dialog).getByLabelText('متن پیام'), { target: { value: 'سلام' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'پیش‌نمایش' }));
@@ -252,9 +249,7 @@ describe('Phase A2 — direct message on Customer 360', () => {
   it('cannot write to a blocked customer from the page', async () => {
     stubApi(routes([], customer({ status: 'BLOCKED', blockedAt: '2026-10-01T00:00:00.000Z' })));
     renderPage(<UserDetailPage id={ID} {...OFF} mayMessage denied={false} />);
-    fireEvent.click(
-      (await screen.findAllByRole('button', { name: 'ارسال پیام' }))[0] as HTMLElement,
-    );
+    fireEvent.click(await findAction('ارسال پیام'));
     const dialog = await screen.findByRole('dialog');
     expect(
       within(dialog).getByText('این مشتری مسدود است؛ تا رفع مسدودیت نمی‌توان به او پیام داد.'),
@@ -266,9 +261,7 @@ describe('Phase A2 — direct message on Customer 360', () => {
   });
 
   async function openComposer() {
-    fireEvent.click(
-      (await screen.findAllByRole('button', { name: 'ارسال پیام' }))[0] as HTMLElement,
-    );
+    fireEvent.click(await findAction('ارسال پیام'));
     return screen.findByRole('dialog');
   }
   const pick = (dialog: HTMLElement, name: string) =>

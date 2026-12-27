@@ -27,6 +27,7 @@ This file was moved verbatim out of `CLAUDE.md` on 2026-10-24. It holds project 
 - [Recovery](#recovery)
 - [Real-panel acceptance](#real-panel-acceptance)
 - [Operational events](#operational-events)
+- [Post-v1.11.0 production acceptance](#post-v1110-production-acceptance-owner-brief-fixes-ai)
 
 ## Phases and status
 
@@ -1107,3 +1108,39 @@ A bell with an unread counter in the mini app's header, and «اعلان‌ها�
 برای هر بسته، پیش‌نویس و شواهد مستقل، CI همان کامیت، پذیرش دستی فارسی
 و آزمون یکپارچهٔ ایزوله لازم‌اند. نصب یا تغییر مالکیت سرویس تولید و دسترسی
 به اسرار پنل خارج از این برنامهٔ آزمایشی است.
+
+## Post-v1.11.0 production acceptance (owner brief, fixes A–I)
+
+- **Lucky wheel (A).** A testing administrator sees the customer's own screens, over their own real
+  services, read only; the simulation's records stay in the test tables, and a separate message
+  says that it is a simulation. A reward for a service offers two actions: choose the subscription,
+  or return to the wheel. Returning warns first and then forfeits: status `FORFEITED`, under the
+  award's row lock, audited, idempotent, its quota and budget released. A reward that was claimed,
+  is being delivered or waits for an operator cannot be forfeited. While a reward is unclaimed the
+  wheel opens on it and takes no spin, so leaving the chat loses nothing. There is no prize history
+  in the bot; the records and the operators' attention queue are unchanged. The wheel stays off.
+- **Order costs (B).** A new cost is entered for a product that can be sold today, named with its
+  panel. Costs already recorded for other products are untouched.
+- **Add-ons and the catalogue (C–F).** `docs/custom-addons.md`.
+- **Attaching a service the import holds (G).** The name guard (0356) is unchanged. An attachment
+  passes it only when this tenant's own unresolved legacy invoice names the chosen customer; the
+  invoice, its review candidate and its import map row are settled in the same transaction, and the
+  panel is only read. Any other holder is refused, and another tenant's is reported as «held» and
+  nothing more.
+- **TonPays V2 custom checkout (H).** `docs/tonpays-v2.md`, revision of 1 Dey 1405.
+- **Digital payment methods (I).** One effective state per method: enabled means a customer can pay
+  with it. Superseded by the section below: every provider now has a digital checkout.
+
+## Digital commerce (owner brief, after fixes A–I)
+
+`docs/digital-commerce.md` is the reference. In short: the digital shop has its own payment
+accounts, keys, settings, callbacks and worker loop on the shared payment engine; every provider of
+the VPN shop is built for it; the checkout alone applies the platform rule (Stars inside Telegram,
+everything else on the shop's web address); delivery is automatic, manual or both; refunds follow
+the money. Every method starts disabled, `virtual_services` stays off, and no VPN payment setting,
+key or state is changed by the migrations (0448–0454). 0454 switches off a digital method other than
+Stars that v1.11.0 had stored as enabled although nothing could pay with it.
+
+Also here: a panel can be deleted, brought back and have its credentials erased (0453); reseller and
+referral reports carry names; the reseller list tells a direct reseller from one with their own bot;
+the delivery log and the digital orders carry the server's counts.

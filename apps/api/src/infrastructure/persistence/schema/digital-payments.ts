@@ -5,6 +5,7 @@ import {
   DIGITAL_PAYMENT_METHODS,
   DIGITAL_REFUND_ATTEMPT_STATES,
   PAYMENT_GATEWAY_ROLLOUT_AUDIENCES,
+  type DigitalGatewayConfig,
   type PaymentGatewayRolloutAudience,
 } from '@nexa/contracts';
 import { sql } from 'drizzle-orm';
@@ -15,6 +16,7 @@ import {
   foreignKey,
   index,
   integer,
+  jsonb,
   pgPolicy,
   pgTable,
   primaryKey,
@@ -64,6 +66,11 @@ export const paymentGatewayDomainSettings = pgTable(
     activateAfterPayments: integer('activate_after_payments').notNull().default(0),
     deactivateAfterPayments: integer('deactivate_after_payments').notNull().default(0),
     activateAfterAccountDays: integer('activate_after_account_days').notNull().default(0),
+    /** What this provider needs besides its secrets (`digitalGatewayConfigSchema`). */
+    providerConfig: jsonb('provider_config')
+      .$type<DigitalGatewayConfig>()
+      .notNull()
+      .default(sql`'{}'::jsonb`),
     createdAt: timestamptz('created_at').notNull().defaultNow(),
     updatedAt: timestamptz('updated_at').notNull().defaultNow(),
   },
@@ -96,6 +103,10 @@ export const paymentGatewayDomainSettings = pgTable(
     check(
       'payment_gateway_domain_settings_fee_check',
       sql`customer_fee_bps BETWEEN ${sql.raw(String(CUSTOMER_FEE_BASIS_POINTS_MIN))} AND ${sql.raw(String(CUSTOMER_FEE_BASIS_POINTS_MAX))}`,
+    ),
+    check(
+      'payment_gateway_domain_settings_config_check',
+      sql`jsonb_typeof(provider_config) = 'object'`,
     ),
     check('payment_gateway_domain_settings_sort_check', sql`sort_order BETWEEN 0 AND 100000`),
     check('payment_gateway_domain_settings_lifetime_check', sql`pending_lifetime_minutes > 0`),

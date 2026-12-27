@@ -4,12 +4,14 @@ import { describe, expect, it } from 'vitest';
 import {
   businessDomainSchema,
   businessDomainScopeSchema,
-  CHANNEL_PAYMENT_POLICY,
+  DIGITAL_ADAPTER_CAPABILITIES,
+  DIGITAL_PAYMENT_POLICY_VERSION,
   commercialOrderDomainMatchesPurpose,
   commercialOrderPurposeSchema,
   commercialPaymentPurposeSchema,
   customerWorkspacePaymentSchema,
   DIGITAL_PAYMENT_METHODS,
+  digitalMethodPermittedOn,
   digitalVariantStateSchema,
   operationTypeForOrderPurpose,
   orderPurposeCreatesNewService,
@@ -17,6 +19,7 @@ import {
   orderPurposeTargetsExistingService,
   PAYMENT_GATEWAY_PROVIDERS,
   PAYMENT_PURPOSES,
+  SALES_CHANNELS,
   VIRTUAL_SERVICES_FLAG,
 } from '@nexa/contracts';
 import { orders } from '../../apps/api/src/infrastructure/persistence/schema/orders.js';
@@ -108,11 +111,17 @@ describe('Virtual Services contracts', () => {
     const digitalPayment = { ...legacyPayment, businessDomain: 'DIGITAL' };
     expect(customerWorkspacePaymentSchema.parse(digitalPayment).businessDomain).toBe('DIGITAL');
 
-    expect(CHANNEL_PAYMENT_POLICY.DIGITAL_PURCHASE).toEqual({
-      TELEGRAM_BOT: ['TELEGRAM_STARS'],
-      TELEGRAM_MINIAPP: ['TELEGRAM_STARS'],
-      EXTERNAL_WEB: [],
-    });
+    // Every method has a checkout; where it may be offered is the platform's rule, apart from it.
+    for (const method of DIGITAL_PAYMENT_METHODS) {
+      const stars = method === 'TELEGRAM_STARS';
+      expect(DIGITAL_ADAPTER_CAPABILITIES[method].checkout === 'STARS').toBe(stars);
+      expect(
+        SALES_CHANNELS.filter((channel) => digitalMethodPermittedOn(method, channel)),
+        method,
+      ).toEqual(stars ? ['TELEGRAM_BOT', 'TELEGRAM_MINIAPP'] : ['EXTERNAL_WEB']);
+    }
+    // Invoices already in the database carry it.
+    expect(DIGITAL_PAYMENT_POLICY_VERSION).toBe(1);
     expect(VIRTUAL_SERVICES_FLAG).toEqual({ key: 'virtual_services', defaultEnabled: false });
   });
 });

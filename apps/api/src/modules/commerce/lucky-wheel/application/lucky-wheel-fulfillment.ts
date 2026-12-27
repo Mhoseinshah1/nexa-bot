@@ -140,6 +140,7 @@ function serviceOption(service: ServiceRecord): WheelServiceOption {
     title: service.providerUsername,
     expiresAt: service.expiresAt,
     trafficLeftBytes: service.trafficLimitBytes === 0n ? null : left < 0n ? 0n : left,
+    listed: service,
   };
 }
 

@@ -35,12 +35,34 @@ const view = (overrides: Record<string, unknown> = {}) => ({
   checkedAt: '2026-09-01T10:01:00.000Z',
   lastDeliveredAt: '2026-09-01T10:02:00.000Z',
   topics: [
-    { category: 'SYSTEM', state: 'READY', lastDeliveredAt: null, recreatedCount: 0 },
-    { category: 'PAYMENTS', state: 'READY', lastDeliveredAt: null, recreatedCount: 0 },
-    { category: 'BACKUPS', state: 'MISSING', lastDeliveredAt: null, recreatedCount: 1 },
+    {
+      category: 'SYSTEM',
+      state: 'READY',
+      lastDeliveredAt: null,
+      recreatedCount: 0,
+      threadId: null,
+      mapped: false,
+    },
+    {
+      category: 'PAYMENTS',
+      state: 'READY',
+      lastDeliveredAt: null,
+      recreatedCount: 0,
+      threadId: null,
+      mapped: false,
+    },
+    {
+      category: 'BACKUPS',
+      state: 'MISSING',
+      lastDeliveredAt: null,
+      recreatedCount: 1,
+      threadId: null,
+      mapped: false,
+    },
   ],
   queue: { pending: 0, preserved: 0 },
   laneEnabled: true,
+  autoTopics: true,
   pendingCodeExpiresAt: null,
   bots: [{ id: BOT_ID, username: 'acme_store_bot' }],
   manual: { configured: false, inUse: false },
@@ -131,6 +153,45 @@ describe('the operations log group page', () => {
     expect(sent?.body).toMatchObject({ botInstanceId: BOT_ID });
     // The normal flow has no field for a chat id; the manual one is closed under «پیشرفته».
     expect(container.querySelector('details')?.hasAttribute('open')).toBe(false);
+  });
+
+  it('asks for a decision on a topic Telegram never answered about, and sends exactly that decision', async () => {
+    const undecided = {
+      category: 'DIGITAL_ORDERS',
+      state: 'UNKNOWN',
+      lastDeliveredAt: null,
+      recreatedCount: 0,
+      threadId: null,
+      mapped: false,
+    } as const;
+    const after = view({ topics: [{ ...undecided, state: 'READY', threadId: 42, mapped: true }] });
+    const api = stubApi([
+      statusRoute(view({ topics: [undecided] })),
+      {
+        url: '/ops-group/topics/DIGITAL_ORDERS',
+        body: { opsGroup: after, category: 'DIGITAL_ORDERS', outcome: 'LINKED', errorCode: null },
+      },
+    ]);
+    renderPage(page({ mayManage: true }));
+    fireEvent.click(await screen.findByRole('button', { name: /^تعیین تکلیف/ }));
+    const save = await screen.findByRole('button', { name: 'اتصال به این تاپیک' });
+    expect(save).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('لینک یا شمارهٔ تاپیک'), { target: { value: ' 42 ' } });
+    fireEvent.click(save);
+    await waitFor(() => {
+      const sent = api.calls.find((call) => call.url.endsWith('/ops-group/topics/DIGITAL_ORDERS'));
+      expect(sent?.body).toMatchObject({ action: 'LINK', reference: '42' });
+    });
+    // A new topic is never the default, and says what was on screen when it was asked for.
+    fireEvent.click(await screen.findByRole('button', { name: /^تعیین تکلیف/ }));
+    fireEvent.click(screen.getByLabelText('یک تاپیک تازه'));
+    fireEvent.click(screen.getByRole('button', { name: 'ساخت تاپیک تازه' }));
+    await waitFor(() =>
+      expect(
+        api.calls.filter((call) => call.url.endsWith('/ops-group/topics/DIGITAL_ORDERS')).at(-1)
+          ?.body,
+      ).toMatchObject({ action: 'CREATE', expectedState: 'UNKNOWN', expectedThreadId: null }),
+    );
   });
 
   it('offers the retry of preserved reports, and sends it', async () => {

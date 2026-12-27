@@ -46,7 +46,7 @@ import type { CustomerButton } from '../../../modules/commerce/messaging/applica
 import { operationHasEnded } from '../../../modules/commerce/provisioning/application/provisioning.service.js';
 import type { CardMessageRef } from '../../../modules/commerce/provisioning/application/operation-card.js';
 import type { CommercialActionService } from '../../../modules/commerce/commercial/application/commercial-action.service.js';
-import { customAddonButtons } from './custom-addon-flow.js';
+import { beginCustomAddon, customAddonButtons } from './custom-addon-flow.js';
 import { preinvoice } from './purchase-flow.js';
 import { awaitingPaymentReply } from './checkout-flow.js';
 import type { BotRuntime } from '../bot-runtime.js';
@@ -91,12 +91,19 @@ export async function addonChoice(
   customer: CustomerRecord,
   serviceId: string,
   kind: 'ADD_TRAFFIC' | 'ADD_TIME',
+  input: { readonly idempotencyKey: string; readonly botInstanceId: BotInstanceId },
 ): Promise<PendingReply> {
   let offer;
   try {
     offer = await rt.deps.commercial.offer(scope, actor, customer.id, serviceId, kind);
   } catch (error) {
     return refusal(error);
+  }
+
+  const named = await customAddonButtons(rt, scope, actor, customer, serviceId, kind, offer.custom);
+  // Nothing to choose between: a shop that sells this only by the amount asks for the amount.
+  if (offer.addons.length === 0 && offer.custom != null && named.length === 1) {
+    return beginCustomAddon(rt, scope, actor, customer, serviceId, kind, input);
   }
 
   const prefix =
@@ -129,7 +136,7 @@ export async function addonChoice(
           data: `${prefix}${encodeIdPair(serviceId, addon.id)}`,
           ...personalDiscountOf(addon),
         })),
-      ...(await customAddonButtons(rt, scope, actor, customer, serviceId, kind, offer.custom)),
+      ...named,
       backToServiceButton(serviceId),
     ],
     orderId: null,

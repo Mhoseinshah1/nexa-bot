@@ -25,6 +25,7 @@ const STATUSES: Readonly<Record<LuckyWheelAwardStatus, WebKey>> = {
   DELIVERING: 'web.lucky_wheel_status_delivering',
   DELIVERED: 'web.lucky_wheel_status_delivered',
   NEEDS_ATTENTION: 'web.lucky_wheel_status_attention',
+  FORFEITED: 'web.lucky_wheel_status_forfeited',
 };
 const EFFECTS: Readonly<Record<LuckyWheelTestResult['reservation'], WebKey>> = {
   NONE: 'web.lucky_wheel_try_effect_none',

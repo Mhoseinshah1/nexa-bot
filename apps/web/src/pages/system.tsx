@@ -40,7 +40,6 @@ import {
   Banner,
   Card,
   DataTable,
-  Disclosure,
   Drawer,
   Duration,
   Field,
@@ -131,9 +130,6 @@ export function SystemPage({
             }
           : {})}
       />
-      <Disclosure size="sm" summary={t('web.system_about_fold')}>
-        <p className="muted small">{t('web.system_intro')}</p>
-      </Disclosure>
 
       <Tabs
         panelId="system-panel"

@@ -12,6 +12,7 @@ import { RecoveryPage } from '../../apps/web/src/pages/recovery';
 import { t } from '../../apps/web/src/i18n/web.fa';
 import { NAV, navPermitted, resolve } from '../../apps/web/src/app';
 import { NEXA_ARCHIVE_BYTES, renderPage, stubApi } from './harness';
+import { findAction, getAction, openRecoveryView } from './ui-helpers';
 
 /**
  * The backup and recovery page.
@@ -216,20 +217,27 @@ describe('the recovery page', () => {
     }
   });
 
-  it('renders the four sections and the real history', async () => {
+  it('renders its views and the real history', async () => {
     stubApi(routes());
     renderPage(<RecoveryPage route={route} permissions={ALL} />);
 
-    expect(await screen.findByText('وضعیت بکاپ')).toBeInTheDocument();
-    // Twice: the card's heading and the table's caption, which is the
-    // accessible name screen readers announce for the grid itself.
-    expect(screen.getAllByText('تاریخچه بکاپ‌ها')).not.toHaveLength(0);
+    // V5: a view each, the backups first; «پیشرفته» only with the permission for what it holds.
+    const views = await screen.findByRole('navigation', { name: t('web.recovery_sections') });
+    expect(
+      within(views)
+        .getAllByRole('button')
+        .map((one) => one.textContent),
+    ).toEqual([
+      t('web.recovery_tab_backups'),
+      t('web.recovery_schedule_tab'),
+      t('web.recovery_password_tab'),
+      t('web.recovery_restore_tab'),
+    ]);
+    expect(await screen.findByText('تاریخچه بکاپ‌ها')).toBeInTheDocument();
     expect(screen.getByText('آخرین بکاپ موفق')).toBeInTheDocument();
-    expect(screen.getByText('عملیات بازیابی')).toBeInTheDocument();
     // The row came from the stubbed server through the real zod schema.
     // W5: the state reads in Persian; the raw value stays in the tooltip.
-    const state = (await screen.findAllByTitle('SUCCEEDED'))[0]!;
-    expect(state.textContent).toBe('موفق');
+    expect((await screen.findAllByText('موفق'))[0]).toBeInTheDocument();
     expect(screen.queryByText('SUCCEEDED')).toBeNull();
   });
 
@@ -240,7 +248,7 @@ describe('the recovery page', () => {
     // the heading is outside the query's state switch and renders before the
     // fetch resolves, so asserting on an empty section proved nothing. Ungating
     // the button survived this test until the wait moved here.
-    await screen.findByText('روشن');
+    await screen.findAllByText('روشن');
     // Not "disabled": absent. A control the server would refuse is a fake
     // control, which is the defect this page's docblock names.
     expect(screen.queryByRole('button', { name: 'تهیه بکاپ جدید' })).toBeNull();
@@ -293,9 +301,8 @@ describe('the recovery page', () => {
   it('says the local archive is gone rather than offering a link that fails', async () => {
     stubApi(routes({ runs: [run({ archiveAvailable: false })] }));
     renderPage(<RecoveryPage route={route} permissions={ALL} />);
-    // The exact sentence the owner specified — in the history row and again
-    // beside the newest verified backup, which is where an operator looks.
-    expect(await screen.findAllByText('فایل محلی دیگر موجود نیست')).toHaveLength(2);
+    // The exact sentence the owner specified, in the run's own details.
+    expect(await screen.findByText('فایل محلی دیگر موجود نیست')).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'دریافت آرشیو رمزشده' })).toBeNull();
   });
 
@@ -369,7 +376,9 @@ describe('the recovery page', () => {
   it('says a cleanup did not complete, because plaintext may still be on disk', async () => {
     stubApi(routes({ runs: [run({ cleanupOk: false, cleanupLeftovers: 2 })] }));
     renderPage(<RecoveryPage route={route} permissions={ALL} />);
-    expect(await screen.findByText('پاک‌سازی ناقص')).toBeInTheDocument();
+    // On the row itself, before anything is opened, and in full in the run's details.
+    expect(await screen.findAllByText('پاک‌سازی ناقص')).toHaveLength(2);
+    expect(screen.getByText(t('web.recovery_cleanup_hint'))).toBeInTheDocument();
   });
 
   describe('archives the server refuses (the Recovery Kit is removed, SFR A1)', () => {
@@ -400,6 +409,7 @@ describe('the recovery page', () => {
         },
       ]);
       renderPage(<RecoveryPage route={route} permissions={ALL} />);
+      await openRecoveryView();
       fireEvent.change(await screen.findByLabelText('انتخاب فایل'), {
         target: { files: [new File([NEXA_ARCHIVE_BYTES], 'old.nxb')] },
       });
@@ -407,9 +417,7 @@ describe('the recovery page', () => {
       const send = screen.getByRole('button', { name: 'بارگذاری' });
       await waitFor(() => expect(send).toBeEnabled());
       fireEvent.click(send);
-      fireEvent.click(
-        await screen.findByRole('button', { name: 'راستی‌آزمایی و آزمون بازگردانی' }),
-      );
+      fireEvent.click(await findAction('راستی‌آزمایی و آزمون بازگردانی'));
       expect(await screen.findByText(t('web.recovery_failure_foreign'))).toBeInTheDocument();
       // Refused for good, and said so: no kit to import, the self-contained way named.
       expect(t('web.recovery_failure_foreign')).toContain('کیت بازیابی حذف شده است');
@@ -427,7 +435,7 @@ describe('the recovery page', () => {
       const picker = await screen.findByLabelText('انتخاب فایل');
       const sevenZip = new Uint8Array([0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c, 0, 4, 1, 2, 3, 4]);
       fireEvent.change(picker, { target: { files: [new File([sevenZip], 'b.7z')] } });
-      const send = screen.getByRole('button', { name: 'بارگذاری' });
+      const send = getAction('بارگذاری');
       await waitFor(() => expect(send).toBeEnabled());
       fireEvent.click(send);
       // Another (non-7-Zip) file is chosen while the upload is in flight.
@@ -453,6 +461,7 @@ describe('the recovery page', () => {
         },
       ]);
       renderPage(<RecoveryPage route={route} permissions={ALL} />);
+      await openRecoveryView();
       fireEvent.change(await screen.findByLabelText('انتخاب فایل'), {
         target: { files: [new File([NEXA_ARCHIVE_BYTES], 'old.nxb')] },
       });
@@ -460,9 +469,7 @@ describe('the recovery page', () => {
       const send = screen.getByRole('button', { name: 'بارگذاری' });
       await waitFor(() => expect(send).toBeEnabled());
       fireEvent.click(send);
-      fireEvent.click(
-        await screen.findByRole('button', { name: 'راستی‌آزمایی و آزمون بازگردانی' }),
-      );
+      fireEvent.click(await findAction('راستی‌آزمایی و آزمون بازگردانی'));
       // AEAD already proved the ciphertext intact, so the words must not blame the transfer
       // or suggest re-uploading the same file; they send the operator to another backup.
       const banner = await screen.findByText(/رمزگشایی آن سالم بود/);
@@ -497,6 +504,7 @@ describe('the recovery page', () => {
       },
     ]);
     renderPage(<RecoveryPage route={route} permissions={ALL} />);
+    await openRecoveryView();
     fireEvent.change(await screen.findByLabelText('انتخاب فایل'), {
       target: { files: [new File([NEXA_ARCHIVE_BYTES], 'old.nxb')] },
     });
@@ -607,6 +615,7 @@ describe('the recovery page', () => {
       ]);
       renderPage(<RecoveryPage route={route} permissions={permissions} />);
 
+      await openRecoveryView();
       const input = await screen.findByLabelText('انتخاب فایل');
       fireEvent.change(input, {
         target: {
@@ -647,7 +656,7 @@ describe('the recovery page', () => {
 
     it('keeps the confirm button disabled until the exact phrase is typed', async () => {
       await reachConfirmation(ALL);
-      const button = await screen.findByRole('button', { name: 'تأیید و شروع بازیابی' });
+      const button = await findAction('تأیید و شروع بازیابی');
       expect(button).toBeDisabled();
 
       // Lower case is not the phrase. The comparison is the contract's, so this
@@ -664,7 +673,7 @@ describe('the recovery page', () => {
     it('sends the artifact checksum with the confirmation, so it is bound', async () => {
       const api = await reachConfirmation(ALL);
       fireEvent.change(phraseField(), { target: { value: RECOVERY_CONFIRMATION_PHRASE } });
-      fireEvent.click(screen.getByRole('button', { name: 'تأیید و شروع بازیابی' }));
+      fireEvent.click(getAction('تأیید و شروع بازیابی'));
 
       await waitFor(() => {
         expect(api.calls.some((call) => call.url.includes('/confirm'))).toBe(true);
@@ -858,9 +867,8 @@ describe('Round 5B: the backup run detail', () => {
     renderPage(<RecoveryPage route={route} permissions={ALL} />);
 
     // The labels are the catalogue's, the figures the run's own (rounded to the second).
-    // Twice: on the last-success card and on that run's row of the history.
-    expect(await screen.findAllByText(/تهیهٔ دامپ/)).toHaveLength(2);
-    expect(screen.getAllByText(/فشرده‌سازی و رمزنگاری/)).toHaveLength(2);
+    expect(await screen.findAllByText(/تهیهٔ دامپ/)).toHaveLength(1);
+    expect(screen.getAllByText(/فشرده‌سازی و رمزنگاری/)).toHaveLength(1);
     expect(screen.getAllByText(/راستی‌آزمایی:/).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/ارسال:/).length).toBeGreaterThan(0);
   });

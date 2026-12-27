@@ -8,7 +8,10 @@ import {
   type LuckyWheelPrize,
 } from '@nexa/contracts';
 import { WheelReveals } from '../../apps/api/src/surfaces/telegram/runtime/lucky-wheel-screen';
-import { wheelCallbackData } from '../../apps/api/src/surfaces/telegram/runtime/lucky-wheel-callback';
+import {
+  parseWheelCallback,
+  wheelCallbackData,
+} from '../../apps/api/src/surfaces/telegram/runtime/lucky-wheel-callback';
 import type { WheelServiceOption } from '../../apps/api/src/modules/commerce/lucky-wheel/application/ports';
 import { WheelChat } from '../support/wheel-chat';
 import {
@@ -165,7 +168,7 @@ describe('the lucky wheel in Telegram', () => {
     expect(phone.only.text).not.toMatch(/DELIVERED|undefined|\{|\}/u);
 
     // Every later screen is that same message.
-    for (const key of ['wheel.history', 'wheel.spins', 'wheel.back', 'wheel.odds'] as const) {
+    for (const key of ['wheel.back', 'wheel.odds'] as const) {
       await phone.tap(key);
       expect(phone.only.id).toBe(id);
     }
@@ -271,6 +274,8 @@ describe('the lucky wheel in Telegram', () => {
         });
         const phone = chat(adminId);
         await phone.type('/wheel_test');
+        for (const { id, key } of phone.messages.values())
+          if (key === 'bot.wheel.test_mode') phone.messages.delete(id);
         await phone.tap('wheel.spin');
         if (animationMs > 0) await phone.tap('wheel.show_result');
         phone.close();
@@ -323,55 +328,44 @@ describe('the lucky wheel in Telegram', () => {
     expect(await awards()).toHaveLength(0);
   });
 
-  it('separates won rewards from the history of every spin, and pages both', async () => {
-    await publish([none()], { animationMs: 0 });
-    const phone = chat();
-    const clock = vi.spyOn(ctx.container.clock, 'now');
-    const start = Date.now();
-    await phone.type('/wheel');
-    await phone.tap('wheel.history');
-    expect(phone.only.key).toBe('bot.wheel.empty_prizes');
-    expect(phone.only.text).toContain('هنوز جایزه‌ای نبرده‌اید');
-    await phone.tap('wheel.spins');
-    expect(phone.only.key).toBe('bot.wheel.empty_history');
-    const spinOn = async (day: number) => {
-      clock.mockReturnValue(new Date(start + day * (LUCKY_WHEEL_COOLDOWN_MS + 1_000)));
-      phone.messages.clear();
-      await phone.type('/wheel');
-      await phone.tap('wheel.spin');
-    };
-    await spinOn(0);
-    await phone.tap('wheel.spins');
-    expect(phone.only.text).toContain('این بار نشد');
-    await phone.tap('wheel.history');
-    expect(phone.only.key).toBe('bot.wheel.empty_prizes');
-
+  it('keeps no list of earlier prizes, and old buttons that opened one open the wheel', async () => {
     await publish([points()], { animationMs: 0 });
-    for (let day = 1; day <= 7; day += 1) await spinOn(day);
-    await phone.tap('wheel.history');
-    expect(phone.only.key).toBe('bot.wheel.history');
-    expect(phone.only.text).not.toContain('این بار نشد');
-    expect(phone.only.text.match(/تحویل شد/gu)).toHaveLength(6);
-    // A time on every row, in the tenant's calendar.
-    expect(phone.only.text).toMatch(/14\d\d\/\d\d\/\d\d \d\d:\d\d/u);
-    await phone.tap('wheel.next');
-    expect(phone.only.text.match(/تحویل شد/gu)).toHaveLength(1);
-    expect(phone.has('wheel.next')).toBe(false);
-    await phone.tap('wheel.award');
-    expect(phone.only).toMatchObject({ key: 'bot.wheel.result' });
-    await phone.tap('wheel.history');
-    await phone.tap('wheel.spins');
-    await phone.tap('wheel.next');
-    expect(phone.only.text).toContain('این بار نشد');
+    const phone = chat();
+    await phone.type('/wheel');
+    await phone.tap('wheel.spin');
+    expect(phone.only.buttons.map(({ inline }) => inline)).toEqual(['wheel.back']);
+    await phone.tap('wheel.back');
+    expect(phone.only.buttons.map(({ inline }) => inline)).toEqual(['wheel.odds']);
+    for (const old of ['wl:h:0', 'wl:n:0']) {
+      await phone.send(old, phone.only);
+      expect(phone.only.key).toBe('bot.wheel.menu');
+    }
+    // The record itself stays.
+    expect(await awards()).toEqual([{ status: 'DELIVERED', kind: 'POINTS' }]);
   });
 
   function services(count: number): WheelServiceOption[] {
-    return Array.from({ length: count }, (_, index) => ({
-      id: ctx.container.ids.uuid(),
-      title: `user${String(index + 1)}`,
-      expiresAt: new Date(Date.now() + (index + 1) * 86_400_000 - 60_000),
-      trafficLeftBytes: index === 0 ? null : 5n * GIB,
-    }));
+    return Array.from({ length: count }, (_, index) => {
+      const id = ctx.container.ids.uuid();
+      const title = `user${String(index + 1)}`;
+      const expiresAt = new Date(Date.now() + (index + 1) * 86_400_000 - 60_000);
+      return {
+        id,
+        title,
+        expiresAt,
+        trafficLeftBytes: index === 0 ? null : 5n * GIB,
+        listed: {
+          id,
+          providerUsername: title,
+          state: 'ACTIVE' as const,
+          expiresAt,
+          trafficLimitBytes: index === 0 ? 0n : 5n * GIB,
+          trafficUsedBytes: 0n,
+          usageSyncedAt: new Date(),
+          customerNote: null,
+        },
+      };
+    });
   }
 
   it('asks for a service, confirms it, and says it was added only once it was', async () => {
@@ -393,28 +387,36 @@ describe('the lucky wheel in Telegram', () => {
     const phone = chat();
     await phone.type('/wheel');
     await phone.tap('wheel.spin');
-    expect(phone.only.text).toContain('فعلاً سرویس سازگاری ندارید');
-    expect(phone.only.text).toContain('جوایز من');
-    await phone.tap('wheel.later');
-    expect(phone.only.text).toContain('در انتظار انتخاب سرویس');
+    expect(phone.only.text).toContain('فعلاً سرویس سازگاری');
+    const inline = () => phone.only.buttons.map((button) => button.inline);
+    expect(inline()).toEqual(['wheel.choose', 'wheel.back']);
 
-    // Claimed later, from the list, with more services than one page holds.
+    // Closed and opened again later: the unclaimed reward is where the wheel leads.
     const own = services(10);
     eligible.mockResolvedValue(own);
-    await phone.tap('wheel.award');
+    phone.messages.clear();
+    await phone.type('/wheel');
+    expect(phone.only.key).toBe('bot.wheel.result');
+    expect(phone.only.text).toContain('برای دریافت 3 روز، اشتراک خود را انتخاب کنید');
+    expect(phone.only.text).toContain('این جایزه از دست می‌رود');
+    // Only what is needed, and nothing that puts it off.
+    expect(inline()).toEqual(['wheel.choose', 'wheel.back']);
+
+    await phone.tap('wheel.choose');
     expect(phone.only.text).toContain(
       'یکی از سرویس‌های خود را انتخاب کنید تا 3 روز به آن اضافه شود',
     );
-    const labels = phone.only.buttons
-      .filter((button) => button.inline === 'wheel.service')
-      .map((button) => ('label' in button && 'text' in button.label ? button.label.text : ''));
-    expect(labels).toHaveLength(8);
-    expect(labels[0]).toBe('user1 · 1 روز مانده');
-    expect(labels[1]).toBe('user2 · 2 روز مانده · 5 گیگابایت مانده');
+    // The rows of «سرویس‌های من»: the real username of each.
+    const names = phone.only.buttons
+      .filter((button) => button.inline === 'services.item')
+      .map((button) => ('label' in button && 'values' in button.label ? button.label.values : {}));
+    expect(names).toHaveLength(8);
+    expect(names[0]).toMatchObject({ username: 'user1' });
     await phone.tap('wheel.next');
-    await phone.tap('wheel.service', 1);
+    await phone.tap('services.item', 1);
     expect(phone.only.key).toBe('bot.wheel.confirm_service');
-    expect(phone.only.text).toContain('user10');
+    expect(phone.only.text).toContain('user10 · 10 روز مانده · 5 گیگابایت مانده');
+    expect(inline()).toEqual(['wheel.confirm', 'wheel.other_service']);
     expect(await awards()).toEqual([{ status: 'AWAITING_SERVICE', kind: 'TIME' }]);
 
     // It stopped being eligible between the question and the answer.
@@ -423,6 +425,61 @@ describe('the lucky wheel in Telegram', () => {
     expect(phone.only.text).toContain('قابل انتخاب نیست');
     expect(await awards()).toEqual([{ status: 'AWAITING_SERVICE', kind: 'TIME' }]);
   });
+
+  it('warns before an unclaimed reward is lost, and gives it up only when told to', async () => {
+    await publish([days()], { animationMs: 0 });
+    const phone = chat();
+    await phone.type('/wheel');
+    const spin = phone.data('wheel.spin');
+    await phone.tap('wheel.spin');
+    const waiting = [{ status: 'AWAITING_SERVICE', kind: 'TIME' }];
+
+    // Returning asks first; so does every older way of leaving. None of them costs anything yet.
+    await phone.tap('wheel.back');
+    expect(phone.only.key).toBe('bot.wheel.leave_warning');
+    expect(phone.only.text).toContain('3 روز را از دست می‌دهید');
+    expect(phone.only.buttons.map(({ inline }) => inline)).toEqual([
+      'wheel.choose',
+      'wheel.forfeit',
+    ]);
+    const forfeit = phone.data('wheel.forfeit');
+    const warning = structuredClone(phone.only);
+    await phone.tap('wheel.choose');
+    await phone.send('wl:h:0', phone.only);
+    expect(phone.only.key).toBe('bot.wheel.result');
+    expect(await awards()).toEqual(waiting);
+
+    // The next turn cannot be spun over it, even once the day has passed.
+    const clock = vi.spyOn(ctx.container.clock, 'now');
+    clock.mockReturnValue(new Date(Date.now() + LUCKY_WHEEL_COOLDOWN_MS + 60_000));
+    const { version, token } = parseWheelCallback(spin) as { version: number; token: string };
+    expect(token).toBeDefined();
+    const another = { test: false, action: 'SPIN', version, token: ctx.container.ids.uuid() };
+    await phone.send(wheelCallbackData(another as never), phone.only);
+    expect(phone.only.buttons.map(({ inline }) => inline)).toEqual(['wheel.choose', 'wheel.back']);
+    expect(await awards()).toEqual(waiting);
+    clock.mockRestore();
+
+    await phone.send(forfeit, warning);
+    expect(phone.only.key).toBe('bot.wheel.menu');
+    expect(phone.only.text).toContain('تا نوبت بعدی');
+    await phone.send(forfeit, warning);
+    expect(phone.only.key).toBe('bot.wheel.menu');
+    expect(await awards()).toEqual([{ status: 'FORFEITED', kind: 'TIME' }]);
+    expect(
+      await rows(sql`select result from audit_logs where action = 'lucky_wheel.forfeit'`),
+    ).toEqual([{ result: 'SUCCESS' }]);
+
+    // The old message still offers it. Choosing now changes nothing and says why.
+    await phone.send(
+      wheelCallbackData({ test: false, action: 'CHOOSE', awardId: await onlyAward(), page: 0 }),
+      phone.only,
+    );
+    expect(phone.only.text).toContain('صرف‌نظر شده است');
+  });
+
+  const onlyAward = async () =>
+    String((await rows(sql`select id from lucky_wheel_awards`))[0]?.['id']);
 
   it('tells queued, running and unanswered deliveries apart, and never calls one delivered', async () => {
     await publish([points()], { animationMs: 0 });
@@ -434,7 +491,6 @@ describe('the lucky wheel in Telegram', () => {
         deps: { fulfillment: { deliveryPhase(): Promise<string> } };
       }
     ).deps;
-    await phone.tap('wheel.history');
     await ctx.container.database.db.execute(
       sql`update lucky_wheel_awards set status = 'DELIVERING'`,
     );
@@ -442,17 +498,21 @@ describe('the lucky wheel in Telegram', () => {
     const texts: string[] = [];
     for (const value of ['QUEUED', 'WORKING', 'UNCERTAIN']) {
       phase.mockResolvedValue(value);
-      await phone.tap('wheel.award');
+      await phone.send(
+        wheelCallbackData({ test: false, action: 'AWARD', awardId: await onlyAward() }),
+        phone.only,
+      );
+      // The way to look again is on the screen itself.
+      expect(phone.has('wheel.show_result')).toBe(true);
       texts.push(phone.only.text);
       expect(phone.only.text).not.toContain('تحویل شد');
-      await phone.tap('wheel.history');
     }
     expect(new Set(texts).size).toBe(3);
     expect(texts[2]).toContain('محفوظ است');
     await ctx.container.database.db.execute(
       sql`update lucky_wheel_awards set status = 'NEEDS_ATTENTION', reason = 'PLAN_OUTCOME_UNKNOWN'`,
     );
-    await phone.tap('wheel.award');
+    await phone.tap('wheel.show_result');
     expect(phone.only.text).toContain('پشتیبانی');
     expect(phone.only.text).not.toContain('PLAN_OUTCOME_UNKNOWN');
   });
@@ -462,19 +522,21 @@ describe('the lucky wheel in Telegram', () => {
     const winner = chat();
     await winner.type('/wheel');
     await winner.tap('wheel.spin');
-    await winner.tap('wheel.later');
-    const open = winner.data('wheel.award');
+    await winner.tap('wheel.back');
+    const taps = [winner.data('wheel.choose'), winner.data('wheel.forfeit')];
     winner.close();
 
     const stranger = chat(otherCustomerId);
     await stranger.type('/wheel');
     const wheel = stranger.only;
-    await stranger.send(open, wheel);
+    for (const tap of taps) await stranger.send(tap, wheel);
     // The refusal is its own message: the stranger's own wheel is left as it was.
     expect([...stranger.messages.values()].map((message) => message.key)).toEqual([
       'bot.wheel.menu',
       'error.permission_denied',
+      'error.permission_denied',
     ]);
+    expect(await awards()).toEqual([{ status: 'AWAITING_SERVICE', kind: 'TIME' }]);
     stranger.close();
 
     const [award] = await rows(sql`select id from lucky_wheel_awards`);
@@ -513,7 +575,7 @@ describe('the lucky wheel in Telegram', () => {
     phone.messages.clear();
     phone.messages.set(notice.id, notice as never);
     await phone.send(
-      wheelCallbackData({ test: false, action: 'HISTORY', page: 0 }),
+      wheelCallbackData({ test: false, action: 'MENU', odds: true }),
       notice as never,
     );
     expect(phone.messages.get(9_001)?.key).toBe('notice');
@@ -521,15 +583,15 @@ describe('the lucky wheel in Telegram', () => {
 
     // The wheel's own message is gone from Telegram: one new copy, no error.
     phone.messages.clear();
-    await phone.send(wheelCallbackData({ test: false, action: 'HISTORY', page: 0 }), wheel);
-    expect(phone.only.key).toBe('bot.wheel.empty_prizes');
+    await phone.send(wheelCallbackData({ test: false, action: 'MENU', odds: true }), wheel);
+    expect(phone.only.key).toBe('bot.wheel.odds');
 
     // It can no longer be edited, but can be removed: replaced, not duplicated.
     phone.messages.clear();
     await phone.type('/wheel');
     const old = phone.only.id;
     phone.fail('edit', { outcome: 'REFUSED', reason: 'NOT_EDITABLE' });
-    await phone.tap('wheel.spins');
+    await phone.tap('wheel.odds');
     expect(phone.only.id).not.toBe(old);
   });
 
@@ -553,16 +615,20 @@ describe('the lucky wheel in Telegram', () => {
     await settled(() => expect(phone.only.key).toBe('bot.wheel.result'));
     expect(phone.only.media).toContain('wheel.jpg');
     await upload('WHEEL_WIN');
-    await phone.tap('wheel.history');
-    await phone.tap('wheel.award');
+    await phone.send(
+      wheelCallbackData({ test: false, action: 'AWARD', awardId: await onlyAward() }),
+      phone.only,
+    );
     // The bytes are the ones the home page already sent, so Telegram is told their id.
     expect(phone.only.media).toBe('held:wheel.png');
 
     // An override written for the release before this one, without any of the new variables.
     await override('bot.wheel.delivered', 'به دستتان رسید.');
     await override('bot.wheel.result', '{title} | {details} | {status}');
-    await phone.tap('wheel.history');
-    await phone.tap('wheel.award');
+    await phone.send(
+      wheelCallbackData({ test: false, action: 'AWARD', awardId: await onlyAward() }),
+      phone.only,
+    );
     expect(phone.only.text).toBe('۵۰ امتیاز |  | به دستتان رسید.');
   });
 
@@ -594,26 +660,51 @@ describe('the lucky wheel in Telegram', () => {
     expect(phone.only).toMatchObject({ key: 'bot.wheel.menu', media: null });
   });
 
-  it('tests the whole journey for an administrator without touching anything real', async () => {
+  it('gives a testing administrator the customer’s own screens, without touching anything real', async () => {
     await publish([days()], { enabled: false });
     const phone = chat(adminId);
     await phone.type('/wheel_test');
-    expect(phone.only.key).toBe('bot.wheel.test_menu');
+    // Which mode this is stands in a message of its own, outside the customer's presentation.
+    expect([...phone.messages.values()].map(({ key }) => key)).toEqual([
+      'bot.wheel.test_mode',
+      'bot.wheel.menu',
+    ]);
+    const [notice] = [...phone.messages.values()];
+    expect(notice?.text).toContain('هیچ مبلغ، حجم، زمان یا سرویسی واقعاً اضافه نمی‌شود');
+    phone.messages.delete(notice?.id ?? 0);
     const { id } = phone.only;
     await phone.tap('wheel.spin');
-    expect(phone.only.key).toBe('bot.wheel.test_spinning');
-    await settled(() => expect(phone.only.key).toBe('bot.wheel.test_result'));
-    expect(phone.only.buttons.filter((button) => button.inline === 'wheel.service')).toHaveLength(
-      3,
+    expect(phone.only.key).toBe('bot.wheel.spinning');
+    await settled(() => expect(phone.only.key).toBe('bot.wheel.result'));
+    // No customer account of their own: what such a customer would read, and no invented service.
+    expect(phone.only.text).toContain('فعلاً سرویس سازگاری');
+    await phone.tap('wheel.choose');
+    expect(phone.has('services.item')).toBe(false);
+    // The web's fixture id is not a service anybody can pick here.
+    const [award] = await rows(sql`select id from lucky_wheel_test_awards`);
+    await phone.send(
+      wheelCallbackData({
+        test: true,
+        action: 'SELECT',
+        awardId: String(award?.['id']),
+        serviceId: '00000000-0000-4000-8000-000000000001',
+      }),
+      phone.only,
     );
-    await phone.tap('wheel.later');
-    expect(phone.only.key).toBe('bot.wheel.test_history');
-    await phone.tap('wheel.award');
-    await phone.tap('wheel.service', 1);
-    expect(phone.only.text).toContain('سرویس آزمایشی 2 · 21 روز مانده · 35 گیگابایت مانده');
-    await phone.tap('wheel.confirm');
-    expect(phone.only.text).toContain('جایزه به سرویس «سرویس آزمایشی 2» اضافه شد');
+    expect(phone.only.text).not.toContain('اضافه شد');
+
+    // The same warning, the same end; and no day to wait for the next test.
+    await phone.tap('wheel.back');
+    expect(phone.only.key).toBe('bot.wheel.leave_warning');
+    await phone.tap('wheel.forfeit');
+    expect(phone.only.key).toBe('bot.wheel.menu');
     expect(phone.only.id).toBe(id);
+    expect(phone.messages.size).toBe(1);
+    await phone.tap('wheel.spin');
+    await phone.tap('wheel.show_result');
+    expect(
+      await rows(sql`select status from lucky_wheel_test_awards order by created_at, id`),
+    ).toEqual([{ status: 'FORFEITED' }, { status: 'AWAITING_SERVICE' }]);
     expect(
       await rows(sql`
         select (select count(*)::int from lucky_wheel_awards) as awards,
@@ -625,24 +716,14 @@ describe('the lucky wheel in Telegram', () => {
           (select count(*)::int from lucky_wheel_test_effects) as effects
       `),
     ).toEqual([
-      { awards: 0, points: 0, wallet: 0, orders: 0, operations: 0, customers: 0, effects: 1 },
+      { awards: 0, points: 0, wallet: 0, orders: 0, operations: 0, customers: 0, effects: 0 },
     ]);
-    // Another spin at once: a test turn never waits a day, and the real list stays empty.
-    await phone.tap('wheel.back');
-    await phone.tap('wheel.spin');
-    expect(phone.only.key).toBe('bot.wheel.test_spinning');
-    await phone.tap('wheel.show_result');
-    await phone.type('/wheel');
-    const live = [...phone.messages.values()].at(-1)!;
-    await phone.send(phone.data('wheel.history', 0, live), live);
-    expect(phone.messages.get(live.id)?.key).toBe('bot.wheel.empty_prizes');
 
-    // The administrator is demoted while the test menu is open.
+    // The administrator is demoted while the test is open.
     await ctx.container.database.db.execute(
       sql`update admins set telegram_user_id = null where telegram_user_id = ${adminId}`,
     );
-    phone.messages.delete(live.id);
-    await phone.tap('wheel.back');
+    await phone.tap('wheel.choose');
     expect([...phone.messages.values()].at(-1)?.key).toBe('error.permission_denied');
   });
 });

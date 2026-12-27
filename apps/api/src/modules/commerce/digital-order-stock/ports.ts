@@ -13,6 +13,8 @@ export interface StockHold extends StockTarget {
   readonly until: Date;
   /** Items expiring at or before this cutoff are unsuitable. */
   readonly sellableThrough: Date;
+  /** Earliest retry when a web payment's existing hold cannot be renewed. */
+  readonly retryAtOnFailure?: Date;
 }
 
 export interface StockAllocation extends StockTarget {

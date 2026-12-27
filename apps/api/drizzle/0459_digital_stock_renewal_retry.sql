@@ -1,0 +1,1 @@
+ALTER TABLE "dp_order_lines" ADD COLUMN "stock_renewal_retry_at" timestamp with time zone;

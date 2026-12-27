@@ -41,7 +41,6 @@ import {
   Banner,
   Card,
   CursorPager,
-  Disclosure,
   DataTable,
   Empty,
   Field,
@@ -300,9 +299,6 @@ export function BulkOperationsPage({
             </>
           )}
         </StateSwitch>
-        <Disclosure size="sm" summary={t('web.bulk_about_fold')}>
-          <p className="muted small">{t('web.bulk_page_intro')}</p>
-        </Disclosure>
       </Card>
     </>
   );

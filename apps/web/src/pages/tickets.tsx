@@ -1,3 +1,4 @@
+import { Fold } from '../workspace';
 import { SupportImageReviewButton, useSupportImageReviewAvailable } from './support-image-review';
 import { SupportTroubleshootingView } from './support-troubleshooting-view';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
@@ -66,7 +67,6 @@ import {
   CellMain,
   ChipDivider,
   DetailHead,
-  Disclosure,
   CursorPager,
   DataTable,
   Empty,
@@ -591,7 +591,7 @@ export function TicketsPage({
                       className="input sm"
                       dir="rtl"
                       aria-label={t('web.ticket_customer')}
-                      placeholder={t('web.ticket_filter_customer_hint')}
+                      placeholder={t('web.ticket_customer_search_hint')}
                       title={t('web.ticket_filter_customer_hint')}
                       value={draftCustomer}
                       onChange={(event) => editField({ customer: event.target.value })}
@@ -830,18 +830,17 @@ export function TicketsPage({
             }
           />
         </StateSwitch>
-        <Disclosure size="sm" summary={t('web.tickets_about_fold')}>
-          <p className="muted small">{t('web.tickets_intro')}</p>
-        </Disclosure>
       </Card>
 
       {/* Demo parity: the categories table is part of the page, not behind a button. */}
       {!denied && (
-        <TicketCategoriesCard
-          categories={categories.data?.categories ?? []}
-          query={categories}
-          mayEdit={mayEditCategories}
-        />
+        <Fold name={t('web.ticket_manage_categories')}>
+          <TicketCategoriesCard
+            categories={categories.data?.categories ?? []}
+            query={categories}
+            mayEdit={mayEditCategories}
+          />
+        </Fold>
       )}
     </>
   );

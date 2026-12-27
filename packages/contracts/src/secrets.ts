@@ -93,6 +93,10 @@
  * `digital_inventory.code` and `digital_order.input` bind encrypted stock and private checkout
  * inputs to their respective tenant and owning inventory item or order line. They are
  * registered with their storage so key maintenance and archives cover the first stored value.
+ * `digital_order.delivery` is what an operator delivered by hand; the entity is the manual step.
+ *
+ * `digital_gateway.*` are the digital shop's own provider accounts. Purposes of their own, so a
+ * ciphertext moved between the two configurations does not decrypt; the entity is the row's id.
  */
 export const SECRET_PURPOSES = [
   'bot_instance.token',
@@ -119,6 +123,11 @@ export const SECRET_PURPOSES = [
   'reseller_web.totp_secret',
   'digital_inventory.code',
   'digital_order.input',
+  'digital_order.delivery',
+  'digital_gateway.api_key',
+  'digital_gateway.webhook_secret',
+  'digital_gateway.previous_webhook_secret',
+  'digital_gateway.verify_key',
 ] as const;
 export type SecretPurpose = (typeof SECRET_PURPOSES)[number];
 
@@ -127,6 +136,7 @@ export const UNCLEARABLE_SECRET_PURPOSES: readonly SecretPurpose[] = [
   'payment_gateway.refund_card',
   'digital_inventory.code',
   'digital_order.input',
+  'digital_order.delivery',
 ];
 
 /**

@@ -127,7 +127,7 @@ export function PaymentAppearanceCard({
   const editable = mayEdit && row !== undefined && !save.isPending;
 
   return (
-    <Card title={t('web.payment_appearance_title')} hint={t('web.payment_appearance_description')}>
+    <Card className="pm-appearance" title={t('web.payment_appearance_title')}>
       <StateSwitch query={settings} denied={false}>
         <form
           className="stack"
@@ -147,6 +147,7 @@ export function PaymentAppearanceCard({
           }}
         >
           <div className="bx-prev">
+            <span className="pm-preview-label">{t('web.payment_appearance_preview_label')}</span>
             <span className={`menu-preview-key ib-preview bx-bigkey bb-style-${previewStyle}`}>
               {previewIcon && (
                 <span

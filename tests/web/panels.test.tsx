@@ -103,10 +103,9 @@ describe('the panel list', () => {
       expect(header.querySelector('button')).toBeNull();
     }
 
-    // The forward control on an ASCENDING keyset is NEWER — see the pin below.
-    const newer = screen.getByRole('button', { name: t('web.page_newer') });
-    expect(newer).not.toBeDisabled();
-    newer.click();
+    const next = screen.getByRole('button', { name: t('web.page_next') });
+    expect(next).not.toBeDisabled();
+    next.click();
 
     await waitFor(() => {
       expect(api.calls.some((call) => call.url.includes('cursor=opaque-cursor-1'))).toBe(true);
@@ -117,7 +116,7 @@ describe('the panel list', () => {
     stubApi(list([panel()], null));
     renderPage(<PanelsPage route={LIVE_ROUTE} mayEdit denied={false} />);
     await screen.findByText('Frankfurt A');
-    expect(screen.getByRole('button', { name: t('web.page_newer') })).toBeDisabled();
+    expect(screen.getByRole('button', { name: t('web.page_previous') })).toBeDisabled();
   });
 
   /**
@@ -127,22 +126,21 @@ describe('the panel list', () => {
    * what each did. The forward control must say NEWER here and the way back
    * OLDER, while the descending lists keep the defaults.
    */
-  it('labels the forward control newer, because the panel keyset ascends', async () => {
+  it('goes forward with «بعدی» and back with «قبلی» on an ascending keyset', async () => {
     const api = stubApi(list([panel()], 'opaque-cursor-1'));
     renderPage(<PanelsPage route={LIVE_ROUTE} mayEdit denied={false} />);
     await screen.findByText('Frankfurt A');
 
-    const forward = screen.getByRole('button', { name: t('web.page_newer') });
-    const back = screen.getByRole('button', { name: t('web.page_older') });
+    const forward = screen.getByRole('button', { name: t('web.page_next') });
+    const back = screen.getByRole('button', { name: t('web.page_previous') });
     expect(forward).toBeEnabled();
     expect(back).toBeDisabled();
     forward.click();
     await waitFor(() => {
       expect(api.calls.some((call) => call.url.includes('cursor=opaque-cursor-1'))).toBe(true);
     });
-    // And the way back to the first — oldest — page is OLDER.
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: t('web.page_older') })).toBeEnabled();
+      expect(screen.getByRole('button', { name: t('web.page_previous') })).toBeEnabled();
     });
   });
 
@@ -195,8 +193,8 @@ describe('the panel list', () => {
     renderPage(<PanelsPage route={LIVE_ROUTE} mayEdit={false} denied />);
     await screen.findByText('شما به این بخش دسترسی ندارید.');
 
-    expect(screen.queryByRole('button', { name: t('web.page_older') })).toBeNull();
-    expect(screen.queryByRole('button', { name: t('web.page_newer') })).toBeNull();
+    expect(screen.queryByRole('button', { name: t('web.page_next') })).toBeNull();
+    expect(screen.queryByRole('button', { name: t('web.page_previous') })).toBeNull();
     expect(screen.queryByText('نمایش')).toBeNull();
   });
 
@@ -240,8 +238,8 @@ describe('the panel list', () => {
 
     expect(screen.queryByRole('button', { name: t('web.panels_archived') })).toBeNull();
     expect(screen.queryByRole('button', { name: t('web.panels_live') })).toBeNull();
-    expect(screen.queryByRole('button', { name: t('web.page_older') })).toBeNull();
-    expect(screen.queryByRole('button', { name: t('web.page_newer') })).toBeNull();
+    expect(screen.queryByRole('button', { name: t('web.page_next') })).toBeNull();
+    expect(screen.queryByRole('button', { name: t('web.page_previous') })).toBeNull();
     expect(screen.queryByText('نمایش')).toBeNull();
   });
 
@@ -270,7 +268,7 @@ describe('the panel list', () => {
     rerender(<PanelsPage route={LIVE_ROUTE} mayEdit denied />);
 
     expect(screen.queryByText('نمایش')).toBeNull();
-    expect(screen.queryByRole('button', { name: t('web.page_older') })).toBeNull();
+    expect(screen.queryByRole('button', { name: t('web.page_next') })).toBeNull();
   });
 
   /**
@@ -298,7 +296,7 @@ describe('the panel list', () => {
     renderPage(<PanelsPage route={LIVE_ROUTE} mayEdit denied={false} />);
     await screen.findByText('هنوز پنلی ثبت نشده است.');
     expect(screen.getByText('نمایش')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: t('web.page_older') })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: t('web.page_next') })).toBeInTheDocument();
   });
 
   it('demo parity: draws the provider name only, with «نوع خطا» and «تأخیر» as their own columns', async () => {
@@ -1739,6 +1737,83 @@ describe('the panel detail', () => {
       // dialled by the monitor.
       expect(write?.body).toMatchObject({ status: 'DISABLED' });
     });
+  });
+
+  it('deletes an archived panel only by its typed name, and never one still in use', async () => {
+    const report = {
+      deletedAt: null,
+      deletedBy: null,
+      blockers: [],
+      kept: { services: 12, orders: 30 },
+      hasCredentials: true,
+    };
+    const api = stubApi([
+      ...detail({ status: 'ARCHIVED' }),
+      { url: `/panels/${PANEL_ID}/deletion`, method: 'GET', body: report },
+      { url: `/panels/${PANEL_ID}/deletion`, method: 'POST', body: report },
+    ]);
+    const page = renderPage(<PanelDetailPage id="p1" mayEdit mayRotate denied={false} />);
+    fireEvent.click(
+      await screen.findByRole('button', { name: new RegExp(`^${t('web.panel_delete')}`) }),
+    );
+    const go = await screen.findByRole('button', { name: t('web.panel_delete_go') });
+    const name = await screen.findByRole('textbox', { name: /Frankfurt A/ });
+    expect(go).toBeDisabled();
+    fireEvent.change(name, { target: { value: 'Frankfurt' } });
+    expect(go).toBeDisabled();
+    fireEvent.change(name, { target: { value: 'Frankfurt A' } });
+    fireEvent.click(go);
+    await waitFor(() =>
+      expect(api.calls.find((call) => call.method === 'POST')?.body).toMatchObject({
+        action: 'DELETE',
+        confirmName: 'Frankfurt A',
+      }),
+    );
+    page.unmount();
+
+    const inUse = [{ kind: 'LIVE_SERVICES', count: 3 }];
+    stubApi([
+      ...detail({ status: 'ARCHIVED' }),
+      { url: `/panels/${PANEL_ID}/deletion`, body: { ...report, blockers: inUse } },
+    ]);
+    renderPage(<PanelDetailPage id="p1" mayEdit mayRotate denied={false} />);
+    fireEvent.click(
+      await screen.findByRole('button', { name: new RegExp(`^${t('web.panel_delete')}`) }),
+    );
+    expect(
+      await screen.findByText(t('web.panel_delete_live_services').replace('{count}', '3')),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: t('web.panel_delete_go') })).toBeDisabled();
+    expect(screen.queryByRole('textbox', { name: /Frankfurt A/ })).toBeNull();
+  });
+
+  it('offers a deleted panel its recovery and the erasing of its keys, and no restore', async () => {
+    const at = '2026-12-20T10:00:00.000Z';
+    const api = stubApi([
+      ...detail({ status: 'ARCHIVED', deletedAt: at }),
+      {
+        url: `/panels/${PANEL_ID}/deletion`,
+        body: {
+          deletedAt: at,
+          deletedBy: 'مالک',
+          blockers: [],
+          kept: { services: 0, orders: 0 },
+          hasCredentials: true,
+        },
+      },
+    ]);
+    renderPage(<PanelDetailPage id="p1" mayEdit mayRotate denied={false} />);
+    fireEvent.click(await screen.findByRole('button', { name: t('web.panel_recover') }));
+    expect(screen.queryByRole('button', { name: t('web.panel_restore') })).toBeNull();
+    expect(
+      screen.getByRole('button', { name: new RegExp(`^${t('web.panel_erase')}`) }),
+    ).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: t('web.panel_recover_go') }));
+    await waitFor(() =>
+      expect(api.calls.find((call) => call.method === 'POST')?.body).toMatchObject({
+        action: 'RECOVER',
+      }),
+    );
   });
 
   it('refuses to send a restore whose replacement name is empty', async () => {

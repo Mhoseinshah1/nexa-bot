@@ -19,6 +19,7 @@ import {
 import { PaymentGatewaysPage } from '../../apps/web/src/pages/payment-gateways';
 import { navigate } from '../../apps/web/src/router';
 import { renderPage, setting, stubApi } from './harness';
+import { openWalletAppearance } from './ui-helpers';
 
 /**
  * UX Batch 01, item 8: every payment method has its own view at its own URL, instead of
@@ -217,12 +218,13 @@ describe('the list → a provider → back', () => {
     go('/payment-gateways');
     const view = renderPage(<App />);
     await heading(t('web.payment_gateways_title'));
-    const table = await screen.findByRole('table');
+    await screen.findByText(t('web.payment_gateway_roster_title'));
+    const table = view.container.querySelector<HTMLElement>('.pgw-roster')!;
     for (const provider of PROVIDERS) {
       const links = within(table)
         .getAllByRole('link')
         .filter((link) => link.getAttribute('href') === paymentMethodPath(provider));
-      // The name is the one link to the route's view (redesign PR-2: no «مدیریت» column).
+      // «مدیریت» is the one link to the route's view.
       expect(links.length, provider).toBe(1);
     }
     // No write control and no form on the list: they belong to a route's own view.
@@ -260,9 +262,8 @@ describe('the list → a provider → back', () => {
     ]);
     go('/payment-gateways');
     const view = renderPage(<App />);
-    const wallet = await screen.findByRole('link', { name: /کیف پول.*ظاهر دکمهٔ پرداخت/u });
-    expect(wallet).toHaveAttribute('href', WALLET_PAYMENT_METHOD_PATH);
-    fireEvent.click(wallet);
+    await openWalletAppearance();
+    expect(window.location.pathname).toBe(WALLET_PAYMENT_METHOD_PATH);
     const iconMode = await screen.findByLabelText(t('web.ib_icon'));
     expect(iconMode).toHaveValue('none');
     expect(view.container.querySelector('.ib-preview')).toHaveClass('bb-style-danger');
@@ -295,11 +296,17 @@ describe('the list → a provider → back', () => {
     ]);
     go('/payment-gateways');
     renderPage(<App />);
-    const wallet = await screen.findByRole('link', { name: /کیف پول.*ظاهر دکمهٔ پرداخت/u });
-    expect(wallet).toHaveAttribute('href', WALLET_PAYMENT_METHOD_PATH);
-    const gateway = screen.getByRole('link', { name: t('web.payment_gateway_provider_tonpays') });
+    const gateway = await screen.findByRole('link', {
+      name: t('web.payment_gateway_provider_tonpays'),
+    });
     expect(gateway).toHaveAttribute('href', paymentMethodPath('TONPAYS'));
-    fireEvent.click(gateway);
+    await openWalletAppearance();
+    expect(window.location.pathname).toBe(WALLET_PAYMENT_METHOD_PATH);
+    expect(await screen.findByLabelText(t('web.ib_style'))).toBeEnabled();
+    go('/payment-gateways');
+    fireEvent.click(
+      await screen.findByRole('link', { name: t('web.payment_gateway_provider_tonpays') }),
+    );
     expect(await screen.findByLabelText(t('web.ib_style'))).toBeEnabled();
     expect(calls.calls.some(({ url }) => url.includes('/payment-gateways'))).toBe(false);
     expect(calls.calls.some(({ url }) => url.includes('/payment-accounts'))).toBe(false);
@@ -309,11 +316,10 @@ describe('the list → a provider → back', () => {
     api();
     go('/payment-gateways');
     const first = renderPage(<App />);
-    const table = await screen.findByRole('table');
-    // Demo parity: the route opens from the «مدیریت» button of its «عملیات» column.
-    const open = within(table)
-      .getAllByRole('link', { name: t('web.payment_method_open') })
-      .find((link) => link.getAttribute('href') === '/payment-gateways/nowpayments') as HTMLElement;
+    const open = await screen.findByRole('link', {
+      name: `${t('web.word_manage')} ${t('web.payment_gateway_provider_nowpayments')}`,
+    });
+    expect(open).toHaveAttribute('href', '/payment-gateways/nowpayments');
     act(() => {
       fireEvent.click(open);
     });
@@ -324,7 +330,7 @@ describe('the list → a provider → back', () => {
     first.unmount();
     const reloaded = renderPage(<App />);
     expect(await heading(t('web.payment_gateway_provider_nowpayments'))).toBeInTheDocument();
-    expect(await screen.findByText(t('web.payment_method_settings'))).toBeInTheDocument();
+    expect(await screen.findByText(t('web.payment_gateway_settings_heading'))).toBeInTheDocument();
     expect(reloaded.container.textContent).toContain(
       'https://bot.example.com/payments/webhook/nowpayments/t-1',
     );
@@ -348,14 +354,12 @@ describe('the list → a provider → back', () => {
     api();
     go('/payment-gateways');
     renderPage(<App />);
-    const table = await screen.findByRole('table');
+    const open = await screen.findByRole('link', {
+      name: `${t('web.word_manage')} ${t('web.payment_gateway_provider_tonpays')}`,
+    });
     const before = window.history.length;
     act(() => {
-      fireEvent.click(
-        within(table)
-          .getAllByRole('link')
-          .find((link) => link.getAttribute('href') === '/payment-gateways/tonpays') as HTMLElement,
-      );
+      fireEvent.click(open);
     });
     expect(window.history.length).toBe(before + 1);
     expect(await heading(t('web.payment_gateway_provider_tonpays'))).toBeInTheDocument();
@@ -382,7 +386,7 @@ describe('a provider’s own view', () => {
       expect(await heading(t(label as Parameters<typeof t>[0]))).toBeInTheDocument();
       const settings = (
         await screen.findByRole('heading', {
-          name: t('web.payment_method_settings'),
+          name: t('web.payment_gateway_settings_heading'),
         })
       ).closest('section') as HTMLElement;
       // Its own health, by its own recorded check — and no other route's.
@@ -391,7 +395,7 @@ describe('a provider’s own view', () => {
         expect(container.textContent, other).not.toContain(`probe:${other.toLowerCase()}`);
       }
       // One route's settings, and its actions drawn once.
-      expect(container.querySelectorAll('dl.kv').length).toBeGreaterThan(0);
+      expect(container.querySelectorAll('.pm-summary')).toHaveLength(1);
       expect(
         within(settings).getAllByRole('button', { name: t('web.payment_gateway_edit') }),
       ).toHaveLength(1);
@@ -439,7 +443,7 @@ describe('a provider’s own view', () => {
     api(['payments.gateways.view']);
     go('/payment-gateways/nowpayments');
     renderPage(<App />);
-    await screen.findByText(t('web.payment_method_settings'));
+    await screen.findByText(t('web.payment_gateway_settings_heading'));
     expect(screen.queryByRole('button', { name: t('web.payment_gateway_edit') })).toBeNull();
     expect(
       screen.queryByRole('button', { name: t('web.payment_gateway_credential_edit') }),
@@ -451,7 +455,7 @@ describe('a provider’s own view', () => {
     go('/payment-gateways/card-to-card');
     renderPage(<App />);
     await heading(t('web.payment_gateway_provider_manual_transfer'));
-    expect(screen.queryByText(t('web.payment_method_settings'))).toBeNull();
+    expect(screen.queryByText(t('web.payment_gateway_settings_heading'))).toBeNull();
     expect(screen.queryByText('Bank Melli')).toBeNull();
     expect(
       calls.calls.some(
@@ -478,7 +482,7 @@ describe('card-to-card: the cards beside the route (item 7)', () => {
     api();
     go(CARD_TO_CARD_PATH);
     renderPage(<App />);
-    await screen.findByText(t('web.payment_method_settings'));
+    await screen.findByText(t('web.payment_gateway_settings_heading'));
     expect(await screen.findByText('Bank Melli')).toBeInTheDocument();
     // Beside the route's own actions, and on the cards' card: both open the one form.
     const add = screen.getAllByRole('button', { name: t('web.payment_account_add') });
@@ -502,11 +506,11 @@ describe('card-to-card: the cards beside the route (item 7)', () => {
     go(CARD_TO_CARD_PATH);
     renderPage(<App />);
     const settings = (
-      await screen.findByRole('heading', { name: t('web.payment_method_settings') })
+      await screen.findByRole('heading', { name: t('web.payment_gateway_settings_heading') })
     ).closest('section') as HTMLElement;
     await screen.findByText('Bank Melli');
     const cards = screen
-      .getByRole('heading', { name: t('web.payment_accounts_title') })
+      .getByRole('heading', { name: (name) => name.startsWith(t('web.payment_accounts_title')) })
       .closest('section') as HTMLElement;
     fireEvent.click(within(cards).getByRole('button', { name: t('web.payment_account_edit') }));
     expect(await screen.findByText(t('web.payment_account_editing'))).toBeInTheDocument();
@@ -580,7 +584,7 @@ describe('card-to-card: the cards beside the route (item 7)', () => {
     const calls = api();
     go('/payment-gateways/tonpays');
     renderPage(<App />);
-    await screen.findByText(t('web.payment_method_settings'));
+    await screen.findByText(t('web.payment_gateway_settings_heading'));
     expect(screen.queryByRole('button', { name: t('web.payment_account_add') })).toBeNull();
     expect(calls.calls.some((call) => call.url.includes('/payment-accounts'))).toBe(false);
   });

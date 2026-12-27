@@ -471,6 +471,8 @@ export function OrdersPage({ route, denied }: { route: Route; denied: boolean })
           }
         >
           <DataTable
+            displayOptions
+            pageSelection={selection}
             stack="labelled"
             caption={t('web.orders_title')}
             columns={columns}

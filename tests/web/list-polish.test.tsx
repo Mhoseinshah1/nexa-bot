@@ -152,16 +152,17 @@ describe('the cursor trail after a filter change', () => {
     navigate('/orders', { replace: true, force: true });
     const api = stubApi([{ url: '/orders', body: { orders: [order()], nextCursor: 'C2' } }]);
     renderPage(<LiveOrders />);
-    fireEvent.click(await screen.findByRole('button', { name: t('web.page_older') }));
+    fireEvent.click(await screen.findByRole('button', { name: t('web.page_next') }));
     await waitFor(() => expect(lastRead(api.calls, '/orders').url).toContain('cursor=C2'));
     fireEvent.click(
       within(openFilterPanel()).getByRole('button', { name: t('web.order_state_paid') }),
     );
     await waitFor(() => expect(lastRead(api.calls, '/orders').url).toContain('state=PAID'));
-    // The filter's own «همه» puts the list back to unfiltered (one filter: no «پاک کردن همه»).
-    // «همه» is also the «منبع» filter's reset chip; the status filter is the first row.
+    // The status choice's own «همه» puts the list back to unfiltered.
     fireEvent.click(
-      within(openFilterPanel()).getAllByRole('button', { name: t('web.users_filter_all') })[0]!,
+      within(screen.getByRole('group', { name: t('web.list_order_state') })).getByRole('button', {
+        name: t('web.word_all'),
+      }),
     );
     await waitFor(() => expect(window.location.search).toBe(''));
     await waitFor(() => expect(lastRead(api.calls, '/orders').url).not.toContain('state='));
@@ -173,7 +174,7 @@ describe('the cursor trail after a filter change', () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const api = stubApi([{ url: '/orders', body: { orders: [order()], nextCursor: 'C2' } }]);
     renderPage(<LiveOrders />);
-    fireEvent.click(await screen.findByRole('button', { name: t('web.page_older') }));
+    fireEvent.click(await screen.findByRole('button', { name: t('web.page_next') }));
     await waitFor(() => expect(lastRead(api.calls, '/orders').url).toContain('cursor=C2'));
     const box = screen.getByLabelText(t('web.list_search_label'));
     fireEvent.change(box, { target: { value: 'alir' } });
@@ -193,22 +194,22 @@ describe('the cursor trail after a filter change', () => {
       { url: '/customer-tags', body: { tags: [] } },
     ]);
     renderPage(<LiveUsers />);
-    fireEvent.click(await screen.findByRole('button', { name: t('web.page_older') }));
+    fireEvent.click(await screen.findByRole('button', { name: t('web.page_next') }));
     await waitFor(() => expect(lastRead(api.calls, '/users').url).toContain('cursor=C2'));
-    fireEvent.click(
-      within(openFilterPanel()).getByRole('button', { name: t('web.user_status_blocked') }),
-    );
+    fireEvent.click(screen.getByRole('button', { name: t('web.user_status_blocked') }));
     await waitFor(() => expect(lastRead(api.calls, '/users').url).toContain('status=BLOCKED'));
-    // The filter's own «همه» puts the list back to unfiltered (one filter: no «پاک کردن همه»).
-    // «همه» is also the «منبع» filter's reset chip; the status filter is the first row.
+    // The status choice's own «همه» puts the list back to unfiltered.
     fireEvent.click(
-      within(openFilterPanel()).getAllByRole('button', { name: t('web.users_filter_all') })[0]!,
+      within(screen.getByRole('group', { name: t('web.list_customer_status') })).getByRole(
+        'button',
+        { name: t('web.word_all') },
+      ),
     );
     await waitFor(() => expect(window.location.search).toBe(''));
     // The first page of the unfiltered list (served from cache here, so asked of the pager):
     // no trail behind it, so nothing to go back to.
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: t('web.page_newer') })).toBeDisabled(),
+      expect(screen.getByRole('button', { name: t('web.page_previous') })).toBeDisabled(),
     );
     expect(lastRead(api.calls, '/users').url).not.toContain('cursor=');
   });

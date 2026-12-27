@@ -1,6 +1,7 @@
 // Inline buttons shared by more than one flow.
 // Moved verbatim out of bot-runtime.ts, which still re-exports every name it exported.
 import { RESELLER_REQUEST_CALLBACKS, type CustomerNotificationKind } from '@nexa/contracts';
+import { shopCallbackData } from './digital-shop-callback.js';
 import type { CustomerButton } from '../../../modules/commerce/messaging/application/ports.js';
 import { SUPPORT_CALLBACK_DATA } from '../../../modules/commerce/provisioning/application/delivery.service.js';
 import { inlineLabel } from '../../../modules/commerce/messaging/application/inline-buttons.js';
@@ -192,6 +193,13 @@ export function notificationButtons(
    * own «افزایش موجودی», so the flow it opens is the existing one, not a copy. No id: the
    * tap's customer is the subject, and the top-up re-decides what it may offer.
    */
+  // A timed digital product near its end: the orders list opens it, and the shop sells the next.
+  if (kind === 'DIGITAL_SUBSCRIPTION_ENDING' || kind === 'DIGITAL_SUBSCRIPTION_ENDED') {
+    return [
+      { ...inlineLabel('shop.orders'), data: shopCallbackData({ action: 'ORDERS', after: null }) },
+      { ...inlineLabel('shop.home'), data: shopCallbackData({ action: 'HOME' }) },
+    ];
+  }
   if (kind === 'WALLET_LOW_BALANCE') {
     return [{ ...inlineLabel('wallet.topup'), data: TOPUP_MENU_CALLBACK_PREFIX }];
   }

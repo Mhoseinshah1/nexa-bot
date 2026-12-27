@@ -638,24 +638,57 @@ export function cancelTapRefusal(
   return null;
 }
 
-/**
- * Whether a receipt for the REMAINDER may be sent NOW: the provider reports an underpayment
- * and a remainder invoice, has not said it already has the remainder's receipt, and no upload
- * is on its way. (The ordinary receipt button is for a `pending` invoice only.)
- */
-export function remainderReceiptAvailable(
-  invoice: Pick<GatewayInvoiceRecord, 'providerStatus' | 'creationState'>,
-  facts: Pick<
-    GatewayProviderFacts,
-    'need' | 'remainingInvoiceId' | 'remainingReceiptReceived'
-  > | null,
-  submissions: readonly Pick<GatewayReceiptSubmissionRecord, 'state' | 'inquiryResolvedAt'>[],
+type RemainderFacts = Pick<
+  GatewayProviderFacts,
+  'need' | 'remainingInvoiceId' | 'remainingReceiptReceived'
+>;
+type ReceiptEvidence = Pick<
+  GatewayReceiptSubmissionRecord,
+  'providerInvoiceId' | 'state' | 'inquiryResolvedAt'
+>;
+
+/** Legacy TonPays issues a separate invoice for the remainder. */
+export function legacyRemainderInvoiceId(
+  invoice: Pick<GatewayInvoiceRecord, 'providerInvoiceId'>,
+  facts: RemainderFacts | null,
+): string | null {
+  return invoice.providerInvoiceId !== null &&
+    facts?.need === 'LESS' &&
+    facts.remainingInvoiceId !== invoice.providerInvoiceId
+    ? facts.remainingInvoiceId
+    : null;
+}
+
+export function receiptSubmissionRecorded(submission: ReceiptEvidence): boolean {
+  return submission.state === 'ACCEPTED' || receiptBusy([submission]);
+}
+
+export function legacyRemainderReceiptSubmitted(
+  invoice: Pick<GatewayInvoiceRecord, 'providerInvoiceId'>,
+  facts: RemainderFacts | null,
+  submissions: readonly ReceiptEvidence[],
 ): boolean {
-  if (invoice.creationState !== 'CREATED') return false;
-  if (invoice.providerStatus !== TONPAYS_TELEGRAM_STATUS_LESS) return false;
-  if (facts === null || facts.need !== 'LESS' || facts.remainingInvoiceId === null) return false;
-  if (facts.remainingReceiptReceived === true) return false;
-  return !receiptBusy(submissions);
+  const target = legacyRemainderInvoiceId(invoice, facts);
+  return (
+    target !== null &&
+    (facts?.remainingReceiptReceived === true ||
+      submissions.some((one) => one.providerInvoiceId === target && receiptSubmissionRecorded(one)))
+  );
+}
+
+/** A supplemental upload must target the current remainder and respect the payment-wide upload lock. */
+export function remainderReceiptAvailable(
+  invoice: Pick<GatewayInvoiceRecord, 'providerStatus' | 'creationState' | 'providerInvoiceId'>,
+  facts: RemainderFacts | null,
+  submissions: readonly ReceiptEvidence[],
+): boolean {
+  return (
+    invoice.creationState === 'CREATED' &&
+    invoice.providerStatus === TONPAYS_TELEGRAM_STATUS_LESS &&
+    legacyRemainderInvoiceId(invoice, facts) !== null &&
+    !legacyRemainderReceiptSubmitted(invoice, facts, submissions) &&
+    !receiptBusy(submissions)
+  );
 }
 
 /**

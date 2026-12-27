@@ -1,8 +1,10 @@
 import { isSystemContext, type TenantContext } from '@nexa/contracts';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { withSystemScopeIn } from '../../../../infrastructure/persistence/database-scope.js';
 import {
+  dpAllocations,
   dpInventoryDeliveries,
+  dpManualSteps,
   dpOrderFulfillments,
   dpOrderLines,
   orders,
@@ -79,7 +81,8 @@ export class DrizzleDigitalFulfillmentRepository implements DigitalFulfillmentRe
     input: DigitalSettlementIdentity & {
       lineId: string;
       outcome: DigitalFulfillmentOutcome;
-      allocationIds: readonly string[];
+      deliveredAllocationIds: readonly string[];
+      manualStep: { readonly id: string; readonly deadline: Date } | null;
       now: Date;
     },
     { tx, scope: transactionScope }: TransactionScope,
@@ -98,16 +101,48 @@ export class DrizzleDigitalFulfillmentRepository implements DigitalFulfillmentRe
         state: input.outcome,
         settledAt: input.now,
       });
+      if (input.manualStep !== null) {
+        await tx.insert(dpManualSteps).values({
+          tenantId,
+          id: input.manualStep.id,
+          orderId: input.orderId,
+          lineId: input.lineId,
+          paymentId: input.paymentId,
+          deadline: input.manualStep.deadline,
+          createdAt: input.now,
+          updatedAt: input.now,
+        });
+      }
       // Keep INSERT statement size bounded independently of a catalog quantity limit.
       const batchSize = 1_000;
-      for (let offset = 0; offset < input.allocationIds.length; offset += batchSize) {
-        const batch = input.allocationIds.slice(offset, offset + batchSize);
+      for (let offset = 0; offset < input.deliveredAllocationIds.length; offset += batchSize) {
+        const batch = input.deliveredAllocationIds.slice(offset, offset + batchSize);
         await tx
           .insert(dpInventoryDeliveries)
           .values(
             batch.map((allocationId) => ({ tenantId, allocationId, deliveredAt: input.now })),
           );
       }
+    });
+  }
+
+  async releaseAllocations(
+    scope: TenantContext,
+    lineId: string,
+    at: Date,
+    { tx }: TransactionScope,
+  ): Promise<void> {
+    const tenantId = requireTenantId(scope);
+    await withSystemScopeIn(tx, 'digital fulfillment: hand over the waiting codes', async () => {
+      await tx.execute(sql`
+        INSERT INTO ${dpInventoryDeliveries} (tenant_id, allocation_id, delivered_at)
+        SELECT ${dpAllocations.tenantId}, ${dpAllocations.id}, ${at}::timestamptz
+          FROM ${dpAllocations}
+         WHERE ${dpAllocations.tenantId} = ${tenantId}
+           AND ${dpAllocations.orderLineId} = ${lineId}
+           AND ${dpAllocations.reason} = 'SALE'
+        ON CONFLICT DO NOTHING
+      `);
     });
   }
 }

@@ -44,10 +44,12 @@ import {
   type TetraPayEnvironment,
   type TetraPayEvidence,
   type TetraPayPartialDecision,
+  type TonPaysV2VerificationStatus,
 } from '@nexa/contracts';
 import { enumCheck, nullableEnumCheck, timestamptz } from './_shared.js';
 import { botInstances, tenants } from './tenancy.js';
 import { customers } from './customers.js';
+import { digitalGatewayCredentials } from './digital-gateways.js';
 import { payments } from './payments.js';
 import { paymentGatewayCredentials } from './gateways.js';
 
@@ -121,6 +123,16 @@ export const gatewayInvoices = pgTable(
     requestAmount: bigint('request_amount', { mode: 'bigint' }),
     finalAmount: bigint('final_amount', { mode: 'bigint' }),
     tonPaysV2AccountId: uuid('tonpays_v2_account_id'),
+    /**
+     * Which engine instance runs this invoice, and so whose account it was opened with. `DIGITAL`:
+     * the digital shop's own account. Stars invoices are `ORDINARY` in both shops, since the bot's
+     * own webhook records their charge. Written once (`nexa_gateway_invoices_lane_guard`).
+     */
+    paymentLane: text('payment_lane', { enum: ['ORDINARY', 'DIGITAL'] })
+      .notNull()
+      .default('ORDINARY'),
+    /** The TonPays V2 account of a `DIGITAL` invoice. */
+    digitalAccountId: uuid('digital_account_id'),
     tonPaysV2Mode: jsonb('tonpays_v2_mode'),
     tonPaysV2PaidAmount: bigint('tonpays_v2_paid_amount', { mode: 'bigint' }),
     tonPaysV2RemainingAmount: bigint('tonpays_v2_remaining_amount', { mode: 'bigint' }),
@@ -129,6 +141,13 @@ export const gatewayInvoices = pgTable(
     tonPaysV2UniqueAmount: bigint('tonpays_v2_unique_amount', { mode: 'bigint' }),
     tonPaysV2OverpaymentAmount: bigint('tonpays_v2_overpayment_amount', { mode: 'bigint' }),
     tonPaysV2CardBankName: text('tonpays_v2_card_bank_name'),
+    /** What the provider asks of the payer before it shows a card (API v2, 1 Dey 1405, p. 36). */
+    tonPaysV2Verification: jsonb('tonpays_v2_verification').$type<{
+      readonly status: TonPaysV2VerificationStatus;
+      readonly url: string | null;
+      readonly attemptsLeft: number;
+    }>(),
+    tonPaysV2RefundUrl: text('tonpays_v2_refund_url'),
     creditAmount: bigint('credit_amount', { mode: 'bigint' }),
     /** The last status the INQUIRY returned — the only one with any authority. */
     providerStatus: text('provider_status'),
@@ -316,9 +335,23 @@ export const gatewayInvoices = pgTable(
       ],
       name: 'gateway_invoices_tonpays_v2_account_fk',
     }),
+    foreignKey({
+      columns: [table.tenantId, table.provider, table.digitalAccountId],
+      foreignColumns: [
+        digitalGatewayCredentials.tenantId,
+        digitalGatewayCredentials.provider,
+        digitalGatewayCredentials.id,
+      ],
+      name: 'gateway_invoices_digital_account_fk',
+    }),
+    check(
+      'gateway_invoices_payment_lane_check',
+      enumCheck('payment_lane', ['ORDINARY', 'DIGITAL']),
+    ),
     check(
       'gateway_invoices_tonpays_v2_scope_check',
-      sql`(provider = 'TONPAYS_V2') = (tonpays_v2_account_id IS NOT NULL)
+      sql`(provider = 'TONPAYS_V2' AND payment_lane = 'ORDINARY') = (tonpays_v2_account_id IS NOT NULL)
+          AND (provider = 'TONPAYS_V2' AND payment_lane = 'DIGITAL') = (digital_account_id IS NOT NULL)
           AND (provider = 'TONPAYS_V2') = (tonpays_v2_mode IS NOT NULL)
           AND (provider <> 'TONPAYS_V2' OR
             (provider_unit = 'IRR' AND conversion_policy = 'SAME_UNIT'
@@ -516,7 +549,14 @@ export const gatewayInvoices = pgTable(
     ),
     check(
       'gateway_invoices_provider_user_id_check',
-      sql`provider_user_id IS NULL OR (provider IN ('CENTRALPAY', 'CUSTOM', 'TONPAYS_V2') AND provider_user_id ~ '^[0-9]{10}$')`,
+      sql`provider_user_id IS NULL OR (provider IN ('CENTRALPAY', 'CUSTOM') AND provider_user_id ~ '^[0-9]{10}$')
+          OR (provider = 'TONPAYS_V2' AND provider_user_id ~ '^[0-9]{3,64}$')`,
+    ),
+    check(
+      'gateway_invoices_tonpays_v2_verification_check',
+      sql`(tonpays_v2_verification IS NULL AND tonpays_v2_refund_url IS NULL) OR (provider = 'TONPAYS_V2'
+          AND (tonpays_v2_verification IS NULL
+            OR COALESCE(tonpays_v2_verification->>'status' IN ('pending', 'verified', 'blocked'), false)))`,
     ),
     /*
      * CentralPay's `orderId` is unique across EVERY tenant: tenants that share one merchant

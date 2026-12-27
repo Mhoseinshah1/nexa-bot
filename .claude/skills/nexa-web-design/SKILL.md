@@ -39,6 +39,11 @@ carried over are in `references/redesign-status.md`; read it before any visual w
 - **Touch:** on `(pointer: coarse) and (hover: none)` controls are 44px
   (`--ctl-h`). Raise a target inside that block so desktop stays dense.
   `tests/unit/web-touch-tokens.test.ts`, `pnpm web:responsive`.
+- **No button scrolls the page** to another section: use a tab, a drawer or a filter. Three
+  buttons are the owner's approved exception, and only on their own page: «نمودارها» and
+  «وضعیت سامانه» on `/`, and «پیش‌نمایش قیمت» on `/discounts`. They are listed in
+  `APPROVED_SCROLLS` (`scripts/web-shots/no-scroll.mjs`), which `pnpm web:no-scroll` enforces;
+  adding one needs the owner. `tests/unit/web-no-scroll.test.ts` pins the list.
 - **Accessibility:** visible `:focus-visible` rings (base.css), reduced-motion
   honoured, real buttons/links, labelled inputs, dialogs via the kit (focus
   trap, portal). Keyboard reachability is part of done.

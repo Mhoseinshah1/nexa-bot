@@ -1,4 +1,15 @@
-import { Body, Controller, Get, HttpCode, Inject, Param, Post, Query, Req } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  Inject,
+  Param,
+  Post,
+  Query,
+  Req,
+} from '@nestjs/common';
 import type { FastifyRequest } from 'fastify';
 import {
   ADDON_RATE_ROUTES,
@@ -9,6 +20,7 @@ import {
   productStatusRequestSchema,
   serviceAddonListQuerySchema,
   serviceAddonWriteSchema,
+  type CatalogItemDeletedResponse,
   type PanelId,
   type ProductId,
   type ServiceAddonId,
@@ -60,6 +72,27 @@ export class ServiceAddonsController {
   async saveRate(@Req() request: FastifyRequest, @Body() body: unknown) {
     const { scope, actor } = await authenticateAdmin(this.container, request);
     return this.container.addonRates.save(scope, actor, body);
+  }
+
+  @Delete('service-addon-rates/:id')
+  async removeRate(
+    @Req() request: FastifyRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ): Promise<CatalogItemDeletedResponse> {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    return this.container.addonRates.remove(scope, actor, id, body);
+  }
+
+  @Delete('service-addons/:id')
+  async remove(
+    @Req() request: FastifyRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ): Promise<CatalogItemDeletedResponse> {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    const { idempotencyKey } = productStatusRequestSchema.parse(body);
+    return this.container.serviceAddons.remove(scope, actor, { idempotencyKey, addonId: id });
   }
 
   @Get(SERVICE_ADDON_ROUTES.list)

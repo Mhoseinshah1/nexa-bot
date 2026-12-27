@@ -149,8 +149,10 @@ export class DrizzlePanelRepository implements PanelRepository {
       options.archived === 'ALL'
         ? sql`TRUE`
         : options.archived === 'ARCHIVED'
-          ? sql`${panels.status} = 'ARCHIVED'`
-          : sql`${panels.status} <> 'ARCHIVED'`;
+          ? sql`${panels.status} = 'ARCHIVED' AND ${panels.deletedAt} IS NULL`
+          : options.archived === 'DELETED'
+            ? sql`${panels.status} = 'ARCHIVED' AND ${panels.deletedAt} IS NOT NULL`
+            : sql`${panels.status} <> 'ARCHIVED'`;
     const after =
       options.cursor === null
         ? sql`TRUE`
@@ -1406,6 +1408,7 @@ function toRecord(row: typeof panels.$inferSelect): PanelRecord {
     // owns the schema that decides it. See `PanelRecord.activation`.
     activation: row.activation,
     archivedAt: row.archivedAt,
+    deletedAt: row.deletedAt,
     balancingGroup: row.balancingGroup,
     filesOnlyDelivery: row.filesOnlyDelivery,
     // Narrowed from `text`: `panels_qr_kind_check` is what makes the cast safe.

@@ -1,3 +1,7 @@
+import { useRoute } from '../router';
+import { Sheet } from './sheet';
+import { ToolSlot } from '../workspace';
+import { Icon } from './icons';
 import { useMemo, useState } from 'react';
 import { t } from '../i18n/web.fa';
 import { formatNumber } from '../format';
@@ -180,9 +184,83 @@ export function ListExportBar<T>({
   /** Overrides the default select-the-page label. */
   selectAllLabel?: string;
 }) {
+  const { path } = useRoute();
+  const [dialog, open] = useState(false);
   if (!allowed || selection.rows.length === 0) return null;
   const count = selection.chosen.length;
   const exported = count > 0 ? selection.chosen : selection.rows.slice(0, CSV_EXPORT_MAX_ROWS);
+  if (['/users', '/orders', '/payments'].includes(path)) {
+    const download = () => downloadCsv(filename + '.csv', toCsv(exported, columns));
+    return (
+      <>
+        <ToolSlot slot="export">
+          <button
+            type="button"
+            className="lc-tool lc-export"
+            onClick={() => open(true)}
+            title={t('web.export_csv')}
+            aria-label={t('web.export_csv')}
+          >
+            <Icon name="download" size={16} />
+          </button>
+        </ToolSlot>
+        {count > 0 && (
+          <div className="lc-chosen" role="group">
+            <label>
+              <input
+                type="checkbox"
+                checked={count === Math.min(CSV_EXPORT_MAX_ROWS, selection.rows.length)}
+                onChange={() => selection.toggleAll()}
+              />
+              {t('web.export_select_page')}
+            </label>
+            <span aria-live="polite">
+              {t('web.export_rows_chosen').replace('{n}', formatNumber(count))}
+            </span>
+            <button type="button" className="btn sm" onClick={download}>
+              {t('web.export_csv')}
+            </button>
+            <button
+              type="button"
+              aria-label={t('web.kit_selection_clear')}
+              className="btn ghost icon sm"
+              onClick={selection.clear}
+            >
+              <Icon name="x" size={15} />
+            </button>
+          </div>
+        )}
+        {dialog && (
+          <Sheet title={t('web.export_csv')} close={() => open(false)}>
+            <p>
+              {t(count > 0 ? 'web.export_chosen_rows' : 'web.export_page_rows').replace(
+                '{n}',
+                formatNumber(exported.length),
+              )}
+            </p>
+            <p className="muted small">
+              {t('web.export_limits').replace('{n}', formatNumber(CSV_EXPORT_MAX_ROWS))}
+            </p>
+            <div className="ws-foot">
+              <button className="btn ghost" type="button" onClick={() => open(false)}>
+                {t('web.word_cancel')}
+              </button>
+              <button
+                className="btn primary"
+                type="button"
+                onClick={() => {
+                  download();
+                  open(false);
+                }}
+              >
+                {t('web.export_download')}
+              </button>
+            </div>
+          </Sheet>
+        )}
+      </>
+    );
+  }
   return (
     <div className="list-export-bar" role="group" aria-label={t('web.export_bar')}>
       <Checkbox

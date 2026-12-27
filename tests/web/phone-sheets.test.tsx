@@ -135,6 +135,13 @@ describe('the date picker sheet', () => {
             onClear: () => undefined,
             control: <DateHarness />,
           },
+          {
+            key: 'kind',
+            label: 'نوع',
+            active: null,
+            onClear: () => undefined,
+            control: <input aria-label="نوع" />,
+          },
         ]}
       />,
     );

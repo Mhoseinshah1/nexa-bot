@@ -6,15 +6,16 @@ import {
   type ActorContext,
   type CorrelationId,
   type PermissionKey,
+  type SecretCipher,
   type TenantContext,
   type UserId,
 } from '@nexa/contracts';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { DigitalFulfillmentService } from '../../apps/api/src/modules/commerce/digital-fulfillment/application/digital-fulfillment.service';
-import { ManualStagingService } from '../../apps/api/src/modules/commerce/digital-fulfillment/application/manual-staging.service';
+import { ManualFulfillmentService } from '../../apps/api/src/modules/commerce/digital-fulfillment/application/manual-fulfillment.service';
 import { DrizzleDigitalFulfillmentRepository } from '../../apps/api/src/modules/commerce/digital-fulfillment/infrastructure/drizzle-digital-fulfillment.repository';
-import { DrizzleManualStagingRepository } from '../../apps/api/src/modules/commerce/digital-fulfillment/infrastructure/drizzle-manual-staging.repository';
+import { DrizzleManualFulfillmentRepository } from '../../apps/api/src/modules/commerce/digital-fulfillment/infrastructure/drizzle-manual-fulfillment.repository';
 import { DrizzleDigitalInventory } from '../../apps/api/src/modules/commerce/digital-inventory/infrastructure/drizzle-digital-inventory';
 import { DrizzleDigitalOrderStock } from '../../apps/api/src/modules/commerce/digital-order-stock/stock.repository';
 import { DrizzleDigitalWarrantySubmissionRepository } from '../../apps/api/src/modules/commerce/digital-warranty/infrastructure/drizzle-digital-warranty-submission.repository';
@@ -42,6 +43,10 @@ import { TENANT_REPLACE_REASON } from '../../apps/api/src/modules/platform/backu
 import { migrateOnce, testAppDatabaseUrl, testOwnerDatabaseUrl } from './harness';
 
 const now = new Date('2026-01-01T10:00:00Z');
+const cipher: SecretCipher = {
+  encrypt: () => ({ ciphertext: 'fixture', keyId: 'fixture' }),
+  decrypt: () => '{}',
+} as never;
 const plan =
   '{"strategy":"INVENTORY","steps":[{"kind":"ALLOCATE_INVENTORY"}],"revealAfter":"COMPLETION"}';
 
@@ -53,6 +58,7 @@ describe('paid digital fulfillment', () => {
     new DrizzleDigitalFulfillmentRepository(),
     new DrizzleDigitalOrderStock(),
     { uuid: randomUUID, callbackRef: randomUUID },
+    async () => 24,
   );
 
   beforeAll(async () => {
@@ -81,6 +87,7 @@ describe('paid digital fulfillment', () => {
     fulfillmentPlan = plan,
     starsAmount: bigint | null = null,
     policy = '{}',
+    hasPrivateInputs = false,
   ) {
     const tenantId = randomUUID();
     const customerId = randomUUID();
@@ -119,9 +126,11 @@ describe('paid digital fulfillment', () => {
           ${now.toISOString()}, 'DIGITAL')`);
       await tx.execute(sql`INSERT INTO dp_order_lines (tenant_id, id, order_id, variant_id,
         variant_revision, product_title, variant_title, quantity, unit_price_amount, currency,
-        policy, fulfillment_plan, terms_text_hash, bot_instance_id, sales_channel, created_at, stars_amount)
+        policy, fulfillment_plan, terms_text_hash, bot_instance_id, sales_channel, created_at, stars_amount,
+        inputs_ciphertext, inputs_key_id)
         VALUES (${tenantId}, ${line}, ${orderId}, ${variant}, 1, 'Synthetic', 'Synthetic', ${quantity},
-          100, 'IRT', ${policy}::jsonb, ${fulfillmentPlan}::jsonb, repeat('a',64), ${bot}, 'TELEGRAM_BOT', ${now.toISOString()}, ${starsAmount})`);
+          100, 'IRT', ${policy}::jsonb, ${fulfillmentPlan}::jsonb, repeat('a',64), ${bot}, 'TELEGRAM_BOT', ${now.toISOString()}, ${starsAmount},
+          ${hasPrivateInputs ? 'fixture' : null}, ${hasPrivateInputs ? 'fixture' : null})`);
       for (let index = 0; index < stock; index += 1) {
         const item = index === 0 ? firstItem : randomUUID();
         await tx.execute(sql`INSERT INTO dp_inventory_items (tenant_id, id, variant_id, state,
@@ -139,7 +148,11 @@ describe('paid digital fulfillment', () => {
 
   type Fixture = Awaited<ReturnType<typeof seed>>;
 
-  async function manualCase(strategy: 'MANUAL' | 'INVENTORY_THEN_MANUAL', startedAt = new Date()) {
+  async function manualCase(
+    strategy: 'MANUAL' | 'INVENTORY_THEN_MANUAL',
+    startedAt = new Date(),
+    hasPrivateInputs = false,
+  ) {
     const steps = strategy === 'MANUAL' ? [] : [{ kind: 'ALLOCATE_INVENTORY' }];
     const fixture = await seed(
       1,
@@ -149,6 +162,9 @@ describe('paid digital fulfillment', () => {
         revealAfter: 'COMPLETION',
         steps: [...steps, { kind: 'MANUAL_ACTION', instructionsFa: 'مرحلهٔ آزمایشی' }],
       }),
+      null,
+      '{}',
+      hasPrivateInputs,
     );
     const ids = new Uuidv7IdGenerator();
     const stepId = ids.uuid();
@@ -172,6 +188,10 @@ describe('paid digital fulfillment', () => {
             ${now.toISOString()} FROM dp_inventory_items WHERE tenant_id=${fixture.scope.tenantId}
             AND id=${fixture.firstItem}`);
       }
+      await tx.execute(sql`INSERT INTO dp_order_fulfillments
+        (tenant_id, order_id, customer_id, order_line_id, payment_id, state, settled_at)
+        VALUES (${fixture.scope.tenantId}, ${fixture.orderId}, ${fixture.customerId},
+          ${fixture.lineId}, ${fixture.paymentId}, 'AWAITING_DELIVERY', ${now.toISOString()})`);
       await tx.execute(sql`INSERT INTO dp_manual_steps
         (tenant_id, id, order_id, line_id, payment_id, deadline, created_at, updated_at)
         VALUES (${fixture.scope.tenantId}, ${stepId}, ${fixture.orderId}, ${fixture.lineId},
@@ -189,14 +209,19 @@ describe('paid digital fulfillment', () => {
       new Set<PermissionKey>([
         a.id === reviewer ? 'digital.reconcile' : 'digital.fulfillment.manage',
       ]);
-    const lane = new ManualStagingService({
+    const lane = new ManualFulfillmentService({
       clock: { now: () => instant },
       ids,
       scopeActivity: { scopeIsActive: async () => true },
       uow: new DrizzleUnitOfWork(app.db, UNGATED),
       idempotency: new DrizzleIdempotencyStore(app.db, ids),
-      repository: new DrizzleManualStagingRepository(),
+      repository: new DrizzleManualFulfillmentRepository(),
       audit: { record: vi.fn() },
+      cipher,
+      outbox: { write: vi.fn() },
+      notifier: { notifyThrough: vi.fn() } as never,
+      releaseAllocations: (scope, lineId, at, tx) =>
+        new DrizzleDigitalFulfillmentRepository().releaseAllocations(scope, lineId, at, tx),
       opsLog: { record: vi.fn() } as never,
       sessions: { isLive: vi.fn(async () => true) } as never,
       guard: {
@@ -225,10 +250,10 @@ describe('paid digital fulfillment', () => {
     };
   }
 
-  it('PR 10 commits a leased manual execution intent before a separate synthetic completion', async () => {
+  it('PR 10 commits a leased manual execution intent before its separate completion', async () => {
     const { lane, scope, holder, stepId, fixture } = await manualCase('MANUAL');
     await expect(
-      lane.status(
+      lane.detail(
         { ...scope, tenantId: randomUUID() as TenantContext['tenantId'] },
         holder,
         stepId,
@@ -256,10 +281,10 @@ describe('paid digital fulfillment', () => {
     const intentId = started.intent?.id;
     expect(intentId).toBeDefined();
     const simulate = {
-      action: 'SIMULATE',
+      action: 'COMPLETE',
       leaseVersion: 1,
       intentId,
-      outcome: 'EXECUTED',
+      delivery: 'نتیجهٔ ساختگی',
       idempotencyKey: 'fixture-simulate',
     };
     await expect(
@@ -277,6 +302,32 @@ describe('paid digital fulfillment', () => {
       AND id=${fixture.orderId}`)
       ).rows,
     ).toEqual([{ state: 'PAID' }]);
+  });
+
+  it('withholds private inputs at lease expiry without another operator command', async () => {
+    const { lane, scope, holder, reviewer, stepId, advance } = await manualCase(
+      'MANUAL',
+      new Date(),
+      true,
+    );
+    await lane.command(scope, holder, stepId, { action: 'CLAIM', idempotencyKey: 'fixture-claim' });
+    await lane.command(scope, holder, stepId, {
+      action: 'START',
+      leaseVersion: 1,
+      idempotencyKey: 'fixture-start',
+    });
+    expect(await lane.detail(scope, holder, stepId)).toMatchObject({
+      state: 'EXECUTING',
+      hasPrivateInputs: true,
+      privateInputs: {},
+    });
+    expect(await lane.detail(scope, reviewer, stepId)).toMatchObject({ privateInputs: null });
+    advance(30 * 60_000);
+    expect(await lane.detail(scope, holder, stepId)).toMatchObject({
+      state: 'EXECUTING',
+      hasPrivateInputs: true,
+      privateInputs: null,
+    });
   });
 
   it('PR 10 releases an expired claim only with a locked absence of durable intent', async () => {
@@ -367,7 +418,7 @@ describe('paid digital fulfillment', () => {
         idempotencyKey: 'fixture-backdated',
       }),
     ).rejects.toMatchObject({ cause: { code: '23514' } });
-    expect(await lane.status(scope, holder, stepId)).toMatchObject({
+    expect(await lane.detail(scope, holder, stepId)).toMatchObject({
       state: 'CLAIMED',
       intent: null,
     });
@@ -382,10 +433,10 @@ describe('paid digital fulfillment', () => {
       idempotencyKey: 'fixture-start',
     });
     await lane.command(scope, holder, stepId, {
-      action: 'SIMULATE',
+      action: 'COMPLETE',
       leaseVersion: 1,
       intentId: started.intent?.id,
-      outcome: 'EXECUTED',
+      delivery: 'نتیجهٔ ساختگی',
       idempotencyKey: 'fixture-preserve',
     });
     const historyOf = () =>
@@ -462,10 +513,10 @@ describe('paid digital fulfillment', () => {
     advance(30 * 60_000);
     expect(
       await lane.command(scope, holder, stepId, {
-        action: 'SIMULATE',
+        action: 'COMPLETE',
         leaseVersion: 1,
         intentId,
-        outcome: 'EXECUTED',
+        delivery: 'نتیجهٔ ساختگی',
         idempotencyKey: 'fixture-late',
       }),
     ).toMatchObject({
@@ -477,6 +528,7 @@ describe('paid digital fulfillment', () => {
       intentId,
       outcome: 'EXECUTED',
       reason: 'شاهد ساختگی معتبر',
+      delivery: 'نتیجهٔ ساختگی',
       idempotencyKey: 'fixture-reconcile',
     };
     await expect(lane.command(scope, holder, stepId, reconcile)).rejects.toMatchObject({
@@ -1187,7 +1239,13 @@ describe('paid digital fulfillment', () => {
         app.db.transaction((tx) =>
           repository.complete(
             customer.scope,
-            { ...customer, outcome: 'REFUND_REQUESTED', allocationIds: [], now },
+            {
+              ...customer,
+              outcome: 'REFUND_REQUESTED',
+              deliveredAllocationIds: [],
+              manualStep: null,
+              now,
+            },
             { tx, scope: other.scope },
           ),
         ),
@@ -1244,20 +1302,29 @@ describe('paid digital fulfillment', () => {
     });
   });
 
-  it('keeps an already-paid unsupported plan as an obligation without exposing inventory', async () => {
+  it('queues a hand-made order for its operator, and one nobody can carry out for its refund', async () => {
     const manual = JSON.stringify({
       strategy: 'MANUAL',
       steps: [{ kind: 'MANUAL_ACTION', instructionsFa: 'آزمایشی' }],
       revealAfter: 'COMPLETION',
     });
-    const fixture = await seed(1, 1, manual);
-    await expect(settle(fixture)).resolves.toBe('REFUND_REQUESTED');
-    expect(await counts(fixture)).toMatchObject({
-      allocations: 0,
-      deliveries: 0,
-      fulfillment: 'REFUND_REQUESTED',
-      order_state: 'PAID',
-    });
+    for (const [plan, outcome, steps] of [
+      [manual, 'AWAITING_DELIVERY', 1],
+      ['{"strategy":"UNKNOWN","steps":[],"revealAfter":"COMPLETION"}', 'REFUND_REQUESTED', 0],
+    ] as const) {
+      const fixture = await seed(1, 1, plan);
+      await expect(settle(fixture)).resolves.toBe(outcome);
+      await expect(settle(fixture)).resolves.toBe(outcome);
+      expect(await counts(fixture)).toMatchObject({
+        allocations: 0,
+        deliveries: 0,
+        fulfillment: outcome,
+        order_state: 'PAID',
+      });
+      const queued = await owner.db.execute(sql`SELECT state FROM dp_manual_steps
+        WHERE tenant_id = ${fixture.scope.tenantId}`);
+      expect(queued.rows).toHaveLength(steps);
+    }
   });
 
   it('keeps a paid refund obligation without partial allocations or wallet credit', async () => {

@@ -16,7 +16,7 @@ export class MiniAppDigitalInventoryController {
     @Res() reply: FastifyReply,
   ): Promise<void> {
     reply.header('cache-control', 'no-store');
-    const call = await miniAppCall(this.container, request, { gated: true });
+    const call = await miniAppCall(this.container, request, { gated: true, shop: true });
     const target = parseWith(digitalInventoryRevealSchema, params);
     const result = await this.container.digitalInventory.reveal(call.context, call.actor, {
       ...target,

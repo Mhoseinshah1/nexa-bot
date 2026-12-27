@@ -52,6 +52,8 @@ export function TonPaysV2Status({
     view.status !== 'approved' &&
     view.status !== 'rejected' &&
     view.status !== 'cancelled';
+  const { verification } = view;
+  const verifying = verification?.status === 'pending' && verification.url !== null;
   const displayAmount =
     view.status === 'need_action_less' ? view.remainingAmountRial : view.finalAmountRial;
   const amountToCopy =
@@ -172,6 +174,25 @@ export function TonPaysV2Status({
             </Button>
           )}
         </>
+      )}
+      {view.kind === 'CUSTOM_WEB' && stillPayable && verifying && (
+        <>
+          <p>{t('miniapp.tonpays_verify_first')}</p>
+          <Button primary onClick={() => openExternal(verification.url as string)}>
+            {t('miniapp.tonpays_verify')}
+          </Button>
+          <p className="muted">
+            {t('miniapp.tonpays_verify_attempts', { count: verification.attemptsLeft })}
+          </p>
+        </>
+      )}
+      {view.kind === 'CUSTOM_WEB' && stillPayable && verification?.status === 'blocked' && (
+        <p role="alert">{t('miniapp.tonpays_verify_blocked')}</p>
+      )}
+      {view.refundUrl !== undefined && (
+        <Button onClick={() => openExternal(view.refundUrl as string)}>
+          {t('miniapp.tonpays_refund_page')}
+        </Button>
       )}
       {view.kind === 'CUSTOM_WEB' && (
         <>

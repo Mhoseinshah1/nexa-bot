@@ -8,8 +8,6 @@ import type {
   OpsLogGroupProblem,
   OpsLogGroupResponse,
   OpsLogGroupView,
-  OpsLogTopicCategory,
-  OpsLogTopicState,
 } from '@nexa/contracts';
 import {
   ApiError,
@@ -26,7 +24,8 @@ import { pollUnlessFinalWhile } from '../polling';
 import { useSubmissionKey } from '../submission-key';
 import { t, type WebKey } from '../i18n/web.fa';
 import { messageFor } from './settings';
-import { OpsLogTypeSwitches } from './ops-log-types';
+import { OPS_TOPIC_NAME, OpsLogTypeSwitches } from './ops-log-types';
+import { OpsTopicsCard } from './ops-topics';
 import {
   Disclosure,
   Badge,
@@ -90,29 +89,6 @@ const PROBLEM_TEXT: Readonly<Record<OpsLogGroupProblem, WebKey>> = {
   CHAT_UNREACHABLE: 'web.opsgroup_problem_chat_unreachable',
   BOT_INACTIVE: 'web.opsgroup_problem_bot_inactive',
   TOPIC_CREATE_FAILED: 'web.opsgroup_problem_topic_create_failed',
-};
-
-const TOPIC_NAME: Readonly<Record<OpsLogTopicCategory, WebKey>> = {
-  SYSTEM: 'web.opsgroup_topic_system',
-  ERRORS: 'web.opsgroup_topic_errors',
-  PAYMENTS: 'web.opsgroup_topic_payments',
-  SERVICES: 'web.opsgroup_topic_services',
-  PANELS: 'web.opsgroup_topic_panels',
-  BOT: 'web.opsgroup_topic_bot',
-  SECURITY: 'web.opsgroup_topic_security',
-  BACKUPS: 'web.opsgroup_topic_backups',
-  USERS: 'web.opsgroup_topic_users',
-  REPORTS: 'web.opsgroup_topic_reports',
-};
-const TOPIC_STATE: Readonly<Record<OpsLogTopicState, WebKey>> = {
-  PENDING: 'web.opsgroup_topic_pending',
-  READY: 'web.opsgroup_topic_ready',
-  MISSING: 'web.opsgroup_topic_missing',
-};
-const TOPIC_TONE: Readonly<Record<OpsLogTopicState, Tone>> = {
-  PENDING: 'warn',
-  READY: 'ok',
-  MISSING: 'danger',
 };
 
 /** The keys the advanced manual fallback edits. Hidden from the normal settings page. */
@@ -404,7 +380,7 @@ function OpsGroupSettingsTab({ denied, mayManage }: { denied: boolean; mayManage
                   <ul className="ops-group-test" role="status" data-testid="ops-group-test-queued">
                     {OPS_LOG_TOPIC_CATEGORIES.map((category) => (
                       <li key={category}>
-                        <span>{t(TOPIC_NAME[category])}</span>
+                        <span>{t(OPS_TOPIC_NAME[category])}</span>
                         <Badge tone="neutral" dot>
                           {t('web.opsgroup_test_queued')}
                         </Badge>
@@ -417,7 +393,7 @@ function OpsGroupSettingsTab({ denied, mayManage }: { denied: boolean; mayManage
                   <ul className="ops-group-test" role="status" data-testid="ops-group-test">
                     {testResult.map((result) => (
                       <li key={result.category}>
-                        <span>{t(TOPIC_NAME[result.category])}</span>
+                        <span>{t(OPS_TOPIC_NAME[result.category])}</span>
                         <Badge tone={result.outcome === 'SENT' ? 'ok' : 'danger'} dot>
                           {t(
                             result.outcome === 'SENT'
@@ -439,24 +415,7 @@ function OpsGroupSettingsTab({ denied, mayManage }: { denied: boolean; mayManage
               </Card>
 
               <div className="stack">
-                <Card title={t('web.opsgroup_topics')} hint={t('web.opsgroup_topics_hint')}>
-                  <ul className="ops-group-topics">
-                    {view.topics.map((topic) => (
-                      <li key={topic.category} data-testid={`ops-topic-${topic.category}`}>
-                        <span className="strong">{t(TOPIC_NAME[topic.category])}</span>
-                        <Badge tone={TOPIC_TONE[topic.state]} dot>
-                          {t(TOPIC_STATE[topic.state])}
-                        </Badge>
-                        {topic.lastDeliveredAt !== null && (
-                          <span className="muted small ops-group-topic-when">
-                            {t('web.opsgroup_last_delivery')}{' '}
-                            {formatTimestamp(topic.lastDeliveredAt)}
-                          </span>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                </Card>
+                <OpsTopicsCard view={view} mayManage={mayManage} />
 
                 <Card title={t('web.opsgroup_queue')}>
                   <p className="muted small">{t('web.opsgroup_queue_hint')}</p>

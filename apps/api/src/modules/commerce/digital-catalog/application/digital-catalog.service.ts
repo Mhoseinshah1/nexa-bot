@@ -69,11 +69,23 @@ function auditView(row: DigitalCatalogEntity | null): Record<string, unknown> | 
     return {
       ...labels,
       categoryId: row.categoryId,
+      descriptionFa: row.descriptionFa,
       sortOrder: row.sortOrder,
       // Preserve list order and substitutions without placing usable media references in audit.
       mediaFingerprints: row.mediaFileIds.map(hashRequest),
     };
   return { ...labels, parentId: row.parentId, depth: row.depth, sortOrder: row.sortOrder };
+}
+
+/** Putting a product on sale names a person; a job never does it. */
+function operatorId(actor: ActorContext): string {
+  if (actor.type === 'SYSTEM_JOB' || actor.id === null) {
+    throw errors.permissionDenied(
+      COMMERCE_ERROR_CODES.COMMERCE_REQUEST_INVALID,
+      'The digital catalog is changed by an administrator.',
+    );
+  }
+  return actor.id;
 }
 
 const VIEW = 'digital.catalog.view';
@@ -137,6 +149,7 @@ export class DigitalCatalogService {
         scope,
         command,
         this.deps.ids.uuid(),
+        operatorId(actor),
         this.deps.clock.now(),
         tx,
       );

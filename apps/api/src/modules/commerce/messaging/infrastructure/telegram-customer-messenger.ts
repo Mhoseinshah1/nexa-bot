@@ -655,110 +655,19 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
     const decoration = await this.decorationFor(scope, message.botInstanceId);
     const buttons = await this.labelButtons(scope, message.buttons ?? [], decoration);
     const plainButtons = withoutButtonIcons(buttons);
-    /*
-     * The main menu, as this tenant has it (R1).
-     *
-     * Until R1 its labels came from the SHARED catalogue, because the four labels were
-     * ROUTES and a per-tenant label could be renamed into a string nothing routed. Now the
-     * labels are the tenant's AND the route table the runtime matches a tap against is
-     * built from the same rendering (`MainMenuLayout.routesFor`), so a renamed button
-     * routes under its new name. The stand-in fallback draws only the ungated buttons: a
-     * gated one without its flag or trial offer read would be a promise nobody checked.
-     */
-    const customerRows: readonly (readonly MainMenuKeyboardButton[])[] | undefined =
-      message.keyboard === undefined || PHONE_KEYBOARDS.has(message.keyboard)
-        ? undefined
-        : this.menu !== undefined
-          ? // R10 D2: the SENDING bot decides which custom buttons it draws.
-            await this.menu.keyboardFor(scope, {
-              botInstanceId: message.botInstanceId,
-              customerChatId: message.chatId,
-              resolveAdmin: () =>
-                this.bestEffort(
-                  'resolve the menu audience',
-                  false,
-                  () => this.mainMenuAdmin?.(scope, message.chatId) ?? Promise.resolve(false),
-                ),
-            })
-          : packMainMenuRows(
-              MAIN_MENU_BUTTONS.filter(
-                (button) =>
-                  button.defaultEnabled !== false &&
-                  button.defaultAudience !== 'ADMINS_ONLY' &&
-                  !mainMenuButtonIsGated(button),
-              ),
-            ).map((row) =>
-              row.map((button) => ({
-                text: CATALOGUE_FA[button.label],
-                style: 'default' as const,
-                iconSlot: null,
-              })),
-            );
-    const iconKeyboard =
-      customerRows === undefined ? undefined : replyKeyboardFor(customerRows, decoration);
-    /*
-     * The admin row is APPENDED to the customer rows rather than replacing them.
-     *
-     * An administrator is also a customer of this bot — the Mirza research confirms the
-     * two concepts are independent, and the same person buys a service and reviews a
-     * receipt — so taking the catalogue away from them to make room for a panel would
-     * be a worse keyboard, not a more secure one.
-     */
-    const withAdminRow = (rows: TelegramReplyKeyboardButton[][]) =>
-      message.keyboard === 'MAIN_MENU_ADMIN'
-        ? [...rows, [{ text: CATALOGUE_FA[ADMIN_MENU_BUTTON.label] }]]
-        : rows;
-    // The admin row is unstyled and carries no icon, in both versions.
-    /*
-     * R11 B7: the phone prompt's keyboard — Telegram's contact button over the cancel label,
-     * both from the shared catalogue, no style and no icon (so the plain retry is the same).
-     */
-    const share: TelegramReplyKeyboardButton = {
-      text: CATALOGUE_FA['bot.phone.share_button'],
-      requestContact: true,
-    };
-    const phoneRows: TelegramReplyKeyboardButton[][] | undefined =
-      message.keyboard === 'PHONE_REQUEST'
-        ? [[share], [{ text: CATALOGUE_FA['bot.phone.cancel_button'] }]]
-        : // NEXA v095 PR-4 A: the mandatory gate — the contact button alone.
-          message.keyboard === 'PHONE_REQUIRED'
-          ? [[share]]
-          : // NEXA v095 PR-4 C: a route that needs a verified number, or another route.
-            message.keyboard === 'PHONE_REQUEST_GATEWAY'
-            ? [[share], [{ text: CATALOGUE_FA['bot.phone.other_gateway_button'] }]]
-            : undefined;
-    const persistentKeyboard =
-      phoneRows !== undefined || this.persistentMenu === undefined
-        ? true
-        : await this.bestEffort('read the persistent-menu flag', false, () =>
-            this.persistentMenu!.enabled(scope),
-          );
-    const keyboard =
-      phoneRows ?? (iconKeyboard === undefined ? undefined : withAdminRow(iconKeyboard));
-    const plainKeyboard =
-      phoneRows ??
-      (customerRows === undefined
-        ? undefined
-        : withAdminRow(replyKeyboardFor(customerRows, NO_DECORATION)));
+    const { keyboard, plainKeyboard, persistentKeyboard, hasIcon, raw } = await this.replyKeyboards(
+      scope,
+      message,
+      decoration,
+    );
     /*
      * Only a keyboard that REACHES the wire counts: `textMessageBody` gives inline buttons
      * precedence and drops the reply keyboard, so with inline buttons no icon is sent, and
      * counting one would retry an undecorated refusal and misread a decorated-text one as an
      * icon failure (PR #135 review).
      */
-    const keyboardHasIcon =
-      buttons.length === 0 &&
-      (keyboard?.some((row) => row.some((button) => button.iconCustomEmojiId !== undefined)) ??
-        false);
-    const rawReply =
-      keyboardHasIcon &&
-      customerRows?.some((row, at) =>
-        row.some(
-          (button, index) =>
-            button.directIcon !== undefined &&
-            iconKeyboard?.[at]?.[index]?.iconCustomEmojiId === button.directIcon.id,
-        ),
-      ) === true;
+    const keyboardHasIcon = buttons.length === 0 && hasIcon;
+    const rawReply = keyboardHasIcon && raw;
     // Phase 2 Item 3: an inline keyboard (which wins the reply_markup) carrying an icon.
     const inlineHasIcon = buttonsHaveIcons(buttons);
     /*
@@ -978,6 +887,115 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
    * that varies per error is a key a recovery cannot name.
    */
   /**
+   * The persistent keyboard one message sets, as this tenant has it, in both forms: with its
+   * icons, and without them for the one undecorated retry. Shared by `send` and `sendFile`.
+   */
+  private async replyKeyboards(
+    scope: TenantContext,
+    message: Pick<CustomerMessage, 'keyboard' | 'chatId' | 'botInstanceId'>,
+    decoration: Awaited<ReturnType<TelegramCustomerMessenger['decorationFor']>>,
+  ) {
+    /*
+     * The main menu, as this tenant has it (R1).
+     *
+     * Until R1 its labels came from the SHARED catalogue, because the four labels were
+     * ROUTES and a per-tenant label could be renamed into a string nothing routed. Now the
+     * labels are the tenant's AND the route table the runtime matches a tap against is
+     * built from the same rendering (`MainMenuLayout.routesFor`), so a renamed button
+     * routes under its new name. The stand-in fallback draws only the ungated buttons: a
+     * gated one without its flag or trial offer read would be a promise nobody checked.
+     */
+    const customerRows: readonly (readonly MainMenuKeyboardButton[])[] | undefined =
+      message.keyboard === undefined || PHONE_KEYBOARDS.has(message.keyboard)
+        ? undefined
+        : this.menu !== undefined
+          ? // R10 D2: the SENDING bot decides which custom buttons it draws.
+            await this.menu.keyboardFor(scope, {
+              botInstanceId: message.botInstanceId,
+              customerChatId: message.chatId,
+              resolveAdmin: () =>
+                this.bestEffort(
+                  'resolve the menu audience',
+                  false,
+                  () => this.mainMenuAdmin?.(scope, message.chatId) ?? Promise.resolve(false),
+                ),
+            })
+          : packMainMenuRows(
+              MAIN_MENU_BUTTONS.filter(
+                (button) =>
+                  button.defaultEnabled !== false &&
+                  button.defaultAudience !== 'ADMINS_ONLY' &&
+                  !mainMenuButtonIsGated(button),
+              ),
+            ).map((row) =>
+              row.map((button) => ({
+                text: CATALOGUE_FA[button.label],
+                style: 'default' as const,
+                iconSlot: null,
+              })),
+            );
+    const iconKeyboard =
+      customerRows === undefined ? undefined : replyKeyboardFor(customerRows, decoration);
+    /*
+     * The admin row is APPENDED to the customer rows rather than replacing them.
+     *
+     * An administrator is also a customer of this bot — the Mirza research confirms the
+     * two concepts are independent, and the same person buys a service and reviews a
+     * receipt — so taking the catalogue away from them to make room for a panel would
+     * be a worse keyboard, not a more secure one.
+     */
+    const withAdminRow = (rows: TelegramReplyKeyboardButton[][]) =>
+      message.keyboard === 'MAIN_MENU_ADMIN'
+        ? [...rows, [{ text: CATALOGUE_FA[ADMIN_MENU_BUTTON.label] }]]
+        : rows;
+    // The admin row is unstyled and carries no icon, in both versions.
+    /*
+     * R11 B7: the phone prompt's keyboard — Telegram's contact button over the cancel label,
+     * both from the shared catalogue, no style and no icon (so the plain retry is the same).
+     */
+    const share: TelegramReplyKeyboardButton = {
+      text: CATALOGUE_FA['bot.phone.share_button'],
+      requestContact: true,
+    };
+    const phoneRows: TelegramReplyKeyboardButton[][] | undefined =
+      message.keyboard === 'PHONE_REQUEST'
+        ? [[share], [{ text: CATALOGUE_FA['bot.phone.cancel_button'] }]]
+        : // NEXA v095 PR-4 A: the mandatory gate — the contact button alone.
+          message.keyboard === 'PHONE_REQUIRED'
+          ? [[share]]
+          : // NEXA v095 PR-4 C: a route that needs a verified number, or another route.
+            message.keyboard === 'PHONE_REQUEST_GATEWAY'
+            ? [[share], [{ text: CATALOGUE_FA['bot.phone.other_gateway_button'] }]]
+            : undefined;
+    const persistentKeyboard =
+      phoneRows !== undefined || this.persistentMenu === undefined
+        ? true
+        : await this.bestEffort('read the persistent-menu flag', false, () =>
+            this.persistentMenu!.enabled(scope),
+          );
+    const keyboard =
+      phoneRows ?? (iconKeyboard === undefined ? undefined : withAdminRow(iconKeyboard));
+    const plainKeyboard =
+      phoneRows ??
+      (customerRows === undefined
+        ? undefined
+        : withAdminRow(replyKeyboardFor(customerRows, NO_DECORATION)));
+    const hasIcon =
+      keyboard?.some((row) => row.some((button) => button.iconCustomEmojiId !== undefined)) ??
+      false;
+    const raw =
+      hasIcon &&
+      customerRows?.some((row, at) =>
+        row.some(
+          (button, index) =>
+            button.directIcon !== undefined &&
+            iconKeyboard?.[at]?.[index]?.iconCustomEmojiId === button.directIcon.id,
+        ),
+      ) === true;
+    return { keyboard, plainKeyboard, persistentKeyboard, hasIcon, raw };
+  }
+
+  /**
    * Re-sends a file this installation already holds, by `file_id` (Phase 5T).
    *
    * No bytes and no URL. A `file_id` is Telegram's own handle, scoped to the bot that
@@ -1021,17 +1039,19 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
     ) {
       return { outcome: 'REFUSED', reason: 'CAPTION_OVER_BOUND' };
     }
-    const buttons = await this.labelButtons(
-      scope,
-      message.buttons ?? [],
-      await this.decorationFor(scope, message.botInstanceId),
-    );
+    const decoration = await this.decorationFor(scope, message.botInstanceId);
+    const buttons = await this.labelButtons(scope, message.buttons ?? [], decoration);
+    const under =
+      message.keyboard === undefined || buttons.length > 0
+        ? null
+        : await this.replyKeyboards(scope, message, decoration);
     // Phase 2 Item 3: an iconed keyboard owes the same one icon-less retry as a decoration.
-    const iconed = rawIconSource(
-      message.buttons ?? [],
-      buttons,
-      this.categoryIconsDrawn.get(buttons),
-    );
+    const iconed: IconSource =
+      under?.hasIcon === true
+        ? under.raw
+          ? { kind: 'RAW', reply: true, keys: [], categories: [] }
+          : { kind: 'SLOT' }
+        : rawIconSource(message.buttons ?? [], buttons, this.categoryIconsDrawn.get(buttons));
 
     const method =
       message.kind === 'PHOTO'
@@ -1041,6 +1061,12 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
           : message.kind === 'ANIMATION'
             ? 'sendAnimation'
             : 'sendDocument';
+    const keyboardUnder = (plain: boolean) => {
+      const rows = plain ? under?.plainKeyboard : under?.keyboard;
+      return rows === undefined || under === null
+        ? {}
+        : { keyboard: rows, persistentKeyboard: under.persistentKeyboard };
+    };
     const content = (plain: boolean) => {
       const wire = plain ? rendered?.fallback : rendered;
       return {
@@ -1051,6 +1077,7 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
           ? {}
           : { captionEntities: wire.entities }),
         buttons: plain ? withoutButtonIcons(buttons) : buttons,
+        ...keyboardUnder(plain),
       };
     };
     /*

@@ -60,6 +60,7 @@ export const INLINE_BUTTON_GROUPS = [
   // R10 D5: the answers under the /start captcha.
   'CAPTCHA',
   'LUCKY_WHEEL',
+  'DIGITAL_SHOP',
 ] as const;
 export type InlineButtonGroup = (typeof INLINE_BUTTON_GROUPS)[number];
 
@@ -117,6 +118,8 @@ const INLINE_BUTTON_SUGGESTED_STYLES: Readonly<
   'payment.gateway_pay': 'success',
   'payment.nowpayments_open': 'success',
   'payment.tonpays_web_open': 'success',
+  'payment.tonpays_verify': 'primary',
+  'payment.tonpays_refund_page': 'primary',
   'payment.tonpays_bot_open': 'success',
   'payment.centralpay_open': 'success',
   'service.renew_option': 'success',
@@ -144,7 +147,9 @@ const INLINE_BUTTON_SUGGESTED_STYLES: Readonly<
   'channels.check': 'primary',
   'wheel.spin': 'primary',
   'wheel.show_result': 'primary',
+  'wheel.choose': 'primary',
   'wheel.confirm': 'success',
+  'wheel.forfeit': 'danger',
 };
 
 /**
@@ -226,6 +231,13 @@ export const INLINE_BUTTONS = [
   button('payment.nowpayments_open', 'PAYMENT', 'bot.payment.nowpayments_pay_button', 'URL'),
   // TonPays (website route) with «لینک پرداخت» set to its Telegram bot: its own label.
   button('payment.tonpays_web_open', 'PAYMENT', 'bot.payment.tonpays_web_pay_button', 'URL'),
+  button('payment.tonpays_verify', 'PAYMENT', 'bot.payment.tonpays_v2_verify_button', 'URL'),
+  button(
+    'payment.tonpays_refund_page',
+    'PAYMENT',
+    'bot.payment.tonpays_v2_refund_page_button',
+    'URL',
+  ),
   button('payment.tonpays_bot_open', 'PAYMENT', 'bot.payment.tonpays_bot_pay_button', 'URL'),
   // CentralPay's «💳 پرداخت با CentralPay» link (spec §17), isolated the same way.
   button('payment.centralpay_open', 'PAYMENT', 'bot.payment.centralpay_pay_button', 'URL'),
@@ -406,17 +418,39 @@ export const INLINE_BUTTONS = [
   button('wheel.spin', 'LUCKY_WHEEL', 'bot.wheel.spin_button'),
   button('wheel.test', 'LUCKY_WHEEL', 'bot.wheel.test_button'),
   button('wheel.odds', 'LUCKY_WHEEL', 'bot.wheel.odds_button'),
-  button('wheel.history', 'LUCKY_WHEEL', 'bot.wheel.history_button'),
   button('wheel.back', 'LUCKY_WHEEL', 'bot.wheel.back_button'),
   button('wheel.next', 'LUCKY_WHEEL', 'bot.wheel.next_button'),
   button('wheel.previous', 'LUCKY_WHEEL', 'bot.wheel.previous_button'),
   button('wheel.show_result', 'LUCKY_WHEEL', 'bot.wheel.show_result_button'),
-  button('wheel.spins', 'LUCKY_WHEEL', 'bot.wheel.spins_button'),
-  button('wheel.later', 'LUCKY_WHEEL', 'bot.wheel.later_button'),
+  button('wheel.choose', 'LUCKY_WHEEL', 'bot.wheel.choose_button'),
+  button('wheel.forfeit', 'LUCKY_WHEEL', 'bot.wheel.forfeit_button'),
   button('wheel.confirm', 'LUCKY_WHEEL', 'bot.wheel.confirm_button'),
   button('wheel.other_service', 'LUCKY_WHEEL', 'bot.wheel.other_service_button'),
-  button('wheel.award', 'LUCKY_WHEEL', null),
-  button('wheel.service', 'LUCKY_WHEEL', null),
+
+  // The digital shop
+  button('shop.category', 'DIGITAL_SHOP', null),
+  button('shop.item', 'DIGITAL_SHOP', 'bot.shop.item_button'),
+  button('shop.sold_out', 'DIGITAL_SHOP', 'bot.shop.sold_out_button'),
+  button('shop.order', 'DIGITAL_SHOP', 'bot.shop.order_button'),
+  button('shop.more', 'DIGITAL_SHOP', 'bot.shop.more_button'),
+  button('shop.home', 'DIGITAL_SHOP', 'bot.shop.home_button'),
+  button('shop.orders', 'DIGITAL_SHOP', 'bot.shop.orders_button'),
+  button('shop.fewer', 'DIGITAL_SHOP', 'bot.shop.fewer_button'),
+  button('shop.add', 'DIGITAL_SHOP', 'bot.shop.add_button'),
+  button('shop.buy', 'DIGITAL_SHOP', 'bot.shop.buy_button'),
+  button('shop.fill_form', 'DIGITAL_SHOP', 'bot.shop.fill_form_button', 'URL'),
+  button('shop.receive', 'DIGITAL_SHOP', 'bot.shop.receive_button', 'URL'),
+  button('shop.refresh', 'DIGITAL_SHOP', 'bot.shop.refresh_button'),
+  button('shop.cancel', 'DIGITAL_SHOP', 'bot.shop.cancel_button'),
+  button('shop.cancel_confirm', 'DIGITAL_SHOP', 'bot.shop.cancel_confirm_button'),
+  button('shop.refund', 'DIGITAL_SHOP', 'bot.shop.refund_button'),
+  button('shop.refund_broken', 'DIGITAL_SHOP', 'bot.shop.refund_broken_button'),
+  button('shop.refund_late', 'DIGITAL_SHOP', 'bot.shop.refund_late_button'),
+  button('shop.refund_mistake', 'DIGITAL_SHOP', 'bot.shop.refund_mistake_button'),
+  button('shop.warranty', 'DIGITAL_SHOP', 'bot.shop.warranty_button'),
+  button('shop.warranty_broken', 'DIGITAL_SHOP', 'bot.shop.warranty_broken_button'),
+  button('shop.warranty_stopped', 'DIGITAL_SHOP', 'bot.shop.warranty_stopped_button'),
+  button('shop.warranty_other', 'DIGITAL_SHOP', 'bot.shop.warranty_other_button'),
 ] as const satisfies readonly InlineButtonDefinition[];
 
 export type InlineButtonKey = (typeof INLINE_BUTTONS)[number]['key'];
@@ -425,6 +459,20 @@ export const INLINE_BUTTON_KEYS = INLINE_BUTTONS.map((entry) => entry.key) as un
   InlineButtonKey,
   ...InlineButtonKey[],
 ];
+
+/**
+ * Buttons an earlier release drew and this one does not. A stored setting may still name one, and
+ * each setting is parsed whole: refusing the name would make every other button's saved style
+ * unreadable. So the name is accepted, and nothing is ever drawn for it.
+ */
+export const RETIRED_INLINE_BUTTON_KEYS = [
+  'wheel.history',
+  'wheel.spins',
+  'wheel.later',
+  'wheel.award',
+  'wheel.service',
+] as const;
+const storedInlineButtonKeySchema = z.enum([...INLINE_BUTTON_KEYS, ...RETIRED_INLINE_BUTTON_KEYS]);
 
 const INLINE_BUTTON_BY_KEY: ReadonlyMap<string, InlineButtonDefinition> = new Map(
   INLINE_BUTTONS.map((entry) => [entry.key, entry]),
@@ -447,7 +495,7 @@ export function isInlineButtonKey(value: string): value is InlineButtonKey {
  * this release draws.
  */
 export const inlineButtonStylesSchema = z.partialRecord(
-  z.enum(INLINE_BUTTON_KEYS),
+  storedInlineButtonKeySchema,
   z.enum(INLINE_BUTTON_STYLES),
 );
 export type InlineButtonStyles = Readonly<Partial<Record<InlineButtonKey, InlineButtonStyle>>>;
@@ -499,7 +547,7 @@ export function inlineButtonStyleOf(
  * from the value has no icon. Removing an icon is removing its key.
  */
 export const inlineButtonIconsSchema = z.partialRecord(
-  z.enum(INLINE_BUTTON_KEYS),
+  storedInlineButtonKeySchema,
   customEmojiIdSchema,
 );
 export type InlineButtonIcons = Readonly<Partial<Record<InlineButtonKey, string>>>;
@@ -672,7 +720,7 @@ export const BUTTON_EMOJI_APPEARANCE_SETTING_KEY = 'bot.button_emoji_appearance'
 export const buttonEmojiAppearanceSchema = z.strictObject({
   text: z.boolean(),
   keyboard: z.boolean(),
-  inline: z.partialRecord(z.enum(INLINE_BUTTON_KEYS), buttonEmojiOverrideSchema),
+  inline: z.partialRecord(storedInlineButtonKeySchema, buttonEmojiOverrideSchema),
   // Bound to both method and ID. A later per-method ID edit leaves its old fallback inert.
   paymentFallbacks: z
     .partialRecord(

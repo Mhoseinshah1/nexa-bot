@@ -1,3 +1,5 @@
+import { foldText } from './ui/search-text';
+import { PageTools, Favorites } from './workspace';
 import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { productCode, productCodeNumberFromSearch, publicCodeFromSearch } from '@nexa/contracts';
@@ -114,6 +116,42 @@ export function Sidebar({
   const onLink = useLinkHandler();
   const info = useBuildInfo();
   const describedBy = useId();
+  const [filter, setFilter] = useState('');
+  useEffect(() => {
+    if (collapsed) return undefined;
+    // The page in view is brought into the menu's own scroll area, never the window's.
+    const id = requestAnimationFrame(() => {
+      const menu = ref.current?.querySelector<HTMLElement>('.nav');
+      const link = menu?.querySelector<HTMLElement>('a[aria-current=page]');
+      if (menu == null || link == null) return;
+      const top = link.getBoundingClientRect().top - menu.getBoundingClientRect().top;
+      const start = top + menu.scrollTop;
+      const end = start + link.offsetHeight;
+      if (start < menu.scrollTop || end > menu.scrollTop + menu.clientHeight)
+        menu.scrollTop = Math.max(0, end - menu.clientHeight + 24);
+    });
+    return () => cancelAnimationFrame(id);
+  }, [currentPath, collapsed]);
+  const q = !collapsed ? foldText(filter) : '';
+  const matches = entries.filter(
+    (n) => !q || foldText(t(n.group) + ' ' + t(n.label) + n.path).includes(q),
+  );
+  useEffect(() => {
+    setFilter('');
+  }, [collapsed, currentPath]);
+  const groupIcons: Record<string, IconName> = {
+    web: 'dashboard',
+    customers: 'users',
+    finance: 'payments',
+    support_ai: 'message',
+    sales: 'products',
+    virtual_services: 'layers',
+    marketing: 'megaphone',
+    resellers: 'resellers',
+    bot: 'bots',
+    infra: 'panels',
+    system: 'settings',
+  };
   const { next: nextTheme, label: themeLabel, icon: themeIcon } = themeToggle(theme);
   const ref = useRef<HTMLElement>(null);
   useFocusTrap(ref, drawer, () => onDismiss?.());
@@ -206,9 +244,47 @@ export function Sidebar({
         </span>
       </div>
 
+      {!collapsed && (
+        <div className="ws-nav-find">
+          <Icon name="search" size={15} />
+          <input
+            aria-label={t('web.nav_search')}
+            placeholder={t('web.nav_search_hint')}
+            value={filter}
+            onChange={(e) => {
+              setFilter(e.target.value);
+              const n = ref.current?.querySelector('nav');
+              if (n) n.scrollTop = 0;
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape' && filter) {
+                setFilter('');
+                e.stopPropagation();
+              }
+              if (e.key === 'Enter' && matches.length > 0 && q) {
+                e.preventDefault();
+                navigate(matches[0]!.path);
+                setFilter('');
+                if (drawer) onDismiss?.();
+              }
+            }}
+          />
+          {filter && (
+            <button aria-label={t('web.nav_search_clear')} onClick={() => setFilter('')}>
+              <Icon name="x" size={15} />
+            </button>
+          )}
+        </div>
+      )}
       <nav className="nav" aria-label={t('web.nav_label')}>
+        <div hidden={!!q || collapsed}>
+          <Favorites />
+        </div>
+        {q && !matches.length && (
+          <p className="small muted ws-zero">{t('web.workspace_page_none')}</p>
+        )}
         {GROUP_ORDER.map((group) => {
-          const members = entries.filter((entry) => entry.group === group);
+          const members = matches.filter((entry) => entry.group === group);
           // Permission filtering happened before this point (`entries`): a group with no
           // link the actor may see is not drawn at all, header included.
           if (members.length === 0) return null;
@@ -236,7 +312,7 @@ export function Sidebar({
               </div>
             );
           }
-          const expanded = open === group;
+          const expanded = q !== '' || open === group;
           const panelId = `${describedBy}-group-${group}`;
           const total = expanded ? undefined : sumCounters(members, counters);
           return (
@@ -251,8 +327,16 @@ export function Sidebar({
                 className="nav-group-head"
                 aria-expanded={expanded}
                 aria-controls={panelId}
-                onClick={() => setOpen(expanded ? null : group)}
+                onClick={() => {
+                  if (q) setFilter('');
+                  setOpen(!q && expanded ? null : group);
+                }}
               >
+                <Icon
+                  name={groupIcons[group.replace('web.navgroup_', '')] || 'grid'}
+                  size={16}
+                  className="ws-group-icon"
+                />
                 <span className="lbl">{t(group)}</span>
                 {total !== undefined && (
                   /*
@@ -261,7 +345,10 @@ export function Sidebar({
                     still HEARD in the header's name, a capped one as a floor.
                   */
                   <>
-                    <span className="gdot" aria-hidden="true" data-testid="nav-group-dot" />
+                    <span className={'ws-count ' + total.tone} dir="ltr" aria-hidden="true">
+                      {formatNumber(total.count)}
+                      {total.atLeast ? '+' : ''}
+                    </span>
                     <span className="visually-hidden">
                       {total.atLeast === true
                         ? t('web.nav_counter_at_least_spoken').replace(
@@ -471,7 +558,7 @@ export function Topbar({
         <kbd>Ctrl K</kbd>
       </button>
 
-      <span className="spacer" />
+      <PageTools />
 
       <button
         type="button"

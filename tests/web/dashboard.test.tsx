@@ -742,12 +742,13 @@ describe('the attention card', () => {
 describe('dashboard presentation rules', () => {
   const route = (query = '') => ({ path: '/', query: new URLSearchParams(query) });
 
-  it('asks for the five offered ranges only, thirty days by default', () => {
+  it('asks for the six offered ranges only, thirty days by default', () => {
     expect(dashboardSelection(route())).toEqual({ range: 'LAST_30_DAYS' });
     expect(dashboardSelection(route('range=TODAY'))).toEqual({ range: 'TODAY' });
     expect(dashboardSelection(route('range=THIS_MONTH'))).toEqual({ range: 'THIS_MONTH' });
+    expect(dashboardSelection(route('range=YESTERDAY'))).toEqual({ range: 'YESTERDAY' });
     // A report range with no button falls back rather than drawing an unnamed period.
-    expect(dashboardSelection(route('range=YESTERDAY'))).toEqual({ range: 'LAST_30_DAYS' });
+    expect(dashboardSelection(route('range=PREVIOUS_MONTH'))).toEqual({ range: 'LAST_30_DAYS' });
     expect(dashboardSelection(route('range=nonsense'))).toEqual({ range: 'LAST_30_DAYS' });
     expect(dashboardSelection(route('range=CUSTOM&from=1405-06-01&to=1405-06-10'))).toEqual({
       range: 'CUSTOM',

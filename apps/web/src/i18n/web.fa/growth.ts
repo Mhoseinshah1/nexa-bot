@@ -21,10 +21,8 @@ export const WEB_FA_GROWTH = {
   'web.growth_stage_fulfilled': 'تحویل‌شده',
   'web.growth_stage_abandoned': 'رهاشده یا منقضی',
   'web.growth_campaigns_title': 'نتیجهٔ لینک‌های کمپین',
-  'web.growth_campaigns_hint':
-    'هر سفارش پرداخت‌شده فقط به آخرین لینکی نسبت داده می‌شود که مشتری پیش از ساخت سفارش و درون بازهٔ تعیین‌شده باز کرده است.',
+  'web.growth_campaigns_hint': 'سفارش‌های پرداخت‌شده بر اساس آخرین لینک بازشده پیش از خرید.',
   'web.growth_campaigns_off': 'نسبت‌دادن خرید به کمپین خاموش است و بازدیدی ثبت نمی‌شود.',
-  'web.growth_window_now': 'بازهٔ فعلی: {hours} ساعت',
   'web.growth_not_incremental':
     'این عددها «نسبت‌داده‌شده» هستند، نه «اثر واقعی کمپین». اینکه مشتری بدون کمپین هم خرید می‌کرد یا نه، اندازه‌گیری نشده است.',
   'web.growth_col_link': 'لینک',
@@ -70,4 +68,6 @@ export const WEB_FA_GROWTH = {
   'web.growth_problem_rules': 'دست‌کم یک نوع پیام را روشن کنید.',
   'web.growth_save': 'ذخیرهٔ تنظیمات',
   'web.growth_saved': 'تنظیمات ذخیره شد.',
+  'web.growth_attribution_window': 'بازهٔ انتساب {hours} ساعته',
+  'web.growth_attribution_basis': 'مبنای محاسبه',
 } as const;

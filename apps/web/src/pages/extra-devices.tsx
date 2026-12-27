@@ -31,7 +31,6 @@ import {
   Button,
   Card,
   CursorPager,
-  Disclosure,
   DataTable,
   Empty,
   Field,
@@ -45,6 +44,7 @@ import {
   type Column,
   LIST_PAGE_SIZE,
 } from '../ui/kit';
+import { DeleteCatalogItem } from '../ui/delete-catalog-item';
 import { SaveBar } from './editor-layout';
 import { ListFreshness } from '../ui/list-search';
 import { ErrorRef } from '../ui/technical-details';
@@ -366,6 +366,14 @@ export function ExtraDevicesPage({
                 row.status === 'ACTIVE' ? 'web.extra_devices_disable' : 'web.extra_devices_enable',
               )}
             </Button>
+            <DeleteCatalogItem
+              kind="addon"
+              id={row.id}
+              title={row.title}
+              size="sm"
+              disabled={busy}
+              onDeleted={refresh}
+            />
           </RowActions>
         ),
     },
@@ -606,11 +614,7 @@ export function ExtraDevicesPage({
           </Drawer>
         )}
       </div>
-      {!embedded && (
-        <Disclosure size="sm" summary={t('web.extra_packages_about_fold')}>
-          <p className="muted small">{t('web.extra_devices_subtitle')}</p>
-        </Disclosure>
-      )}
+      {!embedded && null}
       {discard.dialog}
       {closeDialog}
     </>

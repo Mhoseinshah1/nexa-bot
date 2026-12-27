@@ -1,3 +1,4 @@
+import { Drawer } from '../ui/overlays';
 import { useId, useRef, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -50,7 +51,10 @@ import {
   Money,
   Select,
   StateSwitch,
+  useDiscardGuard,
+  useReportDirty,
   useToast,
+  useUnsavedChanges,
   type Column,
 } from '../ui/kit';
 import { keepPageWhileTurning } from '../ui/paging';
@@ -83,7 +87,7 @@ const STATUSES: Readonly<Record<OrderCostStatus, WebKey>> = {
 };
 
 /** «2.5» of a currency with two decimals is `250`; more decimals than it has is no amount. */
-function minorOf(text: string, currency: CurrencyCode): string | null {
+export function minorOf(text: string, currency: CurrencyCode): string | null {
   const exponent = CURRENCY_EXPONENT[currency];
   const match = /^(\d+)(?:\.(\d+))?$/u.exec(latinDigits(text.trim()).replace(/\u066B/gu, '.'));
   const fraction = match?.[2] ?? '';
@@ -166,6 +170,8 @@ function Text({
 
 /** W12: what the owner says things cost. Every row stays: a change is a new one. */
 export function CostRules({ mayEdit }: { mayEdit: boolean }) {
+  const [adding, setAdding] = useState(false);
+  const guard = useDiscardGuard();
   const [trail, setTrail] = useState<readonly string[]>([]);
   const cursor = trail.at(-1);
   const page = useQuery(
@@ -218,8 +224,33 @@ export function CostRules({ mayEdit }: { mayEdit: boolean }) {
   ];
   return (
     <div className="stack">
-      {mayEdit && <RuleForm onSaved={() => setTrail([])} />}
-      <Card title={t('web.cost_rules')} hint={t('web.cost_rules_help')}>
+      {mayEdit && (
+        <Drawer
+          open={adding}
+          title={t('web.cost_rule_add')}
+          onClose={() => guard.confirmDiscard(() => setAdding(false))}
+        >
+          <RuleForm
+            onDirty={guard.onDirtyChange}
+            onSaved={() => {
+              setAdding(false);
+              setTrail([]);
+            }}
+          />
+        </Drawer>
+      )}
+      {guard.dialog}
+      <Card
+        title={t('web.cost_rules')}
+        hint={t('web.cost_rules_help')}
+        actions={
+          mayEdit ? (
+            <Button icon="plus" variant="primary" onClick={() => setAdding(true)}>
+              {t('web.cost_rule_add')}
+            </Button>
+          ) : undefined
+        }
+      >
         <StateSwitch
           query={page}
           denied={false}
@@ -247,7 +278,13 @@ export function CostRules({ mayEdit }: { mayEdit: boolean }) {
   );
 }
 
-function RuleForm({ onSaved }: { onSaved: () => void }) {
+function RuleForm({
+  onSaved,
+  onDirty,
+}: {
+  onSaved: () => void;
+  onDirty: (dirty: boolean) => void;
+}) {
   const queries = useQueryClient();
   const notify = useToast();
   const key = useSubmissionKey();
@@ -259,20 +296,33 @@ function RuleForm({ onSaved }: { onSaved: () => void }) {
   const [amount, setAmount] = useState('');
   const [note, setNote] = useState('');
   const [withdraw, setWithdraw] = useState(false);
+  const dirty = subjectId !== '' || amount !== '' || note !== '' || withdraw;
+  useReportDirty(dirty, onDirty);
+  useUnsavedChanges(dirty);
   const subjects = useQuery({
     queryKey: ['costs', 'subjects', subject],
     queryFn: async () => {
       if (subject === 'PANEL') {
         return (await fetchPanels()).panels.map(({ id, name }) => [id, name] as const);
       }
+      // Two panels may sell a plan by one name, and a cost is stated for one of them.
+      const panels = await fetchPanels().then(
+        (page) => new Map(page.panels.map(({ id, name }) => [id, name])),
+        () => new Map<string, string>(),
+      );
       const options: (readonly [string, string])[] = [];
       let cursor: string | null = null;
       do {
         const page = await fetchProducts({
           limit: PRODUCT_PAGE_MAX,
+          // A cost is stated for sales to come: not for a historical, withdrawn or deleted plan.
+          sellable: true,
           ...(cursor === null ? {} : { cursor }),
         });
-        options.push(...page.products.map(({ id, title }) => [id, title] as const));
+        for (const { id, title, panelId } of page.products) {
+          const panel = panelId === null ? undefined : panels.get(panelId);
+          options.push([id, panel === undefined ? title : `${title} (${panel})`]);
+        }
         cursor = page.nextCursor;
       } while (cursor !== null);
       return options;
@@ -308,7 +358,7 @@ function RuleForm({ onSaved }: { onSaved: () => void }) {
     },
   });
   return (
-    <Card title={t('web.cost_rule_new')} hint={t('web.cost_rule_new_help')}>
+    <RuleShell>
       <form
         className="form-grid"
         onSubmit={(event) => {
@@ -366,7 +416,15 @@ function RuleForm({ onSaved }: { onSaved: () => void }) {
           </Button>
         </div>
       </form>
-    </Card>
+    </RuleShell>
+  );
+}
+function RuleShell({ children }: { children: ReactNode }) {
+  return (
+    <div className="gp-cost">
+      <p className="muted small">{t('web.cost_rule_new_help')}</p>
+      {children}
+    </div>
   );
 }
 

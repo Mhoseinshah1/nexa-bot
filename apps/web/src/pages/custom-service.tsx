@@ -1,3 +1,5 @@
+import { Icon } from '../ui/icons';
+import { Sheet } from '../ui/sheet';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -97,6 +99,7 @@ export function CustomServicePage({
   /** `resellers.view`: the tier picker is a select; without it a tier id is typed. */
   mayViewTiers: boolean;
 }) {
+  const [help, setHelp] = useState(false);
   const queries = useQueryClient();
   const options = usePickerOptions({
     panels: !denied && mayViewPanels,
@@ -106,30 +109,43 @@ export function CustomServicePage({
     <>
       <PageHead
         title={t('web.custom_service_title')}
+        actions={
+          <button className="btn sm ghost" type="button" onClick={() => setHelp(true)}>
+            <Icon name="help" size={15} />
+            {t('web.custom_service_guide')}
+          </button>
+        }
         onRefresh={() => {
           void queries.invalidateQueries({ queryKey: ['custom-service-locations'] });
           void queries.invalidateQueries({ queryKey: ['custom-service-rules'] });
         }}
       />
-      <Banner tone="info" title={t('web.custom_service_flag_title')}>
-        {t('web.custom_service_flag_note')}
-      </Banner>
+
       <Locations denied={denied} mayEdit={mayEdit} options={options} />
       <Rules denied={denied} mayEdit={mayEdit} options={options} />
-      {/* Demo parity: the rule-order section is a section with a heading, not a collapsed fold. */}
-      <Card title={t('web.custom_service_specificity_title')}>
-        <p className="muted small">{t('web.custom_service_intro')}</p>
-        <p className="muted">{t('web.custom_service_specificity_intro')}</p>
-        <ol className="custom-levels">
-          {CUSTOM_SERVICE_RULE_LEVELS.map((level) => (
-            <li key={level}>{t(CUSTOM_SERVICE_LEVEL_LABELS[level])}</li>
-          ))}
-        </ol>
-        <p className="muted small">{t('web.custom_service_note_tier')}</p>
-        <p className="muted small">{t('web.custom_service_note_both')}</p>
-        <p className="muted small">{t('web.custom_service_note_overlap')}</p>
-        <p className="muted small">{t('web.custom_service_note_snapshot')}</p>
-      </Card>
+
+      {help && (
+        <Sheet title={t('web.custom_service_guide_title')} close={() => setHelp(false)}>
+          <div className="ws-notes lc-guide">
+            <h3>{t('web.custom_service_guide_audience')}</h3>
+            <p>{t('web.custom_service_flag_note')}</p>
+            <p>{t('web.custom_service_note_both')}</p>
+            <h3>{t('web.custom_service_specificity_title')}</h3>
+            <p>{t('web.custom_service_guide_order')}</p>
+            <ol>
+              {CUSTOM_SERVICE_RULE_LEVELS.map((level) => (
+                <li key={level}>{t(CUSTOM_SERVICE_LEVEL_LABELS[level])}</li>
+              ))}
+            </ol>
+            <p>{t('web.custom_service_note_tier')}</p>
+            <p>{t('web.custom_service_note_overlap')}</p>
+            <p>{t('web.custom_service_note_snapshot')}</p>
+          </div>
+          <button className="btn primary" type="button" onClick={() => setHelp(false)}>
+            {t('web.custom_service_guide_close')}
+          </button>
+        </Sheet>
+      )}
     </>
   );
 }
@@ -425,7 +441,6 @@ function Locations({
     <div className="stack cs-cards">
       <Card
         title={t('web.custom_service_locations_title')}
-        hint={t('web.custom_service_locations_hint')}
         actions={
           mayEdit ? (
             <Button size="sm" icon="plus" onClick={() => setEditing({ row: null })}>
@@ -823,7 +838,6 @@ function Rules({
     <div className="stack cs-cards">
       <Card
         title={t('web.custom_service_rules_title')}
-        hint={t('web.custom_service_rules_hint')}
         actions={
           mayEdit ? (
             <Button size="sm" icon="plus" onClick={() => setEditing({})}>

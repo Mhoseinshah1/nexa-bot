@@ -265,6 +265,9 @@ const QUIET_KINDS: readonly CustomerNotificationKind[] = CUSTOMER_NOTIFICATION_K
 /** WP-A9: the reminders whose values come from `reminderFacts` rather than a snapshot. */
 const ACCOUNT_REMINDER_KINDS = new Set<string>([
   'WALLET_LOW_BALANCE',
+  // The step row names the product, the days left and the end.
+  'DIGITAL_SUBSCRIPTION_ENDING',
+  'DIGITAL_SUBSCRIPTION_ENDED',
   'PAYMENT_PENDING_REMINDER',
   'ORDER_PENDING_REMINDER',
   // Round N R2: the reseller monthly minimum, read from its notice row the same way.

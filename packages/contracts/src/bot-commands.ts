@@ -98,6 +98,8 @@ export const REFERRAL_MENU_COMMAND = 'referral';
  */
 export const RESELLER_REQUEST_MENU_COMMAND = 'reseller_request';
 export const LUCKY_WHEEL_MENU_COMMAND = 'wheel';
+/** The digital shop. Not registered with `setMyCommands`: `virtual_services` is off by default. */
+export const DIGITAL_SHOP_MENU_COMMAND = 'shop';
 
 export const BOT_BUTTON_AUDIENCES = ['ALL', 'ADMINS_ONLY'] as const;
 export const botButtonAudienceSchema = z.enum(BOT_BUTTON_AUDIENCES);
@@ -126,7 +128,11 @@ export const LEGACY_MAIN_MENU_TARGETS = [
   'tickets',
   RESELLER_REQUEST_MENU_COMMAND,
 ] as const satisfies readonly MainMenuCommand[];
-export const MAIN_MENU_TARGETS = [...LEGACY_MAIN_MENU_TARGETS, LUCKY_WHEEL_MENU_COMMAND] as const;
+export const MAIN_MENU_TARGETS = [
+  ...LEGACY_MAIN_MENU_TARGETS,
+  LUCKY_WHEEL_MENU_COMMAND,
+  DIGITAL_SHOP_MENU_COMMAND,
+] as const;
 export type MainMenuTarget = (typeof MAIN_MENU_TARGETS)[number];
 
 /** Registered commands and menu commands handled privately. */
@@ -135,7 +141,8 @@ export type MainMenuCommand =
   | typeof TRIAL_MENU_COMMAND
   | typeof REFERRAL_MENU_COMMAND
   | typeof RESELLER_REQUEST_MENU_COMMAND
-  | typeof LUCKY_WHEEL_MENU_COMMAND;
+  | typeof LUCKY_WHEEL_MENU_COMMAND
+  | typeof DIGITAL_SHOP_MENU_COMMAND;
 
 /**
  * The stable identity of each main-menu button (R1, «دکمه‌های ربات»).
@@ -154,7 +161,11 @@ export const LEGACY_MAIN_MENU_BUTTON_IDS = [
   'tickets',
   'reseller_request',
 ] as const;
-export const MAIN_MENU_BUTTON_IDS = [...LEGACY_MAIN_MENU_BUTTON_IDS, 'lucky_wheel'] as const;
+export const MAIN_MENU_BUTTON_IDS = [
+  ...LEGACY_MAIN_MENU_BUTTON_IDS,
+  'lucky_wheel',
+  'digital_shop',
+] as const;
 export type MainMenuButtonId = (typeof MAIN_MENU_BUTTON_IDS)[number];
 export type LegacyMainMenuButtonId = (typeof LEGACY_MAIN_MENU_BUTTON_IDS)[number];
 
@@ -181,7 +192,7 @@ export interface BotMenuButton {
    * A keyboard is a promise, so a button for a feature a tenant has switched off is not
    * drawn at all — whatever the bot-buttons page says.
    */
-  readonly feature: 'referrals' | 'reseller_requests' | null;
+  readonly feature: 'referrals' | 'reseller_requests' | 'virtual_services' | null;
   /**
    * F5: drawn only while at least one panel offers a trial NOW — `trialOffersFor`, the one
    * answer the claim, the overview and this keyboard share. The trial has no flag since
@@ -349,6 +360,18 @@ export const MAIN_MENU_BUTTONS: readonly BotMenuButton[] = [
     defaultStyle: 'primary',
     defaultEnabled: false,
     defaultAudience: 'ADMINS_ONLY',
+  },
+  // Waits in the Available pool like the wheel, so a saved keyboard is never rearranged.
+  {
+    id: 'digital_shop',
+    label: 'bot.menu.digital_shop',
+    command: DIGITAL_SHOP_MENU_COMMAND,
+    wide: false,
+    feature: 'virtual_services',
+    needsTrialOffer: false,
+    appearanceSlot: 'purchase',
+    defaultStyle: 'success',
+    defaultEnabled: false,
   },
 ];
 

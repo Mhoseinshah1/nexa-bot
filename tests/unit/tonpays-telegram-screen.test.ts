@@ -345,6 +345,26 @@ describe('the TonPays Telegram payment screen', () => {
     expect(approvedButPending.key).not.toBe('bot.payment.gateway_confirmed');
   });
 
+  it('shows the provider refund page for a settled V2 invoice with a later refund', () => {
+    const url = 'https://refund.tonpays.org/r/123?t=synthetic';
+    const reply = gatewayAttemptScreen(
+      {
+        payment: payment({ state: 'CONFIRMED', gatewayProvider: 'TONPAYS_V2' }),
+        invoice: invoice({
+          provider: 'TONPAYS_V2',
+          providerStatus: 'approved',
+          providerPaid: true,
+          tonPaysV2RefundUrl: url,
+        }),
+      },
+      'o',
+      AT,
+      NO_FACTS,
+    );
+    expect(reply.key).toBe('bot.payment.gateway_confirmed');
+    expect(reply.buttons).toContainEqual(expect.objectContaining({ url }));
+  });
+
   // -------------------------------------------------------------------------------------
   // Round 6: under- and overpayment, cancel, a rejection, a buyer who holds an invoice
   // -------------------------------------------------------------------------------------
@@ -417,8 +437,8 @@ describe('the TonPays Telegram payment screen', () => {
     expect(reply.key).toBe('bot.payment.gateway_card_underpaid');
     expect(reply.values).toMatchObject({
       // v0.8.2 hotfix: TonPays' 12,000 Toman is shown as 120,000 rial; {shortfall} stays.
-      amountRial: '۱۲۰٬۰۰۰',
-      amountToman: '۱۲٬۰۰۰',
+      amountRial: '120,000',
+      amountToman: '12,000',
       shortfall: money(12_000n, 'IRT'),
       cardNumber: '6219861012345678',
       cardName: 'Shop Card',
@@ -455,10 +475,10 @@ describe('the TonPays Telegram payment screen', () => {
       copyText: '53680',
     });
     const text = renderedText(reply);
-    expect(text).toContain('مبلغ مابقی قابل واریز: ۵۳٬۶۸۰ ریال\n(معادل ۵٬۳۶۸ تومان)');
+    expect(text).toContain('مبلغ مابقی قابل واریز: 53,680 ریال\n(معادل 5,368 تومان)');
     // The Toman figure appears ONLY as the bracketed equivalent.
     expect(text.split('تومان').length - 1).toBe(1);
-    expect(text).not.toContain('5,368');
+    expect(text.split('5,368').length - 1).toBe(1);
     expect(text).not.toContain('5368');
     expect(text).not.toMatch(/\{[A-Za-z]+\}/u);
   });
@@ -470,9 +490,9 @@ describe('the TonPays Telegram payment screen', () => {
     );
     expect(sent.key).toBe('bot.payment.gateway_card_underpaid_receipt_sent');
     const text = renderedText(sent);
-    expect(text).toContain('مبلغ مابقی: ۵۳٬۶۸۰ ریال\n(معادل ۵٬۳۶۸ تومان)');
+    expect(text).toContain('مبلغ مابقی: 53,680 ریال\n(معادل 5,368 تومان)');
     expect(text.split('تومان').length - 1).toBe(1);
-    expect(text).not.toContain('5,368');
+    expect(text.split('5,368').length - 1).toBe(1);
     const none = screenOf(
       'action_required_less',
       withFacts({
@@ -545,6 +565,22 @@ describe('the TonPays Telegram payment screen', () => {
       'bot.payment.gateway_card_underpaid_unavailable',
     );
   });
+
+  it.each([null, 'TPT-1'])(
+    'does not treat a receipt flag as supplemental evidence when the legacy target is %s',
+    (remainingInvoiceId) => {
+      const reply = screenOf(
+        'action_required_less',
+        withFacts({
+          providerFacts: { ...LESS, remainingInvoiceId, remainingReceiptReceived: true },
+          submissions: [submission('ACCEPTED')],
+        }),
+      );
+      expect(reply.key).toBe('bot.payment.gateway_card_underpaid_unavailable');
+      expect(copies(reply)).toEqual([]);
+      expect(data(reply)).toContain(`gc:${PAYMENT_ID}`);
+    },
+  );
 
   it('action_required_more: asks for the refund card; pending, refused and lost refunds each have their screen', () => {
     const asks = screenOf('action_required_more', withFacts({ providerFacts: MORE }));

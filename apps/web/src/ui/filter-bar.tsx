@@ -1,3 +1,5 @@
+import { useRoute } from '../router';
+import { ListControls } from './list-controls';
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { t } from '../i18n/web.fa';
@@ -51,6 +53,7 @@ export interface ListFilter {
 }
 
 export interface ListFilterBarProps {
+  primary?: ReactNode;
   /** The page's `ListSearchBox` (drawn `slim`), or nothing for a list without free text. */
   search?: ReactNode;
   filters: readonly ListFilter[];
@@ -73,7 +76,12 @@ export interface ListFilterBarProps {
   first?: 'filters' | 'search';
 }
 
-export function ListFilterBar({
+export function ListFilterBar(props: ListFilterBarProps) {
+  const { path } = useRoute();
+  if (path !== '/reports' && path !== '/support-ai') return <ListControls {...props} />;
+  return <BaseBar {...props} />;
+}
+function BaseBar({
   search,
   filters,
   onClearAll,

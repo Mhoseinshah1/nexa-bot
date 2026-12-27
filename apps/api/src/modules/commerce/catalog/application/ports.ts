@@ -1,4 +1,5 @@
 import type {
+  CurrencyCode,
   Money,
   PanelId,
   ProductAudience,
@@ -52,6 +53,11 @@ export interface ProductRecord {
    * a reason naming which rule failed, rather than the product silently vanishing.
    */
   readonly categoryId: ProductCategoryId | null;
+  /**
+   * Set once an operator deleted it. Still answered by id, for the orders and services that name
+   * it; the operator's reads and writes treat it as unknown, and it is INACTIVE for good.
+   */
+  readonly deletedAt?: Date | null;
   readonly specification: ProductSpecification;
   /**
    * The price as ONE nullable value rather than two nullable columns.
@@ -112,6 +118,8 @@ export interface ProductSearch {
    * so a page is never filtered or counted on the client.
    */
   readonly view?: ProductListView;
+  /** Only what could be sold today, priced in this currency (`productListQuerySchema`). */
+  readonly sellableIn?: CurrencyCode;
   readonly status?: ProductStatus;
   /** Only rows from this source (the source filter). */
   readonly source?: RecordSource;
@@ -346,6 +354,12 @@ export interface ProductRepository {
     now: Date,
     tx?: unknown,
   ): Promise<ProductRecord | null>;
+
+  /**
+   * Deletes a product and keeps its row: INACTIVE for good, and in no list. False when there was
+   * nothing left to delete.
+   */
+  delete(scope: TenantContext, id: ProductId, now: Date, tx: unknown): Promise<boolean>;
 
   /**
    * Moves the status, and reports whether the row actually moved.

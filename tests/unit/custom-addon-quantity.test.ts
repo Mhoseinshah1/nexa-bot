@@ -14,13 +14,13 @@ describe('the amount a customer may name (W01)', () => {
     }
   });
 
-  it('counts increments from the minimum, and a cap ends on a reachable amount', () => {
+  it('takes every whole amount between the bounds, whatever step an old rate stored', () => {
     const rule = { min: 5, max: 50, step: 10 };
-    expect([5, 15, 45].every((n) => addonQuantityAllowed(rule, n))).toBe(true);
-    for (const n of [0, -5, 10, 50, 55, 5.5, Number.NaN]) {
+    expect([5, 6, 11, 49, 50].every((n) => addonQuantityAllowed(rule, n))).toBe(true);
+    for (const n of [0, -5, 4, 51, 5.5, Number.NaN]) {
       expect(addonQuantityAllowed(rule, n), String(n)).toBe(false);
     }
-    expect(withAddonQuantityCap(rule, 30)).toEqual({ ...rule, max: 25 });
+    expect(withAddonQuantityCap(rule, 30)).toMatchObject({ min: 5, max: 30 });
     expect(withAddonQuantityCap(rule, 4)).toBeNull();
   });
 
@@ -35,11 +35,12 @@ describe('the amount a customer may name (W01)', () => {
       currency: 'IRT',
       min: 1,
       max: 1,
-      step: 1,
       idempotencyKey: '12345678',
       current: null,
     };
     expect(saveAddonRateRequestSchema.safeParse(full).success).toBe(true);
+    // A page loaded before the step was removed still sends one.
+    expect(saveAddonRateRequestSchema.safeParse({ ...full, step: 7 }).success).toBe(true);
     for (const field of Object.keys(full)) {
       const { [field as keyof typeof full]: _gone, ...rest } = full;
       expect(saveAddonRateRequestSchema.safeParse(rest).success, field).toBe(false);

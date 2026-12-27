@@ -428,4 +428,15 @@ describe('Customer 360 workspace', () => {
       latest.payments.slice(0, 3),
     );
   });
+
+  it('lists a digital purchase with the section the contract asks for', async () => {
+    const id = uuid();
+    await run(sql`INSERT INTO orders (id, tenant_id, customer_id, state, purpose, business_domain,
+        line_title, line_quantity, line_unit_price_amount, subtotal_amount, discount_amount,
+        total_amount, currency, quote, created_at)
+      VALUES (${id}, ${tenantA.tenantId}, ${ids.x}, 'AWAITING_PAYMENT', 'DIGITAL_PRODUCT', 'DIGITAL',
+        'Music', 1, 1000, 1000, 0, 1000, 'IRT', '{}'::jsonb, now())`);
+    const { orders } = await workspaceAs('owner', ids.x);
+    expect(orders?.latest[0]).toMatchObject({ id, businessDomain: 'DIGITAL' });
+  });
 });

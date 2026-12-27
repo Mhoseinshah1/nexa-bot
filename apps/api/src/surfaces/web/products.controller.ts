@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Inject, Param, Post, Query, Req } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Inject, Param, Post, Query, Req } from '@nestjs/common';
 import type { FastifyRequest } from 'fastify';
 import {
   API_PREFIX,
@@ -17,6 +17,7 @@ import {
   type ProductResponse,
   type ProductSummaryResponse,
   type ProductWriteRequest,
+  type CatalogItemDeletedResponse,
 } from '@nexa/contracts';
 import type { ProductCategoryId, ProductDisplay, ProductId } from '@nexa/contracts';
 import { CONTAINER, type Container } from '../../container.js';
@@ -63,6 +64,7 @@ export class ProductsController {
       ...(query.audience === undefined ? {} : { audience: query.audience }),
       ...(query.source === undefined ? {} : { source: query.source }),
       ...(query.view === undefined ? {} : { view: query.view }),
+      ...(query.sellable === undefined ? {} : { sellable: query.sellable }),
       ...(query.title === undefined ? {} : { title: query.title }),
       ...(query.panelId === undefined ? {} : { panelId: query.panelId }),
       ...(query.categoryId === undefined ? {} : { categoryId: query.categoryId }),
@@ -72,6 +74,7 @@ export class ProductsController {
       // The shared cursor. A cursor this server did not mint is a 400, never a silent
       // restart of the traversal.
       ...(page.cursor === undefined ? {} : { cursor: productCursorFrom(page.cursor) }),
+      ...(page.sellable === undefined ? {} : { sellable: true }),
       search: {
         ...(page.status === undefined ? {} : { status: page.status }),
         ...(page.audience === undefined ? {} : { audience: page.audience }),
@@ -166,6 +169,17 @@ export class ProductsController {
       productId: id,
     });
     return { product: toSummary(product) };
+  }
+
+  @Delete('products/:id')
+  async remove(
+    @Req() request: FastifyRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ): Promise<CatalogItemDeletedResponse> {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    const { idempotencyKey } = productStatusRequestSchema.parse(body);
+    return this.container.products.remove(scope, actor, { idempotencyKey, productId: id });
   }
 
   /**

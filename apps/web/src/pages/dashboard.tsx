@@ -1,4 +1,5 @@
-import { useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { DashRail } from '../workspace';
+import { useLayoutEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   DASHBOARD_OPERATIONS_REFRESH_MS,
@@ -46,7 +47,6 @@ import {
   BarChart,
   compactAxis,
   Badge,
-  Disclosure,
   Card,
   ChartCard,
   DataTable,
@@ -69,6 +69,7 @@ import {
   Quantity,
   Ltr,
 } from '../ui/kit';
+import { useBoxWidth } from '../ui/box-width';
 import { AreaSpark, type SeriesTone } from '../ui/charts';
 import type { QueryView } from '../view-state';
 import { mayRequest, queryState, shownData } from '../view-state';
@@ -265,7 +266,11 @@ export function DashboardPage({
        * business. Drawn for whoever holds a permission one of its rows is counted under.
        */}
       <AttentionQueueCard permissions={permissions} />
-      {digitalSections}
+      {superAdmin && complete && !periodEmpty ? (
+        <DashRail digital={digitalSections} />
+      ) : (
+        digitalSections
+      )}
 
       {periodEmpty ? (
         /*
@@ -319,9 +324,6 @@ export function DashboardPage({
         <SystemStatusCard query={readiness} />
         {mayViewOps && <AttentionCard query={alerts} />}
       </div>
-      <Disclosure size="sm" summary={t('web.dashboard_about_fold')}>
-        <p className="muted small">{t('web.dashboard_intro')}</p>
-      </Disclosure>
     </>
   );
 }
@@ -813,29 +815,6 @@ function PeriodSalesCard({ data, compare }: { data: DashboardSummaryResponse; co
 // ---------------------------------------------------------------------------
 // Charts (owner)
 // ---------------------------------------------------------------------------
-
-/**
- * The rendered width of a chart's box, so the chart draws its geometry at the size it is
- * shown: its axis text stays at its true size on a phone and on a wide card alike. Before
- * the first measurement (and where there is no `ResizeObserver`) it is `fallback`.
- */
-function useBoxWidth(fallback: number) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(fallback);
-  useLayoutEffect(() => {
-    const box = ref.current;
-    if (box === null || typeof ResizeObserver === 'undefined') return undefined;
-    const measure = () => {
-      const next = Math.round(box.getBoundingClientRect().width);
-      if (next > 0) setWidth((current) => (Math.abs(current - next) > 2 ? next : current));
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(box);
-    return () => observer.disconnect();
-  }, []);
-  return { ref, width };
-}
 
 /** Whether a series holds nothing but zeros and gaps: no figure was recorded in the period. */
 function nothingRecorded(values: readonly (string | number | null)[]): boolean {

@@ -1,0 +1,1123 @@
+import { useId, useState, type ReactNode } from 'react';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  CURRENCY_CODES,
+  EXPENSE_CATEGORIES,
+  EXPENSE_SCOPES,
+  FINANCIAL_GRANULARITIES,
+  PROFIT_SECTIONS,
+  type CurrencyCode,
+  type Expense,
+  type ExpenseCategory,
+  type ExpenseScope,
+  type FinancialGranularity,
+  type ProfitLines,
+  type ProfitMissingPage,
+  type ProfitReport,
+  type ProfitSection,
+} from '@nexa/contracts';
+import {
+  ApiError,
+  fetchExpenses,
+  fetchOrdersWithoutCost,
+  fetchProfit,
+  recordCostObservation,
+  recordExpense,
+  voidExpense,
+  type ReportRangeSelection,
+} from '../api/client';
+import { currencyLabel, formatDate, formatMoneyText, formatNumber } from '../format';
+import { axisLabel } from '../dashboard-view';
+import { t, type WebKey } from '../i18n/web.fa';
+import { setQueries, useLinkHandler, type Route } from '../router';
+import { rangeIsComplete } from '../report-view';
+import { useSubmissionKey } from '../submission-key';
+import {
+  Badge,
+  Banner,
+  BarChart,
+  Button,
+  Card,
+  ChartCard,
+  DataTable,
+  Donut,
+  Empty,
+  Field,
+  FittedChart,
+  Input,
+  KV,
+  Legend,
+  LineChart,
+  Money,
+  Num,
+  Pills,
+  Progress,
+  Select,
+  StateSwitch,
+  compactAxis,
+  useToast,
+  type Column,
+  type Tone,
+} from '../ui/kit';
+import type { SeriesTone } from '../ui/charts';
+import { DateField } from '../ui/date-field';
+import { Drawer, Modal } from '../ui/overlays';
+import { CodeText } from '../ui/record-ref';
+import { AttentionStrip, KpiRow, QuickFilters } from '../ui/redesign';
+import { ErrorRef } from '../ui/technical-details';
+import { SearchField } from '../ui/search-field';
+import { fill } from './bot-buttons/canvas';
+import { minorOf } from './costs';
+import { messageFor } from './settings';
+
+const KEY = 'reports';
+export const GRANULARITY_LABELS: Readonly<Record<FinancialGranularity, WebKey>> = {
+  DAY: 'web.finance_daily',
+  WEEK: 'web.profit_weekly',
+  MONTH: 'web.finance_monthly',
+};
+const oneOf = <T extends string>(values: readonly T[], raw: string | null): T | undefined =>
+  values.find((value) => value === raw);
+const negated = (minor: string) =>
+  minor === '0' ? minor : minor.startsWith('-') ? minor.slice(1) : `-${minor}`;
+const ratio = (part: bigint, whole: bigint): string =>
+  whole <= 0n ? '—' : `${formatNumber(Math.round(Number((part * 10_000n) / whole) / 10) / 10)}%`;
+
+/** `/reports?tab=profit`. Every figure is the server's; the page draws and never adds. */
+export function ProfitTab({
+  route,
+  selection,
+  mayEdit,
+  exports,
+}: {
+  route: Route;
+  selection: ReportRangeSelection;
+  /** The owner's, with the permission every setting takes. */
+  mayEdit: boolean;
+  exports: (granularity: FinancialGranularity | undefined) => ReactNode;
+}) {
+  const section = oneOf(PROFIT_SECTIONS, route.query.get('section')) ?? 'ALL';
+  const granularity = oneOf(FINANCIAL_GRANULARITIES, route.query.get('granularity'));
+  const currency = oneOf(CURRENCY_CODES, route.query.get('currency'));
+  const [missing, setMissing] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const query = useQuery({
+    queryKey: [KEY, 'profit', selection, section, granularity ?? 'AUTO', currency ?? 'SALES'],
+    queryFn: () => fetchProfit(selection, { section, granularity, currency }),
+    enabled: rangeIsComplete(selection),
+    placeholderData: (previous) => previous,
+  });
+  const data = query.data;
+  const quiet =
+    data !== undefined &&
+    data.totals.orders === 0 &&
+    data.totals.netRevenue === '0' &&
+    data.totals.operatingProfit === '0' &&
+    data.currencies.length <= 1;
+  return (
+    <div className="pl-page">
+      <div className="pl-bar">
+        <QuickFilters
+          label={t('web.profit_section')}
+          value={section}
+          onChange={(next) => setQueries(route, [['section', next === 'ALL' ? null : next]])}
+          items={PROFIT_SECTIONS.map((key) => ({ key, label: t(`web.profit_section_${key}`) }))}
+        />
+        {data !== undefined && data.currencies.some((one) => one !== data.currency) && (
+          <Select
+            size="sm"
+            aria-label={t('web.profit_currency')}
+            value={data.currency}
+            onChange={(event) => setQueries(route, [['currency', event.target.value]])}
+          >
+            {[...new Set([data.currency, ...data.currencies])].map((one) => (
+              <option key={one} value={one}>
+                {currencyLabel(one)}
+              </option>
+            ))}
+          </Select>
+        )}
+        <span className="pl-bar-end">
+          {exports(data?.granularity ?? granularity)}
+          {mayEdit && (
+            <Button size="sm" variant="primary" icon="plus" onClick={() => setAdding(true)}>
+              {t('web.expense_add')}
+            </Button>
+          )}
+        </span>
+      </div>
+      <StateSwitch
+        query={query}
+        isEmpty={quiet}
+        empty={
+          <Empty title={t('web.profit_empty')} hint={t('web.profit_empty_hint')} icon="reports" />
+        }
+      >
+        {data === undefined ? null : (
+          <Report
+            data={data}
+            onMissing={() => setMissing(true)}
+            onGranularity={(next) => setQueries(route, [['granularity', next]])}
+          />
+        )}
+      </StateSwitch>
+      {missing && data !== undefined && (
+        <MissingCosts
+          selection={selection}
+          section={section}
+          currency={data.currency}
+          mayEdit={mayEdit}
+          onClose={() => setMissing(false)}
+        />
+      )}
+      {adding && (
+        <ExpenseForm currency={data?.currency ?? 'IRT'} onClose={() => setAdding(false)} />
+      )}
+    </div>
+  );
+}
+
+function Report({
+  data,
+  onMissing,
+  onGranularity,
+}: {
+  data: ProfitReport;
+  onMissing: () => void;
+  onGranularity: (next: FinancialGranularity) => void;
+}) {
+  const { totals, quality, currency } = data;
+  const m = (minor: string) => <Money value={{ amountMinor: minor, currency }} />;
+  const text = (minor: string) => formatMoneyText({ amountMinor: minor, currency });
+  const whole = data.section === 'ALL';
+  const shown = data.buckets.filter((bucket) => bucket.lines !== null);
+  const series = (key: keyof ProfitLines) => ({
+    values: shown.map((bucket) => Number(bucket.lines?.[key] ?? 0)),
+    texts: shown.map((bucket) => text(String(bucket.lines?.[key] ?? '0'))),
+  });
+  return (
+    <>
+      {quality.missing > 0 && (
+        <AttentionStrip
+          title={t('web.profit_missing_title')}
+          items={[
+            {
+              key: 'missing',
+              label: t('web.profit_missing'),
+              count: quality.missing,
+              onClick: onMissing,
+            },
+          ]}
+        >
+          <span className="small">{t('web.profit_missing_note')}</span>
+        </AttentionStrip>
+      )}
+      <Card title={t('web.profit_result')} className="pl-result">
+        <KpiRow
+          items={[
+            { key: 'net', label: t('web.profit_net_revenue'), value: m(totals.netRevenue) },
+            { key: 'cost', label: t('web.profit_direct_cost'), value: m(totals.directCost) },
+            { key: 'gross', label: t('web.profit_gross'), value: m(totals.grossProfit) },
+            { key: 'expenses', label: t('web.profit_expenses'), value: m(totals.expenses) },
+            {
+              key: 'operating',
+              label: t(whole ? 'web.profit_operating' : 'web.profit_section_operating'),
+              value: m(totals.operatingProfit),
+            },
+          ]}
+        />
+        {data.sharedCosts !== null && data.sharedCosts !== '0' && (
+          <p className="muted small">
+            {fill(t('web.profit_shared_note'), { amount: text(data.sharedCosts) })}
+          </p>
+        )}
+      </Card>
+      {shown.length > 1 && (
+        <ChartCard
+          title={t('web.profit_trend')}
+          legend={
+            <Legend
+              items={[
+                { label: t('web.profit_net_revenue'), tone: 1 },
+                { label: t('web.profit_operating'), tone: 2 },
+              ]}
+            />
+          }
+          actions={
+            <Pills
+              value={data.granularity}
+              onChange={onGranularity}
+              items={FINANCIAL_GRANULARITIES.map((id) => ({
+                id,
+                label: t(GRANULARITY_LABELS[id]),
+              }))}
+            />
+          }
+        >
+          <FittedChart>
+            {(width) => (
+              <LineChart
+                caption={t('web.profit_trend')}
+                labels={shown.map((bucket) => axisLabel(bucket.label))}
+                width={width}
+                height={250}
+                gradient
+                signed
+                axisFormat={compactAxis}
+                series={[
+                  { name: t('web.profit_net_revenue'), tone: 1, ...series('netRevenue') },
+                  { name: t('web.profit_operating'), tone: 2, ...series('operatingProfit') },
+                ]}
+              />
+            )}
+          </FittedChart>
+        </ChartCard>
+      )}
+      <div className="pl-two">
+        <Card title={t('web.profit_steps')}>
+          <Steps totals={totals} whole={whole} money={m} />
+        </Card>
+        <div className="pl-side">
+          <Quality data={data} money={m} />
+          {data.sections.length > 0 && <Sections data={data} money={m} />}
+          <CostSplit totals={totals} text={text} />
+        </div>
+      </div>
+      <Products data={data} money={m} />
+    </>
+  );
+}
+
+type MoneyOf = (minor: string) => ReactNode;
+
+/** From what was sold to what was left, one line per thing taken off. */
+function Steps({ totals, whole, money }: { totals: ProfitLines; whole: boolean; money: MoneyOf }) {
+  const rows: readonly (readonly [WebKey, string, 'plus' | 'minus' | 'sum', WebKey?])[] = [
+    ['web.profit_listed', totals.listed, 'plus'],
+    ['web.profit_discounts', totals.discounts, 'minus'],
+    ['web.profit_refunds', totals.refunds, 'minus'],
+    ['web.profit_net_revenue', totals.netRevenue, 'sum'],
+    ['web.profit_without_cost', totals.revenueWithoutCost, 'minus'],
+    ['web.profit_direct_cost', totals.directCost, 'minus'],
+    ['web.profit_fees', totals.gatewayFees, 'minus', 'web.profit_fees_hint'],
+    ['web.profit_commission', totals.commission, 'minus'],
+    ['web.profit_rewards', totals.rewards, 'minus'],
+    ['web.profit_gross', totals.grossProfit, 'sum'],
+    ['web.profit_expenses', totals.expenses, 'minus'],
+    [
+      whole ? 'web.profit_operating' : 'web.profit_section_operating',
+      totals.operatingProfit,
+      'sum',
+    ],
+  ];
+  return (
+    <table className="pl-steps">
+      <caption className="visually-hidden">{t('web.profit_steps')}</caption>
+      <tbody>
+        {rows.map(([label, value, kind, hint]) => (
+          <tr key={label} className={kind === 'sum' ? 'sum' : undefined}>
+            <th scope="row">
+              {t(label)}
+              {hint !== undefined && <span className="muted small">{t(hint)}</span>}
+            </th>
+            <td>{money(kind === 'minus' ? negated(value) : value)}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+function Quality({ data, money }: { data: ProfitReport; money: MoneyOf }) {
+  const { quality, totals } = data;
+  const rows: readonly (readonly [WebKey, number, Tone & ('ok' | 'info' | 'warn')])[] = [
+    ['web.profit_quality_actual', quality.actual, 'ok'],
+    ['web.profit_quality_estimated', quality.estimated, 'info'],
+    ['web.profit_quality_missing', quality.missing, 'warn'],
+  ];
+  return (
+    <Card title={t('web.profit_quality')}>
+      <div className="pl-quality">
+        {rows.map(([label, count, tone]) => (
+          <div key={label}>
+            <span>
+              <Badge dot tone={tone}>
+                {t(label)}
+              </Badge>
+              <span className="muted small">
+                {fill(t('web.profit_quality_orders'), { n: formatNumber(count) })}
+              </span>
+              <b className="num">{ratio(BigInt(count), BigInt(totals.orders))}</b>
+            </span>
+            <Progress label={t(label)} value={count} max={Math.max(1, totals.orders)} tone={tone} />
+          </div>
+        ))}
+      </div>
+      <KV
+        items={[
+          [t('web.profit_estimated_cost'), money(quality.estimatedCost)],
+          [t('web.profit_no_fee'), <Num key="fee" value={quality.ordersWithoutFee} />],
+          ...(data.unclassifiedCredit === '0'
+            ? []
+            : ([[t('web.profit_unclassified'), money(data.unclassifiedCredit)]] as [
+                string,
+                ReactNode,
+              ][])),
+        ]}
+      />
+      <p className="muted small">{t('web.profit_wallet_note')}</p>
+    </Card>
+  );
+}
+
+/** What the costs were made of. A part that gave money back is no share of them. */
+function CostSplit({ totals, text }: { totals: ProfitLines; text: (minor: string) => string }) {
+  const slices = (
+    [
+      ['web.profit_direct_cost', totals.directCost],
+      ['web.profit_expenses', totals.expenses],
+      ['web.profit_fees', totals.gatewayFees],
+      ['web.profit_commission', totals.commission],
+      ['web.profit_rewards', totals.rewards],
+    ] as const
+  ).flatMap(([label, minor], index) =>
+    BigInt(minor) > 0n
+      ? [{ key: label, label: t(label), value: Number(minor), tone: (index + 1) as SeriesTone }]
+      : [],
+  );
+  if (slices.length < 2) return null;
+  return (
+    <Card title={t('web.profit_cost_split')} className="pl-split">
+      <Donut
+        caption={t('web.profit_cost_split')}
+        slices={slices}
+        center=""
+        format={(value) => text(String(value))}
+      />
+    </Card>
+  );
+}
+
+function Sections({ data, money }: { data: ProfitReport; money: MoneyOf }) {
+  return (
+    <Card title={t('web.profit_sections')} tight>
+      <DataTable
+        caption={t('web.profit_sections')}
+        rows={data.sections}
+        rowKey={(row) => row.section}
+        columns={[
+          {
+            key: 'section',
+            header: t('web.profit_section'),
+            render: (row) => <b>{t(`web.profit_section_${row.section}`)}</b>,
+          },
+          {
+            key: 'orders',
+            header: t('web.profit_orders'),
+            align: 'end',
+            render: (row) => <Num value={row.lines.orders} />,
+          },
+          {
+            key: 'net',
+            header: t('web.profit_net_revenue'),
+            align: 'end',
+            render: (row) => money(row.lines.netRevenue),
+          },
+          {
+            key: 'profit',
+            header: t('web.profit_section_operating'),
+            align: 'end',
+            render: (row) => <b>{money(row.lines.operatingProfit)}</b>,
+          },
+        ]}
+      />
+    </Card>
+  );
+}
+
+type Group = ProfitReport['products'][number] | ProfitReport['categories'][number];
+
+function Products({ data, money }: { data: ProfitReport; money: MoneyOf }) {
+  const [by, setBy] = useState<'products' | 'categories'>('products');
+  const rows: readonly Group[] = data[by];
+  const columns: readonly Column<Group>[] = [
+    {
+      key: 'title',
+      header: t(by === 'products' ? 'web.profit_by_product' : 'web.profit_by_category'),
+      render: (row) => (
+        <>
+          <b>{row.title ?? t('web.profit_no_category')}</b>
+          {data.section === 'ALL' && (
+            <span className="muted small"> {t(`web.profit_section_${row.section}`)}</span>
+          )}
+        </>
+      ),
+      wrap: true,
+    },
+    {
+      key: 'orders',
+      header: t('web.profit_orders'),
+      align: 'end',
+      render: (row) => <Num value={row.lines.orders} />,
+    },
+    {
+      key: 'net',
+      header: t('web.profit_net_revenue'),
+      align: 'end',
+      render: (row) => money(row.lines.netRevenue),
+    },
+    {
+      key: 'cost',
+      header: t('web.profit_direct_cost'),
+      align: 'end',
+      render: (row) => money(row.lines.directCost),
+    },
+    {
+      key: 'gross',
+      header: t('web.profit_gross'),
+      align: 'end',
+      render: (row) => <b>{money(row.lines.grossProfit)}</b>,
+    },
+    {
+      key: 'margin',
+      header: t('web.profit_margin'),
+      align: 'end',
+      // Of the revenue whose cost is known: the rest is in neither figure.
+      render: (row) =>
+        ratio(
+          BigInt(row.lines.grossProfit),
+          BigInt(row.lines.netRevenue) - BigInt(row.lines.revenueWithoutCost),
+        ),
+    },
+    {
+      key: 'quality',
+      header: t('web.profit_cost_state'),
+      render: (row) =>
+        row.missing === 0 ? (
+          <Badge tone="ok">{t('web.profit_cost_complete')}</Badge>
+        ) : (
+          <Badge tone="warn">
+            {fill(t('web.profit_cost_missing_n'), { n: formatNumber(row.missing) })}
+          </Badge>
+        ),
+    },
+  ];
+  if (rows.length === 0) return null;
+  return (
+    <Card
+      title={t('web.profit_products')}
+      tight
+      actions={
+        <Pills
+          value={by}
+          onChange={setBy}
+          items={[
+            { id: 'products', label: t('web.profit_by_product') },
+            { id: 'categories', label: t('web.profit_by_category') },
+          ]}
+        />
+      }
+    >
+      <DataTable
+        stack
+        caption={t('web.profit_products')}
+        rows={rows}
+        rowKey={(row) => row.key}
+        columns={columns}
+      />
+    </Card>
+  );
+}
+
+type MissingOrder = ProfitMissingPage['items'][number];
+
+function MissingCosts({
+  selection,
+  section,
+  currency,
+  mayEdit,
+  onClose,
+}: {
+  selection: ReportRangeSelection;
+  section: ProfitSection;
+  currency: CurrencyCode;
+  mayEdit: boolean;
+  onClose: () => void;
+}) {
+  const follow = useLinkHandler();
+  const [chosen, setChosen] = useState<MissingOrder | null>(null);
+  const page = useInfiniteQuery({
+    queryKey: [KEY, 'profit-missing', selection, section, currency],
+    queryFn: ({ pageParam }) =>
+      fetchOrdersWithoutCost(selection, { section, currency, cursor: pageParam ?? undefined }),
+    initialPageParam: null as string | null,
+    getNextPageParam: (last) => last.nextCursor,
+  });
+  const rows = page.data?.pages.flatMap((one) => one.items) ?? [];
+  const columns: readonly Column<MissingOrder>[] = [
+    {
+      key: 'order',
+      header: t('web.dsub_order'),
+      render: (row) => (
+        <a
+          href={
+            row.section === 'DIGITAL'
+              ? `/virtual-services/orders/${row.orderId}`
+              : `/orders/${row.orderId}`
+          }
+          onClick={follow}
+        >
+          {row.code === null ? t('web.digital_payment_open_order') : <CodeText code={row.code} />}
+        </a>
+      ),
+    },
+    { key: 'title', header: t('web.dsub_product'), render: (row) => row.title, wrap: true },
+    {
+      key: 'day',
+      header: t('web.expense_day'),
+      render: (row) => <bdi dir="ltr">{formatDate(row.settledAt)}</bdi>,
+    },
+    {
+      key: 'paid',
+      header: t('web.cost_paid'),
+      align: 'end',
+      render: (row) => <Money value={{ amountMinor: row.paidMinor, currency: row.currency }} />,
+    },
+    ...(mayEdit
+      ? [
+          {
+            key: 'actions',
+            header: t('web.rule_actions'),
+            render: (row: MissingOrder) => (
+              <Button size="sm" onClick={() => setChosen(row)}>
+                {t('web.profit_state_cost')}
+              </Button>
+            ),
+          },
+        ]
+      : []),
+  ];
+  return (
+    <Drawer open wide title={t('web.profit_missing_list')} onClose={onClose}>
+      <div className="stack">
+        <p className="muted">{t('web.profit_missing_help')}</p>
+        <StateSwitch
+          query={page}
+          isEmpty={rows.length === 0}
+          empty={<Empty title={t('web.profit_missing_done')} icon="check" />}
+        >
+          <DataTable
+            stack
+            caption={t('web.profit_missing_list')}
+            rows={rows}
+            rowKey={(row) => row.orderId}
+            columns={columns}
+          />
+        </StateSwitch>
+        {page.hasNextPage && (
+          <Button disabled={page.isFetchingNextPage} onClick={() => void page.fetchNextPage()}>
+            {t('web.load_more')}
+          </Button>
+        )}
+      </div>
+      {chosen !== null && <StateCost order={chosen} onClose={() => setChosen(null)} />}
+    </Drawer>
+  );
+}
+
+/** The whole of one order's cost, stated from the owner's own books. */
+function StateCost({ order, onClose }: { order: MissingOrder; onClose: () => void }) {
+  const id = useId();
+  const client = useQueryClient();
+  const notify = useToast();
+  const submission = useSubmissionKey();
+  const [amount, setAmount] = useState('');
+  const [reference, setReference] = useState('');
+  const amountMinor = minorOf(amount, order.currency);
+  const ready = amountMinor !== null && reference.trim() !== '';
+  const save = useMutation({
+    mutationFn: () => {
+      const body = {
+        component: order.section === 'DIGITAL' ? ('PROCUREMENT' as const) : ('PROVIDER' as const),
+        amountMinor,
+        currency: order.currency,
+        evidence: 'STATEMENT' as const,
+        reference: reference.trim(),
+        observedAt: order.settledAt,
+      };
+      return recordCostObservation(order.orderId, {
+        ...body,
+        idempotencyKey: submission.current({ orderId: order.orderId, ...body }),
+      });
+    },
+    onSuccess: () => {
+      submission.settle();
+      notify({ tone: 'ok', message: t('web.profit_state_cost_saved') });
+      void client.invalidateQueries({ queryKey: [KEY] });
+      onClose();
+    },
+    onError: (error) => submission.settleOn(error),
+  });
+  return (
+    <Modal
+      open
+      title={fill(t('web.profit_state_cost_of'), { code: order.code ?? order.title })}
+      onClose={onClose}
+      foot={
+        <Button variant="primary" disabled={!ready || save.isPending} onClick={() => save.mutate()}>
+          {t('web.save')}
+        </Button>
+      }
+    >
+      <div className="stack">
+        <AmountField
+          id={`${id}-amount`}
+          label={t('web.profit_state_cost_amount')}
+          value={amount}
+          currency={order.currency}
+          onChange={setAmount}
+        />
+        <Field label={t('web.profit_state_cost_reference')} htmlFor={`${id}-reference`} required>
+          <Input
+            id={`${id}-reference`}
+            maxLength={200}
+            value={reference}
+            onChange={(event) => setReference(event.target.value)}
+          />
+        </Field>
+        <p className="muted small">{t('web.profit_state_cost_partly')}</p>
+        {save.isError && (
+          <Banner tone="danger">
+            {messageFor(save.error)} <ErrorRef error={save.error} />
+          </Banner>
+        )}
+      </div>
+    </Modal>
+  );
+}
+
+function AmountField({
+  id,
+  label,
+  value,
+  currency,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  value: string;
+  currency: CurrencyCode;
+  onChange: (value: string) => void;
+}) {
+  const minor = minorOf(value, currency);
+  return (
+    <Field
+      label={`${label} (${currencyLabel(currency)})`}
+      htmlFor={id}
+      required
+      {...(minor === null ? {} : { hint: formatMoneyText({ amountMinor: minor, currency }) })}
+    >
+      <Input
+        id={id}
+        dir="ltr"
+        inputMode="decimal"
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+      />
+    </Field>
+  );
+}
+
+// --- Running costs --------------------------------------------------------------
+
+/** `/reports?tab=expenses` */
+export function ExpensesTab({
+  selection,
+  mayEdit,
+  exports,
+}: {
+  selection: ReportRangeSelection;
+  mayEdit: boolean;
+  exports: ReactNode;
+}) {
+  const [category, setCategory] = useState<ExpenseCategory | 'ALL'>('ALL');
+  const [search, setSearch] = useState('');
+  const [adding, setAdding] = useState(false);
+  const [voiding, setVoiding] = useState<Expense | null>(null);
+  const page = useInfiniteQuery({
+    queryKey: [KEY, 'expenses', selection, category, search.trim()],
+    queryFn: ({ pageParam }) =>
+      fetchExpenses(selection, {
+        category: category === 'ALL' ? undefined : category,
+        search: search.trim() === '' ? undefined : search.trim(),
+        cursor: pageParam ?? undefined,
+      }),
+    initialPageParam: null as string | null,
+    getNextPageParam: (last) => last.nextCursor,
+    enabled: rangeIsComplete(selection),
+    placeholderData: (previous) => previous,
+  });
+  const rows = page.data?.pages.flatMap((one) => one.items) ?? [];
+  const totals = page.data?.pages[0]?.totals ?? [];
+  const columns: readonly Column<Expense>[] = [
+    {
+      key: 'title',
+      header: t('web.expense_name'),
+      render: (row) => (
+        <>
+          <b>{row.title}</b>
+          <span className="muted small"> {t(`web.expense_cat_${row.category}`)}</span>
+        </>
+      ),
+      wrap: true,
+    },
+    {
+      key: 'day',
+      header: t('web.expense_day'),
+      render: (row) => <bdi dir="ltr">{formatDate(row.incurredAt)}</bdi>,
+    },
+    {
+      key: 'scope',
+      header: t('web.expense_scope'),
+      render: (row) => t(`web.profit_section_${row.scope}`),
+    },
+    {
+      key: 'amount',
+      header: t('web.expense_amount'),
+      align: 'end',
+      render: (row) => <Money value={{ amountMinor: row.amountMinor, currency: row.currency }} />,
+    },
+    { key: 'by', header: t('web.expense_by'), render: (row) => row.recordedBy ?? '—' },
+    {
+      key: 'state',
+      header: t('web.status'),
+      render: (row) =>
+        row.voided !== null ? (
+          <Badge tone="neutral">
+            {fill(t('web.expense_voided'), { reason: row.voided.reason })}
+          </Badge>
+        ) : mayEdit ? (
+          <Button size="sm" variant="ghost" onClick={() => setVoiding(row)}>
+            {t('web.expense_void')}
+          </Button>
+        ) : (
+          '—'
+        ),
+      wrap: true,
+    },
+  ];
+  return (
+    <div className="pl-page">
+      <Card
+        title={t('web.expense_title')}
+        hint={t('web.expense_hint')}
+        actions={
+          <>
+            {exports}
+            {mayEdit && (
+              <Button size="sm" variant="primary" icon="plus" onClick={() => setAdding(true)}>
+                {t('web.expense_add')}
+              </Button>
+            )}
+          </>
+        }
+      >
+        <div className="stack">
+          {totals.map((total) => {
+            const [top] = total.byCategory;
+            return (
+              <KpiRow
+                key={total.currency}
+                items={[
+                  {
+                    key: 'total',
+                    label: t('web.expense_total'),
+                    value: (
+                      <Money value={{ amountMinor: total.amountMinor, currency: total.currency }} />
+                    ),
+                  },
+                  {
+                    key: 'count',
+                    label: t('web.expense_count'),
+                    value: <Num value={total.count} />,
+                  },
+                  {
+                    key: 'top',
+                    label: t('web.expense_top'),
+                    value: top === undefined ? '—' : t(`web.expense_cat_${top.category}`),
+                  },
+                ]}
+              />
+            );
+          })}
+          <QuickFilters
+            label={t('web.expense_category')}
+            value={category}
+            onChange={setCategory}
+            items={[
+              { key: 'ALL' as const, label: t('web.all') },
+              ...EXPENSE_CATEGORIES.map((key) => ({ key, label: t(`web.expense_cat_${key}`) })),
+            ]}
+          />
+          <SearchField label={t('web.expense_search')} value={search} onChange={setSearch} />
+          <StateSwitch
+            query={page}
+            isEmpty={rows.length === 0}
+            empty={
+              <Empty
+                title={t('web.expense_empty')}
+                hint={t('web.expense_empty_hint')}
+                icon="inbox"
+              />
+            }
+          >
+            <DataTable
+              stack
+              caption={t('web.expense_title')}
+              rows={rows}
+              rowKey={(row) => row.id}
+              columns={columns}
+            />
+          </StateSwitch>
+          {page.hasNextPage && (
+            <Button disabled={page.isFetchingNextPage} onClick={() => void page.fetchNextPage()}>
+              {t('web.load_more')}
+            </Button>
+          )}
+        </div>
+      </Card>
+      {totals
+        .filter((total) => total.byCategory.length > 1)
+        .map((total) => (
+          <ChartCard key={total.currency} title={t('web.expense_by_category')}>
+            <FittedChart>
+              {(width) => (
+                <BarChart
+                  caption={t('web.expense_by_category')}
+                  labels={total.byCategory.map((row) => t(`web.expense_cat_${row.category}`))}
+                  width={width}
+                  axisFormat={compactAxis}
+                  series={[
+                    {
+                      name: t('web.profit_expenses'),
+                      tone: 4,
+                      values: total.byCategory.map((row) => Number(row.amountMinor)),
+                      texts: total.byCategory.map((row) =>
+                        formatMoneyText({ amountMinor: row.amountMinor, currency: total.currency }),
+                      ),
+                    },
+                  ]}
+                />
+              )}
+            </FittedChart>
+          </ChartCard>
+        ))}
+      {adding && (
+        <ExpenseForm currency={totals[0]?.currency ?? 'IRT'} onClose={() => setAdding(false)} />
+      )}
+      {voiding !== null && <VoidExpense row={voiding} onClose={() => setVoiding(null)} />}
+    </div>
+  );
+}
+
+function ExpenseForm({
+  currency: initial,
+  onClose,
+}: {
+  currency: CurrencyCode;
+  onClose: () => void;
+}) {
+  const id = useId();
+  const client = useQueryClient();
+  const notify = useToast();
+  const submission = useSubmissionKey();
+  const [title, setTitle] = useState('');
+  const [amount, setAmount] = useState('');
+  const [currency, setCurrency] = useState<CurrencyCode>(initial);
+  const [category, setCategory] = useState<ExpenseCategory>('INFRASTRUCTURE');
+  const [scope, setScope] = useState<ExpenseScope>('SHARED');
+  const [day, setDay] = useState('');
+  const amountMinor = minorOf(amount, currency);
+  const ready =
+    title.trim().length >= 2 && amountMinor !== null && amountMinor !== '0' && day !== '';
+  const save = useMutation({
+    mutationFn: () => {
+      const body = {
+        title: title.trim(),
+        category,
+        scope,
+        amountMinor: amountMinor ?? '0',
+        currency,
+        day,
+      };
+      return recordExpense({ ...body, idempotencyKey: submission.current(body) });
+    },
+    onSuccess: () => {
+      submission.settle();
+      notify({ tone: 'ok', message: t('web.expense_saved') });
+      void client.invalidateQueries({ queryKey: [KEY] });
+      onClose();
+    },
+    onError: (error) => submission.settleOn(error),
+  });
+  const refusedDay =
+    save.error instanceof ApiError && save.error.details?.['reason'] === 'EXPENSE_DAY';
+  return (
+    <Modal
+      open
+      title={t('web.expense_add')}
+      onClose={onClose}
+      foot={
+        <Button variant="primary" disabled={!ready || save.isPending} onClick={() => save.mutate()}>
+          {t('web.save')}
+        </Button>
+      }
+    >
+      <div className="stack">
+        <Field label={t('web.expense_name')} htmlFor={`${id}-title`} required>
+          <Input
+            id={`${id}-title`}
+            maxLength={120}
+            value={title}
+            onChange={(event) => setTitle(event.target.value)}
+          />
+        </Field>
+        <div className="grid c2">
+          <AmountField
+            id={`${id}-amount`}
+            label={t('web.expense_amount')}
+            value={amount}
+            currency={currency}
+            onChange={setAmount}
+          />
+          <Choice
+            label={t('web.cost_currency')}
+            value={currency}
+            onChange={setCurrency}
+            items={CURRENCY_CODES.map((code) => [code, currencyLabel(code)] as const)}
+          />
+          <Field label={t('web.expense_day')} htmlFor={`${id}-day`} required>
+            <DateField
+              id={`${id}-day`}
+              label={t('web.expense_day')}
+              value={day}
+              onChange={setDay}
+              required
+            />
+          </Field>
+          <Choice
+            label={t('web.expense_category')}
+            value={category}
+            onChange={setCategory}
+            items={EXPENSE_CATEGORIES.map((key) => [key, t(`web.expense_cat_${key}`)] as const)}
+          />
+          <Choice
+            label={t('web.expense_scope')}
+            value={scope}
+            onChange={setScope}
+            items={EXPENSE_SCOPES.map((key) => [key, t(`web.profit_section_${key}`)] as const)}
+          />
+        </div>
+        {category === 'INFRASTRUCTURE' && (
+          <Banner tone="warn" slim>
+            {t('web.expense_double')}
+          </Banner>
+        )}
+        {save.isError && (
+          <Banner tone="danger">
+            {refusedDay ? t('web.expense_day_refused') : messageFor(save.error)}{' '}
+            <ErrorRef error={save.error} />
+          </Banner>
+        )}
+      </div>
+    </Modal>
+  );
+}
+
+function Choice<T extends string>({
+  label,
+  value,
+  items,
+  onChange,
+}: {
+  label: string;
+  value: T;
+  items: readonly (readonly [T, string])[];
+  onChange: (value: T) => void;
+}) {
+  const id = useId();
+  return (
+    <Field label={label} htmlFor={id}>
+      <Select
+        id={id}
+        value={value}
+        onChange={(event) => {
+          const next = items.find(([key]) => key === event.target.value);
+          if (next !== undefined) onChange(next[0]);
+        }}
+      >
+        {items.map(([key, text]) => (
+          <option key={key} value={key}>
+            {text}
+          </option>
+        ))}
+      </Select>
+    </Field>
+  );
+}
+
+function VoidExpense({ row, onClose }: { row: Expense; onClose: () => void }) {
+  const id = useId();
+  const client = useQueryClient();
+  const notify = useToast();
+  const submission = useSubmissionKey();
+  const [reason, setReason] = useState('');
+  const save = useMutation({
+    mutationFn: () => {
+      const body = { id: row.id, reason: reason.trim() };
+      return voidExpense({ ...body, idempotencyKey: submission.current(body) });
+    },
+    onSuccess: () => {
+      submission.settle();
+      notify({ tone: 'ok', message: t('web.expense_void_done') });
+      void client.invalidateQueries({ queryKey: [KEY] });
+      onClose();
+    },
+    onError: (error) => submission.settleOn(error),
+  });
+  return (
+    <Modal
+      open
+      danger
+      title={t('web.expense_void')}
+      onClose={onClose}
+      foot={
+        <Button
+          variant="danger"
+          disabled={reason.trim().length < 3 || save.isPending}
+          onClick={() => save.mutate()}
+        >
+          {t('web.expense_void')}
+        </Button>
+      }
+    >
+      <div className="stack">
+        <p>{fill(t('web.expense_void_question'), { title: row.title })}</p>
+        <p className="muted small">{t('web.expense_void_help')}</p>
+        <Field label={t('web.expense_void_reason')} htmlFor={id} required>
+          <Input
+            id={id}
+            maxLength={300}
+            value={reason}
+            onChange={(event) => setReason(event.target.value)}
+          />
+        </Field>
+        {save.isError && (
+          <Banner tone="danger">
+            {messageFor(save.error)} <ErrorRef error={save.error} />
+          </Banner>
+        )}
+      </div>
+    </Modal>
+  );
+}

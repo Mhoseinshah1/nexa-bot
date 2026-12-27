@@ -13,8 +13,6 @@ export const WEB_FA_SETTINGS = {
   'web.reminders_absolute_gb_unit': 'گیگابایت',
   'web.settings_title': 'تنظیمات',
   'web.settings_categories_label': 'دسته‌بندی تنظیمات',
-  'web.settings_about_fold': 'دربارهٔ این صفحه',
-  'web.settings_intro': 'تنظیمات موردنظر را تغییر دهید و ذخیره کنید.',
   'web.restart_required': 'نیازمند راه‌اندازی مجدد',
   /*
    * WP-A1: the operator's settings page. Titles, descriptions and groups for every
@@ -56,9 +54,6 @@ export const WEB_FA_SETTINGS = {
   'web.settings_currency_confirm_detail':
     'هیچ قیمتی تبدیل نمی‌شود. مبالغ و گزینه‌های شارژی که به واحد قبلی ذخیره شده‌اند دیگر اعمال نمی‌شوند تا دوباره به واحد تازه تنظیم شوند.',
   'web.settings_currency_confirm_yes': 'بله، عوض شود',
-  'web.features_list_title': 'همهٔ قابلیت‌ها',
-  'web.features_list_hint':
-    'هر تغییر همان لحظه اعمال می‌شود؛ خاموش‌کردن قابلیت‌هایی که چیزی را متوقف می‌کنند پیش از اجرا پرسیده می‌شود.',
   'web.setting_severity_debug': 'جزئیات اشکال‌زدایی',
   'web.setting_severity_info': 'اطلاع',
   'web.setting_severity_warn': 'هشدار',
@@ -363,8 +358,6 @@ export const WEB_FA_SETTINGS = {
 
   // Feature flags
   'web.features_title': 'قابلیت‌ها',
-  'web.features_intro':
-    'هر قابلیت را با یک کلیک روشن یا خاموش کنید. تنظیمات مربوط به هر قابلیت کنار خودش نمایش داده می‌شود.',
   'web.enabled': 'روشن',
   'web.disabled': 'خاموش',
   'web.inert': 'تا روشن‌شدن این قابلیت، این تنظیمات اثری ندارند.',
@@ -501,6 +494,22 @@ export const WEB_FA_SETTINGS = {
   'web.feature_reseller_minimum_achieved_notices_title': 'پیام رسیدن به حداقل فروش ماهانه',
   'web.feature_reseller_minimum_achieved_notices_summary':
     'وقتی فروش ماهانهٔ نماینده به حداقل او برسد، یک بار در ماه به او خبر داده می‌شود.',
+  'web.feature_start_welcome_image_title': 'تصویر پیام خوش‌آمد',
+  'web.feature_start_welcome_image_summary': 'پیام /start با تصویر و متن خوش‌آمد فرستاده می‌شود.',
+  'web.feature_start_welcome_image_off_effect': 'پیام خوش‌آمد فقط متن است.',
+  'web.feature_digital_subscription_reminders_title': 'یادآوری پایان اشتراک خدمات مجازی',
+  'web.feature_digital_subscription_reminders_summary':
+    'چند روز پیش از پایان اشتراک خدمات مجازی به مشتری خبر می‌دهد.',
+  'web.feature_digital_subscription_reminders_off_effect':
+    'یادآوری پایان اشتراک خدمات مجازی فرستاده نمی‌شود.',
+  'web.feature_digital_subscription_ended_notice_title': 'پیام پایان اشتراک خدمات مجازی',
+  'web.feature_digital_subscription_ended_notice_summary':
+    'هنگام تمام شدن اشتراک خدمات مجازی یک پیام به مشتری می‌فرستد.',
+  'web.feature_digital_subscription_ended_notice_off_effect':
+    'هنگام پایان اشتراک پیامی فرستاده نمی‌شود.',
+  'web.setting_reminders_digital_subscription_days': 'روزهای یادآوری پایان اشتراک خدمات مجازی',
+  'web.setting_reminders_digital_subscription_days_desc':
+    'چند روز مانده به پایان، تا پنج نوبت و از بزرگ به کوچک.',
   'web.feature_wallet_low_balance_reminders_title': 'هشدار کمبود موجودی کیف پول',
   'web.feature_wallet_low_balance_reminders_summary':
     'وقتی موجودی کیف پول مشتری از مبلغ تعیین‌شده در تنظیمات کمتر شود، یک بار به او هشدار داده می‌شود.',
@@ -758,6 +767,9 @@ export const WEB_FA_SETTINGS = {
   'web.feature_virtual_services_summary': 'ایجاد سفارش جدید خدمات دیجیتال برای این مستأجر.',
   'web.feature_virtual_services_off_effect':
     'سفارش جدید پذیرفته نمی‌شود. سفارش‌های پرداخت‌شده همچنان قابل پیگیری و تحویل‌اند.',
+  'web.setting_dp_manual_delivery_hours': 'مهلت تحویل دستی',
+  'web.setting_dp_manual_delivery_hours_desc':
+    'اپراتور پس از پرداخت سفارش دیجیتالِ تحویل دستی این مدت فرصت دارد آن را تحویل دهد.',
   'web.setting_dp_reservation_minutes': 'مدت رزرو موجودی دیجیتال',
   'web.setting_dp_reservation_minutes_desc':
     'مدت نگه‌داری موجودی و مهلت پرداخت استارز برای سفارش جدید.',
@@ -784,6 +796,8 @@ export const WEB_FA_SETTINGS = {
     'اگر در یک ساعت بیش از این تعداد یادآور تازه ساخته و فرستاده شود، یک بار در تاپیک خطاهای گروه گزارش خبر داده می‌شود و وقتی یک ساعت زیر این عدد بگذرد، رفع آن هم اعلام می‌شود. یادآورهایی که ساعت سکوت نگه داشته بود حساب نمی‌شوند. صفر یعنی هشدار خاموش است؛ سقف دقیقه‌ای همچنان اعمال می‌شود.',
   'web.setting_wallet_low_balance_threshold': 'آستانهٔ هشدار کمبود موجودی کیف پول',
   'web.flag_service_expiry_day_reminder': 'یادآور روز انقضای سرویس',
+  'web.flag_digital_subscription_reminders': 'یادآوری پایان اشتراک خدمات مجازی',
+  'web.flag_digital_subscription_ended_notice': 'پیام پایان اشتراک خدمات مجازی',
   'web.flag_wallet_low_balance_reminders': 'هشدار کمبود موجودی کیف پول',
   'web.flag_payment_pending_reminders': 'یادآور پرداخت در انتظار',
   // HF-A9: quiet hours.
@@ -869,4 +883,8 @@ export const WEB_FA_SETTINGS = {
     'این قابلیت برای این نسخهٔ پنل مدیریت شناخته نیست؛ توضیح سرور در جزئیات فنی آمده است.',
   'web.settings_unknown_note': 'این تنظیم برای پنل مدیریت شناخته نیست. صفحه را تازه کنید.',
   'web.setting_no_consumer_note': 'این تنظیم ذخیره می‌شود اما فعلاً روی رفتار ربات اثری ندارد.',
+  'web.features_search': 'جست‌وجوی قابلیت',
+  'web.features_search_hint': 'جست‌وجوی قابلیت…',
+  'web.features_none_found': 'قابلیتی با این مشخصات پیدا نشد.',
+  'web.features_state_filter': 'وضعیت قابلیت',
 } as const;

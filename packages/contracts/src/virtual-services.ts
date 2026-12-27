@@ -9,17 +9,11 @@ export type SalesChannel = z.infer<typeof salesChannelSchema>;
 export const DIGITAL_PAYMENT_METHODS = [...PAYMENT_GATEWAY_PROVIDERS, 'WALLET'] as const;
 export type DigitalPaymentMethod = (typeof DIGITAL_PAYMENT_METHODS)[number];
 
-export const CHANNEL_PAYMENT_POLICY = {
-  version: 1,
-  DIGITAL_PURCHASE: {
-    TELEGRAM_BOT: ['TELEGRAM_STARS'],
-    TELEGRAM_MINIAPP: ['TELEGRAM_STARS'],
-    EXTERNAL_WEB: [],
-  },
-} as const satisfies {
-  readonly version: number;
-  readonly DIGITAL_PURCHASE: Readonly<Record<SalesChannel, readonly DigitalPaymentMethod[]>>;
-};
+/**
+ * Frozen into every digital invoice, so that one opened under different rules is recognised. It is
+ * internal evidence: nobody configures it and no screen shows it.
+ */
+export const DIGITAL_PAYMENT_POLICY_VERSION = 1;
 
 /** Gates new digital checkout. Existing paid obligations and reveal remain available. */
 export const VIRTUAL_SERVICES_FLAG = {
@@ -55,6 +49,20 @@ export const DIGITAL_MANUAL_FULFILLMENT_STATES = [
   'REFUND_REQUESTED',
   'REFUNDED',
 ] as const;
+/** What a paid digital order's delivery stands at. `REFUND_REQUESTED`: it will not be delivered. */
+export const DIGITAL_FULFILLMENT_STATES = [
+  'AWAITING_DELIVERY',
+  'PARTIALLY_DELIVERED',
+  'DELIVERED',
+  'REFUND_REQUESTED',
+] as const;
+export type DigitalFulfillmentState = (typeof DIGITAL_FULFILLMENT_STATES)[number];
+export const DIGITAL_REFUND_REQUEST_STATES = ['REQUESTED', 'ACCEPTED', 'DECLINED'] as const;
+export type DigitalRefundRequestState = (typeof DIGITAL_REFUND_REQUEST_STATES)[number];
+/** How long an operator has to deliver by hand, unless the shop says otherwise. */
+export const DIGITAL_MANUAL_DELIVERY_HOURS_SETTING = 'dp_manual_delivery_hours' as const;
+export const DIGITAL_MANUAL_DELIVERY_HOURS_DEFAULT = 24;
+export const DIGITAL_MANUAL_DELIVERY_HOURS_MAX = 720;
 export const DIGITAL_REFUND_ATTEMPT_STATES = [
   'PLANNED',
   'IN_FLIGHT',

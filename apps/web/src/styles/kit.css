@@ -624,6 +624,16 @@
 .card-body > .filter-row + * {
   margin-top: 0;
 }
+/* A tight card has no padding for those to reach past. */
+.card-body.tight > :is(.tbl-wrap, .toolbar, .filter-row, .pager) {
+  margin-inline: 0;
+}
+.card-body.tight > :is(.tbl-wrap, .toolbar, .filter-row, .pager):first-child {
+  margin-top: 0;
+}
+.card-body.tight > :is(.tbl-wrap, .toolbar, .filter-row, .pager):last-child {
+  margin-bottom: 0;
+}
 .card-body > .toolbar + :not(.tbl-wrap, .filter-row),
 .card-body > .filter-row + :not(.tbl-wrap),
 .card-body > .tbl-wrap + :not(.pager) {
@@ -2848,6 +2858,66 @@ textarea.input,
   stroke-width: 1;
   vector-effect: non-scaling-stroke;
 }
+.chart .chart-dot {
+  stroke: var(--bg-1);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+.chart-tip-box {
+  pointer-events: none;
+  overflow: visible;
+}
+.chart-tip {
+  display: grid;
+  gap: 5px;
+  padding: 9px 11px;
+  border: 1px solid var(--line-2);
+  border-radius: 10px;
+  background: var(--bg-1);
+  box-shadow: var(--shadow);
+  color: var(--fg-2);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+}
+.chart-tip strong {
+  color: var(--fg);
+}
+.chart-tip span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.chart-tip b {
+  margin-inline-start: auto;
+  color: var(--fg);
+  white-space: nowrap;
+}
+.chart-tip .key {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--fg-3);
+}
+.chart-tip .key.s1 {
+  background: var(--chart-1);
+}
+.chart-tip .key.s2 {
+  background: var(--chart-2);
+}
+.chart-tip .key.s3 {
+  background: var(--chart-3);
+}
+.chart-tip .key.s4 {
+  background: var(--chart-4);
+}
+.chart-tip .key.s5 {
+  background: var(--chart-5);
+}
+.chart-tip .key.s6 {
+  background: var(--chart-6);
+}
 .chart .donut-track {
   fill: none;
   stroke: var(--bg-4);
@@ -2979,9 +3049,7 @@ textarea.input,
 }
 /* The current period's area, filled down to the axis (demo parity: the reports trend). */
 .trend-area {
-  fill: var(--chart-1);
   stroke: none;
-  opacity: 0.16;
 }
 .trend-axis {
   stroke: var(--line-2);
@@ -3117,6 +3185,9 @@ textarea.input,
   color: var(--fg-3);
 }
 
+.chart-fit {
+  min-width: 0;
+}
 .chart-figure {
   margin: 0;
 }

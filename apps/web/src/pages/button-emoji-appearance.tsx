@@ -69,7 +69,7 @@ function useButtonEmojiAppearance(enabled = true) {
 export function AppearanceModeCard({ mayEdit }: { readonly mayEdit: boolean }) {
   const current = useButtonEmojiAppearance();
   return (
-    <Card title={t('web.appearance_mode_title')} hint={t('web.appearance_mode_hint')}>
+    <Card className="ba-mode" title={t('web.appearance_mode_title')}>
       <StateSwitch query={current.settings}>
         {current.storedValueInvalid && <Banner tone="warn">{t('web.stored_value_invalid')}</Banner>}
         {(['text', 'keyboard'] as const).map((surface) => (

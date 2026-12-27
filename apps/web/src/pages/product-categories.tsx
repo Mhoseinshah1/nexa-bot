@@ -1,3 +1,4 @@
+import { CategoryIconCell } from './category-icons';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ProductCategoryListingResponse } from '@nexa/contracts';
@@ -25,7 +26,6 @@ import {
   Button,
   Card,
   ConfirmDialog,
-  Disclosure,
   DataTable,
   Empty,
   Field,
@@ -118,6 +118,7 @@ export function ProductCategoriesPage({
   /** `settings.edit`: the decorations may be changed. */
   maySettingsEdit?: boolean;
 }) {
+  const [iconTarget, setIconTarget] = useState<string | null>(null);
   const queries = useQueryClient();
   const notify = useToast();
   const submission = useSubmissionKey();
@@ -276,6 +277,21 @@ export function ProductCategoriesPage({
         </span>
       ),
     },
+    ...(maySettingsView
+      ? [
+          {
+            key: 'category-icon',
+            header: t('web.ci_column'),
+            render: (row: ProductCategoryListingResponse) => (
+              <CategoryIconCell
+                category={row}
+                open={() => setIconTarget(row.id)}
+                editable={maySettingsEdit}
+              />
+            ),
+          },
+        ]
+      : []),
     {
       key: 'products',
       header: t('web.category_products'),
@@ -392,6 +408,11 @@ export function ProductCategoriesPage({
         actions={
           <>
             {!denied && <ListFreshness query={categories} />}
+            {maySettingsView && !denied && rows.length > 0 && (
+              <Button icon="palette" onClick={() => setIconTarget('')}>
+                {t('web.ci_title')}
+              </Button>
+            )}
             <a className="btn" href="/products" onClick={onLink}>
               <Icon name="products" />
               {t('web.nav_products')}
@@ -486,20 +507,20 @@ export function ProductCategoriesPage({
                 dense
               />
             </Card>
-            <Disclosure size="sm" summary={t('web.categories_about_fold')}>
-              <p className="muted small">{t('web.categories_subtitle')}</p>
-              <ul className="cb-notes">
-                <li>{t('web.category_inactive_note')}</li>
-                <li>{t('web.category_hidden_note')}</li>
-              </ul>
-            </Disclosure>
+
             {/*
               Phase 2 Item 2: each category's premium icon before and ordinary emoji after,
               a separate setting (`bot.category_icons`) saved on its own — a category edit
               above never writes it, and it never writes a category.
             */}
             {maySettingsView && (
-              <CategoryIconsSection denied={false} mayEdit={maySettingsEdit} categories={rows} />
+              <CategoryIconsSection
+                denied={false}
+                mayEdit={maySettingsEdit}
+                categories={rows}
+                target={iconTarget}
+                onTarget={setIconTarget}
+              />
             )}
           </StateSwitch>
         </div>

@@ -143,8 +143,6 @@ export const WEB_FA_PAYMENTS_1 = {
    * No timeline and no action — a compensation is automatic.
    */
   'web.compensations_title': 'جبران‌های خودکار',
-  'web.compensations_intro':
-    'سفارش‌هایی که پول آن‌ها رسید ولی تحویلشان ممکن نشد، و مبلغی که به‌طور خودکار به کیف پول مشتری بازگشت.',
   'web.compensations_empty': 'هنوز جبرانی ثبت نشده است.',
   'web.compensation_payment': 'پرداخت',
   'web.compensation_order': 'سفارش',
@@ -172,10 +170,7 @@ export const WEB_FA_PAYMENTS_1 = {
   'web.payments_search_hint':
     'شناسهٔ عددی تلگرام، کد پیگیری یا شمارهٔ مرجع بانک (دقیق)، شناسهٔ پرداخت یا سفارش، یا ‎@نام کاربری.',
   'web.payments_filter_all': 'همه',
-  'web.payments_about_fold': 'دربارهٔ این فهرست',
   'web.payment_ops_title': 'مرکز عملیات پرداخت',
-  'web.payment_ops_intro':
-    'همهٔ پرداخت‌ها در همهٔ درگاه‌ها، با صف‌هایی برای آنچه نیاز به رسیدگی دارد. هیچ صفی وضعیت پرداخت نیست و هیچ دکمه‌ای اینجا پرداخت را «پرداخت‌شده» نمی‌کند.',
   'web.payment_ops_queue': 'صف',
   'web.payment_ops_queue_all': 'همه',
   'web.payment_ops_queue_pending': 'در انتظار',
@@ -355,6 +350,7 @@ export const WEB_FA_PAYMENTS_1 = {
   'web.payment_ops_range': 'بازهٔ ایجاد',
   'web.payment_ops_range_all': 'همهٔ زمان‌ها',
   'web.payment_ops_range_today': 'امروز',
+  'web.payment_ops_range_yesterday': 'دیروز',
   'web.payment_ops_range_7d': '7 روز اخیر',
   'web.payment_ops_range_30d': '30 روز اخیر',
   'web.payment_ops_range_month': 'این ماه',
@@ -412,8 +408,6 @@ export const WEB_FA_PAYMENTS_1 = {
   // UX Batch 01, item 7: the cards of the card-to-card method, managed on its own view
   // (`/payment-gateways/card-to-card`); the separate «حساب‌های دریافت» entry is gone.
   'web.payment_accounts_title': 'کارت‌های مقصد',
-  'web.payment_accounts_subtitle':
-    'کارتی که به مشتری برای واریز کارت به کارت نشان داده می‌شود. ترتیب نمایش را در بخش «پیشرفته» فرم کارت تنظیم کنید.',
   'web.payment_accounts_empty': 'هنوز کارتی ثبت نشده است.',
   'web.payment_accounts_empty_hint':
     'تا زمانی که حساب فعالی ثبت نشود، دکمهٔ پرداخت کارت به کارت به مشتری نشان داده نمی‌شود.',
@@ -421,9 +415,6 @@ export const WEB_FA_PAYMENTS_1 = {
   'web.payment_account_bank': 'بانک',
   'web.payment_account_holder': 'به نام',
   'web.payment_account_card': 'شماره کارت',
-  'web.payment_account_card_hint': '16 رقم. فاصله، خط تیره و ارقام فارسی نیز پذیرفته می‌شود.',
-  'web.payment_account_iban': 'شبا',
-  'web.payment_account_iban_hint': 'اختیاری. در صورت خالی بودن، در پیام مشتری نمایش داده نمی‌شود.',
   'web.payment_account_sort': 'ترتیب نمایش',
   'web.payment_account_state': 'وضعیت',
   'web.payment_account_enabled': 'فعال',
@@ -451,19 +442,14 @@ export const WEB_FA_PAYMENTS_1 = {
   // UX Batch 01, item 8: each payment method's own view, at its own URL.
   'web.payment_method_open': 'مدیریت',
   'web.payment_method_back': 'بازگشت به روش‌های پرداخت',
-  'web.payment_method_settings': 'تنظیمات این روش پرداخت',
   'web.payment_method_health': 'سلامت این روش پرداخت',
   'web.payment_method_unknown': 'روش پرداخت یافت نشد',
   'web.payment_method_missing': 'این روش پرداخت در این نصب وجود ندارد.',
   'web.payment_method_cards_only_hint':
     'کارت‌های مقصد کارت به کارت در صفحهٔ همین روش پرداخت مدیریت می‌شوند.',
   'web.redirect_moved': 'این صفحه جابه‌جا شده است؛ در حال انتقال…',
-  'web.payment_gateways_subtitle':
-    'روش‌هایی که به مشتری پیشنهاد می‌شود، به همان ترتیب و با همان شرط‌ها.',
   // Says the thing the screen cannot show: the roster is what the software can
   // actually operate, so there is no Add button and its absence is not a defect.
-  'web.payment_gateways_hint':
-    'فهرست روش‌ها ثابت است و تنها روش‌هایی را نشان می‌دهد که این نسخه می‌تواند انجام دهد. روش جدید با نسخهٔ جدید اضافه می‌شود، نه از این صفحه.',
   // The wallet top-up warning: the server's own route decision (the one the bot uses to
   // hide «💰 افزایش موجودی»), drawn per route. Never re-decided here.
   'web.payment_gateways_topup_unavailable_title': 'هیچ روشی برای افزایش موجودی کیف پول فعال نیست',
@@ -539,7 +525,6 @@ export const WEB_FA_PAYMENTS_1 = {
   'web.tetrapay_environment_confirm': 'تنظیمات محیط تتراپی اعمال شود؟',
   'web.tetrapay_per_payment_webhook': 'ارسال نشانی وب‌هوک هنگام ساخت هر لینک',
   'web.tetrapay_per_payment_webhook_hint': 'ابتدا کلید وب‌هوک تتراپی را در نکسا ثبت کنید.',
-  'web.tetrapay_production_webhook': 'نشانی وب‌هوک محیط اصلی',
   'web.tetrapay_sandbox_webhook': 'نشانی وب‌هوک محیط آزمایشی',
   'web.tetrapay_sandbox_runs': 'پرداخت‌های آزمایشی اخیر',
   'web.tetrapay_purpose': 'سناریوی آزمایشی',
@@ -606,12 +591,6 @@ export const WEB_FA_PAYMENTS_1 = {
   'web.payment_gateway_tonpays_secret_save': 'ذخیرهٔ سکرت وب‌هوک',
   'web.payment_gateway_tetrapay_secret_save': 'ذخیرهٔ رمز وب‌هوک',
   'web.payment_gateway_tetrapay_secret_saved': 'رمز وب‌هوک ذخیره شد.',
-  'web.payment_gateway_webhook_url': 'نشانی وب‌هوک (در پنل تتراپی وارد کنید)',
-  'web.payment_gateway_webhook_url_hint':
-    'این نشانی را در بخش وب‌هوک پنل تتراپی ثبت کنید. فقط استعلام را جلو می‌اندازد و هرگز به‌تنهایی پرداختی را تأیید نمی‌کند.',
-  'web.payment_gateway_rialit_webhook_url': 'نشانی وب‌هوک (در پنل ریالیت وارد کنید)',
-  'web.payment_gateway_rialit_webhook_url_hint':
-    'این نشانی را در پنل ریالیت، تنظیمات ← «تنظیمات وب‌هوک» ثبت کنید و یک رویداد آزمایشی بفرستید. وب‌هوک ریالیت امضا ندارد: فقط استعلام وضعیت را جلو می‌اندازد و هرگز به‌تنهایی پرداختی را تأیید نمی‌کند.',
   'web.payment_gateway_rialit_hint':
     'مبلغ‌ها در ریالیت به تومان ارسال می‌شود (50٬000 تا 10٬000٬000 تومان، همراه با کارمزد درگاه همین‌جا). فقط یک طرف کارمزد بگیرد: اگر کارمزد این درگاه را در ربات تنظیم کرده‌اید، کارمزد پرداخت‌کننده را در پنل ریالیت (تنظیمات پذیرنده) صفر کنید، یا برعکس؛ اگر هر دو روشن باشد لینک به مشتری داده نمی‌شود. وقتی فقط ریالیت کارمزد می‌گیرد، مبلغ نهایی ریالیت به مشتری نشان داده می‌شود و به کیف پول فقط اصل مبلغ واریز می‌شود. اگر فهرست «IPهای مجاز» را پر کرده‌اید، IP این سرور را اضافه کنید. پرداخت فقط پس از استعلام مستقیم (GET /status) با وضعیت «paid» و تطبیق شناسهٔ سفارش و مبلغ ثبت می‌شود. لینک پرداخت 30 دقیقه باز است.',
   'web.payment_gateway_custom_hint':
@@ -635,9 +614,6 @@ export const WEB_FA_PAYMENTS_1 = {
   'web.payment_gateway_custom_allowlist_invalid':
     'هر خط فهرست مجاز باید یک نشانی IP یا محدودهٔ CIDR باشد.',
   'web.payment_gateway_custom_endpoint_missing': 'نشانی پل ثبت نشده',
-  'web.payment_gateway_custom_endpoint_set': 'نشانی پل',
-  'web.payment_gateway_custom_allowlist_count': 'نشانی‌های مجاز اعلان',
-  'web.payment_gateway_custom_allowlist_none': 'بدون بررسی نشانی',
   'web.payment_gateway_test_connection': 'تست اتصال',
   'web.payment_gateway_enable_refused_endpoint_missing':
     'این درگاه بدون نشانی پل روشن نمی‌شود. ابتدا نشانی پل را ثبت کنید.',
@@ -651,8 +627,6 @@ export const WEB_FA_PAYMENTS_1 = {
     'این نصب به این نشانی درخواست نمی‌فرستد (نشانی محلی، داخلی یا شبکهٔ خود نکسا).',
   'web.payment_gateway_endpoint_refused_allowlist':
     'فهرست نشانی‌های مجاز پذیرفته نشد: هر خط یک IP یا CIDR، حداکثر 32 مورد.',
-  'web.payment_gateway_bot_username': 'نام کاربری ربات پیش‌فرض برای لینک بازگشت',
-  'web.payment_gateway_bot_username_none': 'ربات فعالی با نام کاربری ثبت‌شده وجود ندارد',
   'web.payment_gateway_hidden_until': 'پنهان‌شده تا (سقف روزانهٔ درگاه)',
   'web.payment_gateway_provider_payment_id': 'شناسهٔ پرداخت در درگاه',
   'web.payment_gateway_centralpay_hint':
@@ -669,7 +643,55 @@ export const WEB_FA_PAYMENTS_1 = {
   'web.payment_gateway_last_check': 'آخرین بررسی',
   'web.payment_gateway_check_ok': 'اتصال موفق',
   'web.payment_gateway_check_failed': 'اتصال ناموفق',
-  'web.payment_gateway_callback_url': 'آدرس وب‌هوک (تولیدشده)',
-  'web.payment_gateway_callback_url_hint':
-    'این آدرس به‌صورت خودکار ساخته می‌شود و همراه هر فاکتور برای درگاه ارسال می‌شود. وب‌هوک فقط یک اعلان است؛ تأیید پرداخت همیشه با استعلام مستقیم از درگاه انجام می‌شود.',
+  'web.compensation_reason_panel_full': 'تکمیل ظرفیت پنل',
+  'web.payment_account_holder_short': 'صاحب کارت',
+  'web.payment_account_card_format': '16 رقم، فارسی یا انگلیسی. فاصله و خط تیره مجاز است.',
+  'web.payment_account_iban_optional': 'شماره شبا (اختیاری)',
+  'web.payment_account_iban_note': 'اگر خالی باشد، شبا به مشتری نشان داده نمی‌شود.',
+  'web.payment_account_edit_note':
+    'تغییرات فقط برای پرداخت‌های جدید اعمال می‌شوند. برای بایگانی کارت، آن را غیرفعال کنید.',
+  'web.payment_account_id_label': 'شناسهٔ کارت',
+  'web.payment_gateway_edit_note': 'تغییرات فقط روی پرداخت‌های بعدی اعمال می‌شود.',
+  'web.payment_gateway_rules_note': 'برای حذف هر شرط، مقدارش را صفر بگذارید.',
+  'web.payment_gateway_start_after': 'شروع پس از چند پرداخت موفق',
+  'web.payment_gateway_stop_after': 'توقف پس از چند پرداخت موفق',
+  'web.payment_gateway_min_member_days': 'حداقل روزهای عضویت',
+  'web.payment_gateway_phone_note':
+    'مشتری پیش از پرداخت شماره‌اش را تأیید می‌کند. این شرط مستقل از تنظیم کلی است و برای کاربران معاف اعمال نمی‌شود.',
+  'web.payment_gateway_gift_note': 'درصدی که به شارژ کیف پول اضافه می‌شود. صفر یعنی بدون هدیه.',
+  'web.payment_gateway_link_note': 'اگر لینک انتخابی موجود نباشد، لینک دیگر نمایش داده می‌شود.',
+  'web.payment_gateway_fee_note':
+    'کارمزد به مبلغ پرداختی اضافه می‌شود و قابل استرداد نیست. حداکثر دو رقم اعشار وارد کنید.',
+  'web.payment_gateway_roster_title': 'درگاه‌ها و روش‌ها',
+  'web.payment_gateway_roster_filter': 'وضعیت روش پرداخت',
+  'web.payment_gateway_key': 'کلید اتصال',
+  'web.payment_gateway_roster_none': 'روشی با این وضعیت پیدا نشد',
+  'web.payment_gateway_admins_only': 'فقط مدیران',
+  'web.payment_gateway_key_not_needed': 'نیاز ندارد',
+  'web.payment_gateway_phone_required': 'نیاز به تأیید شماره',
+  'web.payment_gateway_no_fee': 'بدون کارمزد',
+  'web.payment_gateway_no_gift': 'بدون هدیه',
+  'web.payment_gateway_settings_heading': 'تنظیمات پرداخت',
+  'web.payment_gateway_admins_only_long': 'فقط مدیران مجاز',
+  'web.payment_gateway_no_rules': 'بدون شرط اضافه',
+  'web.payment_gateway_star_rate': 'نرخ هر استار',
+  'web.payment_gateway_connection': 'اتصال به درگاه',
+  'web.payment_gateway_ipn_key': 'کلید IPN',
+  'web.payment_gateway_webhook_key': 'کلید وب‌هوک',
+  'web.payment_gateway_verify_key': 'کلید تأیید',
+  'web.payment_gateway_webhook_address': 'آدرس وب‌هوک',
+  'web.payment_gateway_no_public_address':
+    'آدرس عمومی ثبت نشده است. وضعیت پرداخت با استعلام دوره‌ای بررسی می‌شود.',
+  'web.payment_gateway_bridge_address': 'آدرس واسط',
+  'web.payment_gateway_allowed_addresses': 'آدرس‌های مجاز',
+  'web.payment_queue_help': 'راهنمای این صف',
+  'web.payment_accounts_active_of': '{active} فعال از {total} کارت',
+  'web.payment_appearance_preview_label': 'پیش‌نمایش در ربات',
+  'web.payment_gateway_method_word': 'روش پرداخت',
+  'web.payment_gateway_for_purchase': 'خرید سرویس',
+  'web.payment_gateway_for_topup': 'شارژ کیف پول',
+  'web.payment_gateway_sandbox': 'آزمایشی',
+  'web.payment_gateway_key_incomplete': 'ناقص',
+  'web.payment_gateway_show_rule': 'شرط نمایش',
+  'web.payment_gateway_return_bot': 'ربات بازگشت',
 } as const;

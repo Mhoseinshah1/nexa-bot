@@ -17,6 +17,7 @@ import type { OrderRecord } from '../../orders/application/ports.js';
 import { decideEntitlement, effectiveGrants } from '../domain/entitlement.js';
 import {
   decideTierPrice,
+  quotedListMinor,
   quotedResellerLayer,
   resellerCostMinor,
   type ResellerPricingTerms,
@@ -477,9 +478,8 @@ export class ResellerService {
       },
       tx,
     );
-    const base = order.totals.quote.trace.find((s) => s.step === 'BASE_PRICE');
-    if (base === undefined) throw termsChanged();
-    const list = base.amountAfter.amountMinor;
+    const list = quotedListMinor(order.totals.quote.trace);
+    if (list === null) throw termsChanged();
 
     /*
      * R10 D3: the quote was priced with the customer's PERSONAL discount, which won over

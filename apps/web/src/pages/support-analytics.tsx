@@ -23,7 +23,6 @@ import {
   Badge,
   Banner,
   Card,
-  Disclosure,
   DataTable,
   Distribution,
   Empty,
@@ -489,9 +488,6 @@ function AnalyticsBody({
       <AiFailuresCard rows={data.aiFailures} />
 
       <KnowledgeCard rows={data.knowledgeBySource} />
-      <Disclosure size="sm" summary={t('web.sa_about_fold')}>
-        <p className="muted small">{t('web.sa_intro_counts_and_text')}</p>
-      </Disclosure>
     </div>
   );
 }

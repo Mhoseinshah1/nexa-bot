@@ -216,6 +216,21 @@ export class DrizzleTicketRepository implements TicketRepository {
     );
   }
 
+  async hasActiveForOrder(scope: TenantContext, orderId: string, tx: unknown): Promise<boolean> {
+    const rows = await this.exec(tx)
+      .select({ id: tickets.id })
+      .from(tickets)
+      .where(
+        and(
+          eq(tickets.tenantId, requireTenantId(scope)),
+          eq(tickets.orderId, orderId),
+          inArray(tickets.status, [...TICKET_ACTIVE_STATUSES]),
+        ),
+      )
+      .limit(1);
+    return rows.length > 0;
+  }
+
   async countActiveForCustomer(
     scope: TenantContext,
     customerId: UserId,
@@ -263,6 +278,7 @@ export class DrizzleTicketRepository implements TicketRepository {
       readonly subject: string | null;
       readonly openingKey: string;
       readonly previousTicketId?: string;
+      readonly orderId?: string;
       readonly origin?: TicketOrigin;
       /** Round 9, C5: the creating actor's surface; absent writes null (unknown). */
       readonly sourceSurface?: SourceSurface;
@@ -285,6 +301,7 @@ export class DrizzleTicketRepository implements TicketRepository {
         priority: 'NORMAL',
         openingKey: input.openingKey,
         previousTicketId: input.previousTicketId ?? null,
+        orderId: input.orderId ?? null,
         origin: input.origin ?? 'BOT',
         sourceSurface: input.sourceSurface ?? null,
         createdAt: input.now,

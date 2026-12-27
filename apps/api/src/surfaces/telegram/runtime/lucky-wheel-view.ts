@@ -6,14 +6,10 @@ import {
   type TemplateValues,
   type TenantMediaPurpose,
 } from '@nexa/contracts';
-import {
-  inlineDataLabel,
-  inlineLabel,
-} from '../../../modules/commerce/messaging/application/inline-buttons.js';
+import { inlineLabel } from '../../../modules/commerce/messaging/application/inline-buttons.js';
 import type { CustomerButton } from '../../../modules/commerce/messaging/application/ports.js';
 import { isPlanPrize } from '../../../modules/commerce/lucky-wheel/domain/draw.js';
 import { hasLimits } from '../../../modules/commerce/lucky-wheel/domain/economics.js';
-import { WHEEL_PAGE_SIZE } from '../../../modules/commerce/lucky-wheel/application/lucky-wheel.service.js';
 import type {
   WheelAward,
   WheelConfigRecord,
@@ -23,6 +19,7 @@ import type {
 } from '../../../modules/commerce/lucky-wheel/application/ports.js';
 import { wheelCallbackData, type WheelAction } from './lucky-wheel-callback.js';
 import type { WheelPresentation, WheelReply } from './lucky-wheel-screen.js';
+import { serviceListButton } from './service-card-flow.js';
 
 /** What the customer reads on the wheel's one message. Decides nothing and writes nothing. */
 
@@ -55,9 +52,10 @@ function keyboard() {
     add(key: InlineButtonKey, action: WheelAction) {
       buttons.push({ ...inlineLabel(key), data: wheelCallbackData(action), row: buttons.length });
     },
-    addData(key: InlineButtonKey, text: string, action: WheelAction) {
+    /** The service's own row in the customer's service list, which here chooses it. */
+    addService(service: WheelServiceOption, now: Date, action: WheelAction) {
       buttons.push({
-        ...inlineDataLabel(key, { kind: 'TEXT', text }),
+        ...serviceListButton(service.listed, now),
         data: wheelCallbackData(action),
         row: buttons.length,
       });
@@ -205,12 +203,12 @@ export async function menuScreen(
    * The odds are shown before a spin is offered, as they always were: either here, when they are
    * switched on for this page and fit on it whole, or on their own page, where the button is.
    */
-  const preview = (test || config.showPrizePreview) && pages.length === 1 ? pages[0] : undefined;
+  const preview = config.showPrizePreview && pages.length === 1 ? pages[0] : undefined;
   if (preview !== undefined) spin();
   if (version !== null) keys.add('wheel.odds', { test, action: 'MENU', odds: true });
-  keys.add('wheel.history', { test, action: 'HISTORY', page: 0 });
-  keys.add('wheel.spins', { test, action: 'SPINS', page: 0 });
-  if (!test && canTest) keys.add('wheel.test', home(true));
+  if (!test && canTest) {
+    keys.add('wheel.test', { test: true, action: 'MENU', odds: false, entering: true });
+  }
 
   const minutes = Math.ceil(availableInMs / 60_000);
   const status =
@@ -225,10 +223,10 @@ export async function menuScreen(
             })
           : await copy.render(paused ? 'bot.wheel.paused' : 'bot.wheel.ready');
   return screen(
-    test ? 'bot.wheel.test_menu' : 'bot.wheel.menu',
+    'bot.wheel.menu',
     {
       status,
-      ...(test || points === null
+      ...(points === null
         ? {}
         : {
             points: await copy.render('bot.wheel.points', { points: num.format(BigInt(points)) }),
@@ -240,92 +238,6 @@ export async function menuScreen(
     keys.buttons,
     { art: ['WHEEL_HOME'] },
   );
-}
-
-function pager(
-  keys: ReturnType<typeof keyboard>,
-  more: boolean,
-  action: Extract<WheelAction, { action: 'HISTORY' | 'SPINS' }>,
-) {
-  const { page } = action;
-  if (page > 0) keys.add('wheel.previous', { ...action, page: page - 1 });
-  if (more) keys.add('wheel.next', { ...action, page: page + 1 });
-}
-
-const SHORT_STATUS = {
-  AWAITING_SERVICE: 'bot.wheel.short_choose',
-  DELIVERING: 'bot.wheel.short_delivering',
-  DELIVERED: 'bot.wheel.short_delivered',
-  NEEDS_ATTENTION: 'bot.wheel.short_attention',
-} as const satisfies Record<WheelAward['status'], TemplateKey>;
-
-function shortStatus({ status, resolution }: WheelAward): TemplateKey {
-  if (resolution === 'CLOSED') return 'bot.wheel.short_closed';
-  return resolution === 'DELIVERED_BY_HAND' ? 'bot.wheel.short_delivered' : SHORT_STATUS[status];
-}
-
-/** "My prizes": what was won, each opening its own page. `awards` carries one row past the page. */
-export async function prizesScreen(
-  copy: WheelCopy,
-  awards: readonly WheelAward[],
-  test: boolean,
-  page: number,
-): Promise<WheelReply> {
-  const keys = keyboard();
-  const shown = awards.slice(0, WHEEL_PAGE_SIZE);
-  const rows: string[] = [];
-  for (const award of shown) {
-    rows.push(
-      await copy.render('bot.wheel.prize_row', {
-        title: award.prize.title,
-        status: await copy.render(shortStatus(award)),
-        at: award.createdAt,
-      }),
-    );
-    keys.addData('wheel.award', award.prize.title, {
-      test,
-      action: 'AWARD',
-      awardId: award.id,
-      page: 0,
-    });
-  }
-  pager(keys, awards.length > WHEEL_PAGE_SIZE, { test, action: 'HISTORY', page });
-  keys.add('wheel.spins', { test, action: 'SPINS', page: 0 });
-  keys.add('wheel.back', home(test));
-  return rows.length === 0
-    ? screen('bot.wheel.empty_prizes', {}, keys.buttons)
-    : screen(
-        test ? 'bot.wheel.test_history' : 'bot.wheel.history',
-        { rows: rows.join('\n') },
-        keys.buttons,
-      );
-}
-
-/** Every spin, with or without a reward. Read only: a reward is opened from "My prizes". */
-export async function spinsScreen(
-  copy: WheelCopy,
-  awards: readonly WheelAward[],
-  test: boolean,
-  page: number,
-): Promise<WheelReply> {
-  const keys = keyboard();
-  const rows = await Promise.all(
-    awards
-      .slice(0, WHEEL_PAGE_SIZE)
-      .map((award) =>
-        copy.render('bot.wheel.spin_row', { title: award.prize.title, at: award.createdAt }),
-      ),
-  );
-  pager(keys, awards.length > WHEEL_PAGE_SIZE, { test, action: 'SPINS', page });
-  keys.add('wheel.history', { test, action: 'HISTORY', page: 0 });
-  keys.add('wheel.back', home(test));
-  return rows.length === 0
-    ? screen('bot.wheel.empty_history', {}, keys.buttons)
-    : screen(
-        test ? 'bot.wheel.test_spins' : 'bot.wheel.spins',
-        { rows: rows.join('\n') },
-        keys.buttons,
-      );
 }
 
 /** Its name, the days and the traffic left: enough to tell one's own services apart. */
@@ -369,7 +281,9 @@ async function statusText(copy: WheelCopy, facts: AwardFacts, reward: string): P
     case 'AWAITING_SERVICE':
       return facts.services.length === 0
         ? copy.render('bot.wheel.no_service')
-        : copy.render('bot.wheel.choose_service', { reward });
+        : copy.render('bot.wheel.claim', { reward });
+    case 'FORFEITED':
+      return copy.render('bot.wheel.forfeited');
     case 'DELIVERING':
       return copy.render('bot.wheel.delivering', {
         progress: await copy.render(PHASE[facts.phase ?? 'WORKING']),
@@ -420,20 +334,60 @@ export async function awardScreen(
   facts: AwardFacts,
   options: {
     readonly test: boolean;
-    readonly page: number;
-    readonly now: Date;
     /** Straight from a spin: «just now» needs no date. */
     readonly fresh?: boolean;
+  },
+): Promise<WheelReply> {
+  const { award } = facts;
+  const { test } = options;
+  const keys = keyboard();
+  if (award.status === 'AWAITING_SERVICE') {
+    // An unclaimed reward has two ways on, and returning is the one that costs it.
+    keys.add('wheel.choose', { test, action: 'CHOOSE', awardId: award.id, page: 0 });
+    keys.add('wheel.back', { test, action: 'LEAVE', awardId: award.id });
+  } else {
+    if (award.status === 'DELIVERING') {
+      keys.add('wheel.show_result', { test, action: 'AWARD', awardId: award.id });
+    }
+    keys.add('wheel.back', home(test));
+  }
+
+  const reward = await rewardText(copy, award);
+  const details = await amountBeside(copy, award);
+  const status = await statusText(copy, facts, reward === '' ? award.prize.title : reward);
+  return screen(
+    'bot.wheel.result',
+    {
+      title: award.prize.title,
+      // The amount is said once: in its own line, or in the sentence that asks what to do with it.
+      ...(details === null || status.includes(details) ? {} : { details }),
+      status,
+      ...(options.fresh === true ? {} : { at: award.createdAt }),
+    },
+    keys.buttons,
+    { art: resultArt(award.prize.kind), builtin: 'STILL' },
+  );
+}
+
+/** Where the reward can go, drawn as the customer's own service list draws the same services. */
+export async function chooseScreen(
+  copy: WheelCopy,
+  { award, services }: AwardFacts,
+  options: {
+    readonly test: boolean;
+    readonly page: number;
+    readonly now: Date;
     /** The service just chosen stopped being eligible; the rest are offered again. */
     readonly ineligible?: boolean;
   },
 ): Promise<WheelReply> {
-  const { award, services } = facts;
-  const { test, page, now } = options;
+  const { test, now } = options;
   const keys = keyboard();
+  const last = Math.max(0, Math.ceil(services.length / SERVICES_PER_PAGE) - 1);
+  const page = Math.min(options.page, last);
   const from = page * SERVICES_PER_PAGE;
   for (const service of services.slice(from, from + SERVICES_PER_PAGE)) {
-    keys.addData('wheel.service', await serviceLabel(copy, service, now), {
+    keys.addService(service, now, {
       test,
       action: 'PICK',
       awardId: award.id,
@@ -442,39 +396,40 @@ export async function awardScreen(
   }
   const turn = (to: number): WheelAction => ({
     test,
-    action: 'AWARD',
+    action: 'CHOOSE',
     awardId: award.id,
     page: to,
   });
   if (page > 0) keys.add('wheel.previous', turn(page - 1));
-  if (services.length > from + SERVICES_PER_PAGE) keys.add('wheel.next', turn(page + 1));
-  if (award.status === 'AWAITING_SERVICE') {
-    keys.add('wheel.later', { test, action: 'HISTORY', page: 0 });
-  } else if (award.prize.kind === 'NONE') {
-    keys.add('wheel.spins', { test, action: 'SPINS', page: 0 });
-  } else {
-    keys.add('wheel.history', { test, action: 'HISTORY', page: 0 });
-  }
-  keys.add('wheel.back', home(test));
-
-  const reward = await rewardText(copy, award);
-  const details = await amountBeside(copy, award);
-  const status = await statusText(copy, facts, reward === '' ? award.prize.title : reward);
+  if (page < last) keys.add('wheel.next', turn(page + 1));
+  keys.add('wheel.back', { test, action: 'LEAVE', awardId: award.id });
+  const status =
+    services.length === 0
+      ? await copy.render('bot.wheel.no_service')
+      : await copy.render('bot.wheel.choose_service', { reward: await rewardText(copy, award) });
   return screen(
-    test ? 'bot.wheel.test_result' : 'bot.wheel.result',
+    'bot.wheel.result',
     {
       title: award.prize.title,
-      // The amount is said once: in its own line, or in the sentence that asks what to do with it.
-      ...(details === null || status.includes(details) ? {} : { details }),
       status:
         options.ineligible === true
           ? `${await copy.render('bot.wheel.ineligible')}\n${status}`
           : status,
-      ...(options.fresh === true ? {} : { at: award.createdAt }),
     },
     keys.buttons,
-    { art: resultArt(award.prize.kind), builtin: 'STILL' },
   );
+}
+
+/** What returning to the wheel costs, before it costs it. */
+export async function leaveScreen(
+  copy: WheelCopy,
+  award: WheelAward,
+  test: boolean,
+): Promise<WheelReply> {
+  const keys = keyboard();
+  keys.add('wheel.choose', { test, action: 'CHOOSE', awardId: award.id, page: 0 });
+  keys.add('wheel.forfeit', { test, action: 'FORFEIT', awardId: award.id });
+  return screen('bot.wheel.leave_warning', { reward: await rewardText(copy, award) }, keys.buttons);
 }
 
 /** The last look before a reward is given to a service, which cannot be taken back. */
@@ -492,8 +447,7 @@ export async function confirmScreen(
     awardId: award.id,
     serviceId: service.id,
   });
-  keys.add('wheel.other_service', { test, action: 'AWARD', awardId: award.id, page: 0 });
-  keys.add('wheel.later', { test, action: 'HISTORY', page: 0 });
+  keys.add('wheel.other_service', { test, action: 'CHOOSE', awardId: award.id, page: 0 });
   return screen(
     'bot.wheel.confirm_service',
     { reward: await rewardText(copy, award), service: await serviceLabel(copy, service, now) },
@@ -504,8 +458,8 @@ export async function confirmScreen(
 /** The turning wheel. Its one button shows the result that is already recorded. */
 export function turningScreen(awardId: string, test: boolean): WheelReply {
   const keys = keyboard();
-  keys.add('wheel.show_result', { test, action: 'AWARD', awardId, page: 0 });
-  return screen(test ? 'bot.wheel.test_spinning' : 'bot.wheel.spinning', {}, keys.buttons, {
+  keys.add('wheel.show_result', { test, action: 'AWARD', awardId });
+  return screen('bot.wheel.spinning', {}, keys.buttons, {
     art: ['WHEEL_SPIN'],
     builtin: 'SPIN',
   });

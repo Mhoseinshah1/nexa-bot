@@ -19,6 +19,7 @@ import { ListFilterBar, type ListFilter } from '../ui/filter-bar';
 import { ListExportBar, useRowSelection, type ExportColumn } from '../ui/row-export';
 import { SavedViewsMenu } from '../ui/saved-views-menu';
 import { routeViewRegistration, type ViewPreset } from '../ui/saved-views';
+import { UsersViews } from './customer-purchases';
 import { ChipGroup, useListClearAll } from './commerce-parts';
 import { StatusBadge, avatarTint, displayName, initialOf } from './customer-parts';
 import { TagCatalogueModal, tagCatalogueQuery, useTagCatalogue } from './customer-360-crm';
@@ -29,7 +30,6 @@ import {
   Card,
   CursorPager,
   DataTable,
-  Disclosure,
   Empty,
   LIST_PAGE_SIZE,
   Ltr,
@@ -133,6 +133,7 @@ export function UsersPage({
   route,
   maySearch,
   mayManageTags = false,
+  mayViewPurchases = false,
   denied,
 }: {
   route: Route;
@@ -145,6 +146,8 @@ export function UsersPage({
   maySearch: boolean;
   /** `users.tags.manage`: offer the tenant's tag catalogue editor (program §8). */
   mayManageTags?: boolean;
+  /** The owner's figures (`/reports`): offer the second view, what customers bought. */
+  mayViewPurchases?: boolean;
   denied: boolean;
 }) {
   const onLink = useLinkHandler();
@@ -460,6 +463,7 @@ export function UsersPage({
           </>
         }
       />
+      {mayViewPurchases && <UsersViews route={route} value="list" />}
       <TagCatalogueModal
         open={mayManageTags && managingTags}
         onClose={() => setManagingTags(false)}
@@ -522,6 +526,8 @@ export function UsersPage({
           }
         >
           <DataTable
+            displayOptions
+            pageSelection={selection}
             caption={t('web.users_title')}
             columns={columns}
             rows={rows}
@@ -546,14 +552,6 @@ export function UsersPage({
           row with the import's time (the last one moves at their first bot activity). "Contact" read as a phone call or a support request; this says which
           events count.
         */}
-        <p className="muted small ca-list-note" hidden={toolbarHidden}>
-          {t('web.users_activity_note')}
-        </p>
-        <div className="ca-list-about" hidden={toolbarHidden}>
-          <Disclosure size="sm" summary={t('web.users_about_fold')}>
-            <p className="muted small">{t('web.users_intro')}</p>
-          </Disclosure>
-        </div>
 
         {/* A sibling of `StateSwitch`, so it must not claim rows the error card
             replaced — see the panels pager for the defect this shape fixes. */}

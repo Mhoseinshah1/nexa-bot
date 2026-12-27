@@ -1,4 +1,5 @@
 import { COST_COMPONENTS, COST_SUBJECTS, RULE_COST_COMPONENTS } from './costs.js';
+import { DIGITAL_FULFILLMENT_STATES } from './virtual-services.js';
 import { LUCKY_WHEEL_AWARD_STATUSES } from './lucky-wheel.js';
 import { z } from 'zod';
 import { actorRefSchema, type ActorRef } from './actor.js';
@@ -158,6 +159,9 @@ export const EVENT_TYPES = [
   'DigitalWarrantyClaimSubmitted',
   'DigitalOrderCancelled',
   'DigitalOrderExpired',
+  'DigitalOrderFulfillmentChanged',
+  'DigitalRefundRequested',
+  'DigitalRefundRecorded',
   'DigitalOrderSettled',
   'OrderSettled',
   'OrderCancelled',
@@ -554,10 +558,20 @@ export const EVENT_PAYLOAD_SCHEMAS = {
   DigitalOrderCancelled: z.object({ orderId: z.string() }),
   /** The payment window closed and Telegram was never allowed to charge. */
   DigitalOrderExpired: z.object({ orderId: z.string() }),
+  DigitalOrderFulfillmentChanged: z.object({
+    orderId: z.string(),
+    state: z.enum(DIGITAL_FULFILLMENT_STATES),
+  }),
+  DigitalRefundRequested: z.object({ orderId: z.string(), requestId: z.string() }),
+  DigitalRefundRecorded: z.object({
+    orderId: z.string(),
+    refundId: z.string(),
+    channel: z.enum(['WALLET', 'EXTERNAL']),
+  }),
   DigitalOrderSettled: z.object({
     orderId: z.string(),
     paymentId: z.string(),
-    fulfillment: z.enum(['DELIVERED', 'REFUND_REQUESTED']),
+    fulfillment: z.enum(DIGITAL_FULFILLMENT_STATES),
   }),
   OrderConfirmed: z.object({
     customerId: z.string(),

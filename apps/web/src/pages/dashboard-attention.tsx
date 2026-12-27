@@ -1,3 +1,5 @@
+import { useState } from 'react';
+import { useWorkspace } from '../workspace';
 import { useQuery } from '@tanstack/react-query';
 import {
   DASHBOARD_OPERATIONS_REFRESH_MS,
@@ -50,6 +52,8 @@ export const ATTENTION_PERMISSIONS: readonly PermissionKey[] = [
 const DIAGNOSTICS_REFRESH_MS = DASHBOARD_OPERATIONS_REFRESH_MS;
 
 export function AttentionQueueCard({ permissions }: { permissions: readonly PermissionKey[] }) {
+  const { pref, edit } = useWorkspace();
+  const [hint, explain] = useState(false);
   const mayViewOps = permissions.includes('opslog.view');
   const mayViewPayments = permissions.includes('payments.view');
   const asked = ATTENTION_PERMISSIONS.some((permission) => permissions.includes(permission));
@@ -89,6 +93,9 @@ export function AttentionQueueCard({ permissions }: { permissions: readonly Perm
   });
 
   const titleId = 'dash-attention-title';
+  const rest = items.filter((x) => x.tone !== 'danger').length;
+  const canFold = rest > 0 && items.length > rest;
+  const fold = canFold && !pref.queue;
   return (
     /*
      * The demo's queue: a narrow side column with the amber title and its description, and
@@ -99,7 +106,27 @@ export function AttentionQueueCard({ permissions }: { permissions: readonly Perm
     <section id="dash-attention" className="card dash-attention" aria-labelledby={titleId}>
       <header className="dash-attn-head">
         <h2 id={titleId}>{t('web.dash_attn_title')}</h2>
-        <p className="hint">{t('web.dash_attn_hint')}</p>
+        <button
+          className="ws-hint"
+          aria-label={t('web.dash_attn_explain')}
+          aria-expanded={hint}
+          onClick={() => explain(!hint)}
+        >
+          <Icon name="info" size={14} />
+        </button>
+        {canFold && (
+          <button
+            className="ws-reveal"
+            aria-expanded={!fold}
+            onClick={() => edit({ queue: !pref.queue })}
+          >
+            {fold
+              ? t('web.dash_attn_show_rest').replace('{n}', formatNumber(rest))
+              : t('web.dash_attn_only_urgent')}{' '}
+            <Icon name="chevron" size={13} />
+          </button>
+        )}
+        {hint && <p className="hint">{t('web.dash_attn_hint')}</p>}
       </header>
       <div className="dash-attn-body">
         {failed && (
@@ -130,7 +157,10 @@ export function AttentionQueueCard({ permissions }: { permissions: readonly Perm
             </div>
           )
         ) : (
-          <AttentionGrid items={items} label={t('web.dash_attn_title')} />
+          <AttentionGrid
+            items={fold ? items.filter((x) => x.tone === 'danger') : items}
+            label={t('web.dash_attn_title')}
+          />
         )}
       </div>
     </section>

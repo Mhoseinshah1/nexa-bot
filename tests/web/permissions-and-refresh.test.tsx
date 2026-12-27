@@ -475,9 +475,8 @@ describe('the archive filter and the cursor that belongs to it', () => {
     );
     await screen.findByText('row 0');
 
-    // Page forward inside the ARCHIVE, so a trail exists. Forward is NEWER on
-    // the ascending panel keyset.
-    fireEvent.click(screen.getByRole('button', { name: t('web.page_newer') }));
+    // Page forward inside the ARCHIVE, so a trail exists.
+    fireEvent.click(screen.getByRole('button', { name: t('web.page_next') }));
     await waitFor(() => {
       expect(api.calls.some((call) => call.url.includes('cursor=archived-cursor-1'))).toBe(true);
     });
@@ -552,18 +551,18 @@ describe('the archive filter and the cursor that belongs to it', () => {
       resolve(routeWith('archived=only'), ['panels.view']).element as ReactElement,
     );
     await screen.findByText('row 0');
-    fireEvent.click(screen.getByRole('button', { name: t('web.page_newer') }));
+    fireEvent.click(screen.getByRole('button', { name: t('web.page_next') }));
     await waitFor(() => {
       expect(api.calls.some((call) => call.url.includes('cursor='))).toBe(true);
     });
 
     view.rerender(resolve(routeWith(''), ['panels.view']).element as ReactElement);
     await screen.findByText('row 0');
-    // The way back — "older", on the ascending panel keyset — would take them
+    // The way back would take them
     // to a position in a list they are no longer looking at. `CursorPager`
     // always renders both buttons and disables them, so the assertion is on
     // the disabled state, not on absence.
-    expect(screen.getByRole('button', { name: t('web.page_older') })).toBeDisabled();
+    expect(screen.getByRole('button', { name: t('web.page_previous') })).toBeDisabled();
   });
 });
 
@@ -1224,7 +1223,7 @@ describe('bounds that were asserted only in comments', () => {
     ]);
     renderPage(<NotificationsPage mayTest denied={false} />);
     await screen.findByText('ops.settled');
-    fireEvent.click(screen.getByRole('button', { name: t('web.page_older') }));
+    fireEvent.click(screen.getByRole('button', { name: t('web.page_next') }));
     await waitFor(() => {
       expect(countOf(api.calls, 'before=')).toBeGreaterThan(0);
     });

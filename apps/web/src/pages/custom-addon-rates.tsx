@@ -31,6 +31,7 @@ import {
   type Column,
 } from '../ui/kit';
 import { ErrorRef } from '../ui/technical-details';
+import { DeleteCatalogItem } from '../ui/delete-catalog-item';
 import { SaveBar } from './editor-layout';
 import { everyPage } from './extra-devices';
 import { messageFor } from './settings';
@@ -50,7 +51,6 @@ const EMPTY = {
   currency: 'IRT' as SalesCurrencyCode,
   min: '',
   max: '',
-  step: '',
 };
 type Form = typeof EMPTY;
 
@@ -63,7 +63,6 @@ const formOf = (rate: AddonRate): Form => ({
   currency: rate.currency,
   min: String(rate.min),
   max: String(rate.max),
-  step: String(rate.step),
 });
 
 const whole = (raw: string): number | null =>
@@ -130,17 +129,14 @@ export function CustomAddonRates({
   };
   const { requestClose, dialog } = useConfirmedClose(dirty, () => setOpen(false));
 
+  const refresh = () => {
+    void queries.invalidateQueries({ queryKey: ['service-addon-rates'] });
+  };
+
   const min = whole(form.min);
   const max = whole(form.max);
-  const step = whole(form.step);
   const priceValid = /^[1-9][0-9]{0,18}$/u.test(form.price.trim());
-  const rangeValid =
-    min !== null &&
-    max !== null &&
-    step !== null &&
-    max >= min &&
-    max <= addonRateCeiling(kind) &&
-    (max - min) % step === 0;
+  const rangeValid = min !== null && max !== null && max >= min && max <= addonRateCeiling(kind);
 
   const save = useMutation({
     mutationFn: () => {
@@ -154,7 +150,6 @@ export function CustomAddonRates({
         currency: form.currency,
         min: min ?? 0,
         max: max ?? 0,
-        step: step ?? 0,
         current: editing === null ? null : { id: editing.id, version: editing.version },
       };
       return saveAddonRate({ ...fields, idempotencyKey: submission.current(fields) });
@@ -163,10 +158,29 @@ export function CustomAddonRates({
       submission.settle();
       notify({ tone: 'ok', message: t('web.addon_rate_saved') });
       setOpen(false);
-      void queries.invalidateQueries({ queryKey: ['service-addon-rates'] });
+      refresh();
     },
     onError: (error) => submission.settleOn(error),
   });
+
+  /** On and off from the list. The version read makes a change made meanwhile a refusal. */
+  const toggle = useMutation({
+    mutationFn: ({ id, version, updatedAt: _updatedAt, step: _step, ...rate }: AddonRate) => {
+      const fields = { ...rate, active: !rate.active, current: { id, version } };
+      return saveAddonRate({ ...fields, idempotencyKey: submission.current(fields) });
+    },
+    onSuccess: () => {
+      submission.settle();
+      notify({ tone: 'ok', message: t('web.addon_rate_saved') });
+      refresh();
+    },
+    onError: (error) => {
+      submission.settleOn(error);
+      notify({ tone: 'danger', message: messageFor(error), error });
+      refresh();
+    },
+  });
+  const busy = save.isPending || toggle.isPending;
 
   const unit = t(kind === 'TRAFFIC' ? 'web.unit_gib' : 'web.unit_days');
   const rows = (rates.data?.rates ?? []).filter((rate) => rate.kind === kind);
@@ -177,7 +191,8 @@ export function CustomAddonRates({
   const productName = (id: string | null) =>
     id === null
       ? t('web.extra_devices_scope_all_products')
-      : (products.data?.find((one) => one.id === id)?.title ?? id);
+      : (products.data?.find((one) => one.id === id)?.title ??
+        (products.isSuccess ? t('web.addon_rate_scope_deleted') : id));
 
   const columns: readonly Column<AddonRate>[] = [
     {
@@ -199,7 +214,6 @@ export function CustomAddonRates({
         t('web.addon_rate_range_value')
           .replace('{min}', formatNumber(rate.min))
           .replace('{max}', formatNumber(rate.max))
-          .replace('{step}', formatNumber(rate.step))
           .replace('{unit}', unit),
     },
     {
@@ -226,15 +240,26 @@ export function CustomAddonRates({
       render: (rate) =>
         mayEdit && (
           <RowActions>
-            <Button size="sm" onClick={() => start(rate)}>
-              {t('web.addon_rate_edit')}
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => start(rate)}>
+              {t('web.extra_devices_edit')}
             </Button>
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => toggle.mutate(rate)}>
+              {t(rate.active ? 'web.extra_devices_disable' : 'web.extra_devices_enable')}
+            </Button>
+            <DeleteCatalogItem
+              kind="rate"
+              id={rate.id}
+              title={rate.title}
+              size="sm"
+              disabled={busy}
+              onDeleted={refresh}
+            />
           </RowActions>
         ),
     },
   ];
 
-  const text = (field: 'title' | 'price' | 'min' | 'max' | 'step') => (
+  const text = (field: 'title' | 'price' | 'min' | 'max') => (
     <input
       id={`addon-rate-${field}`}
       value={form[field]}
@@ -256,7 +281,6 @@ export function CustomAddonRates({
           )
         }
       >
-        <p className="muted small">{t('web.addon_rate_hint')}</p>
         <StateSwitch
           query={rates}
           denied={denied}
@@ -322,13 +346,6 @@ export function CustomAddonRates({
             </Field>
             <Field label={`${t('web.addon_rate_max')} (${unit})`} htmlFor="addon-rate-max">
               {text('max')}
-            </Field>
-            <Field
-              label={`${t('web.addon_rate_step')} (${unit})`}
-              hint={t('web.addon_rate_step_hint')}
-              htmlFor="addon-rate-step"
-            >
-              {text('step')}
             </Field>
             <Field
               label={t('web.extra_devices_scope_panel')}

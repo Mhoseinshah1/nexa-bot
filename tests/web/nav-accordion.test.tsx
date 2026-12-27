@@ -57,6 +57,14 @@ const BEFORE: readonly [
   // Phase 6B PR-3: «خروجی داده», a hosted bot's owner taking a plain copy of their data.
   ['data-export', '/data-export', 'web.nav_data_export', 'download', 'data.export', false],
   [
+    'digital-deliveries',
+    '/virtual-services/deliveries',
+    'web.digital_deliveries',
+    'check',
+    ['digital.fulfillment.manage', 'digital.reconcile'],
+    false,
+  ],
+  [
     'digital-inventory',
     '/virtual-services/inventory',
     'web.nav_digital_inventory',
@@ -109,6 +117,22 @@ const BEFORE: readonly [
     'web.digital_payments',
     'payments',
     'digital.payments.view',
+    false,
+  ],
+  [
+    'digital-refund-requests',
+    '/virtual-services/refund-requests',
+    'web.digital_refund_requests',
+    'undo',
+    'digital.refunds.manage',
+    false,
+  ],
+  [
+    'digital-subscriptions',
+    '/virtual-services/subscriptions',
+    'web.dsub_title',
+    'clock',
+    'digital.orders.view',
     false,
   ],
   ['discounts', '/discounts', 'web.nav_discounts', 'discounts', 'catalog.view', false],
@@ -295,6 +319,7 @@ const BEFORE: readonly [
     'digital.catalog.view',
     false,
   ],
+  ['welcome-message', '/welcome-message', 'web.nav_welcome', 'message', 'settings.view', false],
 ];
 
 const GROUPS: readonly [string, readonly string[]][] = [
@@ -334,6 +359,9 @@ const GROUPS: readonly [string, readonly string[]][] = [
       'virtual-services-forms',
       'digital-inventory',
       'digital-orders',
+      'digital-subscriptions',
+      'digital-deliveries',
+      'digital-refund-requests',
       'digital-payment-settings',
       'digital-payments',
       'digital-payment-receipts',
@@ -347,7 +375,10 @@ const GROUPS: readonly [string, readonly string[]][] = [
     'web.navgroup_resellers',
     ['resellers', 'reseller-tiers', 'reseller-plans', 'reseller-requests'],
   ],
-  ['web.navgroup_bot', ['bots', 'bot-buttons', 'appearance', 'content', 'terms', 'client-apps']],
+  [
+    'web.navgroup_bot',
+    ['bots', 'welcome-message', 'bot-buttons', 'appearance', 'content', 'terms', 'client-apps'],
+  ],
   ['web.navgroup_infra', ['panels', 'panel-health', 'providers']],
   [
     'web.navgroup_system',
@@ -584,18 +615,17 @@ describe('the single-open accordion', () => {
     });
     const customers = head('web.navgroup_customers');
     const support = head('web.navgroup_support_ai');
-    // Seen as the reference's amber dot (demo parity A3), never a number on the header.
-    expect(support.querySelector('.gdot')).not.toBeNull();
-    expect(support.querySelector('.cnt')).toBeNull();
-    expect(customers.querySelector('.gdot')).not.toBeNull();
+    // V5: seen as the number itself, a capped sum as a floor.
+    expect(support.querySelector('.ws-count')?.textContent).toBe('3');
+    expect(customers.querySelector('.ws-count')?.textContent).toBe('2+');
     // Heard: the header's name carries the sum, a capped one as a floor.
     expect(customers).toHaveAccessibleName(
       `${LABELS['web.navgroup_customers']}${t('web.nav_counter_at_least_spoken').replace('{count}', '2')}`,
     );
-    // A group with nothing waiting has no dot.
-    expect(head('web.navgroup_resellers').querySelector('.gdot')).toBeNull();
+    // A group with nothing waiting has no number.
+    expect(head('web.navgroup_resellers').querySelector('.ws-count')).toBeNull();
     fireEvent.click(support);
-    expect(support.querySelector('.gdot')).toBeNull();
+    expect(support.querySelector('.ws-count')).toBeNull();
     expect(
       within(nav())
         .getByRole('link', { name: new RegExp(t('web.nav_tickets')) })

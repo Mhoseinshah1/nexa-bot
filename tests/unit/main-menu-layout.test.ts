@@ -374,6 +374,8 @@ describe('MainMenuLayout — the keyboard and the route table from one object', 
       // PR-2: its flag is off in this fixture, so it is not drawn.
       ['reseller_request', 'FEATURE', false, false],
       ['lucky_wheel', null, null, false],
+      // In the pool, and gated by its feature too.
+      ['digital_shop', 'FEATURE', null, false],
     ]);
     expect(described.find((one) => one.item.button === 'lucky_wheel')?.item.audience).toBe(
       'ADMINS_ONLY',
@@ -529,6 +531,7 @@ describe('round T: the keyboard from a PUBLISHED explicit layout', () => {
       ['tickets', false],
       ['reseller_request', false],
       ['lucky_wheel', false],
+      ['digital_shop', false],
     ]);
   });
 
@@ -561,7 +564,7 @@ describe('round T: the keyboard from a PUBLISHED explicit layout', () => {
       const keyboard = await layoutWith({
         source: published(layout),
         trialOffered: true,
-        flags: { referrals: true, reseller_requests: true },
+        flags: { referrals: true, reseller_requests: true, virtual_services: true },
       }).keyboardFor(scope);
       const byId = new Map(buttons.map((one) => [one.button, one]));
       const expected = rows

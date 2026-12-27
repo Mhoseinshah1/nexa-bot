@@ -205,7 +205,19 @@ export const CUSTOMER_NOTIFICATION_COMPACTION: Readonly<
   ORDER_EXPIRED: MONEY,
   ORDER_CANCELLED: MONEY,
   DIGITAL_ORDER_DELIVERED: MONEY,
+  DIGITAL_ORDER_PREPARING: MONEY,
+  DIGITAL_ORDER_REFUNDED: MONEY,
   DIGITAL_STARS_REFUND_COMPLETED: MONEY,
+  DIGITAL_SUBSCRIPTION_ENDING: {
+    compact: 'RESOLVED',
+    reason:
+      'Subject is a `dp_subscription_reminders` row, one per step of a period with a fresh id; ' +
+      'the sweep notifies only when that insert wrote a row.',
+  },
+  DIGITAL_SUBSCRIPTION_ENDED: {
+    compact: 'RESOLVED',
+    reason: 'As DIGITAL_SUBSCRIPTION_ENDING.',
+  },
   ORDER_REFUNDED_TO_WALLET: MONEY,
   TRIAL_NOT_DELIVERED: MONEY,
   REFUND_COMPLETED: MONEY,

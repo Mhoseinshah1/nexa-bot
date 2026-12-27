@@ -277,6 +277,7 @@ describe('the customer Telegram turn', () => {
       'tickets',
       'reseller_request',
       'lucky_wheel',
+      'digital_shop',
     ]);
     expect(MAIN_MENU_BUTTONS.find(({ id }) => id === 'lucky_wheel')).toMatchObject({
       defaultEnabled: false,

@@ -902,12 +902,12 @@ describe('the button builder — review of PR #134', () => {
     // In flight: the controls are off and the keyboard moves nothing.
     toPool('catalog');
     expect(drawnRows().flat()).toContain('catalog');
-    expect(pooled()).toEqual(['help', 'lucky_wheel']);
+    expect(pooled()).toEqual(['help', 'lucky_wheel', 'digital_shop']);
     expect(document.querySelector('[data-dnd-item]:not([aria-disabled="true"])')).toBeNull();
     held.release();
     await waitFor(() => expect(state()).toBe('differs'));
     expect(draftPuts(api)).toHaveLength(1);
-    expect(pooled()).toEqual(['help', 'lucky_wheel']);
+    expect(pooled()).toEqual(['help', 'lucky_wheel', 'digital_shop']);
   });
 
   it('#2 keeps a publish’s answer over the snapshot that was on screen before it', async () => {
@@ -1320,8 +1320,8 @@ describe('the revision history pager', () => {
     await waitFor(() => expect(shown()).toEqual(span(25, 16).map((one) => one.revision)));
     expect(history).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'نسخه‌های قدیمی‌تر' })).toBeNull();
-    const next = screen.getByRole('button', { name: t('web.page_older') });
-    const previous = screen.getByRole('button', { name: t('web.page_newer') });
+    const next = screen.getByRole('button', { name: t('web.page_next') });
+    const previous = screen.getByRole('button', { name: t('web.page_previous') });
     expect(previous).toBeDisabled();
 
     fireEvent.click(next);
@@ -1333,7 +1333,7 @@ describe('the revision history pager', () => {
     ]);
     expect(reads.some((call) => /offset|page=/.test(call.url))).toBe(false);
 
-    fireEvent.click(screen.getByRole('button', { name: t('web.page_newer') }));
+    fireEvent.click(screen.getByRole('button', { name: t('web.page_previous') }));
     await waitFor(() => expect(shown()).toEqual(span(25, 16).map((one) => one.revision)));
   });
 });

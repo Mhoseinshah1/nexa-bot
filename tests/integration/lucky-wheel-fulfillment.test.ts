@@ -14,6 +14,7 @@ import {
 } from '@nexa/contracts';
 import { DrizzleProductRepository } from '../../apps/api/src/modules/commerce/catalog/infrastructure/drizzle-product.repository';
 import { DrizzleServiceRepository } from '../../apps/api/src/modules/commerce/provisioning/infrastructure/drizzle-service.repository';
+import { wheelCallbackData } from '../../apps/api/src/surfaces/telegram/runtime/lucky-wheel-callback';
 import { WheelChat } from '../support/wheel-chat';
 import { startFakeRickpanel, type FakeRickpanel } from '../support/fake-rickpanel';
 import {
@@ -178,6 +179,61 @@ describe('live wheel fulfillment against PostgreSQL and a simulated VPN panel', 
       volumeBytes: gib.toString(),
       days: 7,
     });
+
+    // An administrator who is also this customer tries the same table: their own service, by its
+    // own name, on the customer's own screens, and nothing about it changes.
+    await createAdmin(container, tenantA, {
+      username: 'wheel-tester',
+      telegramUserId: winner.telegramUserId,
+      roleKeys: ['owner'],
+    });
+    const commercial = async () =>
+      (
+        await container.database.db.execute(sql`
+          SELECT (SELECT jsonb_agg(to_jsonb(s) ORDER BY id) FROM services s) AS services,
+            (SELECT count(*)::int FROM provisioning_operations) AS operations,
+            (SELECT count(*)::int FROM lucky_wheel_awards) AS awards,
+            (SELECT count(*)::int FROM wallet_entries) AS wallet`)
+      ).rows;
+    const untouched = await commercial();
+    const tester = new WheelChat(
+      container,
+      tenantA,
+      SEED_IDS.botA1 as BotInstanceId,
+      actor,
+      winner.telegramUserId,
+    );
+    try {
+      await tester.type('/wheel_test');
+      const notice = [...tester.messages.values()].find(({ key }) => key === 'bot.wheel.test_mode');
+      expect(notice?.text).toContain('حالت آزمایشی');
+      tester.messages.delete(notice?.id ?? 0);
+      const seen: string[] = [];
+      const read = () => seen.push(tester.only.text);
+      await tester.tap('wheel.spin');
+      await tester.tap('wheel.show_result');
+      read();
+      await tester.tap('wheel.choose');
+      read();
+      expect(tester.only.buttons[0]).toMatchObject({
+        inline: 'services.item',
+        label: { values: { username: initial.providerUsername } },
+      });
+      await tester.tap('services.item');
+      read();
+      expect(tester.only.text).toContain(initial.providerUsername);
+      await tester.tap('wheel.confirm');
+      read();
+      expect(tester.only.text).toContain(`جایزه به سرویس «${initial.providerUsername}» اضافه شد`);
+      for (const text of seen) expect(text.replace('جایزهٔ آزمایشی', '')).not.toContain('آزمایشی');
+    } finally {
+      tester.close();
+    }
+    expect(await commercial()).toEqual(untouched);
+    await container.database.db.execute(
+      sql`UPDATE admins SET telegram_user_id = NULL WHERE telegram_user_id = ${winner.telegramUserId}`,
+    );
+
     const addonSpin = await container.luckyWheel.spin(
       tenantA,
       winner,
@@ -193,6 +249,11 @@ describe('live wheel fulfillment against PostgreSQL and a simulated VPN panel', 
     expect(await container.luckyWheel.select(tenantA, winner, awardId, initial.id)).toMatchObject({
       outcome: 'AWARD',
       award: { status: 'DELIVERING', operationIds: [expect.any(String)] },
+    });
+    // A reward on its way to a service cannot be given up any more.
+    expect(await container.luckyWheel.forfeit(tenantA, winner, awardId)).toMatchObject({
+      outcome: 'KEPT',
+      award: { status: 'DELIVERING', serviceId: initial.id },
     });
     await container.provisioner.runOnce(tenantA);
     const first = await services.findById(tenantA, initial.id);
@@ -269,11 +330,11 @@ describe('live wheel fulfillment against PostgreSQL and a simulated VPN panel', 
     );
     try {
       await phone.type('/wheel');
-      await phone.tap('wheel.history');
-      await phone.tap('wheel.award');
+      const open = (id: string) =>
+        phone.send(wheelCallbackData({ test: false, action: 'AWARD', awardId: id }), phone.only);
+      await open(awardId);
       expect(phone.only.text).toContain(`جایزه به سرویس «${initial.providerUsername}» اضافه شد`);
-      await phone.tap('wheel.history');
-      await phone.tap('wheel.award', 1);
+      await open(orderId);
       expect(phone.only.text).toContain('سرویس جایزه ساخته شد');
       await phone.tap('wheel.back');
       await phone.tap('wheel.odds');
@@ -281,6 +342,44 @@ describe('live wheel fulfillment against PostgreSQL and a simulated VPN panel', 
       expect(phone.messages.size).toBe(1);
     } finally {
       phone.close();
+    }
+
+    // A claim and a surrender of the same reward at the same moment: exactly one of them happens.
+    for (let round = 1; round <= 4; round += 1) {
+      retryClock.mockReturnValue(
+        new Date(container.clock.now().getTime() + LUCKY_WHEEL_COOLDOWN_MS + 1),
+      );
+      const won = await container.luckyWheel.spin(
+        tenantA,
+        winner,
+        addonVersion,
+        container.ids.uuid(),
+      );
+      if (won.outcome !== 'AWARD') throw new Error(`Round ${String(round)} was refused.`);
+      const claim = () => container.luckyWheel.select(tenantA, winner, won.award.id, initial.id);
+      const surrender = () => container.luckyWheel.forfeit(tenantA, winner, won.award.id);
+      const [first, second] = round % 2 === 0 ? [claim, surrender] : [surrender, claim];
+      await Promise.all([first(), second()]);
+      const operations = (
+        await container.database.db.execute(sql`
+          SELECT a.status, cardinality(a.operation_ids)::int AS operations
+          FROM lucky_wheel_awards a WHERE a.id = ${won.award.id}`)
+      ).rows[0] as { status: string; operations: number };
+      if (operations.status === 'FORFEITED') {
+        expect(operations.operations).toBe(0);
+        expect(await claim()).toMatchObject({ outcome: 'INELIGIBLE' });
+      } else {
+        expect(operations.operations).toBe(1);
+        expect(await surrender()).toMatchObject({ outcome: 'KEPT' });
+        for (let step = 0; step < 4; step += 1) {
+          await container.provisioner.runOnce(tenantA);
+          retryClock.mockReturnValue(new Date(container.clock.now().getTime() + 6_000));
+          await container.luckyWheel.settleDue(tenantA, 10);
+        }
+        expect(
+          (await container.luckyWheel.liveAward(tenantA, winner, won.award.id))?.award.status,
+        ).toBe('DELIVERED');
+      }
     }
 
     await container.cashback.settleDue(tenantA, 10);

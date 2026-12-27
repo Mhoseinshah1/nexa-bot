@@ -3,7 +3,6 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { PERMISSION_KEYS, type PermissionKey } from '@nexa/contracts';
 import { resolve } from '../../apps/web/src/app';
 import { navPermitted, NAV } from '../../apps/web/src/nav';
-import { openFilterPanel } from './ui-helpers';
 import { t } from '../../apps/web/src/i18n/web.fa';
 import type { AlertEvent } from '../../apps/web/src/pages/alerts';
 import { RedirectPage } from '../../apps/web/src/pages/redirect';
@@ -43,17 +42,11 @@ const inboxRow = (id: string, firstSeenAt = AT) => ({
 const alertRow = (id: string, firstSeenAt = AT, extra: Record<string, unknown> = {}): AlertEvent =>
   event({ id, firstSeenAt, lastSeenAt: firstSeenAt, ...extra }) as unknown as AlertEvent;
 
-/**
- * A chip of the unified page, found inside its own filter strip in the «فیلترها» panel (demo
- * parity: no chip row above the list); the panel is opened first when it is not open yet.
- */
-const chip = (label: Parameters<typeof t>[0]) => {
-  const panel = screen.queryByRole('dialog', { name: t('web.filters') }) ?? openFilterPanel();
-  return within(within(panel).getByRole('group', { name: t('web.nc_filters_label') })).getByRole(
-    'button',
-    { name: new RegExp(t(label), 'u') },
-  );
-};
+/** One feed of the page's own switch. */
+const chip = (label: Parameters<typeof t>[0]) =>
+  within(screen.getByRole('group', { name: t('web.nc_feed_kind') })).getByRole('button', {
+    name: new RegExp(t(label), 'u'),
+  });
 
 const routeFor = (path: string, permissions: readonly PermissionKey[], query = ''): ReactElement =>
   resolve({ path, query: new URLSearchParams(query) }, permissions).element as ReactElement;
@@ -183,24 +176,24 @@ describe('one item that is both an inbox entry and an alert shows once', () => {
       },
     ]);
     renderPage(<NotificationCenterPage permissions={[...PERMISSION_KEYS]} />);
-    await screen.findByRole('button', { name: new RegExp(t('web.filters'), 'u') });
+    await screen.findByRole('group', { name: t('web.nc_feed_kind') });
     fireEvent.click(chip('web.nc_filter_all'));
     const items = await screen.findAllByRole('listitem');
     await waitFor(() => {
       expect(
-        screen.getAllByRole('listitem').filter((li) => li.classList.contains('nc-item')),
+        screen.getAllByRole('listitem').filter((li) => li.classList.contains('nt-entry')),
       ).toHaveLength(1);
     });
     expect(items.length).toBeGreaterThan(0);
-    const row = document.querySelector('.nc-item') as HTMLElement;
+    const row = document.querySelector('.nt-entry') as HTMLElement;
     // Inbox actions AND the alert's own state, on the one item.
     expect(within(row).getByRole('button', { name: t('web.nc_mark_read') })).toBeInTheDocument();
-    expect(within(row).getByText(t('web.nc_source_alert'))).toBeInTheDocument();
+    expect(within(row).getByText(t('web.event_recorded'))).toBeInTheDocument();
   });
 });
 
 describe('the unified page', () => {
-  it('has the four chips, and a red strip only while an alert is open', async () => {
+  it('has the four feeds, and marks the open alerts’ while one is open', async () => {
     stubApi([
       {
         url: '/notification-center/summary',
@@ -209,22 +202,21 @@ describe('the unified page', () => {
       { url: '/notification-center', body: { notifications: [], nextCursor: null } },
       { url: '/ops-log', body: { events: [alertRow(ID_ALERT_ONLY)], nextCursor: null } },
     ]);
-    const { container } = renderPage(<NotificationCenterPage permissions={[...PERMISSION_KEYS]} />);
-    // Demo parity: no chip row above the list; the four are in the filters panel.
-    await screen.findByRole('button', { name: new RegExp(t('web.filters'), 'u') });
-    expect(screen.queryByRole('group', { name: t('web.nc_filters_label') })).toBeNull();
+    renderPage(<NotificationCenterPage permissions={[...PERMISSION_KEYS]} />);
+    await screen.findByRole('group', { name: t('web.nc_feed_kind') });
     for (const label of [
       'web.nc_filter_unread',
       'web.nc_filter_all',
       'web.nc_filter_open_alerts',
-      'web.nc_filter_recorded_alerts',
+      'web.nc_alert_history',
     ] as const) {
       expect(chip(label)).toBeInTheDocument();
     }
-    await waitFor(() => expect(container.querySelector('.attention-strip.danger')).not.toBeNull());
+    // The open-alerts feed says there is one, by name and not only by colour.
+    expect(await screen.findByLabelText(t('web.nc_alert_open_exists'))).toBeInTheDocument();
   });
 
-  it('draws no strip and asks for no alerts without opslog.view', async () => {
+  it('draws no mark and asks for no alerts without opslog.view', async () => {
     const api = stubApi([
       {
         url: '/notification-center/summary',
@@ -232,9 +224,9 @@ describe('the unified page', () => {
       },
       { url: '/notification-center', body: { notifications: [], nextCursor: null } },
     ]);
-    const { container } = renderPage(<NotificationCenterPage permissions={['payments.view']} />);
+    renderPage(<NotificationCenterPage permissions={['payments.view']} />);
     await screen.findByText(t('web.nc_empty_unread'));
-    expect(container.querySelector('.attention-strip')).toBeNull();
+    expect(screen.queryByLabelText(t('web.nc_alert_open_exists'))).toBeNull();
     expect(api.calls.some((call) => call.url.includes('/ops-log'))).toBe(false);
   });
 
@@ -248,8 +240,8 @@ describe('the unified page', () => {
       { url: '/ops-log', body: { events: [alertRow(ID_ALERT_ONLY)], nextCursor: null } },
     ]);
     renderPage(<NotificationCenterPage permissions={[...PERMISSION_KEYS]} />);
-    await screen.findByRole('button', { name: new RegExp(t('web.filters'), 'u') });
-    fireEvent.click(chip('web.nc_filter_recorded_alerts'));
+    await screen.findByRole('group', { name: t('web.nc_feed_kind') });
+    fireEvent.click(chip('web.nc_alert_history'));
     expect(await screen.findByText(t('web.event_recorded'))).toBeInTheDocument();
     expect(screen.getByText(t('web.err_technical'))).toBeInTheDocument();
     const scopes = api.calls

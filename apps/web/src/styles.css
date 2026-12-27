@@ -9,6 +9,9 @@
  *   styles/kit.css              every component in src/ui/ and the generic classes
  *   styles/shell.css            sidebar, topbar, content frame, sign-in, responsive shell
  *   styles/pages/<family>.css   one per page family; page-scoped classes only
+ *   styles/workspace.css        the glass shell: pinned pages, menu search, page sections
+ *   styles/list-controls.css    the lists' search, quick filters and table display
+ *   styles/glass-*.css          the glass look of lists and pages, over the kit
  *
  * The ORDER below is the cascade order, and it is part of the contract: a
  * page file may refine a kit class inside its own scope, never the reverse.
@@ -29,6 +32,9 @@
 @import './styles/redesign-kit.css';
 @import './styles/pages/w-customers.css';
 @import './styles/pages/w-money.css';
+@import './styles/pages/profit.css';
+@import './styles/pages/customer-purchases.css';
+@import './styles/pages/welcome-message.css';
 @import './styles/pages/w-marketing.css';
 @import './styles/pages/w-ops.css';
 @import './styles/pages/w-errors.css';
@@ -38,6 +44,21 @@
 @import './styles/pages/data-export.css';
 @import './styles/pages/digital-catalog.css';
 @import './styles/pages/reseller.css';
+@import './styles/workspace.css';
+@import './styles/list-controls.css';
+@import './styles/glass-lists.css';
+@import './styles/glass-pages.css';
+@import './styles/pages/payment-accounts.css';
+@import './styles/pages/recovery.css';
+@import './styles/pages/bot-appearance.css';
+@import './styles/pages/digital-commerce.css';
+@import './styles/pages/gateways.css';
+@import './styles/pages/growth.css';
+@import './styles/pages/category-icons.css';
+@import './styles/pages/notifications.css';
+@import './styles/pages/reports.css';
+@import './styles/pages/reseller-progress.css';
+@import './styles/glass-touch.css';
 @import './styles/print.css';
 
 /*

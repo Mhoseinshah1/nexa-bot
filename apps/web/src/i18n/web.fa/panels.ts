@@ -7,10 +7,6 @@ export const WEB_FA_PANELS = {
   'web.monitor_over_capacity_title': 'پایش از سقف کل نصب عبور کرده است',
   'web.monitor_over_capacity_body':
     'پنل‌های فعال این نصب بیش از آن است که پایش بتواند همه را در بازهٔ تازگی بررسی کند. جزئیات در ردیف «سقف کل نصب» آمده است.',
-  'web.notifications_list_hint':
-    'هر ردیف یک اعلان است؛ وضعیت ارسال آن جدا از خودش ثبت می‌شود. برای دیدن تلاش‌ها، کلید آن را بزنید.',
-  'web.notifications_pick_hint':
-    'یک اعلان را از فهرست انتخاب کنید تا تلاش‌های ارسال آن این‌جا نمایش داده شود.',
   'web.technical_section': 'بخش فنی',
   'web.technical_section_body':
     'شناسهٔ داخلی فقط برای پرس‌وجو در پایگاه داده یا ارجاع به پشتیبانی فنی است؛ کد کوتاه همان است که در صفحه می‌بینید.',
@@ -71,13 +67,9 @@ export const WEB_FA_PANELS = {
 
   // --- Panels --------------------------------------------------------------
   'web.panels_title': 'پنل‌ها',
-  'web.panels_rules_fold': 'دربارهٔ این فهرست',
-  'web.providers_rules_fold': 'دربارهٔ ارائه‌دهنده‌ها',
-  'web.ph_rules_fold': 'دربارهٔ سلامت پنل‌ها',
   'web.panel_actions_bar': 'اقدام‌های پنل',
   'web.panel_group_probe': 'بررسی',
   'web.panel_group_lifecycle': 'چرخهٔ عمر پنل',
-  'web.panels_intro': 'پنل‌های ارائه‌دهنده، سلامت آنها و اعتبارنامه‌هایشان.',
   'web.panels_empty': 'هنوز پنلی ثبت نشده است.',
   'web.panels_empty_hint': 'برای شروع، یک پنل اضافه کنید.',
   'web.panel_name': 'نام',
@@ -190,6 +182,30 @@ export const WEB_FA_PANELS = {
   'web.panels_live': 'در سرویس',
   'web.panels_archived': 'بایگانی‌شده',
   'web.panels_archived_empty': 'پنل بایگانی‌شده‌ای نیست.',
+  'web.panels_deleted': 'حذف‌شده',
+  'web.panels_deleted_empty': 'پنل حذف‌شده‌ای نیست.',
+  'web.panel_delete': 'حذف پنل',
+  'web.panel_delete_body':
+    'پنل از همهٔ فهرست‌ها کنار می‌رود. سرویس‌ها، سفارش‌ها و پرداخت‌های گذشته دست‌نخورده می‌مانند و پنل را می‌توانید از بخش «حذف‌شده» بازیابی کنید.',
+  'web.panel_delete_go': 'حذف شود',
+  'web.panel_delete_blocked': 'این پنل هنوز در استفاده است و فعلاً حذف نمی‌شود:',
+  'web.panel_delete_not_archived': 'اول پنل را بایگانی کنید.',
+  'web.panel_delete_live_services': '{count} سرویس تمام‌نشده روی این پنل است.',
+  'web.panel_delete_open_orders': '{count} سفارش باز روی این پنل جا نگه داشته است.',
+  'web.panel_delete_products': '{count} محصول یا افزودنی هنوز از این پنل تحویل می‌شود.',
+  'web.panel_delete_kept_services': 'سرویس‌هایی که در سوابق می‌مانند',
+  'web.panel_delete_kept_orders': 'سفارش‌هایی که در سوابق می‌مانند',
+  'web.panel_delete_type_name': 'برای تأیید، نام پنل را بنویسید: {name}',
+  'web.panel_deleted_at': 'زمان حذف و حذف‌کننده',
+  'web.panel_recover': 'بازیابی پنل',
+  'web.panel_recover_body':
+    'پنل به بایگانی برمی‌گردد. برای استفادهٔ دوباره، بعد از آن «بازگردانی از بایگانی» را بزنید.',
+  'web.panel_recover_go': 'بازیابی شود',
+  'web.panel_erase': 'پاک‌کردن همیشگی کلیدها',
+  'web.panel_erase_body':
+    'نام کاربری، رمز و توکن ذخیره‌شدهٔ این پنل برای همیشه پاک می‌شود و راه برگشتی ندارد. سوابق پنل می‌ماند. اگر بعداً پنل را بازیابی کنید، باید کلیدها را دوباره وارد کنید.',
+  'web.panel_erase_go': 'برای همیشه پاک شود',
+  'web.panel_erase_nothing': 'کلیدی برای این پنل ذخیره نشده است.',
   // Why no connection test is offered, and why the monitor will not probe it
   // either: the stored credentials do not satisfy the provider's shape, so
   // every probe would answer 412 `panel.credentials_missing`.
@@ -256,10 +272,6 @@ export const WEB_FA_PANELS = {
 
   // --- Providers -----------------------------------------------------------
   'web.providers_title': 'ارائه‌دهندگان',
-  'web.providers_intro': 'پنل‌هایی که این نسخه می‌تواند با آنها کار کند.',
-  'web.providers_code_title': 'ارائه‌دهنده کد است، نه ردیف',
-  'web.providers_code_body':
-    'قابلیت‌ها از توصیف‌گر آداپتور می‌آیند. فهرستی که در مرورگر کپی شود، فهرستی است که در نسخهٔ بعد کهنه می‌شود.',
   'web.diagnostics_provisioning_title': 'عملیات گیرکرده',
   'web.diagnostics_provisioning_hint':
     'عملیاتی که سامانه هنوز به نتیجهٔ آن نرسیده یا منتظر تلاش دوباره است؛ قدیمی‌ترین‌ها اول.',

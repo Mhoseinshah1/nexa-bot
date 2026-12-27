@@ -155,6 +155,12 @@ export const panels = pgTable(
     /** Set when the panel is archived, so the event has a time and not just a state. */
     archivedAt: timestamptz('archived_at'),
     /**
+     * An archived panel the operator deleted: in no list but the deleted ones, and recoverable.
+     * The row stays, because services, orders and reports go on naming it.
+     */
+    deletedAt: timestamptz('deleted_at'),
+    deletedBy: uuid('deleted_by'),
+    /**
      * When an operator DRAINED this panel, or NULL when it is taking new business.
      *
      * Phase C2. Its own column and deliberately not a `status`: `DISABLED` stops the
@@ -284,6 +290,10 @@ export const panels = pgTable(
     check('panels_status_check', enumCheck('status', PANEL_STATUSES)),
     check('panels_provider_type_check', enumCheck('provider_type', PROVIDER_TYPES)),
     /** An archived panel has a time; a live one does not. Neither state can lie. */
+    check(
+      'panels_deleted_check',
+      sql`(deleted_at IS NULL) = (deleted_by IS NULL) AND (deleted_at IS NULL OR status = 'ARCHIVED')`,
+    ),
     check('panels_archived_at_check', sql`(status = 'ARCHIVED') = (archived_at IS NOT NULL)`),
     /**
      * A cap is a positive number or it is absent.

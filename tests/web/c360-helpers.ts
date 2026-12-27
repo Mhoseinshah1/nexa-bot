@@ -10,6 +10,7 @@ const TAB_LABELS: Readonly<Record<CustomerTab, WebKey>> = {
   overview: 'web.c360_tab_overview',
   services: 'web.c360_tab_services',
   support: 'web.c360_tab_support',
+  purchases: 'web.c360_tab_purchases',
   financial: 'web.c360_tab_financial',
   controls: 'web.c360_tab_controls',
   relations: 'web.c360_tab_relations',

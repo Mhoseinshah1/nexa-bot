@@ -12,6 +12,7 @@ import {
   type IdGenerator,
   type NotificationDestination,
   type NotificationKind,
+  type NotificationStatus,
   type PermissionKey,
   type OperationalEventRecorder,
   type ScopeContext,
@@ -27,7 +28,9 @@ import {
   OPS_LOG_STORM_PAYLOAD_KEY,
   OPS_LOG_STORM_USERS_PAYLOAD_KEY,
   opsLogTypeIsStorm,
+  opsLogTypeIsRoutable,
   opsLogTypeTopic,
+  opsLogTypeTopicIn,
 } from '@nexa/contracts';
 import {
   FLAPPING_REMINDER_MS,
@@ -205,7 +208,8 @@ export class NotificationService {
     // No group connected and no manual chat is NOT a reason to drop an operations-log
     // message (HF-A4): it is queued, routed to its topic, and sent once a group exists.
     const category =
-      input.opsTopic ?? (input.logType !== undefined ? opsLogTypeTopic(input.logType) : 'SYSTEM');
+      input.opsTopic ??
+      (input.logType === undefined ? 'SYSTEM' : await this.typeTopic(scope, input.logType, tx));
     const destination =
       input.destination ??
       (await this.destination(scope, category, tx)) ??
@@ -286,6 +290,21 @@ export class NotificationService {
     if (!(await this.notifications.withdrawHeldRecovery(scope, condition, tx))) return false;
     const since = new Date(this.clock.now().getTime() - FLAPPING_REMINDER_MS);
     return this.notifications.conditionToldSince(scope, condition, since, tx);
+  }
+
+  /** A log type's topic: its own, or the one an administrator chose for a digital type. */
+  private async typeTopic(
+    scope: ScopeContext,
+    id: OpsLogTypeId,
+    tx?: unknown,
+  ): Promise<OpsLogTopicCategory> {
+    if (!opsLogTypeIsRoutable(id)) return opsLogTypeTopic(id);
+    const chosen = await this.settings.valueOf<Readonly<Record<string, string>>>(
+      scope,
+      'ops.log.type_topics' as SettingKey,
+      tx,
+    );
+    return opsLogTypeTopicIn(chosen, id);
   }
 
   private async stormSuppresses(
@@ -388,7 +407,11 @@ export class NotificationService {
   async list(
     scope: ScopeContext,
     actor: ActorContext,
-    options: { limit?: number; before?: { at: Date; id: string } } = {},
+    options: {
+      limit?: number;
+      before?: { at: Date; id: string };
+      status?: NotificationStatus;
+    } = {},
   ): Promise<NotificationIntent[]> {
     await this.guard.check(scope, actor, NOTIFICATIONS_VIEW);
     return this.notifications.list(scope, {
@@ -402,7 +425,14 @@ export class NotificationService {
       // one was missed.
       limit: Math.min(Math.max(options.limit ?? NOTIFICATION_PAGE_DEFAULT, 1), 201),
       ...(options.before ? { before: options.before } : {}),
+      ...(options.status === undefined ? {} : { status: options.status }),
     });
+  }
+
+  /** Every message of this shop by status, for the log's own switch. */
+  async totals(scope: ScopeContext, actor: ActorContext) {
+    await this.guard.check(scope, actor, NOTIFICATIONS_VIEW);
+    return this.notifications.totals(scope);
   }
 
   async get(

@@ -10,6 +10,7 @@ import {
   tonPaysV2OrderIdSchema,
   tonPaysV2PayerSchema,
   tonPaysV2RejectionSchema,
+  tonPaysV2VerificationSchema,
 } from './tonpays-v2-client.js';
 
 export const TONPAYS_V2_CALLBACK_MAX_BYTES = 16 * 1024;
@@ -24,7 +25,7 @@ export interface TonPaysV2SigningKeys {
 const signatureSegment = /^v1=[0-9a-fA-F]{64}$/u;
 const timestampSegment = /^t=[1-9]\d{0,11}$/u;
 
-/** Standard timestamped HMAC-SHA256 using the raw bytes, API v2 pp. 39–42. */
+/** Standard timestamped HMAC-SHA256 using the raw bytes, API v2 pp. 45–48. */
 export function verifyTonPaysV2Signature(
   rawBody: Uint8Array | null,
   header: string | undefined,
@@ -69,12 +70,24 @@ export function verifyTonPaysV2Signature(
   return activeMatches || previousMatches;
 }
 
+/**
+ * An event names the status it left the invoice in, except the two about the payer (p. 37): the
+ * invoice is still `pending` in those, and the verification is what they are about.
+ */
+function eventAgrees(event: string, status: string, verification: string | undefined): boolean {
+  if (event === 'invoice.verified') return status === 'pending' && verification === 'verified';
+  if (event === 'invoice.verification_blocked') {
+    return status === 'pending' && verification === 'blocked';
+  }
+  return status !== 'pending' && event === `invoice.${status}`;
+}
+
 const callbackSchema = z
   .object({
     event: z.enum(TONPAYS_V2_CALLBACK_EVENTS),
     invoice_id: tonPaysV2InvoiceIdSchema,
     order_id: tonPaysV2OrderIdSchema,
-    status: tonPaysV2InvoiceStatusSchema.exclude(['pending']),
+    status: tonPaysV2InvoiceStatusSchema,
     payer: tonPaysV2PayerSchema,
     currency: z.literal('IRR'),
     request_amount: tonPaysV2AmountSchema.positive(),
@@ -83,12 +96,13 @@ const callbackSchema = z
     payer_fee_amount: tonPaysV2AmountSchema,
     merchant_fee_amount: tonPaysV2AmountSchema,
     rejection: tonPaysV2RejectionSchema,
+    verification: tonPaysV2VerificationSchema,
     created_at: tonPaysV2DateTimeSchema,
     updated_at: tonPaysV2DateTimeSchema,
   })
   .refine(
     (body) =>
-      body.event === `invoice.${body.status}` &&
+      eventAgrees(body.event, body.status, body.verification?.status) &&
       (body.status === 'rejected') === (body.rejection !== null) &&
       Date.parse(body.updated_at) >= Date.parse(body.created_at),
   );
@@ -110,7 +124,7 @@ function readHeader(headers: CallbackHeaders, header: string): string | null {
 
 /**
  * Parse only after signature verification. Delivery and attempt headers are diagnostic metadata;
- * the independent signed deduplication key is the invoice ID and event (API v2 pp. 34–38).
+ * the independent signed deduplication key is the invoice ID and event (API v2 pp. 39–43).
  */
 export function parseTonPaysV2Callback(
   rawBody: Uint8Array | null,

@@ -78,6 +78,8 @@ const MEDIA_SENDERS: Readonly<Record<string, string>> = {
     "the reviewer's receipt: the image is the evidence and its caption is edited in place",
   'modules/commerce/messaging/application/customer-notification.service.ts':
     'a notification kind that carries a file',
+  'modules/commerce/messaging/application/welcome-message.service.ts':
+    'the owner’s /start picture: the greeting is its caption, the main menu its keyboard',
   'modules/control/client-apps/application/delivery-tutorial-sender.ts':
     'the tutorial video: the guide is the caption, no keyboard',
   'surfaces/telegram/runtime/lucky-wheel-screen.ts':

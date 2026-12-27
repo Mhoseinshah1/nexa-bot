@@ -34,7 +34,7 @@ import type { TransactionScope } from '../../../../infrastructure/persistence/un
  * mixing retired panels into the live list is the confusion the archive browser
  * was added to remove.
  */
-export type PanelArchiveScope = 'LIVE' | 'ARCHIVED' | 'ALL';
+export type PanelArchiveScope = 'LIVE' | 'ARCHIVED' | 'DELETED' | 'ALL';
 
 export interface PanelRecord {
   readonly id: string;
@@ -65,6 +65,8 @@ export interface PanelRecord {
    */
   readonly usernamePolicy: PanelUsernamePolicy;
   readonly archivedAt: Date | null;
+  /** Deleted by an operator and recoverable; always archived as well. */
+  readonly deletedAt: Date | null;
   /**
    * The operator's drain, or null when the panel takes new business (Phase C2).
    *

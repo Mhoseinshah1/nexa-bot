@@ -6136,12 +6136,12 @@ page.
 
 ### The mutations
 
-| #   | rule                                                  | mutation                     | tests that die                                                                                                                                                    |
-| --- | ----------------------------------------------------- | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| CZ1 | the panel pager labels follow its ascending traversal | drop the two label props     | `panels.test.tsx` › labels the forward control newer, because the panel keyset ascends; › pages forward with the cursor the server minted, and never sorts a page |
-| CZ2 | the alerts feed re-reads its newest page              | delete its `refetchInterval` | `settings-and-alerts.test.tsx` › re-reads the newest alerts page while the feed stays open                                                                        |
-| CZ3 | …and only its newest page                             | poll every page              | `settings-and-alerts.test.tsx` › does not poll an older alerts page                                                                                               |
-| CZ4 | the administrator roster re-reads itself              | delete its `refetchInterval` | `settings-and-alerts.test.tsx` › re-reads the administrator roster while its tab stays open                                                                       |
+| #   | rule                                                  | mutation                     | tests that die                                                                                                                                                      |
+| --- | ----------------------------------------------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| CZ1 | the panel pager labels follow its ascending traversal | drop the two label props     | `panels.test.tsx` › goes forward with «بعدی» and back with «قبلی» on an ascending keyset; › pages forward with the cursor the server minted, and never sorts a page |
+| CZ2 | the alerts feed re-reads its newest page              | delete its `refetchInterval` | `settings-and-alerts.test.tsx` › re-reads the newest alerts page while the feed stays open                                                                          |
+| CZ3 | …and only its newest page                             | poll every page              | `settings-and-alerts.test.tsx` › does not poll an older alerts page                                                                                                 |
+| CZ4 | the administrator roster re-reads itself              | delete its `refetchInterval` | `settings-and-alerts.test.tsx` › re-reads the administrator roster while its tab stays open                                                                         |
 
 Measured: CZ1 — 2/67, `expect(element).toBeEnabled()` — under the default
 labels the button named "تازه‌تر" is the disabled way-back control, so the

@@ -1,23 +1,31 @@
 import { useState } from 'react';
 import { t } from '../../i18n/web.fa';
-import { ChoiceInput, optionalChoice, Text, TitleFields } from './controls';
+import { ChoiceInput, optional, optionalChoice, Text, TitleFields } from './controls';
 import { Editor, type CategoryRow, type EditorBase, type ProductRow } from './editor';
 
 const emptyTitles = { titleFa: '', titleEn: null };
 const emptyCategory = { ...emptyTitles, parentId: null, sortOrder: 0 };
-const emptyProduct = { ...emptyTitles, categoryId: '', sortOrder: 0, mediaFileIds: [] };
+const emptyProduct = {
+  ...emptyTitles,
+  categoryId: '',
+  descriptionFa: null,
+  sortOrder: 0,
+  mediaFileIds: [],
+};
 
 export function CategoryEditor({
+  defaultParent = null,
   row,
   categories,
   ...editor
 }: EditorBase & {
+  defaultParent?: string | null;
   row: CategoryRow | null;
   categories: CategoryRow[];
 }) {
   const initial =
     row === null
-      ? emptyCategory
+      ? { ...emptyCategory, parentId: defaultParent }
       : {
           titleFa: row.titleFa,
           titleEn: row.titleEn,
@@ -65,20 +73,23 @@ export function CategoryEditor({
 }
 
 export function ProductEditor({
+  defaultCategory = '',
   row,
   categories,
   ...editor
 }: EditorBase & {
+  defaultCategory?: string;
   row: ProductRow | null;
   categories: CategoryRow[];
 }) {
   const initial =
     row === null
-      ? emptyProduct
+      ? { ...emptyProduct, categoryId: defaultCategory }
       : {
           titleFa: row.titleFa,
           titleEn: row.titleEn,
           categoryId: row.categoryId,
+          descriptionFa: row.descriptionFa,
           sortOrder: row.sortOrder,
           mediaFileIds: row.mediaFileIds,
         };
@@ -125,6 +136,12 @@ export function ProductEditor({
           required
         />
       </div>
+      <Text
+        label={t('web.digital_description')}
+        value={draft.descriptionFa ?? ''}
+        change={(value) => setDraft({ ...draft, descriptionFa: optional(value) })}
+        multiline
+      />
       <Text label={t('web.digital_media')} value={media} change={setMedia} multiline />
     </Editor>
   );

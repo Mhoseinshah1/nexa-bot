@@ -47,22 +47,20 @@ describe('alerts (demo parity)', () => {
     stubApi([{ url: '/ops-log', body: { events: [event()], nextCursor: null } }]);
     renderPage(<AlertsPage denied={false} />);
     await screen.findByText('Roles changed.');
-    expect(
-      screen.getByRole('columnheader', { name: t('web.diagnostics_event') }),
-    ).toBeInTheDocument();
-    // The «کد» column it replaced is gone.
+    // V5: the event is the message column's text; there is no second column, nor a «کد» one.
     expect(screen.queryByRole('columnheader', { name: 'کد' })).toBeNull();
     const name = document.querySelector('.alerts-event') as HTMLElement;
     expect(name).toHaveTextContent(opsCodeLabel('admin.roles_changed'));
     expect(name).toHaveAttribute('title', 'admin.roles_changed');
-    expect(screen.queryByText('admin.roles_changed')).toBeNull();
+    // Seen only under «جزئیات فنی».
+    expect(screen.getByText('admin.roles_changed').closest('details')).not.toBeNull();
   });
 
   it('reads «پیام» in Persian from the code; the server line lives only in «جزئیات فنی»', async () => {
     stubApi([{ url: '/ops-log', body: { events: [event()], nextCursor: null } }]);
     renderPage(<AlertsPage denied={false} />);
     await screen.findByText('Roles changed.');
-    const message = document.querySelector('.alerts-message') as HTMLElement;
+    const message = document.querySelector('.alerts-event') as HTMLElement;
     expect(message).toHaveTextContent(opsCodeLabel('admin.roles_changed'));
     const raw = screen.getByText('Roles changed.');
     expect(raw.closest('details')).not.toBeNull();
@@ -129,23 +127,32 @@ describe('ops group (demo parity)', () => {
     problems: [],
     checkedAt: '2026-09-01T10:01:00.000Z',
     lastDeliveredAt: '2026-09-01T10:02:00.000Z',
-    topics: [{ category: 'SYSTEM', state: 'READY', lastDeliveredAt: null, recreatedCount: 0 }],
+    topics: [
+      {
+        category: 'SYSTEM',
+        state: 'READY',
+        lastDeliveredAt: null,
+        recreatedCount: 0,
+        threadId: null,
+        mapped: false,
+      },
+    ],
     queue: { pending: 0, preserved: 3 },
     laneEnabled: true,
+    autoTopics: true,
     pendingCodeExpiresAt: null,
     bots: [BOT_A, BOT_B],
     manual: { configured: false, inUse: false },
   };
 
-  it('puts the choice of bot behind «فیلترها» and keeps the requeue in the queue card', async () => {
+  it('draws the choice of bot on the bar and keeps the requeue in the queue card', async () => {
     stubApi([{ url: '/ops-group', body: { opsGroup: view } }]);
     const { container } = renderPage((<OpsGroupPage denied={false} mayManage />) as ReactElement);
     await screen.findByText('Nexa Ops');
     const connect = container.querySelector('.ops-group-connect') as HTMLElement;
-    expect(within(connect).getByRole('button', { name: /فیلترها/u })).toBeInTheDocument();
-    // The bot select is not drawn inline any more: it lives in the filter panel.
-    expect(container.querySelector('#ops-group-bot')).toBeNull();
-    expect(within(connect).getByText(t('web.filters_none'))).toBeInTheDocument();
+    // V5: one filter is drawn on the bar itself, with no panel to open for it.
+    expect(within(connect).queryByRole('button', { name: /فیلترها/u })).toBeNull();
+    expect(connect.querySelector('.lc-inline #ops-group-bot')).not.toBeNull();
     expect(screen.getByRole('button', { name: t('web.opsgroup_requeue') })).toBeInTheDocument();
     expect(container.querySelector('.two-col.ops-group-cols')).not.toBeNull();
   });

@@ -697,6 +697,7 @@ export const SECRET_REENTRY_PLACES = [
   'bots',
   'panels',
   'payment-gateways',
+  'digital-payments',
   'recovery',
   'support-ai',
   'account',

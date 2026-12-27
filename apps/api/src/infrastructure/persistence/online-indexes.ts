@@ -43,6 +43,11 @@ export interface OnlineIndex {
 
 export const ONLINE_INDEXES: readonly OnlineIndex[] = [
   {
+    // The delivery log's status switch: its totals, and one status paged newest first.
+    name: 'notifications_tenant_status_page_idx',
+    definition: 'ON "notifications" USING btree ("tenant_id","status","created_at","id")',
+  },
+  {
     // R0: keep the header's tenant/domain keyset and its empty DIGITAL page bounded.
     name: 'orders_tenant_domain_cursor_idx',
     definition: 'ON "orders" USING btree ("tenant_id","business_domain","id")',

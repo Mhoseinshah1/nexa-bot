@@ -329,6 +329,7 @@ export class ResellersController {
       ...(query.status === undefined ? {} : { status: query.status }),
       ...(query.tierId === undefined ? {} : { tierId: query.tierId }),
       ...(query.source === undefined ? {} : { source: query.source }),
+      ...(query.kind === undefined ? {} : { kind: query.kind }),
       ...(query.search === undefined ? {} : { search: query.search }),
     });
     const result = await this.container.resellersAdmin.list(scope, actor, {
@@ -341,6 +342,7 @@ export class ResellersController {
       ...(page.status === undefined ? {} : { status: page.status }),
       ...(page.tierId === undefined ? {} : { tierId: page.tierId }),
       ...(page.source === undefined ? {} : { source: page.source }),
+      ...(page.kind === undefined ? {} : { kind: page.kind }),
       ...(page.search === undefined ? {} : { search: page.search }),
     });
     return {
@@ -745,6 +747,7 @@ function toResellerSummary(reseller: ResellerListing): ResellerSummaryResponse {
     source: reseller.source,
     telegramUserId: reseller.telegramUserId,
     displayName: reseller.displayName,
+    kind: reseller.kind,
     tier: { id: reseller.tier.id, name: reseller.tier.name },
     status: reseller.status,
     pricingMode: reseller.pricingMode,

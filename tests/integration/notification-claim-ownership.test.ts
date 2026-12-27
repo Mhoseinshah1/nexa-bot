@@ -106,6 +106,26 @@ describe('notification claim ownership', () => {
   const startTenant = () =>
     db().update(tenants).set({ status: 'ACTIVE' }).where(eq(tenants.id, tenantA.tenantId));
 
+  it('counts every message of the shop by status, whatever page or status is read', async () => {
+    const first = await raise('totals-1');
+    await raise('totals-2');
+    await raise('totals-3');
+    await db()
+      .update(notifications)
+      .set({ status: 'SENT', completedAt: new Date() })
+      .where(eq(notifications.id, first.id as never));
+    const sent = await ctx.container.notifications.list(tenantA, owner, { status: 'SENT' });
+    expect(sent.map(({ status }) => status)).toEqual(['SENT']);
+    expect(
+      await ctx.container.notifications.list(tenantA, owner, { status: 'PENDING', limit: 1 }),
+    ).toHaveLength(1);
+    expect(await ctx.container.notifications.totals(tenantA, owner)).toEqual({
+      PENDING: 2,
+      SENT: 1,
+      FAILED: 0,
+    });
+  });
+
   /**
    * FINDING 1. Two claims outstanding, handed back in the WRONG order.
    *

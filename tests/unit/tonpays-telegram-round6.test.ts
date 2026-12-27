@@ -500,7 +500,9 @@ describe('what the customer may do now', () => {
       false,
     );
     expect(
-      remainderReceiptAvailable(invoice, less, [{ state: 'QUEUED', inquiryResolvedAt: null }]),
+      remainderReceiptAvailable(invoice, less, [
+        { providerInvoiceId: 'original', state: 'QUEUED', inquiryResolvedAt: null },
+      ]),
     ).toBe(false);
   });
 

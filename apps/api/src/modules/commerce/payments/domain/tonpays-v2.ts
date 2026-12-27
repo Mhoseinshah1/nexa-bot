@@ -3,9 +3,20 @@ import {
   type GatewayApprovalVerdict,
   type Money,
   type ResolvedConversion,
+  type TonPaysV2RejectionCode,
+  type TonPaysV2VerificationStatus,
 } from '@nexa/contracts';
 import { rialOfToman } from './tetrapay.js';
-import { asciiDigits, type RefundCardInput } from './tonpays-telegram.js';
+import type {
+  GatewayInvoiceRecord,
+  GatewayProviderFacts,
+  GatewayReceiptSubmissionRecord,
+} from '../application/gateway-invoice-ports.js';
+import {
+  asciiDigits,
+  receiptSubmissionRecorded,
+  type RefundCardInput,
+} from './tonpays-telegram.js';
 
 export const TONPAYS_V2_MINIMUM_RIAL = 100_000n;
 export const TONPAYS_V2_MAXIMUM_RIAL = 100_000_000n;
@@ -13,10 +24,7 @@ export const TONPAYS_V2_RECEIPT_LIMIT = 3;
 export const TONPAYS_V2_CARD_CHANGE_COOLDOWN_SECONDS = 60;
 
 export function isTonPaysV2ApiKey(value: string): boolean {
-  return (
-    value.length <= PAYMENT_GATEWAY_API_KEY_MAX_LENGTH &&
-    /^tpk_[\x21-\x7e]+_[\x21-\x7e]+$/u.test(value)
-  );
+  return value.length <= PAYMENT_GATEWAY_API_KEY_MAX_LENGTH && /^[\x21-\x7e]+$/u.test(value);
 }
 
 export function isTonPaysV2SigningSecret(value: string): boolean {
@@ -37,6 +45,20 @@ export function tonPaysV2AmountOf(amount: Money, conversion: ResolvedConversion)
   return rial;
 }
 
+/** What the provider asks of the payer before it shows a card. The link is its own page. */
+export interface TonPaysV2Verification {
+  readonly status: TonPaysV2VerificationStatus;
+  readonly url: string | null;
+  readonly attemptsLeft: number;
+}
+
+/** Whether the provider still withholds the card, and refuses a receipt or a card change. */
+export function tonPaysV2Unverified(
+  verification: TonPaysV2Verification | null | undefined,
+): boolean {
+  return verification != null && verification.status !== 'verified';
+}
+
 export interface TonPaysV2InvoiceIdentity {
   readonly invoiceId: string | null;
   readonly orderId: string;
@@ -55,6 +77,11 @@ export interface TonPaysV2InvoiceAmounts {
 }
 
 export interface TonPaysV2InvoiceObservation extends TonPaysV2InvoiceAmounts {
+  /** Why it was rejected, when it was. Absent from a signed callback's evidence. */
+  readonly rejectionCode?: TonPaysV2RejectionCode | null;
+  /** Absent from a signed callback's evidence; null when the invoice asks for none. */
+  readonly verification?: TonPaysV2Verification | null;
+  readonly refundUrl?: string | null;
   readonly invoiceId: string;
   readonly orderId: string;
   readonly payer: string;
@@ -124,6 +151,14 @@ export function tonPaysV2InvoiceVerdict(
         ? 'APPROVED'
         : 'MISMATCH';
     case 'rejected':
+      // P. 59: a payer who sent too little and stopped there is refunded by the provider. What
+      // arrived is not a payment and is not this shop's.
+      if (observed.rejectionCode === 'underpaid') {
+        return signedApproval === null && observed.paidAmount < observed.finalAmount
+          ? 'UNSUCCESSFUL'
+          : 'MISMATCH';
+      }
+      return signedApproval !== null || observed.paidAmount !== 0n ? 'MISMATCH' : 'UNSUCCESSFUL';
     case 'cancelled':
       return signedApproval !== null || observed.paidAmount !== 0n ? 'MISMATCH' : 'UNSUCCESSFUL';
     case 'need_action_less':
@@ -137,10 +172,51 @@ export function tonPaysV2InvoiceVerdict(
   }
 }
 
+/** V2 keeps the original invoice ID when it asks for more money. Match the current ask. */
+export function tonPaysV2RemainderFacts(
+  invoice: Pick<
+    GatewayInvoiceRecord,
+    'providerStatus' | 'providerInvoiceId' | 'tonPaysV2RemainingAmount'
+  >,
+  facts: GatewayProviderFacts | null,
+): GatewayProviderFacts | null {
+  return invoice.providerStatus === 'need_action_less' &&
+    invoice.providerInvoiceId !== null &&
+    facts?.need === 'LESS' &&
+    facts.remainingInvoiceId === invoice.providerInvoiceId &&
+    facts.remainingAmount === invoice.tonPaysV2RemainingAmount
+    ? facts
+    : null;
+}
+
+export function tonPaysV2RemainderReceiptSubmitted(
+  invoice: Pick<
+    GatewayInvoiceRecord,
+    'providerStatus' | 'providerInvoiceId' | 'tonPaysV2RemainingAmount'
+  >,
+  facts: GatewayProviderFacts | null,
+  submissions: readonly GatewayReceiptSubmissionRecord[],
+): boolean {
+  const stage = tonPaysV2RemainderFacts(invoice, facts)?.remainingStageStartedAt;
+  // A receipt with the same timestamp as the provider observation cannot prove it followed it.
+  return (
+    stage !== undefined &&
+    submissions.some(
+      (one) =>
+        one.providerInvoiceId === invoice.providerInvoiceId &&
+        one.createdAt > stage &&
+        receiptSubmissionRecorded(one),
+    )
+  );
+}
+
 export function tonPaysV2ReceiptAvailable(
   status: string | null,
   submissions: readonly { readonly state: string; readonly inquiryResolvedAt: Date | null }[],
+  /** P. 37: the provider refuses every receipt until the payer has verified. */
+  verification: TonPaysV2Verification | null | undefined,
 ): boolean {
+  if (tonPaysV2Unverified(verification)) return false;
   if (
     status !== null &&
     status !== 'pending' &&

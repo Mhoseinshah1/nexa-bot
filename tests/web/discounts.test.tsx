@@ -7,7 +7,7 @@ import { PLANNED_SURFACES } from '../../apps/web/src/pages/planned';
 import { NAV, navPermitted, resolve } from '../../apps/web/src/app';
 import { t } from '../../apps/web/src/i18n/web.fa';
 import { order, renderPage, stubApi, type Api } from './harness';
-import { openFilterPanel } from './ui-helpers';
+import { getAction, openFilterPanel } from './ui-helpers';
 import { sourceFilterAbsent, rowHasBadge } from './source-helpers';
 
 /**
@@ -115,8 +115,8 @@ const posts = (api: Api, suffix: string) =>
   api.calls.filter((call) => call.method === 'POST' && call.url.endsWith(suffix));
 
 /** Demo parity: the three sections are stacked on the page (no tabs), so nothing is opened. */
-const discountTable = () => screen.getByRole('table', { name: 'قاعده‌های تخفیف' });
-const cashbackTable = () => screen.getByRole('table', { name: 'قاعده‌های کش‌بک' });
+const discountTable = () => screen.getByRole('table', { name: t('web.discounts_rules_title') });
+const cashbackTable = () => screen.getByRole('table', { name: t('web.cashback_rules_title') });
 
 /** W3: a list's «افزودن» opens its create form in a drawer. */
 const addButton = (table: HTMLElement) =>
@@ -168,7 +168,7 @@ describe('the discount rules list', () => {
 
     // The discount list's own pager: the cashback list has one too.
     const discountCard = discountTable().closest('section') as HTMLElement;
-    fireEvent.click(within(discountCard).getByRole('button', { name: t('web.page_newer') }));
+    fireEvent.click(within(discountCard).getByRole('button', { name: t('web.page_next') }));
     await waitFor(() =>
       expect(
         api.calls.some((call) => call.url.includes('/discounts?limit=10&cursor=cursor-2')),
@@ -236,7 +236,7 @@ describe('writing a discount', () => {
     const createCard = input('discount-create-label').closest('section') as HTMLElement;
     expect(within(createCard).getByText(/غیرفعال ساخته می‌شود/)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'ساخت قاعده' }));
+    fireEvent.click(getAction(t('web.discount_create')));
     await waitFor(() => expect(posts(api, '/discounts')).toHaveLength(1));
     const body = posts(api, '/discounts')[0]?.body as Record<string, unknown>;
     expect(body).toEqual({
@@ -277,12 +277,12 @@ describe('writing a discount', () => {
     fireEvent.change(input('discount-create-value'), { target: { value: '10' } });
     fireEvent.click(input('discount-create-first'));
     // Still only NEW_SERVICE: allowed.
-    expect(screen.getByRole('button', { name: 'ساخت قاعده' })).toBeEnabled();
+    expect(getAction(t('web.discount_create'))).toBeEnabled();
 
     const createCard = input('discount-create-label').closest('section') as HTMLElement;
     fireEvent.click(within(createCard).getByLabelText('تمدید'));
-    expect(screen.getByRole('button', { name: 'ساخت قاعده' })).toBeDisabled();
-    expect(within(createCard).getByText(/قاعدهٔ خرید نخست/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: t('web.discount_create') })).toBeDisabled();
+    expect(within(createCard).getByText(/شرط خرید نخست/)).toBeInTheDocument();
     expect(api.calls.filter((call) => call.method === 'POST')).toHaveLength(0);
   });
 
@@ -297,7 +297,9 @@ describe('writing a discount', () => {
     const row = within(discountTable()).getByText('Summer launch').closest('tr') as HTMLElement;
     fireEvent.click(within(row).getByRole('button', { name: 'ویرایش' }));
 
-    expect(await screen.findByRole('dialog', { name: 'ویرایش قاعدهٔ تخفیف' })).toBeInTheDocument();
+    expect(
+      await screen.findByRole('dialog', { name: t('web.discount_edit_title') }),
+    ).toBeInTheDocument();
     // Neither is an input on the edit form, not even a disabled one.
     expect(document.getElementById('discount-edit-kind')).toBeNull();
     expect(document.getElementById('discount-edit-code')).toBeNull();
@@ -398,7 +400,7 @@ describe('cashback rules', () => {
       },
     ]);
     render();
-    await screen.findByText('هنوز قاعدهٔ کش‌بکی ثبت نشده است.');
+    await screen.findByText(t('web.cashback_empty'));
     fireEvent.click(
       within(
         screen.getByRole('heading', { name: t('web.cashback_rules_title') }).closest('section')!,
@@ -410,7 +412,7 @@ describe('cashback rules', () => {
     fireEvent.change(input('cashback-create-scope'), { target: { value: 'PRODUCT' } });
     // Products are unrouted here, so the field is a typed id and says why.
     fireEvent.change(input('cashback-create-product'), { target: { value: PRODUCT_ID } });
-    fireEvent.click(screen.getByRole('button', { name: 'ساخت قاعدهٔ کش‌بک' }));
+    fireEvent.click(screen.getByRole('button', { name: t('web.cashback_create') }));
 
     await waitFor(() => expect(posts(api, '/cashback-rules')).toHaveLength(1));
     expect(posts(api, '/cashback-rules')[0]?.body).toEqual({
@@ -455,7 +457,7 @@ describe('a write whose answer was lost (W3 drawers)', () => {
     };
     openAdd(discountTable());
     fill();
-    fireEvent.click(screen.getByRole('button', { name: 'ساخت قاعده' }));
+    fireEvent.click(getAction(t('web.discount_create')));
     await waitFor(() => expect(posts(api, '/discounts')).toHaveLength(1));
     await closeTop();
 
@@ -469,7 +471,7 @@ describe('a write whose answer was lost (W3 drawers)', () => {
 
     openAdd(discountTable());
     fill();
-    fireEvent.click(screen.getByRole('button', { name: 'ساخت قاعده' }));
+    fireEvent.click(screen.getByRole('button', { name: t('web.discount_create') }));
     await waitFor(() => expect(posts(api, '/discounts')).toHaveLength(2));
     const [first, second] = posts(api, '/discounts');
     expect((second?.body as Record<string, unknown>)['idempotencyKey']).toBe(
@@ -499,7 +501,7 @@ describe('a write whose answer was lost (W3 drawers)', () => {
     };
     openAdd(cashbackTable());
     fill();
-    fireEvent.click(screen.getByRole('button', { name: 'ساخت قاعدهٔ کش‌بک' }));
+    fireEvent.click(getAction(t('web.cashback_create')));
     await waitFor(() => expect(posts(api, '/cashback-rules')).toHaveLength(1));
     await closeTop();
 
@@ -512,7 +514,7 @@ describe('a write whose answer was lost (W3 drawers)', () => {
 
     openAdd(cashbackTable());
     fill();
-    fireEvent.click(screen.getByRole('button', { name: 'ساخت قاعدهٔ کش‌بک' }));
+    fireEvent.click(screen.getByRole('button', { name: t('web.cashback_create') }));
     await waitFor(() => expect(posts(api, '/cashback-rules')).toHaveLength(2));
     const [first, second] = posts(api, '/cashback-rules');
     expect((second?.body as Record<string, unknown>)['idempotencyKey']).toBe(
@@ -648,7 +650,7 @@ describe('the price preview', () => {
       (within(table).getByText(label).closest('tr') as HTMLElement).textContent ?? '';
     expect(outcome('Summer launch')).toContain('اعمال شد');
     expect(outcome('Autumn automatic')).toContain('کنار گذاشته شد');
-    expect(outcome('Autumn automatic')).toContain('با قاعدهٔ اعمال‌شدهٔ دیگری ترکیب نمی‌شود');
+    expect(outcome('Autumn automatic')).toContain('با شرط اعمال‌شدهٔ دیگری ترکیب نمی‌شود');
     expect(outcome('Spring')).toContain('شامل نمی‌شود');
     expect(outcome('Spring')).toContain('به پایان رسیده است');
     expect(outcome('Welcome back')).toContain('وابسته به مشتری');
@@ -881,7 +883,7 @@ describe('replacing a rule form that holds unsaved edits', () => {
     render();
     await screen.findByText('Summer launch');
     fireEvent.click(editIn(discountTable(), 'Summer launch'));
-    await screen.findByRole('dialog', { name: 'ویرایش قاعدهٔ تخفیف' });
+    await screen.findByRole('dialog', { name: t('web.discount_edit_title') });
     fireEvent.change(input('discount-edit-label'), { target: { value: 'Draft label' } });
 
     fireEvent.click(addIn(discountTable()));
@@ -913,7 +915,7 @@ describe('replacing a rule form that holds unsaved edits', () => {
     render();
     await screen.findByText('Loyalty five');
     fireEvent.click(editIn(cashbackTable(), 'Loyalty five'));
-    await screen.findByRole('dialog', { name: 'ویرایش قاعدهٔ کش‌بک' });
+    await screen.findByRole('dialog', { name: t('web.cashback_edit_title') });
     fireEvent.change(input('cashback-edit-label'), { target: { value: 'Draft label' } });
 
     fireEvent.click(addIn(cashbackTable()));

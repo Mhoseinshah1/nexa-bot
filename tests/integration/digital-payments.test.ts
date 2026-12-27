@@ -6,6 +6,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   API_PREFIX,
   AUTH_ROUTES,
+  DIGITAL_PAYMENT_METHODS,
   DIGITAL_PAYMENT_ROUTES,
   SESSION_COOKIE_NAME,
   VIRTUAL_SERVICES_FLAG,
@@ -35,7 +36,7 @@ const starsSettings: DigitalRouteSettings = {
   minAmountMinor: '100',
   maxAmountMinor: '2000',
   boundsCurrency: 'IRT',
-  customerFeeBps: 25,
+  customerFeeBps: 0,
   sortOrder: 7,
   pendingLifetimeMinutes: 40,
   receiptRequired: false,
@@ -109,8 +110,8 @@ describe('virtual services payment admin', () => {
     await ownerDb?.end();
   });
 
-  async function policy(channel = 'TELEGRAM_BOT', cookie = ownerCookie) {
-    const output = await get(`${DIGITAL_PAYMENT_ROUTES.settings}?channel=${channel}`, cookie);
+  async function policy(cookie = ownerCookie) {
+    const output = await get(DIGITAL_PAYMENT_ROUTES.settings, cookie);
     expect(output.statusCode).toBe(200);
     return digitalRouteListSchema.parse(output.json());
   }
@@ -120,7 +121,8 @@ describe('virtual services payment admin', () => {
       'SELECT * FROM payment_gateways ORDER BY tenant_id, provider',
     );
     const initial = await policy();
-    expect(initial.routes.every(({ enabled, eligible }) => !enabled && !eligible)).toBe(true);
+    expect(initial.routes.every(({ enabled }) => !enabled)).toBe(true);
+    expect(initial.salesEnabled).toBe(false);
 
     const stars = {
       provider: 'TELEGRAM_STARS',
@@ -128,26 +130,16 @@ describe('virtual services payment admin', () => {
       idempotencyKey: randomUUID(),
     };
     expect((await put(stars)).json()).toEqual({ changed: true });
-    const wallet = {
-      provider: 'WALLET',
-      settings: { ...starsSettings, sortOrder: 1 },
-      idempotencyKey: randomUUID(),
-    };
-    expect((await put(wallet)).json()).toEqual({ changed: true });
-
-    for (const channel of ['TELEGRAM_BOT', 'TELEGRAM_MINIAPP']) {
-      const { routes, policyVersion } = await policy(channel);
-      expect(policyVersion).toBe(1);
-      expect(routes.slice(0, 2).map(({ provider }) => provider)).toEqual([
-        'WALLET',
-        'TELEGRAM_STARS',
-      ]);
-      expect(routes.filter(({ eligible }) => eligible).map(({ provider }) => provider)).toEqual([
-        'TELEGRAM_STARS',
-      ]);
-      expect(routes[0]).toMatchObject({ enabled: true, blockers: ['CHANNEL_POLICY'] });
-    }
-    expect((await policy('EXTERNAL_WEB')).routes.every(({ eligible }) => !eligible)).toBe(true);
+    const { routes, salesEnabled } = await policy();
+    expect(routes[0]).toMatchObject({
+      provider: 'TELEGRAM_STARS',
+      channels: ['TELEGRAM_BOT', 'TELEGRAM_MINIAPP'],
+      enabled: true,
+      needsCorrection: false,
+    });
+    expect(routes.filter(({ enabled }) => enabled)).toHaveLength(1);
+    // Choosing a payment method does not open the shop.
+    expect(salesEnabled).toBe(false);
     expect(
       (await ownerDb.query('SELECT * FROM payment_gateways ORDER BY tenant_id, provider')).rows,
     ).toEqual(before.rows);
@@ -157,7 +149,54 @@ describe('virtual services payment admin', () => {
     );
     expect(stored.rows).toEqual([
       { provider: 'TELEGRAM_STARS', late_payment_policy: 'NATIVE_REFUND' },
-      { provider: 'WALLET', late_payment_policy: 'REVIEW' },
+    ]);
+  });
+
+  it('refuses to enable what could not take a payment, and shows an old such row as off', async () => {
+    const save = (provider: string, settings: object) =>
+      put({
+        provider,
+        settings: { ...starsSettings, ...settings },
+        idempotencyKey: randomUUID(),
+      });
+    for (const provider of DIGITAL_PAYMENT_METHODS.filter(
+      (one) => one !== 'TELEGRAM_STARS' && one !== 'WALLET',
+    )) {
+      const refused = await save(provider, {});
+      expect(refused.statusCode).toBe(400);
+      expect(refused.json()).toMatchObject({
+        error: { details: { reason: 'DIGITAL_SETUP_INCOMPLETE', provider } },
+      });
+    }
+    for (const unsupported of [{ customerFeeBps: 25 }, { receiptRequired: true }]) {
+      const refused = await save('TELEGRAM_STARS', unsupported);
+      expect(refused.statusCode).toBe(400);
+      expect(refused.json()).toMatchObject({
+        error: { details: { reason: 'DIGITAL_SETTINGS_NOT_SUPPORTED' } },
+      });
+    }
+    expect((await policy()).routes.every(({ settings }) => settings === null)).toBe(true);
+
+    // Rows the release before this one accepted.
+    expect((await save('TELEGRAM_STARS', {})).json()).toEqual({ changed: true });
+    expect((await save('WALLET', { enabled: false })).json()).toEqual({ changed: true });
+    await ownerDb.query(
+      `UPDATE payment_gateway_domain_settings SET enabled = true, customer_fee_bps = 25`,
+    );
+    const byProvider = new Map((await policy()).routes.map((route) => [route.provider, route]));
+    expect(byProvider.get('WALLET')).toMatchObject({
+      enabled: false,
+      channels: ['EXTERNAL_WEB'],
+    });
+    expect(byProvider.get('TELEGRAM_STARS')).toMatchObject({
+      enabled: false,
+      needsCorrection: true,
+    });
+    // Either way out is open: switching it off, and enabling it with what works.
+    expect((await save('TELEGRAM_STARS', { enabled: false })).statusCode).toBe(200);
+    expect((await save('TELEGRAM_STARS', {})).statusCode).toBe(200);
+    expect((await policy()).routes.filter(({ enabled }) => enabled)).toMatchObject([
+      { provider: 'TELEGRAM_STARS' },
     ]);
   });
 
@@ -167,10 +206,7 @@ describe('virtual services payment admin', () => {
       settings: starsSettings,
       idempotencyKey: randomUUID(),
     };
-    expect(
-      (await get(`${DIGITAL_PAYMENT_ROUTES.settings}?channel=TELEGRAM_BOT`, deniedCookie))
-        .statusCode,
-    ).toBe(403);
+    expect((await get(DIGITAL_PAYMENT_ROUTES.settings, deniedCookie)).statusCode).toBe(403);
     expect((await get(DIGITAL_PAYMENT_ROUTES.payments, deniedCookie)).statusCode).toBe(403);
     expect((await get(DIGITAL_PAYMENT_ROUTES.receipts, deniedCookie)).statusCode).toBe(403);
     expect((await put({ unexpected: 'invalid' }, deniedCookie)).statusCode).toBe(403);
@@ -227,7 +263,7 @@ describe('virtual services payment admin', () => {
       reason: 'Isolated digital role fixture',
     });
     const reader = await login('digitalreader', ['digital_read']);
-    await policy('TELEGRAM_BOT', reader);
+    await policy(reader);
     expect((await get(DIGITAL_PAYMENT_ROUTES.payments, reader)).statusCode).toBe(200);
     expect((await get(DIGITAL_PAYMENT_ROUTES.receipts, reader)).statusCode).toBe(403);
     expect((await get('/payment-gateways', reader)).statusCode).toBe(403);
@@ -353,15 +389,18 @@ describe('virtual services payment admin', () => {
          FROM payments WHERE id = $2`,
       [second, a.digital],
     );
-    const [later, earlier] = [a.digital, second].sort().reverse();
+    // Newest first by the time it was recorded.
+    const [later, earlier] = [second, a.digital];
     const initial = await get(`${DIGITAL_PAYMENT_ROUTES.payments}?limit=1`);
     expect(initial.statusCode).toBe(200);
     const money = digitalPaymentPageSchema.parse(initial.json());
     expect(money.items).toMatchObject([
       { id: later, orderId: a.order, amount: { amountMinor: '100', currency: 'IRT' } },
     ]);
-    expect(money.nextCursor).toBe(later);
-    const next = await get(`${DIGITAL_PAYMENT_ROUTES.payments}?limit=1&cursor=${later}`);
+    expect(money.nextCursor).toContain(later);
+    const next = await get(
+      `${DIGITAL_PAYMENT_ROUTES.payments}?limit=1&cursor=${encodeURIComponent(money.nextCursor ?? '')}`,
+    );
     expect(digitalPaymentPageSchema.parse(next.json())).toMatchObject({
       items: [{ id: earlier, orderId: a.order }],
       nextCursor: null,
@@ -371,8 +410,38 @@ describe('virtual services payment admin', () => {
     expect(output.statusCode).toBe(200);
     const receipts = digitalReceiptPageSchema.parse(output.json());
     expect(receipts.items).toEqual([
-      { id: a.receipt, paymentId: a.digital, kind: 'PHOTO', createdAt: expect.any(String) },
+      {
+        id: a.receipt,
+        paymentId: a.digital,
+        paymentCode: expect.any(String),
+        kind: 'PHOTO',
+        orderId: a.order,
+        orderCode: expect.any(String),
+        productTitle: 'Digital fixture',
+        orderAmount: { amountMinor: '100', currency: 'IRT' },
+        customer: { id: expect.any(String), telegramUserId: '66601', name: null },
+        method: 'MANUAL_TRANSFER',
+        state: 'PENDING',
+        fulfillment: null,
+        createdAt: expect.any(String),
+      },
     ]);
+    // The product, the buyer and the method each find it; another shop's buyer never does.
+    for (const [query, found] of [
+      ['q=fixture', 2],
+      ['q=66601&sort=AMOUNT_DESC', 2],
+      ['method=MANUAL_TRANSFER&state=PENDING&late=false', 2],
+      ['method=TELEGRAM_STARS', 0],
+      ['late=true', 0],
+      ['q=%25', 0],
+    ] as const) {
+      const page = await get(`${DIGITAL_PAYMENT_ROUTES.payments}?${query}`);
+      expect(digitalPaymentPageSchema.parse(page.json()).items, query).toHaveLength(found);
+    }
+    const file = await get(`${DIGITAL_PAYMENT_ROUTES.paymentsExport}?q=fixture`);
+    expect(file.statusCode).toBe(200);
+    expect(file.body).toContain('Digital fixture');
+    expect(file.body).not.toContain(b.digital);
     expect(output.body).not.toContain('private-file-handle');
     expect(output.body).not.toContain('private-caption');
     expect(output.body).not.toContain(b.receipt);
@@ -387,9 +456,7 @@ describe('virtual services payment admin', () => {
       ).statusCode,
     ).toBe(200);
     const ownerB = await login('digitalownerb', ['owner'], tenantB);
-    expect((await policy('TELEGRAM_BOT', ownerB)).routes.every(({ enabled }) => !enabled)).toBe(
-      true,
-    );
+    expect((await policy(ownerB)).routes.every(({ enabled }) => !enabled)).toBe(true);
     const other = await get(DIGITAL_PAYMENT_ROUTES.receipts, ownerB);
     expect(other.statusCode).toBe(200);
     expect(digitalReceiptPageSchema.parse(other.json()).items.map(({ id }) => id)).toEqual([

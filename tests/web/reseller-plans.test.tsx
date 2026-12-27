@@ -12,7 +12,7 @@ import {
 } from '../../apps/web/src/pages/reseller-plans';
 import { grantsStateOf } from '../../apps/web/src/pages/reseller-tiers';
 import { renderPage, stubApi, type Api } from './harness';
-import { openFilterPanel } from './ui-helpers';
+import { findAction, getAction, openFilterPanel } from './ui-helpers';
 
 /**
  * Round N, package D on the Web Admin: «تنظیمات نمایندگان / پلن‌ها و حداقل فروش».
@@ -184,15 +184,19 @@ const render = (keys: { edit?: boolean; orders?: boolean } = {}) =>
   );
 
 describe('the reseller plans page', () => {
-  it('demo parity: «حداقل فروش ماهانه چگونه حساب می‌شود» is a heading over its rules, not a folded line', async () => {
+  it('keeps the rules of the monthly minimum, one press away', async () => {
     stubApi(routes());
     render();
-    const heading = await screen.findByRole('heading', {
-      name: t('web.reseller_minimum_rules_title'),
-    });
-    const block = heading.closest('section') as HTMLElement;
-    expect(block.querySelector('details')).toBeNull();
-    expect(within(block).getByText(t('web.reseller_minimum_rule_counts'))).toBeVisible();
+    const summary = await screen.findByText(t('web.reseller_minimum_rules_title'));
+    const block = summary.closest('details') as HTMLElement;
+    expect(block).not.toHaveAttribute('open');
+    for (const rule of [
+      'web.reseller_minimum_rule_counts',
+      'web.reseller_minimum_rule_no_consequence',
+      'web.reseller_minimum_rule_progression',
+    ] as const) {
+      expect(within(block).getByText(t(rule))).toBeInTheDocument();
+    }
   });
 
   it('is in the navigation under resellers.view and resolves with its Persian title', () => {
@@ -214,7 +218,9 @@ describe('the reseller plans page', () => {
     const cell = await screen.findByText('Gold', { selector: 'strong' });
     const tableRow = cell.closest('tr') ?? document.body;
     const text = tableRow.textContent ?? '';
-    expect(text).toContain('محصول: همه');
+    expect(
+      within(tableRow as HTMLElement).getAllByRole('button', { name: t('web.word_all') }),
+    ).toHaveLength(1);
     expect(text).toContain('1,000,000');
     // No raw enum reaches the operator.
     expect(text).not.toContain('PERCENTAGE_DISCOUNT');
@@ -324,10 +330,9 @@ describe('the reseller plans page', () => {
   it('previews inherited vs own vs effective, with the server’s answer per Product', async () => {
     stubApi(routes());
     render();
-    fireEvent.click(await screen.findByRole('button', { name: 'سیاست مؤثر' }));
-    const card =
-      (await screen.findByText('سیاست مؤثر نماینده')).closest('section') ?? document.body;
-    await within(card as HTMLElement).findByText('پلن طلایی');
+    fireEvent.click(await findAction(t('web.reseller_policy_open')));
+    const card = await screen.findByRole('dialog', { name: t('web.reseller_policy_open') });
+    await within(card).findByText('پلن طلایی');
     const text = card.textContent ?? '';
     expect(text).toContain('مطابق سطح');
     expect(text).toContain('اختصاصی');
@@ -349,10 +354,9 @@ describe('the reseller plans page', () => {
       },
     ]);
     render();
-    fireEvent.click(await screen.findByRole('button', { name: 'سیاست مؤثر' }));
-    const card =
-      (await screen.findByText('سیاست مؤثر نماینده')).closest('section') ?? document.body;
-    await within(card as HTMLElement).findByText(/catalog\.view/u);
+    fireEvent.click(await findAction(t('web.reseller_policy_open')));
+    const card = await screen.findByRole('dialog', { name: t('web.reseller_policy_open') });
+    await within(card).findByText(/catalog\.view/u);
     const text = card.textContent ?? '';
     expect(text).not.toContain('هنوز محصولی ساخته نشده است');
     expect(text).not.toContain('فقط نخستین صفحهٔ محصولات');
@@ -363,9 +367,9 @@ describe('the reseller plans page', () => {
   it('sends only the dimensions marked own, and never an inherited one', async () => {
     const api = stubApi(routes());
     render();
-    fireEvent.click(await screen.findByRole('button', { name: 'سیاست مؤثر' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'ویرایش تنظیمات اختصاصی' }));
-    fireEvent.click(screen.getByRole('button', { name: 'ذخیرهٔ مجوزهای اختصاصی' }));
+    fireEvent.click(await findAction(t('web.reseller_policy_open')));
+    fireEvent.click(await findAction('ویرایش تنظیمات اختصاصی'));
+    fireEvent.click(getAction('ذخیرهٔ مجوزهای اختصاصی'));
     await waitFor(() => expect(posts(api, '/grants')).toHaveLength(1));
     expect(posts(api, '/grants')[0]?.body).toMatchObject({
       overrides: [{ dimension: 'CATALOGUE', grants: [{ kind: 'PRODUCT', subject: PRODUCT_ID }] }],
@@ -442,7 +446,7 @@ describe('a plans write whose answer was lost keeps its key across close and reo
     const api = stubApi([lost(path), ...routes()]);
     render();
     const send = async (n: number) => {
-      fireEvent.click(await screen.findByRole('button', { name: 'محصولات و مجوزها' }));
+      fireEvent.click(await screen.findByRole('button', { name: t('web.reseller_grants') }));
       fireEvent.click(await screen.findByRole('button', { name: 'ذخیرهٔ مجوزها' }));
       await waitFor(() => expect(posts(api, path)).toHaveLength(n));
     };
@@ -477,7 +481,7 @@ describe('a plans write whose answer was lost keeps its key across close and reo
     const api = stubApi([lost(path), ...routes()]);
     render();
     const send = async (n: number) => {
-      fireEvent.click(await screen.findByRole('button', { name: 'سیاست مؤثر' }));
+      fireEvent.click(await screen.findByRole('button', { name: t('web.reseller_policy_open') }));
       fireEvent.click(await screen.findByRole('button', { name: 'ویرایش تنظیمات اختصاصی' }));
       fireEvent.click(screen.getByRole('button', { name: 'ذخیرهٔ مجوزهای اختصاصی' }));
       await waitFor(() => expect(posts(api, path)).toHaveLength(n));

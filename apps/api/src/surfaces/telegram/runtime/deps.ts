@@ -1,4 +1,6 @@
 import type { WheelCopy } from '../../../modules/commerce/lucky-wheel/application/ports.js';
+import type { WelcomeMessageService } from '../../../modules/commerce/messaging/application/welcome-message.service.js';
+import type { BotDigitalShop } from './digital-shop-flow.js';
 import type { LuckyWheelService } from '../../../modules/commerce/lucky-wheel/application/lucky-wheel.service.js';
 // The ports the bot runtime is built from.
 // Moved verbatim out of bot-runtime.ts, which still re-exports every name it exported.
@@ -571,6 +573,7 @@ export interface BotRuntimeDeps {
    * same guard the Web Admin uses; nothing here is authorized by having the port.
    */
   readonly telegramAdmins?: TelegramAdminPort;
+  readonly digitalShop?: BotDigitalShop;
   readonly luckyWheel?: LuckyWheelService;
   readonly luckyWheelCopy?: (scope: TenantContext) => WheelCopy;
   /*
@@ -620,6 +623,8 @@ export interface BotRuntimeDeps {
   /** R10 D4: gift card redemption. Absent, the wallet draws no gift-card button. */
   readonly giftCards?: Pick<GiftCardRedemptionService, 'isEnabled' | 'redeem'>;
   readonly media?: TenantMediaSource;
+  /** The `/start` greeting's picture. Absent, or none in use: the greeting is a text. */
+  readonly welcome?: Pick<WelcomeMessageService, 'imageFor' | 'send'>;
   /**
    * R10 D2: the answer to a tap on an owner-defined main-menu button, decided from state for
    * the sending bot. Absent, every such tap is answered as unavailable.

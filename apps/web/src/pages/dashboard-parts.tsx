@@ -124,6 +124,7 @@ export function KpiCard({
 
 const PERIOD_LABEL: Readonly<Record<PeriodPreset, WebKey>> = {
   today: 'web.period_today',
+  yesterday: 'web.period_yesterday',
   '7d': 'web.period_7d',
   '30d': 'web.period_30d',
   month: 'web.period_month',

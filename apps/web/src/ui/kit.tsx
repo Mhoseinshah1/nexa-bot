@@ -1,3 +1,5 @@
+import { useWorkspace, TableTools, canHide } from '../workspace';
+import { fitsItsWidth, isFigureColumn, tuckedColumns } from './column-fit';
 import {
   Fragment,
   createContext,
@@ -22,7 +24,7 @@ import { useSelectedTabInStrip } from './tab-strip';
 import { errorCopy, queryState, retryOf, staleAfterError, type QueryView } from '../view-state';
 import { t, type WebKey } from '../i18n/web.fa';
 import { formatMoney, formatMoneyText, formatNumber, splitDuration } from '../format';
-import { navigate, useLinkHandler, type Route } from '../router';
+import { navigate, useLinkHandler, type Route, useRoute } from '../router';
 import { errorReference } from '../error-text';
 import { isEmptyValue, valueLines, type ValueHint } from './value-format';
 
@@ -161,7 +163,7 @@ export function Money({ value }: { value: MoneyWire }) {
   const { amount, unit } = formatMoney(value);
   return (
     <span className="money" title={formatMoneyText(value)}>
-      {amount}
+      {value.amountMinor.startsWith('-') ? <span className="num signed">{amount}</span> : amount}
       <span className="unit">{unit}</span>
     </span>
   );
@@ -674,7 +676,7 @@ export function Card({
         <header className="card-head">
           <div className="titles">
             {title !== undefined && <h2>{title}</h2>}
-            {hint !== undefined && <MoreText className="hint">{hint}</MoreText>}
+            {hint !== undefined && hint !== '' && <MoreText className="hint">{hint}</MoreText>}
           </div>
           {actions !== undefined && <div className="actions">{actions}</div>}
         </header>
@@ -1331,7 +1333,7 @@ export function Pills<T extends string>({
 
 /* ---------------------------------------------------------------- period --- */
 
-export const PERIOD_PRESETS = ['today', '7d', '30d', 'month', 'custom'] as const;
+export const PERIOD_PRESETS = ['today', 'yesterday', '7d', '30d', 'month', 'custom'] as const;
 export type PeriodPreset = (typeof PERIOD_PRESETS)[number];
 
 /* ----------------------------------------------------------------- forms --- */
@@ -1955,7 +1957,9 @@ export interface Column<T> {
  * compact row height the reference uses for long lists.
  */
 export function DataTable<T>({
-  columns,
+  columns: original,
+  displayOptions = false,
+  pageSelection,
   rows,
   rowKey,
   caption,
@@ -1968,6 +1972,8 @@ export function DataTable<T>({
   detail,
   stack = true,
 }: {
+  displayOptions?: boolean;
+  pageSelection?: { chosen: readonly T[]; toggleAll: () => void };
   columns: readonly Column<T>[];
   rows: readonly T[];
   rowKey: (row: T) => string;
@@ -2015,14 +2021,65 @@ export function DataTable<T>({
       else next.add(key);
       return next;
     });
-  const span = columns.length + (detail === undefined ? 0 : 1);
+  const { pref } = useWorkspace();
+  const { path } = useRoute();
+  const tools = displayOptions;
+  const prefs = tools ? pref.tables[path] : null;
+  const available = !prefs
+    ? original
+    : original.filter((c) => !canHide(path, c.key) || !prefs.hidden.includes(c.key));
+  const holder = useRef<HTMLDivElement>(null);
+  const [size, measure] = useState(0);
+  const keys = available.map((column) => column.key);
+  const adaptive = !tools && fitsItsWidth(path, keys);
+  useEffect(() => {
+    const box = holder.current;
+    if (!adaptive || box === null || typeof ResizeObserver === 'undefined') return undefined;
+    // Below the stacking breakpoint every cell is a line of its card, so nothing is moved.
+    const sample = () => measure(window.innerWidth <= 820 ? 0 : box.clientWidth);
+    sample();
+    const observer = new ResizeObserver(sample);
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, [adaptive]);
+  const tucked = tuckedColumns(path, keys, adaptive ? size : 0);
+  const moved = available.filter((c) => tucked.has(c.key));
+  const columns = !moved.length ? available : available.filter((c) => !tucked.has(c.key));
+  let rowDetail = detail;
+  if (moved.length > 0) {
+    const prev = detail;
+    rowDetail = {
+      label: prev?.label ?? t('web.table_row_details'),
+      render: (row) => (
+        <div className="gl-row-expand">
+          <dl>
+            {moved.map((c) => (
+              <div key={c.key}>
+                <dt>{c.header}</dt>
+                <dd>{c.render(row)}</dd>
+              </div>
+            ))}
+          </dl>
+          {prev?.render(row)}
+        </div>
+      ),
+    };
+  }
+  const center = (column: Column<T>) => (isFigureColumn(column) ? '1' : undefined);
+  const span = columns.length + (rowDetail === undefined ? 0 : 1);
   return (
     <>
-      {toolbar !== undefined && <div className="toolbar">{toolbar}</div>}
+      {toolbar !== undefined && (tools ? toolbar : <div className="toolbar">{toolbar}</div>)}
       {filters !== undefined && <div className="filter-row">{filters}</div>}
+      {tools && <TableTools cols={original} caption={caption} />}
       <div
+        ref={holder}
         className={cx(
           'tbl-wrap',
+          adaptive && 'gl-auto',
+          tools && 'lc-main-table',
+          tools && path === '/payments' && 'lc-pay',
+          prefs?.dense && 'lc-tight',
           sticky && 'sticky',
           stack !== false && 'stack',
           stack === 'labelled' && 'labelled',
@@ -2033,7 +2090,7 @@ export function DataTable<T>({
           layout changes its elements' display, which a browser may otherwise take as leave to
           drop the semantics. Native roles restated; nothing else changes.
         */}
-        <table className={cx('tbl', dense && 'dense')} role="table">
+        <table className={cx('tbl', ((!tools && dense) || prefs?.dense) && 'dense')} role="table">
           <caption className="visually-hidden">{caption}</caption>
           <thead role="rowgroup">
             <tr role="row">
@@ -2047,18 +2104,39 @@ export function DataTable<T>({
                   key={column.key}
                   scope="col"
                   role="columnheader"
+                  data-field={column.key}
+                  data-center={center(column)}
                   className={cx(
                     `al-${column.align === 'end' ? 'end' : 'start'}`,
                     column.wrap !== undefined && column.wrap !== false && 'wrap',
                     column.wrap === 'tight' && 'tight',
                   )}
                 >
-                  {column.header}
+                  {tools && column.key === 'select' && pageSelection ? (
+                    <input
+                      type="checkbox"
+                      title={t('web.table_select_page')}
+                      aria-label={t('web.table_select_page')}
+                      ref={(el) => {
+                        if (el)
+                          el.indeterminate =
+                            pageSelection.chosen.length > 0 &&
+                            pageSelection.chosen.length < Math.min(200, rows.length);
+                      }}
+                      checked={
+                        rows.length > 0 &&
+                        pageSelection.chosen.length === Math.min(200, rows.length)
+                      }
+                      onChange={pageSelection.toggleAll}
+                    />
+                  ) : (
+                    column.header
+                  )}
                 </th>
               ))}
-              {detail !== undefined && (
+              {rowDetail !== undefined && (
                 <th scope="col" role="columnheader" className="al-end tbl-toggle">
-                  <span className="visually-hidden">{detail.label}</span>
+                  <span className="visually-hidden">{rowDetail.label}</span>
                 </th>
               )}
             </tr>
@@ -2098,6 +2176,8 @@ export function DataTable<T>({
                       <td
                         key={column.key}
                         role="cell"
+                        data-field={column.key}
+                        data-center={center(column)}
                         data-label={stack === false ? undefined : column.header}
                         className={cx(
                           `al-${column.align === 'end' ? 'end' : 'start'}`,
@@ -2108,11 +2188,11 @@ export function DataTable<T>({
                         {column.render(row)}
                       </td>
                     ))}
-                    {detail !== undefined && (
+                    {rowDetail !== undefined && (
                       <td role="cell" className="al-end tbl-toggle">
                         <IconButton
                           icon="chevron"
-                          label={detail.label}
+                          label={rowDetail.label}
                           size="sm"
                           aria-expanded={expanded}
                           {...(expanded ? { 'aria-controls': detailId } : {})}
@@ -2121,10 +2201,10 @@ export function DataTable<T>({
                       </td>
                     )}
                   </tr>
-                  {detail !== undefined && expanded && (
+                  {rowDetail !== undefined && expanded && (
                     <tr role="row" className="tbl-detail" id={detailId}>
                       <td role="cell" colSpan={span}>
-                        {detail.render(row)}
+                        {rowDetail.render(row)}
                       </td>
                     </tr>
                   )}
@@ -2229,21 +2309,10 @@ export function CursorPager({
     );
   const back = { enabled: hasPrevious, go: onPrevious };
   const on = { enabled: hasNext, go: onNext };
-  const [first, second] =
-    order === 'sequence'
-      ? [
-          { ...back, label: t('web.page_previous') },
-          { ...on, label: t('web.page_next') },
-        ]
-      : order === 'newest-first'
-        ? [
-            { ...back, label: t('web.page_newer') },
-            { ...on, label: t('web.page_older') },
-          ]
-        : [
-            { ...on, label: t('web.page_newer') },
-            { ...back, label: t('web.page_older') },
-          ];
+  const [first, second] = [
+    { ...back, label: t('web.page_previous') },
+    { ...on, label: t('web.page_next') },
+  ];
   return (
     <div className="pager" data-order={order}>
       {said !== null && <span className="muted small">{said}</span>}
@@ -2315,8 +2384,11 @@ export function CountedPager({
         <b className="pager-range">
           <Num value={from} />–<Num value={to} />
         </b>{' '}
-        {t('web.page_range_of')} <b>{<Num value={total} />}</b> · {t('web.page_of')}{' '}
-        <Num value={current} /> {t('web.page_range_of')} <Num value={pages} />
+        {t('web.page_range_of')}{' '}
+        <b>
+          <Num value={total} />
+        </b>{' '}
+        · {t('web.page_of')} <Num value={current} /> {t('web.page_range_of')} <Num value={pages} />
       </span>
       <button
         type="button"
@@ -2708,6 +2780,7 @@ export {
   BarChart,
   LineChart,
   Donut,
+  FittedChart,
   Legend,
   axisLabelSlots,
   compactAxis,

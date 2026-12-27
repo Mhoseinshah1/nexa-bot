@@ -194,8 +194,6 @@ describe('the business inbox', () => {
     expect(params.get('cursor')).toBeNull();
     expect(await screen.findByText(t('web.bchat_connections_empty'))).toBeTruthy();
 
-    // Demo parity: the state filter is in the «فیلترها» panel, not a chip row over the table.
-    expect(screen.queryByRole('group', { name: t('web.status') })).toBeNull();
     const chips = within(openFilterPanel()).getByRole('group', { name: t('web.status') });
     fireEvent.click(within(chips).getByRole('button', { name: t('web.bchat_state_paused') }));
     expect(new URLSearchParams(window.location.search).get('state')).toBe('PAUSED');

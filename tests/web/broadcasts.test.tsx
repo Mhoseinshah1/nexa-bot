@@ -430,10 +430,6 @@ describe('broadcast in the Web Admin', () => {
     const first = api.calls.find((call) => call.url.includes('/recipients'));
     expect(new URL(first?.url ?? '', 'http://x').searchParams.get('limit')).toBe('10');
     const card = screen.getByRole('heading', { name: t('web.bc_recipients') }).closest('section');
-    // Demo parity: the state filter is inside the «فیلترها» panel, not a chip row.
-    expect(
-      within(card as HTMLElement).queryByRole('button', { name: t('web.bc_r_failed') }),
-    ).toBeNull();
     fireEvent.click(
       within(openFilterPanel(card as HTMLElement)).getByRole('button', {
         name: t('web.bc_r_failed'),

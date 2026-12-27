@@ -173,7 +173,8 @@ describe('the backup schedule card', () => {
   it('B7: the daily time is the Persian 24-hour picker (two selects), never a browser time input, and saves HH:MM', async () => {
     const api = stubApi(routes());
     const view = renderPage(<BackupScheduleCard status={STATUS} permissions={EDIT} />);
-    const group = await screen.findByRole('group', { name: 'ساعت روزانه (مثلاً 04:00)' });
+    fireEvent.click(await screen.findByRole('button', { name: t('web.backup_schedule_by_time') }));
+    const group = screen.getByRole('group', { name: t('web.backup_daily_time_label') });
     expect(group.querySelectorAll('select')).toHaveLength(2);
     expect(view.container.querySelector('input[type="time"]')).toBeNull();
     expect(view.container.querySelector('#backup-daily-time')).toBeNull();
@@ -181,7 +182,7 @@ describe('the backup schedule card', () => {
     expect(screen.getByRole('button', { name: 'ذخیره‌ی ساعت' })).toBeDisabled();
     expect(api.calls.filter((call) => call.method === 'POST')).toHaveLength(0);
 
-    fireEvent.change(screen.getByLabelText('ساعت روزانه (مثلاً 04:00) — ساعت'), {
+    fireEvent.change(screen.getByLabelText(`${t('web.backup_daily_time_label')} — ساعت`), {
       target: { value: '04' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'ذخیره‌ی ساعت' }));
@@ -204,7 +205,10 @@ describe('the backup schedule card', () => {
       />,
     );
     // The 24 h preset is already selected (the daily time reports a 24 h interval) ...
-    expect(await screen.findByRole('button', { name: 'هر 24 ساعت' })).toHaveAttribute(
+    fireEvent.click(
+      await screen.findByRole('button', { name: t('web.backup_schedule_by_interval') }),
+    );
+    expect(screen.getByRole('button', { name: 'هر 24 ساعت' })).toHaveAttribute(
       'aria-pressed',
       'true',
     );
@@ -284,7 +288,7 @@ describe('the backup schedule card', () => {
       },
     ]);
     renderPage(<BackupScheduleCard status={STATUS} permissions={EDIT} />);
-    const input = await screen.findByLabelText(t('web.backup_part_size'));
+    const input = await screen.findByLabelText(t('web.backup_part_size_mb'));
     await waitFor(() => expect(input).not.toBeDisabled());
     const save = screen.getByRole('button', { name: t('web.backup_part_size_save') });
     fireEvent.change(input, { target: { value: '50' } });

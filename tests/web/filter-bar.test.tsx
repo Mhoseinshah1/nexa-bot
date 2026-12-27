@@ -64,7 +64,8 @@ const toggle = () => screen.getByRole('button', { name: FILTERS_TOGGLE });
 describe('the filter line', () => {
   it('says there is no filter, and mounts no control until the panel opens', () => {
     render(<Page />);
-    expect(screen.getByText(t('web.filters_none'))).toBeInTheDocument();
+    expect(screen.queryByText(t('web.filters_clear_all'))).toBeNull();
+    expect(document.querySelector('.lc-chip')).toBeNull();
     expect(screen.queryByRole('group', { name: 'وضعیت' })).toBeNull();
     expect(screen.queryByRole('dialog')).toBeNull();
   });
@@ -81,7 +82,7 @@ describe('the filter line', () => {
     expect(screen.getByTestId('state')).toHaveTextContent('ACTIVE/x');
     expect(screen.getByRole('dialog', { name: t('web.filters') })).toBeInTheDocument();
     // One row per filter, its label beside it.
-    expect(within(panel).getByText('وضعیت', { selector: '.lfb-lbl' })).toBeInTheDocument();
+    expect(within(panel).getByText('وضعیت')).toBeInTheDocument();
   });
 
   it('closes with «نمایش نتیجه», ×, Escape and a click outside; focus goes back to «فیلترها»', () => {
@@ -100,26 +101,31 @@ describe('the filter line', () => {
     expect(document.activeElement).toBe(toggle());
 
     openFilterPanel();
-    fireEvent.mouseDown(screen.getByRole('button', { name: 'outside' }));
+    fireEvent.mouseDown(document.querySelector('.drawer-layer') as HTMLElement);
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  it('puts focus on the first filter when it opens', () => {
+  it('moves focus into the panel when it opens', () => {
     render(<Page />);
     const panel = openFilterPanel();
-    expect(document.activeElement).toBe(within(panel).getByRole('button', { name: 'ALL' }));
+    expect(panel).toContainElement(document.activeElement as HTMLElement);
   });
 
   it('draws the active filters as chips with ×, a count, and «پاک کردن همه» from two', () => {
     render(<Page />);
     const panel = openFilterPanel();
     fireEvent.click(within(panel).getByRole('button', { name: 'BLOCKED' }));
-    fireEvent.click(screen.getByRole('button', { name: t('web.filters_show_result') }));
+    fireEvent.click(
+      screen.getByRole('button', { name: t('web.filters_show_with_count').replace('{n}', '1') }),
+    );
     expect(screen.getByText('مسدود')).toBeInTheDocument();
     expect(toggle()).toHaveTextContent('1');
     expect(screen.queryByText(t('web.filters_clear_all'))).toBeNull();
-    expect(screen.queryByText(t('web.filters_none'))).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: `${t('web.filters_remove')} وضعیت` }));
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: t('web.filter_remove_named').replace('{name}', 'وضعیت').replace('{value}', 'مسدود'),
+      }),
+    );
     expect(screen.getByTestId('state')).toHaveTextContent('ALL/');
 
     const again = openFilterPanel();
@@ -127,7 +133,9 @@ describe('the filter line', () => {
     fireEvent.change(within(again).getByRole('combobox', { name: 'نوع' }), {
       target: { value: 'x' },
     });
-    fireEvent.click(screen.getByRole('button', { name: t('web.filters_show_result') }));
+    fireEvent.click(
+      screen.getByRole('button', { name: t('web.filters_show_with_count').replace('{n}', '2') }),
+    );
     fireEvent.click(screen.getByRole('button', { name: t('web.filters_clear_all') }));
     expect(screen.getByTestId('state')).toHaveTextContent('ALL/');
   });
@@ -170,13 +178,12 @@ describe('the filter line', () => {
     // Only the filters: an unrelated parameter is kept.
     expect(query.get('keep')).toBe('yes');
     expect(window.location.pathname).toBe('/things');
-    expect(screen.getByText(t('web.filters_none'))).toBeInTheDocument();
+    expect(document.querySelector('.lc-chip')).toBeNull();
   });
 
   it('draws the saved-filters slot at the end', () => {
     const { container } = render(<Page saved />);
-    expect(container.querySelector('.list-filter-bar')).toHaveClass('with-saved');
-    expect(container.querySelector('.lfb-saved')).toContainElement(
+    expect(container.querySelector('.lc-bookmark')).toContainElement(
       screen.getByRole('button', { name: 'saved' }),
     );
   });

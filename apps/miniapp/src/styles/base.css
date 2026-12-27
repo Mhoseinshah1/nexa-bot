@@ -105,6 +105,9 @@ h2 {
   align-items: center;
   gap: 12px;
 }
+.row-check {
+  justify-content: flex-start;
+}
 .row-label,
 .muted {
   color: var(--fg-3);

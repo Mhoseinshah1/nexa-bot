@@ -1,0 +1,244 @@
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { DigitalShopOrderDetail, DigitalShopVariant } from '@nexa/contracts';
+import { MiniAppApi, isWebShop, loginFromHash } from '../../apps/miniapp/src/api';
+import { MINIAPP_FA } from '../../apps/miniapp/src/i18n/miniapp.fa';
+import { DigitalOrder, DigitalProduct } from '../../apps/miniapp/src/screens/digital-shop';
+
+const state = vi.hoisted(() => ({ ctx: null as unknown }));
+vi.mock('../../apps/miniapp/src/app', () => ({ useApp: () => state.ctx }));
+
+const BOT = '01900000-0000-7000-8000-00000000a001';
+const ID = '01900000-0000-7000-8000-00000000b001';
+const OTHER = '01900000-0000-7000-8000-00000000b002';
+const HASH = 'a'.repeat(64);
+const fa = (key: keyof typeof MINIAPP_FA) => MINIAPP_FA[key];
+let sent: { path: string; body: unknown }[] = [];
+const replace = vi.fn();
+
+function serve(answers: Record<string, unknown>, outside = true) {
+  sent = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init: RequestInit = {}) => {
+      const path = `${init.method ?? 'GET'} ${url.replace('/miniapp/api/v1', '').split('?')[0] ?? ''}`;
+      if (init.method === 'POST') sent.push({ path, body: JSON.parse(String(init.body)) });
+      const body = answers[path];
+      return new Response(JSON.stringify(body ?? {}), { status: body === undefined ? 404 : 200 });
+    }),
+  );
+  state.ctx = {
+    api: new MiniAppApi(BOT),
+    me: { botLink: 'https://t.me/sample_bot' },
+    outside,
+    navigate: vi.fn(),
+    replace,
+  };
+}
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  sessionStorage.clear();
+});
+
+const variant: DigitalShopVariant = {
+  id: ID,
+  title: 'یک‌ماهه',
+  revision: 3,
+  region: null,
+  denomination: null,
+  durationDays: 30,
+  price: { kind: 'MONEY', money: { amountMinor: '250000', currency: 'IRT' } },
+  minQuantity: 1,
+  maxQuantity: 2,
+  available: true,
+  instant: true,
+  terms: 'شرایط آزمایشی',
+  termsTextHash: HASH,
+  warrantyDays: null,
+  form: {
+    id: OTHER,
+    version: 1,
+    fields: [
+      {
+        key: 'player',
+        titleFa: 'شناسهٔ بازیکن',
+        titleEn: null,
+        helpFa: null,
+        helpEn: null,
+        kind: 'SHORT_TEXT',
+        classification: 'PUBLIC_IDENTIFIER',
+        required: true,
+        requiresWhen: null,
+        options: [],
+        playerId: null,
+      },
+    ],
+  },
+};
+const detail = (over: Partial<DigitalShopOrderDetail>): DigitalShopOrderDetail => ({
+  order: {
+    id: ID,
+    code: 'O-1',
+    state: 'AWAITING_PAYMENT',
+    fulfillment: null,
+    refunded: false,
+    productTitle: 'حساب',
+    variantTitle: 'یک‌ماهه',
+    quantity: 1,
+    channel: 'EXTERNAL_WEB',
+    price: { kind: 'MONEY', money: { amountMinor: '250000', currency: 'IRT' } },
+    createdAt: '2026-12-24T10:00:00.000Z',
+    expiresAt: null,
+  },
+  payment: null,
+  codes: [],
+  handDelivered: false,
+  terms: '',
+  refundRequest: null,
+  mayRequestRefund: false,
+  ...over,
+});
+
+describe('the digital shop’s screens', () => {
+  it('sends exactly the revision, terms and answers the buyer saw', async () => {
+    serve({
+      [`GET /digital-shop/products/${ID}`]: {
+        id: ID,
+        title: 'حساب',
+        description: null,
+        variants: [variant],
+      },
+      'POST /digital-orders/confirm': {
+        orderId: OTHER,
+        lineId: ID,
+        paymentId: null,
+        expiresAt: '2026-12-24T10:00:00.000Z',
+        starsAmount: null,
+      },
+    });
+    render(<DigitalProduct productId={ID} />);
+    fireEvent.change(await screen.findByLabelText('شناسهٔ بازیکن'), { target: { value: ' ali ' } });
+    const place = screen.getByRole('button', { name: fa('miniapp.digital_place') });
+    expect((place as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByLabelText(fa('miniapp.digital_accept_terms')));
+    fireEvent.click(place);
+    await waitFor(() =>
+      expect(replace).toHaveBeenCalledWith({ name: 'digital-order', orderId: OTHER }),
+    );
+    expect(sent).toEqual([
+      {
+        path: 'POST /digital-orders/confirm',
+        body: {
+          variantId: ID,
+          expectedRevision: 3,
+          quantity: 1,
+          expectedForm: { id: OTHER, version: 1 },
+          termsTextHash: HASH,
+          inputs: { player: 'ali' },
+        },
+      },
+    ]);
+  });
+
+  it('offers the shop’s methods on the web, and Stars alone inside Telegram', async () => {
+    serve({
+      [`GET /digital-orders/${ID}`]: detail({}),
+      [`GET /digital-orders/${ID}/methods`]: {
+        items: [
+          {
+            method: 'TONPAYS',
+            displayName: null,
+            instructions: null,
+            feeBasisPoints: 0,
+            checkout: 'INVOICE',
+          },
+        ],
+      },
+      [`POST /digital-orders/${ID}/pay`]: { paymentId: OTHER },
+    });
+    const view = render(<DigitalOrder orderId={ID} />);
+    fireEvent.click(
+      await screen.findByRole('button', { name: fa('miniapp.digital_method_tonpays') }),
+    );
+    await waitFor(() =>
+      expect(sent).toEqual([
+        { path: `POST /digital-orders/${ID}/pay`, body: { method: 'TONPAYS' } },
+      ]),
+    );
+    view.unmount();
+
+    const inside = detail({
+      payment: {
+        id: OTHER,
+        method: 'TELEGRAM_STARS',
+        state: 'PENDING',
+        receiptFiled: false,
+        transfer: null,
+        gateway: {
+          paymentId: OTHER,
+          orderId: ID,
+          provider: 'TELEGRAM_STARS',
+          invoiceReady: true,
+          payUrl: null,
+          paysInChat: true,
+          inAppInvoice: true,
+          expiresAt: null,
+        },
+      },
+    });
+    serve(
+      {
+        [`GET /digital-orders/${ID}`]: {
+          ...inside,
+          order: {
+            ...inside.order,
+            channel: 'TELEGRAM_MINIAPP',
+            price: { kind: 'STARS', stars: '15' },
+          },
+        },
+      },
+      false,
+    );
+    render(<DigitalOrder orderId={ID} />);
+    expect(
+      await screen.findByRole('button', { name: fa('miniapp.digital_pay_stars') }),
+    ).toBeTruthy();
+    expect(screen.queryByText(fa('miniapp.digital_choose_method'))).toBeNull();
+    expect(screen.getByRole('button', { name: fa('miniapp.service_support') })).toBeTruthy();
+    expect(screen.queryByText(fa('miniapp.digital_other_method'))).toBeNull();
+  });
+
+  it('opens what was delivered only when it is asked for', async () => {
+    serve({
+      [`GET /digital-orders/${ID}`]: detail({
+        order: { ...detail({}).order, state: 'PAID', fulfillment: 'DELIVERED' },
+        handDelivered: true,
+      }),
+      [`POST /digital-orders/${ID}/delivery/reveal`]: { text: 'نام: علی' },
+    });
+    render(<DigitalOrder orderId={ID} />);
+    const show = await screen.findByRole('button', {
+      name: fa('miniapp.digital_show').replace('{label}', fa('miniapp.digital_delivery')),
+    });
+    expect(sent).toEqual([]);
+    expect(screen.queryByText('نام: علی')).toBeNull();
+    fireEvent.click(show);
+    expect(await screen.findByText('نام: علی')).toBeTruthy();
+    // Help from the web goes to the bot; there is no chat here.
+    const opened = vi.spyOn(window, 'open').mockReturnValue(null);
+    fireEvent.click(screen.getByRole('button', { name: fa('miniapp.service_support') }));
+    expect(opened).toHaveBeenCalledWith('https://t.me/sample_bot', '_blank', 'noopener');
+  });
+
+  it('knows the shop’s address, and reads Telegram’s answer from it', () => {
+    expect(isWebShop(`/miniapp/${BOT}/shop`)).toBe(true);
+    expect(isWebShop(`/miniapp/${BOT}/`)).toBe(false);
+    const login = { id: 7, first_name: 'علی', hash: HASH };
+    const encoded = Buffer.from(JSON.stringify(login)).toString('base64url');
+    expect(loginFromHash(`#tgAuthResult=${encoded}`)).toEqual(login);
+    expect(loginFromHash('#tgAuthResult=%%')).toBeNull();
+    expect(loginFromHash('#tgAuthResult=bm90IGpzb24')).toBeNull();
+  });
+});

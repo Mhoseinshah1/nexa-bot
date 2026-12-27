@@ -1,9 +1,12 @@
 import {
-  CHANNEL_PAYMENT_POLICY,
+  SALES_CHANNELS,
+  digitalMethodPermittedOn,
   DIGITAL_ADAPTER_CAPABILITIES,
+  digitalSettingsUnsupported,
   type DigitalPaymentMethod,
   type DigitalRouteBlocker,
   type DigitalRouteSettings,
+  type DigitalGatewayConfig,
   type DigitalRouteStatus,
   type Money,
   type SalesChannel,
@@ -15,33 +18,52 @@ export interface DigitalPaymentFacts {
   readonly accountAgeDays: number;
 }
 
-/** Without order facts this is the operator's policy preview. No payment is started here. */
-export function evaluateDigitalRoute(
+/** One method for the administrator: a single state that says whether it takes digital payments. */
+export function digitalRouteStatus(
   provider: DigitalPaymentMethod,
-  settings: DigitalRouteSettings | null,
-  channel: SalesChannel,
-  facts?: DigitalPaymentFacts,
-  { issuedAttempt = false }: { readonly issuedAttempt?: boolean } = {},
+  stored: { readonly settings: DigitalRouteSettings; readonly config: DigitalGatewayConfig } | null,
+  facts: Pick<DigitalRouteStatus, 'missing' | 'secrets' | 'callbackUrl' | 'lastCheck'>,
 ): DigitalRouteStatus {
-  const { supportsDigitalPurchase: supported, latePaymentPolicy } =
-    DIGITAL_ADAPTER_CAPABILITIES[provider];
-  const enabled = settings?.enabled === true;
-  const allowed: readonly DigitalPaymentMethod[] = CHANNEL_PAYMENT_POLICY.DIGITAL_PURCHASE[channel];
-  const blockers: DigitalRouteBlocker[] = [];
-  if (!supported) blockers.push('NOT_SUPPORTED');
-  // Route availability limits issuance. An issued attempt still requires the route's policy.
-  if (settings === null || (!enabled && !issuedAttempt)) blockers.push('DOMAIN_DISABLED');
-  if (!allowed.includes(provider)) blockers.push('CHANNEL_POLICY');
-  if (settings !== null && facts !== undefined) blockers.push(...orderBlockers(settings, facts));
+  const settings = stored?.settings ?? null;
+  const { latePaymentPolicy } = DIGITAL_ADAPTER_CAPABILITIES[provider];
+  const wanted = settings?.enabled === true;
+  const needsCorrection =
+    wanted && settings !== null && digitalSettingsUnsupported(provider, settings);
   return {
     provider,
-    supported,
-    enabled,
-    eligible: blockers.length === 0,
-    blockers,
+    channels: SALES_CHANNELS.filter((channel) => digitalMethodPermittedOn(provider, channel)),
+    enabled: wanted && !needsCorrection && facts.missing.length === 0,
+    needsCorrection,
+    ...facts,
+    config: stored?.config ?? {},
     latePaymentPolicy,
     settings,
   };
+}
+
+/** Everything that stops this order from being paid this way. Empty: it may. Starts no payment. */
+export function digitalRouteBlockers(
+  provider: DigitalPaymentMethod,
+  settings: DigitalRouteSettings | null,
+  channel: SalesChannel,
+  facts: DigitalPaymentFacts,
+  {
+    issuedAttempt = false,
+    setupComplete = true,
+  }: { readonly issuedAttempt?: boolean; readonly setupComplete?: boolean } = {},
+): DigitalRouteBlocker[] {
+  const blockers: DigitalRouteBlocker[] = [];
+  if (!digitalMethodPermittedOn(provider, channel)) {
+    blockers.push('NOT_SUPPORTED');
+  }
+  // Switching a method off stops new attempts. One already issued still has to meet its rules.
+  if (settings === null || (!settings.enabled && !issuedAttempt)) blockers.push('DOMAIN_DISABLED');
+  if (!setupComplete && !issuedAttempt) blockers.push('SETUP_INCOMPLETE');
+  if (settings !== null) {
+    if (digitalSettingsUnsupported(provider, settings)) blockers.push('SETTINGS_UNSUPPORTED');
+    blockers.push(...orderBlockers(settings, facts));
+  }
+  return blockers;
 }
 
 function orderBlockers(
