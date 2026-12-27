@@ -449,14 +449,19 @@ export class TelegramWebhookController {
          * a capacity DEFERRAL: rethrown below as a retryable non-2xx with nothing written, so
          * Telegram delivers the same update again. Slower, never dropped.
          */
+        // Preserve the system job identity and report the authenticated customer turn's origin.
         await this.container.botTurnGuard.run(botInstance.tenantId, () =>
-          this.container.botRuntime.handle(scope, actor, {
-            idempotencyKey,
-            botInstanceId: botInstance.id,
-            update,
-            telegramUserId,
-            from: telegramFromOf(update),
-          }),
+          this.container.botRuntime.handle(
+            scope,
+            { ...actor, surface: 'TELEGRAM' },
+            {
+              idempotencyKey,
+              botInstanceId: botInstance.id,
+              update,
+              telegramUserId,
+              from: telegramFromOf(update),
+            },
+          ),
         );
       } catch (error) {
         // The deferral itself, unwrapped, so Telegram gets the clean retryable 429.

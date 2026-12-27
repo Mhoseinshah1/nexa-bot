@@ -611,7 +611,7 @@ export function telegramLaneWith(
  * decides under the payment's lock included. `at(...)` pins it; `shift(ms)` moves it from the
  * real time; `restore()` puts the system clock back.
  */
-export function useClock(ctx: TestContext): {
+export function useClock(ctx: Pick<TestContext, 'container'>): {
   at(date: Date): void;
   shift(ms: number): void;
   now(): Date;
