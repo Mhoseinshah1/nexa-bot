@@ -81,7 +81,7 @@ export class DigitalSubscriptionService {
     const { rows, totals } = await this.deps.uow.run(scope, (tx) =>
       this.deps.repository.page(
         scope,
-        { ...query, limit: query.limit + 1 },
+        { ...query, limit: query.limit + 1, searchCustomer: named },
         this.deps.clock.now(),
         tx,
       ),
@@ -113,7 +113,12 @@ export class DigitalSubscriptionService {
       do {
         const result = await this.deps.repository.page(
           scope,
-          { ...query, limit: 101, ...(cursor === undefined ? {} : { cursor }) },
+          {
+            ...query,
+            limit: 101,
+            searchCustomer: named,
+            ...(cursor === undefined ? {} : { cursor }),
+          },
           now,
           tx,
         );

@@ -96,9 +96,10 @@ function toRow(row: Row): DigitalSubscriptionRow {
 }
 
 /** An order's code, or the start of a name, a username or a Telegram id. */
-function searched(search: string): SQL {
+function searched(search: string, searchCustomer: boolean): SQL {
   const term = classifyListSearch(search);
   const code = term === null ? null : publicCodeOfTerm(term);
+  if (!searchCustomer) return sql`o.code = ${code}`;
   const prefix = `${escapeLike(search.replace(/^@/u, '').toLowerCase())}%`;
   return sql`(o.code = ${code} OR lower(c.username) LIKE ${prefix} OR c.telegram_user_id = ${search}
     OR lower(btrim(concat_ws(' ', c.first_name, c.last_name))) LIKE ${prefix})`;
@@ -144,7 +145,7 @@ export class DrizzleDigitalSubscriptionRepository implements DigitalSubscription
 
   async page(
     scope: TenantContext,
-    query: DigitalSubscriptionListQuery,
+    query: DigitalSubscriptionListQuery & { readonly searchCustomer: boolean },
     now: Date,
     { tx }: TransactionScope,
   ) {
@@ -152,7 +153,7 @@ export class DrizzleDigitalSubscriptionRepository implements DigitalSubscription
     const matching = sql.join(
       [
         sql`s.tenant_id = ${requireTenantId(scope)}`,
-        ...(query.search === undefined ? [] : [searched(query.search)]),
+        ...(query.search === undefined ? [] : [searched(query.search, query.searchCustomer)]),
         ...(query.variantId === undefined ? [] : [sql`s.variant_id = ${query.variantId}`]),
         ...(query.customerId === undefined ? [] : [sql`s.customer_id = ${query.customerId}`]),
       ],

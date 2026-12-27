@@ -294,6 +294,12 @@ describe('digital subscriptions and warranty', () => {
       (tenant_id, admin_id, permission_key, effect, reason)
       VALUES (${tenantA.tenantId}, ${reader.id}, 'digital.orders.view', 'GRANT', 't')`);
     expect((await list({}, reader)).items.every((item) => item.customer === null)).toBe(true);
+    expect((await list({ search: '8101' }, reader)).items).toEqual([]);
+    expect((await list({ search: code }, reader)).items).toHaveLength(1);
+    expect(await subscriptions().exportRows(tenantA, reader, { search: '8101' })).toEqual([]);
+    expect(await subscriptions().exportRows(tenantA, reader, { search: code })).toMatchObject([
+      { orderCode: code, customer: null },
+    ]);
     await expect(
       subscriptions().setReminders(tenantA, reader, {
         orderId: one.orderId,
