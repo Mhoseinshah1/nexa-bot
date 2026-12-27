@@ -1102,6 +1102,7 @@ describe('profile metadata, normalised before it is ever stored', () => {
       // V2 custom invoices expose bound transfer instructions. Refund notices track the
       // separate overpayment and only its confirmed payout says the excess was returned.
       'bot.payment.tonpays_v2_card_invoice',
+      'bot.payment.tonpays_v2_invoice_replaced',
       'bot.payment.tonpays_v2_receipt_options',
       'bot.payment.tonpays_v2_receipt_options_button',
       'bot.payment.tonpays_v2_receipt_prompt',

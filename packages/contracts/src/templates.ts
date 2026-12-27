@@ -12223,6 +12223,20 @@ export const TEMPLATES = [
     ],
   },
   {
+    key: 'bot.payment.tonpays_v2_invoice_replaced',
+    description: 'An older TonPays V2 invoice message after a new next-step message was delivered.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'reference',
+        type: 'STRING',
+        description: 'Public payment tracking code.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
     key: 'bot.payment.tonpays_v2_receipt_options_button',
     description: 'Opens the separate supplemental receipt screen during provider review.',
     format: 'PLAIN_TEXT',

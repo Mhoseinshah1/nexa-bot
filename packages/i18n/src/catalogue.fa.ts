@@ -1596,6 +1596,8 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
   'bot.payment.tonpays_v2_verify_button': '🔐 احراز هویت در تون‌پیز',
   'bot.payment.tonpays_v2_verification_blocked':
     '{icon:warning} تلاش‌های احراز هویت این فاکتور تمام شده و دیگر قابل پرداخت نیست. مبلغی از شما کسر نشده است.\nاین فاکتور را لغو کنید و دوباره پرداخت را آغاز کنید، یا روش دیگری را انتخاب کنید.\nکد پیگیری پرداخت: {reference}',
+  'bot.payment.tonpays_v2_invoice_replaced':
+    'وضعیت این فاکتور تغییر کرده است. برای دیدن آخرین وضعیت و ادامه، پیام تازهٔ همین فاکتور را باز کنید.\n\nکد پیگیری پرداخت: {reference}',
   'bot.payment.tonpays_v2_receipt_options_button': 'گزینه‌های رسید',
   'bot.payment.tonpays_v2_receipt_options':
     'اگر برای همین واریز مدرک دیگری دارید، می‌توانید تا پایان بررسی آن را به‌عنوان رسید تکمیلی بفرستید. لطفاً دوباره واریز نکنید.\n\nکد پیگیری پرداخت: {reference}',
