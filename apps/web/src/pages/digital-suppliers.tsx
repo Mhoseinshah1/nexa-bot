@@ -15,7 +15,7 @@ import {
 } from '../api/client';
 import { currencyLabel, formatMoneyText, formatTimestamp } from '../format';
 import { t } from '../i18n/web.fa';
-import { useSubmissionKey } from '../submission-key';
+import { useSubmissionKey, type SubmissionKey } from '../submission-key';
 import { latinDigits } from '../ui/jalali';
 import {
   Banner,
@@ -62,6 +62,8 @@ export function DigitalSuppliersPage({
   readonly mayReconcile: boolean;
   readonly mayViewCatalog: boolean;
 }) {
+  const supplierKey = useSubmissionKey();
+  const mappingKey = useSubmissionKey();
   const [status, setStatus] = useState('');
   const [history, setHistory] = useState<string[]>([]);
   const [supplier, setSupplier] = useState<Supplier | 'new' | null>(null);
@@ -107,6 +109,7 @@ export function DigitalSuppliersPage({
                 <SupplierForm
                   key={supplier === 'new' ? 'new' : supplier.id}
                   value={supplier}
+                  submission={supplierKey}
                   close={() => setSupplier(null)}
                 />
               )}
@@ -134,6 +137,7 @@ export function DigitalSuppliersPage({
                 <MappingForm
                   key={mapping === 'new' ? 'new' : mapping.id}
                   value={mapping}
+                  submission={mappingKey}
                   suppliers={catalog.data.suppliers}
                   mayViewCatalog={mayViewCatalog}
                   close={() => setMapping(null)}
@@ -197,9 +201,8 @@ const STATUS = {
   EXECUTED: 'web.supplier_executed',
   NOT_EXECUTED: 'web.supplier_not_executed',
 } as const;
-function useSave(close: () => void) {
+function useSave(close: () => void, key: SubmissionKey) {
   const client = useQueryClient();
-  const key = useSubmissionKey();
   const mutation = useMutation({
     mutationFn: (command: Command) =>
       saveDigitalSupplier({
@@ -217,9 +220,11 @@ function useSave(close: () => void) {
 }
 function SupplierForm({
   value,
+  submission,
   close,
 }: {
   readonly value: Supplier | 'new';
+  readonly submission: SubmissionKey;
   readonly close: () => void;
 }) {
   const [name, setName] = useState(value === 'new' ? '' : value.name);
@@ -229,7 +234,7 @@ function SupplierForm({
   const save = useSave(() => {
     setDirty(false);
     close();
-  });
+  }, submission);
   const { requestClose, dialog } = useConfirmedClose(dirty, close);
   return (
     <>
@@ -274,11 +279,13 @@ function SupplierForm({
 }
 function MappingForm({
   value,
+  submission,
   suppliers,
   mayViewCatalog,
   close,
 }: {
   readonly value: Mapping | 'new';
+  readonly submission: SubmissionKey;
   readonly suppliers: Supplier[];
   readonly mayViewCatalog: boolean;
   readonly close: () => void;
@@ -303,7 +310,7 @@ function MappingForm({
   const save = useSave(() => {
     setDirty(false);
     close();
-  });
+  }, submission);
   const { requestClose, dialog } = useConfirmedClose(dirty, close);
   const draft = {
     supplierId,
@@ -467,7 +474,7 @@ function PurchaseRow({
       const body = { actualTotalMinor: amount, reference: reference.trim() };
       return reconcileSupplierPurchase(row.intentId, {
         ...body,
-        idempotencyKey: key.current(body),
+        idempotencyKey: key.current({ intentId: row.intentId, ...body }),
       });
     },
     onSuccess: async () => {
