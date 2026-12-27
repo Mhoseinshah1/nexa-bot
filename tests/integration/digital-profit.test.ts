@@ -148,6 +148,12 @@ describe('digital sales in the profit report', () => {
       orders: 3,
       netMinor: '4400',
       averageMinor: '4400',
+      digitalSales: {
+        buyers: 1,
+        totals: [
+          { currency: 'IRT', orders: 2, paidMinor: '1900', refundedMinor: '500', netMinor: '1400' },
+        ],
+      },
       top: [{ customerId: customer, vpnMinor: '3000', digitalMinor: '1400', netMinor: '4400' }],
     });
     expect(summary.netMinor).toBe((await report()).totals.netRevenue);
@@ -184,5 +190,25 @@ describe('digital sales in the profit report', () => {
     await expect(
       ctx.container.customerPurchases.list(tenantA, nobody, customer, {}),
     ).rejects.toThrow();
+
+    await world.rows(sql`INSERT INTO orders (id, tenant_id, customer_id, state, purpose,
+        business_domain, line_title, line_unit_price_amount, subtotal_amount, total_amount,
+        currency, quote, confirmed_at, settled_at)
+      VALUES (${randomUUID()}, ${tenantA.tenantId}, ${customer}, 'PAID', 'DIGITAL_PRODUCT',
+        'DIGITAL', 'Synthetic USD purchase', 75, 75, 75, 'USD', '{}'::jsonb, now(), now())`);
+    const mixed = await ctx.container.reports.customerPurchases(
+      tenantA,
+      world.owner,
+      { range: 'TODAY' },
+      { currency: 'USD' },
+    );
+    expect(mixed.digitalSales).toEqual({
+      buyers: 1,
+      totals: [
+        { currency: 'IRT', orders: 2, paidMinor: '1900', refundedMinor: '500', netMinor: '1400' },
+        { currency: 'USD', orders: 1, paidMinor: '75', refundedMinor: '0', netMinor: '75' },
+      ],
+    });
+    expect(mixed.netMinor).toBe('75');
   });
 });
