@@ -15,12 +15,14 @@ import { useApp } from '../app.js';
 import { t } from '../i18n/t.js';
 import globe from '../assets/vpn-globe.webp';
 import { ShopSwitch } from './shop-switch.js';
+import { DesignImage } from './design-image.js';
 import { money, trafficLimit } from '../format.js';
 import { Button, Card, Loading, PersonalPrice, appendPage, errorText, useLoad } from '../ui.js';
 
 /** Tenant catalogue with an optional server step and categories supplied by the backend. */
 export function Store() {
-  const { api } = useApp();
+  const { api, me } = useApp();
+  const design = me?.appearance?.design.vpn;
   // A servers read that fails reads as «no server step»: it is an optional narrowing, and the
   // whole catalogue is still sellable without it.
   const { loaded, reload } = useLoad(
@@ -33,6 +35,14 @@ export function Store() {
     <main className="page vpn-store">
       <h1 className="title">{t('miniapp.store_title')}</h1>
       <ShopSwitch current="store" />
+      {design != null &&
+        (design.title !== '' || design.text !== '' || me.appearance?.images.vpn != null) && (
+          <Card className="store-brand">
+            <DesignImage slot="vpn" width={500} height={230} />
+            {design.title !== '' && <h2>{design.title}</h2>}
+            {design.text !== '' && <p>{design.text}</p>}
+          </Card>
+        )}
       <Loading loaded={loaded} reload={reload}>
         {(servers) => {
           if (servers.step && server === null) {
@@ -256,7 +266,7 @@ function Category({ categoryId, serverId }: { categoryId: string; serverId: stri
           <div className="vpn-plan-overview">
             {index === 0 && (
               <div className="vpn-plan-art">
-                <img src={globe} alt="" width="118" height="118" />
+                <DesignImage slot="vpn" fallback={globe} width={118} height={118} />
               </div>
             )}
             <div className="vpn-plan-specs">

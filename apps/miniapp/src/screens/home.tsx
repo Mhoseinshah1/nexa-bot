@@ -1,6 +1,8 @@
-import { useEffect } from 'react';
+import { Fragment, useEffect, type ReactNode } from 'react';
 import {
+  DEFAULT_MINIAPP_DESIGN,
   MINIAPP_ROUTES,
+  type MiniAppDesign,
   miniAppPaymentListSchema,
   miniAppServicesResponseSchema,
   type MiniAppServiceSummary,
@@ -13,6 +15,9 @@ import globe from '../assets/vpn-globe.webp';
 import { ServiceCard } from './service-card.js';
 import { useTrialOffers } from './entry-points.js';
 import { NotificationBell } from './notifications.js';
+import { CustomerAvatar } from './customer-avatar.js';
+import { DesignImage } from './design-image.js';
+import { openExternal } from '../telegram.js';
 import '../styles/approved-home-store.css';
 
 const QUICK_LINKS: readonly {
@@ -63,61 +68,23 @@ export function Home() {
       : undefined;
   const trial = useTrialOffers();
   const name = me.customer.firstName;
-  const initial = name?.trim().match(/^\p{L}/u)?.[0];
+  const design = me.appearance?.design ?? DEFAULT_MINIAPP_DESIGN;
   const now = new Date();
   const openStore = () => navigate({ name: 'store' });
 
-  return (
-    <main className="page home-screen">
-      <header className="home-heading">
-        <span className="home-avatar" aria-hidden="true">
-          {initial ?? (
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7">
-              <path d="M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0zM4 21a8 8 0 0 1 16 0" />
-            </svg>
-          )}
-        </span>
-        <div className="home-greeting">
-          <h1 className="title">
-            {name === null
-              ? t('miniapp.home_greeting_plain')
-              : t('miniapp.home_greeting', { name })}
-          </h1>
-          {me.reseller !== null && (
-            <span className="badge">
-              {t('miniapp.home_reseller', { tier: me.reseller.tierName })}
-            </span>
-          )}
-        </div>
-        <button
-          type="button"
-          className="home-wallet"
-          aria-label={t('miniapp.home_topup')}
-          onClick={() => navigate({ name: 'wallet' })}
-        >
-          <span>
-            <small>{t('miniapp.home_balance')}</small>
-            <bdi>{money(me.wallet?.balance)}</bdi>
-          </span>
-          <span className="home-wallet-plus" aria-hidden="true">
-            +
-          </span>
-        </button>
-        <NotificationBell />
-      </header>
-
-      {pending !== undefined && (
-        <button
-          type="button"
-          className="home-pending"
-          onClick={() => navigate({ name: 'pay', paymentId: pending.id })}
-        >
-          <strong>{t('miniapp.home_pending_payment')}</strong>
-          <bdi>{money(pending.amount)}</bdi>
-          <span>{t('miniapp.pay_check')}</span>
-        </button>
-      )}
-
+  const sections: Record<MiniAppDesign['home'][number]['id'], ReactNode> = {
+    pending: pending !== undefined && (
+      <button
+        type="button"
+        className="home-pending"
+        onClick={() => navigate({ name: 'pay', paymentId: pending.id })}
+      >
+        <strong>{t('miniapp.home_pending_payment')}</strong>
+        <bdi>{money(pending.amount)}</bdi>
+        <span>{t('miniapp.pay_check')}</span>
+      </button>
+    ),
+    services: (
       <Loading loaded={loaded} reload={reload}>
         {(page) => (
           <section className="section home-services">
@@ -156,15 +123,17 @@ export function Home() {
           </section>
         )}
       </Loading>
-
+    ),
+    banner: <HomeBanner />,
+    vpn: (
       <section className="section home-store">
-        <h2>{t('miniapp.home_vpn_title')}</h2>
+        <h2>{design.vpn.title || t('miniapp.home_vpn_title')}</h2>
         <Card className="home-store-feature">
           <div className="home-store-preview">
             <div className="home-store-art">
-              <img src={globe} alt="" width="140" height="140" />
+              <DesignImage slot="vpn" fallback={globe} width={140} height={140} />
             </div>
-            <p>{t('miniapp.home_vpn_catalogue')}</p>
+            <p>{design.vpn.text || t('miniapp.home_vpn_catalogue')}</p>
           </div>
           <Button primary onClick={openStore}>
             {t('miniapp.home_buy')}
@@ -175,17 +144,19 @@ export function Home() {
             {t('miniapp.home_shortcut_trial')}
           </Button>
         )}
-        {me.digitalShop && (
-          <div className="home-digital">
-            <Button onClick={() => navigate({ name: 'digital' })}>
-              {t('miniapp.digital_title')}
-            </Button>
-            <Button onClick={() => navigate({ name: 'digital-orders' })}>
-              {t('miniapp.digital_orders')}
-            </Button>
-          </div>
-        )}
       </section>
+    ),
+    digital: me.digitalShop && (
+      <div className="home-digital">
+        <Button onClick={() => navigate({ name: 'digital' })}>
+          {design.digital.title || t('miniapp.digital_title')}
+        </Button>
+        <Button onClick={() => navigate({ name: 'digital-orders' })}>
+          {t('miniapp.digital_orders')}
+        </Button>
+      </div>
+    ),
+    shortcuts: (
       <section className="section">
         <h2>{t('miniapp.home_quick_links')}</h2>
         <div className="home-quick">
@@ -207,6 +178,73 @@ export function Home() {
           ))}
         </div>
       </section>
+    ),
+  };
+
+  return (
+    <main className="page home-screen">
+      <header className="home-heading">
+        <CustomerAvatar name={name} className="home-avatar" />
+        <div className="home-greeting">
+          <h1 className="title">
+            {name === null
+              ? t('miniapp.home_greeting_plain')
+              : t('miniapp.home_greeting', { name })}
+          </h1>
+          {me.reseller !== null && (
+            <span className="badge">
+              {t('miniapp.home_reseller', { tier: me.reseller.tierName })}
+            </span>
+          )}
+        </div>
+        <button
+          type="button"
+          className="home-wallet"
+          aria-label={t('miniapp.home_topup')}
+          onClick={() => navigate({ name: 'wallet' })}
+        >
+          <span>
+            <small>{t('miniapp.home_balance')}</small>
+            <bdi>{money(me.wallet?.balance)}</bdi>
+          </span>
+          <span className="home-wallet-plus" aria-hidden="true">
+            +
+          </span>
+        </button>
+        <NotificationBell />
+      </header>
+
+      {design.home.map(
+        ({ id, enabled }) => enabled && <Fragment key={id}>{sections[id]}</Fragment>,
+      )}
     </main>
+  );
+}
+
+function HomeBanner() {
+  const { me, navigate } = useApp();
+  const appearance = me.appearance;
+  if (appearance == null) return null;
+  const { title, text, action } = appearance.design.banner;
+  if (title === '' && text === '' && appearance.images.banner === null) return null;
+  const internal =
+    action.kind === 'INTERNAL' && (action.destination !== 'digital' || me.digitalShop);
+  return (
+    <Card className="home-banner">
+      <DesignImage slot="banner" width={720} height={280} />
+      {title !== '' && <h2>{title}</h2>}
+      {text !== '' && <p>{text}</p>}
+      {(action.kind === 'LINK' || internal) && (
+        <Button
+          onClick={() =>
+            action.kind === 'LINK'
+              ? openExternal(action.url)
+              : action.kind === 'INTERNAL' && navigate({ name: action.destination })
+          }
+        >
+          {t('miniapp.home_banner_open')}
+        </Button>
+      )}
+    </Card>
   );
 }

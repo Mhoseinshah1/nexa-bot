@@ -1,0 +1,55 @@
+.customer-avatar {
+  overflow: hidden;
+}
+
+.customer-avatar > img {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+}
+
+.home-banner,
+.store-brand {
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.home-banner > img,
+.store-brand > img {
+  display: block;
+  inline-size: 100%;
+  block-size: clamp(110px, 30vw, 260px);
+  object-fit: cover;
+  border-radius: 12px;
+}
+
+.home-banner p,
+.store-brand p,
+.shop-description {
+  margin: 0;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.home-digital {
+  align-content: start;
+}
+
+.screen[data-card-style='compact'] :is(.service, .plan, .ds-product-card) {
+  padding: clamp(8px, 2vw, 12px);
+  border-radius: 14px;
+  backdrop-filter: none;
+  box-shadow: inset 0 1px 0 var(--edge);
+}
+
+.screen[data-dock-style='bar'] .tabbar {
+  inset-block-end: 0;
+  inset-inline: 0;
+  border-radius: 18px 18px 0 0;
+  padding-block-end: max(4px, env(safe-area-inset-bottom, 0px));
+}
+
+.screen[data-dock-style='bar'] .tab {
+  border-radius: 12px;
+}

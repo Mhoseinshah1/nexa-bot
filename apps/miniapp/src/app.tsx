@@ -1,12 +1,21 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useState,
+} from 'react';
+import {
+  DEFAULT_MINIAPP_DESIGN,
   MINIAPP_ROUTES,
   miniAppMeResponseSchema,
   type MiniAppCardInstruction,
   type MiniAppMeResponse,
 } from '@nexa/contracts';
 import { ApiError, MiniAppApi, botIdFromLocation, isWebShop, loginFromHash } from './api.js';
-import { applyTheme, initializeAppearance, webApp } from './telegram.js';
+import { applyStoreAppearance, applyTheme, initializeAppearance, webApp } from './telegram.js';
 import { t } from './i18n/t.js';
 import { Gate } from './screens/gate.js';
 import { Home } from './screens/home.js';
@@ -239,6 +248,10 @@ export function App() {
     [boot, refreshMe, navigate, replace, back],
   );
 
+  const design = context?.me.appearance?.design ?? DEFAULT_MINIAPP_DESIGN;
+  const { mode, accent, cards, dock } = design;
+  useLayoutEffect(() => applyStoreAppearance({ mode, accent }), [mode, accent]);
+
   if (boot.state === 'loading') return <Message text={t('miniapp.loading')} />;
   if (boot.state === 'outside') return <Message text={t('miniapp.open_from_telegram')} />;
   if (boot.state === 'login') return <WebLogin botId={boot.botId} failed={boot.failed} />;
@@ -262,7 +275,13 @@ export function App() {
       {context.me.gate !== null ? (
         <Gate gate={context.me.gate} />
       ) : (
-        <div className="screen" data-route={route.name} data-dock={tab !== null}>
+        <div
+          className="screen"
+          data-route={route.name}
+          data-dock={tab !== null}
+          data-card-style={cards}
+          data-dock-style={dock}
+        >
           {OUTSIDE && stack.length > 1 && (
             <div className="web-back">
               <Button small onClick={back}>
