@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { DEFAULT_MINIAPP_DESIGN, miniAppAppearanceSchema } from '@nexa/contracts';
 import { MiniAppAppearancePage } from '../../apps/web/src/pages/miniapp-appearance';
@@ -112,7 +112,14 @@ describe('Mini App appearance', () => {
         url: `/miniapp-appearance/${BOT}`,
         method: 'POST',
         status: 409,
-        body: { error: { code: 'control.version_conflict', message: 'Conflict' } },
+        body: {
+          error: {
+            kind: 'CONFLICT',
+            code: 'control.version_conflict',
+            message: 'The Mini App design changed since it was opened.',
+            correlationId: 'miniapp-appearance-conflict',
+          },
+        },
       },
     ]);
     renderPage(<MiniAppAppearancePage denied={false} mayEdit />);
@@ -122,6 +129,7 @@ describe('Mini App appearance', () => {
 
     expect(await screen.findByText(/نسخهٔ تازه را بارگیری کنید/u)).toBeInTheDocument();
     expect(screen.getByLabelText('عنوان بنر')).toHaveValue('پیشنهاد من');
-    expect(screen.getByRole('button', { name: 'بارگیری نسخهٔ تازه' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'بارگیری نسخهٔ تازه' }));
+    await waitFor(() => expect(screen.getByLabelText('عنوان بنر')).toHaveValue(''));
   });
 });

@@ -9,7 +9,6 @@ import {
   MINIAPP_APPEARANCE_MODES,
   MINIAPP_CARD_STYLES,
   MINIAPP_DOCK_STYLES,
-  MINIAPP_HOME_SECTIONS,
   MINIAPP_IMAGE_SLOTS,
   miniAppDesignSchema,
   type MiniAppAppearance,
@@ -25,7 +24,6 @@ import {
 } from '../api/client';
 import { t, type WebKey } from '../i18n/web.fa';
 import { useSubmissionKey } from '../submission-key';
-import { queryState } from '../view-state';
 import { messageFor } from './settings';
 import {
   Badge,
@@ -44,7 +42,7 @@ import '../styles/pages/miniapp-appearance.css';
 type ImageDraft = Partial<Record<MiniAppImageSlot, File | null>>;
 type PreviewSize = 'mobile' | 'desktop';
 
-const SECTION_LABEL: Readonly<Record<(typeof MINIAPP_HOME_SECTIONS)[number], WebKey>> = {
+const SECTION_LABEL: Readonly<Record<MiniAppDesign['home'][number]['id'], WebKey>> = {
   pending: 'web.miniapp_appearance_section_pending',
   services: 'web.miniapp_appearance_section_services',
   banner: 'web.miniapp_appearance_section_banner',
