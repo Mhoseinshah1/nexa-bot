@@ -112,8 +112,25 @@ export class ManualFulfillmentService {
     const found = await this.deps.repository.detail(scope, stepId, tx);
     if (found === null) throw unavailable();
     const status = statusOf(found.row.facts, actor.id);
-    // Confidential inputs are for the person doing the work, while they do it, and are audited.
-    const readable = status.mine && status.state === 'EXECUTING' && found.inputs !== null;
+    // Recheck the live claim and the paid order under the same locks as command execution.
+    const current =
+      status.mine && status.state === 'EXECUTING' && found.inputs !== null
+        ? await this.deps.repository.lock(scope, stepId, tx)
+        : null;
+    const execution = current === null ? null : executionFacts(current);
+    const readable =
+      execution !== null &&
+      execution.activeIntent !== null &&
+      manualExecutionBlock(
+        execution,
+        {
+          action: 'READ_INPUTS',
+          operatorId: actor.id,
+          leaseVersion: status.leaseVersion,
+          intentId: execution.activeIntent.id,
+        },
+        this.deps.clock.now(),
+      ) === null;
     if (readable) {
       await this.deps.audit.record(
         scope,
@@ -270,10 +287,8 @@ export class ManualFulfillmentService {
         kind: step.state === 'CLAIMED' && step.intent === null ? 'LAPSE_NO_INTENT' : 'LAPSE',
       };
     }
-    const activeIntent =
-      claim !== null && step.intent?.state === 'COMMITTED'
-        ? { id: step.intent.id, operatorId: claim.operatorId, leaseVersion: step.leaseVersion }
-        : null;
+    const execution = executionFacts(step);
+    const { activeIntent } = execution;
     switch (command.action) {
       case 'CLAIM':
         if (step.state !== 'QUEUED' || claim !== null || at >= step.deadline) throw unavailable();
@@ -296,14 +311,7 @@ export class ManualFulfillmentService {
       case 'COMPLETE':
       case 'REPORT_UNCERTAIN': {
         const denied = manualExecutionBlock(
-          {
-            state: step.state,
-            deadline: step.deadline,
-            verifiedPayment: true,
-            fulfillmentEligible: true,
-            lease: claim === null ? null : { ...claim, version: step.leaseVersion },
-            activeIntent,
-          },
+          execution,
           command.action === 'START'
             ? { action: 'START', operatorId: adminId, leaseVersion: command.leaseVersion }
             : {
@@ -431,6 +439,21 @@ function orderFactsOf(row: ManualListRow) {
     variantTitle,
     quantity,
     paidAt: paidAt.toISOString(),
+  };
+}
+
+function executionFacts(step: ManualStepFacts) {
+  const claim = step.claim?.state === 'ACTIVE' ? step.claim : null;
+  return {
+    state: step.state,
+    deadline: step.deadline,
+    verifiedPayment: true,
+    fulfillmentEligible: true,
+    lease: claim === null ? null : { ...claim, version: step.leaseVersion },
+    activeIntent:
+      claim !== null && step.intent?.state === 'COMMITTED'
+        ? { id: step.intent.id, operatorId: claim.operatorId, leaseVersion: step.leaseVersion }
+        : null,
   };
 }
 

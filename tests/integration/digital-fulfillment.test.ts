@@ -87,6 +87,7 @@ describe('paid digital fulfillment', () => {
     fulfillmentPlan = plan,
     starsAmount: bigint | null = null,
     policy = '{}',
+    hasPrivateInputs = false,
   ) {
     const tenantId = randomUUID();
     const customerId = randomUUID();
@@ -125,9 +126,11 @@ describe('paid digital fulfillment', () => {
           ${now.toISOString()}, 'DIGITAL')`);
       await tx.execute(sql`INSERT INTO dp_order_lines (tenant_id, id, order_id, variant_id,
         variant_revision, product_title, variant_title, quantity, unit_price_amount, currency,
-        policy, fulfillment_plan, terms_text_hash, bot_instance_id, sales_channel, created_at, stars_amount)
+        policy, fulfillment_plan, terms_text_hash, bot_instance_id, sales_channel, created_at, stars_amount,
+        inputs_ciphertext, inputs_key_id)
         VALUES (${tenantId}, ${line}, ${orderId}, ${variant}, 1, 'Synthetic', 'Synthetic', ${quantity},
-          100, 'IRT', ${policy}::jsonb, ${fulfillmentPlan}::jsonb, repeat('a',64), ${bot}, 'TELEGRAM_BOT', ${now.toISOString()}, ${starsAmount})`);
+          100, 'IRT', ${policy}::jsonb, ${fulfillmentPlan}::jsonb, repeat('a',64), ${bot}, 'TELEGRAM_BOT', ${now.toISOString()}, ${starsAmount},
+          ${hasPrivateInputs ? 'fixture' : null}, ${hasPrivateInputs ? 'fixture' : null})`);
       for (let index = 0; index < stock; index += 1) {
         const item = index === 0 ? firstItem : randomUUID();
         await tx.execute(sql`INSERT INTO dp_inventory_items (tenant_id, id, variant_id, state,
@@ -145,7 +148,11 @@ describe('paid digital fulfillment', () => {
 
   type Fixture = Awaited<ReturnType<typeof seed>>;
 
-  async function manualCase(strategy: 'MANUAL' | 'INVENTORY_THEN_MANUAL', startedAt = new Date()) {
+  async function manualCase(
+    strategy: 'MANUAL' | 'INVENTORY_THEN_MANUAL',
+    startedAt = new Date(),
+    hasPrivateInputs = false,
+  ) {
     const steps = strategy === 'MANUAL' ? [] : [{ kind: 'ALLOCATE_INVENTORY' }];
     const fixture = await seed(
       1,
@@ -155,6 +162,9 @@ describe('paid digital fulfillment', () => {
         revealAfter: 'COMPLETION',
         steps: [...steps, { kind: 'MANUAL_ACTION', instructionsFa: 'مرحلهٔ آزمایشی' }],
       }),
+      null,
+      '{}',
+      hasPrivateInputs,
     );
     const ids = new Uuidv7IdGenerator();
     const stepId = ids.uuid();
@@ -292,6 +302,32 @@ describe('paid digital fulfillment', () => {
       AND id=${fixture.orderId}`)
       ).rows,
     ).toEqual([{ state: 'PAID' }]);
+  });
+
+  it('withholds private inputs at lease expiry without another operator command', async () => {
+    const { lane, scope, holder, reviewer, stepId, advance } = await manualCase(
+      'MANUAL',
+      new Date(),
+      true,
+    );
+    await lane.command(scope, holder, stepId, { action: 'CLAIM', idempotencyKey: 'fixture-claim' });
+    await lane.command(scope, holder, stepId, {
+      action: 'START',
+      leaseVersion: 1,
+      idempotencyKey: 'fixture-start',
+    });
+    expect(await lane.detail(scope, holder, stepId)).toMatchObject({
+      state: 'EXECUTING',
+      hasPrivateInputs: true,
+      privateInputs: {},
+    });
+    expect(await lane.detail(scope, reviewer, stepId)).toMatchObject({ privateInputs: null });
+    advance(30 * 60_000);
+    expect(await lane.detail(scope, holder, stepId)).toMatchObject({
+      state: 'EXECUTING',
+      hasPrivateInputs: true,
+      privateInputs: null,
+    });
   });
 
   it('PR 10 releases an expired claim only with a locked absence of durable intent', async () => {

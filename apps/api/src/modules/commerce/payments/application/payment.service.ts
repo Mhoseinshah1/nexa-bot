@@ -3896,6 +3896,7 @@ export class PaymentService {
       readonly orderId: string;
       readonly provider: PaymentGatewayProvider;
     },
+    beforeNewAttempt?: (now: Date, expiresAt: Date, tx: TransactionScope) => Promise<void>,
   ): Promise<GatewayAttempt> {
     const orderId = this.orderId(intent.orderId);
     const denial = { action: GATEWAY_REQUEST_ACTION, entityType: 'Order', entityId: orderId };
@@ -3967,6 +3968,7 @@ export class PaymentService {
           now,
           idempotencyKey: intent.idempotencyKey,
           requestHash,
+          beforeNewAttempt,
         });
       },
     );
@@ -6086,6 +6088,8 @@ export class PaymentService {
       readonly now: Date;
       readonly idempotencyKey: string;
       readonly requestHash: string;
+      readonly beforeNewAttempt?:
+        ((now: Date, expiresAt: Date, tx: TransactionScope) => Promise<void>) | undefined;
     },
   ): Promise<GatewayAttempt> {
     const adapter = this.deps.gatewayAdapters(input.provider);
@@ -6186,6 +6190,8 @@ export class PaymentService {
       if (conversion.policy === 'CENTRAL_FX' && conversion.quote.state === 'STALE_ALLOWED') {
         await this.deps.fx.recordStaleUse(scope, conversion.quote, tx);
       }
+      const expiresAt = new Date(input.now.getTime() + adapter.attemptLifetimeMs);
+      await input.beforeNewAttempt?.(input.now, expiresAt, tx);
       payment = await this.deps.repository.create(
         scope,
         {
@@ -6198,7 +6204,7 @@ export class PaymentService {
           amount: input.amount,
           reference: input.reference,
           // The attempt's own hard lifetime (brief §3), from its creation, no grace.
-          expiresAt: new Date(input.now.getTime() + adapter.attemptLifetimeMs),
+          expiresAt,
           gatewayProvider: input.provider,
           topupCashbackPercent: input.topupCashbackPercent,
           // The fee snapshot (WP18), frozen by 0124 in every state afterwards.

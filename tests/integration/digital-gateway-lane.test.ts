@@ -868,6 +868,35 @@ describe('the digital shop’s own payment accounts', () => {
     expect(await stateOf(orderId)).toMatchObject({ paid: 0 });
   });
 
+  it('keeps digital stock reserved through an open gateway payment', async () => {
+    await configure('TONPAYS', { secrets: { API_KEY: 'tp_digital_fixture_key_0001' } });
+    const { orderId, lineId } = await order(await product('INVENTORY'));
+    await rows(
+      sql`UPDATE orders SET expires_at = now() + interval '1 minute' WHERE id = ${orderId}`,
+    );
+    await rows(sql`UPDATE dp_inventory_items SET reserved_until = now() + interval '1 minute'
+      WHERE reserved_order_line_id = ${lineId}`);
+    const { paymentId } = await pay(orderId, 'TONPAYS');
+    expect(
+      await rows(sql`SELECT i.reserved_until >= p.expires_at AND p.expires_at > o.expires_at AS held
+        FROM dp_inventory_items i, payments p, orders o
+        WHERE i.reserved_order_line_id = ${lineId} AND p.id = ${paymentId} AND o.id = ${orderId}`),
+    ).toEqual([{ held: true }]);
+
+    // A payment already opened before this fix can still have a shorter reservation.
+    await rows(
+      sql`UPDATE orders SET expires_at = now() - interval '1 minute' WHERE id = ${orderId}`,
+    );
+    await rows(sql`UPDATE dp_inventory_items SET reserved_until = now() + interval '1 minute'
+      WHERE reserved_order_line_id = ${lineId}`);
+    await ctx.container.digitalWebCheckout.sweep(tenantA, 50);
+    expect(await stateOf(orderId)).toMatchObject({ state: 'AWAITING_PAYMENT' });
+    expect(
+      await rows(sql`SELECT reserved_until > now() + interval '1 minute' AS renewed
+        FROM dp_inventory_items WHERE reserved_order_line_id = ${lineId}`),
+    ).toEqual([{ renewed: true }]);
+  });
+
   it('ends an unpaid order with its stock, and keeps both while a transfer is claimed', async () => {
     await configure('MANUAL_TRANSFER', TRANSFER);
     const variant = await product('INVENTORY', 2);

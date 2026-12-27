@@ -20,6 +20,10 @@ import {
 } from '../../../platform/access/application/authorized-mutation.js';
 import type { OutboxWriter } from '../../../platform/eventing/infrastructure/outbox-writer.js';
 import type { ScopeActivityReader } from '../../../platform/system/application/record-ping.service.js';
+import {
+  digitalCheckoutPlan,
+  planUsesStock,
+} from '../../digital-fulfillment/domain/checkout-plan.js';
 import type { DigitalOrderStock } from '../../digital-order-stock/ports.js';
 import type { CustomerNotifier } from '../../messaging/application/customer-notifier.js';
 import type { DigitalGatewayAccounts } from './digital-gateway-accounts.js';
@@ -215,6 +219,14 @@ export class DigitalWebCheckoutService {
             provider: input.method,
             idempotencyKey,
           },
+          async (now, until, tx) => {
+            if (!(await this.renewStock(scope, order, now, until, tx))) {
+              throw errors.conflict(
+                COMMERCE_ERROR_CODES.COMMERCE_REQUEST_INVALID,
+                'There is no stock available through the payment deadline.',
+              );
+            }
+          },
         );
         return { paymentId: payment.id };
       }
@@ -294,22 +306,13 @@ export class DigitalWebCheckoutService {
           const order = await this.deps.orders.lock(scope, id, tx);
           if (order?.state !== 'AWAITING_PAYMENT' || order.expiresAt === null) return false;
           const flight = await this.deps.orders.moneyInFlight(scope, id, tx);
-          if (flight === 'CLAIMED') {
-            // Somebody may have paid: the goods stay theirs until that is decided.
+          if (flight !== 'NONE') {
+            // Money may still arrive or already be under review.
             const until = new Date(now.getTime() + REVIEW_HOLD_MS);
-            await this.deps.stock.renew(
-              scope,
-              {
-                ...stockOf(order),
-                now,
-                until,
-                sellableThrough: new Date(until.getTime() + SELLABLE_MARGIN_MS),
-              },
-              tx,
-            );
+            await this.renewStock(scope, order, now, until, tx);
             return false;
           }
-          if (order.expiresAt > now || flight === 'OPEN') return false;
+          if (order.expiresAt > now) return false;
           await this.end(scope, actor, order, 'EXPIRED', now, tx);
           return true;
         },
@@ -317,6 +320,27 @@ export class DigitalWebCheckoutService {
       if (ended) expired += 1;
     }
     return { expired, review: 0 };
+  }
+
+  private renewStock(
+    scope: TenantContext,
+    order: DigitalWebOrder,
+    now: Date,
+    until: Date,
+    tx: TransactionScope,
+  ): Promise<boolean> {
+    const plan = digitalCheckoutPlan(order.plan);
+    if (plan !== null && !planUsesStock(plan)) return Promise.resolve(true);
+    return this.deps.stock.renew(
+      scope,
+      {
+        ...stockOf(order),
+        now,
+        until,
+        sellableThrough: new Date(until.getTime() + SELLABLE_MARGIN_MS),
+      },
+      tx,
+    );
   }
 
   private async end(
