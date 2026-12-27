@@ -96,15 +96,17 @@ export class DigitalSubscriptionService {
 
   /** Export the complete filtered result, subject to the same visibility rules as the list. */
   async exportRows(scope: TenantContext, actor: ActorContext, input: unknown) {
-    await this.deps.guard.check(scope, actor, VIEW);
-    const named = await this.deps.guard.has(scope, actor, CUSTOMERS);
-    const query = digitalSubscriptionListQuerySchema
-      .omit({ cursor: true, limit: true })
-      .parse(input);
-    if (!named && query.customerId !== undefined)
-      await this.deps.guard.check(scope, actor, CUSTOMERS);
-    const limit = 10_000;
-    return this.deps.uow.run(scope, async (tx) => {
+    const action = 'digital_subscription.export';
+    const denial = { action, entityType: 'Order', entityId: null, relatedPermissions: [CUSTOMERS] };
+    return runAuthorizedMutation(this.deps, scope, actor, VIEW, denial, async (tx) => {
+      const query = digitalSubscriptionListQuerySchema
+        .omit({ cursor: true, limit: true })
+        .parse(input);
+      const named = await this.deps.guard.has(scope, actor, CUSTOMERS, tx);
+      if (!named && query.customerId !== undefined) {
+        await this.deps.guard.check(scope, actor, CUSTOMERS, tx);
+      }
+      const limit = 10_000;
       const now = this.deps.clock.now();
       const items: DigitalSubscription[] = [];
       let cursor: string | undefined;
@@ -130,7 +132,7 @@ export class DigitalSubscriptionService {
         scope,
         actor,
         {
-          action: 'digital_subscription.export',
+          action,
           entityType: 'Order',
           entityId: null,
           before: null,

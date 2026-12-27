@@ -18,11 +18,7 @@ import {
   digitalAdminOrderIdSchema,
 } from '@nexa/contracts';
 import { CONTAINER, type Container } from '../../container.js';
-import {
-  csvCell,
-  csvLine,
-  UTF8_BOM,
-} from '../../modules/platform/data-export/infrastructure/csv.js';
+import { formatDigitalSubscriptionCsv } from '../../modules/commerce/digital-subscriptions/infrastructure/digital-subscription-csv.js';
 import { authenticateAdmin } from './authenticated-request.js';
 import { singleValued } from './query.js';
 
@@ -49,42 +45,12 @@ export class DigitalSubscriptionsController {
       actor,
       singleValued(query),
     );
-    const rows = [
-      [
-        'سفارش',
-        'مشتری',
-        'محصول',
-        'نوع',
-        'تعداد',
-        'مدت (روز)',
-        'تحویل',
-        'شروع',
-        'پایان',
-        'وضعیت',
-        'یادآوری',
-      ],
-      ...items.map((one) => [
-        one.orderCode ?? '',
-        one.customer?.name ?? '',
-        one.productTitle,
-        one.variantTitle,
-        String(one.quantity),
-        String(one.durationDays),
-        one.deliveredAt,
-        one.startsAt ?? '',
-        one.endsAt ?? '',
-        one.state,
-        one.reminders ? '1' : '0',
-      ]),
-    ];
     await reply
       .header('content-type', 'text/csv; charset=utf-8')
       .header('content-disposition', 'attachment; filename="digital-subscriptions.csv"')
       .header('cache-control', 'no-store')
       .header('x-content-type-options', 'nosniff')
-      .send(
-        UTF8_BOM + rows.map((row) => csvLine(row.map((cell) => csvCell('text', cell)))).join(''),
-      );
+      .send(formatDigitalSubscriptionCsv(items));
   }
 
   @Get(DIGITAL_SUBSCRIPTION_ROUTES.detail)
