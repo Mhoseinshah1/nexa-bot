@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { digitalSupplierStartSchema } from './digital-suppliers.js';
 import {
   DIGITAL_MANUAL_DELIVERY_HOURS_MAX,
   DIGITAL_MANUAL_FULFILLMENT_STATES,
@@ -38,7 +39,12 @@ export const digitalManualCommandSchema = z.discriminatedUnion('action', [
     reason: note,
     idempotencyKey: key,
   }),
-  z.strictObject({ action: z.literal('START'), leaseVersion, idempotencyKey: key }),
+  z.strictObject({
+    action: z.literal('START'),
+    leaseVersion,
+    supplier: digitalSupplierStartSchema.optional(),
+    idempotencyKey: key,
+  }),
   z.strictObject({
     action: z.literal('COMPLETE'),
     leaseVersion,
