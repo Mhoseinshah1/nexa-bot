@@ -3,6 +3,7 @@ import {
   type AudienceActiveServiceFilter,
   type AudienceCustomerStatus,
   type AudiencePurchaseFilter,
+  type CustomerPurchaseFilter,
   type AudienceReferralFilter,
   type AudienceTrialFilter,
   type ServiceState,
@@ -29,6 +30,7 @@ export interface AudienceDraft {
   customerStatus: AudienceCustomerStatus;
   segment: { ordinary: boolean; resellerTierIds: string[] } | null;
   purchase: AudiencePurchaseFilter;
+  purchaseFilter: CustomerPurchaseFilter | null;
   registeredFrom: string | null;
   registeredBefore: string | null;
   accountAgeMinDays: number | null;
@@ -60,6 +62,7 @@ export const EMPTY_AUDIENCE: AudienceDraft = {
   customerStatus: 'ACTIVE',
   segment: null,
   purchase: 'ANY',
+  purchaseFilter: null,
   registeredFrom: null,
   registeredBefore: null,
   accountAgeMinDays: null,
@@ -85,12 +88,13 @@ export const EMPTY_AUDIENCE: AudienceDraft = {
  * the hash is the one the server computes either way.
  */
 export function wireAudience(draft: AudienceDraft): Record<string, unknown> {
-  const { tags, activeService, botInstanceIds, ...rest } = draft;
+  const { tags, activeService, botInstanceIds, purchaseFilter, ...rest } = draft;
   return {
     ...rest,
     ...(tags === null ? {} : { tags }),
     ...(activeService === 'ANY' ? {} : { activeService }),
     ...(botInstanceIds === null ? {} : { botInstanceIds }),
+    ...(purchaseFilter === null ? {} : { purchaseFilter }),
   };
 }
 
@@ -236,6 +240,26 @@ export function describeAudience(
   }
   if (d.purchase !== 'ANY')
     lines.push(`${t('web.aud_purchase')}: ${t(PURCHASE_LABELS[d.purchase])}`);
+  if (d.purchaseFilter !== null) {
+    const f = d.purchaseFilter;
+    const parts = [
+      f.from === null ? null : `${t('web.users_purchase_from')}: ${instantToDay(f.from)}`,
+      f.before === null ? null : `${t('web.users_purchase_before')}: ${instantToDay(f.before)}`,
+      f.minCount === null
+        ? null
+        : `${t('web.users_purchase_count_min')}: ${formatNumber(f.minCount)}`,
+      f.maxCount === null
+        ? null
+        : `${t('web.users_purchase_count_max')}: ${formatNumber(f.maxCount)}`,
+      f.minMinor === null
+        ? null
+        : `${t('web.users_purchase_amount_min')}: ${f.minMinor} ${f.currency}`,
+      f.maxMinor === null
+        ? null
+        : `${t('web.users_purchase_amount_max')}: ${f.maxMinor} ${f.currency}`,
+    ].filter((part) => part !== null);
+    lines.push(`${t('web.users_purchase_filter')}: ${parts.join(' · ')}`);
+  }
   if (d.trial !== 'ANY') lines.push(`${t('web.aud_trial')}: ${t(TRIAL_LABELS[d.trial])}`);
   if (d.referral !== 'ANY')
     lines.push(`${t('web.aud_referral')}: ${t(REFERRAL_LABELS[d.referral])}`);

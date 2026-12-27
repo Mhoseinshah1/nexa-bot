@@ -37,6 +37,24 @@ describe('canonicalAudienceDefinition', () => {
     });
   });
 
+  it('appends an explicit purchase filter while leaving old canonical JSON unchanged', () => {
+    const filter = {
+      from: null,
+      before: null,
+      minCount: 1,
+      maxCount: null,
+      currency: 'IRT',
+      minMinor: '10',
+      maxMinor: null,
+    };
+    expect(canonicalAudienceJson({ version: 1, purchaseFilter: null })).toBe(
+      canonicalAudienceJson({ version: 1 }),
+    );
+    expect(
+      JSON.parse(canonicalAudienceJson({ version: 1, purchaseFilter: filter })).purchaseFilter,
+    ).toEqual(filter);
+  });
+
   it('sorts and de-duplicates lists, lower-cases ids and normalises instants', () => {
     const one = canonicalAudienceJson({
       version: 1,

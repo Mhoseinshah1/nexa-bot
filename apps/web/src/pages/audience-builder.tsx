@@ -27,10 +27,19 @@ export function AudienceBuilder({
   value,
   onChange,
   disabled = false,
+  mayUsePurchaseFilters = false,
 }: {
   value: AudienceDraft;
   onChange: (next: AudienceDraft) => void;
   disabled?: boolean;
+  mayUsePurchaseFilters?: boolean;
 }) {
-  return <AudienceConditions value={value} onChange={onChange} disabled={disabled} />;
+  return (
+    <AudienceConditions
+      value={value}
+      onChange={onChange}
+      disabled={disabled}
+      mayUsePurchaseFilters={mayUsePurchaseFilters}
+    />
+  );
 }

@@ -52,14 +52,17 @@ const preview = (customers: number, reachable: number) => ({
 function Harness({
   initial = EMPTY_AUDIENCE,
   onDraft = () => undefined,
+  mayUsePurchaseFilters = false,
 }: {
   initial?: AudienceDraft;
   onDraft?: (draft: AudienceDraft) => void;
+  mayUsePurchaseFilters?: boolean;
 }) {
   const [draft, setDraft] = useState<AudienceDraft>(initial);
   return (
     <AudienceBuilder
       value={draft}
+      mayUsePurchaseFilters={mayUsePurchaseFilters}
       onChange={(next) => {
         setDraft(next);
         onDraft(next);
@@ -75,6 +78,20 @@ async function loaded(): Promise<void> {
 }
 
 describe('the same definition, byte for byte', () => {
+  it('offers the purchase aggregate only when enabled and serializes explicit criteria', async () => {
+    stubApi([OPTIONS, preview(10, 8)]);
+    let last: AudienceDraft = EMPTY_AUDIENCE;
+    renderPage(<Harness mayUsePurchaseFilters onDraft={(draft) => (last = draft)} />);
+    await screen.findByText(t('web.aud_status'));
+    const editor = addAudienceCondition(t('web.users_purchase_filter'));
+    fireEvent.change(within(editor).getByLabelText(t('web.users_purchase_count_min')), {
+      target: { value: '2' },
+    });
+    fireEvent.click(within(editor).getByRole('button', { name: t('web.users_purchase_apply') }));
+    expect(wireAudience(last).purchaseFilter).toMatchObject({ minCount: 2 });
+    expect(wireAudience(EMPTY_AUDIENCE)).not.toHaveProperty('purchaseFilter');
+  });
+
   it('builds through conditions the body the old form sent for the same audience', async () => {
     const api = stubApi([OPTIONS, preview(10, 8)]);
     let last: AudienceDraft = EMPTY_AUDIENCE;

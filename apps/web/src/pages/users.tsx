@@ -4,7 +4,6 @@ import { keepPageWhileTurning, useKeptTotal } from '../ui/paging';
 import {
   customerListOrder,
   customerPurchaseFilterSchema,
-  CURRENCY_CODES,
   type CustomerPurchaseFilter,
   customerSortSchema,
   uuidV7Schema,
@@ -19,6 +18,7 @@ import { t } from '../i18n/web.fa';
 import { setQueries, setQuery, useLinkHandler, type Route } from '../router';
 import { ListFreshness, ListSearchBox, appliedListSearch } from '../ui/list-search';
 import { ListFilterBar, type ListFilter } from '../ui/filter-bar';
+import { PurchaseFilterForm } from '../ui/purchase-filter-form';
 import { ListExportBar, useRowSelection, type ExportColumn } from '../ui/row-export';
 import { SavedViewsMenu } from '../ui/saved-views-menu';
 import { routeViewRegistration, type ViewPreset } from '../ui/saved-views';
@@ -36,7 +36,6 @@ import {
   Empty,
   LIST_PAGE_SIZE,
   Ltr,
-  Input,
   PageHead,
   Select,
   StateSwitch,
@@ -646,80 +645,4 @@ function parsePurchaseFilter(raw: string | null): CustomerPurchaseFilter | undef
   } catch {
     return undefined;
   }
-}
-
-function PurchaseFilterForm({
-  initial,
-  onApply,
-}: {
-  initial: CustomerPurchaseFilter | undefined;
-  onApply: (value: CustomerPurchaseFilter) => void;
-}) {
-  const [from, setFrom] = useState(initial?.from?.slice(0, 10) ?? '');
-  const [before, setBefore] = useState(initial?.before?.slice(0, 10) ?? '');
-  const [minCount, setMinCount] = useState(initial?.minCount?.toString() ?? '');
-  const [maxCount, setMaxCount] = useState(initial?.maxCount?.toString() ?? '');
-  const [currency, setCurrency] = useState<string>(initial?.currency ?? '');
-  const [minMinor, setMinMinor] = useState(initial?.minMinor ?? '');
-  const [maxMinor, setMaxMinor] = useState(initial?.maxMinor ?? '');
-  const [invalid, setInvalid] = useState(false);
-  const apply = () => {
-    const count = (value: string) =>
-      value === '' ? null : /^\d+$/u.test(value) ? Number(value) : NaN;
-    const date = (value: string) => (value === '' ? null : `${value}T00:00:00.000Z`);
-    const result = customerPurchaseFilterSchema.safeParse({
-      from: date(from),
-      before: date(before),
-      minCount: count(minCount),
-      maxCount: count(maxCount),
-      currency: currency || null,
-      minMinor: minMinor || null,
-      maxMinor: maxMinor || null,
-    });
-    setInvalid(!result.success);
-    if (result.success) onApply(result.data);
-  };
-  return (
-    <div>
-      <label>
-        {t('web.users_purchase_from')}
-        <Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
-      </label>
-      <label>
-        {t('web.users_purchase_before')}
-        <Input type="date" value={before} onChange={(e) => setBefore(e.target.value)} />
-      </label>
-      <label>
-        {t('web.users_purchase_count_min')}
-        <Input inputMode="numeric" value={minCount} onChange={(e) => setMinCount(e.target.value)} />
-      </label>
-      <label>
-        {t('web.users_purchase_count_max')}
-        <Input inputMode="numeric" value={maxCount} onChange={(e) => setMaxCount(e.target.value)} />
-      </label>
-      <label>
-        {t('web.users_purchase_currency')}
-        <Select value={currency} onChange={(e) => setCurrency(e.target.value)}>
-          <option value="">—</option>
-          {CURRENCY_CODES.map((c) => (
-            <option key={c} value={c}>
-              {c}
-            </option>
-          ))}
-        </Select>
-      </label>
-      <label>
-        {t('web.users_purchase_amount_min')}
-        <Input inputMode="numeric" value={minMinor} onChange={(e) => setMinMinor(e.target.value)} />
-      </label>
-      <label>
-        {t('web.users_purchase_amount_max')}
-        <Input inputMode="numeric" value={maxMinor} onChange={(e) => setMaxMinor(e.target.value)} />
-      </label>
-      {invalid && <p role="alert">{t('web.users_purchase_invalid')}</p>}
-      <Button size="sm" onClick={apply}>
-        {t('web.users_purchase_apply')}
-      </Button>
-    </div>
-  );
 }

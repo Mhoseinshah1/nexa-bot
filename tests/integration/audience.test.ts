@@ -101,6 +101,7 @@ describe('the shared audience', () => {
     };
     const page = await repository.list(tenantA, { purchaseFilter }, 100, null);
     expect(page.items.map((row) => row.id)).toEqual([buyer]);
+    expect(await members({ purchaseFilter })).toEqual([buyer]);
     const zero = await repository.list(
       tenantA,
       {
