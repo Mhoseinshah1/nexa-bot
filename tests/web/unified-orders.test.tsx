@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { screen } from '@testing-library/react';
-import { OrdersLanding, UnifiedOrdersPage } from '../../apps/web/src/pages/unified-orders';
+import { OrdersLandingPage, UnifiedOrdersPage } from '../../apps/web/src/pages/unified-orders';
 import { renderPage, stubApi } from './harness';
 
 const route = { path: '/orders', query: new URLSearchParams() };
@@ -9,8 +9,9 @@ describe('unified orders', () => {
   it('keeps the existing VPN list available to an operator with both permissions', async () => {
     stubApi([{ url: '/orders', body: { orders: [], nextCursor: null } }]);
     renderPage(
-      <OrdersLanding
+      <OrdersLandingPage
         route={{ path: '/orders', query: new URLSearchParams({ tab: 'vpn' }) }}
+        mayViewDigital
         mayViewVpn
       />,
     );

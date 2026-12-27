@@ -25,7 +25,16 @@ import { OrdersPage, STATE_LABELS } from './orders';
 type Row = UnifiedOrderListResponse['orders'][number];
 
 /** Preserve the complete VPN list alongside the shared view for mixed roles. */
-export function OrdersLanding({ route, mayViewVpn }: { route: Route; mayViewVpn: boolean }) {
+export function OrdersLandingPage({
+  route,
+  mayViewVpn,
+  mayViewDigital,
+}: {
+  route: Route;
+  mayViewVpn: boolean;
+  mayViewDigital: boolean;
+}) {
+  if (!mayViewDigital) return <OrdersPage route={route} denied={!mayViewVpn} />;
   if (!mayViewVpn) return <UnifiedOrdersPage route={route} />;
   return (
     <RoutedTabs
