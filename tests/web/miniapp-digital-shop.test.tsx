@@ -137,6 +137,31 @@ describe('the digital shop’s screens', () => {
     });
   });
 
+  it('shows real variant prices and preserves the selected form', async () => {
+    serve({
+      [`GET /digital-shop/products/${ID}`]: {
+        id: ID,
+        title: 'حساب',
+        description: 'توضیح فروشگاه',
+        variants: [
+          variant,
+          {
+            ...variant,
+            id: OTHER,
+            title: 'دوازده‌ماهه',
+            price: { kind: 'MONEY', money: { amountMinor: '500000', currency: 'IRT' } },
+          },
+        ],
+      },
+    });
+    render(<DigitalProduct productId={ID} />);
+    expect(await screen.findByText('توضیح فروشگاه')).toBeTruthy();
+    const choice = screen.getByRole('radio', { name: /دوازده‌ماهه/u });
+    fireEvent.click(choice);
+    expect(choice.getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByLabelText('شناسهٔ بازیکن')).toBeTruthy();
+  });
+
   it('sends exactly the revision, terms and answers the buyer saw', async () => {
     serve({
       [`GET /digital-shop/products/${ID}`]: {

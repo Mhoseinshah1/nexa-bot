@@ -256,7 +256,7 @@ export function DigitalProduct({ productId }: { productId: string }) {
   );
   const [picked, setPicked] = useState<string | null>(null);
   return (
-    <main className="page">
+    <main className="page ds-detail">
       <Loading loaded={loaded} reload={reload}>
         {(product) => {
           const variant =
@@ -265,20 +265,32 @@ export function DigitalProduct({ productId }: { productId: string }) {
             product.variants[0];
           return (
             <>
-              <h1 className="title">{product.title}</h1>
-              {product.description !== null && <p className="prose">{product.description}</p>}
+              <div className="ds-detail-art" aria-hidden="true">
+                <img src={digitalBox} alt="" decoding="async" />
+              </div>
+              <div className="ds-detail-intro">
+                <h1 className="title">{product.title}</h1>
+                {product.description !== null && <p className="prose">{product.description}</p>}
+              </div>
               {product.variants.length > 1 && (
-                <div className="chips" role="radiogroup" aria-label={t('miniapp.digital_variant')}>
+                <div
+                  className="ds-variants"
+                  role="radiogroup"
+                  aria-label={t('miniapp.digital_variant')}
+                >
                   {product.variants.map((one) => (
                     <button
                       key={one.id}
                       type="button"
                       role="radio"
                       aria-checked={one.id === variant?.id}
-                      className={one.id === variant?.id ? 'chip chip-on' : 'chip'}
+                      className={one.id === variant?.id ? 'ds-variant ds-variant-on' : 'ds-variant'}
                       onClick={() => setPicked(one.id)}
                     >
-                      {one.title}
+                      <strong>{one.title}</strong>
+                      <span>
+                        {one.available ? priceText(one.price) : t('miniapp.digital_sold_out')}
+                      </span>
                     </button>
                   ))}
                 </div>
@@ -359,7 +371,7 @@ function Order({
         void place();
       }}
     >
-      <Card>
+      <Card className="ds-facts">
         <Row
           label={t('miniapp.digital_price')}
           value={<strong>{priceText(variant.price)}</strong>}
@@ -513,7 +525,7 @@ export function DigitalOrders() {
     [api, cursor],
   );
   return (
-    <main className="page">
+    <main className="page ds-orders">
       <h1 className="title">{t('miniapp.digital_orders')}</h1>
       <Loading loaded={loaded} reload={reload}>
         {(page) => {
@@ -525,13 +537,20 @@ export function DigitalOrders() {
             <section className="section">
               {shown.length === 0 && <p className="muted">{t('miniapp.digital_no_orders')}</p>}
               {shown.map((order) => (
-                <Card key={order.id} className="plan">
-                  <div className="card-head">
-                    <strong className="plan-title">{order.productTitle}</strong>
+                <Card key={order.id} className="ds-order-card">
+                  <div className="ds-order-header">
+                    <div className="ds-order-art" aria-hidden="true">
+                      <img src={digitalBox} alt="" loading="lazy" />
+                    </div>
+                    <div className="ds-order-name">
+                      <strong>{order.productTitle}</strong>
+                      <small className="muted">{order.variantTitle}</small>
+                    </div>
                     <span className="badge">{t(orderStateKey(order))}</span>
                   </div>
-                  <div className="plan-foot">
+                  <div className="ds-order-footer">
                     <span className="muted">{dateTime(order.createdAt)}</span>
+                    <strong>{priceText(order.price)}</strong>
                     <Button
                       small
                       onClick={() => navigate({ name: 'digital-order', orderId: order.id })}
@@ -576,15 +595,17 @@ export function DigitalOrder({ orderId }: { orderId: string }) {
       .finally(() => setBusy(false));
   };
   return (
-    <main className="page">
+    <main className="page ds-order-detail">
       <Loading loaded={loaded} reload={reload}>
         {(detail) => {
           const { order } = detail;
           const waiting = order.state === 'AWAITING_PAYMENT';
           return (
             <>
-              <h1 className="title">{order.productTitle}</h1>
-              <Card>
+              <div className="ds-detail-intro">
+                <h1 className="title">{order.productTitle}</h1>
+              </div>
+              <Card className="ds-order-summary">
                 <Row
                   label={t('miniapp.digital_status')}
                   value={<span className="badge">{t(orderStateKey(order))}</span>}
