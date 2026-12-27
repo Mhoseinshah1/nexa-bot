@@ -13,23 +13,12 @@ import { formatDurationDays } from '@nexa/i18n';
 import type { MiniAppApi } from '../api.js';
 import { useApp } from '../app.js';
 import { t } from '../i18n/t.js';
+import globe from '../assets/vpn-globe.webp';
+import { ShopSwitch } from './shop-switch.js';
 import { money, trafficLimit } from '../format.js';
 import { Button, Card, Loading, PersonalPrice, appendPage, errorText, useLoad } from '../ui.js';
 
-/**
- * فروشگاه: step by step, like the bot — (server →) category → plan. The server step exists
- * only when `servers.step` is true (the setting on AND more than one server qualifies); with
- * one server or the setting off it starts at the categories. Each step is a list of cards
- * with a back control; the chosen `serverId` goes to the category and plan calls, and
- * changing the server resets the category. Categories are the tenant's own (never four fixed
- * period tabs), and each category's plans carry the bot's eligibility and visibility (a
- * reseller's tier included), decided by the server.
- *
- * Not drawn: the country chips (no structured country exists, only free display text), the
- * «پرفروش» badge (no best-seller signal), and a per-plan cashback percent (cashback is
- * quoted per order; the exact amount is on the pre-invoice). A plan's devices are shown
- * only when the plan has a limit. The custom-service tab arrives with its own screen.
- */
+/** Tenant catalogue with an optional server step and categories supplied by the backend. */
 export function Store() {
   const { api } = useApp();
   // A servers read that fails reads as «no server step»: it is an optional narrowing, and the
@@ -41,44 +30,42 @@ export function Store() {
   const [server, setServer] = useState<ServerRow | null>(null);
   const [category, setCategory] = useState<CategoryRow | null>(null);
   return (
-    <main className="page">
+    <main className="page vpn-store">
+      <h1 className="title">{t('miniapp.store_title')}</h1>
+      <ShopSwitch current="store" />
       <Loading loaded={loaded} reload={reload}>
         {(servers) => {
           if (servers.step && server === null) {
             return (
-              <>
-                <h1 className="title">{t('miniapp.store_title')}</h1>
-                <StepList
-                  title={t('miniapp.store_step_server')}
-                  items={servers.items.map((one) => ({ id: one.id, label: one.name }))}
-                  onPick={(id) => {
-                    setServer(servers.items.find((one) => one.id === id) ?? null);
-                    setCategory(null);
-                  }}
-                />
-              </>
+              <StepList
+                title={t('miniapp.store_step_server')}
+                items={servers.items.map((one) => ({ id: one.id, label: one.name }))}
+                onPick={(id) => {
+                  setServer(servers.items.find((one) => one.id === id) ?? null);
+                  setCategory(null);
+                }}
+              />
             );
           }
           const serverId = servers.step ? (server?.id ?? null) : null;
           if (category === null) {
             return (
-              <>
-                <h1 className="title">{t('miniapp.store_title')}</h1>
-                <Categories
-                  key={serverId ?? 'all'}
-                  serverId={serverId}
-                  onBack={servers.step ? () => setServer(null) : null}
-                  onPick={setCategory}
-                />
-              </>
+              <Categories
+                key={serverId ?? 'all'}
+                serverId={serverId}
+                onBack={servers.step ? () => setServer(null) : null}
+                onPick={setCategory}
+              />
             );
           }
           return (
             <>
-              <h1 className="title">{t('miniapp.store_title')}</h1>
               <div className="step-head">
                 <BackButton onClick={() => setCategory(null)} />
-                <h2 className="step-title">{categoryLabel(category)}</h2>
+                <h2 className="step-title">
+                  {categoryLabel(category)}
+                  {server !== null && <small className="vpn-server-name"> · {server.name}</small>}
+                </h2>
               </div>
               <Category
                 key={`${serverId ?? 'all'}:${category.id}`}
@@ -254,9 +241,9 @@ function Category({ categoryId, serverId }: { categoryId: string; serverId: stri
   const current = loaded.state === 'ready' && loaded.data.forPage === page;
   const plans = appendPage(earlier, ready?.items ?? []);
   const list = (hasMore: boolean) => (
-    <section className="section">
+    <section className="section vpn-plans">
       {plans.length === 0 && <p className="muted">{t('miniapp.store_category_empty')}</p>}
-      {plans.map((product) => (
+      {plans.map((product, index) => (
         <Card key={product.id} className="plan">
           <div className="card-head">
             <strong className="plan-title">{product.title}</strong>
@@ -266,28 +253,35 @@ function Category({ categoryId, serverId }: { categoryId: string; serverId: stri
               <PersonalPrice price={product.price} discount={product.personalDiscount} />
             )}
           </div>
-          <div className="plan-foot">
-            <p className="plan-figures muted">
-              <span>{trafficLimit(product.trafficBytes)}</span>
-              <span>{formatDurationDays(product.durationDays)}</span>
-              {product.deviceLimit !== null && (
-                <span>{t('miniapp.service_devices', { count: product.deviceLimit })}</span>
+          <div className="vpn-plan-overview">
+            {index === 0 && (
+              <div className="vpn-plan-art">
+                <img src={globe} alt="" width="118" height="118" />
+              </div>
+            )}
+            <div className="vpn-plan-specs">
+              <p className="plan-figures muted">
+                <span>{trafficLimit(product.trafficBytes)}</span>
+                <span>{formatDurationDays(product.durationDays)}</span>
+                {product.deviceLimit !== null && (
+                  <span>{t('miniapp.service_devices', { count: product.deviceLimit })}</span>
+                )}
+              </p>
+              {product.locations.length > 0 && (
+                <p className="muted">{product.locations.join(t('miniapp.list_separator'))}</p>
               )}
-            </p>
-            <Button primary small disabled={busy !== null} onClick={() => buy(product)}>
-              {t('miniapp.store_continue')}
-            </Button>
+              {product.features.length > 0 && (
+                <ul className="features">
+                  {product.features.map((feature) => (
+                    <li key={feature}>{feature}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
           </div>
-          {product.locations.length > 0 && (
-            <p className="muted">{product.locations.join(t('miniapp.list_separator'))}</p>
-          )}
-          {product.features.length > 0 && (
-            <ul className="features">
-              {product.features.map((feature) => (
-                <li key={feature}>{feature}</li>
-              ))}
-            </ul>
-          )}
+          <Button primary small disabled={busy !== null} onClick={() => buy(product)}>
+            {t('miniapp.store_continue')}
+          </Button>
         </Card>
       ))}
       {error !== null && <p className="error">{error}</p>}
