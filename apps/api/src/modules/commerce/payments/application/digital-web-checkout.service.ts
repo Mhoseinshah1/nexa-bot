@@ -67,8 +67,14 @@ export interface DigitalWebOrders {
     orderId: string,
     tx: TransactionScope,
   ): Promise<DigitalWebOrder | null>;
-  /** `AWAITING_PAYMENT` web orders whose time, or stock hold, ends by `by`. */
-  due(scope: TenantContext, by: Date, limit: number, tx: TransactionScope): Promise<string[]>;
+  /** Expired unpaid web orders, or live payments with stock holds nearing expiry. */
+  due(
+    scope: TenantContext,
+    now: Date,
+    renewBy: Date,
+    limit: number,
+    tx: TransactionScope,
+  ): Promise<string[]>;
   /**
    * Whether money for this order may be on its way: a payment still open, under a provider's or an
    * operator's review, or with a receipt filed. `claimed`: one that no deadline may end.
@@ -292,7 +298,7 @@ export class DigitalWebCheckoutService {
           await this.deps.gatewayCancels.requestOnExpiry(scope, actor, payment, now, tx);
         }
       }
-      return this.deps.orders.due(scope, new Date(now.getTime() + HOLD_RENEW_MS), limit, tx);
+      return this.deps.orders.due(scope, now, new Date(now.getTime() + HOLD_RENEW_MS), limit, tx);
     });
     let expired = 0;
     for (const id of due) {

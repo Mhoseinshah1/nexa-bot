@@ -900,8 +900,8 @@ describe('the digital shop’s own payment accounts', () => {
   it('ends an unpaid order with its stock, and keeps both while a transfer is claimed', async () => {
     await configure('MANUAL_TRANSFER', TRANSFER);
     const variant = await product('INVENTORY', 2);
-    const unpaid = await order(variant);
     const claimed = await order(variant);
+    const unpaid = await order(variant);
     const { paymentId } = await pay(claimed.orderId, 'MANUAL_TRANSFER');
     await rows(sql`INSERT INTO payment_receipts (id, tenant_id, payment_id, customer_id, kind,
         file_id, file_unique_id, bot_instance_id, created_at)
@@ -909,7 +909,12 @@ describe('the digital shop’s own payment accounts', () => {
     await rows(sql`UPDATE orders SET expires_at = now() - interval '1 minute'`);
     await rows(sql`UPDATE payments SET expires_at = now() - interval '1 minute'`);
     await rows(sql`UPDATE dp_inventory_items SET reserved_until = now() + interval '1 minute'`);
-    await ctx.container.digitalWebCheckout.sweep(tenantA, 50);
+    await rows(
+      sql`UPDATE orders SET updated_at = now() - interval '1 hour' WHERE id = ${claimed.orderId}`,
+    );
+    await ctx.container.digitalWebCheckout.sweep(tenantA, 1);
+    expect(await stateOf(unpaid.orderId)).toMatchObject({ state: 'AWAITING_PAYMENT' });
+    await ctx.container.digitalWebCheckout.sweep(tenantA, 1);
     expect(await stateOf(unpaid.orderId)).toMatchObject({ state: 'EXPIRED' });
     expect(await stateOf(claimed.orderId)).toMatchObject({ state: 'AWAITING_PAYMENT' });
     expect(

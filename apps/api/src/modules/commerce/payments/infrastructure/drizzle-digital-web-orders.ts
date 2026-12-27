@@ -1,4 +1,4 @@
-import { and, asc, eq, exists, inArray, isNotNull, lte, or, sql } from 'drizzle-orm';
+import { and, asc, eq, exists, inArray, isNotNull, lte, notExists, or, sql } from 'drizzle-orm';
 import { money, type CurrencyCode, type TenantContext } from '@nexa/contracts';
 import type { Database } from '../../../../infrastructure/persistence/database.js';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
@@ -62,8 +62,25 @@ export class DrizzleDigitalWebOrders implements DigitalWebOrders {
     return orderOf((await this.select(scope, orderId, tx).for('update', { of: orders }))[0]);
   }
 
-  async due(scope: TenantContext, by: Date, limit: number, { tx }: TransactionScope) {
+  async due(
+    scope: TenantContext,
+    now: Date,
+    renewBy: Date,
+    limit: number,
+    { tx }: TransactionScope,
+  ) {
     const tenantId = requireTenantId(scope);
+    const livePayment = tx
+      .select({ one: sql`1` })
+      .from(payments)
+      .where(
+        and(
+          eq(payments.tenantId, orders.tenantId),
+          eq(payments.orderId, orders.id),
+          eq(payments.businessDomain, 'DIGITAL'),
+          inArray(payments.state, ['PENDING', 'UNKNOWN']),
+        ),
+      );
     const holdEnds = tx
       .select({ one: sql`1` })
       .from(dpInventoryItems)
@@ -72,7 +89,7 @@ export class DrizzleDigitalWebOrders implements DigitalWebOrders {
           eq(dpInventoryItems.tenantId, dpOrderLines.tenantId),
           eq(dpInventoryItems.reservedOrderLineId, dpOrderLines.id),
           eq(dpInventoryItems.state, 'RESERVED'),
-          lte(dpInventoryItems.reservedUntil, by),
+          lte(dpInventoryItems.reservedUntil, renewBy),
         ),
       );
     const rows = await tx
@@ -88,7 +105,10 @@ export class DrizzleDigitalWebOrders implements DigitalWebOrders {
           eq(orders.businessDomain, 'DIGITAL'),
           eq(orders.state, 'AWAITING_PAYMENT'),
           eq(dpOrderLines.salesChannel, 'EXTERNAL_WEB'),
-          or(lte(orders.expiresAt, by), exists(holdEnds)),
+          or(
+            and(lte(orders.expiresAt, now), notExists(livePayment)),
+            and(exists(holdEnds), exists(livePayment)),
+          ),
         ),
       )
       .orderBy(asc(orders.updatedAt), asc(orders.id))
