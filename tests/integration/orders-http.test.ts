@@ -238,6 +238,8 @@ describe('order HTTP surface', () => {
     expect(digitalPage.orders.map((row) => row.order.id)).toEqual([digitalId]);
     expect(digitalResponse.body).not.toContain(customerA);
     expect(digitalResponse.body).not.toContain('Private digital item');
+    const customerSearch = await get(`${ORDER_ROUTES.unified}?q=${customerA}`, digital);
+    expect(unifiedOrderListResponseSchema.parse(customerSearch.json()).orders).toEqual([]);
     expect((await get(ORDER_ROUTES.unified, technicalCookie)).statusCode).toBe(403);
     const first = unifiedOrderListResponseSchema.parse(
       (await get(`${ORDER_ROUTES.unified}?limit=1`, both)).json(),
