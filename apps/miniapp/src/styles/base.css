@@ -27,9 +27,6 @@ input {
     animation: none !important;
   }
 }
-.screen {
-  padding-block-end: calc(var(--tabbar-h) + 24px + env(safe-area-inset-bottom, 0px));
-}
 .page {
   display: flex;
   flex-direction: column;
@@ -42,7 +39,7 @@ input {
   display: grid;
   place-items: center;
   gap: var(--gap);
-  min-block-size: 60vh;
+  min-block-size: 60%;
   padding: var(--gutter);
   text-align: center;
   color: var(--fg-2);
@@ -383,9 +380,7 @@ h2 {
   clip-path: inset(50%);
 }
 .tabbar {
-  position: fixed;
-  inset-inline: 12px;
-  inset-block-end: calc(12px + env(safe-area-inset-bottom, 0px));
+  flex: none;
   display: grid;
   grid-auto-flow: column;
   grid-auto-columns: 1fr;

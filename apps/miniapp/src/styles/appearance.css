@@ -44,10 +44,9 @@
 }
 
 .screen[data-dock-style='bar'] .tabbar {
-  inset-block-end: 0;
-  inset-inline: 0;
+  inline-size: 100%;
+  margin-block-end: 0;
   border-radius: 18px 18px 0 0;
-  padding-block-end: max(4px, env(safe-area-inset-bottom, 0px));
 }
 
 .screen[data-dock-style='bar'] .tab {

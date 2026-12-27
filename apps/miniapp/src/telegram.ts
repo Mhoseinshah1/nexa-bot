@@ -22,6 +22,10 @@ interface TelegramBackButton {
 /** What `openInvoice` reports when the invoice closes (Bot API, Mini Apps). */
 export type InvoiceStatus = 'paid' | 'cancelled' | 'failed' | 'pending';
 
+export type TelegramInsets = Readonly<Record<'top' | 'right' | 'bottom' | 'left', number>>;
+export type TelegramLayoutEvent =
+  'safeAreaChanged' | 'contentSafeAreaChanged' | 'viewportChanged' | 'fullscreenChanged';
+
 export interface TelegramWebApp {
   readonly initData: string;
   readonly colorScheme: 'light' | 'dark';
@@ -44,7 +48,10 @@ export interface TelegramWebApp {
    * exposes `requestContact`, and calling it there throws `WebAppMethodUnsupported`.
    */
   isVersionAtLeast?(version: string): boolean;
-  onEvent(event: 'themeChanged', handler: () => void): void;
+  readonly safeAreaInset?: TelegramInsets;
+  readonly contentSafeAreaInset?: TelegramInsets;
+  onEvent(event: 'themeChanged' | TelegramLayoutEvent, handler: () => void): void;
+  offEvent?(event: 'themeChanged' | TelegramLayoutEvent, handler: () => void): void;
 }
 
 declare global {
