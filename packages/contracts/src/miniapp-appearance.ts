@@ -42,11 +42,7 @@ export type MiniAppImageSlot = z.infer<typeof miniAppImageSlotSchema>;
 const httpsLink = z
   .url({ protocol: /^https$/u, hostname: z.regexes.domain })
   .max(512)
-  .refine((value) => {
-    if (!URL.canParse(value)) return false;
-    const url = new URL(value);
-    return url.username === '' && url.password === '';
-  });
+  .refine((value) => /^https:\/\/[^/@?#\s\\]+(?:[/?#]|$)/iu.test(value));
 
 const shop = z.strictObject({
   title: z.string().trim().max(80),
