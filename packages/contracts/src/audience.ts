@@ -435,6 +435,7 @@ export type AudiencePreviewResponse = z.infer<typeof audiencePreviewResponseSche
  */
 export const audienceOptionsResponseSchema = z.object({
   currency: currencyCodeSchema,
+  mayUsePurchaseFilters: z.literal(true).optional(),
   resellerTiers: z.array(z.object({ id: z.string(), name: z.string() })),
   products: z.array(z.object({ id: z.string(), title: z.string() })),
   panels: z.array(z.object({ id: z.string(), name: z.string() })),
