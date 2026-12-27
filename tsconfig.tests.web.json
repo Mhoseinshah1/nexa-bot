@@ -21,5 +21,10 @@
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "types": ["node"]
   },
-  "include": ["tests/unit/session-view.test.ts", "tests/web/**/*.ts", "tests/web/**/*.tsx"]
+  "include": [
+    "apps/miniapp/src/vite-env.d.ts",
+    "tests/unit/session-view.test.ts",
+    "tests/web/**/*.ts",
+    "tests/web/**/*.tsx"
+  ]
 }
