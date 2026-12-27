@@ -185,7 +185,7 @@ describe('audience HTTP surface', () => {
       },
     };
     for (const [index, orderPermission] of ['orders.view', 'digital.orders.view'].entries()) {
-      const cookie = await customCookie(`one-domain-${index}`, ['users.view', orderPermission]);
+      const cookie = await customCookie(`one_domain_${index}`, ['users.view', orderPermission]);
       expect(
         audienceOptionsResponseSchema.parse((await options(cookie)).json()).mayUsePurchaseFilters,
       ).toBeUndefined();
@@ -194,7 +194,7 @@ describe('audience HTTP surface', () => {
         (await post(AUDIENCE_ROUTES.preview, cookie, { definition: { version: 1 } })).statusCode,
       ).toBe(201);
     }
-    const cookie = await customCookie('both-order-domains', [
+    const cookie = await customCookie('both_order_domains', [
       'users.view',
       'orders.view',
       'digital.orders.view',
@@ -206,7 +206,7 @@ describe('audience HTTP surface', () => {
   });
 
   it('guards authoring and inspecting a broadcast that targets purchase figures', async () => {
-    const cookie = await customCookie('broadcast-one-domain', [
+    const cookie = await customCookie('broadcast_one_domain', [
       'users.view',
       'orders.view',
       'broadcasts.view',
@@ -246,6 +246,22 @@ describe('audience HTTP surface', () => {
     });
     expect(list.statusCode).toBe(200);
     expect(list.body).not.toContain(id);
+
+    const original = {
+      ...draft,
+      idempotencyKey: 'audience-purchase-replay',
+      audience: { version: 1 },
+    };
+    const { broadcast: legacy } = broadcastResponseSchema.parse(
+      (await post(BROADCAST_ROUTES.create, cookie, original)).json(),
+    );
+    const { idempotencyKey: _key, ...content } = draft;
+    const updated = await post(`/broadcasts/${legacy.id}/draft`, ownerCookie, {
+      ...content,
+      expectedVersion: legacy.version,
+    });
+    expect(updated.statusCode).toBe(201);
+    expect((await post(BROADCAST_ROUTES.create, cookie, original)).statusCode).toBe(403);
   });
 
   // Codex R1 on PR #117: the options are the vocabulary of every consumer's form, so a role

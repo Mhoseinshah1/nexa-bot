@@ -7192,6 +7192,7 @@ export function createContainer(
   const supplierPurchases = new SupplierPurchasesService({
     repository: new DrizzleSupplierPurchases(),
     access: reportAccess,
+    scopeActivity: tenants,
     idempotency,
     ids,
     uow,

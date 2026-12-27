@@ -303,6 +303,7 @@ export interface BroadcastRepository {
     scope: TenantContext,
     after: string | null,
     limit: number,
+    hidePurchaseAudiences?: boolean,
   ): Promise<readonly Pick<BroadcastRecord, 'id' | 'title' | 'contentKind' | 'body' | 'buttons'>[]>;
   list(
     scope: TenantContext,

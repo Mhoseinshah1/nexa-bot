@@ -32,6 +32,7 @@ import {
 } from '../ui/kit';
 import { useConfirmedClose, useUnsavedChanges } from '../ui/unsaved';
 import { messageFor } from './settings';
+import { DigLink } from './digital-parts';
 
 type Catalog = Awaited<ReturnType<typeof fetchDigitalSuppliers>>;
 type Supplier = Catalog['suppliers'][number];
@@ -56,11 +57,13 @@ export function DigitalSuppliersPage({
   mayEdit,
   mayReconcile,
   mayViewCatalog,
+  mayViewOrders,
 }: {
   readonly denied: boolean;
   readonly mayEdit: boolean;
   readonly mayReconcile: boolean;
   readonly mayViewCatalog: boolean;
+  readonly mayViewOrders: boolean;
 }) {
   const supplierKey = useSubmissionKey();
   const mappingKey = useSubmissionKey();
@@ -169,7 +172,12 @@ export function DigitalSuppliersPage({
           {purchases.data !== undefined && (
             <>
               {purchases.data.items.map((row) => (
-                <PurchaseRow key={row.intentId} row={row} mayReconcile={mayReconcile} />
+                <PurchaseRow
+                  key={row.intentId}
+                  row={row}
+                  mayReconcile={mayReconcile}
+                  mayViewOrders={mayViewOrders}
+                />
               ))}
               <div className="form-actions">
                 <Button
@@ -459,9 +467,11 @@ function MappingForm({
 function PurchaseRow({
   row,
   mayReconcile,
+  mayViewOrders,
 }: {
   readonly row: Purchase;
   readonly mayReconcile: boolean;
+  readonly mayViewOrders: boolean;
 }) {
   const [amount, setAmount] = useState('');
   const [reference, setReference] = useState('');
@@ -490,7 +500,12 @@ function PurchaseRow({
         {row.supplierName} · {row.sku} · {t(STATUS[row.status])}
       </p>
       <p>
-        <bdi dir="ltr">{row.orderId}</bdi> · {formatTimestamp(row.createdAt)}
+        {mayViewOrders ? (
+          <DigLink to={`orders/${row.orderId}`}>{t('web.order_detail')}</DigLink>
+        ) : (
+          <bdi dir="ltr">{row.orderId}</bdi>
+        )}{' '}
+        · {formatTimestamp(row.createdAt)}
       </p>
       <p>
         {t('web.supplier_estimated')}:{' '}

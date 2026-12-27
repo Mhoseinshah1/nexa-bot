@@ -237,10 +237,14 @@ export class BroadcastService {
   ): Promise<BroadcastEmojiUsageResponse> {
     await this.deps.guard.check(scope, actor, BROADCAST_VIEW);
     const slots = await slotsFor();
+    const mayUsePurchases = mayUseAudiencePurchaseFilter(
+      await this.deps.guard.permissionsOf(scope, actor),
+    );
     const rows = await this.deps.repository.draftEmojiPage(
       scope,
       after,
       BROADCAST_EMOJI_USAGE_PAGE + 1,
+      !mayUsePurchases,
     );
     const page = rows.slice(0, BROADCAST_EMOJI_USAGE_PAGE);
     return {
@@ -451,7 +455,8 @@ export class BroadcastService {
       input.idempotencyKey,
       requestHash,
     );
-    if (replay !== null) return this.require(scope, replay.result.broadcastId);
+    if (replay !== null)
+      return this.requireVisibleAudience(scope, actor, replay.result.broadcastId);
 
     const id = this.deps.ids.uuid();
     const now = this.deps.clock.now();
@@ -526,7 +531,7 @@ export class BroadcastService {
         );
       },
     );
-    return this.require(scope, id);
+    return this.requireVisibleAudience(scope, actor, id);
   }
 
   /** A DRAFT's content, conditional on the version the editor loaded. */
@@ -608,7 +613,7 @@ export class BroadcastService {
         );
       },
     );
-    return this.require(scope, id);
+    return this.requireVisibleAudience(scope, actor, id);
   }
 
   /**
@@ -693,7 +698,7 @@ export class BroadcastService {
         );
       },
     );
-    return this.require(scope, id);
+    return this.requireVisibleAudience(scope, actor, id);
   }
 
   async removeMedia(scope: TenantContext, actor: ActorContext, id: string) {
@@ -729,7 +734,7 @@ export class BroadcastService {
         }
       },
     );
-    return this.require(scope, id);
+    return this.requireVisibleAudience(scope, actor, id);
   }
 
   // --- previewing ----------------------------------------------------------------------
@@ -956,7 +961,8 @@ export class BroadcastService {
       input.idempotencyKey,
       requestHash,
     );
-    if (replay !== null) return this.require(scope, replay.result.broadcastId);
+    if (replay !== null)
+      return this.requireVisibleAudience(scope, actor, replay.result.broadcastId);
 
     // Time-relative validation only AFTER the replay lookup: a committed scheduled launch
     // replayed once its lead time has shrunk below a minute is the same launch, and must be
@@ -1158,7 +1164,7 @@ export class BroadcastService {
         );
       },
     );
-    return this.require(scope, id);
+    return this.requireVisibleAudience(scope, actor, id);
   }
 
   /** SENDING → PAUSED. Sends already stamped finish; nothing new is claimed. */
@@ -1223,7 +1229,8 @@ export class BroadcastService {
       input.idempotencyKey,
       requestHash,
     );
-    if (replay !== null) return this.require(scope, replay.result.broadcastId);
+    if (replay !== null)
+      return this.requireVisibleAudience(scope, actor, replay.result.broadcastId);
 
     await runAuthorizedMutation(
       this.mutationDeps(),
@@ -1270,7 +1277,7 @@ export class BroadcastService {
         );
       },
     );
-    return this.require(scope, id);
+    return this.requireVisibleAudience(scope, actor, id);
   }
 
   private assertPreparationCleared(record: BroadcastRecord): void {
@@ -1333,7 +1340,7 @@ export class BroadcastService {
         );
       },
     );
-    return this.require(scope, id);
+    return this.requireVisibleAudience(scope, actor, id);
   }
 
   // --- helpers -------------------------------------------------------------------------
@@ -1403,7 +1410,7 @@ export class BroadcastService {
         });
       },
     );
-    return this.require(scope, id);
+    return this.requireVisibleAudience(scope, actor, id);
   }
 
   private checkedContent(input: BroadcastContentInput) {

@@ -1,5 +1,6 @@
 import {
   COMMERCE_ERROR_CODES,
+  PLATFORM_ERROR_CODES,
   digitalSupplierCommandSchema,
   digitalSupplierPurchaseQuerySchema,
   digitalSupplierReconciliationSchema,
@@ -20,6 +21,7 @@ import {
 } from '../../../platform/access/application/authorized-mutation.js';
 import { rememberOnce } from '../../../platform/idempotency/application/remember-once.js';
 import { hashRequest } from '../../../platform/idempotency/infrastructure/drizzle-idempotency-store.js';
+import type { ScopeActivityReader } from '../../../platform/system/application/record-ping.service.js';
 import type { ReportAccess } from '../../reporting/application/report-access.js';
 import type { SupplierRepository } from './supplier-purchases.ports.js';
 
@@ -33,6 +35,7 @@ interface Deps extends AuthorizedMutationDeps {
   readonly access: Pick<ReportAccess, 'authorize' | 'requireOwner'>;
   readonly idempotency: IdempotencyStore;
   readonly ids: IdGenerator;
+  readonly scopeActivity: ScopeActivityReader;
 }
 
 function conflict(message: string) {
@@ -73,7 +76,13 @@ export class SupplierPurchasesService {
     const stepId = z.uuid().parse(input);
     const operatorId = z.uuid().parse(actor.id);
     return this.deps.uow.run(scope, async (tx) => ({
-      items: await this.deps.repository.options(scope, stepId, operatorId, this.deps.clock.now(), tx),
+      items: await this.deps.repository.options(
+        scope,
+        stepId,
+        operatorId,
+        this.deps.clock.now(),
+        tx,
+      ),
     }));
   }
 
@@ -170,6 +179,12 @@ export class SupplierPurchasesService {
     return runAuthorizedMutation(this.deps, scope, actor, permission, audit, async (tx) => {
       await this.deps.guard.check(scope, actor, 'reports.view', tx);
       await this.deps.access.requireOwner(scope, actor, 'reports.view', tx);
+      if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) {
+        throw errors.notFound(
+          PLATFORM_ERROR_CODES.TENANT_NOT_FOUND,
+          'This scope is not accepting work.',
+        );
+      }
       const replay = await this.deps.idempotency.find<Recorded>(scope, 'WEB', key, requestHash, tx);
       if (replay !== null) return replay.result;
       const result = await mutate(tx);

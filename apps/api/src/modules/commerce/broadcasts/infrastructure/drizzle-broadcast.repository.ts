@@ -900,7 +900,12 @@ export class DrizzleBroadcastRepository implements BroadcastRepository {
     return result;
   }
 
-  draftEmojiPage(scope: TenantContext, after: string | null, limit: number) {
+  draftEmojiPage(
+    scope: TenantContext,
+    after: string | null,
+    limit: number,
+    hidePurchaseAudiences = false,
+  ) {
     return this.rows<
       Pick<BroadcastRecord, 'id' | 'title' | 'contentKind' | 'body' | 'buttons'>
     >(sql`
@@ -908,6 +913,7 @@ export class DrizzleBroadcastRepository implements BroadcastRepository {
       FROM broadcasts
       WHERE tenant_id = ${requireTenantId(scope)} AND state = 'DRAFT'
         AND id > ${after ?? '00000000-0000-0000-0000-000000000000'}::uuid
+        ${hidePurchaseAudiences ? sql`AND NOT (audience_definition ? 'purchaseFilter')` : sql``}
       ORDER BY id LIMIT ${limit}
     `);
   }

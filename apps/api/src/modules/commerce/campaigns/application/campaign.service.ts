@@ -289,9 +289,7 @@ export class CampaignService {
 
   async get(scope: TenantContext, actor: ActorContext, id: string): Promise<CampaignDetail> {
     await this.deps.guard.check(scope, actor, CAMPAIGN_VIEW_PERMISSION);
-    const detail = await this.detailOf(scope, this.campaignId(id));
-    await assertAudiencePurchaseAccess(this.deps.guard, scope, actor, detail.campaign.audience);
-    return detail;
+    return this.detailOf(scope, actor, this.campaignId(id));
   }
 
   /** The persisted outcome of every linked rule. A read; writes nothing. */
@@ -450,7 +448,7 @@ export class CampaignService {
       input.idempotencyKey,
       requestHash,
     );
-    if (replay !== null) return this.detailOf(scope, replay.result.campaignId);
+    if (replay !== null) return this.detailOf(scope, actor, replay.result.campaignId);
 
     const presentation = await this.deps.calendar.presentationFor(scope);
     const write = this.resolveDraft(input.draft, presentation);
@@ -504,7 +502,7 @@ export class CampaignService {
         );
       },
     );
-    return this.detailOf(scope, id);
+    return this.detailOf(scope, actor, id);
   }
 
   /** Replaces a DRAFT's fields and actions. Anything past DRAFT is `CAMPAIGN_NOT_EDITABLE`. */
@@ -534,7 +532,7 @@ export class CampaignService {
       input.idempotencyKey,
       requestHash,
     );
-    if (replay !== null) return this.detailOf(scope, campaignId);
+    if (replay !== null) return this.detailOf(scope, actor, campaignId);
 
     const presentation = await this.deps.calendar.presentationFor(scope);
     const write = this.resolveDraft(input.draft, presentation);
@@ -589,7 +587,7 @@ export class CampaignService {
         );
       },
     );
-    return this.detailOf(scope, campaignId);
+    return this.detailOf(scope, actor, campaignId);
   }
 
   /**
@@ -643,7 +641,7 @@ export class CampaignService {
       // A replay also finishes a hand-over the first attempt could not (same keys, same
       // bindings: an engine that already took it replays rather than doing it twice).
       await this.launchPending(scope, actor, campaignId);
-      return this.detailOf(scope, campaignId);
+      return this.detailOf(scope, actor, campaignId);
     }
 
     // Each gift's binding is checked against its engine's own preview BEFORE anything is
@@ -821,7 +819,7 @@ export class CampaignService {
     // AFTER the commit, never inside it: each engine runs its own transaction, and a
     // campaign must never hold its lock across another module's work.
     await this.launchPending(scope, actor, campaignId);
-    return this.detailOf(scope, campaignId);
+    return this.detailOf(scope, actor, campaignId);
   }
 
   /**
@@ -845,7 +843,7 @@ export class CampaignService {
     if (campaign === null) throw notFound();
     await assertAudiencePurchaseAccess(this.deps.guard, scope, actor, campaign.audience);
     if (!['SCHEDULED', 'ACTIVE', 'PAUSED'].includes(campaign.state))
-      return this.detailOf(scope, id);
+      return this.detailOf(scope, actor, id);
     const actions = await this.deps.campaigns.actionsOf(scope, id);
     for (const action of actions) {
       if (!LAUNCHED_KINDS.has(action.kind) || action.binding === null) continue;
@@ -861,7 +859,7 @@ export class CampaignService {
       await this.recordHandOver(scope, actor, action, { launched });
       await this.reconcile(scope, actor, action, launched);
     }
-    return this.detailOf(scope, id);
+    return this.detailOf(scope, actor, id);
   }
 
   /**
@@ -1425,7 +1423,7 @@ export class CampaignService {
       // asks them again — but only while the campaign is still where this edge left it: a
       // replayed PAUSE after a later RESUME must not pause the announcement again.
       await this.steerEngines(scope, campaignId, settled, afterCommit);
-      return this.detailOf(scope, campaignId);
+      return this.detailOf(scope, actor, campaignId);
     }
 
     const now = this.deps.clock.now();
@@ -1468,7 +1466,7 @@ export class CampaignService {
       },
     );
     await this.steerEngines(scope, campaignId, settled, afterCommit);
-    return this.detailOf(scope, campaignId);
+    return this.detailOf(scope, actor, campaignId);
   }
 
   private async steerEngines(
@@ -1761,9 +1759,14 @@ export class CampaignService {
     };
   }
 
-  private async detailOf(scope: TenantContext, campaignId: string): Promise<CampaignDetail> {
+  private async detailOf(
+    scope: TenantContext,
+    actor: ActorContext,
+    campaignId: string,
+  ): Promise<CampaignDetail> {
     const campaign = await this.deps.campaigns.findById(scope, campaignId);
     if (campaign === null) throw notFound();
+    await assertAudiencePurchaseAccess(this.deps.guard, scope, actor, campaign.audience);
     const actions = await this.deps.campaigns.actionsOf(scope, campaignId);
     const discountId = actions.find((a) => a.kind === 'DISCOUNT')?.discountId ?? null;
     const cashbackRuleId = actions.find((a) => a.kind === 'CASHBACK')?.cashbackRuleId ?? null;

@@ -1157,6 +1157,7 @@ export function resolve(
           mayEdit={superAdmin && may('reports.view') && may('digital.catalog.edit')}
           mayReconcile={superAdmin && may('reports.view') && may('digital.reconcile')}
           mayViewCatalog={may('digital.catalog.view')}
+          mayViewOrders={may('digital.orders.view')}
         />
       ),
       crumbs: [{ label: title }],
