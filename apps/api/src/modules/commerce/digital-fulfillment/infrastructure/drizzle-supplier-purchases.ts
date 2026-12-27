@@ -92,6 +92,9 @@ export class DrizzleSupplierPurchases implements SupplierRepository {
           ? []
           : await tx.select().from(dpSuppliers).where(where).for('update');
       if (command.action === 'UPDATE_SUPPLIER' && before === undefined) return null;
+      if (before !== undefined && before.name === name && before.enabled === enabled) {
+        return 'UNCHANGED' as const;
+      }
       const [after] =
         command.action === 'CREATE_SUPPLIER'
           ? await tx
@@ -139,6 +142,18 @@ export class DrizzleSupplierPurchases implements SupplierRepository {
         ? []
         : await tx.select().from(dpSupplierMappings).where(where).for('update');
     if (command.action === 'UPDATE_MAPPING' && before === undefined) return null;
+    if (
+      before !== undefined &&
+      before.supplierId === supplierId &&
+      before.variantId === variantId &&
+      before.sku === sku &&
+      before.currency === currency &&
+      before.maxQuantity === maxQuantity &&
+      before.maxTotal === values.maxTotal &&
+      before.enabled === enabled
+    ) {
+      return 'UNCHANGED' as const;
+    }
     const [after] =
       command.action === 'CREATE_MAPPING'
         ? await tx

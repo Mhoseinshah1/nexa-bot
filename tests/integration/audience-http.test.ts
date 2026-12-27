@@ -262,6 +262,15 @@ describe('audience HTTP surface', () => {
     });
     expect(updated.statusCode).toBe(201);
     expect((await post(BROADCAST_ROUTES.create, cookie, original)).statusCode).toBe(403);
+    const denials = await api.container.database.db.execute(sql`
+      SELECT entity_id, after ->> 'deniedPermission' AS permission FROM audit_logs
+      WHERE tenant_id = ${tenantA.tenantId} AND action = 'broadcast.create' AND result = 'DENIED'
+      ORDER BY entity_id NULLS FIRST
+    `);
+    expect(denials.rows).toEqual([
+      { entity_id: null, permission: 'digital.orders.view' },
+      { entity_id: legacy.id, permission: 'digital.orders.view' },
+    ]);
   });
 
   // Codex R1 on PR #117: the options are the vocabulary of every consumer's form, so a role

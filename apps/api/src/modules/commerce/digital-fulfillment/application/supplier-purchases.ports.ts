@@ -26,7 +26,7 @@ export interface SupplierRepository {
     id: string,
     at: Date,
     tx: TransactionScope,
-  ): Promise<SupplierConfigurationChange | null>;
+  ): Promise<SupplierConfigurationChange | 'UNCHANGED' | null>;
   options(
     scope: TenantContext,
     stepId: string,

@@ -16,6 +16,7 @@ import {
   uuidV7Schema,
   validateTemplateBody,
   type ActorContext,
+  type AudienceDefinition,
   type AudiencePreview,
   type AuditWriter,
   type BroadcastCounts,
@@ -36,6 +37,7 @@ import type { PermissionGuard } from '../../../platform/access/application/permi
 import {
   recordMutationDenial,
   runAuthorizedMutation,
+  type MutationDenial,
 } from '../../../platform/access/application/authorized-mutation.js';
 import { rememberOnce } from '../../../platform/idempotency/application/remember-once.js';
 import { hashRequest } from '../../../platform/idempotency/infrastructure/drizzle-idempotency-store.js';
@@ -440,13 +442,7 @@ export class CampaignService {
       entityId: null,
       relatedPermissions: AUDIENCE_PURCHASE_FILTER_PERMISSIONS,
     };
-    await this.authorize(scope, actor, denial);
-    await assertAudiencePurchaseAccess(
-      this.deps.guard,
-      scope,
-      actor,
-      freezeAudience(input.draft.audience).definition,
-    );
+    await this.authorize(scope, actor, denial, freezeAudience(input.draft.audience).definition);
 
     const replay = await this.deps.idempotency.find<{ campaignId: string }>(
       scope,
@@ -454,7 +450,11 @@ export class CampaignService {
       input.idempotencyKey,
       requestHash,
     );
-    if (replay !== null) return this.detailOf(scope, actor, replay.result.campaignId);
+    if (replay !== null) {
+      const entityId = replay.result.campaignId;
+      await this.authorize(scope, actor, { ...denial, entityId });
+      return this.detailOf(scope, actor, entityId);
+    }
 
     const presentation = await this.deps.calendar.presentationFor(scope);
     const write = this.resolveDraft(input.draft, presentation);
@@ -529,13 +529,7 @@ export class CampaignService {
       entityId: campaignId,
       relatedPermissions: AUDIENCE_PURCHASE_FILTER_PERMISSIONS,
     };
-    await this.authorize(scope, actor, denial);
-    await assertAudiencePurchaseAccess(
-      this.deps.guard,
-      scope,
-      actor,
-      freezeAudience(input.draft.audience).definition,
-    );
+    await this.authorize(scope, actor, denial, freezeAudience(input.draft.audience).definition);
 
     const replay = await this.deps.idempotency.find<{ campaignId: string }>(
       scope,
@@ -1816,7 +1810,8 @@ export class CampaignService {
   private async authorize(
     scope: TenantContext,
     actor: ActorContext,
-    denial: { action: string; entityType: string; entityId: string | null },
+    denial: MutationDenial,
+    proposedAudience?: AudienceDefinition,
   ): Promise<void> {
     try {
       await this.deps.guard.check(scope, actor, CAMPAIGN_MANAGE_PERMISSION);
@@ -1829,13 +1824,16 @@ export class CampaignService {
           await assertAudiencePurchaseAccess(this.deps.guard, scope, actor, campaign.audience);
         }
       }
+      if (proposedAudience !== undefined) {
+        await assertAudiencePurchaseAccess(this.deps.guard, scope, actor, proposedAudience);
+      }
     } catch (error) {
       await recordMutationDenial(
         this.mutationDeps(),
         scope,
         actor,
         CAMPAIGN_MANAGE_PERMISSION,
-        denial,
+        { ...denial, relatedPermissions: AUDIENCE_PURCHASE_FILTER_PERMISSIONS },
         error,
       );
       throw error;

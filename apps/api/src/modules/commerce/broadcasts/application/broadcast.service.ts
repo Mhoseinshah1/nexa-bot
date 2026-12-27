@@ -22,6 +22,7 @@ import {
   validateTemplateBody,
   parseCustomEmojiMarkerBody,
   type ActorContext,
+  type AudienceDefinition,
   type AudiencePreview,
   type AuditWriter,
   type BroadcastButton,
@@ -45,6 +46,7 @@ import type { PermissionGuard } from '../../../platform/access/application/permi
 import {
   recordMutationDenial,
   runAuthorizedMutation,
+  type MutationDenial,
 } from '../../../platform/access/application/authorized-mutation.js';
 import { rememberOnce } from '../../../platform/idempotency/application/remember-once.js';
 import { hashRequest } from '../../../platform/idempotency/infrastructure/drizzle-idempotency-store.js';
@@ -441,8 +443,7 @@ export class BroadcastService {
       entityId: null,
       relatedPermissions: AUDIENCE_PURCHASE_FILTER_PERMISSIONS,
     };
-    await this.authorize(scope, actor, denial);
-    await assertAudiencePurchaseAccess(this.deps.guard, scope, actor, content.audience.definition);
+    await this.authorize(scope, actor, denial, content.audience.definition);
     const frozenAudienceId = input.frozenAudienceId ?? null;
     const requestHash = hashRequest({
       title: content.title,
@@ -461,8 +462,11 @@ export class BroadcastService {
       input.idempotencyKey,
       requestHash,
     );
-    if (replay !== null)
-      return this.requireVisibleAudience(scope, actor, replay.result.broadcastId);
+    if (replay !== null) {
+      const entityId = replay.result.broadcastId;
+      await this.authorize(scope, actor, { ...denial, entityId });
+      return this.requireVisibleAudience(scope, actor, entityId);
+    }
 
     const id = this.deps.ids.uuid();
     const now = this.deps.clock.now();
@@ -554,8 +558,7 @@ export class BroadcastService {
       entityId: id,
       relatedPermissions: AUDIENCE_PURCHASE_FILTER_PERMISSIONS,
     };
-    await this.authorize(scope, actor, denial);
-    await assertAudiencePurchaseAccess(this.deps.guard, scope, actor, content.audience.definition);
+    await this.authorize(scope, actor, denial, content.audience.definition);
     const now = this.deps.clock.now();
     await runAuthorizedMutation(
       this.mutationDeps(),
@@ -997,7 +1000,12 @@ export class BroadcastService {
     // Capture destinations in one scoped MVCC read before taking the authorization fence.
     // The write re-checks authority, draft version, and the exact confirmed fingerprint.
     const draft = await this.require(scope, id);
-    await assertAudiencePurchaseAccess(this.deps.guard, scope, actor, draft.audienceDefinition);
+    try {
+      await assertAudiencePurchaseAccess(this.deps.guard, scope, actor, draft.audienceDefinition);
+    } catch (error) {
+      await recordMutationDenial(this.mutationDeps(), scope, actor, BROADCAST_SEND, denial, error);
+      throw error;
+    }
     this.assertPreparationCleared(draft);
     const frozen = await this.deps.uow.run(scope, (tx) =>
       this.deps.repository.captureAudience(
@@ -1558,7 +1566,8 @@ export class BroadcastService {
   private async authorize(
     scope: TenantContext,
     actor: ActorContext,
-    denial: { action: string; entityType: string; entityId: string | null },
+    denial: MutationDenial,
+    proposedAudience?: AudienceDefinition,
   ): Promise<void> {
     try {
       await this.deps.guard.check(scope, actor, BROADCAST_SEND);
@@ -1573,8 +1582,18 @@ export class BroadcastService {
           );
         }
       }
+      if (proposedAudience !== undefined) {
+        await assertAudiencePurchaseAccess(this.deps.guard, scope, actor, proposedAudience);
+      }
     } catch (error) {
-      await recordMutationDenial(this.mutationDeps(), scope, actor, BROADCAST_SEND, denial, error);
+      await recordMutationDenial(
+        this.mutationDeps(),
+        scope,
+        actor,
+        BROADCAST_SEND,
+        { ...denial, relatedPermissions: AUDIENCE_PURCHASE_FILTER_PERMISSIONS },
+        error,
+      );
       throw error;
     }
   }

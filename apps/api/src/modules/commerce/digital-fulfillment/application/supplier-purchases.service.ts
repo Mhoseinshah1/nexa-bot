@@ -77,6 +77,9 @@ export class SupplierPurchasesService {
           if (change === null) {
             throw conflict('The supplier, mapping, or digital variant is unavailable.');
           }
+          if (change === 'UNCHANGED') {
+            throw conflict('The supplier configuration is unchanged.');
+          }
           return { id, ...change };
         },
       );
@@ -197,7 +200,6 @@ export class SupplierPurchasesService {
     input: DigitalSupplierCommand | z.infer<typeof digitalSupplierReconciliationSchema>,
     mutate: (tx: TransactionScope) => Promise<AuditedWrite>,
   ) {
-    await this.deps.access.authorize(scope, actor, 'reports.view');
     const { idempotencyKey, ...request } = input;
     const key = `${action}:${actor.id}:${idempotencyKey}`;
     const requestHash = hashRequest(

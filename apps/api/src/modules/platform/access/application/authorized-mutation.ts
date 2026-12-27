@@ -18,7 +18,7 @@ export interface MutationDenial {
   readonly action: string;
   readonly entityType: string;
   readonly entityId: string | null;
-  /** Other permission checks this callback performs in the same transaction. */
+  /** Other permission checks made by this command. */
   readonly relatedPermissions?: readonly PermissionKey[];
 }
 
@@ -86,10 +86,7 @@ export async function runAuthorizedMutation<T>(
       return fn(tx);
     });
   } catch (error) {
-    const related = isNexaError(error)
-      ? denial.relatedPermissions?.find((key) => key === error.details['permission'])
-      : undefined;
-    await recordMutationDenial(deps, scope, actor, related ?? permission, denial, error);
+    await recordMutationDenial(deps, scope, actor, permission, denial, error);
     throw error;
   }
 }
@@ -123,11 +120,13 @@ export async function recordMutationDenial(
   denial: MutationDenial,
   error: unknown,
 ): Promise<void> {
-  if (
-    isNexaError(error) &&
-    error.kind === 'PERMISSION_DENIED' &&
-    error.details['permission'] === permission
-  ) {
+  if (!isNexaError(error) || error.kind !== 'PERMISSION_DENIED') return;
+  const reportedPermission = error.details['permission'];
+  const deniedPermission =
+    reportedPermission === permission
+      ? permission
+      : denial.relatedPermissions?.find((key) => key === reportedPermission);
+  if (deniedPermission !== undefined) {
     // The AUDIT row is this function's, unconditionally, and it goes FIRST:
     // the guard never writes one, a refused mutation without one is the gap
     // this function was extracted to close, and the two writes are not
@@ -138,7 +137,7 @@ export async function recordMutationDenial(
       entityType: denial.entityType,
       entityId: denial.entityId,
       before: null,
-      after: { deniedPermission: permission, reason: error.code },
+      after: { deniedPermission, reason: error.code },
       result: 'DENIED',
     });
     // The EVENT belongs to the guard wherever the guard could write it. It
@@ -146,7 +145,7 @@ export async function recordMutationDenial(
     // only then is this the emitter. The guard says which on the error, so
     // one refusal is one event on both paths and no caller decides it.
     if (!denialEventRecorded(error)) {
-      await deps.opsLog.record(scope, deps.guard.denialEvent(actor, permission));
+      await deps.opsLog.record(scope, deps.guard.denialEvent(actor, deniedPermission));
     }
   }
 }

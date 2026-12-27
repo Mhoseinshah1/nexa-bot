@@ -1,5 +1,6 @@
 import type {
   CustomerProfileFacts,
+  CustomerPurchaseFilter,
   ListSearchTerm,
   ListTotal,
   CustomerStatus,
@@ -142,7 +143,7 @@ export interface CustomerPage {
  * is half-remembered and a prefix is what an operator actually has.
  */
 export interface CustomerSearch {
-  readonly purchaseFilter?: import('@nexa/contracts').CustomerPurchaseFilter;
+  readonly purchaseFilter?: CustomerPurchaseFilter;
   readonly sort?: CustomerSort;
   readonly telegramUserId?: string;
   readonly usernamePrefix?: string;

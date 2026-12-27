@@ -1092,6 +1092,29 @@ describe('the digital shop’s own payment accounts', () => {
       enabled: true,
       idempotencyKey: randomUUID(),
     });
+    await expect(
+      supplierPurchases.configure(tenantA, owner, {
+        action: 'UPDATE_SUPPLIER',
+        id: supplierId,
+        name: 'تأمین‌کنندهٔ آزمایشی',
+        enabled: true,
+        idempotencyKey: randomUUID(),
+      }),
+    ).rejects.toThrow('The supplier configuration is unchanged.');
+    await expect(
+      supplierPurchases.configure(tenantA, owner, {
+        action: 'UPDATE_MAPPING',
+        id: mappingId,
+        supplierId,
+        variantId,
+        sku: 'FIXTURE-1',
+        currency: 'IRT',
+        maxQuantity: 1,
+        maxTotalMinor: '99000',
+        enabled: true,
+        idempotencyKey: randomUUID(),
+      }),
+    ).rejects.toThrow('The supplier configuration is unchanged.');
     await supplierPurchases.configure(tenantA, owner, {
       action: 'UPDATE_MAPPING',
       id: mappingId,
@@ -1106,7 +1129,7 @@ describe('the digital shop’s own payment accounts', () => {
     });
     expect(
       await rows(sql`SELECT before, after FROM audit_logs
-      WHERE tenant_id = ${tenantA.tenantId} AND entity_id = ${mappingId}
+      WHERE tenant_id = ${tenantA.tenantId} AND entity_id IN (${supplierId}, ${mappingId})
         AND action = 'digital.supplier.configure' AND before IS NOT NULL`),
     ).toMatchObject([
       {

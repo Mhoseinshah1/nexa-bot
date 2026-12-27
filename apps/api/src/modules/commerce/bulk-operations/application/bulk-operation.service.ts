@@ -10,6 +10,7 @@ import {
   isValidLedgerAmount,
   parseTrafficGb,
   type ActorContext,
+  type AudienceDefinition,
   type AuditWriter,
   type BulkCounts,
   type BulkGrant,
@@ -34,6 +35,7 @@ import type { PermissionGuard } from '../../../platform/access/application/permi
 import {
   recordMutationDenial,
   runAuthorizedMutation,
+  type MutationDenial,
 } from '../../../platform/access/application/authorized-mutation.js';
 import { rememberOnce } from '../../../platform/idempotency/application/remember-once.js';
 import { hashRequest } from '../../../platform/idempotency/infrastructure/drizzle-idempotency-store.js';
@@ -291,7 +293,8 @@ export class BulkOperationService {
       entityId: null,
       relatedPermissions: AUDIENCE_PURCHASE_FILTER_PERMISSIONS,
     };
-    await this.authorize(scope, actor, permission, denial);
+    const audience = freezeAudience(input.definition);
+    await this.authorize(scope, actor, permission, denial, audience.definition);
     const companion = companionPermissionFor(input.grant.kind);
     if (companion !== null) await this.authorize(scope, actor, companion, denial);
     if (
@@ -311,8 +314,6 @@ export class BulkOperationService {
       );
     }
     const grant = await this.checkedGrant(scope, input.grant);
-    const audience = freezeAudience(input.definition);
-    await assertAudiencePurchaseAccess(this.deps.guard, scope, actor, audience.definition);
     const note = input.note.trim();
     if (note.length === 0) {
       throw errors.validation(COMMERCE_ERROR_CODES.COMMERCE_REQUEST_INVALID, 'Give a reason.');
@@ -1086,7 +1087,8 @@ export class BulkOperationService {
     scope: TenantContext,
     actor: ActorContext,
     permission: PermissionKey,
-    denial: { action: string; entityType: string; entityId: string | null },
+    denial: MutationDenial,
+    proposedAudience?: AudienceDefinition,
   ): Promise<void> {
     try {
       await this.deps.guard.check(scope, actor, permission);
@@ -1101,8 +1103,18 @@ export class BulkOperationService {
           );
         }
       }
+      if (proposedAudience !== undefined) {
+        await assertAudiencePurchaseAccess(this.deps.guard, scope, actor, proposedAudience);
+      }
     } catch (error) {
-      await recordMutationDenial(this.mutationDeps(), scope, actor, permission, denial, error);
+      await recordMutationDenial(
+        this.mutationDeps(),
+        scope,
+        actor,
+        permission,
+        { ...denial, relatedPermissions: AUDIENCE_PURCHASE_FILTER_PERMISSIONS },
+        error,
+      );
       throw error;
     }
   }
