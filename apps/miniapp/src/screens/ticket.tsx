@@ -12,6 +12,7 @@ import { t, type MiniAppKey } from '../i18n/t.js';
 import { dateTime } from '../format.js';
 import { Button, Card, Loading, errorText, useLoad } from '../ui.js';
 import { statusBadge } from './support.js';
+import '../styles/approved-account.css';
 
 const TICKET_ERRORS: Readonly<Record<string, MiniAppKey>> = {
   'ticket.closed': 'miniapp.ticket_closed',
@@ -74,15 +75,18 @@ export function NewTicket({ previousTicketId }: { readonly previousTicketId?: st
   };
 
   return (
-    <main className="page">
+    <main className="page account-page ticket-compose-page">
       <h1 className="title">{t('miniapp.ticket_new_title')}</h1>
       <Loading loaded={loaded} reload={reload}>
         {(result) =>
           result.items.length === 0 ? (
             <p className="muted">{t('miniapp.ticket_category_none')}</p>
           ) : (
-            <Card>
-              <form className="compose" onSubmit={(event) => void submit(event)}>
+            <Card className="ticket-compose-card">
+              <form
+                className="compose ticket-compose-form"
+                onSubmit={(event) => void submit(event)}
+              >
                 <label className="field">
                   {t('miniapp.ticket_category')}
                   <select
@@ -133,7 +137,7 @@ export function Ticket({ ticketId }: { ticketId: string }) {
     [api, ticketId],
   );
   return (
-    <main className="page">
+    <main className="page account-page ticket-page">
       <Loading loaded={loaded} reload={reload}>
         {(ticket) => <Conversation initial={ticket} />}
       </Loading>
@@ -201,7 +205,7 @@ function Conversation({ initial }: { initial: MiniAppTicketDetail }) {
     ));
 
   return (
-    <>
+    <section className="ticket-conversation">
       <div className="page-head">
         <h1 className="title">
           {ticket.subject ?? t('miniapp.support_ticket_untitled', { code: ticket.code ?? '' })}
@@ -211,7 +215,7 @@ function Conversation({ initial }: { initial: MiniAppTicketDetail }) {
       <p className="muted">
         {[ticket.code, ticket.categoryTitle].filter((part) => part !== null).join(' · ')}
       </p>
-      <Card>
+      <Card className="ticket-thread-card">
         <div className="thread">
           {ticket.messages.flatMap((message, index) => [
             ...systemLines(index),
@@ -259,7 +263,7 @@ function Conversation({ initial }: { initial: MiniAppTicketDetail }) {
           )}
         </>
       ) : (
-        <form className="compose" onSubmit={(event) => void send(event)}>
+        <form className="compose ticket-reply-form" onSubmit={(event) => void send(event)}>
           <label className="visually-hidden" htmlFor="ticket-reply">
             {t('miniapp.ticket_reply_label')}
           </label>
@@ -276,6 +280,6 @@ function Conversation({ initial }: { initial: MiniAppTicketDetail }) {
           </Button>
         </form>
       )}
-    </>
+    </section>
   );
 }

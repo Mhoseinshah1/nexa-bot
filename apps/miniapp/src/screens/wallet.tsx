@@ -22,6 +22,7 @@ import { botPhonePromptLink, openExternal, openTelegram } from '../telegram.js';
 import { phoneGateDeps, phoneNotAcceptedText, withPhoneVerification } from '../phone.js';
 import { Button, Card, Loading, errorText, useLoad } from '../ui.js';
 import { LEDGER_REASON_KEY, PAYMENT_METHOD_KEY, PAYMENT_STATE_KEY } from './wallet-labels.js';
+import '../styles/approved-account.css';
 
 /**
  * کیف پول: the balance, a top-up through the payment routes the server offers for that
@@ -39,14 +40,14 @@ export function Wallet() {
     [api],
   );
   return (
-    <main className="page">
+    <main className="page account-page wallet-page">
       <h1 className="title">{t('miniapp.wallet_title')}</h1>
       <Loading loaded={loaded} reload={reload}>
         {(wallet) => (
           <>
-            <Card className="balance">
-              <span className="muted">{t('miniapp.wallet_balance')}</span>
-              <strong className="figure">{money(wallet.balance)}</strong>
+            <Card className="balance account-wallet-hero">
+              <span className="account-eyebrow">{t('miniapp.wallet_balance')}</span>
+              <strong className="figure account-wallet-amount">{money(wallet.balance)}</strong>
             </Card>
             <TopUp wallet={wallet} />
             {wallet.giftCards && <GiftCard onRedeemed={reload} />}
@@ -108,7 +109,7 @@ function GiftCard({ onRedeemed }: { onRedeemed: () => void }) {
   };
 
   return (
-    <Card className="wallet-tight">
+    <Card className="wallet-tight account-gift">
       <h2>{t('miniapp.wallet_gift_title')}</h2>
       <form className="inline-form" onSubmit={submit}>
         <label className="field">
@@ -238,7 +239,7 @@ function TopUp({ wallet }: { wallet: MiniAppWalletResponse }) {
     });
 
   return (
-    <Card className="wallet-tight">
+    <Card className="wallet-tight account-topup">
       <h2>{t('miniapp.wallet_topup_title')}</h2>
       {wallet.presets.length > 0 && (
         <div className="presets" role="group" aria-label={t('miniapp.wallet_topup_title')}>
@@ -338,11 +339,11 @@ type HistoryTab = 'entries' | 'payments';
 function History() {
   const [tab, setTab] = useState<HistoryTab>('entries');
   return (
-    <section className="section">
+    <section className="section wallet-history">
       <div className="section-head">
         <h2>{t('miniapp.wallet_history_title')}</h2>
       </div>
-      <div className="chips" role="tablist">
+      <div className="chips account-history-tabs" role="tablist">
         {(['entries', 'payments'] as const).map((value) => (
           <button
             key={value}
@@ -484,7 +485,7 @@ function Paged<T extends { readonly id: string }>({
   if (items.length === 0) return <p className="muted">{empty}</p>;
   return (
     <Card>
-      <ul className="list tx-list">{items.map(row)}</ul>
+      <ul className="list tx-list account-transactions">{items.map(row)}</ul>
       {error !== null && <p className="error">{error}</p>}
       {next !== null && (
         <Button disabled={busy} onClick={() => void more()}>

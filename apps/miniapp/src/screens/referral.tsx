@@ -10,6 +10,7 @@ import { t, type MiniAppKey } from '../i18n/t.js';
 import { dateOnly, money } from '../format.js';
 import { openTelegram } from '../telegram.js';
 import { Button, Card, Loading, Ltr, errorText, useLoad } from '../ui.js';
+import '../styles/approved-account.css';
 
 /**
  * دعوت دوستان: the program's commission, the customer's own invite link (the bot's
@@ -92,7 +93,7 @@ function FriendsList({
     ['REWARD_PAID', first.counts.rewardPaid],
   ];
   return (
-    <Card>
+    <Card className="referral-friends-card">
       <h2 className="lead">{t('miniapp.referral_friends_title')}</h2>
       <p className="muted">
         {t('miniapp.referral_friends_total', { count: first.counts.friends })}
@@ -163,7 +164,7 @@ export function Referral() {
   );
   const [copy, setCopy] = useState<'idle' | 'done' | 'failed'>('idle');
   return (
-    <main className="page">
+    <main className="page account-page referral-page">
       <h1 className="title">{t('miniapp.referral_title')}</h1>
       <Loading loaded={loaded} reload={reload}>
         {(referral) =>
@@ -171,15 +172,15 @@ export function Referral() {
             <p className="muted">{t('miniapp.referral_inactive')}</p>
           ) : (
             <>
-              <Card>
+              <Card className="referral-hero">
                 <p className="lead">
                   {t('miniapp.referral_headline', { percent: referral.commissionPercent })}
                 </p>
                 <p className="muted">{t('miniapp.referral_note')}</p>
-                <div className="link-box">
+                <div className="link-box referral-link">
                   <Ltr>{referral.inviteLink}</Ltr>
                 </div>
-                <div className="actions">
+                <div className="actions referral-actions">
                   <Button
                     primary
                     onClick={() =>
@@ -204,7 +205,7 @@ export function Referral() {
                 {copy === 'failed' && <p className="error">{t('miniapp.referral_copy_failed')}</p>}
               </Card>
               {referral.stats !== null && (
-                <Card>
+                <Card className="referral-stats-card">
                   <div className="stats">
                     <span className="stat">
                       <b>{referral.stats.referralCount}</b>
@@ -222,7 +223,7 @@ export function Referral() {
                 </Card>
               )}
               <Friends />
-              <Card>
+              <Card className="referral-steps-card">
                 <ol className="list">
                   <li>{t('miniapp.referral_step_1')}</li>
                   <li>{t('miniapp.referral_step_2')}</li>

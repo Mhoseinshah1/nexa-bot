@@ -1,0 +1,490 @@
+/* Approved account surfaces: reusable hierarchy, soft color fields and clear action groups. */
+.account-page > .title {
+  margin-block-end: 2px;
+}
+
+.account-eyebrow {
+  color: var(--fg-2);
+  font-size: var(--fs-sm);
+  font-weight: 650;
+}
+
+/* Wallet --------------------------------------------------------------------------- */
+.account-wallet-hero {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  gap: 8px;
+  padding: clamp(18px, 5vw, 26px);
+  border-color: color-mix(in srgb, var(--accent) 25%, var(--edge));
+  background:
+    radial-gradient(
+      80% 130% at 100% 0%,
+      color-mix(in srgb, var(--accent) 14%, transparent),
+      transparent 70%
+    ),
+    linear-gradient(145deg, var(--glass-2), var(--glass));
+}
+
+.account-wallet-hero::after {
+  position: absolute;
+  z-index: -1;
+  inset-block-start: -42px;
+  inset-inline-start: -30px;
+  inline-size: 132px;
+  block-size: 132px;
+  border: 1px solid color-mix(in srgb, var(--accent) 12%, transparent);
+  border-radius: 50%;
+  box-shadow:
+    0 0 0 18px color-mix(in srgb, var(--accent) 4%, transparent),
+    0 0 0 38px color-mix(in srgb, var(--accent) 3%, transparent);
+  content: '';
+  pointer-events: none;
+}
+
+.account-wallet-amount {
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+  font-size: clamp(27px, 8vw, 38px);
+  line-height: 1.25;
+  letter-spacing: 0.01em;
+}
+
+.account-topup,
+.account-gift {
+  padding: 16px;
+  border-radius: 24px;
+}
+
+.account-topup > h2,
+.account-gift > h2 {
+  font-size: 16px;
+}
+
+.account-topup .presets {
+  gap: 8px;
+}
+
+.account-topup .chip {
+  min-block-size: 48px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+}
+
+.account-history-tabs {
+  width: fit-content;
+  max-inline-size: 100%;
+  padding: 4px;
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-pill);
+  background: var(--glass);
+}
+
+.account-history-tabs .chip {
+  min-block-size: 40px;
+  padding-inline: 18px;
+  border-color: transparent;
+  background: transparent;
+}
+
+.account-history-tabs .chip-on {
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+
+.account-transactions {
+  padding-inline: 14px;
+  border: 1px solid var(--edge);
+  border-radius: 20px;
+  background: var(--glass);
+}
+
+.account-transactions .tx {
+  min-block-size: 64px;
+  padding-block: 12px;
+}
+
+.account-transactions .tx-main strong {
+  font-size: 14px;
+}
+
+.account-transactions .amount {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Profile -------------------------------------------------------------------------- */
+.account-identity {
+  position: relative;
+  min-block-size: 102px;
+  padding: 18px;
+  border-radius: 24px;
+  background:
+    radial-gradient(
+      85% 130% at 0% 100%,
+      color-mix(in srgb, var(--usage) 12%, transparent),
+      transparent 72%
+    ),
+    linear-gradient(150deg, var(--glass-2), var(--glass));
+}
+
+.account-identity .avatar {
+  flex: none;
+  inline-size: 64px;
+  block-size: 64px;
+  border: 1px solid var(--edge);
+  box-shadow:
+    inset 0 1px 0 var(--spec),
+    0 8px 24px -16px var(--fg);
+}
+
+.profile-menu-card {
+  gap: 10px;
+  padding: 16px;
+  border-radius: 24px;
+}
+
+.profile-menu-card > h2 {
+  padding-block-end: 4px;
+}
+
+.account-link {
+  min-block-size: 54px;
+  padding-inline: 10px 4px;
+  border-block-start-color: color-mix(in srgb, var(--track) 80%, transparent);
+  border-radius: 12px;
+  font-weight: 620;
+  transition:
+    background-color 140ms ease,
+    padding-inline 140ms ease;
+}
+
+.account-link::after {
+  flex: none;
+  color: var(--fg-3);
+  content: '\2039';
+  font-size: 22px;
+  line-height: 1;
+}
+
+.account-link:hover,
+.account-link:focus-visible {
+  padding-inline: 14px 8px;
+  background: var(--glass-2);
+}
+
+.account-preferences {
+  border-color: color-mix(in srgb, var(--usage) 22%, var(--edge));
+}
+
+/* Referral ------------------------------------------------------------------------- */
+.referral-hero {
+  position: relative;
+  overflow: hidden;
+  gap: 14px;
+  padding: clamp(18px, 5vw, 24px);
+  border-color: color-mix(in srgb, var(--usage) 24%, var(--edge));
+  background:
+    radial-gradient(
+      80% 100% at 0% 0%,
+      color-mix(in srgb, var(--usage) 15%, transparent),
+      transparent 68%
+    ),
+    linear-gradient(150deg, var(--glass-2), var(--glass));
+}
+
+.referral-hero .lead {
+  max-inline-size: 34ch;
+  font-size: clamp(17px, 4.5vw, 21px);
+  line-height: 1.5;
+}
+
+.referral-link {
+  border: 1px dashed color-mix(in srgb, var(--usage) 45%, var(--edge));
+  background: color-mix(in srgb, var(--usage) 7%, var(--glass-2));
+  font-variant-numeric: tabular-nums;
+}
+
+.referral-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.referral-actions .btn {
+  inline-size: 100%;
+}
+
+.referral-stats-card {
+  border-color: color-mix(in srgb, var(--ok) 20%, var(--edge));
+}
+
+.referral-stats-card .stats {
+  padding-block: 4px;
+}
+
+.referral-stats-card .stat b {
+  font-variant-numeric: tabular-nums;
+}
+
+.referral-friends-card,
+.referral-steps-card {
+  border-radius: 22px;
+}
+
+.referral-friends-card .friend-counts {
+  padding-block: 8px;
+}
+
+/* Notifications -------------------------------------------------------------------- */
+.notification-head {
+  align-items: flex-start;
+}
+
+.notification-head .title {
+  align-self: center;
+}
+
+.notification-head .btn {
+  min-block-size: 42px;
+  padding-inline: 14px;
+}
+
+.notification-list {
+  padding-inline: 16px;
+  border-radius: 22px;
+}
+
+.notification-list .notice {
+  position: relative;
+  gap: 7px;
+  padding: 14px 8px;
+  border-radius: 12px;
+  transition: background-color 140ms ease;
+}
+
+.notification-list .notice:hover,
+.notification-list .notice:focus-visible {
+  background: var(--glass-2);
+}
+
+.notification-list .notice-unread {
+  padding-inline-start: 14px;
+}
+
+.notification-list .notice-unread::before {
+  position: absolute;
+  inset-block: 15px;
+  inset-inline-start: 0;
+  inline-size: 3px;
+  border-radius: var(--radius-pill);
+  background: var(--usage);
+  content: '';
+}
+
+.notification-list .notice-dot {
+  background: var(--usage);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--usage) 14%, transparent);
+}
+
+/* Support and ticket conversation -------------------------------------------------- */
+.support-head .title {
+  min-inline-size: 0;
+}
+
+.support-head .btn {
+  flex: none;
+}
+
+.support-tabs {
+  box-shadow:
+    inset 0 1px 0 var(--spec),
+    0 8px 20px -18px var(--fg);
+}
+
+.support-ticket-list {
+  padding-inline: 16px;
+  border-radius: 22px;
+}
+
+.support-ticket-list .ticket-row {
+  min-block-size: 72px;
+  padding: 14px 8px;
+  border-radius: 12px;
+  transition:
+    background-color 140ms ease,
+    padding-inline 140ms ease;
+}
+
+.support-ticket-list .ticket-row:hover,
+.support-ticket-list .ticket-row:focus-visible {
+  padding-inline: 12px;
+  background: var(--glass-2);
+}
+
+.support-ticket-list .card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.ticket-compose-card,
+.ticket-thread-card {
+  padding: 16px;
+  border-radius: 24px;
+}
+
+.ticket-compose-form {
+  gap: 14px;
+}
+
+.ticket-compose-form .field {
+  gap: 8px;
+  color: var(--fg-2);
+  font-weight: 620;
+}
+
+.ticket-compose-form select,
+.ticket-compose-form textarea,
+.ticket-reply-form textarea {
+  border-radius: 16px;
+}
+
+.ticket-compose-form textarea {
+  min-block-size: 140px;
+  line-height: 1.7;
+}
+
+.ticket-compose-form .btn,
+.ticket-reply-form .btn {
+  min-block-size: 50px;
+}
+
+.ticket-conversation {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+}
+
+.ticket-thread-card {
+  min-block-size: 160px;
+  background:
+    radial-gradient(
+      80% 90% at 0% 100%,
+      color-mix(in srgb, var(--usage) 5%, transparent),
+      transparent 70%
+    ),
+    var(--glass);
+}
+
+.ticket-conversation .thread {
+  gap: 12px;
+}
+
+.ticket-conversation .bubble {
+  max-inline-size: min(88%, 460px);
+  padding: 12px 14px;
+  border: 1px solid var(--edge);
+  border-radius: 18px 18px 6px 18px;
+  line-height: 1.65;
+}
+
+.ticket-conversation .bubble-mine {
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  border-radius: 18px 18px 18px 6px;
+}
+
+.ticket-conversation .bubble small + * {
+  display: block;
+  margin-block-start: 4px;
+}
+
+.ticket-reply-form {
+  position: sticky;
+  inset-block-end: calc(var(--tabbar-h) + 22px + env(safe-area-inset-bottom, 0px));
+  padding: 12px;
+  border: 1px solid var(--edge);
+  border-radius: 22px;
+  background: color-mix(in srgb, var(--bg-0) 88%, transparent);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: var(--card-shadow);
+}
+
+/* Connection guide ----------------------------------------------------------------- */
+.guide-platforms {
+  padding-block-end: 6px;
+}
+
+.guide-platforms .chip {
+  min-inline-size: 94px;
+  min-block-size: 46px;
+  font-weight: 650;
+}
+
+.guide-apps-card,
+.guide-steps-card {
+  gap: 14px;
+  padding: 16px;
+  border-radius: 24px;
+}
+
+.guide-apps-card .app-row {
+  padding: 12px;
+  border: 1px solid var(--edge);
+  border-radius: 16px;
+  background: var(--glass);
+}
+
+.guide-apps-card .app-row + .app-row {
+  padding-block-start: 12px;
+}
+
+.guide-apps-card .app-row > strong {
+  font-size: 15px;
+}
+
+.guide-steps-card .app-row {
+  padding-inline: 4px;
+}
+
+.guide-text {
+  padding: 12px;
+  border-inline-start: 2px solid var(--usage);
+  border-radius: 4px 14px 14px 4px;
+  background: var(--glass);
+  line-height: 1.8;
+}
+
+@media (max-width: 380px) {
+  .referral-actions {
+    grid-template-columns: 1fr;
+  }
+
+  .account-wallet-hero {
+    padding: 18px;
+  }
+
+  .notification-head .btn {
+    max-inline-size: 48%;
+    white-space: normal;
+  }
+
+  .support-head {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .support-head .btn {
+    inline-size: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .account-link {
+    transition: none;
+  }
+
+  .notification-list .notice,
+  .support-ticket-list .ticket-row {
+    transition: none;
+  }
+}

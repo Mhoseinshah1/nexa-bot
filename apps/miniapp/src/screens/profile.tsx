@@ -5,6 +5,7 @@ import { useApp } from '../app.js';
 import { t } from '../i18n/t.js';
 import { Button, Card, Ltr, errorText, useLoad } from '../ui.js';
 import { useTrialOffers } from './entry-points.js';
+import '../styles/approved-account.css';
 
 /**
  * پروفایل: who the bot knows the customer as (name and username from the Telegram profile
@@ -28,9 +29,9 @@ export function Profile() {
   const name = me.customer.firstName;
   const initial = (name ?? me.customer.username ?? '').trim().charAt(0);
   return (
-    <main className="page">
+    <main className="page account-page profile-page">
       <h1 className="title">{t('miniapp.profile_title')}</h1>
-      <Card className="identity">
+      <Card className="identity account-identity">
         {initial !== '' && (
           <span className="avatar" aria-hidden="true">
             {initial}
@@ -50,23 +51,43 @@ export function Profile() {
           )}
         </div>
       </Card>
-      <Card>
+      <Card className="profile-menu-card">
         <h2>{t('miniapp.profile_section_account')}</h2>
-        <button type="button" className="menu-row" onClick={() => navigate({ name: 'wallet' })}>
+        <button
+          type="button"
+          className="menu-row account-link"
+          onClick={() => navigate({ name: 'wallet' })}
+        >
           {t('miniapp.profile_wallet_history')}
         </button>
-        <button type="button" className="menu-row" onClick={() => navigate({ name: 'referral' })}>
+        <button
+          type="button"
+          className="menu-row account-link"
+          onClick={() => navigate({ name: 'referral' })}
+        >
           {t('miniapp.profile_referral')}
         </button>
         {loaded.state === 'ready' && loaded.data.offers.length > 0 && (
-          <button type="button" className="menu-row" onClick={() => navigate({ name: 'trial' })}>
+          <button
+            type="button"
+            className="menu-row account-link"
+            onClick={() => navigate({ name: 'trial' })}
+          >
             {t('miniapp.profile_trial')}
           </button>
         )}
-        <button type="button" className="menu-row" onClick={() => navigate({ name: 'support' })}>
+        <button
+          type="button"
+          className="menu-row account-link"
+          onClick={() => navigate({ name: 'support' })}
+        >
           {t('miniapp.support_title')}
         </button>
-        <button type="button" className="menu-row" onClick={() => navigate({ name: 'apps' })}>
+        <button
+          type="button"
+          className="menu-row account-link"
+          onClick={() => navigate({ name: 'apps' })}
+        >
           {t('miniapp.apps_title')}
         </button>
       </Card>
@@ -109,7 +130,7 @@ function Reminders() {
     }
   };
   return (
-    <Card>
+    <Card className="account-preferences">
       <h2>{t('miniapp.profile_reminders_title')}</h2>
       <p>{t(state.enabled ? 'miniapp.profile_reminders_on' : 'miniapp.profile_reminders_off')}</p>
       <div className="actions">
