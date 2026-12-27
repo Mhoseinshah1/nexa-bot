@@ -227,8 +227,8 @@ describe('order HTTP surface', () => {
       );
       return cookieFor(name, 'synthetic-password');
     }
-    const digital = await custom('digital-order-reader', ['digital.orders.view']);
-    const both = await custom('both-order-reader', ['orders.view', 'digital.orders.view']);
+    const digital = await custom('digital_order_reader', ['digital.orders.view']);
+    const both = await custom('both_order_reader', ['orders.view', 'digital.orders.view']);
     const vpnPage = unifiedOrderListResponseSchema.parse(
       (await get(ORDER_ROUTES.unified, viewerCookie)).json(),
     );
