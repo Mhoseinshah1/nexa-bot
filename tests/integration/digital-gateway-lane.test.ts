@@ -934,6 +934,33 @@ describe('the digital shop’s own payment accounts', () => {
     });
   });
 
+  it('defers a renewal without suitable stock and processes the next unpaid order', async () => {
+    await configure('TONPAYS', { secrets: { API_KEY: 'tp_digital_fixture_key_0001' } });
+    const active = await order(await product('INVENTORY'));
+    const unpaid = await order(await product('INVENTORY'));
+    const { paymentId } = await pay(active.orderId, 'TONPAYS');
+    await rows(sql`UPDATE orders SET expires_at = now() - interval '1 minute'`);
+    await rows(
+      sql`UPDATE orders SET updated_at = now() - interval '1 hour' WHERE id = ${active.orderId}`,
+    );
+    await rows(sql`UPDATE dp_inventory_items SET reserved_until = now() + interval '1 minute',
+        expires_at = now() + interval '20 minutes' WHERE reserved_order_line_id = ${active.lineId}`);
+
+    await ctx.container.digitalWebCheckout.sweep(tenantA, 1);
+    expect(await stateOf(unpaid.orderId)).toMatchObject({ state: 'AWAITING_PAYMENT' });
+    expect(
+      await rows(sql`SELECT stock_renewal_retry_at > now() AS deferred FROM dp_order_lines
+        WHERE id = ${active.lineId}`),
+    ).toEqual([{ deferred: true }]);
+
+    await ctx.container.digitalWebCheckout.sweep(tenantA, 1);
+    expect(await stateOf(unpaid.orderId)).toMatchObject({ state: 'EXPIRED' });
+    expect(await stateOf(active.orderId)).toMatchObject({ state: 'AWAITING_PAYMENT' });
+    expect(await rows(sql`SELECT state FROM payments WHERE id = ${paymentId}`)).toEqual([
+      { state: 'PENDING' },
+    ]);
+  });
+
   it.each(['MANUAL', 'INVENTORY_THEN_MANUAL'] as const)(
     '%s: a paid order waits for its operator, who delivers it once',
     async (strategy) => {

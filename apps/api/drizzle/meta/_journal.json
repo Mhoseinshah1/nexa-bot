@@ -3214,6 +3214,13 @@
       "when": 1798194233478,
       "tag": "0458_welcome_image",
       "breakpoints": true
+    },
+    {
+      "idx": 459,
+      "version": "7",
+      "when": 1798348769436,
+      "tag": "0459_digital_stock_renewal_retry",
+      "breakpoints": true
     }
   ]
 }

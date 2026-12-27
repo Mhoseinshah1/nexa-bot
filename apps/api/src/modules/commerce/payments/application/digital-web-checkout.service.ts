@@ -39,6 +39,8 @@ import type { PaymentRepository } from './ports.js';
 const REVIEW_HOLD_MS = 60 * 60_000;
 /** A hold this close to its end is renewed or let go. */
 const HOLD_RENEW_MS = 10 * 60_000;
+/** Leave at least one regular expiry pass for other orders after a failed renewal. */
+const HOLD_RETRY_MS = 2 * 60_000;
 const SELLABLE_MARGIN_MS = 30_000;
 
 export interface DigitalWebOrder {
@@ -49,6 +51,7 @@ export interface DigitalWebOrder {
   readonly channel: string;
   readonly total: Money;
   readonly expiresAt: Date | null;
+  readonly stockRenewalRetryAt: Date | null;
   readonly lineId: string;
   readonly variantId: string;
   readonly quantity: number;
@@ -84,6 +87,12 @@ export interface DigitalWebOrders {
     orderId: string,
     tx: TransactionScope,
   ): Promise<'NONE' | 'OPEN' | 'CLAIMED'>;
+  deferStockRenewal(
+    scope: TenantContext,
+    lineId: string,
+    at: Date,
+    tx: TransactionScope,
+  ): Promise<void>;
   close(
     scope: TenantContext,
     orderId: string,
@@ -314,8 +323,16 @@ export class DigitalWebCheckoutService {
           const flight = await this.deps.orders.moneyInFlight(scope, id, tx);
           if (flight !== 'NONE') {
             // Money may still arrive or already be under review.
+            if (order.stockRenewalRetryAt !== null && order.stockRenewalRetryAt > now) return false;
             const until = new Date(now.getTime() + REVIEW_HOLD_MS);
-            await this.renewStock(scope, order, now, until, tx);
+            if (!(await this.renewStock(scope, order, now, until, tx))) {
+              await this.deps.orders.deferStockRenewal(
+                scope,
+                order.lineId,
+                new Date(now.getTime() + HOLD_RETRY_MS),
+                tx,
+              );
+            }
             return false;
           }
           if (order.expiresAt > now) return false;

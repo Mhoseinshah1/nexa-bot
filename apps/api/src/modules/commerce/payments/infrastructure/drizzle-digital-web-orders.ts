@@ -1,7 +1,22 @@
-import { and, asc, eq, exists, inArray, isNotNull, lte, notExists, or, sql } from 'drizzle-orm';
-import { money, type CurrencyCode, type TenantContext } from '@nexa/contracts';
+import {
+  and,
+  asc,
+  eq,
+  exists,
+  inArray,
+  isNotNull,
+  isNull,
+  lte,
+  notExists,
+  or,
+  sql,
+} from 'drizzle-orm';
+import { isSystemContext, money, type CurrencyCode, type TenantContext } from '@nexa/contracts';
 import type { Database } from '../../../../infrastructure/persistence/database.js';
-import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
+import {
+  ScopeBound,
+  withSystemScopeIn,
+} from '../../../../infrastructure/persistence/database-scope.js';
 import {
   dpInventoryItems,
   dpOrderLines,
@@ -32,6 +47,7 @@ export class DrizzleDigitalWebOrders implements DigitalWebOrders {
         totalAmount: orders.totalAmount,
         currency: orders.currency,
         expiresAt: orders.expiresAt,
+        stockRenewalRetryAt: dpOrderLines.stockRenewalRetryAt,
         lineId: dpOrderLines.id,
         variantId: dpOrderLines.variantId,
         quantity: dpOrderLines.quantity,
@@ -107,11 +123,22 @@ export class DrizzleDigitalWebOrders implements DigitalWebOrders {
           eq(dpOrderLines.salesChannel, 'EXTERNAL_WEB'),
           or(
             and(lte(orders.expiresAt, now), notExists(livePayment)),
-            and(exists(holdEnds), exists(livePayment)),
+            and(
+              exists(holdEnds),
+              exists(livePayment),
+              or(
+                isNull(dpOrderLines.stockRenewalRetryAt),
+                lte(dpOrderLines.stockRenewalRetryAt, now),
+              ),
+            ),
           ),
         ),
       )
-      .orderBy(asc(orders.updatedAt), asc(orders.id))
+      .orderBy(
+        sql`${dpOrderLines.stockRenewalRetryAt} ASC NULLS FIRST`,
+        asc(orders.updatedAt),
+        asc(orders.id),
+      )
       .limit(limit);
     return rows.map(({ id }) => id);
   }
@@ -144,6 +171,31 @@ export class DrizzleDigitalWebOrders implements DigitalWebOrders {
         ),
       );
     return rows.length === 0 ? 'NONE' : rows.some(({ claimed }) => claimed) ? 'CLAIMED' : 'OPEN';
+  }
+
+  async deferStockRenewal(
+    scope: TenantContext,
+    lineId: string,
+    at: Date,
+    { tx, scope: txScope }: TransactionScope,
+  ) {
+    const tenantId = requireTenantId(scope);
+    if (!isSystemContext(txScope) && requireTenantId(txScope) !== tenantId) {
+      throw new Error('Digital checkout transaction scope mismatch.');
+    }
+    await withSystemScopeIn(tx, 'digital checkout: schedule a stock renewal retry', async () => {
+      const { rowCount } = await tx
+        .update(dpOrderLines)
+        .set({ stockRenewalRetryAt: at })
+        .where(
+          and(
+            eq(dpOrderLines.tenantId, tenantId),
+            eq(dpOrderLines.id, lineId),
+            eq(dpOrderLines.salesChannel, 'EXTERNAL_WEB'),
+          ),
+        );
+      if (rowCount !== 1) throw new Error('The locked digital order line could not be deferred.');
+    });
   }
 
   async close(
