@@ -1,6 +1,6 @@
 # پایهٔ فنی PR منطقی ۸ خدمات مجازی
 
-> **سند تاریخی.** این متن وضعیت شاخهٔ PR ۸ را هنگام شروع ثبت می‌کند. بازپرداخت Stars اکنون به درگاه، worker و پنل مدیریت متصل است و معیارهای M‑2 تصویب شده‌اند ([`project-status.md`](project-status.md)). وضعیت فعلی در [`digital-commerce.md`](digital-commerce.md) آمده است. اعتبار جایگزین کیف پول هنوز ساخته نشده است.
+> **سند تاریخی.** این متن وضعیت شاخهٔ PR ۸ را هنگام شروع ثبت می‌کند. بازپرداخت Stars اکنون به درگاه، worker و پنل مدیریت متصل است و معیارهای M‑2 تصویب شده‌اند ([`project-status.md`](project-status.md)). وضعیت فعلی در [`digital-commerce.md`](digital-commerce.md) آمده است.
 
 شاخهٔ توسعه از کامیت ادغام PR ۷، یعنی `dfc35790f7857a8bd9baf543dabd0a577065d1ee`، شروع شده است. این پیش‌نویس از جدول‌های موجود `refunds` و `refund_provider_attempts` استفاده می‌کند و هنوز به درگاه، worker یا رابط کاربری متصل نیست. [Issue #623](https://github.com/Mhoseinshah1/nexa-bot/issues/623)
 
