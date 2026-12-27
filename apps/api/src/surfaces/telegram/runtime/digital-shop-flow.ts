@@ -539,7 +539,11 @@ async function acceptStarsWallet(
   { orderId, providerRefundId }: Extract<ShopAction, { action: 'STARS_WALLET_CONSENT' }>,
 ): Promise<PendingReply> {
   const { shop, scope, actor, customerId } = turn;
-  await shop.refunds.consentToStarsWallet(scope, actor, customerId, orderId, providerRefundId);
+  await shop.refunds.consentToStarsWallet(scope, actor, customerId, {
+    orderId,
+    providerRefundId,
+    idempotencyKey: turn.idempotencyKey,
+  });
   return orderScreen(turn, orderId);
 }
 

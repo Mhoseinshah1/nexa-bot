@@ -911,14 +911,18 @@ describe('paid digital fulfillment', () => {
     await expect(compensate()).rejects.toMatchObject({
       details: { reason: 'STARS_WALLET_UNAVAILABLE' },
     });
+    const consent = { orderId, providerRefundId: refundId, idempotencyKey: randomUUID() };
     await expect(
-      desk.consentToStarsWallet(scope, reviewer, customerId, orderId, refundId),
+      desk.consentToStarsWallet(scope, reviewer, customerId, consent),
     ).rejects.toMatchObject({ kind: 'NOT_FOUND' });
     await expect(
-      desk.consentToStarsWallet(scope, customer, customerId, orderId, unrelated.refundId),
+      desk.consentToStarsWallet(scope, customer, customerId, {
+        ...consent,
+        providerRefundId: unrelated.refundId,
+      }),
     ).rejects.toMatchObject({ kind: 'NOT_FOUND' });
-    await desk.consentToStarsWallet(scope, customer, customerId, orderId, refundId);
-    await desk.consentToStarsWallet(scope, customer, customerId, orderId, refundId);
+    await desk.consentToStarsWallet(scope, customer, customerId, consent);
+    await desk.consentToStarsWallet(scope, customer, customerId, consent);
     await expect(
       desk.compensateStars(scope, customer, {
         orderId,
@@ -938,6 +942,15 @@ describe('paid digital fulfillment', () => {
       expect.objectContaining({ channel: 'WALLET_CREDIT' }),
     );
     expect(await execution.dispatch(scope, system, refundId)).toBe('UNAVAILABLE');
+    await expect(
+      desk.consentToStarsWallet(scope, customer, customerId, consent),
+    ).resolves.toBeUndefined();
+    await expect(
+      desk.consentToStarsWallet(scope, customer, customerId, {
+        ...consent,
+        providerRefundId: unrelated.refundId,
+      }),
+    ).rejects.toMatchObject({ code: PLATFORM_ERROR_CODES.IDEMPOTENCY_PAYLOAD_MISMATCH });
     expect(await counts(fixture)).toMatchObject({ order_state: 'REFUNDED', wallet: 1 });
     const ledger = await owner.db.execute(sql`
       SELECT amount, currency, reason FROM wallet_entries

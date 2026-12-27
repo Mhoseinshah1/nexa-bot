@@ -434,15 +434,23 @@ export class DigitalRefundDeskService {
     scope: TenantContext,
     actor: ActorContext,
     customerId: UserId,
-    orderId: string,
-    providerRefundId: string,
+    input: { orderId: string; providerRefundId: string; idempotencyKey: string },
   ): Promise<void> {
     const action = 'digital_refund.wallet_consent';
+    const { orderId, providerRefundId, idempotencyKey } = input;
     await this.mutate(scope, actor, PAYMENT_PLACE_PERMISSION, action, orderId, async (tx) => {
       if (actor.type !== 'CUSTOMER' || actor.id !== customerId || scope.botInstanceId === null) {
         throw notFound();
       }
+      const { idempotency } = this.deps;
+      const key = `${action}:${scope.botInstanceId}:${customerId}:${idempotencyKey}`;
+      const requestHash = hashRequest({ orderId, providerRefundId });
+      const replay = () =>
+        idempotency.find<{ accepted: true }>(scope, 'TELEGRAM', key, requestHash, tx);
+      if ((await replay()) !== null) return;
       const offer = await this.walletTarget(scope, orderId, tx);
+      // A concurrent acceptance may have committed while this transaction waited for the order lock.
+      if ((await replay()) !== null) return;
       if (offer?.customerId !== customerId || offer.providerRefundId !== providerRefundId) {
         throw notFound();
       }
@@ -464,6 +472,7 @@ export class DigitalRefundDeskService {
           tx,
         );
       }
+      await rememberOnce(idempotency, scope, 'TELEGRAM', key, requestHash, { accepted: true }, tx);
     });
   }
 
