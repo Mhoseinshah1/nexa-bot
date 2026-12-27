@@ -103,11 +103,13 @@ type OfferInput = NonNullable<ReturnType<typeof variantInput>['resellerOffers']>
 function TierOffers({
   offers,
   tiers,
+  currency,
   cost,
   onChange,
 }: {
   offers: OfferInput[];
   tiers: readonly { readonly id: string; readonly name: string }[];
+  currency: CurrencyCode;
   cost: string;
   onChange: (offers: OfferInput[]) => void;
 }) {
@@ -123,7 +125,7 @@ function TierOffers({
           <legend>{tiers.find(({ id }) => id === offer.tierId)?.name ?? offer.tierId}</legend>
           <div className="grid c2">
             <Text
-              label={t('web.digital_price')}
+              label={`${t('web.digital_price')} (${currency})`}
               value={offer.amountMinor}
               required
               change={(amountMinor) =>
@@ -367,7 +369,8 @@ export function VariantEditor({
               termsFa: input.terms,
               warrantyDays: numberOrNull(input.warranty),
               ...(mayManageOffers &&
-              JSON.stringify(initial.resellerOffers) !== JSON.stringify(input.resellerOffers)
+              (JSON.stringify(initial.resellerOffers) !== JSON.stringify(input.resellerOffers) ||
+                (input.currency !== initial.currency && (input.resellerOffers?.length ?? 0) > 0))
                 ? {
                     resellerOffers:
                       input.resellerOffers?.map((offer) => ({
@@ -483,6 +486,7 @@ export function VariantEditor({
                 <TierOffers
                   offers={input.resellerOffers}
                   tiers={tiers.data?.tiers ?? []}
+                  currency={input.currency}
                   cost={input.currency === input.costCurrency ? input.cost : ''}
                   onChange={(resellerOffers) => setInput({ ...input, resellerOffers })}
                 />

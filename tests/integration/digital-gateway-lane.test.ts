@@ -892,6 +892,37 @@ describe('the digital shop’s own payment accounts', () => {
       money: { amountMinor: PRICE.toString(), currency: 'IRT' },
     });
     expect(suspended.variant.termsTextHash).not.toBe(web.variant.termsTextHash);
+
+    const editable = await ctx.container.digitalCatalog.mutate(tenantA, owner, {
+      action: 'SET_VARIANT_STATUS',
+      id: variantId,
+      expectedRevision: 1,
+      expectedStatus: 'PUBLISHED',
+      status: 'UNPUBLISHED',
+      idempotencyKey: randomUUID(),
+    });
+    if (!('revision' in editable)) throw new Error('Expected the edited digital variant.');
+    const {
+      id: _id,
+      createdAt: _createdAt,
+      status: _status,
+      publishable: _publishable,
+      revision,
+      ...draft
+    } = editable;
+    await expect(
+      ctx.container.digitalCatalog.mutate(tenantA, owner, {
+        action: 'UPDATE_VARIANT',
+        id: variantId,
+        expectedRevision: revision,
+        idempotencyKey: randomUUID(),
+        draft: {
+          ...draft,
+          price: { ...draft.price, currency: 'USD' },
+          policy: { termsFa: TERMS, warrantyDays: null },
+        },
+      }),
+    ).rejects.toMatchObject({ kind: 'CONFLICT' });
   });
 
   it('keeps the two accounts of one provider apart, in configuration, credentials and state', async () => {
@@ -1045,16 +1076,30 @@ describe('the digital shop’s own payment accounts', () => {
     const variantId = await product('MANUAL', 0);
     const { supplierPurchases, manualFulfillment, wallet } = ctx.container;
     const { id: supplierId } = await supplierPurchases.configure(tenantA, owner, {
-      action: 'CREATE_SUPPLIER', name: 'تأمین‌کنندهٔ آزمایشی', enabled: true, idempotencyKey: randomUUID(),
+      action: 'CREATE_SUPPLIER',
+      name: 'تأمین‌کنندهٔ آزمایشی',
+      enabled: true,
+      idempotencyKey: randomUUID(),
     });
     const { id: mappingId } = await supplierPurchases.configure(tenantA, owner, {
-      action: 'CREATE_MAPPING', supplierId, variantId, sku: 'FIXTURE-1', currency: 'IRT',
-      maxQuantity: 1, maxTotalMinor: '100000', enabled: true, idempotencyKey: randomUUID(),
+      action: 'CREATE_MAPPING',
+      supplierId,
+      variantId,
+      sku: 'FIXTURE-1',
+      currency: 'IRT',
+      maxQuantity: 1,
+      maxTotalMinor: '100000',
+      enabled: true,
+      idempotencyKey: randomUUID(),
     });
     const { orderId } = await order(variantId);
     expect(await manualFulfillment.list(tenantA, owner, {})).toMatchObject({ items: [] });
     await wallet.adjust(tenantA, owner, buyer, {
-      direction: 'CREDIT', amountMinor: PRICE, currency: 'IRT', note: 'آزمایش', idempotencyKey: randomUUID(),
+      direction: 'CREDIT',
+      amountMinor: PRICE,
+      currency: 'IRT',
+      note: 'آزمایش',
+      idempotencyKey: randomUUID(),
     });
     await pay(orderId, 'WALLET');
     const [step] = (await manualFulfillment.list(tenantA, owner, {})).items;
@@ -1063,28 +1108,67 @@ describe('the digital shop’s own payment accounts', () => {
     expect(await supplierPurchases.options(tenantA, owner, stepId)).toMatchObject({ items: [] });
     await run({ action: 'CLAIM', idempotencyKey: randomUUID() });
     expect(await supplierPurchases.options(tenantA, owner, stepId)).toEqual({
-      items: [{ id: mappingId, supplierName: 'تأمین‌کنندهٔ آزمایشی', sku: 'FIXTURE-1', currency: 'IRT' }],
+      items: [
+        { id: mappingId, supplierName: 'تأمین‌کنندهٔ آزمایشی', sku: 'FIXTURE-1', currency: 'IRT' },
+      ],
     });
-    const start = { action: 'START', leaseVersion: 1, idempotencyKey: randomUUID(),
-      supplier: { mappingId, estimatedTotalMinor: '90000' } };
-    await expect(run({ ...start, supplier: { mappingId, estimatedTotalMinor: '100001' } })).rejects.toMatchObject({ kind: 'CONFLICT' });
+    const start = {
+      action: 'START',
+      leaseVersion: 1,
+      idempotencyKey: randomUUID(),
+      supplier: { mappingId, estimatedTotalMinor: '90000' },
+    };
+    await expect(
+      run({ ...start, supplier: { mappingId, estimatedTotalMinor: '100001' } }),
+    ).rejects.toMatchObject({ kind: 'CONFLICT' });
     expect(await supplierPurchases.purchases(tenantA, owner, {})).toMatchObject({ items: [] });
     const started = await run(start);
     const intentId = started.intent?.id ?? '';
     expect(await run(start)).toEqual(started);
-    await expect(run({ ...start, idempotencyKey: randomUUID() })).rejects.toMatchObject({ kind: 'CONFLICT' });
-
-    const evidence = { actualTotalMinor: '91000', reference: 'SYNTHETIC-REF', idempotencyKey: randomUUID() };
-    await expect(supplierPurchases.reconcile(tenantA, owner, intentId, evidence)).rejects.toMatchObject({ kind: 'CONFLICT' });
-    await run({ action: 'COMPLETE', leaseVersion: 1, intentId, delivery: 'تحویل آزمایشی', idempotencyKey: randomUUID() });
-    expect(await supplierPurchases.reconcile(tenantA, owner, intentId, evidence)).toEqual({ id: intentId });
-    expect(await supplierPurchases.reconcile(tenantA, owner, intentId, evidence)).toEqual({ id: intentId });
-    await expect(supplierPurchases.reconcile(tenantA, owner, intentId, { ...evidence, idempotencyKey: randomUUID() }))
-      .rejects.toMatchObject({ kind: 'CONFLICT' });
-    expect(await supplierPurchases.purchases(tenantA, owner, { status: 'EXECUTED' })).toMatchObject({
-      items: [{ intentId, orderId, currency: 'IRT', estimatedTotalMinor: '90000',
-        reconciliation: { actualTotalMinor: '91000', reference: 'SYNTHETIC-REF' } }],
+    await expect(run({ ...start, idempotencyKey: randomUUID() })).rejects.toMatchObject({
+      kind: 'CONFLICT',
     });
+
+    const evidence = {
+      actualTotalMinor: '91000',
+      reference: 'SYNTHETIC-REF',
+      idempotencyKey: randomUUID(),
+    };
+    await expect(
+      supplierPurchases.reconcile(tenantA, owner, intentId, evidence),
+    ).rejects.toMatchObject({ kind: 'CONFLICT' });
+    await run({
+      action: 'COMPLETE',
+      leaseVersion: 1,
+      intentId,
+      delivery: 'تحویل آزمایشی',
+      idempotencyKey: randomUUID(),
+    });
+    expect(await supplierPurchases.reconcile(tenantA, owner, intentId, evidence)).toEqual({
+      id: intentId,
+    });
+    expect(await supplierPurchases.reconcile(tenantA, owner, intentId, evidence)).toEqual({
+      id: intentId,
+    });
+    await expect(
+      supplierPurchases.reconcile(tenantA, owner, intentId, {
+        ...evidence,
+        idempotencyKey: randomUUID(),
+      }),
+    ).rejects.toMatchObject({ kind: 'CONFLICT' });
+    expect(await supplierPurchases.purchases(tenantA, owner, { status: 'EXECUTED' })).toMatchObject(
+      {
+        items: [
+          {
+            intentId,
+            orderId,
+            currency: 'IRT',
+            estimatedTotalMinor: '90000',
+            reconciliation: { actualTotalMinor: '91000', reference: 'SYNTHETIC-REF' },
+          },
+        ],
+      },
+    );
   });
 
   it.each(['MANUAL', 'INVENTORY_THEN_MANUAL'] as const)(

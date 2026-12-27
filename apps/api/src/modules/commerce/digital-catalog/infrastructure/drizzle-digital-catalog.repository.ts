@@ -370,6 +370,13 @@ export class DrizzleDigitalCatalogRepository implements DigitalCatalogRepository
         if (command.action === 'UPDATE_VARIANT') {
           if (before.status !== 'DRAFT' && before.status !== 'UNPUBLISHED')
             conflict('Only a draft or an unpublished variant can be edited.');
+          if (
+            before.price.currency !== command.draft.price.currency &&
+            (before.policy.resellerOffers?.length ?? 0) > 0 &&
+            command.draft.policy.resellerOffers === undefined
+          ) {
+            conflict('Confirm the reseller prices explicitly when changing the sale currency.');
+          }
           const draft =
             command.draft.policy.resellerOffers === undefined &&
             before.policy.resellerOffers !== undefined
