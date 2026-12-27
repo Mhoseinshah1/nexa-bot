@@ -270,6 +270,85 @@ describe('the digital shop’s screens', () => {
     expect(screen.queryByText(fa('miniapp.digital_other_method'))).toBeNull();
   });
 
+  it('only offers a warranty claim when the server permits it and opens the returned ticket', async () => {
+    serve(
+      {
+        [`GET /digital-orders/${ID}`]: detail({
+          order: {
+            ...detail({}).order,
+            state: 'PAID',
+            fulfillment: 'DELIVERED',
+            channel: 'TELEGRAM_MINIAPP',
+          },
+          warrantyUntil: '2027-01-01T10:00:00.000Z',
+          mayClaimWarranty: true,
+          terms: 'شرایط ثبت‌شده',
+        }),
+        [`POST /digital-orders/${ID}/warranty-request`]: { ticketId: OTHER },
+      },
+      false,
+    );
+    render(<DigitalOrder orderId={ID} />);
+    fireEvent.click(
+      await screen.findByRole('button', { name: fa('miniapp.digital_warranty_claim') }),
+    );
+    fireEvent.change(screen.getByLabelText(fa('miniapp.digital_warranty_reason')), {
+      target: { value: 'broken' },
+    });
+    fireEvent.change(screen.getByLabelText(fa('miniapp.digital_warranty_note')), {
+      target: { value: '  کد کار نمی‌کند  ' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: fa('miniapp.digital_warranty_send') }));
+    await waitFor(() =>
+      expect((state.ctx as { navigate: ReturnType<typeof vi.fn> }).navigate).toHaveBeenCalledWith({
+        name: 'ticket',
+        ticketId: OTHER,
+      }),
+    );
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({
+      path: `POST /digital-orders/${ID}/warranty-request`,
+      body: { reason: 'broken', note: 'کد کار نمی‌کند', idempotencyKey: expect.any(String) },
+    });
+    expect(screen.getByText('شرایط ثبت‌شده')).toBeTruthy();
+  });
+
+  it('reuses the warranty request key after an uncertain failure', async () => {
+    serve({});
+    const requests: { reason: string; idempotencyKey: string }[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init: RequestInit = {}) => {
+        if (init.method !== 'POST')
+          return new Response(JSON.stringify(detail({ mayClaimWarranty: true })), { status: 200 });
+        requests.push(JSON.parse(String(init.body)) as { reason: string; idempotencyKey: string });
+        return requests.length === 1
+          ? new Response('{}', { status: 503 })
+          : new Response(JSON.stringify({ ticketId: OTHER }), { status: 200 });
+      }),
+    );
+    render(<DigitalOrder orderId={ID} />);
+    fireEvent.click(
+      await screen.findByRole('button', { name: fa('miniapp.digital_warranty_claim') }),
+    );
+    fireEvent.change(screen.getByLabelText(fa('miniapp.digital_warranty_reason')), {
+      target: { value: 'other' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: fa('miniapp.digital_warranty_send') }));
+    await screen.findByText(fa('miniapp.error'));
+    fireEvent.click(screen.getByRole('button', { name: fa('miniapp.digital_warranty_send') }));
+    await screen.findByText(fa('miniapp.digital_warranty_sent'));
+    expect(requests).toHaveLength(2);
+    expect(requests[0]?.idempotencyKey).toBe(requests[1]?.idempotencyKey);
+  });
+
+  it('does not offer a warranty claim without server permission', async () => {
+    serve({ [`GET /digital-orders/${ID}`]: detail({ mayClaimWarranty: false }) });
+    render(<DigitalOrder orderId={ID} />);
+    await screen.findByText('حساب');
+    expect(screen.queryByRole('button', { name: fa('miniapp.digital_warranty_claim') })).toBeNull();
+  });
+
   it('opens what was delivered only when it is asked for', async () => {
     serve({
       [`GET /digital-orders/${ID}`]: detail({

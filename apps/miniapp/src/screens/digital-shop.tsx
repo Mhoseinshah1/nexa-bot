@@ -1,6 +1,6 @@
 import '../styles/digital-shop.css';
 import digitalBox from '../assets/digital-box.webp';
-import { useState, type ChangeEvent } from 'react';
+import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   DIGITAL_SHOP_ROUTES,
   MINIAPP_RECEIPT_IMAGE_TYPES,
@@ -15,6 +15,7 @@ import {
   digitalShopPayResponseSchema,
   digitalShopProductSchema,
   digitalShopRevealSchema,
+  digitalWarrantyAskedSchema,
   miniAppStarsInvoiceSchema,
   type DigitalFormField,
   type DigitalPaymentMethod,
@@ -23,6 +24,7 @@ import {
   type DigitalShopOrderDetail,
   type DigitalShopPrice,
   type DigitalShopVariant,
+  type DigitalWarrantyReason,
 } from '@nexa/contracts';
 import { newKey } from '../api.js';
 import { useApp } from '../app.js';
@@ -645,13 +647,116 @@ export function DigitalOrder({ orderId }: { orderId: string }) {
                   )}
                 </Card>
               )}
+              {detail.subscription?.endsAt != null && (
+                <p className="muted">
+                  {t('miniapp.digital_subscription_until', {
+                    at: dateTime(detail.subscription.endsAt),
+                  })}
+                </p>
+              )}
+              {detail.warrantyUntil != null && (
+                <p className="muted">
+                  {t('miniapp.digital_warranty_until', { at: dateTime(detail.warrantyUntil) })}
+                </p>
+              )}
+              {detail.terms !== '' && (
+                <Card>
+                  <details>
+                    <summary>{t('miniapp.digital_terms_at_purchase')}</summary>
+                    <p className="prose">{detail.terms}</p>
+                  </details>
+                </Card>
+              )}
               {detail.mayRequestRefund && <AskRefund orderId={order.id} busy={busy} act={act} />}
+              {detail.mayClaimWarranty === true && <WarrantyRequest orderId={order.id} />}
               <OrderSupport />
             </>
           );
         }}
       </Loading>
     </main>
+  );
+}
+
+const WARRANTY_REASONS: readonly { value: DigitalWarrantyReason; label: MiniAppKey }[] = [
+  { value: 'broken', label: 'miniapp.digital_warranty_broken' },
+  { value: 'stopped', label: 'miniapp.digital_warranty_stopped' },
+  { value: 'other', label: 'miniapp.digital_warranty_other' },
+];
+
+/** A warranty request uses the customer's real order and creates or returns its open ticket. */
+function WarrantyRequest({ orderId }: { orderId: string }) {
+  const { api, navigate, outside } = useApp();
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState<DigitalWarrantyReason | ''>('');
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [sent, setSent] = useState(false);
+  const request = useRef<{ fingerprint: string; key: string } | null>(null);
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (reason === '' || busy) return;
+    const trimmed = note.trim();
+    const fingerprint = JSON.stringify([orderId, reason, trimmed]);
+    if (request.current?.fingerprint !== fingerprint)
+      request.current = { fingerprint, key: newKey() };
+    const key = request.current.key;
+    setBusy(true);
+    setError(null);
+    try {
+      const answer = await api.post(
+        DIGITAL_SHOP_ROUTES.warranty,
+        { orderId },
+        digitalWarrantyAskedSchema,
+        { reason, ...(trimmed === '' ? {} : { note: trimmed }), idempotencyKey: key },
+        key,
+      );
+      if (outside) setSent(true);
+      else navigate({ name: 'ticket', ticketId: answer.ticketId });
+    } catch (failure) {
+      setError(errorText(failure));
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (sent) return <p role="status">{t('miniapp.digital_warranty_sent')}</p>;
+  if (!open)
+    return <Button onClick={() => setOpen(true)}>{t('miniapp.digital_warranty_claim')}</Button>;
+  return (
+    <Card>
+      <form className="section" onSubmit={(event) => void submit(event)}>
+        <label className="field">
+          <span>{t('miniapp.digital_warranty_reason')}</span>
+          <select
+            value={reason}
+            required
+            disabled={busy}
+            onChange={(event) => setReason(event.target.value as DigitalWarrantyReason | '')}
+          >
+            <option value="">{t('miniapp.digital_choose')}</option>
+            {WARRANTY_REASONS.map((one) => (
+              <option key={one.value} value={one.value}>
+                {t(one.label)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="field">
+          <span>{t('miniapp.digital_warranty_note')}</span>
+          <textarea
+            value={note}
+            maxLength={1000}
+            disabled={busy}
+            onChange={(event) => setNote(event.target.value)}
+          />
+        </label>
+        {error !== null && <p className="error">{error}</p>}
+        <Button type="submit" primary disabled={busy || reason === ''}>
+          {t('miniapp.digital_warranty_send')}
+        </Button>
+      </form>
+    </Card>
   );
 }
 
