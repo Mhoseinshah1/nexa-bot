@@ -2,7 +2,7 @@ import { useApp } from '../app.js';
 import { t } from '../i18n/t.js';
 
 export function ShopSwitch({ current }: { current: 'store' | 'digital' }) {
-  const { me, outside, navigate, replace } = useApp();
+  const { me, outside, replace } = useApp();
   if (outside || !me.digitalShop) return null;
   return (
     <div className="shop-switch" role="group" aria-label={t('miniapp.store_title')}>
@@ -16,7 +16,7 @@ export function ShopSwitch({ current }: { current: 'store' | 'digital' }) {
       <button
         type="button"
         aria-pressed={current === 'digital'}
-        onClick={() => current !== 'digital' && navigate({ name: 'digital' })}
+        onClick={() => current !== 'digital' && replace({ name: 'digital' })}
       >
         {t('miniapp.digital_title')}
       </button>

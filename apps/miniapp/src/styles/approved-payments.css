@@ -1,0 +1,89 @@
+.payment-page .checkout-summary,
+.transfer-amount,
+.transfer-card,
+.payment-status-panel {
+  background: linear-gradient(150deg, var(--glass-2), var(--glass));
+}
+
+.checkout-total {
+  padding: 8px 10px;
+  border: 1px solid var(--edge);
+  border-radius: 13px;
+  background: var(--glass);
+}
+
+.checkout-total strong,
+.transfer-amount .row-value,
+.transfer-card .row-value {
+  font-size: 19px;
+  overflow-wrap: anywhere;
+}
+
+.checkout-methods .method {
+  justify-content: flex-start;
+  align-items: center;
+  padding: 10px;
+}
+
+.method-copy {
+  display: grid;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.method-choice,
+.payment-status-head > span {
+  display: inline-block;
+  flex: none;
+  inline-size: 14px;
+  block-size: 14px;
+  border: 2px solid currentColor;
+  border-radius: 50%;
+}
+
+.method-on .method-choice {
+  box-shadow: inset 0 0 0 2px var(--bg-0);
+  background: currentColor;
+}
+
+.checkout-actions {
+  display: grid;
+  gap: 8px;
+}
+
+.payment-page .steps {
+  gap: 4px;
+}
+
+.payment-page .step {
+  display: grid;
+  place-items: center;
+  border-radius: 11px;
+  line-height: 1.3;
+}
+
+.receipt-panel:focus-within,
+.tonpays-payment-panel label:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.payment-status-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+
+.payment-status-head > span {
+  color: var(--usage);
+}
+
+.payment-status-head[data-state='CONFIRMED'] > span {
+  color: var(--ok);
+  background: var(--ok-soft);
+}
+
+.payment-status-head:not([data-state='CONFIRMED'], [data-state='PENDING']) > span {
+  color: var(--fg-2);
+}

@@ -56,7 +56,7 @@ export function Checkout({ orderId }: { orderId: string }) {
     return { order, routes, isDigital };
   }, [api, orderId]);
   return (
-    <main className="page">
+    <main className="page payment-page checkout-page">
       <h1 className="title">{t('miniapp.checkout_title')}</h1>
       <Loading loaded={loaded} reload={reload}>
         {({ order, routes, isDigital }) =>
@@ -191,7 +191,7 @@ function Invoice({
   const payable = routes !== null;
   return (
     <>
-      <Card>
+      <Card className="checkout-summary">
         <Row label={t('miniapp.checkout_order')} value={<Ltr>{order.code}</Ltr>} />
         <Row label={t('miniapp.checkout_plan')} value={order.title} />
         {order.trafficBytes !== null && (
@@ -223,7 +223,9 @@ function Invoice({
             value={money(order.discount)}
           />
         )}
-        <Row label={t('miniapp.checkout_total')} value={<strong>{money(order.total)}</strong>} />
+        <div className="checkout-total">
+          <Row label={t('miniapp.checkout_total')} value={<strong>{money(order.total)}</strong>} />
+        </div>
         {order.cashback !== null && (
           <Row label={t('miniapp.checkout_cashback')} value={money(order.cashback)} />
         )}
@@ -306,9 +308,9 @@ function Invoice({
       {routes === null ? (
         <p className="muted">{t('miniapp.checkout_not_payable')}</p>
       ) : (
-        <Card>
-          <h2>{t('miniapp.checkout_methods')}</h2>
-          <div className="methods" role="radiogroup">
+        <Card className="checkout-methods">
+          <h2 id="checkout-payment-methods">{t('miniapp.checkout_methods')}</h2>
+          <div className="methods" role="radiogroup" aria-labelledby="checkout-payment-methods">
             <MethodTile
               selected={method?.kind === 'WALLET'}
               disabled={!routes.wallet.sufficient}
@@ -339,12 +341,14 @@ function Invoice({
             ))}
           </div>
           {routes.routes.length === 0 && <p className="muted">{t('miniapp.checkout_no_routes')}</p>}
-          <Button primary disabled={busy || method === null} onClick={pay}>
-            {t('miniapp.checkout_pay')}
-          </Button>
-          <Button disabled={busy} onClick={() => setConfirmCancel(true)}>
-            {t('miniapp.checkout_cancel')}
-          </Button>
+          <div className="checkout-actions">
+            <Button primary disabled={busy || method === null} onClick={pay}>
+              {t('miniapp.checkout_pay')}
+            </Button>
+            <Button disabled={busy} onClick={() => setConfirmCancel(true)}>
+              {t('miniapp.checkout_cancel')}
+            </Button>
+          </div>
         </Card>
       )}
       {error !== null && <p className="error">{error}</p>}
@@ -394,8 +398,11 @@ function MethodTile({
       disabled={disabled}
       onClick={onSelect}
     >
-      <strong>{title}</strong>
-      {detail !== null && <span className="muted">{detail}</span>}
+      <span className="method-choice" aria-hidden="true" />
+      <span className="method-copy">
+        <strong>{title}</strong>
+        {detail !== null && <span className="muted">{detail}</span>}
+      </span>
     </button>
   );
 }

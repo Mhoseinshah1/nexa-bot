@@ -275,3 +275,23 @@
 .vpn-plans .plan > .btn {
   align-self: stretch;
 }
+
+.home-pending {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  min-block-size: var(--ctl-h);
+  padding: 8px 12px;
+  border: 1px solid var(--warn-soft);
+  border-radius: 15px;
+  color: var(--warn);
+  background: var(--warn-soft);
+  text-align: start;
+  cursor: pointer;
+}
+
+.home-pending > span {
+  font-size: var(--fs-sm);
+}

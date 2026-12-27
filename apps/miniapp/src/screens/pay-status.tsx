@@ -116,13 +116,16 @@ export function PayStatus({
   };
 
   return (
-    <main className="page">
+    <main className="page payment-page">
       <h1 className="title">{t('miniapp.pay_title')}</h1>
       <Loading loaded={loaded} reload={reload}>
         {(status) => (
           <>
-            <Card>
-              <p className="lead">{t(headline(status, confirming))}</p>
+            <Card className="payment-status-panel">
+              <p className="lead payment-status-head" data-state={status.state}>
+                <span aria-hidden="true" />
+                {t(headline(status, confirming))}
+              </p>
               {status.order !== null && (
                 <p className="muted">
                   {t('miniapp.checkout_order')} <Ltr>{status.order.code}</Ltr>

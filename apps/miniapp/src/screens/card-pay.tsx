@@ -61,14 +61,16 @@ export function CardPay({ instruction }: { instruction: MiniAppCardInstruction }
 
   const destination = instruction.destination;
   return (
-    <main className="page">
+    <main className="page payment-page">
       <h1 className="title">{t('miniapp.card_title')}</h1>
       <ol className="steps">
-        <li className="step step-on">{t('miniapp.card_step_transfer')}</li>
+        <li className="step step-on" aria-current="step">
+          {t('miniapp.card_step_transfer')}
+        </li>
         <li className="step">{t('miniapp.card_step_receipt')}</li>
         <li className="step">{t('miniapp.card_step_review')}</li>
       </ol>
-      <Card>
+      <Card className="transfer-amount">
         {/*
          * v0.8.2 hotfix: the amount in RIAL with Toman in brackets, as the bot's card invoice
          * (R8 A2) — the figure a banking app takes, and the one the copy button carries. An
@@ -104,7 +106,7 @@ export function CardPay({ instruction }: { instruction: MiniAppCardInstruction }
           <p>{t('miniapp.card_no_destination')}</p>
         </Card>
       ) : (
-        <Card>
+        <Card className="transfer-card">
           <Row label={t('miniapp.card_number')} value={<Ltr>{destination.cardNumber}</Ltr>} />
           {destination.holderName !== null && (
             <p className="muted">{t('miniapp.card_holder', { holder: destination.holderName })}</p>
@@ -125,7 +127,7 @@ export function CardPay({ instruction }: { instruction: MiniAppCardInstruction }
           </p>
         )}
       </Card>
-      <Card>
+      <Card className="receipt-panel">
         <label className={busy ? 'btn btn-primary btn-busy' : 'btn btn-primary'}>
           {busy ? t('miniapp.card_receipt_sending') : t('miniapp.card_receipt_pick')}
           <input

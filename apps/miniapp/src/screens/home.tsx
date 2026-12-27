@@ -1,8 +1,13 @@
 import { useEffect } from 'react';
-import { MINIAPP_ROUTES, miniAppServicesResponseSchema } from '@nexa/contracts';
+import {
+  MINIAPP_ROUTES,
+  miniAppPaymentListSchema,
+  miniAppServicesResponseSchema,
+  type MiniAppServiceSummary,
+} from '@nexa/contracts';
 import { useApp, type Route } from '../app.js';
 import { t, type MiniAppKey } from '../i18n/t.js';
-import { money } from '../format.js';
+import { money, usedShare } from '../format.js';
 import { Button, Card, Loading, useLoad, useReloadWhenVisible } from '../ui.js';
 import globe from '../assets/vpn-globe.webp';
 import { ServiceCard } from './service-card.js';
@@ -28,6 +33,14 @@ const QUICK_LINKS: readonly {
   },
 ];
 
+function servicePriority(service: MiniAppServiceSummary, now: Date): number {
+  if (service.state !== 'ACTIVE') return 2;
+  const share = usedShare(service.trafficUsedBytes, service.trafficLimitBytes);
+  const soon =
+    service.expiresAt !== null && Date.parse(service.expiresAt) - now.getTime() <= 3 * 86_400_000;
+  return soon || (share !== null && share >= 0.9) ? 0 : 1;
+}
+
 export function Home() {
   const { api, me, navigate, refreshMe } = useApp();
   // Returning from a payment refreshes the displayed balance. A failed read keeps the snapshot.
@@ -39,6 +52,15 @@ export function Home() {
     [api],
   );
   useReloadWhenVisible(reload);
+  const payments = useLoad(
+    () => api.get(MINIAPP_ROUTES.payments, {}, miniAppPaymentListSchema),
+    [api],
+  );
+  useReloadWhenVisible(payments.reload);
+  const pending =
+    payments.loaded.state === 'ready'
+      ? payments.loaded.data.items.find((payment) => payment.state === 'PENDING')
+      : undefined;
   const trial = useTrialOffers();
   const name = me.customer.firstName;
   const initial = name?.trim().match(/^\p{L}/u)?.[0];
@@ -84,6 +106,18 @@ export function Home() {
         <NotificationBell />
       </header>
 
+      {pending !== undefined && (
+        <button
+          type="button"
+          className="home-pending"
+          onClick={() => navigate({ name: 'pay', paymentId: pending.id })}
+        >
+          <strong>{t('miniapp.pay_waiting')}</strong>
+          <bdi>{money(pending.amount)}</bdi>
+          <span>{t('miniapp.pay_check')}</span>
+        </button>
+      )}
+
       <Loading loaded={loaded} reload={reload}>
         {(page) => (
           <section className="section home-services">
@@ -105,15 +139,20 @@ export function Home() {
               </Card>
             ) : (
               <div className="home-services-rail">
-                {page.items.slice(0, 3).map((service) => (
-                  <ServiceCard
-                    key={service.id}
-                    service={service}
-                    now={now}
-                    tank
-                    onOpen={() => navigate({ name: 'service', serviceId: service.id })}
-                  />
-                ))}
+                {page.items
+                  .toSorted(
+                    (left, right) => servicePriority(left, now) - servicePriority(right, now),
+                  )
+                  .slice(0, 3)
+                  .map((service) => (
+                    <ServiceCard
+                      key={service.id}
+                      service={service}
+                      now={now}
+                      tank
+                      onOpen={() => navigate({ name: 'service', serviceId: service.id })}
+                    />
+                  ))}
               </div>
             )}
           </section>
