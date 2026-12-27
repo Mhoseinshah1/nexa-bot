@@ -1,5 +1,6 @@
 import { DashRail } from '../workspace';
-import { useLayoutEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { DigitalSalesMetrics } from './digital-sales-metrics';
+import { useEffect, useLayoutEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   DASHBOARD_OPERATIONS_REFRESH_MS,
@@ -136,6 +137,11 @@ export function DashboardPage({
   const selection = dashboardSelection(route);
   const compare = compareFromRoute(route);
   const complete = rangeIsComplete(selection);
+  const [hasDigitalActivity, setHasDigitalActivity] = useState<boolean | undefined>();
+  useEffect(
+    () => setHasDigitalActivity(undefined),
+    [selection.range, selection.from, selection.to],
+  );
 
   const readiness = useQuery({
     queryKey: ['readiness'],
@@ -195,7 +201,11 @@ export function DashboardPage({
   };
 
   const periodEmpty =
-    superAdmin && complete && shownSummary !== undefined && periodHasNothing(shownSummary);
+    superAdmin &&
+    complete &&
+    shownSummary !== undefined &&
+    periodHasNothing(shownSummary) &&
+    hasDigitalActivity === false;
 
   // The shell keeps one scroller for every page, so a page left half-way down used to open
   // the dashboard at that offset: its title and the header's controls sat above the fold,
@@ -279,7 +289,10 @@ export function DashboardPage({
          * give way to ONE card saying so. The queue above and the operational section below
          * are not period data and stay.
          */
-        <EmptyPeriodCard />
+        <>
+          <EmptyPeriodCard />
+          <DigitalSalesMetrics selection={selection} onActivity={setHasDigitalActivity} />
+        </>
       ) : (
         <>
           {superAdmin &&
@@ -304,6 +317,10 @@ export function DashboardPage({
               <RevenueChart data={shownSummary} compare={compare} />
               <SalesByKindChart data={shownSummary} />
             </div>
+          )}
+
+          {superAdmin && complete && (
+            <DigitalSalesMetrics selection={selection} onActivity={setHasDigitalActivity} />
           )}
 
           {superAdmin && complete && (

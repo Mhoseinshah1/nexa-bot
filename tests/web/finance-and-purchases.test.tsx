@@ -10,10 +10,12 @@ import {
   profitReportSchema,
 } from '@nexa/contracts';
 import { t } from '../../apps/web/src/i18n/web.fa';
+import { currencyLabel } from '../../apps/web/src/format';
 import {
   CustomerPurchasesOverview,
   CustomerPurchasesTab,
 } from '../../apps/web/src/pages/customer-purchases';
+import { DigitalSalesMetrics } from '../../apps/web/src/pages/digital-sales-metrics';
 import { ExpensesTab, ProfitTab } from '../../apps/web/src/pages/profit';
 import { renderPage, stubApi } from './harness';
 
@@ -296,6 +298,19 @@ describe('customer purchases', () => {
       orders: 6,
       netMinor: '1000000',
       averageMinor: '250000',
+      digitalSales: {
+        buyers: 2,
+        totals: [
+          {
+            currency: 'IRT',
+            orders: 1,
+            paidMinor: '500000',
+            refundedMinor: '100000',
+            netMinor: '400000',
+          },
+          { currency: 'USD', orders: 1, paidMinor: '10000', refundedMinor: '0', netMinor: '10000' },
+        ],
+      },
       buckets: [
         { index: 0, label: '1405/07/02', net: { VPN: '300000', DIGITAL: '100000' } },
         { index: 1, label: '1405/07/03', net },
@@ -341,5 +356,66 @@ describe('customer purchases', () => {
     await screen.findByRole('link', { name: '@mina' });
     expect(document.querySelector('.cp-charts .bar')).toBeNull();
     expect(figuresOf(t('web.cp_trend')).textContent).toMatch(/[-−]\s*500,000|500,000\s*[-−]/u);
+  });
+
+  it('shows digital net sales by native currency from the existing purchases report', async () => {
+    const report = customerPurchasesReportSchema.parse({
+      period: PERIOD,
+      granularity: 'DAY',
+      currency: 'IRT',
+      currencies: ['IRT', 'USD'],
+      buyers: { total: 4, vpnOnly: 2, digitalOnly: 1, both: 1 },
+      orders: 6,
+      netMinor: '1000000',
+      averageMinor: '250000',
+      digitalSales: {
+        buyers: 2,
+        totals: [
+          {
+            currency: 'IRT',
+            orders: 1,
+            paidMinor: '500000',
+            refundedMinor: '100000',
+            netMinor: '400000',
+          },
+          {
+            currency: 'USD',
+            orders: 1,
+            paidMinor: '10000',
+            refundedMinor: '0',
+            netMinor: '10000',
+          },
+        ],
+      },
+      buckets: [
+        { index: 0, label: '1405/07/02', net: { VPN: '300000', DIGITAL: '125000' } },
+        { index: 1, label: '1405/07/03', net: { VPN: '400000', DIGITAL: '275000' } },
+      ],
+      top: [],
+    });
+    const api = stubApi([{ url: CUSTOMER_PURCHASE_ROUTES.report, body: report }]);
+    renderPage(<DigitalSalesMetrics selection={selection} />);
+
+    expect(await screen.findByText(t('web.digital_sales_metrics'))).toBeTruthy();
+    expect(await screen.findByRole('table', { name: t('web.digital_sales_metrics') })).toBeTruthy();
+    expect(document.body.textContent).toContain('400,000');
+    expect(document.body.textContent).toContain('100.00');
+    expect(document.body.textContent).toContain('500,000');
+    expect(document.body.textContent).toContain('100,000');
+    expect(document.body.textContent).toContain(currencyLabel('IRT'));
+    expect(document.body.textContent).toContain('USD');
+    expect(document.body.textContent).toContain('2');
+    expect(
+      api.calls.filter((call) => call.url.includes(CUSTOMER_PURCHASE_ROUTES.report)).length,
+    ).toBe(1);
+  });
+
+  it('marks digital metrics unavailable when the report response has no digital section', async () => {
+    const report = { ...overview({ VPN: '500000', DIGITAL: '0' }), digitalSales: undefined };
+    stubApi([{ url: CUSTOMER_PURCHASE_ROUTES.report, body: report }]);
+    renderPage(<DigitalSalesMetrics selection={selection} />);
+
+    expect(await screen.findByText(t('web.digital_sales_unavailable'))).toBeTruthy();
+    expect(screen.queryByText(t('web.digital_sales_buyers'))).toBeNull();
   });
 });
