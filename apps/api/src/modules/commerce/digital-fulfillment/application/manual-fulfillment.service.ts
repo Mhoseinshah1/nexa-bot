@@ -111,7 +111,8 @@ export class ManualFulfillmentService {
   ): Promise<DigitalManualDetail> {
     const found = await this.deps.repository.detail(scope, stepId, tx);
     if (found === null) throw unavailable();
-    const status = statusOf(found.row.facts, actor.id);
+    const operatorId = actor.id;
+    const status = statusOf(found.row.facts, operatorId);
     // Recheck the live claim and the paid order under the same locks as command execution.
     const current =
       status.mine && status.state === 'EXECUTING' && found.inputs !== null
@@ -119,13 +120,14 @@ export class ManualFulfillmentService {
         : null;
     const execution = current === null ? null : executionFacts(current);
     const readable =
+      operatorId !== null &&
       execution !== null &&
       execution.activeIntent !== null &&
       manualExecutionBlock(
         execution,
         {
           action: 'READ_INPUTS',
-          operatorId: actor.id,
+          operatorId,
           leaseVersion: status.leaseVersion,
           intentId: execution.activeIntent.id,
         },
