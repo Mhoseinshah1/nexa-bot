@@ -155,7 +155,14 @@ class FakeProviders {
     }
     if (url.host === 'api.tonpays.org') {
       if (post) this.invoices.set('TP-V2', body);
-      const invoice = this.invoices.get('TP-V2') ?? {};
+      const invoice = this.invoices.get('TP-V2');
+      const requested = /^\/api\/v2\/invoices\/([^/]+)\/$/u.exec(path)?.[1];
+      if (
+        invoice === undefined ||
+        (!post && requested !== 'TP-V2' && requested !== invoice['order_id'])
+      ) {
+        return json({ success: false, code: 'not_found', data: null }, 404);
+      }
       const amount = Number(post ? invoice['amount'] : this.reported(invoice['amount']));
       const paid = this.paid.has(String(invoice['order_id']));
       return json(
