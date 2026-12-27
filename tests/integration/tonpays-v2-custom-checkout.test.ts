@@ -807,7 +807,8 @@ describe('TonPays V2 custom checkout in the bot', () => {
 
     await later();
     await tapOn(message, `gr:${paymentId}`);
-    expect(lastOn(message)).toContain(remainderAction);
+    expect(lastOn(message)).toContain('وضعیت این فاکتور تغییر کرده است');
+    expect(lastOn(message)).not.toContain('callback_data');
     expect(lastReply()).not.toContain('لطفاً تصویر رسید واریز را همین‌جا بفرستید');
     provider.paid = provider.final - 31_001;
     await later();
