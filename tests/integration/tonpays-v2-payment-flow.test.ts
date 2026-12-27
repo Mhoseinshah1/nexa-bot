@@ -708,6 +708,22 @@ describe('TonPays V2 invoice and wallet settlement with an isolated fake provide
     expect(provider.invalidKeyResponses).toBeGreaterThan(0);
     expect((await openedInvoice(payment.id)).invoice.lastInquiryErrorCode).toBe('invalid_api_key');
 
+    const finance = adminActorFor(
+      await createAdmin(context.container, tenantA, {
+        username: 'finance-tonpays-v2',
+        roleKeys: ['finance'],
+      }),
+    );
+    await expect(
+      context.container.paymentGateways.setCredential(tenantA, finance, {
+        provider: 'TONPAYS_V2',
+        apiKey: REPLACEMENT_KEY,
+        idempotencyKey: 'finance-cannot-rotate-v2',
+        confirmOpenObligations: true,
+      }),
+    ).rejects.toMatchObject({ details: { requiredRole: 'owner' } });
+    expect(provider.replacementKeyReads).toBe(0);
+
     const rotate = (apiKey: string, idempotencyKey: string) =>
       context.container.paymentGateways.setCredential(tenantA, owner, {
         provider: 'TONPAYS_V2',
