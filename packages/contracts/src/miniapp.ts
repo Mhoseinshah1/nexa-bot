@@ -26,6 +26,7 @@ import { QR_PAYLOAD_KINDS } from './panel-qr.js';
 import { START_CAPTCHA_QUESTION_KINDS } from './anti-abuse.js';
 import { SERVICE_SEARCH_MAX_LENGTH, serviceLastConnectionSchema } from './customer-ux.js';
 
+import { miniAppAppearanceSchema } from './miniapp-appearance.js';
 /**
  * The customer's Telegram Mini App (Round 9, C5): its paths, its wire shapes and its bounds.
  *
@@ -259,6 +260,7 @@ const termsSchema = z.object({
 });
 
 export const miniAppMeResponseSchema = z.object({
+  appearance: miniAppAppearanceSchema.nullable().optional(),
   customer: z.object({
     firstName: z.string().nullable(),
     username: z.string().nullable(),
