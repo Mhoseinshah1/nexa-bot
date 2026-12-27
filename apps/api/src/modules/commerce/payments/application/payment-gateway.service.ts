@@ -3,7 +3,9 @@ import {
   COMMERCE_ERROR_CODES,
   CUSTOM_GATEWAY_IP_ALLOWLIST_MAX,
   CUSTOM_GATEWAY_SECRET_MIN_LENGTH,
+  OWNER_ROLE_KEY,
   PAYMENT_GATEWAY_DESCRIPTORS,
+  PLATFORM_ERROR_CODES,
   PHONE_ALLOWED_NUMBERS_SETTING_KEY,
   errors,
   normaliseAllowlistEntry,
@@ -77,7 +79,12 @@ import type {
   PaymentGatewayRepository,
   StoredGatewayConfig,
 } from './gateway-ports.js';
-import type { ExternalGatewayAdapter, GatewayCredentialStore } from './gateway-invoice-ports.js';
+import type {
+  ExternalGatewayAdapter,
+  GatewayCredentialStore,
+  TonPaysV2CredentialProbe,
+  TonPaysV2CredentialWitness,
+} from './gateway-invoice-ports.js';
 
 export const PAYMENT_GATEWAY_VIEW_PERMISSION = 'payments.gateways.view' satisfies PermissionKey;
 export const PAYMENT_GATEWAY_EDIT_PERMISSION = 'payments.gateways.edit' satisfies PermissionKey;
@@ -122,6 +129,7 @@ export interface PaymentGatewayServiceDeps {
   readonly credentials: Pick<
     GatewayCredentialStore,
     | 'setAt'
+    | 'accountIdFor'
     | 'lockTonPaysV2Account'
     | 'replace'
     | 'read'
@@ -132,6 +140,18 @@ export interface PaymentGatewayServiceDeps {
     | 'verifyKeySetAt'
     | 'replaceVerifyKey'
   >;
+  readonly tonPaysV2Rotation?: {
+    readonly isOwner: (
+      scope: TenantContext,
+      actor: ActorContext,
+      tx?: TransactionScope,
+    ) => Promise<boolean>;
+    readonly probe: (
+      scope: TenantContext,
+      apiKey: string,
+      witness: TonPaysV2CredentialWitness | null,
+    ) => Promise<TonPaysV2CredentialProbe>;
+  };
   /**
    * The adapter behind an external route, for the one question route selection asks of
    * it: whether an amount has an exact value in the provider's unit. Null for a route
@@ -856,6 +876,7 @@ export class PaymentGatewayService {
       readonly idempotencyKey: string;
       readonly provider: string;
       readonly apiKey: string;
+      readonly confirmOpenObligations?: true;
     },
   ): Promise<PaymentGatewayRecord> {
     // Phase 6B «ورود به پنل»: an entered session never seals a secret (ADR-0039 § 9).
@@ -894,9 +915,21 @@ export class PaymentGatewayService {
         { field: 'apiKey', reason: 'SECRET_TOO_SHORT' },
       );
     }
-    const requestHash = hashRequest({ provider, credential: 'API_KEY' });
+    const versionBefore =
+      provider === 'TONPAYS_V2' ? await this.deps.credentials.setAt(scope, provider) : null;
+    if (versionBefore !== null) await this.requireTonPaysV2RotationOwner(scope, actor);
+    const requestHash = hashRequest({
+      provider,
+      credential: 'API_KEY',
+      ...(input.confirmOpenObligations === true ? { confirmOpenObligations: true } : {}),
+    });
     const replayed = await this.replay(scope, input.idempotencyKey, requestHash);
     if (replayed !== null) return replayed;
+
+    const rotation =
+      versionBefore === null
+        ? null
+        : await this.probeTonPaysV2Rotation(scope, input.apiKey, input.confirmOpenObligations);
 
     const now = this.deps.clock.now();
     return runAuthorizedMutation(
@@ -912,20 +945,48 @@ export class PaymentGatewayService {
         }
         const gateway = await this.require(scope, provider, tx);
         const before = await this.deps.credentials.setAt(scope, provider, tx);
-        if (provider === 'TONPAYS_V2' && before !== null) {
+        if (provider === 'TONPAYS_V2' && before?.getTime() !== versionBefore?.getTime()) {
+          const concurrent = await this.deps.idempotency.find<GatewayResult>(
+            scope,
+            'WEB',
+            input.idempotencyKey,
+            requestHash,
+            tx,
+          );
+          if (concurrent !== null) return gateway;
+          throw errors.conflict(
+            COMMERCE_ERROR_CODES.PAYMENT_GATEWAY_UNAVAILABLE,
+            'The TonPays V2 API key changed while its replacement was being verified.',
+            { reason: 'TONPAYS_V2_ROTATION_RACE' },
+          );
+        }
+        let openObligations = false;
+        if (rotation !== null) {
+          await this.requireTonPaysV2RotationOwner(scope, actor, tx);
           const account = await this.deps.credentials.lockTonPaysV2Account?.(scope, tx);
-          if (
-            account == null ||
-            (await this.deps.repository.hasTonPaysV2Obligation?.(scope, account.id, tx)) !== false
-          ) {
+          if (account?.id !== rotation.accountId) {
             throw errors.conflict(
               COMMERCE_ERROR_CODES.PAYMENT_GATEWAY_UNAVAILABLE,
-              'Existing TonPays V2 obligations need the current merchant API key.',
-              { reason: 'TONPAYS_V2_KEY_CHANGE_WITH_OPEN_OBLIGATIONS' },
+              'The TonPays V2 account changed during credential verification.',
+              { reason: 'TONPAYS_V2_ROTATION_RACE' },
             );
           }
+          openObligations = await this.confirmTonPaysV2Obligations(
+            scope,
+            rotation.accountId,
+            input.confirmOpenObligations,
+            tx,
+          );
         }
         const setAt = await this.deps.credentials.replace(scope, provider, input.apiKey, now, tx);
+        if (rotation !== null) {
+          await this.deps.repository.requeueTonPaysV2AfterRotation?.(
+            scope,
+            rotation.accountId,
+            now,
+            tx,
+          );
+        }
         await this.record(scope, actor, tx, {
           action: 'payment_gateway.set_credential',
           entityId: provider,
@@ -939,12 +1000,110 @@ export class PaymentGatewayService {
             configured: before !== null,
             replacedAt: before?.toISOString() ?? null,
           },
-          after: { provider, configured: true, replacedAt: setAt.toISOString() },
+          after: {
+            provider,
+            configured: true,
+            replacedAt: setAt.toISOString(),
+            ...(rotation === null ? {} : { ownership: rotation.ownership, openObligations }),
+          },
         });
+        if (rotation?.ownership === 'UNVERIFIED' && openObligations) {
+          await this.deps.opsLog.record(
+            scope,
+            {
+              code: 'payments.gateway_review_unresolved',
+              severity: 'WARN',
+              message:
+                'Open TonPays V2 obligations still require merchant ownership evidence after rotation.',
+              dedupeKey: `payments.gateway_review_unresolved:tonpays_v2_rotation:${rotation.accountId}`,
+              context: { provider, reason: 'TONPAYS_V2_ROTATION_OWNERSHIP_UNVERIFIED' },
+            },
+            tx,
+          );
+        }
         await this.remember(scope, input.idempotencyKey, requestHash, provider, tx);
         return gateway;
       },
     );
+  }
+
+  private async requireTonPaysV2RotationOwner(
+    scope: TenantContext,
+    actor: ActorContext,
+    tx?: TransactionScope,
+  ): Promise<void> {
+    if ((await this.deps.tonPaysV2Rotation?.isOwner(scope, actor, tx)) !== true) {
+      const error = errors.permissionDenied(
+        PLATFORM_ERROR_CODES.PERMISSION_DENIED,
+        'Only the tenant owner can replace the TonPays V2 API key.',
+        { permission: PAYMENT_GATEWAY_EDIT_PERMISSION, requiredRole: OWNER_ROLE_KEY },
+      );
+      if (tx === undefined) {
+        await recordMutationDenial(
+          this.mutationDeps(),
+          scope,
+          actor,
+          PAYMENT_GATEWAY_EDIT_PERMISSION,
+          {
+            action: 'payment_gateway.set_credential',
+            entityType: 'PaymentGateway',
+            entityId: 'TONPAYS_V2',
+          },
+          error,
+        );
+      }
+      throw error;
+    }
+  }
+
+  private async confirmTonPaysV2Obligations(
+    scope: TenantContext,
+    accountId: string,
+    confirmed: true | undefined,
+    tx?: TransactionScope,
+  ): Promise<boolean> {
+    const open =
+      (await this.deps.repository.hasTonPaysV2Obligation?.(scope, accountId, tx)) !== false;
+    if (open && confirmed !== true) {
+      throw errors.conflict(
+        COMMERCE_ERROR_CODES.PAYMENT_GATEWAY_UNAVAILABLE,
+        'Explicit confirmation is required to rotate the TonPays V2 key with open obligations.',
+        { reason: 'TONPAYS_V2_ROTATION_CONFIRMATION_REQUIRED' },
+      );
+    }
+    return open;
+  }
+
+  private async probeTonPaysV2Rotation(
+    scope: TenantContext,
+    apiKey: string,
+    confirmed: true | undefined,
+  ) {
+    const accountId = await this.deps.credentials.accountIdFor?.(scope, 'TONPAYS_V2');
+    if (accountId == null || this.deps.tonPaysV2Rotation === undefined) {
+      throw errors.conflict(
+        COMMERCE_ERROR_CODES.PAYMENT_GATEWAY_UNAVAILABLE,
+        'The TonPays V2 account is unavailable for rotation.',
+        { reason: 'TONPAYS_V2_ROTATION_UNAVAILABLE' },
+      );
+    }
+    await this.confirmTonPaysV2Obligations(scope, accountId, confirmed);
+    const witness =
+      (await this.deps.repository.findTonPaysV2CredentialWitness?.(scope, accountId)) ?? null;
+    const result = await this.deps.tonPaysV2Rotation.probe(scope, apiKey, witness);
+    if (result.kind !== 'ACCEPTED') {
+      throw errors.conflict(
+        COMMERCE_ERROR_CODES.PAYMENT_GATEWAY_UNAVAILABLE,
+        'The replacement TonPays V2 API key could not be verified.',
+        {
+          reason:
+            result.kind === 'REFUSED'
+              ? 'TONPAYS_V2_ROTATION_KEY_REFUSED'
+              : 'TONPAYS_V2_ROTATION_UNAVAILABLE',
+        },
+      );
+    }
+    return { accountId, ownership: result.ownership };
   }
 
   /** The denomination a route's bounds are in, for a surface rendering one route. */

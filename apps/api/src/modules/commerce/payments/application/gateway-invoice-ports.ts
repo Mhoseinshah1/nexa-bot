@@ -26,7 +26,11 @@ import type {
   TonPaysTelegramReceiptMimeType,
 } from '@nexa/contracts';
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
-import type { TonPaysV2InvoiceObservation, TonPaysV2Verification } from '../domain/tonpays-v2.js';
+import type {
+  TonPaysV2InvoiceIdentity,
+  TonPaysV2InvoiceObservation,
+  TonPaysV2Verification,
+} from '../domain/tonpays-v2.js';
 
 /** The provider mode and approved origin are frozen with the attempt. */
 export type TonPaysV2PaymentMode =
@@ -44,6 +48,15 @@ export interface TonPaysV2Attempt {
   readonly paymentMode: TonPaysV2PaymentMode;
   readonly credentialSetAt?: string;
 }
+
+export type TonPaysV2CredentialWitness = TonPaysV2InvoiceIdentity & {
+  readonly invoiceId: string;
+  readonly paymentMode: TonPaysV2PaymentMode;
+};
+
+export type TonPaysV2CredentialProbe =
+  | { readonly kind: 'ACCEPTED'; readonly ownership: 'MATCHED_INVOICE' | 'UNVERIFIED' }
+  | { readonly kind: 'REFUSED' | 'UNAVAILABLE'; readonly code: string };
 
 export interface TonPaysV2WriteContext extends TonPaysV2Attempt {
   readonly finalAmount: bigint | null;

@@ -6304,6 +6304,7 @@ export type SetPaymentGatewayStatusRequest = z.infer<typeof setPaymentGatewaySta
  */
 export const setPaymentGatewayCredentialRequestSchema = z.object({
   idempotencyKey: z.string().min(8).max(255),
+  confirmOpenObligations: z.literal(true).optional(),
   apiKey: z
     .string()
     .transform((value) => value.trim())

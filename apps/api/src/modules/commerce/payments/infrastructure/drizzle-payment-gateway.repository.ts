@@ -1,4 +1,4 @@
-import { and, asc, count, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, inArray, isNotNull, sql } from 'drizzle-orm';
 import {
   PAYMENT_GATEWAY_DESCRIPTORS,
   PAYMENT_GATEWAY_PROVIDERS,
@@ -29,6 +29,10 @@ import type {
   PaymentGatewayRepository,
   StoredGatewayConfig,
 } from '../application/gateway-ports.js';
+import type {
+  TonPaysV2CredentialWitness,
+  TonPaysV2PaymentMode,
+} from '../application/gateway-invoice-ports.js';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
 
 /** The columns the record is built from. Selected explicitly, in one place. */
@@ -438,7 +442,7 @@ export class DrizzlePaymentGatewayRepository implements PaymentGatewayRepository
   async hasTonPaysV2Obligation(
     scope: TenantContext,
     accountId: string,
-    tx: unknown,
+    tx?: unknown,
   ): Promise<boolean> {
     const tenantId = requireTenantId(scope);
     const [row] = await this.exec(tx)
@@ -455,6 +459,7 @@ export class DrizzlePaymentGatewayRepository implements PaymentGatewayRepository
         and(
           eq(gatewayInvoices.tenantId, tenantId),
           eq(gatewayInvoices.provider, 'TONPAYS_V2'),
+          eq(gatewayInvoices.paymentLane, 'ORDINARY'),
           eq(gatewayInvoices.tonPaysV2AccountId, accountId),
           sql`((${gatewayInvoices.outcome} IS NULL AND ${gatewayInvoices.creationState} <> 'CREATE_FAILED')
           OR ${tonPaysV2RefundReconciliations.status} <> 'paid'
@@ -464,6 +469,68 @@ export class DrizzlePaymentGatewayRepository implements PaymentGatewayRepository
       )
       .limit(1);
     return row !== undefined;
+  }
+
+  async findTonPaysV2CredentialWitness(
+    scope: TenantContext,
+    accountId: string,
+  ): Promise<TonPaysV2CredentialWitness | null> {
+    const [row] = await this.db
+      .select({
+        invoiceId: gatewayInvoices.providerInvoiceId,
+        orderId: gatewayInvoices.providerOrderId,
+        payer: gatewayInvoices.providerUserId,
+        requestAmount: gatewayInvoices.sentAmount,
+        finalAmount: gatewayInvoices.finalAmount,
+        paymentMode: gatewayInvoices.tonPaysV2Mode,
+      })
+      .from(gatewayInvoices)
+      .where(
+        and(
+          eq(gatewayInvoices.tenantId, requireTenantId(scope)),
+          eq(gatewayInvoices.provider, 'TONPAYS_V2'),
+          eq(gatewayInvoices.paymentLane, 'ORDINARY'),
+          eq(gatewayInvoices.tonPaysV2AccountId, accountId),
+          isNotNull(gatewayInvoices.providerInvoiceId),
+          isNotNull(gatewayInvoices.providerUserId),
+          isNotNull(gatewayInvoices.tonPaysV2Mode),
+        ),
+      )
+      .orderBy(desc(gatewayInvoices.createdAt), desc(gatewayInvoices.paymentId))
+      .limit(1);
+    if (row === undefined || row.invoiceId === null || row.payer === null) return null;
+    return {
+      ...row,
+      invoiceId: row.invoiceId,
+      payer: row.payer,
+      paymentMode: row.paymentMode as TonPaysV2PaymentMode,
+    };
+  }
+
+  async requeueTonPaysV2AfterRotation(
+    scope: TenantContext,
+    accountId: string,
+    now: Date,
+    tx: unknown,
+  ): Promise<void> {
+    // Reopen the read schedule for known invoices without changing expiry, leases, or the
+    // provider's existing backoff. An unanchored create is handled by operational review.
+    await this.exec(tx)
+      .update(gatewayInvoices)
+      .set({
+        nextInquiryAt: sql`greatest(${now.toISOString()}::timestamptz, ${gatewayInvoices.inquiryNotBefore})`,
+      })
+      .where(
+        and(
+          eq(gatewayInvoices.tenantId, requireTenantId(scope)),
+          eq(gatewayInvoices.provider, 'TONPAYS_V2'),
+          eq(gatewayInvoices.paymentLane, 'ORDINARY'),
+          eq(gatewayInvoices.tonPaysV2AccountId, accountId),
+          eq(gatewayInvoices.creationState, 'CREATED'),
+          isNotNull(gatewayInvoices.providerInvoiceId),
+          sql`${gatewayInvoices.outcome} IS NULL AND ${gatewayInvoices.nextInquiryAt} IS NULL`,
+        ),
+      );
   }
 
   /** Only LATER: `hidden_until` never moves backwards. `updated_at` is deliberately not touched. */

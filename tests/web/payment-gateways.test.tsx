@@ -533,6 +533,56 @@ describe('the TonPays API key', () => {
     expect((posted[0]!.body as Record<string, unknown>)['apiKey']).toBe('tp_new_key_123');
   });
 
+  it('requires explicit TonPays V2 acknowledgement only after the open-obligation warning', async () => {
+    const gateway = {
+      ...TONPAYS,
+      provider: 'TONPAYS_V2',
+      credential: { required: true, setAt: TONPAYS.createdAt },
+    };
+    const roster = { url: '/payment-gateways', body: { gateways: [gateway] } };
+    const url = '/payment-gateways/TONPAYS_V2/credential';
+    const first = stubApi([
+      roster,
+      {
+        url,
+        method: 'POST',
+        status: 409,
+        body: {
+          error: {
+            kind: 'CONFLICT',
+            code: 'commerce.payment_gateway_unavailable',
+            message: 'Open obligations.',
+            correlationId: 'tonpays-v2-rotation-fixture',
+            details: { reason: 'TONPAYS_V2_ROTATION_CONFIRMATION_REQUIRED' },
+          },
+        },
+      },
+    ]);
+    renderPage(<PaymentGatewaysPage provider="TONPAYS_V2" denied={false} mayEdit />);
+    fireEvent.click(await screen.findByRole('button', { name: 'تنظیم کلید API' }));
+    fireEvent.change(await screen.findByLabelText('کلید API جدید'), {
+      target: { value: 'tpk_fixture_key_for_rotation' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
+    const consent = await screen.findByRole('checkbox', {
+      name: t('web.payment_gateway_tonpays_v2_rotation_confirm'),
+    });
+    expect(consent).not.toBeChecked();
+    expect(first.calls.find((call) => call.method === 'POST')?.body).not.toHaveProperty(
+      'confirmOpenObligations',
+    );
+
+    const second = stubApi([roster, { url, method: 'POST', body: { gateway } }]);
+    fireEvent.click(consent);
+    fireEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
+    await waitFor(() =>
+      expect(second.calls.find((call) => call.method === 'POST')?.body).toMatchObject({
+        confirmOpenObligations: true,
+        apiKey: 'tpk_fixture_key_for_rotation',
+      }),
+    );
+  });
+
   it('draws no key control for a view-only role and none for a route that takes no key', async () => {
     const manual = {
       ...TONPAYS,

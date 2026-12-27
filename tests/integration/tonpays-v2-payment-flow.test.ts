@@ -9,7 +9,6 @@ import {
   type PaymentId,
   type UserId,
 } from '@nexa/contracts';
-import { DrizzleGatewayCredentialStore } from '../../apps/api/src/modules/commerce/payments/infrastructure/drizzle-gateway-credentials';
 import { timestampedSignatureOf } from '../../apps/api/src/modules/commerce/payments/infrastructure/timestamped-webhook-signature';
 import type { FetchLike } from '../../apps/api/src/modules/commerce/payments/infrastructure/tonpays-adapter';
 import {
@@ -64,10 +63,12 @@ class SyntheticTonPays {
   lookupResult: 'VISIBLE' | 'NO_RESPONSE' | 'NOT_FOUND' | 'RATE_LIMITED' = 'VISIBLE';
   activeKey = API_KEY;
   replacementKeyReads = 0;
+  invalidKeyResponses = 0;
   status: InvoiceStatus = 'pending';
   excess = 0;
   refundWrite: 'SUCCESS' | 'RATE_LIMITED' | 'NO_RESPONSE' = 'SUCCESS';
   refundRegistered = false;
+  refundStatus: 'pending' | 'paid' = 'pending';
   refundPosts = 0;
   createdAt = '';
   inquiryOverride: { payer?: string; amount?: number; currency?: string } = {};
@@ -81,10 +82,12 @@ class SyntheticTonPays {
     this.lookupResult = 'VISIBLE';
     this.activeKey = API_KEY;
     this.replacementKeyReads = 0;
+    this.invalidKeyResponses = 0;
     this.status = 'pending';
     this.excess = 0;
     this.refundWrite = 'SUCCESS';
     this.refundRegistered = false;
+    this.refundStatus = 'pending';
     this.refundPosts = 0;
     this.inquiryOverride = {};
     this.beforeInquiryResponse = null;
@@ -102,12 +105,15 @@ class SyntheticTonPays {
   readonly fetch: FetchLike = async (url, init) => {
     const parsed = new URL(url);
     const headers = new Headers(init.headers);
-    if (
-      parsed.origin !== 'https://api.tonpays.org' ||
-      headers.get('X-API-Key') !== this.activeKey ||
-      init.redirect !== 'error'
-    ) {
+    if (parsed.origin !== 'https://api.tonpays.org' || init.redirect !== 'error') {
       return this.unexpected(parsed.pathname);
+    }
+    if (headers.get('X-API-Key') !== this.activeKey) {
+      this.invalidKeyResponses += 1;
+      return Response.json(
+        { success: false, code: 'invalid_api_key', data: null },
+        { status: 403 },
+      );
     }
     if (init.method === 'POST' && parsed.pathname === '/api/v2/invoices/') {
       const body = JSON.parse(String(init.body)) as CreateBody;
@@ -157,7 +163,7 @@ class SyntheticTonPays {
     if (init.method === 'GET' && inquiry !== undefined) {
       this.inquiries.push(decodeURIComponent(inquiry));
       if (this.activeKey === REPLACEMENT_KEY) this.replacementKeyReads += 1;
-      if (inquiry === this.created.order_id || inquiry === INVOICE_ID) {
+      if (inquiry === this.posts[0]?.order_id || inquiry === INVOICE_ID) {
         if (this.lookupResult === 'NO_RESPONSE') {
           throw new DOMException('Synthetic inquiry response lost', 'TimeoutError');
         }
@@ -179,6 +185,9 @@ class SyntheticTonPays {
         await beforeResponse?.();
         return response;
       }
+      if (/^NX[0-9a-f]{18}$/u.test(inquiry)) {
+        return Response.json({ success: false, code: 'not_found', data: null }, { status: 404 });
+      }
     }
     return this.unexpected(parsed.pathname);
   };
@@ -199,7 +208,7 @@ class SyntheticTonPays {
       card_number: REFUND_CARD,
       card_name: REFUND_NAME,
       amount: OVERPAYMENT,
-      status: 'pending',
+      status: this.refundStatus,
       receipts: [],
       created_at: this.createdAt,
       updated_at: this.createdAt,
@@ -640,7 +649,7 @@ describe('TonPays V2 invoice and wallet settlement with an isolated fake provide
     },
   );
 
-  it('reads under the replacement key without reissuing an uncertain create across credential epochs', async () => {
+  it('rotates a revoked key with an uncertain create and retains it for review without issuing again', async () => {
     provider.firstCreate = 'NO_RESPONSE';
     provider.lookupResult = 'NO_RESPONSE';
     const { payment } = await topup();
@@ -658,50 +667,64 @@ describe('TonPays V2 invoice and wallet settlement with an isolated fake provide
       }),
     ).rejects.toMatchObject({
       code: COMMERCE_ERROR_CODES.PAYMENT_GATEWAY_UNAVAILABLE,
-      details: { reason: 'TONPAYS_V2_KEY_CHANGE_WITH_OPEN_OBLIGATIONS' },
+      details: { reason: 'TONPAYS_V2_ROTATION_CONFIRMATION_REQUIRED' },
     });
-
-    // A restore can introduce a mismatched credential epoch without using the admin API.
-    const credentials = new DrizzleGatewayCredentialStore(
-      context.applicationDatabase.db,
-      context.container.cipher,
-      () => context.container.ids.uuid(),
-    );
-    await context.container.uow.run(tenantA, (tx) =>
-      credentials.replace(tenantA, 'TONPAYS_V2', REPLACEMENT_KEY, now, tx),
-    );
     provider.activeKey = REPLACEMENT_KEY;
     provider.lookupResult = 'NOT_FOUND';
-    const missing = await runPass();
-    expect(missing.inquired).toBe(1);
+    await context.container.paymentGateways.setCredential(tenantA, owner, {
+      idempotencyKey: 'replace-tonpays-v2-credential-confirmed',
+      provider: 'TONPAYS_V2',
+      apiKey: REPLACEMENT_KEY,
+      confirmOpenObligations: true,
+    });
+    await runPass();
     expect((await openedInvoice(payment.id)).invoice).toMatchObject({
       creationState: 'CREATE_UNKNOWN',
-      lastInquiryErrorCode: 'not_found',
+      lastInquiryErrorCode: 'nexa.tonpays_v2_rotation_review',
       providerInvoiceId: null,
     });
-
-    goForward(5);
-    await runPass();
-    expect(provider.replacementKeyReads).toBeGreaterThan(0);
-    expect(provider.posts.map((post) => post.order_id)).toEqual([before.providerOrderId]);
-
     provider.lookupResult = 'VISIBLE';
     goForward(10);
     await runPass();
     expect((await openedInvoice(payment.id)).invoice).toMatchObject({
-      creationState: 'CREATED',
+      creationState: 'CREATE_UNKNOWN',
       providerOrderId: before.providerOrderId,
-      providerInvoiceId: INVOICE_ID,
+      providerInvoiceId: null,
       tonPaysV2: before.tonPaysV2,
     });
-    expect(provider.posts).toHaveLength(1);
+    expect(provider.replacementKeyReads).toBeGreaterThan(0);
+    expect(provider.posts.map((post) => post.order_id)).toEqual([before.providerOrderId]);
     expect(await walletEntries(payment.id)).toEqual([]);
   });
 
-  it('requires signed approval and credits the frozen principal once despite duplicate deliveries', async () => {
+  it('recovers a known invoice from 403 after a confirmed owner rotation and settles it exactly once', async () => {
     const { payment } = await topup();
     await runPass();
     expect(provider.created.amount).toBe(PROVIDER_AMOUNT);
+    const frozen = (await openedInvoice(payment.id)).invoice.tonPaysV2;
+    provider.activeKey = REPLACEMENT_KEY;
+    goForward(3);
+    await runPass();
+    expect(provider.invalidKeyResponses).toBeGreaterThan(0);
+    expect((await openedInvoice(payment.id)).invoice.lastInquiryErrorCode).toBe('invalid_api_key');
+
+    const rotate = (apiKey: string, idempotencyKey: string) =>
+      context.container.paymentGateways.setCredential(tenantA, owner, {
+        provider: 'TONPAYS_V2',
+        apiKey,
+        idempotencyKey,
+        confirmOpenObligations: true,
+      });
+    await expect(rotate('tpk_wrong_synthetic', 'refuse-invalid-replacement')).rejects.toMatchObject(
+      {
+        details: { reason: 'TONPAYS_V2_ROTATION_KEY_REFUSED' },
+      },
+    );
+    await rotate(REPLACEMENT_KEY, 'rotate-known-open-tonpays-v2');
+    const checks = provider.replacementKeyReads;
+    await rotate(REPLACEMENT_KEY, 'rotate-known-open-tonpays-v2');
+    expect(provider.replacementKeyReads).toBe(checks);
+    expect((await openedInvoice(payment.id)).invoice.tonPaysV2).toEqual(frozen);
     provider.status = 'approved';
     goForward(3);
     await runPass();
@@ -729,6 +752,43 @@ describe('TonPays V2 invoice and wallet settlement with an isolated fake provide
     expect(await walletEntries(payment.id)).toEqual([
       { reason: 'TOPUP_GATEWAY', amount: String(PRINCIPAL) },
     ]);
+    expect(provider.posts).toHaveLength(1);
+  });
+
+  it('reconciles an open refund after rotation without registering its destination twice', async () => {
+    const paymentId = await openOverpayment();
+    expect(await confirmRefund(paymentId, 'destination-before-rotation')).toEqual({
+      accepted: true,
+    });
+    await runPass();
+    expect(provider.refundPosts).toBe(1);
+
+    provider.activeKey = REPLACEMENT_KEY;
+    await context.container.paymentGateways.setCredential(tenantA, owner, {
+      provider: 'TONPAYS_V2',
+      apiKey: REPLACEMENT_KEY,
+      idempotencyKey: 'rotate-tonpays-v2-open-refund',
+      confirmOpenObligations: true,
+    });
+    const newSigningKey = 'whsec_fixture_rotated_separately';
+    await context.container.paymentGateways.setWebhookSecret(tenantA, owner, {
+      provider: 'TONPAYS_V2',
+      secret: newSigningKey,
+      idempotencyKey: 'rotate-signing-with-open-refund',
+    });
+    provider.refundStatus = 'paid';
+    goForward(3);
+    await runPass();
+    expect(await refundView(paymentId)).toMatchObject({
+      refundStatus: 'paid',
+      actions: { canSetRefundDestination: false },
+    });
+    expect(await confirmRefund(paymentId, 'destination-after-rotation')).toEqual({
+      accepted: false,
+    });
+    expect(provider.refundPosts).toBe(1);
+    expect(provider.posts).toHaveLength(1);
+    expect(await walletEntries(paymentId)).toEqual([]);
   });
 
   it.each([

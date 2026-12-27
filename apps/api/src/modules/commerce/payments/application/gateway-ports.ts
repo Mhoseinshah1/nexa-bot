@@ -10,6 +10,7 @@ import type {
   TonPaysV2Source,
   UserId,
 } from '@nexa/contracts';
+import type { TonPaysV2CredentialWitness } from './gateway-invoice-ports.js';
 
 /**
  * One configured payment route, as the application layer holds it.
@@ -228,7 +229,17 @@ export interface PaymentGatewayRepository {
   ): Promise<number>;
 
   /** Existing V2 attempts and unsettled overpayments that still need this merchant key. */
-  hasTonPaysV2Obligation?(scope: TenantContext, accountId: string, tx: unknown): Promise<boolean>;
+  hasTonPaysV2Obligation?(scope: TenantContext, accountId: string, tx?: unknown): Promise<boolean>;
+  findTonPaysV2CredentialWitness?(
+    scope: TenantContext,
+    accountId: string,
+  ): Promise<TonPaysV2CredentialWitness | null>;
+  requeueTonPaysV2AfterRotation?(
+    scope: TenantContext,
+    accountId: string,
+    now: Date,
+    tx: unknown,
+  ): Promise<void>;
 }
 
 /**

@@ -160,12 +160,16 @@ export class DrizzleGatewayCredentialStore implements GatewayCredentialStore {
      * the existing row's when there is one (locked), a fresh one otherwise.
      */
     const [existing] = await executor
-      .select({ id: this.table.id })
+      .select({ id: this.table.id, setAt: this.table.apiKeySetAt })
       .from(this.table)
       .where(and(eq(this.table.tenantId, tenantId), eq(this.table.provider, provider)))
       .for('update')
       .limit(1);
     const id = existing?.id ?? this.newId();
+    const setAt =
+      provider === 'TONPAYS_V2' && existing !== undefined && existing.setAt >= now
+        ? new Date(existing.setAt.getTime() + 1)
+        : now;
     const sealed = this.cipher.encrypt(apiKey, {
       purpose: this.purposes.apiKey,
       tenantId,
@@ -178,7 +182,7 @@ export class DrizzleGatewayCredentialStore implements GatewayCredentialStore {
         provider,
         apiKeyCiphertext: sealed.ciphertext,
         apiKeyKeyId: sealed.keyId,
-        apiKeySetAt: now,
+        apiKeySetAt: setAt,
         createdAt: now,
         updatedAt: now,
       });
@@ -188,12 +192,12 @@ export class DrizzleGatewayCredentialStore implements GatewayCredentialStore {
         .set({
           apiKeyCiphertext: sealed.ciphertext,
           apiKeyKeyId: sealed.keyId,
-          apiKeySetAt: now,
+          apiKeySetAt: setAt,
           updatedAt: now,
         })
         .where(and(eq(this.table.tenantId, tenantId), eq(this.table.id, id)));
     }
-    return now;
+    return setAt;
   }
 
   async webhookSecretSetAt(

@@ -2992,6 +2992,7 @@ export function setPaymentGatewayCredential(input: {
   provider: string;
   idempotencyKey: string;
   apiKey: string;
+  confirmOpenObligations?: true;
 }): Promise<PaymentGatewayResponse> {
   const { provider, ...body } = input;
   return post(PAYMENT_GATEWAY_ROUTES.credential(provider), body, paymentGatewayResponseSchema);
