@@ -191,167 +191,182 @@ function Invoice({
   const payable = routes !== null;
   return (
     <>
-      <Card className="checkout-summary">
-        <Row label={t('miniapp.checkout_order')} value={<Ltr>{order.code}</Ltr>} />
-        <Row label={t('miniapp.checkout_plan')} value={order.title} />
-        {order.trafficBytes !== null && (
-          <Row label={t('miniapp.checkout_traffic')} value={trafficLimit(order.trafficBytes)} />
-        )}
-        {order.durationDays !== null && (
-          <Row
-            label={t('miniapp.checkout_duration')}
-            value={formatDurationDays(order.durationDays)}
-          />
-        )}
-        {order.username !== null && (
-          <Row label={t('miniapp.checkout_username')} value={<Ltr>{order.username}</Ltr>} />
-        )}
-        {order.locations.length > 0 && (
-          <p className="muted">{order.locations.join(t('miniapp.list_separator'))}</p>
-        )}
-        {order.description !== null && <p className="prose">{order.description}</p>}
-        {discounted && <Row label={t('miniapp.checkout_subtotal')} value={money(order.subtotal)} />}
-        {discounted && (
-          <Row
-            label={
-              order.personalDiscountPercent === null
-                ? t('miniapp.checkout_discount')
-                : t('miniapp.checkout_personal_discount', {
-                    percent: order.personalDiscountPercent,
-                  })
-            }
-            value={money(order.discount)}
-          />
-        )}
-        <div className="checkout-total">
-          <Row label={t('miniapp.checkout_total')} value={<strong>{money(order.total)}</strong>} />
-        </div>
-        {order.cashback !== null && (
-          <Row label={t('miniapp.checkout_cashback')} value={money(order.cashback)} />
-        )}
-        {order.expiresAt !== null && payable && (
-          <p className="muted">
-            {t('miniapp.checkout_expires', { at: dateTime(order.expiresAt) })}
-          </p>
-        )}
-      </Card>
-
-      {order.usernameModes.length > 0 && (
-        <Card>
-          <h2>{t('miniapp.checkout_username')}</h2>
-          {order.usernameModes.includes('AUTOMATIC') && (
-            <Button disabled={busy} onClick={() => chooseUsername({ mode: 'AUTOMATIC' })}>
-              {t('miniapp.checkout_username_automatic')}
-            </Button>
+      <div className="checkout-layout">
+        <Card className="checkout-summary">
+          <Row label={t('miniapp.checkout_order')} value={<Ltr>{order.code}</Ltr>} />
+          <Row label={t('miniapp.checkout_plan')} value={order.title} />
+          {order.trafficBytes !== null && (
+            <Row label={t('miniapp.checkout_traffic')} value={trafficLimit(order.trafficBytes)} />
           )}
-          {order.usernameModes.includes('CUSTOM') && (
-            <form
-              className="inline-form stack-form"
-              onSubmit={(event) => {
-                event.preventDefault();
-                void chooseUsername({ mode: 'CUSTOM', username });
-              }}
-            >
-              <label className="field">
-                <span>{t('miniapp.checkout_username_custom_label')}</span>
-                <input
-                  dir="ltr"
-                  value={username}
-                  onChange={(event) => setUsername(event.target.value)}
-                  maxLength={64}
-                  autoComplete="off"
-                />
-              </label>
-              {/* R12 F3 item 5: the rule, in the bot's own lines, before the customer is refused. */}
-              <ul className="features muted" data-testid="username-rule">
-                {USERNAME_RULE.map((line) => (
-                  <li key={line}>{line}</li>
-                ))}
-              </ul>
-              <Button type="submit" disabled={busy || username.trim() === ''}>
-                {t('miniapp.checkout_username_save')}
-              </Button>
-            </form>
-          )}
-        </Card>
-      )}
-
-      {order.discountEditable && (
-        <Card>
-          {order.discountApplied ? (
-            <div className="row">
-              <span>{t('miniapp.checkout_discount_applied')}</span>
-              <Button disabled={busy} onClick={removeCode}>
-                {t('miniapp.checkout_discount_remove')}
-              </Button>
-            </div>
-          ) : (
-            <form className="inline-form" onSubmit={applyCode}>
-              <label className="field">
-                <span>{t('miniapp.checkout_discount_code')}</span>
-                <input
-                  dir="ltr"
-                  value={code}
-                  onChange={(event) => setCode(event.target.value)}
-                  maxLength={64}
-                  autoComplete="off"
-                />
-              </label>
-              <Button type="submit" disabled={busy || code.trim() === ''}>
-                {t('miniapp.checkout_discount_apply')}
-              </Button>
-            </form>
-          )}
-        </Card>
-      )}
-
-      {routes === null ? (
-        <p className="muted">{t('miniapp.checkout_not_payable')}</p>
-      ) : (
-        <Card className="checkout-methods">
-          <h2 id="checkout-payment-methods">{t('miniapp.checkout_methods')}</h2>
-          <div className="methods" role="radiogroup" aria-labelledby="checkout-payment-methods">
-            <MethodTile
-              selected={method?.kind === 'WALLET'}
-              disabled={!routes.wallet.sufficient}
-              onSelect={() => setMethod({ kind: 'WALLET' })}
-              title={t('miniapp.checkout_wallet')}
-              buttonStyle={routes.wallet.buttonStyle}
-              detail={
-                routes.wallet.shortfall === null
-                  ? t('miniapp.checkout_wallet_balance', { amount: money(routes.wallet.balance) })
-                  : t('miniapp.checkout_wallet_short', { amount: money(routes.wallet.shortfall) })
-              }
+          {order.durationDays !== null && (
+            <Row
+              label={t('miniapp.checkout_duration')}
+              value={formatDurationDays(order.durationDays)}
             />
-            {routes.routes.map((route) => (
-              <MethodTile
-                key={route.provider}
-                selected={method?.kind === 'ROUTE' && method.route.provider === route.provider}
-                onSelect={() => setMethod({ kind: 'ROUTE', route })}
-                buttonStyle={route.buttonStyle}
-                title={route.kind === 'CARD_TO_CARD' ? t('miniapp.checkout_card') : route.name}
-                detail={
-                  route.paysInApp
-                    ? t('miniapp.checkout_in_app_stars')
-                    : route.paysInChat
-                      ? t('miniapp.checkout_in_chat')
-                      : null
-                }
-              />
-            ))}
+          )}
+          {order.username !== null && (
+            <Row label={t('miniapp.checkout_username')} value={<Ltr>{order.username}</Ltr>} />
+          )}
+          {order.locations.length > 0 && (
+            <p className="muted">{order.locations.join(t('miniapp.list_separator'))}</p>
+          )}
+          {order.description !== null && <p className="prose">{order.description}</p>}
+          {discounted && (
+            <Row label={t('miniapp.checkout_subtotal')} value={money(order.subtotal)} />
+          )}
+          {discounted && (
+            <Row
+              label={
+                order.personalDiscountPercent === null
+                  ? t('miniapp.checkout_discount')
+                  : t('miniapp.checkout_personal_discount', {
+                      percent: order.personalDiscountPercent,
+                    })
+              }
+              value={money(order.discount)}
+            />
+          )}
+          <div className="checkout-total">
+            <Row
+              label={t('miniapp.checkout_total')}
+              value={<strong>{money(order.total)}</strong>}
+            />
           </div>
-          {routes.routes.length === 0 && <p className="muted">{t('miniapp.checkout_no_routes')}</p>}
-          <div className="checkout-actions">
-            <Button primary disabled={busy || method === null} onClick={pay}>
-              {t('miniapp.checkout_pay')}
-            </Button>
-            <Button disabled={busy} onClick={() => setConfirmCancel(true)}>
-              {t('miniapp.checkout_cancel')}
-            </Button>
-          </div>
+          {order.cashback !== null && (
+            <Row label={t('miniapp.checkout_cashback')} value={money(order.cashback)} />
+          )}
+          {order.expiresAt !== null && payable && (
+            <p className="muted">
+              {t('miniapp.checkout_expires', { at: dateTime(order.expiresAt) })}
+            </p>
+          )}
         </Card>
-      )}
-      {error !== null && <p className="error">{error}</p>}
+
+        <div className="checkout-controls">
+          {order.usernameModes.length > 0 && (
+            <Card>
+              <h2>{t('miniapp.checkout_username')}</h2>
+              {order.usernameModes.includes('AUTOMATIC') && (
+                <Button disabled={busy} onClick={() => chooseUsername({ mode: 'AUTOMATIC' })}>
+                  {t('miniapp.checkout_username_automatic')}
+                </Button>
+              )}
+              {order.usernameModes.includes('CUSTOM') && (
+                <form
+                  className="inline-form stack-form"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void chooseUsername({ mode: 'CUSTOM', username });
+                  }}
+                >
+                  <label className="field">
+                    <span>{t('miniapp.checkout_username_custom_label')}</span>
+                    <input
+                      dir="ltr"
+                      value={username}
+                      onChange={(event) => setUsername(event.target.value)}
+                      maxLength={64}
+                      autoComplete="off"
+                    />
+                  </label>
+                  {/* R12 F3 item 5: the rule, in the bot's own lines, before the customer is refused. */}
+                  <ul className="features muted" data-testid="username-rule">
+                    {USERNAME_RULE.map((line) => (
+                      <li key={line}>{line}</li>
+                    ))}
+                  </ul>
+                  <Button type="submit" disabled={busy || username.trim() === ''}>
+                    {t('miniapp.checkout_username_save')}
+                  </Button>
+                </form>
+              )}
+            </Card>
+          )}
+
+          {order.discountEditable && (
+            <Card>
+              {order.discountApplied ? (
+                <div className="row">
+                  <span>{t('miniapp.checkout_discount_applied')}</span>
+                  <Button disabled={busy} onClick={removeCode}>
+                    {t('miniapp.checkout_discount_remove')}
+                  </Button>
+                </div>
+              ) : (
+                <form className="inline-form" onSubmit={applyCode}>
+                  <label className="field">
+                    <span>{t('miniapp.checkout_discount_code')}</span>
+                    <input
+                      dir="ltr"
+                      value={code}
+                      onChange={(event) => setCode(event.target.value)}
+                      maxLength={64}
+                      autoComplete="off"
+                    />
+                  </label>
+                  <Button type="submit" disabled={busy || code.trim() === ''}>
+                    {t('miniapp.checkout_discount_apply')}
+                  </Button>
+                </form>
+              )}
+            </Card>
+          )}
+
+          {routes === null ? (
+            <p className="muted">{t('miniapp.checkout_not_payable')}</p>
+          ) : (
+            <Card className="checkout-methods">
+              <h2 id="checkout-payment-methods">{t('miniapp.checkout_methods')}</h2>
+              <div className="methods" role="radiogroup" aria-labelledby="checkout-payment-methods">
+                <MethodTile
+                  selected={method?.kind === 'WALLET'}
+                  disabled={!routes.wallet.sufficient}
+                  onSelect={() => setMethod({ kind: 'WALLET' })}
+                  title={t('miniapp.checkout_wallet')}
+                  buttonStyle={routes.wallet.buttonStyle}
+                  detail={
+                    routes.wallet.shortfall === null
+                      ? t('miniapp.checkout_wallet_balance', {
+                          amount: money(routes.wallet.balance),
+                        })
+                      : t('miniapp.checkout_wallet_short', {
+                          amount: money(routes.wallet.shortfall),
+                        })
+                  }
+                />
+                {routes.routes.map((route) => (
+                  <MethodTile
+                    key={route.provider}
+                    selected={method?.kind === 'ROUTE' && method.route.provider === route.provider}
+                    onSelect={() => setMethod({ kind: 'ROUTE', route })}
+                    buttonStyle={route.buttonStyle}
+                    title={route.kind === 'CARD_TO_CARD' ? t('miniapp.checkout_card') : route.name}
+                    detail={
+                      route.paysInApp
+                        ? t('miniapp.checkout_in_app_stars')
+                        : route.paysInChat
+                          ? t('miniapp.checkout_in_chat')
+                          : null
+                    }
+                  />
+                ))}
+              </div>
+              {routes.routes.length === 0 && (
+                <p className="muted">{t('miniapp.checkout_no_routes')}</p>
+              )}
+              <div className="checkout-actions">
+                <Button primary disabled={busy || method === null} onClick={pay}>
+                  {t('miniapp.checkout_pay')}
+                </Button>
+                <Button disabled={busy} onClick={() => setConfirmCancel(true)}>
+                  {t('miniapp.checkout_cancel')}
+                </Button>
+              </div>
+            </Card>
+          )}
+          {error !== null && <p className="error">{error}</p>}
+        </div>
+      </div>
       {confirmCancel && (
         <Sheet title={t('miniapp.checkout_cancel_title')} onClose={() => setConfirmCancel(false)}>
           <p>{t('miniapp.checkout_cancel_question')}</p>

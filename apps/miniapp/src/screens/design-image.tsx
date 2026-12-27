@@ -31,6 +31,7 @@ export function DesignImage({
       width={width}
       height={height}
       decoding="async"
+      data-custom-art={src === configured}
       onError={configured !== null && src === configured ? () => setFailed(configured) : undefined}
     />
   );
