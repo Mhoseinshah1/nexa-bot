@@ -95,9 +95,18 @@ export class DigitalSubscriptionService {
   }
 
   /** Export the complete filtered result, subject to the same visibility rules as the list. */
-  async exportRows(scope: TenantContext, actor: ActorContext, input: unknown) {
+  async exportRows(
+    scope: TenantContext,
+    actor: ActorContext,
+    input: unknown,
+  ): Promise<readonly DigitalSubscription[]> {
     const action = 'digital_subscription.export';
-    const denial = { action, entityType: 'Order', entityId: null, relatedPermissions: [CUSTOMERS] };
+    const denial = {
+      action,
+      entityType: 'Order',
+      entityId: null,
+      relatedPermissions: [CUSTOMERS] as const,
+    };
     return runAuthorizedMutation(this.deps, scope, actor, VIEW, denial, async (tx) => {
       const query = digitalSubscriptionListQuerySchema
         .omit({ cursor: true, limit: true })
