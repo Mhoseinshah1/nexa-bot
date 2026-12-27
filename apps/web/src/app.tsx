@@ -388,6 +388,7 @@ export function resolve(
           maySearch={may('users.search')}
           mayManageTags={may('users.tags.manage')}
           mayViewPurchases={mayViewPurchases}
+          mayFilterPurchases={may('orders.view') && may('digital.orders.view')}
           denied={!may('users.view')}
         />
       ),

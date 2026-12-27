@@ -3,6 +3,9 @@ import { useQuery } from '@tanstack/react-query';
 import { keepPageWhileTurning, useKeptTotal } from '../ui/paging';
 import {
   customerListOrder,
+  customerPurchaseFilterSchema,
+  CURRENCY_CODES,
+  type CustomerPurchaseFilter,
   customerSortSchema,
   uuidV7Schema,
   type CustomerSort,
@@ -33,6 +36,7 @@ import {
   Empty,
   LIST_PAGE_SIZE,
   Ltr,
+  Input,
   PageHead,
   Select,
   StateSwitch,
@@ -78,15 +82,23 @@ export function customersQuery(input: {
   readonly appliedStatus: CustomerStatus | null;
   readonly sort?: CustomerSort;
   readonly appliedTag: string | null;
+  readonly purchaseFilter?: CustomerPurchaseFilter;
   /** The search is SENT only for an actor holding `users.search`; see the page. */
   readonly searching: boolean;
   readonly cursor: string | undefined;
 }): PageQuery<Awaited<ReturnType<typeof fetchCustomers>>> {
-  const { appliedSearch, appliedStatus, appliedTag, searching, cursor, sort } = input;
+  const { appliedSearch, appliedStatus, appliedTag, searching, cursor, sort, purchaseFilter } =
+    input;
   // Joined on `|`, which a status literal cannot contain; the search text is LAST, so
   // whatever it contains, no two (status, tag, search) triples produce the same signature.
   const order = customerListOrder(appliedStatus, sort);
-  const searchSignature = [order, appliedStatus ?? '', appliedTag ?? '', appliedSearch].join('|');
+  const searchSignature = [
+    order,
+    appliedStatus ?? '',
+    appliedTag ?? '',
+    JSON.stringify(purchaseFilter ?? null),
+    appliedSearch,
+  ].join('|');
   return {
     // The search is part of the key. Sharing one key across filters would serve
     // the previous result under the new heading for a frame, which is the sort
@@ -95,6 +107,7 @@ export function customersQuery(input: {
     queryFn: () =>
       fetchCustomers({
         limit: LIST_PAGE_SIZE,
+        ...(purchaseFilter === undefined ? {} : { purchaseFilter }),
         ...(sort === undefined ? {} : { sort }),
         ...(cursor === undefined ? {} : { cursor }),
         // Only for an actor holding `users.search`: the server charges it for `q`, and a
@@ -122,7 +135,7 @@ export function customersFirstScreen(): readonly PageQuery[] {
 }
 
 /** Every URL key the customer list filters on, its search included (clear-all, saved views). */
-const USER_FILTER_KEYS = ['q', 'status', 'tag', 'sort'] as const;
+const USER_FILTER_KEYS = ['q', 'status', 'tag', 'sort', 'purchaseFilter'] as const;
 
 /** The saved-filters menu's suggestions (W1.4), exactly the demo's for this list. */
 export const USER_PRESETS: readonly ViewPreset[] = [
@@ -134,6 +147,7 @@ export function UsersPage({
   maySearch,
   mayManageTags = false,
   mayViewPurchases = false,
+  mayFilterPurchases = false,
   denied,
 }: {
   route: Route;
@@ -148,6 +162,7 @@ export function UsersPage({
   mayManageTags?: boolean;
   /** The owner's figures (`/reports`): offer the second view, what customers bought. */
   mayViewPurchases?: boolean;
+  mayFilterPurchases?: boolean;
   denied: boolean;
 }) {
   const onLink = useLinkHandler();
@@ -167,6 +182,9 @@ export function UsersPage({
    * an id is dropped here rather than sent to be refused.
    */
   const appliedTag = tagFromQuery(route.query.get('tag'));
+  const purchaseFilter = mayFilterPurchases
+    ? parsePurchaseFilter(route.query.get('purchaseFilter'))
+    : undefined;
   const catalogue = useTagCatalogue(!denied);
 
   /*
@@ -184,7 +202,13 @@ export function UsersPage({
    * whatever it contains, no two (status, search) pairs produce the same signature.
    */
   const order = customerListOrder(appliedStatus, sort);
-  const searchSignature = [order, appliedStatus ?? '', appliedTag ?? '', appliedSearch].join('|');
+  const searchSignature = [
+    order,
+    appliedStatus ?? '',
+    appliedTag ?? '',
+    JSON.stringify(purchaseFilter ?? null),
+    appliedSearch,
+  ].join('|');
   const [trail, setTrail] = useState<{ signature: string; cursors: readonly string[] }>({
     signature: searchSignature,
     cursors: [],
@@ -215,6 +239,7 @@ export function UsersPage({
         appliedSearch,
         appliedStatus,
         appliedTag,
+        ...(purchaseFilter === undefined ? {} : { purchaseFilter }),
         ...(sort === undefined ? {} : { sort }),
         searching,
         cursor,
@@ -225,7 +250,13 @@ export function UsersPage({
 
   const total = useKeptTotal(
     customers.data?.total,
-    [appliedStatus ?? '', appliedTag ?? '', appliedSearch, searching].join('|'),
+    [
+      appliedStatus ?? '',
+      appliedTag ?? '',
+      JSON.stringify(purchaseFilter ?? null),
+      appliedSearch,
+      searching,
+    ].join('|'),
   );
   const rows = customers.data?.customers ?? [];
   const nextCursor = customers.data?.nextCursor ?? null;
@@ -444,6 +475,23 @@ export function UsersPage({
     });
   }
 
+  if (mayFilterPurchases) {
+    userFilters.push({
+      key: 'purchaseFilter',
+      label: t('web.users_purchase_filter'),
+      active: purchaseFilter === undefined ? null : t('web.users_purchase_applied'),
+      onClear: () => setQuery(route, 'purchaseFilter', null),
+      wide: true,
+      control: (
+        <PurchaseFilterForm
+          key={JSON.stringify(purchaseFilter)}
+          initial={purchaseFilter}
+          onApply={(value) => setQuery(route, 'purchaseFilter', JSON.stringify(value))}
+        />
+      ),
+    });
+  }
+
   return (
     <>
       <PageHead
@@ -589,3 +637,89 @@ function statusFromQuery(raw: string | null): CustomerStatus | null {
  * so the route and every test that reaches it through `pages/users` keep one entry point.
  */
 export { UserDetailPage } from './customer-360';
+
+function parsePurchaseFilter(raw: string | null): CustomerPurchaseFilter | undefined {
+  if (raw === null) return undefined;
+  try {
+    const result = customerPurchaseFilterSchema.safeParse(JSON.parse(raw));
+    return result.success ? result.data : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function PurchaseFilterForm({
+  initial,
+  onApply,
+}: {
+  initial: CustomerPurchaseFilter | undefined;
+  onApply: (value: CustomerPurchaseFilter) => void;
+}) {
+  const [from, setFrom] = useState(initial?.from?.slice(0, 10) ?? '');
+  const [before, setBefore] = useState(initial?.before?.slice(0, 10) ?? '');
+  const [minCount, setMinCount] = useState(initial?.minCount?.toString() ?? '');
+  const [maxCount, setMaxCount] = useState(initial?.maxCount?.toString() ?? '');
+  const [currency, setCurrency] = useState<string>(initial?.currency ?? '');
+  const [minMinor, setMinMinor] = useState(initial?.minMinor ?? '');
+  const [maxMinor, setMaxMinor] = useState(initial?.maxMinor ?? '');
+  const [invalid, setInvalid] = useState(false);
+  const apply = () => {
+    const count = (value: string) =>
+      value === '' ? null : /^\d+$/u.test(value) ? Number(value) : NaN;
+    const date = (value: string) => (value === '' ? null : `${value}T00:00:00.000Z`);
+    const result = customerPurchaseFilterSchema.safeParse({
+      from: date(from),
+      before: date(before),
+      minCount: count(minCount),
+      maxCount: count(maxCount),
+      currency: currency || null,
+      minMinor: minMinor || null,
+      maxMinor: maxMinor || null,
+    });
+    setInvalid(!result.success);
+    if (result.success) onApply(result.data);
+  };
+  return (
+    <div>
+      <label>
+        {t('web.users_purchase_from')}
+        <Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
+      </label>
+      <label>
+        {t('web.users_purchase_before')}
+        <Input type="date" value={before} onChange={(e) => setBefore(e.target.value)} />
+      </label>
+      <label>
+        {t('web.users_purchase_count_min')}
+        <Input inputMode="numeric" value={minCount} onChange={(e) => setMinCount(e.target.value)} />
+      </label>
+      <label>
+        {t('web.users_purchase_count_max')}
+        <Input inputMode="numeric" value={maxCount} onChange={(e) => setMaxCount(e.target.value)} />
+      </label>
+      <label>
+        {t('web.users_purchase_currency')}
+        <Select value={currency} onChange={(e) => setCurrency(e.target.value)}>
+          <option value="">—</option>
+          {CURRENCY_CODES.map((c) => (
+            <option key={c} value={c}>
+              {c}
+            </option>
+          ))}
+        </Select>
+      </label>
+      <label>
+        {t('web.users_purchase_amount_min')}
+        <Input inputMode="numeric" value={minMinor} onChange={(e) => setMinMinor(e.target.value)} />
+      </label>
+      <label>
+        {t('web.users_purchase_amount_max')}
+        <Input inputMode="numeric" value={maxMinor} onChange={(e) => setMaxMinor(e.target.value)} />
+      </label>
+      {invalid && <p role="alert">{t('web.users_purchase_invalid')}</p>}
+      <Button size="sm" onClick={apply}>
+        {t('web.users_purchase_apply')}
+      </Button>
+    </div>
+  );
+}

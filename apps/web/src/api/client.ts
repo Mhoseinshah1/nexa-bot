@@ -1690,6 +1690,7 @@ export function fetchProviders(): Promise<ProviderListResponse> {
  */
 export function fetchCustomers(
   query: {
+    purchaseFilter?: import('@nexa/contracts').CustomerPurchaseFilter;
     limit?: number;
     sort?: CustomerSort;
     cursor?: string;
@@ -1704,6 +1705,8 @@ export function fetchCustomers(
   } = {},
 ): Promise<CustomerListResponse> {
   const params = new URLSearchParams();
+  if (query.purchaseFilter !== undefined)
+    params.set('purchaseFilter', JSON.stringify(query.purchaseFilter));
   if (query.sort !== undefined) params.set('sort', query.sort);
   if (query.limit !== undefined) params.set('limit', String(query.limit));
   if (query.cursor !== undefined && query.cursor !== '') params.set('cursor', query.cursor);
