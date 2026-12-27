@@ -40,6 +40,7 @@ export class AudienceController {
     const options = await this.container.audience.options(scope, actor);
     return {
       currency: options.currency,
+      ...(options.mayUsePurchaseFilters === true ? { mayUsePurchaseFilters: true } : {}),
       resellerTiers: [...options.resellerTiers],
       products: [...options.products],
       panels: [...options.panels],
