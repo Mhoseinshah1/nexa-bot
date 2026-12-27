@@ -152,11 +152,9 @@ export const digitalRefundChannel = (method: DigitalPaymentMethod): RefundChanne
       : 'EXTERNAL_MANUAL';
 
 /**
- * A digital order's money going back, for every method but Stars (whose refund Telegram makes and
- * `DigitalRefundOperatorService` dispatches). One refund per payment, for the whole of it.
- *
- * Nothing here assumes a wallet credit: only a payment made FROM the wallet goes back to it. Any
- * other is returned by a person at the provider or the bank and recorded with their reference.
+ * Records full refunds for digital orders. Native Stars refunds go through
+ * `DigitalRefundOperatorService`. A terminally failed Stars refund can be
+ * compensated in the wallet after the original customer accepts it.
  */
 export class DigitalRefundDeskService {
   constructor(private readonly deps: Deps) {}
