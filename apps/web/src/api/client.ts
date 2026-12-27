@@ -6,6 +6,12 @@ import {
   resellerAddonPriceRowsSchema,
   resellerAddonPriceResultSchema,
 } from '@nexa/contracts';
+import {
+  MINIAPP_APPEARANCE_ROUTES,
+  miniAppAppearanceSchema,
+  type MiniAppAppearance,
+  type SaveMiniAppAppearance,
+} from '@nexa/contracts';
 import { withStepUp } from '../step-up';
 import {
   HOSTED_BACKUP_ROUTES,
@@ -4735,6 +4741,36 @@ export function checkBot(id: string): Promise<BotDiagnosticResponse> {
 /** Every main-menu item with the keyboard's own decision about it, the command list, and each bot's sync state. */
 export function fetchBotMenu(): Promise<BotMenuConfigResponse> {
   return authedGet(BOT_MENU_ROUTES.config, botMenuConfigResponseSchema);
+}
+
+/** Read the bot-scoped Mini App design and its current image metadata. */
+export function fetchMiniAppAppearance(botInstanceId: string): Promise<MiniAppAppearance> {
+  return authedGet(
+    MINIAPP_APPEARANCE_ROUTES.design.replace(':botInstanceId', encodeURIComponent(botInstanceId)),
+    miniAppAppearanceSchema,
+  );
+}
+
+/** Save the full design and any changed image slots as one versioned command. */
+export function saveMiniAppAppearance(
+  botInstanceId: string,
+  input: SaveMiniAppAppearance,
+): Promise<MiniAppAppearance> {
+  return post(
+    MINIAPP_APPEARANCE_ROUTES.design.replace(':botInstanceId', encodeURIComponent(botInstanceId)),
+    input,
+    miniAppAppearanceSchema,
+  );
+}
+
+/** Same-origin image URL; the browser sends the Web Admin session cookie. */
+export function miniAppAppearanceImageUrl(
+  botInstanceId: string,
+  slot: string,
+  digest?: string,
+): string {
+  const path = `${API_PREFIX}${MINIAPP_APPEARANCE_ROUTES.adminImage.replace(':botInstanceId', encodeURIComponent(botInstanceId)).replace(':slot', encodeURIComponent(slot))}`;
+  return digest === undefined ? path : `${path}?v=${encodeURIComponent(digest)}`;
 }
 
 /** Resync: register the command menu now, on one bot or every active one. */

@@ -43,6 +43,7 @@ import { WEB_FA_DIGITAL_INVENTORY } from './web.fa/digital-inventory';
 import { WEB_FA_COSTS } from './web.fa/costs';
 import { WEB_FA_GROWTH } from './web.fa/growth';
 import { WEB_FA_LUCKY_WHEEL } from './web.fa/lucky-wheel';
+import { WEB_FA_MINIAPP_APPEARANCE } from './web.fa/miniapp-appearance';
 
 /*
  * The catalogue is split by page group under `./web.fa/`; this object merges the
@@ -85,6 +86,7 @@ export const WEB_FA = {
   ...WEB_FA_COSTS,
   ...WEB_FA_GROWTH,
   ...WEB_FA_LUCKY_WHEEL,
+  ...WEB_FA_MINIAPP_APPEARANCE,
 } as const;
 
 export type WebKey = keyof typeof WEB_FA;

@@ -1,0 +1,40 @@
+.miniapp-appearance-page .miniapp-appearance-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(280px, 0.85fr);
+  gap: var(--space-4, 1rem);
+  align-items: start;
+}
+.miniapp-appearance-editor { display: grid; gap: var(--space-4, 1rem); min-width: 0; }
+.miniapp-appearance-section-list { list-style: none; padding: 0; margin: 0; display: grid; gap: .55rem; }
+.miniapp-appearance-section-list li { display: flex; align-items: center; gap: .55rem; flex-wrap: wrap; border: 1px solid var(--border, #dce2e8); border-radius: .75rem; padding: .55rem .7rem; }
+.miniapp-appearance-section-list li > b { flex: 1; }
+.miniapp-appearance-section-list button { min-width: 2rem; padding: .25rem .45rem; }
+.miniapp-appearance-visible { display: inline-flex; gap: .35rem; align-items: center; font-size: .88rem; }
+.miniapp-appearance-visible input { accent-color: var(--accent, #3568d4); }
+.miniapp-appearance-fields, .miniapp-appearance-style-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
+.miniapp-appearance-shop { border-block-start: 1px solid var(--border, #dce2e8); padding-block-start: .7rem; }
+.miniapp-appearance-shop h3, .miniapp-appearance-image h3 { margin: 0 0 .6rem; font-size: 1rem; }
+.miniapp-appearance-image-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .75rem; }
+.miniapp-appearance-image { min-width: 0; }
+.miniapp-appearance-image > img { display: block; width: 100%; max-height: 150px; object-fit: cover; border-radius: .65rem; margin-block-end: .6rem; background: var(--surface-muted, #f1f3f5); }
+.miniapp-appearance-save { display: flex; gap: .75rem; align-items: center; }
+.miniapp-appearance-preview-card { position: sticky; top: 1rem; }
+.miniapp-appearance-preview-toolbar { display: flex; justify-content: center; gap: .5rem; margin-block-end: .8rem; }
+.miniapp-appearance-preview-toolbar .active { background: var(--accent, #3568d4); color: white; }
+.miniapp-design-preview { --preview-accent: #80858c; width: 100%; max-width: 410px; margin-inline: auto; min-height: 470px; padding: .8rem; border: 1px solid #cdd4dd; border-radius: 1rem; background: #f3f5f8; color: #242933; display: flex; flex-direction: column; gap: .6rem; overflow: hidden; }
+.miniapp-design-preview.desktop { max-width: 100%; min-height: 370px; }
+.miniapp-design-preview.mode-dark { background: #161a22; color: #f2f4f8; border-color: #383e4a; }
+.miniapp-design-preview.accent-cobalt { --preview-accent: #316ce0; } .miniapp-design-preview.accent-emerald { --preview-accent: #16835d; } .miniapp-design-preview.accent-violet { --preview-accent: #8454c8; } .miniapp-design-preview.accent-gold { --preview-accent: #b78319; } .miniapp-design-preview.accent-teal { --preview-accent: #168b91; } .miniapp-design-preview.accent-orange { --preview-accent: #d66b2b; } .miniapp-design-preview.accent-sapphire { --preview-accent: #3156a8; } .miniapp-design-preview.accent-burgundy { --preview-accent: #963b55; } .miniapp-design-preview.accent-indigo { --preview-accent: #4a50bc; }
+.miniapp-design-preview header { display: flex; justify-content: space-between; align-items: center; padding: .5rem; }
+.miniapp-design-preview header span:first-child { color: var(--preview-accent); font-weight: 800; letter-spacing: .08em; }
+.miniapp-design-preview .preview-section { background: color-mix(in srgb, white 82%, transparent); border: 1px solid color-mix(in srgb, var(--preview-accent) 25%, #d7dce4); border-radius: .9rem; padding: .75rem; overflow-wrap: anywhere; }
+.miniapp-design-preview.mode-dark .preview-section { background: #242a35; }
+.miniapp-design-preview.cards-compact .preview-section { border-radius: .45rem; padding: .5rem; }
+.miniapp-design-preview .preview-banner { background: color-mix(in srgb, var(--preview-accent) 12%, white); }
+.miniapp-design-preview p { margin: .35rem 0; opacity: .8; font-size: .86rem; }
+.miniapp-design-preview img { display: block; max-width: 100%; max-height: 100px; object-fit: cover; border-radius: .5rem; margin-block-start: .4rem; }
+.miniapp-design-preview button { border: 0; background: var(--preview-accent); color: white; border-radius: 999px; padding: .35rem .7rem; margin-block-start: .4rem; }
+.miniapp-design-preview footer { margin-block-start: auto; border-radius: 999px; padding: .65rem; background: color-mix(in srgb, var(--preview-accent) 15%, white); text-align: center; font-size: .83rem; }
+.miniapp-appearance-preview-card > p { text-align: center; margin-block-start: .75rem; }
+@media (max-width: 900px) { .miniapp-appearance-page .miniapp-appearance-grid { grid-template-columns: 1fr; } .miniapp-appearance-preview-card { position: static; } }
+@media (max-width: 600px) { .miniapp-appearance-fields, .miniapp-appearance-style-grid, .miniapp-appearance-image-grid { grid-template-columns: 1fr; } }
