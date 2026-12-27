@@ -785,11 +785,19 @@ export function intentOf(update: unknown, menu: MainMenuRoutes = NO_MENU): BotCo
       return callbackCommand('PAY_GATEWAY', data.slice(GATEWAY_PAY_CALLBACK_PREFIX.length), id);
     }
     if (data.startsWith(GATEWAY_RECEIPT_CALLBACK_PREFIX)) {
-      return callbackCommand(
-        'GATEWAY_RECEIPT',
-        data.slice(GATEWAY_RECEIPT_CALLBACK_PREFIX.length),
-        id,
-      );
+      const [paymentId = '', action, ...rest] = data
+        .slice(GATEWAY_RECEIPT_CALLBACK_PREFIX.length)
+        .split('.');
+      if (
+        rest.length > 0 ||
+        (action !== undefined && !/^(?:options|supplement|r[0-9a-z]{1,10})$/.test(action))
+      ) {
+        return { intent: 'UNSUPPORTED', targetId: null, callbackQueryId: id };
+      }
+      const command = callbackCommand('GATEWAY_RECEIPT', paymentId, id);
+      return command.targetId === null || action === undefined
+        ? command
+        : { ...command, secondaryId: action };
     }
     if (data.startsWith(GATEWAY_CARD_CHANGE_CALLBACK_PREFIX)) {
       return callbackCommand(

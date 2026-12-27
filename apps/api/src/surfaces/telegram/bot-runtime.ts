@@ -2206,6 +2206,7 @@ export class BotRuntime {
         command.targetId,
         customer,
         input.botInstanceId,
+        command.secondaryId,
       );
     }
     if (command.intent === 'GATEWAY_CARD_CHANGE' && command.targetId !== null) {
