@@ -17,6 +17,7 @@ import {
   type MiniAppImageSlot,
   type OperationalEventRecorder,
   type SaveMiniAppAppearance,
+  type SaveMiniAppAppearanceResponse,
   type TenantContext,
   type UnitOfWork,
 } from '@nexa/contracts';
@@ -184,7 +185,7 @@ export class MiniAppAppearanceService {
     actor: ActorContext,
     botId: BotInstanceId,
     input: SaveMiniAppAppearance,
-  ): Promise<MiniAppAppearance> {
+  ): Promise<SaveMiniAppAppearanceResponse> {
     const denial = {
       action: 'miniapp_appearance.save',
       entityType: 'MiniAppAppearance',
@@ -221,7 +222,7 @@ export class MiniAppAppearanceService {
       images: imageMetadata,
     });
     const replay = (tx?: TransactionScope) =>
-      this.deps.idempotency.find<MiniAppAppearance>(
+      this.deps.idempotency.find<SaveMiniAppAppearanceResponse>(
         scope,
         actor.surface,
         input.idempotencyKey,
@@ -250,16 +251,17 @@ export class MiniAppAppearanceService {
         hashRequest({ design: before.design, images: before.images }) ===
         hashRequest({ design: next.design, images: next.images })
       ) {
+        const result = { ...before, changed: false };
         await rememberOnce(
           this.deps.idempotency,
           scope,
           actor.surface,
           input.idempotencyKey,
           requestHash,
-          before,
+          result,
           tx,
         );
-        return before;
+        return result;
       }
       if (
         !(await this.deps.repository.save(
@@ -280,23 +282,24 @@ export class MiniAppAppearanceService {
         { ...denial, before, after: next, result: 'SUCCESS' },
         tx,
       );
+      const result = { ...next, changed: true };
       await rememberOnce(
         this.deps.idempotency,
         scope,
         actor.surface,
         input.idempotencyKey,
         requestHash,
-        next,
+        result,
         tx,
       );
-      return next;
+      return result;
     });
   }
 
   private async concurrent(
-    replay: (tx: TransactionScope) => Promise<{ result: MiniAppAppearance } | null>,
+    replay: (tx: TransactionScope) => Promise<{ result: SaveMiniAppAppearanceResponse } | null>,
     tx: TransactionScope,
-  ): Promise<MiniAppAppearance> {
+  ): Promise<SaveMiniAppAppearanceResponse> {
     const recorded = await replay(tx);
     if (recorded !== null) return recorded.result;
     throw errors.conflict(

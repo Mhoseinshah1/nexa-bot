@@ -9,8 +9,10 @@ import {
 import {
   MINIAPP_APPEARANCE_ROUTES,
   miniAppAppearanceSchema,
+  saveMiniAppAppearanceResponseSchema,
   type MiniAppAppearance,
   type SaveMiniAppAppearance,
+  type SaveMiniAppAppearanceResponse,
 } from '@nexa/contracts';
 import { withStepUp } from '../step-up';
 import {
@@ -4755,11 +4757,11 @@ export function fetchMiniAppAppearance(botInstanceId: string): Promise<MiniAppAp
 export function saveMiniAppAppearance(
   botInstanceId: string,
   input: SaveMiniAppAppearance,
-): Promise<MiniAppAppearance> {
+): Promise<SaveMiniAppAppearanceResponse> {
   return post(
     MINIAPP_APPEARANCE_ROUTES.design.replace(':botInstanceId', encodeURIComponent(botInstanceId)),
     input,
-    miniAppAppearanceSchema,
+    saveMiniAppAppearanceResponseSchema,
   );
 }
 

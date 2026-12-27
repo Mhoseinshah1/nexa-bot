@@ -118,3 +118,8 @@ export const saveMiniAppAppearanceSchema = z.strictObject({
   images: z.partialRecord(miniAppImageSlotSchema, upload.nullable()),
 });
 export type SaveMiniAppAppearance = z.infer<typeof saveMiniAppAppearanceSchema>;
+
+export const saveMiniAppAppearanceResponseSchema = miniAppAppearanceSchema.extend({
+  changed: z.boolean(),
+});
+export type SaveMiniAppAppearanceResponse = z.infer<typeof saveMiniAppAppearanceResponseSchema>;

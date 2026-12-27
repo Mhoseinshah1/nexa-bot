@@ -119,6 +119,9 @@ describe('Mini App appearance over HTTP', () => {
       version: 0,
       images: { banner: null, vpn: null, digital: null },
     });
+    const unchanged = await save(draft({ design: DEFAULT_MINIAPP_DESIGN }));
+    expect(unchanged.statusCode).toBe(201);
+    expect(unchanged.json()).toMatchObject({ version: 0, changed: false });
     const banner = png(10);
     const vpn = png(20);
     const digital = png(30);
@@ -142,7 +145,7 @@ describe('Mini App appearance over HTTP', () => {
     const first = await save(command);
     expect(first.statusCode, first.body).toBe(201);
     const state = first.json() as MiniAppAppearance;
-    expect(state).toMatchObject({ version: 1, design: { home, dock: 'bar' } });
+    expect(state).toMatchObject({ version: 1, changed: true, design: { home, dock: 'bar' } });
     const replay = await save(command);
     expect(replay.json()).toEqual(state);
     const stale = await save(draft());
