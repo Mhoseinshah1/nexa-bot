@@ -767,6 +767,8 @@ export const WEB_FA_SERVICES = {
   'web.services_view_unreconciled': 'نامشخص روی پنل',
   'web.services_view_delivery_failed': 'لینک به مشتری نرسید',
   'web.services_view_suspended': 'موقتاً قطع',
+  'web.orders_tab_all': 'همه سفارش‌ها',
+  'web.orders_tab_vpn': 'سفارش‌های VPN',
   'web.orders_view_awaiting': 'منتظر پرداخت',
   'web.orders_view_refunded': 'برگشت‌خورده',
   'web.service_refund_decide': 'تصمیم دربارهٔ این درخواست',

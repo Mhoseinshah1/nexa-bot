@@ -385,6 +385,31 @@ export class OrderService {
     return { ...page, total };
   }
 
+  /** Operator screen: resolve each section independently and return only permitted domains. */
+  async listUnified(scope: TenantContext, actor: ActorContext, query: OrderListQuery) {
+    const held = await this.deps.guard.permissionsOf(scope, actor);
+    const domains: ('VPN' | 'DIGITAL')[] = [];
+    if (held.has('orders.view')) domains.push('VPN');
+    if (held.has('digital.orders.view')) domains.push('DIGITAL');
+    if (domains.length === 0) await this.deps.guard.check(scope, actor, ORDER_VIEW_PERMISSION);
+    const limit = Math.min(Math.max(query.limit ?? ORDER_PAGE_DEFAULT, 1), ORDER_PAGE_MAX);
+    const productIds =
+      domains.includes('VPN') && query.search.text?.kind === 'TEXT'
+        ? await this.deps.repository.productIdsTitled(scope, query.search.text.folded)
+        : [];
+    if (this.deps.repository.listUnified === undefined)
+      throw new Error('Unified order reader is unavailable.');
+    return this.deps.repository.listUnified(
+      scope,
+      query.search,
+      limit,
+      query.cursor ?? null,
+      domains,
+      held.has('users.view'),
+      productIds,
+    );
+  }
+
   /**
    * Who a page of orders' customers are on Telegram (spec §10): the operator-facing
    * identity, so the list shows a Telegram id rather than an internal uuid. Charged like

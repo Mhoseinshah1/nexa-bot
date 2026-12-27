@@ -516,6 +516,8 @@ import {
   type ProductCategoryResponse,
   ORDER_ROUTES,
   orderListResponseSchema,
+  unifiedOrderListResponseSchema,
+  type UnifiedOrderListResponse,
   orderResponseSchema,
   type OrderListResponse,
   type OrderResponse,
@@ -2040,6 +2042,26 @@ export function fetchOrders(
   return authedGet(
     suffix ? `${ORDER_ROUTES.list}?${suffix}` : ORDER_ROUTES.list,
     orderListResponseSchema,
+  );
+}
+
+export function fetchUnifiedOrders(query: {
+  chronology?: 'newest' | 'oldest';
+  limit?: number;
+  cursor?: string;
+  state?: OrderState;
+  q?: string;
+}): Promise<UnifiedOrderListResponse> {
+  const params = new URLSearchParams();
+  if (query.chronology !== undefined) params.set('chronology', query.chronology);
+  if (query.limit !== undefined) params.set('limit', String(query.limit));
+  if (query.cursor !== undefined) params.set('cursor', query.cursor);
+  if (query.state !== undefined) params.set('state', query.state);
+  if (query.q !== undefined && query.q !== '') params.set('q', query.q);
+  const suffix = params.toString();
+  return authedGet(
+    suffix === '' ? ORDER_ROUTES.unified : `${ORDER_ROUTES.unified}?${suffix}`,
+    unifiedOrderListResponseSchema,
   );
 }
 

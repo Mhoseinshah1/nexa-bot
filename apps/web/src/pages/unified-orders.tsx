@@ -1,0 +1,203 @@
+import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { ORDER_STATES, type OrderState, type UnifiedOrderListResponse } from '@nexa/contracts';
+import { fetchUnifiedOrders } from '../api/client';
+import { formatTimestampNumeric } from '../format';
+import { t } from '../i18n/web.fa';
+import { setQuery, useLinkHandler, type Route } from '../router';
+import { appliedListSearch, ListSearchBox } from '../ui/list-search';
+import {
+  Card,
+  CursorPager,
+  DataTable,
+  Empty,
+  LIST_PAGE_SIZE,
+  Money,
+  PageHead,
+  RoutedTabs,
+  Select,
+  StateSwitch,
+  type Column,
+} from '../ui/kit';
+import { RecordLink } from '../ui/record-ref';
+import { OrdersPage, STATE_LABELS } from './orders';
+
+type Row = UnifiedOrderListResponse['orders'][number];
+
+/** Preserve the complete VPN list alongside the shared view for mixed roles. */
+export function OrdersLanding({ route, mayViewVpn }: { route: Route; mayViewVpn: boolean }) {
+  if (!mayViewVpn) return <UnifiedOrdersPage route={route} />;
+  return (
+    <RoutedTabs
+      route={route}
+      panelId="order-domains"
+      items={[
+        { id: 'all', label: t('web.orders_tab_all') },
+        { id: 'vpn', label: t('web.orders_tab_vpn') },
+      ]}
+    >
+      {(tab) =>
+        tab === 'vpn' ? (
+          <OrdersPage route={route} denied={false} />
+        ) : (
+          <UnifiedOrdersPage route={route} />
+        )
+      }
+    </RoutedTabs>
+  );
+}
+
+/** One cursor over both authorized order domains; digital rows disclose only their existing list fields. */
+export function UnifiedOrdersPage({ route }: { route: Route }) {
+  const onLink = useLinkHandler();
+  const rawState = route.query.get('state');
+  const state = ORDER_STATES.find((value) => value === rawState);
+  const oldest = route.query.get('chronology') === 'oldest';
+  const search = appliedListSearch(route);
+  const signature = JSON.stringify([state ?? null, oldest, search]);
+  const [trail, setTrail] = useState<{ signature: string; cursors: readonly string[] }>({
+    signature,
+    cursors: [],
+  });
+  if (trail.signature !== signature) setTrail({ signature, cursors: [] });
+  const cursors = trail.signature === signature ? trail.cursors : [];
+  const cursor = cursors.at(-1);
+  const query = useQuery({
+    queryKey: ['unified-orders', signature, cursor ?? null],
+    queryFn: () =>
+      fetchUnifiedOrders({
+        limit: LIST_PAGE_SIZE,
+        chronology: oldest ? 'oldest' : 'newest',
+        ...(state === undefined ? {} : { state: state as OrderState }),
+        ...(search === '' ? {} : { q: search }),
+        ...(cursor === undefined ? {} : { cursor }),
+      }),
+  });
+  const rows = query.data?.orders ?? [];
+  const columns: readonly Column<Row>[] = [
+    {
+      key: 'title',
+      header: t('web.order_line'),
+      render: (row) =>
+        row.businessDomain === 'VPN' ? (
+          <a href={`/orders/${encodeURIComponent(row.order.id)}`} onClick={onLink}>
+            {row.order.lineTitle}
+          </a>
+        ) : (
+          <a href={`/virtual-services/orders/${encodeURIComponent(row.order.id)}`} onClick={onLink}>
+            {t('web.purpose_digital_product')}
+          </a>
+        ),
+    },
+    {
+      key: 'code',
+      header: t('web.record_code'),
+      render: (row) => (
+        <RecordLink
+          href={
+            row.businessDomain === 'VPN'
+              ? `/orders/${encodeURIComponent(row.order.id)}`
+              : `/virtual-services/orders/${encodeURIComponent(row.order.id)}`
+          }
+          id={row.order.id}
+          code={row.order.code}
+          copy={false}
+        />
+      ),
+    },
+    { key: 'state', header: t('web.status'), render: (row) => t(STATE_LABELS[row.order.state]) },
+    {
+      key: 'total',
+      header: t('web.order_total'),
+      render: (row) =>
+        row.businessDomain === 'VPN' ? (
+          <Money value={{ amountMinor: row.order.totalAmount, currency: row.order.currency }} />
+        ) : (
+          '—'
+        ),
+    },
+    {
+      key: 'customer',
+      header: t('web.order_customer'),
+      render: (row) =>
+        row.businessDomain === 'VPN' ? (row.order.customerTelegramUserId ?? '—') : '—',
+    },
+    {
+      key: 'created',
+      header: t('web.order_created_at'),
+      render: (row) =>
+        row.businessDomain === 'VPN' && row.order.occurredAt === null
+          ? t('web.chronology_unknown')
+          : formatTimestampNumeric(
+              row.businessDomain === 'VPN'
+                ? (row.order.occurredAt ?? row.order.createdAt)
+                : row.order.createdAt,
+            ),
+    },
+  ];
+  return (
+    <>
+      <PageHead title={t('web.orders_title')} />
+      <Card>
+        <ListSearchBox
+          route={route}
+          id="orders-search"
+          autoApply
+          hint={t('web.orders_search_hint')}
+        />
+        <label>
+          {t('web.status')}
+          <Select
+            value={state ?? ''}
+            onChange={(event) => setQuery(route, 'state', event.target.value || null)}
+          >
+            <option value="">{t('web.users_filter_all')}</option>
+            {ORDER_STATES.map((item) => (
+              <option value={item} key={item}>
+                {t(STATE_LABELS[item])}
+              </option>
+            ))}
+          </Select>
+        </label>
+        <label>
+          {t('web.chronology')}
+          <Select
+            value={oldest ? 'oldest' : 'newest'}
+            onChange={(event) =>
+              setQuery(route, 'chronology', event.target.value === 'oldest' ? 'oldest' : null)
+            }
+          >
+            <option value="newest">{t('web.chronology_newest')}</option>
+            <option value="oldest">{t('web.chronology_oldest')}</option>
+          </Select>
+        </label>
+        <StateSwitch
+          query={query}
+          denied={false}
+          isEmpty={rows.length === 0}
+          empty={<Empty title={t('web.orders_empty')} icon="orders" />}
+        >
+          <DataTable
+            caption={t('web.orders_title')}
+            columns={columns}
+            rows={rows}
+            rowKey={(row) => row.order.id}
+          />
+        </StateSwitch>
+        {query.data !== undefined && (
+          <CursorPager
+            order={oldest ? 'oldest-first' : 'newest-first'}
+            shown={rows.length}
+            hasPrevious={cursors.length > 0}
+            hasNext={query.data.nextCursor !== null}
+            onPrevious={() => setTrail({ signature, cursors: cursors.slice(0, -1) })}
+            onNext={() => {
+              const next = query.data?.nextCursor;
+              if (next != null) setTrail({ signature, cursors: [...cursors, next] });
+            }}
+          />
+        )}
+      </Card>
+    </>
+  );
+}

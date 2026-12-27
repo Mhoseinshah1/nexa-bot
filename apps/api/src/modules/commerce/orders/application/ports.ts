@@ -152,6 +152,22 @@ export interface OrderPage {
   readonly nextCursor: OrderCursor | null;
 }
 
+export interface UnifiedOrderPage {
+  readonly items: readonly (
+    | { readonly businessDomain: 'VPN'; readonly order: OrderRecord }
+    | {
+        readonly businessDomain: 'DIGITAL';
+        readonly order: {
+          readonly id: string;
+          readonly code: string | null;
+          readonly state: OrderState;
+          readonly createdAt: string;
+        };
+      }
+  )[];
+  readonly nextCursor: OrderCursor | null;
+}
+
 /**
  * How an operator narrowed the order list.
  *
@@ -241,6 +257,16 @@ export interface OrderRepository {
     /** `productIdsTitled`'s answer, when the caller already resolved it (see `total`). */
     productIds?: readonly string[],
   ): Promise<OrderPage>;
+
+  listUnified?(
+    scope: TenantContext,
+    search: OrderSearch,
+    limit: number,
+    cursor: OrderCursor | null,
+    domains: readonly ('VPN' | 'DIGITAL')[],
+    mayViewUsers: boolean,
+    productIds: readonly string[],
+  ): Promise<UnifiedOrderPage>;
 
   /** The ids of this tenant's products whose current title contains the folded text. */
   productIdsTitled(scope: TenantContext, folded: string, tx?: unknown): Promise<readonly string[]>;

@@ -1,3 +1,4 @@
+import { OrdersLanding } from './pages/unified-orders';
 import { Workspace } from './workspace';
 import { SavedViewsScope, type SavedViewsScopeValue } from './ui/saved-views-menu';
 import { useEffect, useLayoutEffect, useMemo, useState, type FormEvent, useRef } from 'react';
@@ -580,7 +581,11 @@ export function resolve(
 
   if (route.path === '/orders') {
     return {
-      element: <OrdersPage route={route} denied={!may('orders.view')} />,
+      element: may('digital.orders.view') ? (
+        <OrdersLanding route={route} mayViewVpn={may('orders.view')} />
+      ) : (
+        <OrdersPage route={route} denied={!may('orders.view')} />
+      ),
       crumbs: [{ label: t('web.orders_title') }],
       title: t('web.orders_title'),
     };

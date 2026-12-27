@@ -59,6 +59,7 @@ import type {
   OrderRepository,
   OrderSearch,
   OrderTotalsRecord,
+  UnifiedOrderPage,
 } from '../application/ports.js';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
 
@@ -245,6 +246,55 @@ export class DrizzleOrderRepository implements OrderRepository {
     };
   }
 
+  async listUnified(
+    scope: TenantContext,
+    search: OrderSearch,
+    limit: number,
+    cursor: OrderCursor | null,
+    domains: readonly ('VPN' | 'DIGITAL')[],
+    mayViewUsers: boolean,
+    productIds: readonly string[],
+  ): Promise<UnifiedOrderPage> {
+    const opts = { domains, mayViewUsers };
+    const rows = (
+      await Promise.all([
+        this.listStatement(scope, search, limit, cursor, undefined, productIds, false, opts),
+        this.listStatement(scope, search, limit, cursor, undefined, productIds, true, opts),
+      ])
+    )
+      .flat()
+      .sort((a, b) => {
+        const left = `${a.createdAtText}|${a.id}`;
+        const right = `${b.createdAtText}|${b.id}`;
+        const order = left < right ? -1 : left > right ? 1 : 0;
+        return search.chronology === 'newest' ? -order : order;
+      });
+    const page = rows.slice(0, limit);
+    const last = page.at(-1);
+    return {
+      items: page.map((row) =>
+        row.businessDomain === 'VPN'
+          ? {
+              businessDomain: 'VPN' as const,
+              order: { ...toRecord(row), occurredAt: row.occurredAt },
+            }
+          : {
+              businessDomain: 'DIGITAL' as const,
+              order: {
+                id: row.id,
+                code: row.code,
+                state: row.state as OrderState,
+                createdAt: row.createdAt.toISOString(),
+              },
+            },
+      ),
+      nextCursor:
+        rows.length > limit && last !== undefined
+          ? { createdAt: last.createdAtText, id: last.id as OrderId }
+          : null,
+    };
+  }
+
   /**
    * The ids of this tenant's products whose CURRENT title contains the text: the
    * product-name arm of the search box, resolved BEFORE the page statement.
@@ -288,9 +338,10 @@ export class DrizzleOrderRepository implements OrderRepository {
     tx?: unknown,
     productIds: readonly string[] = [],
     adopted = false,
+    unified?: { domains: readonly ('VPN' | 'DIGITAL')[]; mayViewUsers: boolean },
   ) {
     const tenantId = requireTenantId(scope);
-    const conditions = this.searchConditions(tenantId, search, productIds);
+    const conditions = this.searchConditions(tenantId, search, productIds, unified);
     const newest = search.chronology === 'newest';
     if (search.chronology !== undefined)
       conditions.push(
@@ -351,23 +402,43 @@ export class DrizzleOrderRepository implements OrderRepository {
     tenantId: string,
     search: OrderSearch,
     productIds: readonly string[],
+    unified?: { domains: readonly ('VPN' | 'DIGITAL')[]; mayViewUsers: boolean },
   ): SQL[] {
-    const conditions: SQL[] = [vpnOrderScope(tenantId)];
+    const conditions: SQL[] = [
+      unified === undefined
+        ? vpnOrderScope(tenantId)
+        : and(eq(orders.tenantId, tenantId), inArray(orders.businessDomain, [...unified.domains]))!,
+    ];
 
     if (search.state !== undefined) conditions.push(eq(orders.state, search.state));
-    if (search.customerId !== undefined) conditions.push(eq(orders.customerId, search.customerId));
+    if (search.customerId !== undefined) {
+      conditions.push(eq(orders.customerId, search.customerId));
+      if (unified !== undefined && !unified.mayViewUsers)
+        conditions.push(eq(orders.businessDomain, 'VPN'));
+    }
     if (search.productId !== undefined) conditions.push(eq(orders.productId, search.productId));
     if (search.source !== undefined) conditions.push(eq(orders.source, search.source));
     if (search.text !== undefined) {
       // PR-C: an order's short public code, whatever the box classified it as.
-      conditions.push(
-        orPublicCode(
-          orderTextCondition(tenantId, search.text, productIds),
-          tenantId,
-          search.text,
-          orders.code,
-        ),
+      const term = search.text;
+      const ordinary = orPublicCode(
+        orderTextCondition(tenantId, term, productIds),
+        tenantId,
+        term,
+        orders.code,
       );
+      if (unified === undefined || unified.mayViewUsers || term.kind === 'TEXT') {
+        conditions.push(ordinary);
+      } else {
+        const digitalIdentitySafe = term.kind === 'UUID' ? eq(orders.id, term.value) : sql`false`;
+        const digital = orPublicCode(digitalIdentitySafe, tenantId, term, orders.code);
+        conditions.push(
+          or(
+            and(eq(orders.businessDomain, 'VPN'), ordinary),
+            and(eq(orders.businessDomain, 'DIGITAL'), digital),
+          )!,
+        );
+      }
     }
     return conditions;
   }
