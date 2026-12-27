@@ -211,6 +211,7 @@ export class MiniAppSessionService {
   async liveBot(
     botInstanceId: string,
     feature: typeof MINIAPP_FEATURE | typeof SHOP_FEATURE = MINIAPP_FEATURE,
+    alternateFeature?: typeof SHOP_FEATURE,
   ): Promise<{ bot: BotInstance; scope: TenantContext }> {
     const unavailable = () =>
       errors.notFound(MINIAPP_ERROR_CODES.MINIAPP_UNAVAILABLE, 'The mini app is not available.');
@@ -221,7 +222,13 @@ export class MiniAppSessionService {
     const tenant = await this.deps.tenants.findById(bot.tenantId);
     if (tenant === null || tenant.status !== 'ACTIVE') throw unavailable();
     const scope: TenantContext = { tenantId: bot.tenantId, botInstanceId: bot.id };
-    if (!(await this.deps.features.isEnabled(scope, feature))) throw unavailable();
+    if (
+      !(await this.deps.features.isEnabled(scope, feature)) &&
+      (alternateFeature === undefined ||
+        !(await this.deps.features.isEnabled(scope, alternateFeature)))
+    ) {
+      throw unavailable();
+    }
     return { bot, scope };
   }
 

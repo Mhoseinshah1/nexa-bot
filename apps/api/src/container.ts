@@ -462,6 +462,8 @@ import { QuietHoursGuard } from './modules/control/settings/application/quiet-ho
 import { DrizzleQuietHoursLock } from './modules/control/settings/infrastructure/drizzle-quiet-hours.lock.js';
 import { SignupGiftTermsGuard } from './modules/control/settings/application/signup-gift-terms.guard.js';
 import { SignupGiftActivationGuard } from './modules/control/features/application/signup-gift-activation.guard.js';
+import { MiniAppAppearanceService } from './modules/control/miniapp-appearance/application/miniapp-appearance.service.js';
+import { DrizzleMiniAppAppearanceRepository } from './modules/control/miniapp-appearance/infrastructure/drizzle-miniapp-appearance.repository.js';
 import { TenantMediaService } from './modules/control/media/application/tenant-media.service.js';
 import { DrizzleTenantMediaRepository } from './modules/control/media/infrastructure/drizzle-tenant-media.repository.js';
 import {
@@ -1846,6 +1848,7 @@ export interface Container {
   readonly giftCardRedemption: GiftCardRedemptionService;
   readonly giftCardSweepLoop: GiftCardSweepLoop;
   readonly tenantMedia: TenantMediaService;
+  readonly miniAppAppearance: MiniAppAppearanceService;
   /** The `/start` greeting and its picture. */
   readonly welcomeMessage: WelcomeMessageService;
   /** Phase 2 item 4: the Web Admin's preview of the QR on the tenant's background. */
@@ -4585,11 +4588,16 @@ export function createContainer(
     logger,
     refunds: new DrizzleTonPaysV2RefundReconciliationRepository(database.db),
     lookup: async (scope, claim) => {
-      const accountId = await gatewayCredentialStore.accountIdFor(scope, 'TONPAYS_V2');
-      if (accountId !== claim.providerAccountId)
+      const credential = await gatewayCredentialStore.readVersioned(scope, 'TONPAYS_V2');
+      if (credential?.id !== claim.providerAccountId)
         return { kind: 'UNKNOWN', reason: 'ACCOUNT_UNAVAILABLE' };
-      const key = await gatewayCredentialStore.read(scope, 'TONPAYS_V2');
-      if (key === null) return { kind: 'UNKNOWN', reason: 'ACCOUNT_UNAVAILABLE' };
+      const invoice = await gatewayInvoiceRepository.findByPayment(scope, claim.paymentId);
+      if (
+        invoice?.tonPaysV2?.accountId !== credential.id ||
+        invoice.providerInvoiceId !== claim.invoiceId
+      ) {
+        return { kind: 'UNKNOWN', reason: 'ACCOUNT_UNAVAILABLE' };
+      }
       if (
         !(await gatewayCallBudget.take(
           scope,
@@ -4600,8 +4608,34 @@ export function createContainer(
       ) {
         return { kind: 'UNKNOWN', reason: 'RATE_LIMITED', retryAfterMs: 60_000 };
       }
+      const adapter = scopedTonPaysV2Adapter(scope);
+      if (invoice.tonPaysV2.credentialSetAt !== credential.setAt.toISOString()) {
+        if (invoice.providerUserId == null)
+          return { kind: 'UNKNOWN', reason: 'ACCOUNT_UNAVAILABLE' };
+        const proof = await adapter.probeCredential(credential.apiKey, {
+          invoiceId: claim.invoiceId,
+          orderId: invoice.providerOrderId,
+          payer: invoice.providerUserId,
+          requestAmount: invoice.sentAmount,
+          finalAmount: invoice.finalAmount,
+          paymentMode: claim.paymentMode,
+        });
+        if (proof.kind !== 'ACCEPTED' || proof.ownership !== 'MATCHED_INVOICE') {
+          return { kind: 'UNKNOWN', reason: 'ACCOUNT_UNAVAILABLE' };
+        }
+        if (
+          !(await gatewayCallBudget.take(
+            scope,
+            'TONPAYS_V2',
+            tonPaysV2Adapter.inquiryBudgetPerMinute,
+            clock.now(),
+          ))
+        ) {
+          return { kind: 'UNKNOWN', reason: 'RATE_LIMITED', retryAfterMs: 60_000 };
+        }
+      }
       return readTonPaysV2Refund(
-        scopedTonPaysV2Adapter(scope).client(key, claim.paymentMode),
+        adapter.client(credential.apiKey, claim.paymentMode),
         claim.invoiceId,
         claim.paymentMode,
       );
@@ -4882,6 +4916,26 @@ export function createContainer(
     accounts: paymentAccountRepository,
     credentials: gatewayCredentialStore,
     adapters: gatewayAdapters,
+    tonPaysV2Rotation: {
+      isOwner: async (scope, actor, tx) =>
+        actor.type === 'WEB_ADMIN' &&
+        actor.id !== null &&
+        actor.impersonation === undefined &&
+        (await admins.roleKeysFor(scope, actor.id as AdminId, tx)).includes(OWNER_ROLE_KEY),
+      probe: async (scope, apiKey, witness) => {
+        if (
+          !(await gatewayCallBudget.take(
+            scope,
+            'TONPAYS_V2',
+            tonPaysV2Adapter.inquiryBudgetPerMinute,
+            clock.now(),
+          ))
+        ) {
+          return { kind: 'UNAVAILABLE', code: 'rate_limited' };
+        }
+        return scopedTonPaysV2Adapter(scope).probeCredential(apiKey, witness);
+      },
+    },
     callbackUrlFor: gatewayCallbackUrlFor,
     // A `returnToBot` route's page shows the bot username the customer is returned to.
     botLinkFor: (scope) => publicOrigins.botLinkFor(scope),
@@ -5270,6 +5324,18 @@ export function createContainer(
     outbox,
     clock,
     ids,
+  });
+
+  const miniAppAppearance = new MiniAppAppearanceService({
+    repository: new DrizzleMiniAppAppearanceRepository(database.db),
+    guard,
+    audit,
+    opsLog,
+    sessions,
+    scopeActivity: tenants,
+    uow,
+    idempotency,
+    clock,
   });
 
   /* The tenant's media slots (customer UX §I): the referral banner, bytes in the database. */
@@ -12391,6 +12457,7 @@ export function createContainer(
     giftCardRedemption: giftCardRedemptionService,
     giftCardSweepLoop,
     tenantMedia: tenantMediaService,
+    miniAppAppearance,
     welcomeMessage,
     deliveryQrPreview,
     deliveryQr: deliveryQrRenderer,

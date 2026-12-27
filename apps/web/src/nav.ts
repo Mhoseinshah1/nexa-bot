@@ -607,6 +607,14 @@ export const NAV: readonly NavEntry[] = [
     group: 'web.navgroup_bot',
   },
   {
+    id: 'miniapp-appearance',
+    path: '/miniapp-appearance',
+    label: 'web.nav_miniapp_appearance',
+    icon: 'palette',
+    permission: 'settings.view',
+    group: 'web.navgroup_bot',
+  },
+  {
     id: 'content',
     path: '/content',
     label: 'web.nav_templates',

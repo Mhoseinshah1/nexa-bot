@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { sql } from 'drizzle-orm';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   COMMERCE_ERROR_CODES,
   PAYMENT_GATEWAY_PROVIDERS,
@@ -12,6 +12,7 @@ import {
   type UserId,
   money,
 } from '@nexa/contracts';
+import type { FetchLike } from '../../apps/api/src/modules/commerce/payments/infrastructure/tonpays-adapter';
 import {
   adminActorFor,
   createAdmin,
@@ -81,9 +82,12 @@ describe('payment routes', () => {
   let ownerB: ActorContext;
   let viewerA: ActorContext;
   let customerA: UserId;
+  const tonPaysV2Fetch = vi.fn<FetchLike>(async () =>
+    Response.json({ success: false, code: 'not_found', data: null }, { status: 404 }),
+  );
 
   beforeAll(async () => {
-    ctx = await createTestContext();
+    ctx = await createTestContext({}, { tonPaysV2Fetch });
   }, 120_000);
 
   afterAll(async () => {
@@ -91,6 +95,7 @@ describe('payment routes', () => {
   });
 
   beforeEach(async () => {
+    tonPaysV2Fetch.mockClear();
     await ctx.reset();
     await ctx.container.roles.ensureSystemRoles(tenantA);
     await ctx.container.roles.ensureSystemRoles(tenantB);
@@ -248,6 +253,13 @@ describe('payment routes', () => {
       apiKey: 'tpk_fixture_replacement',
     });
     expect(replaced).toMatchObject({ provider: 'TONPAYS_V2', status: 'DISABLED' });
+    expect(tonPaysV2Fetch).toHaveBeenCalledTimes(1);
+    const [url, options] = tonPaysV2Fetch.mock.calls[0]!;
+    expect(String(url)).toMatch(
+      /^https:\/\/api\.tonpays\.org\/api\/v2\/invoices\/NX[0-9a-f]{18}\/$/u,
+    );
+    expect(options.method).toBe('GET');
+    expect(new Headers(options.headers).get('X-API-Key')).toBe('tpk_fixture_replacement');
     const records = await ctx.container.database.db.execute(sql`
       SELECT provider FROM payment_gateway_credentials
       WHERE tenant_id = ${tenantA.tenantId} AND provider IN ('TONPAYS', 'TONPAYS_TELEGRAM', 'TONPAYS_V2')

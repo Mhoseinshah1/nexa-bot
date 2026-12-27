@@ -92,6 +92,17 @@ describe('every route the shell serves', () => {
   it('has a route for every navigation entry', () => {
     for (const entry of NAV) expect(ROUTE_PATTERNS, entry.path).toContain(entry.path);
   });
+
+  it('serves Mini App appearance with the settings view permission', () => {
+    expect(ROUTE_PATTERNS).toContain('/miniapp-appearance');
+    const allowed = at('/miniapp-appearance', ['settings.view']);
+    expect(componentName(allowed.element as ReactElement)).toBe('MiniAppAppearancePage');
+    expect((allowed.element as ReactElement<{ denied?: boolean }>).props.denied).toBe(false);
+
+    const denied = at('/miniapp-appearance', []);
+    expect(componentName(denied.element as ReactElement)).toBe('MiniAppAppearancePage');
+    expect((denied.element as ReactElement<{ denied?: boolean }>).props.denied).toBe(true);
+  });
 });
 
 describe('the navigation groups', () => {

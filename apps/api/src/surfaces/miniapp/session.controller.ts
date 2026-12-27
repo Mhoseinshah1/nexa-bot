@@ -302,7 +302,12 @@ export class MiniAppSessionController {
       undefined,
     );
     const digitalShop = await this.container.digitalShop.isOpen(context.scope);
+    const appearance = await this.container.miniAppAppearance.forShop(
+      context.scope,
+      context.botInstanceId,
+    );
     return {
+      ...(appearance === null ? {} : { appearance }),
       digitalShop,
       customer,
       botLink,

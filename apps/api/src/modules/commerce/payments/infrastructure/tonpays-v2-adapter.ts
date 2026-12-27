@@ -15,6 +15,8 @@ import type {
   GatewayReceiptOutcome,
   GatewayRefundCard,
   GatewayRefundOutcome,
+  TonPaysV2CredentialProbe,
+  TonPaysV2CredentialWitness,
   TonPaysV2PaymentMode,
   TonPaysV2WriteContext,
 } from '../application/gateway-invoice-ports.js';
@@ -79,6 +81,35 @@ export class TonPaysV2Adapter implements CardTransferGatewayAdapter {
 
   newCustomerNumber(): string {
     return centralpayInteger(randomBytes(CENTRALPAY_INTEGER_RANDOM_BYTES));
+  }
+
+  async probeCredential(
+    apiKey: string,
+    witness: TonPaysV2CredentialWitness | null,
+  ): Promise<TonPaysV2CredentialProbe> {
+    const mode = witness?.paymentMode ?? { mode: 'hosted', returnUrl: null };
+    try {
+      const invoice = await this.client(apiKey, mode).getInvoice(
+        witness?.invoiceId ?? this.newOrderId(),
+        mode.mode === 'custom' ? mode.source : undefined,
+      );
+      return {
+        kind: 'ACCEPTED',
+        ownership:
+          witness !== null && tonPaysV2MatchesInvoice(witness, invoiceObservation(invoice))
+            ? 'MATCHED_INVOICE'
+            : 'UNVERIFIED',
+      };
+    } catch (error: unknown) {
+      if (!(error instanceof TonPaysV2Error))
+        return { kind: 'UNAVAILABLE', code: 'unexpected_response' };
+      // The documented merchant-scoped 404 follows authentication. It proves access to
+      // the API, while the invoice may belong to another store or no longer be present.
+      if (error.status === 404 && error.code === 'not_found') {
+        return { kind: 'ACCEPTED', ownership: 'UNVERIFIED' };
+      }
+      return { kind: error.status === 403 ? 'REFUSED' : 'UNAVAILABLE', code: error.code };
+    }
   }
 
   async createInvoice(

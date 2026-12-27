@@ -34,6 +34,7 @@ import {
   type TonPaysPaymentLink,
 } from '@nexa/contracts';
 import {
+  ApiError,
   checkPaymentGatewayCredential,
   fetchPaymentGateways,
   setPaymentGatewayCredential,
@@ -87,6 +88,8 @@ interface SecretArgs {
   readonly provider: string;
   readonly value: string;
 }
+
+type ApiKeyArgs = SecretArgs & { readonly confirmOpenObligations?: true };
 
 function secretKeyOf(
   keying: string | null,
@@ -558,6 +561,7 @@ export function PaymentGatewaysPage({
    * the page never receives a key back to put here.
    */
   const [apiKey, setApiKey] = useState('');
+  const [confirmTonPaysRotation, setConfirmTonPaysRotation] = useState(false);
   const keyed = useSubmissionKey();
   /** A signed route's webhook secret, typed and sent once, exactly like the key. */
   const [webhookSecret, setWebhookSecret] = useState('');
@@ -583,6 +587,7 @@ export function PaymentGatewaysPage({
   const closeKeying = () => {
     setKeying(null);
     setApiKey('');
+    setConfirmTonPaysRotation(false);
     setWebhookSecret('');
     setVerifyKey('');
     setEndpointUrl('');
@@ -694,17 +699,22 @@ export function PaymentGatewaysPage({
   const credential = useMutation({
     // The route and the typed value are captured when Save is pressed (the fields stay
     // editable while an earlier step runs), never read from state mid-batch.
-    mutationFn: ({ provider, value: apiKey }: SecretArgs) => {
-      return setPaymentGatewayCredential({
+    mutationFn: ({ provider, value: apiKey, confirmOpenObligations }: ApiKeyArgs) => {
+      const body = {
         provider,
         apiKey,
+        ...(confirmOpenObligations === true ? { confirmOpenObligations } : {}),
+      };
+      return setPaymentGatewayCredential({
+        ...body,
         // A new key for a new value, so correcting a mistyped key is a new command.
-        idempotencyKey: keyed.current({ provider, apiKey }),
+        idempotencyKey: keyed.current(body),
       });
     },
     onSuccess: () => {
       keyed.settle();
       setApiKey('');
+      setConfirmTonPaysRotation(false);
       notify({ tone: 'ok', message: t('web.payment_gateway_credential_saved') });
       refresh();
     },
@@ -811,7 +821,14 @@ export function PaymentGatewaysPage({
         {
           field: 'apiKey',
           value: apiKey,
-          run: () => credential.mutateAsync({ provider, value: apiKey }),
+          run: () =>
+            credential.mutateAsync({
+              provider,
+              value: apiKey,
+              ...(provider === 'TONPAYS_V2' && confirmTonPaysRotation
+                ? { confirmOpenObligations: true }
+                : {}),
+            }),
         },
         {
           field: 'webhookSecret',
@@ -850,6 +867,10 @@ export function PaymentGatewaysPage({
   const formDirty =
     editedRow !== undefined && JSON.stringify(form) !== JSON.stringify(formOf(editedRow));
   const keyedRow = keying === null ? undefined : rows.find((row) => row.provider === keying);
+  const needsTonPaysRotationConfirmation =
+    keying === 'TONPAYS_V2' &&
+    credential.error instanceof ApiError &&
+    credential.error.details?.['reason'] === 'TONPAYS_V2_ROTATION_CONFIRMATION_REQUIRED';
   const endpointDirty =
     keyedRow?.endpoint != null &&
     (endpointUrl !== (keyedRow.endpoint.baseUrl ?? '') ||
@@ -898,6 +919,7 @@ export function PaymentGatewaysPage({
               reset();
               setKeying(row.provider);
               setApiKey('');
+              setConfirmTonPaysRotation(false);
               setWebhookSecret('');
               setVerifyKey('');
               // Round 10 C1: the bridge is not a secret; it opens as stored, to edit.
@@ -1371,7 +1393,10 @@ export function PaymentGatewaysPage({
                 id="pg-api-key"
                 value={apiKey}
                 maxLength={512}
-                onChange={(event) => setApiKey(event.target.value)}
+                onChange={(event) => {
+                  setApiKey(event.target.value);
+                  setConfirmTonPaysRotation(false);
+                }}
               />
             </Field>
             {credential.error != null && (
@@ -1380,6 +1405,17 @@ export function PaymentGatewaysPage({
                 {gatewayRequestRefusalText(credential.error) ?? messageFor(credential.error)}
                 <ErrorRef error={credential.error} />
               </Banner>
+            )}
+            {needsTonPaysRotationConfirmation && (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={confirmTonPaysRotation}
+                  disabled={savingSecrets}
+                  onChange={(event) => setConfirmTonPaysRotation(event.target.checked)}
+                />{' '}
+                {t('web.payment_gateway_tonpays_v2_rotation_confirm')}
+              </label>
             )}
             {/*
             A signed route's IPN secret (NOWPayments): its own write-only field and its own

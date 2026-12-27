@@ -1,10 +1,56 @@
-.screen[data-dock='false'] {
-  padding-block-end: max(var(--gutter), env(safe-area-inset-bottom, 0px));
+:root {
+  /* The browser and Telegram report the same physical exclusions. Telegram chrome adds its own. */
+  --mini-safe-top: calc(
+    max(
+        env(safe-area-inset-top, 0px),
+        var(--mini-tg-safe-top, var(--tg-safe-area-inset-top, 0px))
+      ) +
+      var(--mini-tg-content-top, var(--tg-content-safe-area-inset-top, 0px))
+  );
+  --mini-safe-right: calc(
+    max(
+        env(safe-area-inset-right, 0px),
+        var(--mini-tg-safe-right, var(--tg-safe-area-inset-right, 0px))
+      ) +
+      var(--mini-tg-content-right, var(--tg-content-safe-area-inset-right, 0px))
+  );
+  --mini-safe-bottom: calc(
+    max(
+        env(safe-area-inset-bottom, 0px),
+        var(--mini-tg-safe-bottom, var(--tg-safe-area-inset-bottom, 0px))
+      ) +
+      var(--mini-tg-content-bottom, var(--tg-content-safe-area-inset-bottom, 0px))
+  );
+  --mini-safe-left: calc(
+    max(
+        env(safe-area-inset-left, 0px),
+        var(--mini-tg-safe-left, var(--tg-safe-area-inset-left, 0px))
+      ) +
+      var(--mini-tg-content-left, var(--tg-content-safe-area-inset-left, 0px))
+  );
+  --mini-visible-top: max(var(--mini-safe-top), var(--mini-visual-top, 0px));
+  --mini-visible-bottom: max(var(--mini-safe-bottom), var(--mini-keyboard-inset, 0px));
 }
 
-.page {
-  padding-inline-start: max(var(--gutter), env(safe-area-inset-right, 0px));
-  padding-inline-end: max(var(--gutter), env(safe-area-inset-left, 0px));
+html,
+body {
+  overflow: hidden;
+}
+
+.app-shell {
+  position: fixed;
+  inset: var(--mini-visible-top) var(--mini-safe-right) var(--mini-visible-bottom)
+    var(--mini-safe-left);
+  display: flex;
+  flex-direction: column;
+}
+
+.app-scroll {
+  flex: 1 1 auto;
+  min-block-size: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: var(--gutter);
 }
 
 .btn {
@@ -16,9 +62,10 @@
 }
 
 .tabbar {
-  inset-inline: max(10px, env(safe-area-inset-right, 0px)) max(10px, env(safe-area-inset-left, 0px));
   max-inline-size: 530px;
+  margin-block-end: 10px;
   margin-inline: auto;
+  inline-size: calc(100% - 20px);
   padding: 4px;
   border-radius: var(--radius-pill);
   z-index: 4;
@@ -80,4 +127,41 @@
 .appearance-options > label:has(input:checked) {
   border-color: var(--accent);
   background: var(--glass-2);
+}
+
+/* A wider workspace for the screens that have independent content sections. */
+@media (min-width: 720px) {
+  .screen[data-route='home'] .page,
+  .screen[data-route='store'] .page,
+  .screen[data-route='services'] .page,
+  .screen[data-route='service'] .page,
+  .screen[data-route='digital'] .page,
+  .screen[data-route='profile'] .page,
+  .screen[data-route='wallet'] .page {
+    max-inline-size: 1120px;
+  }
+}
+
+.tabbar {
+  grid-auto-columns: minmax(0, 1fr);
+}
+
+.tab span {
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+}
+
+.tab:focus-visible {
+  outline-offset: -3px;
+}
+
+@media (min-width: 720px) {
+  .tabbar {
+    max-inline-size: 620px;
+  }
+
+  .tab svg {
+    inline-size: 21px;
+    block-size: 21px;
+  }
 }

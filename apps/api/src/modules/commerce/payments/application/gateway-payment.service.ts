@@ -2080,12 +2080,25 @@ export class GatewayPaymentService {
      * What the inquiry is authorised by, by the route's descriptor: the API key, or a SEPARATE
      * verify key (CentralPay — never assumed to be the same credential). Never logged.
      */
+    const tonPaysV2 = invoice.tonPaysV2;
+    const v2Credentials =
+      adapter === null || tonPaysV2 === undefined
+        ? null
+        : ((await this.deps.credentials.readVersioned?.(scope, 'TONPAYS_V2')) ?? null);
     const apiKey =
       adapter === null
         ? null
-        : PAYMENT_GATEWAY_DESCRIPTORS[invoice.provider].verifyKey
-          ? await this.deps.credentials.readVerifyKey(scope, invoice.provider)
-          : await this.deps.credentials.read(scope, invoice.provider);
+        : tonPaysV2 !== undefined
+          ? v2Credentials?.id === tonPaysV2.accountId
+            ? v2Credentials.apiKey
+            : null
+          : PAYMENT_GATEWAY_DESCRIPTORS[invoice.provider].verifyKey
+            ? await this.deps.credentials.readVerifyKey(scope, invoice.provider)
+            : await this.deps.credentials.read(scope, invoice.provider);
+    const rotatedTonPaysV2 =
+      tonPaysV2 !== undefined &&
+      v2Credentials !== null &&
+      v2Credentials.setAt.toISOString() !== tonPaysV2.credentialSetAt;
     /*
      * Round 10 C1: an `inquiresByOrderId` route (the custom gateway) whose create's answer was
      * lost — no reference, no verified hint — is READ by Nexa's own order id instead of being
@@ -2183,7 +2196,6 @@ export class GatewayPaymentService {
       invoice.provider === 'TETRAPAY' || invoice.tonPaysV2 !== undefined
         ? await this.deps.paymentRecords.findById(scope, invoice.paymentId)
         : null;
-    const tonPaysV2 = invoice.tonPaysV2;
     const signedApproval =
       tonPaysV2 === undefined || invoiceId === null
         ? null
@@ -2197,42 +2209,45 @@ export class GatewayPaymentService {
       !signedApprovalRecheck &&
       invoice.creationState === 'CREATED' &&
       invoice.outcome === null;
-    const outcome = await adapter.inquire(apiKey, invoiceId ?? invoice.providerOrderId, {
-      providerOrderId: invoice.providerOrderId,
-      sentAmount: invoice.sentAmount,
-      hintedPaymentId: invoice.hintedPaymentId,
-      // CentralPay: the customer's number as SENT — a verify naming another never approves.
-      providerUserId: invoice.providerUserId,
-      ...(invoice.provider === 'TETRAPAY' &&
-      pricedPayment !== null &&
-      pricedPayment.orderId === null
-        ? {
-            tetraPayWallet: {
-              amount: pricedPayment.amount,
-              basisPoints: pricedPayment.customerFee?.basisPoints ?? 0,
-            },
-          }
-        : {}),
-      // Round 10 C1: the bridge THIS attempt was created against, whatever the route says now.
-      ...(PAYMENT_GATEWAY_DESCRIPTORS[invoice.provider].operatorEndpoint
-        ? { endpoint: invoice.endpointBaseUrl ?? null, byOrderId }
-        : {}),
-      ...(tonPaysV2 === undefined
-        ? {}
-        : {
-            byOrderId,
-            tonPaysV2: {
-              ...tonPaysV2,
-              finalAmount: invoice.finalAmount,
-              customerFeeCharged:
-                pricedPayment === null
-                  ? null
-                  : (pricedPayment.customerFee?.fee.amountMinor ?? 0n) > 0n,
-              signedApproval:
-                signedApproval === null ? null : tonPaysV2ApprovedObservation(signedApproval),
-            },
-          }),
-    });
+    const unanchoredTonPaysV2 = rotatedTonPaysV2 && invoice.providerInvoiceId === null;
+    const outcome = unanchoredTonPaysV2
+      ? { kind: 'FAILED' as const, code: 'nexa.tonpays_v2_rotation_review' }
+      : await adapter.inquire(apiKey, invoiceId ?? invoice.providerOrderId, {
+          providerOrderId: invoice.providerOrderId,
+          sentAmount: invoice.sentAmount,
+          hintedPaymentId: invoice.hintedPaymentId,
+          // CentralPay: the customer's number as SENT — a verify naming another never approves.
+          providerUserId: invoice.providerUserId,
+          ...(invoice.provider === 'TETRAPAY' &&
+          pricedPayment !== null &&
+          pricedPayment.orderId === null
+            ? {
+                tetraPayWallet: {
+                  amount: pricedPayment.amount,
+                  basisPoints: pricedPayment.customerFee?.basisPoints ?? 0,
+                },
+              }
+            : {}),
+          // Round 10 C1: the bridge THIS attempt was created against, whatever the route says now.
+          ...(PAYMENT_GATEWAY_DESCRIPTORS[invoice.provider].operatorEndpoint
+            ? { endpoint: invoice.endpointBaseUrl ?? null, byOrderId }
+            : {}),
+          ...(tonPaysV2 === undefined
+            ? {}
+            : {
+                byOrderId,
+                tonPaysV2: {
+                  ...tonPaysV2,
+                  finalAmount: invoice.finalAmount,
+                  customerFeeCharged:
+                    pricedPayment === null
+                      ? null
+                      : (pricedPayment.customerFee?.fee.amountMinor ?? 0n) > 0n,
+                  signedApproval:
+                    signedApproval === null ? null : tonPaysV2ApprovedObservation(signedApproval),
+                },
+              }),
+        });
     const at = this.deps.clock.now();
     /*
      * FIX10 BUG-2: the claim's view of the payment is as old as the claim, and a batch can
@@ -2289,6 +2304,8 @@ export class GatewayPaymentService {
         : lateNext;
 
     if (outcome.kind !== 'OBSERVED') {
+      const needsRotationReview =
+        unanchoredTonPaysV2 || (rotatedTonPaysV2 && outcome.kind === 'NOT_FOUND');
       if (
         tonPaysV2 !== undefined &&
         byOrderId &&
@@ -2374,10 +2391,13 @@ export class GatewayPaymentService {
               : lateNextAllowed;
       // One fresh authenticated read if a signed approval's ordinary inquiry lane would stop.
       // Its marker is consumed by that read, including when a replica takes it after a restart.
-      const retryKnownApproval = ordinaryNextInquiryAt === null && mayScheduleSignedApprovalRecheck;
-      const nextInquiryAt = retryKnownApproval
-        ? (notBefore ?? new Date(at.getTime() + RECORDED_OUTCOME_RETRY_MS))
-        : ordinaryNextInquiryAt;
+      const retryKnownApproval =
+        !needsRotationReview && ordinaryNextInquiryAt === null && mayScheduleSignedApprovalRecheck;
+      const nextInquiryAt = needsRotationReview
+        ? null
+        : retryKnownApproval
+          ? (notBefore ?? new Date(at.getTime() + RECORDED_OUTCOME_RETRY_MS))
+          : ordinaryNextInquiryAt;
       const kept = await this.deps.uow.run(scope, (tx) =>
         this.deps.invoices.recordInquiry(
           scope,
@@ -2389,7 +2409,11 @@ export class GatewayPaymentService {
             finalAmount: null,
             // Recorded as the provider said it. INVOICE_NOT_FOUND is neither paid nor
             // failed: the attempt's own state stands, and the deadline still decides.
-            errorCode: retryKnownApproval ? TONPAYS_V2_APPROVAL_RECHECK : outcome.code,
+            errorCode: needsRotationReview
+              ? 'nexa.tonpays_v2_rotation_review'
+              : retryKnownApproval
+                ? TONPAYS_V2_APPROVAL_RECHECK
+                : outcome.code,
             adoptInvoiceId: null,
             nextInquiryAt,
             postDeadline,
@@ -2409,6 +2433,21 @@ export class GatewayPaymentService {
         ),
       );
       if (!kept) return 'LOST';
+      if (needsRotationReview) {
+        await this.deps.opsLog.record(scope, {
+          code: GATEWAY_REVIEW_UNRESOLVED_CODE,
+          severity: 'WARN',
+          message:
+            'A TonPays V2 invoice could not be tied to the merchant after an API key rotation.',
+          dedupeKey: `${GATEWAY_REVIEW_UNRESOLVED_CODE}:${invoice.paymentId}`,
+          context: {
+            paymentId: invoice.paymentId,
+            provider: invoice.provider,
+            reason: 'TONPAYS_V2_ROTATION_OWNERSHIP_UNVERIFIED',
+          },
+        });
+        return 'ERROR';
+      }
       if (outcome.kind === 'CONFIGURATION') {
         await this.inquiryMisconfigured(scope, invoice.provider, outcome.code);
       }

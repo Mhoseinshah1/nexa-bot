@@ -119,15 +119,17 @@ function ServicePages({ query }: { query: string }) {
         </Loading>
       ) : (
         <>
-          {shown.map((service) => (
-            <ServiceCard
-              key={service.id}
-              service={service}
-              now={now}
-              tank
-              onOpen={() => navigate({ name: 'service', serviceId: service.id })}
-            />
-          ))}
+          <div className="service-grid">
+            {shown.map((service) => (
+              <ServiceCard
+                key={service.id}
+                service={service}
+                now={now}
+                tank
+                onOpen={() => navigate({ name: 'service', serviceId: service.id })}
+              />
+            ))}
+          </div>
           {loaded.state === 'failed' && (
             <>
               <p className="error">{errorText(loaded.error)}</p>

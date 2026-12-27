@@ -29,6 +29,7 @@ export const MINIAPP_FA = {
   'miniapp.tab_store': 'فروشگاه',
   'miniapp.tab_services': 'سرویس‌ها',
 
+  'miniapp.appearance_reset': 'بازگشت به ظاهر پیش‌فرض فروشگاه',
   'miniapp.appearance_title': 'ظاهر برنامه',
   'miniapp.appearance_mode': 'حالت نمایش',
   'miniapp.appearance_telegram': 'هماهنگ با تلگرام',
@@ -54,6 +55,7 @@ export const MINIAPP_FA = {
   'miniapp.home_no_services': 'هنوز سرویسی ندارید.',
   'miniapp.home_vpn_title': 'اشتراک VPN',
   'miniapp.home_vpn_catalogue': 'مشاهدهٔ پلن‌ها و لوکیشن‌ها',
+  'miniapp.home_banner_open': 'مشاهده',
   'miniapp.home_pending_payment': 'پرداخت در جریان',
   'miniapp.home_quick_links': 'دسترسی سریع',
   'miniapp.home_reseller': 'نمایندگی: {tier}',
@@ -558,6 +560,7 @@ export const MINIAPP_FA = {
     'سرویس تست شما در حال ساخته شدن است. لینک اتصال به‌محض آماده شدن در ربات برایتان ارسال می‌شود.',
   'miniapp.trial_to_services': 'سرویس‌های من',
   'miniapp.trial_to_store': 'مستقیم برو سراغ پلن‌ها',
+  'miniapp.home_digital_products': 'محصولات دیجیتال',
   'miniapp.digital_title': 'فروشگاه دیجیتال',
   'miniapp.digital_orders': 'سفارش‌های من',
   'miniapp.digital_search': 'جست‌وجوی محصول',

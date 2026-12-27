@@ -1,3 +1,12 @@
+import {
+  DEFAULT_MINIAPP_DESIGN,
+  MINIAPP_APPEARANCE_ACCENTS as APPEARANCE_ACCENTS,
+  MINIAPP_APPEARANCE_MODES as APPEARANCE_MODES,
+} from '@nexa/contracts';
+import { botIdFromLocation } from './api.js';
+
+export { APPEARANCE_ACCENTS, APPEARANCE_MODES };
+
 /**
  * Telegram's Mini App object (`telegram-web-app.js`), typed for the few members this app
  * uses. Absent outside Telegram: the app then says it must be opened from the bot and
@@ -12,6 +21,10 @@ interface TelegramBackButton {
 
 /** What `openInvoice` reports when the invoice closes (Bot API, Mini Apps). */
 export type InvoiceStatus = 'paid' | 'cancelled' | 'failed' | 'pending';
+
+export type TelegramInsets = Readonly<Record<'top' | 'right' | 'bottom' | 'left', number>>;
+export type TelegramLayoutEvent =
+  'safeAreaChanged' | 'contentSafeAreaChanged' | 'viewportChanged' | 'fullscreenChanged';
 
 export interface TelegramWebApp {
   readonly initData: string;
@@ -35,7 +48,10 @@ export interface TelegramWebApp {
    * exposes `requestContact`, and calling it there throws `WebAppMethodUnsupported`.
    */
   isVersionAtLeast?(version: string): boolean;
-  onEvent(event: 'themeChanged', handler: () => void): void;
+  readonly safeAreaInset?: TelegramInsets;
+  readonly contentSafeAreaInset?: TelegramInsets;
+  onEvent(event: 'themeChanged' | TelegramLayoutEvent, handler: () => void): void;
+  offEvent?(event: 'themeChanged' | TelegramLayoutEvent, handler: () => void): void;
 }
 
 declare global {
@@ -49,38 +65,32 @@ export function webApp(): TelegramWebApp | null {
   return app !== undefined && typeof app.initData === 'string' ? app : null;
 }
 
-export const APPEARANCE_MODES = ['telegram', 'light', 'dark'] as const;
-export const APPEARANCE_ACCENTS = [
-  'mono',
-  'cobalt',
-  'emerald',
-  'violet',
-  'gold',
-  'teal',
-  'orange',
-  'sapphire',
-  'burgundy',
-  'indigo',
-] as const;
-
 export interface Appearance {
   readonly mode: (typeof APPEARANCE_MODES)[number];
   readonly accent: (typeof APPEARANCE_ACCENTS)[number];
 }
 
 const appearanceKey = 'nexa.miniapp.appearance';
-let appearance: Appearance = { mode: 'telegram', accent: 'mono' };
+function preferenceKey(): string {
+  const bot = botIdFromLocation(window.location.pathname);
+  return bot === null ? appearanceKey : `${appearanceKey}.${bot}`;
+}
+
+let storeDefault: Appearance = DEFAULT_MINIAPP_DESIGN;
+let personal: Appearance | null = null;
 
 export function readAppearance(): Appearance {
-  return appearance;
+  return personal ?? storeDefault;
 }
 
 export function initializeAppearance(): void {
   try {
-    const saved = window.localStorage.getItem(appearanceKey);
-    if (saved !== null) {
+    const saved =
+      window.localStorage.getItem(preferenceKey()) ?? window.localStorage.getItem(appearanceKey);
+    personal = null;
+    if (saved !== null && saved !== 'default') {
       const [savedMode, savedAccent] = saved.split(':');
-      appearance = {
+      personal = {
         mode: APPEARANCE_MODES.find((mode) => mode === savedMode) ?? 'telegram',
         accent: APPEARANCE_ACCENTS.find((accent) => accent === savedAccent) ?? 'mono',
       };
@@ -91,10 +101,20 @@ export function initializeAppearance(): void {
 }
 
 export function setAppearance(next: Appearance): void {
-  appearance = next;
+  personal = next;
   applyTheme(webApp());
   try {
-    window.localStorage.setItem(appearanceKey, `${next.mode}:${next.accent}`);
+    window.localStorage.setItem(preferenceKey(), `${next.mode}:${next.accent}`);
+  } catch {
+    // The local appearance setting is optional.
+  }
+}
+
+export function resetAppearance(): void {
+  personal = null;
+  applyTheme(webApp());
+  try {
+    window.localStorage.setItem(preferenceKey(), 'default');
   } catch {
     // The local appearance setting is optional.
   }
@@ -102,9 +122,15 @@ export function setAppearance(next: Appearance): void {
 
 /** Telegram controls the light/dark mode until the customer chooses an override. */
 export function applyTheme(app: TelegramWebApp | null): void {
+  const appearance = readAppearance();
   const resolved = appearance.mode === 'telegram' ? (app?.colorScheme ?? 'dark') : appearance.mode;
   document.documentElement.dataset['theme'] = resolved;
   document.documentElement.dataset['accent'] = appearance.accent;
+}
+
+export function applyStoreAppearance(defaultAppearance: Appearance): void {
+  storeDefault = defaultAppearance;
+  applyTheme(webApp());
 }
 
 /** Opens a provider's payment page or any other link the server handed back. */

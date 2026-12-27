@@ -47,6 +47,7 @@ import { IncidentBanner, IncidentDetailPage, IncidentsPage } from './pages/incid
 import { SecretReentryStrip } from './pages/recovery-secrets';
 import { OpsGroupPage } from './pages/ops-group';
 import { AppearancePage } from './pages/appearance';
+import { MiniAppAppearancePage } from './pages/miniapp-appearance';
 import { SystemPage } from './pages/system';
 import { AccountPage } from './pages/account';
 import { BackupRoutePage } from './pages/hosted-own-backup';
@@ -300,6 +301,7 @@ export const ROUTE_PATTERNS: readonly string[] = [
   '/incidents',
   '/incidents/:id',
   '/appearance',
+  '/miniapp-appearance',
   '/ops-group',
   '/recovery',
   '/hosting',
@@ -1738,6 +1740,16 @@ export function resolve(
       ),
       crumbs: [{ label: t('web.nav_appearance') }],
       title: t('web.appearance_title'),
+    };
+  }
+
+  if (route.path === '/miniapp-appearance') {
+    return {
+      element: (
+        <MiniAppAppearancePage denied={!may('settings.view')} mayEdit={may('settings.edit')} />
+      ),
+      crumbs: [{ label: t('web.nav_miniapp_appearance') }],
+      title: t('web.miniapp_appearance_title'),
     };
   }
 

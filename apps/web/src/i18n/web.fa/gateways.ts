@@ -38,6 +38,16 @@ export const WEB_FA_GATEWAYS = {
     'برای فعال‌کردن تون‌پیز نسخهٔ 2، اتصال درگاه و نشانی وب‌هوک باید آماده باشند.',
   'web.payment_gateway_tonpays_v2_key_change_blocked':
     'تا تعیین تکلیف فاکتورها و عودت‌های باز تون‌پیز نسخهٔ 2، کلید فعلی فروشگاه حفظ می‌شود.',
+  'web.payment_gateway_tonpays_v2_rotation_warning':
+    'فاکتور یا عودت باز وجود دارد. همهٔ سوابق حفظ می‌شوند و مواردی که تعلقشان به حساب درگاه تأیید نشود برای بررسی باقی می‌مانند.',
+  'web.payment_gateway_tonpays_v2_rotation_confirm':
+    'تعویض کلید فروشگاه با وجود تعهدات باز را تأیید می‌کنم.',
+  'web.payment_gateway_tonpays_v2_rotation_refused':
+    'تون‌پیز کلید جدید را نپذیرفت. کلید تازهٔ همین فروشگاه را وارد کنید.',
+  'web.payment_gateway_tonpays_v2_rotation_unavailable':
+    'بررسی کلید جدید تون‌پیز ممکن نشد. دوباره تلاش کنید.',
+  'web.payment_gateway_tonpays_v2_rotation_race':
+    'کلید تون‌پیز هم‌زمان تغییر کرد. وضعیت تازهٔ درگاه را بررسی کنید و دوباره تلاش کنید.',
   'web.secret_purpose_tonpays_v2_previous_webhook_secret': 'کلید امضای قبلی وب‌هوک تون‌پیز نسخهٔ 2',
   'web.gateway_health_tonpays_v2_authenticated_callbacks': 'اعلان‌های معتبر یکتای تون‌پیز نسخهٔ 2',
   'web.gateway_health_tonpays_v2_last_callback': 'آخرین اعلان معتبر در این بازه',

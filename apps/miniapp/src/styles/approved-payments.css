@@ -87,3 +87,47 @@
 .payment-status-head:not([data-state='CONFIRMED'], [data-state='PENDING']) > span {
   color: var(--fg-2);
 }
+
+.checkout-layout,
+.checkout-controls {
+  display: grid;
+  align-content: start;
+  gap: var(--gap);
+  min-inline-size: 0;
+}
+
+.payment-page .row-value,
+.payment-page .method-copy,
+.payment-page .btn {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (min-width: 720px) {
+  .payment-page {
+    max-inline-size: 960px;
+  }
+
+  .checkout-layout {
+    grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+    align-items: start;
+    gap: 16px;
+  }
+
+  .checkout-actions {
+    grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+  }
+
+  .screen[data-route='card'] .payment-page,
+  .screen[data-route='pay'] .payment-page:has(.tonpays-payment-panel) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    gap: 14px;
+  }
+
+  .screen[data-route='card'] .payment-page > :is(.title, .steps),
+  .screen[data-route='pay'] .payment-page:has(.tonpays-payment-panel) > :is(.title, .btn) {
+    grid-column: 1 / -1;
+  }
+}

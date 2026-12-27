@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MINIAPP_ROUTES } from '@nexa/contracts';
+import { DEFAULT_MINIAPP_DESIGN, MINIAPP_ROUTES } from '@nexa/contracts';
 import { MINIAPP_FA } from '../../apps/miniapp/src/i18n/miniapp.fa';
 import { ApiError } from '../../apps/miniapp/src/api';
 import { dateOnly, money, parseAmountInput, signedMoney } from '../../apps/miniapp/src/format';
@@ -100,13 +100,13 @@ const refuse = (status: number, code: string, details?: Record<string, unknown>)
   body: { error: { kind: 'CONFLICT', code, ...(details === undefined ? {} : { details }) } },
 });
 
-async function mount() {
+async function mount(initData = 'query_id=x&hash=y') {
   // The handshake is once per document; each test is a new document.
   vi.resetModules();
   window.history.pushState({}, '', `/miniapp/${BOT}/`);
   (window as unknown as { Telegram: unknown }).Telegram = {
     WebApp: {
-      initData: 'query_id=x&hash=y',
+      initData,
       colorScheme: 'dark',
       BackButton: { show() {}, hide() {}, onClick() {}, offClick() {} },
       ready() {},
@@ -759,6 +759,61 @@ describe('appearance', () => {
 });
 
 describe('home', () => {
+  it('uses the bot appearance to order sections, hide a section and open the banner action', async () => {
+    const home = [...DEFAULT_MINIAPP_DESIGN.home].reverse().map((section) => ({
+      ...section,
+      enabled: section.id !== 'services',
+    }));
+    serve(
+      { 'GET /wallet': () => wallet(), 'GET /wallet/entries': () => entries },
+      baseMe({
+        appearance: {
+          version: 1,
+          design: {
+            ...DEFAULT_MINIAPP_DESIGN,
+            home,
+            mode: 'light',
+            accent: 'teal',
+            cards: 'compact',
+            dock: 'bar',
+            banner: {
+              title: 'پیشنهاد ویژه',
+              text: 'اعتبار',
+              action: { kind: 'INTERNAL', destination: 'wallet' },
+            },
+          },
+          images: { banner: null, vpn: null, digital: null },
+        },
+      }),
+    );
+    await mount();
+    const banner = screen.getByRole('heading', { name: 'پیشنهاد ویژه' });
+    const vpn = screen.getByRole('heading', { name: text('miniapp.home_vpn_title') });
+    expect(vpn.compareDocumentPosition(banner) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: text('miniapp.home_my_services') })).toBeNull();
+    expect(document.documentElement.dataset).toMatchObject({ theme: 'light', accent: 'teal' });
+    expect(banner.closest('.screen')).toHaveAttribute('data-card-variant', 'compact');
+    expect(banner.closest('.screen')).toHaveAttribute('data-dock-variant', 'bar');
+    fireEvent.click(screen.getByRole('button', { name: text('miniapp.home_banner_open') }));
+    await screen.findByText(text('miniapp.wallet_topup_title'));
+  });
+
+  it('shows the permitted Telegram profile photo and falls back when it cannot load', async () => {
+    const url = 'https://t.me/i/userpic/320/sample.jpg';
+    const launch = new URLSearchParams({
+      query_id: 'photo',
+      user: JSON.stringify({ photo_url: url }),
+    });
+    serve({});
+    await mount(launch.toString());
+    const photo = document.querySelector('.home-avatar img');
+    expect(photo).toHaveAttribute('src', url);
+    expect(photo).toHaveAttribute('referrerpolicy', 'no-referrer');
+    if (photo !== null) fireEvent.error(photo);
+    expect(document.querySelector('.home-avatar')).toHaveTextContent('س');
+    expect(document.querySelector('.home-avatar img')).toBeNull();
+  });
+
   it('has a top-up button, no bell and no notifications entry', async () => {
     serve({ 'GET /wallet': () => wallet(), 'GET /wallet/entries': () => entries });
     await mount();

@@ -24,7 +24,7 @@ export const MINIAPP_DOCUMENT_CSP = [
   "default-src 'self'",
   "script-src 'self' https://telegram.org",
   "style-src 'self'",
-  "img-src 'self' data: blob:",
+  "img-src 'self' data: blob: https://t.me https://*.telesco.pe",
   "font-src 'self'",
   "connect-src 'self'",
   'frame-ancestors https://web.telegram.org https://*.telegram.org',
@@ -40,6 +40,7 @@ const TYPES: Readonly<Record<string, string>> = {
   '.woff2': 'font/woff2',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
+  '.webp': 'image/webp',
   '.txt': 'text/plain; charset=utf-8',
 };
 

@@ -6,6 +6,7 @@ import { t } from '../i18n/t.js';
 import { Button, Card, Ltr, errorText, useLoad } from '../ui.js';
 import { useTrialOffers } from './entry-points.js';
 import { AppearanceSettings } from './appearance-settings.js';
+import { CustomerAvatar } from './customer-avatar.js';
 import '../styles/approved-account.css';
 
 /** Customer identity, account shortcuts, and personal display and reminder settings. */
@@ -13,16 +14,11 @@ export function Profile() {
   const { me, navigate } = useApp();
   const { loaded } = useTrialOffers();
   const name = me.customer.firstName;
-  const initial = (name ?? me.customer.username ?? '').trim().charAt(0);
   return (
     <main className="page account-page profile-page">
       <h1 className="title">{t('miniapp.profile_title')}</h1>
       <Card className="identity account-identity">
-        {initial !== '' && (
-          <span className="avatar" aria-hidden="true">
-            {initial}
-          </span>
-        )}
+        <CustomerAvatar name={name ?? me.customer.username} className="avatar" />
         <div>
           {name !== null && <strong className="lead">{name}</strong>}
           {me.customer.username !== null && (

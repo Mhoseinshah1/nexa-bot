@@ -1,12 +1,22 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useState,
+} from 'react';
+import {
+  DEFAULT_MINIAPP_DESIGN,
   MINIAPP_ROUTES,
   miniAppMeResponseSchema,
   type MiniAppCardInstruction,
   type MiniAppMeResponse,
 } from '@nexa/contracts';
 import { ApiError, MiniAppApi, botIdFromLocation, isWebShop, loginFromHash } from './api.js';
-import { applyTheme, initializeAppearance, webApp } from './telegram.js';
+import { applyStoreAppearance, applyTheme, initializeAppearance, webApp } from './telegram.js';
+import { bindMiniAppViewport } from './viewport.js';
 import { t } from './i18n/t.js';
 import { Gate } from './screens/gate.js';
 import { Home } from './screens/home.js';
@@ -239,14 +249,13 @@ export function App() {
     [boot, refreshMe, navigate, replace, back],
   );
 
-  if (boot.state === 'loading') return <Message text={t('miniapp.loading')} />;
-  if (boot.state === 'outside') return <Message text={t('miniapp.open_from_telegram')} />;
-  if (boot.state === 'login') return <WebLogin botId={boot.botId} failed={boot.failed} />;
-  if (boot.state === 'failed') return <Message text={t(boot.message)} />;
-  if (context === null) return null;
+  const design = context?.me.appearance?.design ?? DEFAULT_MINIAPP_DESIGN;
+  const { mode, accent, cards, dock } = design;
+  useLayoutEffect(() => applyStoreAppearance({ mode, accent }), [mode, accent]);
+  useLayoutEffect(() => bindMiniAppViewport(webApp()), []);
 
   const route = stack[stack.length - 1] ?? { name: 'home' };
-  const tab: Tab | null =
+  const activeTab: Tab | null =
     route.name === 'home' ||
     route.name === 'store' ||
     route.name === 'services' ||
@@ -256,52 +265,70 @@ export function App() {
       : route.name === 'digital' && !OUTSIDE
         ? 'store'
         : null;
+  const tab = context?.me.gate === null ? activeTab : null;
+  const page = context === null ? boot.state : context.me.gate === null ? route.name : 'gate';
 
   return (
-    <AppContext.Provider value={context}>
-      {context.me.gate !== null ? (
-        <Gate gate={context.me.gate} />
-      ) : (
-        <div className="screen" data-route={route.name} data-dock={tab !== null}>
-          {OUTSIDE && stack.length > 1 && (
-            <div className="web-back">
-              <Button small onClick={back}>
-                {t('miniapp.digital_back')}
-              </Button>
-            </div>
-          )}
-          {tab !== null && route.name !== 'home' && <NotificationBell />}
-          {route.name === 'home' && <Home />}
-          {route.name === 'store' && <Store />}
-          {route.name === 'services' && <Services />}
-          {route.name === 'checkout' && <Checkout orderId={route.orderId} />}
-          {route.name === 'card' && <CardPay instruction={route.instruction} />}
-          {route.name === 'pay' && (
-            <PayStatus paymentId={route.paymentId} openInvoice={route.openInvoice === true} />
-          )}
-          {route.name === 'service' && <ServiceDetail serviceId={route.serviceId} />}
-          {route.name === 'wallet' && <Wallet />}
-          {route.name === 'profile' && <Profile />}
-          {route.name === 'referral' && <Referral />}
-          {route.name === 'trial' && <Trial />}
-          {route.name === 'support' && <Support />}
-          {route.name === 'ticket-new' && (
-            <NewTicket
-              {...(route.previousTicketId === undefined
-                ? {}
-                : { previousTicketId: route.previousTicketId })}
-            />
-          )}
-          {route.name === 'ticket' && <Ticket ticketId={route.ticketId} />}
-          {route.name === 'apps' && <Apps />}
-          {route.name === 'notifications' && <Notifications />}
-          {route.name === 'digital' && <DigitalShop />}
-          {route.name === 'digital-product' && <DigitalProduct productId={route.productId} />}
-          {route.name === 'digital-orders' && <DigitalOrders />}
-          {route.name === 'digital-order' && <DigitalOrder orderId={route.orderId} />}
-          {tab !== null && <TabBar current={tab} onSelect={(next) => setStack([{ name: next }])} />}
-        </div>
-      )}
-    </AppContext.Provider>
+    <div
+      className="screen app-shell"
+      data-route={page}
+      data-dock={tab !== null}
+      data-card-variant={cards}
+      data-dock-variant={dock}
+    >
+      <div className="app-scroll" key={`${page}:${stack.length}`}>
+        {boot.state === 'loading' && <Message text={t('miniapp.loading')} />}
+        {boot.state === 'outside' && <Message text={t('miniapp.open_from_telegram')} />}
+        {boot.state === 'login' && <WebLogin botId={boot.botId} failed={boot.failed} />}
+        {boot.state === 'failed' && <Message text={t(boot.message)} />}
+        {context !== null && (
+          <AppContext.Provider value={context}>
+            {context.me.gate !== null ? (
+              <Gate gate={context.me.gate} />
+            ) : (
+              <>
+                {OUTSIDE && stack.length > 1 && (
+                  <div className="web-back">
+                    <Button small onClick={back}>
+                      {t('miniapp.digital_back')}
+                    </Button>
+                  </div>
+                )}
+                {tab !== null && route.name !== 'home' && <NotificationBell />}
+                {route.name === 'home' && <Home />}
+                {route.name === 'store' && <Store />}
+                {route.name === 'services' && <Services />}
+                {route.name === 'checkout' && <Checkout orderId={route.orderId} />}
+                {route.name === 'card' && <CardPay instruction={route.instruction} />}
+                {route.name === 'pay' && (
+                  <PayStatus paymentId={route.paymentId} openInvoice={route.openInvoice === true} />
+                )}
+                {route.name === 'service' && <ServiceDetail serviceId={route.serviceId} />}
+                {route.name === 'wallet' && <Wallet />}
+                {route.name === 'profile' && <Profile />}
+                {route.name === 'referral' && <Referral />}
+                {route.name === 'trial' && <Trial />}
+                {route.name === 'support' && <Support />}
+                {route.name === 'ticket-new' && (
+                  <NewTicket
+                    {...(route.previousTicketId === undefined
+                      ? {}
+                      : { previousTicketId: route.previousTicketId })}
+                  />
+                )}
+                {route.name === 'ticket' && <Ticket ticketId={route.ticketId} />}
+                {route.name === 'apps' && <Apps />}
+                {route.name === 'notifications' && <Notifications />}
+                {route.name === 'digital' && <DigitalShop />}
+                {route.name === 'digital-product' && <DigitalProduct productId={route.productId} />}
+                {route.name === 'digital-orders' && <DigitalOrders />}
+                {route.name === 'digital-order' && <DigitalOrder orderId={route.orderId} />}
+              </>
+            )}
+          </AppContext.Provider>
+        )}
+      </div>
+      {tab !== null && <TabBar current={tab} onSelect={(next) => setStack([{ name: next }])} />}
+    </div>
   );
 }

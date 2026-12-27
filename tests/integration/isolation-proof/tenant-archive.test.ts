@@ -6,12 +6,14 @@ import { sql } from 'drizzle-orm';
 import { Client } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
+  DEFAULT_MINIAPP_DESIGN,
   PLATFORM_ERROR_CODES,
   TENANT_ARCHIVE_ERROR_CODES,
   type IdGenerator,
   type SecretCipher,
 } from '@nexa/contracts';
 import { AesGcmSecretCipher } from '../../../apps/api/src/infrastructure/crypto/secret-cipher';
+import { encodeRgbPng } from '../../../apps/api/src/infrastructure/qr/png-codec';
 import { FAST_KDF } from '../../../apps/api/src/infrastructure/crypto/kek';
 import {
   createDatabase,
@@ -72,6 +74,19 @@ import { buildWorld, HOSTED_1, HOSTED_2, type World } from './fixtures';
  */
 
 const PASSWORD = 'hosted-archive-password-1';
+const appearanceDesign = { ...DEFAULT_MINIAPP_DESIGN, cards: 'compact' as const };
+const appearanceImage = Buffer.from(
+  encodeRgbPng({ width: 1, height: 1, rgb: Buffer.from([20, 40, 60]) }),
+);
+const appearanceImages = {
+  banner: {
+    mimeType: 'image/png',
+    byteLength: appearanceImage.length,
+    sha256: createHash('sha256').update(appearanceImage).digest('hex'),
+  },
+  vpn: null,
+  digital: null,
+};
 const MARKERS = { PRIMARY: 'zqprimaryq', HOSTED_2: 'zqhostedtwoq' } as const;
 const SEVEN_ZIP = {
   binary: process.env['BACKUP_SEVEN_ZIP_BIN'] ?? '7z',
@@ -171,6 +186,12 @@ describe('tenant archive (Phase 6B PR-1) — export, verify, restore, as nexa_ap
     world = await buildWorld();
     app = createDatabase(testAppDatabaseUrl(), 4);
     owner = createDatabase(testOwnerDatabaseUrl(), 2);
+    await owner.db.execute(sql`
+      INSERT INTO miniapp_appearances (tenant_id, bot_instance_id, version, design, images, banner_image, updated_at)
+      SELECT tenant_id, id, 1, ${JSON.stringify(appearanceDesign)}::jsonb,
+        ${JSON.stringify(appearanceImages)}::jsonb, ${appearanceImage}, now()
+      FROM bot_instances WHERE tenant_id = ${HOSTED_1} AND username = 'hosted_one_bot'
+    `);
     expect(await app.scopeEnforcement()).toBe('enforcing');
     root = await mkdtemp(join(tmpdir(), 'nexa-tarc-'));
     engine = engineFor({
@@ -292,6 +313,7 @@ describe('tenant archive (Phase 6B PR-1) — export, verify, restore, as nexa_ap
       'orders',
       'wallet_entries',
       'bot_instances',
+      'miniapp_appearances',
       'tickets',
     ]) {
       expect(parts.rows.get(table)?.rows.length ?? 0, table).toBeGreaterThan(0);
@@ -801,6 +823,15 @@ describe('tenant archive (Phase 6B PR-1) — export, verify, restore, as nexa_ap
       support_ai_ticket_jobs: archiveDigests.support_ai_ticket_jobs,
       support_ai_jobs: archiveDigests.support_ai_jobs,
     });
+    const appearance = await target.owner.db.execute(sql`
+      SELECT a.design, a.images, a.banner_image AS "bannerImage"
+      FROM miniapp_appearances a JOIN bot_instances b
+        ON b.tenant_id = a.tenant_id AND b.id = a.bot_instance_id
+      WHERE a.tenant_id = ${HOSTED_1} AND b.username = 'hosted_one_bot'
+    `);
+    expect(appearance.rows).toEqual([
+      { design: appearanceDesign, images: appearanceImages, bannerImage: appearanceImage },
+    ]);
     const proof = await target.owner.db.execute(sql`
       SELECT payment_choice IS NULL AS "choiceCleared", dispatch_claim_token IS NULL AS "dispatchCleared",
         payment_dispatch_proof IS NULL AS "sqlNull", payment_dispatch_proof::text AS "storedProof"

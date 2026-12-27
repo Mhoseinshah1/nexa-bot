@@ -32,6 +32,7 @@ import { dateTime, money } from '../format.js';
 import { t, type MiniAppKey } from '../i18n/t.js';
 import { base64Of } from '../receipt-file.js';
 import { ShopSwitch } from './shop-switch.js';
+import { DesignImage } from './design-image.js';
 import { openExternal, openStarsInvoice, openTelegram } from '../telegram.js';
 import {
   Button,
@@ -93,7 +94,8 @@ export function orderStateKey(order: DigitalShopOrder): MiniAppKey {
 }
 
 export function DigitalShop() {
-  const { api, navigate, outside } = useApp();
+  const { api, me, navigate, outside } = useApp();
+  const design = me?.appearance?.design.digital;
   const [typed, setTyped] = useState('');
   const [q, setQ] = useState('');
   const [categoryId, setCategoryId] = useState<string | null>(null);
@@ -113,15 +115,16 @@ export function DigitalShop() {
   return (
     <main className="page ds-page">
       <div className="section-head ds-heading">
-        <h1 className="title">{t('miniapp.digital_title')}</h1>
+        <h1 className="title">{design?.title || t('miniapp.digital_title')}</h1>
         <button type="button" className="link" onClick={() => navigate({ name: 'digital-orders' })}>
           {t('miniapp.digital_orders')}
         </button>
       </div>
       <ShopSwitch current="digital" />
-      <div className="ds-banner" aria-hidden="true">
-        <img src={digitalBox} alt="" decoding="async" />
+      <div className="ds-banner">
+        <DesignImage slot="digital" fallback={digitalBox} width={420} height={180} />
       </div>
+      {design?.text && <p className="shop-description">{design.text}</p>}
       <form
         className="inline-form ds-search"
         role="search"

@@ -89,3 +89,44 @@
   border-radius: 12px;
   background: var(--glass-2);
 }
+
+.service-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+
+.service-grid > *,
+.service-figures > *,
+.service .card-head > *,
+.service .card-meta > * {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.service-figures > span {
+  white-space: normal;
+}
+
+.service-expiry {
+  flex-basis: 100%;
+  color: var(--fg-2);
+  font-weight: 400;
+}
+
+@media (min-width: 720px) {
+  .service-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: stretch;
+  }
+
+  .approved-service-content {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+  }
+
+  .approved-service-content > * {
+    min-inline-size: 0;
+  }
+}

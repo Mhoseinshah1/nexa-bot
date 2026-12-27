@@ -223,6 +223,7 @@ export class PaymentGatewaysController {
       idempotencyKey: input.idempotencyKey,
       provider,
       apiKey: input.apiKey,
+      ...(input.confirmOpenObligations === true ? { confirmOpenObligations: true } : {}),
     });
     return this.respond(scope, gateway);
   }
