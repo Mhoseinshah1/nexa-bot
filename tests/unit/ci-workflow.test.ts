@@ -554,11 +554,15 @@ describe('the CI workflow', () => {
       ],
       [['CLAUDE.md', 'PROGRESS.md'], on('web', 'deploy_logic')],
       [['AGENTS.md'], on('web', 'deploy_logic')],
-      // The Web Admin, its text slices and the Mini App: the web project.
+      // The Web Admin and its text slices run in the web project.
       [['apps/web/src/pages/x.tsx'], on('web')],
       [['apps/web/src/i18n/web.fa/customers.ts'], on('web')],
       [['tests/web/customers.test.tsx'], on('web')],
-      [['apps/miniapp/src/screens/store.tsx', 'tests/web/miniapp.test.tsx'], on('web')],
+      // The Mini App's build also provides assets for an HTTP integration test.
+      [
+        ['apps/miniapp/src/screens/store.tsx', 'tests/web/miniapp.test.tsx'],
+        on('web', 'integration'),
+      ],
       // ...except the template copy, which one integration suite imports.
       [['apps/web/src/i18n/templates.fa.ts'], on('web', 'integration')],
       // Application code and the shared text: unit, integration, web.

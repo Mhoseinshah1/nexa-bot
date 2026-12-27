@@ -273,8 +273,8 @@ export function App() {
       className="screen app-shell"
       data-route={page}
       data-dock={tab !== null}
-      data-card-style={cards}
-      data-dock-style={dock}
+      data-card-variant={cards}
+      data-dock-variant={dock}
     >
       <div className="app-scroll" key={`${page}:${stack.length}`}>
         {boot.state === 'loading' && <Message text={t('miniapp.loading')} />}

@@ -36,20 +36,20 @@
   align-content: start;
 }
 
-.screen[data-card-style='compact'] :is(.service, .plan, .ds-product-card) {
+.screen[data-card-variant='compact'] :is(.service, .plan, .ds-product-card) {
   padding: clamp(8px, 2vw, 12px);
   border-radius: 14px;
   backdrop-filter: none;
   box-shadow: inset 0 1px 0 var(--edge);
 }
 
-.screen[data-dock-style='bar'] .tabbar {
+.screen[data-dock-variant='bar'] .tabbar {
   inline-size: 100%;
   margin-block-end: 0;
   border-radius: 18px 18px 0 0;
 }
 
-.screen[data-dock-style='bar'] .tab {
+.screen[data-dock-variant='bar'] .tab {
   border-radius: 12px;
 }
 

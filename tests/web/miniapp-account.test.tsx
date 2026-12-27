@@ -792,8 +792,8 @@ describe('home', () => {
     expect(vpn.compareDocumentPosition(banner) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.queryByRole('heading', { name: text('miniapp.home_my_services') })).toBeNull();
     expect(document.documentElement.dataset).toMatchObject({ theme: 'light', accent: 'teal' });
-    expect(banner.closest('.screen')).toHaveAttribute('data-card-style', 'compact');
-    expect(banner.closest('.screen')).toHaveAttribute('data-dock-style', 'bar');
+    expect(banner.closest('.screen')).toHaveAttribute('data-card-variant', 'compact');
+    expect(banner.closest('.screen')).toHaveAttribute('data-dock-variant', 'bar');
     fireEvent.click(screen.getByRole('button', { name: text('miniapp.home_banner_open') }));
     await screen.findByText(text('miniapp.wallet_topup_title'));
   });

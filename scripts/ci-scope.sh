@@ -158,13 +158,14 @@ classify() {
 
   # --- The Web Admin and the Mini App. Their tests are the `web` project
   # (tests/web, the mini-app suites included). Integration reads one file of
-  # apps/web: the template copy (r8-payment-outcome-headlines). tests/web runs
+  # apps/web: the template copy (r8-payment-outcome-headlines). It also builds
+  # the Mini App to serve and verify production-format assets over HTTP. tests/web runs
   # scripts/web-shots/no-scroll.mjs.
   case "$path" in
     apps/web/* | apps/miniapp/* | tests/web/* | scripts/web-shots/*) add unit web ;;
   esac
   case "$path" in
-    apps/web/src/i18n/templates.fa*) add integration ;;
+    apps/web/src/i18n/templates.fa* | apps/miniapp/*) add integration ;;
   esac
 
   # --- Shared text: both the API and the web surfaces import it.
