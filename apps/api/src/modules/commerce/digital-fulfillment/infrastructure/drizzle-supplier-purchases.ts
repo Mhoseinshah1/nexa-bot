@@ -31,6 +31,31 @@ const option = {
   currency: dpSupplierMappings.currency,
 };
 
+const supplierView = ({ id, name, enabled }: typeof dpSuppliers.$inferSelect) => ({
+  id,
+  name,
+  enabled,
+});
+const mappingView = ({
+  id,
+  supplierId,
+  variantId,
+  sku,
+  currency,
+  maxQuantity,
+  maxTotal,
+  enabled,
+}: typeof dpSupplierMappings.$inferSelect) => ({
+  id,
+  supplierId,
+  variantId,
+  sku,
+  currency,
+  maxQuantity,
+  maxTotalMinor: maxTotal?.toString() ?? null,
+  enabled,
+});
+
 @ScopeBound()
 export class DrizzleSupplierPurchases implements SupplierRepository {
   async catalog(scope: TenantContext, { tx }: TransactionScope) {
@@ -47,18 +72,7 @@ export class DrizzleSupplierPurchases implements SupplierRepository {
       .orderBy(asc(dpSupplierMappings.createdAt), asc(dpSupplierMappings.id));
     return {
       suppliers,
-      mappings: rows.map(
-        ({ id, supplierId, variantId, sku, currency, maxQuantity, maxTotal, enabled }) => ({
-          id,
-          supplierId,
-          variantId,
-          sku,
-          currency,
-          maxQuantity,
-          maxTotalMinor: maxTotal?.toString() ?? null,
-          enabled,
-        }),
-      ),
+      mappings: rows.map(mappingView),
     };
   }
 
@@ -72,17 +86,30 @@ export class DrizzleSupplierPurchases implements SupplierRepository {
     const tenantId = requireTenantId(scope);
     if (command.action === 'CREATE_SUPPLIER' || command.action === 'UPDATE_SUPPLIER') {
       const { name, enabled } = command;
-      const result =
+      const where = and(eq(dpSuppliers.tenantId, tenantId), eq(dpSuppliers.id, id));
+      const [before] =
+        command.action === 'CREATE_SUPPLIER'
+          ? []
+          : await tx.select().from(dpSuppliers).where(where).for('update');
+      if (command.action === 'UPDATE_SUPPLIER' && before === undefined) return null;
+      const [after] =
         command.action === 'CREATE_SUPPLIER'
           ? await tx
               .insert(dpSuppliers)
               .values({ tenantId, id, name, enabled, createdAt: at, updatedAt: at })
               .onConflictDoNothing()
+              .returning()
           : await tx
               .update(dpSuppliers)
               .set({ name, enabled, updatedAt: at })
-              .where(and(eq(dpSuppliers.tenantId, tenantId), eq(dpSuppliers.id, id)));
-      return result.rowCount === 1;
+              .where(where)
+              .returning();
+      return after === undefined
+        ? null
+        : {
+            before: before === undefined ? null : supplierView(before),
+            after: supplierView(after),
+          };
     }
     const { supplierId, variantId, sku, currency, maxQuantity, maxTotalMinor, enabled } = command;
     const [supplier] = await tx
@@ -95,7 +122,7 @@ export class DrizzleSupplierPurchases implements SupplierRepository {
       .from(dpVariants)
       .where(and(eq(dpVariants.tenantId, tenantId), eq(dpVariants.id, variantId)))
       .for('share');
-    if (supplier === undefined || variant === undefined) return false;
+    if (supplier === undefined || variant === undefined) return null;
     const values = {
       supplierId,
       variantId,
@@ -106,17 +133,23 @@ export class DrizzleSupplierPurchases implements SupplierRepository {
       enabled,
       updatedAt: at,
     };
-    const result =
+    const where = and(eq(dpSupplierMappings.tenantId, tenantId), eq(dpSupplierMappings.id, id));
+    const [before] =
+      command.action === 'CREATE_MAPPING'
+        ? []
+        : await tx.select().from(dpSupplierMappings).where(where).for('update');
+    if (command.action === 'UPDATE_MAPPING' && before === undefined) return null;
+    const [after] =
       command.action === 'CREATE_MAPPING'
         ? await tx
             .insert(dpSupplierMappings)
             .values({ ...values, tenantId, id, createdAt: at })
             .onConflictDoNothing()
-        : await tx
-            .update(dpSupplierMappings)
-            .set(values)
-            .where(and(eq(dpSupplierMappings.tenantId, tenantId), eq(dpSupplierMappings.id, id)));
-    return result.rowCount === 1;
+            .returning()
+        : await tx.update(dpSupplierMappings).set(values).where(where).returning();
+    return after === undefined
+      ? null
+      : { before: before === undefined ? null : mappingView(before), after: mappingView(after) };
   }
 
   async options(

@@ -18,6 +18,8 @@ export interface MutationDenial {
   readonly action: string;
   readonly entityType: string;
   readonly entityId: string | null;
+  /** Other permission checks this callback performs in the same transaction. */
+  readonly relatedPermissions?: readonly PermissionKey[];
 }
 
 export interface AuthorizedMutationDeps {
@@ -84,7 +86,10 @@ export async function runAuthorizedMutation<T>(
       return fn(tx);
     });
   } catch (error) {
-    await recordMutationDenial(deps, scope, actor, permission, denial, error);
+    const related = isNexaError(error)
+      ? denial.relatedPermissions?.find((key) => key === error.details['permission'])
+      : undefined;
+    await recordMutationDenial(deps, scope, actor, related ?? permission, denial, error);
     throw error;
   }
 }

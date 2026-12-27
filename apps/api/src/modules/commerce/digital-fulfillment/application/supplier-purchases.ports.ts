@@ -10,6 +10,10 @@ import type { z } from 'zod';
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 
 type Purchase = DigitalSupplierPurchasePage['items'][number];
+export interface SupplierConfigurationChange {
+  readonly before: Record<string, unknown> | null;
+  readonly after: Record<string, unknown>;
+}
 
 export interface SupplierRepository {
   catalog(
@@ -22,7 +26,7 @@ export interface SupplierRepository {
     id: string,
     at: Date,
     tx: TransactionScope,
-  ): Promise<boolean>;
+  ): Promise<SupplierConfigurationChange | null>;
   options(
     scope: TenantContext,
     stepId: string,

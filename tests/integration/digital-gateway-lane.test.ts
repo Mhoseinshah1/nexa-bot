@@ -1088,10 +1088,32 @@ describe('the digital shop’s own payment accounts', () => {
       sku: 'FIXTURE-1',
       currency: 'IRT',
       maxQuantity: 1,
+      maxTotalMinor: '99000',
+      enabled: true,
+      idempotencyKey: randomUUID(),
+    });
+    await supplierPurchases.configure(tenantA, owner, {
+      action: 'UPDATE_MAPPING',
+      id: mappingId,
+      supplierId,
+      variantId,
+      sku: 'FIXTURE-1',
+      currency: 'IRT',
+      maxQuantity: 1,
       maxTotalMinor: '100000',
       enabled: true,
       idempotencyKey: randomUUID(),
     });
+    expect(
+      await rows(sql`SELECT before, after FROM audit_logs
+      WHERE tenant_id = ${tenantA.tenantId} AND entity_id = ${mappingId}
+        AND action = 'digital.supplier.configure' AND before IS NOT NULL`),
+    ).toMatchObject([
+      {
+        before: { maxTotalMinor: '99000', sku: 'FIXTURE-1' },
+        after: { maxTotalMinor: '100000', sku: 'FIXTURE-1' },
+      },
+    ]);
     const { orderId } = await order(variantId);
     expect(await manualFulfillment.list(tenantA, owner, {})).toMatchObject({ items: [] });
     await wallet.adjust(tenantA, owner, buyer, {

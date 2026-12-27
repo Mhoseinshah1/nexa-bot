@@ -46,6 +46,7 @@ import type { BroadcastService } from '../../broadcasts/application/broadcast.se
 import type { BulkOperationService } from '../../bulk-operations/application/bulk-operation.service.js';
 import {
   AUDIENCE_PREVIEW_PERMISSION,
+  AUDIENCE_PURCHASE_FILTER_PERMISSIONS,
   assertAudiencePurchaseAccess,
   freezeAudience,
   mayUseAudiencePurchaseFilter,
@@ -433,7 +434,12 @@ export class CampaignService {
     input: { readonly idempotencyKey: string; readonly draft: CampaignDraftInput },
   ): Promise<CampaignDetail> {
     const requestHash = hashRequest({ draft: serialisableDraft(input.draft) });
-    const denial = { action: 'campaign.create', entityType: 'Campaign', entityId: null };
+    const denial = {
+      action: 'campaign.create',
+      entityType: 'Campaign',
+      entityId: null,
+      relatedPermissions: AUDIENCE_PURCHASE_FILTER_PERMISSIONS,
+    };
     await this.authorize(scope, actor, denial);
     await assertAudiencePurchaseAccess(
       this.deps.guard,
@@ -517,7 +523,12 @@ export class CampaignService {
   ): Promise<CampaignDetail> {
     const campaignId = this.campaignId(input.campaignId);
     const requestHash = hashRequest({ campaignId, draft: serialisableDraft(input.draft) });
-    const denial = { action: 'campaign.update', entityType: 'Campaign', entityId: campaignId };
+    const denial = {
+      action: 'campaign.update',
+      entityType: 'Campaign',
+      entityId: campaignId,
+      relatedPermissions: AUDIENCE_PURCHASE_FILTER_PERMISSIONS,
+    };
     await this.authorize(scope, actor, denial);
     await assertAudiencePurchaseAccess(
       this.deps.guard,
@@ -628,7 +639,12 @@ export class CampaignService {
       trafficGift: input.trafficGift ?? null,
       timeGift: input.timeGift ?? null,
     });
-    const denial = { action: 'campaign.schedule', entityType: 'Campaign', entityId: campaignId };
+    const denial = {
+      action: 'campaign.schedule',
+      entityType: 'Campaign',
+      entityId: campaignId,
+      relatedPermissions: AUDIENCE_PURCHASE_FILTER_PERMISSIONS,
+    };
     await this.authorize(scope, actor, denial);
 
     const replay = await this.deps.idempotency.find<{ campaignId: string }>(

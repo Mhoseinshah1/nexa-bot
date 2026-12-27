@@ -142,7 +142,12 @@ export class DigitalCatalogService {
     const entityId = 'id' in command ? command.id : null;
     const requestHash = hashRequest({ entityType: ENTITY, actor: actor.id, payload });
 
-    const denial = { action, entityType: ENTITY, entityId };
+    const denial = {
+      action,
+      entityType: ENTITY,
+      entityId,
+      relatedPermissions: [EDIT_RESELLERS] as const,
+    };
     return runAuthorizedMutation(this.deps, scope, actor, EDIT, denial, async (tx) => {
       if (
         'draft' in command &&

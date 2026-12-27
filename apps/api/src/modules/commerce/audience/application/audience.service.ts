@@ -36,14 +36,14 @@ import type {
  */
 export const AUDIENCE_PREVIEW_PERMISSION: PermissionKey = 'users.view';
 
-const PURCHASE_FILTER_PERMISSIONS = [
+export const AUDIENCE_PURCHASE_FILTER_PERMISSIONS = [
   AUDIENCE_PREVIEW_PERMISSION,
   CUSTOMER_PURCHASE_PERMISSIONS.VPN,
   CUSTOMER_PURCHASE_PERMISSIONS.DIGITAL,
 ] as const;
 
 export function mayUseAudiencePurchaseFilter(held: ReadonlySet<PermissionKey>): boolean {
-  return PURCHASE_FILTER_PERMISSIONS.every((permission) => held.has(permission));
+  return AUDIENCE_PURCHASE_FILTER_PERMISSIONS.every((permission) => held.has(permission));
 }
 
 export async function assertAudiencePurchaseAccess(
@@ -54,7 +54,7 @@ export async function assertAudiencePurchaseAccess(
   tx?: TransactionScope,
 ): Promise<void> {
   if (definition.purchaseFilter == null) return;
-  for (const permission of PURCHASE_FILTER_PERMISSIONS) {
+  for (const permission of AUDIENCE_PURCHASE_FILTER_PERMISSIONS) {
     await guard.check(scope, actor, permission, tx);
   }
 }

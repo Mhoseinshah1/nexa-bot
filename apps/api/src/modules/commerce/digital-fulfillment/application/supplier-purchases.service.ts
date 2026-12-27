@@ -30,6 +30,10 @@ const CONFIGURE = 'digital.catalog.edit';
 const MANAGE = 'digital.fulfillment.manage';
 const RECONCILE = 'digital.reconcile';
 type Recorded = { readonly id: string };
+type AuditedWrite = Recorded & {
+  readonly before: Record<string, unknown> | null;
+  readonly after: Record<string, unknown>;
+};
 
 interface Deps extends AuthorizedMutationDeps {
   readonly repository: SupplierRepository;
@@ -63,12 +67,17 @@ export class SupplierPurchasesService {
         id,
         command,
         async (tx) => {
-          if (
-            !(await this.deps.repository.configure(scope, command, id, this.deps.clock.now(), tx))
-          ) {
+          const change = await this.deps.repository.configure(
+            scope,
+            command,
+            id,
+            this.deps.clock.now(),
+            tx,
+          );
+          if (change === null) {
             throw conflict('The supplier, mapping, or digital variant is unavailable.');
           }
-          return { id };
+          return { id, ...change };
         },
       );
     } catch (error) {
@@ -166,7 +175,15 @@ export class SupplierPurchasesService {
         ) {
           throw conflict('The purchase is unresolved or is already reconciled.');
         }
-        return { id: intentId };
+        return {
+          id: intentId,
+          before: null,
+          after: {
+            id: intentId,
+            actualTotalMinor: charge.actualTotalMinor,
+            reference: charge.reference,
+          },
+        };
       },
     );
   }
@@ -178,7 +195,7 @@ export class SupplierPurchasesService {
     action: string,
     entityId: string,
     input: DigitalSupplierCommand | z.infer<typeof digitalSupplierReconciliationSchema>,
-    mutate: (tx: TransactionScope) => Promise<Recorded>,
+    mutate: (tx: TransactionScope) => Promise<AuditedWrite>,
   ) {
     await this.deps.access.authorize(scope, actor, 'reports.view');
     const { idempotencyKey, ...request } = input;
@@ -186,7 +203,12 @@ export class SupplierPurchasesService {
     const requestHash = hashRequest(
       'id' in request || action === 'digital.supplier.reconcile' ? { request, entityId } : request,
     );
-    const audit = { action, entityType: 'DigitalSupplier', entityId };
+    const audit = {
+      action,
+      entityType: 'DigitalSupplier',
+      entityId,
+      relatedPermissions: ['reports.view'] as const,
+    };
     return runAuthorizedMutation(this.deps, scope, actor, permission, audit, async (tx) => {
       await this.deps.guard.check(scope, actor, 'reports.view', tx);
       await this.deps.access.requireOwner(scope, actor, 'reports.view', tx);
@@ -198,19 +220,21 @@ export class SupplierPurchasesService {
       }
       const replay = await this.deps.idempotency.find<Recorded>(scope, 'WEB', key, requestHash, tx);
       if (replay !== null) return replay.result;
-      const result = await mutate(tx);
+      const { id, before, after } = await mutate(tx);
       await this.deps.audit.record(
         scope,
         actor,
         {
-          ...audit,
-          entityId: result.id,
-          before: null,
-          after: { id: result.id },
+          action,
+          entityType: audit.entityType,
+          entityId: id,
+          before,
+          after,
           result: 'SUCCESS',
         },
         tx,
       );
+      const result = { id };
       await rememberOnce(this.deps.idempotency, scope, 'WEB', key, requestHash, result, tx);
       return result;
     });

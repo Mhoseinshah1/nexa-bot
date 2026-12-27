@@ -42,6 +42,7 @@ import type { ScopeActivityReader } from '../../../platform/system/application/r
 import type { OutboxWriter } from '../../../platform/eventing/infrastructure/outbox-writer.js';
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 import {
+  AUDIENCE_PURCHASE_FILTER_PERMISSIONS,
   assertAudiencePurchaseAccess,
   freezeAudience,
   mayUseAudiencePurchaseFilter,
@@ -284,7 +285,12 @@ export class BulkOperationService {
     input: CreateBulkOperationInput,
   ): Promise<BulkOperationRecord> {
     const permission = permissionFor(input.grant.kind);
-    const denial = { action: 'bulk.create', entityType: 'BulkOperation', entityId: null };
+    const denial = {
+      action: 'bulk.create',
+      entityType: 'BulkOperation',
+      entityId: null,
+      relatedPermissions: AUDIENCE_PURCHASE_FILTER_PERMISSIONS,
+    };
     await this.authorize(scope, actor, permission, denial);
     const companion = companionPermissionFor(input.grant.kind);
     if (companion !== null) await this.authorize(scope, actor, companion, denial);

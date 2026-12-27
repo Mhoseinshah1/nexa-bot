@@ -58,6 +58,7 @@ import {
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 import { recipientFactsOptions } from './broadcast-dispatcher.js';
 import {
+  AUDIENCE_PURCHASE_FILTER_PERMISSIONS,
   assertAudiencePurchaseAccess,
   freezeAudience,
   mayUseAudiencePurchaseFilter,
@@ -434,7 +435,12 @@ export class BroadcastService {
     },
   ): Promise<BroadcastRecord> {
     const content = this.checkedContent(input);
-    const denial = { action: 'broadcast.create', entityType: 'Broadcast', entityId: null };
+    const denial = {
+      action: 'broadcast.create',
+      entityType: 'Broadcast',
+      entityId: null,
+      relatedPermissions: AUDIENCE_PURCHASE_FILTER_PERMISSIONS,
+    };
     await this.authorize(scope, actor, denial);
     await assertAudiencePurchaseAccess(this.deps.guard, scope, actor, content.audience.definition);
     const frozenAudienceId = input.frozenAudienceId ?? null;
@@ -542,7 +548,12 @@ export class BroadcastService {
     input: BroadcastContentInput & { readonly expectedVersion: number },
   ): Promise<BroadcastRecord> {
     const content = this.checkedContent(input);
-    const denial = { action: 'broadcast.update', entityType: 'Broadcast', entityId: id };
+    const denial = {
+      action: 'broadcast.update',
+      entityType: 'Broadcast',
+      entityId: id,
+      relatedPermissions: AUDIENCE_PURCHASE_FILTER_PERMISSIONS,
+    };
     await this.authorize(scope, actor, denial);
     await assertAudiencePurchaseAccess(this.deps.guard, scope, actor, content.audience.definition);
     const now = this.deps.clock.now();
@@ -937,7 +948,12 @@ export class BroadcastService {
     id: string,
     input: LaunchBroadcastInput,
   ): Promise<BroadcastRecord> {
-    const denial = { action: 'broadcast.launch', entityType: 'Broadcast', entityId: id };
+    const denial = {
+      action: 'broadcast.launch',
+      entityType: 'Broadcast',
+      entityId: id,
+      relatedPermissions: AUDIENCE_PURCHASE_FILTER_PERMISSIONS,
+    };
     await this.authorize(scope, actor, denial);
     if (
       input.expectedRecipients >= BROADCAST_LARGE_AUDIENCE &&
