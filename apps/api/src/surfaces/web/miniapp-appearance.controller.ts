@@ -58,6 +58,7 @@ export class AdminMiniAppAppearanceController {
     await reply
       .header('Cache-Control', 'no-store')
       .header('X-Content-Type-Options', 'nosniff')
+      .header('Content-Security-Policy', "default-src 'none'; sandbox")
       .type(image.mimeType)
       .send(Buffer.from(image.bytes));
   }
