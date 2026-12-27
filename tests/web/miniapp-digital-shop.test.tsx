@@ -137,6 +137,49 @@ describe('the digital shop’s screens', () => {
     });
   });
 
+  it('keeps pages together and restarts the catalog on category change', async () => {
+    serve({}, false);
+    const queries: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (raw: string) => {
+        const query = new URL(raw, 'https://shop.example').searchParams;
+        queries.push(query.toString());
+        const category = query.get('categoryId');
+        const second = query.get('cursor') !== null;
+        return new Response(
+          JSON.stringify({
+            channel: 'TELEGRAM_MINIAPP',
+            open: true,
+            categories: [{ id: OTHER, parentId: null, title: 'نرم‌افزار' }],
+            products: [
+              {
+                id: category !== null || second ? OTHER : ID,
+                title: category !== null ? 'دسته انتخابی' : second ? 'محصول دوم' : 'محصول اول',
+                categoryId: OTHER,
+                fromPrice: { kind: 'STARS', stars: '15' },
+                available: true,
+              },
+            ],
+            nextCursor: category !== null || second ? null : 'next-page',
+          }),
+          { status: 200 },
+        );
+      }),
+    );
+    render(<DigitalShop />);
+    await screen.findByText('محصول اول');
+    fireEvent.click(screen.getByRole('button', { name: fa('miniapp.store_more') }));
+    await screen.findByText('محصول دوم');
+    expect(screen.getByText('محصول اول')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'نرم‌افزار' }));
+    await screen.findByText('دسته انتخابی');
+    expect(screen.queryByText('محصول اول')).toBeNull();
+    const last = new URLSearchParams(queries.at(-1));
+    expect(last.get('categoryId')).toBe(OTHER);
+    expect(last.has('cursor')).toBe(false);
+  });
+
   it('shows real variant prices and preserves the selected form', async () => {
     serve({
       [`GET /digital-shop/products/${ID}`]: {
