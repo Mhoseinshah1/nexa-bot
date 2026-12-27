@@ -126,6 +126,19 @@ export class DigitalSubscriptionService {
         }
         cursor = result.rows.length > 100 ? page.at(-1)?.cursor : undefined;
       } while (cursor !== undefined);
+      await this.deps.audit.record(
+        scope,
+        actor,
+        {
+          action: 'digital_subscription.export',
+          entityType: 'Order',
+          entityId: null,
+          before: null,
+          after: { rows: items.length, filters: query },
+          result: 'SUCCESS',
+        },
+        tx,
+      );
       return items;
     });
   }
