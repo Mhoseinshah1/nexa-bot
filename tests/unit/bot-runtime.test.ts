@@ -559,6 +559,8 @@ describe('profile metadata, normalised before it is ever stored', () => {
       'admin-tutorial-video.ts',
       // R8 A2: the card-to-card invoice's copy buttons, shared by the TonPays and manual screens.
       'card-invoice.ts',
+      // The gateway worker also edits customer invoice messages.
+      'wizard-invoice-screens.ts',
       // R9: the declarations moved out of `bot-runtime.ts` into `runtime/`.
       ...readdirSync(resolve(import.meta.dirname, '../../apps/api/src/surfaces/telegram/runtime'))
         .filter((file) => file.endsWith('.ts'))
