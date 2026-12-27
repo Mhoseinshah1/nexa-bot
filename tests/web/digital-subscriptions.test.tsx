@@ -56,6 +56,7 @@ const open = async (one: DigitalSubscriptionDetail, mayManage = true) => {
       denied={false}
       mayManage={mayManage}
       mayViewCatalog={false}
+      mayViewCustomers={true}
     />,
   );
   fireEvent.click(await screen.findByRole('button', { name: 'اشتراک موسیقی' }));
@@ -89,7 +90,12 @@ describe('the digital subscriptions page', () => {
         denied={false}
         mayManage={false}
         mayViewCatalog={false}
+        mayViewCustomers={false}
       />,
+    );
+    expect(screen.getByRole('searchbox')).toHaveAttribute(
+      'placeholder',
+      t('web.dsub_search_order_code'),
     );
     fireEvent.click(screen.getByRole('button', { name: /رو به پایان/u }));
     const link = screen.getByRole('link', { name: t('web.dsub_export') });

@@ -98,6 +98,7 @@ export function DigitalSubscriptionsPage({
   denied,
   mayManage,
   mayViewCatalog,
+  mayViewCustomers,
 }: {
   route: Route;
   denied: boolean;
@@ -105,6 +106,7 @@ export function DigitalSubscriptionsPage({
   mayManage: boolean;
   /** `digital.catalog.view` */
   mayViewCatalog: boolean;
+  mayViewCustomers: boolean;
 }) {
   if (denied) return <PermissionDeniedState />;
   return (
@@ -120,29 +122,46 @@ export function DigitalSubscriptionsPage({
           ]}
         >
           {(tab) =>
-            tab === 'list' ? <SubscriptionPane route={route} mayManage={mayManage} /> : <Rules />
+            tab === 'list' ? (
+              <SubscriptionPane
+                route={route}
+                mayManage={mayManage}
+                mayViewCustomers={mayViewCustomers}
+              />
+            ) : (
+              <Rules />
+            )
           }
         </RoutedTabs>
       ) : (
-        <SubscriptionPane route={route} mayManage={mayManage} />
+        <SubscriptionPane route={route} mayManage={mayManage} mayViewCustomers={mayViewCustomers} />
       )}
     </>
   );
 }
 
-function SubscriptionPane({ route, mayManage }: { route: Route; mayManage: boolean }) {
+function SubscriptionPane({
+  route,
+  mayManage,
+  mayViewCustomers,
+}: {
+  route: Route;
+  mayManage: boolean;
+  mayViewCustomers: boolean;
+}) {
   const search = appliedListSearch(route);
   return (
     <SubscriptionList
       key={search}
       filters={search === '' ? {} : { search }}
       mayManage={mayManage}
+      customerColumn={mayViewCustomers}
       tools={
         <ListSearchBox
           key={listRouteKey(route)}
           route={route}
           id="digital-subscriptions-search"
-          hint={t('web.dsub_search_hint')}
+          hint={t(mayViewCustomers ? 'web.dsub_search_hint' : 'web.dsub_search_order_code')}
           autoApply
           slim
         />

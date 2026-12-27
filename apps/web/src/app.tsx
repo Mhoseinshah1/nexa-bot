@@ -1242,6 +1242,7 @@ export function resolve(
           denied={!may('digital.orders.view')}
           mayManage={may('digital.fulfillment.manage')}
           mayViewCatalog={may('digital.catalog.view')}
+          mayViewCustomers={may('users.view')}
         />
       ),
       crumbs: [{ label: title }],
