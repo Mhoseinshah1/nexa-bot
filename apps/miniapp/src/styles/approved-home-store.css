@@ -89,8 +89,8 @@
   scroll-snap-type: inline mandatory;
 }
 
-.home-services-rail > :only-child {
-  grid-column: span 2;
+.home-services-rail:has(> :only-child) {
+  grid-auto-columns: minmax(0, 100%);
 }
 
 .home-tank {
