@@ -13,6 +13,7 @@ import {
   fetchDigitalCatalog,
   fetchDigitalSubscription,
   fetchDigitalSubscriptions,
+  digitalSubscriptionExportUrl,
   ApiError,
   setDigitalSubscriptionReminders,
 } from '../api/client';
@@ -220,6 +221,15 @@ export function SubscriptionList({
   return (
     <div className="stack">
       {tools}
+      <div className="row">
+        <a
+          className="btn"
+          href={digitalSubscriptionExportUrl({ ...filters, ...(state === 'ALL' ? {} : { state }) })}
+          download
+        >
+          {t('web.dsub_export')}
+        </a>
+      </div>
       <QuickFilters
         label={t('web.dsub_state')}
         value={state}

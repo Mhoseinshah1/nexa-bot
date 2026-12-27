@@ -1,4 +1,5 @@
 export const WEB_FA_DIGITAL_SUBSCRIPTIONS = {
+  'web.dsub_export': 'دریافت CSV',
   'web.dsub_title': 'اشتراک‌ها',
   'web.dsub_list': 'فهرست اشتراک‌ها',
   'web.dsub_rules': 'مدت و یادآوری محصولات',

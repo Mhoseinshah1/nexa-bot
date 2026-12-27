@@ -65,6 +65,16 @@ const open = async (one: DigitalSubscriptionDetail, mayManage = true) => {
 };
 
 describe('the digital subscriptions page', () => {
+  it('exports the active filters without a page cursor', async () => {
+    await open(detail());
+    fireEvent.click(screen.getByRole('button', { name: /رو به پایان/u }));
+    const link = screen.getByRole('link', { name: t('web.dsub_export') });
+    expect(link.getAttribute('href')).toContain(
+      `${DIGITAL_SUBSCRIPTION_ROUTES.export}?state=ENDING`,
+    );
+    expect(link.getAttribute('href')).not.toContain('cursor');
+  });
+
   it('shows what is left, the counts of every state and the reminders already sent', async () => {
     const { drawer } = await open(detail());
     expect(drawer.getByText('3 روز')).toBeTruthy();

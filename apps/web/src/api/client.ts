@@ -7404,6 +7404,13 @@ export function fetchDigitalSubscriptions(query: Partial<DigitalSubscriptionList
   );
 }
 
+export function digitalSubscriptionExportUrl(query: Partial<DigitalSubscriptionListQuery>) {
+  const params = new URLSearchParams(
+    Object.entries(query).map(([key, value]) => [key, String(value)]),
+  );
+  return `${API_PREFIX}${DIGITAL_SUBSCRIPTION_ROUTES.export}?${params.toString()}`;
+}
+
 export function fetchDigitalSubscription(orderId: string) {
   return authedGet(
     DIGITAL_SUBSCRIPTION_ROUTES.detail.replace(':orderId', encodeURIComponent(orderId)),

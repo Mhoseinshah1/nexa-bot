@@ -1,5 +1,6 @@
 import {
   COMMERCE_ERROR_CODES,
+  CONTROL_ERROR_CODES,
   DIGITAL_SUBSCRIPTION_DAYS_KEY,
   digitalSubscriptionActivateSchema,
   digitalSubscriptionCorrectSchema,
@@ -91,6 +92,42 @@ export class DigitalSubscriptionService {
       nextCursor: rows.length > query.limit ? (page.at(-1)?.cursor ?? null) : null,
       totals,
     };
+  }
+
+  /** Export the complete filtered result, subject to the same visibility rules as the list. */
+  async exportRows(scope: TenantContext, actor: ActorContext, input: unknown) {
+    await this.deps.guard.check(scope, actor, VIEW);
+    const named = await this.deps.guard.has(scope, actor, CUSTOMERS);
+    const query = digitalSubscriptionListQuerySchema
+      .omit({ cursor: true, limit: true })
+      .parse(input);
+    if (!named && query.customerId !== undefined)
+      await this.deps.guard.check(scope, actor, CUSTOMERS);
+    const limit = 10_000;
+    return this.deps.uow.run(scope, async (tx) => {
+      const now = this.deps.clock.now();
+      const items: DigitalSubscription[] = [];
+      let cursor: string | undefined;
+      do {
+        const result = await this.deps.repository.page(
+          scope,
+          { ...query, limit: 101, ...(cursor === undefined ? {} : { cursor }) },
+          now,
+          tx,
+        );
+        const page = result.rows.slice(0, 100);
+        items.push(...page.map((row) => view(row, named)));
+        if (items.length > limit || (items.length === limit && result.rows.length > 100)) {
+          throw errors.validation(
+            CONTROL_ERROR_CODES.INVALID_VALUE,
+            `This export has more than ${String(limit)} rows. Narrow the filters.`,
+            { limit },
+          );
+        }
+        cursor = result.rows.length > 100 ? page.at(-1)?.cursor : undefined;
+      } while (cursor !== undefined);
+      return items;
+    });
   }
 
   async detail(
