@@ -133,6 +133,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  localStorage.clear();
   vi.unstubAllGlobals();
   delete (window as unknown as { Telegram?: unknown }).Telegram;
 });
@@ -737,6 +738,26 @@ describe('profile', () => {
   });
 });
 
+describe('appearance', () => {
+  it('applies and restores the chosen palette and mode after reopening the Mini App', async () => {
+    serve({});
+    await mount();
+    tabProfile();
+    fireEvent.click(await screen.findByRole('radio', { name: text('miniapp.appearance_light') }));
+    fireEvent.click(screen.getByRole('radio', { name: text('miniapp.appearance_emerald') }));
+    expect(document.documentElement.dataset).toMatchObject({ theme: 'light', accent: 'emerald' });
+
+    cleanup();
+    await mount();
+    expect(document.documentElement.dataset).toMatchObject({ theme: 'light', accent: 'emerald' });
+    tabProfile();
+    fireEvent.click(
+      await screen.findByRole('radio', { name: text('miniapp.appearance_telegram') }),
+    );
+    expect(document.documentElement.dataset).toMatchObject({ theme: 'dark', accent: 'emerald' });
+  });
+});
+
 describe('home', () => {
   it('has a top-up button, no bell and no notifications entry', async () => {
     serve({ 'GET /wallet': () => wallet(), 'GET /wallet/entries': () => entries });
@@ -745,6 +766,33 @@ describe('home', () => {
     expect(screen.queryByLabelText(/اعلان/u)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: text('miniapp.home_topup') }));
     await screen.findByText(text('miniapp.wallet_topup_title'));
+  });
+
+  it('opens the actual pending payment and ignores newer settled payments', async () => {
+    const pending = '01900000-0000-7000-8000-00000000a008';
+    const settled = '01900000-0000-7000-8000-00000000a009';
+    const calls = serve({
+      'GET /payments': () => ({
+        items: [
+          { id: settled, state: 'CONFIRMED', amount: IRT(20_000) },
+          { id: pending, state: 'PENDING', amount: IRT(10_000) },
+        ].map((payment) => ({
+          ...payment,
+          code: null,
+          method: 'MANUAL_TRANSFER',
+          provider: null,
+          topup: false,
+          createdAt: '2026-10-25T13:00:00.000Z',
+        })),
+        nextCursor: null,
+      }),
+    });
+    await mount();
+    fireEvent.click(await screen.findByRole('button', { name: /10,000/u }));
+    await waitFor(() => {
+      expect(calls.some(({ route }) => route === `/payments/${pending}`)).toBe(true);
+    });
+    expect(calls.some(({ route }) => route === `/payments/${settled}`)).toBe(false);
   });
 
   it('shows the trial shortcut only while a panel offers a trial', async () => {

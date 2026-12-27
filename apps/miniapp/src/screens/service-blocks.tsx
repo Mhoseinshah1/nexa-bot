@@ -197,8 +197,8 @@ function ServiceBlocksDetails({ serviceId, onBack }: { serviceId: string; onBack
                   <li key={key}>
                     <bdi>{name}</bdi>
                     {' · '}
-                    {restrictionCooldownFa(seconds).replace(/[۰-۹]/g, (digit) =>
-                      String(digit.charCodeAt(0) - '۰'.charCodeAt(0)),
+                    {restrictionCooldownFa(seconds).replace(/[\u06f0-\u06f9]/gu, (digit) =>
+                      String(digit.charCodeAt(0) - 0x06f0),
                     )}
                   </li>
                 ))}

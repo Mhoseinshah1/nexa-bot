@@ -25,7 +25,7 @@ export function NotificationBell() {
   if (me.notifications === null) return null;
   const unread = me.notifications.unreadCount;
   return (
-    <header className="topbar">
+    <div className="topbar">
       <button
         type="button"
         className="bell"
@@ -52,7 +52,7 @@ export function NotificationBell() {
           </span>
         )}
       </button>
-    </header>
+    </div>
   );
 }
 

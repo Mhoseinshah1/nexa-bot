@@ -124,6 +124,7 @@ function ServicePages({ query }: { query: string }) {
               key={service.id}
               service={service}
               now={now}
+              tank
               onOpen={() => navigate({ name: 'service', serviceId: service.id })}
             />
           ))}
