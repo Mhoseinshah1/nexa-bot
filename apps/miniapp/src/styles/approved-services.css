@@ -1,0 +1,91 @@
+/* Service screens: the approved mobile card and compact control treatment. */
+.approved-services,
+.approved-service-detail {
+  gap: 12px;
+}
+
+.approved-services .title {
+  margin-block: 4px 2px;
+  font-size: 22px;
+}
+
+.approved-services .service-search {
+  padding: 12px;
+  border-radius: 18px;
+  box-shadow: inset 0 1px 0 var(--spec);
+}
+
+.approved-services .service-search .field {
+  gap: 6px;
+  color: var(--fg-2);
+  font-size: var(--fs-sm);
+}
+
+.approved-services .service-search input {
+  min-block-size: var(--ctl-h);
+  border-radius: 12px;
+}
+
+.approved-services .service,
+.approved-service-detail .service {
+  position: relative;
+  overflow: hidden;
+  gap: 12px;
+  padding: 18px;
+  border-radius: 22px;
+  background: linear-gradient(135deg, var(--info-soft), transparent 70%), var(--glass);
+}
+
+.approved-services .service-button:focus-visible {
+  outline: 2px solid var(--usage);
+  outline-offset: 3px;
+}
+
+.approved-services .service-title,
+.approved-service-detail .service-title {
+  font-size: 16px;
+  font-weight: 800;
+}
+
+.approved-services .service-figures,
+.approved-service-detail .service-figures {
+  color: var(--fg);
+  font-weight: 700;
+}
+
+.approved-services .service .usage,
+.approved-service-detail .service .usage {
+  block-size: 9px;
+}
+
+.approved-services .card-meta,
+.approved-service-detail .card-meta {
+  padding-block-start: 10px;
+  border-block-start: 1px solid var(--edge);
+}
+
+.approved-service-content {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.approved-service-content > .glass:not(.service) {
+  border-radius: 18px;
+  box-shadow: inset 0 1px 0 var(--spec);
+}
+
+.approved-service-content .actions {
+  gap: 8px;
+}
+
+.approved-service-content .actions > .btn {
+  flex: 1 1 auto;
+}
+
+.approved-service-content .secret {
+  padding: 12px;
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  background: var(--glass-2);
+}
