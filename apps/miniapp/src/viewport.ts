@@ -9,7 +9,12 @@ const layoutEvents: readonly TelegramLayoutEvent[] = [
 ];
 
 /** Publishes measurements for the shared shell and fixed overlays. CSS owns their composition. */
-export function bindMiniAppViewport(app: TelegramWebApp | null): () => void {
+export function bindMiniAppViewport(
+  app: Pick<
+    TelegramWebApp,
+    'safeAreaInset' | 'contentSafeAreaInset' | 'onEvent' | 'offEvent'
+  > | null,
+): () => void {
   const root = document.documentElement;
   const viewport = window.visualViewport;
   let keyboardInset = 0;

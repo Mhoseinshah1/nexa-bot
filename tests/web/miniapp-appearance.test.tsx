@@ -178,7 +178,7 @@ describe('Mini App appearance', () => {
 
   it('keeps the typed draft on a version conflict until the operator explicitly reloads', async () => {
     stubApi([
-      ...routes().filter((route) => route.method !== 'POST'),
+      ...routes().filter((route) => !('method' in route) || route.method !== 'POST'),
       {
         url: `/miniapp-appearance/${BOT}`,
         method: 'POST',

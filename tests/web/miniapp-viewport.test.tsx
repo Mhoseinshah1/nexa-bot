@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { TelegramInsets, TelegramWebApp } from '../../apps/miniapp/src/telegram.js';
+import type { TelegramInsets } from '../../apps/miniapp/src/telegram.js';
 import { bindMiniAppViewport } from '../../apps/miniapp/src/viewport.js';
 
 const zero = { top: 0, right: 0, bottom: 0, left: 0 };
@@ -24,7 +24,7 @@ describe('shared Mini App viewport', () => {
       },
       onEvent: (event: string, callback: () => void) => listeners.set(event, callback),
       offEvent: (event: string) => listeners.delete(event),
-    } as TelegramWebApp;
+    };
     const stop = bindMiniAppViewport(app);
     expect(property('--mini-tg-safe-top')).toBe('44px');
     expect(property('--mini-tg-content-top')).toBe('29px');
