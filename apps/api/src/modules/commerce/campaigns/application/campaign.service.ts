@@ -442,7 +442,12 @@ export class CampaignService {
       entityId: null,
       relatedPermissions: AUDIENCE_PURCHASE_FILTER_PERMISSIONS,
     };
-    await this.authorize(scope, actor, denial, freezeAudience(input.draft.audience).definition);
+    await this.authorize(
+      scope,
+      actor,
+      denial,
+      () => freezeAudience(input.draft.audience).definition,
+    );
 
     const replay = await this.deps.idempotency.find<{ campaignId: string }>(
       scope,
@@ -529,7 +534,12 @@ export class CampaignService {
       entityId: campaignId,
       relatedPermissions: AUDIENCE_PURCHASE_FILTER_PERMISSIONS,
     };
-    await this.authorize(scope, actor, denial, freezeAudience(input.draft.audience).definition);
+    await this.authorize(
+      scope,
+      actor,
+      denial,
+      () => freezeAudience(input.draft.audience).definition,
+    );
 
     const replay = await this.deps.idempotency.find<{ campaignId: string }>(
       scope,
@@ -1811,7 +1821,7 @@ export class CampaignService {
     scope: TenantContext,
     actor: ActorContext,
     denial: MutationDenial,
-    proposedAudience?: AudienceDefinition,
+    proposedAudience?: () => AudienceDefinition,
   ): Promise<void> {
     try {
       await this.deps.guard.check(scope, actor, CAMPAIGN_MANAGE_PERMISSION);
@@ -1825,7 +1835,7 @@ export class CampaignService {
         }
       }
       if (proposedAudience !== undefined) {
-        await assertAudiencePurchaseAccess(this.deps.guard, scope, actor, proposedAudience);
+        await assertAudiencePurchaseAccess(this.deps.guard, scope, actor, proposedAudience());
       }
     } catch (error) {
       await recordMutationDenial(

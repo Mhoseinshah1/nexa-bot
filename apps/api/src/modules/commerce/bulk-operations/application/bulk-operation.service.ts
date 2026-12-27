@@ -10,7 +10,6 @@ import {
   isValidLedgerAmount,
   parseTrafficGb,
   type ActorContext,
-  type AudienceDefinition,
   type AuditWriter,
   type BulkCounts,
   type BulkGrant,
@@ -293,8 +292,7 @@ export class BulkOperationService {
       entityId: null,
       relatedPermissions: AUDIENCE_PURCHASE_FILTER_PERMISSIONS,
     };
-    const audience = freezeAudience(input.definition);
-    await this.authorize(scope, actor, permission, denial, audience.definition);
+    await this.authorize(scope, actor, permission, denial);
     const companion = companionPermissionFor(input.grant.kind);
     if (companion !== null) await this.authorize(scope, actor, companion, denial);
     if (
@@ -314,6 +312,13 @@ export class BulkOperationService {
       );
     }
     const grant = await this.checkedGrant(scope, input.grant);
+    const audience = freezeAudience(input.definition);
+    try {
+      await assertAudiencePurchaseAccess(this.deps.guard, scope, actor, audience.definition);
+    } catch (error) {
+      await recordMutationDenial(this.mutationDeps(), scope, actor, permission, denial, error);
+      throw error;
+    }
     const note = input.note.trim();
     if (note.length === 0) {
       throw errors.validation(COMMERCE_ERROR_CODES.COMMERCE_REQUEST_INVALID, 'Give a reason.');
@@ -1088,7 +1093,6 @@ export class BulkOperationService {
     actor: ActorContext,
     permission: PermissionKey,
     denial: MutationDenial,
-    proposedAudience?: AudienceDefinition,
   ): Promise<void> {
     try {
       await this.deps.guard.check(scope, actor, permission);
@@ -1102,9 +1106,6 @@ export class BulkOperationService {
             record.audienceDefinition,
           );
         }
-      }
-      if (proposedAudience !== undefined) {
-        await assertAudiencePurchaseAccess(this.deps.guard, scope, actor, proposedAudience);
       }
     } catch (error) {
       await recordMutationDenial(
