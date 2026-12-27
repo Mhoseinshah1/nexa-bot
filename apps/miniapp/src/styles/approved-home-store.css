@@ -140,6 +140,8 @@
   margin: 0;
   font-size: 17px;
   font-weight: 750;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
 }
 
 .home-store-art,
@@ -165,14 +167,19 @@
   block-size: auto;
 }
 
-.home-digital,
+.home-shop-actions,
 .home-quick {
   display: grid;
   gap: 8px;
 }
 
-.home-digital {
+.home-shop-actions {
   grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.home-store-art img[data-custom-art='true'] {
+  block-size: 100%;
+  object-fit: cover;
 }
 
 .home-quick {

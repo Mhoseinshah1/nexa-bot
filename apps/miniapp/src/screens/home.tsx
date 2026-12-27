@@ -12,6 +12,7 @@ import { t, type MiniAppKey } from '../i18n/t.js';
 import { money, usedShare } from '../format.js';
 import { Button, Card, Loading, useLoad, useReloadWhenVisible } from '../ui.js';
 import globe from '../assets/vpn-globe.webp';
+import digitalBox from '../assets/digital-box.webp';
 import { ServiceCard } from './service-card.js';
 import { useTrialOffers } from './entry-points.js';
 import { NotificationBell } from './notifications.js';
@@ -147,14 +148,25 @@ export function Home() {
       </section>
     ),
     digital: me.digitalShop && (
-      <div className="home-digital">
-        <Button onClick={() => navigate({ name: 'digital' })}>
-          {design.digital.title || t('miniapp.digital_title')}
-        </Button>
-        <Button onClick={() => navigate({ name: 'digital-orders' })}>
-          {t('miniapp.digital_orders')}
-        </Button>
-      </div>
+      <section className="section home-digital">
+        <h2>{t('miniapp.home_digital_products')}</h2>
+        <Card className="home-store-feature">
+          <div className="home-store-preview">
+            <div className="home-store-art">
+              <DesignImage slot="digital" fallback={digitalBox} width={140} height={140} />
+            </div>
+            {design.digital.text && <p>{design.digital.text}</p>}
+          </div>
+          <div className="home-shop-actions">
+            <Button primary onClick={() => navigate({ name: 'digital' })}>
+              {design.digital.title || t('miniapp.digital_title')}
+            </Button>
+            <Button onClick={() => navigate({ name: 'digital-orders' })}>
+              {t('miniapp.digital_orders')}
+            </Button>
+          </div>
+        </Card>
+      </section>
     ),
     shortcuts: (
       <section className="section">

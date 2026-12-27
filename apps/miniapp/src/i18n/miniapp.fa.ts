@@ -560,6 +560,7 @@ export const MINIAPP_FA = {
     'سرویس تست شما در حال ساخته شدن است. لینک اتصال به‌محض آماده شدن در ربات برایتان ارسال می‌شود.',
   'miniapp.trial_to_services': 'سرویس‌های من',
   'miniapp.trial_to_store': 'مستقیم برو سراغ پلن‌ها',
+  'miniapp.home_digital_products': 'محصولات دیجیتال',
   'miniapp.digital_title': 'فروشگاه دیجیتال',
   'miniapp.digital_orders': 'سفارش‌های من',
   'miniapp.digital_search': 'جست‌وجوی محصول',
