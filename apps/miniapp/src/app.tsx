@@ -6,7 +6,7 @@ import {
   type MiniAppMeResponse,
 } from '@nexa/contracts';
 import { ApiError, MiniAppApi, botIdFromLocation, isWebShop, loginFromHash } from './api.js';
-import { applyTheme, webApp } from './telegram.js';
+import { applyTheme, initializeAppearance, webApp } from './telegram.js';
 import { t } from './i18n/t.js';
 import { Gate } from './screens/gate.js';
 import { Home } from './screens/home.js';
@@ -33,12 +33,7 @@ import {
 import { WebLogin } from './screens/web-login.js';
 import { Button, Message, TabBar } from './ui.js';
 
-/**
- * The shell: the Telegram handshake, the session, the gate, and a screen stack driven by
- * Telegram's own back button. Screens are this PR's five (home, store, checkout with card
- * to card, payment status, service) and the services list behind the tab; the rest of the
- * design arrives with the screens that use the remaining endpoints.
- */
+/** Session, feature gates and navigation shared by the Mini App and the browser shop. */
 export type Route =
   | { readonly name: 'home' }
   | { readonly name: 'store' }
@@ -175,6 +170,7 @@ export function App() {
 
   useEffect(() => {
     const app = webApp();
+    initializeAppearance();
     applyTheme(app);
     const botId = botIdFromLocation(window.location.pathname);
     if (OUTSIDE && botId !== null) {
@@ -257,14 +253,16 @@ export function App() {
     route.name === 'wallet' ||
     route.name === 'profile'
       ? route.name
-      : null;
+      : route.name === 'digital' && !OUTSIDE
+        ? 'store'
+        : null;
 
   return (
     <AppContext.Provider value={context}>
       {context.me.gate !== null ? (
         <Gate gate={context.me.gate} />
       ) : (
-        <div className="screen">
+        <div className="screen" data-route={route.name} data-dock={tab !== null}>
           {OUTSIDE && stack.length > 1 && (
             <div className="web-back">
               <Button small onClick={back}>
