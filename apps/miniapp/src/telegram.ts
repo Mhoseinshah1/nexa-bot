@@ -3,6 +3,7 @@ import {
   MINIAPP_APPEARANCE_ACCENTS as APPEARANCE_ACCENTS,
   MINIAPP_APPEARANCE_MODES as APPEARANCE_MODES,
 } from '@nexa/contracts';
+import { botIdFromLocation } from './api.js';
 
 export { APPEARANCE_ACCENTS, APPEARANCE_MODES };
 
@@ -63,6 +64,11 @@ export interface Appearance {
 }
 
 const appearanceKey = 'nexa.miniapp.appearance';
+function preferenceKey(): string {
+  const bot = botIdFromLocation(window.location.pathname);
+  return bot === null ? appearanceKey : `${appearanceKey}.${bot}`;
+}
+
 let storeDefault: Appearance = DEFAULT_MINIAPP_DESIGN;
 let personal: Appearance | null = null;
 
@@ -72,8 +78,10 @@ export function readAppearance(): Appearance {
 
 export function initializeAppearance(): void {
   try {
-    const saved = window.localStorage.getItem(appearanceKey);
-    if (saved !== null) {
+    const saved =
+      window.localStorage.getItem(preferenceKey()) ?? window.localStorage.getItem(appearanceKey);
+    personal = null;
+    if (saved !== null && saved !== 'default') {
       const [savedMode, savedAccent] = saved.split(':');
       personal = {
         mode: APPEARANCE_MODES.find((mode) => mode === savedMode) ?? 'telegram',
@@ -89,7 +97,17 @@ export function setAppearance(next: Appearance): void {
   personal = next;
   applyTheme(webApp());
   try {
-    window.localStorage.setItem(appearanceKey, `${next.mode}:${next.accent}`);
+    window.localStorage.setItem(preferenceKey(), `${next.mode}:${next.accent}`);
+  } catch {
+    // The local appearance setting is optional.
+  }
+}
+
+export function resetAppearance(): void {
+  personal = null;
+  applyTheme(webApp());
+  try {
+    window.localStorage.setItem(preferenceKey(), 'default');
   } catch {
     // The local appearance setting is optional.
   }

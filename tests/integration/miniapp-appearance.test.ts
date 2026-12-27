@@ -229,6 +229,11 @@ describe('Mini App appearance over HTTP', () => {
     expect(
       (await save(draft({ images: { banner: image(Buffer.from('<svg></svg>')) } }))).statusCode,
     ).toBe(400);
+    const invalidDimensions = png(15);
+    invalidDimensions.writeUInt32BE(5000, 16);
+    expect((await save(draft({ images: { banner: image(invalidDimensions) } }))).statusCode).toBe(
+      400,
+    );
     const large = Buffer.alloc(MINIAPP_APPEARANCE_IMAGE_MAX_BYTES + 1);
     png(20).copy(large);
     expect((await save(draft({ images: { banner: image(large) } }))).statusCode).toBe(400);

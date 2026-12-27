@@ -4,10 +4,11 @@ import {
   APPEARANCE_ACCENTS,
   APPEARANCE_MODES,
   readAppearance,
+  resetAppearance,
   setAppearance,
   type Appearance,
 } from '../telegram.js';
-import { Card } from '../ui.js';
+import { Button, Card } from '../ui.js';
 
 export function AppearanceSettings() {
   const [selected, setSelected] = useState(readAppearance);
@@ -48,6 +49,14 @@ export function AppearanceSettings() {
           </label>
         ))}
       </fieldset>
+      <Button
+        onClick={() => {
+          resetAppearance();
+          setSelected(readAppearance());
+        }}
+      >
+        {t('miniapp.appearance_reset')}
+      </Button>
     </Card>
   );
 }

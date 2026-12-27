@@ -29,6 +29,7 @@ export const MINIAPP_FA = {
   'miniapp.tab_store': 'فروشگاه',
   'miniapp.tab_services': 'سرویس‌ها',
 
+  'miniapp.appearance_reset': 'بازگشت به ظاهر پیش‌فرض فروشگاه',
   'miniapp.appearance_title': 'ظاهر برنامه',
   'miniapp.appearance_mode': 'حالت نمایش',
   'miniapp.appearance_telegram': 'هماهنگ با تلگرام',
