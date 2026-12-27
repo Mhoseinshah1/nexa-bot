@@ -303,6 +303,7 @@ export const INLINE_BUTTON_NAME: Readonly<Record<InlineButtonKey, WebKey>> = {
   'shop.cancel': 'web.ib_button_shop_cancel',
   'shop.cancel_confirm': 'web.ib_button_shop_cancel_confirm',
   'shop.refund': 'web.ib_button_shop_refund',
+  'shop.stars_wallet_consent': 'web.ib_button_shop_stars_wallet_consent',
   'shop.refund_broken': 'web.ib_button_shop_refund_broken',
   'shop.refund_late': 'web.ib_button_shop_refund_late',
   'shop.refund_mistake': 'web.ib_button_shop_refund_mistake',
