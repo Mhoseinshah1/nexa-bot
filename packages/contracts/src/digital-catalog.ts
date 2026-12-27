@@ -133,6 +133,18 @@ const positiveInt = z.number().int().min(1).max(100_000);
 const minor = z.string().regex(/^(0|[1-9][0-9]{0,14})$/u);
 const positiveMinor = z.string().regex(/^[1-9][0-9]{0,14}$/u);
 const money = z.object({ amountMinor: minor, currency: z.enum(CURRENCY_CODES) }).strict();
+const digitalTierOffer = z.strictObject({
+  tierId: id,
+  amountMinor: positiveMinor,
+  fixedStars: positiveMinor.nullable(),
+});
+export type DigitalTierOffer = z.infer<typeof digitalTierOffer>;
+const resellerOffers = z
+  .array(digitalTierOffer)
+  .max(50)
+  .refine((offers) => new Set(offers.map(({ tierId }) => tierId)).size === offers.length, {
+    message: 'A reseller tier can have only one offer for a variant',
+  });
 const formRef = z.object({ id, version }).strict();
 const window = z.object({ startsAt: createdAt.nullable(), endsAt: createdAt.nullable() }).strict();
 const allocationStep = z.object({ kind: z.literal('ALLOCATE_INVENTORY') }).strict();
@@ -186,7 +198,12 @@ const variantShape = z
     availability: window,
     purchaseLimits: z.object({ perCustomer: positiveInt.nullable() }).strict(),
     policy: z
-      .object({ termsFa: z.string().trim().min(1).max(3000), warrantyDays: positiveInt.nullable() })
+      .object({
+        termsFa: z.string().trim().min(1).max(3000),
+        warrantyDays: positiveInt.nullable(),
+        /** Omission reads old variants; null keeps the ordinary sale terms. */
+        resellerOffers: resellerOffers.nullable().optional(),
+      })
       .strict(),
     fulfillmentPlan: fulfillment,
   })

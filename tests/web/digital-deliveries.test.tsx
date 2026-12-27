@@ -6,6 +6,7 @@ import {
   type DigitalManualDetail,
   type DigitalOrderRefund,
 } from '@nexa/contracts';
+import type { fetchDeliverySupplierOptions } from '../../apps/web/src/api/client';
 import { t } from '../../apps/web/src/i18n/web.fa';
 import { DigitalAdminOrderDetailPage } from '../../apps/web/src/pages/digital-admin-orders';
 import {
@@ -60,15 +61,24 @@ const list = {
   },
 };
 const url = `${DIGITAL_MANUAL_FULFILLMENT_ROUTES.list}/${id}`;
-const open = async (one: DigitalManualDetail, mayReconcile = true) => {
+const open = async (
+  one: DigitalManualDetail,
+  mayReconcile = true,
+  suppliers: Awaited<ReturnType<typeof fetchDeliverySupplierOptions>>['items'] = [],
+) => {
   const api = stubApi([
     { url: DIGITAL_MANUAL_FULFILLMENT_ROUTES.list, body: list },
     { url, method: 'GET', body: one },
+    { url: `${url}/suppliers`, method: 'GET', body: { items: suppliers } },
     { url, method: 'POST', body: one },
   ]);
-  renderPage(<DigitalDeliveriesPage denied={false} mayReconcile={mayReconcile} />);
+  renderPage(<DigitalDeliveriesPage denied={false} mayReconcile={mayReconcile} mayManage />);
   fireEvent.click(
-    await screen.findByRole('button', { name: `${t('web.digital_delivery_work')} ORD-12` }),
+    await screen.findByRole(
+      'button',
+      { name: `${t('web.digital_delivery_work')} ORD-12` },
+      { timeout: 5000 },
+    ),
   );
   await screen.findByText(one.instructionsFa);
   return api;
@@ -112,6 +122,26 @@ describe('manual deliveries', () => {
     type('web.digital_delivery_text', 'CODE-1');
     fireEvent.click(complete);
     await posted(api, { action: 'COMPLETE', leaseVersion: 3, intentId, delivery: 'CODE-1' });
+  });
+
+  it('starts a selected supplier purchase using Latin digits in the request', async () => {
+    const mappingId = 'c952d624-f107-4888-beab-4259c86808ce';
+    const api = await open(
+      detail({ state: 'CLAIMED', mine: true, leaseExpiresAt: row.deadline }),
+      true,
+      [{ id: mappingId, supplierName: 'تأمین‌کننده', sku: 'FIXTURE', currency: 'IRT' }],
+    );
+    fireEvent.change(await screen.findByLabelText(t('web.supplier_choose_optional')), {
+      target: { value: mappingId },
+    });
+    expect(screen.getByRole('button', { name: t('web.digital_delivery_start') })).toBeDisabled();
+    type('web.supplier_estimated_minor', '۹۰۰۰');
+    press('web.digital_delivery_start');
+    await posted(api, {
+      action: 'START',
+      leaseVersion: 1,
+      supplier: { mappingId, estimatedTotalMinor: '9000' },
+    });
   });
 
   it('shows another operator’s work without a way into it', async () => {

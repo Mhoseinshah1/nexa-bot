@@ -15,6 +15,7 @@ export type ShopAction =
       readonly quantity: number;
       readonly revision: number;
       readonly drawn: number;
+      readonly offer?: string;
     }
   | { readonly action: 'ORDERS'; readonly after: string | null }
   | {
@@ -83,6 +84,7 @@ export function shopCallbackData(input: ShopAction): string {
         num(input.quantity),
         num(input.revision),
         num(input.drawn),
+        ...(input.offer === undefined ? [] : [input.offer]),
       ].join(':');
     case 'ORDERS':
       return input.after === null ? 'ds:o' : `ds:o:${packInstant(input.after)}`;
@@ -102,7 +104,7 @@ export function parseShopCallback(data: string): ShopAction | null {
 }
 
 function parse(data: string): ShopAction | null {
-  const [prefix, code, first, second, third, fourth] = data.split(':');
+  const [prefix, code, first, second, third, fourth, offer] = data.split(':');
   if (prefix !== 'ds') return null;
   if (code === 'h') return { action: 'HOME' };
   if (code === 'l') {
@@ -129,9 +131,18 @@ function parse(data: string): ShopAction | null {
     if (quantity === null) return null;
     if (code === 'v') return { action: 'VARIANT', variantId: id, quantity };
     const [revision, drawn] = [numberOf(third), numberOf(fourth, Number.MAX_SAFE_INTEGER)];
-    return revision === null || drawn === null
+    return revision === null ||
+      drawn === null ||
+      (offer !== undefined && !/^[a-f0-9]{12}$/u.test(offer))
       ? null
-      : { action: 'BUY', variantId: id, quantity, revision, drawn };
+      : {
+          action: 'BUY',
+          variantId: id,
+          quantity,
+          revision,
+          drawn,
+          ...(offer === undefined ? {} : { offer }),
+        };
   }
   if (code === 'q') {
     const reason = REFUND_REASONS[numberOf(second) ?? REFUND_REASONS.length];

@@ -1,10 +1,12 @@
 import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import {
   CURRENCY_CODES,
   DIGITAL_PERIOD_STARTS,
   type CurrencyCode,
   type DigitalPeriodStart,
 } from '@nexa/contracts';
+import { fetchResellerTiers } from '../../api/client';
 import { t, type WebKey } from '../../i18n/web.fa';
 import { latinDigits } from '../../ui/jalali';
 import { Banner, Badge, Button, ConfirmDialog } from '../../ui/kit';
@@ -81,6 +83,11 @@ function variantInput(row: VariantRow | null) {
     limit: String(row?.purchaseLimits.perCustomer ?? ''),
     terms: row?.policy.termsFa ?? '',
     warranty: String(row?.policy.warrantyDays ?? ''),
+    resellerOffers:
+      row?.policy.resellerOffers?.map((offer) => ({
+        ...offer,
+        fixedStars: offer.fixedStars ?? '',
+      })) ?? null,
     strategy: plan?.strategy ?? ('INVENTORY' as Plan['strategy']),
     reveal: plan?.revealAfter ?? ('COMPLETION' as Plan['revealAfter']),
     instructions: manual?.kind === 'MANUAL_ACTION' ? manual.instructionsFa : '',
@@ -89,6 +96,70 @@ function variantInput(row: VariantRow | null) {
 
 function formKey(ref: { id: string; version: number }): string {
   return `${ref.id}/${ref.version}`;
+}
+
+type OfferInput = NonNullable<ReturnType<typeof variantInput>['resellerOffers']>[number];
+
+function TierOffers({
+  offers,
+  tiers,
+  currency,
+  cost,
+  onChange,
+}: {
+  offers: OfferInput[];
+  tiers: readonly { readonly id: string; readonly name: string }[];
+  currency: CurrencyCode;
+  cost: string;
+  onChange: (offers: OfferInput[]) => void;
+}) {
+  const choices = tiers
+    .filter((tier) => !offers.some(({ tierId }) => tierId === tier.id))
+    .map(({ id, name }) => ({ value: id, label: name }));
+  const change = (tierId: string, patch: Partial<OfferInput>) =>
+    onChange(offers.map((offer) => (offer.tierId === tierId ? { ...offer, ...patch } : offer)));
+  return (
+    <>
+      {offers.map((offer) => (
+        <fieldset className="digital-editor-fields" key={offer.tierId}>
+          <legend>{tiers.find(({ id }) => id === offer.tierId)?.name ?? offer.tierId}</legend>
+          <div className="grid c2">
+            <Text
+              label={`${t('web.digital_price')} (${currency})`}
+              value={offer.amountMinor}
+              required
+              change={(amountMinor) =>
+                change(offer.tierId, { amountMinor: latinDigits(amountMinor) })
+              }
+            />
+            <Text
+              label={t('web.digital_stars')}
+              value={offer.fixedStars}
+              change={(fixedStars) => change(offer.tierId, { fixedStars: latinDigits(fixedStars) })}
+            />
+          </div>
+          {/^[0-9]+$/u.test(cost) &&
+            /^[0-9]+$/u.test(offer.amountMinor) &&
+            BigInt(offer.amountMinor) < BigInt(cost) && (
+              <Banner slim>{t('web.digital_reseller_below_cost')}</Banner>
+            )}
+          <Button type="button" onClick={() => onChange(offers.filter((item) => item !== offer))}>
+            {t('web.digital_reseller_remove_tier')}
+          </Button>
+        </fieldset>
+      ))}
+      {offers.length < 50 && choices.length > 0 && (
+        <ChoiceInput
+          label={t('web.digital_reseller_add_tier')}
+          value=""
+          choices={[optionalChoice, ...choices]}
+          change={(tierId) => {
+            if (tierId !== '') onChange([...offers, { tierId, amountMinor: '', fixedStars: '' }]);
+          }}
+        />
+      )}
+    </>
+  );
 }
 
 export function formTitle(form: FormRow): string {
@@ -179,16 +250,24 @@ export function VariantEditor({
   row,
   products,
   forms,
+  mayEditResellerOffers = false,
   ...editor
 }: EditorBase & {
   defaultProduct?: string;
   row: VariantRow | null;
   products: ProductRow[];
   forms: FormRow[];
+  mayEditResellerOffers?: boolean;
 }) {
   const initial = { ...variantInput(row), productId: row?.productId || defaultProduct };
   const [input, setInput] = useState(initial);
   const editable = row?.status !== 'PUBLISHED' && row?.status !== 'ARCHIVED';
+  const mayManageOffers = editor.mayEdit && mayEditResellerOffers;
+  const tiers = useQuery({
+    queryKey: ['reseller-tiers'],
+    queryFn: fetchResellerTiers,
+    enabled: mayManageOffers,
+  });
   const dirty = JSON.stringify(initial) !== JSON.stringify(input);
   const availableForms = forms.map((form) => ({ value: formKey(form), label: formTitle(form) }));
   const assignedForm = row?.form;
@@ -286,7 +365,21 @@ export function VariantEditor({
                   : timeOrNull(input.ends),
             },
             purchaseLimits: { perCustomer: numberOrNull(input.limit) },
-            policy: { termsFa: input.terms, warrantyDays: numberOrNull(input.warranty) },
+            policy: {
+              termsFa: input.terms,
+              warrantyDays: numberOrNull(input.warranty),
+              ...(mayManageOffers &&
+              (JSON.stringify(initial.resellerOffers) !== JSON.stringify(input.resellerOffers) ||
+                (input.currency !== initial.currency && (input.resellerOffers?.length ?? 0) > 0))
+                ? {
+                    resellerOffers:
+                      input.resellerOffers?.map((offer) => ({
+                        ...offer,
+                        fixedStars: optional(offer.fixedStars),
+                      })) ?? null,
+                  }
+                : {}),
+            },
             fulfillmentPlan: fulfillment(input),
           };
           return row === null
@@ -376,6 +469,30 @@ export function VariantEditor({
               />
             )}
           </div>
+          {mayManageOffers && (
+            <fieldset className="digital-editor-fields">
+              <legend>{t('web.digital_reseller_offers')}</legend>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={input.resellerOffers !== null}
+                  onChange={(event) =>
+                    setInput({ ...input, resellerOffers: event.target.checked ? [] : null })
+                  }
+                />
+                {t('web.digital_reseller_restrict')}
+              </label>
+              {input.resellerOffers !== null && (
+                <TierOffers
+                  offers={input.resellerOffers}
+                  tiers={tiers.data?.tiers ?? []}
+                  currency={input.currency}
+                  cost={input.currency === input.costCurrency ? input.cost : ''}
+                  onChange={(resellerOffers) => setInput({ ...input, resellerOffers })}
+                />
+              )}
+            </fieldset>
+          )}
           <fieldset className="digital-editor-fields">
             <b>{t('web.dsub_editor_title')}</b>
             {input.duration === '' ? (

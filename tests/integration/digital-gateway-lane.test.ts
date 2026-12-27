@@ -815,6 +815,116 @@ describe('the digital shop’s own payment accounts', () => {
     });
   });
 
+  it('quotes explicit reseller offers per channel, protects stale quotes and freezes the settled tier', async () => {
+    await configure('WALLET');
+    const variantId = await product('INVENTORY');
+    const tierId = randomUUID();
+    const resellerId = randomUUID();
+    const offeredMinor = (BigInt(PRICE) - 100n).toString();
+    await rows(sql`INSERT INTO reseller_tiers (id, tenant_id, name, pricing_mode, credit_limit_currency)
+      VALUES (${tierId}, ${tenantA.tenantId}, 'Digital fixture tier', 'LIST_PRICE', 'IRT')`);
+    await rows(sql`INSERT INTO resellers (id, tenant_id, customer_id, tier_id, status, credit_limit_amount)
+      VALUES (${resellerId}, ${tenantA.tenantId}, ${buyer}, ${tierId}, 'ACTIVE', NULL)`);
+    await rows(
+      sql`UPDATE dp_variants SET policy = ${JSON.stringify({
+        termsFa: TERMS,
+        warrantyDays: null,
+        resellerOffers: [{ tierId, amountMinor: offeredMinor, fixedStars: '42' }],
+      })}::jsonb WHERE id = ${variantId}`,
+    );
+
+    const { digitalOrderConfirm, digitalShop, wallet, digitalAdminOrders } = ctx.container;
+    const web = await digitalShop.variant(SCOPE, 'EXTERNAL_WEB', variantId, buyer);
+    const telegram = await digitalShop.variant(SCOPE, 'TELEGRAM_BOT', variantId, buyer);
+    expect(web.variant.price).toEqual({
+      kind: 'MONEY',
+      money: { amountMinor: offeredMinor, currency: 'IRT' },
+    });
+    expect(telegram.variant.price).toEqual({ kind: 'STARS', stars: '42' });
+    expect((await digitalShop.catalog(SCOPE, 'TELEGRAM_BOT', {}, buyer)).products).toMatchObject([
+      { fromPrice: { kind: 'STARS', stars: '42' } },
+    ]);
+    await expect(order(variantId)).rejects.toMatchObject({ kind: 'CONFLICT' });
+
+    await wallet.adjust(tenantA, owner, buyer, {
+      direction: 'CREDIT',
+      amountMinor: BigInt(offeredMinor),
+      currency: 'IRT',
+      note: 'آزمایش',
+      idempotencyKey: randomUUID(),
+    });
+    const { orderId } = await digitalOrderConfirm.confirm(
+      SCOPE,
+      actor,
+      buyer,
+      {
+        variantId,
+        expectedRevision: 1,
+        quantity: 1,
+        expectedForm: null,
+        inputs: {},
+        termsTextHash: web.variant.termsTextHash,
+        idempotencyKey: randomUUID(),
+      },
+      true,
+    );
+    await pay(orderId, 'WALLET');
+    expect(await stateOf(orderId)).toMatchObject({ state: 'PAID', fulfillment: 'DELIVERED' });
+    expect(
+      await rows(sql`SELECT reseller_tier_id, unit_price_amount::text AS amount
+      FROM dp_order_lines WHERE order_id = ${orderId}`),
+    ).toEqual([{ reseller_tier_id: tierId, amount: offeredMinor }]);
+    expect(
+      await digitalAdminOrders.list(tenantA, owner, 20, null, { pricing: 'RESELLER_TIER' }),
+    ).toMatchObject({
+      items: [{ id: orderId }],
+    });
+    expect(
+      await rows(
+        sql`SELECT count(*)::int AS n FROM order_reseller_terms WHERE order_id = ${orderId}`,
+      ),
+    ).toEqual([{ n: 0 }]);
+
+    await rows(sql`UPDATE resellers SET status = 'SUSPENDED' WHERE id = ${resellerId}`);
+    const suspended = await digitalShop.variant(SCOPE, 'EXTERNAL_WEB', variantId, buyer);
+    expect(suspended.variant.price).toEqual({
+      kind: 'MONEY',
+      money: { amountMinor: PRICE.toString(), currency: 'IRT' },
+    });
+    expect(suspended.variant.termsTextHash).not.toBe(web.variant.termsTextHash);
+
+    const editable = await ctx.container.digitalCatalog.mutate(tenantA, owner, {
+      action: 'SET_VARIANT_STATUS',
+      id: variantId,
+      expectedRevision: 1,
+      expectedStatus: 'PUBLISHED',
+      status: 'UNPUBLISHED',
+      idempotencyKey: randomUUID(),
+    });
+    if (!('revision' in editable)) throw new Error('Expected the edited digital variant.');
+    const {
+      id: _id,
+      createdAt: _createdAt,
+      status: _status,
+      publishable: _publishable,
+      revision,
+      ...draft
+    } = editable;
+    await expect(
+      ctx.container.digitalCatalog.mutate(tenantA, owner, {
+        action: 'UPDATE_VARIANT',
+        id: variantId,
+        expectedRevision: revision,
+        idempotencyKey: randomUUID(),
+        draft: {
+          ...draft,
+          price: { ...draft.price, currency: 'USD' },
+          policy: { termsFa: TERMS, warrantyDays: null },
+        },
+      }),
+    ).rejects.toMatchObject({ kind: 'CONFLICT' });
+  });
+
   it('keeps the two accounts of one provider apart, in configuration, credentials and state', async () => {
     const ordinary = () =>
       rows(sql`SELECT g.provider, g.status, g.updated_at, c.api_key_ciphertext
@@ -959,6 +1069,151 @@ describe('the digital shop’s own payment accounts', () => {
     expect(await rows(sql`SELECT state FROM payments WHERE id = ${paymentId}`)).toEqual([
       { state: 'PENDING' },
     ]);
+  });
+
+  it('records a capped supplier purchase only through a paid execution intent and reconciles it once', async () => {
+    await configure('WALLET');
+    const variantId = await product('MANUAL', 0);
+    const { supplierPurchases, manualFulfillment, wallet } = ctx.container;
+    const { id: supplierId } = await supplierPurchases.configure(tenantA, owner, {
+      action: 'CREATE_SUPPLIER',
+      name: 'تأمین‌کنندهٔ آزمایشی',
+      enabled: true,
+      idempotencyKey: randomUUID(),
+    });
+    const { id: mappingId } = await supplierPurchases.configure(tenantA, owner, {
+      action: 'CREATE_MAPPING',
+      supplierId,
+      variantId,
+      sku: 'FIXTURE-1',
+      currency: 'IRT',
+      maxQuantity: 1,
+      maxTotalMinor: '99000',
+      enabled: true,
+      idempotencyKey: randomUUID(),
+    });
+    await expect(
+      supplierPurchases.configure(tenantA, owner, {
+        action: 'UPDATE_SUPPLIER',
+        id: supplierId,
+        name: 'تأمین‌کنندهٔ آزمایشی',
+        enabled: true,
+        idempotencyKey: randomUUID(),
+      }),
+    ).rejects.toThrow('The supplier configuration is unchanged.');
+    await expect(
+      supplierPurchases.configure(tenantA, owner, {
+        action: 'UPDATE_MAPPING',
+        id: mappingId,
+        supplierId,
+        variantId,
+        sku: 'FIXTURE-1',
+        currency: 'IRT',
+        maxQuantity: 1,
+        maxTotalMinor: '99000',
+        enabled: true,
+        idempotencyKey: randomUUID(),
+      }),
+    ).rejects.toThrow('The supplier configuration is unchanged.');
+    await supplierPurchases.configure(tenantA, owner, {
+      action: 'UPDATE_MAPPING',
+      id: mappingId,
+      supplierId,
+      variantId,
+      sku: 'FIXTURE-1',
+      currency: 'IRT',
+      maxQuantity: 1,
+      maxTotalMinor: '100000',
+      enabled: true,
+      idempotencyKey: randomUUID(),
+    });
+    expect(
+      await rows(sql`SELECT before, after FROM audit_logs
+      WHERE tenant_id = ${tenantA.tenantId} AND entity_id IN (${supplierId}, ${mappingId})
+        AND action = 'digital.supplier.configure' AND before IS NOT NULL`),
+    ).toMatchObject([
+      {
+        before: { maxTotalMinor: '99000', sku: 'FIXTURE-1' },
+        after: { maxTotalMinor: '100000', sku: 'FIXTURE-1' },
+      },
+    ]);
+    const { orderId } = await order(variantId);
+    expect(await manualFulfillment.list(tenantA, owner, {})).toMatchObject({ items: [] });
+    await wallet.adjust(tenantA, owner, buyer, {
+      direction: 'CREDIT',
+      amountMinor: PRICE,
+      currency: 'IRT',
+      note: 'آزمایش',
+      idempotencyKey: randomUUID(),
+    });
+    await pay(orderId, 'WALLET');
+    const [step] = (await manualFulfillment.list(tenantA, owner, {})).items;
+    const stepId = step?.id ?? '';
+    const run = (command: object) => manualFulfillment.command(tenantA, owner, stepId, command);
+    expect(await supplierPurchases.options(tenantA, owner, stepId)).toMatchObject({ items: [] });
+    await run({ action: 'CLAIM', idempotencyKey: randomUUID() });
+    expect(await supplierPurchases.options(tenantA, owner, stepId)).toEqual({
+      items: [
+        { id: mappingId, supplierName: 'تأمین‌کنندهٔ آزمایشی', sku: 'FIXTURE-1', currency: 'IRT' },
+      ],
+    });
+    const start = {
+      action: 'START',
+      leaseVersion: 1,
+      idempotencyKey: randomUUID(),
+      supplier: { mappingId, estimatedTotalMinor: '90000' },
+    };
+    await expect(
+      run({ ...start, supplier: { mappingId, estimatedTotalMinor: '100001' } }),
+    ).rejects.toMatchObject({ kind: 'CONFLICT' });
+    expect(await supplierPurchases.purchases(tenantA, owner, {})).toMatchObject({ items: [] });
+    const started = await run(start);
+    const intentId = started.intent?.id ?? '';
+    expect(await run(start)).toEqual(started);
+    await expect(run({ ...start, idempotencyKey: randomUUID() })).rejects.toMatchObject({
+      kind: 'CONFLICT',
+    });
+
+    const evidence = {
+      actualTotalMinor: '91000',
+      reference: 'SYNTHETIC-REF',
+      idempotencyKey: randomUUID(),
+    };
+    await expect(
+      supplierPurchases.reconcile(tenantA, owner, intentId, evidence),
+    ).rejects.toMatchObject({ kind: 'CONFLICT' });
+    await run({
+      action: 'COMPLETE',
+      leaseVersion: 1,
+      intentId,
+      delivery: 'تحویل آزمایشی',
+      idempotencyKey: randomUUID(),
+    });
+    expect(await supplierPurchases.reconcile(tenantA, owner, intentId, evidence)).toEqual({
+      id: intentId,
+    });
+    expect(await supplierPurchases.reconcile(tenantA, owner, intentId, evidence)).toEqual({
+      id: intentId,
+    });
+    await expect(
+      supplierPurchases.reconcile(tenantA, owner, intentId, {
+        ...evidence,
+        idempotencyKey: randomUUID(),
+      }),
+    ).rejects.toMatchObject({ kind: 'CONFLICT' });
+    expect(await supplierPurchases.purchases(tenantA, owner, { status: 'EXECUTED' })).toMatchObject(
+      {
+        items: [
+          {
+            intentId,
+            orderId,
+            currency: 'IRT',
+            estimatedTotalMinor: '90000',
+            reconciliation: { actualTotalMinor: '91000', reference: 'SYNTHETIC-REF' },
+          },
+        ],
+      },
+    );
   });
 
   it.each(['MANUAL', 'INVENTORY_THEN_MANUAL'] as const)(

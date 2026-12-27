@@ -242,6 +242,13 @@ function OrderFilters({
               ))}
             </Select>
           </Field>
+          <Field label={t('web.digital_order_pricing')} htmlFor="digital-orders-pricing">
+            <Select id="digital-orders-pricing" name="pricing">
+              <option value="">{t('web.all')}</option>
+              <option value="RESELLER_TIER">{t('web.digital_order_pricing_reseller')}</option>
+              <option value="RETAIL">{t('web.digital_order_pricing_retail')}</option>
+            </Select>
+          </Field>
           {mayFilterCustomer ? (
             <Field label={t('web.digital_order_customer_filter')} htmlFor="digital-orders-customer">
               <Input

@@ -16,8 +16,10 @@ import {
   fetchDigitalRefundRequests,
   fetchManualDeliveries,
   fetchManualDelivery,
+  fetchDeliverySupplierOptions,
 } from '../api/client';
 import { formatNumber, formatTimestamp } from '../format';
+import { latinDigits } from '../ui/jalali';
 import { t, type WebKey } from '../i18n/web.fa';
 import { useLinkHandler } from '../router';
 import { useSubmissionKey } from '../submission-key';
@@ -34,6 +36,7 @@ import {
   Input,
   KV,
   PageHead,
+  Select,
   StateSwitch,
   Textarea,
 } from '../ui/kit';
@@ -103,7 +106,9 @@ function Pager({
 export function DigitalDeliveriesPage({
   denied,
   mayReconcile,
+  mayManage,
 }: {
+  readonly mayManage: boolean;
   readonly denied: boolean;
   /** `digital.reconcile`: settles work whose outcome is not known. */
   readonly mayReconcile: boolean;
@@ -213,6 +218,7 @@ export function DigitalDeliveriesPage({
           key={chosen}
           id={chosen}
           mayReconcile={mayReconcile}
+          mayManage={mayManage}
           onClose={() => setChosen(null)}
         />
       )}
@@ -229,8 +235,10 @@ type Command = DigitalManualCommand extends infer One
 function DeliveryDrawer({
   id,
   mayReconcile,
+  mayManage,
   onClose,
 }: {
+  readonly mayManage: boolean;
   readonly id: string;
   readonly mayReconcile: boolean;
   readonly onClose: () => void;
@@ -275,6 +283,7 @@ function DeliveryDrawer({
                 detail={detail.data}
                 busy={run.isPending}
                 mayReconcile={mayReconcile}
+                mayManage={mayManage}
                 run={(command) => run.mutate(command)}
                 onTyping={() => setDirty(true)}
               />
@@ -341,9 +350,11 @@ function DeliveryActions({
   detail,
   busy,
   mayReconcile,
+  mayManage,
   run,
   onTyping,
 }: {
+  readonly mayManage: boolean;
   readonly detail: DigitalManualDetail;
   readonly busy: boolean;
   readonly mayReconcile: boolean;
@@ -365,15 +376,15 @@ function DeliveryActions({
           {t('web.digital_delivery_claim')}
         </Button>
       )}
-      {state === 'CLAIMED' && mine && (
+      {state === 'CLAIMED' && mine && mayManage && (
         <Card title={t('web.digital_delivery_yours')}>
-          <Button
-            variant="primary"
-            disabled={busy}
-            onClick={() => run({ action: 'START', leaseVersion })}
-          >
-            {t('web.digital_delivery_start')}
-          </Button>
+          <SupplierStart
+            stepId={detail.id}
+            leaseVersion={leaseVersion}
+            busy={busy}
+            run={run}
+            onTyping={onTyping}
+          />
           <NoteForm
             id="release"
             label={'web.digital_delivery_release_reason'}
@@ -454,6 +465,94 @@ function DeliveryActions({
         </Card>
       )}
     </>
+  );
+}
+
+function SupplierStart({
+  stepId,
+  leaseVersion,
+  busy,
+  run,
+  onTyping,
+}: {
+  readonly stepId: string;
+  readonly leaseVersion: number;
+  readonly busy: boolean;
+  readonly run: (command: Command) => void;
+  readonly onTyping: () => void;
+}) {
+  const [mappingId, setMappingId] = useState('');
+  const [amount, setAmount] = useState('');
+  const options = useQuery({
+    queryKey: ['delivery-suppliers', stepId],
+    queryFn: () => fetchDeliverySupplierOptions(stepId),
+  });
+  const selected = options.data?.items.find((item) => item.id === mappingId);
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (mappingId === '') run({ action: 'START', leaseVersion });
+        else if (selected !== undefined && /^(0|[1-9][0-9]{0,17})$/u.test(amount))
+          run({
+            action: 'START',
+            leaseVersion,
+            supplier: { mappingId, estimatedTotalMinor: amount },
+          });
+      }}
+    >
+      <StateSwitch query={options}>
+        {options.data !== undefined && options.data.items.length > 0 && (
+          <>
+            <Field label={t('web.supplier_choose_optional')} htmlFor="supplier-start-mapping">
+              <Select
+                id="supplier-start-mapping"
+                value={mappingId}
+                onChange={(event) => {
+                  setMappingId(event.target.value);
+                  setAmount('');
+                  onTyping();
+                }}
+              >
+                <option value="">{t('web.supplier_none')}</option>
+                {options.data.items.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.supplierName} · {item.sku} · {item.currency}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            {selected !== undefined && (
+              <Field
+                label={`${t('web.supplier_estimated_minor')} (${selected.currency})`}
+                htmlFor="supplier-start-amount"
+              >
+                <Input
+                  id="supplier-start-amount"
+                  dir="ltr"
+                  inputMode="numeric"
+                  value={amount}
+                  onChange={(event) => {
+                    setAmount(latinDigits(event.target.value));
+                    onTyping();
+                  }}
+                />
+              </Field>
+            )}
+          </>
+        )}
+      </StateSwitch>
+      <Button
+        type="submit"
+        variant="primary"
+        disabled={
+          busy ||
+          (mappingId !== '' && (selected === undefined || !/^(0|[1-9][0-9]{0,17})$/u.test(amount)))
+        }
+      >
+        {t('web.digital_delivery_start')}
+      </Button>
+    </form>
   );
 }
 

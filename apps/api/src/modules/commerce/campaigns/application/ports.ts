@@ -214,7 +214,7 @@ export interface CampaignRepository {
 
   list(
     scope: TenantContext,
-    search: { readonly state?: CampaignState },
+    search: { readonly state?: CampaignState; readonly hidePurchaseAudiences?: boolean },
     limit: number,
     cursor: CampaignCursor | null,
   ): Promise<CampaignPage>;

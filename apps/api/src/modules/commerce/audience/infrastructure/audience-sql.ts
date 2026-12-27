@@ -1,5 +1,6 @@
 import { sql, type SQL } from 'drizzle-orm';
 import { SALE_ORDER_PURPOSES, type AudienceDefinition } from '@nexa/contracts';
+import { purchaseFilterPredicate } from '../../reporting/infrastructure/purchase-filter.js';
 
 /**
  * THE audience query (round N, `docs/round-n-broadcast-audit.md` §3) — one SQL builder that
@@ -137,6 +138,8 @@ export function audienceCustomerPredicate(
     }
     parts.push(sql`(${sql.join(branches, sql` OR `)})`);
   }
+
+  if (d.purchaseFilter != null) parts.push(purchaseFilterPredicate(c, d.purchaseFilter));
 
   if (d.purchase !== 'ANY') {
     const exists = sql`EXISTS (SELECT 1 FROM orders o WHERE ${saleOrderOf(c, sql`o`)})`;

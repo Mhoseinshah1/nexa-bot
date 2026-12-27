@@ -135,6 +135,14 @@ const BEFORE: readonly [
     'digital.orders.view',
     false,
   ],
+  [
+    'digital-suppliers',
+    '/virtual-services/suppliers',
+    'web.supplier_title',
+    'orders',
+    'reports.view',
+    true,
+  ],
   ['discounts', '/discounts', 'web.nav_discounts', 'discounts', 'catalog.view', false],
   [
     'extra-devices',
@@ -360,6 +368,7 @@ const GROUPS: readonly [string, readonly string[]][] = [
       'digital-inventory',
       'digital-orders',
       'digital-subscriptions',
+      'digital-suppliers',
       'digital-deliveries',
       'digital-refund-requests',
       'digital-payment-settings',

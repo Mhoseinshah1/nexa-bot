@@ -1690,6 +1690,7 @@ export function fetchProviders(): Promise<ProviderListResponse> {
  */
 export function fetchCustomers(
   query: {
+    purchaseFilter?: CustomerPurchaseFilter;
     limit?: number;
     sort?: CustomerSort;
     cursor?: string;
@@ -1704,6 +1705,8 @@ export function fetchCustomers(
   } = {},
 ): Promise<CustomerListResponse> {
   const params = new URLSearchParams();
+  if (query.purchaseFilter !== undefined)
+    params.set('purchaseFilter', JSON.stringify(query.purchaseFilter));
   if (query.sort !== undefined) params.set('sort', query.sort);
   if (query.limit !== undefined) params.set('limit', String(query.limit));
   if (query.cursor !== undefined && query.cursor !== '') params.set('cursor', query.cursor);
@@ -7499,6 +7502,7 @@ import {
   CUSTOMER_PURCHASE_ROUTES,
   customerPurchasesPageSchema,
   customerPurchasesReportSchema,
+  type CustomerPurchaseFilter,
   type CustomerPurchasesQuery,
 } from '@nexa/contracts';
 
@@ -7522,5 +7526,43 @@ export function fetchCustomerPurchasesReport(
     CUSTOMER_PURCHASE_ROUTES.report,
     customerPurchasesReportSchema,
     reportParams(selection, query),
+  );
+}
+
+import {
+  DIGITAL_SUPPLIER_ROUTES,
+  digitalSupplierCatalogSchema,
+  digitalSupplierOptionsSchema,
+  digitalSupplierPurchasePageSchema,
+  type DigitalSupplierCommand,
+} from '@nexa/contracts';
+
+export const fetchDigitalSuppliers = () =>
+  authedGet(DIGITAL_SUPPLIER_ROUTES.catalog, digitalSupplierCatalogSchema);
+export const saveDigitalSupplier = (command: DigitalSupplierCommand) =>
+  post(DIGITAL_SUPPLIER_ROUTES.catalog, command, expenseRecordedSchema);
+export const fetchDeliverySupplierOptions = (stepId: string) =>
+  authedGet(
+    DIGITAL_SUPPLIER_ROUTES.options.replace(':stepId', encodeURIComponent(stepId)),
+    digitalSupplierOptionsSchema,
+  );
+export function fetchSupplierPurchases(status: string | null, cursor: string | null) {
+  const query = new URLSearchParams({
+    ...(status === null ? {} : { status }),
+    ...(cursor === null ? {} : { cursor }),
+  });
+  return authedGet(
+    `${DIGITAL_SUPPLIER_ROUTES.purchases}?${query.toString()}`,
+    digitalSupplierPurchasePageSchema,
+  );
+}
+export function reconcileSupplierPurchase(
+  intentId: string,
+  input: { actualTotalMinor: string; reference: string; idempotencyKey: string },
+) {
+  return post(
+    DIGITAL_SUPPLIER_ROUTES.reconcile.replace(':intentId', encodeURIComponent(intentId)),
+    input,
+    expenseRecordedSchema,
   );
 }

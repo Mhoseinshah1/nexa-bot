@@ -54,6 +54,9 @@ function auditView(row: DigitalCatalogEntity | null): Record<string, unknown> | 
       policy: {
         warrantyDays: row.policy.warrantyDays,
         termsFingerprint: hashRequest(row.policy.termsFa),
+        ...(row.policy.resellerOffers === undefined
+          ? {}
+          : { resellerOffers: row.policy.resellerOffers }),
       },
       fulfillmentPlan: {
         strategy: row.fulfillmentPlan.strategy,
@@ -90,7 +93,15 @@ function operatorId(actor: ActorContext): string {
 
 const VIEW = 'digital.catalog.view';
 const EDIT = 'digital.catalog.edit';
+const VIEW_RESELLERS = 'resellers.view';
+const EDIT_RESELLERS = 'resellers.edit';
 const ENTITY = 'DigitalCatalog';
+
+function visibleVariant(row: DigitalCatalogEntity, cost: boolean, offers: boolean) {
+  if (!('cost' in row)) return row;
+  const { resellerOffers: _offers, ...retailTerms } = row.policy;
+  return { ...row, cost: cost ? row.cost : null, policy: offers ? row.policy : retailTerms };
+}
 
 export class DigitalCatalogService {
   constructor(private readonly deps: DigitalCatalogDeps) {}
@@ -102,12 +113,14 @@ export class DigitalCatalogService {
       digitalCatalogResourceSchema.parse(resource),
       digitalCatalogQuerySchema.parse(query).after,
     );
-    if (resource !== 'variants' || (await this.deps.guard.has(scope, actor, EDIT))) {
-      return page;
-    }
+    if (resource !== 'variants') return page;
+    const [cost, offers] = await Promise.all([
+      this.deps.guard.has(scope, actor, EDIT),
+      this.deps.guard.has(scope, actor, VIEW_RESELLERS),
+    ]);
     return {
       ...page,
-      items: page.items.map((row) => ('cost' in row ? { ...row, cost: null } : row)),
+      items: page.items.map((row) => visibleVariant(row, cost, offers)),
     };
   }
 
@@ -129,8 +142,21 @@ export class DigitalCatalogService {
     const entityId = 'id' in command ? command.id : null;
     const requestHash = hashRequest({ entityType: ENTITY, actor: actor.id, payload });
 
-    const denial = { action, entityType: ENTITY, entityId };
+    const denial = {
+      action,
+      entityType: ENTITY,
+      entityId,
+      relatedPermissions: [EDIT_RESELLERS] as const,
+    };
     return runAuthorizedMutation(this.deps, scope, actor, EDIT, denial, async (tx) => {
+      if (
+        'draft' in command &&
+        'policy' in command.draft &&
+        command.draft.policy.resellerOffers !== undefined
+      ) {
+        await this.deps.guard.check(scope, actor, EDIT_RESELLERS, tx);
+      }
+      const offers = await this.deps.guard.has(scope, actor, VIEW_RESELLERS, tx);
       const replay = await this.deps.idempotency.find<DigitalCatalogEntity>(
         scope,
         'WEB',
@@ -138,7 +164,7 @@ export class DigitalCatalogService {
         requestHash,
         tx,
       );
-      if (replay !== null) return replay.result;
+      if (replay !== null) return visibleVariant(replay.result, true, offers);
       if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) {
         throw errors.conflict(
           COMMERCE_ERROR_CODES.COMMERCE_REQUEST_INVALID,
@@ -182,7 +208,7 @@ export class DigitalCatalogService {
         result.after,
         tx,
       );
-      return result.after;
+      return visibleVariant(result.after, true, offers);
     });
   }
 }

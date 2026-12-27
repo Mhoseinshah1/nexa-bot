@@ -508,6 +508,10 @@ export class CustomerService {
   ): Promise<CustomerListing> {
     await this.deps.guard.check(scope, actor, CUSTOMER_VIEW_PERMISSION);
     const search = query.search ?? {};
+    if (search.purchaseFilter !== undefined) {
+      await this.deps.guard.check(scope, actor, 'orders.view');
+      await this.deps.guard.check(scope, actor, 'digital.orders.view');
+    }
     const searching =
       search.telegramUserId !== undefined ||
       search.username !== undefined ||

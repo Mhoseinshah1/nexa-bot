@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { BUSINESS_DOMAINS } from './business-domain.js';
 import type { BusinessDomain } from './business-domain.js';
-import { currencyCodeSchema } from './money.js';
+import { currencyCodeSchema, MAX_MONEY_AMOUNT_MINOR } from './money.js';
 import type { PermissionKey } from './permissions.js';
 import { FINANCIAL_GRANULARITIES, reportPeriodSchema } from './reporting.js';
 
@@ -14,6 +14,59 @@ import { FINANCIAL_GRANULARITIES, reportPeriodSchema } from './reporting.js';
  */
 export const CUSTOMER_PURCHASES_PAGE = 20;
 export const CUSTOMER_PURCHASES_TOP = 10;
+
+/** Explicit purchase aggregate over settled sales in a half-open interval. Amounts are gross,
+ * in the one named currency; count covers both sections and all currencies. */
+export const customerPurchaseFilterSchema = z
+  .strictObject({
+    from: z.iso.datetime().nullable(),
+    before: z.iso.datetime().nullable(),
+    minCount: z.number().int().min(0).max(2147483647).nullable(),
+    maxCount: z.number().int().min(0).max(2147483647).nullable(),
+    currency: currencyCodeSchema.nullable(),
+    minMinor: z
+      .string()
+      .regex(/^(0|[1-9][0-9]*)$/u)
+      .max(19)
+      .nullable(),
+    maxMinor: z
+      .string()
+      .regex(/^(0|[1-9][0-9]*)$/u)
+      .max(19)
+      .nullable(),
+  })
+  .refine((f) => f.from === null || f.before === null || Date.parse(f.from) < Date.parse(f.before))
+  .refine((f) => f.minCount === null || f.maxCount === null || f.minCount <= f.maxCount)
+  .refine((f) => (f.minMinor === null && f.maxMinor === null) === (f.currency === null))
+  .refine(
+    (f) =>
+      f.minMinor === null ||
+      !/^(0|[1-9][0-9]*)$/u.test(f.minMinor) ||
+      BigInt(f.minMinor) <= MAX_MONEY_AMOUNT_MINOR,
+  )
+  .refine(
+    (f) =>
+      f.maxMinor === null ||
+      !/^(0|[1-9][0-9]*)$/u.test(f.maxMinor) ||
+      BigInt(f.maxMinor) <= MAX_MONEY_AMOUNT_MINOR,
+  )
+  .refine(
+    (f) =>
+      f.minMinor === null ||
+      f.maxMinor === null ||
+      !/^(0|[1-9][0-9]*)$/u.test(f.minMinor) ||
+      !/^(0|[1-9][0-9]*)$/u.test(f.maxMinor) ||
+      BigInt(f.minMinor) <= BigInt(f.maxMinor),
+  )
+  .refine(
+    (f) =>
+      f.from !== null ||
+      f.before !== null ||
+      f.minCount !== null ||
+      f.maxCount !== null ||
+      f.currency !== null,
+  );
+export type CustomerPurchaseFilter = z.infer<typeof customerPurchaseFilterSchema>;
 
 /** The permission each section's purchases are read under: the page its rows link to. */
 export const CUSTOMER_PURCHASE_PERMISSIONS: Readonly<Record<BusinessDomain, PermissionKey>> = {

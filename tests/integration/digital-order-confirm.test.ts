@@ -183,6 +183,7 @@ describe('digital order confirmation on isolated RLS-bound PostgreSQL', () => {
     const service = new DigitalOrderConfirmService({
       repository: new DrizzleDigitalOrderConfirmRepository(),
       wallet: new DrizzleWalletRepository(db),
+      resellerTier: async () => null,
       uow: container.uow,
       clock: container.clock,
       ids: container.ids,

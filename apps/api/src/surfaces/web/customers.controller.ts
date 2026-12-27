@@ -68,6 +68,7 @@ export class CustomersController {
     const page = customerListQuerySchema.parse({
       ...(query.limit === undefined ? {} : { limit: query.limit }),
       sort: query.sort,
+      ...(query.purchaseFilter === undefined ? {} : { purchaseFilter: query.purchaseFilter }),
       ...(query.cursor === undefined ? {} : { cursor: query.cursor }),
       ...(query.telegramUserId === undefined ? {} : { telegramUserId: query.telegramUserId }),
       ...(query.username === undefined ? {} : { username: query.username }),
@@ -85,6 +86,7 @@ export class CustomersController {
       // is a 400 and never a silent restart of the traversal.
       ...(page.cursor === undefined ? {} : { cursor: customerCursorFrom(page.cursor, order) }),
       search: {
+        ...(page.purchaseFilter === undefined ? {} : { purchaseFilter: page.purchaseFilter }),
         ...(page.sort === undefined ? {} : { sort: page.sort }),
         ...(page.telegramUserId === undefined ? {} : { telegramUserId: page.telegramUserId }),
         ...(page.username === undefined ? {} : { usernamePrefix: page.username }),

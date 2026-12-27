@@ -272,6 +272,36 @@ describe('digital catalogue HTTP on the isolated tenant database', () => {
       }),
     ).rejects.toMatchObject({ code: 'platform.permission_denied' });
 
+    await container.adminManagement.createRole(owner.scope, owner.ownerActor, {
+      key: 'digital_editor',
+      name: 'Digital editor',
+      permissions: ['digital.catalog.view', 'digital.catalog.edit'],
+      reason: 'Synthetic catalog editor without reseller permission',
+    });
+    const editor = adminActorFor(
+      await createAdmin(container, owner.scope, {
+        username: 'digital-editor',
+        roleKeys: ['digital_editor'],
+      }),
+    );
+    await expect(
+      container.digitalCatalog.mutate(owner.scope, editor, {
+        ...candidate,
+        idempotencyKey: world.key(),
+        draft: { ...candidate.draft, policy: { ...candidate.draft.policy, resellerOffers: [] } },
+      }),
+    ).rejects.toMatchObject({
+      code: 'platform.permission_denied',
+      details: { permission: 'resellers.edit' },
+    });
+    const deniedOffers = await container.database.db.execute(sql`
+      select after from audit_logs where tenant_id = ${owner.tenantId}
+        and action = 'digital.catalog.create_variant' and result = 'DENIED'
+    `);
+    expect(deniedOffers.rows).toContainEqual({
+      after: { deniedPermission: 'resellers.edit', reason: 'platform.permission_denied' },
+    });
+
     const persisted = await container.database.db.execute(sql`
       select version, fields from dp_input_schemas
       where tenant_id = ${owner.tenantId} and id = ${form.id} order by version

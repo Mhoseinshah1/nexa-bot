@@ -42,6 +42,7 @@ import {
   invalidOrder,
   type CheckoutInput,
 } from '../domain/digital-checkout-input.js';
+import { digitalSaleTerms, type DigitalSaleTerms } from '../domain/digital-sale-terms.js';
 
 const integer = z.number().int().min(1).max(2147483647);
 export const digitalOrderConfirmSchema = z.strictObject({
@@ -78,6 +79,7 @@ export interface DigitalCheckoutOrder {
   readonly customerId: string;
   readonly channel: DigitalCheckoutChannel;
   readonly variant: CheckoutVariant;
+  readonly resellerTierId: string | null;
   readonly productTitle: string;
   readonly quantity: number;
   readonly unitPrice: Money;
@@ -127,6 +129,11 @@ export interface DigitalOrderConfirmDeps extends AuthorizedMutationDeps {
   readonly idempotency: IdempotencyStore;
   readonly scopeActivity: ScopeActivityReader;
   readonly wallet: WalletBalanceReader;
+  readonly resellerTier: (
+    scope: TenantContext,
+    customerId: string,
+    tx: TransactionScope,
+  ) => Promise<string | null>;
   readonly enabled: (scope: TenantContext, tx: TransactionScope) => Promise<boolean>;
   readonly reservationPolicy: (
     scope: TenantContext,
@@ -187,8 +194,8 @@ const denial = { action, entityType: 'Order', entityId: null };
 const dayMs = 86_400_000;
 const maxStars = BigInt(Number.MAX_SAFE_INTEGER); // Telegram's JSON invoice amount must be an exact integer.
 
-export function digitalTermsTextHash(terms: string): string {
-  return hashRequest(terms);
+export function digitalTermsTextHash(terms: string, sale?: DigitalSaleTerms): string {
+  return sale?.tierId == null ? hashRequest(terms) : hashRequest({ terms, sale });
 }
 
 function conflict() {
@@ -278,7 +285,18 @@ export class DigitalOrderConfirmService {
           const { variant, productTitle } = selection;
           const { quantity } = command;
           const plan = digitalCheckoutPlan(variant.fulfillmentPlan);
-          const termsTextHash = digitalTermsTextHash(variant.policy.termsFa);
+          const tierId =
+            variant.policy.resellerOffers == null
+              ? null
+              : await this.deps.resellerTier(scope, customerId, tx);
+          const sale = digitalSaleTerms(variant, tierId);
+          if (
+            sale === null ||
+            (!outsideTelegram && sale.tierId !== null && sale.fixedStars === null)
+          ) {
+            throw conflict();
+          }
+          const termsTextHash = digitalTermsTextHash(variant.policy.termsFa, sale);
           if (
             variant.status !== 'PUBLISHED' ||
             !variant.publishable ||
@@ -316,7 +334,7 @@ export class DigitalOrderConfirmService {
             (endsAt !== null && now.getTime() >= Date.parse(endsAt))
           )
             throw conflict();
-          const unitPrice = money(BigInt(variant.price.amountMinor), variant.price.currency);
+          const unitPrice = money(BigInt(sale.price.amountMinor), sale.price.currency);
           const totalMinor = unitPrice.amountMinor * BigInt(quantity);
           if (totalMinor <= 0n || totalMinor > MAX_MONEY_AMOUNT_MINOR) throw conflict();
           const total = money(totalMinor, unitPrice.currency);
@@ -351,9 +369,9 @@ export class DigitalOrderConfirmService {
             throw conflict();
           const quote = outsideTelegram
             ? { starsAmount: null, fxSnapshot: null }
-            : variant.fixedStars === null
+            : sale.fixedStars === null
               ? await this.deps.quoteStars?.(scope, total, now, tx)
-              : { starsAmount: BigInt(variant.fixedStars) * BigInt(quantity), fxSnapshot: null };
+              : { starsAmount: BigInt(sale.fixedStars) * BigInt(quantity), fxSnapshot: null };
           if (
             quote == null ||
             (quote.starsAmount !== null &&
@@ -394,6 +412,7 @@ export class DigitalOrderConfirmService {
             customerId,
             channel,
             variant,
+            resellerTierId: sale.tierId,
             productTitle,
             quantity,
             unitPrice,

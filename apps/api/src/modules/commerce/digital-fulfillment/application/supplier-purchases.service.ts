@@ -1,0 +1,244 @@
+import {
+  COMMERCE_ERROR_CODES,
+  PLATFORM_ERROR_CODES,
+  digitalSupplierCommandSchema,
+  digitalSupplierPurchaseQuerySchema,
+  digitalSupplierReconciliationSchema,
+  errors,
+  type ActorContext,
+  type DigitalSupplierCommand,
+  type DigitalSupplierPurchasePage,
+  type DigitalSupplierStart,
+  type IdGenerator,
+  type IdempotencyStore,
+  type TenantContext,
+} from '@nexa/contracts';
+import { z } from 'zod';
+import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
+import { isUniqueViolation } from '../../../../infrastructure/persistence/sqlstate.js';
+import {
+  runAuthorizedMutation,
+  type AuthorizedMutationDeps,
+} from '../../../platform/access/application/authorized-mutation.js';
+import { rememberOnce } from '../../../platform/idempotency/application/remember-once.js';
+import { hashRequest } from '../../../platform/idempotency/infrastructure/drizzle-idempotency-store.js';
+import type { ScopeActivityReader } from '../../../platform/system/application/record-ping.service.js';
+import type { ReportAccess } from '../../reporting/application/report-access.js';
+import type { SupplierRepository } from './supplier-purchases.ports.js';
+
+const CONFIGURE = 'digital.catalog.edit';
+const MANAGE = 'digital.fulfillment.manage';
+const RECONCILE = 'digital.reconcile';
+type Recorded = { readonly id: string };
+type AuditedWrite = Recorded & {
+  readonly before: Record<string, unknown> | null;
+  readonly after: Record<string, unknown>;
+};
+
+interface Deps extends AuthorizedMutationDeps {
+  readonly repository: SupplierRepository;
+  readonly access: Pick<ReportAccess, 'authorize' | 'requireOwner'>;
+  readonly idempotency: IdempotencyStore;
+  readonly ids: IdGenerator;
+  readonly scopeActivity: ScopeActivityReader;
+}
+
+function conflict(message: string) {
+  return errors.conflict(COMMERCE_ERROR_CODES.COMMERCE_REQUEST_INVALID, message);
+}
+
+export class SupplierPurchasesService {
+  constructor(private readonly deps: Deps) {}
+
+  async catalog(scope: TenantContext, actor: ActorContext) {
+    await this.deps.access.authorize(scope, actor, 'reports.view');
+    return this.deps.uow.run(scope, (tx) => this.deps.repository.catalog(scope, tx));
+  }
+
+  async configure(scope: TenantContext, actor: ActorContext, input: unknown): Promise<Recorded> {
+    const command = digitalSupplierCommandSchema.parse(input);
+    const id = 'id' in command ? command.id : this.deps.ids.uuid();
+    try {
+      return await this.write(
+        scope,
+        actor,
+        CONFIGURE,
+        'digital.supplier.configure',
+        id,
+        command,
+        async (tx) => {
+          const change = await this.deps.repository.configure(
+            scope,
+            command,
+            id,
+            this.deps.clock.now(),
+            tx,
+          );
+          if (change === null) {
+            throw conflict('The supplier, mapping, or digital variant is unavailable.');
+          }
+          if (change === 'UNCHANGED') {
+            throw conflict('The supplier configuration is unchanged.');
+          }
+          return { id, ...change };
+        },
+      );
+    } catch (error) {
+      if (
+        isUniqueViolation(error, 'dp_suppliers_name_key') ||
+        isUniqueViolation(error, 'dp_supplier_mappings_sku_key')
+      ) {
+        throw conflict('The supplier name or mapping is already in use.');
+      }
+      throw error;
+    }
+  }
+
+  async options(scope: TenantContext, actor: ActorContext, input: unknown) {
+    await this.deps.guard.check(scope, actor, MANAGE);
+    const stepId = z.uuid().parse(input);
+    const operatorId = z.uuid().parse(actor.id);
+    return this.deps.uow.run(scope, async (tx) => ({
+      items: await this.deps.repository.options(
+        scope,
+        stepId,
+        operatorId,
+        this.deps.clock.now(),
+        tx,
+      ),
+    }));
+  }
+
+  async plan(
+    scope: TenantContext,
+    stepId: string,
+    intentId: string,
+    input: DigitalSupplierStart,
+    at: Date,
+    tx: TransactionScope,
+  ): Promise<void> {
+    if (!(await this.deps.repository.plan(scope, stepId, intentId, input, at, tx))) {
+      throw conflict('The supplier mapping is unavailable or the purchase exceeds its limit.');
+    }
+  }
+
+  async purchases(
+    scope: TenantContext,
+    actor: ActorContext,
+    input: unknown,
+  ): Promise<DigitalSupplierPurchasePage> {
+    await this.deps.access.authorize(scope, actor, 'reports.view');
+    const query = digitalSupplierPurchaseQuerySchema.parse(input);
+    const cursor = query.cursor === undefined ? undefined : z.uuid().parse(query.cursor);
+    const rows = await this.deps.uow.run(scope, (tx) =>
+      this.deps.repository.purchases(
+        scope,
+        {
+          status: query.status,
+          cursor,
+          limit: query.limit + 1,
+        },
+        tx,
+      ),
+    );
+    const items = rows.slice(0, query.limit);
+    return {
+      items,
+      nextCursor: rows.length > query.limit ? (items.at(-1)?.intentId ?? null) : null,
+    };
+  }
+
+  async reconcile(
+    scope: TenantContext,
+    actor: ActorContext,
+    input: unknown,
+    body: unknown,
+  ): Promise<Recorded> {
+    const intentId = z.uuid().parse(input);
+    const charge = digitalSupplierReconciliationSchema.parse(body);
+    return this.write(
+      scope,
+      actor,
+      RECONCILE,
+      'digital.supplier.reconcile',
+      intentId,
+      charge,
+      async (tx) => {
+        if (
+          actor.id === null ||
+          !(await this.deps.repository.reconcile(
+            scope,
+            intentId,
+            actor.id,
+            BigInt(charge.actualTotalMinor),
+            charge.reference,
+            this.deps.clock.now(),
+            tx,
+          ))
+        ) {
+          throw conflict('The purchase is unresolved or is already reconciled.');
+        }
+        return {
+          id: intentId,
+          before: null,
+          after: {
+            id: intentId,
+            actualTotalMinor: charge.actualTotalMinor,
+            reference: charge.reference,
+          },
+        };
+      },
+    );
+  }
+
+  private async write(
+    scope: TenantContext,
+    actor: ActorContext,
+    permission: typeof CONFIGURE | typeof RECONCILE,
+    action: string,
+    entityId: string,
+    input: DigitalSupplierCommand | z.infer<typeof digitalSupplierReconciliationSchema>,
+    mutate: (tx: TransactionScope) => Promise<AuditedWrite>,
+  ) {
+    const { idempotencyKey, ...request } = input;
+    const key = `${action}:${actor.id}:${idempotencyKey}`;
+    const requestHash = hashRequest(
+      'id' in request || action === 'digital.supplier.reconcile' ? { request, entityId } : request,
+    );
+    const audit = {
+      action,
+      entityType: 'DigitalSupplier',
+      entityId,
+      relatedPermissions: ['reports.view'] as const,
+    };
+    return runAuthorizedMutation(this.deps, scope, actor, permission, audit, async (tx) => {
+      await this.deps.guard.check(scope, actor, 'reports.view', tx);
+      await this.deps.access.requireOwner(scope, actor, 'reports.view', tx);
+      if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) {
+        throw errors.notFound(
+          PLATFORM_ERROR_CODES.TENANT_NOT_FOUND,
+          'This scope is not accepting work.',
+        );
+      }
+      const replay = await this.deps.idempotency.find<Recorded>(scope, 'WEB', key, requestHash, tx);
+      if (replay !== null) return replay.result;
+      const { id, before, after } = await mutate(tx);
+      await this.deps.audit.record(
+        scope,
+        actor,
+        {
+          action,
+          entityType: audit.entityType,
+          entityId: id,
+          before,
+          after,
+          result: 'SUCCESS',
+        },
+        tx,
+      );
+      const result = { id };
+      await rememberOnce(this.deps.idempotency, scope, 'WEB', key, requestHash, result, tx);
+      return result;
+    });
+  }
+}

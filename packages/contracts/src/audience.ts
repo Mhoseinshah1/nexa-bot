@@ -1,3 +1,4 @@
+import { customerPurchaseFilterSchema, type CustomerPurchaseFilter } from './customer-purchases.js';
 import { z } from 'zod';
 import { uuidV7Schema } from './ids.js';
 import { currencyCodeSchema } from './money.js';
@@ -201,6 +202,8 @@ export const audienceDefinitionSchema = z
     customerStatus: z.enum(AUDIENCE_CUSTOMER_STATUSES).default('ACTIVE'),
     segment: audienceSegmentSchema.nullable().default(null),
     purchase: z.enum(AUDIENCE_PURCHASE_FILTERS).default('ANY'),
+    /** Explicit cross-domain gross sales aggregate; omitted for existing definitions. */
+    purchaseFilter: customerPurchaseFilterSchema.nullable().default(null),
     /** Registration (`customers.first_seen_at`), half-open. */
     registeredFrom: isoInstant.nullable().default(null),
     registeredBefore: isoInstant.nullable().default(null),
@@ -269,8 +272,9 @@ type ParsedAudienceDefinition = z.output<typeof audienceDefinitionSchema>;
  */
 export type AudienceDefinition = Omit<
   ParsedAudienceDefinition,
-  'tags' | 'activeService' | 'botInstanceIds'
+  'tags' | 'activeService' | 'botInstanceIds' | 'purchaseFilter'
 > & {
+  readonly purchaseFilter?: CustomerPurchaseFilter | null;
   readonly tags?: AudienceTags | null;
   readonly activeService?: AudienceActiveServiceFilter;
   /** Roadmap C3: appended like the Broadcast V2 keys, only when it narrows anything. */
@@ -354,6 +358,15 @@ export function canonicalAudienceDefinition(input: unknown): AudienceDefinition 
     ...(d.activeService === 'ANY' ? {} : { activeService: d.activeService }),
     // Roadmap C3, by the same rule: absent unless it narrows, so every older hash holds.
     ...(d.botInstanceIds === null ? {} : { botInstanceIds: sortedUnique(d.botInstanceIds) }),
+    ...(d.purchaseFilter === null
+      ? {}
+      : {
+          purchaseFilter: {
+            ...d.purchaseFilter,
+            from: canonicalInstant(d.purchaseFilter.from),
+            before: canonicalInstant(d.purchaseFilter.before),
+          },
+        }),
   };
 }
 
@@ -422,6 +435,7 @@ export type AudiencePreviewResponse = z.infer<typeof audiencePreviewResponseSche
  */
 export const audienceOptionsResponseSchema = z.object({
   currency: currencyCodeSchema,
+  mayUsePurchaseFilters: z.literal(true).optional(),
   resellerTiers: z.array(z.object({ id: z.string(), name: z.string() })),
   products: z.array(z.object({ id: z.string(), title: z.string() })),
   panels: z.array(z.object({ id: z.string(), name: z.string() })),

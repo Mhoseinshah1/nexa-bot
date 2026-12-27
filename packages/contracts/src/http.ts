@@ -1,3 +1,4 @@
+import { customerPurchaseFilterSchema } from './customer-purchases.js';
 import { resellerKindSchema } from './reporting.js';
 import { TETRAPAY_ENVIRONMENTS } from './tetrapay.js';
 import { z } from 'zod';
@@ -2370,6 +2371,19 @@ export function customerListOrder(
 }
 
 export const customerListQuerySchema = z.object({
+  purchaseFilter: z
+    .string()
+    .max(1000)
+    .transform((value, ctx) => {
+      try {
+        return JSON.parse(value) as unknown;
+      } catch {
+        ctx.addIssue({ code: 'custom', message: 'Invalid purchase filter' });
+        return z.NEVER;
+      }
+    })
+    .pipe(customerPurchaseFilterSchema)
+    .optional(),
   sort: customerSortSchema.optional(),
   limit: z.coerce.number().int().positive().max(CUSTOMER_PAGE_MAX).optional(),
   cursor: z.string().max(512).optional(),

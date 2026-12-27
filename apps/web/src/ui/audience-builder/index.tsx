@@ -36,6 +36,7 @@ import {
   type AudienceDraft,
 } from './model';
 import { ErrorRef } from '../../ui/technical-details';
+import { PurchaseFilterForm } from '../purchase-filter-form';
 
 /**
  * The ONE audience builder (W1.6), shared by bulk operations, broadcasts and campaigns: a live
@@ -56,6 +57,7 @@ export interface AudienceConditionsProps<Draft> {
   value: Draft;
   onChange: (next: Draft) => void;
   disabled?: boolean;
+  mayUsePurchaseFilters?: boolean;
 }
 
 /** How long the draft must be still before it is counted. */
@@ -210,9 +212,11 @@ export function AudienceConditions({
   value,
   onChange,
   disabled = false,
+  mayUsePurchaseFilters = false,
 }: AudienceConditionsProps<AudienceDraft>) {
   const options = useQuery({ queryKey: ['audience-options'], queryFn: fetchAudienceOptions });
   const opts: AudienceOptionsResponse | undefined = options.data;
+  const canEditPurchases = mayUsePurchaseFilters || opts?.mayUsePurchaseFilters === true;
   const [added, setAdded] = useState<readonly string[]>([]);
   const [editing, setEditing] = useState<string | null>(null);
   const [menu, setMenu] = useState(false);
@@ -785,6 +789,25 @@ export function AudienceConditions({
 
   function serviceWithout(patch: Partial<Service>): AudienceDraft {
     return value.service === null ? value : { ...value, service: { ...value.service, ...patch } };
+  }
+
+  if (canEditPurchases || value.purchaseFilter != null) {
+    conditions.push({
+      id: 'purchaseFilter',
+      group: 'money',
+      label: t('web.users_purchase_filter'),
+      on: value.purchaseFilter != null,
+      summary: () => t('web.users_purchase_applied'),
+      reset: () => ({ ...value, purchaseFilter: null }),
+      editor: () => (
+        <PurchaseFilterForm
+          key={JSON.stringify(value.purchaseFilter)}
+          initial={value.purchaseFilter ?? undefined}
+          disabled={disabled || !canEditPurchases}
+          onApply={(purchaseFilter) => set({ purchaseFilter })}
+        />
+      ),
+    });
   }
 
   /*

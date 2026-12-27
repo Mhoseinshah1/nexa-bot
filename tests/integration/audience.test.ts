@@ -71,6 +71,66 @@ describe('the shared audience', () => {
 
   const sorted = (...ids: string[]) => [...ids].sort();
 
+  it('selects customer-list purchase totals over settled sales in a bounded interval', async () => {
+    const panel = await a.panel();
+    const buyer = await a.customer({ telegramUserId: '1901' });
+    const empty = await a.customer({ telegramUserId: '1902' });
+    await a.order({
+      customerId: buyer,
+      panelId: panel,
+      state: 'PAID',
+      settledAt: new Date('2026-01-02T00:00:00.000Z'),
+    });
+    await a.order({
+      customerId: buyer,
+      panelId: panel,
+      state: 'REFUNDED',
+      settledAt: new Date('2026-01-03T00:00:00.000Z'),
+    });
+    const { sql } = await import('drizzle-orm');
+    const id = ctx.container.ids.uuid();
+    await ctx.container.database.db.execute(sql`
+      INSERT INTO orders (id, tenant_id, customer_id, purpose, business_domain,
+        state, confirmed_at, settled_at, line_title, line_unit_price_amount, line_quantity,
+        subtotal_amount, total_amount, currency, quote)
+      VALUES (${id}, ${tenantA.tenantId}, ${buyer}, 'DIGITAL_PRODUCT', 'DIGITAL', 'PAID',
+        '2026-01-02T12:00:00Z', '2026-01-02T12:00:00Z', 'Synthetic', 25000, 1, 25000, 25000, 'IRT', '{}')`);
+    const { DrizzleCustomerRepository } =
+      await import('../../apps/api/src/modules/commerce/customers/infrastructure/drizzle-customer.repository');
+    const repository = new DrizzleCustomerRepository(ctx.container.database.db);
+    const purchaseFilter = {
+      from: '2026-01-02T00:00:00.000Z',
+      before: '2026-01-03T00:00:00.000Z',
+      minCount: 2,
+      maxCount: 2,
+      currency: 'IRT' as const,
+      minMinor: '275000',
+      maxMinor: '275000',
+    };
+    const page = await repository.list(tenantA, { purchaseFilter }, 100, null);
+    expect(page.items.map((row) => row.id)).toEqual([buyer]);
+    expect(await members({ purchaseFilter })).toEqual([buyer]);
+    const zero = await repository.list(
+      tenantA,
+      {
+        purchaseFilter: {
+          ...purchaseFilter,
+          from: null,
+          before: null,
+          minCount: 0,
+          maxCount: 0,
+          currency: null,
+          minMinor: null,
+          maxMinor: null,
+        },
+      },
+      100,
+      null,
+    );
+    expect(zero.items.map((row) => row.id)).toContain(empty);
+    expect(zero.items.map((row) => row.id)).not.toContain(buyer);
+  });
+
   it('keeps Mirza’s two VERIFIED dimensions: tier and purchase history, combinable', async () => {
     const panel = await a.panel();
     const ordinaryBuyer = await a.customer({

@@ -107,6 +107,19 @@ describe('the customer list', () => {
    *
    * `rerender` is exactly that navigation: same component instance, new props.
    */
+  it('offers purchase filtering only when both order sections are readable', async () => {
+    stubApi([...list([customer()]), { url: '/customer-tags', body: { tags: [] } }]);
+    const { rerender } = renderPage(<UsersPage route={LIST_ROUTE} maySearch denied={false} />);
+    await screen.findByText('5551234567');
+    let panel = openFilterPanel();
+    expect(within(panel).queryByText(t('web.users_purchase_filter'))).toBeNull();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    rerender(<UsersPage route={LIST_ROUTE} maySearch mayFilterPurchases denied={false} />);
+    panel = openFilterPanel();
+    expect(within(panel).getByLabelText(t('web.users_purchase_count_min'))).toBeInTheDocument();
+    expect(within(panel).getByLabelText(t('web.users_purchase_currency'))).toBeInTheDocument();
+  });
+
   it('clears the search box when navigation drops the query', async () => {
     stubApi([{ url: '/users', body: { customers: [customer()], nextCursor: null } }]);
     const searched = { path: '/users', query: new URLSearchParams({ q: '5551234567' }) };

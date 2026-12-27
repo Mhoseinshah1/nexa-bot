@@ -28,6 +28,7 @@ import type {
   CustomerSearch,
 } from '../application/ports.js';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
+import { purchaseFilterPredicate } from '../../reporting/infrastructure/purchase-filter.js';
 
 /**
  * Customers, in PostgreSQL.
@@ -317,6 +318,8 @@ export class DrizzleCustomerRepository implements CustomerRepository {
     if (search.source !== undefined) conditions.push(eq(customers.source, search.source));
     if (search.text !== undefined) conditions.push(customerTextCondition(search.text));
     if (search.tagId !== undefined) conditions.push(customerTagCondition(tenantId, search.tagId));
+    if (search.purchaseFilter !== undefined)
+      conditions.push(purchaseFilterPredicate(sql`${customers}`, search.purchaseFilter));
     return conditions;
   }
 

@@ -217,13 +217,16 @@ export class DrizzleCampaignRepository implements CampaignRepository {
 
   async list(
     scope: TenantContext,
-    search: { readonly state?: CampaignState },
+    search: { readonly state?: CampaignState; readonly hidePurchaseAudiences?: boolean },
     limit: number,
     cursor: CampaignCursor | null,
   ): Promise<CampaignPage> {
     const tenantId = requireTenantId(scope);
     const conditions: SQL[] = [eq(campaigns.tenantId, tenantId)];
     if (search.state !== undefined) conditions.push(eq(campaigns.state, search.state));
+    if (search.hidePurchaseAudiences === true) {
+      conditions.push(sql`NOT (${campaigns.audience} ? 'purchaseFilter')`);
+    }
     if (cursor !== null) {
       // Newest first: strictly before the cursor in (created_at, id) descending. The
       // cursor carries PostgreSQL's own microsecond text (`keyset-cursor.ts`).

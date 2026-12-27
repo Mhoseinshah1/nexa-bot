@@ -3,6 +3,8 @@ import { useQuery } from '@tanstack/react-query';
 import { keepPageWhileTurning, useKeptTotal } from '../ui/paging';
 import {
   customerListOrder,
+  customerPurchaseFilterSchema,
+  type CustomerPurchaseFilter,
   customerSortSchema,
   uuidV7Schema,
   type CustomerSort,
@@ -16,6 +18,7 @@ import { t } from '../i18n/web.fa';
 import { setQueries, setQuery, useLinkHandler, type Route } from '../router';
 import { ListFreshness, ListSearchBox, appliedListSearch } from '../ui/list-search';
 import { ListFilterBar, type ListFilter } from '../ui/filter-bar';
+import { PurchaseFilterForm } from '../ui/purchase-filter-form';
 import { ListExportBar, useRowSelection, type ExportColumn } from '../ui/row-export';
 import { SavedViewsMenu } from '../ui/saved-views-menu';
 import { routeViewRegistration, type ViewPreset } from '../ui/saved-views';
@@ -78,11 +81,13 @@ export function customersQuery(input: {
   readonly appliedStatus: CustomerStatus | null;
   readonly sort?: CustomerSort;
   readonly appliedTag: string | null;
+  readonly purchaseFilter?: CustomerPurchaseFilter;
   /** The search is SENT only for an actor holding `users.search`; see the page. */
   readonly searching: boolean;
   readonly cursor: string | undefined;
 }): PageQuery<Awaited<ReturnType<typeof fetchCustomers>>> {
-  const { appliedSearch, appliedStatus, appliedTag, searching, cursor, sort } = input;
+  const { appliedSearch, appliedStatus, appliedTag, searching, cursor, sort, purchaseFilter } =
+    input;
   // Joined on `|`, which a status literal cannot contain; the search text is LAST, so
   // whatever it contains, no two (status, tag, search) triples produce the same signature.
   const order = customerListOrder(appliedStatus, sort);
@@ -91,10 +96,16 @@ export function customersQuery(input: {
     // The search is part of the key. Sharing one key across filters would serve
     // the previous result under the new heading for a frame, which is the sort
     // of thing an operator acts on before it corrects itself.
-    queryKey: ['customers', searchSignature, cursor ?? null],
+    queryKey: [
+      'customers',
+      searchSignature,
+      cursor ?? null,
+      ...(purchaseFilter === undefined ? [] : [purchaseFilter]),
+    ],
     queryFn: () =>
       fetchCustomers({
         limit: LIST_PAGE_SIZE,
+        ...(purchaseFilter === undefined ? {} : { purchaseFilter }),
         ...(sort === undefined ? {} : { sort }),
         ...(cursor === undefined ? {} : { cursor }),
         // Only for an actor holding `users.search`: the server charges it for `q`, and a
@@ -122,7 +133,7 @@ export function customersFirstScreen(): readonly PageQuery[] {
 }
 
 /** Every URL key the customer list filters on, its search included (clear-all, saved views). */
-const USER_FILTER_KEYS = ['q', 'status', 'tag', 'sort'] as const;
+const USER_FILTER_KEYS = ['q', 'status', 'tag', 'sort', 'purchaseFilter'] as const;
 
 /** The saved-filters menu's suggestions (W1.4), exactly the demo's for this list. */
 export const USER_PRESETS: readonly ViewPreset[] = [
@@ -134,6 +145,7 @@ export function UsersPage({
   maySearch,
   mayManageTags = false,
   mayViewPurchases = false,
+  mayFilterPurchases = false,
   denied,
 }: {
   route: Route;
@@ -148,6 +160,7 @@ export function UsersPage({
   mayManageTags?: boolean;
   /** The owner's figures (`/reports`): offer the second view, what customers bought. */
   mayViewPurchases?: boolean;
+  mayFilterPurchases?: boolean;
   denied: boolean;
 }) {
   const onLink = useLinkHandler();
@@ -167,6 +180,9 @@ export function UsersPage({
    * an id is dropped here rather than sent to be refused.
    */
   const appliedTag = tagFromQuery(route.query.get('tag'));
+  const purchaseFilter = mayFilterPurchases
+    ? parsePurchaseFilter(route.query.get('purchaseFilter'))
+    : undefined;
   const catalogue = useTagCatalogue(!denied);
 
   /*
@@ -184,7 +200,13 @@ export function UsersPage({
    * whatever it contains, no two (status, search) pairs produce the same signature.
    */
   const order = customerListOrder(appliedStatus, sort);
-  const searchSignature = [order, appliedStatus ?? '', appliedTag ?? '', appliedSearch].join('|');
+  const searchSignature = [
+    order,
+    appliedStatus ?? '',
+    appliedTag ?? '',
+    JSON.stringify(purchaseFilter ?? null),
+    appliedSearch,
+  ].join('|');
   const [trail, setTrail] = useState<{ signature: string; cursors: readonly string[] }>({
     signature: searchSignature,
     cursors: [],
@@ -215,6 +237,7 @@ export function UsersPage({
         appliedSearch,
         appliedStatus,
         appliedTag,
+        ...(purchaseFilter === undefined ? {} : { purchaseFilter }),
         ...(sort === undefined ? {} : { sort }),
         searching,
         cursor,
@@ -225,7 +248,13 @@ export function UsersPage({
 
   const total = useKeptTotal(
     customers.data?.total,
-    [appliedStatus ?? '', appliedTag ?? '', appliedSearch, searching].join('|'),
+    [
+      appliedStatus ?? '',
+      appliedTag ?? '',
+      JSON.stringify(purchaseFilter ?? null),
+      appliedSearch,
+      searching,
+    ].join('|'),
   );
   const rows = customers.data?.customers ?? [];
   const nextCursor = customers.data?.nextCursor ?? null;
@@ -444,6 +473,23 @@ export function UsersPage({
     });
   }
 
+  if (mayFilterPurchases) {
+    userFilters.push({
+      key: 'purchaseFilter',
+      label: t('web.users_purchase_filter'),
+      active: purchaseFilter === undefined ? null : t('web.users_purchase_applied'),
+      onClear: () => setQuery(route, 'purchaseFilter', null),
+      wide: true,
+      control: (
+        <PurchaseFilterForm
+          key={JSON.stringify(purchaseFilter)}
+          initial={purchaseFilter}
+          onApply={(value) => setQuery(route, 'purchaseFilter', JSON.stringify(value))}
+        />
+      ),
+    });
+  }
+
   return (
     <>
       <PageHead
@@ -589,3 +635,13 @@ function statusFromQuery(raw: string | null): CustomerStatus | null {
  * so the route and every test that reaches it through `pages/users` keep one entry point.
  */
 export { UserDetailPage } from './customer-360';
+
+function parsePurchaseFilter(raw: string | null): CustomerPurchaseFilter | undefined {
+  if (raw === null) return undefined;
+  try {
+    const result = customerPurchaseFilterSchema.safeParse(JSON.parse(raw));
+    return result.success ? result.data : undefined;
+  } catch {
+    return undefined;
+  }
+}

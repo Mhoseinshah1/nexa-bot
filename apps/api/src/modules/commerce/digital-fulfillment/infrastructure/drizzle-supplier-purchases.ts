@@ -1,0 +1,406 @@
+import type {
+  DigitalSupplierCommand,
+  DigitalSupplierPurchasePage,
+  DigitalSupplierStart,
+  TenantContext,
+} from '@nexa/contracts';
+import { and, asc, desc, eq, exists, gt, inArray, lt, lte } from 'drizzle-orm';
+import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
+import {
+  dpExecutionIntents,
+  dpManualClaims,
+  dpManualSteps,
+  dpOrderLines,
+  dpSupplierMappings,
+  dpSupplierPurchases,
+  dpSupplierReconciliations,
+  dpSuppliers,
+  dpVariants,
+  orders,
+} from '../../../../infrastructure/persistence/schema.js';
+import {
+  requireTenantId,
+  type TransactionScope,
+} from '../../../../infrastructure/persistence/unit-of-work.js';
+import type { SupplierRepository } from '../application/supplier-purchases.ports.js';
+
+const option = {
+  id: dpSupplierMappings.id,
+  supplierName: dpSuppliers.name,
+  sku: dpSupplierMappings.sku,
+  currency: dpSupplierMappings.currency,
+};
+
+const supplierView = ({ id, name, enabled }: typeof dpSuppliers.$inferSelect) => ({
+  id,
+  name,
+  enabled,
+});
+const mappingView = ({
+  id,
+  supplierId,
+  variantId,
+  sku,
+  currency,
+  maxQuantity,
+  maxTotal,
+  enabled,
+}: typeof dpSupplierMappings.$inferSelect) => ({
+  id,
+  supplierId,
+  variantId,
+  sku,
+  currency,
+  maxQuantity,
+  maxTotalMinor: maxTotal?.toString() ?? null,
+  enabled,
+});
+
+@ScopeBound()
+export class DrizzleSupplierPurchases implements SupplierRepository {
+  async catalog(scope: TenantContext, { tx }: TransactionScope) {
+    const tenantId = requireTenantId(scope);
+    const suppliers = await tx
+      .select({ id: dpSuppliers.id, name: dpSuppliers.name, enabled: dpSuppliers.enabled })
+      .from(dpSuppliers)
+      .where(eq(dpSuppliers.tenantId, tenantId))
+      .orderBy(asc(dpSuppliers.name));
+    const rows = await tx
+      .select()
+      .from(dpSupplierMappings)
+      .where(eq(dpSupplierMappings.tenantId, tenantId))
+      .orderBy(asc(dpSupplierMappings.createdAt), asc(dpSupplierMappings.id));
+    return {
+      suppliers,
+      mappings: rows.map(mappingView),
+    };
+  }
+
+  async configure(
+    scope: TenantContext,
+    command: DigitalSupplierCommand,
+    id: string,
+    at: Date,
+    { tx }: TransactionScope,
+  ) {
+    const tenantId = requireTenantId(scope);
+    if (command.action === 'CREATE_SUPPLIER' || command.action === 'UPDATE_SUPPLIER') {
+      const { name, enabled } = command;
+      const where = and(eq(dpSuppliers.tenantId, tenantId), eq(dpSuppliers.id, id));
+      const [before] =
+        command.action === 'CREATE_SUPPLIER'
+          ? []
+          : await tx.select().from(dpSuppliers).where(where).for('update');
+      if (command.action === 'UPDATE_SUPPLIER' && before === undefined) return null;
+      if (before !== undefined && before.name === name && before.enabled === enabled) {
+        return 'UNCHANGED' as const;
+      }
+      const [after] =
+        command.action === 'CREATE_SUPPLIER'
+          ? await tx
+              .insert(dpSuppliers)
+              .values({ tenantId, id, name, enabled, createdAt: at, updatedAt: at })
+              .onConflictDoNothing()
+              .returning()
+          : await tx
+              .update(dpSuppliers)
+              .set({ name, enabled, updatedAt: at })
+              .where(where)
+              .returning();
+      return after === undefined
+        ? null
+        : {
+            before: before === undefined ? null : supplierView(before),
+            after: supplierView(after),
+          };
+    }
+    const { supplierId, variantId, sku, currency, maxQuantity, maxTotalMinor, enabled } = command;
+    const [supplier] = await tx
+      .select({ id: dpSuppliers.id })
+      .from(dpSuppliers)
+      .where(and(eq(dpSuppliers.tenantId, tenantId), eq(dpSuppliers.id, supplierId)))
+      .for('share');
+    const [variant] = await tx
+      .select({ id: dpVariants.id })
+      .from(dpVariants)
+      .where(and(eq(dpVariants.tenantId, tenantId), eq(dpVariants.id, variantId)))
+      .for('share');
+    if (supplier === undefined || variant === undefined) return null;
+    const values = {
+      supplierId,
+      variantId,
+      sku,
+      currency,
+      maxQuantity,
+      maxTotal: maxTotalMinor === null ? null : BigInt(maxTotalMinor),
+      enabled,
+      updatedAt: at,
+    };
+    const where = and(eq(dpSupplierMappings.tenantId, tenantId), eq(dpSupplierMappings.id, id));
+    const [before] =
+      command.action === 'CREATE_MAPPING'
+        ? []
+        : await tx.select().from(dpSupplierMappings).where(where).for('update');
+    if (command.action === 'UPDATE_MAPPING' && before === undefined) return null;
+    if (
+      before !== undefined &&
+      before.supplierId === supplierId &&
+      before.variantId === variantId &&
+      before.sku === sku &&
+      before.currency === currency &&
+      before.maxQuantity === maxQuantity &&
+      before.maxTotal === values.maxTotal &&
+      before.enabled === enabled
+    ) {
+      return 'UNCHANGED' as const;
+    }
+    const [after] =
+      command.action === 'CREATE_MAPPING'
+        ? await tx
+            .insert(dpSupplierMappings)
+            .values({ ...values, tenantId, id, createdAt: at })
+            .onConflictDoNothing()
+            .returning()
+        : await tx.update(dpSupplierMappings).set(values).where(where).returning();
+    return after === undefined
+      ? null
+      : { before: before === undefined ? null : mappingView(before), after: mappingView(after) };
+  }
+
+  async options(
+    scope: TenantContext,
+    stepId: string,
+    operatorId: string,
+    at: Date,
+    { tx }: TransactionScope,
+  ) {
+    const rows = await this.eligible(scope, stepId, tx, undefined, { operatorId, at }).orderBy(
+      asc(dpSuppliers.name),
+      asc(dpSupplierMappings.id),
+    );
+    return rows.map(({ maxTotal: _maxTotal, quantity: _quantity, ...row }) => row);
+  }
+
+  private eligible(
+    scope: TenantContext,
+    stepId: string,
+    tx: TransactionScope['tx'],
+    mappingId?: string,
+    reader?: { readonly operatorId: string; readonly at: Date },
+  ) {
+    const tenantId = requireTenantId(scope);
+    return tx
+      .select({ ...option, maxTotal: dpSupplierMappings.maxTotal, quantity: dpOrderLines.quantity })
+      .from(dpManualSteps)
+      .innerJoin(
+        orders,
+        and(
+          eq(orders.tenantId, dpManualSteps.tenantId),
+          eq(orders.id, dpManualSteps.orderId),
+          eq(orders.state, 'PAID'),
+        ),
+      )
+      .innerJoin(
+        dpOrderLines,
+        and(
+          eq(dpOrderLines.tenantId, dpManualSteps.tenantId),
+          eq(dpOrderLines.id, dpManualSteps.lineId),
+        ),
+      )
+      .innerJoin(
+        dpSupplierMappings,
+        and(
+          eq(dpSupplierMappings.tenantId, dpOrderLines.tenantId),
+          eq(dpSupplierMappings.variantId, dpOrderLines.variantId),
+          eq(dpSupplierMappings.enabled, true),
+          lte(dpOrderLines.quantity, dpSupplierMappings.maxQuantity),
+        ),
+      )
+      .innerJoin(
+        dpSuppliers,
+        and(
+          eq(dpSuppliers.tenantId, dpSupplierMappings.tenantId),
+          eq(dpSuppliers.id, dpSupplierMappings.supplierId),
+          eq(dpSuppliers.enabled, true),
+        ),
+      )
+      .where(
+        and(
+          eq(dpManualSteps.tenantId, tenantId),
+          eq(dpManualSteps.id, stepId),
+          inArray(dpManualSteps.state, ['CLAIMED', 'EXECUTING']),
+          mappingId === undefined ? undefined : eq(dpSupplierMappings.id, mappingId),
+          reader === undefined
+            ? undefined
+            : and(
+                eq(dpManualSteps.state, 'CLAIMED'),
+                gt(dpManualSteps.deadline, reader.at),
+                exists(
+                  tx
+                    .select({ stepId: dpManualClaims.stepId })
+                    .from(dpManualClaims)
+                    .where(
+                      and(
+                        eq(dpManualClaims.tenantId, dpManualSteps.tenantId),
+                        eq(dpManualClaims.stepId, dpManualSteps.id),
+                        eq(dpManualClaims.version, dpManualSteps.leaseVersion),
+                        eq(dpManualClaims.state, 'ACTIVE'),
+                        eq(dpManualClaims.operatorId, reader.operatorId),
+                        gt(dpManualClaims.expiresAt, reader.at),
+                      ),
+                    ),
+                ),
+              ),
+        ),
+      );
+  }
+
+  async plan(
+    scope: TenantContext,
+    stepId: string,
+    intentId: string,
+    input: DigitalSupplierStart,
+    at: Date,
+    { tx }: TransactionScope,
+  ) {
+    const tenantId = requireTenantId(scope);
+    const [intent] = await tx
+      .select({ id: dpExecutionIntents.id })
+      .from(dpExecutionIntents)
+      .where(
+        and(
+          eq(dpExecutionIntents.tenantId, tenantId),
+          eq(dpExecutionIntents.id, intentId),
+          eq(dpExecutionIntents.stepId, stepId),
+          eq(dpExecutionIntents.state, 'COMMITTED'),
+        ),
+      );
+    if (intent === undefined) return false;
+    const [mapping] = await this.eligible(scope, stepId, tx, input.mappingId).for('share', {
+      of: [dpSuppliers, dpSupplierMappings],
+    });
+    const estimatedTotal = BigInt(input.estimatedTotalMinor);
+    if (mapping === undefined || (mapping.maxTotal !== null && estimatedTotal > mapping.maxTotal))
+      return false;
+    const result = await tx
+      .insert(dpSupplierPurchases)
+      .values({
+        tenantId,
+        intentId,
+        mappingId: mapping.id,
+        supplierName: mapping.supplierName,
+        sku: mapping.sku,
+        quantity: mapping.quantity,
+        currency: mapping.currency,
+        estimatedTotal,
+        createdAt: at,
+      })
+      .onConflictDoNothing();
+    return result.rowCount === 1;
+  }
+
+  async purchases(
+    scope: TenantContext,
+    query: {
+      status?: DigitalSupplierPurchasePage['items'][number]['status'] | undefined;
+      cursor?: string | undefined;
+      limit: number;
+    },
+    { tx }: TransactionScope,
+  ) {
+    const rows = await tx
+      .select({
+        intentId: dpSupplierPurchases.intentId,
+        orderId: dpManualSteps.orderId,
+        supplierName: dpSupplierPurchases.supplierName,
+        sku: dpSupplierPurchases.sku,
+        quantity: dpSupplierPurchases.quantity,
+        currency: dpSupplierPurchases.currency,
+        estimatedTotal: dpSupplierPurchases.estimatedTotal,
+        status: dpExecutionIntents.state,
+        createdAt: dpSupplierPurchases.createdAt,
+        reconciliation: {
+          actualTotal: dpSupplierReconciliations.actualTotal,
+          reference: dpSupplierReconciliations.reference,
+        },
+      })
+      .from(dpSupplierPurchases)
+      .innerJoin(
+        dpExecutionIntents,
+        and(
+          eq(dpExecutionIntents.tenantId, dpSupplierPurchases.tenantId),
+          eq(dpExecutionIntents.id, dpSupplierPurchases.intentId),
+        ),
+      )
+      .innerJoin(
+        dpManualSteps,
+        and(
+          eq(dpManualSteps.tenantId, dpExecutionIntents.tenantId),
+          eq(dpManualSteps.id, dpExecutionIntents.stepId),
+        ),
+      )
+      .leftJoin(
+        dpSupplierReconciliations,
+        and(
+          eq(dpSupplierReconciliations.tenantId, dpSupplierPurchases.tenantId),
+          eq(dpSupplierReconciliations.intentId, dpSupplierPurchases.intentId),
+        ),
+      )
+      .where(
+        and(
+          eq(dpSupplierPurchases.tenantId, requireTenantId(scope)),
+          query.status === undefined ? undefined : eq(dpExecutionIntents.state, query.status),
+          query.cursor === undefined ? undefined : lt(dpSupplierPurchases.intentId, query.cursor),
+        ),
+      )
+      .orderBy(desc(dpSupplierPurchases.intentId))
+      .limit(query.limit);
+    return rows.map(({ estimatedTotal, createdAt, reconciliation, ...row }) => ({
+      ...row,
+      estimatedTotalMinor: estimatedTotal.toString(),
+      createdAt: createdAt.toISOString(),
+      reconciliation:
+        reconciliation === null
+          ? null
+          : {
+              actualTotalMinor: reconciliation.actualTotal.toString(),
+              reference: reconciliation.reference,
+            },
+    }));
+  }
+
+  async reconcile(
+    scope: TenantContext,
+    intentId: string,
+    reviewerId: string,
+    actualTotal: bigint,
+    reference: string,
+    at: Date,
+    { tx }: TransactionScope,
+  ) {
+    const tenantId = requireTenantId(scope);
+    const [resolved] = await tx
+      .select({ id: dpExecutionIntents.id })
+      .from(dpExecutionIntents)
+      .innerJoin(
+        dpSupplierPurchases,
+        and(
+          eq(dpSupplierPurchases.tenantId, dpExecutionIntents.tenantId),
+          eq(dpSupplierPurchases.intentId, dpExecutionIntents.id),
+        ),
+      )
+      .where(
+        and(
+          eq(dpExecutionIntents.tenantId, tenantId),
+          eq(dpExecutionIntents.id, intentId),
+          inArray(dpExecutionIntents.state, ['EXECUTED', 'NOT_EXECUTED']),
+        ),
+      );
+    if (resolved === undefined) return false;
+    const result = await tx
+      .insert(dpSupplierReconciliations)
+      .values({ tenantId, intentId, reviewerId, actualTotal, reference, createdAt: at })
+      .onConflictDoNothing();
+    return result.rowCount === 1;
+  }
+}

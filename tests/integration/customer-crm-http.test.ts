@@ -120,6 +120,22 @@ describe('customer notes and tags — HTTP', () => {
     return resolution.customer.id;
   }
 
+  it('requires both order permissions before filtering customers by purchase facts', async () => {
+    const filter = encodeURIComponent(
+      JSON.stringify({
+        from: null,
+        before: null,
+        minCount: 1,
+        maxCount: null,
+        currency: null,
+        minMinor: null,
+        maxMinor: null,
+      }),
+    );
+    const response = await get(`${CUSTOMER_ROUTES.list}?purchaseFilter=${filter}`, viewerCookie);
+    expect(response.statusCode).toBe(403);
+  });
+
   it('creates, assigns, filters and notes through the operator session', async () => {
     const tagged = await customer('7700001');
     await customer('7700002');

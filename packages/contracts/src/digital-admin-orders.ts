@@ -16,6 +16,7 @@ const filters = z.strictObject({
   state: orderStateSchema.optional(),
   fulfillment: z.enum([...DIGITAL_FULFILLMENT_STATES, 'UNRECORDED']).optional(),
   product: z.string().trim().min(1).max(120).optional(),
+  pricing: z.enum(['RESELLER_TIER', 'RETAIL']).optional(),
   customerTelegramId: telegramUserIdSchema.optional(),
   from: utcDay.optional(),
   through: utcDay.optional(),

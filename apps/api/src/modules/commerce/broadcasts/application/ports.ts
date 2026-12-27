@@ -297,16 +297,19 @@ export interface BroadcastRepository {
   counts(
     scope: TenantContext,
     ids: readonly string[],
+    hidePurchaseAudiences?: boolean,
   ): Promise<ReadonlyMap<string, BroadcastCounts>>;
   draftEmojiPage(
     scope: TenantContext,
     after: string | null,
     limit: number,
+    hidePurchaseAudiences?: boolean,
   ): Promise<readonly Pick<BroadcastRecord, 'id' | 'title' | 'contentKind' | 'body' | 'buttons'>[]>;
   list(
     scope: TenantContext,
     limit: number,
     cursor: { readonly createdAt: Date; readonly id: string } | null,
+    hidePurchaseAudiences?: boolean,
   ): Promise<readonly BroadcastRecord[]>;
   recipients(
     scope: TenantContext,
