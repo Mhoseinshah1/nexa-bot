@@ -75,12 +75,27 @@ export class DrizzleDigitalShopRepository implements DigitalShopRepository {
 
   async products(
     scope: TenantContext,
-    query: DigitalShopQuery & { readonly channel: SalesChannel; readonly limit: number },
+    query: DigitalShopQuery & {
+      readonly channel: SalesChannel;
+      readonly limit: number;
+      readonly resellerTierId: string | null;
+    },
     now: Date,
   ): Promise<readonly ShopProductRow[]> {
     const tenantId = requireTenantId(scope);
     const [order, id] = query.cursor?.split('|') ?? [];
     const at = now.toISOString();
+    const retailPrice =
+      query.channel === 'EXTERNAL_WEB' ? sql`true` : sql`${dpVariants.fixedStars} IS NOT NULL`;
+    const offers = sql`${dpVariants.policy}->'resellerOffers'`;
+    const priceAvailable =
+      query.resellerTierId === null
+        ? retailPrice
+        : sql`CASE WHEN jsonb_typeof(${offers}) = 'array' THEN EXISTS (
+           SELECT 1 FROM jsonb_array_elements(${offers}) AS offer
+           WHERE offer->>'tierId' = ${query.resellerTierId}
+             AND (${query.channel === 'EXTERNAL_WEB'} OR offer->>'fixedStars' IS NOT NULL)
+         ) ELSE ${retailPrice} END`;
     const rows = await this.db
       .select({
         id: dpProducts.id,
@@ -100,9 +115,7 @@ export class DrizzleDigitalShopRepository implements DigitalShopRepository {
                 and(
                   this.onSale(tenantId),
                   eq(dpVariants.productId, dpProducts.id),
-                  query.channel === 'EXTERNAL_WEB'
-                    ? undefined
-                    : sql`${dpVariants.fixedStars} IS NOT NULL`,
+                  priceAvailable,
                   sql`coalesce((${dpVariants.availability}->>'startsAt')::timestamptz <= ${at}::timestamptz, true)`,
                   sql`coalesce((${dpVariants.availability}->>'endsAt')::timestamptz > ${at}::timestamptz, true)`,
                 ),

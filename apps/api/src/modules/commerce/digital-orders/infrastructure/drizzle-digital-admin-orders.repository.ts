@@ -72,6 +72,13 @@ function matching(filters: DigitalAdminOrderFilters) {
             WHERE ${lines.tenantId} = ${orders.tenantId} AND ${lines.orderId} = ${orders.id}
               AND ${lines.productTitle} ILIKE ${`%${escapeLike(filters.product)}%`}
           )`,
+    filters.pricing === undefined
+      ? undefined
+      : sql`EXISTS (
+            SELECT 1 FROM ${lines}
+            WHERE ${lines.tenantId} = ${orders.tenantId} AND ${lines.orderId} = ${orders.id}
+              AND (${lines.resellerTierId} IS NOT NULL) = ${filters.pricing === 'RESELLER_TIER'}
+          )`,
     filters.customerTelegramId === undefined
       ? undefined
       : sql`EXISTS (

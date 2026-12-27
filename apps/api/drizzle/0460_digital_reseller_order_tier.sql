@@ -1,0 +1,1 @@
+ALTER TABLE "dp_order_lines" ADD COLUMN "reseller_tier_id" uuid;

@@ -35,6 +35,7 @@ import { hashRequest } from '../../../platform/idempotency/infrastructure/drizzl
 import type { ScopeActivityReader } from '../../../platform/system/application/record-ping.service.js';
 import { manualExecutionBlock } from '../domain/manual-execution-access.js';
 import { manualResolutionDecision } from '../domain/manual-recovery-decision.js';
+import type { SupplierPurchasesService } from './supplier-purchases.service.js';
 import type {
   ManualListRow,
   ManualMutation,
@@ -51,6 +52,7 @@ interface ManualFulfillmentDeps extends AuthorizedMutationDeps {
   readonly scopeActivity: ScopeActivityReader;
   readonly idempotency: IdempotencyStore;
   readonly ids: IdGenerator;
+  readonly suppliers?: Pick<SupplierPurchasesService, 'plan'>;
   readonly cipher: SecretCipher;
   readonly outbox: Pick<OutboxWriter, 'write'>;
   readonly notifier: Pick<CustomerNotifier, 'notifyThrough'>;
@@ -203,6 +205,10 @@ export class ManualFulfillmentService {
       const at = clock.now();
       const mutation = this.decide(scope, before, command, adminId, at);
       await repository.change(scope, before, mutation, tx);
+      if (command.action === 'START' && command.supplier !== undefined) {
+        if (mutation.kind !== 'START' || this.deps.suppliers === undefined) throw unavailable();
+        await this.deps.suppliers.plan(scope, stepId, mutation.intentId, command.supplier, at, tx);
+      }
       const result = statusOf(await repository.read(scope, stepId, tx), actor.id);
       if (result.state === 'DELIVERED' || result.state === 'REFUND_REQUESTED') {
         await this.conclude(scope, actor, stepId, result.state, at, tx);

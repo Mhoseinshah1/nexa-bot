@@ -481,6 +481,7 @@ export function resolve(
           mayEdit={may('digital.catalog.edit')}
           denied={!may('digital.catalog.view')}
           mayViewInventory={may('digital.inventory.view')}
+          mayEditResellerOffers={may('resellers.view') && may('resellers.edit')}
         />
       ),
       crumbs: [{ label: title }],

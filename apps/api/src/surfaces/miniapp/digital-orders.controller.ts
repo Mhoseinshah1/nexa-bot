@@ -65,6 +65,7 @@ export class MiniAppDigitalOrdersController {
       call.context.scope,
       channelOf(call),
       parseWith(digitalShopQuerySchema, query),
+      call.context.customer.id,
     );
   }
 
@@ -76,6 +77,7 @@ export class MiniAppDigitalOrdersController {
       call.context.scope,
       channelOf(call),
       parseWith(id, productId),
+      call.context.customer.id,
     );
   }
 

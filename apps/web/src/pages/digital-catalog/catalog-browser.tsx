@@ -40,6 +40,7 @@ type Props = {
   mayEdit: boolean;
   /** `digital.inventory.view`: without it no stock is asked for and none is shown. */
   mayViewInventory: boolean;
+  mayEditResellerOffers?: boolean;
   categories: CategoryRow[];
   products: ProductRow[];
   variants: VariantRow[];
@@ -63,6 +64,7 @@ export function CatalogBrowser({
   title,
   mayEdit,
   mayViewInventory,
+  mayEditResellerOffers = false,
   categories,
   products,
   variants,
@@ -423,6 +425,7 @@ export function CatalogBrowser({
             ) : (
               <VariantEditor
                 {...base}
+                mayEditResellerOffers={mayEditResellerOffers}
                 row={selected.row}
                 products={products}
                 forms={forms}

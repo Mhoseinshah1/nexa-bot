@@ -183,10 +183,15 @@ async function listScreen(
   after: string | null,
 ): Promise<PendingReply> {
   if (!(await isOpen(turn))) return closed();
-  const { categories, products, nextCursor } = await turn.shop.shop.catalog(turn.scope, CHANNEL, {
-    ...(categoryId === null ? {} : { categoryId }),
-    ...(after === null ? {} : { cursor: after }),
-  });
+  const { categories, products, nextCursor } = await turn.shop.shop.catalog(
+    turn.scope,
+    CHANNEL,
+    {
+      ...(categoryId === null ? {} : { categoryId }),
+      ...(after === null ? {} : { cursor: after }),
+    },
+    turn.customerId,
+  );
   const under = categories.filter(({ parentId }) => parentId === categoryId);
   const title = categories.find(({ id }) => id === categoryId)?.title;
   // One category is no choice, so the front page goes straight to what it holds.
@@ -221,7 +226,7 @@ function itemButton(title: string, stars: string, available: boolean, action: Sh
 
 async function productScreen(turn: Turn, productId: string): Promise<PendingReply> {
   if (!(await isOpen(turn))) return closed();
-  const product = await turn.shop.shop.product(turn.scope, CHANNEL, productId);
+  const product = await turn.shop.shop.product(turn.scope, CHANNEL, productId, turn.customerId);
   const only = product.variants.length === 1 ? product.variants[0] : undefined;
   if (only !== undefined && product.description === null) {
     return summary(turn, product, only, only.minQuantity);
@@ -251,7 +256,12 @@ async function productScreen(turn: Turn, productId: string): Promise<PendingRepl
 
 async function variantScreen(turn: Turn, id: string, quantity: number): Promise<PendingReply> {
   if (!(await isOpen(turn))) return closed();
-  const { product, variant } = await turn.shop.shop.variant(turn.scope, CHANNEL, id);
+  const { product, variant } = await turn.shop.shop.variant(
+    turn.scope,
+    CHANNEL,
+    id,
+    turn.customerId,
+  );
   return summary(turn, product, variant, quantity);
 }
 
@@ -297,6 +307,7 @@ async function summary(
           quantity,
           revision: variant.revision,
           drawn: Math.floor(turn.now.getTime() / 1000),
+          ...(variant.resellerOffer === true ? { offer: variant.termsTextHash.slice(0, 12) } : {}),
         },
         { stars: total },
       ),
@@ -338,13 +349,15 @@ function appAt(appUrl: string, name: 'product' | 'order', id: string): string {
 
 async function buy(
   turn: Turn,
-  { variantId, quantity, revision, drawn }: Extract<ShopAction, { action: 'BUY' }>,
+  { variantId, quantity, revision, drawn, offer }: Extract<ShopAction, { action: 'BUY' }>,
 ): Promise<PendingReply> {
   if (!(await isOpen(turn))) return closed();
   const { scope, actor, customerId, shop } = turn;
-  const { variant } = await shop.shop.variant(scope, CHANNEL, variantId);
+  const { variant } = await shop.shop.variant(scope, CHANNEL, variantId, customerId);
   // The terms belong to a revision: another one was never shown, so it is not accepted here.
-  if (variant.revision !== revision || variant.form !== null) {
+  const currentOffer =
+    variant.resellerOffer === true ? variant.termsTextHash.slice(0, 12) : undefined;
+  if (variant.revision !== revision || variant.form !== null || offer !== currentOffer) {
     return screen('bot.shop.changed', {}, [HOME(), ORDERS()]);
   }
   const { orderId } = await shop.checkout.confirm(scope, actor, customerId, {
@@ -354,7 +367,7 @@ async function buy(
     expectedForm: null,
     termsTextHash: variant.termsTextHash,
     inputs: {},
-    idempotencyKey: `summary:${variantId}:${String(quantity)}:${String(drawn)}`,
+    idempotencyKey: `summary:${variantId}:${String(quantity)}:${String(drawn)}${offer === undefined ? '' : `:${offer}`}`,
   });
   return orderScreen(turn, orderId);
 }

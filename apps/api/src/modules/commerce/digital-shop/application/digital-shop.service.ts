@@ -23,6 +23,7 @@ import {
   type TransactionScope,
 } from '../../../../infrastructure/persistence/unit-of-work.js';
 import { digitalTermsTextHash } from '../../digital-orders/application/digital-order-confirm.service.js';
+import { digitalSaleTerms } from '../../digital-orders/domain/digital-sale-terms.js';
 import {
   digitalCheckoutPlan,
   planUsesStock,
@@ -65,7 +66,11 @@ export interface DigitalShopRepository {
   categories(scope: TenantContext): Promise<DigitalShopCatalog['categories']>;
   products(
     scope: TenantContext,
-    query: DigitalShopQuery & { readonly channel: SalesChannel; readonly limit: number },
+    query: DigitalShopQuery & {
+      readonly channel: SalesChannel;
+      readonly limit: number;
+      readonly resellerTierId: string | null;
+    },
     now: Date,
   ): Promise<readonly ShopProductRow[]>;
   product(
@@ -110,6 +115,7 @@ export class DigitalShopService {
   constructor(
     private readonly deps: {
       readonly repository: DigitalShopRepository;
+      readonly resellerTier: (scope: TenantContext, customerId: string) => Promise<string | null>;
       readonly enabled: (scope: TenantContext) => Promise<boolean>;
       readonly cipher: SecretCipher;
       readonly audit: AuditWriter;
@@ -127,15 +133,17 @@ export class DigitalShopService {
     scope: TenantContext,
     channel: SalesChannel,
     query: DigitalShopQuery,
+    customerId: string,
   ): Promise<DigitalShopCatalog> {
     const { repository } = this.deps;
     if (!(await this.deps.enabled(scope))) {
       return { channel, open: false, categories: [], products: [], nextCursor: null };
     }
     const now = this.deps.clock.now();
+    const resellerTierId = await this.deps.resellerTier(scope, customerId);
     const [categories, found] = await Promise.all([
       repository.categories(scope),
-      repository.products(scope, { ...query, channel, limit: PAGE + 1 }, now),
+      repository.products(scope, { ...query, channel, limit: PAGE + 1, resellerTierId }, now),
     ]);
     const page = found.slice(0, PAGE);
     const rows = await repository.variants(
@@ -146,7 +154,7 @@ export class DigitalShopService {
     const products = page.flatMap(({ id, title, categoryId }) => {
       const sold = rows
         .filter(({ productId }) => productId === id)
-        .flatMap((row) => sellable(row, channel, now));
+        .flatMap((row) => sellable(row, channel, now, resellerTierId));
       const first = sold.toSorted((a, b) => cheaper(a.price, b.price))[0];
       return first === undefined
         ? []
@@ -173,23 +181,26 @@ export class DigitalShopService {
     scope: TenantContext,
     channel: SalesChannel,
     id: string,
+    customerId: string,
   ): Promise<DigitalShopProduct> {
     if (!(await this.deps.enabled(scope))) throw notFound();
     const now = this.deps.clock.now();
     const product = await this.deps.repository.product(scope, id);
     if (product === null) throw notFound();
-    const variants = (await this.deps.repository.variants(scope, [id], now)).flatMap((row) =>
-      sellable(row, channel, now),
-    );
+    const [rows, tierId] = await Promise.all([
+      this.deps.repository.variants(scope, [id], now),
+      this.deps.resellerTier(scope, customerId),
+    ]);
+    const variants = rows.flatMap((row) => sellable(row, channel, now, tierId));
     if (variants.length === 0) throw notFound();
     return { ...product, variants };
   }
 
   /** One variant on sale, with the product it belongs to. */
-  async variant(scope: TenantContext, channel: SalesChannel, id: string) {
+  async variant(scope: TenantContext, channel: SalesChannel, id: string, customerId: string) {
     const productId = await this.deps.repository.productOf(scope, id);
     if (productId === null) throw notFound();
-    const product = await this.product(scope, channel, productId);
+    const product = await this.product(scope, channel, productId, customerId);
     const variant = product.variants.find((one) => one.id === id);
     if (variant === undefined) throw notFound();
     return { product, variant };
@@ -263,18 +274,24 @@ export class DigitalShopService {
   }
 }
 
-function sellable(row: ShopVariantRow, channel: SalesChannel, now: Date): DigitalShopVariant[] {
+function sellable(
+  row: ShopVariantRow,
+  channel: SalesChannel,
+  now: Date,
+  tierId: string | null,
+): DigitalShopVariant[] {
   const parsed = digitalVariantSchema.safeParse(row.variant);
   if (!parsed.success) return [];
   const variant = parsed.data;
   const plan = digitalCheckoutPlan(variant.fulfillmentPlan);
-  if (plan === null) return [];
+  const sale = digitalSaleTerms(variant, tierId);
+  if (plan === null || sale === null) return [];
   const price: DigitalShopPrice | null =
     channel === 'EXTERNAL_WEB'
-      ? { kind: 'MONEY', money: variant.price }
-      : variant.fixedStars === null
+      ? { kind: 'MONEY', money: sale.price }
+      : sale.fixedStars === null
         ? null
-        : { kind: 'STARS', stars: variant.fixedStars };
+        : { kind: 'STARS', stars: sale.fixedStars };
   if (price === null) return [];
   const { startsAt, endsAt } = variant.availability;
   if (
@@ -307,7 +324,8 @@ function sellable(row: ShopVariantRow, channel: SalesChannel, now: Date): Digita
       available: maxQuantity >= variant.minQuantity,
       instant: plan.strategy === 'INVENTORY',
       terms: variant.policy.termsFa,
-      termsTextHash: digitalTermsTextHash(variant.policy.termsFa),
+      termsTextHash: digitalTermsTextHash(variant.policy.termsFa, sale),
+      ...(sale.tierId === null ? {} : { resellerOffer: true as const }),
       warrantyDays: variant.policy.warrantyDays,
       form,
     },

@@ -9,7 +9,7 @@ import {
   type DigitalCatalogResource,
   type TenantContext,
 } from '@nexa/contracts';
-import { and, asc, desc, eq, gt } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray } from 'drizzle-orm';
 import type { Database, Executor } from '../../../../infrastructure/persistence/database.js';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
 import {
@@ -19,6 +19,7 @@ import {
   dpProducts,
   dpVariants,
 } from '../../../../infrastructure/persistence/schema/digital-products.js';
+import { resellerTiers } from '../../../../infrastructure/persistence/schema/resellers.js';
 import {
   requireTenantId,
   type TransactionScope,
@@ -109,6 +110,15 @@ async function variantValues(tx: Executor, tenantId: string, { draft }: VariantE
     .from(dpProducts)
     .where(and(eq(dpProducts.tenantId, tenantId), eq(dpProducts.id, draft.productId)));
   if (owner === undefined) absent();
+  const tierIds = draft.policy.resellerOffers?.map(({ tierId }) => tierId) ?? [];
+  if (tierIds.length > 0) {
+    const tiers = await tx
+      .select({ id: resellerTiers.id })
+      .from(resellerTiers)
+      .where(and(eq(resellerTiers.tenantId, tenantId), inArray(resellerTiers.id, tierIds)))
+      .for('share');
+    if (tiers.length !== tierIds.length) absent();
+  }
   if (formRef !== null) {
     const [existing] = await tx
       .select({ id: dpInputSchemas.id })
@@ -360,11 +370,19 @@ export class DrizzleDigitalCatalogRepository implements DigitalCatalogRepository
         if (command.action === 'UPDATE_VARIANT') {
           if (before.status !== 'DRAFT' && before.status !== 'UNPUBLISHED')
             conflict('Only a draft or an unpublished variant can be edited.');
-          requireChange(before, command.draft);
+          const draft =
+            command.draft.policy.resellerOffers === undefined &&
+            before.policy.resellerOffers !== undefined
+              ? {
+                  ...command.draft,
+                  policy: { ...command.draft.policy, resellerOffers: before.policy.resellerOffers },
+                }
+              : command.draft;
+          requireChange(before, draft);
           const values = await variantValues(tx, tenantId, command);
           const rows = await tx
             .update(dpVariants)
-            .set({ ...values, revision: before.revision + 1 })
+            .set({ ...values, policy: draft.policy, revision: before.revision + 1 })
             .where(where)
             .returning();
           return { before, after: variant(expectRow(rows)) };

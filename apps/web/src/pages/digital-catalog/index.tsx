@@ -153,8 +153,10 @@ export function DigitalCatalogPage({
   mayEdit,
   denied,
   mayViewInventory = false,
+  mayEditResellerOffers = false,
 }: {
   mayViewInventory?: boolean;
+  mayEditResellerOffers?: boolean;
   resource: 'categories' | 'products' | 'forms';
   title: string;
   mayEdit: boolean;
@@ -177,6 +179,7 @@ export function DigitalCatalogPage({
           resource={resource}
           mayEdit={mayEdit}
           mayViewInventory={mayViewInventory}
+          mayEditResellerOffers={mayEditResellerOffers}
           categories={catalogCategories}
           products={records(products).filter(isProduct)}
           variants={records(variants).filter(isVariant)}
@@ -250,6 +253,7 @@ export function DigitalCatalogPage({
                 }
                 renderEditor={(row, base) => (
                   <VariantEditor
+                    mayEditResellerOffers={mayEditResellerOffers}
                     {...base}
                     row={row}
                     products={records(products).filter(isProduct)}

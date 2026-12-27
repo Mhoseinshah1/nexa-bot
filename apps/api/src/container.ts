@@ -834,6 +834,8 @@ import { DigitalRefundAttemptExecution } from './modules/commerce/payments/appli
 import { DigitalRefundOperatorService } from './modules/commerce/payments/application/digital-refund-operator.service.js';
 import { ManualFulfillmentService } from './modules/commerce/digital-fulfillment/application/manual-fulfillment.service.js';
 import { DrizzleManualFulfillmentRepository } from './modules/commerce/digital-fulfillment/infrastructure/drizzle-manual-fulfillment.repository.js';
+import { SupplierPurchasesService } from './modules/commerce/digital-fulfillment/application/supplier-purchases.service.js';
+import { DrizzleSupplierPurchases } from './modules/commerce/digital-fulfillment/infrastructure/drizzle-supplier-purchases.js';
 import {
   DIGITAL_REFUND_RECONCILIATION_INTERVAL_MS,
   DIGITAL_REFUND_RECONCILIATION_JOB,
@@ -1560,6 +1562,7 @@ export interface Container {
   readonly digitalWebCheckout: DigitalWebCheckoutService;
   readonly digitalRefundOperator: DigitalRefundOperatorService;
   readonly manualFulfillment: ManualFulfillmentService;
+  readonly supplierPurchases: SupplierPurchasesService;
   readonly digitalRefundReconciliationLoop: DigitalRefundReconciliationLoop;
   /** Package FX: the central exchange rate, and the worker's lane that keeps it fresh. */
   readonly fx: FxService;
@@ -4785,6 +4788,8 @@ export function createContainer(
   const digitalOrderRepository = new DrizzleDigitalOrderConfirmRepository();
   const digitalOrderConfirm = new DigitalOrderConfirmService({
     repository: digitalOrderRepository,
+    resellerTier: async (scope, customerId, tx) =>
+      (await resellerService.standing(scope, customerId, tx))?.tier.id ?? null,
     webPaymentMinutes: async (scope, customerId, amount, tx) => {
       const offered = await digitalGatewayAccounts.offered(
         scope,
@@ -5087,6 +5092,7 @@ export function createContainer(
   });
   const manualFulfillment = new ManualFulfillmentService({
     cipher: credentialCipher,
+    suppliers: { plan: (...args) => supplierPurchases.plan(...args) },
     outbox,
     notifier: customerNotifier,
     releaseAllocations: (scope, lineId, at, tx) =>
@@ -7183,6 +7189,18 @@ export function createContainer(
   });
 
   const reportAccess = new ReportAccess(guard, admins, opsLog);
+  const supplierPurchases = new SupplierPurchasesService({
+    repository: new DrizzleSupplierPurchases(),
+    access: reportAccess,
+    idempotency,
+    ids,
+    uow,
+    guard,
+    audit,
+    opsLog: opsLogWriter,
+    sessions,
+    clock,
+  });
   const costService = new CostService({
     repository: costRepository,
     access: reportAccess,
@@ -11973,6 +11991,8 @@ export function createContainer(
   };
   const digitalShop = new DigitalShopService({
     repository: new DrizzleDigitalShopRepository(database.db),
+    resellerTier: async (scope, customerId) =>
+      (await resellerService.standing(scope, customerId, undefined))?.tier.id ?? null,
     enabled: (scope) => featureFlagResolver.isEnabled(scope, VIRTUAL_SERVICES_FLAG.key),
     cipher: credentialCipher,
     audit,
@@ -12213,6 +12233,7 @@ export function createContainer(
     digitalWebCheckout,
     digitalRefundOperator,
     manualFulfillment,
+    supplierPurchases,
     digitalRefundReconciliationLoop,
     fx: fxService,
     fxRefreshLoop,

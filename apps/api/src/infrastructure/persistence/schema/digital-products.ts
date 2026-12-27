@@ -286,6 +286,7 @@ export const dpOrderLines = pgTable(
     botInstanceId: uuid('bot_instance_id').notNull(),
     salesChannel: text('sales_channel', { enum: SALES_CHANNELS }).notNull(),
     stockRenewalRetryAt: timestamptz('stock_renewal_retry_at'),
+    resellerTierId: uuid('reseller_tier_id'),
     costAmount: bigint('cost_amount', { mode: 'bigint' }),
     costCurrency: text('cost_currency'),
     createdAt: timestamptz('created_at').notNull(),
