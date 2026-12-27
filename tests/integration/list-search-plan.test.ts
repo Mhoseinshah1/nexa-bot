@@ -38,6 +38,14 @@ const V7 = "overlay(gen_random_uuid()::text placing '7' from 15)::uuid";
 const FIXTURE_PUBLIC_CODE =
   "translate(lpad(to_hex(c.telegram_user_id::bigint), 8, '0'), '0123456789abcdef', '23456789ABCDEFGH')";
 
+function reportFixtureStep(step: string, startedAt: number): void {
+  if (process.env.CI) {
+    console.info(
+      `list-search fixture: ${step} after ${Math.round(performance.now() - startedAt)}ms`,
+    );
+  }
+}
+
 describe('the list-search query plans', () => {
   let ctx: TestContext;
   /** Fixture facts the assertions search for, taken from the rows rather than guessed. */
@@ -50,8 +58,11 @@ describe('the list-search query plans', () => {
   };
 
   beforeAll(async () => {
+    const startedAt = performance.now();
     ctx = await createTestContext();
+    reportFixtureStep('context ready', startedAt);
     await ctx.reset();
+    reportFixtureStep('database reset', startedAt);
     await ctx.container.database.withClient(async (client) => {
       // The fixture is not an application statement; see `services-plan.test.ts`.
       await client.query('SET statement_timeout = 0');
@@ -146,11 +157,13 @@ describe('the list-search query plans', () => {
             [scope.tenantId],
           );
           if (scope === tenantA) facts.panelId = panelId;
+          reportFixtureStep(`tenant fixture offset ${offset} loaded`, startedAt);
         }
         // The planner chooses on STATISTICS; without them every plan is a sequential scan.
         await client.query(
           'ANALYZE customers, products, orders, payments, services, gateway_invoices',
         );
+        reportFixtureStep('planner statistics ready', startedAt);
 
         const { rows } = await client.query<{
           customer_id: string;

@@ -15,8 +15,8 @@
  * (a new one) is weighted at the median, so a stale table makes the shards less
  * even and never makes a file run twice or not at all.
  *
- * Nothing else changes: the order inside a shard is vitest's own `sort`, and a
- * run without `--shard` never calls `shard()`.
+ * In a sharded run, the list-search planner suite seeds its large fixture first
+ * on the freshly migrated shard database. The remaining files use Vitest's sort.
  */
 import { readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
@@ -71,6 +71,19 @@ export function readIntegrationTimings(root: string): Record<string, number> {
 }
 
 export default class TimedSequencer extends BaseSequencer {
+  override async sort(files: TestSpecification[]): Promise<TestSpecification[]> {
+    const sorted = await super.sort(files);
+    if (!this.ctx.config.shard) return sorted;
+    const planSuiteIndex = sorted.findIndex(
+      (file) =>
+        relative(this.ctx.config.root, file.moduleId).split('\\').join('/') ===
+        'tests/integration/list-search-plan.test.ts',
+    );
+    if (planSuiteIndex <= 0) return sorted;
+    const [planSuite] = sorted.splice(planSuiteIndex, 1);
+    return planSuite === undefined ? sorted : [planSuite, ...sorted];
+  }
+
   override async shard(files: TestSpecification[]): Promise<TestSpecification[]> {
     const { root, shard } = this.ctx.config;
     if (!shard) return files;
