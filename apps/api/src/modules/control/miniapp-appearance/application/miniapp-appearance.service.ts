@@ -49,6 +49,39 @@ interface Dependencies {
   readonly clock: Clock;
 }
 
+const MAX_IMAGE_SIDE = 4096;
+
+function pngDimensions(bytes: Buffer): readonly [number, number] | null {
+  if (
+    bytes.length < 45 ||
+    bytes.readUInt32BE(8) !== 13 ||
+    bytes.toString('ascii', 12, 16) !== 'IHDR' ||
+    bytes.readUInt32BE(bytes.length - 12) !== 0 ||
+    bytes.toString('ascii', bytes.length - 8, bytes.length - 4) !== 'IEND'
+  )
+    return null;
+  return [bytes.readUInt32BE(16), bytes.readUInt32BE(20)];
+}
+
+function jpegDimensions(bytes: Buffer): readonly [number, number] | null {
+  if (bytes.length < 10 || bytes.readUInt16BE(bytes.length - 2) !== 0xffd9) return null;
+  for (let cursor = 2; cursor + 4 <= bytes.length;) {
+    if (bytes[cursor++] !== 0xff) return null;
+    while (bytes[cursor] === 0xff) cursor += 1;
+    if (cursor + 3 > bytes.length) return null;
+    const marker = bytes[cursor++]!;
+    const size = bytes.readUInt16BE(cursor);
+    if (size < 2 || cursor + size > bytes.length) return null;
+    // The image bounds are in a Start Of Frame before the compressed scan.
+    if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+      return size >= 8 ? [bytes.readUInt16BE(cursor + 5), bytes.readUInt16BE(cursor + 3)] : null;
+    }
+    if (marker === 0xda || marker === 0xd9) return null;
+    cursor += size;
+  }
+  return null;
+}
+
 function unpackImages(input: SaveMiniAppAppearance['images']): AppearanceImageChanges {
   const changes: AppearanceImageChanges = {};
   for (const slot of MINIAPP_IMAGE_SLOTS) {
@@ -69,12 +102,25 @@ function unpackImages(input: SaveMiniAppAppearance['images']): AppearanceImageCh
         },
       );
     }
-    if (Buffer.from(bytes).toString('base64') !== upload.contentBase64) {
+    const buffer = Buffer.from(bytes);
+    if (buffer.toString('base64') !== upload.contentBase64) {
       throw errors.validation(
         COMMERCE_ERROR_CODES.MEDIA_INVALID,
         'The image must be valid Base64.',
         {
           reason: 'INVALID_BASE64',
+        },
+      );
+    }
+    const dimensions =
+      upload.mimeType === 'image/png' ? pngDimensions(buffer) : jpegDimensions(buffer);
+    if (dimensions === null || dimensions.some((side) => side < 1 || side > MAX_IMAGE_SIDE)) {
+      throw errors.validation(
+        COMMERCE_ERROR_CODES.MEDIA_INVALID,
+        'The image header or dimensions are invalid.',
+        {
+          reason: 'IMAGE_DIMENSIONS_INVALID',
+          maxSide: MAX_IMAGE_SIDE,
         },
       );
     }
