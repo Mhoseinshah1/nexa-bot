@@ -751,6 +751,8 @@ export type MiniAppTonPaysV2ActionResult = z.infer<typeof miniAppTonPaysV2Action
  * There is no timeline — the outcome reaches the customer through the bot's notifications.
  */
 export const miniAppPaymentStatusSchema = z.object({
+  trackingCode: z.string().optional(),
+  lastSuccessfulInquiryAt: z.iso.datetime().nullable().optional(),
   paymentId: idSchema,
   method: z.enum(PAYMENT_METHODS),
   /** The payment's state when the read that knows it can say (a gateway attempt); else null. */
