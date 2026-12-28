@@ -275,12 +275,12 @@ export function PaymentLayoutSection({
                       id="payment-layout-color"
                       disabled={locked}
                       value={look.style ?? ''}
-                      onChange={(event) =>
-                        changeLook({
-                          ...look,
-                          style: INLINE_BUTTON_STYLES.find((style) => style === event.target.value),
-                        })
-                      }
+                      onChange={(event) => {
+                        const style = INLINE_BUTTON_STYLES.find(
+                          (option) => option === event.target.value,
+                        );
+                        changeLook({ ...look, style });
+                      }}
                     >
                       <option value="">{t('web.payment_layout_inherit')}</option>
                       {INLINE_BUTTON_STYLES.map((style) => (

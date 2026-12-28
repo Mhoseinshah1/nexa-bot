@@ -544,6 +544,7 @@ export const PLACEHOLDER_LABELS_FA: Readonly<Record<string, string>> = {
   telegramId: 'شناسهٔ عددی تلگرام',
   transferAmount: 'مبلغ دقیق واریز (فقط ارقام)',
   amountRial: 'مبلغ قابل واریز به ریال (ارقام فارسی)',
+  remainingRial: 'مبلغ باقی‌مانده به ریال',
   attemptsLeft: 'تعداد تلاش باقی‌مانده',
   amountToman: 'همان مبلغ به تومان (ارقام فارسی)',
   cardGrouped: 'شماره کارت مقصد، چهاررقم‌چهاررقم',

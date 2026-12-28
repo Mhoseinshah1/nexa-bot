@@ -75,6 +75,8 @@ const ZERO_STATES: readonly unknown[] = [
   {},
   // An empty layout: `bot.service_card_layout` (R8-C3), where no rows is the screen as always.
   { rows: [] },
+  // Without a bot override, payment keyboards use the existing store settings.
+  { bots: {} },
   { amountMinor: '0', currency: 'IRT' },
   { amountMinor: '0', currency: 'IRR' },
 ];
