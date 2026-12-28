@@ -499,7 +499,7 @@ export class DrizzleNotificationSubjectReader implements NotificationSubjectRead
      * The exact negation of the `INCIDENT_NOTICE` branch of `stillHolds`, same instant.
      */
     const notices = await this.db.execute(sql`
-      SELECT cn.kind, cn.subject_id
+      SELECT cn.kind, cn.subject_id, n.created_at AS queued_at
         FROM customer_notifications cn
         JOIN incident_notices n ON n.tenant_id = cn.tenant_id AND n.id = cn.subject_id
         JOIN incidents i ON i.tenant_id = n.tenant_id AND i.id = n.incident_id
@@ -509,7 +509,23 @@ export class DrizzleNotificationSubjectReader implements NotificationSubjectRead
          AND cn.send_started_at IS NULL
          AND (i.status NOT IN ('SCHEDULED', 'ACTIVE')
               OR n.created_at <= ${new Date(now.getTime() - INCIDENT_NOTICE_STALE_AFTER_MS)})
-       ORDER BY n.created_at, n.id
+       UNION ALL
+       -- A blocked customer never reaches the regular pre-send relevance check.
+       -- Retire only reminders with definitive expiry or a closed deletion cycle.
+       -- A signed-in customer who later becomes active must not get an obsolete warning.
+       SELECT cn.kind, cn.subject_id, cn.created_at AS queued_at
+        FROM customer_notifications cn
+        JOIN customers c ON c.tenant_id = cn.tenant_id AND c.id = cn.customer_id
+       WHERE cn.tenant_id = ${tenantId}
+         AND cn.state = 'PENDING' AND cn.send_started_at IS NULL
+         AND c.status = 'BLOCKED'
+         AND ((cn.kind = 'PAYMENT_PENDING_REMINDER' AND EXISTS (
+           SELECT 1 FROM payments p WHERE p.tenant_id=cn.tenant_id AND p.id=cn.subject_id
+             AND p.customer_id=cn.customer_id AND p.expires_at <= ${now}))
+           OR (cn.kind = 'SERVICE_AUTO_DELETE_WARNING' AND EXISTS (
+           SELECT 1 FROM service_auto_delete_runs r WHERE r.tenant_id=cn.tenant_id AND r.id=cn.subject_id
+             AND r.customer_id=cn.customer_id AND r.state <> 'SCHEDULED')))
+       ORDER BY queued_at, subject_id
        LIMIT ${Math.max(0, limit - rows.length)}`);
     return [
       ...rows.map((row) => ({

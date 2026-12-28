@@ -429,6 +429,8 @@ export type CustomerSendOutcome = 'DELIVERED' | 'REFUSED' | 'UNKNOWN' | 'RATE_LI
  * sent `parameters.retry_after` — it may omit it, and a caller must have its own floor.
  */
 export interface CustomerSendResult {
+  /** Telegram accepted a prefix. A refusal of a later part cannot authorize a whole-message replay. */
+  readonly partiallyDelivered?: true;
   readonly outcome: CustomerSendOutcome;
   readonly retryAfterMs?: number;
   /**

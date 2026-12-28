@@ -33,6 +33,21 @@ describe('what proves that no connection was made', () => {
     }
   });
 
+  it('requires proof for every leaf, including an uncoded socket failure', () => {
+    expect(failure(coded('ECONNRESET', { syscall: 'connect' }), 'BEFORE_RESPONSE_HEADERS')).toBe(
+      true,
+    );
+    expect(
+      failure(coded('ECONNRESET', { syscall: 'read' }), 'BEFORE_RESPONSE_HEADERS'),
+    ).toBeUndefined();
+    expect(
+      failure(
+        new AggregateError([coded('ECONNREFUSED'), new Error('dropped')]),
+        'BEFORE_RESPONSE_HEADERS',
+      ),
+    ).toBeUndefined();
+  });
+
   it('every address tried must have failed to connect, not merely one of them', () => {
     const both = new AggregateError([
       coded('ENETUNREACH', { syscall: 'connect' }),
@@ -87,6 +102,38 @@ describe('over a real socket', () => {
   const send = async (apiBaseUrl: string, timeoutMs = 2_000) =>
     telegramSend({ token: 't', apiBaseUrl, timeoutMs, body });
 
+  it('does not replay a write lost after a successful persistent request, and the next call recovers', async () => {
+    const calls: number[] = [];
+    const url = await listen((n) => {
+      calls.push(n);
+      return n === 2 ? 'DROP' : n;
+    });
+    expect(await send(url)).toMatchObject({ outcome: 'SUCCEEDED', messageId: 1 });
+    await new Promise((resolve) => setImmediate(resolve));
+    const reset = await send(url);
+    expect(reset).toMatchObject({ outcome: 'FAILED_RETRYABLE', errorCode: 'telegram.unreachable' });
+    expect(reset).not.toHaveProperty('transportObservation.neverConnected');
+    expect(calls).toEqual([1, 2]);
+    expect(await send(url)).toMatchObject({ outcome: 'SUCCEEDED', messageId: 3 });
+  });
+
+  it('keeps a slow response body uncertain after successful headers', async () => {
+    server = createServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.write('{"ok":');
+    });
+    await new Promise<void>((done) => server?.listen(0, '127.0.0.1', done));
+    const result = await send(
+      `http://127.0.0.1:${String((server.address() as AddressInfo).port)}`,
+      500,
+    );
+    expect(result).toMatchObject({
+      outcome: 'FAILED_RETRYABLE',
+      transportObservation: { aborted: true, stage: 'RESPONSE_BODY' },
+    });
+    expect(result).not.toHaveProperty('transportObservation.neverConnected');
+  });
+
   it('a closed port is proven unsent; a dropped socket and a deadline are not', async () => {
     expect(await send(await closedPort())).toMatchObject({
       transportObservation: { networkCodes: ['ECONNREFUSED'], neverConnected: true },
@@ -119,6 +166,16 @@ describe('over a real socket', () => {
     templateKey: 'bot.payment.expired' as never,
     values: {},
   };
+
+  it('preserves a Bot API refusal and its retry_after inside a 200 response', async () => {
+    vi.stubGlobal('fetch', async () =>
+      Response.json({ ok: false, error_code: 429, parameters: { retry_after: 9 } }),
+    );
+    expect(await send('http://telegram.invalid')).toMatchObject({
+      errorCode: 'telegram.rate_limited',
+      retryAfterMs: 9000,
+    });
+  });
 
   it('the messenger says so, and names the reason to the operator', async () => {
     const m = messenger(await closedPort(), 'one part');

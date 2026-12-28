@@ -56,6 +56,7 @@ export const OPERATIONAL_EVENT_LABELS_FA: Readonly<Record<string, string>> = {
   'bot_menu.published_unreadable': 'منوی منتشرشدهٔ ربات خوانا نیست',
   'centralpay.not_success': 'پرداخت سنترال‌پی موفق نبود',
   'channels.membership_recovered': 'بررسی عضویت کانال برگشت',
+  'channels.membership_customer_unresolved': 'تلگرام مشتری را هنگام بررسی عضویت شناسایی نکرد',
   'channels.membership_unavailable': 'بررسی عضویت کانال ممکن نیست',
   'fx.fallback_in_use': 'نرخ ارز جایگزین استفاده شد',
   'fx.quote_rejected': 'نرخ ارز پذیرفته نشد',

@@ -359,9 +359,16 @@ async function telegramCall(request: TelegramRequest): Promise<TelegramCallOutco
       };
     }
 
-    const description = payload?.description ?? `HTTP ${response.status}`;
+    const description =
+      typeof payload?.description === 'string' ? payload.description : `HTTP ${response.status}`;
+    // A Bot API refusal can arrive over HTTP 200. Never downgrade an HTTP
+    // server error with an ambiguous write outcome to a definite refusal.
+    const status =
+      response.ok && payload?.ok === false && typeof payload.error_code === 'number'
+        ? payload.error_code
+        : response.status;
 
-    if (response.status === 429) {
+    if (status === 429) {
       // D1: the wait is carried only when it is DEFINITE (`telegramRetryAfterMs`); a 429
       // without a usable number is still a 429 — declined, nothing sent — just untimed.
       const retryAfterMs = telegramRetryAfterMs(payload?.parameters?.retry_after);
@@ -373,10 +380,10 @@ async function telegramCall(request: TelegramRequest): Promise<TelegramCallOutco
       };
     }
 
-    if (response.status >= 500) {
+    if (status >= 500) {
       return {
         outcome: 'FAILED_RETRYABLE',
-        errorCode: `telegram.server_error.${response.status}`,
+        errorCode: `telegram.server_error.${status}`,
         errorMessage: description,
       };
     }

@@ -83,12 +83,27 @@ export function observeTelegramTransportFailure(
   const visited = new Set<object>();
   for (let index = 0; index < pending.length && index < MAX_NODES; index += 1) {
     const current = pending[index];
-    if (current === null || typeof current !== 'object' || visited.has(current)) continue;
+    if (current === null || typeof current !== 'object' || visited.has(current)) {
+      otherFailures++;
+      continue;
+    }
     visited.add(current);
     const value = current as Record<string, unknown>;
     if (typeof value.code === 'string' && codes.has(value.code)) {
       networkCodes.add(value.code as NetworkCode);
     }
+    // A wrapper may omit its code. An unclassified leaf of a multi-address
+    // failure, however, cannot be evidence that no bytes left this process.
+    if (
+      typeof value.code !== 'string' &&
+      value.cause === undefined &&
+      !(
+        current instanceof AggregateError &&
+        Array.isArray(current.errors) &&
+        current.errors.length > 0
+      )
+    )
+      otherFailures++;
     if (typeof value.code === 'string') {
       if (isConnectFailure(value)) connectFailures += 1;
       else otherFailures += 1;

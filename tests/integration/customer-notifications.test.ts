@@ -490,6 +490,16 @@ describe('the customer notification lane', () => {
     );
   });
 
+  it('never sends a delivered prefix again when a later part is rate limited', async () => {
+    const id = await customer(tenantA, '5804');
+    await enqueue(tenantA, id, 'PAYMENT_EXPIRED', ctx.container.ids.uuid());
+    outcomes = [{ outcome: 'RATE_LIMITED', retryAfterMs: 30000, partiallyDelivered: true }];
+    await sweep(lane());
+    expect((await rows(tenantA))[0]?.state).toBe('UNCONFIRMED');
+    expect((await sweep(lane())).claimed).toBe(0);
+    expect(sends).toHaveLength(1);
+  });
+
   it('a rate limit spends NO attempt and leaves the row claimable at Telegram’s time', async () => {
     /*
      * The defect `docs/phase4h-audit.md` §6b measured, in the new lane. A 429 is

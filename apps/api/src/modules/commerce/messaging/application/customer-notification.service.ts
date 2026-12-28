@@ -1967,9 +1967,11 @@ export class CustomerNotificationService {
           at.getTime() + Math.max(result.retryAfterMs ?? 0, CUSTOMER_NOTIFICATION_BACKOFF_MS),
         );
         try {
-          await this.deps.uow.run(scope, async (tx) =>
-            this.deps.notifications.deferUntil(scope, row.id, retryAt, at, tx),
-          );
+          if (!result.partiallyDelivered) {
+            await this.deps.uow.run(scope, async (tx) =>
+              this.deps.notifications.deferUntil(scope, row.id, retryAt, at, tx),
+            );
+          }
         } finally {
           // The confirmed 429 applies to the bot even if storing this row's deferral fails.
           try {
@@ -1992,7 +1994,8 @@ export class CustomerNotificationService {
             );
           }
         }
-        return 'rateLimited';
+        // Still share the bot hold above, but leave a delivered prefix for review.
+        if (!result.partiallyDelivered) return 'rateLimited';
       }
 
       const attemptsAfter = row.attempts + 1;
@@ -2003,8 +2006,9 @@ export class CustomerNotificationService {
        * Only for a fresh send: an edited order screen has already been changed.
        */
       const neverSent = answered === null && result.neverSent === true;
-      const to =
-        result.outcome === 'DELIVERED'
+      const to = result.partiallyDelivered
+        ? 'UNCONFIRMED'
+        : result.outcome === 'DELIVERED'
           ? 'DELIVERED'
           : result.outcome === 'UNKNOWN'
             ? !neverSent
@@ -2013,6 +2017,8 @@ export class CustomerNotificationService {
                 ? 'FAILED'
                 : 'PENDING'
             : result.reason === 'RECIPIENT_UNAVAILABLE' ||
+                result.reason === 'TEXT_OVER_BOUND' ||
+                result.reason === 'CAPTION_OVER_BOUND' ||
                 attemptsAfter >= CUSTOMER_NOTIFICATION_MAX_ATTEMPTS
               ? 'FAILED'
               : 'PENDING';
@@ -2041,7 +2047,10 @@ export class CustomerNotificationService {
                 ? new Date(
                     at.getTime() +
                       (neverSent
-                        ? neverSentBackoffMs(attemptsAfter)
+                        ? Math.min(
+                            NEVER_SENT_BACKOFF_MAX_MS,
+                            neverSentBackoffMs(attemptsAfter) + Math.floor(Math.random() * 10_000),
+                          )
                         : CUSTOMER_NOTIFICATION_BACKOFF_MS),
                   )
                 : null,

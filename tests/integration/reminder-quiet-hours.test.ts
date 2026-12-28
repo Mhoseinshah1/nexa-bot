@@ -453,6 +453,20 @@ describe('quiet hours for customer reminders (HF-A9)', () => {
     expect(sends).toHaveLength(2);
   });
 
+  it('retires expired payment reminders even for a blocked customer without spending a send', async () => {
+    await pendingPayment(8);
+    await pendingPass();
+    expect((await notifications()).map((n) => n.state)).toEqual(['PENDING']);
+    await ctx.container.database.db.execute(sql`
+      UPDATE customers SET status='BLOCKED', blocked_at=now() WHERE id=${customerA}
+    `);
+    expect(await deliver()).toMatchObject({ claimed: 0, superseded: 0 });
+    const later = new Date(ctx.container.clock.now().getTime() + 15 * 60_000);
+    expect(await deliver(at(later))).toMatchObject({ claimed: 0, superseded: 1 });
+    expect((await notifications())[0]).toMatchObject({ state: 'SUPERSEDED', attempts: 0 });
+    expect(sends).toHaveLength(0);
+  });
+
   it('creates no duplicate while a reminder is held, however often the sweeps run', async () => {
     const end = await quietAroundNow();
     await service(2.5);

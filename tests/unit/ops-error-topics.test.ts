@@ -90,6 +90,7 @@ const EXPECTED: Readonly<Record<string, OpsLogTopicCategory>> = {
   'telegram.ops_group_update_failed': 'BOT',
   'telegram.message_retention_failing': 'BOT',
   'telegram.message_retention_recovered': 'BOT',
+  'channels.membership_customer_unresolved': 'BOT',
   'channels.membership_unavailable': 'BOT',
   'channels.membership_recovered': 'BOT',
   'support.business_update_failed': 'BOT',

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { SettingsPage } from '../../apps/web/src/pages/settings';
-import { AlertsPage } from '../../apps/web/src/pages/alerts';
+import { AlertsPage, telegramObservationLines } from '../../apps/web/src/pages/alerts';
 import { SystemPage } from '../../apps/web/src/pages/system';
 import { event, renderPage, setting, stubApi } from './harness';
 import { openFilterPanel } from './ui-helpers';
@@ -1336,4 +1336,21 @@ describe('system and operations', () => {
     ]);
     expect(screen.getByText(/گروه گزارش تلگرام/)).toBeInTheDocument();
   });
+});
+
+it('limits Telegram diagnostics to public stages, timings and network categories', () => {
+  const sample = {
+    stage: 'BEFORE_RESPONSE_HEADERS',
+    durationMs: 50,
+    networkCodes: ['ECONNRESET', 'PRIVATE'],
+    url: 'PRIVATE',
+  };
+  expect(
+    telegramObservationLines('telegram.customer_send_failed', { transportObservation: sample }),
+  ).toEqual(['ECONNRESET · BEFORE_RESPONSE_HEADERS · durationMs=50']);
+  expect(
+    telegramObservationLines('channels.membership_unavailable', {
+      transportObservations: [{ stage: 'PRIVATE', aborted: true, durationMs: 3001 }],
+    }),
+  ).toEqual(['ABORTED · durationMs=3001']);
 });
