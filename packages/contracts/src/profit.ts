@@ -98,6 +98,8 @@ export const profitCostQualitySchema = z.strictObject({
   /** Orders paid at a gateway whose fee nobody recorded. */
   ordersWithoutFee: count,
   trafficGiftsWithoutCost: count.optional(),
+  /** Orders with a compensation observation that has no amount in the report currency. */
+  ordersWithoutCompensationAmount: count.optional(),
 });
 
 export const profitReportSchema = z.strictObject({
@@ -140,6 +142,7 @@ export const profitReportSchema = z.strictObject({
       category: z.string().nullable(),
       lines: profitLinesSchema,
       missing: count,
+      incompleteNet: z.boolean().optional(),
     }),
   ),
   audiences: z
@@ -150,6 +153,7 @@ export const profitReportSchema = z.strictObject({
         title: z.string(),
         lines: profitLinesSchema,
         missing: count,
+        incompleteNet: z.boolean().optional(),
       }),
     )
     .optional(),
@@ -160,6 +164,7 @@ export const profitReportSchema = z.strictObject({
       title: z.string().nullable(),
       lines: profitLinesSchema,
       missing: count,
+      incompleteNet: z.boolean().optional(),
     }),
   ),
 });
