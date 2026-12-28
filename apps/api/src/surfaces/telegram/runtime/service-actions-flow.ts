@@ -7,6 +7,7 @@ import {
   RENEWAL_BROWSE_MAX_PAGE,
   type RenewalBrowseSelection,
   type TenantContext,
+  formatLatinPercent,
   type ActorContext,
   type Money,
   DEVICE_ADDON_MAX_QUANTITY,
@@ -646,13 +647,18 @@ export async function renewMenu(
   }
   for (const plan of renewal?.plans ?? []) {
     if (plan.price === null) continue;
-    const breakdown = (await rt.deps.resellerSavingsText?.(scope, plan.resellerSavings)) ?? null;
+    const savings = plan.resellerSavings;
+    const percent =
+      savings === undefined
+        ? null
+        : formatLatinPercent(savings.saved.amountMinor, savings.listPrice.amountMinor);
     buttons.push({
       ...inlineLabel('service.renew_option', {
-        title: breakdown === null ? plan.title : `${plan.title} · ${breakdown}`,
+        title: plan.title,
         price: listedPrice({ ...plan, price: plan.price }),
       }),
       data: `${SERVICE_RENEW_PLAN_CALLBACK_PREFIX}${encodeIdPair(service.id, plan.id)}`,
+      ...(percent === null ? {} : { resellerPercent: percent }),
       ...personalDiscountOf(plan),
     });
   }

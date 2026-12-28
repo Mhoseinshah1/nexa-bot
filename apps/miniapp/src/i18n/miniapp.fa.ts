@@ -102,11 +102,22 @@ export const MINIAPP_FA = {
   'miniapp.service_files': 'فایل‌های اتصال',
   'miniapp.service_files_in_bot': 'سرویس را در ربات باز کنید و «دریافت فایل‌های اتصال» را بزنید.',
   'miniapp.service_files_open_bot': 'باز کردن سرویس در ربات',
+  'miniapp.service_files_single': 'انتخاب فایل اتصال',
+  'miniapp.service_files_wait': 'برای دریافت دوبارهٔ فایل‌ها {seconds} ثانیه صبر کنید.',
+  'miniapp.service_files_send': 'ارسال فایل‌ها به ربات',
+  'miniapp.service_files_sent': 'همهٔ فایل‌ها به گفت‌وگوی خصوصی شما با ربات ارسال شدند.',
+  'miniapp.service_files_bot': 'ورود به ربات',
+  'miniapp.service_files_check_bot':
+    'ارسال همهٔ فایل‌ها تأیید نشد. پیش از تلاش دوباره، گفت‌وگو با ربات را بررسی کنید.',
+  'miniapp.service_files_unsupported':
+    'این محیط از دانلود مستقیم پشتیبانی نمی‌کند. ارسال به ربات را انتخاب کنید.',
   'miniapp.service_files_download': 'دانلود فایل‌های اتصال',
-  'miniapp.service_files_download_hint': 'فایل‌ها با قالب اصلی در یک بستهٔ ZIP دریافت می‌شوند.',
-  'miniapp.reseller_base_price': 'قیمت پایه: {price}',
+  'miniapp.service_files_download_hint':
+    'فایل‌ها با قالب اصلی در یک بستهٔ ZIP دریافت می‌شوند. اگر دانلود شروع نشد، ارسال به ربات را انتخاب کنید.',
+  'miniapp.reseller_short': '{percent} تخفیف',
+  'miniapp.reseller_base_price': 'قیمت اصلی: {price}',
   'miniapp.reseller_your_price': 'قیمت نمایندگی: {price}',
-  'miniapp.reseller_saved': 'صرفه‌جویی: {amount} ({percent})',
+  'miniapp.reseller_saved': 'تخفیف نمایندگی: {percent} • مبلغ تخفیف: {amount}',
   'miniapp.service_files_manual':
     'در ربات، از بخش «سرویس‌های من» این سرویس را باز کنید و «دریافت فایل‌های اتصال» را بزنید.',
   'miniapp.service_files_unavailable':

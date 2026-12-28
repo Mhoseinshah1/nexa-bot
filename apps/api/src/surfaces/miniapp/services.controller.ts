@@ -14,6 +14,8 @@ import {
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import {
   ADDON_QUANTITY_STEP,
+  MINIAPP_ERROR_CODES,
+  NexaError,
   MINIAPP_API_PREFIX,
   MINIAPP_ROUTES,
   MINIAPP_SERVICE_ACTIONS,
@@ -240,12 +242,24 @@ export class MiniAppServicesController {
     };
   }
 
-  @Get(MINIAPP_ROUTES.serviceFilesZip)
-  async connectionFiles(
-    @Req() request: FastifyRequest,
-    @Param('serviceId') serviceId: string,
-    @Res() reply: FastifyReply,
-  ): Promise<void> {
+  @Post(MINIAPP_ROUTES.serviceFilesSend)
+  @HttpCode(200)
+  async sendFiles(@Req() request: FastifyRequest, @Param('serviceId') serviceId: string) {
+    const call = await miniAppCall(this.container, request, { gated: true });
+    const { scope, customer, botInstanceId } = call.context;
+    const key = miniAppKey(request, call, 'service-files');
+    const service = await this.ownService(call, serviceId);
+    if (await this.container.provisioning.changeInProgress(scope, service)) throw notFound();
+    return this.container.subscriptionFiles.sendFromMiniApp(scope, call.actor, {
+      customerId: customer.id,
+      serviceId: service.id,
+      chatId: customer.telegramUserId,
+      botInstanceId,
+      key,
+    });
+  }
+
+  private async readFiles(request: FastifyRequest, serviceId: string) {
     const call = await miniAppCall(this.container, request, { gated: true });
     const { scope, customer } = call.context;
     const service = await this.ownService(call, serviceId);
@@ -254,14 +268,51 @@ export class MiniAppServicesController {
       customerId: customer.id,
       serviceId: service.id,
     });
+    if (result.outcome === 'RATE_LIMITED')
+      throw new NexaError({
+        kind: 'RATE_LIMITED',
+        code: MINIAPP_ERROR_CODES.MINIAPP_RATE_LIMITED,
+        message: 'Connection file cooldown',
+        details: { retryAfterSeconds: result.retryAfterSeconds },
+      });
     if (result.outcome !== 'FILES') throw notFound();
     const names = uniqueNames(result.files.map((file) => sanitizeFileName(file.fileName)));
-    const archive = buildZip(
-      result.files.map((file, index) => ({
-        name: names[index] ?? `file-${String(index)}`,
-        bytes: file.bytes,
-      })),
-    );
+    return result.files.map((file, index) => ({
+      name: names[index] ?? `file-${String(index)}`,
+      bytes: file.bytes,
+    }));
+  }
+
+  // The WebView can save or share a single original file. Never mint a public download URL.
+  @Get(MINIAPP_ROUTES.serviceFiles)
+  async individualFiles(
+    @Req() request: FastifyRequest,
+    @Param('serviceId') serviceId: string,
+    @Res() reply: FastifyReply,
+  ) {
+    const files = await this.readFiles(request, serviceId);
+    const form = new FormData();
+    for (const file of files)
+      form.append(
+        'file',
+        new Blob([Uint8Array.from(file.bytes)], { type: 'application/octet-stream' }),
+        file.name,
+      );
+    const response = new Response(form);
+    await reply
+      .header('Cache-Control', 'no-store, private')
+      .header('X-Content-Type-Options', 'nosniff')
+      .type(response.headers.get('content-type')!)
+      .send(Buffer.from(await response.arrayBuffer()));
+  }
+
+  @Get(MINIAPP_ROUTES.serviceFilesZip)
+  async connectionFiles(
+    @Req() request: FastifyRequest,
+    @Param('serviceId') serviceId: string,
+    @Res() reply: FastifyReply,
+  ): Promise<void> {
+    const archive = buildZip(await this.readFiles(request, serviceId));
     await reply
       .header('Cache-Control', 'no-store, private')
       .header('X-Content-Type-Options', 'nosniff')

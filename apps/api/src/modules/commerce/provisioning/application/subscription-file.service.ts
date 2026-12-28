@@ -1,4 +1,6 @@
 import {
+  MINIAPP_ERROR_CODES,
+  NexaError,
   COMMERCE_ERROR_CODES,
   canFetchSubscriptionFiles,
   customerActionVerdict,
@@ -8,6 +10,7 @@ import {
   providerDescriptor,
   type ActorContext,
   type BotInstanceId,
+  type IdempotencyStore,
   type Clock,
   type PermissionKey,
   type ProviderAdapter,
@@ -22,6 +25,8 @@ import {
   type UserId,
   type ProviderSubscriptionFile,
 } from '@nexa/contracts';
+import { hashRequest } from '../../../platform/idempotency/infrastructure/drizzle-idempotency-store.js';
+import type { ScopeActivityReader } from '../../../platform/system/application/record-ping.service.js';
 import type { PermissionGuard } from '../../../platform/access/application/permission-guard.js';
 import type {
   PanelCredentialStore,
@@ -76,6 +81,10 @@ export interface SubscriptionFileDeps {
   readonly probeBudget: ProbeBudget;
   readonly messenger: Pick<CustomerMessenger, 'sendFile' | 'sendMediaGroup'>;
   readonly guard: PermissionGuard;
+  readonly miniAppDelivery?: {
+    readonly idempotency: IdempotencyStore;
+    readonly activity: ScopeActivityReader;
+  };
   readonly uow: UnitOfWork<TransactionScope>;
   readonly clock: Clock;
   /**
@@ -259,6 +268,52 @@ export class SubscriptionFileService {
       await this.deps.panelPolicy.forPanel(scope, service.panelId),
       'SUBSCRIPTION_FILES',
     ).allowed;
+  }
+
+  async sendFromMiniApp(
+    scope: TenantContext,
+    actor: ActorContext,
+    input: {
+      customerId: UserId;
+      serviceId: string;
+      chatId: string;
+      botInstanceId: BotInstanceId;
+      key: string;
+    },
+  ): Promise<{ delivered: boolean }> {
+    await this.deps.guard.check(scope, actor, SUBSCRIPTION_FILES_PERMISSION);
+    const delivery = this.deps.miniAppDelivery;
+    if (!delivery || !/^[1-9][0-9]{0,18}$/.test(input.chatId)) return { delivered: false };
+    const hash = hashRequest({
+      serviceId: input.serviceId,
+      customerId: input.customerId,
+      bot: input.botInstanceId,
+    });
+    const resultKey = input.key + ':result';
+    const { idempotency, activity } = delivery;
+    // Commit the claim before network I/O. A lost response must never replay credentials.
+    const claimed = await this.deps.uow.run(scope, async (tx) => {
+      if (!(await activity.scopeIsActive(scope, tx))) return false;
+      if (await idempotency.find(scope, 'MINI_APP', input.key, hash, tx)) return false;
+      return idempotency.remember(scope, 'MINI_APP', input.key, hash, true, tx);
+    });
+    if (!claimed) {
+      const previous = await idempotency.find<boolean>(scope, 'MINI_APP', resultKey, hash);
+      return { delivered: previous?.result === true };
+    }
+    const result = await this.send(scope, actor, input);
+    if (result.outcome === 'RATE_LIMITED')
+      throw new NexaError({
+        kind: 'RATE_LIMITED',
+        code: MINIAPP_ERROR_CODES.MINIAPP_RATE_LIMITED,
+        message: 'Connection file cooldown',
+        details: { retryAfterSeconds: result.retryAfterSeconds },
+      });
+    const delivered = result.outcome === 'SENT' && result.sent > 0 && result.failed === 0;
+    await this.deps.uow.run(scope, (tx) =>
+      idempotency.remember(scope, 'MINI_APP', resultKey, hash, delivered, tx),
+    );
+    return { delivered };
   }
 
   /**

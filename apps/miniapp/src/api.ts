@@ -123,14 +123,34 @@ export class MiniAppApi {
     return this.send('PUT', route, params, schema, body);
   }
 
-  /** A binary answer (the QR image) as an object URL; the caller revokes it. */
+  async connectionFiles(serviceId: string): Promise<File[]> {
+    const path = miniAppPath(MINIAPP_ROUTES.serviceFiles, { serviceId });
+    const response = await fetch(`${MINIAPP_API_PREFIX}${path}`, {
+      headers: this.headers(false),
+      cache: 'no-store',
+    });
+    if (!response.ok) await this.read(response, { parse: () => null });
+    const files = (await response.formData())
+      .getAll('file')
+      .filter((file): file is File => typeof file !== 'string' && file.size > 0);
+    if (!files.length) throw new Error('Empty download');
+    return files;
+  }
+
+  /** The caller revokes the resulting image or archive URL. */
   async blob(route: string, params: Record<string, string>): Promise<string> {
     const response = await fetch(`${MINIAPP_API_PREFIX}${miniAppPath(route, params)}`, {
       headers: this.headers(false),
       cache: 'no-store',
     });
     if (!response.ok) await this.read(response, { parse: () => null });
-    return URL.createObjectURL(await response.blob());
+    const blob = await response.blob();
+    if (route === MINIAPP_ROUTES.serviceFilesZip) {
+      const signature = new Uint8Array(await blob.slice(0, 4).arrayBuffer());
+      if (blob.type !== 'application/zip' || signature.join(',') !== '80,75,3,4')
+        throw new Error('Invalid archive');
+    }
+    return URL.createObjectURL(blob);
   }
 
   private async send<T>(

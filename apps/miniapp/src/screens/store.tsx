@@ -267,7 +267,7 @@ function Category({ categoryId, serverId }: { categoryId: string; serverId: stri
               <PersonalPrice price={product.price} discount={product.personalDiscount} />
             )}
           </div>
-          <ResellerSavings value={product.resellerSavings} />
+          <ResellerSavings compact value={product.resellerSavings} />
           <div className="vpn-plan-overview">
             {index === 0 && (
               <div className="vpn-plan-art">

@@ -1,3 +1,4 @@
+import { readZip } from '../support/zip-reader';
 import { createHmac } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -67,6 +68,7 @@ function initDataFor(user: { id: number; first_name: string }): string {
 describe('the mini app on a files-only panel', () => {
   let ctx: TestContext;
   let api: ApiApp;
+  let documents = 0;
   let telegram: Server;
   let panel: FakeMarzban | FakeRickpanel | undefined;
   let owner: ActorContext;
@@ -81,10 +83,17 @@ describe('the mini app on a files-only panel', () => {
 
   beforeAll(async () => {
     telegram = createServer((request: IncomingMessage, response: ServerResponse) => {
+      const album = request.url?.endsWith('/sendMediaGroup');
+      if (album || request.url?.endsWith('/sendDocument')) documents++;
       request.on('data', () => undefined);
       request.on('end', () => {
         response.writeHead(200, { 'content-type': 'application/json' });
-        response.end(JSON.stringify({ ok: true, result: { message_id: 11 } }));
+        response.end(
+          JSON.stringify({
+            ok: true,
+            result: album ? [{ message_id: 11 }, { message_id: 12 }] : { message_id: 11 },
+          }),
+        );
       });
     });
     await new Promise<void>((resolve) => telegram.listen(0, '127.0.0.1', resolve));
@@ -135,13 +144,14 @@ describe('the mini app on a files-only panel', () => {
     route: string,
     params: Record<string, string> = {},
     post?: unknown,
+    requestKey = key(),
   ) =>
     inject({
       method: post === undefined ? 'GET' : 'POST',
       url: `${MINIAPP_API_PREFIX}${miniAppPath(route, params)}`,
       headers: {
         authorization: `Bearer ${token}`,
-        ...(post === undefined ? {} : { 'idempotency-key': key() }),
+        ...(post === undefined ? {} : { 'idempotency-key': requestKey }),
       },
       ...(post === undefined ? {} : { payload: post }),
     });
@@ -287,12 +297,48 @@ describe('the mini app on a files-only panel', () => {
     });
     expect(foreign.statusCode).toBe(404);
     expect(rickpanel.filesCalls()).toBe(0);
+    const denied = await call(
+      await sessionFor(700902),
+      MINIAPP_ROUTES.serviceFilesSend,
+      { serviceId },
+      {},
+    );
+    expect(denied.statusCode).toBe(404);
+    expect(rickpanel.filesCalls()).toBe(0);
     const download = await call(token, MINIAPP_ROUTES.serviceFilesZip, { serviceId });
     expect(download.statusCode).toBe(200);
     expect(download.headers['content-type']).toBe('application/zip');
     expect(download.headers['cache-control']).toBe('no-store, private');
     expect(download.rawPayload.subarray(0, 4)).toEqual(Buffer.from([0x50, 0x4b, 0x03, 0x04]));
 
+    const zipped = readZip(download.rawPayload);
+    const limited = await call(token, MINIAPP_ROUTES.serviceFiles, { serviceId });
+    expect(limited.statusCode, limited.body).toBe(429);
+    expect(JSON.parse(limited.body)).toMatchObject({ error: { code: 'miniapp.rate_limited' } });
+    rickpanel.forgetFileReads();
+    const single = await call(token, MINIAPP_ROUTES.serviceFiles, { serviceId });
+    expect(single.statusCode).toBe(200);
+    const form = await new Response(Uint8Array.from(single.rawPayload), {
+      headers: { 'content-type': String(single.headers['content-type']) },
+    }).formData();
+    const originals = form.getAll('file') as File[];
+    expect(originals.length).toBe(2);
+    expect(JSON.parse(await originals[0]!.text())).toHaveProperty('outbounds');
+    expect(await originals[1]!.text()).toMatch(/^vless:/);
+    for (const file of originals)
+      expect(zipped.get(file.name)).toEqual(Buffer.from(await file.arrayBuffer()));
+    rickpanel.forgetFileReads();
+    const sentBefore = documents;
+    const requestKey = key();
+    const send = () =>
+      call(token, MINIAPP_ROUTES.serviceFilesSend, { serviceId }, { chatId: '700902' }, requestKey);
+    const sent = await send();
+    expect(sent.statusCode, sent.body).toBe(200);
+    expect(JSON.parse(sent.body)).toEqual({ delivered: true });
+    expect(documents).toBeGreaterThan(sentBefore);
+    const sentAfter = documents;
+    expect(JSON.parse((await send()).body)).toEqual({ delivered: true });
+    expect(documents).toBe(sentAfter);
     await ctx.container.database.db.execute(
       sql`UPDATE services SET state = 'EXPIRED', subscription_url = NULL WHERE id = ${serviceId}`,
     );

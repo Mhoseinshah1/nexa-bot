@@ -18,9 +18,11 @@
 .home-banner > img,
 .store-brand > img {
   display: block;
-  inline-size: 100%;
+  inline-size: auto;
   block-size: auto;
-  max-block-size: 360px;
+  max-inline-size: 100%;
+  max-block-size: clamp(88px, min(32vw, 22svh), 172px);
+  margin-inline: auto;
   object-fit: contain;
   border-radius: 12px;
 }
