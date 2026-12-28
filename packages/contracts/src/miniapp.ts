@@ -158,6 +158,7 @@ export const MINIAPP_ROUTES = {
   serviceQr: '/services/:serviceId/qr',
   // R11 A4: one named QR of a service (`SUB_LINK` or `SINGBOX`) on a panel that offers both.
   serviceQrKind: '/services/:serviceId/qr/:kind',
+  serviceFilesZip: '/services/:serviceId/connection-files.zip',
   serviceOffer: '/services/:serviceId/offers/:kind',
   serviceQuote: '/services/:serviceId/quotes',
   serviceLocations: '/services/:serviceId/locations',
@@ -756,6 +757,14 @@ export const miniAppPaymentStatusSchema = z.object({
       z.object({ state: z.literal('SUCCEEDED'), purchasedTrafficBytes: bytesSchema }),
     ])
     .optional(),
+  delivery: z
+    .discriminatedUnion('state', [
+      z.object({ state: z.literal('PENDING') }),
+      z.object({ state: z.literal('REVIEW') }),
+      z.object({ state: z.literal('UNAVAILABLE') }),
+      z.object({ state: z.literal('READY'), serviceId: idSchema }),
+    ])
+    .optional(),
   order: z
     .object({ id: idSchema, code: z.string(), state: z.enum(ORDER_STATES), title: z.string() })
     .nullable(),
@@ -936,6 +945,7 @@ export const miniAppServiceDetailSchema = miniAppServiceSummarySchema.extend({
   /** Files-only delivery: the existing Telegram action is offered, or files are unavailable. */
   blockManagement: z.literal(true).optional(),
   connectionFiles: z.enum(['TELEGRAM', 'UNAVAILABLE']).optional(),
+  connectionFilesDownload: z.literal(true).optional(),
   /** Whether a change is still being applied; the actions wait until it has its answer. */
   working: z.boolean(),
   /** The actions offered now, re-decided by every quote. */
