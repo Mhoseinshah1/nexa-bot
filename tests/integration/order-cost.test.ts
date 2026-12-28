@@ -138,6 +138,136 @@ describe('what a sale cost', () => {
       ...more,
     });
 
+  it('estimates only native sales using the quantity on each historical order, including rial', async () => {
+    const plan = await product();
+    const put = async (
+      purpose: string,
+      source = 'NEXA',
+      origin = 'STANDARD',
+      bytes = 1073741824,
+      currency = 'IRT',
+    ) => {
+      const id = ctx.container.ids.uuid();
+      await rows(sql`INSERT INTO orders (id,tenant_id,customer_id,state,purpose,product_id,panel_id,line_title,
+        line_duration_days,line_traffic_bytes,line_quantity,line_unit_price_amount,subtotal_amount,
+        discount_amount,total_amount,currency,quote,confirmed_at,settled_at,created_at,origin,source,source_ref)
+        VALUES (${id},${tenantA.tenantId},${customer},'PAID',${purpose},${purpose === 'CUSTOM_SERVICE' ? null : plan},${panel},'Order',
+        ${purpose === 'ADD_TRAFFIC' ? 0 : 30},${bytes},1,50000,50000,0,50000,${currency},'{}'::jsonb,
+        now(),now(),now(),${origin},${source},${source === 'NEXA' ? null : id})`);
+      return id;
+    };
+    await put('NEW_SERVICE', 'MIRZA', 'LEGACY_HISTORY');
+    await put('NEW_SERVICE', 'MIRZA');
+    await put('NEW_SERVICE', 'NEXA', 'STANDARD', 0);
+    await put('NEW_SERVICE');
+    await put('RENEW');
+    await put('CUSTOM_SERVICE');
+    const rial = await put('ADD_TRAFFIC', 'NEXA', 'STANDARD', 536870912, 'IRR');
+    const cost = ctx.container.costs;
+    const input = { start: '2000-01-01T00:00:00.000Z', end: '2099-01-01T00:00:00.000Z' };
+    const preview = await cost.previewEstimates(tenantA, owner, input);
+    expect(preview).toMatchObject({ count: 4, trafficBytes: '3758096384', costToman: '10500' });
+    await cost.applyEstimates(tenantA, owner, {
+      ...input,
+      fingerprint: preview.fingerprint,
+      confirmed: true,
+      idempotencyKey: key(),
+    });
+    expect(
+      await rows(sql`SELECT amount::text as amount FROM order_cost_lines WHERE order_id=${rial}`),
+    ).toEqual([{ amount: '15000' }]);
+    expect(
+      await rows(sql`SELECT count(*)::int as n FROM audit_logs WHERE action='cost.estimate'`),
+    ).toEqual([{ n: 1 }]);
+  });
+
+  it('requires an exact owner preview and appends historical estimates once without altering orders', async () => {
+    const productId = await product();
+    const orderId = await sell(productId);
+    const { costs, reports } = ctx.container;
+    const input = { start: '2000-01-01T00:00:00.000Z', end: '2099-01-01T00:00:00.000Z' };
+    const preview = () => costs.previewEstimates(tenantA, owner, input);
+    const other = adminActorFor(
+      await createAdmin(ctx.container, tenantB, { username: 'other-cost', roleKeys: ['owner'] }),
+    );
+    const op = adminActorFor(
+      await createAdmin(ctx.container, tenantA, {
+        username: 'operator-cost',
+        roleKeys: ['operator'],
+      }),
+    );
+    expect((await costs.previewEstimates(tenantB, other, input)).count).toBe(0);
+    await expect(costs.previewEstimates(tenantA, op, input)).rejects.toMatchObject({
+      kind: 'PERMISSION_DENIED',
+    });
+    const quote = await preview();
+    expect(quote).toMatchObject({
+      count: 1,
+      costToman: '150000',
+      trafficBytes: '53687091200',
+      more: false,
+    });
+    expect((await costOf(orderId)).lines).toEqual([]);
+    const command = {
+      ...input,
+      confirmed: true,
+      fingerprint: quote.fingerprint,
+      idempotencyKey: key(),
+    };
+    await expect(costs.applyEstimates(tenantA, op, command)).rejects.toMatchObject({
+      kind: 'PERMISSION_DENIED',
+    });
+    await expect(
+      costs.applyEstimates(tenantA, owner, { ...command, rateToman: 1 }),
+    ).rejects.toThrow();
+    const ordersBefore = await rows(sql`SELECT id,total_amount,state FROM orders`);
+    const walletsBefore = await rows(sql`SELECT * FROM wallet_entries ORDER BY id`);
+    const commands = [command, { ...command, idempotencyKey: key() }];
+    const results = await Promise.allSettled(
+      commands.map((body) => costs.applyEstimates(tenantA, owner, body)),
+    );
+    expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+    const winner = results.findIndex((result) => result.status === 'fulfilled');
+    const replay = await costs.applyEstimates(tenantA, owner, commands[winner]);
+    expect(results[winner]).toEqual({ status: 'fulfilled', value: replay });
+    expect((await preview()).count).toBe(0);
+    expect((await costOf(orderId)).lines).toMatchObject([
+      { source: 'HISTORICAL_ESTIMATE', amountMinor: '150000' },
+    ]);
+    expect(await rows(sql`SELECT id,total_amount,state FROM orders`)).toEqual(ordersBefore);
+    expect(await rows(sql`SELECT * FROM wallet_entries ORDER BY id`)).toEqual(walletsBefore);
+    expect(
+      (await reports.profit(tenantA, owner, { range: 'TODAY' }, { section: 'VPN' })).quality
+        .estimatedCost,
+    ).toBe('150000');
+  });
+
+  it('refuses stale previews and skips an actual cost even without a settlement snapshot', async () => {
+    const orderId = await sell(await product());
+    await ctx.container.database.db.execute(sql`TRUNCATE order_cost_lines,order_cost_snapshots`);
+    const costs = ctx.container.costs;
+    const input = {
+      start: '2000-01-01T00:00:00.000Z',
+      end: '2099-01-01T00:00:00.000Z',
+      rateToman: 1234,
+    };
+    const preview = await costs.previewEstimates(tenantA, owner, input);
+    expect(preview.costToman).toBe('61700');
+    await charge(orderId, { amountMinor: '10000' });
+    await expect(
+      costs.applyEstimates(tenantA, owner, {
+        ...input,
+        confirmed: true,
+        fingerprint: preview.fingerprint,
+        idempotencyKey: key(),
+      }),
+    ).rejects.toThrow();
+    expect((await costs.previewEstimates(tenantA, owner, input)).count).toBe(0);
+    expect((await costOf(orderId)).effective).toMatchObject([
+      { basis: 'ACTUAL', convertedMinor: '10000' },
+    ]);
+  });
+
   it('copies the costs in force onto the order once, and no later edit reaches it', async () => {
     const productId = await product();
     const before = await sell(productId);

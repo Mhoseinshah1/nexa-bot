@@ -18,6 +18,8 @@ import {
 } from '@nexa/contracts';
 import {
   ApiError,
+  previewHistoricalCosts,
+  applyHistoricalCosts,
   fetchExpenses,
   fetchOrdersWithoutCost,
   fetchProfit,
@@ -26,7 +28,13 @@ import {
   voidExpense,
   type ReportRangeSelection,
 } from '../api/client';
-import { currencyLabel, formatDate, formatMoneyText, formatNumber } from '../format';
+import {
+  formatTrafficGbText,
+  currencyLabel,
+  formatDate,
+  formatMoneyText,
+  formatNumber,
+} from '../format';
 import { axisLabel } from '../dashboard-view';
 import { t, type WebKey } from '../i18n/web.fa';
 import { setQueries, useLinkHandler, type Route } from '../router';
@@ -99,6 +107,7 @@ export function ProfitTab({
   const section = oneOf(PROFIT_SECTIONS, route.query.get('section')) ?? 'ALL';
   const granularity = oneOf(FINANCIAL_GRANULARITIES, route.query.get('granularity'));
   const currency = oneOf(CURRENCY_CODES, route.query.get('currency'));
+  const [estimate, setEstimate] = useState<ProfitReport['period']['current'] | null>(null);
   const [missing, setMissing] = useState(false);
   const [adding, setAdding] = useState(false);
   const query = useQuery({
@@ -139,6 +148,18 @@ export function ProfitTab({
           </Select>
         )}
         <span className="pl-bar-end">
+          {mayEdit &&
+            data &&
+            (section === 'VPN' || section === 'ALL') &&
+            !query.isPlaceholderData &&
+            rangeIsComplete(selection) && (
+              <Button size="sm" onClick={() => setEstimate(data.period.current)}>
+                {t('web.estimate_title')}
+              </Button>
+            )}
+          {mayEdit && estimate && (
+            <EstimateCosts period={estimate} close={() => setEstimate(null)} />
+          )}
           {exports(data?.granularity ?? granularity)}
           {mayEdit && (
             <Button size="sm" variant="primary" icon="plus" onClick={() => setAdding(true)}>
@@ -666,6 +687,125 @@ function MissingCosts({
       </div>
       {chosen !== null && <StateCost order={chosen} onClose={() => setChosen(null)} />}
     </Drawer>
+  );
+}
+
+function EstimateCosts({
+  period,
+  close,
+}: {
+  period: ProfitReport['period']['current'];
+  close: () => void;
+}) {
+  const [rate, setRate] = useState('3000');
+  const id = useId();
+  const client = useQueryClient();
+  const notify = useToast();
+  const submission = useSubmissionKey();
+  const input = {
+    start: period.start,
+    end: period.effectiveEnd,
+    rateToman: Number(minorOf(rate, 'IRT')),
+  };
+  const preview = useMutation({ mutationFn: () => previewHistoricalCosts(input) });
+  const save = useMutation({
+    mutationFn: () => {
+      const command = {
+        ...input,
+        confirmed: true as const,
+        fingerprint: preview.data!.fingerprint,
+      };
+      return applyHistoricalCosts({ ...command, idempotencyKey: submission.current(command) });
+    },
+    onSuccess: () => {
+      submission.settle();
+      notify({ tone: 'ok', message: t('web.estimate_saved') });
+      void client.invalidateQueries({ queryKey: [KEY] });
+      void client.invalidateQueries({ queryKey: ['costs', 'order'] });
+      close();
+    },
+    onError: (error) => {
+      submission.settleOn(error);
+      preview.reset();
+    },
+  });
+  const result = preview.data;
+  const busy = preview.isPending || save.isPending;
+  return (
+    <Modal
+      open
+      title={t('web.estimate_title')}
+      onClose={() => {
+        if (!busy) close();
+      }}
+      foot={
+        result && result.count > 0 ? (
+          <Button variant="primary" disabled={busy} onClick={() => save.mutate()}>
+            {t('web.estimate_apply')}
+          </Button>
+        ) : (
+          <Button
+            disabled={busy || input.rateToman < 1 || input.rateToman > 1_000_000_000}
+            onClick={() => {
+              save.reset();
+              preview.mutate();
+            }}
+          >
+            {t('web.estimate_preview')}
+          </Button>
+        )
+      }
+    >
+      <div className="stack">
+        <p>
+          {fill(t('web.estimate_range'), {
+            start: period.startLocal,
+            end: period.endLocalInclusive,
+          })}
+        </p>
+        <p className="muted small">{t('web.estimate_note')}</p>
+        <Field label={t('web.estimate_rate')} htmlFor={id} required>
+          <Input
+            id={id}
+            dir="ltr"
+            inputMode="numeric"
+            value={rate}
+            disabled={busy}
+            maxLength={10}
+            onChange={(e) => {
+              preview.reset();
+              save.reset();
+              setRate(e.target.value);
+            }}
+          />
+        </Field>
+        {result && (
+          <div role="status">
+            <p>
+              {fill(t('web.estimate_count'), {
+                count: formatNumber(result.count),
+                volume: formatTrafficGbText(BigInt(result.trafficBytes)),
+              })}
+            </p>
+            <p>
+              {t('web.estimate_total')}{' '}
+              <Money value={{ amountMinor: result.costToman, currency: 'IRT' }} />
+            </p>
+            {result.more && <Banner tone="warn">{t('web.estimate_more')}</Banner>}
+          </div>
+        )}
+        {preview.isError && (
+          <Banner tone="danger">
+            {messageFor(preview.error)} <ErrorRef error={preview.error} />
+          </Banner>
+        )}
+        {save.isError && (
+          <Banner tone="danger">
+            {t('web.estimate_refresh')} <ErrorRef error={save.error} />
+          </Banner>
+        )}
+      </div>
+    </Modal>
   );
 }
 

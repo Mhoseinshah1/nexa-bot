@@ -1,6 +1,11 @@
 import {
   COMMERCE_ERROR_CODES,
   PLATFORM_ERROR_CODES,
+  HISTORICAL_COST_BATCH,
+  historicalCostInputSchema,
+  historicalCostApplySchema,
+  type HistoricalCostInput,
+  type HistoricalCostPreview,
   costRulesQuerySchema,
   errors,
   recordCostObservationRequestSchema,
@@ -25,7 +30,7 @@ import { hashRequest } from '../../../platform/idempotency/infrastructure/drizzl
 import type { ScopeActivityReader } from '../../../platform/system/application/record-ping.service.js';
 import type { FxService } from '../../fx/application/fx.service.js';
 import type { ReportAccess } from '../../reporting/application/report-access.js';
-import { convert, effectiveCosts } from '../domain/cost.js';
+import { amountFor, convert, effectiveCosts } from '../domain/cost.js';
 import { costQuote } from './cost-capture.service.js';
 import type { CostObservationRecord, CostRepository, CostRuleRow } from './ports.js';
 
@@ -47,6 +52,69 @@ interface CostDeps extends AuthorizedMutationDeps {
  */
 export class CostService {
   constructor(private readonly deps: CostDeps) {}
+
+  private async estimates(scope: TenantContext, input: HistoricalCostInput, tx?: TransactionScope) {
+    const { start, end, rateToman } = input;
+    const from = new Date(start),
+      to = new Date(end);
+    if (from >= to) throw invalid('Invalid date range', 'RANGE');
+    const rows = await this.deps.repository.estimateCandidates(scope, from, to, tx);
+    const lines = rows.slice(0, HISTORICAL_COST_BATCH).map((row) => {
+      const factor = row.currency === 'IRR' ? 10n : 1n;
+      const rate = BigInt(rateToman) * factor;
+      const toman = amountFor('PER_GB', BigInt(rateToman), {
+        trafficBytes: row.bytes,
+        days: null,
+      });
+      if (toman === null || toman * factor > 9223372036854775807n)
+        throw invalid('Invalid estimate', 'AMOUNT');
+      const amount = toman * factor;
+      return { ...row, rate, amount, toman };
+    });
+    const preview: HistoricalCostPreview = {
+      count: lines.length,
+      more: rows.length > lines.length,
+      trafficBytes: lines.reduce((sum, line) => sum + line.bytes, 0n).toString(),
+      costToman: lines.reduce((sum, line) => sum + line.toman, 0n).toString(),
+      fingerprint: hashRequest({
+        tenant: scope.tenantId,
+        start,
+        end,
+        rateToman,
+        orders: lines.map((row) => [row.id, row.bytes.toString(), row.currency]),
+      }),
+    };
+    return { preview, lines };
+  }
+
+  async previewEstimates(scope: TenantContext, actor: ActorContext, body: unknown) {
+    await this.deps.access.authorize(scope, actor, 'settings.edit');
+    await this.deps.access.authorize(scope, actor, 'reports.view');
+    return (await this.estimates(scope, historicalCostInputSchema.parse(body))).preview;
+  }
+
+  async applyEstimates(scope: TenantContext, actor: ActorContext, body: unknown) {
+    await this.deps.access.authorize(scope, actor, 'reports.view');
+    const { idempotencyKey, ...input } = historicalCostApplySchema.parse(body);
+    return this.append(
+      scope,
+      actor,
+      'cost.estimate',
+      'CostEstimateBatch',
+      null,
+      idempotencyKey,
+      input,
+      {
+        write: async (_id, _admin, now, tx) => {
+          const { preview, lines } = await this.estimates(scope, input, tx);
+          if (!lines.length || preview.fingerprint !== input.fingerprint)
+            throw invalid('Refresh the estimate preview', 'STALE_PREVIEW');
+          await this.deps.repository.appendEstimates(scope, lines, now, tx);
+          return { ...input, ...preview, orderIds: lines.map((line) => line.id) };
+        },
+      },
+    );
+  }
 
   async rules(scope: TenantContext, actor: ActorContext, query: unknown): Promise<CostRulesPage> {
     await this.deps.access.authorize(scope, actor, 'reports.view');
@@ -274,8 +342,8 @@ export class CostService {
   private async append(
     scope: TenantContext,
     actor: ActorContext,
-    action: 'cost.rule' | 'cost.observation',
-    entityType: 'CostRule' | 'Order',
+    action: 'cost.rule' | 'cost.observation' | 'cost.estimate',
+    entityType: 'CostRule' | 'Order' | 'CostEstimateBatch',
     entityId: string | null,
     idempotencyKey: string,
     request: object,

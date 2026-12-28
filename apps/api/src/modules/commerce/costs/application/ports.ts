@@ -95,7 +95,24 @@ export interface OrderMoneyMovements {
   readonly customerFee: bigint;
 }
 
+export interface EstimateCandidate {
+  readonly id: string;
+  readonly bytes: bigint;
+  readonly currency: 'IRT' | 'IRR';
+}
 export interface CostRepository {
+  estimateCandidates(
+    scope: TenantContext,
+    start: Date,
+    end: Date,
+    tx?: TransactionScope,
+  ): Promise<EstimateCandidate[]>;
+  appendEstimates(
+    scope: TenantContext,
+    lines: readonly (EstimateCandidate & { rate: bigint; amount: bigint })[],
+    now: Date,
+    tx: TransactionScope,
+  ): Promise<void>;
   insertTrafficGift(
     scope: TenantContext,
     gift: {

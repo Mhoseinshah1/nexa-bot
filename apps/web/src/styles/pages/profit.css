@@ -18,7 +18,11 @@
   margin-inline-start: auto;
 }
 .pl-page .kpi-row {
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 198px), 1fr));
+}
+.pl-page .kpi-cell-value .money {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .pl-result .kpi-cell:last-child {
   background: var(--accent-soft);
@@ -121,9 +125,6 @@
   }
   .pl-split .donut-svg {
     align-self: center;
-  }
-  .pl-page .kpi-row {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .pl-bar-end {
     margin-inline-start: 0;

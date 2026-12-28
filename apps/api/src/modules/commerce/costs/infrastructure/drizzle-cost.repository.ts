@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, inArray, lt, lte, sql } from 'drizzle-orm';
 import {
+  HISTORICAL_COST_BATCH,
   SALE_ORDER_ORIGINS,
   SALE_ORDER_PURPOSES,
   PAYMENT_GATEWAY_PROVIDERS,
@@ -32,6 +33,7 @@ import {
   type TransactionScope,
 } from '../../../../infrastructure/persistence/unit-of-work.js';
 import type {
+  EstimateCandidate,
   CostObservationRecord,
   CostRepository,
   CostRuleRecord,
@@ -53,6 +55,87 @@ export class DrizzleCostRepository implements CostRepository {
 
   private exec(tx?: TransactionScope): Executor {
     return tx?.tx ?? this.db;
+  }
+
+  async estimateCandidates(
+    scope: TenantContext,
+    start: Date,
+    end: Date,
+    tx?: TransactionScope,
+  ): Promise<EstimateCandidate[]> {
+    const tenantId = requireTenantId(scope);
+    const query = () =>
+      this.exec(tx)
+        .select({ id: orders.id, bytes: orders.lineTrafficBytes, currency: orders.currency })
+        .from(orders)
+        .where(
+          and(
+            eq(orders.tenantId, tenantId),
+            eq(orders.source, 'NEXA'),
+            eq(orders.origin, 'STANDARD'),
+            eq(orders.businessDomain, 'VPN'),
+            inArray(orders.state, ['PAID', 'REFUNDED']),
+            inArray(orders.currency, ['IRT', 'IRR']),
+            inArray(orders.purpose, [
+              'NEW_SERVICE',
+              'CUSTOM_SERVICE',
+              'RENEW',
+              'ADD_TRAFFIC',
+              'ADD_TRAFFIC_TIME',
+            ]),
+            sql`${orders.lineTrafficBytes}>0 AND ${orders.settledAt}>=${start.toISOString()}::timestamptz AND ${orders.settledAt}<${end.toISOString()}::timestamptz
+        AND NOT EXISTS (SELECT 1 FROM order_cost_lines l WHERE l.tenant_id=${orders.tenantId} AND l.order_id=${orders.id} AND l.component NOT IN ('PAYMENT_FEE','COMPENSATION'))
+        AND NOT EXISTS (SELECT 1 FROM order_cost_observations o WHERE o.tenant_id=${orders.tenantId} AND o.order_id=${orders.id} AND o.component NOT IN ('PAYMENT_FEE','COMPENSATION'))`,
+          ),
+        )
+        .orderBy(asc(orders.id))
+        .limit(HISTORICAL_COST_BATCH + 1);
+    // Serialize with the owner's actual-cost path. Refresh the snapshot after any lock wait.
+    const locked = tx ? await query().for('update') : null;
+    const rows = await query();
+    // A concurrent settlement can change the limited page while waiting. Never
+    // write estimates for a newly visible order that we did not lock.
+    if (locked && rows.some((row, index) => locked[index]?.id !== row.id)) return [];
+    return rows.map(({ id, bytes, currency }) => ({
+      id,
+      bytes: bytes!,
+      currency: currency as 'IRT' | 'IRR',
+    }));
+  }
+  async appendEstimates(
+    scope: TenantContext,
+    lines: readonly (EstimateCandidate & { rate: bigint; amount: bigint })[],
+    now: Date,
+    tx: TransactionScope,
+  ) {
+    const tenantId = requireTenantId(scope);
+    // Preserve the original settlement snapshot, including an UNKNOWN assessment.
+    await tx.tx
+      .insert(orderCostSnapshots)
+      .values(
+        lines.map(({ id }) => ({
+          tenantId,
+          orderId: id,
+          status: 'RECORDED' as const,
+          capturedAt: now,
+        })),
+      )
+      .onConflictDoNothing();
+    // Settlement uses positive line numbers. The primary key also fences duplicate estimates.
+    await tx.tx.insert(orderCostLines).values(
+      lines.map(({ id, rate, amount, currency }) => ({
+        tenantId,
+        orderId: id,
+        lineNo: 0,
+        component: 'PROVIDER' as const,
+        source: 'HISTORICAL_ESTIMATE' as const,
+        basis: 'PER_GB' as const,
+        unitAmount: rate,
+        currency,
+        amount,
+        convertedAmount: amount,
+      })),
+    );
   }
 
   async subjectExists(
@@ -147,6 +230,12 @@ export class DrizzleCostRepository implements CostRepository {
     tx?: TransactionScope,
   ): Promise<CostedOrder | null> {
     const tenantId = requireTenantId(scope);
+    if (tx)
+      await tx.tx
+        .select({ id: orders.id })
+        .from(orders)
+        .where(and(eq(orders.tenantId, tenantId), eq(orders.id, orderId)))
+        .for('update');
     const [row] = await this.exec(tx)
       .select({
         id: orders.id,
