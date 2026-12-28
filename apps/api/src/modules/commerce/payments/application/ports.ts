@@ -200,6 +200,7 @@ export interface PaymentPage {
 }
 
 export interface PaymentSearch {
+  readonly workspace?: 'active' | 'archived' | 'refund';
   readonly chronology?: 'newest' | 'oldest';
   readonly state?: PaymentState;
   /** Only rows from this source (the source filter). */
@@ -281,6 +282,22 @@ export interface PaymentSituationFactsRecord {
 }
 
 export interface PaymentRepository {
+  operationFacts(
+    scope: TenantContext,
+    ids: readonly PaymentId[],
+    tx?: unknown,
+  ): Promise<
+    readonly {
+      id: string;
+      archived: boolean;
+      canArchive: boolean;
+      canCloseV2: boolean;
+      untouched: boolean;
+      canCancelV2: boolean;
+      canInquire: boolean;
+    }[]
+  >;
+  setArchived(scope: TenantContext, id: PaymentId, at: Date | null, tx: unknown): Promise<boolean>;
   /**
    * Creates a payment, or returns the one already written under this reference.
    *

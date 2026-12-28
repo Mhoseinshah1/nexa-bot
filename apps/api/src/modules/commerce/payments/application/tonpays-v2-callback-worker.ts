@@ -141,7 +141,16 @@ export class TonPaysV2CallbackWorker {
 
       // The fenced write and the inquiry hint commit together, including after a worker crash.
       if (!(await this.deps.inbox.complete(scope, claim, { kind: 'SCHEDULED', at }, tx))) return;
-      if (invoice.outcome !== null || invoice.lastWebhookDeliveryId === claim.deliveryId) return;
+      // pp. 34, 41: a receipt can reopen a cancelled invoice. Only a bound
+      // signed event schedules a new read, and the ordinary late policy still decides.
+      const reopened =
+        invoice.outcome === 'UNSUCCESSFUL' &&
+        (claim.event === 'invoice.approved' || claim.event === 'invoice.processing');
+      if (
+        (invoice.outcome !== null && !reopened) ||
+        invoice.lastWebhookDeliveryId === claim.deliveryId
+      )
+        return;
       const recorded = await this.deps.invoices.recordWebhook(
         scope,
         invoice.paymentId,

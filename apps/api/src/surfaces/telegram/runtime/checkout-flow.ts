@@ -549,7 +549,7 @@ export async function previousInvoiceReply(
       orderId: null,
     };
   }
-  if (attempt.payment.state === 'CONFIRMED' || attempt.payment.state === 'FAILED') {
+  if (attempt.payment.state !== 'PENDING') {
     return gatewayAttemptReply(rt, attempt, attempt.payment.orderId, scope);
   }
   const facts = await rt.deps.gateway.cardFactsFor(scope, attempt.invoice);

@@ -343,6 +343,7 @@ import {
   paymentTimelineResponseSchema,
   paymentResponseSchema,
   paymentReinquireResponseSchema,
+  type PaymentOperationRequest,
   type PaymentReinquireResponse,
   walletEntryListResponseSchema,
   walletEntryResponseSchema,
@@ -2152,6 +2153,7 @@ function setPaymentWindow(
 
 export function fetchPayments(
   query: {
+    workspace?: 'active' | 'archived' | 'refund';
     chronology?: 'newest' | 'oldest';
     limit?: number;
     cursor?: string;
@@ -2174,6 +2176,7 @@ export function fetchPayments(
   } = {},
 ): Promise<PaymentListResponse> {
   const params = new URLSearchParams();
+  if (query.workspace !== undefined) params.set('workspace', query.workspace);
   if (query.chronology !== undefined) params.set('chronology', query.chronology);
   if (query.limit !== undefined) params.set('limit', String(query.limit));
   if (query.cursor !== undefined && query.cursor !== '') params.set('cursor', query.cursor);
@@ -2479,6 +2482,10 @@ export function creditReceipt(input: {
 }
 
 /** Bring the next provider inquiry of an `UNKNOWN` gateway payment forward. */
+export function operatePayment(id: string, input: PaymentOperationRequest) {
+  return post(PAYMENT_ROUTES.operate(id), input, paymentReinquireResponseSchema);
+}
+
 export function reinquirePayment(input: {
   paymentId: string;
   idempotencyKey: string;

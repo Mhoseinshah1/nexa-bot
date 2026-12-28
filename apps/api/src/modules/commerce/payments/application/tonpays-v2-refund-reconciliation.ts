@@ -35,13 +35,22 @@ export class TonPaysV2RefundReconciliation {
     scope: TenantContext,
     invoice: GatewayInvoiceRecord,
     tx: TransactionScope,
+    finalEvidence?: 'underpaid' | 'overpaid',
   ): Promise<boolean> {
     const attempt = invoice.tonPaysV2;
-    const amount = invoice.tonPaysV2OverpaymentAmount;
+    const amount =
+      finalEvidence === 'underpaid'
+        ? invoice.tonPaysV2PaidAmount
+        : invoice.tonPaysV2OverpaymentAmount;
     if (
       invoice.provider !== 'TONPAYS_V2' ||
       invoice.providerUnit !== 'IRR' ||
-      invoice.providerStatus !== 'need_action_more' ||
+      invoice.providerStatus !==
+        (finalEvidence === 'underpaid'
+          ? 'rejected'
+          : finalEvidence === 'overpaid'
+            ? 'approved'
+            : 'need_action_more') ||
       invoice.providerInvoiceId === null ||
       attempt === undefined ||
       amount === undefined ||
@@ -111,9 +120,9 @@ export class TonPaysV2RefundReconciliation {
           if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) return;
           const at = this.deps.clock.now();
           const wait = result.kind === 'UNKNOWN' ? (result.retryAfterMs ?? 0) : 0;
-          const delay = Math.min(
-            MAX_BACKOFF_MS,
-            Math.max(wait, FIRST_INQUIRY_MS * 2 ** claim.attempts),
+          const delay = Math.max(
+            wait,
+            Math.min(MAX_BACKOFF_MS, FIRST_INQUIRY_MS * 2 ** claim.attempts),
           );
           const nextInquiryAt =
             claim.attempts >= MAX_ATTEMPTS ? null : new Date(at.getTime() + delay);

@@ -71,7 +71,15 @@ class SyntheticTonPays {
   refundStatus: 'pending' | 'paid' = 'pending';
   refundPosts = 0;
   createdAt = '';
-  inquiryOverride: { payer?: string; amount?: number; currency?: string } = {};
+  inquiryOverride: {
+    payer?: string;
+    amount?: number;
+    currency?: string;
+    paid_amount?: number;
+    remaining_amount?: number;
+    rejection?: { code: string; user_message: string };
+    web_refund_url?: string;
+  } = {};
   beforeInquiryResponse: (() => Promise<void>) | null = null;
   readonly posts: CreateBody[] = [];
   readonly inquiries: string[] = [];
@@ -648,6 +656,27 @@ describe('TonPays V2 invoice and wallet settlement with an isolated fake provide
       expect(await walletEntries(payment.id)).toEqual([]);
     },
   );
+
+  it('tracks a final underpayment discovered on recovery without posting a refund', async () => {
+    provider.firstCreate = 'NO_RESPONSE';
+    const { payment } = await topup();
+    await runPass();
+    provider.status = 'rejected';
+    provider.inquiryOverride = {
+      paid_amount: 57321,
+      remaining_amount: PAYABLE - 57321,
+      rejection: { code: 'underpaid', user_message: 'x' },
+      web_refund_url: 'https://refund.tonpays.org/r/4817203396?t=synthetic',
+    };
+    goForward(3);
+    await runPass();
+    const result = await context.container.database.db.execute(sql`
+      SELECT invoice_id, amount::text FROM tonpays_v2_refund_reconciliations
+       WHERE payment_id=${payment.id}`);
+    expect(result.rows).toEqual([{ invoice_id: INVOICE_ID, amount: '57321' }]);
+    expect(provider.refundPosts).toBe(0);
+    expect(await walletEntries(payment.id)).toEqual([]);
+  });
 
   it('rotates a revoked key with an uncertain create and retains it for review without issuing again', async () => {
     provider.firstCreate = 'NO_RESPONSE';

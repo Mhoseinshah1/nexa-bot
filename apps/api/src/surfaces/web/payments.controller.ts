@@ -22,6 +22,7 @@ import {
   paymentReceiptRejectRequestSchema,
   paymentReconcileRequestSchema,
   paymentLateDecisionRequestSchema,
+  paymentOperationRequestSchema,
   paymentReinquireRequestSchema,
   routePattern,
   type CompensationListResponse,
@@ -110,6 +111,7 @@ export class PaymentsController {
     // A repeated parameter is an ARRAY, not a string — the guard every list here uses.
     const query = singleValued(raw);
     const page = paymentListQuerySchema.parse({
+      workspace: query.workspace,
       chronology: query.chronology,
       ...(query.limit === undefined ? {} : { limit: query.limit }),
       ...(query.cursor === undefined ? {} : { cursor: query.cursor }),
@@ -136,6 +138,7 @@ export class PaymentsController {
         ...(page.limit === undefined ? {} : { limit: page.limit }),
         ...(page.cursor === undefined ? {} : { cursor: paymentCursorFrom(page.cursor) }),
         search: {
+          ...(page.workspace === undefined ? {} : { workspace: page.workspace }),
           chronology: page.chronology ?? 'newest',
           ...(page.state === undefined ? {} : { state: page.state }),
           ...(page.method === undefined ? {} : { method: page.method }),
@@ -169,13 +172,15 @@ export class PaymentsController {
     // Roadmap E1: each payment's situation, from the ONE classifier, and its queues.
     const situations = await this.container.payments.situations(scope, actor, result.items);
     // PR-C: the settled orders' short codes, so a row never prints an order uuid.
+    const options = await this.container.payments.operationOptions(scope, actor, result.items);
     const orderCodes = await this.orderCodes(scope, actor, result.items);
     return {
       // The LIST omits `evidenceNote`: it is an operator's own text about somebody's
       // bank transfer, and it is returned only on the detail, behind the same
       // permission. A list is the thing most likely to end up on a shared screen.
-      payments: result.items.map((record) =>
-        toSummary(
+      payments: result.items.map((record) => ({
+        operations: options.get(record.id) ?? [],
+        ...toSummary(
           record,
           identities.get(record.customerId),
           dispositions.get(record.id) ?? null,
@@ -183,7 +188,7 @@ export class PaymentsController {
           situations.get(record.id) ?? null,
           orderCodes,
         ),
-      ),
+      })),
       nextCursor: result.nextCursor === null ? null : encodeKeysetCursor(result.nextCursor),
     };
   }
@@ -376,6 +381,17 @@ export class PaymentsController {
       note: input.note ?? null,
     });
     return this.detail(request, id);
+  }
+
+  @Post(routePattern(PAYMENT_ROUTES.operate, 'id'))
+  async operate(
+    @Req() request: FastifyRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ): Promise<PaymentReinquireResponse> {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    const input = paymentOperationRequestSchema.parse(body);
+    return { requested: await this.container.payments.operate(scope, actor, id, input) };
   }
 
   /** Bring the next provider inquiry forward. A row write; nothing is decided here. */

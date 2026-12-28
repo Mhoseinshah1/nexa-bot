@@ -635,14 +635,15 @@ export const ONLINE_INDEXES: readonly OnlineIndex[] = [
      * once this one exists, harmless, and dropping it belongs to a release that drops indexes on
      * purpose.
      */
-    name: 'gateway_invoices_tenant_attention_partial_idx',
+    // New recovery key so upgrades also index TonPays V2 short payments.
+    name: 'gateway_invoices_tenant_attention_v2_idx',
     definition:
       'ON "gateway_invoices" USING btree ("tenant_id") ' +
       // Spelled as PostgreSQL renders it, which is what `online-indexes.test.ts` compares.
       "WHERE ((outcome = 'LATE_COMPLETION'::text) OR (late_completion_observed_at IS NOT NULL) " +
       "OR (creation_state = ANY (ARRAY['CREATE_FAILED'::text, 'CREATE_UNKNOWN'::text])) " +
       'OR (last_inquiry_error_code IS NOT NULL) ' +
-      "OR (provider_status = ANY (ARRAY['partially_paid'::text, 'UNDERPAID'::text])))",
+      "OR (provider_status = ANY (ARRAY['partially_paid'::text, 'UNDERPAID'::text, 'need_action_less'::text])))",
   },
   {
     /*

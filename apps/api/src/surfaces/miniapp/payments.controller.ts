@@ -94,6 +94,13 @@ export class MiniAppPaymentsController {
     const delivery = payment.state === 'CONFIRMED' ? await this.deliveryOf(call, order) : undefined;
     return {
       paymentId: payment.id,
+      ...(tonPaysV2 === null
+        ? {}
+        : {
+            trackingCode: paymentTrackingCode(payment),
+            lastSuccessfulInquiryAt:
+              attempt?.invoice.lastSuccessfulInquiryAt?.toISOString() ?? null,
+          }),
       method: payment.method,
       state: payment.state,
       transferPending: payment.method === 'MANUAL_TRANSFER' && payment.state === 'PENDING',
@@ -251,7 +258,13 @@ export class MiniAppPaymentsController {
       call.context.customer.id,
       paymentId,
     );
-    if (view === null) throw notFound();
+    if (
+      view === null ||
+      (view.invoice.provider === 'TONPAYS_V2' &&
+        view.invoice.botInstanceId !== null &&
+        view.invoice.botInstanceId !== call.context.botInstanceId)
+    )
+      throw notFound();
     await this.container.gatewayPayments.requestCheck(call.context.scope, view);
     return attemptWire(
       view,

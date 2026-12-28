@@ -544,6 +544,8 @@ export const PLACEHOLDER_LABELS_FA: Readonly<Record<string, string>> = {
   telegramId: 'شناسهٔ عددی تلگرام',
   transferAmount: 'مبلغ دقیق واریز (فقط ارقام)',
   amountRial: 'مبلغ قابل واریز به ریال (ارقام فارسی)',
+  finalRial: 'مبلغ نهایی فاکتور به ریال',
+  paidRial: 'مبلغ دریافتی به ریال',
   remainingRial: 'مبلغ باقی‌مانده به ریال',
   attemptsLeft: 'تعداد تلاش باقی‌مانده',
   amountToman: 'همان مبلغ به تومان (ارقام فارسی)',
@@ -2745,6 +2747,10 @@ export const TEMPLATE_COPY_FA: Partial<Record<TemplateKey, TemplateCopyEntry>> =
   'bot.payment.open_invoice_notice': [
     'شما یک فاکتور باز دارید',
     'هنگام درخواست خرید یا شارژ جدید، جزئیات فاکتور قبلی را نشان می‌دهد و مشتری را برای تکمیل یا درخواست بازگشت وجه راهنمایی می‌کند.',
+  ],
+  'bot.payment.tonpays_v2_partial_review': [
+    'کم‌واریزی پس از پایان مهلت تون‌پیز',
+    'مبلغ ثبت‌شده و راه پیگیری یا انصراف را بدون دعوت به واریز مجدد نشان می‌دهد.',
   ],
   'bot.payment.tonpays_v2_waiting_for_evidence': [
     'انتظار تأیید پرداخت تون‌پیز نسخهٔ 2',

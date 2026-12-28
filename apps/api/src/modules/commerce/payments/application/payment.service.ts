@@ -25,6 +25,8 @@ import {
   paymentIdSchema,
   paymentSituationOf,
   REFUND_REFUSAL_UNDECIDED,
+  type PaymentOperation,
+  type PaymentOperationRequest,
   type RefundRefusalReason,
   type PaymentOpsQueue,
   type PaymentSituationGuide,
@@ -91,6 +93,7 @@ import type {
   GatewayCredentialStore,
   GatewayInvoiceFxSnapshot,
   GatewayInvoiceRecord,
+  GatewayProviderRequestRepository,
   GatewayInvoiceRepository,
   TonPaysV2Attempt,
 } from './gateway-invoice-ports.js';
@@ -432,6 +435,7 @@ export interface PaymentServiceDeps {
    * creates the payment, and read to hand an open attempt back. This module writes the
    * row's FIRST state only; the invoice lane owns everything after.
    */
+  readonly operatorCancels?: Pick<GatewayProviderRequestRepository, 'request'>;
   readonly gatewayInvoices: Pick<
     GatewayInvoiceRepository,
     | 'open'
@@ -5526,6 +5530,13 @@ export class PaymentService {
         const evidenceAllows =
           invoice !== null &&
           (lateCredited ||
+            // Only a bound, terminal negative verdict persisted by the inquiry lane.
+            // Expiry, a receipt refusal or a raw status on its own cannot close UNKNOWN.
+            (input.to === 'FAILED' &&
+              invoice.provider === 'TONPAYS_V2' &&
+              invoice.outcome === 'UNSUCCESSFUL' &&
+              (await this.deps.repository.operationFacts(scope, [paymentId], tx))[0]?.canCloseV2 ===
+                true) ||
             (reconciliationEvidenceAllows(payment.gatewayProvider ?? invoice.provider, input.to, {
               status,
               paid: invoice.providerPaid,
@@ -5727,6 +5738,239 @@ export class PaymentService {
           tx,
         );
         return result;
+      },
+    );
+  }
+
+  async operationOptions(
+    scope: TenantContext,
+    actor: ActorContext,
+    rows: readonly PaymentRecord[],
+    tx?: TransactionScope,
+  ) {
+    await this.deps.guard.check(scope, actor, PAYMENT_VIEW_PERMISSION, tx);
+    if (!(await this.deps.guard.permissionsOf(scope, actor, tx)).has(PAYMENT_RECONCILE_PERMISSION))
+      return new Map<string, PaymentOperation[]>();
+    const facts = await this.deps.repository.operationFacts(
+      scope,
+      rows.map((row) => row.id),
+      tx,
+    );
+    const result = new Map<string, PaymentOperation[]>();
+    const now = this.deps.clock.now();
+    for (const payment of rows) {
+      const row = facts.find((item) => item.id === payment.id);
+      if (!row) continue;
+      const actions: PaymentOperation[] = ['NOTE'];
+      if (row.archived) actions.push('RESTORE');
+      else if (row.canArchive) actions.push('ARCHIVE');
+      if (
+        payment.method === 'MANUAL_TRANSFER' &&
+        payment.state === 'PENDING' &&
+        row.untouched &&
+        payment.customerSignalledAt === null &&
+        payment.checkoutHeldUntil === null &&
+        payment.providerReviewUntil === null &&
+        payment.evidenceKind === null &&
+        payment.expiresAt !== null
+      ) {
+        actions.push(payment.expiresAt <= now ? 'EXPIRE' : 'CANCEL');
+      }
+      if (
+        this.deps.operatorCancels &&
+        payment.gatewayProvider === 'TONPAYS_V2' &&
+        payment.method === 'GATEWAY' &&
+        row.canCancelV2 &&
+        row.untouched &&
+        payment.state === 'PENDING' &&
+        payment.providerReviewUntil === null &&
+        payment.expiresAt !== null &&
+        payment.expiresAt > now
+      )
+        actions.push('CANCEL');
+      if (
+        payment.method === 'GATEWAY' &&
+        payment.gatewayProvider !== null &&
+        row.canInquire &&
+        PAYMENT_GATEWAY_DESCRIPTORS[payment.gatewayProvider].approval === 'INQUIRY' &&
+        ['UNKNOWN', 'PENDING', 'EXPIRED'].includes(payment.state)
+      )
+        actions.push('REFRESH');
+      result.set(payment.id, actions);
+    }
+    return result;
+  }
+
+  async operate(
+    scope: TenantContext,
+    actor: ActorContext,
+    id: string,
+    input: PaymentOperationRequest,
+  ): Promise<boolean> {
+    const paymentId = this.paymentId(id);
+    const { operation, note, idempotencyKey } = input;
+    const denial = {
+      action: 'payment.operations.' + operation.toLowerCase(),
+      entityType: 'Payment',
+      entityId: paymentId,
+    };
+    await this.authorize(scope, actor, PAYMENT_RECONCILE_PERMISSION, denial);
+    const requestHash = hashRequest({
+      paymentId,
+      operation,
+      note: note ?? null,
+      admin: adminIdOf(actor),
+    });
+    const namespace = OPERATOR_NAMESPACE;
+    const replay = (tx?: TransactionScope) =>
+      this.deps.idempotency.find<{ requested: boolean }>(
+        scope,
+        namespace,
+        idempotencyKey,
+        requestHash,
+        tx,
+      );
+    const prior = await replay();
+    if (prior !== null) return prior.result.requested;
+    return runAuthorizedMutation(
+      this.mutationDeps(),
+      scope,
+      actor,
+      PAYMENT_RECONCILE_PERMISSION,
+      denial,
+      async (tx) => {
+        await this.assertScopeActive(scope, tx);
+        const payment = await this.deps.repository.findByIdForUpdate(scope, paymentId, tx);
+        if (!payment)
+          throw errors.notFound(COMMERCE_ERROR_CODES.PAYMENT_NOT_FOUND, 'Unknown payment.');
+        const repeated = await replay(tx);
+        if (repeated !== null) return repeated.result.requested;
+        const options = await this.operationOptions(scope, actor, [payment], tx);
+        const invalid = () =>
+          errors.conflict(
+            COMMERCE_ERROR_CODES.PAYMENT_STATE_INVALID,
+            'Payment operation is no longer available.',
+          );
+        if (
+          actor.type !== 'WEB_ADMIN' ||
+          input.confirmed !== true ||
+          !options.get(paymentId)?.includes(operation)
+        )
+          throw invalid();
+        const now = this.deps.clock.now();
+        let requested = true;
+        let state = payment.state;
+        switch (operation) {
+          case 'CANCEL':
+          case 'EXPIRE':
+            if (payment.method === 'GATEWAY') {
+              const invoice = await this.deps.gatewayInvoices.findByPayment(scope, paymentId, tx);
+              if (
+                !invoice?.botInstanceId ||
+                invoice.provider !== 'TONPAYS_V2' ||
+                operation !== 'CANCEL'
+              )
+                throw invalid();
+              // Queue only. The V2 adapter must read the bound invoice, verify zero paid
+              // and no receipts, then receive a matching cancellation before local closure.
+              // The command replay above returns the original result. A new command after
+              // a definite refusal needs its own row, still subject to the in-flight fence.
+              const cancelId = this.deps.ids.uuid();
+              const cancel = await this.deps.operatorCancels?.request(
+                scope,
+                {
+                  id: cancelId,
+                  paymentId,
+                  botInstanceId: invoice.botInstanceId,
+                  customerId: payment.customerId,
+                  kind: 'CANCEL',
+                  idempotencyKey: 'operator-cancel:' + cancelId,
+                  now,
+                  claimedUntil: null,
+                  refund: null,
+                },
+                tx,
+              );
+              if (!cancel) throw invalid();
+              break;
+            }
+            state = operation === 'CANCEL' ? 'CANCELLED' : 'EXPIRED';
+            if (
+              !(await this.deps.repository.resolve(
+                scope,
+                paymentId,
+                state,
+                { resolvedAt: now, resolvedByAdminId: null, resolutionNote: null },
+                now,
+                tx,
+              ))
+            )
+              throw invalid();
+            if (state === 'EXPIRED' && payment.orderId === null)
+              await this.deps.notifier.notify(
+                scope,
+                payment.customerId,
+                'PAYMENT_EXPIRED',
+                payment.id,
+                now,
+                tx,
+              );
+            break;
+          case 'ARCHIVE':
+          case 'RESTORE':
+            if (
+              !(await this.deps.repository.setArchived(
+                scope,
+                paymentId,
+                operation === 'ARCHIVE' ? now : null,
+                tx,
+              ))
+            )
+              throw invalid();
+            break;
+          case 'REFRESH':
+            requested = await this.deps.gatewayInvoices.requestReconcileInquiry(
+              scope,
+              paymentId,
+              now,
+              RECONCILE_INQUIRY_SPACING_MS,
+              tx,
+            );
+            break;
+          case 'NOTE':
+            break;
+        }
+        await this.deps.audit.record(
+          scope,
+          actor,
+          {
+            ...denial,
+            before: {
+              state: payment.state,
+              archived: options.get(paymentId)?.includes('RESTORE') === true,
+            },
+            after: {
+              state,
+              requested,
+              ...(operation === 'ARCHIVE' || operation === 'RESTORE'
+                ? { archived: operation === 'ARCHIVE' }
+                : {}),
+              ...(note === undefined ? {} : { internalNote: note }),
+            },
+            result: 'SUCCESS',
+          },
+          tx,
+        );
+        await rememberOnce(
+          this.deps.idempotency,
+          scope,
+          namespace,
+          idempotencyKey,
+          requestHash,
+          { requested },
+          tx,
+        );
+        return requested;
       },
     );
   }
@@ -6153,9 +6397,24 @@ export class PaymentService {
       tx,
     );
     const open =
-      tonPaysV2 && candidate?.providerStatus === 'expired' && actor.surface === 'TELEGRAM'
+      tonPaysV2 &&
+      candidate?.providerStatus === 'expired' &&
+      (actor.surface === 'TELEGRAM' || actor.surface === 'MINI_APP')
         ? null
         : candidate;
+    if (tonPaysV2 && actor.surface === 'MINI_APP' && botInstanceId !== null) {
+      const previous = await this.deps.gatewayInvoices.findOpenTonPaysCustomerInvoice(
+        scope,
+        { customerId: input.customerId, botInstanceId, now: input.now },
+        tx,
+      );
+      if (previous !== null && previous !== open?.paymentId)
+        throw errors.conflict(
+          COMMERCE_ERROR_CODES.ORDER_TRANSFER_UNDER_REVIEW,
+          'Check the previous TonPays invoice first.',
+          { paymentId: previous },
+        );
+    }
     await this.assertNoPreviousTelegramInvoice(scope, actor, input.customerId, tx, open?.paymentId);
     let payment: PaymentRecord;
     let invoice: GatewayInvoiceRecord;

@@ -58,6 +58,10 @@ import {
   receiptCredits,
 } from '../../../../infrastructure/persistence/schema.js';
 import {
+  canCloseV2Failure,
+  archivable,
+  operationallyArchived,
+  pendingPayout,
   completedRefundCondition,
   openRefundCondition,
   paymentOpsQueueCondition,
@@ -245,6 +249,46 @@ export class DrizzlePaymentRepository implements PaymentRepository {
     return row === undefined ? null : toRecord(row);
   }
 
+  async operationFacts(scope: TenantContext, ids: readonly PaymentId[], tx?: unknown) {
+    if (!ids.length) return [];
+    return this.exec(tx)
+      .select({
+        id: payments.id,
+        archived: sql<boolean>`${payments.archivedAt} IS NOT NULL`,
+        canCloseV2: sql<boolean>`${canCloseV2Failure()} AND NOT ${receiptInFlight()} AND NOT ${pendingPayout()}`,
+        canArchive: sql<boolean>`${archivable()}`,
+        untouched: sql<boolean>`NOT ${receiptFiledCondition()} AND NOT ${receiptInFlight()} AND NOT ${pendingPayout()}`,
+        canCancelV2: sql<boolean>`EXISTS (SELECT 1 FROM gateway_invoices gi WHERE gi.tenant_id=${payments.tenantId}
+          AND gi.payment_id=${payments.id} AND gi.provider='TONPAYS_V2' AND gi.creation_state='CREATED'
+          AND gi.bot_instance_id IS NOT NULL AND gi.outcome IS NULL AND gi.provider_status='pending'
+          AND gi.provider_paid IS NOT TRUE AND gi.tonpays_v2_paid_amount=0 AND gi.last_inquiry_error_code IS NULL
+          AND NOT EXISTS (SELECT 1 FROM gateway_provider_requests r WHERE r.tenant_id=gi.tenant_id AND r.payment_id=gi.payment_id
+          AND r.kind='CANCEL' AND r.state IN ('REQUESTED','SENT','UNKNOWN','APPLIED')))`,
+        canInquire: sql<boolean>`EXISTS (SELECT 1 FROM gateway_invoices gi WHERE gi.tenant_id = ${payments.tenantId}
+       AND gi.payment_id = ${payments.id} AND gi.outcome IS NULL AND gi.creation_state IN ('CREATED','CREATE_UNKNOWN')
+       AND (gi.provider_invoice_id IS NOT NULL OR gi.hinted_invoice_id IS NOT NULL OR gi.provider IN ('CUSTOM','TONPAYS_V2')))`,
+      })
+      .from(payments)
+      .where(and(laneScope(this.lane, requireTenantId(scope)), inArray(payments.id, [...ids])));
+  }
+
+  async setArchived(scope: TenantContext, id: PaymentId, at: Date | null, tx: unknown) {
+    const rows = await this.exec(tx)
+      .update(payments)
+      .set({ archivedAt: at })
+      .where(
+        and(
+          laneScope(this.lane, requireTenantId(scope)),
+          eq(payments.id, id),
+          at === null
+            ? isNotNull(payments.archivedAt)
+            : and(isNull(payments.archivedAt), archivable()),
+        ),
+      )
+      .returning({ id: payments.id });
+    return rows.length === 1;
+  }
+
   async list(
     scope: TenantContext,
     search: PaymentSearch,
@@ -278,6 +322,14 @@ export class DrizzlePaymentRepository implements PaymentRepository {
   ) {
     const tenantId = requireTenantId(scope);
     const conditions: SQL[] = [laneScope(this.lane, tenantId)];
+    if (search.workspace !== undefined) {
+      conditions.push(
+        search.workspace === 'archived'
+          ? operationallyArchived()
+          : sql`NOT ${operationallyArchived()}`,
+      );
+      if (search.workspace === 'refund') conditions.push(pendingPayout());
+    }
     if (search.state !== undefined) conditions.push(eq(payments.state, search.state));
     if (search.method !== undefined) conditions.push(eq(payments.method, search.method));
     if (search.source !== undefined) conditions.push(eq(payments.source, search.source));

@@ -64,6 +64,7 @@ function recordOf(row: RequestRow): GatewayProviderRequestRecord {
     errorCode: row.errorCode,
     refundCardMasked: row.refundCardMasked,
     requestedByNexa:
+      row.idempotencyKey.startsWith('operator-cancel:') ||
       row.idempotencyKey.startsWith(NEXA_CANCEL_KEY_PREFIX) ||
       row.idempotencyKey.startsWith(NEXA_EXPIRY_CANCEL_KEY_PREFIX),
     requestedOnExpiry: row.idempotencyKey.startsWith(NEXA_EXPIRY_CANCEL_KEY_PREFIX),

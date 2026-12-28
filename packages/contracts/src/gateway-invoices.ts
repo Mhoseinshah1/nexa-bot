@@ -251,6 +251,8 @@ const tonPaysV2InvoiceDiagnosticsSchema = z.object({
   merchantFee: providerRial,
   uniqueAmountAdjustment: providerRial,
   overpaymentAmount: providerRial,
+  lastSuccessfulInquiryAt: z.iso.datetime().nullable().optional(),
+  refundPageAvailable: z.boolean().optional(),
   refundStatus: tonPaysV2RefundStatusSchema.nullable(),
   creationAttempts: z.number().int().nonnegative(),
   creationRetryAt: z.iso.datetime().nullable(),

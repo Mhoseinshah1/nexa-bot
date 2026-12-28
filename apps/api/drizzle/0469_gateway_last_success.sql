@@ -1,0 +1,1 @@
+ALTER TABLE "gateway_invoices" ADD COLUMN "last_successful_inquiry_at" timestamp with time zone;

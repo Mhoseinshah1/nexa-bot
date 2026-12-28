@@ -2804,6 +2804,34 @@ export class GatewayPaymentService {
       ) {
         await this.recordTonPaysV2UnverifiedLateApproval(scope, invoice.paymentId, tx);
       }
+      // A destination entered on the hosted page bypasses our card submission lane.
+      // Track its payout from bound final evidence, never initiate a second payout.
+      const observedV2 = outcome.tonPaysV2;
+      if (
+        observedV2 !== undefined &&
+        verdict !== 'MISMATCH' &&
+        boundInvoiceId === observedV2.invoiceId &&
+        ((verdict === 'UNSUCCESSFUL' &&
+          observedV2.rejectionCode === 'underpaid' &&
+          observedV2.paidAmount > 0n) ||
+          (verdict === 'APPROVED' && observedV2.remainingAmount < 0n)) &&
+        this.deps.tonPaysV2Refunds !== undefined &&
+        (await this.deps.tonPaysV2Refunds.find(scope, invoice.paymentId, tx)) === null
+      ) {
+        await this.deps.tonPaysV2Refunds.schedule(
+          scope,
+          {
+            ...invoice,
+            providerInvoiceId: boundInvoiceId,
+            providerStatus: observedV2.status,
+            tonPaysV2PaidAmount: observedV2.paidAmount,
+            tonPaysV2OverpaymentAmount:
+              observedV2.remainingAmount < 0n ? -observedV2.remainingAmount : 0n,
+          },
+          tx,
+          verdict === 'UNSUCCESSFUL' ? 'underpaid' : 'overpaid',
+        );
+      }
       const refundUrl = outcome.tonPaysV2?.refundUrl;
       if (
         verdict !== 'MISMATCH' &&
@@ -5213,6 +5241,30 @@ export class GatewayPaymentService {
    */
   async requestCheck(scope: TenantContext, view: GatewayAttemptView): Promise<void> {
     const now = this.deps.clock.now();
+    // A customer can request one bounded worker read even after review lapsed.
+    // The atomic scheduling fence preserves both the spacing and provider Retry-After.
+    if (
+      view.invoice.provider === 'TONPAYS_V2' &&
+      view.invoice.creationState === 'CREATED' &&
+      view.invoice.outcome === null &&
+      (view.invoice.botInstanceId === null || view.invoice.botInstanceId === scope.botInstanceId) &&
+      (view.payment.state === 'UNKNOWN' ||
+        view.payment.state === 'EXPIRED' ||
+        (view.payment.state === 'PENDING' &&
+          (gatewaySettlementDeadline(view.payment)?.getTime() ?? 0) <= now.getTime()))
+    ) {
+      await this.deps.uow.run(scope, (tx) =>
+        this.deps.invoices.requestReconcileInquiry(
+          scope,
+          view.payment.id,
+          now,
+          TONPAYS_TELEGRAM_REVIEW_CHECK_SPACING_MS,
+          tx,
+          true,
+        ),
+      );
+      return;
+    }
     const deadline = gatewaySettlementDeadline(view.payment);
     if (
       // A provider that pushes its payments (Stars) has nothing to ask: the tap only
