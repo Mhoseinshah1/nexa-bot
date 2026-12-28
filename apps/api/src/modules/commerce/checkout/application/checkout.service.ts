@@ -91,6 +91,11 @@ export interface CheckoutDeps {
     ): Promise<boolean>;
   };
   readonly payments: {
+    assertNoPreviousTelegramInvoice?(
+      scope: TenantContext,
+      actor: ActorContext,
+      customerId: UserId,
+    ): Promise<void>;
     manualTransferOffered(
       scope: TenantContext,
       purpose?: PaymentPurpose,
@@ -430,6 +435,7 @@ export class CheckoutService {
       throw phoneVerificationRequired();
     }
     if (order.state === 'DRAFT') {
+      await this.deps.payments.assertNoPreviousTelegramInvoice?.(scope, actor, customerId);
       await this.confirmDraft(scope, actor, customerId, order, idempotencyKey);
     }
     const attempt = await this.deps.payments.requestGatewayPayment(scope, actor, customerId, {
@@ -479,6 +485,7 @@ export class CheckoutService {
       if (await this.deps.routes.phoneVerificationRequired(scope, customerId, 'MANUAL_TRANSFER')) {
         throw phoneVerificationRequired();
       }
+      await this.deps.payments.assertNoPreviousTelegramInvoice?.(scope, actor, customerId);
       await this.confirmDraft(scope, actor, customerId, order, idempotencyKey);
     }
     return this.deps.payments.requestManualTransfer(scope, actor, customerId, {

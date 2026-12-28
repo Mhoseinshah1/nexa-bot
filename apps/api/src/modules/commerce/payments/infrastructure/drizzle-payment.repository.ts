@@ -1426,7 +1426,7 @@ function notHeldAt(now: Date) {
  * precedent is `customer_signalled_at`. Raw SQL over the submissions table, correlated on
  * the payment row, so the predicate composes into any payments query.
  */
-function receiptInFlight(): SQL {
+export function receiptInFlight(): SQL {
   return sql`EXISTS (
     SELECT 1 FROM gateway_receipt_submissions s
      WHERE s.tenant_id = ${payments.tenantId}

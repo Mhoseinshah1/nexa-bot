@@ -20,6 +20,7 @@ import { inlineLabel } from '../../../modules/commerce/messaging/application/inl
 import type { OrderRecord } from '../../../modules/commerce/orders/application/ports.js';
 import {
   FX_UNAVAILABLE_REASON,
+  OpenTonPaysInvoice,
   type GatewayAttempt,
 } from '../../../modules/commerce/payments/application/payment.service.js';
 import type { GatewayAttemptView } from '../../../modules/commerce/payments/application/gateway-payment.service.js';
@@ -39,6 +40,7 @@ import { refusal } from './refusals.js';
 import type { PendingReply } from './replies.js';
 import {
   gatewayAttemptScreen,
+  openInvoiceNotice,
   paymentAmountRefusal,
   payMethodsButton,
   topupButton,
@@ -423,8 +425,11 @@ export async function gatewayPayment(
     if (paid.outcome === 'NOT_OFFERED') {
       return { ...gatewayUnavailable(), buttons: [payMethodsButton(orderId), mainMenuButton()] };
     }
-    return await gatewayAttemptReply(rt, paid.attempt, orderId, scope);
+    return await requestedGatewayReply(rt, paid.attempt, orderId, scope);
   } catch (error) {
+    if (error instanceof OpenTonPaysInvoice) {
+      return await previousInvoiceReply(rt, scope, customer.id, error);
+    }
     // R11 A11: an order that ended is answered ON the tapped screen, not by a new message.
     const ended = await orderEndedRefusal(rt, scope, actor, customer, orderId, error);
     if (ended !== null) return ended;
@@ -505,6 +510,50 @@ export async function gatewayCheck(
   );
   // A status tap can also refresh an old V2 invoice without a wizard record.
   return view.invoice.provider === 'TONPAYS_V2' ? { ...reply, edit: true } : reply;
+}
+
+export async function requestedGatewayReply(
+  rt: BotRuntime,
+  attempt: GatewayAttempt,
+  orderId: string | null,
+  scope: TenantContext,
+): Promise<PendingReply> {
+  if (
+    attempt.reissued &&
+    attempt.invoice.provider === 'TONPAYS_V2' &&
+    attempt.invoice.botInstanceId === scope.botInstanceId &&
+    attempt.payment.state === 'PENDING'
+  ) {
+    const facts = await rt.deps.gateway.cardFactsFor(scope, attempt.invoice);
+    return openInvoiceNotice(attempt, rt.deps.clock.now(), facts);
+  }
+  return gatewayAttemptReply(rt, attempt, orderId, scope);
+}
+
+export async function previousInvoiceReply(
+  rt: BotRuntime,
+  scope: TenantContext,
+  customerId: UserId,
+  blocked: OpenTonPaysInvoice,
+): Promise<PendingReply> {
+  const attempt = await rt.deps.gateway.attemptFor(scope, customerId, blocked.paymentId);
+  if (
+    attempt === null ||
+    attempt.invoice.provider !== 'TONPAYS_V2' ||
+    attempt.invoice.botInstanceId !== scope.botInstanceId
+  ) {
+    return {
+      key: 'bot.payment.gateway_closed',
+      values: {},
+      buttons: [mainMenuButton()],
+      orderId: null,
+    };
+  }
+  if (attempt.payment.state === 'CONFIRMED' || attempt.payment.state === 'FAILED') {
+    return gatewayAttemptReply(rt, attempt, attempt.payment.orderId, scope);
+  }
+  const facts = await rt.deps.gateway.cardFactsFor(scope, attempt.invoice);
+  return openInvoiceNotice(attempt, rt.deps.clock.now(), facts);
 }
 
 /** An external-gateway attempt, as the customer sees it: `gatewayAttemptScreen`, now. */

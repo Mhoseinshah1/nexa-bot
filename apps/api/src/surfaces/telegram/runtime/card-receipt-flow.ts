@@ -17,7 +17,10 @@ import type { InboundReceiptFile } from '../../../modules/commerce/payments/appl
 import type { CustomerButton } from '../../../modules/commerce/messaging/application/ports.js';
 import type { CustomerRecord } from '../../../modules/commerce/customers/application/ports.js';
 import { inlineLabel } from '../../../modules/commerce/messaging/application/inline-buttons.js';
-import type { ManualTransferInstruction } from '../../../modules/commerce/payments/application/payment.service.js';
+import {
+  OpenTonPaysInvoice,
+  type ManualTransferInstruction,
+} from '../../../modules/commerce/payments/application/payment.service.js';
 import type { GatewayAttemptView } from '../../../modules/commerce/payments/application/gateway-payment.service.js';
 import {
   cancelTapRefusal,
@@ -46,7 +49,7 @@ import { mainMenuButton } from './keyboards.js';
 import { refusal } from './refusals.js';
 import { editSent, type PendingReply, staleCallbackReply } from './replies.js';
 import { cardCheck } from './payment-screens.js';
-import { gatewayAttemptReply } from './checkout-flow.js';
+import { gatewayAttemptReply, previousInvoiceReply } from './checkout-flow.js';
 import { orderEndedRefusal } from './order-end-flow.js';
 import type { BotRuntime } from '../bot-runtime.js';
 
@@ -158,6 +161,9 @@ export async function manualPayment(
     );
     return transferInstruction(rt, scope, instruction, orderId);
   } catch (error) {
+    if (error instanceof OpenTonPaysInvoice) {
+      return await previousInvoiceReply(rt, scope, customer.id, error);
+    }
     // R11 A11: an order that ended is answered ON the tapped screen, not by a new message.
     return (await orderEndedRefusal(rt, scope, actor, customer, orderId, error)) ?? refusal(error);
   }

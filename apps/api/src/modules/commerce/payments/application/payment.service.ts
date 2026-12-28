@@ -436,6 +436,7 @@ export interface PaymentServiceDeps {
     GatewayInvoiceRepository,
     | 'open'
     | 'findOpenAttempt'
+    | 'findOpenTonPaysCustomerInvoice'
     | 'findByPayment'
     | 'requestReconcileInquiry'
     | 'requestInquiry'
@@ -479,6 +480,13 @@ export interface PaymentServiceDeps {
  * has no usable quote (package FX). The Telegram surface answers it with its own sentence.
  */
 export const FX_UNAVAILABLE_REASON = 'FX_UNAVAILABLE';
+
+/** A previous Telegram invoice needs attention before another provider attempt can be issued. */
+export class OpenTonPaysInvoice extends Error {
+  constructor(readonly paymentId: PaymentId) {
+    super('A previous payment invoice is open.');
+  }
+}
 
 /**
  * An external-gateway attempt as the customer's command answers it: the payment and the
@@ -1593,6 +1601,7 @@ export class PaymentService {
           throw errors.notFound(COMMERCE_ERROR_CODES.CUSTOMER_NOT_FOUND, 'Unknown customer.');
         }
         await this.assertCustomerMayPay(scope, customerId, tx);
+        await this.assertNoPreviousTelegramInvoice(scope, actor, customerId, tx);
         const order = await this.orderAwaitingPayment(
           scope,
           orderId,
@@ -2142,6 +2151,7 @@ export class PaymentService {
           throw errors.notFound(COMMERCE_ERROR_CODES.CUSTOMER_NOT_FOUND, 'Unknown customer.');
         }
         await this.assertCustomerMayPay(scope, customerId, tx);
+        await this.assertNoPreviousTelegramInvoice(scope, actor, customerId, tx);
 
         /*
          * The AMOUNT and the ROUTE, decided by the entry that called — presets matched
@@ -6055,6 +6065,23 @@ export class PaymentService {
     );
   }
 
+  /** Checked before confirming a draft and again under the customer lock when issuing. */
+  async assertNoPreviousTelegramInvoice(
+    scope: TenantContext,
+    actor: ActorContext,
+    customerId: UserId,
+    tx?: TransactionScope,
+    reissuing?: PaymentId,
+  ): Promise<void> {
+    if (actor.surface !== 'TELEGRAM' || scope.botInstanceId === null) return;
+    const previous = await this.deps.gatewayInvoices.findOpenTonPaysCustomerInvoice(
+      scope,
+      { customerId, botInstanceId: scope.botInstanceId, now: this.deps.clock.now() },
+      tx,
+    );
+    if (previous !== null && previous !== reissuing) throw new OpenTonPaysInvoice(previous);
+  }
+
   /** The shared body of the two gateway requests: hand back an open attempt, or open one. */
   private async openGatewayAttempt(
     scope: TenantContext,
@@ -6104,7 +6131,7 @@ export class PaymentService {
     const tonPaysV2 = input.provider === 'TONPAYS_V2';
     const botInstanceId =
       descriptor.boundToBot || descriptor.returnToBot || tonPaysV2 ? scope.botInstanceId : null;
-    const open = await this.deps.gatewayInvoices.findOpenAttempt(
+    const candidate = await this.deps.gatewayInvoices.findOpenAttempt(
       scope,
       {
         provider: input.provider,
@@ -6125,6 +6152,11 @@ export class PaymentService {
       },
       tx,
     );
+    const open =
+      tonPaysV2 && candidate?.providerStatus === 'expired' && actor.surface === 'TELEGRAM'
+        ? null
+        : candidate;
+    await this.assertNoPreviousTelegramInvoice(scope, actor, input.customerId, tx, open?.paymentId);
     let payment: PaymentRecord;
     let invoice: GatewayInvoiceRecord;
     if (open !== null) {

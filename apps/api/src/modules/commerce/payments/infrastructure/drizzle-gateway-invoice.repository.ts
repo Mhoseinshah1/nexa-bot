@@ -5,7 +5,7 @@ import {
   tonPaysV2InvoiceBreakdown,
   type TonPaysV2InvoiceObservation,
 } from '../domain/tonpays-v2.js';
-import type { PaymentLane } from './drizzle-payment.repository.js';
+import { receiptInFlight, type PaymentLane } from './drizzle-payment.repository.js';
 import type {
   FxBaseAsset,
   FxSource,
@@ -1751,6 +1751,64 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
       .limit(1);
     const row = rows[0];
     return row === undefined ? null : toRecord(row.invoice);
+  }
+
+  async findOpenTonPaysCustomerInvoice(
+    scope: TenantContext,
+    input: { readonly customerId: string; readonly botInstanceId: string; readonly now: Date },
+    tx?: unknown,
+  ): Promise<PaymentId | null> {
+    const [row] = await this.exec(tx)
+      .select({ id: gatewayInvoices.paymentId })
+      .from(payments)
+      .innerJoin(
+        gatewayInvoices,
+        and(
+          eq(gatewayInvoices.tenantId, payments.tenantId),
+          eq(gatewayInvoices.paymentId, payments.id),
+        ),
+      )
+      .where(
+        and(
+          this.mine(requireTenantId(scope)),
+          eq(payments.customerId, input.customerId),
+          eq(gatewayInvoices.provider, 'TONPAYS_V2'),
+          eq(gatewayInvoices.botInstanceId, input.botInstanceId),
+          inArray(gatewayInvoices.creationState, ['CREATING', 'CREATED', 'CREATE_UNKNOWN']),
+          isNull(gatewayInvoices.outcome),
+          or(
+            and(
+              eq(payments.state, 'PENDING'),
+              or(
+                eq(gatewayInvoices.creationState, 'CREATE_UNKNOWN'),
+                and(
+                  sql`${gatewayInvoices.providerStatus} IS DISTINCT FROM 'expired'`,
+                  gt(payments.expiresAt, input.now),
+                ),
+              ),
+            ),
+            eq(payments.state, 'UNKNOWN'),
+            // A lapsed payment window is irrelevant while a transfer is still being decided.
+            and(
+              inArray(payments.state, ['PENDING', 'EXPIRED']),
+              or(
+                isNotNull(payments.providerReviewUntil),
+                receiptInFlight(),
+                inArray(gatewayInvoices.providerStatus, [
+                  'approved',
+                  'processing',
+                  'need_action_less',
+                  'need_action_more',
+                ]),
+                sql`COALESCE(${gatewayInvoices.tonPaysV2PaidAmount}, 0) > 0`,
+              ),
+            ),
+          ),
+        ),
+      )
+      .orderBy(asc(payments.createdAt), asc(payments.id))
+      .limit(1);
+    return (row?.id as PaymentId | undefined) ?? null;
   }
 
   private async withPayments(
