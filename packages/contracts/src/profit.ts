@@ -73,6 +73,11 @@ export const profitLinesSchema = z.strictObject({
   directCost: signed,
   /** What the gateways charged, less what customers paid on top for the same payments. */
   gatewayFees: signed,
+  gatewayCustomerFees: signed.optional(),
+  gatewayActualFees: signed.optional(),
+  gatewayEstimatedFees: signed.optional(),
+  compensation: signed.optional(),
+  trafficGiftCost: signed.optional(),
   commission: signed,
   /** Cashback and wallet gifts: money a customer can spend here later. */
   rewards: signed,
@@ -92,6 +97,7 @@ export const profitCostQualitySchema = z.strictObject({
   estimatedCost: signed,
   /** Orders paid at a gateway whose fee nobody recorded. */
   ordersWithoutFee: count,
+  trafficGiftsWithoutCost: count.optional(),
 });
 
 export const profitReportSchema = z.strictObject({
@@ -136,6 +142,17 @@ export const profitReportSchema = z.strictObject({
       missing: count,
     }),
   ),
+  audiences: z
+    .array(
+      z.strictObject({
+        key: z.string(),
+        section: z.enum(BUSINESS_DOMAINS),
+        title: z.string(),
+        lines: profitLinesSchema,
+        missing: count,
+      }),
+    )
+    .optional(),
   categories: z.array(
     z.strictObject({
       key: z.string(),

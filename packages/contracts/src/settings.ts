@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { GATEWAY_COST_RATES_SETTING, gatewayCostRatesSchema } from './costs.js';
 import {
   DIGITAL_MANUAL_DELIVERY_HOURS_DEFAULT,
   DIGITAL_MANUAL_DELIVERY_HOURS_MAX,
@@ -631,6 +632,18 @@ export const SETTING_ENABLE_PERMISSIONS: Readonly<Record<string, string>> = {
 };
 
 export const SETTINGS = [
+  {
+    key: GATEWAY_COST_RATES_SETTING,
+    description:
+      'Estimates a provider fee on the settled payment’s principal or payable amount, for providers with a configured rate. Recorded provider charges take precedence.',
+    schema: gatewayCostRatesSchema,
+    defaultValue: {},
+    zeroMeaning: 'LITERAL',
+    mutability: 'RUNTIME',
+    classification: 'PUBLIC',
+    configures: null,
+    consumer: 'ACTIVE',
+  },
   {
     key: DIGITAL_STORE_ACCESS_MODE_SETTING,
     description:

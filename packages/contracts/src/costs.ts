@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { currencyCodeSchema } from './money.js';
 import { FX_SOURCES, type FxSource } from './fx.js';
+import { PAYMENT_GATEWAY_PROVIDERS } from './payment-gateways.js';
 
 /**
  * W12, first part: what a sale cost the shop, as evidence.
@@ -22,12 +23,33 @@ export const COST_ROUTES = {
  * - `PROCUREMENT` — buying the thing that was sold.
  * - `SUPPLIER` — what the reseller or wholesaler behind it charges on top.
  * - `PROVIDER` — the panel, server or traffic it runs on.
- * - `PAYMENT_FEE` — what the payment provider deducted. Only ever observed, never estimated.
+ * - `PAYMENT_FEE` — the provider charge, observed or estimated at settlement.
+ * - `COMPENSATION` — an incremental cost, beyond the principal refunded or wallet reward recorded.
  */
-export const COST_COMPONENTS = ['PROCUREMENT', 'SUPPLIER', 'PROVIDER', 'PAYMENT_FEE'] as const;
+export const COST_COMPONENTS = [
+  'PROCUREMENT',
+  'SUPPLIER',
+  'PROVIDER',
+  'PAYMENT_FEE',
+  'COMPENSATION',
+] as const;
 export type CostComponent = (typeof COST_COMPONENTS)[number];
 export const RULE_COST_COMPONENTS = ['PROCUREMENT', 'SUPPLIER', 'PROVIDER'] as const;
 export type RuleCostComponent = (typeof RULE_COST_COMPONENTS)[number];
+export const COST_LINE_COMPONENTS = [...RULE_COST_COMPONENTS, 'PAYMENT_FEE'] as const;
+export type CostLineComponent = (typeof COST_LINE_COMPONENTS)[number];
+export const COST_LINE_SOURCES = ['RULE', 'DIGITAL_VARIANT', 'GATEWAY_SETTING'] as const;
+export type CostLineSource = (typeof COST_LINE_SOURCES)[number];
+
+export const GATEWAY_COST_RATES_SETTING = 'costs.gateway_fee_rates' as const;
+export const gatewayCostRatesSchema = z.partialRecord(
+  z.enum(PAYMENT_GATEWAY_PROVIDERS),
+  z.strictObject({
+    basisPoints: z.number().int().min(0).max(10_000),
+    basis: z.enum(['INITIAL', 'FINAL']),
+  }),
+);
+export type GatewayCostRates = z.infer<typeof gatewayCostRatesSchema>;
 
 export const COST_SUBJECTS = ['PRODUCT', 'PANEL'] as const;
 export type CostSubject = (typeof COST_SUBJECTS)[number];
@@ -36,7 +58,12 @@ export type CostSubject = (typeof COST_SUBJECTS)[number];
 export const COST_BASES = ['PER_ORDER', 'PER_GB', 'PER_DAY'] as const;
 export type CostBasis = (typeof COST_BASES)[number];
 /** Also `PER_UNIT`: a digital variant's own cost, taken with its quantity from the order line. */
-export const COST_LINE_BASES = [...COST_BASES, 'PER_UNIT'] as const;
+export const COST_LINE_BASES = [
+  ...COST_BASES,
+  'PER_UNIT',
+  'PERCENT_INITIAL',
+  'PERCENT_FINAL',
+] as const;
 export type CostLineBasis = (typeof COST_LINE_BASES)[number];
 
 const MAX_MINOR = 9_223_372_036_854_775_807n;
@@ -148,8 +175,8 @@ export const orderCostSchema = z.object({
   /** The costs in force when the order settled. Never changed afterwards. */
   lines: z.array(
     z.object({
-      component: z.enum(RULE_COST_COMPONENTS),
-      source: z.enum(['RULE', 'DIGITAL_VARIANT']),
+      component: z.enum(COST_LINE_COMPONENTS),
+      source: z.enum(COST_LINE_SOURCES),
       ruleId: z.uuid().nullable(),
       basis: z.enum(COST_LINE_BASES),
       unitMinor: costAmountSchema,
@@ -188,6 +215,12 @@ export const orderCostSchema = z.object({
     /** What the customer paid on top for the gateway. Not a cost of the shop. */
     customerFeeMinor: costAmountSchema,
   }),
+  profit: z
+    .object({
+      grossMinor: z.string().nullable(),
+      netMinor: z.string().nullable(),
+    })
+    .optional(),
 });
 export type OrderCost = z.infer<typeof orderCostSchema>;
 
