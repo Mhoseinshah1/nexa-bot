@@ -3249,6 +3249,13 @@
       "when": 1798380436224,
       "tag": "0463_miniapp_appearance",
       "breakpoints": true
+    },
+    {
+      "idx": 464,
+      "version": "7",
+      "when": 1798449670705,
+      "tag": "0464_miniapp_storefront_images",
+      "breakpoints": true
     }
   ]
 }

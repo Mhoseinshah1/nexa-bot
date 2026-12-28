@@ -36,9 +36,12 @@ export function Store() {
       <h1 className="title">{t('miniapp.store_title')}</h1>
       <ShopSwitch current="store" />
       {design != null &&
-        (design.title !== '' || design.text !== '' || me.appearance?.images.vpn != null) && (
+        (design.title !== '' ||
+          design.text !== '' ||
+          me.appearance?.images['vpn-store'] != null ||
+          me.appearance?.images.vpn != null) && (
           <Card className="store-brand">
-            <DesignImage slot="vpn" width={500} height={230} />
+            <DesignImage slot="vpn-store" fallbackSlot="vpn" width={500} height={230} />
             {design.title !== '' && <h2>{design.title}</h2>}
             {design.text !== '' && <p>{design.text}</p>}
           </Card>

@@ -56,6 +56,8 @@ const SLOT_LABEL: Readonly<Record<MiniAppImageSlot, WebKey>> = {
   banner: 'web.miniapp_appearance_image_banner',
   vpn: 'web.miniapp_appearance_image_vpn',
   digital: 'web.miniapp_appearance_image_digital',
+  'vpn-store': 'web.miniapp_appearance_image_vpn_store',
+  'digital-store': 'web.miniapp_appearance_image_digital_store',
 };
 const MODE_LABEL: Readonly<Record<(typeof MINIAPP_APPEARANCE_MODES)[number], WebKey>> = {
   telegram: 'web.miniapp_appearance_mode_telegram',
@@ -123,8 +125,8 @@ function imageSource(
   const value = draft[slot];
   if (value === null) return null;
   if (value instanceof File) return null; // the preview URL is supplied by ImageControl
-  if (saved?.images[slot] === null || saved === undefined) return null;
-  return miniAppAppearanceImageUrl(botId, slot, saved.images[slot]?.sha256);
+  const asset = saved?.images[slot];
+  return asset == null ? null : miniAppAppearanceImageUrl(botId, slot, asset.sha256);
 }
 
 export function MiniAppAppearancePage({ denied, mayEdit }: { denied: boolean; mayEdit: boolean }) {
@@ -304,7 +306,6 @@ export function MiniAppAppearancePage({ denied, mayEdit }: { denied: boolean; ma
                     <ol className="miniapp-appearance-section-list">
                       {design.home.map((section, index) => (
                         <li key={section.id}>
-                          <span className="num">{index + 1}</span>
                           <b>{t(SECTION_LABEL[section.id])}</b>
                           <button
                             type="button"
@@ -676,14 +677,14 @@ function ImageControl({
       <h3>{t(SLOT_LABEL[slot])}</h3>
       {draft instanceof File ? (
         <DraftImage file={draft} alt={t(SLOT_LABEL[slot])} />
-      ) : draft !== null && stored.images[slot] !== null ? (
+      ) : draft !== null && stored.images[slot] != null ? (
         <img
           alt={t(SLOT_LABEL[slot])}
           src={miniAppAppearanceImageUrl(botId, slot, stored.images[slot]?.sha256)}
         />
       ) : null}
       {draft === null && <p className="muted">{t('web.miniapp_appearance_image_removed')}</p>}
-      {draft === undefined && stored.images[slot] !== null && (
+      {draft === undefined && stored.images[slot] != null && (
         <button
           type="button"
           className="secondary"
@@ -729,56 +730,76 @@ function Preview({
   draft: ImageDraft;
   size: PreviewSize;
 }) {
+  const [page, setPage] = useState<'home' | 'vpn' | 'digital'>('home');
   return (
-    <div
-      className={`miniapp-design-preview ${size} mode-${design.mode === 'light' ? 'light' : 'dark'} accent-${design.accent} cards-${design.cards} dock-${design.dock}`}
-    >
-      <header>
-        <strong>{t('web.miniapp_appearance_preview_title')}</strong>
-        <Icon name="bell" />
-      </header>
-      {design.home
-        .filter((section) => section.enabled)
-        .map(({ id }) => (
-          <section key={id} className={`preview-section preview-${id}`}>
-            {id === 'banner' ? (
-              <>
-                <div>{design.banner.title || t('web.miniapp_appearance_banner_fallback')}</div>
-                {design.banner.text && <p>{design.banner.text}</p>}
-                {design.banner.action.kind !== 'NONE' && (
-                  <span className="preview-action">
-                    {t('web.miniapp_appearance_preview_action')}
-                  </span>
-                )}
-                {previewImage(botId, 'banner', stored, draft)}
-              </>
-            ) : id === 'vpn' || id === 'digital' ? (
-              <>
-                <b>
-                  {design[id].title ||
-                    t(
-                      id === 'vpn'
-                        ? 'web.miniapp_appearance_vpn'
-                        : 'web.miniapp_appearance_digital',
-                    )}
-                </b>
-                {design[id].text && <p>{design[id].text}</p>}
-                {previewImage(botId, id, stored, draft)}
-              </>
-            ) : (
-              <b>{t(SECTION_LABEL[id])}</b>
-            )}
+    <>
+      <label className="miniapp-appearance-preview-screen">
+        {t('web.miniapp_appearance_preview_screen')}
+        <select value={page} onChange={(event) => setPage(event.target.value as typeof page)}>
+          <option value="home">{t('web.miniapp_appearance_preview_title')}</option>
+          <option value="vpn">{t('web.miniapp_appearance_vpn')}</option>
+          <option value="digital">{t('web.miniapp_appearance_digital')}</option>
+        </select>
+      </label>
+      <div
+        className={`miniapp-design-preview ${size} mode-${design.mode === 'light' ? 'light' : 'dark'} accent-${design.accent} cards-${design.cards} dock-${design.dock}`}
+      >
+        <header>
+          <strong>{t('web.miniapp_appearance_preview_title')}</strong>
+          <Icon name="bell" />
+        </header>
+        {page !== 'home' ? (
+          <section className="preview-section preview-storefront">
+            {previewImage(botId, page === 'vpn' ? 'vpn-store' : 'digital-store', stored, draft) ??
+              previewImage(botId, page, stored, draft)}
+            {design[page].title && <b>{design[page].title}</b>}
+            {design[page].text && <p>{design[page].text}</p>}
           </section>
-        ))}
-      <footer>
-        {PREVIEW_TABS.map(({ label, icon }) => (
-          <span key={label}>
-            <Icon name={icon} size={16} />
-            {t(label)}
-          </span>
-        ))}
-      </footer>
-    </div>
+        ) : (
+          design.home
+            .filter((section) => section.enabled)
+            .map(({ id }) => (
+              <section key={id} className={`preview-section preview-${id}`}>
+                {id === 'banner' ? (
+                  <>
+                    {previewImage(botId, 'banner', stored, draft)}
+                    <div>{design.banner.title || t('web.miniapp_appearance_banner_fallback')}</div>
+                    {design.banner.text && <p>{design.banner.text}</p>}
+                    {design.banner.action.kind !== 'NONE' && (
+                      <span className="preview-action">
+                        {t('web.miniapp_appearance_preview_action')}
+                      </span>
+                    )}
+                  </>
+                ) : id === 'vpn' || id === 'digital' ? (
+                  <>
+                    <b>
+                      {design[id].title ||
+                        t(
+                          id === 'vpn'
+                            ? 'web.miniapp_appearance_vpn'
+                            : 'web.miniapp_appearance_digital',
+                        )}
+                    </b>
+                    {design[id].text && <p>{design[id].text}</p>}
+                    {previewImage(botId, id, stored, draft)}
+                  </>
+                ) : (
+                  <b>{t(SECTION_LABEL[id])}</b>
+                )}
+              </section>
+            ))
+        )}
+        <footer>
+          {PREVIEW_TABS.map(({ label, icon }) => (
+            <span key={label}>
+              <Icon name={icon} size={16} />
+              {t(label)}
+            </span>
+          ))}
+        </footer>
+      </div>
+    </>
   );
 }
 

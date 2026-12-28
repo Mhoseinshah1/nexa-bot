@@ -110,6 +110,21 @@ describe('Mini App appearance', () => {
     expect(screen.getByRole('button', { name: 'ذخیره' })).toBeDisabled();
   });
 
+  it('previews the independent storefront artwork without substituting it on the home card', async () => {
+    stubApi(routes());
+    renderPage(<MiniAppAppearancePage denied={false} mayEdit />);
+    const previewPage = await screen.findByLabelText('صفحهٔ پیش‌نمایش');
+    const picker = document.getElementById('miniapp-appearance-vpn-store') as HTMLInputElement;
+    const label = 'تصویر افقی بالای فروشگاه VPN';
+    const file = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], 'store.png', {
+      type: 'image/png',
+    });
+    fireEvent.change(picker, { target: { files: [file] } });
+    expect(await screen.findAllByAltText(label)).toHaveLength(1);
+    fireEvent.change(previewPage, { target: { value: 'vpn' } });
+    expect(await screen.findAllByAltText(label)).toHaveLength(2);
+  });
+
   it('asks before switching bots when a local appearance draft would be discarded', async () => {
     const secondBot = { ...bot, id: '01900000-0000-7000-8000-0000000000a2', username: 'other_bot' };
     const secondAppearance = miniAppAppearanceSchema.parse({

@@ -396,6 +396,8 @@ export const miniAppAppearances = pgTable(
     bannerImage: bytea('banner_image'),
     vpnImage: bytea('vpn_image'),
     digitalImage: bytea('digital_image'),
+    vpnStoreImage: bytea('vpn_store_image'),
+    digitalStoreImage: bytea('digital_store_image'),
     updatedAt: timestamptz('updated_at').notNull(),
   },
   (table) => [
@@ -411,6 +413,11 @@ export const miniAppAppearances = pgTable(
       sql`coalesce(octet_length(${table.bannerImage}), 0) <= ${sql.raw(String(MINIAPP_APPEARANCE_IMAGE_MAX_BYTES))}
           AND coalesce(octet_length(${table.vpnImage}), 0) <= ${sql.raw(String(MINIAPP_APPEARANCE_IMAGE_MAX_BYTES))}
           AND coalesce(octet_length(${table.digitalImage}), 0) <= ${sql.raw(String(MINIAPP_APPEARANCE_IMAGE_MAX_BYTES))}`,
+    ),
+    check(
+      'miniapp_appearances_store_image_size_check',
+      sql`coalesce(octet_length(${table.vpnStoreImage}), 0) <= ${sql.raw(String(MINIAPP_APPEARANCE_IMAGE_MAX_BYTES))}
+          AND coalesce(octet_length(${table.digitalStoreImage}), 0) <= ${sql.raw(String(MINIAPP_APPEARANCE_IMAGE_MAX_BYTES))}`,
     ),
     pgPolicy(TENANT_POLICY, {
       using: sql.raw(TENANT_POLICY_PREDICATE),
