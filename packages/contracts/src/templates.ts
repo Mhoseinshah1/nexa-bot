@@ -12150,6 +12150,55 @@ export const TEMPLATES = [
     ],
   },
   {
+    key: 'bot.payment.open_invoice_notice',
+    description: 'A new Telegram payment request is blocked by an unfinished previous invoice.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'payable',
+        type: 'MONEY',
+        description: 'Previous payment total.',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'remainingRial',
+        type: 'STRING',
+        description: 'Active remaining amount in rial.',
+        required: false,
+        repeatable: false,
+      },
+      {
+        token: 'cardNumber',
+        type: 'STRING',
+        description: 'Current destination card, when payable.',
+        required: false,
+        repeatable: false,
+      },
+      {
+        token: 'cardName',
+        type: 'STRING',
+        description: 'Current destination card holder.',
+        required: false,
+        repeatable: false,
+      },
+      {
+        token: 'expiresAt',
+        type: 'DATETIME',
+        description: 'Previous invoice deadline.',
+        required: false,
+        repeatable: false,
+      },
+      {
+        token: 'reference',
+        type: 'STRING',
+        description: 'Previous payment tracking code.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
     key: 'bot.payment.tonpays_v2_waiting_for_evidence',
     description:
       'TonPays V2 payment requires authoritative confirmation before delivery or wallet credit.',
