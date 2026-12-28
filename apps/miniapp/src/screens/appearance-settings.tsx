@@ -45,6 +45,7 @@ export function AppearanceSettings() {
               checked={selected.accent === accent}
               onChange={() => choose({ ...selected, accent })}
             />
+            <span className="appearance-swatch" data-accent={accent} aria-hidden="true" />
             {t(`miniapp.appearance_${accent}`)}
           </label>
         ))}

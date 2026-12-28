@@ -19,8 +19,9 @@
 .store-brand > img {
   display: block;
   inline-size: 100%;
-  block-size: clamp(110px, 30vw, 260px);
-  object-fit: cover;
+  block-size: auto;
+  max-block-size: 360px;
+  object-fit: contain;
   border-radius: 12px;
 }
 
@@ -53,12 +54,9 @@
   border-radius: 12px;
 }
 
-.ds-banner:has([data-custom-art='true']) {
-  block-size: clamp(110px, 24vw, 230px);
-}
-
 .ds-banner [data-custom-art='true'] {
   inline-size: 100%;
-  block-size: 100%;
-  object-fit: cover;
+  block-size: auto;
+  max-block-size: 300px;
+  object-fit: contain;
 }
