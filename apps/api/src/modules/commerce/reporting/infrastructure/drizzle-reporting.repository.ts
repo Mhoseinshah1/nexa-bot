@@ -55,6 +55,7 @@ import type {
   ReferrerRow,
   ReportingRepository,
   ResellerRow,
+  ComparisonHistoryIssue,
   SalesTotals,
   TrafficSold,
   WalletReasonRow,
@@ -90,6 +91,77 @@ export class DrizzleReportingRepository implements ReportingRepository {
   private async rows<T>(query: SQL): Promise<T[]> {
     const result = await this.db.execute<T & Record<string, unknown>>(query);
     return result.rows as T[];
+  }
+
+  async comparisonHistoryIssues(
+    scope: TenantContext,
+    starts: readonly Date[],
+  ): Promise<ReadonlyMap<number, ComparisonHistoryIssue>> {
+    if (starts.length === 0) return new Map();
+    const tenantId = tenant(scope);
+    const rows = await this.rows<{
+      start_at: Date | string;
+      issue: ComparisonHistoryIssue | null;
+    }>(sql`
+      WITH history AS MATERIALIZED (
+        SELECT t.id, t.created_at,
+               (EXISTS (SELECT 1 FROM legacy_import_runs r
+                         WHERE r.tenant_id = t.id AND r.mode = 'APPLY' AND r.rows_imported > 0)
+                OR EXISTS (SELECT 1 FROM legacy_invoice_archive a WHERE a.tenant_id = t.id)
+                OR EXISTS (SELECT 1 FROM legacy_history_records h WHERE h.tenant_id = t.id))
+                 AS migrated,
+               (SELECT min(r.finished_at) FROM legacy_import_runs r
+                 WHERE r.tenant_id = t.id AND r.mode = 'APPLY'
+                   AND r.status = 'COMPLETED' AND r.rows_imported > 0) AS first_apply_at
+          FROM tenants t WHERE t.id = ${tenantId}
+      )
+      SELECT boundary.start_at,
+             CASE
+               WHEN boundary.start_at < h.created_at THEN 'TENANT_HISTORY_INCOMPLETE'
+               WHEN boundary.start_at < h.first_apply_at THEN 'LEGACY_BASELINE_UNVERIFIED'
+               WHEN h.migrated AND NOT EXISTS (
+                 SELECT 1 FROM orders o
+                  WHERE o.tenant_id = h.id
+                    AND o.business_domain = 'VPN'
+                    AND o.state IN ('PAID', 'REFUNDED')
+                    AND ${saleOrigin} AND o.purpose = ANY(${purposes(SALE_ORDER_PURPOSES)})
+                    AND o.created_at < boundary.start_at
+                    AND o.settled_at < boundary.start_at
+               ) THEN 'LEGACY_BASELINE_UNVERIFIED'
+             END AS issue
+        FROM history h
+        CROSS JOIN unnest(${sql.param(starts.map((start) => start.toISOString()))}::timestamptz[])
+          AS boundary(start_at)
+    `);
+    const issues = new Map<number, ComparisonHistoryIssue>();
+    for (const row of rows) {
+      if (row.issue !== null) issues.set(new Date(row.start_at).getTime(), row.issue);
+    }
+    return issues;
+  }
+
+  async confirmedOrderPayments(
+    scope: TenantContext,
+    window: Window,
+  ): Promise<readonly (CountedAmount & { readonly method: PaymentMethod })[]> {
+    const rows = await this.rows<{
+      method: PaymentMethod;
+      currency: CurrencyCode;
+      entries: number;
+      amount: string;
+    }>(sql`
+      SELECT p.method, p.currency, count(*)::int AS entries, sum(p.amount)::text AS amount
+        FROM payments p
+       WHERE p.tenant_id = ${tenant(scope)}
+         AND p.business_domain = 'VPN'
+         AND p.order_id IS NOT NULL
+         AND p.state = 'CONFIRMED'
+         AND ${notLegacyImport}
+         AND ${within(sql`p.confirmed_at`, window)}
+       GROUP BY p.method, p.currency
+       ORDER BY p.method, p.currency
+    `);
+    return rows.map((row) => ({ ...row, amount: BigInt(row.amount) }));
   }
 
   async salesTotals(scope: TenantContext, window: Window): Promise<SalesTotals> {

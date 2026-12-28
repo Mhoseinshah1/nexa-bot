@@ -167,6 +167,7 @@ describe('Round W dashboard', () => {
     discount?: number;
     settledAt?: string;
     refundedAt?: string;
+    createdAt?: string;
     currency?: 'IRT' | 'IRR';
   }): Promise<string> {
     const id = uuid();
@@ -186,7 +187,7 @@ describe('Round W dashboard', () => {
         'Plan', ${days}, ${bytes}, 1, ${o.subtotal},
         'دسته', ${o.subtotal}, ${discount}, ${o.subtotal - discount}, ${o.currency ?? 'IRT'}, '{}'::jsonb,
         ${o.settledAt ?? at(0)}::timestamptz, ${settled}::timestamptz, ${o.refundedAt ?? null}::timestamptz,
-        ${o.settledAt ?? at(0)}::timestamptz)`);
+        ${o.createdAt ?? o.settledAt ?? at(0)}::timestamptz)`);
     return id;
   }
 
@@ -715,6 +716,35 @@ describe('Round W dashboard', () => {
     ]);
   });
 
+  it('counts payments confirmed in the dashboard window even when opened the day before', async () => {
+    const orderId = await order({
+      customerId: ids.c0,
+      purpose: 'NEW_SERVICE',
+      subtotal: 23000,
+      createdAt: at(22, 0, -1),
+      settledAt: at(11),
+    });
+    await payment({
+      customerId: ids.c0,
+      orderId,
+      state: 'CONFIRMED',
+      method: 'MANUAL_TRANSFER',
+      amount: 23000,
+      createdAt: at(23, 0, -1),
+      doneAt: at(11),
+    });
+    const body = dashboardSummaryResponseSchema.parse(
+      (await get(`${DASHBOARD_ROUTES.summary}?${DAY_D}`, cookies.owner as string)).json(),
+    );
+    expect(
+      body.selected.paymentMethods.find((value) => value.method === 'MANUAL_TRANSFER'),
+    ).toEqual({
+      method: 'MANUAL_TRANSFER',
+      confirmed: 2,
+      confirmedAmount: [{ currency: 'IRT', amount: '103000' }],
+    });
+  });
+
   it('compares today and this month like for like, and leaves the hours not yet begun empty', async () => {
     // A service on a stopped clock: D at 15:00 Tehran. Everything else is the container's.
     const c = api.container;
@@ -740,6 +770,22 @@ describe('Round W dashboard', () => {
       surface: 'WEB',
       correlationId: 'dashboard-test',
     } as never;
+    // A native pilot sale predates both windows, and another is in the old window.
+    // The completed import still falls inside the old window, so coverage is unverified.
+    await order({
+      customerId: ids.c0,
+      purpose: 'NEW_SERVICE',
+      subtotal: 150,
+      settledAt: at(9, 0, -80),
+    });
+    await run(
+      sql`UPDATE tenants SET created_at = '2026-01-01'::timestamptz WHERE id = ${tenantA.tenantId}`,
+    );
+    await run(sql`INSERT INTO legacy_import_runs
+      (id, tenant_id, mode, status, source_fingerprint, rows_seen, rows_imported,
+       started_at, last_progress_at, finished_at)
+      VALUES (${uuid()}, ${tenantA.tenantId}, 'APPLY', 'COMPLETED', ${'a'.repeat(64)}, 1, 1,
+        '2026-07-30'::timestamptz, '2026-07-30'::timestamptz, '2026-07-30'::timestamptz)`);
     const body = dashboardSummaryResponseSchema.parse(
       JSON.parse(JSON.stringify(await service.dashboard(tenantA, owner, { range: 'TODAY' }))),
     );
@@ -760,6 +806,8 @@ describe('Round W dashboard', () => {
     // Mordad to the same elapsed span: o14 on the 5th, and NOT o15 on the 20th.
     expect(body.month.revenue).toEqual([{ currency: 'IRT', current: '159000', previous: '6000' }]);
     expect(body.month.sales).toEqual({ current: 7, previous: 1 });
+    expect(body.month.period).toMatchObject({ comparisonIssue: 'LEGACY_BASELINE_UNVERIFIED' });
+    expect(body.today.period).not.toHaveProperty('comparisonIssue');
     expect(body.month.period.current.startLocal).toBe('1405/06/01');
     expect(body.month.period.granularity).toBe('DAY');
     expect(body.month.series[0]?.value).toBe('4000');

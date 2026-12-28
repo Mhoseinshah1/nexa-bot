@@ -45,6 +45,7 @@ import {
   type ReportProductRanking,
   type ReportProductsResponse,
   type ReportRange,
+  type ReportComparisonIssue,
   type ReportReferralsResponse,
   type ReportReferrerRanking,
   type ReportResellersResponse,
@@ -79,6 +80,7 @@ import {
 } from './report-access.js';
 import type {
   BucketBounds,
+  ComparisonHistoryIssue,
   CountedAmount,
   CurrencyAmount,
   ExpenseRepository,
@@ -171,7 +173,7 @@ export class ReportingService {
     const previous = await side(r.previous);
     const now = r.period.now;
     return {
-      period: r.wire,
+      period: this.comparisonPeriod(r, await this.comparisonHistory(scope, [r])),
       sales: pair(current.sales.sales, previous.sales.sales),
       revenue: moneyPair(current.sales.revenue, previous.sales.revenue),
       grossValue: moneyPair(current.sales.gross, previous.sales.gross),
@@ -208,7 +210,7 @@ export class ReportingService {
       : null;
     const series = (side: PeriodSide) => this.series(scope, metric, chosen, side);
     return {
-      period: r.wire,
+      period: this.comparisonPeriod(r, await this.comparisonHistory(scope, [r])),
       metric,
       currency: chosen,
       currencies: money
@@ -242,24 +244,44 @@ export class ReportingService {
     const presentation = { timezone: r.period.timezone, calendar: r.period.calendar };
     // The same instant as the selected period, so the three windows agree on "now".
     const fixed = (range: 'TODAY' | 'THIS_MONTH') =>
-      this.resolvedOf(this.deps.periods.resolve({ range }, r.period.now, presentation));
+      r.period.range === range
+        ? r
+        : this.resolvedOf(this.deps.periods.resolve({ range }, r.period.now, presentation));
     const today = fixed('TODAY');
     const month = fixed('THIS_MONTH');
+    const history = await this.comparisonHistory(scope, [r, today, month]);
     const currency = await this.deps.salesCurrency.salesCurrency(scope);
+    const totals = new Map<string, Awaited<ReturnType<ReportingRepository['salesTotals']>>>();
+    const revenue = new Map<PeriodSide, ReportBucket[]>();
 
+    const salesIn = async (window: Window) => {
+      const key = `${window.from.getTime()}:${window.to.getTime()}`;
+      const known = totals.get(key);
+      if (known !== undefined) return known;
+      const result = await repo.salesTotals(scope, window);
+      totals.set(key, result);
+      return result;
+    };
+    const revenueIn = async (side: PeriodSide) => {
+      const known = revenue.get(side);
+      if (known !== undefined) return known;
+      const result = await this.series(scope, 'REVENUE', currency, side);
+      revenue.set(side, result);
+      return result;
+    };
     const fixedWindow = async (w: Resolved): Promise<DashboardFixedWindow> => {
-      const now = await repo.salesTotals(scope, w.current);
-      const before = await repo.salesTotals(scope, w.previous);
+      const now = await salesIn(w.current);
+      const before = await salesIn(w.previous);
       return {
-        period: w.wire,
+        period: this.comparisonPeriod(w, history),
         revenue: moneyPair(now.revenue, before.revenue),
         sales: pair(now.sales, before.sales),
-        series: await this.series(scope, 'REVENUE', currency, w.period.current),
+        series: await revenueIn(w.period.current),
       };
     };
 
-    const sales = await repo.salesTotals(scope, r.current);
-    const salesBefore = await repo.salesTotals(scope, r.previous);
+    const sales = await salesIn(r.current);
+    const salesBefore = await salesIn(r.previous);
     const failed = await repo.paymentFailures(scope, r.current);
     const failedBefore = await repo.paymentFailures(scope, r.previous);
     const side = r.period.current;
@@ -268,11 +290,10 @@ export class ReportingService {
       boundariesOf(side.buckets, side.effectiveEnd),
     );
     const methods = new Map<PaymentMethod, { confirmed: number; amounts: CurrencyAmount[] }>();
-    for (const group of await repo.paymentGroups(scope, r.current)) {
-      if (group.kind !== 'ORDER') continue;
+    for (const group of await repo.confirmedOrderPayments(scope, r.current)) {
       const found = methods.get(group.method) ?? { confirmed: 0, amounts: [] };
-      found.confirmed += group.counts.CONFIRMED;
-      addAmounts(found.amounts, group.confirmedAmount);
+      found.confirmed += group.entries;
+      found.amounts.push({ currency: group.currency, amount: group.amount });
       methods.set(group.method, found);
     }
     // Discovered over the EFFECTIVE windows every total and series runs over. A nominal end
@@ -281,7 +302,7 @@ export class ReportingService {
     const windows = [r, today, month].flatMap((w) => [w.current, w.previous]);
 
     return {
-      period: r.wire,
+      period: this.comparisonPeriod(r, history),
       currency,
       currencies: [...(await repo.revenueCurrencies(scope, windows))],
       today: await fixedWindow(today),
@@ -296,8 +317,8 @@ export class ReportingService {
         ),
         failedPayments: pair(failed.failed, failedBefore.failed),
         revenueSeries: {
-          current: await this.series(scope, 'REVENUE', currency, r.period.current),
-          previous: await this.series(scope, 'REVENUE', currency, r.period.previous),
+          current: await revenueIn(r.period.current),
+          previous: await revenueIn(r.period.previous),
         },
         newCustomerSeries: await this.series(scope, 'NEW_USERS', null, r.period.current),
         salesByKind: side.buckets.map((bucket) => ({
@@ -372,7 +393,7 @@ export class ReportingService {
     const before = await repo.purposeFigures(scope, r.previous, purposes);
     const traffic = await repo.trafficSold(scope, r.current);
     return {
-      period: r.wire,
+      period: this.comparisonPeriod(r, await this.comparisonHistory(scope, [r])),
       newServices: pair(created.paid, createdBefore.paid),
       newTrialServices: pair(created.trial, createdBefore.trial),
       activeServices: states.get('ACTIVE') ?? 0,
@@ -1537,6 +1558,30 @@ export class ReportingService {
       presentation,
     );
     return this.resolvedOf(period);
+  }
+
+  private comparisonHistory(scope: TenantContext, periods: readonly Resolved[]) {
+    const starts = new Map<number, Date>();
+    for (const period of periods) {
+      for (const window of [period.current, period.previous]) {
+        starts.set(window.from.getTime(), window.from);
+      }
+    }
+    return this.deps.repository.comparisonHistoryIssues(scope, [...starts.values()]);
+  }
+
+  private comparisonPeriod(
+    resolved: Resolved,
+    history: ReadonlyMap<number, ComparisonHistoryIssue>,
+  ): ReportPeriodResponse {
+    const { current, previous, period, wire } = resolved;
+    const issue: ReportComparisonIssue | undefined =
+      current.from.getTime() >= current.to.getTime()
+        ? 'PERIOD_NOT_STARTED'
+        : period.shorterBaseline === true
+          ? 'SHORTER_BASELINE'
+          : (history.get(previous.from.getTime()) ?? history.get(current.from.getTime()));
+    return issue === undefined ? wire : { ...wire, comparisonIssue: issue };
   }
 
   /** A resolved period with its wire form and the two windows its figures run over. */

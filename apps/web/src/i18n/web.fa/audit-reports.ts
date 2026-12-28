@@ -7,6 +7,12 @@ export const WEB_FA_AUDIT_REPORTS = {
   // --- WP12 business reports -------------------------------------------------
   'web.report_all': 'همه',
   'web.report_change_hint': 'نسبت به همان بازهٔ دورهٔ قبل',
+  'web.report_comparison_unavailable': 'قابل مقایسه نیست',
+  'web.report_comparison_not_started': 'بازهٔ جاری هنوز شروع نشده است.',
+  'web.report_comparison_shorter': 'دورهٔ قبل به‌اندازهٔ بخش سپری‌شدهٔ دورهٔ جاری نیست.',
+  'web.report_comparison_tenant_history': 'بخشی از بازه به قبل از ایجاد فروشگاه برمی‌گردد.',
+  'web.report_comparison_legacy_history':
+    'پوشش کامل داده‌های دورهٔ قبل در حوالی مهاجرت تأیید نشده است.',
   'web.report_change_new': 'جدید',
   'web.report_chart_current': 'دورهٔ جاری',
   'web.report_chart_previous': 'دورهٔ قبل',

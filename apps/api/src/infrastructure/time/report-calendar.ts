@@ -69,6 +69,7 @@ export interface ResolvedReportPeriod {
   readonly current: ReportPeriodSide;
   readonly previous: ReportPeriodSide;
   readonly lengthsDiffer: boolean;
+  readonly shorterBaseline: boolean;
   readonly now: Date;
 }
 
@@ -508,12 +509,20 @@ export function resolveReportPeriod(
   const running = t >= start.getTime() && t < end.getTime();
   const effectiveEnd = running ? now : t < start.getTime() ? start : end;
   let previousEffectiveEnd = previousEnd;
+  let shorterBaseline = false;
   if (t <= start.getTime()) {
     previousEffectiveEnd = previousStart;
   } else if (running) {
     // Match the ordinal civil day and wall clock, including through an offset change.
     const wall = partsOf(now, calendar, presentation.timezone, true);
     const day = daysBetween(spans.current.start, wall, calendar);
+    shorterBaseline =
+      day > previousDays ||
+      (day === previousDays &&
+        (wall.hour !== 0 ||
+          wall.minute !== 0 ||
+          wall.second !== 0 ||
+          now.getUTCMilliseconds() !== 0));
     if (day < previousDays) {
       const match = addDays(spans.previous.start, day, calendar);
       const offsets = localInstants(wall, wall.hour, presentation, wall.minute);
@@ -551,6 +560,7 @@ export function resolveReportPeriod(
     current: side(spans.current, start, end, effectiveEnd, localDays),
     previous: side(spans.previous, previousStart, previousEnd, previousEffectiveEnd, previousDays),
     lengthsDiffer: localDays !== previousDays,
+    shorterBaseline,
     now,
   };
 }

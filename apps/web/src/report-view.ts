@@ -4,6 +4,7 @@ import {
   REPORT_REFRESH_INTERVAL_MS,
   type ProviderFailureKind,
   type ReportRange,
+  type ReportComparisonIssue,
   type PermissionKey,
 } from '@nexa/contracts';
 import type { ReportRangeSelection } from './api/client';
@@ -48,6 +49,13 @@ export const REPORT_RANGE_LABELS: Readonly<Record<ReportRange, WebKey>> = {
   PREVIOUS_MONTH: 'web.report_range_previous_month',
   THIS_YEAR: 'web.report_range_this_year',
   CUSTOM: 'web.report_range_custom',
+};
+
+export const REPORT_COMPARISON_LABELS: Readonly<Record<ReportComparisonIssue, WebKey>> = {
+  PERIOD_NOT_STARTED: 'web.report_comparison_not_started',
+  SHORTER_BASELINE: 'web.report_comparison_shorter',
+  TENANT_HISTORY_INCOMPLETE: 'web.report_comparison_tenant_history',
+  LEGACY_BASELINE_UNVERIFIED: 'web.report_comparison_legacy_history',
 };
 
 const LOCAL_DATE = /^\d{4}-\d{2}-\d{2}$/u;

@@ -133,6 +133,18 @@ describe('report periods', () => {
     expect(p.previous.effectiveEnd.getTime() - p.previous.start.getTime()).toBe(elapsed);
   });
 
+  it('marks a running month whose elapsed local dates exceed the whole prior month', () => {
+    const presentation: ReportPresentation = { timezone: 'Asia/Tehran', calendar: 'gregorian' };
+    const p = resolveReportPeriod(
+      { range: 'THIS_MONTH' },
+      at('2026-03-30T08:30:00Z'),
+      presentation,
+    );
+    expect(iso(p.current.effectiveEnd)).toBe('2026-03-30T08:30:00.000Z');
+    expect(iso(p.previous.effectiveEnd)).toBe(iso(p.previous.end));
+    expect(p.shorterBaseline).toBe(true);
+  });
+
   it('buckets THIS_YEAR by Jalali month', () => {
     const p = resolveReportPeriod({ range: 'THIS_YEAR' }, at('2026-09-25T08:30:00Z'), TEHRAN);
     expect(p.granularity).toBe('MONTH');

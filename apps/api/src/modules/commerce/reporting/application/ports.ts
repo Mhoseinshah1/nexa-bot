@@ -76,6 +76,7 @@ export interface ResolvedPeriod {
   readonly current: PeriodSide;
   readonly previous: PeriodSide;
   readonly lengthsDiffer: boolean;
+  readonly shorterBaseline?: boolean;
   readonly now: Date;
 }
 
@@ -292,7 +293,20 @@ export interface Ranked<T> {
  * The aggregates. Each method takes the tenant FIRST and a half-open window, and runs one
  * statement. Money is bigint minor units with its currency, never summed across currencies.
  */
+export type ComparisonHistoryIssue = 'TENANT_HISTORY_INCOMPLETE' | 'LEGACY_BASELINE_UNVERIFIED';
+
 export interface ReportingRepository {
+  /** Evidence missing at a requested start, keyed by its UTC epoch milliseconds. */
+  comparisonHistoryIssues(
+    scope: TenantContext,
+    starts: readonly Date[],
+  ): Promise<ReadonlyMap<number, ComparisonHistoryIssue>>;
+
+  confirmedOrderPayments(
+    scope: TenantContext,
+    window: Window,
+  ): Promise<readonly (CountedAmount & { readonly method: PaymentMethod })[]>;
+
   salesTotals(scope: TenantContext, window: Window): Promise<SalesTotals>;
   newCustomers(scope: TenantContext, window: Window): Promise<number>;
   newBuyers(scope: TenantContext, window: Window): Promise<number>;
