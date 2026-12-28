@@ -176,7 +176,7 @@ describe('R11 A9: the mini app lists the personal discount the invoice charges',
     render(<Store />);
     fireEvent.click(await screen.findByRole('button', { name: 'نمایندگی' }));
     const card = (await screen.findByText('پلن نماینده')).closest('section');
-    expect(card?.querySelector('.reseller-savings')?.textContent).toContain('۲۳.۸');
+    expect(card?.querySelector('.reseller-savings')?.textContent).toContain('۲۳٫۸٪');
   });
 
   it('an older server that sends no personalDiscount reads as none', async () => {
