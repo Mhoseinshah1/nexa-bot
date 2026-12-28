@@ -716,6 +716,7 @@ export interface GatewayInvoiceRecord {
   readonly creditAmount: bigint | null;
   readonly providerStatus: string | null;
   readonly providerPaid: boolean | null;
+  readonly lastSuccessfulInquiryAt?: Date | null;
   readonly lastInquiryAt: Date | null;
   readonly lastInquiryErrorCode: string | null;
   /**
@@ -1192,6 +1193,7 @@ export interface GatewayInvoiceRepository {
     at: Date,
     spacingMs: number,
     tx: unknown,
+    deferIfRecent?: boolean,
   ): Promise<boolean>;
 
   /**

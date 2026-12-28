@@ -515,3 +515,22 @@ describe('TonPays V2 refund destination confirmation', () => {
     expect(confirmedTonPaysV2RefundCard(`${card}\nتایید می کنم`)).toBe(card);
   });
 });
+
+it('keeps withdrawal reachable for a lapsed short payment without inviting a new transfer', () => {
+  const reply = render(
+    {
+      providerStatus: 'need_action_less',
+      lastInquiryAt: AT,
+      finalAmount: 2_509_251n,
+      tonPaysV2PaidAmount: 250_000n,
+      tonPaysV2RemainingAmount: 2_259_251n,
+      tonPaysV2RefundUrl: DOCUMENTED_WEB_LINK,
+    },
+    { state: 'UNKNOWN', expiresAt: new Date(AT.getTime() - 3600000) },
+  );
+  expect(reply.buttons).toContainEqual(
+    expect.objectContaining({ data: expect.stringContaining('.withdraw') }),
+  );
+  expect(reply.key).toBe('bot.payment.tonpays_v2_partial_review');
+  expect(reply.values).toMatchObject({ paidRial: '۲۵۰٬۰۰۰', remainingRial: '۲٬۲۵۹٬۲۵۱' });
+});

@@ -1613,6 +1613,8 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
   'bot.payment.tonpays_v2_refund_page_button': '↩️ پیگیری بازگشت وجه',
   'bot.payment.open_invoice_notice':
     'شما یک فاکتور باز دارید\n\nپیش از خرید یا شارژ جدید، ابتدا وضعیت فاکتور قبلی را بررسی و آن را تکمیل کنید. اگر گزینهٔ «انصراف و درخواست بازگشت وجه» در دسترس است، می‌توانید بازگشت وجه را درخواست کنید. اگر رسید در حال بررسی است، دوباره واریز نکنید.\n\nمبلغ فاکتور قبلی: {payable}\nمبلغ باقی‌مانده: {remainingRial} ریال\nشماره کارت مقصد: {cardNumber}\nنام صاحب کارت: {cardName}\nمهلت پرداخت: {expiresAt}\nکد پیگیری پرداخت: {reference}',
+  'bot.payment.tonpays_v2_partial_review':
+    'طبق آخرین استعلام تون‌پیز بخشی از مبلغ فاکتور واریز شده است. تا روشن شدن نتیجه دوباره واریز نکنید. برای پیگیری، وضعیت را بررسی کنید یا با پشتیبانی تماس بگیرید. اگر از تکمیل پرداخت منصرف شده‌اید، از صفحهٔ عودت تون‌پیز اقدام کنید.\n\nمبلغ فاکتور: {finalRial} ریال\nواریزی: {paidRial} ریال\nمانده: {remainingRial} ریال\nمهلت اولیه: {expiresAt}\nکد پیگیری: {reference}',
   'bot.payment.tonpays_v2_waiting_for_evidence':
     '{icon:time} تأیید معتبر پرداخت هنوز دریافت نشده است. سفارش با این فاکتور پرداخت نشده و اعتباری به کیف پول اضافه نشده است. لطفاً دوباره پرداخت نکنید و وضعیت همین فاکتور را بررسی کنید.\n\nکد پیگیری پرداخت: {reference}',
   'bot.payment.tonpays_v2_refund_card_prompt':
@@ -1622,11 +1624,11 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
   'bot.payment.tonpays_v2_refund_pending':
     '{icon:time} درخواست عودت مبلغ اضافه در انتظار پردازش است.\nمبلغ عودت: {amountRial} ریال\nکارت ثبت‌شده: {maskedCard}\n\nپس از تأیید تون‌پیز، نتیجهٔ واریز قابل مشاهده است.\n\nکد پیگیری پرداخت: {reference}',
   'bot.payment.tonpays_v2_refund_paid':
-    '{icon:success} تون‌پیز واریز مبلغ اضافه به کارت مقصد ثبت‌شده را تأیید کرد.\nمبلغ عودت: {amountRial} ریال\n\nکد پیگیری پرداخت: {reference}',
+    '{icon:success} تون‌پیز بازگشت وجه به کارت مقصد ثبت‌شده را تأیید کرد.\nمبلغ عودت: {amountRial} ریال\n\nکد پیگیری پرداخت: {reference}',
   'bot.payment.tonpays_v2_refund_rejected':
-    '{icon:warning} تون‌پیز درخواست عودت مبلغ اضافه را رد کرد. برای پیگیری با پشتیبانی تماس بگیرید.\n\nکد پیگیری پرداخت: {reference}',
+    '{icon:warning} تون‌پیز درخواست بازگشت وجه را رد کرد. برای پیگیری با پشتیبانی تماس بگیرید.\n\nکد پیگیری پرداخت: {reference}',
   'bot.payment.tonpays_v2_refund_cancelled':
-    '{icon:warning} درخواست عودت مبلغ اضافه در تون‌پیز لغو شد. برای پیگیری با پشتیبانی تماس بگیرید.\n\nکد پیگیری پرداخت: {reference}',
+    '{icon:warning} درخواست بازگشت وجه در تون‌پیز لغو شد. برای پیگیری با پشتیبانی تماس بگیرید.\n\nکد پیگیری پرداخت: {reference}',
   'bot.payment.gateway_card_invoice':
     '{icon:invoice} فاکتور کارت‌به‌کارت تون‌پی\nمبلغ قابل واریز:\n<b>{amountRial} ریال</b>\n(معادل {amountToman} تومان)\n{icon:warning} این مبلغ مخصوص پرداخت شماست؛ دقیقاً همین را واریز کنید تا خودکار تأیید شود.\n{icon:payment} کارت مقصد:\n{cardGrouped}\n{icon:user} {cardName}\n{icon:time} مهلت واریز: ساعت {expiresTime}\nکد پیگیری پرداخت: {reference}',
   'bot.payment.gateway_card_receipt_sent':

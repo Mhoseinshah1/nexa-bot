@@ -187,6 +187,7 @@ function toRecord(row: Row): GatewayInvoiceRecord {
     creditAmount: row.creditAmount,
     providerStatus: row.providerStatus,
     providerPaid: row.providerPaid,
+    lastSuccessfulInquiryAt: row.lastSuccessfulInquiryAt,
     lastInquiryAt: row.lastInquiryAt,
     lastInquiryErrorCode: row.lastInquiryErrorCode,
     rowFailures: row.rowFailures,
@@ -952,6 +953,7 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
     at: Date,
     spacingMs: number,
     tx: unknown,
+    deferIfRecent = false,
   ): Promise<boolean> {
     const tenantId = requireTenantId(scope);
     const spaced = new Date(at.getTime() - spacingMs);
@@ -959,7 +961,8 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
       .update(gatewayInvoices)
       .set({
         reconcileInquiryRequestedAt: at,
-        nextInquiryAt: sql`GREATEST(LEAST(COALESCE(${gatewayInvoices.nextInquiryAt}, ${at}::timestamptz), ${at}::timestamptz), COALESCE(${gatewayInvoices.inquiryNotBefore}, '-infinity'::timestamptz))`,
+        nextInquiryAt: sql`GREATEST(${at}::timestamptz, ${gatewayInvoices.inquiryNotBefore},
+          ${gatewayInvoices.lastInquiryAt} + ${spacingMs} * interval '1 millisecond')`,
         updatedAt: at,
       })
       .where(
@@ -979,7 +982,9 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
             ),
           ),
           // Spaced: one operator request a minute, whatever the button does.
-          or(isNull(gatewayInvoices.lastInquiryAt), lte(gatewayInvoices.lastInquiryAt, spaced)),
+          deferIfRecent
+            ? undefined
+            : or(isNull(gatewayInvoices.lastInquiryAt), lte(gatewayInvoices.lastInquiryAt, spaced)),
           or(
             isNull(gatewayInvoices.reconcileInquiryRequestedAt),
             lte(gatewayInvoices.reconcileInquiryRequestedAt, spaced),
@@ -1475,6 +1480,9 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
             ? now
             : sql`CASE WHEN ${pendingTonPaysV2Callback} THEN ${gatewayInvoices.lastInquiryAt}
                 ELSE ${now.toISOString()}::timestamptz END`,
+        ...(result.tonPaysV2 !== undefined && result.status !== null && result.errorCode === null
+          ? { lastSuccessfulInquiryAt: now }
+          : {}),
         lastInquiryErrorCode: result.errorCode,
         inquiryAttempts: sql`${gatewayInvoices.inquiryAttempts} + 1`,
         // Round 11 A8: a rate-limited inquiry asked nothing, so it spends none of the
@@ -1729,11 +1737,10 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
                 isNull(gatewayInvoices.creationErrorCode),
               )
             : undefined,
-          input.provider === 'TONPAYS_V2'
-            ? undefined
-            : input.botInstanceId === null
-              ? isNull(gatewayInvoices.botInstanceId)
-              : eq(gatewayInvoices.botInstanceId, input.botInstanceId),
+          input.provider === 'TONPAYS_V2' ? isNull(gatewayInvoices.outcome) : undefined,
+          input.botInstanceId === null
+            ? isNull(gatewayInvoices.botInstanceId)
+            : eq(gatewayInvoices.botInstanceId, input.botInstanceId),
           eq(payments.state, 'PENDING'),
           eq(payments.customerId, input.customerId),
           input.orderId === null ? isNull(payments.orderId) : eq(payments.orderId, input.orderId),
@@ -1776,34 +1783,20 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
           eq(gatewayInvoices.botInstanceId, input.botInstanceId),
           inArray(gatewayInvoices.creationState, ['CREATING', 'CREATED', 'CREATE_UNKNOWN']),
           isNull(gatewayInvoices.outcome),
-          or(
-            and(
-              eq(payments.state, 'PENDING'),
-              or(
-                eq(gatewayInvoices.creationState, 'CREATE_UNKNOWN'),
-                and(
-                  sql`${gatewayInvoices.providerStatus} IS DISTINCT FROM 'expired'`,
-                  gt(payments.expiresAt, input.now),
-                ),
-              ),
-            ),
-            eq(payments.state, 'UNKNOWN'),
-            // A lapsed payment window is irrelevant while a transfer is still being decided.
-            and(
-              inArray(payments.state, ['PENDING', 'EXPIRED']),
-              or(
-                isNotNull(payments.providerReviewUntil),
-                receiptInFlight(),
-                inArray(gatewayInvoices.providerStatus, [
-                  'approved',
-                  'processing',
-                  'need_action_less',
-                  'need_action_more',
-                ]),
-                sql`COALESCE(${gatewayInvoices.tonPaysV2PaidAmount}, 0) > 0`,
-              ),
-            ),
-          ),
+          inArray(payments.state, ['PENDING', 'EXPIRED', 'UNKNOWN']),
+          // Pages 17, 34, 41. Only a successful bound read can release an undecided
+          // invoice. A timeout, local deadline, receipt or pending payout keeps the lock.
+          sql`NOT COALESCE((
+            ${gatewayInvoices.creationState} = 'CREATED'
+            AND ${gatewayInvoices.providerStatus} = 'expired'
+            AND ${gatewayInvoices.providerPaid} IS FALSE
+            AND ${gatewayInvoices.tonPaysV2PaidAmount} = 0
+            AND ${gatewayInvoices.tonPaysV2RefundUrl} IS NULL
+            AND ${gatewayInvoices.lastInquiryAt} IS NOT NULL
+            AND ${gatewayInvoices.lastInquiryErrorCode} IS NULL
+            AND (${gatewayInvoices.lastWebhookAt} IS NULL OR ${gatewayInvoices.lastWebhookAt} <= ${gatewayInvoices.lastInquiryAt})
+            AND ${payments.providerReviewUntil} IS NULL
+            AND NOT ${receiptInFlight()}), false)`,
         ),
       )
       .orderBy(asc(payments.createdAt), asc(payments.id))

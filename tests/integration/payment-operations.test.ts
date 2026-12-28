@@ -780,6 +780,75 @@ describe('the Payment Operations Center', () => {
     expect(page.items).toHaveLength(1);
   });
 
+  it('archives and restores a settlement without touching money, serializes replays and refuses cross-tenant or unresolved commands', async () => {
+    const id = await payment({ provider: null, state: 'CONFIRMED' });
+    const foreign = await payment({ scope: tenantB, provider: null, state: 'CONFIRMED' });
+    const unknown = await payment({ state: 'UNKNOWN' });
+    const command = {
+      operation: 'ARCHIVE',
+      confirmed: true,
+      idempotencyKey: 'archive-ops-once',
+    } as const;
+    const run = () => ctx.container.payments.operate(tenantA, owner, id, command);
+    const list = async (workspace: 'active' | 'archived') =>
+      (await ops().list(tenantA, owner, { search: { workspace } }, {})).items.map(
+        (item) => item.id,
+      );
+    const observer = adminActorFor(
+      await createAdmin(ctx.container, tenantA, { username: 'ops-reader', roleKeys: ['observer'] }),
+    );
+    await expect(
+      ctx.container.payments.operate(tenantA, observer, id, command),
+    ).rejects.toMatchObject({ kind: 'PERMISSION_DENIED' });
+    for (const other of [foreign, unknown])
+      await expect(
+        ctx.container.payments.operate(tenantA, owner, other, command),
+      ).rejects.toThrow();
+    const before = await ctx.container.payments.get(tenantA, owner, id);
+    expect(await Promise.all([run(), run()])).toEqual([true, true]);
+    expect(await list('active')).not.toContain(id);
+    expect(await list('archived')).toEqual([id]);
+    expect(await ctx.container.payments.get(tenantA, owner, id)).toEqual(before);
+    await expect(
+      ctx.container.payments.operate(tenantA, owner, id, { ...command, operation: 'RESTORE' }),
+    ).rejects.toThrow();
+    await ctx.container.payments.operate(tenantA, owner, id, {
+      ...command,
+      operation: 'RESTORE',
+      idempotencyKey: 'restore-ops-once',
+    });
+    expect(await list('active')).toContain(id);
+    expect(await list('archived')).toEqual([]);
+  });
+
+  it('cancels only untouched transfers and records a note independently', async () => {
+    const id = await payment({ provider: 'MANUAL_TRANSFER' });
+    const gateway = await payment({ provider: 'TONPAYS' });
+    const command = {
+      operation: 'CANCEL',
+      confirmed: true,
+      idempotencyKey: 'cancel-ops-once',
+    } as const;
+    await expect(
+      ctx.container.payments.operate(tenantA, owner, gateway, command),
+    ).rejects.toThrow();
+    expect(await ctx.container.payments.operate(tenantA, owner, id, command)).toBe(true);
+    expect((await ctx.container.payments.get(tenantA, owner, id)).state).toBe('CANCELLED');
+    await ctx.container.payments.operate(tenantA, owner, id, {
+      ...command,
+      operation: 'NOTE',
+      note: 'follow up',
+      idempotencyKey: 'ops-note-once',
+    });
+    expect(
+      (
+        await ctx.container.database.db.execute(
+          sql`SELECT after->>'internalNote' AS note FROM audit_logs WHERE entity_id=${id} AND action='payment.operations.note'`,
+        )
+      ).rows,
+    ).toEqual([{ note: 'follow up' }]);
+  });
+
   it('refuses the list and the counts without payments.view, and ask-again without payments.reconcile — audited', async () => {
     const support = adminActorFor(
       await createAdmin(ctx.container, tenantA, { username: 'support-ops', roleKeys: ['support'] }),

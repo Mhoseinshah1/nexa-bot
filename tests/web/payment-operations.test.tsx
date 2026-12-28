@@ -368,3 +368,30 @@ describe('the payments list paging and saved filters', () => {
     expect(window.location.search).toBe('?queue=NEEDS_ACTION');
   });
 });
+
+it('offers the row actions menu without exposing archive for an unresolved gateway attempt', async () => {
+  stubApi(routes([gatewayRow()]));
+  renderPage(<PaymentsPage route={routeOf()} denied={false} mayReconcile />);
+  await screen.findByText('np-ref-0001');
+  fireEvent.click(screen.getByText('عملیات پرداخت'));
+  expect(screen.queryByText('بایگانی پرداخت')).toBeNull();
+});
+
+it('requires confirmation and sends the allowed archive command with a submission key', async () => {
+  const api = stubApi([
+    ...routes([gatewayRow({ state: 'FAILED', operations: ['NOTE', 'ARCHIVE'] })]),
+    { url: `/payments/${ROW_ID}/operations`, body: { requested: true } },
+  ]);
+  renderPage(<PaymentsPage route={routeOf()} denied={false} mayReconcile />);
+  await screen.findByText('np-ref-0001');
+  fireEvent.click(screen.getByText(t('web.payment_actions')));
+  fireEvent.click(screen.getByRole('button', { name: t('web.payment_manage_archive') }));
+  expect(api.calls.some((call) => call.method === 'POST')).toBe(false);
+  fireEvent.click(screen.getByRole('button', { name: t('web.payment_manage_confirm') }));
+  await screen.findByText(t('web.payment_manage_done'));
+  expect(api.calls.find((call) => call.method === 'POST')?.body).toMatchObject({
+    operation: 'ARCHIVE',
+    confirmed: true,
+    idempotencyKey: expect.any(String),
+  });
+});

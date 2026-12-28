@@ -3277,6 +3277,20 @@
       "when": 1798456632496,
       "tag": "0467_snapshot_digital_buyer_tier",
       "breakpoints": true
+    },
+    {
+      "idx": 468,
+      "version": "7",
+      "when": 1798463592361,
+      "tag": "0468_payment_operations_archive",
+      "breakpoints": true
+    },
+    {
+      "idx": 469,
+      "version": "7",
+      "when": 1798463971220,
+      "tag": "0469_gateway_last_success",
+      "breakpoints": true
     }
   ]
 }

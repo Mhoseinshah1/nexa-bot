@@ -38,7 +38,7 @@ const custom = {
 
 function mount(
   tonPaysV2: MiniAppTonPaysV2Payment,
-  paymentState: 'PENDING' | 'CONFIRMED' | 'EXPIRED' = 'PENDING',
+  paymentState: 'PENDING' | 'CONFIRMED' | 'EXPIRED' | 'UNKNOWN' = 'PENDING',
 ) {
   const posts: { path: string; key: string | null; body: unknown }[] = [];
   const openLink = vi.fn();
@@ -232,4 +232,23 @@ describe('TonPays V2 payment status in the Mini App', () => {
     expect(screen.getByText(fa('miniapp.tonpays_refund_unknown'))).toBeTruthy();
     expect(screen.queryByText(fa('miniapp.tonpays_refund_paid'))).toBeNull();
   });
+});
+
+it('keeps the hosted withdrawal page and a real status check on a lapsed partial invoice', async () => {
+  const { posts, openLink } = mount(
+    {
+      ...details,
+      kind: 'CUSTOM_TELEGRAM',
+      status: 'need_action_less',
+      paidAmountRial: '250000',
+      remainingAmountRial: '2259250',
+      refundUrl: WEB,
+    },
+    'UNKNOWN',
+  );
+  expect(await screen.findByText(fa('miniapp.tonpays_short_review'))).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: fa('miniapp.tonpays_refund_page') }));
+  expect(openLink).toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: fa('miniapp.pay_check') }));
+  await waitFor(() => expect(posts[0]?.path).toContain('/check'));
 });

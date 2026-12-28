@@ -1353,6 +1353,10 @@ export function resolve(
         <PaymentsPage
           route={route}
           denied={!may('payments.view')}
+          mayViewReceipts={may('receipts.view')}
+          mayReviewReceipts={may('receipts.review')}
+          mayViewRefunds={may('refunds.view')}
+          mayIssueRefunds={may('refunds.issue')}
           // The queue rows' "ask again" (program §10); the server charges it itself.
           mayReconcile={may('payments.reconcile')}
         />
@@ -1377,6 +1381,7 @@ export function resolve(
       element: (
         <PaymentDetailPage
           key={payment['id'] ?? ''}
+          focusCard={route.query.get('focus')}
           id={payment['id'] ?? ''}
           /*
            * R12 F3 item 8: card-to-card review is in BOTH places now (owner decision, reversing

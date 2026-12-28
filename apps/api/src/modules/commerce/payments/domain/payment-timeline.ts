@@ -170,6 +170,7 @@ export interface TimelineAuditFacts {
   readonly id: string;
   readonly at: Date;
   readonly action: string;
+  readonly internalNote?: string | null;
   readonly actorType: ActorType;
   readonly actorId: string | null;
   readonly result: AuditResult;
@@ -607,6 +608,7 @@ export function assemblePaymentTimeline(
         at: a.at.toISOString(),
         auditId: a.id,
         action: machineCode(a.action) ?? 'unknown',
+        ...(a.internalNote ? { internalNote: a.internalNote } : {}),
         actorType: a.actorType,
         adminId: ADMIN_ACTORS.has(a.actorType) ? a.actorId : null,
         result: a.result,

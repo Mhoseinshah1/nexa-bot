@@ -754,6 +754,74 @@ describe('TonPays V2 custom checkout in the bot', () => {
     expect((await moneyMoved()).payments).toEqual([{ state: 'CONFIRMED' }]);
   });
 
+  const sendPhoto = (id: string) => {
+    telegram.files.set(id, JPEG_BYTES);
+    return handle({
+      message: {
+        message_id: updateSeq + 1,
+        date: 0,
+        chat,
+        from: person,
+        photo: [{ file_id: id, file_unique_id: id, width: 800, height: 1200, file_size: 4_096 }],
+      },
+    });
+  };
+
+  it('queues an operator cancellation once and leaves the verdict to the authenticated adapter', async () => {
+    const { paymentId } = await choose();
+    await later();
+    const command = {
+      operation: 'CANCEL',
+      confirmed: true,
+      idempotencyKey: 'operator-v2-test',
+    } as const;
+    for (let i = 0; i < 2; i++)
+      expect(await ctx.container.payments.operate(tenantA, owner, paymentId, command)).toBe(true);
+    expect(await moneyMoved()).toEqual(UNPAID);
+    expect(
+      await rows(sql`SELECT kind FROM gateway_provider_requests WHERE payment_id=${paymentId}`),
+    ).toEqual([{ kind: 'CANCEL' }]);
+    await pass();
+    expect(provider.status).toBe('cancelled');
+    expect((await moneyMoved()).entries).toEqual([]);
+  });
+
+  it('keeps a lapsed short payment actionable and schedules a spaced inquiry beyond the automatic budget', async () => {
+    const { paymentId, message } = await choose();
+    await tapOn(message, `gr:${paymentId}`);
+    await sendPhoto('original-short');
+    await pass();
+    expect(provider.receipts).toHaveLength(1);
+    provider.status = 'need_action_less';
+    provider.paid = provider.final - 65_003;
+    provider.refundUrl = REFUND_URL;
+    await later();
+    clock.shift((shifted += 26 * 60 * 60_000));
+    await pass();
+    await later();
+    expect((await moneyMoved()).payments).toEqual([{ state: 'UNKNOWN' }]);
+    await tapOn(message, `gc:${paymentId}`);
+    expect(lastOn(message)).toContain('طبق آخرین استعلام');
+    expect(lastOn(message)).toContain(`gq:${paymentId}.withdraw`);
+    const read = () =>
+      rows(
+        sql`SELECT reconcile_inquiry_requested_at IS NOT NULL AS queued FROM gateway_invoices WHERE payment_id=${paymentId}`,
+      );
+    await tapOn(message, `gq:${paymentId}.withdraw`);
+    expect(lastOn(message)).toContain(REFUND_URL);
+    clock.shift((shifted += 2 * 60_000));
+    await tapOn(message, `gc:${paymentId}`);
+    expect(await read()).toEqual([{ queued: true }]);
+    provider.status = 'rejected';
+    provider.rejection = { code: 'underpaid', user_message: 'x' };
+    await pass();
+    expect(await read()).toEqual([{ queued: false }]);
+    expect(
+      await rows(sql`SELECT outcome FROM gateway_invoices WHERE payment_id=${paymentId}`),
+    ).toEqual([{ outcome: 'UNSUCCESSFUL' }]);
+    expect((await moneyMoved()).entries).toEqual([]);
+  });
+
   it('sends an independent open-invoice notice when a short-paid purchase blocks a new top-up', async () => {
     const { paymentId } = await choose();
     provider.status = 'need_action_less';
@@ -791,6 +859,17 @@ describe('TonPays V2 custom checkout in the bot', () => {
     clock.shift((shifted += 120 * 60_000));
     const topup = await topupCallback();
     await tapOn(updateSeq, topup);
+    expect(provider.creates).toHaveLength(1);
+    expect(await rows(sql`SELECT id FROM payments WHERE method='GATEWAY'`)).toEqual([
+      { id: paymentId },
+    ]);
+    provider.status = 'expired';
+    await pass();
+    expect(
+      await rows(sql`SELECT provider_status FROM gateway_invoices WHERE payment_id=${paymentId}`),
+    ).toEqual([{ provider_status: 'expired' }]);
+
+    await tapOn(updateSeq, topup);
     const issued = await rows<{ id: string; order_id: string | null }>(
       sql`SELECT id, order_id FROM payments WHERE method = 'GATEWAY' AND id <> ${paymentId}`,
     );
@@ -800,18 +879,6 @@ describe('TonPays V2 custom checkout in the bot', () => {
 
   it('asks for the V2 remainder after the original receipt and binds the next receipt to that ask', async () => {
     const { paymentId, message } = await choose();
-    const sendPhoto = (id: string) => {
-      telegram.files.set(id, JPEG_BYTES);
-      return handle({
-        message: {
-          message_id: updateSeq + 1,
-          date: 0,
-          chat,
-          from: person,
-          photo: [{ file_id: id, file_unique_id: id, width: 800, height: 1200, file_size: 4_096 }],
-        },
-      });
-    };
     await tapOn(message, `gr:${paymentId}`);
     expect(lastReply()).toContain('لطفاً تصویر رسید واریز را همین‌جا بفرستید');
     await sendPhoto('original');

@@ -2,7 +2,13 @@
 
 TonPays V2 uses the separate provider key `TONPAYS_V2` and starts disabled. A tenant configures its own API key, webhook signing secret, payment mode, and channel. Existing TonPays Web and TonPays Telegram attempts, credentials, and history retain their original provider identifiers.
 
-The wire contract is TonPays API V2 dated 3 Dey 1405, 72 pages, SHA-256 `3bd1b76b695d4624ceaf4007f383dd3b8df8dd36a2ed67e346b55fbbe7b5e8a4`. It replaces the 67-page revision of 1 Dey 1405. Existing invoices and older responses remain readable. Migrated API keys are sent unchanged and need no `tpk_` prefix.
+The wire contract is TonPays API V2 dated 6 Dey 1405, 73 pages, SHA-256 `7f3c2170e4db076c6a95a4184d98ca2147463a44feabdfb08d8d9d2413b6310d`. Existing invoices and older responses remain readable. Migrated API keys are sent unchanged and need no `tpk_` prefix.
+
+## Resolving an outstanding transfer
+
+Pages 16–18, 30–35 and 40–45 distinguish receipt submission from the invoice decision. A refused upload does not close an invoice. For `need_action_less`, subtract the received rial from the final invoice amount, including the adjustment and applicable payer fee. The customer can use the permitted supplemental receipt flow or follow the provider's withdrawal link. The local review deadline can move the payment to UNKNOWN while this obligation remains. A timeout or the passage of time cannot clear it.
+
+Use the status control to queue a spaced authenticated read. Compare the latest successful read, latest error and callback information in payment details. The successful-read timestamp starts empty for historical rows. An expired, verified zero-payment invoice without outstanding evidence can stop blocking checkout. A subsequent approval still needs late-payment checks. Only reconcile a negative decision when the bound inquiry establishes a final unpaid failure. Track a rejected short payment's return separately via the documented refund lookup (pages 64–73). Never infer payout completion from the link or rejection alone.
 
 ## Checkout and evidence
 

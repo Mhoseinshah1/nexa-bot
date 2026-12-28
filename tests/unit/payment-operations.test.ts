@@ -127,6 +127,7 @@ describe('the NEEDS_RECONCILIATION rule', () => {
     expect(PARTIAL_PAYMENT_STATUSES).toEqual({
       NOWPAYMENTS: ['partially_paid'],
       CUSTOM: ['UNDERPAID'],
+      TONPAYS_V2: ['need_action_less'],
     });
   });
 
@@ -137,7 +138,7 @@ describe('the NEEDS_RECONCILIATION rule', () => {
    */
   it('lists every partial status in the attention index’s predicate', () => {
     const index = ONLINE_INDEXES.find(
-      (one) => one.name === 'gateway_invoices_tenant_attention_partial_idx',
+      (one) => one.name === 'gateway_invoices_tenant_attention_v2_idx',
     );
     for (const status of Object.values(PARTIAL_PAYMENT_STATUSES).flat()) {
       expect(index?.definition).toContain(`'${status}'::text`);

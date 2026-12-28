@@ -13,7 +13,11 @@ import type {
   PaymentAttentionReader,
   PaymentAttentionRow,
 } from '../application/payment-operations.service.js';
-import { paymentOpsCandidateIds, paymentOpsQueueCondition } from './payment-ops-queue-sql.js';
+import {
+  operationallyArchived,
+  paymentOpsCandidateIds,
+  paymentOpsQueueCondition,
+} from './payment-ops-queue-sql.js';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
 
 /**
@@ -68,6 +72,7 @@ export class DrizzlePaymentAttentionReader implements PaymentAttentionReader {
   statement(executor: Executor, tenantId: string, window: TimePeriod | null) {
     const conditions: SQL[] = [
       eq(payments.tenantId, tenantId),
+      sql`NOT ${operationallyArchived()}`,
       eq(payments.businessDomain, 'VPN'),
       sql`${payments.id} IN ${paymentOpsCandidateIds(tenantId, window)}`,
     ];

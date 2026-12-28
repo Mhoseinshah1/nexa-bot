@@ -89,6 +89,7 @@ export const payments = pgTable(
     evidenceNote: text('evidence_note'),
     /** The gateway's own id. Unused in this release; see the docblock. */
     externalReference: text('external_reference'),
+    archivedAt: timestamptz('archived_at'),
     confirmedAt: timestamptz('confirmed_at'),
     /** Which administrator confirmed it, for an `OPERATOR_REVIEW`. */
     confirmedByAdminId: uuid('confirmed_by_admin_id').references(() => admins.id),

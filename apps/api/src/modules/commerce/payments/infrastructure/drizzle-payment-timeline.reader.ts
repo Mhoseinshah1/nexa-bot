@@ -562,6 +562,9 @@ export class DrizzlePaymentTimelineReader implements PaymentTimelineReader {
       .select({
         id: auditLogs.id,
         at: auditLogs.occurredAt,
+        internalNote: sql<
+          string | null
+        >`CASE WHEN ${auditLogs.action} = 'payment.operations.note' AND ${auditLogs.result} = 'SUCCESS' THEN ${auditLogs.after}->>'internalNote' END`,
         action: auditLogs.action,
         actorType: auditLogs.actorType,
         actorId: auditLogs.actorId,
