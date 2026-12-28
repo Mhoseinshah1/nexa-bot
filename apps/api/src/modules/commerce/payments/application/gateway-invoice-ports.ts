@@ -1163,8 +1163,9 @@ export interface GatewayInvoiceRepository {
       readonly errorCode: string | null;
       /** A decision reserved during this TetraPay call still needs a later verify. */
       readonly tetraPayReadStartedAt?: Date;
+      /** A matching terminal read. An absent URL preserves the last link, null revokes it. */
+      readonly tonPaysV2RefundPageOnly?: { readonly url: string | null | undefined };
       /** Preserve a V2 callback scheduled after this inquiry's claim when the read stays open. */
-      readonly tonPaysV2RefundPageOnly?: string | null;
       readonly tonPaysV2WebhookCountAtClaim?: number;
       readonly adoptInvoiceId: string | null;
       readonly nextInquiryAt: Date | null;

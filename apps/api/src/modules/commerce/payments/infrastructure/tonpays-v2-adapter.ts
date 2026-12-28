@@ -252,10 +252,8 @@ export class TonPaysV2Adapter implements CardTransferGatewayAdapter {
           : {
               tonPaysV2: {
                 ...observed,
-                // Never retain a link from an earlier stage on a final rejection.
-                ...(refundUrl === undefined && observed.status !== 'rejected'
-                  ? {}
-                  : { refundUrl: refundUrl ?? null }),
+                // An omitted field or failed lookup cannot revoke a previously observed page.
+                ...(refundUrl === undefined ? {} : { refundUrl }),
                 merchantFeeAmount:
                   verdict === 'APPROVED'
                     ? (attempt.signedApproval?.merchantFeeAmount ?? null)
@@ -564,10 +562,10 @@ async function refundPage(
   client: TonPaysV2Client,
   invoiceId: string,
   source: 'telegram' | 'web' | undefined,
-): Promise<string | undefined> {
+): Promise<string | null | undefined> {
   try {
     const refund = await client.getRefund(invoiceId, source);
-    return refund.invoice_id === invoiceId ? (refund.web_refund_url ?? undefined) : undefined;
+    return refund.invoice_id === invoiceId ? refund.web_refund_url : undefined;
   } catch {
     return undefined;
   }

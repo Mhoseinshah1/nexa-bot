@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { MiniAppTonPaysV2Payment } from '@nexa/contracts';
 import { MiniAppApi } from '../../apps/miniapp/src/api';
@@ -47,6 +47,17 @@ function mount(
   const postReply = {
     accepted: true,
   };
+  const snapshot: { lastSuccessfulInquiryAt?: string } = {};
+  const gateway = {
+    paymentId: PAYMENT,
+    orderId: null,
+    provider: 'TONPAYS_V2',
+    invoiceReady: true,
+    payUrl: null,
+    paysInChat: tonPaysV2.kind === 'CUSTOM_TELEGRAM',
+    inAppInvoice: false,
+    expiresAt: null,
+  };
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string, init: RequestInit = {}) => {
@@ -57,7 +68,7 @@ function mount(
           key: new Headers(init.headers).get('idempotency-key'),
           body: JSON.parse(String(init.body)),
         });
-        return Response.json(postReply, { status: 201 });
+        return Response.json(path.endsWith('/check') ? gateway : postReply, { status: 201 });
       }
       return Response.json({
         paymentId: PAYMENT,
@@ -66,16 +77,8 @@ function mount(
         transferPending: false,
         receiptFiled: false,
         order: null,
-        gateway: {
-          paymentId: PAYMENT,
-          orderId: null,
-          provider: 'TONPAYS_V2',
-          invoiceReady: true,
-          payUrl: null,
-          paysInChat: tonPaysV2.kind === 'CUSTOM_TELEGRAM',
-          inAppInvoice: false,
-          expiresAt: null,
-        },
+        gateway,
+        ...snapshot,
         tonPaysV2,
       });
     }),
@@ -94,7 +97,7 @@ function mount(
     value: { writeText: clipboard },
   });
   render(<PayStatus paymentId={PAYMENT} />);
-  return { posts, openLink, openTelegramLink, clipboard, replace };
+  return { snapshot, posts, openLink, openTelegramLink, clipboard, replace };
 }
 
 afterEach(() => {
@@ -106,6 +109,40 @@ afterEach(() => {
 });
 
 describe('TonPays V2 payment status in the Mini App', () => {
+  it('polls a closed invoice until the worker discovers a late refund link', async () => {
+    const invoice: MiniAppTonPaysV2Payment = {
+      ...details,
+      kind: 'HOSTED',
+      webUrl: WEB,
+      telegramUrl: TELEGRAM,
+      status: 'rejected',
+      rejectionCode: 'other',
+    };
+    const { snapshot, posts } = mount(invoice, 'FAILED');
+    const button = await screen.findByRole('button', { name: fa('miniapp.pay_check') });
+    vi.useFakeTimers();
+    try {
+      await act(async () => {
+        fireEvent.click(button);
+      });
+      expect(posts).toHaveLength(1);
+      expect(screen.queryByText(fa('miniapp.tonpays_refund_page'))).toBeNull();
+      Object.assign(invoice, { refundUrl: WEB });
+      snapshot.lastSuccessfulInquiryAt = '2026-12-28T15:00:00.000Z';
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5000);
+      });
+      expect(screen.getByText(fa('miniapp.tonpays_refund_page'))).toBeTruthy();
+      const reads = vi.mocked(fetch).mock.calls.length;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(15000);
+      });
+      expect(vi.mocked(fetch)).toHaveBeenCalledTimes(reads);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('routes a rejected top-up back to the wallet without starting another charge', async () => {
     const { posts, replace } = mount(
       {

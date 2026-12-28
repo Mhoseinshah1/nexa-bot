@@ -304,11 +304,12 @@ describe('TonPays V2 HTTP transport with provider fixtures', () => {
       };
       const url = 'https://refund.tonpays.org/r/4800000001?t=synthetic';
       const { fetch } = clientFor(
-        success({ ...rejected, ...(code === 'underpaid' ? { web_refund_url: null } : {}) }, 200),
+        success({ ...rejected, web_refund_url: null }, 200),
         success(
           { ...rejected, paid_amount: 55156, remaining_amount: 2454094, web_refund_url: url },
           200,
         ),
+        success(rejected, 200),
       );
       const adapter = new TonPaysV2Adapter(fetch);
       const read = () =>
@@ -340,6 +341,12 @@ describe('TonPays V2 HTTP transport with provider fixtures', () => {
         verdict: code === 'other' || code === 'underpaid' ? 'UNSUCCESSFUL' : 'MISMATCH',
       });
       if (code === 'other') expect(second).toMatchObject({ tonPaysV2: { refundUrl: url } });
+      if (code === 'other' || code === 'underpaid') {
+        fetch.mockRejectedValueOnce(new Error('timeout'));
+        const omitted = await read();
+        expect(omitted).toMatchObject({ kind: 'OBSERVED', verdict: 'UNSUCCESSFUL' });
+        expect(omitted).not.toHaveProperty('tonPaysV2.refundUrl');
+      }
     },
   );
 
@@ -481,6 +488,15 @@ describe('TonPays V2 HTTP transport with provider fixtures', () => {
     expect(change?.[0]).toBe(`${TONPAYS_V2_BASE_URL}/invoices/${INVOICE}/change-card/`);
     expect(change?.[1].body).toBe('{"reason":"transfer_failed"}');
     expect(new Headers(change?.[1].headers).get('origin')).toBe('https://shop.example');
+  });
+
+  it('distinguishes an omitted refund page from explicit removal on the fallback endpoint', async () => {
+    const { client } = clientFor(
+      success({ ...refund, web_refund_url: undefined }, 200),
+      success({ ...refund, web_refund_url: null }, 200),
+    );
+    expect((await client.getRefund(INVOICE)).web_refund_url).toBeUndefined();
+    expect((await client.getRefund(INVOICE)).web_refund_url).toBeNull();
   });
 
   it('keeps refund registration, inquiry and missing records separate from a paid result', async () => {

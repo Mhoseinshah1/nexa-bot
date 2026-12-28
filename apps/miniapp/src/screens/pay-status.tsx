@@ -43,9 +43,25 @@ export function PayStatus({
    */
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
+  // The check endpoint schedules a worker read, even for an already closed invoice.
+  const [requested, setRequested] = useState<{ paymentId: string; baseline: string | null } | null>(
+    null,
+  );
+  const lastRead = loaded.state === 'ready' ? (loaded.data.lastSuccessfulInquiryAt ?? null) : null;
+  const waiting = requested?.paymentId === paymentId && requested.baseline === lastRead;
+  useEffect(() => {
+    if (!requested) return;
+    if (!waiting) {
+      setRequested(null);
+      return;
+    }
+    const timer = window.setTimeout(() => setRequested(null), 120_000);
+    return () => window.clearTimeout(timer);
+  }, [requested, waiting]);
   const open =
     loaded.state === 'ready' &&
-    (loaded.data.state === 'PENDING' ||
+    (waiting ||
+      loaded.data.state === 'PENDING' ||
       loaded.data.delivery?.state === 'PENDING' ||
       loaded.data.renewal?.state === 'PENDING' ||
       (loaded.data.tonPaysV2 !== undefined && loaded.data.state === 'UNKNOWN') ||
@@ -110,6 +126,8 @@ export function PayStatus({
     setError(null);
     try {
       await api.post(MINIAPP_ROUTES.paymentCheck, { paymentId }, miniAppGatewayAttemptSchema);
+      if (loaded.state === 'ready' && loaded.data.tonPaysV2)
+        setRequested({ paymentId, baseline: lastRead });
       reload();
     } catch (failure) {
       setError(errorText(failure));
@@ -135,6 +153,7 @@ export function PayStatus({
               {status.tonPaysV2 && status.gateway?.expiresAt && (
                 <p>{t('miniapp.card_deadline', { at: dateTime(status.gateway.expiresAt) })}</p>
               )}
+              {waiting && <p role="status">{t('miniapp.tonpays_requested')}</p>}
               {status.lastSuccessfulInquiryAt && (
                 <p className="muted">
                   {t('miniapp.tonpays_last_read', { at: dateTime(status.lastSuccessfulInquiryAt) })}

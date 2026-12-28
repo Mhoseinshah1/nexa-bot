@@ -1373,7 +1373,7 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
       readonly tonPaysV2?: TonPaysV2InvoiceObservation;
       readonly errorCode: string | null;
       readonly tetraPayReadStartedAt?: Date;
-      readonly tonPaysV2RefundPageOnly?: string | null;
+      readonly tonPaysV2RefundPageOnly?: { readonly url: string | null | undefined };
       readonly tonPaysV2WebhookCountAtClaim?: number;
       readonly adoptInvoiceId: string | null;
       readonly nextInquiryAt: Date | null;
@@ -1425,7 +1425,12 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
         ...(result.adoptInvoiceId === null ? {} : { providerInvoiceId: result.adoptInvoiceId }),
         ...(result.tonPaysV2RefundPageOnly === undefined
           ? {}
-          : { tonPaysV2RefundUrl: result.tonPaysV2RefundPageOnly, lastSuccessfulInquiryAt: now }),
+          : {
+              lastSuccessfulInquiryAt: now,
+              ...(result.tonPaysV2RefundPageOnly.url === undefined
+                ? {}
+                : { tonPaysV2RefundUrl: result.tonPaysV2RefundPageOnly.url }),
+            }),
         ...tonPaysV2Figures(result.tonPaysV2),
         // The payment an identity-checked answer described is the one the next read follows.
         ...(result.hintedPaymentId === undefined || result.hintedPaymentId === null

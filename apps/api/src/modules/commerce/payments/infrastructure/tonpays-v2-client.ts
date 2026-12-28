@@ -174,8 +174,9 @@ const refundSchema = z.object({
   status: z.enum(['pending', 'processing', 'paid', 'rejected', 'cancelled']),
   web_refund_url: z
     .string()
-    .nullish()
-    .transform((url) => (url != null && isTonPaysPage(url) ? url : null)),
+    .nullable()
+    .transform((url) => (url !== null && isTonPaysPage(url) ? url : null))
+    .optional(),
   // The provider defines an array here but does not publish an item schema for refund receipts.
   receipts: z.array(z.unknown()),
   created_at: tonPaysV2DateTimeSchema,

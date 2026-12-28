@@ -901,6 +901,8 @@ describe('TonPays V2 custom checkout in the bot', () => {
     provider.refundUrl = REFUND_URL;
     const final = { provider_status: 'rejected', outcome: 'UNSUCCESSFUL' };
     expect(await recheck()).toEqual([{ ...final, url: REFUND_URL }]);
+    provider.refundUrl = undefined;
+    expect(await recheck()).toEqual([{ ...final, url: REFUND_URL }]);
     provider.status = 'processing';
     provider.rejection = null;
     provider.refundUrl = null;

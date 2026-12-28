@@ -2560,7 +2560,7 @@ export class GatewayPaymentService {
             finalAmount: null,
             adoptInvoiceId: null,
             errorCode: matches ? null : 'nexa.tonpays_v2_terminal_conflict',
-            ...(matches ? { tonPaysV2RefundPageOnly: observed.refundUrl ?? null } : {}),
+            ...(matches ? { tonPaysV2RefundPageOnly: { url: observed.refundUrl } } : {}),
             tonPaysV2WebhookCountAtClaim: invoice.webhookCount,
             claimedUntil: leaseUntil,
             nextInquiryAt: null,
