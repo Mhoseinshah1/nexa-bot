@@ -2097,10 +2097,14 @@ export class CommercialActionService {
       });
     }
     const personal = await this.deps.pricing.personalListPrices(scope, request);
-    return (await this.offeredRenewals(scope, service, items)).map((product) => ({
-      ...product,
-      personalDiscount: personal.get(product.id) ?? null,
-    }));
+    return (await this.offeredRenewals(scope, service, items)).map((product) => {
+      const personalDiscount = personal.get(product.id) ?? null;
+      return {
+        ...product,
+        personalDiscount,
+        resellerSavings: personalDiscount === null ? product.resellerSavings : undefined,
+      };
+    });
   }
 
   private async assertResellerAddonEntitlement(

@@ -54,7 +54,7 @@ import {
  * (a) a discounted customer          — the list shows the discounted price (a bot button: that
  *                                       one price, isolated, and «(N٪ تخفیف)», R11 hotfix);
  * (b) a customer with no percent      — the list is what it always was;
- * (c) a reseller whose tier wins      — the tier price, untagged (the larger single wins);
+ * (c) a reseller whose tier wins      — the tier price and its actual savings;
  * (d) a reseller whose percent wins   — the personal price, never stacked on the tier price;
  * (e) the flag off                    — the list is what it always was;
  * (f) an automatic rule that wins     — the list is what it always was (never the personal);
@@ -101,6 +101,8 @@ function initDataFor(user: { id: number; first_name: string }): string {
 interface Line {
   /** The bot button's text. */
   readonly bot: string;
+  readonly savings?:
+    { listPrice: MoneyWire; resellerPrice: MoneyWire; saved: MoneyWire } | undefined;
   /** The mini app's figures: the line's price and its personal discount, if any. */
   readonly mini: {
     readonly price: Money;
@@ -388,7 +390,12 @@ describe('R11 A9: price lists show the personal discount the invoice charges', (
       customerId: customer,
       productId: productA,
     });
-    return { bot, mini: fromOffer(item), invoice: draft.totals.total };
+    return {
+      bot,
+      mini: fromOffer(item),
+      invoice: draft.totals.total,
+      savings: item.resellerSavings,
+    };
   }
 
   /** The renewal menu, the mini app's renewal offer, and the renewal's draft. */
@@ -411,7 +418,12 @@ describe('R11 A9: price lists show the personal discount the invoice charges', (
       customer,
       { serviceId, kind: 'RENEW', productId: renewalProduct, idempotencyKey: key() },
     );
-    return { bot, mini: fromOffer(option), invoice: order.totals.total };
+    return {
+      bot,
+      mini: fromOffer(option),
+      invoice: order.totals.total,
+      savings: option.resellerSavings,
+    };
   }
 
   /** The extra-traffic package list, the mini app's, and the package's draft. */
@@ -549,14 +561,35 @@ describe('R11 A9: price lists show the personal discount the invoice charges', (
     expectListed(await traffic(), PACKAGE_LINE, PACKAGE, null);
   });
 
-  it('(c) a reseller whose tier price is better: the tier price, untagged', async () => {
+  it('(c) a reseller whose tier price is better: the tier price and its actual savings', async () => {
     await setFlag('personal_discount', true);
     await reseller(20);
     // 20 % tier: 80 000; a 10 % personal discount (90 000) loses to it.
     await setPercent(10);
-    expectListed(await plan(), PLAN, 80_000n, null);
-    expectListed(await renewal(), RENEW, 80_000n, null);
+    const breakdown =
+      'قیمت پایه 100,000 تومان · قیمت نمایندگی 80,000 تومان · صرفه‌جویی 20,000 تومان (20٪)';
+    for (const [line, label] of [
+      [await plan(), PLAN],
+      [await renewal(), RENEW],
+    ] as const) {
+      expectListed(line, label.replace(' —', ` · ${breakdown} —`), 80_000n, null);
+      expect(line.savings).toEqual({
+        listPrice: { amountMinor: '100000', currency: 'IRT' },
+        resellerPrice: { amountMinor: '80000', currency: 'IRT' },
+        saved: { amountMinor: '20000', currency: 'IRT' },
+      });
+    }
     expectListed(await traffic(), PACKAGE_LINE, 40_000n, null);
+
+    await api.container.settingsService.set(tenantA, owner, {
+      key: 'reseller.show_discount_breakdown',
+      value: false,
+      expectedVersion: null,
+      idempotencyKey: key(),
+    });
+    const hidden = await plan();
+    expectListed(hidden, PLAN, 80_000n, null);
+    expect(hidden.savings).toBeUndefined();
   });
 
   it('(d) a reseller whose personal discount is better: the personal price, never stacked', async () => {
@@ -564,8 +597,13 @@ describe('R11 A9: price lists show the personal discount the invoice charges', (
     await reseller(20);
     // 35 % off the LIST price (65 000) beats the 80 000 tier price; never 35 % off 80 000.
     await setPercent(35);
-    expectListed(await plan(), PLAN, 80_000n, { percent: 35, price: 65_000n });
-    expectListed(await renewal(), RENEW, 80_000n, { percent: 35, price: 65_000n });
+    for (const [line, label] of [
+      [await plan(), PLAN],
+      [await renewal(), RENEW],
+    ] as const) {
+      expectListed(line, label, 80_000n, { percent: 35, price: 65_000n });
+      expect(line.savings).toBeUndefined();
+    }
     expectListed(await traffic(), PACKAGE_LINE, 40_000n, null);
   });
 

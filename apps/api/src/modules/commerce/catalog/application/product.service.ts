@@ -532,13 +532,17 @@ export class ProductService {
       ...page,
       items: page.items.flatMap((product) => {
         const price = offered.get(product.id) ?? null;
+        const line = listed(product);
         return price === null
           ? []
           : [
               {
-                ...listed(product),
+                ...line,
                 price,
-                resellerSavings: show ? resellerSavings(product.price, price) : undefined,
+                resellerSavings:
+                  show && line.personalDiscount === null
+                    ? resellerSavings(product.price, price)
+                    : undefined,
               },
             ];
       }),
