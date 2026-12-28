@@ -776,6 +776,13 @@ describe('TonPays V2 custom checkout in the bot', () => {
     expect(JSON.stringify(notice)).not.toContain(REFUND_URL);
     expect(await moneyMoved()).toEqual(UNPAID);
     expect(provider.creates).toHaveLength(1);
+
+    // A changed shortfall retires the independent notice as well as the old invoice screen.
+    const noticeId = Number(notice?.['sentMessageId']);
+    provider.paid = provider.final - 31_001;
+    await later();
+    expect(lastOn(noticeId)).toContain('وضعیت این فاکتور تغییر کرده است');
+    expect(lastOn(noticeId)).not.toContain('65003');
   });
 
   it('lets an unpaid purchase past its deadline stop blocking a fresh top-up invoice', async () => {

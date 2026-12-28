@@ -1161,11 +1161,13 @@ export function openInvoiceNotice(
       ...(deadline === null ? {} : { expiresAt: deadline }),
     },
     buttons,
-    ...(screen.wizard === undefined
-      ? {}
-      : {
-          wizard: { ...screen.wizard, placement: 'NEW' },
-        }),
+    wizard: {
+      kind: payment.orderId === null ? 'TOPUP' : 'ORDER',
+      step: 'INVOICE',
+      placement: 'NEW_REGISTERED',
+      subjectId: payment.orderId,
+      paymentId: payment.id,
+    },
   };
 }
 

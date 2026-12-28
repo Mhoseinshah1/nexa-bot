@@ -2992,7 +2992,7 @@ export class BotRuntime {
    * wizard stays the last thing in the chat.
    *
    * Null hands the reply back to the ordinary send: nothing was waiting for a typed answer,
-   * or the reply must be its own message (`placement: 'NEW'`, a main-menu keyboard, a file).
+   * or the reply must be its own message (explicit placement, a main-menu keyboard, a file).
    *
    * The landing is written BEFORE the edit, so a tap on the new keyboard finds the new
    * screen. When Telegram refuses the edit outright (a message it will not edit any more),
@@ -3039,7 +3039,7 @@ export class BotRuntime {
      * which must not replace the screen the customer can still choose from with a dead end.
      */
     if (
-      directive?.placement === 'NEW' ||
+      directive?.placement !== undefined ||
       (directive === undefined && reply.buttons.length === 0) ||
       reply.keyboard !== undefined ||
       reply.media !== undefined ||
