@@ -204,6 +204,7 @@ class DocumentedTonPays {
       return ok(201);
     }
     if (init.method === 'POST' && path === `/invoices/${INVOICE}/cancel/`) {
+      if (this.refusal !== null) return this.refuse(this.refusal.status, this.refusal.code);
       this.status = 'cancelled';
       return ok(201);
     }
@@ -786,6 +787,33 @@ describe('TonPays V2 custom checkout in the bot', () => {
     expect((await moneyMoved()).entries).toEqual([]);
   });
 
+  it('permits a new operator cancellation only after a definite refusal', async () => {
+    const { paymentId } = await choose();
+    await later();
+    const cancel = (idempotencyKey: string) =>
+      ctx.container.payments.operate(tenantA, owner, paymentId, {
+        operation: 'CANCEL',
+        confirmed: true,
+        idempotencyKey,
+      });
+    provider.refusal = { status: 429, code: 'rate_limited' };
+    await cancel('operator-first');
+    await expect(cancel('operator-blocked')).rejects.toThrow();
+    await pass();
+    provider.refusal = null;
+    await later();
+    await cancel('operator-first');
+    await cancel('operator-second');
+    expect(
+      await rows(
+        sql`SELECT count(*)::int AS n FROM gateway_provider_requests WHERE payment_id=${paymentId}`,
+      ),
+    ).toEqual([{ n: 2 }]);
+    await pass();
+    expect(provider.status).toBe('cancelled');
+    expect((await moneyMoved()).entries).toEqual([]);
+  });
+
   it('keeps a lapsed short payment actionable and schedules a spaced inquiry beyond the automatic budget', async () => {
     const { paymentId, message } = await choose();
     await tapOn(message, `gr:${paymentId}`);
@@ -800,17 +828,25 @@ describe('TonPays V2 custom checkout in the bot', () => {
     await pass();
     await later();
     expect((await moneyMoved()).payments).toEqual([{ state: 'UNKNOWN' }]);
-    await tapOn(message, `gc:${paymentId}`);
-    expect(lastOn(message)).toContain('طبق آخرین استعلام');
-    expect(lastOn(message)).toContain(`gq:${paymentId}.withdraw`);
+    // The receipt announcement retired the original keyboard. Re-enter through
+    // checkout, as a customer trying to start another payment would.
+    const topup = await topupCallback();
+    await tapOn(updateSeq, topup);
+    const notice = telegram.sent.at(-1);
+    expect(notice?.['text']).toEqual(expect.stringContaining('طبق آخرین استعلام'));
+    expect(provider.creates).toHaveLength(1);
+    const current = Number(notice?.['sentMessageId'] ?? updateSeq);
+    await tapOn(current, `gc:${paymentId}`);
+    expect(lastOn(current)).toContain('طبق آخرین استعلام');
+    expect(lastOn(current)).toContain(`gq:${paymentId}.withdraw`);
     const read = () =>
       rows(
         sql`SELECT reconcile_inquiry_requested_at IS NOT NULL AS queued FROM gateway_invoices WHERE payment_id=${paymentId}`,
       );
-    await tapOn(message, `gq:${paymentId}.withdraw`);
-    expect(lastOn(message)).toContain(REFUND_URL);
+    await tapOn(current, `gq:${paymentId}.withdraw`);
+    expect(lastOn(current)).toContain(REFUND_URL);
     clock.shift((shifted += 2 * 60_000));
-    await tapOn(message, `gc:${paymentId}`);
+    await tapOn(current, `gc:${paymentId}`);
     expect(await read()).toEqual([{ queued: true }]);
     provider.status = 'rejected';
     provider.rejection = { code: 'underpaid', user_message: 'x' };

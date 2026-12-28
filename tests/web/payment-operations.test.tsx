@@ -395,3 +395,28 @@ it('requires confirmation and sends the allowed archive command with a submissio
     idempotencyKey: expect.any(String),
   });
 });
+
+it('previews a mixed selection and submits only the eligible row', async () => {
+  const api = stubApi([
+    ...routes([
+      gatewayRow({ state: 'FAILED', operations: ['ARCHIVE'] }),
+      gatewayRow({
+        id: '019240ab-cdef-7012-8345-6789abcdef02',
+        reference: 'np-ref-0002',
+        operations: ['REFRESH'],
+      }),
+    ]),
+    { url: `/payments/${ROW_ID}/operations`, body: { requested: true } },
+  ]);
+  renderPage(<PaymentsPage route={routeOf()} denied={false} mayReconcile />);
+  await screen.findByText('np-ref-0002');
+  for (const box of screen.getAllByRole('checkbox', { name: t('web.export_select_row') }))
+    fireEvent.click(box);
+  const bulk = within(screen.getByRole('group', { name: t('web.payment_selected_actions') }));
+  fireEvent.click(bulk.getByRole('button', { name: t('web.payment_manage_archive') }));
+  await screen.findByText(t('web.payment_skip_archive'), { exact: false });
+  expect(api.calls.some((call) => call.method === 'POST')).toBe(false);
+  fireEvent.click(screen.getByRole('button', { name: t('web.payment_manage_confirm') }));
+  await screen.findByText(t('web.payment_manage_done'), { exact: false });
+  expect(api.calls.filter((call) => call.method === 'POST')).toHaveLength(1);
+});

@@ -917,6 +917,14 @@ const operationLabels: Record<PaymentOperation, WebKey> = {
   REFRESH: 'web.payment_manage_refresh',
   NOTE: 'web.payment_manage_note',
 };
+const skippedLabels: Record<PaymentOperation, WebKey> = {
+  ARCHIVE: 'web.payment_skip_archive',
+  RESTORE: 'web.payment_skip_restore',
+  CANCEL: 'web.payment_skip_cancel',
+  EXPIRE: 'web.payment_skip_expire',
+  REFRESH: 'web.payment_skip_refresh',
+  NOTE: 'web.payment_manage_skip_reason',
+};
 const bulkOperations: readonly PaymentOperation[] = [
   'REFRESH',
   'CANCEL',
@@ -1028,12 +1036,12 @@ function OperationDialog({
         {rows.map((row) => (
           <li key={row.id}>
             <Ltr>{paymentTrackingCode(row)}</Ltr> ·{' '}
-            {submit.data?.get(row.id) ??
-              t(
-                eligible.includes(row)
-                  ? 'web.payment_manage_eligible'
-                  : 'web.payment_manage_skip_reason',
-              )}
+            <span>
+              {submit.data?.get(row.id) ??
+                t(
+                  eligible.includes(row) ? 'web.payment_manage_eligible' : skippedLabels[operation],
+                )}
+            </span>
           </li>
         ))}
       </ul>
@@ -1268,61 +1276,62 @@ export function PaymentsPage({
        */
       render: (row) => (
         <>
-          <details onClick={(event) => event.stopPropagation()}>
-            <summary>{t('web.payment_actions')}</summary>
-            <a href={recordHref.payment(row.id)} onClick={onLink}>
-              {t('web.payment_inspect')}
-            </a>
-            <div className="form-actions">
-              <a href={recordHref.payment(row.id) + '?focus=timeline'} onClick={onLink}>
-                {t('web.payment_timeline')}
+          <div onClick={(event) => event.stopPropagation()}>
+            <Disclosure size="sm" summary={t('web.payment_actions')}>
+              <a href={recordHref.payment(row.id)} onClick={onLink}>
+                {t('web.payment_inspect')}
               </a>
-              {mayViewReceipts && row.method === 'MANUAL_TRANSFER' && (
-                <a href={recordHref.payment(row.id) + '?focus=receipts'} onClick={onLink}>
-                  {t('web.payment_manage_receipts')}
+              <div className="form-actions">
+                <a href={recordHref.payment(row.id) + '?focus=timeline'} onClick={onLink}>
+                  {t('web.payment_timeline')}
                 </a>
-              )}
-              {mayReviewReceipts &&
-                mayViewReceipts &&
-                row.situation?.actions.includes('REVIEW_RECEIPT_IN_TELEGRAM') && (
-                  <a href={recordHref.payment(row.id) + '?focus=review'} onClick={onLink}>
-                    {t('web.payment_manage_review')}
+                {mayViewReceipts && row.method === 'MANUAL_TRANSFER' && (
+                  <a href={recordHref.payment(row.id) + '?focus=receipts'} onClick={onLink}>
+                    {t('web.payment_manage_receipts')}
                   </a>
                 )}
-              {mayReconcile && row.state === 'UNKNOWN' && row.method === 'GATEWAY' && (
-                <a href={recordHref.payment(row.id) + '?focus=reconcile'} onClick={onLink}>
-                  {t('web.payment_reconcile_title')}
-                </a>
-              )}
-              {mayReconcile && row.situation?.actions.includes('LATE_DELIVER') && (
-                <a href={recordHref.payment(row.id) + '?focus=late'} onClick={onLink}>
-                  {t('web.payment_manage_late')}
-                </a>
-              )}
-              {mayViewRefunds && row.state === 'CONFIRMED' && (
-                <a href={recordHref.payment(row.id) + '?focus=refunds'} onClick={onLink}>
-                  {t(
-                    mayIssueRefunds && row.situation?.actions.includes('ISSUE_REFUND')
-                      ? 'web.payment_manage_refund'
-                      : 'web.payment_manage_track',
+                {mayReviewReceipts &&
+                  mayViewReceipts &&
+                  row.situation?.actions.includes('REVIEW_RECEIPT_IN_TELEGRAM') && (
+                    <a href={recordHref.payment(row.id) + '?focus=review'} onClick={onLink}>
+                      {t('web.payment_manage_review')}
+                    </a>
                   )}
-                </a>
-              )}
-            </div>
-            {mayReconcile && (
-              <div className="form-actions">
-                {row.operations?.map((operation) => (
-                  <Button
-                    key={operation}
-                    size="sm"
-                    onClick={() => setBatch({ operation, rows: [row] })}
-                  >
-                    {t(operationLabels[operation])}
-                  </Button>
-                ))}
+                {mayReconcile && row.state === 'UNKNOWN' && row.method === 'GATEWAY' && (
+                  <a href={recordHref.payment(row.id) + '?focus=reconcile'} onClick={onLink}>
+                    {t('web.payment_reconcile_title')}
+                  </a>
+                )}
+                {mayReconcile && row.situation?.actions.includes('LATE_DELIVER') && (
+                  <a href={recordHref.payment(row.id) + '?focus=late'} onClick={onLink}>
+                    {t('web.payment_manage_late')}
+                  </a>
+                )}
+                {mayViewRefunds && row.state === 'CONFIRMED' && (
+                  <a href={recordHref.payment(row.id) + '?focus=refunds'} onClick={onLink}>
+                    {t(
+                      mayIssueRefunds && row.situation?.actions.includes('ISSUE_REFUND')
+                        ? 'web.payment_manage_refund'
+                        : 'web.payment_manage_track',
+                    )}
+                  </a>
+                )}
               </div>
-            )}
-          </details>
+              {mayReconcile && (
+                <div className="form-actions">
+                  {row.operations?.map((operation) => (
+                    <Button
+                      key={operation}
+                      size="sm"
+                      onClick={() => setBatch({ operation, rows: [row] })}
+                    >
+                      {t(operationLabels[operation])}
+                    </Button>
+                  ))}
+                </div>
+              )}
+            </Disclosure>
+          </div>
           <SignalCell row={row} />
           {mayReconcile &&
             row.operations === undefined &&
@@ -1568,7 +1577,7 @@ export function PaymentsPage({
           {t('web.payment_ops_no_force_paid')}
         </p>
         {!denied && mayReconcile && selection.chosen.length > 0 && (
-          <div className="form-actions">
+          <div className="form-actions" role="group" aria-label={t('web.payment_selected_actions')}>
             {bulkOperations
               .filter((operation) =>
                 selection.chosen.some((row) => row.operations?.includes(operation)),
@@ -3141,10 +3150,11 @@ function TonPaysV2InvoiceFacts({ invoice }: { invoice: TonPaysV2InvoiceDiagnosti
     t(label),
     amountMinor === null ? <Dash /> : <Money value={{ amountMinor, currency: invoice.currency }} />,
   ]);
-  items.push([
-    t('web.payment_v2_last_success'),
-    invoice.lastSuccessfulInquiryAt ? formatTimestamp(invoice.lastSuccessfulInquiryAt) : <Dash />,
-  ]);
+  if (invoice.lastSuccessfulInquiryAt !== undefined)
+    items.push([
+      t('web.payment_v2_last_success'),
+      invoice.lastSuccessfulInquiryAt ? formatTimestamp(invoice.lastSuccessfulInquiryAt) : <Dash />,
+    ]);
   if (invoice.refundPageAvailable)
     items.push([t('web.payment_manage_track'), t('web.payment_v2_refund_page')]);
   items.push([
@@ -3436,6 +3446,18 @@ function ReconcileCard({
   const [note, setNote] = useState('');
   /** Which decision's dialog is open. */
   const [deciding, setDeciding] = useState<'CONFIRMED' | 'FAILED' | null>(null);
+  const v2 = payment.gatewayInvoice?.provider === 'TONPAYS_V2' ? payment.gatewayInvoice : null;
+  const showApproval = !v2 || (v2.providerStatus === 'approved' && v2.providerPaid === true);
+  const showFailure =
+    !v2 ||
+    v2.outcome === 'LATE_CREDITED' ||
+    (v2.outcome === 'UNSUCCESSFUL' &&
+      v2.providerPaid === false &&
+      v2.lastInquiryErrorCode === null &&
+      v2.lateCompletionObservedAt === null &&
+      (v2.providerStatus === 'rejected' || v2.providerStatus === 'cancelled') &&
+      ((v2.tonPaysV2?.paidAmount === '0' && !v2.tonPaysV2.refundPageAvailable) ||
+        v2.tonPaysV2?.refundStatus === 'paid'));
   const invoice = payment.gatewayInvoice;
 
   const refresh = () => {
@@ -3531,17 +3553,21 @@ function ReconcileCard({
             inside it. "Ask again" decides nothing and still runs at once.
           */}
           <div className="form-actions">
-            <Button
-              variant="primary"
-              size="sm"
-              disabled={busy}
-              onClick={() => setDeciding('CONFIRMED')}
-            >
-              {t('web.payment_reconcile_confirm')}
-            </Button>
-            <Button size="sm" disabled={busy} onClick={() => setDeciding('FAILED')}>
-              {t('web.payment_reconcile_fail')}
-            </Button>
+            {showApproval && (
+              <Button
+                variant="primary"
+                size="sm"
+                disabled={busy}
+                onClick={() => setDeciding('CONFIRMED')}
+              >
+                {t('web.payment_reconcile_confirm')}
+              </Button>
+            )}
+            {showFailure && (
+              <Button size="sm" disabled={busy} onClick={() => setDeciding('FAILED')}>
+                {t('web.payment_reconcile_fail')}
+              </Button>
+            )}
             <Button size="sm" disabled={busy} onClick={() => reinquire.mutate()}>
               {t('web.payment_reinquire')}
             </Button>

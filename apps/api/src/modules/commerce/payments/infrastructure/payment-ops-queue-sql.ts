@@ -281,11 +281,26 @@ function reconcilableEvidence(): SQL {
       : statusIn(v.failed);
     return sql`(gi.provider = ${v.provider} AND gi.provider_status IS NOT NULL AND (${confirmable} OR ${failable}))`;
   });
-  arms.push(sql`(gi.provider='TONPAYS_V2' AND gi.outcome='UNSUCCESSFUL'
-    AND gi.provider_paid IS FALSE AND gi.last_inquiry_at IS NOT NULL AND gi.last_inquiry_error_code IS NULL
-    AND gi.late_completion_observed_at IS NULL AND gi.provider_status IN ('rejected','cancelled')
-    AND gi.tonpays_v2_paid_amount=0 AND gi.tonpays_v2_refund_url IS NULL)`);
+  arms.push(closedV2Failure());
   return arms.length === 0 ? sql`false` : sql`(${sql.join(arms, sql` OR `)})`;
+}
+
+// Failure can close an unpaid attempt or one with an independently verified full return.
+function closedV2Failure(): SQL {
+  return sql`(gi.provider='TONPAYS_V2' AND gi.outcome='UNSUCCESSFUL'
+    AND gi.provider_paid IS FALSE AND gi.last_inquiry_at IS NOT NULL AND gi.last_inquiry_error_code IS NULL
+    AND (gi.last_webhook_at IS NULL OR gi.last_webhook_at <= gi.last_inquiry_at)
+    AND gi.late_completion_observed_at IS NULL AND gi.provider_status IN ('rejected','cancelled')
+    AND ((gi.tonpays_v2_paid_amount=0 AND gi.tonpays_v2_refund_url IS NULL)
+      OR (gi.provider_status='rejected' AND gi.tonpays_v2_paid_amount > 0 AND EXISTS (
+        SELECT 1 FROM tonpays_v2_refund_reconciliations r WHERE r.tenant_id=gi.tenant_id
+        AND r.payment_id=gi.payment_id AND r.provider_account_id=gi.tonpays_v2_account_id
+        AND r.invoice_id=gi.provider_invoice_id AND r.amount=gi.tonpays_v2_paid_amount
+        AND r.currency='IRR' AND r.status='paid'))))`;
+}
+
+export function canCloseV2Failure(): SQL {
+  return invoiceWhere(closedV2Failure());
 }
 
 function partialStatus(): SQL {

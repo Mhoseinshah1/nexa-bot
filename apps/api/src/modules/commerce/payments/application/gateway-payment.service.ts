@@ -2810,7 +2810,7 @@ export class GatewayPaymentService {
       if (
         observedV2 !== undefined &&
         verdict !== 'MISMATCH' &&
-        invoice.providerInvoiceId === observedV2.invoiceId &&
+        boundInvoiceId === observedV2.invoiceId &&
         ((verdict === 'UNSUCCESSFUL' &&
           observedV2.rejectionCode === 'underpaid' &&
           observedV2.paidAmount > 0n) ||
@@ -2822,6 +2822,7 @@ export class GatewayPaymentService {
           scope,
           {
             ...invoice,
+            providerInvoiceId: boundInvoiceId,
             providerStatus: observedV2.status,
             tonPaysV2PaidAmount: observedV2.paidAmount,
             tonPaysV2OverpaymentAmount:

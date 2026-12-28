@@ -5535,13 +5535,8 @@ export class PaymentService {
             (input.to === 'FAILED' &&
               invoice.provider === 'TONPAYS_V2' &&
               invoice.outcome === 'UNSUCCESSFUL' &&
-              invoice.providerPaid === false &&
-              invoice.lastInquiryAt !== null &&
-              invoice.lastInquiryErrorCode === null &&
-              invoice.lateCompletionObservedAt === null &&
-              (status === 'rejected' || status === 'cancelled') &&
-              invoice.tonPaysV2PaidAmount === 0n &&
-              invoice.tonPaysV2RefundUrl === undefined) ||
+              (await this.deps.repository.operationFacts(scope, [paymentId], tx))[0]?.canCloseV2 ===
+                true) ||
             (reconciliationEvidenceAllows(payment.gatewayProvider ?? invoice.provider, input.to, {
               status,
               paid: invoice.providerPaid,
@@ -5878,15 +5873,18 @@ export class PaymentService {
                 throw invalid();
               // Queue only. The V2 adapter must read the bound invoice, verify zero paid
               // and no receipts, then receive a matching cancellation before local closure.
+              // The command replay above returns the original result. A new command after
+              // a definite refusal needs its own row, still subject to the in-flight fence.
+              const cancelId = this.deps.ids.uuid();
               const cancel = await this.deps.operatorCancels?.request(
                 scope,
                 {
-                  id: this.deps.ids.uuid(),
+                  id: cancelId,
                   paymentId,
                   botInstanceId: invoice.botInstanceId,
                   customerId: payment.customerId,
                   kind: 'CANCEL',
-                  idempotencyKey: 'operator-cancel:' + paymentId,
+                  idempotencyKey: 'operator-cancel:' + cancelId,
                   now,
                   claimedUntil: null,
                   refund: null,

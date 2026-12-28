@@ -58,6 +58,7 @@ import {
   receiptCredits,
 } from '../../../../infrastructure/persistence/schema.js';
 import {
+  canCloseV2Failure,
   archivable,
   operationallyArchived,
   pendingPayout,
@@ -254,6 +255,7 @@ export class DrizzlePaymentRepository implements PaymentRepository {
       .select({
         id: payments.id,
         archived: sql<boolean>`${payments.archivedAt} IS NOT NULL`,
+        canCloseV2: sql<boolean>`${canCloseV2Failure()} AND NOT ${receiptInFlight()} AND NOT ${pendingPayout()}`,
         canArchive: sql<boolean>`${archivable()}`,
         untouched: sql<boolean>`NOT ${receiptFiledCondition()} AND NOT ${receiptInFlight()} AND NOT ${pendingPayout()}`,
         canCancelV2: sql<boolean>`EXISTS (SELECT 1 FROM gateway_invoices gi WHERE gi.tenant_id=${payments.tenantId}

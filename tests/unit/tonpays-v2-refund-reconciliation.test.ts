@@ -99,6 +99,22 @@ describe('TonPays V2 overpayment reconciliation', () => {
     expect(complete).not.toHaveBeenCalled();
   });
 
+  it('tracks only a final short-payment return using the received rial', async () => {
+    const { lane, schedule, tx } = fixture();
+    const short = { ...invoice, providerStatus: 'need_action_less', tonPaysV2PaidAmount: 57321n };
+    expect(await lane.schedule(scope, short, tx, 'underpaid')).toBe(false);
+    const rejected = { ...short, providerStatus: 'rejected' };
+    expect(await lane.schedule(scope, rejected, tx)).toBe(false);
+    expect(await lane.schedule(scope, rejected, tx, 'underpaid')).toBe(true);
+    expect(schedule).toHaveBeenCalledExactlyOnceWith(
+      scope,
+      expect.objectContaining({ paymentId, invoiceId, amount: 57321n, currency: 'IRR' }),
+      start,
+      new Date(start.getTime() + 60_000),
+      tx,
+    );
+  });
+
   it('saves an unknown read from response time, retaining a bounded next GET', async () => {
     const { lane, lookup, complete, tx } = fixture();
     await lane.runOnce(scope);
