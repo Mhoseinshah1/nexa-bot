@@ -228,6 +228,8 @@ export class GatewayReceiptCaptureService {
       readonly customerId: UserId;
       readonly paymentId: string;
       readonly botInstanceId: string;
+      /** The receipt action shown by Telegram, including the observation for a shortfall. */
+      readonly telegramReceiptAction?: string;
     },
   ): Promise<GatewayReceiptCaptureRecord | null> {
     const denial = {
@@ -254,6 +256,20 @@ export class GatewayReceiptCaptureService {
       let providerInvoiceId: string;
       let deadline: Date;
       if (open.invoice.tonPaysV2 !== undefined) {
+        const action = input.telegramReceiptAction;
+        if (action !== undefined) {
+          const status = open.invoice.providerStatus;
+          const stage = tonPaysV2RemainderFacts(open.invoice, facts)?.remainingStageStartedAt;
+          const shownAction =
+            status === 'processing'
+              ? 'supplement'
+              : status === 'need_action_less' && stage !== undefined
+                ? `r${stage.getTime().toString(36)}`
+                : status === null || status === 'pending' || status === 'expired'
+                  ? 'initial'
+                  : null;
+          if (action !== shownAction) return null;
+        }
         const v2Deadline = await this.v2ReceiptDeadline(scope, open.payment, tx);
         if (
           v2Deadline === null ||
@@ -484,6 +500,7 @@ export class GatewayReceiptCaptureService {
         );
         return 'CLOSED';
       }
+      if (v2 && input.file.mimeType?.toLowerCase() === 'image/gif') return 'PHOTO_ONLY';
       if (
         v2
           ? tonPaysV2RemainderReceiptSubmitted(invoice, facts, submissions) ||

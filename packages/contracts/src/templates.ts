@@ -12223,6 +12223,87 @@ export const TEMPLATES = [
     ],
   },
   {
+    key: 'bot.payment.tonpays_v2_invoice_replaced',
+    description: 'An older TonPays V2 invoice message after a new next-step message was delivered.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'reference',
+        type: 'STRING',
+        description: 'Public payment tracking code.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.payment.tonpays_v2_receipt_options_button',
+    description: 'Opens the separate supplemental receipt screen during provider review.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.payment.tonpays_v2_receipt_options',
+    description: 'Shows the supplemental receipt option for a TonPays V2 invoice in review.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'reference',
+        type: 'STRING',
+        description: 'Public payment tracking code.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.payment.tonpays_v2_supplemental_receipt_button',
+    description: 'Starts capture of a supplemental receipt while TonPays V2 is reviewing.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.payment.tonpays_v2_receipt_prompt',
+    description: 'Asks for a TonPays V2 transfer receipt in JPEG, PNG or WebP, up to 10 MB.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'closesAt',
+        type: 'DATETIME',
+        description: 'When this receipt request stops accepting an image.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.payment.tonpays_v2_withdraw_button',
+    description: 'Opens the underpayment withdrawal and refund confirmation.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.payment.tonpays_v2_withdraw_confirm',
+    description:
+      'Explains the effect of withdrawing an underpaid invoice before proceeding to TonPays.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'reference',
+        type: 'STRING',
+        description: 'Public payment tracking code.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.payment.tonpays_v2_withdraw_continue_button',
+    description: 'Continues to the TonPays page to request a refund after withdrawal.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
     key: 'bot.payment.tonpays_v2_refund_page_button',
     description: 'Opens the provider’s page for getting back a transfer it did not accept.',
     format: 'PLAIN_TEXT',

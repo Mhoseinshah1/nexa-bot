@@ -1596,7 +1596,19 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
   'bot.payment.tonpays_v2_verify_button': '🔐 احراز هویت در تون‌پیز',
   'bot.payment.tonpays_v2_verification_blocked':
     '{icon:warning} تلاش‌های احراز هویت این فاکتور تمام شده و دیگر قابل پرداخت نیست. مبلغی از شما کسر نشده است.\nاین فاکتور را لغو کنید و دوباره پرداخت را آغاز کنید، یا روش دیگری را انتخاب کنید.\nکد پیگیری پرداخت: {reference}',
-  'bot.payment.tonpays_v2_refund_page_button': '↩️ دریافت مبلغ واریزی',
+  'bot.payment.tonpays_v2_invoice_replaced':
+    'وضعیت این فاکتور تغییر کرده است. برای دیدن آخرین وضعیت و ادامه، پیام تازهٔ همین فاکتور را باز کنید.\n\nکد پیگیری پرداخت: {reference}',
+  'bot.payment.tonpays_v2_receipt_options_button': 'گزینه‌های رسید',
+  'bot.payment.tonpays_v2_receipt_options':
+    'اگر برای همین واریز مدرک دیگری دارید، می‌توانید تا پایان بررسی آن را به‌عنوان رسید تکمیلی بفرستید. لطفاً دوباره واریز نکنید.\n\nکد پیگیری پرداخت: {reference}',
+  'bot.payment.tonpays_v2_supplemental_receipt_button': '📎 ارسال رسید تکمیلی',
+  'bot.payment.tonpays_v2_receipt_prompt':
+    '📤 لطفاً تصویر رسید واریز را همین‌جا بفرستید. قالب‌های JPEG، PNG و WebP تا ۱۰ مگابایت پذیرفته می‌شوند.\n\nمهلت ارسال تصویر: {closesAt}',
+  'bot.payment.tonpays_v2_withdraw_button': 'انصراف و درخواست بازگشت وجه',
+  'bot.payment.tonpays_v2_withdraw_confirm':
+    'از ادامهٔ این پرداخت منصرف می‌شوید؟ پس از ثبت کارت مقصد در تون‌پیز، فاکتور بسته می‌شود و بازگشت تمام مبلغ واریزشده درخواست می‌شود.\n\nاگر منصرف شده‌اید، «تأیید و ادامه در تون‌پیز» را بزنید. برای ادامهٔ پرداخت، «بررسی وضعیت» را بزنید.\n\nکد پیگیری پرداخت: {reference}',
+  'bot.payment.tonpays_v2_withdraw_continue_button': 'تأیید و ادامه در تون‌پیز',
+  'bot.payment.tonpays_v2_refund_page_button': '↩️ پیگیری بازگشت وجه',
   'bot.payment.tonpays_v2_waiting_for_evidence':
     '{icon:time} تأیید معتبر پرداخت هنوز دریافت نشده است. سفارش با این فاکتور پرداخت نشده و اعتباری به کیف پول اضافه نشده است. لطفاً دوباره پرداخت نکنید و وضعیت همین فاکتور را بررسی کنید.\n\nکد پیگیری پرداخت: {reference}',
   'bot.payment.tonpays_v2_refund_card_prompt':
@@ -1641,7 +1653,7 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
   'bot.payment.gateway_receipt_too_large':
     'حجم این تصویر بیش از ۱۰ مگابایت است. لطفاً تصویر کوچک‌تری از رسید واریز بفرستید.',
   'bot.payment.gateway_card_underpaid':
-    '{icon:warning} مبلغ واریزی شما کمتر از مبلغ فاکتور بود؛ مابقی را به این کارت واریز کنید.\n\n{icon:amount} مبلغ مابقی قابل واریز: {amountRial} ریال\n(معادل {amountToman} تومان)\n{icon:payment} شماره کارت مقصد: {cardNumber}\n{icon:user} به نام: {cardName}\n{icon:time} مهلت واریز و ارسال رسید: {expiresAt}\n\nپس از واریز، با دکمهٔ «📤 ارسال رسید مابقی» تصویر رسید را بفرستید. پرداخت شما فقط پس از تأیید تون‌پی ثبت می‌شود.\n\nکد پیگیری پرداخت: {reference}',
+    '{icon:warning} مبلغ واریزی شما کمتر از مبلغ فاکتور بود؛ مابقی را به این کارت واریز کنید.\n\n{icon:amount} مبلغ مابقی قابل واریز: {amountRial} ریال\n(معادل {amountToman} تومان)\n{icon:payment} شماره کارت مقصد: {cardNumber}\n{icon:user} به نام: {cardName}\n{icon:time} مهلت واریز و ارسال رسید: {expiresAt}\n\nپس از واریز، اگر دکمهٔ «📤 ارسال رسید مابقی» نمایش داده می‌شود، از آن برای فرستادن تصویر رسید استفاده کنید. پرداخت شما فقط پس از تأیید تون‌پی ثبت می‌شود.\n\nکد پیگیری پرداخت: {reference}',
   'bot.payment.gateway_card_underpaid_receipt_sent':
     '📤 رسید مابقی شما برای تون‌پی ارسال شد و در انتظار پاسخ است.\n\n{icon:amount} مبلغ مابقی: {amountRial} ریال\n(معادل {amountToman} تومان)\n{icon:time} مهلت: {expiresAt}\n\nپرداخت شما فقط پس از تأیید تون‌پی ثبت می‌شود. برای دیدن آخرین وضعیت، دکمهٔ «🔎 بررسی وضعیت» را بزنید.\n\nکد پیگیری پرداخت: {reference}',
   'bot.payment.gateway_card_underpaid_unavailable':

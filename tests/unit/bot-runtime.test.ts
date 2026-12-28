@@ -559,6 +559,8 @@ describe('profile metadata, normalised before it is ever stored', () => {
       'admin-tutorial-video.ts',
       // R8 A2: the card-to-card invoice's copy buttons, shared by the TonPays and manual screens.
       'card-invoice.ts',
+      // The gateway worker also edits customer invoice messages.
+      'wizard-invoice-screens.ts',
       // R9: the declarations moved out of `bot-runtime.ts` into `runtime/`.
       ...readdirSync(resolve(import.meta.dirname, '../../apps/api/src/surfaces/telegram/runtime'))
         .filter((file) => file.endsWith('.ts'))
@@ -1102,6 +1104,10 @@ describe('profile metadata, normalised before it is ever stored', () => {
       // V2 custom invoices expose bound transfer instructions. Refund notices track the
       // separate overpayment and only its confirmed payout says the excess was returned.
       'bot.payment.tonpays_v2_card_invoice',
+      'bot.payment.tonpays_v2_invoice_replaced',
+      'bot.payment.tonpays_v2_receipt_options',
+      'bot.payment.tonpays_v2_receipt_options_button',
+      'bot.payment.tonpays_v2_receipt_prompt',
       'bot.payment.tonpays_v2_refund_cancelled',
       'bot.payment.tonpays_v2_refund_card_prompt',
       'bot.payment.tonpays_v2_refund_destination_due',
@@ -1110,10 +1116,14 @@ describe('profile metadata, normalised before it is ever stored', () => {
       'bot.payment.tonpays_v2_refund_pending',
       'bot.payment.tonpays_v2_refund_rejected',
       // The payer verifies on the provider's page first; neither text says anything was paid.
+      'bot.payment.tonpays_v2_supplemental_receipt_button',
       'bot.payment.tonpays_v2_verification_blocked',
       'bot.payment.tonpays_v2_verify',
       'bot.payment.tonpays_v2_verify_button',
       'bot.payment.tonpays_v2_waiting_for_evidence',
+      'bot.payment.tonpays_v2_withdraw_button',
+      'bot.payment.tonpays_v2_withdraw_confirm',
+      'bot.payment.tonpays_v2_withdraw_continue_button',
       // Beside the bot's link: which place each one opens, for the same invoice.
       'bot.payment.tonpays_web_pay_button',
       'bot.payment.transfer_instructions',

@@ -30,6 +30,22 @@ const PAGE = 25;
  */
 const V7 = "overlay(gen_random_uuid()::text placing '7' from 15)::uuid";
 
+/**
+ * These bulk fixtures exercise lookup plans, so give each record a valid, unique public code
+ * up front. The normal insert trigger otherwise draws a random code and queries the growing
+ * table once for every order, payment and service, all within the setup hook's deadline.
+ */
+const FIXTURE_PUBLIC_CODE =
+  "translate(lpad(to_hex(c.telegram_user_id::bigint), 8, '0'), '0123456789abcdef', '23456789ABCDEFGH')";
+
+function reportFixtureStep(step: string, startedAt: number): void {
+  if (process.env.CI) {
+    console.info(
+      `list-search fixture: ${step} after ${Math.round(performance.now() - startedAt)}ms`,
+    );
+  }
+}
+
 describe('the list-search query plans', () => {
   let ctx: TestContext;
   /** Fixture facts the assertions search for, taken from the rows rather than guessed. */
@@ -42,8 +58,11 @@ describe('the list-search query plans', () => {
   };
 
   beforeAll(async () => {
+    const startedAt = performance.now();
     ctx = await createTestContext();
+    reportFixtureStep('context ready', startedAt);
     await ctx.reset();
+    reportFixtureStep('database reset', startedAt);
     await ctx.container.database.withClient(async (client) => {
       // The fixture is not an application statement; see `services-plan.test.ts`.
       await client.query('SET statement_timeout = 0');
@@ -86,10 +105,10 @@ describe('the list-search query plans', () => {
                (id, tenant_id, customer_id, state, product_id, panel_id, line_title,
                 line_duration_days, line_traffic_bytes, line_unit_price_amount, line_quantity,
                 subtotal_amount, discount_amount, total_amount, currency, quote, settled_at,
-                created_at)
+                created_at, code)
                SELECT ${V7}, c.tenant_id, c.id, 'PAID', p.id, $2::uuid, p.title, 30,
                       53687091200, 250000, 1, 250000, 0, 250000, 'IRT', '{}'::jsonb, now(),
-                      c.created_at
+                      c.created_at, ${FIXTURE_PUBLIC_CODE}
                  FROM (SELECT c.*, row_number() OVER (ORDER BY c.created_at) AS n
                          FROM customers c WHERE c.tenant_id = $1::uuid) c
                  JOIN (SELECT p.*, row_number() OVER (ORDER BY p.sort_order) - 1 AS k
@@ -99,10 +118,10 @@ describe('the list-search query plans', () => {
           await client.query(
             `INSERT INTO payments
                (id, tenant_id, customer_id, order_id, state, method, amount, currency,
-                reference, external_reference, created_at, updated_at)
+                reference, external_reference, created_at, updated_at, code)
                SELECT ${V7}, o.tenant_id, o.customer_id, o.id, 'PENDING',
                       'MANUAL_TRANSFER', 250000, 'IRT', 'ref-' || o.id, 'ext' || c.telegram_user_id,
-                      o.created_at, o.created_at
+                      o.created_at, o.created_at, ${FIXTURE_PUBLIC_CODE}
                  FROM orders o JOIN customers c ON c.id = o.customer_id
                 WHERE o.tenant_id = $1::uuid`,
             [scope.tenantId],
@@ -128,20 +147,23 @@ describe('the list-search query plans', () => {
             `INSERT INTO services
                (id, tenant_id, customer_id, order_id, panel_id, product_id, provider_username,
                 state, delivery_state, traffic_limit_bytes, traffic_used_bytes, created_at,
-                updated_at, provisioned_at, delivered_at)
+                updated_at, provisioned_at, delivered_at, code)
                SELECT ${V7}, o.tenant_id, o.customer_id, o.id, o.panel_id,
                       o.product_id, 'nxs' || c.telegram_user_id, 'ACTIVE', 'DELIVERED',
-                      53687091200, 0, o.created_at, o.created_at, o.created_at, o.created_at
+                      53687091200, 0, o.created_at, o.created_at, o.created_at, o.created_at,
+                      ${FIXTURE_PUBLIC_CODE}
                  FROM orders o JOIN customers c ON c.id = o.customer_id
                 WHERE o.tenant_id = $1::uuid`,
             [scope.tenantId],
           );
           if (scope === tenantA) facts.panelId = panelId;
+          reportFixtureStep(`tenant fixture offset ${offset} loaded`, startedAt);
         }
         // The planner chooses on STATISTICS; without them every plan is a sequential scan.
         await client.query(
           'ANALYZE customers, products, orders, payments, services, gateway_invoices',
         );
+        reportFixtureStep('planner statistics ready', startedAt);
 
         const { rows } = await client.query<{
           customer_id: string;

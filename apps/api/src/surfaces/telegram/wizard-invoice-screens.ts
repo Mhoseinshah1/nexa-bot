@@ -6,6 +6,7 @@ import {
   type TelegramWizardStep,
   type TemplateKey,
   type TemplateValues,
+  paymentTrackingCode,
   type TenantContext,
 } from '@nexa/contracts';
 import type {
@@ -107,7 +108,7 @@ export class WizardInvoiceScreens implements InvoiceScreensPort {
    * a message the customer navigated away from, or whose wizard moved on, was not edited at all.
    * So the next step goes out as a NEW message (it notifies them), drawn by the same
    * `gatewayAttemptScreen` from the committed attempt, and becomes the payment's invoice screen:
-   * the older invoice messages lose their buttons (their text stays as the record), so exactly
+   * the older invoice messages lose their buttons, so exactly
    * one message offers the next step, and later edits land on it.
    *
    * Called by the gateway worker once per new ask (the inquiry decided that under the facts row's
@@ -147,8 +148,14 @@ export class WizardInvoiceScreens implements InvoiceScreensPort {
       // Not sent (a rate limit, a refusal, a lost answer): the invoice message is edited instead.
       return this.refresh(scope, paymentId);
     }
-    // The older screens of this payment stop offering buttons; the new message is the screen.
-    await this.retire(scope, payment.id);
+    // Only the new message offers the next step. Old V2 invoices also stop giving payment instructions.
+    await this.retire(
+      scope,
+      payment.id,
+      invoice.provider === 'TONPAYS_V2'
+        ? { botInstanceId, reference: paymentTrackingCode(payment) }
+        : undefined,
+    );
     await this.deps.state.register(scope, this.deps.actor(), {
       ref: { chatId: lookup.contact.chatId, messageId: sent.messageId, botInstanceId },
       landing: {
@@ -160,8 +167,12 @@ export class WizardInvoiceScreens implements InvoiceScreensPort {
     });
   }
 
-  /** The payment's invoice messages lose their buttons, best effort; their text stays. */
-  private async retire(scope: TenantContext, paymentId: PaymentId): Promise<void> {
+  /** Retire the payment's older messages once the new next step has been delivered. */
+  private async retire(
+    scope: TenantContext,
+    paymentId: PaymentId,
+    replacement?: { readonly botInstanceId: BotInstanceId; readonly reference: string },
+  ): Promise<void> {
     const moved = await this.deps.state.moveAll(
       scope,
       this.deps.actor(),
@@ -169,17 +180,30 @@ export class WizardInvoiceScreens implements InvoiceScreensPort {
       ['INVOICE_PENDING', 'INVOICE'],
       'CLOSED',
     );
-    const clear = this.deps.messenger.clearButtons;
-    if (clear === undefined) return;
     for (const wizard of moved) {
+      const target = {
+        chatId: wizard.chatId,
+        messageId: wizard.messageId,
+        botInstanceId: wizard.botInstanceId,
+      };
+      if (replacement !== undefined && wizard.botInstanceId === replacement.botInstanceId) {
+        const edited = await editSent(
+          this.deps.messenger,
+          scope,
+          {
+            ...target,
+            templateKey: 'bot.payment.tonpays_v2_invoice_replaced',
+            values: { reference: replacement.reference },
+            buttons: [],
+          },
+          false,
+        ).catch(() => null);
+        if (edited?.outcome === 'DELIVERED') continue;
+      }
       try {
-        await clear.call(this.deps.messenger, scope, {
-          chatId: wizard.chatId,
-          messageId: wizard.messageId,
-          botInstanceId: wizard.botInstanceId,
-        });
+        await this.deps.messenger.clearButtons?.(scope, target);
       } catch {
-        // Its buttons stay; each re-checks the payment on a tap, and the wizard is CLOSED.
+        // A tap on an old keyboard still finds the wizard closed.
       }
     }
   }

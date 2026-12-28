@@ -596,6 +596,8 @@ export type BotIntent = (typeof BOT_INTENTS)[number];
 export interface BotCommand {
   readonly intent: BotIntent;
   readonly targetId: string | null;
+  readonly gatewayReceiptAction?: string;
+  readonly gatewayWithdraw?: true;
   /**
    * A SECOND identifier, for the one callback that needs two.
    *

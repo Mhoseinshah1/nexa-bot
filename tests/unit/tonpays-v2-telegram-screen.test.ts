@@ -246,15 +246,15 @@ describe('TonPays V2 Telegram payment presentation', () => {
     expect(reply).toMatchObject({ key: 'bot.payment.gateway_closed', values: {}, orderId: null });
   });
 
-  it('shows only the authoritative remaining rial amount for a supplemental payment', () => {
+  it('shows the remaining rial amount without a receipt action until the shortfall is recorded', () => {
     const reply = render({ providerStatus: 'need_action_less', tonPaysV2RemainingAmount: 65_003n });
     expect(reply.key).toBe('bot.payment.gateway_card_underpaid');
     expect(reply.values).toMatchObject({ amountRial: '65,003', shortfall: money(65_003n, 'IRR') });
     expect(reply.buttons).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ copyText: '65003' }),
-        expect.objectContaining({ data: `gr:${PAYMENT_ID}` }),
-      ]),
+      expect.arrayContaining([expect.objectContaining({ copyText: '65003' })]),
+    );
+    expect(reply.buttons.some((button) => 'data' in button && button.data.startsWith('gr:'))).toBe(
+      false,
     );
   });
 
@@ -286,6 +286,7 @@ describe('TonPays V2 Telegram payment presentation', () => {
       },
       submissions: [submission],
     };
+    const receiptButton = `gr:${PAYMENT_ID}.r${stage.getTime().toString(36)}`;
     const actionable = render(underpayment, {}, facts);
     expect(actionable.key).toBe('bot.payment.gateway_card_underpaid');
     expect(actionable.values).toMatchObject({ cardNumber: EXAMPLE_CARD });
@@ -293,10 +294,19 @@ describe('TonPays V2 Telegram payment presentation', () => {
       expect.arrayContaining([
         expect.objectContaining({ copyText: '65003' }),
         expect.objectContaining({ copyText: EXAMPLE_CARD }),
-        expect.objectContaining({ data: `gr:${PAYMENT_ID}` }),
+        expect.objectContaining({ data: receiptButton }),
         expect.objectContaining({ data: `gc:${PAYMENT_ID}` }),
       ]),
     );
+
+    const expired = render(
+      underpayment,
+      { state: 'EXPIRED' },
+      { ...facts, tonPaysV2ReceiptOffered: true },
+    );
+    expect(expired.key).toBe('bot.payment.tonpays_v2_waiting_for_evidence');
+    expect(expired.buttons).toContainEqual(expect.objectContaining({ data: receiptButton }));
+    expect(expired.buttons.some((button) => 'copyText' in button)).toBe(false);
 
     const supplemental = { ...submission, createdAt: new Date(AT.getTime() - 2_000) };
     const laterInquiry = { ...underpayment, lastInquiryAt: new Date(AT.getTime() - 1_000) };
@@ -306,13 +316,22 @@ describe('TonPays V2 Telegram payment presentation', () => {
       { ...facts, submissions: [submission, supplemental] },
     );
     expect(submitted.key).toBe('bot.payment.gateway_card_underpaid_receipt_sent');
-    expect(submitted.buttons).not.toContainEqual(
-      expect.objectContaining({ data: `gr:${PAYMENT_ID}` }),
-    );
+    expect(submitted.buttons).not.toContainEqual(expect.objectContaining({ data: receiptButton }));
     const resolved = { ...supplemental, state: 'UNKNOWN' as const, inquiryResolvedAt: AT };
     expect(render(laterInquiry, {}, { ...facts, submissions: [submission, resolved] }).key).toBe(
       'bot.payment.gateway_card_underpaid',
     );
+  });
+
+  it('offers receipt options without a direct upload or remainder action during review', () => {
+    const invoice = { providerStatus: 'processing' };
+    const facts = { ...CARD_FACTS, tonPaysV2ReceiptOffered: true };
+    for (const providerReviewUntil of [null, new Date(AT.getTime() + 30_000)]) {
+      const review = render(invoice, { providerReviewUntil }, facts);
+      expect(
+        review.buttons.filter((button) => 'data' in button && button.data.startsWith('gr:')),
+      ).toEqual([expect.objectContaining({ data: `gr:${PAYMENT_ID}.options` })]);
+    }
   });
 
   it('offers confirmed refund-card entry for a known overpayment without suggesting another payment', () => {

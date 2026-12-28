@@ -785,11 +785,19 @@ export function intentOf(update: unknown, menu: MainMenuRoutes = NO_MENU): BotCo
       return callbackCommand('PAY_GATEWAY', data.slice(GATEWAY_PAY_CALLBACK_PREFIX.length), id);
     }
     if (data.startsWith(GATEWAY_RECEIPT_CALLBACK_PREFIX)) {
-      return callbackCommand(
-        'GATEWAY_RECEIPT',
-        data.slice(GATEWAY_RECEIPT_CALLBACK_PREFIX.length),
-        id,
-      );
+      const [paymentId = '', action, ...rest] = data
+        .slice(GATEWAY_RECEIPT_CALLBACK_PREFIX.length)
+        .split('.');
+      if (
+        rest.length > 0 ||
+        (action !== undefined && !/^(?:options|supplement|r[0-9a-z]{1,10})$/.test(action))
+      ) {
+        return { intent: 'UNSUPPORTED', targetId: null, callbackQueryId: id };
+      }
+      const command = callbackCommand('GATEWAY_RECEIPT', paymentId, id);
+      return command.targetId === null || action === undefined
+        ? command
+        : { ...command, gatewayReceiptAction: action };
     }
     if (data.startsWith(GATEWAY_CARD_CHANGE_CALLBACK_PREFIX)) {
       return callbackCommand(
@@ -799,11 +807,16 @@ export function intentOf(update: unknown, menu: MainMenuRoutes = NO_MENU): BotCo
       );
     }
     if (data.startsWith(GATEWAY_CANCEL_ASK_CALLBACK_PREFIX)) {
-      return callbackCommand(
+      const target = data.slice(GATEWAY_CANCEL_ASK_CALLBACK_PREFIX.length);
+      const withdraw = target.endsWith('.withdraw');
+      const command = callbackCommand(
         'GATEWAY_CANCEL_ASK',
-        data.slice(GATEWAY_CANCEL_ASK_CALLBACK_PREFIX.length),
+        withdraw ? target.slice(0, -'.withdraw'.length) : target,
         id,
       );
+      return withdraw && command.targetId !== null
+        ? { ...command, gatewayWithdraw: true }
+        : command;
     }
     if (data.startsWith(GATEWAY_CANCEL_CALLBACK_PREFIX)) {
       return callbackCommand(

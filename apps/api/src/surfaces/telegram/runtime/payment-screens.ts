@@ -259,7 +259,10 @@ function cardTransferScreen(
   const maySubmitReceipt =
     windowOpen &&
     (isV2
-      ? tonPaysV2ReceiptAvailable(
+      ? (invoice.providerStatus === null ||
+          invoice.providerStatus === 'pending' ||
+          invoice.providerStatus === 'expired') &&
+        tonPaysV2ReceiptAvailable(
           invoice.providerStatus,
           submissions,
           invoice.tonPaysV2Verification,
@@ -280,6 +283,8 @@ function cardTransferScreen(
     menu,
   ];
   const copies = (button: CustomerButton): boolean => button !== copyExact && button !== copyCard;
+  const reviewingActions = [...tonPaysV2ReceiptOptionsButton(invoice, facts), checkStatus, menu];
+
   const brief = {
     payable,
     transferAmount,
@@ -337,7 +342,7 @@ function cardTransferScreen(
     return {
       key: 'bot.payment.gateway_card_receipt_sent',
       values: brief,
-      buttons: isV2 ? actions.filter(copies) : actions,
+      buttons: isV2 ? reviewingActions : actions,
       orderId,
       wizard,
     };
@@ -347,7 +352,7 @@ function cardTransferScreen(
     return {
       key: 'bot.payment.gateway_card_receipt_sent',
       values: brief,
-      buttons: isV2 ? actions.filter(copies) : actions,
+      buttons: isV2 ? reviewingActions : actions,
       orderId,
       wizard,
     };
@@ -479,10 +484,64 @@ function cancelNoticeKey(
   return null;
 }
 
-function tonPaysV2RefundPageButton(invoice: GatewayInvoiceRecord): CustomerButton[] {
-  return invoice.provider === 'TONPAYS_V2' && invoice.tonPaysV2RefundUrl !== undefined
-    ? [{ ...inlineLabel('payment.tonpays_refund_page'), url: invoice.tonPaysV2RefundUrl }]
+function tonPaysV2ReceiptOptionsButton(
+  invoice: GatewayInvoiceRecord,
+  facts: GatewayCardFacts | null,
+): CustomerButton[] {
+  const mode = invoice.tonPaysV2?.paymentMode;
+  return invoice.provider === 'TONPAYS_V2' &&
+    invoice.providerStatus === 'processing' &&
+    mode?.mode === 'custom' &&
+    mode.source === 'telegram' &&
+    invoice.botInstanceId !== null &&
+    facts?.tonPaysV2ReceiptOffered === true
+    ? [
+        {
+          ...inlineLabel('payment.tonpays_receipt_options'),
+          data: `${GATEWAY_RECEIPT_CALLBACK_PREFIX}${invoice.paymentId}.options`,
+        },
+      ]
     : [];
+}
+
+function tonPaysV2RemainderReceiptButton(
+  invoice: GatewayInvoiceRecord,
+  facts: GatewayCardFacts,
+): CustomerButton[] {
+  const stage = tonPaysV2RemainderFacts(
+    invoice,
+    facts.providerFacts ?? null,
+  )?.remainingStageStartedAt;
+  return stage !== undefined &&
+    tonPaysV2ReceiptAvailable(
+      invoice.providerStatus,
+      facts.submissions,
+      invoice.tonPaysV2Verification,
+    )
+    ? [
+        {
+          ...inlineLabel('payment.gateway_remainder_receipt'),
+          data: `${GATEWAY_RECEIPT_CALLBACK_PREFIX}${invoice.paymentId}.r${stage.getTime().toString(36)}`,
+        },
+      ]
+    : [];
+}
+
+function tonPaysV2RefundPageButton(invoice: GatewayInvoiceRecord): CustomerButton[] {
+  if (invoice.provider !== 'TONPAYS_V2' || invoice.tonPaysV2RefundUrl === undefined) return [];
+  if (tonPaysV2HasPaymentNeed(invoice, 'less')) {
+    const mode = invoice.tonPaysV2?.paymentMode;
+    if (invoice.botInstanceId === null || (mode?.mode === 'custom' && mode.source !== 'telegram')) {
+      return [];
+    }
+    return [
+      {
+        ...inlineLabel('payment.tonpays_withdraw'),
+        data: `${GATEWAY_CANCEL_ASK_CALLBACK_PREFIX}${invoice.paymentId}.withdraw`,
+      },
+    ];
+  }
+  return [{ ...inlineLabel('payment.tonpays_refund_page'), url: invoice.tonPaysV2RefundUrl }];
 }
 
 /**
@@ -666,13 +725,16 @@ function providerNeedScreen(
         wizard,
       };
     }
-    const offerReceipt = isV2
-      ? tonPaysV2ReceiptAvailable(
-          invoice.providerStatus,
-          submissions,
-          invoice.tonPaysV2Verification,
-        )
-      : remainderReceiptAvailable(invoice, provider, submissions);
+    const receiptButtons = isV2
+      ? tonPaysV2RemainderReceiptButton(invoice, facts)
+      : remainderReceiptAvailable(invoice, provider, submissions)
+        ? [
+            {
+              ...inlineLabel('payment.gateway_remainder_receipt'),
+              data: `${GATEWAY_RECEIPT_CALLBACK_PREFIX}${payment.id}`,
+            },
+          ]
+        : [];
     return {
       key: 'bot.payment.gateway_card_underpaid',
       values: {
@@ -685,14 +747,7 @@ function providerNeedScreen(
         // The card invoice's first row: the remainder in rial digits, then the card's digits.
         copyRialAmountButton(remainder),
         copyCardNumberButton(remainingCardNumber),
-        ...(offerReceipt
-          ? [
-              {
-                ...inlineLabel('payment.gateway_remainder_receipt'),
-                data: `${GATEWAY_RECEIPT_CALLBACK_PREFIX}${payment.id}`,
-              },
-            ]
-          : []),
+        ...receiptButtons,
         ...tail,
       ],
       orderId,
@@ -1160,17 +1215,6 @@ export function gatewayAttemptScreen(
   }
   const isV2 = invoice.provider === 'TONPAYS_V2';
   const v2Configuration = invoice.tonPaysV2?.paymentMode;
-  const v2ReceiptAction =
-    isV2 &&
-    v2Configuration?.mode === 'custom' &&
-    v2Configuration.source === 'telegram' &&
-    invoice.botInstanceId !== null &&
-    cardFacts?.tonPaysV2ReceiptOffered === true
-      ? {
-          ...inlineLabel('payment.gateway_receipt'),
-          data: `${GATEWAY_RECEIPT_CALLBACK_PREFIX}${payment.id}`,
-        }
-      : null;
   if (
     isV2 &&
     (payment.state === 'UNKNOWN' ||
@@ -1180,14 +1224,34 @@ export function gatewayAttemptScreen(
     return screen('bot.payment.tonpays_v2_waiting_for_evidence', [check], 'INVOICE');
   }
   if (
-    v2ReceiptAction !== null &&
-    (payment.state === 'EXPIRED' || invoice.providerStatus === 'expired')
+    (payment.state === 'EXPIRED' || invoice.providerStatus === 'expired') &&
+    isV2 &&
+    v2Configuration?.mode === 'custom' &&
+    v2Configuration.source === 'telegram' &&
+    invoice.botInstanceId !== null &&
+    cardFacts?.tonPaysV2ReceiptOffered === true
   ) {
-    return screen(
-      'bot.payment.tonpays_v2_waiting_for_evidence',
-      [v2ReceiptAction, check],
-      'INVOICE',
-    );
+    const providerFacts = cardFacts.providerFacts ?? null;
+    const receiptActions =
+      invoice.providerStatus === 'need_action_less'
+        ? tonPaysV2RemainderReceiptSubmitted(invoice, providerFacts, cardFacts.submissions)
+          ? []
+          : tonPaysV2RemainderReceiptButton(invoice, cardFacts)
+        : invoice.providerStatus === 'processing'
+          ? tonPaysV2ReceiptOptionsButton(invoice, cardFacts)
+          : [
+              {
+                ...inlineLabel('payment.gateway_receipt'),
+                data: `${GATEWAY_RECEIPT_CALLBACK_PREFIX}${payment.id}`,
+              },
+            ];
+    if (receiptActions.length > 0) {
+      return screen(
+        'bot.payment.tonpays_v2_waiting_for_evidence',
+        [...receiptActions, check],
+        'INVOICE',
+      );
+    }
   }
   /*
    * TonPays Telegram, the owner's review window (§8.1, §9.6.6), decided BEFORE the "closed"
@@ -1236,7 +1300,7 @@ export function gatewayAttemptScreen(
           reference,
         },
         buttons: [
-          ...(v2ReceiptAction === null ? [] : [v2ReceiptAction]),
+          ...tonPaysV2ReceiptOptionsButton(invoice, cardFacts),
           cardCheck(payment.id),
           mainMenuButton(),
         ],
@@ -1406,7 +1470,11 @@ export function gatewayAttemptScreen(
       return screen('bot.payment.tonpays_v2_waiting_for_evidence', [check], 'INVOICE');
     }
     return {
-      ...screen('bot.payment.gateway_invoice', [...links, check], 'INVOICE'),
+      ...screen(
+        'bot.payment.gateway_invoice',
+        [...links, ...tonPaysV2RefundPageButton(invoice), check],
+        'INVOICE',
+      ),
       values: {
         total: money(exact, 'IRR'),
         expiresAt: payment.expiresAt,

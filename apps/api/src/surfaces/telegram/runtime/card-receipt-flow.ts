@@ -37,6 +37,7 @@ import {
   CANCEL_PAY_ASK_CALLBACK_PREFIX,
   CANCEL_PAY_CALLBACK_PREFIX,
   GATEWAY_CANCEL_CALLBACK_PREFIX,
+  GATEWAY_RECEIPT_CALLBACK_PREFIX,
   PAY_SENT_CALLBACK_PREFIX,
   PAY_SWITCH_CARD_CALLBACK_PREFIX,
 } from './callbacks.js';
@@ -175,6 +176,7 @@ export async function gatewayReceipt(
   paymentId: string,
   customer: CustomerRecord,
   botInstanceId: BotInstanceId,
+  action?: string,
 ): Promise<PendingReply> {
   const view = await rt.deps.gateway.attemptFor(scope, customer.id, paymentId);
   /*
@@ -193,23 +195,59 @@ export async function gatewayReceipt(
       orderId: null,
     };
   }
+  const isV2 = view.invoice.provider === 'TONPAYS_V2';
+  if (!isV2 && action !== undefined) return refusedCardTap(rt, scope, view);
+  const redraw = async (): Promise<PendingReply> => {
+    const current = (await rt.deps.gateway.attemptFor(scope, customer.id, paymentId)) ?? view;
+    return {
+      ...(await gatewayAttemptReply(
+        rt,
+        { ...current, reissued: true },
+        current.payment.orderId,
+        scope,
+      )),
+      edit: true,
+    };
+  };
+  const wizard = {
+    kind: view.payment.orderId === null ? ('TOPUP' as const) : ('ORDER' as const),
+    step: 'INVOICE' as const,
+    paymentId: view.payment.id,
+    placement: 'NEW' as const,
+  };
+  if (action === 'options') {
+    const facts = await rt.deps.gateway.cardFactsFor(scope, view.invoice);
+    if (view.invoice.providerStatus !== 'processing' || facts?.tonPaysV2ReceiptOffered !== true) {
+      return redraw();
+    }
+    return {
+      key: 'bot.payment.tonpays_v2_receipt_options',
+      values: { reference: paymentTrackingCode(view.payment) },
+      buttons: [
+        {
+          ...inlineLabel('payment.tonpays_supplemental_receipt'),
+          data: `${GATEWAY_RECEIPT_CALLBACK_PREFIX}${view.payment.id}.supplement`,
+        },
+        cardCheck(view.payment.id),
+        mainMenuButton(),
+      ],
+      orderId: view.payment.orderId,
+      wizard,
+    };
+  }
   const window = await rt.deps.gatewayReceipts.openReceiptCapture(scope, actor, {
     customerId: customer.id,
     paymentId: view.payment.id,
     botInstanceId,
+    ...(isV2 ? { telegramReceiptAction: action ?? 'initial' } : {}),
   });
-  if (window === null) return refusedCardTap(rt, scope, view);
+  if (window === null) return isV2 ? redraw() : refusedCardTap(rt, scope, view);
   return {
-    key: 'bot.payment.gateway_receipt_prompt',
+    key: isV2 ? 'bot.payment.tonpays_v2_receipt_prompt' : 'bot.payment.gateway_receipt_prompt',
     values: { closesAt: window.expiresAt },
     buttons: [mainMenuButton()],
     orderId: view.payment.orderId,
-    wizard: {
-      kind: view.payment.orderId === null ? 'TOPUP' : 'ORDER',
-      step: 'INVOICE',
-      paymentId: view.payment.id,
-      placement: 'NEW',
-    },
+    wizard,
   };
 }
 
@@ -296,12 +334,13 @@ export async function gatewayCancelAsk(
   paymentId: string,
   customer: CustomerRecord,
   botInstanceId: BotInstanceId,
+  withdraw = false,
 ): Promise<PendingReply> {
   const view = await rt.deps.gateway.attemptFor(scope, customer.id, paymentId);
   if (
     view === null ||
-    !cardActionMatchesBot(view, botInstanceId) ||
-    rt.deps.gatewayReceipts === undefined
+    !cardActionMatchesBot(view, botInstanceId, withdraw) ||
+    (!withdraw && rt.deps.gatewayReceipts === undefined)
   ) {
     return {
       key: 'bot.payment.gateway_closed',
@@ -310,7 +349,36 @@ export async function gatewayCancelAsk(
       orderId: null,
     };
   }
-  const offered = await rt.deps.gatewayReceipts.cancelOffered(scope, {
+  if (withdraw) {
+    const { invoice, payment } = view;
+    if (
+      invoice.provider !== 'TONPAYS_V2' ||
+      invoice.creationState !== 'CREATED' ||
+      invoice.providerStatus !== 'need_action_less' ||
+      invoice.tonPaysV2RefundUrl === undefined
+    ) {
+      return gatewayAttemptReply(rt, { ...view, reissued: true }, payment.orderId, scope);
+    }
+    return {
+      key: 'bot.payment.tonpays_v2_withdraw_confirm',
+      values: { reference: paymentTrackingCode(payment) },
+      buttons: [
+        {
+          ...inlineLabel('payment.tonpays_withdraw_continue'),
+          url: invoice.tonPaysV2RefundUrl,
+        },
+        cardCheck(payment.id),
+        mainMenuButton(),
+      ],
+      orderId: payment.orderId,
+      wizard: {
+        kind: payment.orderId === null ? 'TOPUP' : 'ORDER',
+        step: 'INVOICE',
+        paymentId: payment.id,
+      },
+    };
+  }
+  const offered = await rt.deps.gatewayReceipts?.cancelOffered(scope, {
     customerId: customer.id,
     paymentId: view.payment.id,
     botInstanceId,
@@ -608,8 +676,18 @@ export async function gatewayReceiptPhoto(
       return reply('bot.payment.gateway_receipt_queued');
     case 'ALREADY_SENT':
       return reply('bot.payment.gateway_receipt_already_sent');
-    case 'PHOTO_ONLY':
+    case 'PHOTO_ONLY': {
+      if (window !== null) {
+        const view = await rt.deps.gateway.attemptFor(scope, customer.id, window.paymentId);
+        if (view?.invoice.provider === 'TONPAYS_V2') {
+          return {
+            ...reply('bot.payment.tonpays_v2_receipt_prompt'),
+            values: { closesAt: window.expiresAt },
+          };
+        }
+      }
       return reply('bot.payment.gateway_receipt_photo_only');
+    }
     case 'TOO_LARGE':
       return reply('bot.payment.gateway_receipt_too_large');
     case 'CLOSED':

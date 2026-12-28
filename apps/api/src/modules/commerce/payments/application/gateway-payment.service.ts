@@ -4477,7 +4477,7 @@ export class GatewayPaymentService {
       return 'DONE';
     }
     const mimeType = sniffReceiptImage(file.bytes);
-    if (mimeType === null) {
+    if (mimeType === null || (v2 && mimeType === 'image/gif')) {
       await decide('ABANDONED', { errorCode: 'nexa.not_an_image' });
       return 'DONE';
     }

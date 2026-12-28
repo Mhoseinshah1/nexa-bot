@@ -233,6 +233,23 @@ export const INLINE_BUTTONS = [
   button('payment.tonpays_web_open', 'PAYMENT', 'bot.payment.tonpays_web_pay_button', 'URL'),
   button('payment.tonpays_verify', 'PAYMENT', 'bot.payment.tonpays_v2_verify_button', 'URL'),
   button(
+    'payment.tonpays_receipt_options',
+    'PAYMENT',
+    'bot.payment.tonpays_v2_receipt_options_button',
+  ),
+  button(
+    'payment.tonpays_supplemental_receipt',
+    'PAYMENT',
+    'bot.payment.tonpays_v2_supplemental_receipt_button',
+  ),
+  button('payment.tonpays_withdraw', 'PAYMENT', 'bot.payment.tonpays_v2_withdraw_button'),
+  button(
+    'payment.tonpays_withdraw_continue',
+    'PAYMENT',
+    'bot.payment.tonpays_v2_withdraw_continue_button',
+    'URL',
+  ),
+  button(
     'payment.tonpays_refund_page',
     'PAYMENT',
     'bot.payment.tonpays_v2_refund_page_button',
