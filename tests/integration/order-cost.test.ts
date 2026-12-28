@@ -230,6 +230,10 @@ describe('what a sale cost', () => {
     const winner = results.findIndex((result) => result.status === 'fulfilled');
     const replay = await costs.applyEstimates(tenantA, owner, commands[winner]);
     expect(results[winner]).toEqual({ status: 'fulfilled', value: replay });
+    expect(
+      await rows(sql`SELECT aggregate_id, payload FROM outbox_messages
+      WHERE tenant_id=${tenantA.tenantId} AND event_type='OrderCostEstimated'`),
+    ).toEqual([{ aggregate_id: orderId, payload: { batchId: replay.id } }]);
     expect((await preview()).count).toBe(0);
     expect((await costOf(orderId)).lines).toMatchObject([
       { source: 'HISTORICAL_ESTIMATE', amountMinor: '150000' },

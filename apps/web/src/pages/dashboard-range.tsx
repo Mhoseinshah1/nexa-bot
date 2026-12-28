@@ -48,17 +48,17 @@ export function DashboardRangeDialog({
   to,
 }: {
   route: Route;
-  summary: DashboardSummaryResponse | undefined;
+  summary: DashboardSummaryResponse;
   close: () => void;
   from: string;
   to: string;
 }) {
-  const solar = summary?.period.calendar !== 'gregorian';
-  const now = summary?.period.generatedAt ?? new Date().toISOString();
+  const solar = summary.period.calendar !== 'gregorian';
+  const now = summary.period.generatedAt;
   const today = new Intl.DateTimeFormat(
     solar ? 'fa-IR-u-ca-persian-nu-latn' : 'sv-SE-u-ca-gregory',
     {
-      timeZone: summary?.period.timezone ?? 'Asia/Tehran',
+      timeZone: summary.period.timezone,
       year: 'numeric',
       month: '2-digit',
       day: '2-digit',

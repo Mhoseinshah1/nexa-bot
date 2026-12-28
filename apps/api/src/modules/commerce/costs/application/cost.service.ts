@@ -40,7 +40,7 @@ interface CostDeps extends AuthorizedMutationDeps {
   readonly fx: Pick<FxService, 'quoteFor'>;
   readonly ids: IdGenerator;
   readonly idempotency: IdempotencyStore;
-  readonly outbox: Pick<OutboxWriter, 'write'>;
+  readonly outbox: Pick<OutboxWriter, 'write' | 'writeMany'>;
   readonly scopeActivity: ScopeActivityReader;
 }
 
@@ -105,11 +105,21 @@ export class CostService {
       idempotencyKey,
       input,
       {
-        write: async (_id, _admin, now, tx) => {
+        write: async (batchId, _admin, now, tx) => {
           const { preview, lines } = await this.estimates(scope, input, tx);
           if (!lines.length || preview.fingerprint !== input.fingerprint)
             throw invalid('Refresh the estimate preview', 'STALE_PREVIEW');
           await this.deps.repository.appendEstimates(scope, lines, now, tx);
+          await this.deps.outbox.writeMany(
+            tx,
+            actor,
+            lines.map(({ id }) => ({
+              eventType: 'OrderCostEstimated' as const,
+              aggregateType: 'Order' as const,
+              aggregateId: id,
+              payload: { batchId },
+            })),
+          );
           return { ...input, ...preview, orderIds: lines.map((line) => line.id) };
         },
       },

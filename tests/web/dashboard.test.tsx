@@ -455,6 +455,23 @@ describe('the owner dashboard', () => {
     expect(card(t('web.dashboard_active_services'))).toHaveTextContent('412');
   });
 
+  it('uses the tenant calendar on a direct link with an incomplete custom range', async () => {
+    const body = { ...SUMMARY, period: { ...SUMMARY.period, calendar: 'gregorian' } };
+    const api = stubApi(
+      OWNER_ROUTES.map((r) => (r.url === '/dashboard/summary' ? { ...r, body } : r)),
+    );
+    navigate('/?range=CUSTOM', { replace: true, force: true });
+    renderPage(<Routed permissions={OWNER} superAdmin />);
+    const dialog = within(await screen.findByRole('dialog', { name: t('web.db_pick') }));
+    expect(dialog.getByRole('button', { name: '2026-09-06' })).toBeInTheDocument();
+    expect(summaryCalls(api.calls).map((call) => rangeOf(call.url))).toEqual(['TODAY']);
+    expect(screen.queryByText(t('web.db_30'))).toBeNull();
+    fireEvent.click(dialog.getByRole('button', { name: '2026-09-02' }));
+    fireEvent.click(dialog.getByRole('button', { name: '2026-09-06' }));
+    fireEvent.click(dialog.getByRole('button', { name: t('web.db_custom_apply') }));
+    await waitFor(() => expect(summaryCalls(api.calls).at(-1)?.url).toContain('from=2026-09-02'));
+  });
+
   it('keeps the previous period after cancelling a draft calendar selection', async () => {
     const api = stubApi(OWNER_ROUTES);
     ownerPage();

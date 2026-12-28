@@ -183,6 +183,16 @@ export function DashboardPage({
 
   const client = useQueryClient();
   const shownSummary = shownData(summary, queryState(summary), summary.data);
+  // An incomplete custom range cannot be queried. Use the tenant's clock and
+  // calendar from a valid period, without showing that period as the selected one.
+  const calendar = useQuery({
+    queryKey: ['dashboard', 'summary', { range: 'TODAY' }],
+    queryFn: () => fetchDashboardSummary({ range: 'TODAY' }),
+    enabled: superAdmin && picking && !complete,
+  });
+  const pickerSummary = complete
+    ? shownSummary
+    : shownData(calendar, queryState(calendar), calendar.data);
   const shownOperations = shownData(operations, queryState(operations), operations.data);
 
   const choosePreset = (preset: PeriodPreset) => {
@@ -281,11 +291,14 @@ export function DashboardPage({
        * business. Drawn for whoever holds a permission one of its rows is counted under.
        */}
       <AttentionQueueCard permissions={permissions} />
-      {superAdmin && picking && (
+      {superAdmin && picking && !complete && !pickerSummary && (
+        <StateSwitch query={calendar}>{null}</StateSwitch>
+      )}
+      {superAdmin && picking && pickerSummary && (
         <DashboardRangeDialog
           route={route}
           close={() => setPicking(false)}
-          summary={shownSummary}
+          summary={pickerSummary}
           from={selection.from ?? ''}
           to={selection.to ?? ''}
         />
