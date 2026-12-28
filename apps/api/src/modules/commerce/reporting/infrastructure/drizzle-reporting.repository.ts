@@ -30,6 +30,7 @@ import {
   type TenantContext,
 } from '@nexa/contracts';
 import type { Database } from '../../../../infrastructure/persistence/database.js';
+import { readReportingHistoryIssues } from '../../../../infrastructure/persistence/reporting-history.js';
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 import type {
   CountedAmount,
@@ -55,6 +56,7 @@ import type {
   ReferrerRow,
   ReportingRepository,
   ResellerRow,
+  ComparisonHistoryIssue,
   SalesTotals,
   TrafficSold,
   WalletReasonRow,
@@ -90,6 +92,36 @@ export class DrizzleReportingRepository implements ReportingRepository {
   private async rows<T>(query: SQL): Promise<T[]> {
     const result = await this.db.execute<T & Record<string, unknown>>(query);
     return result.rows as T[];
+  }
+
+  async comparisonHistoryIssues(
+    scope: TenantContext,
+    starts: readonly Date[],
+  ): Promise<ReadonlyMap<number, ComparisonHistoryIssue>> {
+    return readReportingHistoryIssues(this.db, scope.tenantId, starts);
+  }
+
+  async confirmedOrderPayments(
+    scope: TenantContext,
+    window: Window,
+  ): Promise<readonly (CountedAmount & { readonly method: PaymentMethod })[]> {
+    const rows = await this.rows<{
+      method: PaymentMethod;
+      currency: CurrencyCode;
+      entries: number;
+      amount: string;
+    }>(sql`
+      SELECT p.method, p.currency, count(*)::int AS entries, sum(p.amount)::text AS amount
+        FROM (SELECT * FROM payments WHERE business_domain = 'VPN') p
+       WHERE p.tenant_id = ${tenant(scope)}
+         AND p.order_id IS NOT NULL
+         AND p.state = 'CONFIRMED'
+         AND ${notLegacyImport}
+         AND ${within(sql`p.confirmed_at`, window)}
+       GROUP BY p.method, p.currency
+       ORDER BY p.method, p.currency
+    `);
+    return rows.map((row) => ({ ...row, amount: BigInt(row.amount) }));
   }
 
   async salesTotals(scope: TenantContext, window: Window): Promise<SalesTotals> {

@@ -277,16 +277,12 @@ export class CampaignService {
       query.cursor ?? null,
     );
     const presentation = await this.deps.calendar.presentationFor(scope);
-    const items: CampaignListItem[] = [];
-    for (const campaign of page.items) {
-      const actions = await this.deps.campaigns.actionsOf(scope, campaign.id);
-      items.push({
-        campaign,
-        actionKinds: actions.map((a) => a.kind),
-        startLocal: this.deps.calendar.localOf(campaign.startsAt, presentation),
-        endLocal: this.deps.calendar.localOf(campaign.endsAt, presentation),
-      });
-    }
+    const items: CampaignListItem[] = page.items.map((campaign) => ({
+      campaign,
+      actionKinds: page.actionKinds.get(campaign.id) ?? [],
+      startLocal: this.deps.calendar.localOf(campaign.startsAt, presentation),
+      endLocal: this.deps.calendar.localOf(campaign.endsAt, presentation),
+    }));
     return { items, nextCursor: page.nextCursor, presentation };
   }
 

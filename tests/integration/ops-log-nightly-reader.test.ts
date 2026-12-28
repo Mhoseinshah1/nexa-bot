@@ -800,4 +800,46 @@ describe('the nightly report reader', () => {
     const [summary] = nightlyReports({ ...data, day: START }, i18nOpsLogWords);
     expect(summary!.values['sales']).toEqual(money(100_000n, 'IRT'));
   });
+
+  it.each(['COMPLETED', 'FAILED'])(
+    'keeps recorded nightly sales and explains an unverified comparison around a %s Mirza import',
+    async (status) => {
+      await run(
+        sql`UPDATE tenants SET created_at = '2026-09-01'::timestamptz WHERE id = ${tenantA.tenantId}`,
+      );
+      await order({
+        customerId: customerA,
+        purpose: 'NEW_SERVICE',
+        total: 500,
+        settledAt: at(-1800),
+      });
+      await order({
+        customerId: customerA,
+        purpose: 'NEW_SERVICE',
+        total: 1_000,
+        settledAt: at(-60),
+      });
+      await order({
+        customerId: customerA,
+        purpose: 'NEW_SERVICE',
+        total: 100_000,
+        settledAt: at(60),
+      });
+      const [before] = nightlyReports({ ...(await read()), day: START }, i18nOpsLogWords);
+      expect(before!.values['salesChange']).toContain('نسبت به روز قبل');
+
+      await run(sql`INSERT INTO legacy_import_runs
+      (id, tenant_id, mode, status, source_fingerprint, rows_seen, rows_imported,
+       started_at, last_progress_at, finished_at, failure_code)
+      VALUES (${uuid()}, ${tenantA.tenantId}, 'APPLY', ${status}, ${'a'.repeat(64)}, 2, 1,
+        ${at(-120)}::timestamptz, ${at(-120)}::timestamptz, ${at(-120)}::timestamptz,
+        ${status === 'FAILED' ? 'INTERNAL_ERROR' : null})`);
+
+      const data = await read();
+      const [summary] = nightlyReports({ ...data, day: START }, i18nOpsLogWords);
+      expect(data.previousGross).toBe(1_000n);
+      expect(summary!.values['sales']).toEqual(money(100_000n, 'IRT'));
+      expect(summary!.values['salesChange']).toBe('(پوشش داده‌های روز قبل تأیید نشده است)');
+    },
+  );
 });

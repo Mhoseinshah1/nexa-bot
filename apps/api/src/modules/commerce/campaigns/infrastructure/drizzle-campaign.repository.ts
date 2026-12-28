@@ -244,9 +244,32 @@ export class DrizzleCampaignRepository implements CampaignRepository {
       .orderBy(desc(campaigns.createdAt), desc(campaigns.id))
       .limit(limit + 1);
     const page = rows.slice(0, limit);
+    const actions =
+      page.length === 0
+        ? []
+        : await this.db
+            .select({ campaignId: campaignActions.campaignId, kind: campaignActions.kind })
+            .from(campaignActions)
+            .where(
+              and(
+                eq(campaignActions.tenantId, tenantId),
+                inArray(
+                  campaignActions.campaignId,
+                  page.map((row) => row.id),
+                ),
+              ),
+            )
+            .orderBy(asc(campaignActions.kind));
+    const actionKinds = new Map<string, CampaignActionKind[]>();
+    for (const action of actions) {
+      const kinds = actionKinds.get(action.campaignId) ?? [];
+      kinds.push(action.kind as CampaignActionKind);
+      actionKinds.set(action.campaignId, kinds);
+    }
     const last = page[page.length - 1];
     return {
       items: page.map(toRecord),
+      actionKinds,
       nextCursor:
         rows.length > limit && last !== undefined
           ? { createdAt: last.createdAtText, id: last.id }

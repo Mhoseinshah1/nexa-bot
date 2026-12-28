@@ -217,7 +217,7 @@ describe('the reporting query plans', () => {
     readonly index: { index: string; column: string; table: string };
   }[] = [
     {
-      what: 'salesTotals (the KPI pairs, eight per dashboard request)',
+      what: 'salesTotals (the KPI comparison windows)',
       call: () => repository.salesTotals(tenantA, window),
       index: PAID_SETTLED,
     },
@@ -245,6 +245,15 @@ describe('the reporting query plans', () => {
       what: 'revenueCurrencies',
       call: () => repository.revenueCurrencies(tenantA, [window]),
       index: PAID_SETTLED,
+    },
+    {
+      what: 'confirmed order payments (dashboard methods)',
+      call: () => repository.confirmedOrderPayments(tenantA, window),
+      index: {
+        index: 'payments_tenant_vpn_order_confirmed_idx',
+        column: 'confirmed_at',
+        table: 'payments',
+      },
     },
     {
       what: 'paymentFailures (failed payments, twice per dashboard request)',

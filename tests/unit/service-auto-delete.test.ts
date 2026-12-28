@@ -75,6 +75,7 @@ describe('PR-3 — automatic deletion: the rules that need no database', () => {
       time: { count: 0, sum: 0n },
       other: { count: 0, sum: 0n },
       previousGross: 0n,
+      previousHistoryUnverified: false,
       bestHour: null,
       newCustomers: 0,
       activeCustomers: 0,

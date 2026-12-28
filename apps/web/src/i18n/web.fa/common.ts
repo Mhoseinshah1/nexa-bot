@@ -187,7 +187,7 @@ export const WEB_FA_COMMON = {
   'web.dashboard_kind_renewal': 'تمدید',
   'web.dashboard_kind_addon': 'افزودنی',
   'web.dashboard_methods': 'سهم روش‌های پرداخت',
-  'web.dashboard_methods_hint': 'پرداخت‌های تأییدشدهٔ سفارش در این دوره. شارژ کیف پول جداست.',
+  'web.dashboard_methods_hint': 'پرداخت سفارش بر اساس زمان تأیید در این دوره. شارژ کیف پول جداست.',
   'web.dashboard_methods_empty': 'در این دوره پرداخت تأییدشده‌ای نیست.',
   'web.dashboard_top_products': 'محصولات پرفروش',
   'web.dashboard_col_product': 'محصول',

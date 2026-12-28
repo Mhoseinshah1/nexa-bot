@@ -144,6 +144,7 @@ export interface CampaignCursor {
 
 export interface CampaignPage {
   readonly items: readonly CampaignRecord[];
+  readonly actionKinds: ReadonlyMap<string, readonly CampaignActionKind[]>;
   readonly nextCursor: CampaignCursor | null;
 }
 

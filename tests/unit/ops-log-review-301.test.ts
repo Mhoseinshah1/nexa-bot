@@ -68,6 +68,7 @@ describe('the nightly panels report names the top reseller’s sum with its unit
       time: none,
       other: none,
       previousGross: 0n,
+      previousHistoryUnverified: false,
       bestHour: null,
       newCustomers: 0,
       activeCustomers: 0,

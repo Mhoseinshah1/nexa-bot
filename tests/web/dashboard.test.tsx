@@ -365,6 +365,47 @@ describe('the owner dashboard', () => {
     expect(card(t('web.dashboard_failed_payments')).className).toMatch(/alert|warnish/);
   });
 
+  it('keeps the recorded amounts and all four KPI counts when migration makes growth unclear', async () => {
+    const issue = 'LEGACY_BASELINE_UNVERIFIED';
+    stubApi([
+      ...OWNER_ROUTES.filter((route) => route.url !== '/dashboard/summary'),
+      {
+        url: '/dashboard/summary',
+        body: dashboardSummaryResponseSchema.parse({
+          ...SUMMARY,
+          period: { ...SUMMARY.period, comparisonIssue: issue },
+          month: {
+            ...SUMMARY.month,
+            period: { ...SUMMARY.month.period, comparisonIssue: issue },
+            revenue: irt('865812500', '13300000'),
+          },
+          selected: {
+            ...SUMMARY.selected,
+            sales: { current: 20995, previous: 77 },
+            newCustomers: { current: 2334, previous: 12 },
+            renewals: { current: 5799, previous: 39 },
+            failedPayments: { current: 3877, previous: 12 },
+          },
+        }),
+      },
+    ]);
+    ownerPage();
+    await screen.findByText(t('web.dashboard_month_sales'));
+    for (const [label, value] of [
+      ['web.dashboard_month_sales', '865,812,500'],
+      ['web.dashboard_period_sales', '20,995'],
+      ['web.dashboard_new_customers', '2,334'],
+      ['web.dashboard_renewals', '5,799'],
+      ['web.dashboard_failed_payments', '3,877'],
+    ] as const) {
+      const area = card(t(label));
+      expect(area.textContent).toContain(value);
+      expect(area.textContent).toContain(t('web.report_comparison_legacy_history'));
+      expect(area.textContent).not.toContain('%');
+    }
+    expect(card(t('web.dashboard_today_sales')).textContent).toContain('+9.3%');
+  });
+
   it('asks for the period the operator picks, in the reports own ranges', async () => {
     const api = stubApi(OWNER_ROUTES);
     ownerPage();

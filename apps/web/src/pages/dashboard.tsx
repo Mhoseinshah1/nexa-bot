@@ -12,6 +12,7 @@ import {
   type MoneyComparison,
   type PaymentMethod,
   type ReportProductRanking,
+  type ReportComparisonIssue,
   type PermissionKey,
 } from '@nexa/contracts';
 import {
@@ -42,7 +43,7 @@ import {
 import { currencyLabel, formatMoney, formatNumber, formatTimestamp } from '../format';
 import { t, type WebKey } from '../i18n/web.fa';
 import { pollUnlessFinal } from '../polling';
-import { BUSINESS_REFRESH_MS, rangeIsComplete } from '../report-view';
+import { BUSINESS_REFRESH_MS, REPORT_COMPARISON_LABELS, rangeIsComplete } from '../report-view';
 import { setQueries, useLinkHandler, type Route } from '../router';
 import {
   BarChart,
@@ -503,8 +504,15 @@ function deltaIf(
   previous: bigint,
   sense: DeltaSense,
   caption?: string,
+  issue?: ReportComparisonIssue,
 ) {
   if (!compare) return {};
+  if (issue !== undefined) {
+    return {
+      delta: { text: t('web.report_comparison_unavailable'), direction: 'neutral' as const },
+      caption: t(REPORT_COMPARISON_LABELS[issue]),
+    };
+  }
   const delta = kpiDelta(current, previous, sense);
   return caption === undefined ? { delta } : { delta, caption };
 }
@@ -570,6 +578,7 @@ function BusinessKpis({
             BigInt(today.row.previous),
             'up-good',
             t('web.dashboard_vs_yesterday'),
+            data.today.period.comparisonIssue,
           )}
           meta={
             <>
@@ -597,6 +606,7 @@ function BusinessKpis({
             BigInt(month.row.previous),
             'up-good',
             t('web.dashboard_vs_last_month'),
+            data.month.period.comparisonIssue,
           )}
           meta={
             <>
@@ -632,6 +642,8 @@ function BusinessKpis({
               BigInt(s.newCustomers.current),
               BigInt(s.newCustomers.previous),
               'up-good',
+              undefined,
+              data.period.comparisonIssue,
             )}
             chart={
               <AreaSpark
@@ -651,6 +663,8 @@ function BusinessKpis({
               BigInt(s.renewals.current),
               BigInt(s.renewals.previous),
               'up-good',
+              undefined,
+              data.period.comparisonIssue,
             )}
             chart={
               <AreaSpark
@@ -667,7 +681,14 @@ function BusinessKpis({
             icon="alert"
             value={formatNumber(failed.current)}
             {...(failed.current > 0 ? { tone: 'alert' as const } : {})}
-            {...deltaIf(compare, BigInt(failed.current), BigInt(failed.previous), 'up-bad')}
+            {...deltaIf(
+              compare,
+              BigInt(failed.current),
+              BigInt(failed.previous),
+              'up-bad',
+              undefined,
+              data.period.comparisonIssue,
+            )}
           />
         </div>
       </div>
@@ -812,8 +833,15 @@ function PeriodSalesCard({ data, compare }: { data: DashboardSummaryResponse; co
       icon="orders"
       value={formatNumber(sales.current)}
       unit={t('web.dashboard_sales_unit')}
-      {...deltaIf(compare, BigInt(sales.current), BigInt(sales.previous), 'up-good')}
       caption={false}
+      {...deltaIf(
+        compare,
+        BigInt(sales.current),
+        BigInt(sales.previous),
+        'up-good',
+        undefined,
+        data.period.comparisonIssue,
+      )}
       meta={<Money value={{ amountMinor: revenue.current, currency: data.currency }} />}
       lines={<OtherCurrencies rows={data.selected.revenue} currency={data.currency} />}
     />
@@ -843,6 +871,8 @@ function ChartNothing({ hint }: { hint?: string }) {
 
 function RevenueChart({ data, compare }: { data: DashboardSummaryResponse; compare: boolean }) {
   const currency = data.currency;
+  const issue = data.period.comparisonIssue;
+  const showPrevious = compare && issue === undefined;
   const series = data.selected.revenueSeries;
   const title = t(REVENUE_TITLES[data.period.granularity]);
   const current = t('web.dashboard_this_period');
@@ -851,7 +881,7 @@ function RevenueChart({ data, compare }: { data: DashboardSummaryResponse; compa
   const box = useBoxWidth(760);
   const empty =
     nothingRecorded(series.current.map((b) => b.value)) &&
-    nothingRecorded(series.previous.map((b) => b.value));
+    (!showPrevious || nothingRecorded(series.previous.map((b) => b.value)));
   return (
     <ChartCard
       className="dash-revenue"
@@ -860,13 +890,14 @@ function RevenueChart({ data, compare }: { data: DashboardSummaryResponse; compa
         <>
           {t('web.dashboard_period_total')}{' '}
           <Money value={{ amountMinor: total.current, currency }} />
+          {compare && issue !== undefined && <> · {t(REPORT_COMPARISON_LABELS[issue])}</>}
         </>
       }
       legend={
         <Legend
           items={[
             { label: current, tone: 1 },
-            ...(compare ? [{ label: previous, dashed: true }] : []),
+            ...(showPrevious ? [{ label: previous, dashed: true }] : []),
           ]}
         />
       }
@@ -894,7 +925,7 @@ function RevenueChart({ data, compare }: { data: DashboardSummaryResponse; compa
                   currency,
                 ),
               },
-              ...(compare
+              ...(showPrevious
                 ? [
                     {
                       name: previous,

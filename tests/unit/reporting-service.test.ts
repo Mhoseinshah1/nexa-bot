@@ -99,6 +99,49 @@ describe('reporting service rules', () => {
     expect(at(0)).toEqual([]);
   });
 
+  it('reads identical dashboard sales and revenue windows once', async () => {
+    const windows: string[] = [];
+    const scanned: string[] = [];
+    const service = new ReportingService({
+      access: { authorize: async () => undefined } as never,
+      repository: {
+        comparisonHistoryIssues: async () => new Map(),
+        salesTotals: async (_scope: unknown, window: { from: Date; to: Date }) => {
+          windows.push(`${window.from.toISOString()}:${window.to.toISOString()}`);
+          return { sales: 0, renewals: 0, revenue: [] };
+        },
+        paymentFailures: async () => ({ failed: 0 }),
+        salesTrendByPurpose: async () => new Map(),
+        paymentGroups: async () => [],
+        confirmedOrderPayments: async () => [],
+        revenueCurrencies: async () => [],
+        newCustomers: async () => 0,
+        activeServices: async () => 0,
+        trend: async (_scope: unknown, metric: string, _currency: unknown, bounds: Date[]) => {
+          if (metric === 'REVENUE')
+            scanned.push(bounds.map((bound) => bound.toISOString()).join(','));
+          return new Map();
+        },
+      } as never,
+      periods: new IntlReportPeriodResolver(),
+      presentation: {
+        presentationFor: async () => ({ timezone: 'Asia/Tehran', calendar: 'jalali' }),
+      },
+      salesCurrency: { salesCurrency: async () => 'IRT' },
+      writer: {} as never,
+      profit: undefined as never,
+      customerPurchases: undefined as never,
+      expenses: undefined as never,
+      clock: { now: () => new Date('2026-09-25T07:00:00Z') },
+    });
+    const data = await service.dashboard(scope, actor, { range: 'THIS_MONTH' });
+    expect(data.selected.sales).toEqual(data.month.sales);
+    expect(windows).toHaveLength(4);
+    expect(new Set(windows).size).toBe(4);
+    expect(scanned).toHaveLength(3);
+    expect(new Set(scanned).size).toBe(3);
+  });
+
   it('cuts the previous trend like for like: no figure after its effective end, none read past it', async () => {
     // 10:30 in Tehran on 1405/07/03: TODAY is running, so yesterday is cut at 10:30 too.
     const now = new Date('2026-09-25T07:00:00Z');
@@ -106,6 +149,7 @@ describe('reporting service rules', () => {
     const service = new ReportingService({
       access: { authorize: async () => undefined } as unknown as ReportAccess,
       repository: {
+        comparisonHistoryIssues: async () => new Map(),
         trend: async (_s: unknown, _m: unknown, _c: unknown, bounds: readonly Date[]) => {
           asked.push([...bounds]);
           // One sale in every bucket the query was allowed to read.

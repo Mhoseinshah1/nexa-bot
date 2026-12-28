@@ -75,6 +75,7 @@ export interface NightlyReportData {
   readonly other: Tally;
   /** The same categories on the previous day, for the change. */
   readonly previousGross: bigint;
+  readonly previousHistoryUnverified: boolean;
   /** The Tehran hour of day (0-23) with the most sales, or null when nothing was sold. */
   readonly bestHour: number | null;
   readonly newCustomers: number;
@@ -287,10 +288,14 @@ export function nightlyReports(data: NightlyReportData, words: OpsLogWords): rea
     failedPayments: data.failedPayments,
     openTickets: data.openTickets,
   };
-  const change = formatPersianChange(gross, data.previousGross);
   // The report is of a COMPLETED day, posted the morning after; it is compared with the
   // day before IT, which is no longer "yesterday" to the reader.
-  if (change !== null) summary['salesChange'] = `(${change} نسبت به روز قبل)`;
+  if (data.previousHistoryUnverified) {
+    summary['salesChange'] = '(پوشش داده‌های روز قبل تأیید نشده است)';
+  } else {
+    const change = formatPersianChange(gross, data.previousGross);
+    if (change !== null) summary['salesChange'] = `(${change} نسبت به روز قبل)`;
+  }
   const hour = bestHourText(data.bestHour);
   if (hour !== null) summary['bestHour'] = hour;
   // L30: the automatic cleanup is never a message of its own, only this line — the expired

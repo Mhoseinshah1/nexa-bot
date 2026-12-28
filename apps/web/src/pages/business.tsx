@@ -17,6 +17,7 @@ import {
   type FinancialLines,
   type ReportExportKind,
   type ReportFinancialResponse,
+  type ReportPeriodResponse,
   type ReportProductRanking,
   type ReportRange,
   type ReportReferrerRanking,
@@ -49,6 +50,7 @@ import { pollUnlessFinal } from '../polling';
 import {
   BUSINESS_REFRESH_MS,
   REPORT_RANGE_LABELS,
+  REPORT_COMPARISON_LABELS,
   describeChange,
   formatBasisPoints,
   formatRate,
@@ -331,6 +333,7 @@ function PeriodNote({
     generatedAt: string;
     timezone: string;
     calendar: Calendar;
+    comparisonIssue?: ReportPeriodResponse['comparisonIssue'];
   };
 }) {
   const compare = useContext(Compare);
@@ -349,6 +352,9 @@ function PeriodNote({
       {t('web.report_updated_at')}{' '}
       <Quantity>{formatInstantIn(period.generatedAt, period.timezone, period.calendar)}</Quantity>
       {compare && period.lengthsDiffer && <> · {t('web.report_lengths_differ')}</>}
+      {compare && period.comparisonIssue !== undefined && (
+        <> · {t(REPORT_COMPARISON_LABELS[period.comparisonIssue])}</>
+      )}
     </p>
   );
 }
@@ -532,45 +538,48 @@ function SummaryCards({ selection }: { selection: ReportRangeSelection }) {
       <StateSwitch query={summary}>
         {data !== undefined && (
           <>
-            <div className="stat-grid report-kpis report-kpis-six">
-              <CountKpi
-                label={t('web.report_kpi_sales')}
-                hint={t('web.report_kpi_sales_hint')}
-                value={data.sales}
-              />
-              <MoneyKpi
-                label={t('web.report_kpi_revenue')}
-                hint={t('web.report_kpi_revenue_hint')}
-                value={data.revenue}
-              />
-              <CountKpi
-                label={t('web.report_kpi_successful_orders')}
-                hint={t('web.report_kpi_successful_orders_hint')}
-                value={data.successfulOrders}
-              />
-              <CountKpi label={t('web.report_kpi_new_users')} value={data.newUsers} />
-              <CountKpi
-                label={t('web.report_kpi_new_services')}
-                hint={t('web.report_kpi_new_services_hint')}
-                value={data.newServices}
-              />
-              <CountKpi label={t('web.report_kpi_renewals')} value={data.renewals} />
-              <MoneyKpi
-                label={t('web.report_kpi_topup')}
-                hint={t('web.report_kpi_topup_hint')}
-                value={data.walletTopup}
-                sub={
-                  <span className="faint small">
-                    {t('web.report_kpi_topup_count')} <Num value={data.walletTopupCount.current} />
-                  </span>
-                }
-              />
-              <Kpi
-                label={t('web.report_kpi_active_services')}
-                hint={t('web.report_kpi_now_hint')}
-                value={<Num value={data.activeServices} />}
-              />
-            </div>
+            <Compare.Provider value={compare && data.period.comparisonIssue === undefined}>
+              <div className="stat-grid report-kpis report-kpis-six">
+                <CountKpi
+                  label={t('web.report_kpi_sales')}
+                  hint={t('web.report_kpi_sales_hint')}
+                  value={data.sales}
+                />
+                <MoneyKpi
+                  label={t('web.report_kpi_revenue')}
+                  hint={t('web.report_kpi_revenue_hint')}
+                  value={data.revenue}
+                />
+                <CountKpi
+                  label={t('web.report_kpi_successful_orders')}
+                  hint={t('web.report_kpi_successful_orders_hint')}
+                  value={data.successfulOrders}
+                />
+                <CountKpi label={t('web.report_kpi_new_users')} value={data.newUsers} />
+                <CountKpi
+                  label={t('web.report_kpi_new_services')}
+                  hint={t('web.report_kpi_new_services_hint')}
+                  value={data.newServices}
+                />
+                <CountKpi label={t('web.report_kpi_renewals')} value={data.renewals} />
+                <MoneyKpi
+                  label={t('web.report_kpi_topup')}
+                  hint={t('web.report_kpi_topup_hint')}
+                  value={data.walletTopup}
+                  sub={
+                    <span className="faint small">
+                      {t('web.report_kpi_topup_count')}{' '}
+                      <Num value={data.walletTopupCount.current} />
+                    </span>
+                  }
+                />
+                <Kpi
+                  label={t('web.report_kpi_active_services')}
+                  hint={t('web.report_kpi_now_hint')}
+                  value={<Num value={data.activeServices} />}
+                />
+              </div>
+            </Compare.Provider>
             <div className="report-substats">
               <span className="faint small">
                 {t('web.report_kpi_new_buyers')} <Num value={data.newBuyers.current} />
@@ -605,6 +614,8 @@ function TrendCard({ selection }: { selection: ReportRangeSelection }) {
     rangeIsComplete(selection),
   );
   const data = trend.data;
+  const issue = data?.period.comparisonIssue;
+  const showPrevious = compare && issue === undefined;
   const currency: CurrencyCode | null = data?.currency ?? null;
   const format = (value: string): ReactNode =>
     currency === null ? (
@@ -614,16 +625,22 @@ function TrendCard({ selection }: { selection: ReportRangeSelection }) {
     );
   const empty =
     data !== undefined &&
-    [...data.current, ...data.previous].every((b) => b.value === null || b.value === '0');
+    [...data.current, ...(showPrevious ? data.previous : [])].every(
+      (b) => b.value === null || b.value === '0',
+    );
   return (
     <ChartCard
       title={t('web.report_trend_title')}
-      hint={compare ? t('web.report_trend_hint') : null}
+      hint={
+        compare
+          ? t(issue === undefined ? 'web.report_trend_hint' : REPORT_COMPARISON_LABELS[issue])
+          : null
+      }
       legend={
         <Legend
           items={[
             { label: t('web.report_period_current'), tone: 1 },
-            ...(compare
+            ...(showPrevious
               ? [{ label: t('web.report_period_previous'), tone: 1 as const, dashed: true }]
               : []),
           ]}
@@ -646,7 +663,7 @@ function TrendCard({ selection }: { selection: ReportRangeSelection }) {
           <>
             <TrendChart
               current={data.current}
-              previous={compare ? data.previous : []}
+              previous={showPrevious ? data.previous : []}
               format={format}
               axisFormat={(value) =>
                 compactAxis(
@@ -1208,6 +1225,7 @@ function ServicesReport({ selection }: { selection: ReportRangeSelection }) {
     rangeIsComplete(selection),
   );
   const data = services.data;
+  const showPrevious = compare && data?.period.comparisonIssue === undefined;
   return (
     <Card title={t('web.report_services_title')} hint={t('web.report_services_hint')}>
       <StateSwitch query={services}>
@@ -1232,7 +1250,9 @@ function ServicesReport({ selection }: { selection: ReportRangeSelection }) {
             </div>
             {/* The operations table below, as columns: orders per purpose, this period
                 beside the previous. Counts only — revenue stays per currency in the table. */}
-            {data.operations.some((r) => r.orders.current > 0 || r.orders.previous > 0) && (
+            {data.operations.some(
+              (r) => r.orders.current > 0 || (showPrevious && r.orders.previous > 0),
+            ) && (
               <BarChart
                 labels={data.operations.map((r) => t(PURPOSE_LABELS[r.purpose]))}
                 series={[
@@ -1241,7 +1261,7 @@ function ServicesReport({ selection }: { selection: ReportRangeSelection }) {
                     values: data.operations.map((r) => r.orders.current),
                     tone: 1,
                   },
-                  ...(compare
+                  ...(showPrevious
                     ? [
                         {
                           name: t('web.report_period_previous'),
@@ -1255,6 +1275,7 @@ function ServicesReport({ selection }: { selection: ReportRangeSelection }) {
                 height={180}
               />
             )}
+            <PeriodNote period={data.period} />
             <DataTable
               columns={[
                 {
@@ -1268,10 +1289,12 @@ function ServicesReport({ selection }: { selection: ReportRangeSelection }) {
                   render: (r) => (
                     <>
                       <Num value={r.orders.current} />{' '}
-                      <ChangeNote
-                        current={BigInt(r.orders.current)}
-                        previous={BigInt(r.orders.previous)}
-                      />
+                      {showPrevious && (
+                        <ChangeNote
+                          current={BigInt(r.orders.current)}
+                          previous={BigInt(r.orders.previous)}
+                        />
+                      )}
                     </>
                   ),
                   align: 'end',

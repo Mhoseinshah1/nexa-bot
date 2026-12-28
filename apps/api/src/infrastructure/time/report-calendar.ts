@@ -69,6 +69,7 @@ export interface ResolvedReportPeriod {
   readonly current: ReportPeriodSide;
   readonly previous: ReportPeriodSide;
   readonly lengthsDiffer: boolean;
+  readonly shorterBaseline: boolean;
   readonly now: Date;
 }
 
@@ -507,10 +508,39 @@ export function resolveReportPeriod(
   const t = now.getTime();
   const running = t >= start.getTime() && t < end.getTime();
   const effectiveEnd = running ? now : t < start.getTime() ? start : end;
-  const elapsed = effectiveEnd.getTime() - start.getTime();
-  const previousEffectiveEnd = running
-    ? new Date(Math.min(previousEnd.getTime(), previousStart.getTime() + elapsed))
-    : previousEnd;
+  let previousEffectiveEnd = previousEnd;
+  let shorterBaseline = false;
+  if (t <= start.getTime()) {
+    previousEffectiveEnd = previousStart;
+  } else if (running) {
+    // Match the ordinal civil day and wall clock, including through an offset change.
+    const wall = partsOf(now, calendar, presentation.timezone, true);
+    const day = daysBetween(spans.current.start, wall, calendar);
+    shorterBaseline =
+      day > previousDays ||
+      (day === previousDays &&
+        (wall.hour !== 0 ||
+          wall.minute !== 0 ||
+          wall.second !== 0 ||
+          now.getUTCMilliseconds() !== 0));
+    if (day < previousDays) {
+      const match = addDays(spans.previous.start, day, calendar);
+      const offsets = localInstants(wall, wall.hour, presentation, wall.minute);
+      const minute = t - wall.second * 1000 - now.getUTCMilliseconds();
+      const occurrence = offsets.findIndex((at) => at.getTime() === minute);
+      const candidates = localInstants(match, wall.hour, presentation, wall.minute);
+      const clock =
+        candidates[Math.max(0, occurrence)] ??
+        candidates[0] ??
+        localInstant(match, wall.hour, presentation, wall.minute);
+      previousEffectiveEnd = new Date(
+        Math.min(
+          previousEnd.getTime(),
+          clock.getTime() + wall.second * 1000 + now.getUTCMilliseconds(),
+        ),
+      );
+    }
+  }
 
   const side = (span: Span, s: Date, e: Date, cut: Date, days: number): ReportPeriodSide => ({
     start: s,
@@ -530,6 +560,7 @@ export function resolveReportPeriod(
     current: side(spans.current, start, end, effectiveEnd, localDays),
     previous: side(spans.previous, previousStart, previousEnd, previousEffectiveEnd, previousDays),
     lengthsDiffer: localDays !== previousDays,
+    shorterBaseline,
     now,
   };
 }
@@ -547,7 +578,7 @@ export class IntlTimePeriodResolver implements TimePeriodResolver {
     const now = this.clock.now();
     if (named === 'ALL_TIME') {
       return timePeriod(
-        new Date(Date.UTC(1, 0, 1)),
+        new Date('0001-01-01T00:00:00.000Z'),
         midnight(addDays(civilDateOf(now, options), 1, options.calendar), options),
       );
     }
