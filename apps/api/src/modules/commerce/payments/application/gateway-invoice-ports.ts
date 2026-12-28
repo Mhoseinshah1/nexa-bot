@@ -1345,6 +1345,13 @@ export interface GatewayInvoiceRepository {
     },
     tx: unknown,
   ): Promise<GatewayInvoiceRecord | null>;
+
+  /** An unfinished TonPays V2 invoice from a purchase or top-up in the specified bot. */
+  findOpenTonPaysCustomerInvoice(
+    scope: TenantContext,
+    input: { readonly customerId: string; readonly botInstanceId: string; readonly now: Date },
+    tx?: unknown,
+  ): Promise<PaymentId | null>;
 }
 
 /**

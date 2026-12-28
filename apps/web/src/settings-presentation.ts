@@ -151,6 +151,7 @@ export const SETTINGS_MANAGED_ELSEWHERE: readonly SettingKey[] = [
   RESELLER_BOT_GRACE_DAYS_SETTING_KEY,
   // R8-C3: the service screen's button layout, on the same page («چیدمان صفحهٔ سرویس»).
   'bot.service_card_layout',
+  'bot.payment_button_layout',
   // Owner spec §6: the inline buttons' styles, on the same page («دکمه‌های شیشه‌ای ربات»).
   'bot.inline_buttons',
   // Phase 2 Item 3: the inline buttons' optional premium icons, beside their styles.
@@ -976,6 +977,12 @@ export const SETTING_PRESENTATION: Readonly<Record<SettingKey, SettingPresentati
    * Owner spec §6: the inline buttons' styles. Edited on the «دکمه‌های ربات» page, never
    * here (`SETTINGS_MANAGED_ELSEWHERE`); the entry exists because this map is total.
    */
+  'bot.payment_button_layout': {
+    title: 'web.payment_layout_title',
+    description: 'web.payment_layout_hint',
+    group: 'support',
+    control: { kind: 'text' },
+  },
   'bot.service_card_layout': {
     title: 'web.scl_title',
     description: 'web.scl_hint',

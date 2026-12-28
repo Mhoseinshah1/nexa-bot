@@ -754,6 +754,50 @@ describe('TonPays V2 custom checkout in the bot', () => {
     expect((await moneyMoved()).payments).toEqual([{ state: 'CONFIRMED' }]);
   });
 
+  it('sends an independent open-invoice notice when a short-paid purchase blocks a new top-up', async () => {
+    const { paymentId } = await choose();
+    provider.status = 'need_action_less';
+    provider.paid = provider.final - 65_003;
+    provider.refundUrl = REFUND_URL;
+    await later();
+    const topup = await topupCallback();
+    await tapOn(updateSeq, topup);
+    const notice = telegram.sent.at(-1);
+    expect(notice?.['text']).toEqual(expect.stringContaining('شما یک فاکتور باز دارید'));
+    expect(notice?.['text']).toEqual(expect.stringContaining('65,003'));
+    expect(notice?.['text']).toEqual(expect.stringContaining(CARDS[0]));
+    expect(notice?.['text']).toEqual(expect.stringContaining('مهلت پرداخت'));
+    expect(notice?.['text']).toEqual(expect.stringContaining('کد پیگیری پرداخت'));
+    expect(notice?.['text']).not.toEqual(
+      expect.stringContaining('مبلغ واریزی شما کمتر از مبلغ فاکتور بود'),
+    );
+    expect(notice).toHaveProperty('sentMessageId');
+    expect(JSON.stringify(notice)).toContain(`gq:${paymentId}.withdraw`);
+    expect(JSON.stringify(notice)).not.toContain(REFUND_URL);
+    expect(await moneyMoved()).toEqual(UNPAID);
+    expect(provider.creates).toHaveLength(1);
+
+    // The worker updates this separate message with the new shortfall without a customer tap.
+    const noticeId = Number(notice?.['sentMessageId']);
+    provider.paid = provider.final - 31_001;
+    await later();
+    expect(lastOn(noticeId)).toContain('31,001');
+    expect(lastOn(noticeId)).toContain('31001');
+    expect(lastOn(noticeId)).not.toContain('65003');
+  });
+
+  it('lets an unpaid purchase past its deadline stop blocking a fresh top-up invoice', async () => {
+    const { paymentId } = await choose();
+    clock.shift((shifted += 120 * 60_000));
+    const topup = await topupCallback();
+    await tapOn(updateSeq, topup);
+    const issued = await rows<{ id: string; order_id: string | null }>(
+      sql`SELECT id, order_id FROM payments WHERE method = 'GATEWAY' AND id <> ${paymentId}`,
+    );
+    expect(issued).toEqual([{ id: expect.any(String), order_id: null }]);
+    expect(lastReply()).not.toContain('شما یک فاکتور باز دارید');
+  });
+
   it('asks for the V2 remainder after the original receipt and binds the next receipt to that ask', async () => {
     const { paymentId, message } = await choose();
     const sendPhoto = (id: string) => {

@@ -107,8 +107,9 @@ export interface WizardDirective {
    * `NEW`: this reply goes out as its OWN message and the wizard stays on the screen it
    * shows — a refusal the customer must be able to act on and come back from (the wallet is
    * short: they top up and pay from the same pre-invoice).
+   * `NEW_REGISTERED`: send separately and register the new message for later refreshes.
    */
-  readonly placement?: 'NEW';
+  readonly placement?: 'NEW' | 'NEW_REGISTERED';
   /**
    * This reply answers a TYPED message: edit the chat's latest wizard waiting at one of
    * `steps` (for `subjectId`, when named) rather than the tapped one — there is none.

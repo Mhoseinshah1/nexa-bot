@@ -909,6 +909,7 @@ import type {
   FxSource,
   InlineButtonIcons,
   InlineButtonStyles,
+  PaymentButtonLayouts,
   PaymentMethodAppearances,
   QrTemplate,
 } from '@nexa/contracts';
@@ -8180,6 +8181,9 @@ export function createContainer(
     {
       stylesFor: (scope) =>
         settingsResolver.valueOf<InlineButtonStyles>(scope, 'bot.inline_buttons'),
+      paymentLayoutFor: async (scope, botInstanceId) =>
+        (await settingsResolver.valueOf<PaymentButtonLayouts>(scope, 'bot.payment_button_layout'))
+          .bots[botInstanceId] ?? null,
       paymentMethodAppearancesFor: (scope) =>
         settingsResolver.valueOf<PaymentMethodAppearances>(scope, 'bot.payment_method_appearance'),
       // UX Batch 01, item 2: each category's own colour, the tenant's `bot.category_colors`.

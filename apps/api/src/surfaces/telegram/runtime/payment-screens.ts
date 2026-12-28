@@ -1123,6 +1123,54 @@ export function rialitRefusalScreen(
   };
 }
 
+export function openInvoiceNotice(
+  attempt: GatewayAttempt | GatewayAttemptView,
+  at: Date,
+  facts: GatewayCardFacts | null,
+): PendingReply {
+  const { payment, invoice } = attempt;
+  const screen = gatewayAttemptScreen(attempt, payment.orderId, at, facts);
+  const paying = screen.buttons.some((button) => button.inline === 'payment.copy_card');
+  const remaining = paying ? screen.values.amountRial : undefined;
+  const cardNumber = paying ? screen.values.cardNumber : undefined;
+  const cardName = paying ? screen.values.cardName : undefined;
+  const deadline = gatewaySettlementDeadline(payment);
+  const buttons = screen.buttons.filter(
+    (button) => button.inline !== 'payment.methods' && button.inline !== 'wallet.topup',
+  );
+  if (
+    !buttons.some(
+      (button) =>
+        button.inline === 'payment.gateway_check' || button.inline === 'payment.gateway_card_check',
+    )
+  ) {
+    buttons.unshift(cardCheck(payment.id));
+  }
+  return {
+    ...screen,
+    key: 'bot.payment.open_invoice_notice',
+    values: {
+      payable:
+        invoice.finalAmount === null
+          ? (payment.customerFee?.payable ?? payment.amount)
+          : cardTransferAmount(invoice),
+      reference: paymentTrackingCode(payment),
+      ...(typeof remaining === 'string' ? { remainingRial: remaining } : {}),
+      ...(typeof cardNumber === 'string' ? { cardNumber } : {}),
+      ...(typeof cardName === 'string' ? { cardName } : {}),
+      ...(deadline === null ? {} : { expiresAt: deadline }),
+    },
+    buttons,
+    wizard: {
+      kind: payment.orderId === null ? 'TOPUP' : 'ORDER',
+      step: 'INVOICE',
+      placement: 'NEW_REGISTERED',
+      subjectId: payment.orderId,
+      paymentId: payment.id,
+    },
+  };
+}
+
 export function gatewayAttemptScreen(
   attempt: GatewayAttempt | GatewayAttemptView,
   orderId: string | null,

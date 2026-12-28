@@ -618,6 +618,27 @@ export const WEB_FA_SERVICES = {
   'web.delivery_tutorial_stale':
     'آموزش این پنل در این فاصله تغییر کرده است. مقادیر تازه را بررسی و دوباره ذخیره کنید.',
   // Owner spec §6: «دکمه‌های شیشه‌ای ربات» — the inline button registry's section.
+  'web.payment_layout_title': 'چیدمان دکمه‌های پرداخت',
+  'web.payment_layout_hint':
+    'دکمه‌ها را بکشید و در ردیف دلخواه رها کنید. برای تنظیم عنوان، رنگ و ایموجی یک دکمه، آن را انتخاب کنید. چیدمان برای همهٔ روش‌های پرداخت این ربات اعمال می‌شود و هر وضعیت فقط دکمه‌های مجاز خود را نشان می‌دهد.',
+  'web.payment_layout_bot': 'ربات',
+  'web.payment_layout_preview': 'پیش‌نمایش پرداخت',
+  'web.payment_layout_preview_state': 'وضعیت نمونه',
+  'web.payment_layout_card': 'فاکتور کارت‌به‌کارت',
+  'web.payment_layout_shortfall': 'کسری تأییدشده',
+  'web.payment_layout_review': 'در حال بررسی',
+  'web.payment_layout_online': 'درگاه اینترنتی',
+  'web.payment_layout_look': 'ظاهر دکمه',
+  'web.payment_layout_title_override': 'عنوان دلخواه',
+  'web.payment_layout_emoji': 'ایموجی',
+  'web.payment_layout_inherit': 'تنظیم فعلی فروشگاه',
+  'web.payment_layout_invalid': 'عنوان را در یک خط و ایموجی را به‌صورت یک نویسهٔ تصویری وارد کنید.',
+  'web.payment_layout_stored_invalid':
+    'چیدمان ذخیره‌شده خوانده نشد و دکمه‌ها با تنظیمات پیش‌فرض نمایش داده می‌شوند.',
+  'web.payment_layout_no_bot': 'رباتی برای تنظیم چیدمان در دسترس نیست.',
+  'web.payment_layout_discard': 'کنار گذاشتن تغییرات',
+  'web.payment_layout_saved': 'چیدمان دکمه‌های پرداخت ذخیره شد.',
+  'web.payment_layout_failed': 'چیدمان دکمه‌های پرداخت ذخیره نشد.',
   'web.scl_title': 'چیدمان صفحهٔ سرویس',
   'web.scl_hint':
     'ترتیب، ردیف‌بندی (یک تا سه دکمه در هر ردیف) و نمایش دکمه‌های صفحهٔ سرویس مشتری را از اینجا تنظیم کنید. اینجا فقط چیدمان عوض می‌شود: هر دکمه همچنان فقط وقتی دیده می‌شود که سرویس و پنل اجازه‌اش را بدهند، و «بازگشت» همیشه آخرین دکمه است. متن هر دکمه با «ویرایش متن» همان‌جا که برای دکمه‌های شیشه‌ای هست عوض می‌شود.',

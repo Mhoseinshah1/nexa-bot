@@ -34,7 +34,8 @@ import {
 import { mainMenuButton } from './keyboards.js';
 import { refusal } from './refusals.js';
 import type { PendingReply } from './replies.js';
-import { gatewayAttemptReply } from './checkout-flow.js';
+import { previousInvoiceReply, requestedGatewayReply } from './checkout-flow.js';
+import { OpenTonPaysInvoice } from '../../../modules/commerce/payments/application/payment.service.js';
 import { paymentAmountRefusal, topupButton } from './payment-screens.js';
 import { transferInstruction } from './card-receipt-flow.js';
 import type { BotRuntime } from '../bot-runtime.js';
@@ -172,10 +173,13 @@ export async function topupRoute(
       return topupChooser(rt, scope, captureId, chosen.routes);
     }
     if (chosen.outcome === 'GATEWAY_REQUESTED') {
-      return await gatewayAttemptReply(rt, chosen.attempt, null, scope);
+      return await requestedGatewayReply(rt, chosen.attempt, null, scope);
     }
     return transferInstruction(rt, scope, chosen.instruction, null);
   } catch (error) {
+    if (error instanceof OpenTonPaysInvoice) {
+      return await previousInvoiceReply(rt, scope, customer.id, error);
+    }
     const limit = paymentAmountRefusal(error);
     if (limit !== null) {
       return {

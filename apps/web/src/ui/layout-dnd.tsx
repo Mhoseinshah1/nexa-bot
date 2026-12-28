@@ -44,6 +44,7 @@ export type DropTarget =
 export interface DndRules {
   /** Most items in one row (the service layout keeps 3). */
   readonly maxPerRow?: number;
+  readonly allowFree?: boolean;
   /** Ids that cannot be dragged and always stay last in the last row. */
   readonly fixed?: readonly string[];
 }
@@ -94,6 +95,7 @@ export function moveItem(
 
   switch (target.kind) {
     case 'free':
+      if (rules.allowFree === false) return null;
       free = [...free, id];
       break;
     case 'new-row': {
@@ -439,14 +441,18 @@ export function LayoutDnd({
       <div className={`dnd-new-row${overKey === 'new-row' ? ' over' : ''}`} data-dnd-new-row>
         {t('web.kit_dnd_new_row')}
       </div>
-      {freeTitle !== undefined && <h4 className="dnd-free-title">{freeTitle}</h4>}
-      <div
-        className={`dnd-free${overKey === 'free' ? ' over' : ''}`}
-        data-dnd-free
-        aria-label={t('web.kit_dnd_free')}
-      >
-        {layout.free.length === 0 ? t('web.kit_dnd_free') : layout.free.map(item)}
-      </div>
+      {rules.allowFree !== false && (
+        <>
+          {freeTitle !== undefined && <h4 className="dnd-free-title">{freeTitle}</h4>}
+          <div
+            className={`dnd-free${overKey === 'free' ? ' over' : ''}`}
+            data-dnd-free
+            aria-label={t('web.kit_dnd_free')}
+          >
+            {layout.free.length === 0 ? t('web.kit_dnd_free') : layout.free.map(item)}
+          </div>
+        </>
+      )}
     </div>
   );
 }

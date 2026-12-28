@@ -544,6 +544,7 @@ export const PLACEHOLDER_LABELS_FA: Readonly<Record<string, string>> = {
   telegramId: 'شناسهٔ عددی تلگرام',
   transferAmount: 'مبلغ دقیق واریز (فقط ارقام)',
   amountRial: 'مبلغ قابل واریز به ریال (ارقام فارسی)',
+  remainingRial: 'مبلغ باقی‌مانده به ریال',
   attemptsLeft: 'تعداد تلاش باقی‌مانده',
   amountToman: 'همان مبلغ به تومان (ارقام فارسی)',
   cardGrouped: 'شماره کارت مقصد، چهاررقم‌چهاررقم',
@@ -2738,6 +2739,10 @@ export const TEMPLATE_COPY_FA: Partial<Record<TemplateKey, TemplateCopyEntry>> =
   'bot.payment.tonpays_v2_refund_page_button': [
     'دکمهٔ پیگیری بازگشت وجه تون‌پیز',
     'صفحهٔ بازگشت وجه همان فاکتور را در تون‌پیز باز می‌کند.',
+  ],
+  'bot.payment.open_invoice_notice': [
+    'شما یک فاکتور باز دارید',
+    'هنگام درخواست خرید یا شارژ جدید، جزئیات فاکتور قبلی را نشان می‌دهد و مشتری را برای تکمیل یا درخواست بازگشت وجه راهنمایی می‌کند.',
   ],
   'bot.payment.tonpays_v2_waiting_for_evidence': [
     'انتظار تأیید پرداخت تون‌پیز نسخهٔ 2',

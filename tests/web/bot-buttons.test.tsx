@@ -8,6 +8,7 @@ import {
   templateViewSchema,
   type BotCommandSyncView,
   type MainMenuItemView,
+  type ResolvedSettingResponse,
   type TemplateKey,
 } from '@nexa/contracts';
 import { CATALOGUE_FA } from '@nexa/i18n';
@@ -100,6 +101,7 @@ function api(
     bots?: readonly BotCommandSyncView[];
     labels?: Record<string, string>;
     version?: number | null;
+    paymentSetting?: ResolvedSettingResponse;
   } = {},
 ) {
   const items =
@@ -173,7 +175,19 @@ function api(
     },
     { url: '/appearance', body: { slots: [], bots: [], operatorTelegramBound: false } },
     // Owner spec §6: the glass-button section reads the settings; a label save writes a template.
-    { url: '/settings', body: { settings: [] } },
+    {
+      url: '/settings',
+      body: { settings: options.paymentSetting === undefined ? [] : [options.paymentSetting] },
+    },
+    ...(options.paymentSetting === undefined
+      ? []
+      : [
+          {
+            url: '/settings/bot.payment_button_layout',
+            method: 'POST',
+            body: { setting: options.paymentSetting, changed: true },
+          },
+        ]),
     {
       url: '/templates/bot.menu.services',
       body: {
@@ -219,6 +233,103 @@ const chip = (id: string) => document.querySelector(`[data-chip="${id}"]`) as HT
 const page = () => <BotButtonsPage mayEdit denied={false} mayViewTemplates mayEditTemplates />;
 
 describe('«دکمه‌های ربات»', () => {
+  it('previews payment rows, saves changes for the selected bot and resets that bot alone', async () => {
+    const other = { rows: [['payment.gateway_check']], appearances: {} };
+    const calls = api({
+      bots: [syncView(), syncView({ botInstanceId: BOT_A2, username: 'dedicated_bot' })],
+      paymentSetting: {
+        key: 'bot.payment_button_layout',
+        value: {
+          bots: {
+            [BOT_A1]: {
+              rows: [['payment.copy_card'], ['payment.copy_transfer_amount']],
+              appearances: {},
+            },
+            [BOT_A2]: other,
+          },
+        },
+        version: 3,
+        source: 'TENANT',
+        description: '',
+        updatedAt: null,
+        updatedByAdminId: null,
+        zeroMeaning: 'LITERAL',
+        mutability: 'RUNTIME',
+        classification: 'PUBLIC',
+        configures: null,
+        consumer: 'ACTIVE',
+        storedValueInvalid: false,
+      },
+    });
+    renderPage(page());
+    openTab(t('web.payment_layout_title'));
+    const preview = await screen.findByTestId('payment-layout-preview');
+    const editor = within(preview.closest('section')!);
+    expect(preview.children[0]?.children[0]).toHaveAttribute('data-key', 'payment.copy_card');
+    expect(preview.children[1]?.children[0]).toHaveAttribute(
+      'data-key',
+      'payment.copy_transfer_amount',
+    );
+    const card = document.querySelector<HTMLElement>('[data-dnd-item="payment.copy_card"]')!;
+    fireEvent.focus(card);
+    fireEvent.keyDown(card, { key: 'Enter' });
+    fireEvent.keyDown(card, { key: 'ArrowDown' });
+    fireEvent.keyDown(document.querySelector('[data-dnd-item="payment.copy_card"]')!, {
+      key: 'Enter',
+    });
+    expect(preview.children[0]?.children[1]).toHaveAttribute(
+      'data-key',
+      'payment.copy_transfer_amount',
+    );
+    fireEvent.change(editor.getByLabelText(t('web.payment_layout_title_override')), {
+      target: { value: 'کارت مقصد' },
+    });
+    fireEvent.change(editor.getByLabelText(t('web.payment_layout_emoji')), {
+      target: { value: '📋' },
+    });
+    fireEvent.change(editor.getByLabelText(t('web.ib_style')), { target: { value: 'primary' } });
+    expect(within(preview).getByText('📋 کارت مقصد')).toHaveAttribute('data-look', 'primary');
+    const save = () => fireEvent.click(editor.getByRole('button', { name: t('web.scl_save') }));
+    const writes = () =>
+      calls.calls.filter(
+        (call) =>
+          call.method === 'POST' && call.url.endsWith('/settings/bot.payment_button_layout'),
+      );
+    save();
+    await waitFor(() =>
+      expect(writes()[0]?.body).toMatchObject({
+        expectedVersion: 3,
+        value: {
+          bots: {
+            [BOT_A1]: {
+              rows: expect.arrayContaining([['payment.copy_card', 'payment.copy_transfer_amount']]),
+              appearances: {
+                'payment.copy_card': { title: 'کارت مقصد', emoji: '📋', style: 'primary' },
+              },
+            },
+            [BOT_A2]: other,
+          },
+        },
+      }),
+    );
+    const bot = editor.getByLabelText(t('web.payment_layout_bot'));
+    await waitFor(() => expect(bot).toBeEnabled());
+    fireEvent.change(bot, { target: { value: BOT_A2 } });
+    await waitFor(() =>
+      expect(editor.getByLabelText(t('web.payment_layout_title_override'))).toHaveValue(''),
+    );
+    fireEvent.click(editor.getByRole('button', { name: t('web.scl_reset') }));
+    save();
+    await waitFor(() =>
+      expect(writes()[1]?.body).toMatchObject({
+        value: {
+          bots: { [BOT_A1]: { rows: [['payment.copy_card'], ['payment.copy_transfer_amount']] } },
+        },
+      }),
+    );
+    expect(writes()[1]?.body).not.toHaveProperty(`value.bots.${BOT_A2}`);
+  });
+
   it('demo parity: «دکمه‌های آزاد» is a heading over the free box, and the menu preview is drawn with its buttons', async () => {
     api();
     renderPage(page());
@@ -261,7 +372,7 @@ describe('«دکمه‌های ربات»', () => {
     await waitFor(() => expect(reads('/bot-menu/builder')).toBeGreaterThan(builderReads));
   });
 
-  it('splits the page into five tabs, the builder first, each section mounted once', async () => {
+  it('splits the page into six tabs, the builder first, each section mounted once', async () => {
     api();
     renderPage(page());
     await waitFor(() => expect(chip('wallet')).not.toBeNull());
@@ -270,6 +381,7 @@ describe('«دکمه‌های ربات»', () => {
       t('web.ib_title'),
       // R8-C3: the service screen's layout editor.
       t('web.scl_title'),
+      t('web.payment_layout_title'),
       t('web.bot_buttons_labels_title'),
       t('web.bot_buttons_commands_title'),
     ]);
@@ -388,7 +500,7 @@ describe('«دکمه‌های ربات»', () => {
       ],
     });
     renderPage(page());
-    await waitFor(() => expect(screen.getAllByRole('tab').length).toBe(5));
+    await waitFor(() => expect(screen.getAllByRole('tab').length).toBe(6));
     openTab(t('web.bot_buttons_commands_title'));
     const status = await screen.findByTestId('bot-menu-sync');
     expect(within(status).getByText('4')).toBeInTheDocument();

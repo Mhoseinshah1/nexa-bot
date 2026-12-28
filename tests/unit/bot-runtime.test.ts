@@ -1059,6 +1059,7 @@ describe('profile metadata, normalised before it is ever stored', () => {
       'bot.payment.nowpayments_in_review',
       'bot.payment.nowpayments_pay_button',
       'bot.payment.nowpayments_review_unresolved',
+      'bot.payment.open_invoice_notice',
       // R11 B7: a route for verified numbers only, refused with the verify button under it.
       'bot.payment.phone_required',
       'bot.payment.receipt_expired',

@@ -181,6 +181,8 @@ import {
   categoryIconsSchema,
   inlineButtonIconsSchema,
   inlineButtonStylesSchema,
+  PAYMENT_BUTTON_LAYOUT_SETTING,
+  paymentButtonLayoutsSchema,
 } from './inline-buttons.js';
 import { paymentMethodAppearancesSchema } from './payment-method-appearance.js';
 import { CUSTOM_EMOJI_LIBRARY_SETTING_KEY, customEmojiLibrarySchema } from './appearance.js';
@@ -2532,6 +2534,18 @@ export const SETTINGS = [
     defaultValue: { rows: [] },
     configures: null,
     // Empty is not "no buttons": the screen is then drawn in its default arrangement.
+    zeroMeaning: 'LITERAL',
+    mutability: 'RUNTIME',
+    classification: 'PUBLIC',
+    consumer: 'ACTIVE',
+  },
+  {
+    key: PAYMENT_BUTTON_LAYOUT_SETTING,
+    description:
+      'Optional rows and visual overrides for eligible payment buttons in each tenant bot.',
+    schema: paymentButtonLayoutsSchema,
+    defaultValue: { bots: {} },
+    configures: null,
     zeroMeaning: 'LITERAL',
     mutability: 'RUNTIME',
     classification: 'PUBLIC',

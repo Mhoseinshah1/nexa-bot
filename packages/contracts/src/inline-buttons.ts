@@ -1,5 +1,9 @@
 import { z } from 'zod';
-import { customEmojiIdSchema, directButtonIconSchema } from './appearance.js';
+import {
+  customEmojiIdSchema,
+  decorativeButtonEmojiSchema,
+  directButtonIconSchema,
+} from './appearance.js';
 import { MAIN_MENU_BUTTON_STYLES, type MainMenuButtonStyle } from './bot-menu-builder.js';
 import { PAYMENT_GATEWAY_PROVIDERS } from './payment-gateways.js';
 import type { TemplateKey } from './templates.js';
@@ -504,6 +508,88 @@ export function inlineButtonDefinition(key: InlineButtonKey): InlineButtonDefini
 
 export function isInlineButtonKey(value: string): value is InlineButtonKey {
   return INLINE_BUTTON_BY_KEY.has(value);
+}
+
+export const PAYMENT_BUTTON_LAYOUT_SETTING = 'bot.payment_button_layout';
+export const PAYMENT_BUTTON_ROW_MAX = 3;
+
+const PAYMENT_FLOW_BUTTONS: ReadonlySet<InlineButtonKey> = new Set([
+  'order.payment_status',
+  'order.reorder',
+  'wallet.topup',
+  'wallet.topup_amount',
+]);
+export const PAYMENT_LAYOUT_BUTTONS = INLINE_BUTTONS.filter(
+  (entry) => entry.group === 'PAYMENT' || PAYMENT_FLOW_BUTTONS.has(entry.key),
+);
+const paymentLayoutKeys: ReadonlySet<InlineButtonKey> = new Set(
+  PAYMENT_LAYOUT_BUTTONS.map((entry) => entry.key),
+);
+export function isPaymentLayoutButton(key: InlineButtonKey): boolean {
+  return paymentLayoutKeys.has(key);
+}
+
+const paymentLayoutButtonSchema = z.custom<InlineButtonKey>(
+  (value) => typeof value === 'string' && isInlineButtonKey(value) && isPaymentLayoutButton(value),
+);
+const paymentButtonLookSchema = z.strictObject({
+  title: z
+    .string()
+    .trim()
+    .min(1)
+    .max(64)
+    .regex(/^[^\p{Cc}\p{Zl}\p{Zp}]+$/u)
+    .optional(),
+  emoji: decorativeButtonEmojiSchema.optional(),
+  style: z.enum(INLINE_BUTTON_STYLES).optional(),
+});
+export const paymentButtonLayoutSchema = z.strictObject({
+  rows: z
+    .array(z.array(paymentLayoutButtonSchema).min(1).max(PAYMENT_BUTTON_ROW_MAX))
+    .max(PAYMENT_LAYOUT_BUTTONS.length)
+    .refine(
+      (rows) => new Set(rows.flat()).size === rows.flat().length,
+      'Duplicate payment button.',
+    ),
+  appearances: z
+    .partialRecord(storedInlineButtonKeySchema, paymentButtonLookSchema)
+    .refine(
+      (looks) =>
+        Object.keys(looks).every((key) => paymentLayoutButtonSchema.safeParse(key).success),
+      'Unknown payment button.',
+    ),
+});
+export const paymentButtonLayoutsSchema = z.strictObject({
+  bots: z.record(z.uuid(), paymentButtonLayoutSchema),
+});
+export type PaymentButtonLook = z.infer<typeof paymentButtonLookSchema>;
+export type PaymentButtonLayout = z.infer<typeof paymentButtonLayoutSchema>;
+export type PaymentButtonLayouts = z.infer<typeof paymentButtonLayoutsSchema>;
+
+/** Dynamic payment labels always keep the provider name, gift or exact amount. */
+export function paymentButtonText(
+  key: InlineButtonKey,
+  inherited: string,
+  look: PaymentButtonLook,
+): string {
+  const edge = inherited.match(/^([^\s]+)\s+/u)?.[0];
+  const clean =
+    edge !== undefined && decorativeButtonEmojiSchema.safeParse(edge.trim()).success
+      ? inherited.slice(edge.length)
+      : inherited;
+  const dynamic =
+    inlineButtonDefinition(key).label === null ||
+    key === 'payment.route' ||
+    key === 'payment.route_gift';
+  const text =
+    look.title === undefined
+      ? look.emoji === undefined
+        ? inherited
+        : clean
+      : dynamic
+        ? `${look.title} · ${clean}`
+        : look.title;
+  return look.emoji === undefined ? text : `${look.emoji} ${text}`;
 }
 
 /**
