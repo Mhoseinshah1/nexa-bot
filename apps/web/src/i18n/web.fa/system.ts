@@ -378,7 +378,6 @@ export const WEB_FA_SYSTEM = {
   'web.system_tab_audit': 'تاریخچهٔ تغییرات',
   'web.system_tab_monitor': 'پایش',
   'web.system_tab_admins': 'مدیران',
-  'web.system_status_hint': 'زنده‌بودن و آماده‌بودن دو چیز جدا هستند.',
   'web.build_time': 'زمان ساخت',
   'web.node_version': 'نسخهٔ Node',
   'web.last_login': 'آخرین ورود',

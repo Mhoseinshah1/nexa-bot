@@ -1,3 +1,4 @@
+import { useLoadedSearch } from '../ui/loaded-search';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { keepPageWhileTurning } from '../ui/paging';
@@ -398,6 +399,12 @@ export function PanelsPage({
   );
 
   const rows = panels.data?.panels ?? [];
+  const lookup = useLoadedSearch(
+    t('web.r3_panel_search'),
+    rows,
+    (row) => [row.name, hostOf(row.baseUrl), row.providerName].join(' '),
+    JSON.stringify([mode, cursor]),
+  );
   const nextCursor = panels.data?.nextCursor ?? null;
 
   const columns: readonly Column<PanelSummaryResponse>[] = [
@@ -519,23 +526,26 @@ export function PanelsPage({
         }
       />
 
-      <Card>
+      <Card className="r3-fleet">
         {/*
           The live/archived chips mint a new query key — a fresh request against
           a question the card below has just said cannot be answered. Same rule
           as the alerts toolbar, the refresh button and the pager.
         */}
         {mayRequest(panels, denied) && (
-          <QuickFilters
-            label={t('web.panels_filter')}
-            items={[
-              { key: 'live', label: t('web.panels_live') },
-              { key: 'archived', label: t('web.panels_archived') },
-              { key: 'deleted', label: t('web.panels_deleted') },
-            ]}
-            value={mode}
-            onChange={setMode}
-          />
+          <div className="r3-filters">
+            <QuickFilters
+              label={t('web.panels_filter')}
+              items={[
+                { key: 'live', label: t('web.panels_live') },
+                { key: 'archived', label: t('web.panels_archived') },
+                { key: 'deleted', label: t('web.panels_deleted') },
+              ]}
+              value={mode}
+              onChange={setMode}
+            />
+            {queryState(panels) === 'ready' && lookup.field}
+          </div>
         )}
 
         <StateSwitch
@@ -559,12 +569,15 @@ export function PanelsPage({
             )
           }
         >
-          <DataTable
-            caption={t('web.panels_title')}
-            columns={columns}
-            rows={rows}
-            rowKey={(row) => row.id}
-          />
+          {lookup.empty ?? (
+            <DataTable
+              stack="labelled"
+              caption={t('web.panels_title')}
+              columns={columns}
+              rows={lookup.matches}
+              rowKey={(row) => row.id}
+            />
+          )}
         </StateSwitch>
 
         {/*
@@ -578,7 +591,7 @@ export function PanelsPage({
         {!denied && queryState(panels) === 'ready' && (
           <CursorPager
             order="oldest-first"
-            shown={rows.length}
+            shown={lookup.matches.length}
             hasPrevious={cursors.length > 0}
             hasNext={nextCursor !== null}
             onPrevious={popCursor}
@@ -3265,72 +3278,89 @@ export function NewPanelPage({
 export function ProvidersPage() {
   const providers = useQuery({ queryKey: ['providers'], queryFn: fetchProviders });
   const rows = providers.data?.providers ?? [];
+  const lookup = useLoadedSearch(
+    t('web.r3_provider_search'),
+    rows,
+    (row) =>
+      [
+        providerDisplayName(row.key, row.canonicalName),
+        row.key,
+        t(CREDENTIAL_SHAPE_LABELS[row.credentialShape]),
+        ...row.capabilityRegistry
+          .filter((entry) => entry.supported)
+          .map((entry) => t(REGISTRY_ROW_LABELS[entry.row])),
+      ].join(' '),
+    null,
+  );
 
   return (
     <>
       <PageHead title={t('web.providers_title')} actions={<ListFreshness query={providers} />} />
 
-      <Card>
+      <Card className="r3-providers">
         <StateSwitch query={providers} isEmpty={rows.length === 0}>
-          <DataTable
-            dense
-            caption={t('web.providers_title')}
-            rows={rows}
-            rowKey={(row) => row.key}
-            /*
-             * WP-A8: every column in Persian. The raw provider key, the credential-shape
-             * enum and the capability identifiers were shown here verbatim; an operator
-             * reads what the adapter can DO, row by row, from the server's registry.
-             */
-            columns={[
-              {
-                key: 'name',
-                header: t('web.panel_provider'),
-                render: (row) => (
-                  // Demo parity: the provider's name as a code-style pill.
-                  <Badge tone="info" outline>
-                    <Ltr>{providerDisplayName(row.key, row.canonicalName)}</Ltr>
-                  </Badge>
-                ),
-              },
-              {
-                key: 'shape',
-                header: t('web.panel_credential_shape'),
-                render: (row) => t(CREDENTIAL_SHAPE_LABELS[row.credentialShape]),
-              },
-              {
-                key: 'caps',
-                header: t('web.providers_capabilities'),
-                wrap: true,
-                render: (row) => (
-                  <span className="providers-caps">
-                    {row.capabilityRegistry
-                      .filter((entry) => entry.supported)
-                      .map((entry) => (
-                        <Badge key={entry.row} tone="ok" dot>
-                          {t(REGISTRY_ROW_LABELS[entry.row])}
-                        </Badge>
-                      ))}
-                  </span>
-                ),
-              },
-              {
-                key: 'activation',
-                header: t('web.panel_activation_fields'),
-                render: (row) =>
-                  row.requiredActivationFields.length === 0 ? (
-                    <span className="faint">—</span>
-                  ) : (
-                    row.requiredActivationFields
-                      .map((field) => {
-                        const label = ACTIVATION_FIELD_LABELS[field];
-                        return label === undefined ? field : t(label);
-                      })
-                      .join(t('web.list_separator'))
+          <div className="r3-filters">{lookup.field}</div>
+          {lookup.empty ?? (
+            <DataTable
+              stack="labelled"
+              caption={t('web.providers_title')}
+              rows={lookup.matches}
+              rowKey={(row) => row.key}
+              /*
+               * WP-A8: every column in Persian. The raw provider key, the credential-shape
+               * enum and the capability identifiers were shown here verbatim; an operator
+               * reads what the adapter can DO, row by row, from the server's registry.
+               */
+              columns={[
+                {
+                  key: 'name',
+                  header: t('web.panel_provider'),
+                  render: (row) => (
+                    // Demo parity: the provider's name as a code-style pill.
+                    <Badge tone="info" outline>
+                      <Ltr>{providerDisplayName(row.key, row.canonicalName)}</Ltr>
+                    </Badge>
                   ),
-              },
-            ]}
-          />
+                },
+                {
+                  key: 'shape',
+                  header: t('web.panel_credential_shape'),
+                  render: (row) => t(CREDENTIAL_SHAPE_LABELS[row.credentialShape]),
+                },
+                {
+                  key: 'caps',
+                  header: t('web.providers_capabilities'),
+                  wrap: true,
+                  render: (row) => (
+                    <span className="providers-caps">
+                      {row.capabilityRegistry
+                        .filter((entry) => entry.supported)
+                        .map((entry) => (
+                          <Badge key={entry.row} tone="ok" dot>
+                            {t(REGISTRY_ROW_LABELS[entry.row])}
+                          </Badge>
+                        ))}
+                    </span>
+                  ),
+                },
+                {
+                  key: 'activation',
+                  header: t('web.panel_activation_fields'),
+                  render: (row) =>
+                    row.requiredActivationFields.length === 0 ? (
+                      <span className="faint">—</span>
+                    ) : (
+                      row.requiredActivationFields
+                        .map((field) => {
+                          const label = ACTIVATION_FIELD_LABELS[field];
+                          return label === undefined ? field : t(label);
+                        })
+                        .join(t('web.list_separator'))
+                    ),
+                },
+              ]}
+            />
+          )}
         </StateSwitch>
       </Card>
     </>

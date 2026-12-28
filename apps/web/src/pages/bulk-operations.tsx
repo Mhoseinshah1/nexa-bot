@@ -1,3 +1,4 @@
+import { Disclosure } from '../ui/kit';
 import type { ReactNode } from 'react';
 import { Modal } from '../ui/overlays';
 import { useEffect, useRef, useState } from 'react';
@@ -82,6 +83,14 @@ import { ErrorRef } from '../ui/technical-details';
  * exact count, total liability for money, a typed confirmation and a reason, then progress
  * and a per-item record. Charged by the server on `users.wallet.mass` / `services.mass.grant`.
  */
+
+const kindIcon = {
+  WALLET_CREDIT: 'wallet',
+  SERVICE_TRAFFIC: 'gift',
+  SERVICE_TIME: 'clock',
+  SERVICE_SUSPEND: 'pause',
+  SERVICE_RESUME: 'play',
+} as const;
 
 const KIND_LABELS: Readonly<Record<BulkOperationKind, WebKey>> = {
   WALLET_CREDIT: 'web.bulk_kind_wallet',
@@ -184,7 +193,8 @@ export function bulkMessage(error: unknown): string {
 function grantText(row: BulkOperationResponseItem) {
   if (isStatusKind(row.kind)) return t(KIND_LABELS[row.kind]);
   if (row.amount !== null) return <Money value={row.amount} />;
-  if (row.trafficBytes !== null) return formatTrafficGbText(BigInt(row.trafficBytes));
+  if (row.trafficBytes !== null)
+    return formatTrafficGbText(BigInt(row.trafficBytes)) + ' ' + t('web.unit_gib');
   return row.durationDays === null
     ? '—'
     : `${formatNumber(row.durationDays)} ${t('web.bulk_days')}`;
@@ -210,6 +220,9 @@ export function BulkOperationsPage({
       enabled: !denied,
     }),
   );
+  const [filter, setFilter] = useState<BulkOperationState | ''>('');
+  const rows = list.data?.operations ?? [];
+  const shown = rows.filter((row) => !filter || row.state === filter);
   const columns: readonly Column<BulkOperationResponseItem>[] = [
     {
       key: 'kind',
@@ -218,8 +231,11 @@ export function BulkOperationsPage({
         <a
           href={`/bulk-operations/${encodeURIComponent(row.id)}`}
           onClick={onLink}
-          className="strong"
+          className="ops-kind strong"
         >
+          <span className="ops-icon">
+            <Icon name={kindIcon[row.kind]} size={18} />
+          </span>
           {t(KIND_LABELS[row.kind])}
         </a>
       ),
@@ -260,7 +276,7 @@ export function BulkOperationsPage({
     },
   ];
   return (
-    <>
+    <div className="stack ops-bulk ops-bulk-list">
       <PageHead
         title={t('web.bulk_page_title')}
         actions={
@@ -275,7 +291,32 @@ export function BulkOperationsPage({
           </>
         }
       />
-      <Card>
+      <Card
+        title={t('web.bulk_activity_heading')}
+        actions={
+          !denied &&
+          rows.length > 0 && (
+            <div className="ops-chips" role="group" aria-label={t('web.bulk_filter_status')}>
+              <button type="button" aria-pressed={!filter} onClick={() => setFilter('')}>
+                {t('web.all')} <span>{formatNumber(rows.length)}</span>
+              </button>
+              {Array.from(new Set([...rows.map((r) => r.state), ...(filter ? [filter] : [])])).map(
+                (state) => (
+                  <button
+                    type="button"
+                    key={state}
+                    aria-pressed={filter === state}
+                    onClick={() => setFilter(state)}
+                  >
+                    {t(STATE_LABELS[state])}{' '}
+                    <span>{formatNumber(rows.filter((r) => r.state === state).length)}</span>
+                  </button>
+                ),
+              )}
+            </div>
+          )
+        }
+      >
         <StateSwitch query={list} denied={denied}>
           {list.data === undefined ? null : list.data.operations.length === 0 ? (
             <Empty title={t('web.bulk_empty')} icon="grid" />
@@ -285,22 +326,28 @@ export function BulkOperationsPage({
                 stack
                 caption={t('web.bulk_page_title')}
                 columns={columns}
-                rows={list.data.operations}
+                rows={shown}
                 rowKey={(row) => row.id}
               />
               <CursorPager
                 order="newest-first"
-                shown={list.data.operations.length}
+                shown={shown.length}
                 hasPrevious={cursor !== null}
                 hasNext={list.data.nextCursor !== null}
-                onPrevious={() => setQuery(route, 'cursor', null)}
-                onNext={() => setQuery(route, 'cursor', list.data?.nextCursor ?? null)}
+                onPrevious={() => {
+                  setFilter('');
+                  setQuery(route, 'cursor', null);
+                }}
+                onNext={() => {
+                  setFilter('');
+                  setQuery(route, 'cursor', list.data?.nextCursor ?? null);
+                }}
               />
             </>
           )}
         </StateSwitch>
       </Card>
-    </>
+    </div>
   );
 }
 
@@ -418,10 +465,38 @@ export function BulkOperationNewPage({
   }
 
   return (
-    <>
+    <div className="stack ops-bulk ops-bulk-new">
       <PageHead title={t('web.bulk_new')} />
-      <Card title={t('web.bulk_what')}>
-        <div className="form-grid">
+      <Card
+        title={
+          <>
+            <span className="ops-stage">{t('web.bulk_stage_one')}</span> {t('web.bulk_what')}
+          </>
+        }
+      >
+        <div className="ops-choices" role="group" aria-label={t('web.bulk_kind')}>
+          {(Object.keys(KIND_LABELS) as BulkOperationKind[])
+            .filter((k) =>
+              k === 'WALLET_CREDIT' ? mayWallet : isStatusKind(k) ? mayStatus : mayGrant,
+            )
+            .map((k) => (
+              <button
+                key={k}
+                type="button"
+                aria-pressed={k === kind}
+                onClick={() => {
+                  if (k !== kind) {
+                    setKind(k);
+                    reset();
+                  }
+                }}
+              >
+                <Icon name={kindIcon[k]} size={20} />
+                {t(KIND_LABELS[k])}
+              </button>
+            ))}
+        </div>
+        <div className="form-grid ops-grant">
           <Field label={t('web.bulk_kind')} htmlFor="bulk-kind">
             <select
               id="bulk-kind"
@@ -485,22 +560,28 @@ export function BulkOperationNewPage({
               />
             </Field>
           )}
+          {isStatusKind(kind) ? (
+            <p className="muted small">{t('web.bulk_status_hint')}</p>
+          ) : (
+            <CheckField
+              id="bulk-notify"
+              label={t('web.bulk_notify')}
+              checked={notify}
+              onChange={setNotify}
+            />
+          )}
         </div>
         {kind !== 'WALLET_CREDIT' && !isStatusKind(kind) && (
           <p className="muted small">{t('web.bulk_grant_hint')}</p>
         )}
-        {isStatusKind(kind) ? (
-          <p className="muted small">{t('web.bulk_status_hint')}</p>
-        ) : (
-          <CheckField
-            id="bulk-notify"
-            label={t('web.bulk_notify')}
-            checked={notify}
-            onChange={setNotify}
-          />
-        )}
       </Card>
-      <Card title={t('web.bulk_audience')}>
+      <Card
+        title={
+          <>
+            <span className="ops-stage">{t('web.bulk_stage_two')}</span> {t('web.bulk_audience')}
+          </>
+        }
+      >
         <AudienceBuilder
           value={audience}
           onChange={(next) => {
@@ -509,10 +590,19 @@ export function BulkOperationNewPage({
           }}
         />
       </Card>
-      <Card title={t('web.bulk_preview')} hint={t('web.bulk_preview_hint')}>
+      <Card
+        className="ops-bulk-preview"
+        title={
+          <>
+            <span className="ops-stage">{t('web.bulk_stage_three')}</span> {t('web.bulk_preview')}
+          </>
+        }
+        hint={t('web.bulk_preview_hint')}
+      >
         <div className="form-actions">
           <Button
             icon="users"
+            variant="primary"
             disabled={grant() === null || load.isPending}
             onClick={() => load.mutate()}
           >
@@ -647,7 +737,7 @@ export function BulkOperationNewPage({
           </Banner>
         )}
       </Card>
-    </>
+    </div>
   );
 }
 
@@ -712,7 +802,7 @@ export function BulkOperationDetailPage({
   return (
     <StateSwitch query={detail} denied={denied}>
       {op === undefined ? null : (
-        <>
+        <div className="stack ops-bulk ops-bulk-detail">
           {/*
             W3: steering and the retry are buttons in the page head — pause and resume act at
             once, cancel keeps its confirmation, the retry opens its dialog. The two notes
@@ -762,10 +852,12 @@ export function BulkOperationDetailPage({
               ) : undefined
             }
           />
-          <div className="muted small w-money-head-notes">
-            <p>{t('web.bulk_cancel_note')}</p>
-            <p>{t('web.bulk_pause_note')}</p>
-          </div>
+          {mayCancel && (op.state === 'RUNNING' || op.state === 'PAUSED') && (
+            <Disclosure className="muted small ops-bulk-help" summary={t('web.bulk_pause_cancel')}>
+              <p>{t('web.bulk_cancel_note')}</p>
+              <p>{t('web.bulk_pause_note')}</p>
+            </Disclosure>
+          )}
           {cancel.error !== null && (
             <Banner tone="danger">
               {bulkMessage(cancel.error)}
@@ -802,7 +894,7 @@ export function BulkOperationDetailPage({
           </div>
           <TwoColumn
             main={
-              <Card title={t('web.bulk_report')}>
+              <Card className="ops-bulk-report" title={t('web.bulk_report')}>
                 <div className="cb-progress-line">
                   <Progress
                     value={op.progressPercent}
@@ -814,10 +906,8 @@ export function BulkOperationDetailPage({
                   <span className="num">{`${formatNumber(op.progressPercent)}%`}</span>
                 </div>
                 <KV
+                  columns
                   items={[
-                    [t('web.bulk_state'), t(STATE_LABELS[op.state])],
-                    [t('web.bulk_grant'), grantText(op)],
-                    [t('web.bulk_items'), formatNumber(op.itemCount)],
                     ...(op.totalLiability === null
                       ? []
                       : ([
@@ -844,7 +934,6 @@ export function BulkOperationDetailPage({
                     [t('web.bulk_item_cancelled'), formatNumber(op.counts.cancelled)],
                     [t('web.bulk_notified'), formatNumber(op.counts.notified)],
                     [t('web.bulk_notice_queued'), formatNumber(op.counts.notificationQueued)],
-                    [t('web.bulk_progress'), `${formatNumber(op.progressPercent)}%`],
                   ]}
                 />
               </Card>
@@ -904,26 +993,31 @@ export function BulkOperationDetailPage({
               onCancel={() => setCancelAsked(false)}
             />
           )}
-          <Card title={t('web.bulk_items')}>
-            <div className="toolbar">
-              <Field label={t('web.bulk_state')} htmlFor="bulk-item-state" compact>
-                <select
-                  id="bulk-item-state"
-                  value={state}
-                  onChange={(event) => {
-                    setState(event.target.value as BulkItemState | '');
-                    setTrail([]);
-                  }}
-                >
-                  <option value="">{t('web.aud_any')}</option>
-                  {BULK_ITEM_STATES.map((option) => (
-                    <option key={option} value={option}>
-                      {t(ITEM_LABELS[option])}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-            </div>
+          <Card
+            className="ops-item-list"
+            title={t('web.bulk_run_details')}
+            actions={
+              <>
+                <Field label={t('web.bulk_state')} htmlFor="bulk-item-state" compact>
+                  <select
+                    id="bulk-item-state"
+                    value={state}
+                    onChange={(event) => {
+                      setState(event.target.value as BulkItemState | '');
+                      setTrail([]);
+                    }}
+                  >
+                    <option value="">{t('web.aud_any')}</option>
+                    {BULK_ITEM_STATES.map((option) => (
+                      <option key={option} value={option}>
+                        {t(ITEM_LABELS[option])}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+              </>
+            }
+          >
             <StateSwitch query={items}>
               {items.data === undefined ? null : (
                 <>
@@ -999,7 +1093,7 @@ export function BulkOperationDetailPage({
               )}
             </StateSwitch>
           </Card>
-        </>
+        </div>
       )}
     </StateSwitch>
   );

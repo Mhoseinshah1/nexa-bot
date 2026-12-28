@@ -403,7 +403,7 @@ function PackageSection({
   const prefix = traffic ? 'pkgt' : 'pkgd';
   return (
     <>
-      <div className="toolbar">
+      <div className="toolbar r3-package-tools">
         {!denied && <ListFreshness query={list} />}
         {mayEdit && (
           <Button
@@ -438,6 +438,7 @@ function PackageSection({
           }
         >
           <Card
+            className="r3-cat r3-packs"
             title={t(traffic ? 'web.extra_packages_list_traffic' : 'web.extra_packages_list_time')}
           >
             <DataTable

@@ -4,6 +4,15 @@
  * One slice of `WEB_FA`; `../web.fa.ts` merges every slice and is what pages import.
  */
 export const WEB_FA_MARKETING = {
+  'web.g3_broadcast_search': 'جست‌وجوی عنوان، نوع یا وضعیت در همین صفحه',
+  'web.g3_campaign_search': 'جست‌وجوی نام کمپین در همین صفحه',
+  'web.g3_gift_search': 'جست‌وجوی نام دسته در همین صفحه',
+  'web.g3_no_match': 'در این صفحه موردی پیدا نشد.',
+  'web.g3_usage': 'مصرف کدها',
+  'web.g3_promised': 'وعده',
+  'web.g3_reversed': 'برگشت',
+  'web.g3_payout': 'واریز و برگشت',
+  'web.g3_broadcasts': 'پیام‌های همگانی',
   'web.gift_unlock_on_first_paid_purchase': 'پس از نخستین خرید زیرمجموعه',
   'web.gift_unlock_on_attribution': 'بلافاصله پس از معرفی (مثل قبل)',
   'web.referral_abuse_guard_confirm_question': 'محافظ سوءاستفاده از معرفی روشن شود؟',
@@ -655,7 +664,7 @@ export const WEB_FA_MARKETING = {
   'web.bulk_progress': 'پیشرفت',
   'web.bulk_created': 'زمان ثبت',
   'web.bulk_days': 'روز',
-  'web.bulk_what': 'چه چیزی',
+  'web.bulk_what': 'نوع و مقدار عملیات',
   'web.bulk_amount': 'مبلغ برای هر کاربر',
   'web.bulk_amount_hint': 'به کوچک‌ترین واحد پول فروشگاه.',
   'web.bulk_traffic': 'حجم برای هر سرویس (گیگابایت)',

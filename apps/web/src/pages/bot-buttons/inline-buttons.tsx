@@ -721,13 +721,21 @@ export function InlineButtonsSection({
                     const template = templateOf(entry.label);
                     const name = t(INLINE_BUTTON_NAME[entry.key]);
                     return (
-                      <tr key={entry.key} data-inline-button={entry.key} data-style={style}>
+                      <tr
+                        key={entry.key}
+                        onClick={() => setOpen(entry.key)}
+                        data-inline-button={entry.key}
+                        data-style={style}
+                      >
                         <td>
                           <button
                             type="button"
                             className="bx-rowlink"
                             aria-haspopup="dialog"
-                            onClick={() => setOpen(entry.key)}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              setOpen(entry.key);
+                            }}
                           >
                             <span className="ib-name">{name}</span>
                           </button>{' '}

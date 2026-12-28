@@ -25,7 +25,6 @@ import {
   Badge,
   Banner,
   Card,
-  CellMain,
   DataTable,
   Drawer,
   Empty,
@@ -41,6 +40,9 @@ import {
   usePagedRows,
 } from '../ui/kit';
 import { Icon } from '../ui/icons';
+import { QuickFilters } from '../ui/redesign';
+import { matchesText } from '../ui/search-text';
+import { SupportExcerpt } from './support-excerpt';
 import { ErrorRef } from '../ui/technical-details';
 
 /**
@@ -127,7 +129,13 @@ export function SupportPage({ denied, mayEdit }: { denied: boolean; mayEdit: boo
     enabled: !denied,
   });
   const rows = faqs.data?.items ?? [];
-  const paging = usePagedRows(rows, '');
+  const [term, setTerm] = useState('');
+  const [scope, setScope] = useState<SupportFaqStatus | 'ALL'>('ALL');
+  const matches = rows.filter(
+    (row) =>
+      (scope === 'ALL' || row.status === scope) && matchesText(term, row.question, row.answer),
+  );
+  const paging = usePagedRows(matches, scope + '|' + term);
 
   const [editor, setEditor] = useState<Editor>({ kind: 'closed' });
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
@@ -278,12 +286,7 @@ export function SupportPage({ denied, mayEdit }: { denied: boolean; mayEdit: boo
       key: 'question',
       header: t('web.support_faq_question'),
       wrap: true,
-      render: (row) => (
-        <CellMain
-          primary={<span className="strong">{row.question}</span>}
-          secondary={<span className="support-answer">{row.answer}</span>}
-        />
-      ),
+      render: (row) => <SupportExcerpt title={row.question} body={row.answer} />,
     },
     {
       key: 'status',
@@ -375,14 +378,56 @@ export function SupportPage({ denied, mayEdit }: { denied: boolean; mayEdit: boo
           </>
         }
       >
-        <Card title={t('web.support_title')} hint={t('web.support_faq_hint')}>
-          <DataTable
-            columns={columns}
-            rows={paging.rows}
-            rowKey={(row) => row.id}
-            caption={t('web.support_title')}
-          />
-          {paging.pager}
+        <Card className="r3-faq" title={t('web.r3_faq_title')} hint={t('web.support_faq_hint')}>
+          <div className="r3-faq-filter">
+            <label className="r3-faq-find">
+              <Icon name="search" size={17} />
+              <input
+                type="search"
+                dir="rtl"
+                className="input"
+                placeholder={t('web.r3_faq_find')}
+                aria-label={t('web.r3_faq_find')}
+                value={term}
+                onChange={(event) => setTerm(event.target.value)}
+              />
+            </label>
+            <QuickFilters<SupportFaqStatus | 'ALL'>
+              label={t('web.support_faq_status')}
+              value={scope}
+              onChange={setScope}
+              items={[
+                { key: 'ALL', label: t('web.all') },
+                { key: 'ACTIVE', label: t('web.r3_faq_visible') },
+                { key: 'INACTIVE', label: t('web.r3_faq_hidden') },
+              ]}
+            />
+          </div>
+          {matches.length === 0 ? (
+            <div className="r3-faq-none" role="status">
+              {t('web.r3_faq_none')}
+              <button
+                className="btn sm"
+                type="button"
+                onClick={() => {
+                  setScope('ALL');
+                  setTerm('');
+                }}
+              >
+                {t('web.r3_faq_reset')}
+              </button>
+            </div>
+          ) : (
+            <>
+              <DataTable
+                columns={columns}
+                rows={paging.rows}
+                rowKey={(row) => row.id}
+                caption={t('web.support_title')}
+              />
+              {paging.pager}
+            </>
+          )}
           {destination}
         </Card>
       </StateSwitch>

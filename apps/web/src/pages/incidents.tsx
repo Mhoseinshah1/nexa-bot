@@ -1,3 +1,4 @@
+import { useLoadedSearch } from '../ui/loaded-search';
 import { useState, type MouseEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { keepPageWhileTurning } from '../ui/paging';
@@ -299,6 +300,18 @@ export function IncidentsPage({
    */
   const [openId, setOpenId] = useState<string | null>(null);
   const rows = list.data?.incidents ?? [];
+  const lookup = useLoadedSearch(
+    t('web.r3_inc_search'),
+    rows,
+    (row) =>
+      [
+        row.title,
+        t(INCIDENT_KIND_LABELS[row.kind]),
+        t(INCIDENT_SEVERITY_LABELS[row.severity]),
+        t(INCIDENT_STATUS_LABELS[row.status]),
+      ].join(' '),
+    cursor ?? null,
+  );
   const nextCursor = list.data?.nextCursor ?? null;
   // The drawer's head names the incident: the body's own read (one request, shared by key),
   // so a just-created incident not on this page is named too.
@@ -340,69 +353,75 @@ export function IncidentsPage({
         isEmpty={rows.length === 0 && cursors.length === 0}
         empty={<Empty title={t('web.inc_empty')} />}
       >
-        <Card>
-          <p className="muted small">{t('web.inc_list_hint')}</p>
-          <DataTable
-            caption={t('web.nav_incidents')}
-            rows={rows}
-            rowKey={(row) => row.id}
-            rowClassName={(row) => (row.id === openId ? 'selected' : undefined)}
-            columns={[
-              {
-                key: 'title',
-                header: t('web.inc_col_title'),
-                wrap: true,
-                render: (row) => (
-                  <a
-                    href={`/incidents/${encodeURIComponent(row.id)}`}
-                    onClick={(event) => openInDrawer(event, row.id)}
-                  >
-                    {row.title}
-                  </a>
-                ),
-              },
-              {
-                key: 'kind',
-                header: t('web.inc_col_kind'),
-                render: (row) => t(INCIDENT_KIND_LABELS[row.kind]),
-              },
-              {
-                key: 'severity',
-                header: t('web.inc_col_severity'),
-                render: (row) => (
-                  <Badge tone={SEVERITY_TONES[row.severity]}>
-                    {t(INCIDENT_SEVERITY_LABELS[row.severity])}
-                  </Badge>
-                ),
-              },
-              {
-                key: 'status',
-                header: t('web.inc_col_status'),
-                render: (row) => <StatusBadge status={row.status} />,
-              },
-              {
-                key: 'when',
-                header: t('web.inc_col_when'),
-                render: (row) => formatTimestamp(whenOf(row)),
-              },
-              {
-                key: 'scope',
-                header: t('web.inc_col_scope'),
-                align: 'end',
-                render: (row) => (
-                  <>
-                    <Num value={row.targets.length} />
-                    {row.stopSales && (
-                      <>
-                        {' '}
-                        <Badge tone="warn">{t('web.inc_stop_sales_short')}</Badge>
-                      </>
-                    )}
-                  </>
-                ),
-              },
-            ]}
-          />
+        <Card className="r3-incidents">
+          <div className="r3-filters">
+            {lookup.field}
+            <span className="muted small">{t('web.inc_list_hint')}</span>
+          </div>
+          {lookup.empty ?? (
+            <DataTable
+              stack="labelled"
+              caption={t('web.nav_incidents')}
+              rows={lookup.matches}
+              rowKey={(row) => row.id}
+              rowClassName={(row) => (row.id === openId ? 'selected' : undefined)}
+              columns={[
+                {
+                  key: 'title',
+                  header: t('web.inc_col_title'),
+                  wrap: true,
+                  render: (row) => (
+                    <a
+                      href={`/incidents/${encodeURIComponent(row.id)}`}
+                      onClick={(event) => openInDrawer(event, row.id)}
+                    >
+                      {row.title}
+                    </a>
+                  ),
+                },
+                {
+                  key: 'kind',
+                  header: t('web.inc_col_kind'),
+                  render: (row) => t(INCIDENT_KIND_LABELS[row.kind]),
+                },
+                {
+                  key: 'severity',
+                  header: t('web.inc_col_severity'),
+                  render: (row) => (
+                    <Badge tone={SEVERITY_TONES[row.severity]}>
+                      {t(INCIDENT_SEVERITY_LABELS[row.severity])}
+                    </Badge>
+                  ),
+                },
+                {
+                  key: 'status',
+                  header: t('web.inc_col_status'),
+                  render: (row) => <StatusBadge status={row.status} />,
+                },
+                {
+                  key: 'when',
+                  header: t('web.inc_col_when'),
+                  render: (row) => formatTimestamp(whenOf(row)),
+                },
+                {
+                  key: 'scope',
+                  header: t('web.inc_col_scope'),
+                  align: 'end',
+                  render: (row) => (
+                    <>
+                      <Num value={row.targets.length} />
+                      {row.stopSales && (
+                        <>
+                          {' '}
+                          <Badge tone="warn">{t('web.inc_stop_sales_short')}</Badge>
+                        </>
+                      )}
+                    </>
+                  ),
+                },
+              ]}
+            />
+          )}
           <CursorPager
             order="newest-first"
             hasPrevious={cursors.length > 0}

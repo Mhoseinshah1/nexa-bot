@@ -1,6 +1,7 @@
+import { DashboardRangeDialog } from './dashboard-range';
 import { DashRail } from '../workspace';
 import { DigitalSalesCard, useDigitalSalesMetrics } from './digital-sales-metrics';
-import { useLayoutEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { useLayoutEffect, useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   DASHBOARD_OPERATIONS_REFRESH_MS,
@@ -55,7 +56,6 @@ import {
   Donut,
   Empty,
   IconButton,
-  Input,
   KV,
   Legend,
   LineChart,
@@ -138,6 +138,7 @@ export function DashboardPage({
   const selection = dashboardSelection(route);
   const compare = compareFromRoute(route);
   const complete = rangeIsComplete(selection);
+  const [picking, setPicking] = useState(!complete);
   const digitalSales = useDigitalSalesMetrics(selection, superAdmin);
 
   const readiness = useQuery({
@@ -187,7 +188,7 @@ export function DashboardPage({
   const choosePreset = (preset: PeriodPreset) => {
     const range = DASHBOARD_PRESET_RANGES[preset];
     if (range === 'CUSTOM') {
-      setQueries(route, [['range', 'CUSTOM']]);
+      setPicking(true);
       return;
     }
     setQueries(route, [
@@ -235,12 +236,19 @@ export function DashboardPage({
                   compare={compare}
                   onCompareChange={(next) => setQueries(route, [['compare', next ? null : '0']])}
                   custom={
-                    <CustomRange
-                      key={`${selection.from ?? ''}|${selection.to ?? ''}`}
-                      route={route}
-                      from={selection.from ?? ''}
-                      to={selection.to ?? ''}
-                    />
+                    <button
+                      className="btn sm db-applied"
+                      type="button"
+                      onClick={() => setPicking(true)}
+                    >
+                      {complete ? (
+                        <bdi dir="ltr">
+                          {selection.from} – {selection.to}
+                        </bdi>
+                      ) : (
+                        t('web.db_choose')
+                      )}
+                    </button>
                   }
                   refresh={
                     /*
@@ -273,39 +281,44 @@ export function DashboardPage({
        * business. Drawn for whoever holds a permission one of its rows is counted under.
        */}
       <AttentionQueueCard permissions={permissions} />
-      {superAdmin && complete && !periodEmpty ? (
-        <DashRail digital={digitalSections} />
-      ) : (
-        digitalSections
+      {superAdmin && picking && (
+        <DashboardRangeDialog
+          route={route}
+          close={() => setPicking(false)}
+          summary={shownSummary}
+          from={selection.from ?? ''}
+          to={selection.to ?? ''}
+        />
       )}
+      {superAdmin ? <DashRail digital={digitalSections} /> : digitalSections}
 
       {periodEmpty ? (
-        /*
-         * The demo's empty dashboard: the server's own period figures are all zero, so the
-         * period's blocks — the KPI block, the second row, the charts and the period cards —
-         * give way to ONE card saying so. The queue above and the operational section below
-         * are not period data and stay.
-         */
         <EmptyPeriodCard />
       ) : (
+        superAdmin &&
+        (complete ? (
+          <BusinessKpis query={summary} data={shownSummary} compare={compare} />
+        ) : (
+          <Card title={t('web.dashboard_business')}>
+            <Empty title={t('web.dashboard_custom_needed')} icon="calendar" variant="compact" />
+          </Card>
+        ))
+      )}
+
+      {superAdmin && shownSummary && (
+        <div className="db-live">
+          <span /> {t('web.db_live')}
+        </div>
+      )}
+      <OperationsKpis
+        query={operations}
+        data={shownOperations}
+        asked={mayViewPanels || mayViewServices}
+        summary={superAdmin ? shownSummary : undefined}
+      />
+
+      {!periodEmpty && (
         <>
-          {superAdmin &&
-            (complete ? (
-              <BusinessKpis query={summary} data={shownSummary} compare={compare} />
-            ) : (
-              <Card title={t('web.dashboard_business')}>
-                <Empty title={t('web.dashboard_custom_needed')} icon="calendar" variant="compact" />
-              </Card>
-            ))}
-
-          <OperationsKpis
-            query={operations}
-            data={shownOperations}
-            asked={mayViewPanels || mayViewServices}
-            summary={superAdmin ? shownSummary : undefined}
-            compare={compare}
-          />
-
           {superAdmin && shownSummary !== undefined && (
             <div className="dash-charts">
               <RevenueChart data={shownSummary} compare={compare} />
@@ -323,7 +336,7 @@ export function DashboardPage({
             </div>
           )}
 
-          {superAdmin && complete && <OtherFigures selection={selection} />}
+          {superAdmin && complete && <OtherFigures selection={selection} compare={compare} />}
         </>
       )}
 
@@ -451,48 +464,6 @@ function LastUpdated({
   );
 }
 
-/**
- * A custom range: two dates in the TENANT's calendar (`1405-07-01`), which the
- * server converts — the browser never decides where a day begins. Keyed by the
- * applied dates, so a range that arrives by history starts a fresh draft.
- */
-function CustomRange({ route, from, to }: { route: Route; from: string; to: string }) {
-  const [draft, setDraft] = useState({ from, to });
-  const apply = (event: FormEvent) => {
-    event.preventDefault();
-    setQueries(route, [
-      ['range', 'CUSTOM'],
-      ['from', draft.from.trim()],
-      ['to', draft.to.trim()],
-    ]);
-  };
-  return (
-    <form className="dash-custom" onSubmit={apply}>
-      <Input
-        size="sm"
-        dir="ltr"
-        aria-label={t('web.report_range_from')}
-        title={t('web.report_range_date_hint')}
-        placeholder="1405-07-01"
-        value={draft.from}
-        onChange={(event) => setDraft({ ...draft, from: event.target.value })}
-      />
-      <Input
-        size="sm"
-        dir="ltr"
-        aria-label={t('web.report_range_to')}
-        title={t('web.report_range_date_hint')}
-        placeholder="1405-07-30"
-        value={draft.to}
-        onChange={(event) => setDraft({ ...draft, to: event.target.value })}
-      />
-      <button type="submit" className="btn sm">
-        {t('web.report_range_apply')}
-      </button>
-    </form>
-  );
-}
-
 // ---------------------------------------------------------------------------
 // Business KPIs (owner)
 // ---------------------------------------------------------------------------
@@ -555,82 +526,104 @@ function BusinessKpis({
     );
   }
   const currency = data.currency;
-  const today = moneyHeadline(data.today.revenue, currency);
-  const month = moneyHeadline(data.month.revenue, currency);
   const s = data.selected;
+  const amount = moneyHeadline(s.revenue, currency);
+  const title = t(
+    (
+      {
+        today: 'web.dashboard_today_sales',
+        yesterday: 'web.db_yesterday',
+        '7d': 'web.db_week',
+        '30d': 'web.db_30',
+        month: 'web.dashboard_month_sales',
+        custom: 'web.db_custom',
+      } as const
+    )[presetOf(data.period.range)],
+  );
   const failed = s.failedPayments;
+  const current = data.period.current;
+  const comparison =
+    data.period.range === 'TODAY'
+      ? t('web.dashboard_vs_yesterday')
+      : data.period.range === 'THIS_MONTH'
+        ? t('web.dashboard_vs_last_month')
+        : t('web.db_previous');
+  const kinds = s.salesByKind.map((x) => x.counts);
+  const salesTrend = kinds.map((c) => (c === null ? null : c.NEW + c.RENEWAL + c.ADDON));
+  const fresh = kinds.reduce((total, x) => total + (x?.NEW ?? 0), 0);
   return (
     <StateSwitch query={query}>
-      {/*
-       * The demo's KPI block: a 12-column grid two rows tall. Today's sales is the hero
-       * (5×2), this month 3×2, and the four period figures a 2×2 grid of tiles (4×2).
-       */}
-      <div className="dash-kgrid">
+      <div className="dash-kgrid" aria-live="polite">
         <KpiCard
           size="hero"
-          label={t('web.dashboard_today_sales')}
+          label={title}
           icon="zap"
-          value={today.amount}
-          unit={today.unit}
+          value={amount.amount}
+          unit={amount.unit}
           {...deltaIf(
             compare,
-            BigInt(today.row.current),
-            BigInt(today.row.previous),
+            BigInt(amount.row.current),
+            BigInt(amount.row.previous),
             'up-good',
-            t('web.dashboard_vs_yesterday'),
-            data.today.period.comparisonIssue,
+            comparison,
+            data.period.comparisonIssue,
           )}
           meta={
-            <>
-              <Num value={data.today.sales.current} /> {t('web.dashboard_sales_unit')}
-            </>
+            <span className="db-period">
+              <bdi dir="ltr">{current.startLocal}</bdi>
+              {current.startLocal !== current.endLocalInclusive && (
+                <>
+                  {' '}
+                  {t('web.report_range_to')} <bdi dir="ltr">{current.endLocalInclusive}</bdi>
+                </>
+              )}
+            </span>
           }
-          lines={<OtherCurrencies rows={data.today.revenue} currency={currency} />}
+          lines={<OtherCurrencies rows={s.revenue} currency={currency} />}
           chart={
             <AreaSpark
               size="hero"
-              values={data.today.series.map((b) => chartMoneyValue(b.value, currency))}
-              label={t('web.dashboard_today_sales')}
+              values={s.revenueSeries.current.map((b) => chartMoneyValue(b.value, currency))}
+              label={title}
             />
           }
         />
         <KpiCard
           size="card"
-          label={t('web.dashboard_month_sales')}
-          icon="wallet"
-          value={month.amount}
-          unit={month.unit}
+          label={t('web.dashboard_period_sales')}
+          icon="orders"
+          value={formatNumber(s.sales.current)}
           {...deltaIf(
             compare,
-            BigInt(month.row.current),
-            BigInt(month.row.previous),
+            BigInt(s.sales.current),
+            BigInt(s.sales.previous),
             'up-good',
-            t('web.dashboard_vs_last_month'),
-            data.month.period.comparisonIssue,
+            comparison,
+            data.period.comparisonIssue,
           )}
-          meta={
-            <>
-              <Num value={data.month.sales.current} /> {t('web.dashboard_sales_unit')}
-            </>
-          }
-          lines={<OtherCurrencies rows={data.month.revenue} currency={currency} />}
+          meta={compare ? undefined : t('web.db_selected')}
           chart={
             <AreaSpark
               size="card"
               tone={2}
-              values={data.month.series.map((b) => chartMoneyValue(b.value, currency))}
-              label={t('web.dashboard_month_sales')}
+              values={salesTrend}
+              label={t('web.dashboard_period_sales')}
             />
           }
         />
         <div className="dash-mini">
-          {/* A gauge: there is no stored history of a state, so no delta and no trend. */}
           <KpiCard
             size="tile"
-            label={t('web.dashboard_active_services')}
+            label={t('web.db_new_sub')}
             icon="services"
-            value={formatNumber(data.activeServices)}
-            meta={t('web.dashboard_now')}
+            value={formatNumber(fresh)}
+            chart={
+              <AreaSpark
+                values={kinds.map((c) => c?.NEW ?? null)}
+                tone={2}
+                label={t('web.db_new_sub')}
+              />
+            }
           />
           <KpiCard
             size="tile"
@@ -726,14 +719,12 @@ function OperationsKpis({
   data,
   asked,
   summary,
-  compare,
 }: {
   query: QueryView;
   data: DashboardOperationsResponse | undefined;
   /** Whether this viewer's operations were asked for at all. */
   asked: boolean;
   summary: DashboardSummaryResponse | undefined;
-  compare: boolean;
 }) {
   if (asked && data === undefined) {
     return (
@@ -816,35 +807,16 @@ function OperationsKpis({
           }
         />
       )}
-      {summary !== undefined && <PeriodSalesCard data={summary} compare={compare} />}
-    </div>
-  );
-}
-
-/** The selected period's sales and revenue: the figures the two charts break down. */
-function PeriodSalesCard({ data, compare }: { data: DashboardSummaryResponse; compare: boolean }) {
-  const sales = data.selected.sales;
-  const revenue = moneyRow(data.selected.revenue, data.currency);
-  return (
-    <KpiCard
-      size="tile"
-      className="ops"
-      label={t('web.dashboard_period_sales')}
-      icon="orders"
-      value={formatNumber(sales.current)}
-      unit={t('web.dashboard_sales_unit')}
-      caption={false}
-      {...deltaIf(
-        compare,
-        BigInt(sales.current),
-        BigInt(sales.previous),
-        'up-good',
-        undefined,
-        data.period.comparisonIssue,
+      {summary !== undefined && (
+        <KpiCard
+          size="card"
+          label={t('web.dashboard_active_services')}
+          icon="services"
+          value={formatNumber(summary.activeServices)}
+          meta={t('web.dashboard_now')}
+        />
       )}
-      meta={<Money value={{ amountMinor: revenue.current, currency: data.currency }} />}
-      lines={<OtherCurrencies rows={data.selected.revenue} currency={data.currency} />}
-    />
+    </div>
   );
 }
 
@@ -1202,7 +1174,13 @@ function FailureSummary({ selection }: { selection: ReportRangeSelection }) {
  * dashboard and stay reachable here. Movements are uncoloured — a report figure
  * has no business opinion.
  */
-function OtherFigures({ selection }: { selection: ReportRangeSelection }) {
+function OtherFigures({
+  selection,
+  compare,
+}: {
+  selection: ReportRangeSelection;
+  compare: boolean;
+}) {
   const report = useQuery({
     queryKey: ['reports', 'summary', selection],
     queryFn: () => fetchReportSummary(selection),
@@ -1213,9 +1191,11 @@ function OtherFigures({ selection }: { selection: ReportRangeSelection }) {
   const count = (value: { current: number; previous: number }): ReactNode => (
     <span className="dash-figure">
       <Num value={value.current} />
-      <span className="faint small num signed">
-        {kpiDelta(BigInt(value.current), BigInt(value.previous), 'neutral').text}
-      </span>
+      {compare && (
+        <span className="faint small num signed">
+          {kpiDelta(BigInt(value.current), BigInt(value.previous), 'neutral').text}
+        </span>
+      )}
     </span>
   );
   const money = (rows: MoneyComparison): ReactNode =>

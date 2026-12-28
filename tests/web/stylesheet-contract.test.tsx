@@ -118,6 +118,16 @@ describe('the split stylesheet', () => {
       './styles/pages/reports.css',
       './styles/pages/reseller-progress.css',
       './styles/glass-touch.css',
+      './styles/pages/bot-refresh.css',
+      './styles/pages/settings-refresh.css',
+      './styles/pages/ops-refresh.css',
+      './styles/pages/dash-refresh.css',
+      './styles/pages/r3-marketing.css',
+      './styles/pages/r3-bot.css',
+      './styles/pages/r3-support.css',
+      './styles/pages/r3-base.css',
+      './styles/pages/r3-products.css',
+      './styles/pages/r3-operations.css',
       './styles/print.css',
     ]);
     expect(CSS).not.toMatch(/@import/);

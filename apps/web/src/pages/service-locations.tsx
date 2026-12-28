@@ -1,3 +1,4 @@
+import { useLoadedSearch } from '../ui/loaded-search';
 import { useState } from 'react';
 import { providerDisplayName } from '../provider-labels';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -323,10 +324,16 @@ export function ServiceLocationsPage({
   };
 
   const [filter, setFilter] = useState<'all' | 'on' | 'off'>('all');
-  const shownRows = rows.filter(
+  const eligible = rows.filter(
     (row) => filter === 'all' || (filter === 'on' ? row.enabled : !row.enabled),
   );
 
+  const lookup = useLoadedSearch(
+    t('web.r3_loc_search'),
+    eligible,
+    (row) => [row.label, row.locationKey, panelName(row.panelId)].join(' '),
+    filter,
+  );
   const columns: readonly Column<ServiceLocationSummaryResponse>[] = [
     {
       key: 'label',
@@ -484,7 +491,11 @@ export function ServiceLocationsPage({
             </Card>
           }
         >
-          <Card title={t('web.service_locations_list')}>
+          <Card
+            className="r3-cat r3-locations"
+            title={t('web.service_locations_list')}
+            actions={lookup.field}
+          >
             {/* Demo parity: the target filter lives in the filters panel, not in an always-visible row. */}
             <ListFilterBar
               label={t('web.service_locations_filter_label')}
@@ -511,13 +522,15 @@ export function ServiceLocationsPage({
                 }),
               ]}
             />
-            <DataTable
-              stack="labelled"
-              columns={columns}
-              rows={shownRows}
-              rowKey={(row) => row.id}
-              caption={t('web.service_locations_list')}
-            />
+            {lookup.empty ?? (
+              <DataTable
+                stack="labelled"
+                columns={columns}
+                rows={lookup.matches}
+                rowKey={(row) => row.id}
+                caption={t('web.service_locations_list')}
+              />
+            )}
           </Card>
         </StateSwitch>
 

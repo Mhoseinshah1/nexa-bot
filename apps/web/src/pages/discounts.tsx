@@ -173,7 +173,7 @@ export function DiscountsPage({
 
 /** A rule's name, as text (the edit button of its row opens the form). */
 function RuleName({ label }: { label: string }) {
-  return <span className="strong">{label}</span>;
+  return <span className="strong g3-rule-name">{label}</span>;
 }
 
 // ---------------------------------------------------------------------------
@@ -693,50 +693,48 @@ function DiscountRules({
   return (
     <>
       <Card
+        className="g3 g3-rule"
         title={t('web.discounts_rules_title')}
-        {...(mayEdit
-          ? {
-              actions: (
-                <Button
-                  variant="primary"
-                  size="sm"
-                  icon="plus"
-                  onClick={() => {
-                    if (open && editing === null) return;
-                    discard.confirmDiscard(() => {
-                      setEditing(null);
-                      setOpen(true);
-                    });
-                  }}
-                >
-                  {t('web.cb_add')}
-                </Button>
-              ),
-            }
-          : {})}
+        actions={
+          <div className="g3-controls">
+            <div hidden={!mayRequest(discounts, denied)}>
+              <ListFilterBar
+                label={t('web.discounts_rules_title')}
+                filters={[
+                  chipFilter({
+                    key: 'kind',
+                    label: t('web.discount_kind'),
+                    value: kind === 'ALL' ? null : kind,
+                    allLabel: t('web.discount_kind_all'),
+                    onChange: (next) => setKind(next ?? 'ALL'),
+                    items: [
+                      { id: 'CODE', label: t('web.discount_kind_code') },
+                      { id: 'AUTOMATIC', label: t('web.discount_kind_automatic') },
+                    ],
+                  }),
+                  statusFilter(status, setStatus),
+                ]}
+              />
+            </div>
+            {mayEdit && (
+              <Button
+                variant="primary"
+                size="sm"
+                icon="plus"
+                onClick={() => {
+                  if (open && editing === null) return;
+                  discard.confirmDiscard(() => {
+                    setEditing(null);
+                    setOpen(true);
+                  });
+                }}
+              >
+                {t('web.cb_add')}
+              </Button>
+            )}
+          </div>
+        }
       >
-        {/* Hidden while the list cannot answer: a filter mints a request the server has
-            just refused. */}
-        <div hidden={!mayRequest(discounts, denied)}>
-          <ListFilterBar
-            label={t('web.discounts_rules_title')}
-            filters={[
-              chipFilter({
-                key: 'kind',
-                label: t('web.discount_kind'),
-                value: kind === 'ALL' ? null : kind,
-                allLabel: t('web.discount_kind_all'),
-                onChange: (next) => setKind(next ?? 'ALL'),
-                items: [
-                  { id: 'CODE', label: t('web.discount_kind_code') },
-                  { id: 'AUTOMATIC', label: t('web.discount_kind_automatic') },
-                ],
-              }),
-              statusFilter(status, setStatus),
-            ]}
-          />
-        </div>
-
         <StateSwitch
           query={discounts}
           denied={denied}
@@ -1788,35 +1786,35 @@ function CashbackRules({
   return (
     <>
       <Card
+        className="g3 g3-rule"
         title={t('web.cashback_rules_title')}
-        {...(mayEdit
-          ? {
-              actions: (
-                <Button
-                  variant="primary"
-                  size="sm"
-                  icon="plus"
-                  onClick={() => {
-                    if (open && editing === null) return;
-                    discard.confirmDiscard(() => {
-                      setEditing(null);
-                      setOpen(true);
-                    });
-                  }}
-                >
-                  {t('web.cb_add')}
-                </Button>
-              ),
-            }
-          : {})}
+        actions={
+          <div className="g3-controls">
+            <div hidden={!mayRequest(rules, denied)}>
+              <ListFilterBar
+                label={t('web.cashback_rules_title')}
+                filters={[statusFilter(status, setStatus)]}
+              />
+            </div>
+            {mayEdit && (
+              <Button
+                variant="primary"
+                size="sm"
+                icon="plus"
+                onClick={() => {
+                  if (open && editing === null) return;
+                  discard.confirmDiscard(() => {
+                    setEditing(null);
+                    setOpen(true);
+                  });
+                }}
+              >
+                {t('web.cb_add')}
+              </Button>
+            )}
+          </div>
+        }
       >
-        <div hidden={!mayRequest(rules, denied)}>
-          <ListFilterBar
-            label={t('web.cashback_rules_title')}
-            filters={[statusFilter(status, setStatus)]}
-          />
-        </div>
-
         <StateSwitch
           query={rules}
           denied={denied}
@@ -2188,7 +2186,7 @@ function PricePreview({
       id="price-preview"
       title={t('web.preview_title')}
       hint={t('web.preview_hint')}
-      className="discounts-preview gr-preview"
+      className="discounts-preview gr-preview g3-price"
       actions={
         <Button variant="ghost" size="sm" onClick={reset}>
           {t('web.preview_reset')}

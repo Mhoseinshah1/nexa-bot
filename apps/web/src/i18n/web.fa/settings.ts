@@ -4,6 +4,21 @@
  * One slice of `WEB_FA`; `../web.fa.ts` merges every slice and is what pages import.
  */
 export const WEB_FA_SETTINGS = {
+  'web.fee_rate': 'نرخ کارمزد (درصد)',
+  'web.fee_active': 'درگاه‌های فعال',
+  'web.fee_count': '{n} از {total} نرخ تعیین شده',
+  'web.fee_hint':
+    'برای هر درگاه درصد و مبنا را جداگانه وارد کنید. کادر خالی یعنی بدون برآورد و صفر یعنی بدون کارمزد.',
+  'web.fee_status_unavailable':
+    'وضعیت فعالیت درگاه‌ها در دسترس نیست. همهٔ روش‌ها نمایش داده می‌شوند.',
+  'web.fee_invalid': 'درصد باید بین 0 تا 100 و حداکثر با دو رقم اعشار باشد.',
+  'web.fee_none': 'درگاه فعالی وجود ندارد.',
+  'web.fee_more': 'سایر درگاه‌ها',
+  'web.feature_filter_category': 'دستهٔ قابلیت',
+  'web.feature_all_categories': 'همهٔ دسته‌ها',
+  'web.feature_info_settings': 'جزئیات و تنظیمات',
+  'web.feature_info': 'جزئیات',
+  'web.feature_reset_filters': 'پاک کردن فیلترها',
   // Settings
   'web.reminders_absolute_gb': 'آستانه‌های حجم باقی‌مانده (گیگابایت)',
   'web.reminders_absolute_gb_hint':
@@ -388,7 +403,6 @@ export const WEB_FA_SETTINGS = {
   'web.feature_where_web_admin': 'پنل مدیریت',
   'web.feature_where_background': 'پس‌زمینه',
   'web.feature_off_label': 'اگر خاموش شود',
-  'web.feature_open_settings': 'تنظیمات در',
   'web.feature_reseller_minimum_reminders_off':
     'نمایندگان پیش از پایان ماه یادآوری نمی‌گیرند که فروششان هنوز به حداقل ماهانه نرسیده است. چیز دیگری به این وابسته نیست.',
   'web.feature_reseller_minimum_achieved_notices_off':
@@ -781,11 +795,9 @@ export const WEB_FA_SETTINGS = {
   'web.setting_gateway_cost_rates_desc':
     'نرخ هر درگاه را برای تسویه‌های بعدی تعیین کنید. کارمزد واقعیِ ثبت‌شده جای این برآورد را می‌گیرد.',
   'web.setting_gateway_cost_provider': 'درگاه پرداخت',
-  'web.setting_gateway_cost_enabled': 'برآورد کارمزد این درگاه',
   'web.setting_gateway_cost_basis': 'مبنای محاسبه',
   'web.setting_gateway_cost_initial': 'مبلغ اولیه، قبل از کارمزد مشتری',
   'web.setting_gateway_cost_final': 'مبلغ نهایی قابل پرداخت',
-  'web.setting_gateway_cost_bps': 'نرخ بر حسب صدم درصد (100 برابر 1٪)',
   'web.setting_gateway_cost_summary': '{provider} {percent}٪',
   'web.setting_reseller_show_discount_breakdown': 'نمایش جزئیات تخفیف نمایندگان',
   'web.setting_reseller_show_discount_breakdown_desc':

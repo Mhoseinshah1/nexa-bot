@@ -4,6 +4,27 @@
  * One slice of `WEB_FA`; `../web.fa.ts` merges every slice and is what pages import.
  */
 export const WEB_FA_BOT_2 = {
+  'web.appearance_slot_disabled': 'ذخیره‌شده و خاموش',
+  'web.appearance_before': 'وضعیت فعلی',
+  'web.appearance_after': 'پس از اعمال تغییرات',
+  'web.appearance_bulk_selected': 'انتخاب‌شده',
+  'web.appearance_bulk_clear': 'لغو انتخاب‌ها',
+  'web.appearance_bulk_none': 'موردی با این فیلترها پیدا نشد.',
+  'web.appearance_download_title': 'دریافت نسخهٔ پشتیبان',
+  'web.appearance_download_scope':
+    'فایل JSON را برای بازیابی ظاهر ربات یا انتقال آن به ربات دیگر نگه دارید. اطلاعات مشتری‌ها، سفارش‌ها و تصویر پس‌زمینهٔ QR در این فایل ذخیره نمی‌شوند.',
+  'web.appearance_file_menu': 'چیدمان منوی اصلی و ظاهر دکمه‌های پرداخت',
+  'web.appearance_file_icons': 'آیکون‌ها، رنگ دسته‌ها و دکمه‌های شیشه‌ای',
+  'web.appearance_file_library': 'کتابخانهٔ ایموجی و جایگاه‌های ایموجی در پیام‌ها',
+  'web.appearance_restore_title': 'بازیابی انتخابی',
+  'web.appearance_restore_hint':
+    'فایل را انتخاب کنید یا متن JSON را بچسبانید. قبل از ذخیره، تغییرات را ببینید و موارد دلخواه را تأیید کنید.',
+  'web.terms_ratio': 'پذیرش نسخهٔ فعلی',
+  'web.client_apps_search': 'جست‌وجوی نام برنامه',
+  'web.client_apps_platform_all': 'همهٔ سیستم‌عامل‌ها',
+  'web.client_apps_none_found': 'برنامه‌ای پیدا نشد.',
+  'web.client_apps_matches': 'برنامه',
+
   'web.appearance_direct_button_icon': 'ایموجی اختصاصی دکمه',
   'web.appearance_mode_title': 'حالت نمایش ایموجی',
   'web.appearance_mode_hint':
@@ -64,7 +85,7 @@ export const WEB_FA_BOT_2 = {
   'web.appearance_workbench_unchanged': 'بدون تغییر',
   'web.appearance_workbench_loading': 'در حال خواندن تنظیمات ظاهر…',
   'web.appearance_workbench_backup_note':
-    'این فایل شامل چیدمان و تنظیمات ظاهری است. تغییرات ایموجی متن فقط روی نسخه‌ای با همان متن پایه قابل بازیابی است.',
+    'ایموجی پیام‌ها فقط وقتی بازیابی می‌شود که متن پایه یکسان باشد. تغییرات منوی اصلی به‌صورت پیش‌نویس ذخیره می‌شود.',
   'web.appearance_workbench_main_note':
     'تغییر منوی اصلی در پیش‌نویس ذخیره می‌شود. انتشار آن در ویرایشگر منو انجام می‌شود.',
   'web.payment_appearance_preset': 'رنگ‌بندی آبی و سبز روش‌های پرداخت',

@@ -36,7 +36,7 @@ import {
 import { formatDate, formatNumber, formatTimeOfDay, formatTimestamp } from '../format';
 import { t, type WebKey } from '../i18n/web.fa';
 import { pollUnlessFinal } from '../polling';
-import { useLinkHandler, type Route } from '../router';
+import { navigate, useLinkHandler, type Route } from '../router';
 import { ListFilterBar } from '../ui/filter-bar';
 import { queryChipFilter } from './money-filters';
 import { HandoffContextView } from './handoff-context';
@@ -485,26 +485,28 @@ export function BusinessChatsPage({
       wrap: true,
       render: (row) => (
         <span className="bchat-state-cell">
-          <StateBadge value={row.state} mode={aiMode} />
-          <HoldKindBadge conversation={row} />
+          <span className="bchat-markers">
+            <StateBadge value={row.state} mode={aiMode} />
+            <HoldKindBadge conversation={row} />
+            {row.connectionStatus !== 'ACTIVE' && <ConnectionBadge status={row.connectionStatus} />}
+            {row.ticketId !== null && (
+              <span className="bchat-state-sub">
+                <a
+                  className="badge info bchat-ticket"
+                  href={ticketPath(row.ticketId)}
+                  onClick={onLink}
+                >
+                  <Icon name="message" />
+                  {t('web.bchat_ticket_badge')}
+                </a>
+              </span>
+            )}
+          </span>
           {row.handoffReason !== null && (
-            <span className="small muted">
+            <span className="small muted bchat-reason">
               {t(
                 HANDOFF_LABELS[businessHandoffReasonOf(row.handoffReason, row.handoffReasonDetail)],
               )}
-            </span>
-          )}
-          {row.connectionStatus !== 'ACTIVE' && <ConnectionBadge status={row.connectionStatus} />}
-          {row.ticketId !== null && (
-            <span className="bchat-state-sub">
-              <a
-                className="badge info bchat-ticket"
-                href={ticketPath(row.ticketId)}
-                onClick={onLink}
-              >
-                <Icon name="message" />
-                {t('web.bchat_ticket_badge')}
-              </a>
             </span>
           )}
         </span>
@@ -524,7 +526,9 @@ export function BusinessChatsPage({
         row.preview === null ? (
           <span className="muted small">{t('web.bchat_text_gone')}</span>
         ) : (
-          <span className="bchat-preview">{row.preview}</span>
+          <a className="bchat-preview" dir="auto" href={detailPath(row.id)} onClick={onLink}>
+            {row.preview}
+          </a>
         ),
     },
     {
@@ -553,10 +557,9 @@ export function BusinessChatsPage({
       {aiMode === 'OFF' && <Banner tone="warn">{t('web.bchat_mode_off_note')}</Banner>}
       {aiMode === 'ASSIST_ONLY' && <Banner tone="info">{t('web.bchat_mode_assist_note')}</Banner>}
 
-      <Card>
+      <Card className="r3-chat">
         {requestable && (
-          /* Demo parity: the state filter lives in the filters panel, not a chip row above the
-             table. No counts: the inbox has no server total per state. */
+          /* The inbox has no server total per state. */
           <ListFilterBar
             label={t('web.bchats_title')}
             filters={[
@@ -593,6 +596,10 @@ export function BusinessChatsPage({
               caption={t('web.bchats_title')}
               columns={columns}
               rows={shownRows}
+              rowClassName={(row) =>
+                row.state === 'HANDOFF_REQUIRED' ? 'r3-needs-agent' : undefined
+              }
+              onRowActivate={(row) => navigate(detailPath(row.id))}
               rowKey={(row) => row.id}
             />
           </div>

@@ -171,6 +171,7 @@ describe('Mini App appearance', () => {
     });
     const api = stubApi(routes(withBanner));
     renderPage(<MiniAppAppearancePage denied={false} mayEdit />);
+    fireEvent.click(await screen.findByRole('button', { name: 'تصاویر' }));
     fireEvent.click(await screen.findByRole('button', { name: 'حذف تصویر' }));
     expect(await screen.findByText('این تصویر پس از ذخیره حذف می‌شود.')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'ذخیره' }));

@@ -1,3 +1,4 @@
+import { useLoadedSearch } from '../ui/loaded-search';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { keepPageWhileTurning } from '../ui/paging';
@@ -259,15 +260,24 @@ export function CampaignsPage({
     }),
   );
   const rows = list.data?.campaigns ?? [];
+  const search = useLoadedSearch(
+    t('web.g3_campaign_search'),
+    rows,
+    (row) => row.name,
+    filter + '-' + (cursor ?? ''),
+  );
 
   const columns: Column<CampaignSummary>[] = [
     {
       key: 'name',
       header: t('web.campaign_name'),
       render: (row) => (
-        <a href={`/campaigns/${row.id}`} onClick={onLink} className="strong">
-          {row.name}
-        </a>
+        <div className="g3-mark">
+          <Icon name="megaphone" size={18} />
+          <a href={`/campaigns/${row.id}`} onClick={onLink} className="strong">
+            {row.name}
+          </a>
+        </div>
       ),
     },
     // Demo parity: the kinds of action are the actions column again (they had been merged under the name).
@@ -281,8 +291,14 @@ export function CampaignsPage({
       key: 'window',
       header: t('web.campaign_window'),
       render: (row) => (
-        <span className="small muted nowrap">
-          <Moment value={row.startLocal} /> ← <Moment value={row.endLocal} />
+        <span className="g3-range small">
+          <span>
+            <span className="muted">{t('web.campaign_start')}</span>{' '}
+            <Moment value={row.startLocal} />
+          </span>
+          <span>
+            <span className="muted">{t('web.campaign_end')}</span> <Moment value={row.endLocal} />
+          </span>
         </span>
       ),
     },
@@ -354,37 +370,42 @@ export function CampaignsPage({
         <p className="muted small">{t('web.campaign_semantics_cancel')}</p>
         <p className="muted small">{t('web.campaign_semantics_results')}</p>
       </Disclosure>
-      <Card>
-        {/* Demo parity: the state filter lives in the filters panel, not in an always-visible row. */}
-        <ListFilterBar
-          label={t('web.status')}
-          filters={[
-            chipFilter<CampaignState>({
-              key: 'state',
-              label: t('web.status'),
-              value: filter === 'ALL' ? null : filter,
-              allLabel: t('web.campaign_filter_all'),
-              onChange: (next) => selectState(next ?? 'ALL'),
-              items: CAMPAIGN_STATES.map((state) => ({
-                id: state,
-                label: t(CAMPAIGN_STATE_LABELS[state]),
-              })),
-            }),
-          ]}
-        />
+      <Card className="g3 g3-campaigns">
+        <div className="g3-tools">
+          {search.field}
+          {/* Demo parity: the state filter lives in the filters panel, not in an always-visible row. */}
+          <ListFilterBar
+            label={t('web.status')}
+            filters={[
+              chipFilter<CampaignState>({
+                key: 'state',
+                label: t('web.status'),
+                value: filter === 'ALL' ? null : filter,
+                allLabel: t('web.campaign_filter_all'),
+                onChange: (next) => selectState(next ?? 'ALL'),
+                items: CAMPAIGN_STATES.map((state) => ({
+                  id: state,
+                  label: t(CAMPAIGN_STATE_LABELS[state]),
+                })),
+              }),
+            ]}
+          />
+        </div>
         <StateSwitch
           query={list}
           denied={denied}
           isEmpty={rows.length === 0}
           empty={<Empty title={t('web.campaign_empty')} hint={t('web.campaign_empty_hint')} />}
         >
-          <DataTable
-            stack
-            columns={columns}
-            rows={rows}
-            rowKey={(row) => row.id}
-            caption={t('web.campaigns_title')}
-          />
+          {search.empty ?? (
+            <DataTable
+              stack
+              columns={columns}
+              rows={search.matches}
+              rowKey={(row) => row.id}
+              caption={t('web.campaigns_title')}
+            />
+          )}
           <CursorPager
             order="newest-first"
             onPrevious={() => setCursors({ filter, trail: trail.slice(0, -1) })}
@@ -396,7 +417,7 @@ export function CampaignsPage({
             }}
             hasPrevious={trail.length > 0}
             hasNext={(list.data?.nextCursor ?? null) !== null}
-            shown={rows.length}
+            shown={search.matches.length}
           />
         </StateSwitch>
       </Card>

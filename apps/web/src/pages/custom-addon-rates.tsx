@@ -272,6 +272,7 @@ export function CustomAddonRates({
   return (
     <>
       <Card
+        className="r3-cat r3-rates"
         title={t('web.addon_rate_title')}
         actions={
           mayEdit && (

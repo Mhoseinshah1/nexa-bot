@@ -4,6 +4,18 @@
  * One slice of `WEB_FA`; `../web.fa.ts` merges every slice and is what pages import.
  */
 export const WEB_FA_BOT_1 = {
+  'web.bx_labels_find': 'جست‌وجوی متن دکمه، کلید یا دستور',
+  'web.bx_labels_custom_only': 'فقط سفارشی‌ها',
+  'web.bx_display_all': 'همه',
+  'web.bx_layout_service_guide':
+    'دکمه‌ها را جابه‌جا کنید یا برای پنهان کردن به بخش آزاد بکشید. هر ردیف تا 3 دکمه می‌پذیرد.',
+  'web.bx_preview_note': 'هر سرویس فقط دکمه‌های مجاز خود را نشان می‌دهد.',
+  'web.bx_layout_pay_guide':
+    'برای ویرایش، یک دکمه را انتخاب کنید. با کشیدن دکمه‌ها می‌توانید ترتیب را برای همهٔ روش‌های پرداخت تغییر دهید.',
+  'web.bx_layout_order': 'ترتیب دکمه‌ها',
+  'web.bx_button_count': 'دکمه',
+  'web.bx_row_count': 'ردیف',
+  'web.bx_layout_live': 'پیش‌نمایش زنده',
   // OPS-B redesign (round W): the settings-like pages' shared structure.
   'web.ob_unsaved_count': 'تغییر ذخیره‌نشده',
   'web.ob_unsaved_row': 'ذخیره‌نشده',

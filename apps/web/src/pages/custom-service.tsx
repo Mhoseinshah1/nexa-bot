@@ -1,3 +1,4 @@
+import { useLoadedSearch } from '../ui/loaded-search';
 import { Icon } from '../ui/icons';
 import { Sheet } from '../ui/sheet';
 import { useState } from 'react';
@@ -329,7 +330,11 @@ function OfferedBadge({ location }: { location: CustomServiceLocationSummaryResp
       : location.enabled
         ? ['ok', 'web.custom_service_location_offered']
         : ['warn', 'web.custom_service_location_disabled'];
-  return <Badge tone={tone}>{t(key)}</Badge>;
+  return (
+    <Badge dot tone={tone}>
+      {t(key)}
+    </Badge>
+  );
 }
 
 function Locations({
@@ -351,6 +356,12 @@ function Locations({
     enabled: !denied,
   });
   const rows = locationRows(options.panels, locations.data?.locations ?? []);
+  const lookup = useLoadedSearch(
+    t('web.r3_loc_search'),
+    rows,
+    (row) => [row.panelName, row.location?.label].join(' '),
+    null,
+  );
 
   /**
    * W3: the location form is a drawer — open on a row (`row`), on a blank form (`row: null`),
@@ -440,13 +451,17 @@ function Locations({
   return (
     <div className="stack cs-cards">
       <Card
+        className="r3-cat r3-custom"
         title={t('web.custom_service_locations_title')}
         actions={
-          mayEdit ? (
-            <Button size="sm" icon="plus" onClick={() => setEditing({ row: null })}>
-              {t('web.custom_service_location_form_title')}
-            </Button>
-          ) : undefined
+          <>
+            {!denied && locations.isSuccess && lookup.field}
+            {mayEdit ? (
+              <Button size="sm" icon="plus" onClick={() => setEditing({ row: null })}>
+                {t('web.custom_service_location_form_title')}
+              </Button>
+            ) : undefined}
+          </>
         }
       >
         <StateSwitch
@@ -461,13 +476,15 @@ function Locations({
             />
           }
         >
-          <DataTable
-            stack
-            caption={t('web.custom_service_locations_title')}
-            columns={columns}
-            rows={rows}
-            rowKey={(row) => row.panelId}
-          />
+          {lookup.empty ?? (
+            <DataTable
+              stack="labelled"
+              caption={t('web.custom_service_locations_title')}
+              columns={columns}
+              rows={lookup.matches}
+              rowKey={(row) => row.panelId}
+            />
+          )}
         </StateSwitch>
         {remove.error !== null && (
           <Banner tone="danger">
@@ -837,6 +854,7 @@ function Rules({
   return (
     <div className="stack cs-cards">
       <Card
+        className="r3-cat r3-rules"
         title={t('web.custom_service_rules_title')}
         actions={
           mayEdit ? (

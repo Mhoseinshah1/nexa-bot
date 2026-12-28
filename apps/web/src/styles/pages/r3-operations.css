@@ -1,0 +1,235 @@
+.r3-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px;
+  justify-content: space-between;
+  padding: 15px 18px;
+}
+.glass-ui main .r3-filters .filter-row {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.glass-ui
+  #main
+  :is(.r3-filters, .ph-card, .ops-group-work, .incident-detail, .incident-form)
+  :is(.chip, .btn:not(.icon)) {
+  border-radius: 11px;
+}
+.glass-ui main .r3-fleet .panels-capacity {
+  gap: 6px;
+}
+.glass-ui main .r3-fleet .progress {
+  height: 5px;
+}
+.glass-ui main .r3-incidents .tbl a {
+  font-weight: 650;
+  line-height: 1.75;
+  text-decoration-style: dotted;
+  text-underline-offset: 5px;
+}
+.r3-incidents .tbl td[data-field='scope'] .badge {
+  margin-inline-start: 7px;
+}
+.glass-ui main .r3-providers .providers-caps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.glass-ui main .r3-providers .providers-caps .badge {
+  background: var(--glass);
+  color: var(--fg-2);
+  border: 1px solid var(--line);
+  padding: 4px 8px;
+  line-height: 1.65;
+}
+.r3-providers .providers-caps .dot {
+  color: var(--ok);
+  background: currentColor;
+}
+.glass-ui main .r3-providers [data-field='name'] .badge {
+  padding: 7px 10px;
+  border-color: var(--line-2);
+  font-size: var(--fs-ui);
+}
+.glass-ui main .ph-card .card-head {
+  border-bottom: 1px solid var(--line);
+  padding-block: 14px;
+  background: var(--glass);
+}
+.glass-ui main .ph-card .titles .faint {
+  display: block;
+  direction: ltr;
+  text-align: right;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+  margin-top: 3px;
+}
+.ph-card > .card-body {
+  container: panel-stats / inline-size;
+}
+.glass-ui main .ph-card .kv {
+  padding-block-start: 12px;
+  gap: 6px;
+}
+.glass-ui main .ph-card .kv > div {
+  padding-block: 4px;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+.glass-ui main .ph-card .kv dt {
+  color: var(--fg-3);
+  font-size: var(--fs-sm);
+  flex-shrink: 0;
+}
+.glass-ui main .ph-card .kv dd {
+  text-align: end;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+}
+.glass-ui main .ph-card .kv dd .ph-services {
+  line-height: 1.85;
+}
+.glass-ui main .ph-card .ph-conditions {
+  margin-top: 11px;
+  border: 1px solid var(--line);
+  background: var(--glass);
+  border-radius: var(--radius-ctl);
+  padding: 12px 14px;
+}
+.ph-card .ph-conditions h3 {
+  margin-block: 0 6px;
+}
+.ph-card .ph-conditions > p:last-child {
+  margin-bottom: 0;
+}
+.ph-card .ph-actions-safe {
+  gap: 6px;
+}
+@container panel-stats (min-width:400px) {
+  .glass-ui main .ph-card .kv {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 18px;
+  }
+  .glass-ui main .ph-card .kv > div:nth-child(-n + 4) {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: flex-start;
+    gap: 5px;
+    line-height: 1.6;
+    border-bottom: 1px solid var(--line);
+    padding: 6px 0 10px;
+  }
+  .glass-ui main .ph-card .kv > div:nth-child(n + 5) {
+    grid-column: 1/-1;
+  }
+}
+@media (min-width: 821px) {
+  .glass-ui main :is(.r3-fleet, .r3-incidents) .tbl :is(th, td):not(:first-child) {
+    text-align: center;
+  }
+  .glass-ui main :is(.r3-fleet, .r3-incidents, .r3-providers) .tbl :is(th, td):first-child {
+    padding-inline-start: 20px;
+  }
+  .glass-ui main :is(.r3-incidents, .r3-providers) .tbl td {
+    padding-block: 17px;
+  }
+  .glass-ui main .r3-fleet .tbl td {
+    padding-block: 13px;
+  }
+  .glass-ui main .r3-providers [data-field='caps'] {
+    width: 45%;
+  }
+  .glass-ui main .r3-providers [data-field='activation'] {
+    white-space: normal;
+    line-height: 1.9;
+  }
+  .glass-ui main .r3-fleet .panels-capacity {
+    align-items: center;
+  }
+  .glass-ui main .panel-head-stats :is(.kpi-row, .stat-grid) {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (min-width: 1460px) {
+  .glass-ui main .panel-head-stats :is(.kpi-row, .stat-grid) {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+}
+.ops-group-work .ops-group-topics {
+  container: topics / inline-size;
+}
+.glass-ui main .ops-group-work .ops-group-topics li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  gap: 8px 12px;
+  align-items: center;
+  padding: 14px 0;
+}
+.glass-ui main .ops-group-work .ops-group-topics .ops-group-topic-acts {
+  margin: 0;
+  justify-content: flex-end;
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.glass-ui main .ops-group-work .ops-group-topic-acts .btn {
+  background: var(--glass);
+  border: 1px solid var(--line);
+}
+.glass-ui main .ops-group-work .ops-group-topics .ops-group-topic-when {
+  margin: 0;
+  flex-basis: auto;
+  white-space: normal;
+  font-size: var(--fs-xs);
+}
+.glass-ui main .ops-group-work .ops-group-topics li > .badge {
+  justify-self: end;
+}
+@container topics (max-width:430px) {
+  .glass-ui main .ops-group-work .ops-group-topics li > :nth-child(n + 3) {
+    grid-column: 1/-1;
+  }
+  .glass-ui main .ops-group-work .ops-group-topics .ops-group-topic-acts {
+    justify-content: flex-start;
+  }
+}
+@media (max-width: 820px) {
+  .r3-filters .g3-find {
+    width: 100%;
+  }
+  .r3-filters {
+    padding: 14px;
+    gap: 11px;
+  }
+  .ph-card .ph-actions-danger {
+    padding-inline-start: 0;
+    border: 0;
+  }
+  .glass-ui main .ph-card .kv dt {
+    max-width: 45%;
+    overflow-wrap: anywhere;
+  }
+}
+.glass-ui main .ph-card .card-head .titles {
+  flex: 1;
+}
+.glass-ui main .ops-group-work .nt-log .tbl [data-field='attempts'] {
+  font-variant-numeric: tabular-nums;
+}
+.glass-ui main .ops-group-work .nt-log .tbl a {
+  font-weight: 550;
+}
+@media (min-width: 821px) {
+  .glass-ui main .ops-group-work .nt-log .tbl :is(th, td):not(:nth-child(2)) {
+    text-align: center;
+  }
+}

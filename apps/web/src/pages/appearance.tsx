@@ -184,12 +184,22 @@ export function AppearancePage({
 
   const slots = view?.slots ?? [];
   const [slotQuery, filterSlots] = useState('');
-  const slotList = slots.filter((x) =>
-    foldText([t(SLOT_LABEL[x.slot]), x.slot, x.customEmojiId, x.fallback].join(' ')).includes(
-      foldText(slotQuery),
-    ),
+  const [slotFilter, setSlotFilter] = useState('all');
+  const slotList = slots
+    .filter((x) => {
+      if (slotFilter === 'disabled') return !x.enabled && x.customEmojiId !== null;
+      const active = x.enabled && x.customEmojiId !== null;
+      return slotFilter === 'all' || (slotFilter === 'custom' ? active : !active);
+    })
+    .filter((x) =>
+      foldText([t(SLOT_LABEL[x.slot]), x.slot, x.customEmojiId, x.fallback].join(' ')).includes(
+        foldText(slotQuery),
+      ),
+    );
+  const { rows: pageSlots, pager: slotPager } = usePagedRows(
+    slotList,
+    slotFilter + ':' + slotQuery,
   );
-  const { rows: pageSlots, pager: slotPager } = usePagedRows(slotList, slotQuery);
   const unsaved = slots.filter((slot) => draftState(slot, draftOf(slot, drafts)).dirty);
   // A slot edited and not saved: leaving the page asks first, whether its sheet is open or not.
   useUnsavedChanges(mayEdit && unsaved.length > 0);
@@ -304,6 +314,25 @@ export function AppearancePage({
                       value={slotQuery}
                       onChange={(e) => filterSlots(e.target.value)}
                     />
+                    <select
+                      className="input sm"
+                      value={slotFilter}
+                      aria-label={t('web.appearance_col_preview')}
+                      onChange={(event) => setSlotFilter(event.target.value)}
+                    >
+                      <option value="all">
+                        {t('web.bx_display_all')} ({slots.length})
+                      </option>
+                      <option value="custom">
+                        {t('web.appearance_preview_custom')} ({custom})
+                      </option>
+                      <option value="default">
+                        {t('web.appearance_preview_fallback')} ({slots.length - custom})
+                      </option>
+                      <option value="disabled">
+                        {t('web.appearance_slot_disabled')} ({stored - custom})
+                      </option>
+                    </select>
                   </div>
                   {!slotList.length && (
                     <p className="muted small">{t('web.appearance_slot_none')}</p>

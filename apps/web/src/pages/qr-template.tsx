@@ -1,3 +1,4 @@
+import { queryState, shownData } from '../view-state';
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -236,7 +237,8 @@ export function QrTemplateSection({ mayEdit }: { mayEdit: boolean }) {
     placeholderData: (previous, previousQuery) =>
       previousQuery?.queryKey[2] === (current?.version ?? 0) ? previous : undefined,
   });
-  const background = preview.data?.background ?? null;
+  const shownPreview = shownData(preview, queryState(preview), preview.data);
+  const background = shownPreview?.background ?? null;
 
   const placement =
     parsedDraft === null || background === null
@@ -375,6 +377,7 @@ export function QrTemplateSection({ mayEdit }: { mayEdit: boolean }) {
 
   return (
     <Card
+      className="r3-qr"
       title={t('web.qrt_title')}
       hint={t('web.qrt_hint')}
       actions={
@@ -383,34 +386,6 @@ export function QrTemplateSection({ mayEdit }: { mayEdit: boolean }) {
         </Badge>
       }
     >
-      <section aria-labelledby="qrt-stage-title" className="qrt-stage-section">
-        <h3 id="qrt-stage-title" className="card-subtitle">
-          {t('web.qrt_stage_title')}
-        </h3>
-        {background === null ? (
-          <p className="muted">{t('web.qrt_needs_background')}</p>
-        ) : (
-          <QrPlacementStage
-            bounds={background}
-            square={
-              parsedDraft === null
-                ? null
-                : { x: parsedDraft.x, y: parsedDraft.y, size: parsedDraft.size }
-            }
-            backdrop={
-              preview.data?.templated === true
-                ? `data:image/png;base64,${preview.data.pngBase64}`
-                : null
-            }
-            disabled={!mayEdit || busy}
-            invalid={fieldError !== undefined}
-            onChange={(next) =>
-              edit({ x: String(next.x), y: String(next.y), size: String(next.size) })
-            }
-          />
-        )}
-      </section>
-
       <div className="grid-2">
         <section aria-labelledby="qrt-bg-title">
           <h3 id="qrt-bg-title" className="card-subtitle">
@@ -554,7 +529,7 @@ export function QrTemplateSection({ mayEdit }: { mayEdit: boolean }) {
               )}
             </p>
           )}
-          {fieldError !== undefined && (
+          {fieldError !== undefined && (unsaved || current !== null || background !== null) && (
             <p className="danger small" role="alert" data-testid="qrt-field-error">
               {fieldError}
             </p>
@@ -608,39 +583,69 @@ export function QrTemplateSection({ mayEdit }: { mayEdit: boolean }) {
         </section>
       </div>
 
-      <section aria-labelledby="qrt-preview-title">
-        <h3 id="qrt-preview-title" className="card-subtitle">
-          {t('web.qrt_preview_title')}
-        </h3>
-        {preview.data !== undefined ? (
-          <figure className="qrt-preview" aria-busy={preview.isPlaceholderData}>
-            <img
-              data-testid="qrt-preview"
-              src={`data:image/png;base64,${preview.data.pngBase64}`}
-              alt={t('web.qrt_preview_alt')}
+      <div className="r3-qr-proof">
+        <section aria-labelledby="qrt-stage-title" className="qrt-stage-section">
+          <h3 id="qrt-stage-title" className="card-subtitle">
+            {t('web.qrt_stage_title')}
+          </h3>
+          {background === null ? (
+            <p className="muted">{t('web.qrt_needs_background')}</p>
+          ) : (
+            <QrPlacementStage
+              bounds={background}
+              square={
+                parsedDraft === null
+                  ? null
+                  : { x: parsedDraft.x, y: parsedDraft.y, size: parsedDraft.size }
+              }
+              backdrop={
+                shownPreview?.templated === true
+                  ? `data:image/png;base64,${shownPreview.pngBase64}`
+                  : null
+              }
+              disabled={!mayEdit || busy}
+              invalid={fieldError !== undefined}
+              onChange={(next) =>
+                edit({ x: String(next.x), y: String(next.y), size: String(next.size) })
+              }
             />
-            <figcaption className="muted small">
-              {preview.data.templated
-                ? t('web.qrt_preview_templated').replace(
-                    '{scale}',
-                    String(preview.data.moduleScale),
-                  )
-                : t(FALLBACK_LABEL[preview.data.fallback ?? 'NO_TEMPLATE'])}
-              {preview.data.templated &&
-                preview.data.moduleScale < QR_TEMPLATE_MODULE_MIN_PX + 2 && (
-                  <> {t('web.qrt_preview_tight')}</>
-                )}
-            </figcaption>
-          </figure>
-        ) : preview.isError ? (
-          <Banner tone="danger">
-            {messageFor(preview.error)}
-            <ErrorRef error={preview.error} />
-          </Banner>
-        ) : (
-          <p className="muted">{t('web.qrt_preview_loading')}</p>
-        )}
-      </section>
+          )}
+        </section>
+
+        <section aria-labelledby="qrt-preview-title">
+          <h3 id="qrt-preview-title" className="card-subtitle">
+            {t('web.qrt_preview_title')}
+          </h3>
+          {shownPreview !== undefined ? (
+            <figure className="qrt-preview" aria-busy={preview.isPlaceholderData}>
+              <img
+                data-testid="qrt-preview"
+                src={`data:image/png;base64,${shownPreview.pngBase64}`}
+                alt={t('web.qrt_preview_alt')}
+              />
+              <figcaption className="muted small">
+                {shownPreview.templated
+                  ? t('web.qrt_preview_templated').replace(
+                      '{scale}',
+                      String(shownPreview.moduleScale),
+                    )
+                  : t(FALLBACK_LABEL[shownPreview.fallback ?? 'NO_TEMPLATE'])}
+                {shownPreview.templated &&
+                  shownPreview.moduleScale < QR_TEMPLATE_MODULE_MIN_PX + 2 && (
+                    <> {t('web.qrt_preview_tight')}</>
+                  )}
+              </figcaption>
+            </figure>
+          ) : queryState(preview) === 'error' ? (
+            <Banner tone="danger">
+              {messageFor(preview.error)}
+              <ErrorRef error={preview.error} />
+            </Banner>
+          ) : (
+            <p className="muted">{t('web.qrt_preview_loading')}</p>
+          )}
+        </section>
+      </div>
     </Card>
   );
 }

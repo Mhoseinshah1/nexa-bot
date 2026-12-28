@@ -49,7 +49,7 @@ import {
 import { formatTimestamp, splitBytes } from '../format';
 import { t, type WebKey } from '../i18n/web.fa';
 import { CodeText, CopyCodeButton, CopyIdButton, RecordLink, TechnicalIds } from '../ui/record-ref';
-import { setQueries, setQuery, useLinkHandler, type Route } from '../router';
+import { navigate, setQueries, setQuery, useLinkHandler, type Route } from '../router';
 import { HandoffContextView } from './handoff-context';
 import { SupportHandoffQuality } from './support-handoff-quality';
 import { OpsActionDrawer } from './ops-drawer';
@@ -460,9 +460,11 @@ export function TicketsPage({
                 <Ltr>#{row.number}</Ltr>
               </a>{' '}
               {/* PR-C: the ticket's short public code beside its number. */}
-              <span className="muted small">
-                <CodeText code={row.code} />
-              </span>
+              {row.code !== null && (
+                <span className="muted small">
+                  <CodeText code={row.code} />
+                </span>
+              )}
               <SourceBadge source={row.source} />
               {row.resolutionSignal === 'POSITIVE_FEEDBACK' && (
                 <Badge tone="info">{t('web.ticket_feedback')}</Badge>
@@ -472,7 +474,7 @@ export function TicketsPage({
               )}
             </>
           }
-          secondary={row.subject ?? <Dash />}
+          secondary={row.subject ?? undefined}
         />
       ),
     },
@@ -565,7 +567,7 @@ export function TicketsPage({
         actions={<ListFreshness query={tickets} hidden={!requestable} labelled />}
       />
 
-      <Card>
+      <Card className="r3-tickets">
         {requestable && (
           <ListFilterBar
             label={t('web.tickets_title')}
@@ -814,6 +816,7 @@ export function TicketsPage({
             columns={columns}
             rows={rows}
             rowKey={(row) => row.id}
+            onRowActivate={(row) => navigate(`/tickets/${encodeURIComponent(row.id)}`)}
             rowClassName={(row) => (row.status === 'CLOSED' ? 'tickets-row-closed' : undefined)}
           />
           <CursorPager

@@ -335,7 +335,7 @@ export function TermsPage({
 
       <StateSwitch query={terms} denied={denied} isEmpty={false} empty={null}>
         {data !== undefined && (
-          <div className="stack">
+          <div className="stack r3-terms">
             <Card className="bx-enf-card">
               {/* The switch with its on/off pill beside it, as the demo draws it. */}
               <div className="toggle-row">
@@ -380,16 +380,34 @@ export function TermsPage({
               />
               <Stat
                 label={t('web.terms_stat_accepted')}
+                tone="ok"
                 value={<Num value={data.statistics.acceptedCurrent} />}
               />
               <Stat
                 label={t('web.terms_stat_pending')}
+                tone={data.statistics.pendingCurrent ? 'warn' : 'neutral'}
                 value={<Num value={data.statistics.pendingCurrent} />}
               />
             </div>
 
             {/* The text in force and the next one, side by side, each clipped to a few lines;
                 the whole text is one click away in the version view or the preview. */}
+            {current !== null && data.statistics.customers > 0 && (
+              <div className="r3-ratio">
+                <label htmlFor="terms-ratio">{t('web.terms_ratio')}</label>
+                <progress
+                  id="terms-ratio"
+                  value={data.statistics.acceptedCurrent}
+                  max={data.statistics.customers}
+                />
+                <bdi dir="ltr">
+                  {Math.round(
+                    (data.statistics.acceptedCurrent * 1000) / data.statistics.customers,
+                  ) / 10}
+                  %
+                </bdi>
+              </div>
+            )}
             <div className="bx-pair">
               <Card
                 title={t('web.terms_current_title')}
@@ -410,11 +428,8 @@ export function TermsPage({
                     <h3>{current.title}</h3>
                     <p className="terms-body bx-clip">{current.body}</p>
                     <div className="form-actions">
-                      <button
-                        type="button"
-                        className="btn ghost sm"
-                        onClick={() => setViewing(current)}
-                      >
+                      <button type="button" className="btn sm" onClick={() => setViewing(current)}>
+                        <Icon name="eye" />
                         {t('web.terms_view')}
                       </button>
                     </div>

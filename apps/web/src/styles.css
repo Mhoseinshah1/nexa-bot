@@ -59,6 +59,16 @@
 @import './styles/pages/reports.css';
 @import './styles/pages/reseller-progress.css';
 @import './styles/glass-touch.css';
+@import './styles/pages/bot-refresh.css';
+@import './styles/pages/settings-refresh.css';
+@import './styles/pages/ops-refresh.css';
+@import './styles/pages/dash-refresh.css';
+@import './styles/pages/r3-marketing.css';
+@import './styles/pages/r3-bot.css';
+@import './styles/pages/r3-support.css';
+@import './styles/pages/r3-base.css';
+@import './styles/pages/r3-products.css';
+@import './styles/pages/r3-operations.css';
 @import './styles/print.css';
 
 /*

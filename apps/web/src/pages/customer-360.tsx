@@ -898,7 +898,7 @@ export function UserDetailPage({
               )}
               {tab === 'timeline' && (
                 <div className="stack">
-                  <TimelineCard customerId={id} mayView={mayViewAudit} />
+                  <TimelineCard key={id} customerId={id} mayView={mayViewAudit} />
                 </div>
               )}
             </TabPanel>

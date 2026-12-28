@@ -1,3 +1,4 @@
+import { Icon } from '../ui/icons';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { HostingServerResponse, HostingStatusResponse } from '@nexa/contracts';
@@ -44,14 +45,20 @@ export function HostingPage({ denied }: { denied: boolean }) {
 
   return (
     <div className="hosting-page stack">
-      <PageHead title={t('web.hosting_title')} subtitle={t('web.hosting_subtitle')} />
+      <PageHead title={t('web.hosting_title')} />
       <StateSwitch query={status} denied={denied}>
         {data === undefined ? null : reveal !== null ? (
           <Card title={t('web.hosting_recovery_title')}>
             <RecoveryCodesReveal codes={reveal} onDone={() => setReveal(null)} />
           </Card>
         ) : data.factor !== 'ACTIVE' || data.session === null ? (
-          <HostingGate status={data} onActivated={setReveal} />
+          <div className="host-lock">
+            <div className="host-lock-brand">
+              <Icon name="shield" size={32} />
+            </div>
+            <HostingGate status={data} onActivated={setReveal} />
+            <p className="muted small">{t('web.hosting_subtitle')}</p>
+          </div>
         ) : (
           <HostingPanel status={data} session={data.session} onRecoveryCodes={setReveal} />
         )}
@@ -69,8 +76,7 @@ function HostingPanel({
   session: { readonly expiresAt: string };
   onRecoveryCodes: (codes: readonly string[]) => void;
 }) {
-  // Reseller-phase PR-6: the bots, and the resellers' dedicated-bot requests, as two tabs.
-  const [tab, setTab] = useState<'bots' | 'reseller-requests'>('bots');
+  const [tab, setTab] = useState<'bots' | 'reseller-requests' | 'resources' | 'restore'>('bots');
   return (
     <>
       <SessionCard status={status} session={session} onRecoveryCodes={onRecoveryCodes} />
@@ -81,6 +87,8 @@ function HostingPanel({
         label={t('web.hosting_tabs_label')}
         items={[
           { id: 'bots', label: t('web.hosting_tab_bots') },
+          { id: 'resources', label: t('web.hosting_server_title') },
+          { id: 'restore', label: t('web.host_restore_file') },
           { id: 'reseller-requests', label: t('web.hosting_tab_reseller_requests') },
         ]}
       />
@@ -90,15 +98,14 @@ function HostingPanel({
         aria-labelledby={`hosting-panel-tab-${tab}`}
         className="stack"
       >
-        {tab === 'bots' ? (
-          <>
-            <ServerCard />
-            <HostedBots fallbackCreate={status.create} />
+        {tab === 'bots' && <HostedBots fallbackCreate={status.create} />}
+        {tab === 'resources' && <ServerCard />}
+        {tab === 'restore' && (
+          <Card>
             <HostedRestoreSection />
-          </>
-        ) : (
-          <ResellerBotRequests />
+          </Card>
         )}
+        {tab === 'reseller-requests' && <ResellerBotRequests />}
       </div>
     </>
   );
@@ -126,25 +133,29 @@ function SessionCard({
     },
   });
   return (
-    <Card
-      actions={
-        <Button icon="logout" disabled={close.isPending} onClick={() => close.mutate()}>
-          {t('web.hosting_session_close')}
-        </Button>
-      }
-      title={t('web.hosting_session_title')}
-    >
-      <KV
-        items={[
-          [t('web.hosting_session_until'), formatTimestamp(session.expiresAt)],
-          [t('web.hosting_recovery_remaining'), formatNumber(status.recoveryCodesRemaining)],
-        ]}
-      />
-      <p className="muted small">{t('web.hosting_recovery_hint')}</p>
-      <div className="btn-group">
-        <Button icon="key" onClick={() => setRegenerating(true)}>
-          {t('web.hosting_recovery_regenerate')}
-        </Button>
+    <Card className="host-session">
+      <div className="host-session-strip">
+        <span className="ops-icon">
+          <Icon name="shield" size={21} />
+        </span>
+        <div>
+          <strong>{t('web.hosting_session_title')}</strong>
+          <div className="muted small">
+            {t('web.hosting_session_until')} {formatTimestamp(session.expiresAt)}
+          </div>
+        </div>
+        <div className="host-code-count">
+          <strong>{formatNumber(status.recoveryCodesRemaining)}</strong>{' '}
+          {t('web.hosting_recovery_remaining')}
+        </div>
+        <div className="btn-group">
+          <Button size="sm" icon="key" onClick={() => setRegenerating(true)}>
+            {t('web.hosting_recovery_regenerate')}
+          </Button>
+          <Button size="sm" icon="logout" disabled={close.isPending} onClick={() => close.mutate()}>
+            {t('web.hosting_session_close')}
+          </Button>
+        </div>
       </div>
       {close.error !== null && (
         <Banner tone="danger">
@@ -180,10 +191,11 @@ function ServerCard() {
   const server = useQuery({ queryKey: HOSTING_SERVER_KEY, queryFn: fetchHostingServer });
   return (
     <Card
+      className="host-resources"
       title={t('web.hosting_server_title')}
       actions={
         <Button size="sm" icon="refresh" onClick={() => void server.refetch()}>
-          {t('web.retry')}
+          {t('web.refresh')}
         </Button>
       }
     >
@@ -238,7 +250,7 @@ function ServerFigures({ server }: { server: HostingServerResponse }) {
               label={t('web.hosting_server_memory')}
               used={bytesText(memory.availableBytes)}
               total={bytesText(memory.totalBytes)}
-              value={memory.totalBytes - memory.availableBytes}
+              value={memory.availableBytes}
               max={memory.totalBytes}
             />
           )}

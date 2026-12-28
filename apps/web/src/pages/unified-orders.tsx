@@ -8,6 +8,7 @@ import { setQuery, useLinkHandler, type Route } from '../router';
 import { appliedListSearch, ListSearchBox } from '../ui/list-search';
 import { keepPageWhileTurning } from '../ui/paging';
 import {
+  Badge,
   Card,
   CursorPager,
   DataTable,
@@ -21,7 +22,7 @@ import {
   type Column,
 } from '../ui/kit';
 import { RecordLink } from '../ui/record-ref';
-import { OrdersPage, STATE_LABELS } from './orders';
+import { OrdersPage, STATE_LABELS, STATE_TONES } from './orders';
 
 type Row = UnifiedOrderListResponse['orders'][number];
 
@@ -117,7 +118,15 @@ export function UnifiedOrdersPage({ route }: { route: Route }) {
         />
       ),
     },
-    { key: 'state', header: t('web.status'), render: (row) => t(STATE_LABELS[row.order.state]) },
+    {
+      key: 'state',
+      header: t('web.status'),
+      render: (row) => (
+        <Badge dot tone={STATE_TONES[row.order.state]}>
+          {t(STATE_LABELS[row.order.state])}
+        </Badge>
+      ),
+    },
     {
       key: 'total',
       header: t('web.order_total'),
@@ -150,39 +159,42 @@ export function UnifiedOrdersPage({ route }: { route: Route }) {
   return (
     <>
       <PageHead title={t('web.orders_title')} />
-      <Card>
-        <ListSearchBox
-          route={route}
-          id="orders-search"
-          autoApply
-          hint={t('web.orders_search_hint')}
-        />
-        <label>
-          {t('web.status')}
-          <Select
-            value={state ?? ''}
-            onChange={(event) => setQuery(route, 'state', event.target.value || null)}
-          >
-            <option value="">{t('web.users_filter_all')}</option>
-            {ORDER_STATES.map((item) => (
-              <option value={item} key={item}>
-                {t(STATE_LABELS[item])}
-              </option>
-            ))}
-          </Select>
-        </label>
-        <label>
-          {t('web.chronology')}
-          <Select
-            value={oldest ? 'oldest' : 'newest'}
-            onChange={(event) =>
-              setQuery(route, 'chronology', event.target.value === 'oldest' ? 'oldest' : null)
-            }
-          >
-            <option value="newest">{t('web.chronology_newest')}</option>
-            <option value="oldest">{t('web.chronology_oldest')}</option>
-          </Select>
-        </label>
+      <Card className="r3-orders">
+        <div className="r3-order-tools">
+          <ListSearchBox
+            slim
+            route={route}
+            id="orders-search"
+            autoApply
+            hint={t('web.orders_search_hint')}
+          />
+          <label>
+            <span>{t('web.status')}</span>
+            <Select
+              value={state ?? ''}
+              onChange={(event) => setQuery(route, 'state', event.target.value || null)}
+            >
+              <option value="">{t('web.users_filter_all')}</option>
+              {ORDER_STATES.map((item) => (
+                <option value={item} key={item}>
+                  {t(STATE_LABELS[item])}
+                </option>
+              ))}
+            </Select>
+          </label>
+          <label>
+            <span>{t('web.chronology')}</span>
+            <Select
+              value={oldest ? 'oldest' : 'newest'}
+              onChange={(event) =>
+                setQuery(route, 'chronology', event.target.value === 'oldest' ? 'oldest' : null)
+              }
+            >
+              <option value="newest">{t('web.chronology_newest')}</option>
+              <option value="oldest">{t('web.chronology_oldest')}</option>
+            </Select>
+          </label>
+        </div>
         <StateSwitch
           query={query}
           denied={false}
@@ -190,6 +202,7 @@ export function UnifiedOrdersPage({ route }: { route: Route }) {
           empty={<Empty title={t('web.orders_empty')} icon="orders" />}
         >
           <DataTable
+            stack="labelled"
             caption={t('web.orders_title')}
             columns={columns}
             rows={rows}

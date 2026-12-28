@@ -27,7 +27,7 @@ import {
 import { navCountersFrom } from '../../apps/web/src/nav-counters';
 import { formatTimestamp } from '../../apps/web/src/format';
 import { t } from '../../apps/web/src/i18n/web.fa';
-import { useRoute } from '../../apps/web/src/router';
+import { navigate, useRoute } from '../../apps/web/src/router';
 import { event, renderPage, stubApi } from './harness';
 import { opsCodeLabel } from '../../apps/web/src/ops-code-labels';
 
@@ -258,7 +258,7 @@ function Routed({
 }
 
 const ownerPage = () => {
-  window.history.replaceState(null, '', '/');
+  navigate('/', { replace: true, force: true });
   return renderPage(<Routed permissions={OWNER} superAdmin />);
 };
 
@@ -295,10 +295,11 @@ describe('the owner dashboard', () => {
   it('draws the figures exactly, never abbreviated', async () => {
     stubApi(OWNER_ROUTES);
     const { container } = ownerPage();
-    await screen.findByText(t('web.dashboard_today_sales'));
+    await screen.findByText(t('web.db_30'));
 
-    expect(card(t('web.dashboard_today_sales')).textContent).toContain('13,125,012');
-    expect(card(t('web.dashboard_month_sales')).textContent).toContain('317,000,000');
+    expect(card(t('web.db_30')).textContent).toContain('20,000,000');
+    expect(card(t('web.db_new_sub')).textContent).toContain('30');
+    expect(card(t('web.dashboard_period_sales')).textContent).toContain('40');
     expect(card(t('web.dashboard_active_services')).textContent).toContain('412');
     const text = container.textContent ?? '';
     for (const abbreviation of ['میلیون', 'میلیارد', 'هزار']) {
@@ -321,7 +322,7 @@ describe('the owner dashboard', () => {
       OWNER_ROUTES.map((r) => (r.url === '/dashboard/summary' ? { ...r, body: summary } : r)),
     );
     const { container } = ownerPage();
-    await screen.findByText(t('web.dashboard_today_sales'));
+    await screen.findByText(t('web.db_30'));
     const chart = container.querySelector('.dash-revenue') as HTMLElement;
     const exact = '9,007,199,254,740,993';
     const exactHuge = '12,345,678,901,234,567,891';
@@ -344,17 +345,21 @@ describe('the owner dashboard', () => {
    * and a gauge has no delta at all.
    */
   it('colours a movement by what it means, not by its sign', async () => {
-    stubApi(OWNER_ROUTES);
+    const summary = structuredClone(SUMMARY);
+    summary.selected.sales.previous = 0;
+    stubApi(
+      OWNER_ROUTES.map((r) => (r.url === '/dashboard/summary' ? { ...r, body: summary } : r)),
+    );
     ownerPage();
-    await screen.findByText(t('web.dashboard_today_sales'));
+    await screen.findByText(t('web.db_30'));
 
-    expect(deltaOf(t('web.dashboard_today_sales'))?.className).toContain('good');
-    expect(deltaOf(t('web.dashboard_today_sales'))?.textContent).toContain('+9.3%');
+    expect(deltaOf(t('web.db_30'))?.className).toContain('good');
+    expect(deltaOf(t('web.db_30'))?.textContent).toContain('+25%');
     expect(deltaOf(t('web.dashboard_new_customers'))?.className).toContain('bad');
     expect(deltaOf(t('web.dashboard_new_customers'))?.textContent).toContain('−25%');
     expect(deltaOf(t('web.dashboard_failed_payments'))?.className).toContain('bad');
     expect(deltaOf(t('web.dashboard_failed_payments'))?.textContent).toContain('+50%');
-    expect(deltaOf(t('web.dashboard_month_sales'))?.textContent).toContain(
+    expect(deltaOf(t('web.dashboard_period_sales'))?.textContent).toContain(
       t('web.report_change_new'),
     );
     expect(deltaOf(t('web.dashboard_renewals'))?.className).toContain('neutral');
@@ -374,13 +379,9 @@ describe('the owner dashboard', () => {
         body: dashboardSummaryResponseSchema.parse({
           ...SUMMARY,
           period: { ...SUMMARY.period, comparisonIssue: issue },
-          month: {
-            ...SUMMARY.month,
-            period: { ...SUMMARY.month.period, comparisonIssue: issue },
-            revenue: irt('865812500', '13300000'),
-          },
           selected: {
             ...SUMMARY.selected,
+            revenue: irt('865812500', '13300000'),
             sales: { current: 20995, previous: 77 },
             newCustomers: { current: 2334, previous: 12 },
             renewals: { current: 5799, previous: 39 },
@@ -390,9 +391,9 @@ describe('the owner dashboard', () => {
       },
     ]);
     ownerPage();
-    await screen.findByText(t('web.dashboard_month_sales'));
+    await screen.findByText(t('web.dashboard_period_sales'));
     for (const [label, value] of [
-      ['web.dashboard_month_sales', '865,812,500'],
+      ['web.db_30', '865,812,500'],
       ['web.dashboard_period_sales', '20,995'],
       ['web.dashboard_new_customers', '2,334'],
       ['web.dashboard_renewals', '5,799'],
@@ -403,13 +404,13 @@ describe('the owner dashboard', () => {
       expect(area.textContent).toContain(t('web.report_comparison_legacy_history'));
       expect(area.textContent).not.toContain('%');
     }
-    expect(card(t('web.dashboard_today_sales')).textContent).toContain('+9.3%');
+    expect(screen.queryByText(t('web.dashboard_today_sales'))).toBeNull();
   });
 
   it('asks for the period the operator picks, in the reports own ranges', async () => {
     const api = stubApi(OWNER_ROUTES);
     ownerPage();
-    await screen.findByText(t('web.dashboard_today_sales'));
+    await screen.findByText(t('web.db_30'));
     // The default: thirty days, as the reference opens.
     expect(summaryCalls(api.calls).map((call) => rangeOf(call.url))).toEqual(['LAST_30_DAYS']);
 
@@ -424,23 +425,80 @@ describe('the owner dashboard', () => {
     expect(window.location.search).toContain('range=THIS_MONTH');
   });
 
+  it('uses the returned period for the title, totals and comparison when switching days', async () => {
+    const day = (range: 'TODAY' | 'YESTERDAY', amount: string, sales: number) => ({
+      url: '/dashboard/summary?range=' + range,
+      body: dashboardSummaryResponseSchema.parse({
+        ...SUMMARY,
+        period: period(range, 'HOUR'),
+        selected: {
+          ...SUMMARY.selected,
+          revenue: irt(amount, '12000000'),
+          sales: count(sales, 10),
+        },
+      }),
+    });
+    stubApi([...OWNER_ROUTES, day('TODAY', '13125012', 12), day('YESTERDAY', '12000000', 10)]);
+    ownerPage();
+    await screen.findByText(t('web.db_30'));
+    fireEvent.click(screen.getByRole('button', { name: t('web.period_today') }));
+    await screen.findByText(t('web.dashboard_today_sales'));
+    expect(card(t('web.dashboard_today_sales'))).toHaveTextContent('13,125,012');
+    expect(deltaOf(t('web.dashboard_today_sales'))).toHaveTextContent('+9.3%');
+    expect(card(t('web.dashboard_period_sales'))).toHaveTextContent('12');
+    fireEvent.click(screen.getByRole('button', { name: t('web.period_yesterday') }));
+    await screen.findByText(t('web.db_yesterday'));
+    expect(screen.queryByText(t('web.dashboard_today_sales'))).toBeNull();
+    expect(card(t('web.db_yesterday'))).toHaveTextContent('12,000,000');
+    expect(deltaOf(t('web.db_yesterday'))).toHaveTextContent('0%');
+    expect(card(t('web.dashboard_period_sales'))).toHaveTextContent('10');
+    expect(card(t('web.dashboard_active_services'))).toHaveTextContent('412');
+  });
+
+  it('keeps the previous period after cancelling a draft calendar selection', async () => {
+    const api = stubApi(OWNER_ROUTES);
+    ownerPage();
+    await screen.findByText(t('web.db_30'));
+    fireEvent.click(screen.getByRole('button', { name: t('web.period_custom') }));
+    const dialog = within(await screen.findByRole('dialog', { name: t('web.db_pick') }));
+    fireEvent.click(dialog.getByRole('button', { name: '1405-06-11' }));
+    fireEvent.click(dialog.getByRole('button', { name: '1405-06-03' }));
+    expect(dialog.getByLabelText(t('web.db_start'))).toHaveValue('1405-06-03');
+    expect(dialog.getByLabelText(t('web.db_end'))).toHaveValue('1405-06-11');
+    fireEvent.click(dialog.getByRole('button', { name: t('web.db_custom_cancel') }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByRole('button', { name: t('web.period_30d') })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    expect(summaryCalls(api.calls).map((call) => rangeOf(call.url))).toEqual(['LAST_30_DAYS']);
+  });
+
   it('asks nothing for a custom range until both dates are applied, then sends them', async () => {
     const api = stubApi(OWNER_ROUTES);
     ownerPage();
-    await screen.findByText(t('web.dashboard_today_sales'));
+    await screen.findByText(t('web.db_30'));
     const before = summaryCalls(api.calls).length;
 
     fireEvent.click(screen.getByRole('button', { name: t('web.period_custom') }));
-    expect(await screen.findByText(t('web.dashboard_custom_needed'))).toBeInTheDocument();
+    const dialog = within(await screen.findByRole('dialog', { name: t('web.db_pick') }));
+    expect(dialog.getByText(t('web.db_pick_start'))).toBeInTheDocument();
+    expect(window.location.search).toBe('');
+    expect(card(t('web.db_30')).textContent).toContain('20,000,000');
     expect(summaryCalls(api.calls)).toHaveLength(before);
 
-    fireEvent.change(screen.getByLabelText(t('web.report_range_from')), {
-      target: { value: '1405-06-01' },
+    fireEvent.change(dialog.getByLabelText(t('web.db_start')), {
+      target: { value: '۱۴۰۵/۶/۱' },
     });
-    fireEvent.change(screen.getByLabelText(t('web.report_range_to')), {
+    const apply = dialog.getByRole('button', { name: t('web.db_custom_apply') });
+    fireEvent.click(apply);
+    expect(dialog.getByRole('alert')).toHaveTextContent(t('web.db_invalid'));
+    expect(summaryCalls(api.calls)).toHaveLength(before);
+    fireEvent.change(dialog.getByLabelText(t('web.db_end')), {
       target: { value: '1405-06-10' },
     });
-    fireEvent.click(screen.getByRole('button', { name: t('web.report_range_apply') }));
+    fireEvent.click(apply);
+    expect(screen.queryByRole('dialog')).toBeNull();
     await waitFor(() => {
       const last = summaryCalls(api.calls).at(-1)?.url ?? '';
       expect(last).toContain('range=CUSTOM');
@@ -457,7 +515,7 @@ describe('the owner dashboard', () => {
   it('turns the comparison off without asking again', async () => {
     const api = stubApi(OWNER_ROUTES);
     const { container } = ownerPage();
-    await screen.findByText(t('web.dashboard_today_sales'));
+    await screen.findByText(t('web.db_30'));
     expect(container.querySelectorAll('.dash-kpi .delta').length).toBeGreaterThan(0);
     expect(container.querySelectorAll('path.line.dashed').length).toBeGreaterThan(0);
     const asked = summaryCalls(api.calls).length;
@@ -547,7 +605,7 @@ describe('the owner dashboard', () => {
       'section',
     ) as HTMLElement;
     expect(await within(business).findByText(t('web.no_permission'))).toBeInTheDocument();
-    expect(screen.queryByText(t('web.dashboard_today_sales'))).toBeNull();
+    expect(screen.queryByText(t('web.db_30'))).toBeNull();
   });
 
   it('writes no style attribute the production policy would drop', async () => {
@@ -563,7 +621,7 @@ describe('the owner dashboard', () => {
   it('re-asks every business figure on the refresh button, and offers none after a refusal', async () => {
     const api = stubApi(OWNER_ROUTES);
     ownerPage();
-    await screen.findByText(t('web.dashboard_today_sales'));
+    await screen.findByText(t('web.db_30'));
     await screen.findByText(t('web.dashboard_active_customers'));
     const reports = () => api.calls.filter((c) => c.url.includes('/reports/summary')).length;
     const before = { summaries: summaryCalls(api.calls).length, reports: reports() };
@@ -601,7 +659,7 @@ describe('the owner dashboard', () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const api = stubApi(OWNER_ROUTES);
     ownerPage();
-    await screen.findByText(t('web.dashboard_today_sales'));
+    await screen.findByText(t('web.db_30'));
     await screen.findByText(t('web.dashboard_active_customers'));
     const summaries = () => summaryCalls(api.calls).length;
     const gauges = () => api.calls.filter((c) => c.url.includes('/dashboard/operations')).length;
@@ -626,7 +684,7 @@ describe('the dashboard for an operator who is not the owner', () => {
     expect(await screen.findByText(t('web.dashboard_active_panels'))).toBeInTheDocument();
     expect(card(t('web.dashboard_queue')).textContent).toContain('4');
     expect(screen.getByText(new RegExp(t('web.dashboard_expiring'), 'u'))).toBeInTheDocument();
-    expect(screen.queryByText(t('web.dashboard_today_sales'))).toBeNull();
+    expect(screen.queryByText(t('web.db_30'))).toBeNull();
     expect(screen.queryByRole('button', { name: t('web.period_7d') })).toBeNull();
     expect(api.calls.some((c) => c.url.includes('/dashboard/summary'))).toBe(false);
     expect(api.calls.some((c) => c.url.includes('/reports/'))).toBe(false);

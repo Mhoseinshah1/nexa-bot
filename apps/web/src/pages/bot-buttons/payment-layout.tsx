@@ -30,6 +30,7 @@ import {
   useToast,
   useUnsavedChanges,
 } from '../../ui/kit';
+import { Icon } from '../../ui/icons';
 import { LayoutDnd } from '../../ui/layout-dnd';
 import { useReportDirty } from '../ops-b-layout';
 import { ErrorReport } from '../settings';
@@ -188,7 +189,11 @@ export function PaymentLayoutSection({
   ];
 
   return (
-    <Card title={t('web.payment_layout_title')} hint={t('web.payment_layout_hint')}>
+    <Card
+      title={t('web.payment_layout_title')}
+      className="br-payment"
+      hint={t('web.bx_layout_pay_guide')}
+    >
       <StateSwitch query={settings} denied={denied} isEmpty={false}>
         <StateSwitch query={menu} isEmpty={false}>
           {bot === undefined ? (
@@ -215,106 +220,136 @@ export function PaymentLayoutSection({
                   ))}
                 </Select>
               </Field>
-              <div className="bx-pair">
-                <LayoutDnd
-                  className="scl-dnd"
-                  label={t('web.payment_layout_title')}
-                  layout={{ rows: editorRows, free: [] }}
-                  rules={{ maxPerRow: PAYMENT_BUTTON_ROW_MAX, allowFree: false }}
-                  disabled={locked}
-                  nameOf={(key) => nameOf(key as InlineButtonKey)}
-                  onSelect={(key) => setSelectedButton(key as InlineButtonKey)}
-                  onChange={({ rows }) =>
-                    edit({
-                      ...layout,
-                      rows: rows.map((row) => row.map((key) => key as InlineButtonKey)),
-                    })
-                  }
-                  renderItem={(key) => {
-                    const face = faceOf(key as InlineButtonKey);
-                    return (
-                      <span className={`menu-preview-key bb-style-${face.look}`}>{face.label}</span>
-                    );
-                  }}
-                />
-                <div>
+              <div className="br-split">
+                <div className="br-arrange">
                   <h3>
-                    {t('web.payment_layout_look')} · {nameOf(selectedButton)}
+                    <Icon name="layers" size={16} />
+                    {t('web.bx_layout_order')}
+                    <small>
+                      {editorRows.flat().length} {t('web.bx_button_count')}
+                    </small>
                   </h3>
-                  <Field
-                    label={t('web.payment_layout_title_override')}
-                    htmlFor="payment-layout-title"
-                  >
-                    <input
-                      className="input"
-                      id="payment-layout-title"
-                      disabled={locked}
-                      maxLength={64}
-                      placeholder={t('web.payment_layout_inherit')}
-                      value={look.title ?? ''}
-                      onChange={(event) =>
-                        changeLook({ ...look, title: event.target.value || undefined })
-                      }
-                    />
-                  </Field>
-                  <Field label={t('web.payment_layout_emoji')} htmlFor="payment-layout-emoji">
-                    <input
-                      className="input"
-                      id="payment-layout-emoji"
-                      disabled={locked}
-                      maxLength={24}
-                      placeholder={t('web.payment_layout_inherit')}
-                      value={look.emoji ?? ''}
-                      onChange={(event) =>
-                        changeLook({ ...look, emoji: event.target.value || undefined })
-                      }
-                    />
-                  </Field>
-                  <Field label={t('web.ib_style')} htmlFor="payment-layout-color">
-                    <Select
-                      id="payment-layout-color"
-                      disabled={locked}
-                      value={look.style ?? ''}
-                      onChange={(event) => {
-                        const style = INLINE_BUTTON_STYLES.find(
-                          (option) => option === event.target.value,
-                        );
-                        changeLook({ ...look, style });
-                      }}
-                    >
-                      <option value="">{t('web.payment_layout_inherit')}</option>
-                      {INLINE_BUTTON_STYLES.map((style) => (
-                        <option key={style} value={style}>
-                          {t(`web.bb_style_${style}`)}
-                        </option>
-                      ))}
-                    </Select>
-                  </Field>
-                  <Field
-                    label={t('web.payment_layout_preview_state')}
-                    htmlFor="payment-layout-preview"
-                  >
-                    <Select
-                      id="payment-layout-preview"
-                      value={example}
-                      onChange={(event) => setExample(event.target.value as keyof typeof EXAMPLES)}
-                    >
-                      {Object.keys(EXAMPLES).map((key) => (
-                        <option key={key} value={key}>
-                          {t(EXAMPLE_LABELS[key as keyof typeof EXAMPLES])}
-                        </option>
-                      ))}
-                    </Select>
-                  </Field>
-                  <PreviewKeyboard
-                    rows={preview.map((row) => row.map(faceOf))}
-                    label={t('web.payment_layout_preview')}
-                    testId="payment-layout-preview"
+                  <LayoutDnd
+                    className="scl-dnd"
+                    label={t('web.payment_layout_title')}
+                    layout={{ rows: editorRows, free: [] }}
+                    rules={{ maxPerRow: PAYMENT_BUTTON_ROW_MAX, allowFree: false }}
+                    disabled={locked}
+                    nameOf={(key) => nameOf(key as InlineButtonKey)}
+                    onSelect={(key) => setSelectedButton(key as InlineButtonKey)}
+                    onChange={({ rows }) =>
+                      edit({
+                        ...layout,
+                        rows: rows.map((row) => row.map((key) => key as InlineButtonKey)),
+                      })
+                    }
+                    renderItem={(key) => {
+                      const face = faceOf(key as InlineButtonKey);
+                      return (
+                        <>
+                          <Icon name="grip" size={15} />
+                          <span
+                            data-selected={selectedButton === key}
+                            className={`menu-preview-key bb-style-${face.look}`}
+                          >
+                            {face.label}
+                          </span>
+                        </>
+                      );
+                    }}
                   />
+                </div>
+                <div className="br-details">
+                  <div className="br-editor">
+                    <h3>
+                      <Icon name="edit" size={16} />
+                      {t('web.payment_layout_look')} · {nameOf(selectedButton)}
+                    </h3>
+                    <Field
+                      label={t('web.payment_layout_title_override')}
+                      htmlFor="payment-layout-title"
+                    >
+                      <input
+                        className="input"
+                        id="payment-layout-title"
+                        disabled={locked}
+                        maxLength={64}
+                        placeholder={t('web.payment_layout_inherit')}
+                        value={look.title ?? ''}
+                        onChange={(event) =>
+                          changeLook({ ...look, title: event.target.value || undefined })
+                        }
+                      />
+                    </Field>
+                    <Field label={t('web.payment_layout_emoji')} htmlFor="payment-layout-emoji">
+                      <input
+                        className="input"
+                        id="payment-layout-emoji"
+                        disabled={locked}
+                        maxLength={24}
+                        placeholder={t('web.payment_layout_inherit')}
+                        value={look.emoji ?? ''}
+                        onChange={(event) =>
+                          changeLook({ ...look, emoji: event.target.value || undefined })
+                        }
+                      />
+                    </Field>
+                    <Field label={t('web.ib_style')} htmlFor="payment-layout-color">
+                      <Select
+                        id="payment-layout-color"
+                        disabled={locked}
+                        value={look.style ?? ''}
+                        onChange={(event) => {
+                          const style = INLINE_BUTTON_STYLES.find(
+                            (option) => option === event.target.value,
+                          );
+                          changeLook({ ...look, style });
+                        }}
+                      >
+                        <option value="">{t('web.payment_layout_inherit')}</option>
+                        {INLINE_BUTTON_STYLES.map((style) => (
+                          <option key={style} value={style}>
+                            {t(`web.bb_style_${style}`)}
+                          </option>
+                        ))}
+                      </Select>
+                    </Field>
+                  </div>
+                  <div className="br-preview">
+                    <h3>
+                      <Icon name="devices" size={16} />
+                      {t('web.payment_layout_preview')}
+                    </h3>
+                    <Field
+                      label={t('web.payment_layout_preview_state')}
+                      htmlFor="payment-layout-preview"
+                    >
+                      <Select
+                        id="payment-layout-preview"
+                        value={example}
+                        onChange={(event) =>
+                          setExample(event.target.value as keyof typeof EXAMPLES)
+                        }
+                      >
+                        {Object.keys(EXAMPLES).map((key) => (
+                          <option key={key} value={key}>
+                            {t(EXAMPLE_LABELS[key as keyof typeof EXAMPLES])}
+                          </option>
+                        ))}
+                      </Select>
+                    </Field>
+                    <div className="br-phone">
+                      <PreviewKeyboard
+                        rows={preview.map((row) => row.map(faceOf))}
+                        label={t('web.payment_layout_preview')}
+                        testId="payment-layout-preview"
+                      />
+                    </div>
+                  </div>
                 </div>
               </div>
               {!parsed.success && <Banner tone="warn">{t('web.payment_layout_invalid')}</Banner>}
-              <div className="row">
+              <div className="row br-save">
                 {dirty && <span className="muted small">{t('web.scl_unsaved')}</span>}
                 <span className="spacer" />
                 {draft !== null && (

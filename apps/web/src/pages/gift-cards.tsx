@@ -1,3 +1,5 @@
+import { useLoadedSearch } from '../ui/loaded-search';
+import { Icon } from '../ui/icons';
 import { GiftCardDownloads } from './gift-card-downloads';
 import { PageMoreMenu } from '../ui/page-more-menu';
 import { useState, type FormEvent } from 'react';
@@ -33,6 +35,7 @@ import {
   Money,
   Num,
   PageHead,
+  Progress,
   PermissionDeniedState,
   StateSwitch,
   useToast,
@@ -95,6 +98,8 @@ export function GiftCardsPage({
   const [created, setCreated] = useState<GiftCardBatchWire | null>(null);
   const [disabling, setDisabling] = useState<GiftCardBatchWire | null>(null);
 
+  const rows = list.data?.batches ?? [];
+  const search = useLoadedSearch(t('web.g3_gift_search'), rows, (row) => row.label, cursor ?? null);
   if (denied) {
     return (
       <>
@@ -106,11 +111,21 @@ export function GiftCardsPage({
 
   const enabled = list.data?.enabled ?? false;
   const currency = list.data?.walletCurrency ?? null;
-  const rows = list.data?.batches ?? [];
+
   const nextCursor = list.data?.nextCursor ?? null;
 
   const columns: Column<GiftCardBatchWire>[] = [
-    { key: 'label', header: t('web.gift_cards_col_label'), render: (row) => row.label, wrap: true },
+    {
+      key: 'label',
+      header: t('web.gift_cards_col_label'),
+      render: (row) => (
+        <div className="g3-mark">
+          <Icon name="gift" size={18} />
+          <strong>{row.label}</strong>
+        </div>
+      ),
+      wrap: true,
+    },
     {
       key: 'amount',
       header: t('web.gift_cards_col_amount'),
@@ -118,22 +133,27 @@ export function GiftCardsPage({
       align: 'end',
     },
     {
-      key: 'count',
-      header: t('web.gift_cards_col_count'),
-      render: (row) => <Num value={row.count} />,
-      align: 'end',
-    },
-    {
-      key: 'redeemed',
-      header: t('web.gift_cards_col_redeemed'),
-      render: (row) => <Num value={row.redeemedCount} />,
-      align: 'end',
-    },
-    {
-      key: 'remaining',
-      header: t('web.gift_cards_col_remaining'),
-      render: (row) => <Num value={row.unredeemedCount} />,
-      align: 'end',
+      key: 'usage',
+      header: t('web.g3_usage'),
+      render: (row) => (
+        <div className="g3-use">
+          <div>
+            <span>
+              {t('web.gift_cards_col_redeemed')}{' '}
+              <strong>
+                <Num value={row.redeemedCount} />
+              </strong>
+            </span>
+            <span>
+              {t('web.gift_cards_col_count')} <Num value={row.count} />
+            </span>
+          </div>
+          <Progress label={t('web.g3_usage')} value={row.redeemedCount} max={row.count} tone="ok" />
+          <span className="muted small">
+            {t('web.gift_cards_col_remaining')} <Num value={row.unredeemedCount} />
+          </span>
+        </div>
+      ),
     },
     {
       key: 'credited',
@@ -211,22 +231,25 @@ export function GiftCardsPage({
           {mayExport && <GiftCardDownloads batch={created} />}
         </Banner>
       )}
-      <Card className="gr-gifts" title={t('web.gift_cards_list_title')}>
+      <Card className="gr-gifts g3" actions={search.field} title={t('web.gift_cards_list_title')}>
         <StateSwitch
           query={list}
           isEmpty={rows.length === 0 && cursors.length === 0}
           empty={<p className="muted">{t('web.gift_cards_empty')}</p>}
         >
-          <DataTable
-            caption={t('web.gift_cards_list_title')}
-            columns={columns}
-            rows={rows}
-            rowKey={(row) => row.id}
-          />
+          {search.empty ?? (
+            <DataTable
+              stack
+              caption={t('web.gift_cards_list_title')}
+              columns={columns}
+              rows={search.matches}
+              rowKey={(row) => row.id}
+            />
+          )}
           {/* `GET /gift-card-batches` pages newest to oldest. */}
           <CursorPager
             order="newest-first"
-            shown={rows.length}
+            shown={search.matches.length}
             hasPrevious={cursors.length > 0}
             hasNext={nextCursor !== null}
             onPrevious={() => setCursors(cursors.slice(0, -1))}
