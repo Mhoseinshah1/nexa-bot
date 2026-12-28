@@ -124,6 +124,12 @@ describe('the taxonomy (FIX-05)', () => {
   });
 
   it('carries the codes this fix adds, each routed to the topic its prefix names', () => {
+    expect(opsErrorEventFor('channels.membership_customer_unresolved')).toMatchObject({
+      area: 'TELEGRAM',
+      dedupe: 'WINDOW',
+      kind: 'FACT',
+      eventClass: 'INFO',
+    });
     expect(opsErrorEventFor(PAYMENT_LINK_CREATE_FAILED_CODE)).toMatchObject({
       area: 'PAYMENTS',
       dedupe: 'WINDOW',
