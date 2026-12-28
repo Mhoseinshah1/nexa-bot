@@ -66,7 +66,7 @@ export const TEMPLATE_GROUPS_FA: readonly TemplateGroupDefinition[] = [
   {
     id: 'catalog',
     label: 'فروشگاه، سفارش و پیش‌فاکتور',
-    prefixes: ['bot.catalog.', 'bot.order.', 'bot.pricing.'],
+    prefixes: ['bot.catalog.', 'bot.order.', 'bot.pricing.', 'bot.reseller.savings_'],
   },
   { id: 'username', label: 'انتخاب یوزرنیم سرویس', prefixes: ['bot.username.'] },
   { id: 'discount', label: 'کد تخفیف', prefixes: ['bot.discount.'] },
@@ -675,6 +675,8 @@ export const PLACEHOLDER_LABELS_FA: Readonly<Record<string, string>> = {
   duration: 'مدت',
   panelName: 'نام پنل',
   listPrice: 'قیمت محصول پیش از تخفیف',
+  resellerPrice: 'قیمت ویژهٔ نماینده',
+  saved: 'مبلغ صرفه‌جویی',
   usedBytes: 'حجم مصرف‌شده',
   limitBefore: 'حجم کل پیش از عملیات',
   expiresBefore: 'انقضای پیشین',
@@ -3680,6 +3682,10 @@ export const TEMPLATE_COPY_FA: Partial<Record<TemplateKey, TemplateCopyEntry>> =
   'bot.order.pending_reminder': [
     'یادآور سفارش پرداخت‌نشده',
     'کمی پیش از پایان مهلت سفارشی که هنوز پرداختی برایش شروع نشده است.',
+  ],
+  'bot.reseller.savings_breakdown': [
+    'جزئیات صرفه‌جویی نماینده',
+    'قیمت فهرست، قیمت نمایندگی و میزان صرفه‌جویی در فهرست محصول، پیش‌فاکتور و گزینه‌های تمدید.',
   ],
   // Round N, package D: informational only — nothing happens to a reseller below the minimum.
   'bot.reseller.minimum_reminder': [
