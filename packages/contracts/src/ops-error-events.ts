@@ -620,6 +620,7 @@ export const OPS_ERROR_EVENTS: readonly OpsErrorEventDefinition[] = [
     'TELEGRAM',
     'telegram.message_retention_failing',
   ),
+  fact('channels.membership_customer_unresolved', 'TELEGRAM', 'WINDOW', { eventClass: 'INFO' }),
   failure('channels.membership_unavailable', 'TELEGRAM', 'CONDITION'),
   recovery('channels.membership_recovered', 'TELEGRAM', 'channels.membership_unavailable'),
   failure('support.business_update_failed', 'TELEGRAM', 'WINDOW'),
