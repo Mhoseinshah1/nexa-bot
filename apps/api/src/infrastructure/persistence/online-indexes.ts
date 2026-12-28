@@ -726,6 +726,13 @@ export const ONLINE_INDEXES: readonly OnlineIndex[] = [
       "WHERE (resolved_at IS NOT NULL AND business_domain = 'VPN'::text)",
   },
   {
+    // Dashboard payment methods group native VPN order payments by confirmation time.
+    name: 'payments_tenant_vpn_order_confirmed_idx',
+    definition:
+      'ON "payments" USING btree ("tenant_id","confirmed_at") INCLUDE ("method","currency","amount") ' +
+      "WHERE (state = 'CONFIRMED'::text AND business_domain = 'VPN'::text AND order_id IS NOT NULL AND source <> 'MIRZA'::text)",
+  },
+  {
     /*
      * Roadmap B5 (review N4): one customer's business handoffs, for Customer 360's workspace.
      * The only index that named the state, `business_conversations_inbox_priority_idx`, leads
