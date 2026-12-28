@@ -213,7 +213,9 @@ function Report({
           <span className="small">{t('web.profit_missing_note')}</span>
         </AttentionStrip>
       )}
-      {(quality.ordersWithoutFee > 0 || (quality.trafficGiftsWithoutCost ?? 0) > 0) && (
+      {(quality.ordersWithoutFee > 0 ||
+        (quality.trafficGiftsWithoutCost ?? 0) > 0 ||
+        (quality.ordersWithoutCompensationAmount ?? 0) > 0) && (
         <Banner tone="warn">{t('web.profit_partial_evidence')}</Banner>
       )}
       <Card title={t('web.profit_result')} className="pl-result">
@@ -370,6 +372,10 @@ function Quality({ data, money }: { data: ProfitReport; money: MoneyOf }) {
             t('web.profit_gifts_unknown'),
             <Num key="gifts" value={quality.trafficGiftsWithoutCost ?? 0} />,
           ],
+          [
+            t('web.profit_compensation_unknown'),
+            <Num key="compensation" value={quality.ordersWithoutCompensationAmount ?? 0} />,
+          ],
           ...(data.unclassifiedCredit === '0'
             ? []
             : ([[t('web.profit_unclassified'), money(data.unclassifiedCredit)]] as [
@@ -503,9 +509,11 @@ function Products({ data, money }: { data: ProfitReport; money: MoneyOf }) {
       render: (row) => (
         <>
           {money(row.lines.operatingProfit)}
-          {row.missing === 0 && BigInt(row.lines.operatingProfit) < 0n && (
-            <Badge tone="danger">{t('web.profit_loss')}</Badge>
-          )}
+          {row.missing === 0 &&
+            row.incompleteNet !== true &&
+            BigInt(row.lines.operatingProfit) < 0n && (
+              <Badge tone="danger">{t('web.profit_loss')}</Badge>
+            )}
         </>
       ),
     },
@@ -524,7 +532,9 @@ function Products({ data, money }: { data: ProfitReport; money: MoneyOf }) {
       key: 'quality',
       header: t('web.profit_cost_state'),
       render: (row) =>
-        row.missing === 0 ? (
+        row.missing === 0 && row.incompleteNet === true ? (
+          <Badge tone="warn">{t('web.profit_net_incomplete')}</Badge>
+        ) : row.missing === 0 ? (
           <Badge tone="ok">{t('web.profit_cost_complete')}</Badge>
         ) : (
           <Badge tone="warn">

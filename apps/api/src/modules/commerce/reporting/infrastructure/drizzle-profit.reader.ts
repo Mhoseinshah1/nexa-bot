@@ -102,7 +102,8 @@ const COST_CTES = sql`
            sum(amount) FILTER (WHERE component NOT IN ('PAYMENT_FEE', 'COMPENSATION') AND NOT actual) AS estimated,
            sum(amount) FILTER (WHERE component = 'PAYMENT_FEE' AND actual) AS actual_fee,
            sum(amount) FILTER (WHERE component = 'PAYMENT_FEE' AND NOT actual) AS estimated_fee,
-           sum(amount) FILTER (WHERE component = 'COMPENSATION') AS compensation
+           sum(amount) FILTER (WHERE component = 'COMPENSATION') AS compensation,
+           bool_or(amount IS NULL) FILTER (WHERE component = 'COMPENSATION') AS unknown_compensation
       FROM effective GROUP BY 1
   )`;
 const MISSING = sql`(COALESCE(k.parts, 0) = 0 OR k.unknown)`;
@@ -164,6 +165,7 @@ export class DrizzleProfitReader implements ProfitReader {
           actual_fees: string;
           estimated_fees: string;
           compensation: string;
+          unknown_compensation: number;
           actual: number;
           estimated: number;
           missing: number;
@@ -204,6 +206,7 @@ export class DrizzleProfitReader implements ProfitReader {
                  WHERE k.actual_fee IS NULL AND p.verified_fee IS NULL
                ), 0)::text AS estimated_fees,
                COALESCE(sum(k.compensation), 0)::text AS compensation,
+               count(*) FILTER (WHERE k.unknown_compensation)::int AS unknown_compensation,
                count(*) FILTER (WHERE NOT ${MISSING} AND k.actual)::int AS actual,
                count(*) FILTER (WHERE NOT ${MISSING} AND NOT k.actual)::int AS estimated,
                count(*) FILTER (WHERE ${MISSING})::int AS missing,
@@ -290,6 +293,7 @@ export class DrizzleProfitReader implements ProfitReader {
         actualFees: BigInt(row.actual_fees),
         estimatedFees: BigInt(row.estimated_fees),
         compensation: BigInt(row.compensation),
+        unknownCompensation: row.unknown_compensation,
         actual: row.actual,
         estimated: row.estimated,
         missing: row.missing,

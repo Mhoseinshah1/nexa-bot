@@ -37,7 +37,9 @@ export const WEB_FA_PROFIT = {
   'web.profit_by_audience': 'نوع مشتری و سطح نمایندگی',
   'web.profit_loss': 'زیان‌ده',
   'web.profit_partial_evidence':
-    'بخشی از کارمزدها یا هزینه‌های حجم هدیه هنوز ثبت نشده‌اند. سود نهایی بر اساس مبالغ موجود محاسبه شده است.',
+    'مدرک بخشی از کارمزد، جبران خسارت یا هزینهٔ حجم هدیه کامل نیست. سود نهایی بر اساس مبالغ موجود محاسبه شده است.',
+  'web.profit_compensation_unknown': 'سفارش با مبلغ جبران خسارت نامعلوم',
+  'web.profit_net_incomplete': 'سود نهایی ناقص',
   'web.profit_quality': 'چقدر به این عددها می‌شود تکیه کرد؟',
   'web.profit_quality_actual': 'هزینه واقعی',
   'web.profit_quality_estimated': 'هزینه برآوردی',

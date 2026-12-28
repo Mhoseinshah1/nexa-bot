@@ -882,12 +882,13 @@ export class ReportingService {
       products: statement.products.slice(0, REPORT_ENTITY_ROWS_MAX),
       audiences: statement.audiences
         .slice(0, REPORT_ENTITY_ROWS_MAX)
-        .map(({ key, section, title, lines, missing }) => ({
+        .map(({ key, section, title, lines, missing, incompleteNet }) => ({
           key,
           section,
           title,
           lines,
           missing,
+          incompleteNet,
         })),
       categories: statement.categories
         .slice(0, REPORT_ENTITY_ROWS_MAX)

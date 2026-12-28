@@ -198,6 +198,22 @@ describe('what a sale cost', () => {
     });
   });
 
+  it('marks compensation with no stored conversion as incomplete profit evidence', async () => {
+    const productId = await product();
+    await state({ subjectId: productId, amountMinor: '11000' });
+    const orderId = await sell(productId);
+    await charge(orderId, { component: 'COMPENSATION', currency: 'USDT', amountMinor: '500' });
+    expect((await costOf(orderId)).profit).toEqual({ grossMinor: '29000', netMinor: null });
+    const report = await ctx.container.reports.profit(
+      tenantA,
+      owner,
+      { range: 'TODAY' },
+      { section: 'VPN' },
+    );
+    expect(report.quality.ordersWithoutCompensationAmount).toBe(1);
+    expect(report.products).toMatchObject([{ missing: 0, incompleteNet: true }]);
+  });
+
   it('freezes the configured gateway estimate and replaces it with the verified charge once', async () => {
     const productId = await product();
     await state({ subjectId: productId, amountMinor: '11000' });

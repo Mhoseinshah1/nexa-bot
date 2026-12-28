@@ -35,6 +35,7 @@ export interface ProfitSaleRow extends ProfitItem {
   readonly actualFees?: bigint;
   readonly estimatedFees?: bigint;
   readonly compensation?: bigint;
+  readonly unknownCompensation?: number;
   readonly actual: number;
   readonly estimated: number;
   readonly missing: number;
@@ -90,6 +91,7 @@ class Tally {
   actualFees = 0n;
   estimatedFees = 0n;
   compensation = 0n;
+  unknownCompensation = 0;
   trafficGiftCost = 0n;
   trafficGiftsWithoutCost = 0;
   commission = 0n;
@@ -112,6 +114,7 @@ class Tally {
     this.actualFees += row.actualFees ?? 0n;
     this.estimatedFees += row.estimatedFees ?? 0n;
     this.compensation += row.compensation ?? 0n;
+    this.unknownCompensation += row.unknownCompensation ?? 0;
     this.actual += row.actual;
     this.estimated += row.estimated;
     this.missing += row.missing;
@@ -175,6 +178,7 @@ export interface ProfitStatement {
     readonly estimatedCost: string;
     readonly ordersWithoutFee: number;
     readonly trafficGiftsWithoutCost: number;
+    readonly ordersWithoutCompensationAmount: number;
   };
   readonly sharedCosts: string | null;
   readonly unclassifiedCredit: string;
@@ -191,6 +195,7 @@ interface ProfitGroup {
   readonly category: string | null;
   readonly lines: ProfitLines;
   readonly missing: number;
+  readonly incompleteNet: boolean;
 }
 
 const byGross = (a: { readonly lines: ProfitLines }, b: { readonly lines: ProfitLines }) => {
@@ -274,6 +279,8 @@ export function profitStatement(
       category: item.category,
       lines: total.lines(),
       missing: total.missing,
+      incompleteNet:
+        total.withoutFee > 0 || total.unknownCompensation > 0 || total.trafficGiftsWithoutCost > 0,
     }));
   };
 
@@ -290,6 +297,7 @@ export function profitStatement(
       estimatedCost: all.estimatedCost.toString(),
       ordersWithoutFee: all.withoutFee,
       trafficGiftsWithoutCost: all.trafficGiftsWithoutCost,
+      ordersWithoutCompensationAmount: all.unknownCompensation,
     },
     sharedCosts:
       section === 'ALL'

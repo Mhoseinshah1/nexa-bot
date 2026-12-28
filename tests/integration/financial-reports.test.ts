@@ -1079,6 +1079,7 @@ describe('Phase E2: the financial statement', () => {
         estimatedCost: '230000',
         ordersWithoutFee: 0,
         trafficGiftsWithoutCost: 0,
+        ordersWithoutCompensationAmount: 0,
       });
       // The same sales and refunds as the statement beside it, whatever they cost.
       const statement = irt((await financial(`${RANGE}&granularity=DAY`)).totals);
