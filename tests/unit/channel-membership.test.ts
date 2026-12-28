@@ -153,6 +153,28 @@ describe('ChannelMembershipService (brief B1, B5, B6)', () => {
     ]);
   });
 
+  it('isolates an unresolved individual from outage and recovery, preserving other requirements', async () => {
+    const { ask, record, openConditions } = harness([PUBLIC, PRIVATE], (chatId) =>
+      chatId === PRIVATE.chatId
+        ? { kind: 'NOT_MEMBER' }
+        : {
+            kind: 'UNKNOWN',
+            code: 'telegram.rejected.400',
+            cause: 'CUSTOMER_UNRESOLVED',
+          },
+    );
+    expect(await ask()).toEqual([PRIVATE]);
+    expect(record).toHaveBeenCalledExactlyOnceWith(
+      TENANT,
+      expect.objectContaining({
+        code: 'channels.membership_customer_unresolved',
+        severity: 'INFO',
+      }),
+    );
+    expect(openConditions).not.toHaveBeenCalled();
+    expect(JSON.stringify(record.mock.calls)).not.toContain('910910');
+  });
+
   it('asks about a private channel by its numeric id', async () => {
     const { ask, read } = harness([PRIVATE], () => ({ kind: 'MEMBER' }));
     await ask();
@@ -383,6 +405,21 @@ describe('ChannelMembershipService (brief B1, B5, B6)', () => {
     expect(read).toHaveBeenCalledTimes(3);
   });
 
+  it('does not erase or extend a recent negative on a customer-specific lookup refusal', async () => {
+    let first = true;
+    const { ask, advance } = harness([PUBLIC], () =>
+      first
+        ? { kind: 'NOT_MEMBER' }
+        : { kind: 'UNKNOWN', code: 'telegram.rejected.400', cause: 'CUSTOMER_UNRESOLVED' },
+    );
+    expect(await ask()).toEqual([PUBLIC]);
+    first = false;
+    advance(9000);
+    expect(await ask({ fresh: true })).toEqual([PUBLIC]);
+    advance(1100);
+    expect(await ask()).toEqual([]);
+  });
+
   it('asks again for the check button, but keeps a cached member', async () => {
     let member = false;
     const { ask, read } = harness([PUBLIC], () =>
@@ -427,6 +464,39 @@ describe('TelegramChatMemberReader (audit §2.2)', () => {
     };
   };
   const input = { botInstanceId: 'bot-1', chatId: '@nexa_news', telegramUserId: '910910' };
+
+  it('retries one reset on a read within the original budget and respects a per-bot 429', async () => {
+    const { reader: r, call } = reader({
+      outcome: 'SUCCEEDED',
+      member: { status: 'left', isMember: null },
+    });
+    call.mockResolvedValueOnce({
+      outcome: 'FAILED_RETRYABLE',
+      errorCode: 'telegram.unreachable',
+      errorMessage: 'x',
+      transportObservation: {
+        networkCodes: ['ECONNRESET'],
+        aborted: false,
+        stage: 'BEFORE_RESPONSE_HEADERS',
+      },
+    } as never);
+    expect(await r.read(TENANT, input)).toEqual({ kind: 'NOT_MEMBER' });
+    expect(call).toHaveBeenCalledTimes(2);
+    call.mockResolvedValueOnce({
+      outcome: 'FAILED_RETRYABLE',
+      errorCode: 'telegram.rate_limited',
+      errorMessage: 'x',
+      retryAfterMs: 60000,
+    } as never);
+    await r.read(TENANT, input);
+    expect(await r.read(TENANT, { ...input, telegramUserId: '888' })).toMatchObject({
+      code: 'telegram.rate_limited',
+    });
+    expect(call).toHaveBeenCalledTimes(3);
+    expect(await r.read(TENANT, { ...input, botInstanceId: 'another' })).toEqual({
+      kind: 'NOT_MEMBER',
+    });
+  });
 
   it('maps a ChatMember through membershipOf, with the receiving bot’s token', async () => {
     const { reader: r, call } = reader({

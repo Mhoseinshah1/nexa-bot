@@ -6,6 +6,7 @@ import {
   CHANNEL_MEMBERSHIP_UNAVAILABLE_CODE,
   CHANNEL_NOT_MEMBER_CACHE_MS,
   CHANNEL_UNKNOWN_CACHE_MS,
+  opsAggregationKey,
   telegramChannelIdentity,
   type Clock,
   type Logger,
@@ -159,6 +160,7 @@ interface CachedAnswer {
 }
 
 interface MembershipRead {
+  readonly keepNegative?: boolean;
   readonly answer: ChannelMembershipAnswer;
   /** Null for cached evidence, which can govern access but cannot close an outage. */
   readonly startedAt: Date | null;
@@ -233,9 +235,31 @@ export class ChannelMembershipService {
           ]
         : [];
     });
-    if (unknown.length > 0) {
-      await this.unavailable(scope, input.botInstanceId, unknown, nowMs);
-    } else if (checks.every((check) => check.startedAt !== null)) {
+    const outages = unknown.filter((item) => item.cause !== 'CUSTOMER_UNRESOLVED');
+    const unresolved = checks.filter(
+      (check) =>
+        check.startedAt !== null &&
+        check.answer.kind === 'UNKNOWN' &&
+        check.answer.cause === 'CUSTOMER_UNRESOLVED',
+    );
+    if (unresolved.length > 0) {
+      // A lookup failure for one user neither opens nor recovers a bot-wide outage.
+      const code = 'channels.membership_customer_unresolved';
+      await this.recordQuietly(scope, {
+        code,
+        severity: 'INFO',
+        message: REMEDY.CUSTOMER_UNRESOLVED,
+        context: {
+          botInstanceId: input.botInstanceId,
+          cause: 'CUSTOMER_UNRESOLVED',
+          channelCount: unresolved.length,
+        },
+        dedupeKey: opsAggregationKey(`${code}:${input.botInstanceId}`, new Date(nowMs)),
+      });
+    }
+    if (outages.length > 0) {
+      await this.unavailable(scope, input.botInstanceId, outages, nowMs);
+    } else if (unknown.length === 0 && checks.every((check) => check.startedAt !== null)) {
       // A shared read can have started before this turn. Every channel must have been
       // checked after the failure, so use the earliest evidence, including configuration.
       const earliest = Math.min(
@@ -244,7 +268,10 @@ export class ChannelMembershipService {
       );
       await this.available(scope, input.botInstanceId, nowMs, new Date(earliest));
     }
-    return required.filter((_, index) => checks[index]?.answer.kind === 'NOT_MEMBER');
+    return required.filter(
+      (_, index) =>
+        checks[index]?.answer.kind === 'NOT_MEMBER' || checks[index]?.keepNegative === true,
+    );
   }
 
   private async answerFor(
@@ -273,6 +300,15 @@ export class ChannelMembershipService {
 
     const startedAt = this.deps.clock.now();
     const read = this.read(scope, input, identity).then((answer) => {
+      // An individual lookup error cannot erase a still-valid explicit "left".
+      // It cannot extend that evidence either. A genuine outage still fails open.
+      if (
+        answer.kind === 'UNKNOWN' &&
+        answer.cause === 'CUSTOMER_UNRESOLVED' &&
+        cached?.answer.kind === 'NOT_MEMBER' &&
+        cached.until > this.deps.clock.now().getTime()
+      )
+        return { answer, startedAt, keepNegative: true };
       this.remember(key, answer, this.deps.clock.now().getTime());
       return { answer, startedAt };
     });

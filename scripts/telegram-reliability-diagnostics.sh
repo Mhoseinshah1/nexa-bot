@@ -51,6 +51,52 @@ SELECT t.tenant, n.state, count(*) AS notifications,
   JOIN customers c ON c.tenant_id = n.tenant_id AND c.id = n.customer_id
  GROUP BY t.tenant, n.state ORDER BY t.tenant, n.state;
 
+\echo 'Unresolved or failed notifications by kind and current disposition (no recipient identifiers)'
+WITH numbered AS (
+  SELECT id, row_number() OVER (ORDER BY kind, id) AS tenant FROM tenants
+), queue AS (
+  SELECT t.tenant, n.kind, n.state, n.customer_id, n.attempts, n.created_at,
+         CASE WHEN n.state = 'UNCONFIRMED' THEN 'review_only'
+              WHEN n.state = 'FAILED' THEN 'terminal'
+              WHEN n.send_started_at IS NOT NULL AND n.next_attempt_at <= statement_timestamp() THEN 'expired_send_lease'
+              WHEN n.send_started_at IS NOT NULL THEN 'sending'
+              WHEN c.status = 'BLOCKED' THEN 'blocked'
+              WHEN n.next_attempt_at > statement_timestamp() THEN 'scheduled_or_leased'
+              WHEN coalesce(n.next_attempt_at,n.created_at) < statement_timestamp() - interval '5 minutes' THEN 'overdue_ready'
+              ELSE 'ready' END AS disposition
+  FROM customer_notifications n
+  JOIN numbered t ON t.id = n.tenant_id
+  JOIN customers c ON c.tenant_id = n.tenant_id AND c.id = n.customer_id
+ WHERE n.state IN ('PENDING','FAILED','UNCONFIRMED')
+)
+SELECT tenant, kind, state, disposition, count(*) AS notifications,
+       count(DISTINCT customer_id) AS recipients, min(created_at) AS oldest, max(attempts) AS max_attempts
+  FROM queue GROUP BY tenant, kind, state, disposition ORDER BY tenant, kind, state, disposition;
+
+\echo 'Scheduled deletion cycles by required warning evidence (a missing warning is not delivery)'
+SELECT coalesce(n.state, 'MISSING') AS warning_state, count(*) AS cycles,
+       count(*) FILTER (WHERE r.delete_after <= statement_timestamp()) AS past_deadline
+  FROM service_auto_delete_runs r
+  LEFT JOIN customer_notifications n ON n.tenant_id = r.tenant_id AND n.subject_id = r.id
+       AND n.customer_id = r.customer_id AND n.kind = 'SERVICE_AUTO_DELETE_WARNING'
+ WHERE r.state = 'SCHEDULED'
+ GROUP BY n.state ORDER BY n.state;
+
+\echo 'Incident counts and latest sampled network observations (no raw contexts or Telegram messages)'
+SELECT code, sum(occurrence_count) AS recorded_occurrences,
+       min(first_seen_at) AS first_observed, max(last_seen_at) AS last_observed,
+       count(*) FILTER (WHERE context #>> '{transportObservation,aborted}' = 'true'
+         OR context->'transportObservations' @> '[{"aborted":true}]') AS sampled_timeouts,
+       count(*) FILTER (WHERE context #> '{transportObservation,networkCodes}' @> '["ECONNRESET"]'
+         OR context->'transportObservations' @> '[{"networkCodes":["ECONNRESET"]}]') AS sampled_resets,
+       max(CASE WHEN context #>> '{transportObservation,durationMs}' ~ '^[0-9]{1,9}$'
+                THEN (context #>> '{transportObservation,durationMs}')::int END) AS max_sampled_send_ms
+  FROM operational_events
+ WHERE code IN ('channels.membership_unavailable','channels.membership_customer_unresolved',
+                'telegram.customer_send_failed')
+   AND last_seen_at >= statement_timestamp() - interval '7 days'
+ GROUP BY code ORDER BY code;
+
 \echo 'Operations delivery attempts in the past seven days by UTC hour'
 SELECT date_trunc('hour', started_at AT TIME ZONE 'UTC') AS utc_hour,
        count(*) AS attempts,

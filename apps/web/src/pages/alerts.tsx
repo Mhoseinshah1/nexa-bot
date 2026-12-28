@@ -53,6 +53,58 @@ import {
 
 const SEVERITIES: readonly OperationalSeverity[] = ['DEBUG', 'INFO', 'WARN', 'ERROR', 'CRITICAL'];
 
+export function telegramObservationLines(
+  code: string,
+  context: Record<string, unknown> | null,
+): string[] {
+  if (
+    !context ||
+    !['channels.membership_unavailable', 'telegram.customer_send_failed'].includes(code)
+  )
+    return [];
+  const observations = context['transportObservations'];
+  const samples = Array.isArray(observations)
+    ? observations.slice(0, 5)
+    : [context['transportObservation']];
+  // Only closed values and bounded timings can reach the technical details.
+  return samples.flatMap((sample) => {
+    if (!sample || typeof sample !== 'object') return [];
+    const item = sample as Record<string, unknown>;
+    const codes = item['networkCodes'];
+    const safeCodes = Array.isArray(codes)
+      ? codes
+          .slice(0, 12)
+          .filter((value) =>
+            [
+              'ECONNRESET',
+              'EPIPE',
+              'UND_ERR_SOCKET',
+              'ETIMEDOUT',
+              'UND_ERR_CONNECT_TIMEOUT',
+              'UND_ERR_BODY_TIMEOUT',
+              'UND_ERR_HEADERS_TIMEOUT',
+              'ENETUNREACH',
+              'EHOSTUNREACH',
+              'ECONNREFUSED',
+              'EAI_AGAIN',
+              'ENOTFOUND',
+            ].includes(value),
+          )
+      : [];
+    const parts = [...safeCodes];
+    const stage = item['stage'];
+    if (stage === 'PREPARE' || stage === 'BEFORE_RESPONSE_HEADERS' || stage === 'RESPONSE_BODY')
+      parts.push(stage);
+    if (item['aborted'] === true) parts.push('ABORTED');
+    for (const name of ['durationMs', 'retryAfterMs']) {
+      const ms = item[name];
+      if (typeof ms === 'number' && Number.isSafeInteger(ms) && ms >= 0 && ms <= 2147483647)
+        parts.push(`${name}=${String(ms)}`);
+    }
+    return parts.length ? [parts.join(' · ')] : [];
+  });
+}
+
 /**
  * The Persian sentence a row reads as. An unreadable stored secret (NEXA-FIX-RESTORE-SECRETS
  * §2.6) names its KIND and where it is re-entered, from the row's `context.kind`; every
@@ -269,7 +321,9 @@ export function AlertsPage({
           <span className="alerts-event" title={row.code}>
             {alertMessage(row.code, row.context)}
           </span>
-          <TechnicalDetails lines={[row.code, row.message]} />
+          <TechnicalDetails
+            lines={[row.code, row.message, ...telegramObservationLines(row.code, row.context)]}
+          />
         </>
       ),
     },

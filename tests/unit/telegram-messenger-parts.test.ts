@@ -112,6 +112,7 @@ describe('a message over the Telegram bound', () => {
     expect(await messenger.send(scope, message)).toEqual({
       outcome: 'RATE_LIMITED',
       retryAfterMs: 4000,
+      partiallyDelivered: true,
     });
     expect(calls).toHaveLength(2);
 

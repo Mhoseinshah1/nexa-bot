@@ -2671,7 +2671,10 @@ ${rendered}`;
  * that never left this host is still a message the customer partly HAS: not `neverSent`.
  */
 function afterPart(index: number, answer: ClassifiedOutcome): ClassifiedOutcome {
-  if (index === 0 || answer.sent.neverSent === undefined) return answer;
+  if (index === 0) return answer;
+  if (answer.sent.outcome === 'RATE_LIMITED' || answer.sent.outcome === 'REFUSED')
+    return { ...answer, sent: { ...answer.sent, partiallyDelivered: true } };
+  if (answer.sent.neverSent === undefined) return answer;
   const { neverSent: _partly, ...sent } = answer.sent;
   return { ...answer, sent };
 }
