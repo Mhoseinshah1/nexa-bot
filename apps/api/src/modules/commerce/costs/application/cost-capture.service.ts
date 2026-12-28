@@ -1,5 +1,6 @@
 import {
   gatewayCustomerFeeMinor,
+  type CostFx,
   type CurrencyCode,
   type FxQuote,
   type GatewayCostRates,
@@ -106,14 +107,16 @@ export class CostCaptureService {
             ? await costQuote(this.deps.fx, scope, now, nested)
             : null;
         let total: bigint | null = applied.length === 0 ? null : 0n;
+        const fxByRule: Record<string, CostFx> = {};
         for (const rule of applied) {
           const amount =
             rule.amount === null
               ? null
               : amountFor(rule.basis, rule.amount, { trafficBytes: gift.trafficBytes, days: null });
           const converted =
-            amount === null ? null : convert(amount, rule.currency, currency, quote).amount;
-          total = total !== null && converted !== null ? total + converted : null;
+            amount === null ? null : convert(amount, rule.currency, currency, quote);
+          if (converted?.fx != null) fxByRule[rule.id] = converted.fx;
+          total = total !== null && converted?.amount != null ? total + converted.amount : null;
         }
         await this.deps.repository.insertTrafficGift(
           scope,
@@ -124,6 +127,7 @@ export class CostCaptureService {
             currency,
             amount: total,
             ruleIds: applied.map((rule) => rule.id),
+            fxByRule,
           },
           nested,
         );

@@ -3263,6 +3263,13 @@
       "when": 1798450725937,
       "tag": "0465_snapshot_provider_fees_and_traffic_gifts",
       "breakpoints": true
+    },
+    {
+      "idx": 466,
+      "version": "7",
+      "when": 1798451702625,
+      "tag": "0466_record_traffic_gift_fx_evidence",
+      "breakpoints": true
     }
   ]
 }

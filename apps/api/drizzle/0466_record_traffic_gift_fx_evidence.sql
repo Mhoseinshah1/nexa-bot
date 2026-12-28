@@ -1,0 +1,1 @@
+ALTER TABLE "traffic_gift_costs" ADD COLUMN "fx_by_rule" jsonb DEFAULT '{}'::jsonb NOT NULL;

@@ -182,6 +182,7 @@ export const trafficGiftCosts = pgTable(
     currency: text('currency').$type<CurrencyCode>().notNull(),
     amount: bigint('amount', { mode: 'bigint' }),
     ruleIds: jsonb('rule_ids').$type<string[]>().notNull(),
+    fxByRule: jsonb('fx_by_rule').$type<Readonly<Record<string, CostFx>>>().default({}).notNull(),
   },
   (table) => [
     tenantPolicy(),

@@ -105,6 +105,7 @@ export interface CostRepository {
       readonly currency: CurrencyCode;
       readonly amount: bigint | null;
       readonly ruleIds: readonly string[];
+      readonly fxByRule: Readonly<Record<string, CostFx>>;
     },
     tx: TransactionScope,
   ): Promise<void>;
