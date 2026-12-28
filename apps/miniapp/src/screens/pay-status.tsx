@@ -214,6 +214,24 @@ export function PayStatus({
             {status.gateway?.provider === 'TONPAYS_V2' &&
               status.tonPaysV2 === undefined &&
               status.state === 'PENDING' && <p className="muted">{t('miniapp.pay_preparing')}</p>}
+            {status.state === 'FAILED' &&
+              status.tonPaysV2?.status === 'rejected' &&
+              status.tonPaysV2.rejectionCode === 'other' &&
+              (status.order === null ? (
+                <Button onClick={() => replace({ name: 'wallet' })}>
+                  {t('miniapp.home_topup')}
+                </Button>
+              ) : (
+                (status.order.state === 'DRAFT' || status.order.state === 'AWAITING_PAYMENT') && (
+                  <Button
+                    onClick={() => {
+                      if (status.order) replace({ name: 'checkout', orderId: status.order.id });
+                    }}
+                  >
+                    {t('miniapp.retry')}
+                  </Button>
+                )
+              ))}
             <Button onClick={() => replace({ name: 'home' })}>{t('miniapp.pay_home')}</Button>
           </>
         )}

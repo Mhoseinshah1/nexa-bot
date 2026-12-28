@@ -216,9 +216,10 @@ export class TonPaysV2Adapter implements CardTransferGatewayAdapter {
         finalAmount: attempt.finalAmount,
       };
       const duplicateFee = attempt.customerFeeCharged !== false && observed.payerFeeAmount > 0n;
-      const verdict = duplicateFee
-        ? 'MISMATCH'
-        : tonPaysV2InvoiceVerdict(expected, observed, attempt.signedApproval);
+      const verdict =
+        duplicateFee || (invoice.rejection != null && observed.status !== 'rejected')
+          ? 'MISMATCH'
+          : tonPaysV2InvoiceVerdict(expected, observed, attempt.signedApproval);
       const refundUrl =
         verdict !== 'MISMATCH' &&
         invoice.web_refund_url === undefined &&
@@ -237,6 +238,13 @@ export class TonPaysV2Adapter implements CardTransferGatewayAdapter {
         finalAmount: observed.finalAmount,
         ...(verdict === 'MISMATCH'
           ? {
+              ...(context.byOrderId === true &&
+              !duplicateFee &&
+              observed.status === 'rejected' &&
+              observed.rejectionCode == null &&
+              tonPaysV2MatchesInvoice(expected, observed)
+                ? { tonPaysV2IdentityOnly: true as const }
+                : {}),
               mismatchReason: duplicateFee
                 ? 'TONPAYS_V2_DUPLICATE_PAYER_FEE'
                 : 'TONPAYS_V2_EVIDENCE_MISMATCH',
@@ -244,7 +252,10 @@ export class TonPaysV2Adapter implements CardTransferGatewayAdapter {
           : {
               tonPaysV2: {
                 ...observed,
-                ...(refundUrl === undefined ? {} : { refundUrl }),
+                // Never retain a link from an earlier stage on a final rejection.
+                ...(refundUrl === undefined && observed.status !== 'rejected'
+                  ? {}
+                  : { refundUrl: refundUrl ?? null }),
                 merchantFeeAmount:
                   verdict === 'APPROVED'
                     ? (attempt.signedApproval?.merchantFeeAmount ?? null)
@@ -529,7 +540,7 @@ function invoiceObservation(invoice: TonPaysV2Invoice): TonPaysV2InvoiceObservat
     payerFeeAmount: BigInt(invoice.payer_fee_amount),
     merchantFeeAmount: null,
     remainingAmount: BigInt(invoice.remaining_amount),
-    rejectionCode: invoice.rejection?.code ?? null,
+    rejectionCode: invoice.rejection?.documented ? invoice.rejection.code : null,
     verification: verificationOf(invoice),
   };
 }

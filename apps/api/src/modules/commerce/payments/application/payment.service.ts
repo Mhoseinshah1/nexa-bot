@@ -445,6 +445,7 @@ export interface PaymentServiceDeps {
     | 'requestReconcileInquiry'
     | 'requestInquiry'
     | 'markLateCredited'
+    | 'closeTonPaysV2Rejection'
     | 'recordTetraPayWalletApplication'
     | 'providerOrderIdTaken'
     | 'customerNumberFor'
@@ -5136,6 +5137,7 @@ export class PaymentService {
     input: {
       readonly reasonCode: string;
       readonly notifyCustomer: boolean;
+      readonly tonPaysOtherReadAt?: Date;
       /** Round 6: the provider's sanitised `reject_reasons`, recorded in the audit row. */
       readonly providerReasons?: readonly string[];
     },
@@ -5155,17 +5157,29 @@ export class PaymentService {
       async (tx) => {
         await this.assertScopeActive(scope, tx);
         const payment = await this.deps.repository.findByIdForUpdate(scope, paymentId, tx);
-        if (payment === null || payment.method !== 'GATEWAY' || payment.state !== 'PENDING') {
+        if (payment === null || payment.method !== 'GATEWAY') return false;
+        const readAt = input.tonPaysOtherReadAt;
+        if (payment.state !== 'PENDING' && !(payment.state === 'UNKNOWN' && readAt !== undefined))
           return false;
-        }
-        const moved = await this.deps.repository.resolve(
-          scope,
-          paymentId,
-          'FAILED',
-          { resolvedByAdminId: null, resolutionNote: note, resolvedAt: now },
-          now,
-          tx,
-        );
+        if (
+          readAt !== undefined &&
+          (actor.type !== 'SYSTEM_JOB' ||
+            payment.gatewayProvider !== 'TONPAYS_V2' ||
+            !(await this.deps.gatewayInvoices.closeTonPaysV2Rejection?.(
+              scope,
+              paymentId,
+              readAt,
+              tx,
+            )))
+        )
+          return false;
+        const resolution = { resolvedByAdminId: null, resolutionNote: note, resolvedAt: now };
+        const moved =
+          payment.state === 'UNKNOWN'
+            ? await this.deps.repository.reconcileFail(scope, paymentId, resolution, now, tx)
+            : await this.deps.repository.resolve(scope, paymentId, 'FAILED', resolution, now, tx);
+        if (!moved && readAt !== undefined)
+          throw new Error('TonPays V2 payment changed during rejection');
         if (!moved) return false;
         await this.deps.audit.record(
           scope,
@@ -5174,7 +5188,7 @@ export class PaymentService {
             action: GATEWAY_FAIL_ACTION,
             entityType: 'Payment',
             entityId: paymentId,
-            before: { state: 'PENDING' },
+            before: { state: payment.state },
             after: {
               state: 'FAILED',
               orderId: payment.orderId,
@@ -5793,7 +5807,9 @@ export class PaymentService {
         payment.gatewayProvider !== null &&
         row.canInquire &&
         PAYMENT_GATEWAY_DESCRIPTORS[payment.gatewayProvider].approval === 'INQUIRY' &&
-        ['UNKNOWN', 'PENDING', 'EXPIRED'].includes(payment.state)
+        (['UNKNOWN', 'PENDING', 'EXPIRED'].includes(payment.state) ||
+          (payment.gatewayProvider === 'TONPAYS_V2' &&
+            ['FAILED', 'CONFIRMED'].includes(payment.state)))
       )
         actions.push('REFRESH');
       result.set(payment.id, actions);

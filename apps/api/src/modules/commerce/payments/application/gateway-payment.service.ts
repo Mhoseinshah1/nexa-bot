@@ -2526,6 +2526,54 @@ export class GatewayPaymentService {
       return 'ERROR';
     }
 
+    // Page 65: a refund page can first appear after closure. A manual read of
+    // the same terminal invoice may replace only that link. Never run settlement
+    // again, restore a stale partial status or infer a payout from historic rial.
+    if (
+      tonPaysV2 !== undefined &&
+      operatorAsked &&
+      ((invoice.outcome === 'UNSUCCESSFUL' && invoice.providerStatus === 'rejected') ||
+        ((invoice.outcome === 'SETTLED' || invoice.outcome === 'ALREADY_SETTLED') &&
+          invoice.providerStatus === 'approved'))
+    ) {
+      const observed = outcome.tonPaysV2;
+      const priorReason =
+        invoice.providerStatus === 'rejected'
+          ? (await this.deps.providerRequests?.factsFor(scope, invoice.paymentId))?.rejectReasons[0]
+          : undefined;
+      const matches =
+        observed !== undefined &&
+        observed.status === invoice.providerStatus &&
+        (observed.status === 'approved'
+          ? outcome.verdict === 'APPROVED'
+          : outcome.verdict === 'UNSUCCESSFUL' &&
+            observed.rejectionCode != null &&
+            observed.rejectionCode === priorReason);
+      const kept = await this.deps.uow.run(scope, (tx) =>
+        this.deps.invoices.recordInquiry(
+          scope,
+          invoice.paymentId,
+          {
+            status: null,
+            paid: null,
+            requestAmount: null,
+            finalAmount: null,
+            adoptInvoiceId: null,
+            errorCode: matches ? null : 'nexa.tonpays_v2_terminal_conflict',
+            ...(matches ? { tonPaysV2RefundPageOnly: observed.refundUrl ?? null } : {}),
+            tonPaysV2WebhookCountAtClaim: invoice.webhookCount,
+            claimedUntil: leaseUntil,
+            nextInquiryAt: null,
+            postDeadline: false,
+          },
+          at,
+          tx,
+        ),
+      );
+      if (!kept) return 'LOST';
+      return matches ? 'CHANGED' : 'ERROR';
+    }
+
     /*
      * CentralPay (`docs/centralpay-gateway-audit.md` §5.4): the provider's reference for the
      * money is bound to THIS attempt, write-once, in the transaction that records the answer —
@@ -2601,15 +2649,16 @@ export class GatewayPaymentService {
       let recoveredInvoiceId: string | null = null;
       if (
         invoice.creationState === 'CREATE_UNKNOWN' &&
-        verdict !== 'MISMATCH' &&
-        outcome.tonPaysV2 !== undefined &&
-        outcome.tonPaysV2Payable !== undefined
+        ((verdict !== 'MISMATCH' &&
+          outcome.tonPaysV2 !== undefined &&
+          outcome.tonPaysV2Payable !== undefined) ||
+          (tonPaysV2 !== undefined && outcome.tonPaysV2IdentityOnly === true && !heldIdentity))
       ) {
         const recovered = await this.deps.invoices.recordCreated(
           scope,
           invoice.paymentId,
           {
-            ...outcome.tonPaysV2Payable,
+            ...(outcome.tonPaysV2Payable ?? { invoiceUrl: null, webInvoiceUrl: null, card: null }),
             invoiceId: outcome.invoiceId,
             requestAmount: outcome.requestAmount,
             finalAmount: outcome.finalAmount,
@@ -3056,13 +3105,24 @@ export class GatewayPaymentService {
     }
 
     if (verdict === 'UNSUCCESSFUL') {
-      if (eligible) {
-        await this.deps.payments.failGatewayPayment(scope, actor, invoice.paymentId, {
-          reasonCode: `${invoice.provider.toLowerCase()}:${outcome.status}`,
-          notifyCustomer: true,
-          // Round 6: the provider's own reasons go into the payment's audit with the failure.
-          providerReasons: outcome.facts?.rejectReasons ?? [],
-        });
+      const other =
+        invoice.provider === 'TONPAYS_V2' &&
+        outcome.tonPaysV2?.rejectionCode === 'other' &&
+        outcome.status === 'rejected';
+      if (eligible || (other && (paymentState === 'UNKNOWN' || paymentState === 'PENDING'))) {
+        const failed = await this.deps.payments.failGatewayPayment(
+          scope,
+          actor,
+          invoice.paymentId,
+          {
+            ...(other ? { tonPaysOtherReadAt: at } : {}),
+            reasonCode: `${invoice.provider.toLowerCase()}:${outcome.status}`,
+            notifyCustomer: true,
+            // Round 6: the provider's own reasons go into the payment's audit with the failure.
+            providerReasons: outcome.facts?.rejectReasons ?? [],
+          },
+        );
+        if (other) return failed ? 'UNSUCCESSFUL' : 'LOST';
       }
       await this.deps.invoices.recordOutcome(scope, invoice.paymentId, 'UNSUCCESSFUL', at);
       return 'UNSUCCESSFUL';
@@ -5246,12 +5306,18 @@ export class GatewayPaymentService {
     if (
       view.invoice.provider === 'TONPAYS_V2' &&
       view.invoice.creationState === 'CREATED' &&
-      view.invoice.outcome === null &&
       (view.invoice.botInstanceId === null || view.invoice.botInstanceId === scope.botInstanceId) &&
-      (view.payment.state === 'UNKNOWN' ||
-        view.payment.state === 'EXPIRED' ||
-        (view.payment.state === 'PENDING' &&
-          (gatewaySettlementDeadline(view.payment)?.getTime() ?? 0) <= now.getTime()))
+      ((view.invoice.outcome === null &&
+        (view.payment.state === 'UNKNOWN' ||
+          view.payment.state === 'EXPIRED' ||
+          (view.payment.state === 'PENDING' &&
+            (gatewaySettlementDeadline(view.payment)?.getTime() ?? 0) <= now.getTime()))) ||
+        (view.payment.state === 'FAILED' &&
+          view.invoice.outcome === 'UNSUCCESSFUL' &&
+          view.invoice.providerStatus === 'rejected') ||
+        (view.payment.state === 'CONFIRMED' &&
+          (view.invoice.outcome === 'SETTLED' || view.invoice.outcome === 'ALREADY_SETTLED') &&
+          view.invoice.providerStatus === 'approved'))
     ) {
       await this.deps.uow.run(scope, (tx) =>
         this.deps.invoices.requestReconcileInquiry(

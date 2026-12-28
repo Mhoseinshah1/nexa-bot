@@ -265,7 +265,11 @@ export class DrizzlePaymentRepository implements PaymentRepository {
           AND NOT EXISTS (SELECT 1 FROM gateway_provider_requests r WHERE r.tenant_id=gi.tenant_id AND r.payment_id=gi.payment_id
           AND r.kind='CANCEL' AND r.state IN ('REQUESTED','SENT','UNKNOWN','APPLIED')))`,
         canInquire: sql<boolean>`EXISTS (SELECT 1 FROM gateway_invoices gi WHERE gi.tenant_id = ${payments.tenantId}
-       AND gi.payment_id = ${payments.id} AND gi.outcome IS NULL AND gi.creation_state IN ('CREATED','CREATE_UNKNOWN')
+       AND gi.payment_id = ${payments.id} AND ((gi.outcome IS NULL AND ${payments.state} IN ('UNKNOWN','PENDING','EXPIRED'))
+         OR (gi.provider='TONPAYS_V2' AND
+         ((gi.outcome='UNSUCCESSFUL' AND gi.provider_status='rejected' AND ${payments.state}='FAILED') OR
+          (gi.outcome IN ('SETTLED','ALREADY_SETTLED') AND gi.provider_status='approved' AND ${payments.state}='CONFIRMED'))))
+       AND gi.creation_state IN ('CREATED','CREATE_UNKNOWN')
        AND (gi.provider_invoice_id IS NOT NULL OR gi.hinted_invoice_id IS NOT NULL OR gi.provider IN ('CUSTOM','TONPAYS_V2')))`,
       })
       .from(payments)

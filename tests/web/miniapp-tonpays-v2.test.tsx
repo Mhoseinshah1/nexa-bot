@@ -38,7 +38,7 @@ const custom = {
 
 function mount(
   tonPaysV2: MiniAppTonPaysV2Payment,
-  paymentState: 'PENDING' | 'CONFIRMED' | 'EXPIRED' | 'UNKNOWN' = 'PENDING',
+  paymentState: 'PENDING' | 'CONFIRMED' | 'EXPIRED' | 'UNKNOWN' | 'FAILED' = 'PENDING',
 ) {
   const posts: { path: string; key: string | null; body: unknown }[] = [];
   const openLink = vi.fn();
@@ -80,10 +80,11 @@ function mount(
       });
     }),
   );
+  const replace = vi.fn();
   state.ctx = {
     api: new MiniAppApi(BOT),
     me: { botLink: 'https://t.me/nexa_fixture_bot' },
-    replace: vi.fn(),
+    replace,
   };
   (window as unknown as { Telegram: unknown }).Telegram = {
     WebApp: { initData: 'fixture=1', openLink, openTelegramLink },
@@ -93,7 +94,7 @@ function mount(
     value: { writeText: clipboard },
   });
   render(<PayStatus paymentId={PAYMENT} />);
-  return { posts, openLink, openTelegramLink, clipboard };
+  return { posts, openLink, openTelegramLink, clipboard, replace };
 }
 
 afterEach(() => {
@@ -105,6 +106,27 @@ afterEach(() => {
 });
 
 describe('TonPays V2 payment status in the Mini App', () => {
+  it('routes a rejected top-up back to the wallet without starting another charge', async () => {
+    const { posts, replace } = mount(
+      {
+        ...details,
+        kind: 'HOSTED',
+        webUrl: WEB,
+        telegramUrl: TELEGRAM,
+        status: 'rejected',
+        paidAmountRial: '55156',
+        rejectionCode: 'other',
+      },
+      'FAILED',
+    );
+    expect(await screen.findByText(fa('miniapp.tonpays_rejection_other'))).toBeTruthy();
+    expect(screen.queryByText(fa('miniapp.tonpays_open_web'))).toBeNull();
+    expect(screen.getByRole('button', { name: fa('miniapp.pay_check') })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: fa('miniapp.home_topup') }));
+    expect(replace).toHaveBeenCalledWith({ name: 'wallet' });
+    expect(posts).toEqual([]);
+  });
+
   it('shows both hosted links without claiming payment or calling a mutation on link open', async () => {
     const { posts, openLink, openTelegramLink } = mount({
       ...details,

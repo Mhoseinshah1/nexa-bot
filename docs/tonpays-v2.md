@@ -10,6 +10,16 @@ Pages 16–18, 30–35 and 40–45 distinguish receipt submission from the invoi
 
 Use the status control to queue a spaced authenticated read. Compare the latest successful read, latest error and callback information in payment details. The successful-read timestamp starts empty for historical rows. An expired, verified zero-payment invoice without outstanding evidence can stop blocking checkout. A subsequent approval still needs late-payment checks. Only reconcile a negative decision when the bound inquiry establishes a final unpaid failure. Track a rejected short payment's return separately via the documented refund lookup (pages 64–73). Never infer payout completion from the link or rejection alone.
 
+### Historical partial payments and final rejection
+
+See the [page-by-page matrix](tonpays-v2-contract.md). The owner relayed TonPays support's clarification for WWN3DG7P. A fresh, bound rejected invoice with the literal code `other` closes even with historical paid rial. A 500000 rial request, 551560 final, 55156 paid and 496404 arithmetic remainder with no refund page requires no further transfer or wait for a refund. Keep the historical amounts. Do not schedule a payout from them. A separate payout or fresh refund link remains visible independently. A missing or unrecognised code does not qualify, even if its display label is generic.
+
+1. From this checkout on the installation, the owner can run `bash scripts/tonpays-v2-reconciliation-dry-run.sh`. This bounded read-only inventory reports up to 200 candidates and the full count. It makes no HTTP requests. Keep the report private. Candidate status alone cannot authorize closure.
+2. In the corresponding tenant and payment lane, find the tracking code in Payment Operations. For REQUEST_INQUIRY, request a status refresh. For LOOKUP_BY_ORDER, use the existing lost-create inquiry. Wait out any provider backoff or queued read. Escalate REVIEW_EVIDENCE for manual investigation. Never create a replacement on a timeout.
+3. After the worker pass, verify the successful inquiry time, reason, unchanged amounts and independent refund state. The payment and unsuccessful outcome commit together for a verified other rejection on a pending or unknown payment. A conflicting signed approval precludes this path. Repeat the inventory after each batch. No SQL writes, backfill, force confirmation or card submission are part of recovery.
+
+Page 65 also covers refunds discovered after closure. Refresh a failed rejected or settled approved invoice from the payment list or customer status screen. A matching authenticated terminal response refreshes the provider page only. A different state or rejection reason is a conflict. The check never posts a destination or re-enters settlement.
+
 ## Checkout and evidence
 
 | Mode            | Customer path                                                                            |
@@ -30,9 +40,9 @@ Overpayment returns are separate provider obligations. A customer can confirm a 
 
 ## The payer's identity and verification
 
-The payer is the customer's numeric Telegram ID on hosted and custom Telegram checkout (pp. 19, 49). Only custom Web may name a payer otherwise, and there NEXA sends its own opaque number. An attempt keeps the payer it was opened with.
+The payer is the customer's numeric Telegram ID on hosted and custom Telegram checkout (pp. 19, 54). Only custom Web may name a payer otherwise, and there NEXA sends its own opaque number. An attempt keeps the payer it was opened with.
 
-For some amounts the provider asks the payer to verify first (pp. 36–38). The invoice then carries `verification` and `card: null`. This is a created invoice, not a lost answer:
+For some amounts the provider asks the payer to verify first (pp. 37–39). The invoice then carries `verification` and `card: null`. This is a created invoice, not a lost answer:
 
 | `verification.status` | What the customer sees                                                       |
 | --------------------- | ---------------------------------------------------------------------------- |
@@ -44,7 +54,7 @@ NEXA never asks for a national ID or a birth date, and shows only an `https` lin
 
 `expiration_minutes` is sent as 60, the lifetime of a NEXA attempt, so the merchant panel's setting cannot leave the two apart.
 
-An `underpaid` rejection may carry a `paid_amount` above zero (p. 59). It fails the attempt, credits nothing, and shows the provider's `web_refund_url` to the customer.
+An `underpaid` rejection may carry a `paid_amount` above zero (pp. 64–65). It fails the attempt, credits nothing, and shows the provider's `web_refund_url` to the customer.
 
 ## Callback and operational controls
 

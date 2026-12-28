@@ -217,6 +217,132 @@ describe('TonPays V2 HTTP transport with provider fixtures', () => {
     });
   });
 
+  it.each([
+    [
+      403,
+      [
+        'not_authenticated',
+        'invalid_api_key',
+        'merchant_not_approved',
+        'merchant_suspended',
+        'merchant_inactive',
+        'account_banned',
+        'origin_required',
+        'origin_mismatch',
+        'custom_gateway_not_approved',
+        'custom_gateway_required',
+        'verification_required',
+      ],
+    ],
+    [
+      400,
+      [
+        'validation_failed',
+        'order_id_already_used',
+        'source_required',
+        'amount_below_minimum',
+        'amount_above_maximum',
+        'invoice_creation_disabled',
+        'payable_amount_unavailable',
+        'receipt_not_allowed',
+        'receipt_already_used',
+        'receipt_limit_reached',
+        'invoice_not_cancellable',
+        'card_change_not_allowed',
+        'no_other_card_available',
+        'refund_destination_already_set',
+        'refund_not_pending',
+        'refund_not_allowed',
+      ],
+    ],
+    [404, ['not_found']],
+    [429, ['throttled', 'card_change_too_soon']],
+    [503, ['payment_card_unavailable']],
+  ] as const)(
+    'preserves documented HTTP %i machine codes without leaking messages',
+    async (status, codes) => {
+      for (const code of codes) {
+        const { client } = clientFor(failure(code, status, null, { 'retry-after': '32' }));
+        await expect(client.getInvoice(INVOICE)).rejects.toMatchObject({
+          status,
+          code,
+          message: 'TonPays V2: ' + code,
+          retryAfterSeconds: 32,
+        });
+      }
+    },
+  );
+
+  it('rejects undocumented order characters before an invoice can leave Nexa (p. 19)', async () => {
+    const { client, fetch } = clientFor(success(hostedInvoice));
+    for (const orderId of ['NX.test', 'NX%23', 'NX 1', 'NX#1', 'NX?1', 'NX۱۲']) {
+      await expect(client.createInvoice({ ...CREATE, orderId })).rejects.toMatchObject({
+        code: 'invalid_request',
+      });
+    }
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    'receipt_amount_mismatch',
+    'duplicate_receipt',
+    'amount_not_received',
+    'fake_receipt',
+    'invalid_receipt',
+    'destination_mismatch',
+    'underpaid',
+    'other',
+    'future_code',
+    null,
+  ])(
+    'separates rejection %s from historical payment and an independent refund page',
+    async (code) => {
+      const rejected = {
+        ...hostedInvoice,
+        status: 'rejected',
+        rejection: code === null ? null : { code, user_message: 'x' },
+      };
+      const url = 'https://refund.tonpays.org/r/4800000001?t=synthetic';
+      const { fetch } = clientFor(
+        success({ ...rejected, ...(code === 'underpaid' ? { web_refund_url: null } : {}) }, 200),
+        success(
+          { ...rejected, paid_amount: 55156, remaining_amount: 2454094, web_refund_url: url },
+          200,
+        ),
+      );
+      const adapter = new TonPaysV2Adapter(fetch);
+      const read = () =>
+        adapter.inquire(API_KEY, INVOICE, {
+          providerOrderId: ORDER,
+          providerUserId: PAYER,
+          sentAmount: 2500000n,
+          hintedPaymentId: null,
+          tonPaysV2: {
+            accountId: 'test',
+            paymentMode: { mode: 'hosted', returnUrl: null },
+            finalAmount: 2509250n,
+            customerFeeCharged: false,
+            signedApproval: null,
+          },
+        });
+      const documented = code !== null && code !== 'future_code';
+      const first = await read();
+      expect(first).toMatchObject({
+        kind: 'OBSERVED',
+        paid: false,
+        verdict: documented ? 'UNSUCCESSFUL' : 'MISMATCH',
+      });
+      if (code === 'other') expect(first).toMatchObject({ tonPaysV2: { refundUrl: null } });
+      const second = await read();
+      expect(second).toMatchObject({
+        kind: 'OBSERVED',
+        paid: false,
+        verdict: code === 'other' || code === 'underpaid' ? 'UNSUCCESSFUL' : 'MISMATCH',
+      });
+      if (code === 'other') expect(second).toMatchObject({ tonPaysV2: { refundUrl: url } });
+    },
+  );
+
   it('reads a rejection for a reason nobody documented yet as a rejection', async () => {
     const rejected = (code: string) =>
       success(

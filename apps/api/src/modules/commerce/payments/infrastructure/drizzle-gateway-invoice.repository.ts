@@ -1373,6 +1373,7 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
       readonly tonPaysV2?: TonPaysV2InvoiceObservation;
       readonly errorCode: string | null;
       readonly tetraPayReadStartedAt?: Date;
+      readonly tonPaysV2RefundPageOnly?: string | null;
       readonly tonPaysV2WebhookCountAtClaim?: number;
       readonly adoptInvoiceId: string | null;
       readonly nextInquiryAt: Date | null;
@@ -1422,6 +1423,9 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
               finalAmount: result.finalAmount,
             }),
         ...(result.adoptInvoiceId === null ? {} : { providerInvoiceId: result.adoptInvoiceId }),
+        ...(result.tonPaysV2RefundPageOnly === undefined
+          ? {}
+          : { tonPaysV2RefundUrl: result.tonPaysV2RefundPageOnly, lastSuccessfulInquiryAt: now }),
         ...tonPaysV2Figures(result.tonPaysV2),
         // The payment an identity-checked answer described is the one the next read follows.
         ...(result.hintedPaymentId === undefined || result.hintedPaymentId === null
@@ -1515,6 +1519,50 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
       )
       .returning({ paymentId: gatewayInvoices.paymentId });
     return rows.length > 0;
+  }
+
+  async closeTonPaysV2Rejection(
+    scope: TenantContext,
+    paymentId: PaymentId,
+    readAt: Date,
+    tx: unknown,
+  ): Promise<boolean> {
+    const gi = gatewayInvoices;
+    const inbox =
+      this.lane === 'DIGITAL'
+        ? sql`digital_tonpays_v2_callback_inbox`
+        : sql`tonpays_v2_callback_inbox`;
+    const account = this.lane === 'DIGITAL' ? gi.digitalAccountId : gi.tonPaysV2AccountId;
+    // The GET committed before this transaction. Fence a newer read, a callback
+    // racing the decision, and an approval still waiting for its worker.
+    const rows = await this.exec(tx)
+      .update(gi)
+      .set({ outcome: 'UNSUCCESSFUL', outcomeAt: readAt, nextInquiryAt: null, updatedAt: readAt })
+      .where(
+        and(
+          this.mine(requireTenantId(scope)),
+          eq(gi.paymentId, paymentId),
+          eq(gi.provider, 'TONPAYS_V2'),
+          eq(gi.creationState, 'CREATED'),
+          eq(gi.providerStatus, 'rejected'),
+          eq(gi.providerPaid, false),
+          isNotNull(gi.providerInvoiceId),
+          isNotNull(account),
+          isNull(gi.outcome),
+          isNull(gi.lateCompletionObservedAt),
+          eq(gi.lastInquiryAt, readAt),
+          eq(gi.lastSuccessfulInquiryAt, readAt),
+          isNull(gi.lastInquiryErrorCode),
+          or(isNull(gi.lastWebhookAt), lte(gi.lastWebhookAt, readAt)),
+          sql`EXISTS (SELECT 1 FROM gateway_invoice_provider_facts f WHERE f.tenant_id=${gi.tenantId}
+          AND f.payment_id=${gi.paymentId} AND f.reject_reasons='["other"]'::jsonb)`,
+          sql`NOT EXISTS (SELECT 1 FROM ${inbox} c WHERE c.tenant_id=${gi.tenantId}
+          AND c.provider_account_id=${account} AND c.invoice_id=${gi.providerInvoiceId}
+          AND c.order_id=${gi.providerOrderId} AND c.event='invoice.approved')`,
+        ),
+      )
+      .returning({ id: gi.paymentId });
+    return rows.length === 1;
   }
 
   async recordOutcome(

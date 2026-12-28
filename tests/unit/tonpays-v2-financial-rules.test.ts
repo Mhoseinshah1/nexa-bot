@@ -34,6 +34,36 @@ const approved: TonPaysV2InvoiceObservation = {
 };
 
 describe('TonPays V2 evidence and amounts', () => {
+  it('WWN3DG7P: a bound other rejection closes with historical rial, never credits', () => {
+    const identity = {
+      ...expected,
+      invoiceId: 'TP-JVV56ZTJKF',
+      orderId: 'NX1f6da9744fa6abf950',
+      requestAmount: 500000n,
+      finalAmount: 551560n,
+    };
+    const rejected = {
+      ...approved,
+      ...identity,
+      status: 'rejected',
+      rejectionCode: 'other',
+      paidAmount: 55156n,
+      remainingAmount: 496404n,
+      refundUrl: null,
+    } as const;
+    expect(tonPaysV2InvoiceVerdict(identity, rejected, null)).toBe('UNSUCCESSFUL');
+    expect(tonPaysV2InvoiceVerdict(identity, rejected, approved)).toBe('MISMATCH');
+    for (const change of [
+      { remainingAmount: 496405n },
+      { payer: '42' },
+      { invoiceId: 'TP-WRONG' },
+      { orderId: 'NX-other' },
+      { requestAmount: 500001n },
+    ]) {
+      expect(tonPaysV2InvoiceVerdict(identity, { ...rejected, ...change }, null)).toBe('MISMATCH');
+    }
+  });
+
   it('converts whole Toman to rial and preserves exact rial input', () => {
     const policy = { policy: 'SAME_UNIT' } as const;
     expect(tonPaysV2AmountOf(money(250_925n, 'IRT'), policy)).toBe(2_509_250n);
