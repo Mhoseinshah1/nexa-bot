@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 import { SALE_ORDER_PURPOSES, type CurrencyCode, type TenantContext } from '@nexa/contracts';
 import type { Database, Executor } from '../../../../infrastructure/persistence/database.js';
+import { readReportingHistoryIssues } from '../../../../infrastructure/persistence/reporting-history.js';
 import {
   requireTenantId,
   type TransactionScope,
@@ -105,6 +106,9 @@ export class DrizzleNightlyReportReader implements NightlyReportReader {
              AND currency = ${currency} AND purpose = ANY(${salePurposes})
              AND settled_at >= ${previousStart} AND settled_at < ${previousEnd}`,
     );
+    const previousHistory = await readReportingHistoryIssues(this.exec(tx), tenantId, [
+      previousStart,
+    ]);
     const [best] = await this.rows(
       tx,
       sql`SELECT EXTRACT(HOUR FROM settled_at AT TIME ZONE ${timezone})::int AS h,
@@ -352,6 +356,7 @@ export class DrizzleNightlyReportReader implements NightlyReportReader {
       time: tally('ADD_TIME'),
       other,
       previousGross: big(previous?.['s']),
+      previousHistoryUnverified: previousHistory.has(previousStart.getTime()),
       bestHour: best === undefined ? null : num(best['h']),
       newCustomers: num(created?.['n']),
       activeCustomers: num(active?.['n']),

@@ -825,6 +825,7 @@ function reportData(overrides: Partial<NightlyReportData> = {}): NightlyReportDa
     time: tally(1, 50_000),
     other: tally(0, 0),
     previousGross: 1_500_000n,
+    previousHistoryUnverified: false,
     bestHour: 21,
     newCustomers: 5,
     activeCustomers: 9,
