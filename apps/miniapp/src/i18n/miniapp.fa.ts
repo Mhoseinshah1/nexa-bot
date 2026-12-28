@@ -102,6 +102,8 @@ export const MINIAPP_FA = {
   'miniapp.service_files': 'فایل‌های اتصال',
   'miniapp.service_files_in_bot': 'سرویس را در ربات باز کنید و «دریافت فایل‌های اتصال» را بزنید.',
   'miniapp.service_files_open_bot': 'باز کردن سرویس در ربات',
+  'miniapp.service_files_download': 'دانلود فایل‌های اتصال',
+  'miniapp.service_files_download_hint': 'فایل‌ها با قالب اصلی در یک بستهٔ ZIP دریافت می‌شوند.',
   'miniapp.service_files_manual':
     'در ربات، از بخش «سرویس‌های من» این سرویس را باز کنید و «دریافت فایل‌های اتصال» را بزنید.',
   'miniapp.service_files_unavailable':
@@ -249,6 +251,12 @@ export const MINIAPP_FA = {
   'miniapp.pay_confirmed': 'پرداخت تأیید شد.',
   'miniapp.pay_closed': 'این پرداخت بسته شده است.',
   'miniapp.pay_delivery': 'سرویس شما ساخته می‌شود و لینک آن در ربات هم فرستاده می‌شود.',
+  'miniapp.pay_delivery_PENDING': 'پرداخت تأیید شد. سرویس در حال آماده‌سازی است.',
+  'miniapp.pay_delivery_REVIEW': 'وضعیت آماده‌سازی سرویس در حال بررسی است.',
+  'miniapp.pay_delivery_UNAVAILABLE': 'این سرویس از طریق این سفارش در دسترس نیست.',
+  'miniapp.pay_delivery_READY': 'سرویس آماده و قابل مشاهده است.',
+  'miniapp.pay_open_service': 'مشاهدهٔ سرویس',
+  'miniapp.pay_check_delivery': 'بررسی وضعیت تحویل',
   'miniapp.pay_order_state_DRAFT': 'پیش‌فاکتور',
   'miniapp.pay_order_state_AWAITING_PAYMENT': 'در انتظار پرداخت',
   'miniapp.pay_order_state_PAID': 'پرداخت‌شده',

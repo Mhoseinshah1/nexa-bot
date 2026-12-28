@@ -77,6 +77,7 @@ function Detail({
   onChanged: () => void;
 }) {
   const {
+    api,
     navigate,
     me: { botLink },
   } = useApp();
@@ -88,6 +89,26 @@ function Detail({
   const [copied, setCopied] = useState(false);
   const [sheet, setSheet] = useState<'qr' | 'location' | null>(null);
   const [action, setAction] = useState<MiniAppServiceAction | null>(null);
+  const [downloading, setDownloading] = useState(false);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
+  const downloadFiles = async () => {
+    setDownloading(true);
+    setDownloadError(null);
+    try {
+      const url = await api.blob(MINIAPP_ROUTES.serviceFilesZip, { serviceId: service.id });
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'nexa-connection-files.zip';
+      document.body.append(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (failure) {
+      setDownloadError(errorText(failure));
+    } finally {
+      setDownloading(false);
+    }
+  };
   const left =
     BigInt(service.trafficLimitBytes) > 0n
       ? BigInt(service.trafficLimitBytes) - BigInt(service.trafficUsedBytes)
@@ -118,23 +139,33 @@ function Detail({
           )}
         </p>
       </Card>
-      {service.connectionFiles !== undefined && (
+      {(service.connectionFiles !== undefined || service.connectionFilesDownload === true) && (
         <Card>
           <h2>{t('miniapp.service_files')}</h2>
           <p>
             {t(
-              service.connectionFiles === 'UNAVAILABLE'
-                ? 'miniapp.service_files_unavailable'
-                : serviceBotLink === null
-                  ? 'miniapp.service_files_manual'
-                  : 'miniapp.service_files_in_bot',
+              service.connectionFilesDownload === true
+                ? 'miniapp.service_files_download_hint'
+                : service.connectionFiles === 'UNAVAILABLE'
+                  ? 'miniapp.service_files_unavailable'
+                  : serviceBotLink === null
+                    ? 'miniapp.service_files_manual'
+                    : 'miniapp.service_files_in_bot',
             )}
           </p>
-          {serviceBotLink !== null && (
-            <Button onClick={() => openTelegram(serviceBotLink)}>
-              {t('miniapp.service_files_open_bot')}
-            </Button>
-          )}
+          <div className="actions">
+            {service.connectionFilesDownload === true && (
+              <Button primary disabled={downloading} onClick={() => void downloadFiles()}>
+                {t('miniapp.service_files_download')}
+              </Button>
+            )}
+            {serviceBotLink !== null && (
+              <Button onClick={() => openTelegram(serviceBotLink)}>
+                {t('miniapp.service_files_open_bot')}
+              </Button>
+            )}
+          </div>
+          {downloadError !== null && <p className="error">{downloadError}</p>}
         </Card>
       )}
       {subscriptionUrl !== null && (

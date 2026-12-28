@@ -20,8 +20,7 @@ const POLL_MS = 5000;
 /**
  * وضعیت پرداخت: what the reads the bot already has can say — the payment's own state, the
  * gateway attempt (and its page, once the provider made it), whether a receipt was filed,
- * and the order. There is no timeline with times: no customer-own record of those steps
- * exists, and the outcome reaches the customer in the bot through its notifications.
+ * the order and the actual service state. Telegram notifications remain independent.
  */
 export function PayStatus({
   paymentId,
@@ -47,6 +46,7 @@ export function PayStatus({
   const open =
     loaded.state === 'ready' &&
     (loaded.data.state === 'PENDING' ||
+      loaded.data.delivery?.state === 'PENDING' ||
       loaded.data.renewal?.state === 'PENDING' ||
       loaded.data.tonPaysV2?.status === 'processing' ||
       (loaded.data.tonPaysV2?.kind === 'CUSTOM_WEB' &&
@@ -178,9 +178,13 @@ export function PayStatus({
               )}
               {status.state === 'CONFIRMED' &&
                 status.order !== null &&
+                status.delivery === undefined &&
                 status.renewal === undefined && (
                   <p className="muted">{t('miniapp.pay_delivery')}</p>
                 )}
+              {status.delivery !== undefined && (
+                <Delivery status={status.delivery} refresh={reload} />
+              )}
               {error !== null && <p className="error">{error}</p>}
             </Card>
             {status.tonPaysV2 !== undefined && (
@@ -201,6 +205,28 @@ export function PayStatus({
         )}
       </Loading>
     </main>
+  );
+}
+
+function Delivery({
+  status,
+  refresh,
+}: {
+  status: NonNullable<MiniAppPaymentStatus['delivery']>;
+  refresh: () => void;
+}) {
+  const { replace } = useApp();
+  return (
+    <div aria-live="polite">
+      <p>{t(`miniapp.pay_delivery_${status.state}`)}</p>
+      {status.state === 'READY' ? (
+        <Button primary onClick={() => replace({ name: 'service', serviceId: status.serviceId })}>
+          {t('miniapp.pay_open_service')}
+        </Button>
+      ) : status.state !== 'UNAVAILABLE' ? (
+        <Button onClick={refresh}>{t('miniapp.pay_check_delivery')}</Button>
+      ) : null}
+    </div>
   );
 }
 

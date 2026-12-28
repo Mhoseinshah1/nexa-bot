@@ -1007,6 +1007,20 @@ describe('the mini-app surface', () => {
 
       const paid = await call(token, 'POST', MINIAPP_ROUTES.orderPayWallet, { orderId: draft.id });
       expect(paid.statusCode, paid.body).toBe(201);
+      const { paymentId: purchasePaymentId } = miniAppWalletPayResponseSchema.parse(
+        JSON.parse(paid.body),
+      );
+      const purchase = async () =>
+        miniAppPaymentStatusSchema.parse(
+          JSON.parse(
+            (await call(token, 'GET', MINIAPP_ROUTES.payment, { paymentId: purchasePaymentId }))
+              .body,
+          ),
+        );
+      expect(await purchase()).toMatchObject({
+        state: 'CONFIRMED',
+        delivery: { state: 'PENDING' },
+      });
       await ctx.container.provisionerLoop.tick();
 
       const list = miniAppServicesResponseSchema.parse(
@@ -1014,6 +1028,7 @@ describe('the mini-app surface', () => {
       );
       expect(list.total).toBe(1);
       const serviceId = list.items[0]?.id as string;
+      expect((await purchase()).delivery).toEqual({ state: 'READY', serviceId });
       const detail = miniAppServiceDetailSchema.parse(
         JSON.parse((await call(token, 'GET', MINIAPP_ROUTES.service, { serviceId })).body),
       );
