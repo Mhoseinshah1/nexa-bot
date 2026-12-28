@@ -5013,6 +5013,26 @@ export const paymentGatewaySignalSchema = z.object({
 });
 export type PaymentGatewaySignal = z.infer<typeof paymentGatewaySignalSchema>;
 
+export const paymentOperationSchema = z.enum([
+  'ARCHIVE',
+  'RESTORE',
+  'CANCEL',
+  'EXPIRE',
+  'REFRESH',
+  'NOTE',
+]);
+export type PaymentOperation = z.infer<typeof paymentOperationSchema>;
+export const paymentOperationRequestSchema = z
+  .object({
+    operation: paymentOperationSchema,
+    confirmed: z.literal(true),
+    idempotencyKey: z.string().min(8).max(255),
+    note: z.string().trim().min(1).max(500).optional(),
+  })
+  .strict()
+  .refine((input) => (input.operation === 'NOTE') === (input.note !== undefined));
+export type PaymentOperationRequest = z.infer<typeof paymentOperationRequestSchema>;
+
 /**
  * One payment, as the Web Admin renders it.
  *
@@ -5122,6 +5142,7 @@ export const paymentSummarySchema = z.object({
    */
   providerReviewStartedAt: z.iso.datetime().nullable().default(null),
   providerReviewUntil: z.iso.datetime().nullable().default(null),
+  operations: z.array(paymentOperationSchema).optional(),
   /**
    * What the gateway side last recorded, for the Payment Operations Center's queue rows
    * (program §10): the creation state, the inquiry's last word and error, the outcome and a
@@ -5237,6 +5258,7 @@ export type PaymentDetailResponse = z.infer<typeof paymentDetailSchema>;
 
 export const paymentListQuerySchema = z
   .object({
+    workspace: z.enum(['active', 'archived', 'refund']).optional(),
     chronology: z.enum(['newest', 'oldest']).optional(),
     limit: z.coerce.number().int().positive().max(PAYMENT_PAGE_MAX).optional(),
     cursor: z.string().min(1).max(255).optional(),
@@ -5624,6 +5646,7 @@ export const paymentTimelineEntrySchema = z.discriminatedUnion('kind', [
   }),
   z.object({ kind: z.literal('ORDER_REFUNDED'), ...timelineAt, orderId: z.string() }),
   z.object({
+    internalNote: z.string().nullable().optional(),
     kind: z.literal('AUDIT_RECORDED'),
     ...timelineAt,
     auditId: z.string(),
@@ -5697,6 +5720,7 @@ export const PAYMENT_ROUTES = {
   reconcile: (id: string) => `/payments/${encodeURIComponent(id)}/reconcile`,
   /** NEXA-OWNER-BATCH-1 PR-5: an operator delivers a late completion, or credits it to the wallet. */
   lateDecision: (id: string) => `/payments/${encodeURIComponent(id)}/late-decision`,
+  operate: (id: string) => `/payments/${encodeURIComponent(id)}/operations`,
   /** Bring the next provider inquiry of an `UNKNOWN` gateway payment forward: a row write only. */
   reinquire: (id: string) => `/payments/${encodeURIComponent(id)}/reinquire`,
   /*
