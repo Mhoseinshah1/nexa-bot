@@ -262,7 +262,26 @@ describe('what a sale cost', () => {
         },
       ]),
     });
-    await charge(order.id, { component: 'PAYMENT_FEE', amountMinor: '500' });
+    const unknown = await charge(order.id, {
+      component: 'PAYMENT_FEE',
+      amountMinor: '500',
+      currency: 'USDT',
+    });
+    expect((await costOf(order.id)).profit).toEqual({ grossMinor: '29000', netMinor: null });
+    const incomplete = await ctx.container.reports.profit(
+      tenantA,
+      owner,
+      { range: 'TODAY' },
+      { section: 'VPN' },
+    );
+    expect(incomplete.quality.ordersWithoutFee).toBe(1);
+    expect(incomplete.totals.gatewayEstimatedFees).toBe('0');
+    expect(incomplete.products).toMatchObject([{ incompleteNet: true }]);
+    await charge(order.id, {
+      component: 'PAYMENT_FEE',
+      amountMinor: '500',
+      supersedesId: unknown.id,
+    });
     const actual = await costOf(order.id);
     expect(actual.profit).toEqual({ grossMinor: '29000', netMinor: '28500' });
     expect(actual.effective.find((line) => line.component === 'PAYMENT_FEE')).toMatchObject({

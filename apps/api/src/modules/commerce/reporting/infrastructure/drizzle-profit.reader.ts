@@ -100,6 +100,7 @@ const COST_CTES = sql`
            bool_and(actual) FILTER (WHERE component NOT IN ('PAYMENT_FEE', 'COMPENSATION')) AS actual,
            sum(amount) FILTER (WHERE component NOT IN ('PAYMENT_FEE', 'COMPENSATION')) AS total,
            sum(amount) FILTER (WHERE component NOT IN ('PAYMENT_FEE', 'COMPENSATION') AND NOT actual) AS estimated,
+           bool_or(actual) FILTER (WHERE component = 'PAYMENT_FEE') AS has_actual_fee,
            sum(amount) FILTER (WHERE component = 'PAYMENT_FEE' AND actual) AS actual_fee,
            sum(amount) FILTER (WHERE component = 'PAYMENT_FEE' AND NOT actual) AS estimated_fee,
            sum(amount) FILTER (WHERE component = 'COMPENSATION') AS compensation,
@@ -107,6 +108,9 @@ const COST_CTES = sql`
       FROM effective GROUP BY 1
   )`;
 const MISSING = sql`(COALESCE(k.parts, 0) = 0 OR k.unknown)`;
+const ACTUAL_FEE = sql`(CASE WHEN k.has_actual_fee THEN k.actual_fee ELSE p.verified_fee END)`;
+const ESTIMATED_FEE = sql`(CASE WHEN NOT COALESCE(k.has_actual_fee, false)
+  AND p.verified_fee IS NULL THEN k.estimated_fee END)`;
 
 interface ItemRow {
   readonly bucket: number;
@@ -198,20 +202,19 @@ export class DrizzleProfitReader implements ProfitReader {
                COALESCE(sum(s.total_amount) FILTER (WHERE ${MISSING}), 0)::text AS paid_without_cost,
                COALESCE(sum(k.total) FILTER (WHERE NOT ${MISSING}), 0)::text AS cost,
                COALESCE(sum(k.estimated) FILTER (WHERE NOT ${MISSING}), 0)::text AS estimated_cost,
-               (COALESCE(sum(COALESCE(k.actual_fee, p.verified_fee, k.estimated_fee)), 0)
+               (COALESCE(sum(COALESCE(${ACTUAL_FEE}, ${ESTIMATED_FEE})), 0)
                  - COALESCE(sum(p.customer_fee), 0))::text AS fees,
                COALESCE(sum(p.customer_fee), 0)::text AS customer_fees,
-               COALESCE(sum(COALESCE(k.actual_fee, p.verified_fee)), 0)::text AS actual_fees,
-               COALESCE(sum(k.estimated_fee) FILTER (
-                 WHERE k.actual_fee IS NULL AND p.verified_fee IS NULL
-               ), 0)::text AS estimated_fees,
+               COALESCE(sum(${ACTUAL_FEE}), 0)::text AS actual_fees,
+               COALESCE(sum(${ESTIMATED_FEE}), 0)::text AS estimated_fees,
                COALESCE(sum(k.compensation), 0)::text AS compensation,
                count(*) FILTER (WHERE k.unknown_compensation)::int AS unknown_compensation,
                count(*) FILTER (WHERE NOT ${MISSING} AND k.actual)::int AS actual,
                count(*) FILTER (WHERE NOT ${MISSING} AND NOT k.actual)::int AS estimated,
                count(*) FILTER (WHERE ${MISSING})::int AS missing,
                count(*) FILTER (
-                 WHERE p.gateway AND COALESCE(k.actual_fee, p.verified_fee, k.estimated_fee) IS NULL
+                 WHERE (p.gateway OR k.has_actual_fee)
+                   AND COALESCE(${ACTUAL_FEE}, ${ESTIMATED_FEE}) IS NULL
                )::int AS without_fee
           FROM sold s
           LEFT JOIN cost k ON k.order_id = s.id

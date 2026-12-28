@@ -46,7 +46,7 @@ export const WEB_FA_PROFIT = {
   'web.profit_quality_missing': 'هزینه ثبت نشده',
   'web.profit_quality_orders': '{n} سفارش',
   'web.profit_estimated_cost': 'هزینه برآوردی در این سود',
-  'web.profit_no_fee': 'پرداخت درگاهی بدون کارمزد ثبت‌شده',
+  'web.profit_no_fee': 'پرداخت با کارمزد نامعلوم',
   'web.profit_unclassified': 'کارت هدیه و اعتبار دستی، حساب‌نشده در سود',
   'web.profit_wallet_note':
     'شارژ و انتقال کیف پول درآمد نیست. خرید با کیف پول یک بار، هنگام سفارش، درآمد حساب می‌شود.',
