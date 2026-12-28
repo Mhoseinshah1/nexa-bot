@@ -397,10 +397,7 @@ export class ResellerServicesController {
       usernameModes: [],
       display: null,
       serviceId,
-      showResellerSavings: await this.container.settingsResolver.valueOf<boolean>(
-        context.scope,
-        'reseller.show_discount_breakdown',
-      ),
+      showResellerSavings: await this.container.products.resellerSavingsVisible(context.scope),
     });
   }
 }

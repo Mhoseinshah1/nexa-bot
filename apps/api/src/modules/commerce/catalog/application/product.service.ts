@@ -194,6 +194,10 @@ async function allPages<T>(
 export class ProductService {
   constructor(private readonly deps: ProductServiceDeps) {}
 
+  resellerSavingsVisible(scope: TenantContext): Promise<boolean> {
+    return this.deps.settings.valueOf<boolean>(scope, 'reseller.show_discount_breakdown');
+  }
+
   async list(
     scope: TenantContext,
     actor: ActorContext,
@@ -523,10 +527,7 @@ export class ProductService {
       'NEW_SERVICE',
       page.items,
     );
-    const show = await this.deps.settings.valueOf<boolean>(
-      scope,
-      'reseller.show_discount_breakdown',
-    );
+    const show = await this.resellerSavingsVisible(scope);
     return {
       ...page,
       items: page.items.flatMap((product) => {

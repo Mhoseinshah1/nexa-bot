@@ -50,7 +50,7 @@ import { beginCustomAddon, customAddonButtons } from './custom-addon-flow.js';
 import { preinvoice } from './purchase-flow.js';
 import { awaitingPaymentReply } from './checkout-flow.js';
 import type { BotRuntime } from '../bot-runtime.js';
-import { listedPrice, personalDiscountOf, resellerSavingsText } from './listed-price.js';
+import { listedPrice, personalDiscountOf } from './listed-price.js';
 
 /**
  * How many targets one choice screen draws: every one a panel may hold. The admin refuses a
@@ -646,7 +646,7 @@ export async function renewMenu(
   }
   for (const plan of renewal?.plans ?? []) {
     if (plan.price === null) continue;
-    const breakdown = resellerSavingsText(plan.resellerSavings);
+    const breakdown = (await rt.deps.resellerSavingsText?.(scope, plan.resellerSavings)) ?? null;
     buttons.push({
       ...inlineLabel('service.renew_option', {
         title: breakdown === null ? plan.title : `${plan.title} · ${breakdown}`,

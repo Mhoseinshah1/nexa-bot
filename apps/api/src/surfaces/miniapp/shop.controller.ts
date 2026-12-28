@@ -425,10 +425,7 @@ export class MiniAppShopController {
         step === null || step.reservation !== null || order.state !== 'DRAFT' ? [] : step.modes,
       display,
       serviceId: null,
-      showResellerSavings: await this.container.settingsResolver.valueOf<boolean>(
-        call.context.scope,
-        'reseller.show_discount_breakdown',
-      ),
+      showResellerSavings: await this.container.products.resellerSavingsVisible(call.context.scope),
     });
   }
 }

@@ -17,7 +17,7 @@ import {
 import type { OrderRecord } from '../../../modules/commerce/orders/application/ports.js';
 import { personalDiscountPercentOf } from '../../../modules/commerce/pricing/domain/pricing-engine.js';
 import { quotedResellerSavings } from '../../../modules/commerce/resellers/domain/reseller-pricing.js';
-import { personalDiscountOf, resellerSavingsText } from './listed-price.js';
+import { personalDiscountOf } from './listed-price.js';
 import type { CustomerCaptureRecord } from '../../../modules/commerce/customers/application/customer-capture-ports.js';
 import {
   CANCEL_ORDER_CALLBACK_PREFIX,
@@ -413,7 +413,7 @@ export async function categoryPage(
     if (product.price === null) continue;
     // R11 A9: the price the draft will quote when the personal discount wins it.
     const personal = product.personalDiscount;
-    const breakdown = resellerSavingsText(product.resellerSavings);
+    const breakdown = (await rt.deps.resellerSavingsText?.(scope, product.resellerSavings)) ?? null;
     buttons.push({
       ...inlineDataLabel('catalog.product', {
         kind: 'TEXT',
@@ -511,7 +511,7 @@ export async function preinvoice(
   const savings = quotedResellerSavings(order.totals.quote.trace);
   const breakdown =
     savings !== undefined && ((await rt.deps.showResellerSavings?.(scope)) ?? true)
-      ? resellerSavingsText(savings)
+      ? ((await rt.deps.resellerSavingsText?.(scope, savings)) ?? null)
       : null;
   const description = [display?.description, breakdown].filter((line) => line).join('\n');
   const screen = await rt.deps.screens.preinvoice(scope, {

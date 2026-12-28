@@ -73,10 +73,7 @@ export class ResellerAccountController {
     const context = await resellerCall(this.container, request);
     const [range, showDiscountBreakdown] = await Promise.all([
       this.container.resellerWeb.dashboard.prices(context),
-      this.container.settingsResolver.valueOf<boolean>(
-        context.scope,
-        'reseller.show_discount_breakdown',
-      ),
+      this.container.products.resellerSavingsVisible(context.scope),
     ]);
     return { ...range, showDiscountBreakdown };
   }

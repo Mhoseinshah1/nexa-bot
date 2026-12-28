@@ -1156,7 +1156,13 @@ describe('Phase E2: the financial statement', () => {
         const report = await profit(`${RANGE}&granularity=${granularity}`);
         const keys = Object.keys(report.totals) as (keyof ProfitReport['totals'])[];
         const sum = (rows: readonly ProfitReport['totals'][], key: keyof ProfitReport['totals']) =>
-          rows.reduce((total, row) => total + BigInt(row[key]), 0n).toString();
+          rows
+            .reduce((total, row) => {
+              const amount = row[key];
+              if (amount === undefined) throw new Error(`Missing profit metric ${key}`);
+              return total + BigInt(amount);
+            }, 0n)
+            .toString();
         for (const key of keys) {
           const wanted = String(report.totals[key]);
           const buckets = report.buckets.flatMap((bucket) => bucket.lines ?? []);

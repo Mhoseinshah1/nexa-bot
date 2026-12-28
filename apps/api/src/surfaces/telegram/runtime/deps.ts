@@ -72,6 +72,7 @@ import type {
 } from '../../../modules/commerce/payments/application/wallet-topup-flow.service.js';
 import type { CustomerScreenComposer } from '../../../modules/commerce/messaging/application/customer-screens.js';
 import type { ResellerService } from '../../../modules/commerce/resellers/application/reseller.service.js';
+import type { ResellerSavings } from '../../../modules/commerce/resellers/domain/reseller-pricing.js';
 import type { ServiceAdminService } from '../../../modules/commerce/provisioning/application/service-admin.service.js';
 import type { TelegramRestrictionDrafts } from '../../../infrastructure/redis/telegram-restriction-drafts.js';
 import type { InvoiceScreensPort, MessageStatePort } from '../wizard-state.js';
@@ -172,6 +173,10 @@ export interface RestrictionLocale {
 
 export interface BotRuntimeDeps {
   readonly showResellerSavings?: (scope: TenantContext) => Promise<boolean>;
+  readonly resellerSavingsText?: (
+    scope: TenantContext,
+    savings?: ResellerSavings,
+  ) => Promise<string | null>;
   /**
    * Where a BEST-EFFORT step that failed is reported without costing the customer what it
    * was helping: the live read a service card makes on open (pre-support A2), and the

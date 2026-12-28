@@ -500,10 +500,7 @@ export class MiniAppServicesController {
       usernameModes: [],
       display,
       serviceId: service.id,
-      showResellerSavings: await this.container.settingsResolver.valueOf<boolean>(
-        call.context.scope,
-        'reseller.show_discount_breakdown',
-      ),
+      showResellerSavings: await this.container.products.resellerSavingsVisible(call.context.scope),
     });
   }
 
@@ -590,9 +587,8 @@ export class MiniAppServicesController {
           usernameModes: [],
           display: null,
           serviceId: service.id,
-          showResellerSavings: await this.container.settingsResolver.valueOf<boolean>(
+          showResellerSavings: await this.container.products.resellerSavingsVisible(
             call.context.scope,
-            'reseller.show_discount_breakdown',
           ),
         }),
       };

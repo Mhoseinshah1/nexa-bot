@@ -665,6 +665,7 @@ import {
   DIGITAL_RESERVATION_MINUTES_SETTING,
   DIGITAL_STORE_ACCESS_MODE_SETTING,
   GATEWAY_COST_RATES_SETTING,
+  formatPersianPercent,
   TELEGRAM_STARS_PRE_CHECKOUT_MARGIN_MS,
   VIRTUAL_SERVICES_FLAG,
   type Money,
@@ -12604,8 +12605,19 @@ export function createContainer(
     botRuntime: new BotRuntime({
       luckyWheel,
       luckyWheelCopy,
-      showResellerSavings: (scope) =>
-        settingsResolver.valueOf<boolean>(scope, 'reseller.show_discount_breakdown'),
+      showResellerSavings: (scope) => productService.resellerSavingsVisible(scope),
+      resellerSavingsText: async (scope, savings) => {
+        if (savings === undefined) return null;
+        const { listPrice, resellerPrice, saved } = savings;
+        const percent = formatPersianPercent(saved.amountMinor, listPrice.amountMinor);
+        if (percent === null) return null;
+        return templateResolver.render(scope, 'bot.reseller.savings_breakdown', {
+          listPrice,
+          resellerPrice,
+          saved,
+          percent,
+        });
+      },
       digitalShop: {
         shop: digitalShop,
         checkout: digitalOrderConfirm,
