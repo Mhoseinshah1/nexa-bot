@@ -152,6 +152,7 @@ export const gatewayInvoices = pgTable(
     /** The last status the INQUIRY returned — the only one with any authority. */
     providerStatus: text('provider_status'),
     providerPaid: boolean('provider_paid'),
+    lastSuccessfulInquiryAt: timestamptz('last_successful_inquiry_at'),
     lastInquiryAt: timestamptz('last_inquiry_at'),
     lastInquiryErrorCode: text('last_inquiry_error_code'),
     inquiryAttempts: integer('inquiry_attempts').notNull().default(0),

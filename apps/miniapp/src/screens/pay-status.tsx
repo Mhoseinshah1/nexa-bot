@@ -8,7 +8,7 @@ import {
 } from '@nexa/contracts';
 import { ApiError } from '../api.js';
 import { useApp } from '../app.js';
-import { trafficLimit } from '../format.js';
+import { dateTime, trafficLimit } from '../format.js';
 import { t, type MiniAppKey } from '../i18n/t.js';
 import { openExternal, openStarsInvoice, openTelegram } from '../telegram.js';
 import { Button, Card, Loading, Ltr, errorText, useLoad } from '../ui.js';
@@ -48,6 +48,7 @@ export function PayStatus({
     (loaded.data.state === 'PENDING' ||
       loaded.data.delivery?.state === 'PENDING' ||
       loaded.data.renewal?.state === 'PENDING' ||
+      (loaded.data.tonPaysV2 !== undefined && loaded.data.state === 'UNKNOWN') ||
       loaded.data.tonPaysV2?.status === 'processing' ||
       (loaded.data.tonPaysV2?.kind === 'CUSTOM_WEB' &&
         loaded.data.tonPaysV2.status === 'expired' &&
@@ -126,6 +127,19 @@ export function PayStatus({
                 <span aria-hidden="true" />
                 {t(headline(status, confirming))}
               </p>
+              {status.trackingCode && (
+                <p>
+                  {t('miniapp.tonpays_tracking')} <Ltr>{status.trackingCode}</Ltr>
+                </p>
+              )}
+              {status.tonPaysV2 && status.gateway?.expiresAt && (
+                <p>{t('miniapp.card_deadline', { at: dateTime(status.gateway.expiresAt) })}</p>
+              )}
+              {status.lastSuccessfulInquiryAt && (
+                <p className="muted">
+                  {t('miniapp.tonpays_last_read', { at: dateTime(status.lastSuccessfulInquiryAt) })}
+                </p>
+              )}
               {status.order !== null && (
                 <p className="muted">
                   {t('miniapp.checkout_order')} <Ltr>{status.order.code}</Ltr>
@@ -233,6 +247,8 @@ function Delivery({
 function headline(status: MiniAppPaymentStatus, confirming: boolean): MiniAppKey {
   if (status.state === 'CONFIRMED') return 'miniapp.pay_confirmed';
   if (status.tonPaysV2?.status !== undefined && status.tonPaysV2.status !== null) {
+    if (status.tonPaysV2.status === 'need_action_less' && status.state !== 'PENDING')
+      return 'miniapp.tonpays_short_review';
     return tonPaysV2Headline(status.tonPaysV2.status);
   }
   if (status.state !== 'PENDING') return 'miniapp.pay_closed';

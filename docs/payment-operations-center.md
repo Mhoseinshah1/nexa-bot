@@ -1,9 +1,8 @@
 # Payment Operations Center (program §10, B1)
 
-One cross-provider workspace over the payment domain as it already is. It adds no payment
-state, no state machine, no write path and no "force paid". The Web Admin's `/payments` list
-IS the workspace: it was already the one cross-provider list, and a second page would have been
-a second list.
+The Web Admin `/payments` list defaults to active records. Operators with payment view and reconciliation permissions can add audited notes, request spaced gateway inquiries, cancel untouched manual attempts, expire them after their deadline, or queue a TonPays V2 cancellation subject to provider verification. The server checks each selection again under lock. Bulk actions use individual confirmed requests and report each result. Approval, reconciliation and refunds retain their dedicated workflows.
+
+Archive and restore change only `archived_at`. Historical reporting includes both views. Unresolved payments remain visible and later obligations can bring an archived payment back into the active queue. Search the archived view to restore an eligible record. The timeline restricts internal note content to audit readers.
 
 ## Audit (what existed, and what it decided)
 
@@ -13,7 +12,7 @@ a second list.
 | Gateway attempt        | `gateway_invoices`: creation state, LAST inquiry, LAST webhook + count, outcome, late completion    | queue predicates, row signal, timeline       |
 | Mismatch               | `GatewayPaymentService.holdMismatch`: PENDING → UNKNOWN, audited `payment.lose_track` + `reason`    | `MISMATCH` queue, `PAYMENT_OUTCOME_UNKNOWN`  |
 | Lapsed provider review | the review sweep: the same action, no `reason`                                                      | UNKNOWN, never MISMATCH                      |
-| Partial payment        | NOWPayments `partially_paid` (a MISMATCH that never fulfils); no other route exposes one            | `PARTIAL` queue (`PARTIAL_PAYMENT_STATUSES`) |
+| Partial payment        | NOWPayments `partially_paid` and TonPays V2 `need_action_less`                                      | `PARTIAL` queue (`PARTIAL_PAYMENT_STATUSES`) |
 | Late completion        | `gateway_invoices.outcome = 'LATE_COMPLETION'`; nothing moved, no domain resolution                 | `LATE_COMPLETION` queue                      |
 | Reconcile an UNKNOWN   | `PaymentService.reconcileGatewayPayment`, `payments.reconcile`, per-provider evidence table         | unchanged; the queue mirrors its rule in SQL |
 | "Ask again"            | `PaymentService.reinquireGatewayPayment` — a row write, spaced a minute                             | unchanged; also offered on queue rows        |

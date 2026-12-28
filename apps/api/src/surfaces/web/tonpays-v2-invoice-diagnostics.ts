@@ -16,6 +16,8 @@ export function tonPaysV2InvoiceDiagnosticsOf(
     | 'creationAttempts'
     | 'creationRetryAt'
     | 'inquiryAttempts'
+    | 'lastSuccessfulInquiryAt'
+    | 'tonPaysV2RefundUrl'
     | 'nextInquiryAt'
   >,
   observedRefundStatus: string | null,
@@ -41,6 +43,10 @@ export function tonPaysV2InvoiceDiagnosticsOf(
     creationAttempts: invoice.creationAttempts,
     creationRetryAt: invoice.creationRetryAt?.toISOString() ?? null,
     inquiryAttempts: invoice.inquiryAttempts,
+    ...(invoice.lastSuccessfulInquiryAt === undefined
+      ? {}
+      : { lastSuccessfulInquiryAt: invoice.lastSuccessfulInquiryAt?.toISOString() ?? null }),
+    ...(invoice.tonPaysV2RefundUrl === undefined ? {} : { refundPageAvailable: true }),
     nextInquiryAt: invoice.nextInquiryAt?.toISOString() ?? null,
   };
 }

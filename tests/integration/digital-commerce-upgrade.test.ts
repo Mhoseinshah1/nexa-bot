@@ -100,12 +100,20 @@ describe('installing the digital commerce migrations', () => {
     const handle = createDatabase(url(name), 1);
     const client = new Client(url(name));
     await client.connect();
-    const read = async () =>
+    // On the old schema these columns do not exist. Require exactly null after
+    // upgrade, leaving every original field in the equality comparison.
+    const read = async (beforeUpgrade = false) =>
       Object.fromEntries(
         await Promise.all(
           Object.entries(ORDINARY).map(async ([key, query]) => [
             key,
-            (await client.query(query)).rows as unknown[],
+            (await client.query(query)).rows.map((entry: { row?: Record<string, unknown> }) => {
+              if (beforeUpgrade && key === 'payments')
+                return { row: { archived_at: null, ...entry.row } };
+              if (beforeUpgrade && key === 'invoices')
+                return { row: { last_successful_inquiry_at: null, ...entry.row } };
+              return entry;
+            }),
           ]),
         ),
       ) as Record<string, unknown[]>;
@@ -115,7 +123,7 @@ describe('installing the digital commerce migrations', () => {
         await migrate(handle.db, { migrationsFolder: upTo(from) });
         await client.query(SEED);
         if (extra !== null) await client.query(extra.seed);
-        before = await read();
+        before = await read(true);
       }
       await migrate(handle.db, { migrationsFolder: migrationsFolder() });
       if (from === null)
@@ -190,6 +198,14 @@ describe('installing the digital commerce migrations', () => {
       expect(upgraded.constraints).toEqual(clean.constraints);
     }
     expect(clean).toMatchObject({ digitalKeys: 0, digitalSettings: [], switchedOff: [] });
+  }, 600_000);
+
+  it('preserves ordinary payments and existing policy choices from v1.15.0', async () => {
+    const upgraded = await installed(467);
+    expect(upgraded.after).toEqual(upgraded.before);
+    expect(upgraded.before?.['payments']).toHaveLength(1);
+    expect(upgraded.before?.['invoices']).toHaveLength(1);
+    expect(upgraded.switchedOff).toEqual([]);
   }, 600_000);
 
   it('keeps every choice made since the last delivery, and turns nothing new on', async () => {

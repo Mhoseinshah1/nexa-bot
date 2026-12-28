@@ -244,7 +244,7 @@ export function TonPaysV2Status({
           }}
         />
       )}
-      {paymentState === 'PENDING' && (
+      {(paymentState === 'PENDING' || paymentState === 'UNKNOWN' || paymentState === 'EXPIRED') && (
         <Button onClick={() => void check()}>{t('miniapp.pay_check')}</Button>
       )}
       {paymentState !== 'PENDING' && view.refundStatus === 'unknown' && (

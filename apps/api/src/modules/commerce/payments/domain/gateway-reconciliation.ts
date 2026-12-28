@@ -196,11 +196,12 @@ export function reconcilableNow(
  * `UNDERPAID` (`docs/protocols/custom-gateway.md` §6: 0 < `amount_paid` < `amount`, held for an
  * operator — Codex on #336). `OVERPAID` is not part of the money and is not listed. No other
  * route reports a partial payment, so none is invented for them. A status added here is added
- * to `gateway_invoices_tenant_attention_partial_idx` (`online-indexes.ts`) too.
+ * to `gateway_invoices_tenant_attention_v2_idx` (`online-indexes.ts`) too.
  */
 export const PARTIAL_PAYMENT_STATUSES: Readonly<
   Partial<Record<PaymentGatewayProvider, readonly string[]>>
 > = {
+  TONPAYS_V2: ['need_action_less'],
   NOWPAYMENTS: ['partially_paid'],
   CUSTOM: ['UNDERPAID'],
 };

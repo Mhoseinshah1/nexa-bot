@@ -1216,7 +1216,10 @@ export function gatewayAttemptScreen(
   if (invoice.provider === 'TONPAYS_V2') {
     switch (cardFacts?.tonPaysV2RefundStatus) {
       case 'paid': {
-        const amount = invoice.tonPaysV2OverpaymentAmount;
+        const amount =
+          invoice.providerStatus === 'rejected'
+            ? invoice.tonPaysV2PaidAmount
+            : invoice.tonPaysV2OverpaymentAmount;
         return {
           ...screen('bot.payment.tonpays_v2_refund_paid', [], 'CLOSED'),
           values: {
@@ -1237,8 +1240,12 @@ export function gatewayAttemptScreen(
     const overpayment =
       cardFacts === null ? null : tonPaysV2OverpaymentScreen(payment, invoice, orderId, cardFacts);
     if (overpayment !== null) return overpayment;
-    if (cardFacts?.tonPaysV2RefundStatus === 'unknown') {
-      return screen('bot.payment.gateway_refund_unknown', [check], 'INVOICE');
+    if (cardFacts?.tonPaysV2RefundStatus === 'unknown' && invoice.providerStatus !== 'rejected') {
+      return screen(
+        'bot.payment.gateway_refund_unknown',
+        [...tonPaysV2RefundPageButton(invoice), check],
+        'INVOICE',
+      );
     }
   }
   if (payment.state === 'CONFIRMED') {
@@ -1262,6 +1269,58 @@ export function gatewayAttemptScreen(
     );
   }
   const isV2 = invoice.provider === 'TONPAYS_V2';
+  if (
+    isV2 &&
+    invoice.creationState === 'CREATED' &&
+    invoice.providerStatus === 'need_action_less' &&
+    (payment.state === 'UNKNOWN' ||
+      (payment.state === 'EXPIRED' && !cardFacts?.tonPaysV2ReceiptOffered))
+  ) {
+    const paid = invoice.tonPaysV2PaidAmount;
+    const remaining = invoice.tonPaysV2RemainingAmount;
+    if (
+      paid !== undefined &&
+      remaining !== undefined &&
+      paid > 0n &&
+      remaining > 0n &&
+      invoice.finalAmount === paid + remaining &&
+      invoice.providerPaid !== true
+    ) {
+      const rial = (value: bigint) => cardInvoiceAmountValues(money(value, 'IRR')).amountRial;
+      return {
+        ...screen(
+          'bot.payment.tonpays_v2_partial_review',
+          [...tonPaysV2RefundPageButton(invoice), check],
+          'INVOICE',
+        ),
+        values: {
+          reference,
+          finalRial: rial(invoice.finalAmount),
+          paidRial: rial(paid),
+          remainingRial: rial(remaining),
+          ...(payment.expiresAt === null ? {} : { expiresAt: payment.expiresAt }),
+        },
+      };
+    }
+  }
+  if (
+    isV2 &&
+    payment.state === 'UNKNOWN' &&
+    invoice.outcome === 'UNSUCCESSFUL' &&
+    invoice.providerPaid === false &&
+    (invoice.providerStatus === 'rejected' || invoice.providerStatus === 'cancelled')
+  ) {
+    return (
+      failedCardScreen(payment, invoice, orderId, cardFacts, screen) ??
+      screen(
+        invoice.providerStatus === 'cancelled'
+          ? 'bot.payment.gateway_cancelled'
+          : 'bot.payment.gateway_failed',
+        [...tonPaysV2RefundPageButton(invoice), retry],
+        'NOTICE',
+      )
+    );
+  }
   const v2Configuration = invoice.tonPaysV2?.paymentMode;
   if (
     isV2 &&
@@ -1269,7 +1328,11 @@ export function gatewayAttemptScreen(
       ((payment.state === 'PENDING' || payment.state === 'EXPIRED') &&
         invoice.providerStatus === 'approved'))
   ) {
-    return screen('bot.payment.tonpays_v2_waiting_for_evidence', [check], 'INVOICE');
+    return screen(
+      'bot.payment.tonpays_v2_waiting_for_evidence',
+      [...tonPaysV2RefundPageButton(invoice), check],
+      'INVOICE',
+    );
   }
   if (
     (payment.state === 'EXPIRED' || invoice.providerStatus === 'expired') &&
@@ -1296,7 +1359,7 @@ export function gatewayAttemptScreen(
     if (receiptActions.length > 0) {
       return screen(
         'bot.payment.tonpays_v2_waiting_for_evidence',
-        [...receiptActions, check],
+        [...receiptActions, ...tonPaysV2RefundPageButton(invoice), check],
         'INVOICE',
       );
     }

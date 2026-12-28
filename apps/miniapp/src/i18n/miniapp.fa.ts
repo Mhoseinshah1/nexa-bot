@@ -269,6 +269,10 @@ export const MINIAPP_FA = {
   'miniapp.pay_home': 'بازگشت به خانه',
   'miniapp.tonpays_invoice_pending': 'در انتظار واریز به درگاه',
   'miniapp.tonpays_invoice_processing': 'رسید واریز در حال بررسی است.',
+  'miniapp.tonpays_tracking': 'کد پیگیری پرداخت',
+  'miniapp.tonpays_last_read': 'آخرین استعلام موفق در {at}',
+  'miniapp.tonpays_short_review':
+    'طبق آخرین استعلام بخشی از مبلغ واریز شده است. دوباره واریز نکنید. وضعیت را بررسی کنید یا برای انصراف، پیوند عودت را باز کنید.',
   'miniapp.tonpays_invoice_need_action_less':
     'واریز کامل نیست. فقط باقی‌مانده را واریز کنید و رسید تکمیلی را بفرستید.',
   'miniapp.tonpays_invoice_need_action_more': 'درگاه مبلغی بیش از مبلغ نهایی دریافت کرده است.',

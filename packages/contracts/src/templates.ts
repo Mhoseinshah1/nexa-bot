@@ -12234,6 +12234,49 @@ export const TEMPLATES = [
     ],
   },
   {
+    key: 'bot.payment.tonpays_v2_partial_review',
+    description:
+      'Last recorded short payment after the payment window. No new transfer instructions.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'reference',
+        type: 'STRING',
+        description: 'reference',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'finalRial',
+        type: 'STRING',
+        description: 'finalRial',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'paidRial',
+        type: 'STRING',
+        description: 'paidRial',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'remainingRial',
+        type: 'STRING',
+        description: 'remainingRial',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'expiresAt',
+        type: 'DATETIME',
+        description: 'expiresAt',
+        required: false,
+        repeatable: false,
+      },
+    ],
+  },
+  {
     key: 'bot.payment.tonpays_v2_waiting_for_evidence',
     description:
       'TonPays V2 payment requires authoritative confirmation before delivery or wallet credit.',

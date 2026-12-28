@@ -208,6 +208,13 @@ describe('TonPays V2 callback worker', () => {
     expect(invoices.recordWebhook).not.toHaveBeenCalled();
   });
 
+  it('requests a fresh read when processing resumes after a terminal refusal', async () => {
+    const { worker, invoices } = fixture([CLAIM]);
+    invoices.lockByProviderOrderId.mockResolvedValueOnce(invoice({ outcome: 'UNSUCCESSFUL' }));
+    await worker.runOnce(SCOPE);
+    expect(invoices.recordWebhook).toHaveBeenCalledTimes(1);
+  });
+
   it('does not claim work for an inactive tenant', async () => {
     const { worker, inbox, scopeActivity } = fixture();
     scopeActivity.scopeIsActive.mockResolvedValue(false);

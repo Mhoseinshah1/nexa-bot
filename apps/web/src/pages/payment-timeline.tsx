@@ -442,6 +442,7 @@ function detail(entry: PaymentTimelineEntry): ReactNode {
     case 'AUDIT_RECORDED':
       return (
         <>
+          {entry.internalNote && <p dir="auto">{entry.internalNote}</p>}
           {code(entry.action)} · <CodeName value={entry.result} labels={AUDIT_RESULT_LABELS} /> ·{' '}
           {entry.adminId === null ? (
             <CodeName value={entry.actorType} labels={ACTOR_TYPE_LABELS} />

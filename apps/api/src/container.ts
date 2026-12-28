@@ -5609,6 +5609,7 @@ export function createContainer(
     ids,
   });
   const paymentServiceDeps: PaymentServiceDeps = {
+    operatorCancels: gatewayProviderRequestRepository,
     resellers: resellerService,
     resellerTiers: resellerTierProgression,
     costs: costCapture,
