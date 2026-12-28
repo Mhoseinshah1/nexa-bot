@@ -59,11 +59,11 @@ export class ResellerWebDashboardService {
     );
     const expiring = await this.deps.services.expiring(context, RESELLER_WEB_DASHBOARD_LIST_SIZE);
     const presentation = await this.deps.presentation.presentationFor(context.scope);
-    // «فروش این ماه»: the current calendar month, half-open, in the tenant's calendar.
+    // The tenant's current month to date, with the same cut as the business reports.
     const month = this.deps.periods.month('THIS_MONTH', now, presentation);
     const sales = await this.deps.sales.resellerSalesOf(context.scope, context.customer.id, {
       from: month.start,
-      to: month.end,
+      to: now,
     });
     const history = await this.deps.wallet.historyForCustomer(
       context.scope,

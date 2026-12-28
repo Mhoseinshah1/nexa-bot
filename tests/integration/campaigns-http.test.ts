@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   API_PREFIX,
   AUTH_ROUTES,
@@ -12,6 +12,7 @@ import {
 } from '@nexa/contracts';
 import type { ApiApp } from '../../apps/api/src/bootstrap';
 import { seed } from '../../apps/api/src/infrastructure/persistence/seed';
+import { DrizzleCampaignRepository } from '../../apps/api/src/modules/commerce/campaigns/infrastructure/drizzle-campaign.repository';
 import { IntlCampaignCalendar } from '../../apps/api/src/modules/commerce/campaigns/infrastructure/intl-campaign-calendar';
 import { CachedTenantPresentationReader } from '../../apps/api/src/modules/control/templates/infrastructure/cached-tenant-presentation.reader';
 import {
@@ -213,6 +214,33 @@ describe('campaigns HTTP surface', () => {
       (await get(CAMPAIGN_ROUTES.results(campaign.id))).json(),
     );
     expect(results.discountRedemptions).toEqual([]);
+  });
+
+  it('lists action kinds for the page without reading each campaign’s action records separately', async () => {
+    const first = campaignResponseSchema.parse(
+      (await post(CAMPAIGN_ROUTES.create, await draftBody({ discount }))).json(),
+    ).campaign;
+    const second = campaignResponseSchema.parse(
+      (
+        await post(
+          CAMPAIGN_ROUTES.create,
+          await draftBody({
+            cashback: { percent: 5, appliesTo: ['NEW_SERVICE'], productId: null, categoryId: null },
+          }),
+        )
+      ).json(),
+    ).campaign;
+    const calls = vi.spyOn(DrizzleCampaignRepository.prototype, 'actionsOf');
+    try {
+      const list = campaignListResponseSchema.parse((await get(CAMPAIGN_ROUTES.list)).json());
+      expect(list.campaigns.map(({ id, actionKinds }) => ({ id, actionKinds }))).toEqual([
+        { id: second.id, actionKinds: ['CASHBACK'] },
+        { id: first.id, actionKinds: ['DISCOUNT'] },
+      ]);
+      expect(calls).not.toHaveBeenCalled();
+    } finally {
+      calls.mockRestore();
+    }
   });
 
   it('charges its own keys and each action’s key, and keeps tenants apart', async () => {
