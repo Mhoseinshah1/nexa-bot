@@ -864,7 +864,9 @@ function CurrentValue({ control, value }: { control: SettingControl | null; valu
             return rate === undefined
               ? []
               : [
-                  `${t(PAYMENT_GATEWAY_LABELS[provider])} ${formatBasisPointsPercent(rate.basisPoints)}٪`,
+                  t('web.setting_gateway_cost_summary')
+                    .replace('{provider}', t(PAYMENT_GATEWAY_LABELS[provider]))
+                    .replace('{percent}', formatBasisPointsPercent(rate.basisPoints)),
                 ];
           })
         : [];
