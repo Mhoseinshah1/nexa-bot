@@ -8,7 +8,13 @@ export const MINIAPP_HOME_SECTIONS = [
   'digital',
   'shortcuts',
 ] as const;
-export const MINIAPP_IMAGE_SLOTS = ['banner', 'vpn', 'digital'] as const;
+export const MINIAPP_IMAGE_SLOTS = [
+  'banner',
+  'vpn',
+  'digital',
+  'vpn-store',
+  'digital-store',
+] as const;
 export const MINIAPP_APPEARANCE_MODES = ['telegram', 'light', 'dark'] as const;
 export const MINIAPP_APPEARANCE_ACCENTS = [
   'mono',
@@ -99,7 +105,13 @@ export type MiniAppImageMetadata = z.infer<typeof imageMetadata>;
 export const miniAppAppearanceSchema = z.strictObject({
   version: z.number().int().nonnegative(),
   design: miniAppDesignSchema,
-  images: z.record(miniAppImageSlotSchema, imageMetadata.nullable()),
+  images: z.strictObject({
+    banner: imageMetadata.nullable(),
+    vpn: imageMetadata.nullable(),
+    digital: imageMetadata.nullable(),
+    'vpn-store': imageMetadata.nullable().optional(),
+    'digital-store': imageMetadata.nullable().optional(),
+  }),
 });
 export type MiniAppAppearance = z.infer<typeof miniAppAppearanceSchema>;
 
