@@ -97,6 +97,28 @@ describe('report periods', () => {
     expect(p.previous.buckets).toHaveLength(7);
   });
 
+  it('compares the same local time including seconds after a clock change', () => {
+    const berlin: ReportPresentation = { timezone: 'Europe/Berlin', calendar: 'gregorian' };
+    const p = resolveReportPeriod({ range: 'TODAY' }, at('2026-03-29T12:15:36.240Z'), berlin);
+    expect(iso(p.previous.effectiveEnd)).toBe('2026-03-28T13:15:36.240Z');
+    expect(iso(p.current.effectiveEnd)).toBe('2026-03-29T12:15:36.240Z');
+  });
+
+  it('leaves both windows empty for a wholly future custom range', () => {
+    const p = resolveReportPeriod(
+      { range: 'CUSTOM', from: '1405-07-07', to: '1405-07-10' },
+      at('2026-09-25T08:30:00Z'),
+      TEHRAN,
+    );
+    expect(iso(p.current.effectiveEnd)).toBe(iso(p.current.start));
+    expect(iso(p.previous.effectiveEnd)).toBe(iso(p.previous.start));
+  });
+
+  it('resolves all time from year one rather than JavaScript’s 1901 alias', () => {
+    const resolver = new IntlTimePeriodResolver({ now: () => at('2026-09-25T08:30:00Z') });
+    expect(iso(resolver.resolve('ALL_TIME', TEHRAN).start)).toBe('0001-01-01T00:00:00.000Z');
+  });
+
   it('uses the Jalali month for THIS_MONTH and says when the lengths differ', () => {
     const p = resolveReportPeriod({ range: 'THIS_MONTH' }, at('2026-09-25T08:30:00Z'), TEHRAN);
     expect(formatLocalDate(p.current.startLocal)).toBe('1405/07/01');
