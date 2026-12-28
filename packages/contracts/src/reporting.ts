@@ -431,8 +431,8 @@ export const reportPeriodSideSchema = z.object({
   end: iso,
   /**
    * Where the figures actually stop: `end`, or — for a period still in progress — the
-   * instant the comparison is cut at. The previous side's is the same elapsed duration
-   * from ITS start, so an unfinished day is compared with the same hours of the last.
+   * instant the comparison is cut at. The previous side uses the same civil day offset
+   * and local clock time where its calendar span permits it.
    */
   effectiveEnd: iso,
   /** The first local date, in the tenant calendar: `1405/07/01`. */
@@ -440,6 +440,14 @@ export const reportPeriodSideSchema = z.object({
   /** The last local date INCLUDED, in the tenant calendar. */
   endLocalInclusive: z.string(),
 });
+
+export const REPORT_SALES_COMPARISON_ISSUES = [
+  'PERIOD_NOT_STARTED',
+  'SHORTER_BASELINE',
+  'TENANT_HISTORY_INCOMPLETE',
+  'LEGACY_BASELINE_UNVERIFIED',
+] as const;
+export type ReportSalesComparisonIssue = (typeof REPORT_SALES_COMPARISON_ISSUES)[number];
 
 export const reportPeriodSchema = z.object({
   range: z.enum(REPORT_RANGES),
@@ -450,6 +458,8 @@ export const reportPeriodSchema = z.object({
   previous: reportPeriodSideSchema,
   /** The two periods have different nominal lengths (a 31-day month against a 30-day one). */
   lengthsDiffer: z.boolean(),
+  /** Monetary totals stay exact; presenting their sales growth is inappropriate for this pair. */
+  salesComparisonIssue: z.enum(REPORT_SALES_COMPARISON_ISSUES).optional(),
   /** When the server computed the figures. The UI's "last updated". */
   generatedAt: iso,
 });
