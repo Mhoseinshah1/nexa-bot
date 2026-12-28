@@ -16,7 +16,7 @@ import {
 import { readBounded, type FetchLike } from './tonpays-adapter.js';
 import { tonpaysRetryAfterMs } from './tonpays-rate-limiter.js';
 
-/** Vendor wire contract: TonPays API v2, 1 Dey 1405, pp. 4–5, 11–38, 49–67. */
+/** Vendor wire contract: TonPays API v2, 6 Dey 1405, pp. 4–5, 11–39, 54–73. */
 export const TONPAYS_V2_BASE_URL = 'https://api.tonpays.org/api/v2';
 const REQUEST_TIMEOUT_MS = 15_000;
 const RECEIPT_TIMEOUT_MS = 30_000;
@@ -27,7 +27,7 @@ const safeSegment = (value: string): boolean =>
   value.trim().length > 0 && value !== '.' && value !== '..' && !/[/\\\p{Cc}]/u.test(value);
 
 export const tonPaysV2InvoiceIdSchema = z.string().min(1).max(128).refine(safeSegment);
-export const tonPaysV2OrderIdSchema = z.string().min(1).max(20).refine(safeSegment);
+export const tonPaysV2OrderIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,20}$/u);
 export const tonPaysV2PayerSchema = z.string().regex(/^[A-Za-z0-9._+-][A-Za-z0-9._+@-]{2,63}$/u);
 export const tonPaysV2AmountSchema = z.number().int().nonnegative();
 export const tonPaysV2DateTimeSchema = z.iso.datetime({ offset: true });
@@ -86,12 +86,17 @@ const telegramLink = z
 
 export const tonPaysV2RejectionSchema = z
   .object({
-    // A code added later is still a rejection: it is read as `other`, never as no answer at all.
-    code: z.string().transform((code) => {
-      const known = z.enum(TONPAYS_V2_REJECTION_CODES).safeParse(code);
-      return known.success ? known.data : ('other' as const);
-    }),
+    code: z.string().min(1).max(128),
     user_message: z.string().max(2048),
+  })
+  .transform(({ code, user_message }) => {
+    // The display fallback is NOT the support-confirmed financial decision.
+    const known = z.enum(TONPAYS_V2_REJECTION_CODES).safeParse(code);
+    return {
+      user_message,
+      code: known.success ? known.data : ('other' as const),
+      documented: known.success,
+    };
   })
   .nullable();
 
@@ -169,8 +174,9 @@ const refundSchema = z.object({
   status: z.enum(['pending', 'processing', 'paid', 'rejected', 'cancelled']),
   web_refund_url: z
     .string()
-    .nullish()
-    .transform((url) => (url != null && isTonPaysPage(url) ? url : null)),
+    .nullable()
+    .transform((url) => (url !== null && isTonPaysPage(url) ? url : null))
+    .optional(),
   // The provider defines an array here but does not publish an item schema for refund receipts.
   receipts: z.array(z.unknown()),
   created_at: tonPaysV2DateTimeSchema,
@@ -216,6 +222,7 @@ export interface TonPaysV2RefundDestination {
 }
 
 const providerErrorCodeSchema = z.enum([
+  'throttled',
   'not_authenticated',
   'invalid_api_key',
   'merchant_not_approved',
@@ -385,7 +392,7 @@ export class TonPaysV2Client {
         (!Number.isSafeInteger(input.expirationMinutes) ||
           input.expirationMinutes < 10 ||
           input.expirationMinutes > 4320)) ||
-      // P. 49: a name in place of a numeric Telegram id is for the custom Web gateway alone.
+      // Pp. 19, 54–55: a name in place of a numeric Telegram id is for the custom Web gateway alone.
       (source !== 'web' && !/^[0-9]{3,64}$/u.test(input.payer))
     ) {
       requestError();

@@ -145,7 +145,8 @@ export class TonPaysV2CallbackWorker {
       // signed event schedules a new read, and the ordinary late policy still decides.
       const reopened =
         invoice.outcome === 'UNSUCCESSFUL' &&
-        (claim.event === 'invoice.approved' || claim.event === 'invoice.processing');
+        (claim.event === 'invoice.approved' ||
+          (claim.event === 'invoice.processing' && invoice.providerStatus !== 'rejected'));
       if (
         (invoice.outcome !== null && !reopened) ||
         invoice.lastWebhookDeliveryId === claim.deliveryId

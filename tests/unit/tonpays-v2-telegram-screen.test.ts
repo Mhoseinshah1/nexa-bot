@@ -495,6 +495,9 @@ describe('TonPays V2 Telegram payment presentation', () => {
       },
     );
     expect(reply.key).toBe('bot.payment.gateway_card_rejected');
+    expect(
+      reply.buttons?.some((button) => 'data' in button && button.data?.startsWith('gc:')),
+    ).toBe(true);
     expect(reply.values?.['reasons']).toBe(rejectReasonsShown.join('\n'));
   });
 

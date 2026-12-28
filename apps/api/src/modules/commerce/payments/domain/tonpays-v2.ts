@@ -151,14 +151,16 @@ export function tonPaysV2InvoiceVerdict(
         ? 'APPROVED'
         : 'MISMATCH';
     case 'rejected':
-      // P. 59: a payer who sent too little and stopped there is refunded by the provider. What
+      // pp. 43–44 plus TonPays support clarification for WWN3DG7P. Only an
+      // explicit other verdict can treat the earlier transfer as history.
+      if (signedApproval !== null || observed.rejectionCode == null) return 'MISMATCH';
+      if (observed.rejectionCode === 'other') return 'UNSUCCESSFUL';
+      // Pp. 64–65: a payer who sent too little and stopped there is refunded by the provider. What
       // arrived is not a payment and is not this shop's.
       if (observed.rejectionCode === 'underpaid') {
-        return signedApproval === null && observed.paidAmount < observed.finalAmount
-          ? 'UNSUCCESSFUL'
-          : 'MISMATCH';
+        return observed.paidAmount < observed.finalAmount ? 'UNSUCCESSFUL' : 'MISMATCH';
       }
-      return signedApproval !== null || observed.paidAmount !== 0n ? 'MISMATCH' : 'UNSUCCESSFUL';
+      return observed.paidAmount !== 0n ? 'MISMATCH' : 'UNSUCCESSFUL';
     case 'cancelled':
       return signedApproval !== null || observed.paidAmount !== 0n ? 'MISMATCH' : 'UNSUCCESSFUL';
     case 'need_action_less':

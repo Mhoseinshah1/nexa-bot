@@ -947,7 +947,17 @@ function failedCardScreen(
         ? []
         : [{ ...inlineLabel('payment.tonpays_refund_page'), url: invoice.tonPaysV2RefundUrl }];
     return {
-      ...screen('bot.payment.gateway_card_rejected', [...refund, retry], 'NOTICE'),
+      ...screen(
+        'bot.payment.gateway_card_rejected',
+        [
+          ...refund,
+          ...(invoice.provider === 'TONPAYS_V2' && invoice.providerStatus === 'rejected'
+            ? [cardCheck(payment.id)]
+            : []),
+          retry,
+        ],
+        'NOTICE',
+      ),
       values: { reasons: reasons.join('\n'), reference: paymentTrackingCode(payment) },
     };
   }
@@ -1252,7 +1262,8 @@ export function gatewayAttemptScreen(
     const observedOverpayment =
       invoice.provider === 'TONPAYS_V2' && (invoice.tonPaysV2OverpaymentAmount ?? 0n) > 0n;
     const refund = tonPaysV2RefundPageButton(invoice);
-    return observedOverpayment
+    return observedOverpayment ||
+      (invoice.provider === 'TONPAYS_V2' && invoice.providerStatus === 'approved')
       ? screen('bot.payment.gateway_confirmed', [...refund, check], 'INVOICE')
       : screen('bot.payment.gateway_confirmed', refund, 'CLOSED');
   }

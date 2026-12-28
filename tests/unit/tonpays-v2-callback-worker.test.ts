@@ -208,6 +208,15 @@ describe('TonPays V2 callback worker', () => {
     expect(invoices.recordWebhook).not.toHaveBeenCalled();
   });
 
+  it('keeps delayed processing from reopening a final rejection', async () => {
+    const { worker, invoices } = fixture([CLAIM]);
+    invoices.lockByProviderOrderId.mockResolvedValueOnce(
+      invoice({ outcome: 'UNSUCCESSFUL', providerStatus: 'rejected' }),
+    );
+    await worker.runOnce(SCOPE);
+    expect(invoices.recordWebhook).not.toHaveBeenCalled();
+  });
+
   it('requests a fresh read when processing resumes after a terminal refusal', async () => {
     const { worker, invoices } = fixture([CLAIM]);
     invoices.lockByProviderOrderId.mockResolvedValueOnce(invoice({ outcome: 'UNSUCCESSFUL' }));

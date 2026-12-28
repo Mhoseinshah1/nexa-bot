@@ -135,7 +135,10 @@ export function pendingPayout(): SQL {
    AND r.payment_id = ${payments.id} AND r.status <> 'paid')
    OR ${invoiceWhere(sql`gi.provider = 'TONPAYS_V2' AND
     (gi.tonpays_v2_refund_url IS NOT NULL OR gi.tonpays_v2_overpayment_amount > 0
-     OR (gi.outcome='UNSUCCESSFUL' AND gi.tonpays_v2_paid_amount > 0)) AND NOT EXISTS
+     OR (gi.outcome='UNSUCCESSFUL' AND gi.tonpays_v2_paid_amount > 0
+       AND NOT (gi.provider_status='rejected' AND gi.last_successful_inquiry_at IS NOT NULL AND EXISTS (
+         SELECT 1 FROM gateway_invoice_provider_facts f WHERE f.tenant_id=gi.tenant_id
+           AND f.payment_id=gi.payment_id AND f.reject_reasons='["other"]'::jsonb)))) AND NOT EXISTS
     (SELECT 1 FROM tonpays_v2_refund_reconciliations r WHERE r.tenant_id = gi.tenant_id AND r.payment_id = gi.payment_id AND r.status = 'paid')`)})`;
 }
 

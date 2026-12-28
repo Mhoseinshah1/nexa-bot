@@ -858,6 +858,69 @@ describe('TonPays V2 custom checkout in the bot', () => {
     expect((await moneyMoved()).entries).toEqual([]);
   });
 
+  it('WWN3DG7P: replaces a stale partial after rejection, leaves money alone and allows a new invoice', async () => {
+    const { paymentId, message } = await choose();
+    await tapOn(message, `gr:${paymentId}`);
+    await sendPhoto('original-short');
+    await pass();
+    provider.status = 'need_action_less';
+    provider.paid = 55156;
+    provider.refundUrl = REFUND_URL;
+    await later();
+    clock.shift((shifted += 26 * 60 * 60_000));
+    await pass();
+    await later();
+    expect((await moneyMoved()).payments).toEqual([{ state: 'UNKNOWN' }]);
+    provider.status = 'rejected';
+    provider.rejection = { code: 'other', user_message: 'x' };
+    provider.refundUrl = null;
+    expect(await deliver('invoice.rejected')).toBe('STORED');
+    expect(await deliver('invoice.rejected')).toBe('DUPLICATE');
+    await later();
+    await later();
+    expect(
+      await rows(
+        sql`SELECT provider_status, outcome, tonpays_v2_paid_amount::text AS paid, tonpays_v2_refund_url AS url FROM gateway_invoices WHERE payment_id=${paymentId}`,
+      ),
+    ).toEqual([{ provider_status: 'rejected', outcome: 'UNSUCCESSFUL', paid: '55156', url: null }]);
+    expect(await moneyMoved()).toEqual({
+      payments: [{ state: 'FAILED' }],
+      entries: [],
+      services: [],
+    });
+    // Page 65: a new refund page may appear independently after closure.
+    const recheck = async () => {
+      const view = await ctx.container.gatewayPayments.attemptFor(SCOPE, customer, paymentId);
+      if (!view) throw new Error('missing invoice');
+      await ctx.container.gatewayPayments.requestCheck(SCOPE, view);
+      await later();
+      return rows(
+        sql`SELECT provider_status, outcome, tonpays_v2_refund_url AS url FROM gateway_invoices WHERE payment_id=${paymentId}`,
+      );
+    };
+    provider.refundUrl = REFUND_URL;
+    const final = { provider_status: 'rejected', outcome: 'UNSUCCESSFUL' };
+    expect(await recheck()).toEqual([{ ...final, url: REFUND_URL }]);
+    provider.refundUrl = undefined;
+    expect(await recheck()).toEqual([{ ...final, url: REFUND_URL }]);
+    provider.status = 'processing';
+    provider.rejection = null;
+    provider.refundUrl = null;
+    expect(await recheck()).toEqual([{ ...final, url: REFUND_URL }]);
+    provider.status = 'rejected';
+    provider.rejection = { code: 'other', user_message: 'x' };
+    expect(await recheck()).toEqual([{ ...final, url: null }]);
+    expect(await moneyMoved()).toEqual({
+      payments: [{ state: 'FAILED' }],
+      entries: [],
+      services: [],
+    });
+    const topup = await topupCallback();
+    await tapOn(updateSeq, topup);
+    await pass();
+    expect(provider.creates).toHaveLength(2);
+  });
+
   it('sends an independent open-invoice notice when a short-paid purchase blocks a new top-up', async () => {
     const { paymentId } = await choose();
     provider.status = 'need_action_less';

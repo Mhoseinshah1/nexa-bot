@@ -452,6 +452,8 @@ export type GatewayInquiryOutcome =
       readonly finalAmount: bigint | null;
       readonly tetraPay?: TetraPayEvidence | null;
       readonly tonPaysV2?: TonPaysV2InvoiceObservation;
+      /** A lost create was found, but an absent rejection reason cannot decide it. */
+      readonly tonPaysV2IdentityOnly?: true;
       readonly tonPaysV2Payable?: {
         readonly invoiceUrl: string | null;
         readonly webInvoiceUrl: string | null;
@@ -860,6 +862,14 @@ export interface GatewayInvoiceRepository {
     tx: unknown,
   ): Promise<'BOUND' | 'TAKEN' | 'DIFFERENT'>;
 
+  /** Compare and close a bound other rejection in the payment failure transaction. */
+  closeTonPaysV2Rejection?(
+    scope: TenantContext,
+    paymentId: PaymentId,
+    readAt: Date,
+    tx: unknown,
+  ): Promise<boolean>;
+
   findByPayment(
     scope: TenantContext,
     paymentId: PaymentId,
@@ -1153,6 +1163,8 @@ export interface GatewayInvoiceRepository {
       readonly errorCode: string | null;
       /** A decision reserved during this TetraPay call still needs a later verify. */
       readonly tetraPayReadStartedAt?: Date;
+      /** A matching terminal read. An absent URL preserves the last link, null revokes it. */
+      readonly tonPaysV2RefundPageOnly?: { readonly url: string | null | undefined };
       /** Preserve a V2 callback scheduled after this inquiry's claim when the read stays open. */
       readonly tonPaysV2WebhookCountAtClaim?: number;
       readonly adoptInvoiceId: string | null;
