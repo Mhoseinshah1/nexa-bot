@@ -121,7 +121,8 @@ export type SettingControl =
   | { readonly kind: 'money' }
   | { readonly kind: 'money_list' }
   | { readonly kind: 'handle_list' }
-  | { readonly kind: 'channel_list' };
+  | { readonly kind: 'channel_list' }
+  | { readonly kind: 'gateway_cost_rates' };
 
 /**
  * Registry keys with a page of their own, which the Settings page does not draw (R1):
@@ -890,6 +891,31 @@ export const SETTING_PRESENTATION: Readonly<Record<SettingKey, SettingPresentati
     description: 'web.setting_dp_reservation_minutes_desc',
     group: 'sales',
     control: { kind: 'integer', unit: 'web.unit_minutes' },
+  },
+  dp_store_access_mode: {
+    title: 'web.setting_dp_store_access_mode',
+    description: 'web.setting_dp_store_access_mode_desc',
+    group: 'sales',
+    control: {
+      kind: 'select',
+      options: options({
+        DISABLED: 'web.setting_dp_store_access_disabled',
+        AUTHORIZED_ADMINS: 'web.setting_dp_store_access_admins',
+        PUBLIC: 'web.setting_dp_store_access_public',
+      }),
+    },
+  },
+  'costs.gateway_fee_rates': {
+    title: 'web.setting_gateway_cost_rates',
+    description: 'web.setting_gateway_cost_rates_desc',
+    group: 'sales',
+    control: { kind: 'gateway_cost_rates' },
+  },
+  'reseller.show_discount_breakdown': {
+    title: 'web.setting_reseller_show_discount_breakdown',
+    description: 'web.setting_reseller_show_discount_breakdown_desc',
+    group: 'sales',
+    control: { kind: 'boolean', on: 'web.enabled', off: 'web.disabled' },
   },
   'reseller_request.cooldown_days': {
     title: 'web.setting_reseller_request_cooldown_days',

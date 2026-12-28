@@ -1,4 +1,11 @@
-import type { CurrencyCode, FxQuote, TenantContext } from '@nexa/contracts';
+import {
+  gatewayCustomerFeeMinor,
+  type CostFx,
+  type CurrencyCode,
+  type FxQuote,
+  type GatewayCostRates,
+  type TenantContext,
+} from '@nexa/contracts';
 import type {
   DrizzleUnitOfWork,
   TransactionScope,
@@ -38,6 +45,8 @@ export class CostCaptureService {
       readonly fx: Pick<FxService, 'quoteFor'>;
       readonly uow: Pick<DrizzleUnitOfWork, 'runNested'>;
       readonly logger: { error(bindings: object, message: string): void };
+      readonly feeRates?: (scope: TenantContext, tx: TransactionScope) => Promise<GatewayCostRates>;
+      readonly giftCurrency?: (scope: TenantContext, tx: TransactionScope) => Promise<CurrencyCode>;
     },
   ) {}
 
@@ -55,7 +64,12 @@ export class CostCaptureService {
         await this.deps.repository.insertSnapshot(
           scope,
           orderId,
-          { status: statusOf(lines) as 'UNKNOWN' | 'PARTIAL' | 'RECORDED', capturedAt: now, lines },
+          {
+            status: statusOf(lines.filter((line) => line.component !== 'PAYMENT_FEE')) as
+              'UNKNOWN' | 'PARTIAL' | 'RECORDED',
+            capturedAt: now,
+            lines,
+          },
           nested,
         );
       });
@@ -63,6 +77,65 @@ export class CostCaptureService {
       this.deps.logger.error(
         { err: error, tenantId: scope.tenantId, orderId },
         'The cost of a settled order could not be recorded; it stays unknown',
+      );
+    }
+  }
+
+  async trafficGift(
+    scope: TenantContext,
+    gift: { operationId: string; productId: string | null; panelId: string; trafficBytes: bigint },
+    now: Date,
+    tx: TransactionScope,
+  ): Promise<void> {
+    const currencyFor = this.deps.giftCurrency;
+    if (currencyFor === undefined) return;
+    try {
+      await this.deps.uow.runNested(scope, tx, async (nested) => {
+        const currency = await currencyFor(scope, nested);
+        const rules = (await this.deps.repository.rulesInForce(scope, gift, now, nested)).filter(
+          (rule) => rule.basis === 'PER_GB',
+        );
+        const applied = rules.filter(
+          (rule) =>
+            rule.subject === 'PRODUCT' ||
+            !rules.some(
+              (other) => other.subject === 'PRODUCT' && other.component === rule.component,
+            ),
+        );
+        const quote =
+          applied.some((rule) => rule.currency === 'USDT') && currency !== 'USDT'
+            ? await costQuote(this.deps.fx, scope, now, nested)
+            : null;
+        let total: bigint | null = applied.length === 0 ? null : 0n;
+        const fxByRule: Record<string, CostFx> = {};
+        for (const rule of applied) {
+          const amount =
+            rule.amount === null
+              ? null
+              : amountFor(rule.basis, rule.amount, { trafficBytes: gift.trafficBytes, days: null });
+          const converted =
+            amount === null ? null : convert(amount, rule.currency, currency, quote);
+          if (converted?.fx != null) fxByRule[rule.id] = converted.fx;
+          total = total !== null && converted?.amount != null ? total + converted.amount : null;
+        }
+        await this.deps.repository.insertTrafficGift(
+          scope,
+          {
+            operationId: gift.operationId,
+            completedAt: now,
+            trafficBytes: gift.trafficBytes,
+            currency,
+            amount: total,
+            ruleIds: applied.map((rule) => rule.id),
+            fxByRule,
+          },
+          nested,
+        );
+      });
+    } catch (error) {
+      this.deps.logger.error(
+        { err: error, tenantId: scope.tenantId, operationId: gift.operationId },
+        'A traffic gift cost could not be recorded',
       );
     }
   }
@@ -116,6 +189,27 @@ export class CostCaptureService {
         amount,
         ...(await inOrderCurrency(amount, rule.currency)),
       });
+    }
+    const rates = await this.deps.feeRates?.(scope, tx);
+    if (rates !== undefined && Object.keys(rates).length > 0) {
+      const payment = await this.deps.repository.feePayment(scope, order.id, tx);
+      const rate = payment?.provider == null ? undefined : rates[payment.provider];
+      if (payment !== null && rate !== undefined) {
+        const amount = gatewayCustomerFeeMinor(
+          rate.basis === 'INITIAL' ? payment.initial : payment.final,
+          rate.basisPoints,
+        );
+        lines.push({
+          component: 'PAYMENT_FEE',
+          source: 'GATEWAY_SETTING',
+          ruleId: null,
+          basis: rate.basis === 'INITIAL' ? 'PERCENT_INITIAL' : 'PERCENT_FINAL',
+          unitAmount: BigInt(rate.basisPoints),
+          currency: payment.currency,
+          amount,
+          ...(await inOrderCurrency(amount, payment.currency)),
+        });
+      }
     }
     return lines;
   }

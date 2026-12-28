@@ -5,9 +5,12 @@ import type {
   CostEvidenceKind,
   CostFx,
   CostLineBasis,
+  CostLineComponent,
+  CostLineSource,
   CostSubject,
   CurrencyCode,
   OrderCostStatus,
+  PaymentGatewayProvider,
   RuleCostComponent,
   TenantContext,
 } from '@nexa/contracts';
@@ -32,8 +35,8 @@ export interface CostRuleRow extends CostRuleRecord {
 }
 
 export interface CostLineRecord {
-  readonly component: RuleCostComponent;
-  readonly source: 'RULE' | 'DIGITAL_VARIANT';
+  readonly component: CostLineComponent;
+  readonly source: CostLineSource;
   readonly ruleId: string | null;
   readonly basis: CostLineBasis;
   readonly unitAmount: bigint;
@@ -93,6 +96,31 @@ export interface OrderMoneyMovements {
 }
 
 export interface CostRepository {
+  insertTrafficGift(
+    scope: TenantContext,
+    gift: {
+      readonly operationId: string;
+      readonly completedAt: Date;
+      readonly trafficBytes: bigint;
+      readonly currency: CurrencyCode;
+      readonly amount: bigint | null;
+      readonly ruleIds: readonly string[];
+      readonly fxByRule: Readonly<Record<string, CostFx>>;
+    },
+    tx: TransactionScope,
+  ): Promise<void>;
+  feePayment(
+    scope: TenantContext,
+    orderId: string,
+    tx?: TransactionScope,
+  ): Promise<{
+    readonly provider: PaymentGatewayProvider | null;
+    readonly initial: bigint;
+    readonly final: bigint;
+    readonly currency: CurrencyCode;
+    readonly requiresEvidence: boolean;
+    readonly verifiedFee: bigint | null;
+  } | null>;
   subjectExists(
     scope: TenantContext,
     subject: CostSubject,

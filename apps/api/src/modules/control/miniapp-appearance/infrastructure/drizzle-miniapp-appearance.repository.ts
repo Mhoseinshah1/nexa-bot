@@ -25,6 +25,8 @@ const IMAGE_COLUMNS = {
   banner: miniAppAppearances.bannerImage,
   vpn: miniAppAppearances.vpnImage,
   digital: miniAppAppearances.digitalImage,
+  'vpn-store': miniAppAppearances.vpnStoreImage,
+  'digital-store': miniAppAppearances.digitalStoreImage,
 };
 
 function imageBytes(changes: AppearanceImageChanges, slot: MiniAppImageSlot) {
@@ -98,6 +100,8 @@ export class DrizzleMiniAppAppearanceRepository implements MiniAppAppearanceRepo
       bannerImage: imageBytes(changes, 'banner'),
       vpnImage: imageBytes(changes, 'vpn'),
       digitalImage: imageBytes(changes, 'digital'),
+      vpnStoreImage: imageBytes(changes, 'vpn-store'),
+      digitalStoreImage: imageBytes(changes, 'digital-store'),
     };
     if (expectedVersion === 0) {
       const updated = await tx.tx

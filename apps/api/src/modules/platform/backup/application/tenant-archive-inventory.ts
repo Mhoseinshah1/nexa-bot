@@ -360,6 +360,7 @@ export const TENANT_TABLES: readonly string[] = [
   'payment_destination_switches',
   // provisioning.ts
   'provisioning_operations',
+  'traffic_gift_costs',
   'operation_card_messages',
   // referrals.ts
   'referrals',

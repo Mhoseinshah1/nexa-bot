@@ -28,7 +28,9 @@ export class MiniAppAppearanceAssetsController {
     const { bot, scope } = await this.container.miniApp.sessions.liveBot(
       id,
       'mini_app',
-      imageSlot === 'digital' ? VIRTUAL_SERVICES_FLAG.key : undefined,
+      imageSlot === 'digital' || imageSlot === 'digital-store'
+        ? VIRTUAL_SERVICES_FLAG.key
+        : undefined,
     );
     const image = await this.container.miniAppAppearance.publishedImage(
       scope,

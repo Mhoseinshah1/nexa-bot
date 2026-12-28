@@ -1,0 +1,1 @@
+ALTER TABLE "dp_order_lines" ADD COLUMN "buyer_reseller_tier" jsonb;

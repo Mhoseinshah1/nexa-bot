@@ -4,6 +4,7 @@ import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   DIGITAL_SHOP_ROUTES,
+  DIGITAL_STORE_ACCESS_MODE_SETTING,
   MINIAPP_API_PREFIX,
   TELEGRAM_SECRET_TOKEN_HEADER,
   VIRTUAL_SERVICES_FLAG,
@@ -300,6 +301,52 @@ describe('the digital shop for its customer', () => {
       products: [{ title: 'هر دو', fromPrice: { kind: 'STARS', stars: '15' } }],
     });
     expect((await list(outside, `?q=${encodeURIComponent('فقط')}`)).products).toHaveLength(1);
+  });
+
+  it('limits the storefront and new checkout to eligible admins without blocking order history', async () => {
+    const productId = await product('فروش آزمایشی', 'INVENTORY', 15);
+    const ordinary = await session(512, true);
+    const admin = await session(513, false);
+    await createAdmin(ctx.container, tenantA, {
+      username: 'shop-preview-owner',
+      roleKeys: ['owner'],
+      telegramUserId: '513',
+    });
+    const productPath = to(DIGITAL_SHOP_ROUTES.product, { productId });
+    const variant = digitalShopProductSchema.parse((await call('GET', productPath, ordinary)).body)
+      .variants[0]!;
+    const restrict = (value: string, expectedVersion: number | null) =>
+      ctx.container.settingsService.set(tenantA, owner, {
+        key: DIGITAL_STORE_ACCESS_MODE_SETTING,
+        value,
+        expectedVersion,
+        idempotencyKey: randomUUID(),
+      });
+    await restrict('AUTHORIZED_ADMINS', null);
+    expect((await call('GET', '/me', ordinary)).body).toMatchObject({ digitalShop: false });
+    expect((await call('GET', '/me', admin)).body).toMatchObject({ digitalShop: true });
+    expect((await call('GET', DIGITAL_SHOP_ROUTES.catalog, ordinary)).body).toMatchObject({
+      open: false,
+      products: [],
+    });
+    expect((await call('GET', productPath, ordinary)).status).toBe(404);
+    expect((await call('GET', productPath, admin)).status).toBe(200);
+    expect(
+      (
+        await call('POST', DIGITAL_SHOP_ROUTES.confirm, ordinary, {
+          variantId: variant.id,
+          expectedRevision: variant.revision,
+          quantity: 1,
+          expectedForm: null,
+          termsTextHash: variant.termsTextHash,
+          inputs: {},
+        })
+      ).status,
+    ).toBe(409);
+    const { order } = await buy(admin, productId);
+    await restrict('DISABLED', 1);
+    expect((await call('GET', productPath, admin)).status).toBe(404);
+    expect((await detail(admin, order.orderId)).order.id).toBe(order.orderId);
   });
 
   it('pays on the web by the shop’s own card, uploads the receipt and reads what was delivered', async () => {

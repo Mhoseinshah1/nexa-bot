@@ -2,6 +2,7 @@ import { and, asc, desc, eq, inArray, lt, lte, sql } from 'drizzle-orm';
 import {
   SALE_ORDER_ORIGINS,
   SALE_ORDER_PURPOSES,
+  PAYMENT_GATEWAY_PROVIDERS,
   ledgerReasonsIn,
   type CommercialOrderPurpose,
   type CostSubject,
@@ -13,6 +14,7 @@ import { ScopeBound } from '../../../../infrastructure/persistence/database-scop
 import {
   costRules,
   dpOrderLines,
+  gatewayInvoices,
   orderCostLines,
   orderCostObservations,
   orderCostSnapshots,
@@ -21,8 +23,10 @@ import {
   payments,
   products,
   refunds,
+  trafficGiftCosts,
   walletEntries,
 } from '../../../../infrastructure/persistence/schema.js';
+import { tonPaysMerchantFee } from './provider-fee.js';
 import {
   requireTenantId,
   type TransactionScope,
@@ -191,6 +195,65 @@ export class DrizzleCostRepository implements CostRepository {
             : { amount: costAmount, currency: costCurrency as CurrencyCode },
       })),
     };
+  }
+
+  async feePayment(scope: TenantContext, orderId: string, tx?: TransactionScope) {
+    const [row] = await this.exec(tx)
+      .select({
+        provider: payments.gatewayProvider,
+        method: payments.method,
+        initial: payments.amount,
+        final: payments.payableAmount,
+        currency: payments.currency,
+        verifiedFee: tonPaysMerchantFee(
+          gatewayInvoices.tonPaysV2MerchantFee,
+          payments.currency,
+        ).mapWith((value) => BigInt(String(value))),
+      })
+      .from(payments)
+      .leftJoin(
+        gatewayInvoices,
+        and(
+          eq(gatewayInvoices.tenantId, payments.tenantId),
+          eq(gatewayInvoices.paymentId, payments.id),
+          eq(gatewayInvoices.provider, 'TONPAYS_V2'),
+          eq(gatewayInvoices.providerPaid, true),
+        ),
+      )
+      .where(
+        and(
+          eq(payments.tenantId, requireTenantId(scope)),
+          eq(payments.orderId, orderId),
+          eq(payments.state, 'CONFIRMED'),
+          inArray(payments.method, ['GATEWAY', 'MANUAL_TRANSFER']),
+        ),
+      )
+      .limit(1);
+    if (row === undefined) return null;
+    const provider = row.provider ?? (row.method === 'MANUAL_TRANSFER' ? 'MANUAL_TRANSFER' : null);
+    return {
+      provider: PAYMENT_GATEWAY_PROVIDERS.find((candidate) => candidate === provider) ?? null,
+      initial: row.initial,
+      final: row.final ?? row.initial,
+      currency: row.currency as CurrencyCode,
+      requiresEvidence: row.method === 'GATEWAY' && provider !== 'MANUAL_TRANSFER',
+      verifiedFee: row.verifiedFee,
+    };
+  }
+
+  async insertTrafficGift(
+    scope: TenantContext,
+    gift: Parameters<CostRepository['insertTrafficGift']>[1],
+    tx: TransactionScope,
+  ): Promise<void> {
+    await tx.tx
+      .insert(trafficGiftCosts)
+      .values({
+        ...gift,
+        tenantId: requireTenantId(scope),
+        ruleIds: [...gift.ruleIds],
+      })
+      .onConflictDoNothing();
   }
 
   async insertSnapshot(

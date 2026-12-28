@@ -71,7 +71,11 @@ export class ResellerAccountController {
   @Get(RESELLER_PANEL_ROUTES.prices)
   async prices(@Req() request: FastifyRequest): Promise<ResellerPricesResponse> {
     const context = await resellerCall(this.container, request);
-    return this.container.resellerWeb.dashboard.prices(context);
+    const [range, showDiscountBreakdown] = await Promise.all([
+      this.container.resellerWeb.dashboard.prices(context),
+      this.container.products.resellerSavingsVisible(context.scope),
+    ]);
+    return { ...range, showDiscountBreakdown };
   }
 
   // --- Wallet -------------------------------------------------------------------------------

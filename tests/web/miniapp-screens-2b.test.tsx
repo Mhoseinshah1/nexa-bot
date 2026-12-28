@@ -10,6 +10,7 @@ import { Support } from '../../apps/miniapp/src/screens/support';
 import { NewTicket, Ticket } from '../../apps/miniapp/src/screens/ticket';
 import { Apps } from '../../apps/miniapp/src/screens/apps';
 import { ServiceDetail } from '../../apps/miniapp/src/screens/service-detail';
+import { PayStatus } from '../../apps/miniapp/src/screens/pay-status';
 import { Gate } from '../../apps/miniapp/src/screens/gate';
 
 /**
@@ -537,6 +538,37 @@ describe('the QR and link sheet', () => {
     await screen.findByText('پلن پایه');
     expect(screen.queryByText(fa('miniapp.service_show_qr'))).toBeNull();
   });
+});
+
+it('opens the purchased service after the server reports delivery', async () => {
+  const paymentId = '01900000-0000-7000-8000-00000000a053';
+  const orderId = '01900000-0000-7000-8000-00000000a054';
+  const serviceId = '01900000-0000-7000-8000-00000000a055';
+  let delivered = false;
+  routes[`GET /payments/${paymentId}`] = () => ({
+    body: {
+      paymentId,
+      state: 'CONFIRMED',
+      method: 'WALLET',
+      transferPending: false,
+      receiptFiled: false,
+      gateway: null,
+      order: { id: orderId, code: 'A0012345', title: 'پلن پایه', state: 'PAID' },
+      delivery: delivered ? { state: 'READY', serviceId } : { state: 'PENDING' },
+    },
+  });
+  render(<PayStatus paymentId={paymentId} />);
+
+  expect(await screen.findByText(fa('miniapp.pay_delivery_PENDING'))).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: fa('miniapp.pay_open_service') })).toBeNull();
+  delivered = true;
+  fireEvent.click(screen.getByRole('button', { name: fa('miniapp.pay_check_delivery') }));
+  fireEvent.click(await screen.findByRole('button', { name: fa('miniapp.pay_open_service') }));
+  expect(replace).toHaveBeenCalledWith({ name: 'service', serviceId });
+  expect(calls.map(({ key }) => key)).toEqual([
+    `GET /payments/${paymentId}`,
+    `GET /payments/${paymentId}`,
+  ]);
 });
 
 describe('files-only service detail', () => {

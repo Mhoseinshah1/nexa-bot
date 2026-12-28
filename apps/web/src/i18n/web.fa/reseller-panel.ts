@@ -245,8 +245,8 @@ export const WEB_FA_RESELLER_PANEL = {
   'web.rp_prices_col_list': 'قیمت عادی',
   'web.rp_prices_col_yours': 'قیمت شما',
   'web.rp_prices_col_off': 'تخفیف',
+  'web.rp_prices_saved': 'صرفه‌جویی',
   'web.rp_days': '{n} روز',
-  'web.rp_percent': '{n}٪',
 
   // --- Support -------------------------------------------------------------------------------
   'web.rp_support_title': 'تیکت‌های من',

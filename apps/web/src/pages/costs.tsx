@@ -64,6 +64,7 @@ const COMPONENTS: Readonly<Record<CostComponent, WebKey>> = {
   SUPPLIER: 'web.cost_component_supplier',
   PROVIDER: 'web.cost_component_provider',
   PAYMENT_FEE: 'web.cost_component_fee',
+  COMPENSATION: 'web.cost_component_compensation',
 };
 const BASES: Readonly<Record<CostBasis, WebKey>> = {
   PER_ORDER: 'web.cost_basis_order',
@@ -504,6 +505,18 @@ export function OrderCostCard({ orderId, mayEdit }: { orderId: string; mayEdit: 
 function summary(data: OrderCost): [string, ReactNode][] {
   return [
     [t('web.status'), t(STATUSES[data.status])],
+    ...(data.profit === undefined
+      ? []
+      : ([
+          [
+            t('web.profit_gross'),
+            <Amount minor={data.profit.grossMinor} currency={data.currency} />,
+          ],
+          [
+            t('web.profit_operating'),
+            <Amount minor={data.profit.netMinor} currency={data.currency} />,
+          ],
+        ] satisfies [string, ReactNode][])),
     ...data.effective.map(({ component, basis, convertedMinor }): [string, ReactNode] => [
       t(COMPONENTS[component]),
       <>

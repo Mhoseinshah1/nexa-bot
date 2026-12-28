@@ -75,6 +75,7 @@ import type {
   RenewalPlanFilters,
 } from '../../catalog/application/ports.js';
 import { catalogueScope } from '../../resellers/domain/entitlement.js';
+import { resellerSavings, type ResellerSavings } from '../../resellers/domain/reseller-pricing.js';
 import type {
   ServiceAddonRecord,
   ServiceAddonRepository,
@@ -254,7 +255,10 @@ function withinPanelCap(
  * `price` stays what the offer showed before (the list price, or a reseller's offered
  * price): the surface strikes it through beside the discounted one.
  */
-export type Listed<T> = T & { readonly personalDiscount: ListedPersonalDiscount | null };
+export type Listed<T> = T & {
+  readonly personalDiscount: ListedPersonalDiscount | null;
+  readonly resellerSavings?: ResellerSavings | undefined;
+};
 
 export interface CommercialOffer {
   readonly kind: CommercialKind;
@@ -2021,13 +2025,27 @@ export class CommercialActionService {
     scope: TenantContext,
     service: ServiceRecord,
     items: readonly ProductRecord[],
-  ): Promise<readonly ProductRecord[]> {
+  ): Promise<
+    readonly (ProductRecord & { readonly resellerSavings?: ResellerSavings | undefined })[]
+  > {
     const standing = await this.deps.resellers.standing(scope, service.customerId, undefined);
     if (standing === null || items.length === 0) return items;
     const offered = await this.deps.resellers.offeredPrices(scope, standing, 'RENEW', items);
+    const show = await this.deps.settings.valueOf<boolean>(
+      scope,
+      'reseller.show_discount_breakdown',
+    );
     return items.flatMap((product) => {
       const price = offered.get(product.id) ?? null;
-      return price === null ? [] : [{ ...product, price }];
+      return price === null
+        ? []
+        : [
+            {
+              ...product,
+              price,
+              resellerSavings: show ? resellerSavings(product.price, price) : undefined,
+            },
+          ];
     });
   }
 
@@ -2079,10 +2097,14 @@ export class CommercialActionService {
       });
     }
     const personal = await this.deps.pricing.personalListPrices(scope, request);
-    return (await this.offeredRenewals(scope, service, items)).map((product) => ({
-      ...product,
-      personalDiscount: personal.get(product.id) ?? null,
-    }));
+    return (await this.offeredRenewals(scope, service, items)).map((product) => {
+      const personalDiscount = personal.get(product.id) ?? null;
+      return {
+        ...product,
+        personalDiscount,
+        resellerSavings: personalDiscount === null ? product.resellerSavings : undefined,
+      };
+    });
   }
 
   private async assertResellerAddonEntitlement(

@@ -16,6 +16,8 @@ export interface ProfitItem {
   readonly title: string;
   readonly categoryKey: string | null;
   readonly category: string | null;
+  readonly tierId?: string | null;
+  readonly tierName?: string | null;
 }
 
 /** Settled orders of one item in one bucket. */
@@ -29,6 +31,11 @@ export interface ProfitSaleRow extends ProfitItem {
   readonly cost: bigint;
   readonly estimatedCost: bigint;
   readonly fees: bigint;
+  readonly customerFees?: bigint;
+  readonly actualFees?: bigint;
+  readonly estimatedFees?: bigint;
+  readonly compensation?: bigint;
+  readonly unknownCompensation?: number;
   readonly actual: number;
   readonly estimated: number;
   readonly missing: number;
@@ -58,11 +65,17 @@ export interface ProfitExpenseRow {
   readonly amount: bigint;
 }
 
+export interface ProfitGiftRow extends ProfitItem {
+  readonly amount: bigint;
+  readonly unknown: number;
+}
+
 export interface ProfitFacts {
   readonly sales: readonly ProfitSaleRow[];
   readonly refunds: readonly ProfitRefundRow[];
   readonly credits: readonly ProfitCreditRow[];
   readonly expenses: readonly ProfitExpenseRow[];
+  readonly gifts?: readonly ProfitGiftRow[];
 }
 
 class Tally {
@@ -74,6 +87,13 @@ class Tally {
   cost = 0n;
   estimatedCost = 0n;
   fees = 0n;
+  customerFees = 0n;
+  actualFees = 0n;
+  estimatedFees = 0n;
+  compensation = 0n;
+  unknownCompensation = 0;
+  trafficGiftCost = 0n;
+  trafficGiftsWithoutCost = 0;
   commission = 0n;
   rewards = 0n;
   expenses = 0n;
@@ -90,6 +110,11 @@ class Tally {
     this.cost += row.cost;
     this.estimatedCost += row.estimatedCost;
     this.fees += row.fees;
+    this.customerFees += row.customerFees ?? 0n;
+    this.actualFees += row.actualFees ?? 0n;
+    this.estimatedFees += row.estimatedFees ?? 0n;
+    this.compensation += row.compensation ?? 0n;
+    this.unknownCompensation += row.unknownCompensation ?? 0;
     this.actual += row.actual;
     this.estimated += row.estimated;
     this.missing += row.missing;
@@ -104,10 +129,22 @@ class Tally {
     if (row.kind === 'REWARD') this.rewards += row.amount;
   }
 
+  gift(row: ProfitGiftRow): void {
+    this.trafficGiftCost += row.amount;
+    this.trafficGiftsWithoutCost += row.unknown;
+  }
+
   /** The one place the arithmetic of a profit is written. */
   lines(): ProfitLines {
     const net = this.listed - this.discounts - this.refunds;
-    const gross = net - this.withoutCost - this.cost - this.fees - this.commission - this.rewards;
+    const gross = net - this.withoutCost - this.cost;
+    const costsAfterGross =
+      this.fees +
+      this.commission +
+      this.rewards +
+      this.compensation +
+      this.trafficGiftCost +
+      this.expenses;
     return {
       orders: this.orders,
       listed: this.listed.toString(),
@@ -117,11 +154,16 @@ class Tally {
       revenueWithoutCost: this.withoutCost.toString(),
       directCost: this.cost.toString(),
       gatewayFees: this.fees.toString(),
+      gatewayCustomerFees: this.customerFees.toString(),
+      gatewayActualFees: this.actualFees.toString(),
+      gatewayEstimatedFees: this.estimatedFees.toString(),
+      compensation: this.compensation.toString(),
+      trafficGiftCost: this.trafficGiftCost.toString(),
       commission: this.commission.toString(),
       rewards: this.rewards.toString(),
       grossProfit: gross.toString(),
       expenses: this.expenses.toString(),
-      operatingProfit: (gross - this.expenses).toString(),
+      operatingProfit: (gross - costsAfterGross).toString(),
     };
   }
 }
@@ -135,12 +177,15 @@ export interface ProfitStatement {
     readonly missing: number;
     readonly estimatedCost: string;
     readonly ordersWithoutFee: number;
+    readonly trafficGiftsWithoutCost: number;
+    readonly ordersWithoutCompensationAmount: number;
   };
   readonly sharedCosts: string | null;
   readonly unclassifiedCredit: string;
   lines(bucket: number): ProfitLines;
   readonly sections: readonly { readonly section: BusinessDomain; readonly lines: ProfitLines }[];
   readonly products: readonly ProfitGroup[];
+  readonly audiences: readonly ProfitGroup[];
   readonly categories: readonly Omit<ProfitGroup, 'category'>[];
 }
 interface ProfitGroup {
@@ -150,6 +195,7 @@ interface ProfitGroup {
   readonly category: string | null;
   readonly lines: ProfitLines;
   readonly missing: number;
+  readonly incompleteNet: boolean;
 }
 
 const byGross = (a: { readonly lines: ProfitLines }, b: { readonly lines: ProfitLines }) => {
@@ -171,9 +217,13 @@ export function profitStatement(
 ): ProfitStatement {
   const currencies = [
     ...new Set(
-      [...facts.sales, ...facts.refunds, ...facts.credits, ...facts.expenses].map(
-        (row) => row.currency,
-      ),
+      [
+        ...facts.sales,
+        ...facts.refunds,
+        ...facts.credits,
+        ...facts.expenses,
+        ...(facts.gifts ?? []),
+      ].map((row) => row.currency),
     ),
   ].sort();
   const mine = <T extends { readonly currency: CurrencyCode }>(rows: readonly T[]) =>
@@ -184,6 +234,7 @@ export function profitStatement(
     mine(facts.credits),
     mine(facts.expenses),
   ];
+  const gifts = mine(facts.gifts ?? []);
   const tally = (wanted: ProfitSection, bucket: number | null): Tally => {
     const total = new Tally();
     const within = (row: { readonly bucket: number }) => bucket === null || row.bucket === bucket;
@@ -196,10 +247,14 @@ export function profitStatement(
     for (const row of expenses) {
       if (within(row) && (wanted === 'ALL' || row.scope === wanted)) total.expenses += row.amount;
     }
+    for (const row of gifts) if (within(row) && belongs(row.section)) total.gift(row);
     return total;
   };
 
-  const grouped = (keyOf: (item: ProfitItem) => string) => {
+  const grouped = (
+    keyOf: (item: ProfitItem) => string,
+    titleOf = (item: ProfitItem) => item.title,
+  ) => {
     const groups = new Map<string, { item: ProfitItem; tally: Tally }>();
     const of = (item: ProfitItem) => {
       const key = `${item.section}:${keyOf(item)}`;
@@ -216,13 +271,16 @@ export function profitStatement(
     for (const row of credits) {
       if (row.item !== null && belongs(row.item)) of(row.item).credit(row);
     }
+    for (const row of gifts) if (belongs(row)) of(row).gift(row);
     return [...groups].map(([key, { item, tally: total }]) => ({
       key,
       section: item.section,
-      title: item.title,
+      title: titleOf(item),
       category: item.category,
       lines: total.lines(),
       missing: total.missing,
+      incompleteNet:
+        total.withoutFee > 0 || total.unknownCompensation > 0 || total.trafficGiftsWithoutCost > 0,
     }));
   };
 
@@ -238,6 +296,8 @@ export function profitStatement(
       missing: all.missing,
       estimatedCost: all.estimatedCost.toString(),
       ordersWithoutFee: all.withoutFee,
+      trafficGiftsWithoutCost: all.trafficGiftsWithoutCost,
+      ordersWithoutCompensationAmount: all.unknownCompensation,
     },
     sharedCosts:
       section === 'ALL'
@@ -256,6 +316,11 @@ export function profitStatement(
           }))
         : [],
     products: grouped((item) => item.itemKey).sort(byGross),
+    audiences: grouped(
+      (item) => item.tierId ?? 'REGULAR',
+      (item) =>
+        item.tierId == null ? 'مشتریان عادی' : (item.tierName ?? `سطح نمایندگی (${item.tierId})`),
+    ).sort(byGross),
     categories: grouped((item) => item.categoryKey ?? 'NONE')
       .map(({ category, ...group }) => ({ ...group, title: category ?? '' }))
       .sort(byGross),

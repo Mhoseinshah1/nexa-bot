@@ -48,6 +48,12 @@ import { ProvisioningService } from '../../modules/commerce/provisioning/applica
 import type { ServiceRecord } from '../../modules/commerce/provisioning/application/ports.js';
 import { lastConnectionWire } from '../../modules/commerce/provisioning/domain/last-seen.js';
 import {
+  attachmentDisposition,
+  buildZip,
+  sanitizeFileName,
+  uniqueNames,
+} from '../../modules/commerce/reseller-panel/domain/connection-files.js';
+import {
   miniAppCall,
   miniAppKey,
   notFound,
@@ -55,7 +61,13 @@ import {
   parseWith,
   type MiniAppCall,
 } from './miniapp-request.js';
-import { listedPersonalDiscountWire, orderWire, serviceSummaryWire, wire } from './projections.js';
+import {
+  listedPersonalDiscountWire,
+  orderWire,
+  resellerSavingsWire,
+  serviceSummaryWire,
+  wire,
+} from './projections.js';
 
 /** W01: what one unit costs and which amounts may be named; never the rate behind it. */
 function customRange(choice: CustomAddonChoice | null): CustomAddonRange | null {
@@ -194,9 +206,7 @@ export class MiniAppServicesController {
     const filesOnly = await this.container.delivery.isFilesOnly(call.context.scope, service);
     // The bot's own files action decides availability, independently of the stored link.
     const filesOffered =
-      filesOnly &&
-      !working &&
-      (await this.container.subscriptionFiles.offered(call.context.scope, service));
+      !working && (await this.container.subscriptionFiles.offered(call.context.scope, service));
     const showLink = !filesOnly && ProvisioningService.isDeliverable(service);
     // R11 A4: a hidden link and every QR of it stay out of the response.
     const qrKinds = showLink
@@ -209,6 +219,7 @@ export class MiniAppServicesController {
       lastConnection: lastConnectionWire(service),
       subscriptionUrl: showLink ? service.subscriptionUrl : null,
       connectionFiles: filesOnly ? (filesOffered ? 'TELEGRAM' : 'UNAVAILABLE') : undefined,
+      ...(filesOffered ? { connectionFilesDownload: true as const } : {}),
       ...((await this.container.serviceBlocks.offered(call.context.scope, service))
         ? { blockManagement: true as const }
         : {}),
@@ -227,6 +238,36 @@ export class MiniAppServicesController {
       autoRenew: await this.autoRenewOf(call, service),
       usageChart: await this.container.usageSnapshots.chartEnabled(call.context.scope),
     };
+  }
+
+  @Get(MINIAPP_ROUTES.serviceFilesZip)
+  async connectionFiles(
+    @Req() request: FastifyRequest,
+    @Param('serviceId') serviceId: string,
+    @Res() reply: FastifyReply,
+  ): Promise<void> {
+    const call = await miniAppCall(this.container, request, { gated: true });
+    const { scope, customer } = call.context;
+    const service = await this.ownService(call, serviceId);
+    if (await this.container.provisioning.changeInProgress(scope, service)) throw notFound();
+    const result = await this.container.subscriptionFiles.filesInMemory(scope, call.actor, {
+      customerId: customer.id,
+      serviceId: service.id,
+    });
+    if (result.outcome !== 'FILES') throw notFound();
+    const names = uniqueNames(result.files.map((file) => sanitizeFileName(file.fileName)));
+    const archive = buildZip(
+      result.files.map((file, index) => ({
+        name: names[index] ?? `file-${String(index)}`,
+        bytes: file.bytes,
+      })),
+    );
+    await reply
+      .header('Cache-Control', 'no-store, private')
+      .header('X-Content-Type-Options', 'nosniff')
+      .header('Content-Disposition', attachmentDisposition('nexa-connection-files.zip'))
+      .type('application/zip')
+      .send(archive);
   }
 
   /**
@@ -382,6 +423,7 @@ export class MiniAppServicesController {
           title: plan.title,
           price: wire(plan.price),
           personalDiscount: listedPersonalDiscountWire(plan.personalDiscount),
+          ...resellerSavingsWire(plan.resellerSavings),
         });
       }
     } else {
@@ -458,6 +500,7 @@ export class MiniAppServicesController {
       usernameModes: [],
       display,
       serviceId: service.id,
+      showResellerSavings: await this.container.products.resellerSavingsVisible(call.context.scope),
     });
   }
 
@@ -544,6 +587,9 @@ export class MiniAppServicesController {
           usernameModes: [],
           display: null,
           serviceId: service.id,
+          showResellerSavings: await this.container.products.resellerSavingsVisible(
+            call.context.scope,
+          ),
         }),
       };
     }

@@ -122,7 +122,13 @@ export function DigitalShop() {
       </div>
       <ShopSwitch current="digital" />
       <div className="ds-banner">
-        <DesignImage slot="digital" fallback={digitalBox} width={420} height={180} />
+        <DesignImage
+          slot="digital-store"
+          fallbackSlot="digital"
+          fallback={digitalBox}
+          width={420}
+          height={180}
+        />
       </div>
       {design?.text && <p className="shop-description">{design.text}</p>}
       <form

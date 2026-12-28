@@ -1240,6 +1240,8 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
    * Round N, package D: the reseller monthly minimum. Informational only — nothing happens
    * to a reseller below it, so neither sentence threatens anything.
    */
+  'bot.reseller.savings_breakdown':
+    'قیمت پایه {listPrice} · قیمت نمایندگی {resellerPrice} · صرفه‌جویی {saved} ({percent})',
   'bot.reseller.minimum_reminder':
     '📊 یادآوری حداقل فروش ماهانه نمایندگی\n\n' +
     'تا پایان این ماه {days} روز باقی مانده است.\n' +

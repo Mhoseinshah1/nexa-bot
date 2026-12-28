@@ -773,6 +773,15 @@ export class ProvisioningService {
     return service;
   }
 
+  async purchasedServiceForCustomer(
+    scope: TenantContext,
+    customerId: UserId,
+    orderId: OrderId,
+  ): Promise<ServiceRecord | null> {
+    const service = await this.deps.services.findByOrderId(scope, orderId);
+    return service?.customerId === customerId ? service : null;
+  }
+
   /**
    * Which of the three management actions this service can actually take, right now.
    *

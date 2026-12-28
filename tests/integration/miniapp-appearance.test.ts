@@ -129,6 +129,8 @@ describe('Mini App appearance over HTTP', () => {
     const banner = png(10);
     const vpn = png(20);
     const digital = png(30);
+    const vpnStore = png(45);
+    const digitalStore = png(55);
     const home = [...DEFAULT_MINIAPP_DESIGN.home].reverse().map((section) => ({
       ...section,
       enabled: section.id !== 'shortcuts',
@@ -144,7 +146,13 @@ describe('Mini App appearance over HTTP', () => {
           action: { kind: 'INTERNAL', destination: 'digital' },
         },
       },
-      images: { banner: image(banner), vpn: image(vpn), digital: image(digital) },
+      images: {
+        banner: image(banner),
+        vpn: image(vpn),
+        digital: image(digital),
+        'vpn-store': image(vpnStore),
+        'digital-store': image(digitalStore),
+      },
     });
     const first = await save(command);
     expect(first.statusCode, first.body).toBe(201);
@@ -158,6 +166,8 @@ describe('Mini App appearance over HTTP', () => {
       ['banner', banner],
       ['vpn', vpn],
       ['digital', digital],
+      ['vpn-store', vpnStore],
+      ['digital-store', digitalStore],
     ] as const) {
       const url = assetPath(SEED_IDS.botA1, slot, digest(bytes));
       const served = await get(url);
@@ -189,6 +199,9 @@ describe('Mini App appearance over HTTP', () => {
     expect((await get(assetPath(SEED_IDS.botA1, 'digital', digest(digital)))).statusCode).toBe(404);
     expect((await get(assetPath(SEED_IDS.botA1, 'banner', digest(banner)))).statusCode).toBe(404);
     expect((await get(assetPath(SEED_IDS.botA1, 'vpn', digest(vpn)))).rawPayload).toEqual(vpn);
+    expect(
+      (await get(assetPath(SEED_IDS.botA1, 'digital-store', digest(digitalStore)))).rawPayload,
+    ).toEqual(digitalStore);
     const audit = await api.container.database.db.execute(sql`
       SELECT after FROM audit_logs WHERE action = 'miniapp_appearance.save'
     `);

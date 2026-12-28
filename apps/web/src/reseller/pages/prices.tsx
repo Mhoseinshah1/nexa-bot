@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import type { ResellerPricesResponse } from '@nexa/contracts';
+import { formatLatinPercent, type ResellerPricesResponse } from '@nexa/contracts';
 import { formatMoneyText, formatNumber, formatTrafficGbText } from '../../format';
 import { t } from '../../i18n/web.fa';
 import { Badge, Button, Empty, StateSwitch, useCopyText } from '../../ui/kit';
@@ -47,6 +47,7 @@ export function PricesPage({ tierName }: { tierName: string }) {
   const copyText = useCopyText();
   const query = useQuery({ queryKey: ['reseller', 'prices'], queryFn: fetchPrices });
   const data = query.data;
+  const showDiscount = data?.showDiscountBreakdown !== false;
   const empty = data !== undefined && data.groups.every((group) => group.items.length === 0);
 
   const copy = () => {
@@ -75,29 +76,47 @@ export function PricesPage({ tierName }: { tierName: string }) {
                     <tr>
                       <th>{t('web.rp_prices_col_plan')}</th>
                       <th>{t('web.rp_prices_col_size')}</th>
-                      <th>{t('web.rp_prices_col_list')}</th>
+                      {showDiscount && <th>{t('web.rp_prices_col_list')}</th>}
                       <th>{t('web.rp_prices_col_yours')}</th>
-                      <th>{t('web.rp_prices_col_off')}</th>
+                      {showDiscount && <th>{t('web.rp_prices_col_off')}</th>}
                     </tr>
                   </thead>
                   <tbody>
-                    {group.items.map((item) => (
-                      <tr key={item.productId}>
-                        <td>
-                          <b>{item.title}</b>
-                        </td>
-                        <td>{sizeText(item) || '—'}</td>
-                        <td className="muted rp-struck">{formatMoneyText(item.listPrice)}</td>
-                        <td>
-                          <b>{formatMoneyText(item.yourPrice)}</b>
-                        </td>
-                        <td>
-                          <Badge tone={item.discountPercent > 0 ? 'ok' : 'neutral'}>
-                            {t('web.rp_percent').replace('{n}', formatNumber(item.discountPercent))}
-                          </Badge>
-                        </td>
-                      </tr>
-                    ))}
+                    {group.items.map((item) => {
+                      const list = BigInt(item.listPrice.amountMinor);
+                      const paid = BigInt(item.yourPrice.amountMinor);
+                      const saved = list > paid ? list - paid : 0n;
+                      return (
+                        <tr key={item.productId}>
+                          <td>
+                            <b>{item.title}</b>
+                          </td>
+                          <td>{sizeText(item) || '—'}</td>
+                          {showDiscount && (
+                            <td className="muted rp-struck">{formatMoneyText(item.listPrice)}</td>
+                          )}
+                          <td>
+                            <b>{formatMoneyText(item.yourPrice)}</b>
+                          </td>
+                          {showDiscount && (
+                            <td>
+                              <Badge tone={saved > 0n ? 'ok' : 'neutral'}>
+                                {formatLatinPercent(saved, list) ?? '—'}
+                              </Badge>
+                              {saved > 0n && (
+                                <div className="muted small">
+                                  {t('web.rp_prices_saved')}{' '}
+                                  {formatMoneyText({
+                                    currency: item.listPrice.currency,
+                                    amountMinor: saved.toString(),
+                                  })}
+                                </div>
+                              )}
+                            </td>
+                          )}
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>

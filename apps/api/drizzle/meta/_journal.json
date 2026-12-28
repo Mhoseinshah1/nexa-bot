@@ -3249,6 +3249,34 @@
       "when": 1798380436224,
       "tag": "0463_miniapp_appearance",
       "breakpoints": true
+    },
+    {
+      "idx": 464,
+      "version": "7",
+      "when": 1798449670705,
+      "tag": "0464_miniapp_storefront_images",
+      "breakpoints": true
+    },
+    {
+      "idx": 465,
+      "version": "7",
+      "when": 1798450725937,
+      "tag": "0465_snapshot_provider_fees_and_traffic_gifts",
+      "breakpoints": true
+    },
+    {
+      "idx": 466,
+      "version": "7",
+      "when": 1798451702625,
+      "tag": "0466_record_traffic_gift_fx_evidence",
+      "breakpoints": true
+    },
+    {
+      "idx": 467,
+      "version": "7",
+      "when": 1798456632496,
+      "tag": "0467_snapshot_digital_buyer_tier",
+      "breakpoints": true
     }
   ]
 }

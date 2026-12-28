@@ -10,7 +10,11 @@
 }
 
 .approved-services .service-search {
-  padding: 12px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 8px;
+  padding: 10px 12px;
   border-radius: 18px;
   box-shadow: inset 0 1px 0 var(--spec);
 }
@@ -26,12 +30,17 @@
   border-radius: 12px;
 }
 
+.approved-services .service-search .actions {
+  gap: 6px;
+  min-inline-size: 0;
+}
+
 .approved-services .service,
 .approved-service-detail .service {
   position: relative;
   overflow: hidden;
-  gap: 12px;
-  padding: 18px;
+  gap: 9px;
+  padding: clamp(11px, 3vw, 18px);
   border-radius: 22px;
   background: linear-gradient(135deg, var(--info-soft), transparent 70%), var(--glass);
 }
@@ -101,7 +110,16 @@
 .service .card-head > *,
 .service .card-meta > * {
   min-inline-size: 0;
+}
+
+.service .card-head .service-title {
+  flex: 1 1 12ch;
   overflow-wrap: anywhere;
+}
+
+.service .status-chip {
+  flex: none;
+  max-inline-size: 100%;
 }
 
 .service-figures > span {
@@ -116,7 +134,7 @@
 
 @media (min-width: 720px) {
   .service-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
     align-items: stretch;
   }
 
@@ -128,5 +146,11 @@
 
   .approved-service-content > * {
     min-inline-size: 0;
+  }
+}
+
+@media (max-width: 390px) {
+  .approved-services .service-search {
+    grid-template-columns: minmax(0, 1fr);
   }
 }

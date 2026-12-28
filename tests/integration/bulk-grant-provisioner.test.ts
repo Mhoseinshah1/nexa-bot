@@ -135,6 +135,16 @@ describe('a mass traffic grant through the provisioner', () => {
   it.each(['ACTIVE', 'EXPIRED', 'SUSPENDED'] as const)(
     'applies a grant on a %s service before the item or customer says so',
     async (state) => {
+      const rial = state === 'SUSPENDED';
+      const rule = await ctx.container.costs.recordRule(tenantA, owner, {
+        idempotencyKey: 'grant-traffic-cost',
+        subject: 'PANEL',
+        subjectId: panelId,
+        component: 'PROVIDER',
+        basis: 'PER_GB',
+        currency: rial ? 'IRR' : 'IRT',
+        amountMinor: rial ? '30000' : '3000',
+      });
       const service = await activeService();
       const held = panel.users.get(service.username);
       if (held === undefined) throw new Error('no panel account');
@@ -241,6 +251,43 @@ describe('a mass traffic grant through the provisioner', () => {
         sql`SELECT count(*)::int AS n FROM provisioning_operations WHERE type = 'ADD_TRAFFIC'`,
       );
       expect(count.rows[0]?.n).toBe(1);
+      const costs = await ctx.container.database.db.execute(sql`
+        SELECT traffic_bytes::text, amount::text, currency, fx_by_rule FROM traffic_gift_costs
+      `);
+      expect(costs.rows).toEqual([
+        {
+          traffic_bytes: '10737418240',
+          amount: '30000',
+          currency: 'IRT',
+          fx_by_rule: rial
+            ? {
+                [rule.id]: {
+                  base: 'IRR',
+                  quote: 'IRT',
+                  mantissa: '1',
+                  scale: 1,
+                  source: 'UNIT',
+                  fetchedAt: null,
+                  quoteId: null,
+                },
+              }
+            : {},
+        },
+      ]);
+      const report = await ctx.container.reports.profit(
+        tenantA,
+        owner,
+        { range: 'TODAY' },
+        { section: 'VPN' },
+      );
+      expect(report.totals).toMatchObject({
+        orders: 1,
+        directCost: '150000',
+        trafficGiftCost: '30000',
+        grossProfit: '100000',
+        operatingProfit: '70000',
+      });
+      expect(report.quality.trafficGiftsWithoutCost).toBe(0);
     },
   );
 });

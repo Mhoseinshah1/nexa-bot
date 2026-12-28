@@ -274,10 +274,24 @@ describe('the mini app on a files-only panel', () => {
     expect(await detail()).toMatchObject({
       state: 'ACTIVE',
       connectionFiles: 'TELEGRAM',
+      connectionFilesDownload: true,
       subscriptionUrl: null,
       qr: false,
       qrKinds: [],
     });
+
+    const rickpanel = panel as FakeRickpanel;
+    rickpanel.forgetFileReads();
+    const foreign = await call(await sessionFor(700902), MINIAPP_ROUTES.serviceFilesZip, {
+      serviceId,
+    });
+    expect(foreign.statusCode).toBe(404);
+    expect(rickpanel.filesCalls()).toBe(0);
+    const download = await call(token, MINIAPP_ROUTES.serviceFilesZip, { serviceId });
+    expect(download.statusCode).toBe(200);
+    expect(download.headers['content-type']).toBe('application/zip');
+    expect(download.headers['cache-control']).toBe('no-store, private');
+    expect(download.rawPayload.subarray(0, 4)).toEqual(Buffer.from([0x50, 0x4b, 0x03, 0x04]));
 
     await ctx.container.database.db.execute(
       sql`UPDATE services SET state = 'EXPIRED', subscription_url = NULL WHERE id = ${serviceId}`,

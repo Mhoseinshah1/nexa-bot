@@ -744,7 +744,12 @@ describe('appearance', () => {
     await mount();
     tabProfile();
     fireEvent.click(await screen.findByRole('radio', { name: text('miniapp.appearance_light') }));
-    fireEvent.click(screen.getByRole('radio', { name: text('miniapp.appearance_emerald') }));
+    const emerald = screen.getByRole('radio', { name: text('miniapp.appearance_emerald') });
+    expect(emerald.closest('label')?.querySelector('.appearance-swatch')).toHaveAttribute(
+      'data-accent',
+      'emerald',
+    );
+    fireEvent.click(emerald);
     expect(document.documentElement.dataset).toMatchObject({ theme: 'light', accent: 'emerald' });
 
     cleanup();

@@ -17,6 +17,9 @@ import {
   SUPPORT_KNOWLEDGE_PACKAGE_BYTES,
   SUPPORT_KNOWLEDGE_PORTABLE_ROUTES,
   MINIAPP_API_PREFIX,
+  MINIAPP_APPEARANCE_IMAGE_MAX_BYTES,
+  MINIAPP_APPEARANCE_ROUTES,
+  MINIAPP_IMAGE_SLOTS,
   RESELLER_API_PREFIX,
   MINIAPP_BODY_LIMIT_BYTES,
   MINIAPP_RECEIPT_BODY_LIMIT_BYTES,
@@ -435,6 +438,10 @@ export async function createApiApp(
     // Phase A2: a direct message's file, bounded by the schema and the service.
     if (methods.includes('POST') && DIRECT_MESSAGE_ROUTE.test(route.url)) {
       route.bodyLimit = DIRECT_MESSAGE_BODY_LIMIT_BYTES;
+    }
+    if (methods.includes('POST') && route.url.endsWith(MINIAPP_APPEARANCE_ROUTES.design)) {
+      route.bodyLimit =
+        MINIAPP_IMAGE_SLOTS.length * Math.ceil(MINIAPP_APPEARANCE_IMAGE_MAX_BYTES / 3) * 4 + 65_536;
     }
     /*
      * Round 9, C5: the mini app is reachable by anyone with a Telegram account, so its

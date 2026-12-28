@@ -2,6 +2,7 @@ import { COMBINED_ADDON_FLAG } from './addon-rates.js';
 import {
   DIGITAL_MANUAL_DELIVERY_HOURS_SETTING,
   DIGITAL_RESERVATION_MINUTES_SETTING,
+  DIGITAL_STORE_ACCESS_MODE_SETTING,
   VIRTUAL_SERVICES_FLAG,
 } from './virtual-services.js';
 
@@ -84,7 +85,11 @@ export const FEATURE_FLAGS = [
     description:
       'Allow new digital checkout for this tenant. Paid orders and authorized reveal remain available while off.',
     blastRadius: 'TENANT_WIDE',
-    configuredBy: [DIGITAL_RESERVATION_MINUTES_SETTING, DIGITAL_MANUAL_DELIVERY_HOURS_SETTING],
+    configuredBy: [
+      DIGITAL_RESERVATION_MINUTES_SETTING,
+      DIGITAL_MANUAL_DELIVERY_HOURS_SETTING,
+      DIGITAL_STORE_ACCESS_MODE_SETTING,
+    ],
   },
   {
     key: 'ops_notifications',

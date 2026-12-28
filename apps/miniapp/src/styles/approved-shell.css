@@ -63,6 +63,8 @@ body {
 
 .tabbar {
   max-inline-size: 530px;
+  block-size: auto;
+  min-block-size: var(--tabbar-h);
   margin-block-end: 10px;
   margin-inline: auto;
   inline-size: calc(100% - 20px);
@@ -127,6 +129,15 @@ body {
 .appearance-options > label:has(input:checked) {
   border-color: var(--accent);
   background: var(--glass-2);
+}
+
+.appearance-swatch {
+  flex: none;
+  inline-size: 1rem;
+  aspect-ratio: 1;
+  border: 1px solid var(--edge);
+  border-radius: 50%;
+  background: var(--primary-fill, var(--accent));
 }
 
 /* A wider workspace for the screens that have independent content sections. */

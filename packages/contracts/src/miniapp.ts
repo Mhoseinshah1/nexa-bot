@@ -158,6 +158,7 @@ export const MINIAPP_ROUTES = {
   serviceQr: '/services/:serviceId/qr',
   // R11 A4: one named QR of a service (`SUB_LINK` or `SINGBOX`) on a panel that offers both.
   serviceQrKind: '/services/:serviceId/qr/:kind',
+  serviceFilesZip: '/services/:serviceId/connection-files.zip',
   serviceOffer: '/services/:serviceId/offers/:kind',
   serviceQuote: '/services/:serviceId/quotes',
   serviceLocations: '/services/:serviceId/locations',
@@ -420,12 +421,20 @@ export const miniAppListedPersonalDiscountSchema = z.object({
 });
 export type MiniAppListedPersonalDiscount = z.infer<typeof miniAppListedPersonalDiscountSchema>;
 
+export const miniAppResellerSavingsSchema = z.object({
+  listPrice: moneySchema,
+  resellerPrice: moneySchema,
+  saved: moneySchema,
+});
+export type MiniAppResellerSavings = z.infer<typeof miniAppResellerSavingsSchema>;
+
 export const miniAppProductSchema = z.object({
   id: idSchema,
   title: z.string(),
   price: moneySchema,
   /** R11 A9. Defaulted so a client meeting an older server reads "none". */
   personalDiscount: miniAppListedPersonalDiscountSchema.nullable().default(null),
+  resellerSavings: miniAppResellerSavingsSchema.optional(),
   trafficBytes: bytesSchema,
   durationDays: z.number().int(),
   /** The device limit the plan is sold with; null when the plan does not limit devices. */
@@ -473,6 +482,7 @@ const miniAppOrderFields = z.object({
    * it on the discount line. Defaulted so a client meeting an older server reads "none".
    */
   personalDiscountPercent: z.number().int().min(1).max(100).nullable().default(null),
+  resellerSavings: miniAppResellerSavingsSchema.optional(),
   /** Whether a code may be applied or removed now (a DRAFT purchase only). */
   discountEditable: z.boolean(),
   /** The cashback this order promises, earned at delivery; null when none. */
@@ -756,6 +766,14 @@ export const miniAppPaymentStatusSchema = z.object({
       z.object({ state: z.literal('SUCCEEDED'), purchasedTrafficBytes: bytesSchema }),
     ])
     .optional(),
+  delivery: z
+    .discriminatedUnion('state', [
+      z.object({ state: z.literal('PENDING') }),
+      z.object({ state: z.literal('REVIEW') }),
+      z.object({ state: z.literal('UNAVAILABLE') }),
+      z.object({ state: z.literal('READY'), serviceId: idSchema }),
+    ])
+    .optional(),
   order: z
     .object({ id: idSchema, code: z.string(), state: z.enum(ORDER_STATES), title: z.string() })
     .nullable(),
@@ -936,6 +954,7 @@ export const miniAppServiceDetailSchema = miniAppServiceSummarySchema.extend({
   /** Files-only delivery: the existing Telegram action is offered, or files are unavailable. */
   blockManagement: z.literal(true).optional(),
   connectionFiles: z.enum(['TELEGRAM', 'UNAVAILABLE']).optional(),
+  connectionFilesDownload: z.literal(true).optional(),
   /** Whether a change is still being applied; the actions wait until it has its answer. */
   working: z.boolean(),
   /** The actions offered now, re-decided by every quote. */
@@ -992,6 +1011,7 @@ export const miniAppServiceOfferSchema = z.object({
       price: moneySchema,
       /** R11 A9, as on a product. Defaulted so a client meeting an older server reads "none". */
       personalDiscount: miniAppListedPersonalDiscountSchema.nullable().default(null),
+      resellerSavings: miniAppResellerSavingsSchema.optional(),
     }),
   ),
   /**

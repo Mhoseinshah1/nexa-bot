@@ -646,9 +646,10 @@ export async function renewMenu(
   }
   for (const plan of renewal?.plans ?? []) {
     if (plan.price === null) continue;
+    const breakdown = (await rt.deps.resellerSavingsText?.(scope, plan.resellerSavings)) ?? null;
     buttons.push({
       ...inlineLabel('service.renew_option', {
-        title: plan.title,
+        title: breakdown === null ? plan.title : `${plan.title} · ${breakdown}`,
         price: listedPrice({ ...plan, price: plan.price }),
       }),
       data: `${SERVICE_RENEW_PLAN_CALLBACK_PREFIX}${encodeIdPair(service.id, plan.id)}`,

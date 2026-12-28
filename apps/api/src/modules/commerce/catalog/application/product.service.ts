@@ -28,6 +28,7 @@ import {
   type ResellerStanding,
 } from '../../resellers/application/reseller.service.js';
 import { catalogueScope } from '../../resellers/domain/entitlement.js';
+import { resellerSavings, type ResellerSavings } from '../../resellers/domain/reseller-pricing.js';
 import type {
   ListedPersonalDiscount,
   PricingService,
@@ -149,6 +150,7 @@ export type ListedProduct = ProductRecord & {
    * price replaces `price` — the card strikes it through. Display only: nothing prices from it.
    */
   readonly listPrice: Money | null;
+  readonly resellerSavings?: ResellerSavings | undefined;
 };
 
 export interface ProductListQuery {
@@ -191,6 +193,10 @@ async function allPages<T>(
  */
 export class ProductService {
   constructor(private readonly deps: ProductServiceDeps) {}
+
+  resellerSavingsVisible(scope: TenantContext): Promise<boolean> {
+    return this.deps.settings.valueOf<boolean>(scope, 'reseller.show_discount_breakdown');
+  }
 
   async list(
     scope: TenantContext,
@@ -521,11 +527,24 @@ export class ProductService {
       'NEW_SERVICE',
       page.items,
     );
+    const show = await this.resellerSavingsVisible(scope);
     return {
       ...page,
       items: page.items.flatMap((product) => {
         const price = offered.get(product.id) ?? null;
-        return price === null ? [] : [{ ...listed(product), price }];
+        const line = listed(product);
+        return price === null
+          ? []
+          : [
+              {
+                ...line,
+                price,
+                resellerSavings:
+                  show && line.personalDiscount === null
+                    ? resellerSavings(product.price, price)
+                    : undefined,
+              },
+            ];
       }),
     };
   }

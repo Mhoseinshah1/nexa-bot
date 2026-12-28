@@ -15,6 +15,7 @@ import {
 import type { Database } from '../../../../infrastructure/persistence/database.js';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
 import { requireTenantId } from '../../../../infrastructure/persistence/unit-of-work.js';
+import { tonPaysMerchantFee } from '../../costs/infrastructure/provider-fee.js';
 import type { ProfitFacts, ProfitItem } from '../application/profit-statement.js';
 import type { ProfitReader, Window } from '../application/ports.js';
 
@@ -58,6 +59,11 @@ export const ITEM_JOINS = sql`
   LEFT JOIN dp_products dp ON dp.tenant_id = o.tenant_id AND dp.id = dv.product_id
   LEFT JOIN dp_categories dc ON dc.tenant_id = o.tenant_id AND dc.id = dp.category_id`;
 
+const TIER = sql`COALESCE(rt.tier_id::text, dl.buyer_reseller_tier->>'id', dl.reseller_tier_id::text) AS tier_id,
+  COALESCE(rt.tier_name, dl.buyer_reseller_tier->>'name') AS tier_name`;
+const TIER_JOINS = sql`
+  LEFT JOIN order_reseller_terms rt ON rt.tenant_id = o.tenant_id AND rt.order_id = o.id`;
+
 /**
  * `cost`: one row for each order of `sold` that has any cost on record, as `effectiveCosts` reads
  * it. A component charged for real is its charges; another is what settlement stated. `unknown`
@@ -88,15 +94,22 @@ const COST_CTES = sql`
       FROM charged c FULL JOIN stated s ON s.order_id = c.order_id AND s.component = c.component
   ), cost AS (
     SELECT order_id,
-           count(*) FILTER (WHERE component <> 'PAYMENT_FEE') AS parts,
-           bool_or(amount IS NULL) FILTER (WHERE component <> 'PAYMENT_FEE') AS unknown,
-           bool_and(actual) FILTER (WHERE component <> 'PAYMENT_FEE') AS actual,
-           sum(amount) FILTER (WHERE component <> 'PAYMENT_FEE') AS total,
-           sum(amount) FILTER (WHERE component <> 'PAYMENT_FEE' AND NOT actual) AS estimated,
-           sum(amount) FILTER (WHERE component = 'PAYMENT_FEE') AS fee
+           count(*) FILTER (WHERE component NOT IN ('PAYMENT_FEE', 'COMPENSATION')) AS parts,
+           bool_or(amount IS NULL) FILTER (WHERE component NOT IN ('PAYMENT_FEE', 'COMPENSATION')) AS unknown,
+           bool_and(actual) FILTER (WHERE component NOT IN ('PAYMENT_FEE', 'COMPENSATION')) AS actual,
+           sum(amount) FILTER (WHERE component NOT IN ('PAYMENT_FEE', 'COMPENSATION')) AS total,
+           sum(amount) FILTER (WHERE component NOT IN ('PAYMENT_FEE', 'COMPENSATION') AND NOT actual) AS estimated,
+           bool_or(actual) FILTER (WHERE component = 'PAYMENT_FEE') AS has_actual_fee,
+           sum(amount) FILTER (WHERE component = 'PAYMENT_FEE' AND actual) AS actual_fee,
+           sum(amount) FILTER (WHERE component = 'PAYMENT_FEE' AND NOT actual) AS estimated_fee,
+           sum(amount) FILTER (WHERE component = 'COMPENSATION') AS compensation,
+           bool_or(amount IS NULL) FILTER (WHERE component = 'COMPENSATION') AS unknown_compensation
       FROM effective GROUP BY 1
   )`;
 const MISSING = sql`(COALESCE(k.parts, 0) = 0 OR k.unknown)`;
+const ACTUAL_FEE = sql`(CASE WHEN k.has_actual_fee THEN k.actual_fee ELSE p.verified_fee END)`;
+const ESTIMATED_FEE = sql`(CASE WHEN NOT COALESCE(k.has_actual_fee, false)
+  AND p.verified_fee IS NULL THEN k.estimated_fee END)`;
 
 interface ItemRow {
   readonly bucket: number;
@@ -106,6 +119,8 @@ interface ItemRow {
   readonly title: string;
   readonly category_key: string | null;
   readonly category: string | null;
+  readonly tier_id: string | null;
+  readonly tier_name: string | null;
 }
 const itemOf = (row: ItemRow, section: BusinessDomain): ProfitItem => ({
   bucket: row.bucket,
@@ -115,6 +130,8 @@ const itemOf = (row: ItemRow, section: BusinessDomain): ProfitItem => ({
   title: row.title,
   categoryKey: row.category_key,
   category: row.category,
+  tierId: row.tier_id,
+  tierName: row.tier_name,
 });
 
 /** The facts of a profit and loss, each on its own date. It reads and never decides. */
@@ -136,7 +153,7 @@ export class DrizzleProfitReader implements ProfitReader {
     const bounds = sql`${sql.param(boundaries.map((at) => at.toISOString()))}::timestamptz[]`;
     const bucket = (at: SQL) => sql`(width_bucket(${at}, ${bounds}) - 1)::int`;
     const during = (at: SQL) => sql`${at} >= ${window.from} AND ${at} < ${window.to}`;
-    const [sales, refunds, credits, expenses] = await Promise.all([
+    const [sales, refunds, credits, expenses, gifts] = await Promise.all([
       this.rows<
         ItemRow & {
           section: BusinessDomain;
@@ -147,6 +164,11 @@ export class DrizzleProfitReader implements ProfitReader {
           cost: string;
           estimated_cost: string;
           fees: string;
+          customer_fees: string;
+          actual_fees: string;
+          estimated_fees: string;
+          compensation: string;
+          unknown_compensation: number;
           actual: number;
           estimated: number;
           missing: number;
@@ -155,35 +177,48 @@ export class DrizzleProfitReader implements ProfitReader {
       >(sql`
         WITH sold AS MATERIALIZED (
           SELECT o.tenant_id, o.id, ${bucket(sql`o.settled_at`)} AS bucket, o.currency,
-                 o.subtotal_amount, o.discount_amount, o.total_amount, o.settled_at, ${ITEM}
-            FROM orders o ${ITEM_JOINS}
+                 o.subtotal_amount, o.discount_amount, o.total_amount, o.settled_at, ${ITEM}, ${TIER}
+            FROM orders o ${ITEM_JOINS} ${TIER_JOINS}
            WHERE o.tenant_id = ${tenantId} AND ${SALE} AND ${during(sql`o.settled_at`)}
         ), ${COST_CTES}, paid AS (
           SELECT p.order_id, sum(p.customer_fee_amount) AS customer_fee,
+                 sum(${tonPaysMerchantFee(sql`g.tonpays_v2_merchant_fee`, sql`p.currency`)}) AS verified_fee,
                  bool_or(p.method = 'GATEWAY'
                    AND p.gateway_provider IS DISTINCT FROM 'MANUAL_TRANSFER') AS gateway
             FROM payments p JOIN sold ON sold.id = p.order_id
+            LEFT JOIN gateway_invoices g ON g.tenant_id = p.tenant_id AND g.payment_id = p.id
+              AND g.provider = 'TONPAYS_V2' AND g.provider_paid
            WHERE p.tenant_id = sold.tenant_id AND p.state = 'CONFIRMED'
              AND p.currency = sold.currency
            GROUP BY 1
         )
-        SELECT s.bucket, s.currency, s.section, s.item_key, s.category_key,
+        SELECT s.bucket, s.currency, s.section, s.item_key, s.category_key, s.tier_id,
                (array_agg(s.title ORDER BY s.settled_at DESC, s.id))[1] AS title,
                (array_agg(s.category ORDER BY s.settled_at DESC, s.id))[1] AS category,
+               (array_agg(s.tier_name ORDER BY s.settled_at DESC, s.id))[1] AS tier_name,
                count(*)::int AS orders, sum(s.subtotal_amount)::text AS listed,
                sum(s.discount_amount)::text AS discounts,
                COALESCE(sum(s.total_amount) FILTER (WHERE ${MISSING}), 0)::text AS paid_without_cost,
                COALESCE(sum(k.total) FILTER (WHERE NOT ${MISSING}), 0)::text AS cost,
                COALESCE(sum(k.estimated) FILTER (WHERE NOT ${MISSING}), 0)::text AS estimated_cost,
-               COALESCE(sum(k.fee - COALESCE(p.customer_fee, 0)), 0)::text AS fees,
+               (COALESCE(sum(COALESCE(${ACTUAL_FEE}, ${ESTIMATED_FEE})), 0)
+                 - COALESCE(sum(p.customer_fee), 0))::text AS fees,
+               COALESCE(sum(p.customer_fee), 0)::text AS customer_fees,
+               COALESCE(sum(${ACTUAL_FEE}), 0)::text AS actual_fees,
+               COALESCE(sum(${ESTIMATED_FEE}), 0)::text AS estimated_fees,
+               COALESCE(sum(k.compensation), 0)::text AS compensation,
+               count(*) FILTER (WHERE k.unknown_compensation)::int AS unknown_compensation,
                count(*) FILTER (WHERE NOT ${MISSING} AND k.actual)::int AS actual,
                count(*) FILTER (WHERE NOT ${MISSING} AND NOT k.actual)::int AS estimated,
                count(*) FILTER (WHERE ${MISSING})::int AS missing,
-               count(*) FILTER (WHERE p.gateway AND k.fee IS NULL)::int AS without_fee
+               count(*) FILTER (
+                 WHERE (p.gateway OR k.has_actual_fee)
+                   AND COALESCE(${ACTUAL_FEE}, ${ESTIMATED_FEE}) IS NULL
+               )::int AS without_fee
           FROM sold s
           LEFT JOIN cost k ON k.order_id = s.id
           LEFT JOIN paid p ON p.order_id = s.id
-         GROUP BY 1, 2, 3, 4, 5`),
+         GROUP BY 1, 2, 3, 4, 5, 6`),
       this.rows<ItemRow & { section: BusinessDomain; amount: string; without_cost: string }>(sql`
         WITH back AS MATERIALIZED (
           SELECT r.amount, r.currency AS refund_currency, ${bucket(sql`r.completed_at`)} AS bucket,
@@ -192,34 +227,34 @@ export class DrizzleProfitReader implements ProfitReader {
             JOIN payments p ON p.tenant_id = r.tenant_id AND p.id = r.payment_id
            WHERE r.tenant_id = ${tenantId} AND r.state = 'COMPLETED' AND ${during(sql`r.completed_at`)}
         ), sold AS MATERIALIZED (
-          SELECT DISTINCT o.tenant_id, o.id, ${ITEM}
+          SELECT DISTINCT o.tenant_id, o.id, ${ITEM}, ${TIER}
             FROM back JOIN orders o ON o.tenant_id = ${tenantId} AND o.id = back.order_id
-            ${ITEM_JOINS}
+            ${ITEM_JOINS} ${TIER_JOINS}
            WHERE ${SALE}
         ), ${COST_CTES}
         SELECT b.bucket, b.refund_currency AS currency, s.section, s.item_key, s.title,
-               s.category_key, s.category, sum(b.amount)::text AS amount,
+               s.category_key, s.category, s.tier_id, s.tier_name, sum(b.amount)::text AS amount,
                COALESCE(sum(b.amount) FILTER (WHERE ${MISSING}), 0)::text AS without_cost
           FROM back b JOIN sold s ON s.id = b.order_id
           LEFT JOIN cost k ON k.order_id = s.id
-         GROUP BY 1, 2, 3, 4, 5, 6, 7`),
+         GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9`),
       this.rows<ItemRow & { kind: 'COMMISSION' | 'REWARD' | 'UNCLASSIFIED'; amount: string }>(sql`
         SELECT e.bucket, e.currency, e.kind, e.section, e.item_key, e.title, e.category_key,
-               e.category, sum(e.signed)::text AS amount
+               e.category, e.tier_id, e.tier_name, sum(e.signed)::text AS amount
           FROM (
             SELECT ${bucket(sql`w.created_at`)} AS bucket, w.currency,
                    CASE WHEN w.reason = ANY(${list(COMMISSION)}) THEN 'COMMISSION'
                         WHEN w.reason = ANY(${list(REWARD)}) THEN 'REWARD'
                         ELSE 'UNCLASSIFIED' END AS kind,
                    CASE WHEN w.direction = 'CREDIT' THEN w.amount ELSE -w.amount END AS signed,
-                   ${ITEM}
+                   ${ITEM}, ${TIER}
               FROM wallet_entries w
               LEFT JOIN orders o ON o.tenant_id = w.tenant_id AND o.id = w.order_id
-              ${ITEM_JOINS}
+              ${ITEM_JOINS} ${TIER_JOINS}
              WHERE w.tenant_id = ${tenantId} AND ${during(sql`w.created_at`)}
                AND w.reason = ANY(${list([...COMMISSION, ...REWARD, ...UNCLASSIFIED])})
           ) e
-         GROUP BY 1, 2, 3, 4, 5, 6, 7, 8`),
+         GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10`),
       this.rows<{
         bucket: number;
         currency: CurrencyCode;
@@ -232,6 +267,19 @@ export class DrizzleProfitReader implements ProfitReader {
           FROM operating_expenses x
          WHERE x.tenant_id = ${tenantId} AND x.voided_at IS NULL AND ${during(sql`x.incurred_at`)}
          GROUP BY 1, 2, 3, 4`),
+      this.rows<ItemRow & { amount: string; unknown: number }>(sql`
+        SELECT ${bucket(sql`p.completed_at`)} AS bucket, COALESCE(g.currency, o.currency) AS currency,
+               ${ITEM}, ${TIER},
+               COALESCE(sum(g.amount), 0)::text AS amount,
+               count(*) FILTER (WHERE g.amount IS NULL)::int AS unknown
+          FROM provisioning_operations p
+          JOIN services s ON s.tenant_id = p.tenant_id AND s.id = p.service_id
+          JOIN orders o ON o.tenant_id = s.tenant_id AND o.id = s.order_id
+          ${ITEM_JOINS} ${TIER_JOINS}
+          LEFT JOIN traffic_gift_costs g ON g.tenant_id = p.tenant_id AND g.operation_id = p.id
+         WHERE p.tenant_id = ${tenantId} AND p.type = 'ADD_TRAFFIC' AND p.state = 'SUCCEEDED'
+           AND p.order_id IS NULL AND p.requested_by_customer_id IS NULL AND ${during(sql`p.completed_at`)}
+         GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9`),
     ]);
     return {
       sales: sales.map((row) => ({
@@ -243,6 +291,11 @@ export class DrizzleProfitReader implements ProfitReader {
         cost: BigInt(row.cost),
         estimatedCost: BigInt(row.estimated_cost),
         fees: BigInt(row.fees),
+        customerFees: BigInt(row.customer_fees),
+        actualFees: BigInt(row.actual_fees),
+        estimatedFees: BigInt(row.estimated_fees),
+        compensation: BigInt(row.compensation),
+        unknownCompensation: row.unknown_compensation,
         actual: row.actual,
         estimated: row.estimated,
         missing: row.missing,
@@ -261,6 +314,11 @@ export class DrizzleProfitReader implements ProfitReader {
         amount: BigInt(row.amount),
       })),
       expenses: expenses.map(({ amount, ...row }) => ({ ...row, amount: BigInt(amount) })),
+      gifts: gifts.map((row) => ({
+        ...itemOf(row, 'VPN'),
+        unknown: row.unknown,
+        amount: BigInt(row.amount),
+      })),
     };
   }
 

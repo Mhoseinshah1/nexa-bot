@@ -880,6 +880,16 @@ export class ReportingService {
       })),
       sections: [...statement.sections],
       products: statement.products.slice(0, REPORT_ENTITY_ROWS_MAX),
+      audiences: statement.audiences
+        .slice(0, REPORT_ENTITY_ROWS_MAX)
+        .map(({ key, section, title, lines, missing, incompleteNet }) => ({
+          key,
+          section,
+          title,
+          lines,
+          missing,
+          incompleteNet,
+        })),
       categories: statement.categories
         .slice(0, REPORT_ENTITY_ROWS_MAX)
         .map((row) => ({ ...row, title: row.title === '' ? null : row.title })),
@@ -1419,7 +1429,7 @@ export class ReportingService {
                 ...Object.fromEntries(
                   Object.entries(lines).map(([key, value]): [string, ExportCell] => [
                     key,
-                    { amountMinor: BigInt(value), currency },
+                    { amountMinor: BigInt(value ?? '0'), currency },
                   ]),
                 ),
               });
@@ -1683,6 +1693,11 @@ const PROFIT_MONEY_COLUMNS = [
   'revenueWithoutCost',
   'directCost',
   'gatewayFees',
+  'gatewayCustomerFees',
+  'gatewayActualFees',
+  'gatewayEstimatedFees',
+  'compensation',
+  'trafficGiftCost',
   'commission',
   'rewards',
   'grossProfit',

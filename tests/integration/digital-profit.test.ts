@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { profitReportSchema, type ProfitQuery } from '@nexa/contracts';
+import { money, profitReportSchema, type ProfitQuery } from '@nexa/contracts';
 import { DigitalWorld } from '../support/digital-world';
 import { adminActorFor, createAdmin, tenantA, type TestContext } from './harness';
 
@@ -46,6 +46,9 @@ describe('digital sales in the profit report', () => {
       grossProfit: '1200',
     });
     expect(first.quality).toMatchObject({ actual: 0, estimated: 1, missing: 1 });
+    expect(first.audiences).toMatchObject([
+      { section: 'DIGITAL', lines: { orders: 2, operatingProfit: '1200' } },
+    ]);
     expect(first.sections.find((one) => one.section === 'DIGITAL')?.lines).toEqual(first.totals);
     expect(first.products.map((row) => [row.title, row.category, row.lines.grossProfit])).toEqual([
       ['با هزینه · یک‌ماهه', 'دستهٔ با هزینه', '1200'],
@@ -93,6 +96,41 @@ describe('digital sales in the profit report', () => {
       directCost: '400',
       grossProfit: '-400',
     });
+  });
+
+  it('uses the buyer tier at checkout even if the product had no tier price and the tier was renamed', async () => {
+    const telegramId = '9004';
+    const token = await world.session(Number(telegramId));
+    const [buyer] = await world.rows(sql`SELECT id FROM customers
+      WHERE tenant_id = ${tenantA.tenantId} AND telegram_user_id = ${telegramId}`);
+    const tier = await ctx.container.resellersAdmin.createTier(tenantA, world.owner, {
+      idempotencyKey: randomUUID(),
+      write: {
+        name: 'سطح قبلی',
+        pricingMode: 'PERCENTAGE_DISCOUNT',
+        discountPercentage: 10,
+        creditLimit: money(0n, 'IRT'),
+      },
+    });
+    await ctx.container.resellersAdmin.register(tenantA, world.owner, {
+      idempotencyKey: randomUUID(),
+      customerId: String(buyer?.['id']),
+      write: { tierId: tier.id, pricingMode: 'TIER', discountPercentage: null, creditLimit: null },
+    });
+    const orderId = await world.order(
+      token,
+      await world.variant('محصول با قیمت عادی', { cost: 400 }),
+    );
+    await world.rows(sql`UPDATE reseller_tiers SET name = 'سطح تازه'
+      WHERE tenant_id = ${tenantA.tenantId} AND id = ${tier.id}`);
+    await world.pay(token, orderId);
+    expect((await report({ section: 'DIGITAL' })).audiences).toMatchObject([
+      {
+        key: `DIGITAL:${tier.id}`,
+        title: 'سطح قبلی',
+        lines: { orders: 1, operatingProfit: '600' },
+      },
+    ]);
   });
 
   it('reads a customer who bought from both sections as one customer', async () => {

@@ -113,13 +113,48 @@ export class CostService {
     const { repository } = this.deps;
     const order = await repository.soldOrder(scope, orderId);
     if (order === null) throw noSale();
-    const [snapshot, observations, movements] = await Promise.all([
+    const [snapshot, observations, movements, payment] = await Promise.all([
       repository.snapshot(scope, orderId),
       repository.observations(scope, orderId),
       repository.movements(scope, orderId),
+      repository.feePayment(scope, orderId),
     ]);
     const replaced = new Set(observations.map(({ supersedesId }) => supersedesId));
     const lines = snapshot?.lines ?? [];
+    const active = observations.filter(({ id }) => !replaced.has(id));
+    const verifiedFee = payment?.verifiedFee ?? null;
+    const hasRecordedFee = active.some(
+      (row) => row.component === 'PAYMENT_FEE' && row.amount !== null,
+    );
+    const effective = effectiveCosts(
+      lines,
+      verifiedFee === null || hasRecordedFee
+        ? active
+        : [...active, { component: 'PAYMENT_FEE', amount: verifiedFee, converted: verifiedFee }],
+    );
+    const supply = effective.filter(
+      ({ component }) => component !== 'PAYMENT_FEE' && component !== 'COMPENSATION',
+    );
+    const knownSupply = supply.length > 0 && supply.every(({ converted }) => converted !== null);
+    const revenue = order.paid - movements.refunded;
+    const gross =
+      order.settledAt !== null && knownSupply
+        ? revenue - supply.reduce((sum, line) => sum + (line.converted ?? 0n), 0n)
+        : null;
+    const fee = effective.find(({ component }) => component === 'PAYMENT_FEE');
+    const compensation = effective.find(({ component }) => component === 'COMPENSATION');
+    const net =
+      gross === null ||
+      fee?.converted === null ||
+      compensation?.converted === null ||
+      (payment?.requiresEvidence === true && fee === undefined)
+        ? null
+        : gross +
+          movements.customerFee -
+          (fee?.converted ?? 0n) -
+          (compensation?.converted ?? 0n) -
+          movements.cashback -
+          movements.commission;
     return {
       orderId,
       status: snapshot?.status ?? 'NOT_CAPTURED',
@@ -132,10 +167,11 @@ export class CostService {
         convertedMinor: converted?.toString() ?? null,
       })),
       observations: observations.map((row) => observationView(row, !replaced.has(row.id))),
-      effective: effectiveCosts(
-        lines,
-        observations.filter(({ id }) => !replaced.has(id)),
-      ).map(({ converted, ...row }) => ({ ...row, convertedMinor: converted?.toString() ?? null })),
+      effective: effective.map(({ converted, ...row }) => ({
+        ...row,
+        convertedMinor: converted?.toString() ?? null,
+      })),
+      profit: { grossMinor: gross?.toString() ?? null, netMinor: net?.toString() ?? null },
       movements: {
         listedMinor: order.listed.toString(),
         discountMinor: order.discount.toString(),

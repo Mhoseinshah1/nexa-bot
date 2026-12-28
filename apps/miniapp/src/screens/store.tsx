@@ -16,6 +16,7 @@ import { t } from '../i18n/t.js';
 import globe from '../assets/vpn-globe.webp';
 import { ShopSwitch } from './shop-switch.js';
 import { DesignImage } from './design-image.js';
+import { ResellerSavings } from './reseller-savings.js';
 import { money, trafficLimit } from '../format.js';
 import { Button, Card, Loading, PersonalPrice, appendPage, errorText, useLoad } from '../ui.js';
 
@@ -36,9 +37,12 @@ export function Store() {
       <h1 className="title">{t('miniapp.store_title')}</h1>
       <ShopSwitch current="store" />
       {design != null &&
-        (design.title !== '' || design.text !== '' || me.appearance?.images.vpn != null) && (
+        (design.title !== '' ||
+          design.text !== '' ||
+          me.appearance?.images['vpn-store'] != null ||
+          me.appearance?.images.vpn != null) && (
           <Card className="store-brand">
-            <DesignImage slot="vpn" width={500} height={230} />
+            <DesignImage slot="vpn-store" fallbackSlot="vpn" width={500} height={230} />
             {design.title !== '' && <h2>{design.title}</h2>}
             {design.text !== '' && <p>{design.text}</p>}
           </Card>
@@ -263,6 +267,7 @@ function Category({ categoryId, serverId }: { categoryId: string; serverId: stri
               <PersonalPrice price={product.price} discount={product.personalDiscount} />
             )}
           </div>
+          <ResellerSavings value={product.resellerSavings} />
           <div className="vpn-plan-overview">
             {index === 0 && (
               <div className="vpn-plan-art">

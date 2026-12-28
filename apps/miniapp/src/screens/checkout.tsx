@@ -18,6 +18,7 @@ import { Sheet } from '../sheet.js';
 import { botPhonePromptLink, openExternal, openTelegram } from '../telegram.js';
 import { phoneGateDeps, phoneNotAcceptedText, withPhoneVerification } from '../phone.js';
 import { Button, Card, Loading, Ltr, Row, errorText, useLoad } from '../ui.js';
+import { ResellerSavings } from './reseller-savings.js';
 
 /**
  * R12 F3 item 5: the custom-username rule, the bot's own lines (`bot.username.instructions`
@@ -211,6 +212,7 @@ function Invoice({
             <p className="muted">{order.locations.join(t('miniapp.list_separator'))}</p>
           )}
           {order.description !== null && <p className="prose">{order.description}</p>}
+          <ResellerSavings value={order.resellerSavings} />
           {discounted && (
             <Row label={t('miniapp.checkout_subtotal')} value={money(order.subtotal)} />
           )}

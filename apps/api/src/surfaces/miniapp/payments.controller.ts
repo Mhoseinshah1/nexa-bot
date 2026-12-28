@@ -21,6 +21,7 @@ import {
 import { CONTAINER, type Container } from '../../container.js';
 import { checkReceiptImage } from '../../modules/commerce/miniapp/domain/receipt-image.js';
 import type { PaymentCursor } from '../../modules/commerce/payments/application/ports.js';
+import type { OrderRecord } from '../../modules/commerce/orders/application/ports.js';
 import { decodeKeysetCursor, encodeKeysetCursor } from '../web/keyset-cursor.js';
 import {
   miniAppCall,
@@ -90,6 +91,7 @@ export class MiniAppPaymentsController {
       payment.state === 'CONFIRMED' && order?.purpose === 'RENEW'
         ? await this.container.miniApp.renewals.receiptForOrder(scope, customer.id, order.id)
         : null;
+    const delivery = payment.state === 'CONFIRMED' ? await this.deliveryOf(call, order) : undefined;
     return {
       paymentId: payment.id,
       method: payment.method,
@@ -97,6 +99,7 @@ export class MiniAppPaymentsController {
       transferPending: payment.method === 'MANUAL_TRANSFER' && payment.state === 'PENDING',
       receiptFiled,
       ...(renewal === null ? {} : { renewal }),
+      ...(delivery === undefined ? {} : { delivery }),
       ...(tonPaysV2 === null ? {} : { tonPaysV2: miniAppTonPaysV2PaymentSchema.parse(tonPaysV2) }),
       gateway:
         attempt === null
@@ -115,6 +118,26 @@ export class MiniAppPaymentsController {
               title: order.line.title,
             },
     };
+  }
+
+  private async deliveryOf(
+    call: MiniAppCall,
+    order: OrderRecord | null,
+  ): Promise<MiniAppPaymentStatus['delivery']> {
+    if (order === null || (order.purpose !== 'NEW_SERVICE' && order.purpose !== 'CUSTOM_SERVICE')) {
+      return undefined;
+    }
+    if (order.state !== 'PAID') return { state: 'UNAVAILABLE' };
+    const { scope, customer } = call.context;
+    const service = await this.container.provisioning.purchasedServiceForCustomer(
+      scope,
+      customer.id,
+      order.id,
+    );
+    if (service === null || service.state === 'PENDING_PROVISION') return { state: 'PENDING' };
+    if (service.state === 'UNRECONCILED') return { state: 'REVIEW' };
+    if (service.state === 'TERMINATED') return { state: 'UNAVAILABLE' };
+    return { state: 'READY', serviceId: service.id };
   }
 
   /**
