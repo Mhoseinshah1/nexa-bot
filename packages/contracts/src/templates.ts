@@ -9153,6 +9153,41 @@ export const TEMPLATES = [
    * `reseller_minimum_notices` row the notification names and the month's sales.
    */
   {
+    key: 'bot.reseller.savings_breakdown',
+    description: 'The exact savings against the published price of a reseller offer.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'listPrice',
+        type: 'MONEY',
+        description: 'Published price.',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'resellerPrice',
+        type: 'MONEY',
+        description: 'Reseller offer price.',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'saved',
+        type: 'MONEY',
+        description: 'Difference between the two prices.',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'percent',
+        type: 'STRING',
+        description: 'Percentage saved.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
     key: 'bot.reseller.minimum_reminder',
     description:
       'Sent once a month to an active reseller whose sales this month are still below their ' +
