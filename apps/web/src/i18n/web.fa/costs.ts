@@ -1,4 +1,5 @@
 export const WEB_FA_COSTS = {
+  'web.cost_component_compensation': 'جبران خسارت',
   'web.report_tab_costs': 'هزینه‌ها',
   'web.cost_rules': 'هزینه‌های اعلام‌شده',
   'web.cost_rules_help':

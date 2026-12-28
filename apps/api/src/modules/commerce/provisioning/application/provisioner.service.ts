@@ -321,6 +321,12 @@ export const SERVICE_PROVISION_CYCLE_LIMIT = 3;
 
 export interface ProvisionerDeps {
   readonly operations: OperationRepository;
+  readonly captureTrafficGiftCost?: (
+    scope: TenantContext,
+    gift: { operationId: string; productId: string | null; panelId: string; trafficBytes: bigint },
+    now: Date,
+    tx: TransactionScope,
+  ) => Promise<void>;
   readonly isWheelDeliveryOperation?: (
     scope: TenantContext,
     operationId: string,
@@ -3303,6 +3309,28 @@ export class ProvisionerService {
         tx,
       );
       if (!applied) return;
+
+      const newLimit = target.trafficLimitBytes;
+      if (
+        operation.type === 'ADD_TRAFFIC' &&
+        operation.orderId === null &&
+        operation.requestedByCustomerId === null &&
+        service.trafficLimitBytes > 0n &&
+        newLimit !== null &&
+        newLimit > service.trafficLimitBytes
+      ) {
+        await this.deps.captureTrafficGiftCost?.(
+          scope,
+          {
+            operationId: operation.id,
+            productId: service.productId,
+            panelId: service.panelId,
+            trafficBytes: newLimit - service.trafficLimitBytes,
+          },
+          now,
+          tx,
+        );
+      }
 
       let usageRecorded = false;
       if (usage !== null && to === 'ACTIVE') {

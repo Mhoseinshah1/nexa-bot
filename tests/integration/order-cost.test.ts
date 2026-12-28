@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   EMPTY_PRODUCT_DISPLAY,
+  GATEWAY_COST_RATES_SETTING,
   money,
   orderCostSchema,
   systemJobActor,
@@ -158,12 +159,15 @@ describe('what a sale cost', () => {
     expect(await costOf(sale)).toMatchObject({
       status: 'RECORDED',
       currency: 'IRT',
+      profit: { grossMinor: '25500', netMinor: '25500' },
       effective: [
         { component: 'PROCUREMENT', basis: 'ESTIMATE', convertedMinor: '11000' },
         { component: 'PROVIDER', basis: 'ESTIMATE', convertedMinor: '3500' },
       ],
       movements: { listedMinor: '40000', discountMinor: '0', paidMinor: '40000' },
     });
+    await charge(sale, { component: 'COMPENSATION', amountMinor: '500' });
+    expect((await costOf(sale)).profit).toEqual({ grossMinor: '25500', netMinor: '25000' });
     expect((await costOf(later)).effective[0]?.convertedMinor).toBe('12000');
     const { items } = await ctx.container.costs.rules(tenantA, owner, { subjectId: productId });
     expect(items.map(({ amountMinor, inForce }) => [amountMinor, inForce])).toEqual([
@@ -191,6 +195,63 @@ describe('what a sale cost', () => {
     expect(await costOf(old)).toMatchObject({
       status: 'NOT_CAPTURED',
       effective: [{ basis: 'ACTUAL', convertedMinor: '9000' }],
+    });
+  });
+
+  it('freezes the configured gateway estimate and replaces it with the verified charge once', async () => {
+    const productId = await product();
+    await state({ subjectId: productId, amountMinor: '11000' });
+    await ctx.container.settingsService.set(tenantA, owner, {
+      key: GATEWAY_COST_RATES_SETTING,
+      expectedVersion: null,
+      idempotencyKey: key(),
+      value: { MANUAL_TRANSFER: { basis: 'INITIAL', basisPoints: 300 } },
+    });
+    const order = await ctx.container.orders.createDraft(viaBot, actor(), {
+      idempotencyKey: key(),
+      customerId: customer,
+      productId,
+    });
+    await ctx.container.orders.confirm(viaBot, actor(), {
+      idempotencyKey: key(),
+      customerId: customer,
+      orderId: order.id,
+    });
+    const { payment } = await ctx.container.payments.requestManualTransfer(
+      viaBot,
+      actor(),
+      customer,
+      {
+        idempotencyKey: key(),
+        orderId: order.id,
+      },
+    );
+    await ctx.container.payments.confirmManualTransfer(tenantA, owner, payment.id, {
+      idempotencyKey: key(),
+      note: 'تأیید پرداخت آزمایشی',
+    });
+    expect(await costOf(order.id)).toMatchObject({
+      profit: { grossMinor: '29000', netMinor: '27800' },
+      lines: expect.arrayContaining([
+        {
+          component: 'PAYMENT_FEE',
+          source: 'GATEWAY_SETTING',
+          basis: 'PERCENT_INITIAL',
+          unitMinor: '300',
+          ruleId: null,
+          currency: 'IRT',
+          amountMinor: '1200',
+          convertedMinor: '1200',
+          fx: null,
+        },
+      ]),
+    });
+    await charge(order.id, { component: 'PAYMENT_FEE', amountMinor: '500' });
+    const actual = await costOf(order.id);
+    expect(actual.profit).toEqual({ grossMinor: '29000', netMinor: '28500' });
+    expect(actual.effective.find((line) => line.component === 'PAYMENT_FEE')).toMatchObject({
+      basis: 'ACTUAL',
+      convertedMinor: '500',
     });
   });
 

@@ -3256,6 +3256,13 @@
       "when": 1798449670705,
       "tag": "0464_miniapp_storefront_images",
       "breakpoints": true
+    },
+    {
+      "idx": 465,
+      "version": "7",
+      "when": 1798450725937,
+      "tag": "0465_snapshot_provider_fees_and_traffic_gifts",
+      "breakpoints": true
     }
   ]
 }

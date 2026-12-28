@@ -121,7 +121,8 @@ export type SettingControl =
   | { readonly kind: 'money' }
   | { readonly kind: 'money_list' }
   | { readonly kind: 'handle_list' }
-  | { readonly kind: 'channel_list' };
+  | { readonly kind: 'channel_list' }
+  | { readonly kind: 'gateway_cost_rates' };
 
 /**
  * Registry keys with a page of their own, which the Settings page does not draw (R1):
@@ -903,6 +904,12 @@ export const SETTING_PRESENTATION: Readonly<Record<SettingKey, SettingPresentati
         PUBLIC: 'web.setting_dp_store_access_public',
       }),
     },
+  },
+  'costs.gateway_fee_rates': {
+    title: 'web.setting_gateway_cost_rates',
+    description: 'web.setting_gateway_cost_rates_desc',
+    group: 'sales',
+    control: { kind: 'gateway_cost_rates' },
   },
   'reseller.show_discount_breakdown': {
     title: 'web.setting_reseller_show_discount_breakdown',

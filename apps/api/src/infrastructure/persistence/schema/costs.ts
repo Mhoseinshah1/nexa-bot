@@ -3,6 +3,8 @@ import {
   COST_COMPONENTS,
   COST_EVIDENCE_KINDS,
   COST_LINE_BASES,
+  COST_LINE_COMPONENTS,
+  COST_LINE_SOURCES,
   COST_SUBJECTS,
   CURRENCY_CODES,
   RULE_COST_COMPONENTS,
@@ -11,6 +13,8 @@ import {
   type CostEvidenceKind,
   type CostFx,
   type CostLineBasis,
+  type CostLineComponent,
+  type CostLineSource,
   type CostSubject,
   type CurrencyCode,
   type RuleCostComponent,
@@ -34,6 +38,7 @@ import { TENANT_POLICY, TENANT_POLICY_PREDICATE } from '../row-level-security.js
 import { enumCheck, timestamptz } from './_shared.js';
 import { admins } from './identity.js';
 import { orders } from './orders.js';
+import { provisioningOperations } from './provisioning.js';
 import { tenants } from './tenancy.js';
 
 function tenantPolicy() {
@@ -128,8 +133,8 @@ export const orderCostLines = pgTable(
     tenantId: tenantId(),
     orderId: uuid('order_id').notNull(),
     lineNo: integer('line_no').notNull(),
-    component: text('component').$type<RuleCostComponent>().notNull(),
-    source: text('source').$type<'RULE' | 'DIGITAL_VARIANT'>().notNull(),
+    component: text('component').$type<CostLineComponent>().notNull(),
+    source: text('source').$type<CostLineSource>().notNull(),
     ruleId: uuid('rule_id'),
     basis: text('basis').$type<CostLineBasis>().notNull(),
     unitAmount: bigint('unit_amount', { mode: 'bigint' }).notNull(),
@@ -143,8 +148,8 @@ export const orderCostLines = pgTable(
   (table) => [
     tenantPolicy(),
     primaryKey({ columns: [table.tenantId, table.orderId, table.lineNo] }),
-    check('order_cost_lines_component_check', enumCheck('component', RULE_COST_COMPONENTS)),
-    check('order_cost_lines_source_check', enumCheck('source', ['RULE', 'DIGITAL_VARIANT'])),
+    check('order_cost_lines_component_check', enumCheck('component', COST_LINE_COMPONENTS)),
+    check('order_cost_lines_source_check', enumCheck('source', COST_LINE_SOURCES)),
     check('order_cost_lines_basis_check', enumCheck('basis', COST_LINE_BASES)),
     check('order_cost_lines_currency_check', enumCheck('currency', CURRENCY_CODES)),
     check(
@@ -163,6 +168,32 @@ export const orderCostLines = pgTable(
       columns: [table.tenantId, table.ruleId],
       foreignColumns: [costRules.tenantId, costRules.id],
     }),
+  ],
+).enableRLS();
+
+/** A completed traffic grant without an order, independently of sales and refunds. */
+export const trafficGiftCosts = pgTable(
+  'traffic_gift_costs',
+  {
+    tenantId: tenantId(),
+    operationId: uuid('operation_id').notNull(),
+    completedAt: timestamptz('completed_at').notNull(),
+    trafficBytes: bigint('traffic_bytes', { mode: 'bigint' }).notNull(),
+    currency: text('currency').$type<CurrencyCode>().notNull(),
+    amount: bigint('amount', { mode: 'bigint' }),
+    ruleIds: jsonb('rule_ids').$type<string[]>().notNull(),
+  },
+  (table) => [
+    tenantPolicy(),
+    primaryKey({ columns: [table.tenantId, table.operationId] }),
+    foreignKey({
+      name: 'traffic_gift_costs_operation_fk',
+      columns: [table.tenantId, table.operationId],
+      foreignColumns: [provisioningOperations.tenantId, provisioningOperations.id],
+    }),
+    index('traffic_gift_costs_tenant_completed_idx').on(table.tenantId, table.completedAt),
+    check('traffic_gift_costs_currency_check', enumCheck('currency', CURRENCY_CODES)),
+    check('traffic_gift_costs_amount_check', sql`traffic_bytes > 0 AND coalesce(amount, 0) >= 0`),
   ],
 ).enableRLS();
 

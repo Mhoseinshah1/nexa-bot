@@ -233,7 +233,7 @@ export async function resetDatabase(db: Database): Promise<void> {
        -- Package D: the custom service, before the orders, panels and customers it names.
        order_attributions, campaign_touches, campaign_links, funnel_observations,
        purchase_recovery_rules, growth_settings, service_addon_rates,
-       order_cost_observations, order_cost_lines, order_cost_snapshots, cost_rules,
+       traffic_gift_costs, order_cost_observations, order_cost_lines, order_cost_snapshots, cost_rules,
        order_custom_service_terms, custom_service_price_rules, custom_service_locations,
        -- WP-A4: the operations log group, its topics and its connection codes.
        ops_log_topics, ops_log_connect_codes, ops_log_groups,

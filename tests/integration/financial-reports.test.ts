@@ -1061,9 +1061,14 @@ describe('Phase E2: the financial statement', () => {
         revenueWithoutCost: String(90_000 + 150_000 + 60_000),
         directCost: String(100_000 + 10_000 + 50_000 + 80_000),
         gatewayFees: String(3_000 - 4_000),
+        gatewayCustomerFees: '4000',
+        gatewayActualFees: '3000',
+        gatewayEstimatedFees: '0',
+        compensation: '0',
+        trafficGiftCost: '0',
         commission: '6250',
         rewards: '12500',
-        grossProfit: String(890_000 - 300_000 - 240_000 + 1_000 - 6_250 - 12_500),
+        grossProfit: String(890_000 - 300_000 - 240_000),
         expenses: '0',
         operatingProfit: '332250',
       });
@@ -1073,6 +1078,7 @@ describe('Phase E2: the financial statement', () => {
         missing: 3,
         estimatedCost: '230000',
         ordersWithoutFee: 0,
+        trafficGiftsWithoutCost: 0,
       });
       // The same sales and refunds as the statement beside it, whatever they cost.
       const statement = irt((await financial(`${RANGE}&granularity=DAY`)).totals);

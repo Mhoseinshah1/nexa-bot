@@ -46,6 +46,9 @@ describe('digital sales in the profit report', () => {
       grossProfit: '1200',
     });
     expect(first.quality).toMatchObject({ actual: 0, estimated: 1, missing: 1 });
+    expect(first.audiences).toMatchObject([
+      { section: 'DIGITAL', lines: { orders: 2, operatingProfit: '1200' } },
+    ]);
     expect(first.sections.find((one) => one.section === 'DIGITAL')?.lines).toEqual(first.totals);
     expect(first.products.map((row) => [row.title, row.category, row.lines.grossProfit])).toEqual([
       ['با هزینه · یک‌ماهه', 'دستهٔ با هزینه', '1200'],

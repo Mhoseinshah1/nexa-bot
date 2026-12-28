@@ -113,6 +113,7 @@ export function ProfitTab({
     data.totals.orders === 0 &&
     data.totals.netRevenue === '0' &&
     data.totals.operatingProfit === '0' &&
+    (data.quality.trafficGiftsWithoutCost ?? 0) === 0 &&
     data.currencies.length <= 1;
   return (
     <div className="pl-page">
@@ -212,6 +213,9 @@ function Report({
           <span className="small">{t('web.profit_missing_note')}</span>
         </AttentionStrip>
       )}
+      {(quality.ordersWithoutFee > 0 || (quality.trafficGiftsWithoutCost ?? 0) > 0) && (
+        <Banner tone="warn">{t('web.profit_partial_evidence')}</Banner>
+      )}
       <Card title={t('web.profit_result')} className="pl-result">
         <KpiRow
           items={[
@@ -299,10 +303,12 @@ function Steps({ totals, whole, money }: { totals: ProfitLines; whole: boolean; 
     ['web.profit_net_revenue', totals.netRevenue, 'sum'],
     ['web.profit_without_cost', totals.revenueWithoutCost, 'minus'],
     ['web.profit_direct_cost', totals.directCost, 'minus'],
+    ['web.profit_gross', totals.grossProfit, 'sum'],
     ['web.profit_fees', totals.gatewayFees, 'minus', 'web.profit_fees_hint'],
     ['web.profit_commission', totals.commission, 'minus'],
     ['web.profit_rewards', totals.rewards, 'minus'],
-    ['web.profit_gross', totals.grossProfit, 'sum'],
+    ['web.profit_compensation', totals.compensation ?? '0', 'minus'],
+    ['web.profit_traffic_gifts', totals.trafficGiftCost ?? '0', 'minus'],
     ['web.profit_expenses', totals.expenses, 'minus'],
     [
       whole ? 'web.profit_operating' : 'web.profit_section_operating',
@@ -357,6 +363,13 @@ function Quality({ data, money }: { data: ProfitReport; money: MoneyOf }) {
         items={[
           [t('web.profit_estimated_cost'), money(quality.estimatedCost)],
           [t('web.profit_no_fee'), <Num key="fee" value={quality.ordersWithoutFee} />],
+          [t('web.profit_customer_fees'), money(totals.gatewayCustomerFees ?? '0')],
+          [t('web.profit_actual_fees'), money(totals.gatewayActualFees ?? '0')],
+          [t('web.profit_estimated_fees'), money(totals.gatewayEstimatedFees ?? '0')],
+          [
+            t('web.profit_gifts_unknown'),
+            <Num key="gifts" value={quality.trafficGiftsWithoutCost ?? 0} />,
+          ],
           ...(data.unclassifiedCredit === '0'
             ? []
             : ([[t('web.profit_unclassified'), money(data.unclassifiedCredit)]] as [
@@ -438,12 +451,17 @@ function Sections({ data, money }: { data: ProfitReport; money: MoneyOf }) {
 type Group = ProfitReport['products'][number] | ProfitReport['categories'][number];
 
 function Products({ data, money }: { data: ProfitReport; money: MoneyOf }) {
-  const [by, setBy] = useState<'products' | 'categories'>('products');
-  const rows: readonly Group[] = data[by];
+  const [by, setBy] = useState<'products' | 'categories' | 'audiences'>('products');
+  const rows: readonly Group[] = data[by] ?? [];
+  const labels = {
+    products: 'web.profit_by_product',
+    categories: 'web.profit_by_category',
+    audiences: 'web.profit_by_audience',
+  } as const;
   const columns: readonly Column<Group>[] = [
     {
       key: 'title',
-      header: t(by === 'products' ? 'web.profit_by_product' : 'web.profit_by_category'),
+      header: t(labels[by]),
       render: (row) => (
         <>
           <b>{row.title ?? t('web.profit_no_category')}</b>
@@ -477,6 +495,19 @@ function Products({ data, money }: { data: ProfitReport; money: MoneyOf }) {
       header: t('web.profit_gross'),
       align: 'end',
       render: (row) => <b>{money(row.lines.grossProfit)}</b>,
+    },
+    {
+      key: 'operating',
+      header: t('web.profit_operating'),
+      align: 'end',
+      render: (row) => (
+        <>
+          {money(row.lines.operatingProfit)}
+          {row.missing === 0 && BigInt(row.lines.operatingProfit) < 0n && (
+            <Badge tone="danger">{t('web.profit_loss')}</Badge>
+          )}
+        </>
+      ),
     },
     {
       key: 'margin',
@@ -514,6 +545,9 @@ function Products({ data, money }: { data: ProfitReport; money: MoneyOf }) {
           items={[
             { id: 'products', label: t('web.profit_by_product') },
             { id: 'categories', label: t('web.profit_by_category') },
+            ...(data.audiences?.length
+              ? [{ id: 'audiences' as const, label: t('web.profit_by_audience') }]
+              : []),
           ]}
         />
       }

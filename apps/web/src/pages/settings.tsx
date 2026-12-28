@@ -15,7 +15,11 @@ import {
   CONTROL_ERROR_CODES,
   CURRENCY_CODES,
   OPS_GROUP_MANAGED_SETTING_KEYS,
+  PAYMENT_GATEWAY_PROVIDERS,
   SALES_CURRENCY_CODES,
+  gatewayCostRatesSchema,
+  formatBasisPointsPercent,
+  type PaymentGatewayProvider,
 } from '@nexa/contracts';
 import type { CurrencyCode, MoneyWire, ResolvedSettingResponse } from '@nexa/contracts';
 import { ApiError, fetchSettings, saveSetting } from '../api/client';
@@ -23,6 +27,7 @@ import { currencyLabel, formatMoneyText, formatNumber, formatTimestamp } from '.
 import { errorIssues, errorText } from '../error-text';
 import { guardSentenceShown, settingDraftProblems } from '../setting-checks';
 import { useSubmissionKey } from '../submission-key';
+import { PAYMENT_GATEWAY_LABELS } from '../payment-labels';
 import { t, type WebKey } from '../i18n/web.fa';
 import { NAV_PREFETCH_FRESH_MS, type PageQuery } from '../nav-prefetch';
 import {
@@ -851,6 +856,20 @@ function CurrentValue({ control, value }: { control: SettingControl | null; valu
       const channels = asChannelList(value);
       return channels.length === 0 ? unset : <>{joined(channels.map(channelSummary))}</>;
     }
+    case 'gateway_cost_rates': {
+      const current = gatewayCostRatesSchema.safeParse(value);
+      const labels = current.success
+        ? PAYMENT_GATEWAY_PROVIDERS.flatMap((provider) => {
+            const rate = current.data[provider];
+            return rate === undefined
+              ? []
+              : [
+                  `${t(PAYMENT_GATEWAY_LABELS[provider])} ${formatBasisPointsPercent(rate.basisPoints)}٪`,
+                ];
+          })
+        : [];
+      return labels.length === 0 ? unset : <>{joined(labels)}</>;
+    }
   }
 }
 
@@ -1023,7 +1042,93 @@ function SettingEditor({
       return (
         <ChannelListEditor value={asChannelList(value)} onChange={onChange} disabled={disabled} />
       );
+    case 'gateway_cost_rates':
+      return <GatewayCostRateEditor value={value} onChange={onChange} disabled={disabled} />;
   }
+}
+
+function GatewayCostRateEditor({
+  value,
+  onChange,
+  disabled,
+}: {
+  value: unknown;
+  onChange: (value: unknown) => void;
+  disabled: boolean;
+}) {
+  const [provider, setProvider] = useState<PaymentGatewayProvider>('TONPAYS_V2');
+  const parsed = gatewayCostRatesSchema.safeParse(value);
+  const rules = parsed.success ? parsed.data : {};
+  const current = rules[provider];
+  return (
+    <div className="stack">
+      <label>
+        {t('web.setting_gateway_cost_provider')}
+        <select
+          disabled={disabled}
+          value={provider}
+          onChange={(event) => setProvider(event.target.value as PaymentGatewayProvider)}
+        >
+          {PAYMENT_GATEWAY_PROVIDERS.map((name) => (
+            <option key={name} value={name}>
+              {t(PAYMENT_GATEWAY_LABELS[name])}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        <input
+          type="checkbox"
+          disabled={disabled}
+          checked={current !== undefined}
+          onChange={(event) => {
+            const next = { ...rules };
+            if (event.target.checked) next[provider] = { basisPoints: 0, basis: 'INITIAL' };
+            else delete next[provider];
+            onChange(next);
+          }}
+        />
+        {t('web.setting_gateway_cost_enabled')}
+      </label>
+      {current !== undefined && (
+        <>
+          <label>
+            {t('web.setting_gateway_cost_basis')}
+            <select
+              disabled={disabled}
+              value={current.basis}
+              onChange={(event) =>
+                onChange({
+                  ...rules,
+                  [provider]: { ...current, basis: event.target.value },
+                })
+              }
+            >
+              <option value="INITIAL">{t('web.setting_gateway_cost_initial')}</option>
+              <option value="FINAL">{t('web.setting_gateway_cost_final')}</option>
+            </select>
+          </label>
+          <label>
+            {t('web.setting_gateway_cost_bps')}
+            <input
+              type="number"
+              dir="ltr"
+              min={0}
+              max={10_000}
+              value={current.basisPoints}
+              disabled={disabled}
+              onChange={(event) => {
+                const next = event.target.valueAsNumber;
+                if (Number.isInteger(next) && next >= 0 && next <= 10_000) {
+                  onChange({ ...rules, [provider]: { ...current, basisPoints: next } });
+                }
+              }}
+            />
+          </label>
+        </>
+      )}
+    </div>
+  );
 }
 
 /**

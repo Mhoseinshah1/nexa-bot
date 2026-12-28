@@ -664,12 +664,14 @@ import {
   DIGITAL_MANUAL_DELIVERY_HOURS_SETTING,
   DIGITAL_RESERVATION_MINUTES_SETTING,
   DIGITAL_STORE_ACCESS_MODE_SETTING,
+  GATEWAY_COST_RATES_SETTING,
   TELEGRAM_STARS_PRE_CHECKOUT_MARGIN_MS,
   VIRTUAL_SERVICES_FLAG,
   type Money,
   type PermissionKey,
   miniAppShopPath,
   type DigitalPaymentMethod,
+  type GatewayCostRates,
   type PaymentId,
   type SalesChannel,
   type UserId,
@@ -4807,6 +4809,10 @@ export function createContainer(
   const growthRecorder = new GrowthRecorder({ repository: growthRepository, uow, clock, logger });
   const costCapture = new CostCaptureService({
     repository: costRepository,
+    feeRates: (scope, tx) =>
+      settingsResolver.valueOf<GatewayCostRates>(scope, GATEWAY_COST_RATES_SETTING, tx),
+    giftCurrency: (scope, tx) =>
+      settingsResolver.valueOf<CurrencyCode>(scope, 'sales.currency', tx),
     fx: { quoteFor: (...args) => fxService.quoteFor(...args) },
     uow,
     logger,
@@ -9088,6 +9094,7 @@ export function createContainer(
 
   const bulkRickpanelUsage = role === 'provisioner' && config.RICKPANEL_BULK_USAGE_SYNC_ENABLED;
   const provisioner = new ProvisionerService({
+    captureTrafficGiftCost: (...args) => costCapture.trafficGift(...args),
     bulkRickpanelUsage,
     isWheelDeliveryOperation: (scope, operationId, tx) =>
       wheelStore.ownsDeliveringOperation(scope, operationId, tx),

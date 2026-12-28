@@ -777,6 +777,15 @@ export const WEB_FA_SETTINGS = {
   'web.setting_dp_store_access_disabled': 'غیرفعال',
   'web.setting_dp_store_access_admins': 'فقط مدیران دارای مجوز ویرایش کاتالوگ دیجیتال',
   'web.setting_dp_store_access_public': 'عموم مشتریان',
+  'web.setting_gateway_cost_rates': 'برآورد کارمزد پرداختی به درگاه',
+  'web.setting_gateway_cost_rates_desc':
+    'نرخ هر درگاه را برای تسویه‌های بعدی تعیین کنید. کارمزد واقعیِ ثبت‌شده جای این برآورد را می‌گیرد.',
+  'web.setting_gateway_cost_provider': 'درگاه پرداخت',
+  'web.setting_gateway_cost_enabled': 'برآورد کارمزد این درگاه',
+  'web.setting_gateway_cost_basis': 'مبنای محاسبه',
+  'web.setting_gateway_cost_initial': 'مبلغ اولیه، قبل از کارمزد مشتری',
+  'web.setting_gateway_cost_final': 'مبلغ نهایی قابل پرداخت',
+  'web.setting_gateway_cost_bps': 'نرخ بر حسب صدم درصد (۱۰۰ برابر ۱٪)',
   'web.setting_reseller_show_discount_breakdown': 'نمایش جزئیات تخفیف نمایندگان',
   'web.setting_reseller_show_discount_breakdown_desc':
     'قیمت پایه، درصد تخفیف و مبلغ صرفه‌جویی را کنار قیمت نمایندگی نشان می‌دهد.',

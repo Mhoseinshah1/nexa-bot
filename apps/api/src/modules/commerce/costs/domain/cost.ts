@@ -7,7 +7,6 @@ import {
   type CurrencyCode,
   type FxQuote,
   type OrderCostStatus,
-  type RuleCostComponent,
 } from '@nexa/contracts';
 
 const GIB = 1024n ** 3n;
@@ -118,7 +117,7 @@ export function statusOf(lines: readonly { readonly converted: bigint | null }[]
  * component is never both, which is what keeps an invoice from being added to its own estimate.
  */
 export function effectiveCosts(
-  lines: readonly { readonly component: RuleCostComponent; readonly converted: bigint | null }[],
+  lines: readonly { readonly component: CostComponent; readonly converted: bigint | null }[],
   current: readonly {
     readonly component: CostComponent;
     readonly amount: bigint | null;
