@@ -31,6 +31,8 @@ import {
   inlineButtonAllowsEmojiCleanup,
   inlineButtonIconOf,
   inlineButtonStyleOf,
+  isPaymentLayoutButton,
+  paymentButtonText,
   isCaptchaAnswerButton,
   CUSTOMER_NOTIFICATION_TEMPLATES,
   MESSAGING_ERROR_CODES,
@@ -42,6 +44,7 @@ import {
   type InlineButtonStyles,
   type PaymentMethodAppearances,
 } from '@nexa/contracts';
+import { arrangePaymentButtons } from '../application/inline-buttons.js';
 import { telegramFetchFile } from '../../../../infrastructure/telegram/fetch-file.js';
 import {
   CATALOGUE_FA,
@@ -510,7 +513,17 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
    * icon (`bot.category_icons.before`) it carries — so a refusal names them to the operator.
    * Keyed by the returned array, so it lives exactly as long as that keyboard.
    */
-  private readonly categoryIconsDrawn = new WeakMap<readonly TelegramButton[], string[]>();
+  private readonly keyboardSources = new WeakMap<
+    readonly TelegramButton[],
+    { readonly buttons: readonly CustomerButton[]; readonly categories: string[] }
+  >();
+
+  private keyboardIconSource(labelled: readonly TelegramButton[]): IconSource {
+    const source = this.keyboardSources.get(labelled);
+    return source === undefined
+      ? false
+      : rawIconSource(source.buttons, labelled, source.categories);
+  }
 
   constructor(
     private readonly templates: CustomerTemplateRenderer,
@@ -653,7 +666,12 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
      * passed its test draws no icon.
      */
     const decoration = await this.decorationFor(scope, message.botInstanceId);
-    const buttons = await this.labelButtons(scope, message.buttons ?? [], decoration);
+    const buttons = await this.labelButtons(
+      scope,
+      message.botInstanceId,
+      message.buttons ?? [],
+      decoration,
+    );
     const plainButtons = withoutButtonIcons(buttons);
     const { keyboard, plainKeyboard, persistentKeyboard, hasIcon, raw } = await this.replyKeyboards(
       scope,
@@ -747,7 +765,7 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
               ? { kind: 'RAW', reply: true, keys: [], categories: [] }
               : { kind: 'SLOT' }
             : inlineHasIcon
-              ? rawIconSource(message.buttons ?? [], buttons, this.categoryIconsDrawn.get(buttons))
+              ? this.keyboardIconSource(buttons)
               : false;
       const partKeyboard = (plain: boolean) =>
         plain || decorationRefused ? plainKeyboard : keyboard;
@@ -1040,7 +1058,12 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
       return { outcome: 'REFUSED', reason: 'CAPTION_OVER_BOUND' };
     }
     const decoration = await this.decorationFor(scope, message.botInstanceId);
-    const buttons = await this.labelButtons(scope, message.buttons ?? [], decoration);
+    const buttons = await this.labelButtons(
+      scope,
+      message.botInstanceId,
+      message.buttons ?? [],
+      decoration,
+    );
     const under =
       message.keyboard === undefined || buttons.length > 0
         ? null
@@ -1051,7 +1074,7 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
         ? under.raw
           ? { kind: 'RAW', reply: true, keys: [], categories: [] }
           : { kind: 'SLOT' }
-        : rawIconSource(message.buttons ?? [], buttons, this.categoryIconsDrawn.get(buttons));
+        : this.keyboardIconSource(buttons);
 
     const method =
       message.kind === 'PHOTO'
@@ -1280,8 +1303,13 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
     if (caption.length === 0 || (html && caption.length > TELEGRAM_CAPTION_MAX)) {
       return { outcome: 'REFUSED', reason: 'NOT_EDITABLE' };
     }
-    const buttons = await this.labelButtons(scope, message.buttons, decoration);
-    const iconed = rawIconSource(message.buttons, buttons, this.categoryIconsDrawn.get(buttons));
+    const buttons = await this.labelButtons(
+      scope,
+      message.botInstanceId,
+      message.buttons,
+      decoration,
+    );
+    const iconed = this.keyboardIconSource(buttons);
     const plainCaption = html ? undoHtmlDecoration(caption) : caption;
     const { raw: outcome } = await this.deliverDecorated(
       scope,
@@ -1322,10 +1350,11 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
     }
     const buttons = await this.labelButtons(
       scope,
+      message.botInstanceId,
       message.buttons,
       await this.decorationFor(scope, message.botInstanceId),
     );
-    const iconed = rawIconSource(message.buttons, buttons, this.categoryIconsDrawn.get(buttons));
+    const iconed = this.keyboardIconSource(buttons);
     const { raw: outcome } = await this.deliverDecorated(
       scope,
       message,
@@ -1518,7 +1547,12 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
     if (text.length === 0 || text.length > TELEGRAM_MESSAGE_MAX) {
       return { outcome: 'REFUSED', reason: 'NOT_EDITABLE' };
     }
-    const buttons = await this.labelButtons(scope, message.buttons, decoration);
+    const buttons = await this.labelButtons(
+      scope,
+      message.botInstanceId,
+      message.buttons,
+      decoration,
+    );
     /*
      * R4 PR-F (F1): with «دکمه‌های داخل پیام» on, the screen is edited into a rich message —
      * `editMessageText` with `rich_message`. A definite refusal (other than "not modified")
@@ -1528,7 +1562,7 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
     const richOutcome =
       buttons.length > 0 ? await this.richEdit(scope, message, token, buttons, decoration) : null;
     if (richOutcome !== null) return this.classifyEdit(richOutcome);
-    const iconed = rawIconSource(message.buttons, buttons, this.categoryIconsDrawn.get(buttons));
+    const iconed = this.keyboardIconSource(buttons);
     const plainText = html ? undoHtmlDecoration(text) : text;
     const { raw: outcome } = await this.deliverDecorated(
       scope,
@@ -1616,9 +1650,22 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
    */
   private async labelButtons(
     scope: TenantContext,
-    buttons: readonly CustomerButton[],
+    botInstanceId: string,
+    supplied: readonly CustomerButton[],
     decoration: AppearanceDecoration,
   ): Promise<TelegramButton[]> {
+    const readLayout = this.inlineStyles?.paymentLayoutFor;
+    const layout =
+      readLayout !== undefined &&
+      supplied.some(({ inline }) => inline !== undefined && isPaymentLayoutButton(inline))
+        ? await this.bestEffort('read payment button layout', null, () =>
+            readLayout(scope, botInstanceId),
+          )
+        : null;
+    const buttons =
+      layout === null || layout.rows.length === 0
+        ? supplied
+        : arrangePaymentButtons(supplied, layout.rows);
     const labelled: TelegramButton[] = [];
     const buttonDecoration = keyboardAppearance(decoration);
     const namesRegistryButton = buttons.some((button) => button.inline !== undefined);
@@ -1675,6 +1722,7 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
     const ownIconCategories: string[] = [];
     for (const button of buttons) {
       const category = categoryOf(button);
+      const look = button.inline === undefined ? undefined : layout?.appearances[button.inline];
       const captchaAnswer = isCaptchaAnswerButton(button.inline);
       const registered =
         button.inline === undefined || captchaAnswer
@@ -1707,7 +1755,9 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
       const label =
         'data' in button && button.serviceNote !== undefined
           ? `${rendered} | \u2068${button.serviceNote}\u2069`
-          : rendered;
+          : look === undefined || button.inline === undefined
+            ? rendered
+            : paymentButtonText(button.inline, rendered, look);
       // Item 2: a category's `after` emoji follows its label; with none the label is unchanged.
       const ordinaryText =
         category === undefined
@@ -1725,7 +1775,9 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
             (category !== undefined
               ? categoryButtonStyleOf(category, colors, styles)
               : inlineButtonStyleOf(button.inline, styles)));
-      const style = captchaAnswer ? 'default' : (method?.buttonStyle ?? inheritedStyle);
+      const style = captchaAnswer
+        ? 'default'
+        : (look?.style ?? method?.buttonStyle ?? inheritedStyle);
       /*
        * Item 2: a category button's icon is its own `before` first, then the generic category
        * button's (Item 3) — and, like every icon, only from a bot that may carry custom emoji.
@@ -1744,17 +1796,21 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
           ? decoration.buttonEmoji?.paymentFallbacks?.[button.paymentMethod]
           : undefined;
       const customIcon =
-        paymentFallback !== undefined && paymentFallback.id === method?.customEmojiId
-          ? paymentFallback
-          : !explicitMethod && override?.mode === 'CUSTOM'
-            ? override.icon
-            : undefined;
+        look?.emoji !== undefined
+          ? undefined
+          : paymentFallback !== undefined && paymentFallback.id === method?.customEmojiId
+            ? paymentFallback
+            : !explicitMethod && override?.mode === 'CUSTOM'
+              ? override.icon
+              : undefined;
       const icon =
-        explicitMethod || override === undefined
-          ? inheritedIcon
-          : iconsAllowed
-            ? (customIcon?.id ?? null)
-            : null;
+        look?.emoji !== undefined
+          ? null
+          : explicitMethod || override === undefined
+            ? inheritedIcon
+            : iconsAllowed
+              ? (customIcon?.id ?? null)
+              : null;
       if (
         icon !== null &&
         category !== undefined &&
@@ -1824,7 +1880,7 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
         labelled.push({ text, data: button.data, ...rowOf(button), ...styled });
       }
     }
-    this.categoryIconsDrawn.set(labelled, ownIconCategories);
+    this.keyboardSources.set(labelled, { buttons, categories: ownIconCategories });
     return labelled;
   }
 

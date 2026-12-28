@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { BotInstanceId, InlineButtonStyles, TenantContext } from '@nexa/contracts';
+import type {
+  BotInstanceId,
+  InlineButtonStyles,
+  PaymentButtonLayout,
+  TenantContext,
+} from '@nexa/contracts';
 import { TelegramCustomerMessenger } from '../../apps/api/src/modules/commerce/messaging/infrastructure/telegram-customer-messenger';
 import {
   inlineDataLabel,
@@ -28,7 +33,11 @@ const scope = {
 const bot = '01900000-0000-7000-8000-0000000000aa' as BotInstanceId;
 const OK = { status: 200, body: { ok: true, result: { message_id: 7 } } };
 
-function harness(rendered: Record<string, string>, styles?: InlineButtonStyles) {
+function harness(
+  rendered: Record<string, string>,
+  styles?: InlineButtonStyles,
+  paymentLayoutFor?: (botId: string) => PaymentButtonLayout | null,
+) {
   const bodies: Record<string, unknown>[] = [];
   let reads = 0;
   const messenger = new TelegramCustomerMessenger(
@@ -43,6 +52,11 @@ function harness(rendered: Record<string, string>, styles?: InlineButtonStyles) 
     styles === undefined
       ? undefined
       : {
+          ...(paymentLayoutFor === undefined
+            ? {}
+            : {
+                paymentLayoutFor: async (_scope, botId) => paymentLayoutFor(botId),
+              }),
           stylesFor: async () => {
             reads += 1;
             return styles;
@@ -77,10 +91,11 @@ function keyboardOf(body: Record<string, unknown> | undefined) {
 async function send(
   messenger: TelegramCustomerMessenger,
   buttons: readonly CustomerButton[] = KEYBOARD,
+  botInstanceId: BotInstanceId = bot,
 ) {
   await messenger.send(scope, {
     chatId: '42',
-    botInstanceId: bot,
+    botInstanceId,
     templateKey: 'bot.payment.receipt_prompt',
     values: { minutes: 5 },
     buttons,
@@ -138,6 +153,45 @@ describe('inline button styles on the wire', () => {
       .flat()
       .map((cell) => cell.text);
     expect(texts).toEqual(['رسید را فرستادم', 'کپی', 'برو', 'خانه']);
+  });
+
+  it('reorders eligible copies for one bot, preserving URLs, callbacks and exact copy values', async () => {
+    const { messenger, bodies } = harness(
+      { 'bot.payment.copy_card_button': '💳 کپی کارت' },
+      { 'payment.sent': 'success' },
+      (botId) =>
+        botId === bot
+          ? {
+              rows: [
+                ['payment.copy_card', 'payment.copy_transfer_amount'],
+                ['payment.gateway_remainder_receipt', 'payment.gateway_pay'],
+              ],
+              appearances: {
+                'payment.copy_card': { title: 'کارت مقصد', emoji: '📋', style: 'primary' },
+              },
+            }
+          : null,
+    );
+    const keys: CustomerButton[] = [
+      { ...inlineLabel('payment.copy_transfer_amount'), copyText: '65003', row: 1 },
+      ...KEYBOARD,
+    ];
+    await send(messenger, keys);
+    expect(keyboardOf(bodies[0])).toEqual([
+      [
+        { text: '📋 کارت مقصد', style: 'primary', copy_text: { text: '6037991234567890' } },
+        { text: 'label:bot.payment.copy_transfer_amount_button', copy_text: { text: '65003' } },
+      ],
+      [{ text: 'label:bot.payment.gateway_pay_button', url: 'https://pay.example/x' }],
+      [{ text: 'label:bot.payment.sent_button', style: 'success', callback_data: 'i:payment' }],
+      [{ text: 'label:bot.menu.main_button', callback_data: 'mm:' }],
+    ]);
+    await send(messenger, keys, '01900000-0000-7000-8000-0000000000bb' as BotInstanceId);
+    expect(keyboardOf(bodies[1])[0]?.map((cell) => cell.copy_text)).toEqual([
+      { text: '65003' },
+      { text: '6037991234567890' },
+    ]);
+    expect(keyboardOf(bodies[1])[0]?.[1]?.text).toBe('💳 کپی کارت');
   });
 
   it('styles a data-labelled button by its key and leaves an unregistered one alone', async () => {

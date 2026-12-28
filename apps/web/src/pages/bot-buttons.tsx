@@ -39,6 +39,7 @@ import { ErrorReport } from './settings';
 import { BUILDER_QUERY_KEY, MenuBuilder } from './bot-buttons/builder';
 import { labelOf } from './bot-buttons/canvas';
 import { InlineButtonsSection } from './bot-buttons/inline-buttons';
+import { PaymentLayoutSection } from './bot-buttons/payment-layout';
 import { ServiceCardLayoutSection } from './bot-buttons/service-card-layout';
 
 const SYNC_STATE_LABEL: Readonly<Record<BotCommandSyncState, WebKey>> = {
@@ -92,7 +93,7 @@ export function syncErrorHint(code: string): WebKey {
  * is declared for, and the schema refuses anything else, so two buttons cannot do one
  * thing and no button can carry an arbitrary payload.
  */
-type BotButtonsTab = 'layout' | 'inline' | 'service' | 'labels' | 'commands';
+type BotButtonsTab = 'layout' | 'inline' | 'service' | 'payment' | 'labels' | 'commands';
 
 export function BotButtonsPage({
   mayEdit,
@@ -144,7 +145,8 @@ export function BotButtonsPage({
    * text cards report here, and leaving the page with one of them unsaved asks too.
    */
   const textKeys = [...dirty].filter(
-    (key) => key !== 'builder' && key !== 'inline' && key !== 'service-card',
+    (key) =>
+      key !== 'builder' && key !== 'inline' && key !== 'service-card' && key !== 'payment-layout',
   );
   useUnsavedChanges(mayEditTemplates && textKeys.length > 0);
 
@@ -197,6 +199,11 @@ export function BotButtonsPage({
             dot: dirty.has('service-card') ? 'warn' : null,
           },
           {
+            id: 'payment',
+            label: t('web.payment_layout_title'),
+            dot: dirty.has('payment-layout') ? 'warn' : null,
+          },
+          {
             id: 'labels',
             label: t('web.bot_buttons_labels_title'),
             dot: textKeys.length > 0 ? 'warn' : null,
@@ -243,6 +250,14 @@ export function BotButtonsPage({
             mayEditTemplates={mayEditTemplates}
             templates={templates.data?.templates}
             onLabelChanged={refreshMenu}
+          />
+        </div>
+        <div hidden={tab !== 'payment'}>
+          <PaymentLayoutSection
+            menu={menu}
+            mayEdit={mayEdit}
+            denied={denied}
+            templates={templates.data?.templates}
           />
         </div>
         <div hidden={tab !== 'labels'}>

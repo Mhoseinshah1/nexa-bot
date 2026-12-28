@@ -1,5 +1,7 @@
 import {
   inlineButtonDefinition,
+  PAYMENT_BUTTON_ROW_MAX,
+  type PaymentButtonLayout,
   type InlineButtonKey,
   type ScopeContext,
   type CategoryColors,
@@ -9,7 +11,7 @@ import {
   type TemplateValues,
   type PaymentMethodAppearances,
 } from '@nexa/contracts';
-import type { CustomerButtonLabel } from './ports.js';
+import type { CustomerButton, CustomerButtonLabel } from './ports.js';
 
 /**
  * Owner spec §6: the ONE way a customer inline button gets its label — from the registry
@@ -62,6 +64,10 @@ export function inlineDataLabel(
  * unreadable stored value falls back to the defaults — loudly, by the settings resolver).
  */
 export interface InlineButtonStyleReader {
+  paymentLayoutFor?(
+    scope: ScopeContext,
+    botInstanceId: string,
+  ): Promise<PaymentButtonLayout | null>;
   stylesFor(scope: ScopeContext): Promise<InlineButtonStyles>;
   paymentMethodAppearancesFor?(scope: ScopeContext): Promise<PaymentMethodAppearances>;
   /**
@@ -83,4 +89,37 @@ export interface InlineButtonStyleReader {
    * stand-in, which draws every category exactly as before Item 2.
    */
   categoryIconsFor?(scope: ScopeContext): Promise<CategoryIcons>;
+}
+
+/** Arrange only the actions the caller supplied. A route slot can occur more than once. */
+export function arrangePaymentButtons(
+  buttons: readonly CustomerButton[],
+  rows: PaymentButtonLayout['rows'],
+): readonly CustomerButton[] {
+  const available = new Map<InlineButtonKey, CustomerButton[]>();
+  const named = new Set(rows.flat());
+  const rest = new Map<string, CustomerButton[]>();
+  for (const [index, button] of buttons.entries()) {
+    if (button.inline !== undefined && named.has(button.inline)) {
+      const peers = available.get(button.inline) ?? [];
+      peers.push(button);
+      available.set(button.inline, peers);
+    } else {
+      const key = button.row === undefined ? `single:${index}` : `row:${button.row}`;
+      const peers = rest.get(key) ?? [];
+      peers.push(button);
+      rest.set(key, peers);
+    }
+  }
+  if (available.size === 0) return buttons;
+  const arranged: CustomerButton[][] = [];
+  for (const row of rows) {
+    const present = row.flatMap((key) => available.get(key) ?? []);
+    for (let index = 0; index < present.length; index += PAYMENT_BUTTON_ROW_MAX) {
+      arranged.push(present.slice(index, index + PAYMENT_BUTTON_ROW_MAX));
+    }
+  }
+  return [...arranged, ...rest.values()].flatMap((row, index) =>
+    row.map((button) => ({ ...button, row: index })),
+  );
 }
