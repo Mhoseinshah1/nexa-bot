@@ -1,4 +1,6 @@
-import type { Money } from '@nexa/contracts';
+import { formatPersianPercent, type Money } from '@nexa/contracts';
+import { formatMoney } from '@nexa/i18n';
+import type { ResellerSavings } from '../../../modules/commerce/resellers/domain/reseller-pricing.js';
 import type { ListedPersonalDiscount } from '../../../modules/commerce/pricing/application/pricing.service.js';
 import type { CustomerCallbackButton } from '../../../modules/commerce/messaging/application/ports.js';
 
@@ -32,4 +34,11 @@ export function personalDiscountOf(
   return {
     personalDiscount: { listPrice: line.price, percent: line.personalDiscount.percent },
   };
+}
+
+export function resellerSavingsText(savings: ResellerSavings | undefined): string | null {
+  if (savings === undefined) return null;
+  const { listPrice, resellerPrice, saved } = savings;
+  const percent = formatPersianPercent(saved.amountMinor, listPrice.amountMinor);
+  return `قیمت پایه ${formatMoney(listPrice)} · قیمت نمایندگی ${formatMoney(resellerPrice)} · صرفه‌جویی ${formatMoney(saved)} (${percent})`;
 }

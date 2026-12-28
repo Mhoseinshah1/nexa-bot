@@ -33,6 +33,7 @@ import {
 } from '../ui.js';
 import { ServiceBlocks } from './service-blocks.js';
 import { ServiceCard } from './service-card.js';
+import { ResellerSavings } from './reseller-savings.js';
 import { QrSheet } from './qr-sheet.js';
 import { LocationSheet } from './location-sheet.js';
 import { UsageChart } from './usage-chart.js';
@@ -499,6 +500,7 @@ function Offer({ serviceId, kind }: { serviceId: string; kind: MiniAppServiceAct
                 ) : (
                   <PersonalPrice price={option.price} discount={option.personalDiscount} />
                 )}
+                <ResellerSavings value={option.resellerSavings} />
               </button>
             ))}
             {offer.custom !== undefined && (

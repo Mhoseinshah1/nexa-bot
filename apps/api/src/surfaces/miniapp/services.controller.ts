@@ -61,7 +61,13 @@ import {
   parseWith,
   type MiniAppCall,
 } from './miniapp-request.js';
-import { listedPersonalDiscountWire, orderWire, serviceSummaryWire, wire } from './projections.js';
+import {
+  listedPersonalDiscountWire,
+  orderWire,
+  resellerSavingsWire,
+  serviceSummaryWire,
+  wire,
+} from './projections.js';
 
 /** W01: what one unit costs and which amounts may be named; never the rate behind it. */
 function customRange(choice: CustomAddonChoice | null): CustomAddonRange | null {
@@ -417,6 +423,7 @@ export class MiniAppServicesController {
           title: plan.title,
           price: wire(plan.price),
           personalDiscount: listedPersonalDiscountWire(plan.personalDiscount),
+          ...resellerSavingsWire(plan.resellerSavings),
         });
       }
     } else {
@@ -493,6 +500,10 @@ export class MiniAppServicesController {
       usernameModes: [],
       display,
       serviceId: service.id,
+      showResellerSavings: await this.container.settingsResolver.valueOf<boolean>(
+        call.context.scope,
+        'reseller.show_discount_breakdown',
+      ),
     });
   }
 
@@ -579,6 +590,10 @@ export class MiniAppServicesController {
           usernameModes: [],
           display: null,
           serviceId: service.id,
+          showResellerSavings: await this.container.settingsResolver.valueOf<boolean>(
+            call.context.scope,
+            'reseller.show_discount_breakdown',
+          ),
         }),
       };
     }

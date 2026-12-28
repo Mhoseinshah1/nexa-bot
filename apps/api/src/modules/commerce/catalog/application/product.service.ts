@@ -28,6 +28,7 @@ import {
   type ResellerStanding,
 } from '../../resellers/application/reseller.service.js';
 import { catalogueScope } from '../../resellers/domain/entitlement.js';
+import { resellerSavings, type ResellerSavings } from '../../resellers/domain/reseller-pricing.js';
 import type {
   ListedPersonalDiscount,
   PricingService,
@@ -149,6 +150,7 @@ export type ListedProduct = ProductRecord & {
    * price replaces `price` — the card strikes it through. Display only: nothing prices from it.
    */
   readonly listPrice: Money | null;
+  readonly resellerSavings?: ResellerSavings | undefined;
 };
 
 export interface ProductListQuery {
@@ -521,11 +523,23 @@ export class ProductService {
       'NEW_SERVICE',
       page.items,
     );
+    const show = await this.deps.settings.valueOf<boolean>(
+      scope,
+      'reseller.show_discount_breakdown',
+    );
     return {
       ...page,
       items: page.items.flatMap((product) => {
         const price = offered.get(product.id) ?? null;
-        return price === null ? [] : [{ ...listed(product), price }];
+        return price === null
+          ? []
+          : [
+              {
+                ...listed(product),
+                price,
+                resellerSavings: show ? resellerSavings(product.price, price) : undefined,
+              },
+            ];
       }),
     };
   }

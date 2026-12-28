@@ -171,6 +171,7 @@ export interface RestrictionLocale {
 }
 
 export interface BotRuntimeDeps {
+  readonly showResellerSavings?: (scope: TenantContext) => Promise<boolean>;
   /**
    * Where a BEST-EFFORT step that failed is reported without costing the customer what it
    * was helping: the live read a service card makes on open (pre-support A2), and the

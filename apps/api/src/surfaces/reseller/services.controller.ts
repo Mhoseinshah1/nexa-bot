@@ -313,7 +313,7 @@ export class ResellerServicesController {
         idempotencyKey: `${resellerKey(request, context, 'quote')}:${input.kind.toLowerCase()}`,
       },
     );
-    return this.orderView(order, service.providerUsername, service.id);
+    return this.orderView(context, order, service.providerUsername, service.id);
   }
 
   /**
@@ -343,7 +343,7 @@ export class ResellerServicesController {
       });
     }
     return {
-      order: this.orderView(paid.order, null, null),
+      order: await this.orderView(context, paid.order, null, null),
       paymentId: paid.payment.id,
     };
   }
@@ -386,16 +386,21 @@ export class ResellerServicesController {
     return order;
   }
 
-  private orderView(
+  private async orderView(
+    context: ResellerWebContext,
     order: OrderRecord,
     username: string | null,
     serviceId: string | null,
-  ): MiniAppOrder {
+  ): Promise<MiniAppOrder> {
     return orderWire(order, {
       username,
       usernameModes: [],
       display: null,
       serviceId,
+      showResellerSavings: await this.container.settingsResolver.valueOf<boolean>(
+        context.scope,
+        'reseller.show_discount_breakdown',
+      ),
     });
   }
 }

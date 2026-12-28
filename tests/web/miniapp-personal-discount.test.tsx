@@ -153,6 +153,32 @@ describe('R11 A9: the mini app lists the personal discount the invoice charges',
     expect(time.textContent).toBe(`سی روز${shown(50_000n)}`);
   });
 
+  it('shows the actual saving for a fixed reseller price', async () => {
+    routes['GET /catalogue/categories'] = () => ({
+      items: [{ id: 'c1', name: 'نمایندگی', emoji: null }],
+      page: 0,
+      hasMore: false,
+    });
+    routes['GET /catalogue/categories/c1'] = () => ({
+      items: [
+        {
+          ...plan('01900000-0000-7000-8000-0000000000a1', 'پلن نماینده', null),
+          resellerSavings: {
+            listPrice: wire('100000'),
+            resellerPrice: wire('76250'),
+            saved: wire('23750'),
+          },
+        },
+      ],
+      page: 0,
+      hasMore: false,
+    });
+    render(<Store />);
+    fireEvent.click(await screen.findByRole('button', { name: 'نمایندگی' }));
+    const card = (await screen.findByText('پلن نماینده')).closest('section');
+    expect(card?.querySelector('.reseller-savings')?.textContent).toContain('۲۳.۸');
+  });
+
   it('an older server that sends no personalDiscount reads as none', async () => {
     routes['GET /catalogue/categories'] = () => ({
       items: [{ id: 'c1', name: 'ماهانه', emoji: null }],

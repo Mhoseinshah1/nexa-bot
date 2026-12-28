@@ -9,6 +9,7 @@ import {
   type MiniAppListedPersonalDiscount,
   type MiniAppOrder,
   type MiniAppProduct,
+  type MiniAppResellerSavings,
   type MiniAppServiceSummary,
   type Money,
   type MoneyWire,
@@ -31,6 +32,10 @@ import { cardNumberToCopy } from '../../modules/commerce/payments/domain/card-nu
 import { chooseTonPaysLink } from '../../modules/commerce/payments/domain/tonpays.js';
 import { transferFigures } from '../../modules/commerce/payments/domain/transfer-figures.js';
 import { personalDiscountPercentOf } from '../../modules/commerce/pricing/domain/pricing-engine.js';
+import {
+  quotedResellerSavings,
+  type ResellerSavings,
+} from '../../modules/commerce/resellers/domain/reseller-pricing.js';
 
 /**
  * Records to the mini app's wire (`@nexa/contracts` miniapp.ts). Projection only: every
@@ -52,6 +57,19 @@ export function listedPersonalDiscountWire(
   return discount === null ? null : { percent: discount.percent, price: wire(discount.price) };
 }
 
+export function resellerSavingsWire(value: ResellerSavings | undefined): {
+  readonly resellerSavings?: MiniAppResellerSavings;
+} {
+  if (value === undefined) return {};
+  return {
+    resellerSavings: {
+      listPrice: wire(value.listPrice),
+      resellerPrice: wire(value.resellerPrice),
+      saved: wire(value.saved),
+    },
+  };
+}
+
 export function productWire(product: ListedProduct): MiniAppProduct | null {
   // The SQL returns only priced products; one without a price is not something a customer can consent to.
   if (product.price === null) return null;
@@ -60,6 +78,7 @@ export function productWire(product: ListedProduct): MiniAppProduct | null {
     title: product.title,
     price: wire(product.price),
     personalDiscount: listedPersonalDiscountWire(product.personalDiscount),
+    ...resellerSavingsWire(product.resellerSavings),
     trafficBytes: product.specification.trafficBytes.toString(),
     durationDays: product.specification.durationDays,
     deviceLimit: product.specification.deviceLimit,
@@ -80,6 +99,7 @@ export function orderWire(
     readonly usernameModes: readonly ('CUSTOM' | 'AUTOMATIC')[];
     readonly display: (ProductDisplay & { readonly description?: string | null }) | null;
     readonly serviceId: string | null;
+    readonly showResellerSavings?: boolean;
   },
 ): MiniAppOrder {
   const purchase = order.purpose === 'NEW_SERVICE' || order.purpose === 'CUSTOM_SERVICE';
@@ -108,6 +128,11 @@ export function orderWire(
     discountApplied: order.discountCode !== null,
     // R10 D3: from the frozen quote's own decision, never today's percent.
     personalDiscountPercent: personalDiscountPercentOf(order.totals.quote),
+    ...resellerSavingsWire(
+      extra.showResellerSavings === false
+        ? undefined
+        : quotedResellerSavings(order.totals.quote.trace),
+    ),
     discountEditable: order.state === 'DRAFT' && purchase,
     cashback: cashback === undefined ? null : wire(cashback.amount),
     expiresAt: order.expiresAt?.toISOString() ?? null,

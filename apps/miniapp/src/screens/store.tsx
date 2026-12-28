@@ -16,6 +16,7 @@ import { t } from '../i18n/t.js';
 import globe from '../assets/vpn-globe.webp';
 import { ShopSwitch } from './shop-switch.js';
 import { DesignImage } from './design-image.js';
+import { ResellerSavings } from './reseller-savings.js';
 import { money, trafficLimit } from '../format.js';
 import { Button, Card, Loading, PersonalPrice, appendPage, errorText, useLoad } from '../ui.js';
 
@@ -266,6 +267,7 @@ function Category({ categoryId, serverId }: { categoryId: string; serverId: stri
               <PersonalPrice price={product.price} discount={product.personalDiscount} />
             )}
           </div>
+          <ResellerSavings value={product.resellerSavings} />
           <div className="vpn-plan-overview">
             {index === 0 && (
               <div className="vpn-plan-art">

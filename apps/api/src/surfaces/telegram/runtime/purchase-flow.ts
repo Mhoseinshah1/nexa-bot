@@ -16,7 +16,8 @@ import {
 } from '../../../modules/commerce/messaging/application/inline-buttons.js';
 import type { OrderRecord } from '../../../modules/commerce/orders/application/ports.js';
 import { personalDiscountPercentOf } from '../../../modules/commerce/pricing/domain/pricing-engine.js';
-import { personalDiscountOf } from './listed-price.js';
+import { quotedResellerSavings } from '../../../modules/commerce/resellers/domain/reseller-pricing.js';
+import { personalDiscountOf, resellerSavingsText } from './listed-price.js';
 import type { CustomerCaptureRecord } from '../../../modules/commerce/customers/application/customer-capture-ports.js';
 import {
   CANCEL_ORDER_CALLBACK_PREFIX,
@@ -412,10 +413,11 @@ export async function categoryPage(
     if (product.price === null) continue;
     // R11 A9: the price the draft will quote when the personal discount wins it.
     const personal = product.personalDiscount;
+    const breakdown = resellerSavingsText(product.resellerSavings);
     buttons.push({
       ...inlineDataLabel('catalog.product', {
         kind: 'TEXT',
-        text: product.title,
+        text: breakdown === null ? product.title : `${product.title} · ${breakdown}`,
         amount: personal === null ? product.price : personal.price,
       }),
       data: `${ORDER_CALLBACK_PREFIX}${product.id}`,
@@ -506,6 +508,12 @@ export async function preinvoice(
     order.purpose === 'CUSTOM_SERVICE'
       ? await rt.deps.customService?.termsFor(scope, order.id)
       : undefined;
+  const savings = quotedResellerSavings(order.totals.quote.trace);
+  const breakdown =
+    savings !== undefined && ((await rt.deps.showResellerSavings?.(scope)) ?? true)
+      ? resellerSavingsText(savings)
+      : null;
+  const description = [display?.description, breakdown].filter((line) => line).join('\n');
   const screen = await rt.deps.screens.preinvoice(scope, {
     // PR-C: the order's public code, the one the customer quotes and every log prints.
     orderCode: orderCodeOf(order),
@@ -549,7 +557,7 @@ export async function preinvoice(
     locations: display?.displayLocations ?? [],
     features: display?.displayFeatures ?? [],
     // B1: the one editable customer-facing description, in place of the two blocks.
-    description: display?.description ?? null,
+    description: description || null,
     walletBalance: money(balance.amountMinor, balance.currency),
   });
   const routes = await orderRouteButtons(rt, scope, customer.id, order.id, order.totals.total);

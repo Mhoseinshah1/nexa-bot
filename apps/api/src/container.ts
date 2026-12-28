@@ -12597,6 +12597,8 @@ export function createContainer(
     botRuntime: new BotRuntime({
       luckyWheel,
       luckyWheelCopy,
+      showResellerSavings: (scope) =>
+        settingsResolver.valueOf<boolean>(scope, 'reseller.show_discount_breakdown'),
       digitalShop: {
         shop: digitalShop,
         checkout: digitalOrderConfirm,

@@ -583,6 +583,14 @@ h2 {
   opacity: 0.6;
 }
 
+.reseller-savings {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  min-inline-size: 0;
+  font-size: var(--fs-sm);
+}
+
 .restriction-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

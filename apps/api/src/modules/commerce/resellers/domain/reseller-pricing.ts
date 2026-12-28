@@ -167,3 +167,34 @@ export function quotedResellerLayer(
   if (step === undefined) return null;
   return { step: step.step, ruleId: step.ruleId, cost: step.amountAfter.amountMinor };
 }
+
+export interface ResellerSavings {
+  readonly listPrice: Money;
+  readonly resellerPrice: Money;
+  readonly saved: Money;
+}
+
+export function resellerSavings(
+  listPrice: Money | null,
+  resellerPrice: Money,
+): ResellerSavings | undefined {
+  if (
+    listPrice === null ||
+    listPrice.currency !== resellerPrice.currency ||
+    listPrice.amountMinor <= resellerPrice.amountMinor
+  ) {
+    return undefined;
+  }
+  return {
+    listPrice,
+    resellerPrice,
+    saved: money(listPrice.amountMinor - resellerPrice.amountMinor, listPrice.currency),
+  };
+}
+
+export function quotedResellerSavings(
+  trace: readonly PriceQuoteStep[],
+): ResellerSavings | undefined {
+  const step = trace.find((entry) => entry.step === 'TIER_PRICE' || entry.step === 'USER_OVERRIDE');
+  return step === undefined ? undefined : resellerSavings(step.amountBefore, step.amountAfter);
+}

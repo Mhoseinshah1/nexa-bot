@@ -104,6 +104,9 @@ export const MINIAPP_FA = {
   'miniapp.service_files_open_bot': 'باز کردن سرویس در ربات',
   'miniapp.service_files_download': 'دانلود فایل‌های اتصال',
   'miniapp.service_files_download_hint': 'فایل‌ها با قالب اصلی در یک بستهٔ ZIP دریافت می‌شوند.',
+  'miniapp.reseller_base_price': 'قیمت پایه: {price}',
+  'miniapp.reseller_your_price': 'قیمت نمایندگی: {price}',
+  'miniapp.reseller_saved': 'صرفه‌جویی: {amount} ({percent})',
   'miniapp.service_files_manual':
     'در ربات، از بخش «سرویس‌های من» این سرویس را باز کنید و «دریافت فایل‌های اتصال» را بزنید.',
   'miniapp.service_files_unavailable':
