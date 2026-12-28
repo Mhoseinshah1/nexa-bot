@@ -30,6 +30,8 @@ export const OPERATIONAL_EVENT_MESSAGES_FA: Readonly<Record<string, string>> = {
   'panel.capacity.full': 'ظرفیت پنل پر شد و فروش تازه روی آن رد می‌شود.',
   'panel.capacity.recovered': 'وضعیت ظرفیت پنل دوباره عادی شد.',
   'panel.capacity.warning': 'ظرفیت پنل رو به پر شدن است.',
+  'channels.membership_customer_unresolved':
+    'تلگرام هنگام بررسی عضویت، مشتری را شناسایی نکرد. این خطا به‌تنهایی نشانهٔ قطعی کانال نیست.',
   'channels.membership_unavailable':
     'ربات نتوانست عضویت در کانال اجباری را بررسی کند؛ فعلاً اجرا نمی‌شود.',
   'channels.membership_recovered': 'ربات دوباره عضویت همهٔ کانال‌های اجباری را بررسی می‌کند.',
