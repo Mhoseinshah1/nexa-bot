@@ -777,11 +777,12 @@ describe('TonPays V2 custom checkout in the bot', () => {
     expect(await moneyMoved()).toEqual(UNPAID);
     expect(provider.creates).toHaveLength(1);
 
-    // A changed shortfall retires the independent notice as well as the old invoice screen.
+    // The worker updates this separate message with the new shortfall without a customer tap.
     const noticeId = Number(notice?.['sentMessageId']);
     provider.paid = provider.final - 31_001;
     await later();
-    expect(lastOn(noticeId)).toContain('وضعیت این فاکتور تغییر کرده است');
+    expect(lastOn(noticeId)).toContain('31,001');
+    expect(lastOn(noticeId)).toContain('31001');
     expect(lastOn(noticeId)).not.toContain('65003');
   });
 
