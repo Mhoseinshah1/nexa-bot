@@ -6,6 +6,8 @@ import {
   DIGITAL_RESERVATION_MINUTES_DEFAULT,
   DIGITAL_RESERVATION_MINUTES_MAX,
   DIGITAL_RESERVATION_MINUTES_SETTING,
+  DIGITAL_STORE_ACCESS_MODES,
+  DIGITAL_STORE_ACCESS_MODE_SETTING,
   VIRTUAL_SERVICES_FLAG,
 } from './virtual-services.js';
 import { OPERATIONAL_SEVERITIES } from './ports.js';
@@ -629,6 +631,30 @@ export const SETTING_ENABLE_PERMISSIONS: Readonly<Record<string, string>> = {
 };
 
 export const SETTINGS = [
+  {
+    key: DIGITAL_STORE_ACCESS_MODE_SETTING,
+    description:
+      'Restricts access to new digital purchases while the tenant’s digital shop flag permits sales.',
+    schema: z.enum(DIGITAL_STORE_ACCESS_MODES),
+    defaultValue: 'PUBLIC',
+    zeroMeaning: 'NOT_APPLICABLE',
+    mutability: 'RUNTIME',
+    classification: 'PUBLIC',
+    configures: VIRTUAL_SERVICES_FLAG.key,
+    consumer: 'ACTIVE',
+  },
+  {
+    key: 'reseller.show_discount_breakdown',
+    description:
+      'Show the list price and savings alongside the reseller price in customer-facing quotes and product lists.',
+    schema: z.boolean(),
+    defaultValue: true,
+    zeroMeaning: 'NOT_APPLICABLE',
+    mutability: 'RUNTIME',
+    classification: 'PUBLIC',
+    configures: null,
+    consumer: 'ACTIVE',
+  },
   {
     key: DIGITAL_MANUAL_DELIVERY_HOURS_SETTING,
     description:

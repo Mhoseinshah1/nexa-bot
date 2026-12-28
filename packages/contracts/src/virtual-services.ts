@@ -21,6 +21,10 @@ export const VIRTUAL_SERVICES_FLAG = {
   defaultEnabled: false,
 } as const;
 
+export const DIGITAL_STORE_ACCESS_MODE_SETTING = 'dp_store_access_mode' as const;
+export const DIGITAL_STORE_ACCESS_MODES = ['DISABLED', 'AUTHORIZED_ADMINS', 'PUBLIC'] as const;
+export type DigitalStoreAccessMode = (typeof DIGITAL_STORE_ACCESS_MODES)[number];
+
 export const DIGITAL_RESERVATION_MINUTES_SETTING = 'dp_reservation_minutes' as const;
 export const DIGITAL_RESERVATION_MINUTES_DEFAULT = 15;
 export const DIGITAL_RESERVATION_MINUTES_MAX = 1_440;
