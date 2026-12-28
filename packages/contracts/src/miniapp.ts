@@ -421,12 +421,20 @@ export const miniAppListedPersonalDiscountSchema = z.object({
 });
 export type MiniAppListedPersonalDiscount = z.infer<typeof miniAppListedPersonalDiscountSchema>;
 
+export const miniAppResellerSavingsSchema = z.object({
+  listPrice: moneySchema,
+  resellerPrice: moneySchema,
+  saved: moneySchema,
+});
+export type MiniAppResellerSavings = z.infer<typeof miniAppResellerSavingsSchema>;
+
 export const miniAppProductSchema = z.object({
   id: idSchema,
   title: z.string(),
   price: moneySchema,
   /** R11 A9. Defaulted so a client meeting an older server reads "none". */
   personalDiscount: miniAppListedPersonalDiscountSchema.nullable().default(null),
+  resellerSavings: miniAppResellerSavingsSchema.optional(),
   trafficBytes: bytesSchema,
   durationDays: z.number().int(),
   /** The device limit the plan is sold with; null when the plan does not limit devices. */
@@ -474,6 +482,7 @@ const miniAppOrderFields = z.object({
    * it on the discount line. Defaulted so a client meeting an older server reads "none".
    */
   personalDiscountPercent: z.number().int().min(1).max(100).nullable().default(null),
+  resellerSavings: miniAppResellerSavingsSchema.optional(),
   /** Whether a code may be applied or removed now (a DRAFT purchase only). */
   discountEditable: z.boolean(),
   /** The cashback this order promises, earned at delivery; null when none. */
@@ -1002,6 +1011,7 @@ export const miniAppServiceOfferSchema = z.object({
       price: moneySchema,
       /** R11 A9, as on a product. Defaulted so a client meeting an older server reads "none". */
       personalDiscount: miniAppListedPersonalDiscountSchema.nullable().default(null),
+      resellerSavings: miniAppResellerSavingsSchema.optional(),
     }),
   ),
   /**

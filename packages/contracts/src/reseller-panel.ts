@@ -437,6 +437,7 @@ export const resellerPriceRowSchema = z.object({
   discountPercent: z.number(),
 });
 export const resellerPricesResponseSchema = z.object({
+  showDiscountBreakdown: z.boolean().optional(),
   groups: z.array(
     z.object({
       categoryId: z.string().nullable(),
