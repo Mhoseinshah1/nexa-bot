@@ -45,17 +45,22 @@ export function formatPersianInteger(value: number | bigint): string {
 }
 
 /**
- * A ratio of two non-negative whole numbers as a percentage with one decimal, in Persian
- * digits and by integer arithmetic only. `null` when the base is zero: a percentage of
- * nothing is not a number, and the caller prints no figure rather than «NaN».
+ * A ratio of non-negative whole numbers as a percentage with at most one decimal.
+ * A zero base has no percentage. Integer arithmetic preserves exact rounding.
  */
-export function formatPersianPercent(part: bigint, base: bigint): string | null {
+export function formatLatinPercent(part: bigint, base: bigint): string | null {
   if (base <= 0n) return null;
   const tenths = (part * 1000n + base / 2n) / base;
   const whole = tenths / 10n;
   const fraction = tenths % 10n;
   const text = fraction === 0n ? whole.toString() : `${whole.toString()}.${fraction.toString()}`;
-  return `${toPersianDigits(text)}٪`;
+  return `${text}٪`;
+}
+
+/** The same percentage in Persian digits for operational logs. */
+export function formatPersianPercent(part: bigint, base: bigint): string | null {
+  const percent = formatLatinPercent(part, base);
+  return percent === null ? null : toPersianDigits(percent);
 }
 
 /**

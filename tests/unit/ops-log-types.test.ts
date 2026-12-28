@@ -13,6 +13,7 @@ import {
   formatPersianChange,
   formatPersianInteger,
   formatPersianPercent,
+  formatLatinPercent,
   money,
   opsLogButtonPath,
   opsLogTypeEnabled,
@@ -196,6 +197,7 @@ describe('Persian digits', () => {
 
   it('computes a percentage by integer arithmetic and never prints NaN for an empty base', () => {
     expect(formatPersianPercent(98n, 1000n)).toBe('۹٫۸٪');
+    expect(formatLatinPercent(23_750n, 100_000n)).toBe('23.8٪');
     expect(formatPersianPercent(1n, 2n)).toBe('۵۰٪');
     expect(formatPersianPercent(0n, 0n)).toBeNull();
     expect(formatPersianChange(1098n, 1000n)).toBe('▲ ۹٫۸٪');
