@@ -58,7 +58,7 @@ const EXAMPLE_LABELS = {
   review: 'web.payment_layout_review',
   online: 'web.payment_layout_online',
 } as const;
-const DEFAULT_LAYOUT = { rows: [], appearances: {} };
+const DEFAULT_LAYOUT: PaymentButtonLayout = { rows: [], appearances: {} };
 const CARD_COPY_KEYS: readonly InlineButtonKey[] = [
   'payment.copy_transfer_amount',
   'payment.copy_card',
