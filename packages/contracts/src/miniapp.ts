@@ -158,6 +158,8 @@ export const MINIAPP_ROUTES = {
   serviceQr: '/services/:serviceId/qr',
   // R11 A4: one named QR of a service (`SUB_LINK` or `SINGBOX`) on a panel that offers both.
   serviceQrKind: '/services/:serviceId/qr/:kind',
+  serviceFiles: '/services/:serviceId/connection-files',
+  serviceFilesSend: '/services/:serviceId/connection-files/send',
   serviceFilesZip: '/services/:serviceId/connection-files.zip',
   serviceOffer: '/services/:serviceId/offers/:kind',
   serviceQuote: '/services/:serviceId/quotes',
@@ -948,6 +950,10 @@ export const miniAppLocationRemainingSchema = z.object({
   max: z.number().int().min(0),
 });
 export type MiniAppLocationRemaining = z.infer<typeof miniAppLocationRemainingSchema>;
+
+export const miniAppFilesSentSchema = z.strictObject({
+  delivered: z.boolean(),
+});
 
 export const miniAppServiceDetailSchema = miniAppServiceSummarySchema.extend({
   lastConnection: serviceLastConnectionSchema.optional(),
