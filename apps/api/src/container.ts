@@ -663,6 +663,7 @@ import {
 import {
   DIGITAL_MANUAL_DELIVERY_HOURS_SETTING,
   DIGITAL_RESERVATION_MINUTES_SETTING,
+  DIGITAL_STORE_ACCESS_MODE_SETTING,
   TELEGRAM_STARS_PRE_CHECKOUT_MARGIN_MS,
   VIRTUAL_SERVICES_FLAG,
   type Money,
@@ -4680,6 +4681,32 @@ export function createContainer(
     return admin?.permissions.has(permission) === true;
   };
 
+  const canShopDigitally = async (
+    scope: TenantContext,
+    customerId: string,
+    tx?: TransactionScope,
+  ): Promise<boolean> => {
+    if (!(await featureFlagResolver.isEnabled(scope, VIRTUAL_SERVICES_FLAG.key, tx))) return false;
+    const setting = await settingsResolver.resolve(
+      scope,
+      DIGITAL_STORE_ACCESS_MODE_SETTING,
+      tx,
+      tx !== undefined,
+    );
+    if (setting.storedValueInvalid) return false;
+    const mode = setting.value;
+    return (
+      mode === 'PUBLIC' ||
+      (mode === 'AUTHORIZED_ADMINS' &&
+        (await isAuthorizedGatewayPilotAdmin(
+          scope,
+          customerId as UserId,
+          'digital.catalog.edit',
+          tx,
+        )))
+    );
+  };
+
   /*
    * The digital shop's own payment accounts. Its lane is a second instance of the services the
    * VPN shop uses, over its own keys, settings, invoices and callbacks (`PaymentLane`); neither
@@ -4723,6 +4750,7 @@ export function createContainer(
       return verdict.allowed ? null : verdict.refusal;
     },
     stored: digitalStoredRoute,
+    saleAllowed: canShopDigitally,
     buyer: (scope, customerId, tx) =>
       digitalRouteRepository.buyer(scope, customerId, clock.now(), tx),
     mayPilot: (scope, customerId, tx) =>
@@ -4759,8 +4787,6 @@ export function createContainer(
     (scope, tx) =>
       settingsResolver.valueOf<number>(scope, DIGITAL_MANUAL_DELIVERY_HOURS_SETTING, tx),
   );
-  const digitalCheckoutEnabled = (scope: TenantContext, tx: TransactionScope) =>
-    featureFlagResolver.isEnabled(scope, VIRTUAL_SERVICES_FLAG.key, tx);
   const eligibleDigitalStarsSettings = async (
     scope: TenantContext,
     channel: SalesChannel,
@@ -4802,7 +4828,7 @@ export function createContainer(
     sessions,
     scopeActivity: tenants,
     opsLog: opsLogWriter,
-    enabled: digitalCheckoutEnabled,
+    enabled: canShopDigitally,
     eligible: async (scope, channel, facts, tx, issuedAttempt) => {
       const settings = await eligibleDigitalStarsSettings(scope, channel, facts, tx, {
         issuedAttempt,
@@ -4849,7 +4875,7 @@ export function createContainer(
     guard,
     opsLog: opsLogWriter,
     sessions,
-    enabled: digitalCheckoutEnabled,
+    enabled: canShopDigitally,
     reservationPolicy: async (scope, tx) => {
       const setting = await settingsResolver.resolve(
         scope,
@@ -12066,7 +12092,7 @@ export function createContainer(
     repository: new DrizzleDigitalShopRepository(database.db),
     resellerTier: async (scope, customerId) =>
       (await resellerService.standing(scope, customerId, undefined))?.tier.id ?? null,
-    enabled: (scope) => featureFlagResolver.isEnabled(scope, VIRTUAL_SERVICES_FLAG.key),
+    enabled: canShopDigitally,
     cipher: credentialCipher,
     audit,
     uow,

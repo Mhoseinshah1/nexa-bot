@@ -177,8 +177,8 @@ function act(turn: Turn, action: ShopAction): Promise<PendingReply> {
  * Closed while sales are off, and where this bot has no Mini App: what is bought could not be
  * opened, so it is not sold.
  */
-async function isOpen({ shop, scope, appUrl }: Turn): Promise<boolean> {
-  return appUrl !== null && (await shop.shop.isOpen(scope));
+async function isOpen({ shop, scope, customerId, appUrl }: Turn): Promise<boolean> {
+  return appUrl !== null && (await shop.shop.isOpen(scope, customerId));
 }
 const closed = () => screen('bot.shop.closed', {}, [ORDERS(), mainMenuButton()]);
 

@@ -771,6 +771,15 @@ export const WEB_FA_SETTINGS = {
   'web.setting_dp_manual_delivery_hours_desc':
     'اپراتور پس از پرداخت سفارش دیجیتالِ تحویل دستی این مدت فرصت دارد آن را تحویل دهد.',
   'web.setting_dp_reservation_minutes': 'مدت رزرو موجودی دیجیتال',
+  'web.setting_dp_store_access_mode': 'دسترسی فروشگاه دیجیتال',
+  'web.setting_dp_store_access_mode_desc':
+    'دسترسی به خرید جدید، در صورت روشن بودن قابلیت فروش دیجیتال. سفارش‌های قبلی همچنان در دسترس صاحبانشان هستند.',
+  'web.setting_dp_store_access_disabled': 'غیرفعال',
+  'web.setting_dp_store_access_admins': 'فقط مدیران دارای مجوز ویرایش کاتالوگ دیجیتال',
+  'web.setting_dp_store_access_public': 'عموم مشتریان',
+  'web.setting_reseller_show_discount_breakdown': 'نمایش جزئیات تخفیف نمایندگان',
+  'web.setting_reseller_show_discount_breakdown_desc':
+    'قیمت پایه، درصد تخفیف و مبلغ صرفه‌جویی را کنار قیمت نمایندگی نشان می‌دهد.',
   'web.setting_dp_reservation_minutes_desc':
     'مدت نگه‌داری موجودی و مهلت پرداخت استارز برای سفارش جدید.',
   'web.feature_reseller_tier_progress_title': 'پیشرفت سطح',

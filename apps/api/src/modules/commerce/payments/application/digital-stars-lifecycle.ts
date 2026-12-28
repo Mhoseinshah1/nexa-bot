@@ -176,7 +176,7 @@ interface DigitalStarsDeps extends AuthorizedMutationDeps {
   notifier: Pick<CustomerNotifier, 'notifyThrough'>;
   ids: IdGenerator;
   scopeActivity: ScopeActivityReader;
-  enabled(scope: TenantContext, tx: TransactionScope): Promise<boolean>;
+  enabled(scope: TenantContext, customerId: string, tx: TransactionScope): Promise<boolean>;
   eligible(
     scope: TenantContext,
     channel: SalesChannel,
@@ -233,7 +233,7 @@ export class DigitalStarsLifecycle {
   }
 
   async open(scope: TenantContext, order: DigitalCheckoutOrder, tx: TransactionScope) {
-    if (!(await this.deps.enabled(scope, tx))) {
+    if (!(await this.deps.enabled(scope, order.customerId, tx))) {
       throw errors.conflict(
         COMMERCE_ERROR_CODES.COMMERCE_REQUEST_INVALID,
         'Digital checkout is unavailable.',
@@ -318,7 +318,7 @@ export class DigitalStarsLifecycle {
     if (
       rows.payment.expiresAt === null ||
       rows.payment.expiresAt <= now ||
-      !(await this.deps.enabled(scope, tx))
+      !(await this.deps.enabled(scope, rows.payment.customerId, tx))
     )
       return false;
     return this.eligible(

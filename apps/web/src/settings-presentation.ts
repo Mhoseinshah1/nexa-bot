@@ -891,6 +891,25 @@ export const SETTING_PRESENTATION: Readonly<Record<SettingKey, SettingPresentati
     group: 'sales',
     control: { kind: 'integer', unit: 'web.unit_minutes' },
   },
+  dp_store_access_mode: {
+    title: 'web.setting_dp_store_access_mode',
+    description: 'web.setting_dp_store_access_mode_desc',
+    group: 'sales',
+    control: {
+      kind: 'select',
+      options: options({
+        DISABLED: 'web.setting_dp_store_access_disabled',
+        AUTHORIZED_ADMINS: 'web.setting_dp_store_access_admins',
+        PUBLIC: 'web.setting_dp_store_access_public',
+      }),
+    },
+  },
+  'reseller.show_discount_breakdown': {
+    title: 'web.setting_reseller_show_discount_breakdown',
+    description: 'web.setting_reseller_show_discount_breakdown_desc',
+    group: 'sales',
+    control: { kind: 'boolean', on: 'web.enabled', off: 'web.disabled' },
+  },
   'reseller_request.cooldown_days': {
     title: 'web.setting_reseller_request_cooldown_days',
     description: 'web.setting_reseller_request_cooldown_days_desc',

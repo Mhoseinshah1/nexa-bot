@@ -301,7 +301,7 @@ export class MiniAppSessionController {
       context.customer.id,
       undefined,
     );
-    const digitalShop = await this.container.digitalShop.isOpen(context.scope);
+    const digitalShop = await this.container.digitalShop.isOpen(context.scope, context.customer.id);
     const appearance = await this.container.miniAppAppearance.forShop(
       context.scope,
       context.botInstanceId,

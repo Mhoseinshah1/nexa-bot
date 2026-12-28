@@ -116,7 +116,7 @@ export class DigitalShopService {
     private readonly deps: {
       readonly repository: DigitalShopRepository;
       readonly resellerTier: (scope: TenantContext, customerId: string) => Promise<string | null>;
-      readonly enabled: (scope: TenantContext) => Promise<boolean>;
+      readonly enabled: (scope: TenantContext, customerId: string) => Promise<boolean>;
       readonly cipher: SecretCipher;
       readonly audit: AuditWriter;
       readonly uow: UnitOfWork<TransactionScope>;
@@ -125,8 +125,8 @@ export class DigitalShopService {
   ) {}
 
   /** Whether the shop takes orders now. */
-  isOpen(scope: TenantContext): Promise<boolean> {
-    return this.deps.enabled(scope);
+  isOpen(scope: TenantContext, customerId: string): Promise<boolean> {
+    return this.deps.enabled(scope, customerId);
   }
 
   async catalog(
@@ -136,7 +136,7 @@ export class DigitalShopService {
     customerId: string,
   ): Promise<DigitalShopCatalog> {
     const { repository } = this.deps;
-    if (!(await this.deps.enabled(scope))) {
+    if (!(await this.isOpen(scope, customerId))) {
       return { channel, open: false, categories: [], products: [], nextCursor: null };
     }
     const now = this.deps.clock.now();
@@ -183,7 +183,7 @@ export class DigitalShopService {
     id: string,
     customerId: string,
   ): Promise<DigitalShopProduct> {
-    if (!(await this.deps.enabled(scope))) throw notFound();
+    if (!(await this.isOpen(scope, customerId))) throw notFound();
     const now = this.deps.clock.now();
     const product = await this.deps.repository.product(scope, id);
     if (product === null) throw notFound();

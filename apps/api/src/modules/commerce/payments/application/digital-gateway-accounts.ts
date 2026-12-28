@@ -66,6 +66,11 @@ interface Deps {
     customerId: UserId,
     tx?: TransactionScope,
   ) => Promise<{ readonly accountAgeDays: number; readonly confirmedPayments: number } | null>;
+  readonly saleAllowed: (
+    scope: TenantContext,
+    customerId: UserId,
+    tx?: TransactionScope,
+  ) => Promise<boolean>;
   readonly mayPilot: (
     scope: TenantContext,
     customerId: UserId,
@@ -254,6 +259,7 @@ export class DigitalGatewayAccounts {
   ): Promise<
     readonly { readonly method: DigitalPaymentMethod; readonly route: DigitalStoredRoute }[]
   > {
+    if (!(await this.deps.saleAllowed(scope, customerId, tx))) return [];
     const buyer = await this.deps.buyer(scope, customerId, tx);
     if (buyer === null) return [];
     const found: { method: DigitalPaymentMethod; route: DigitalStoredRoute }[] = [];
@@ -309,6 +315,7 @@ export class DigitalGatewayAccounts {
       if (method !== 'MANUAL_TRANSFER' || purpose !== 'SERVICE_PURCHASE' || customerId == null) {
         return false;
       }
+      if (!(await this.deps.saleAllowed(scope, customerId, tx as TransactionScope))) return false;
       const route = await this.deps.stored(scope, 'MANUAL_TRANSFER', tx as TransactionScope);
       return route?.settings.enabled === true && route.config.receivingAccount !== undefined;
     },

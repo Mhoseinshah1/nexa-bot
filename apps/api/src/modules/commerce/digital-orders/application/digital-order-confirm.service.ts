@@ -134,7 +134,11 @@ export interface DigitalOrderConfirmDeps extends AuthorizedMutationDeps {
     customerId: string,
     tx: TransactionScope,
   ) => Promise<string | null>;
-  readonly enabled: (scope: TenantContext, tx: TransactionScope) => Promise<boolean>;
+  readonly enabled: (
+    scope: TenantContext,
+    customerId: string,
+    tx: TransactionScope,
+  ) => Promise<boolean>;
   readonly reservationPolicy: (
     scope: TenantContext,
     tx: TransactionScope,
@@ -276,7 +280,7 @@ export class DigitalOrderConfirmService {
           if (replay !== null) return replay.result;
           if (
             !(await this.deps.scopeActivity.scopeIsActive(scope, tx)) ||
-            !(await this.deps.enabled(scope, tx))
+            !(await this.deps.enabled(scope, customerId, tx))
           )
             throw conflict();
 
