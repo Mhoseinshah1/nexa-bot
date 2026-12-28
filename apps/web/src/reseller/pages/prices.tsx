@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { formatPersianPercent, type ResellerPricesResponse } from '@nexa/contracts';
+import { formatLatinPercent, type ResellerPricesResponse } from '@nexa/contracts';
 import { formatMoneyText, formatNumber, formatTrafficGbText } from '../../format';
 import { t } from '../../i18n/web.fa';
 import { Badge, Button, Empty, StateSwitch, useCopyText } from '../../ui/kit';
@@ -101,7 +101,7 @@ export function PricesPage({ tierName }: { tierName: string }) {
                           {showDiscount && (
                             <td>
                               <Badge tone={saved > 0n ? 'ok' : 'neutral'}>
-                                {formatPersianPercent(saved, list) ?? '—'}
+                                {formatLatinPercent(saved, list) ?? '—'}
                               </Badge>
                               {saved > 0n && (
                                 <div className="muted small">

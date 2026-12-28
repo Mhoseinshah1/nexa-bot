@@ -785,7 +785,7 @@ export const WEB_FA_SETTINGS = {
   'web.setting_gateway_cost_basis': 'مبنای محاسبه',
   'web.setting_gateway_cost_initial': 'مبلغ اولیه، قبل از کارمزد مشتری',
   'web.setting_gateway_cost_final': 'مبلغ نهایی قابل پرداخت',
-  'web.setting_gateway_cost_bps': 'نرخ بر حسب صدم درصد (۱۰۰ برابر ۱٪)',
+  'web.setting_gateway_cost_bps': 'نرخ بر حسب صدم درصد (100 برابر 1٪)',
   'web.setting_gateway_cost_summary': '{provider} {percent}٪',
   'web.setting_reseller_show_discount_breakdown': 'نمایش جزئیات تخفیف نمایندگان',
   'web.setting_reseller_show_discount_breakdown_desc':

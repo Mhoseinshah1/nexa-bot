@@ -665,7 +665,7 @@ import {
   DIGITAL_RESERVATION_MINUTES_SETTING,
   DIGITAL_STORE_ACCESS_MODE_SETTING,
   GATEWAY_COST_RATES_SETTING,
-  formatPersianPercent,
+  formatLatinPercent,
   TELEGRAM_STARS_PRE_CHECKOUT_MARGIN_MS,
   VIRTUAL_SERVICES_FLAG,
   type Money,
@@ -12609,7 +12609,7 @@ export function createContainer(
       resellerSavingsText: async (scope, savings) => {
         if (savings === undefined) return null;
         const { listPrice, resellerPrice, saved } = savings;
-        const percent = formatPersianPercent(saved.amountMinor, listPrice.amountMinor);
+        const percent = formatLatinPercent(saved.amountMinor, listPrice.amountMinor);
         if (percent === null) return null;
         return templateResolver.render(scope, 'bot.reseller.savings_breakdown', {
           listPrice,

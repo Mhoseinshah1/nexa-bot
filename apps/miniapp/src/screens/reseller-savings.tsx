@@ -1,10 +1,10 @@
-import { formatPersianPercent, type MiniAppResellerSavings } from '@nexa/contracts';
+import { formatLatinPercent, type MiniAppResellerSavings } from '@nexa/contracts';
 import { money } from '../format.js';
 import { t } from '../i18n/t.js';
 
 export function ResellerSavings({ value }: { value?: MiniAppResellerSavings | undefined }) {
   if (value === undefined) return null;
-  const percent = formatPersianPercent(
+  const percent = formatLatinPercent(
     BigInt(value.saved.amountMinor),
     BigInt(value.listPrice.amountMinor),
   );
