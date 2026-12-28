@@ -294,6 +294,7 @@ export class DrizzleDigitalOrderConfirmRepository
         inputsKeyId: snapshot.privateInputs?.keyId ?? null,
         policy: { termsFa: variant.policy.termsFa, warrantyDays: variant.policy.warrantyDays },
         resellerTierId: snapshot.resellerTierId,
+        buyerResellerTier: snapshot.buyerResellerTier,
         fulfillmentPlan: variant.fulfillmentPlan,
         termsTextHash: snapshot.termsTextHash,
         botInstanceId: snapshot.botInstanceId,

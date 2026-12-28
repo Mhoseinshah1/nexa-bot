@@ -59,11 +59,10 @@ export const ITEM_JOINS = sql`
   LEFT JOIN dp_products dp ON dp.tenant_id = o.tenant_id AND dp.id = dv.product_id
   LEFT JOIN dp_categories dc ON dc.tenant_id = o.tenant_id AND dc.id = dp.category_id`;
 
-const TIER = sql`COALESCE(rt.tier_id, dl.reseller_tier_id)::text AS tier_id,
-  COALESCE(rt.tier_name, dt.name) AS tier_name`;
+const TIER = sql`COALESCE(rt.tier_id::text, dl.buyer_reseller_tier->>'id', dl.reseller_tier_id::text) AS tier_id,
+  COALESCE(rt.tier_name, dl.buyer_reseller_tier->>'name') AS tier_name`;
 const TIER_JOINS = sql`
-  LEFT JOIN order_reseller_terms rt ON rt.tenant_id = o.tenant_id AND rt.order_id = o.id
-  LEFT JOIN reseller_tiers dt ON dt.tenant_id = o.tenant_id AND dt.id = dl.reseller_tier_id`;
+  LEFT JOIN order_reseller_terms rt ON rt.tenant_id = o.tenant_id AND rt.order_id = o.id`;
 
 /**
  * `cost`: one row for each order of `sold` that has any cost on record, as `effectiveCosts` reads

@@ -318,7 +318,8 @@ export function profitStatement(
     products: grouped((item) => item.itemKey).sort(byGross),
     audiences: grouped(
       (item) => item.tierId ?? 'REGULAR',
-      (item) => (item.tierId == null ? 'مشتریان عادی' : (item.tierName ?? 'سطح نمایندگی')),
+      (item) =>
+        item.tierId == null ? 'مشتریان عادی' : (item.tierName ?? `سطح نمایندگی (${item.tierId})`),
     ).sort(byGross),
     categories: grouped((item) => item.categoryKey ?? 'NONE')
       .map(({ category, ...group }) => ({ ...group, title: category ?? '' }))

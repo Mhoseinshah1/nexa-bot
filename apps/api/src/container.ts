@@ -4856,8 +4856,10 @@ export function createContainer(
   const digitalOrderRepository = new DrizzleDigitalOrderConfirmRepository();
   const digitalOrderConfirm = new DigitalOrderConfirmService({
     repository: digitalOrderRepository,
-    resellerTier: async (scope, customerId, tx) =>
-      (await resellerService.standing(scope, customerId, tx))?.tier.id ?? null,
+    resellerTier: async (scope, customerId, tx) => {
+      const tier = (await resellerService.standing(scope, customerId, tx))?.tier;
+      return tier === undefined ? null : { id: tier.id, name: tier.name };
+    },
     webPaymentMinutes: async (scope, customerId, amount, tx) => {
       const offered = await digitalGatewayAccounts.offered(
         scope,

@@ -80,6 +80,7 @@ export interface DigitalCheckoutOrder {
   readonly channel: DigitalCheckoutChannel;
   readonly variant: CheckoutVariant;
   readonly resellerTierId: string | null;
+  readonly buyerResellerTier: { readonly id: string; readonly name: string } | null;
   readonly productTitle: string;
   readonly quantity: number;
   readonly unitPrice: Money;
@@ -133,7 +134,7 @@ export interface DigitalOrderConfirmDeps extends AuthorizedMutationDeps {
     scope: TenantContext,
     customerId: string,
     tx: TransactionScope,
-  ) => Promise<string | null>;
+  ) => Promise<DigitalCheckoutOrder['buyerResellerTier']>;
   readonly enabled: (
     scope: TenantContext,
     customerId: string,
@@ -289,10 +290,9 @@ export class DigitalOrderConfirmService {
           const { variant, productTitle } = selection;
           const { quantity } = command;
           const plan = digitalCheckoutPlan(variant.fulfillmentPlan);
+          const buyerResellerTier = await this.deps.resellerTier(scope, customerId, tx);
           const tierId =
-            variant.policy.resellerOffers == null
-              ? null
-              : await this.deps.resellerTier(scope, customerId, tx);
+            variant.policy.resellerOffers == null ? null : (buyerResellerTier?.id ?? null);
           const sale = digitalSaleTerms(variant, tierId);
           if (
             sale === null ||
@@ -417,6 +417,7 @@ export class DigitalOrderConfirmService {
             channel,
             variant,
             resellerTierId: sale.tierId,
+            buyerResellerTier,
             productTitle,
             quantity,
             unitPrice,
