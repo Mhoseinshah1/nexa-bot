@@ -619,7 +619,13 @@ export function DigitalOrders() {
 export function DigitalOrder({ orderId }: { orderId: string }) {
   const { api } = useApp();
   const { loaded, reload } = useLoad(
-    () => api.get(DIGITAL_SHOP_ROUTES.order, { orderId }, digitalShopOrderDetailSchema),
+    () =>
+      api.get(
+        DIGITAL_SHOP_ROUTES.order,
+        { orderId },
+        digitalShopOrderDetailSchema,
+        'reviewStatus=1',
+      ),
     [api, orderId],
   );
   useReloadWhenVisible(reload);
@@ -878,7 +884,8 @@ function Pay({
     </Button>
   );
 
-  const review = live?.state === 'UNKNOWN' || live?.receiptFiled === true;
+  const review =
+    live?.underReview === true || live?.state === 'UNKNOWN' || live?.receiptFiled === true;
   if (!review && live?.method === 'TELEGRAM_STARS') {
     return (
       <Card>
@@ -899,7 +906,7 @@ function Pay({
       {live !== null && (
         <Card>
           <Row label={t('miniapp.digital_method')} value={t(METHOD[live.method])} />
-          {live.receiptFiled || live.state === 'UNKNOWN' ? (
+          {review ? (
             <p>{t('miniapp.digital_under_review')}</p>
           ) : live.transfer !== null ? (
             <>

@@ -164,7 +164,7 @@ export function TonPaysV2Status({
       )}
       {view.kind === 'CUSTOM_TELEGRAM' && stillPayable && (
         <>
-          <p>{t(chatLink ? 'miniapp.pay_in_chat' : 'miniapp.pay_preparing')}</p>
+          <p>{t(chatLink ? 'miniapp.pay_in_chat' : 'miniapp.pay_chat_unavailable')}</p>
           {chatLink && (
             <Button onClick={() => openTelegram(chatLink)}>{t('miniapp.pay_go_bot')}</Button>
           )}

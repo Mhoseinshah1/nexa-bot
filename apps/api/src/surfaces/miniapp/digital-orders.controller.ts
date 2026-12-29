@@ -147,6 +147,7 @@ export class MiniAppDigitalOrdersController {
   async order(
     @Req() request: FastifyRequest,
     @Param('orderId') orderId: string,
+    @Query('reviewStatus') reviewStatus?: string,
   ): Promise<DigitalShopOrderDetail> {
     const call = await miniAppCall(this.container, request, SHOP);
     const { scope, customer } = call.context;
@@ -172,7 +173,10 @@ export class MiniAppDigitalOrdersController {
               )
             )[0]!
           : found.order,
-      payment: latestPaymentId === null ? null : await this.payment(call, latestPaymentId),
+      payment:
+        latestPaymentId === null
+          ? null
+          : await this.payment(call, latestPaymentId, reviewStatus === '1'),
       refundRequest:
         request_ === undefined
           ? null
@@ -193,6 +197,7 @@ export class MiniAppDigitalOrdersController {
   private async payment(
     call: MiniAppCall,
     paymentId: string,
+    includeReview: boolean,
   ): Promise<DigitalShopOrderDetail['payment']> {
     const { scope, customer } = call.context;
     // Stars attempts are the Stars lane's to read, every other payment the shop's own lane's.
@@ -257,6 +262,7 @@ export class MiniAppDigitalOrdersController {
         : payment.method) as DigitalPaymentMethod,
       state: payment.state,
       receiptFiled,
+      ...(includeReview ? { underReview: payment.providerReviewUntil !== null } : {}),
       gateway:
         gateway && (!payable || receiptFiled)
           ? { ...gateway, payUrl: null, inAppInvoice: false }

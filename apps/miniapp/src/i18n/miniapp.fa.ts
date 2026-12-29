@@ -259,6 +259,9 @@ export const MINIAPP_FA = {
   'miniapp.pay_renewal_pending': 'تمدید سرویس در حال اعمال است.',
   'miniapp.pay_renewal_traffic': 'حجم خریداری‌شده در تمدید: {traffic}',
   'miniapp.pay_waiting': 'در انتظار پرداخت',
+  'miniapp.pay_chat_unavailable':
+    'ادامه در ربات فعلاً در دسترس نیست. وضعیت را دوباره بررسی کنید و اگر مشکل باقی ماند، کد پیگیری را برای پشتیبانی بفرستید.',
+  'miniapp.older_payments': 'بررسی پرداخت‌های قدیمی‌تر',
   'miniapp.pay_preparing': 'درگاه پرداخت در حال آماده شدن است…',
   'miniapp.pay_open_gateway': 'رفتن به صفحهٔ پرداخت',
   'miniapp.pay_in_chat': 'برای ادامهٔ همین فاکتور، چت ربات را باز کنید.',

@@ -341,6 +341,7 @@ export class MiniAppPaymentsController {
         amount: wire(payment.amount),
         provider: payment.gatewayProvider,
         topup: payment.orderId === null,
+        expiresAt: payment.expiresAt?.toISOString() ?? null,
         createdAt: payment.createdAt.toISOString(),
       })),
       nextCursor: page.nextCursor === null ? null : encodeKeysetCursor(page.nextCursor),

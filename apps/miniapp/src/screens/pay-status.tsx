@@ -200,7 +200,11 @@ export function PayStatus({
                     {status.gateway.paysInChat ? (
                       <>
                         <p>
-                          {t(status.chatLink ? 'miniapp.pay_in_chat' : 'miniapp.pay_preparing')}
+                          {t(
+                            status.chatLink
+                              ? 'miniapp.pay_in_chat'
+                              : 'miniapp.pay_chat_unavailable',
+                          )}
                         </p>
                         {status.chatLink && (
                           <Button onClick={() => openTelegram(status.chatLink as string)}>
