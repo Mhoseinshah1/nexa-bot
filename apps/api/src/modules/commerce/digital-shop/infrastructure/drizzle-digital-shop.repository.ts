@@ -90,7 +90,7 @@ export class DrizzleDigitalShopRepository implements DigitalShopRepository {
     const offers = sql`${dpVariants.policy}->'resellerOffers'`;
     const priceAvailable =
       query.resellerTierId === null
-        ? retailPrice
+        ? sql`COALESCE(${dpVariants.policy}->>'resellerOnly','false') <> 'true' AND ${retailPrice}`
         : sql`CASE WHEN jsonb_typeof(${offers}) = 'array' THEN EXISTS (
            SELECT 1 FROM jsonb_array_elements(${offers}) AS offer
            WHERE offer->>'tierId' = ${query.resellerTierId}
@@ -232,7 +232,10 @@ export class DrizzleDigitalShopRepository implements DigitalShopRepository {
           price: { amountMinor: data.priceAmount.toString(), currency: data.currency },
           fixedStars: data.fixedStars?.toString() ?? null,
           // What it costs the shop is not the customer's to know, here or in an error.
-          cost: null,
+          cost:
+            data.costAmount === null
+              ? null
+              : { amountMinor: data.costAmount.toString(), currency: data.costCurrency },
           form,
           availability: data.availability,
           purchaseLimits: data.purchaseLimits,

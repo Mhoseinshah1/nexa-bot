@@ -44,6 +44,37 @@ describe('digital catalog admin pages', () => {
     expect(api.calls).toEqual([]);
   });
 
+  it('previews procurement markup and submits a cost rule without a fallback sale price', async () => {
+    const api = stubApi([
+      { url: '/digital-catalog/products', body: { items: [product], next: null } },
+      { url: '/digital-catalog/categories', body: { items: [], next: null } },
+      { url: '/digital-catalog/variants', body: { items: [], next: null } },
+      { url: '/digital-catalog/forms', body: { items: [], next: null } },
+      { url: '/digital-catalog/commands', method: 'POST', status: 409, body: {} },
+    ]);
+    renderPage(
+      <DigitalCatalogPage resource="products" title="محصولات و گونه‌ها" mayEdit denied={false} />,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: t('web.digital_variant_add') }));
+    const panel = within(screen.getByRole('dialog'));
+    const enter = (label: Parameters<typeof t>[0], value: string) =>
+      fireEvent.change(panel.getByLabelText(t(label)), { target: { value } });
+    enter('web.digital_title_fa', 'گونه');
+    enter('web.digital_terms', 'شرایط');
+    enter('web.digital_cost', '10000');
+    enter('web.dp_method', 'COST');
+    enter('web.dp_markup', '1000');
+    expect(panel.getByText(new RegExp(t('web.dp_preview'), 'u'))).toBeVisible();
+    fireEvent.click(panel.getByRole('button', { name: t('web.digital_save') }));
+    await waitFor(() =>
+      expect(api.calls.find((c) => c.method === 'POST')?.body).toMatchObject({
+        draft: {
+          price: { amountMinor: '0' },
+          policy: { pricing: { amount: null, conversion: null, markupBps: '1000' } },
+        },
+      }),
+    );
+  });
   it('adds a synthetic variant linked to an exact form version', async () => {
     const internalError = 'synthetic backend detail excluded from the banner';
     const reference = 'catalog-fixture-reference';

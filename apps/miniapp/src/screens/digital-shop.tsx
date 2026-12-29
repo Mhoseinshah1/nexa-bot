@@ -275,7 +275,8 @@ export function fieldApplies(
 export function DigitalProduct({ productId }: { productId: string }) {
   const { api, replace } = useApp();
   const { loaded, reload } = useLoad(
-    () => api.get(DIGITAL_SHOP_ROUTES.product, { productId }, digitalShopProductSchema),
+    () =>
+      api.get(DIGITAL_SHOP_ROUTES.product, { productId }, digitalShopProductSchema, 'compare=1'),
     [api, productId],
   );
   const [picked, setPicked] = useState<string | null>(null);
@@ -406,7 +407,27 @@ function Order({
       <Card className="ds-facts">
         <Row
           label={t('miniapp.digital_price')}
-          value={<strong>{priceText(variant.price)}</strong>}
+          value={
+            <>
+              <strong>{priceText(variant.price)}</strong>
+              {variant.retailComparison &&
+                variant.price.kind === 'MONEY' &&
+                BigInt(variant.retailComparison.amountMinor) >
+                  BigInt(variant.price.money.amountMinor) && (
+                  <small>
+                    {t('miniapp.digital_retail_comparison')}{' '}
+                    <s>{money(variant.retailComparison)}</s> · {t('miniapp.digital_price_saving')}{' '}
+                    {money({
+                      ...variant.retailComparison,
+                      amountMinor: (
+                        BigInt(variant.retailComparison.amountMinor) -
+                        BigInt(variant.price.money.amountMinor)
+                      ).toString(),
+                    })}
+                  </small>
+                )}
+            </>
+          }
         />
         {variant.region !== null && (
           <Row label={t('miniapp.digital_region')} value={variant.region} />

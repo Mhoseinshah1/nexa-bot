@@ -611,6 +611,8 @@ export const MINIAPP_FA = {
   'miniapp.digital_web_note': 'سفارش‌ها و پیام‌های تحویل در ربات هم به شما خبر داده می‌شود.',
   'miniapp.digital_stars': '{count} استارز',
   'miniapp.digital_variant': 'نوع محصول',
+  'miniapp.digital_retail_comparison': 'قیمت عمومی',
+  'miniapp.digital_price_saving': 'تخفیف هر عدد',
   'miniapp.digital_price': 'قیمت هر عدد',
   'miniapp.digital_region': 'منطقه',
   'miniapp.digital_denomination': 'مبلغ یا ارزش',

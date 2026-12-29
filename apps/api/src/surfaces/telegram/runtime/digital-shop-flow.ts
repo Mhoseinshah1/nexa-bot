@@ -312,7 +312,9 @@ async function summary(
           quantity,
           revision: variant.revision,
           drawn: Math.floor(turn.now.getTime() / 1000),
-          ...(variant.resellerOffer === true ? { offer: variant.termsTextHash.slice(0, 12) } : {}),
+          ...(variant.resellerOffer === true || variant.priceBound === true
+            ? { offer: variant.termsTextHash.slice(0, 12) }
+            : {}),
         },
         { stars: total },
       ),
@@ -361,7 +363,9 @@ async function buy(
   const { variant } = await shop.shop.variant(scope, CHANNEL, variantId, customerId);
   // The terms belong to a revision: another one was never shown, so it is not accepted here.
   const currentOffer =
-    variant.resellerOffer === true ? variant.termsTextHash.slice(0, 12) : undefined;
+    variant.resellerOffer === true || variant.priceBound === true
+      ? variant.termsTextHash.slice(0, 12)
+      : undefined;
   if (variant.revision !== revision || variant.form !== null || offer !== currentOffer) {
     return screen('bot.shop.changed', {}, [HOME(), ORDERS()]);
   }

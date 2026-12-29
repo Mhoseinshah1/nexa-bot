@@ -53,6 +53,8 @@ function auditView(row: DigitalCatalogEntity | null): Record<string, unknown> | 
       purchaseLimits: row.purchaseLimits,
       policy: {
         warrantyDays: row.policy.warrantyDays,
+        ...(row.policy.pricing === undefined ? {} : { pricing: row.policy.pricing }),
+        ...(row.policy.resellerOnly === undefined ? {} : { resellerOnly: row.policy.resellerOnly }),
         termsFingerprint: hashRequest(row.policy.termsFa),
         ...(row.policy.resellerOffers === undefined
           ? {}
@@ -99,8 +101,17 @@ const ENTITY = 'DigitalCatalog';
 
 function visibleVariant(row: DigitalCatalogEntity, cost: boolean, offers: boolean) {
   if (!('cost' in row)) return row;
-  const { resellerOffers: _offers, ...retailTerms } = row.policy;
-  return { ...row, cost: cost ? row.cost : null, policy: offers ? row.policy : retailTerms };
+  const { resellerOffers, resellerOnly, pricing, ...retailTerms } = row.policy;
+  return {
+    ...row,
+    cost: cost ? row.cost : null,
+    policy: {
+      ...retailTerms,
+      ...(cost && pricing !== undefined ? { pricing } : {}),
+      ...(offers && resellerOffers !== undefined ? { resellerOffers } : {}),
+      ...(offers && resellerOnly !== undefined ? { resellerOnly } : {}),
+    },
+  };
 }
 
 export class DigitalCatalogService {
@@ -152,7 +163,8 @@ export class DigitalCatalogService {
       if (
         'draft' in command &&
         'policy' in command.draft &&
-        command.draft.policy.resellerOffers !== undefined
+        (command.draft.policy.resellerOffers !== undefined ||
+          command.draft.policy.resellerOnly !== undefined)
       ) {
         await this.deps.guard.check(scope, actor, EDIT_RESELLERS, tx);
       }

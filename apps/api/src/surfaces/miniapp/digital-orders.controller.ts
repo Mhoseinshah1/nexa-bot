@@ -83,13 +83,18 @@ export class MiniAppDigitalOrdersController {
 
   @Get(DIGITAL_SHOP_ROUTES.product)
   @Header('Cache-Control', 'no-store')
-  async product(@Req() request: FastifyRequest, @Param('productId') productId: string) {
+  async product(
+    @Req() request: FastifyRequest,
+    @Param('productId') productId: string,
+    @Query('compare') compare?: string,
+  ) {
     const call = await miniAppCall(this.container, request, SHOP);
     const result = await this.container.digitalShop.product(
       call.context.scope,
       channelOf(call),
       parseWith(id, productId),
       call.context.customer.id,
+      compare === '1',
     );
     return request.headers[CATALOG_ART_HEADER] === '1'
       ? (
