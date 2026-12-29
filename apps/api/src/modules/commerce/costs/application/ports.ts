@@ -168,6 +168,14 @@ export interface CostRepository {
     orderId: string,
     tx?: TransactionScope,
   ): Promise<CostedOrder | null>;
+  /** Native, paid orders only. Trial capture is separate from sales and runs at delivery. */
+  orderForCapture(
+    scope: TenantContext,
+    orderId: string,
+    kind: 'SALE' | 'TRIAL',
+    tx: TransactionScope,
+  ): Promise<CostedOrder | null>;
+  nativeGiftOrder(scope: TenantContext, orderId: string, tx: TransactionScope): Promise<boolean>;
   /** False when the order already has one: the first stands. */
   insertSnapshot(
     scope: TenantContext,

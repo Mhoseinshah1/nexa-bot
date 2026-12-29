@@ -224,10 +224,40 @@ export class DrizzleCostRepository implements CostRepository {
     return rows.map(({ tenantId: _tenantId, ...rule }) => rule);
   }
 
-  async soldOrder(
+  async nativeGiftOrder(scope: TenantContext, orderId: string, tx: TransactionScope) {
+    const [order] = await tx.tx
+      .select({ id: orders.id })
+      .from(orders)
+      .where(
+        and(
+          eq(orders.tenantId, requireTenantId(scope)),
+          eq(orders.id, orderId),
+          eq(orders.source, 'NEXA'),
+          eq(orders.origin, 'STANDARD'),
+          eq(orders.businessDomain, 'VPN'),
+        ),
+      );
+    return order !== undefined;
+  }
+
+  orderForCapture(
+    scope: TenantContext,
+    orderId: string,
+    kind: 'SALE' | 'TRIAL',
+    tx: TransactionScope,
+  ) {
+    return this.readOrder(scope, orderId, tx, kind);
+  }
+
+  soldOrder(scope: TenantContext, orderId: string, tx?: TransactionScope) {
+    return this.readOrder(scope, orderId, tx);
+  }
+
+  private async readOrder(
     scope: TenantContext,
     orderId: string,
     tx?: TransactionScope,
+    capture?: 'SALE' | 'TRIAL',
   ): Promise<CostedOrder | null> {
     const tenantId = requireTenantId(scope);
     if (tx)
@@ -255,7 +285,16 @@ export class DrizzleCostRepository implements CostRepository {
         and(
           eq(orders.tenantId, tenantId),
           eq(orders.id, orderId),
-          inArray(orders.purpose, [...SOLD_PURPOSES]),
+          capture === 'TRIAL'
+            ? and(
+                eq(orders.purpose, 'TRIAL'),
+                eq(orders.businessDomain, 'VPN'),
+                eq(orders.totalAmount, 0n),
+              )
+            : inArray(orders.purpose, [...SOLD_PURPOSES]),
+          capture === undefined
+            ? undefined
+            : and(eq(orders.source, 'NEXA'), eq(orders.state, 'PAID')),
           inArray(orders.origin, [...SALE_ORDER_ORIGINS]),
         ),
       );
