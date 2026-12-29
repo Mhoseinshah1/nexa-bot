@@ -222,7 +222,8 @@ export interface BotRuntimeDeps {
   /** W01, W02: the amounts a customer names for a service they own. */
   readonly customAddons?: Pick<CustomAddonFlowService, 'begin' | 'record'>;
   /** W09, W11: what is noted beside a turn. Absent, nothing is. */
-  readonly growth?: Pick<GrowthRecorder, 'entered' | 'reached'>;
+  readonly growth?: Pick<GrowthRecorder, 'entered' | 'reached'> &
+    Partial<Pick<GrowthRecorder, 'digitalSelection'>>;
   /**
    * Package E — a panel's ready-made connection files. Optional for the fixtures that
    * build a runtime without it: then no button is drawn and a stale tap is answered

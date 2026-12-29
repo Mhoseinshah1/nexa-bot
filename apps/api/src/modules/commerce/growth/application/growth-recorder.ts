@@ -16,7 +16,10 @@ import type { GrowthRepository } from './ports.js';
 export class GrowthRecorder {
   constructor(
     private readonly deps: {
-      readonly repository: Pick<GrowthRepository, 'observe' | 'touch' | 'attribute'>;
+      readonly repository: Pick<
+        GrowthRepository,
+        'observe' | 'touch' | 'attribute' | 'selectDigital'
+      >;
       readonly uow: Pick<DrizzleUnitOfWork, 'runNested'>;
       readonly clock: Clock;
       readonly logger: { error(bindings: object, message: string): void };
@@ -39,6 +42,18 @@ export class GrowthRecorder {
     if (code === null) return;
     await this.quietly(scope, 'campaign visit', () =>
       this.deps.repository.touch(scope, { ...input, code }, this.deps.clock.now()),
+    );
+  }
+
+  digitalSelection(scope: TenantContext, customerId: UserId, variantId: string, revision: number) {
+    return this.quietly(scope, 'digital selection', () =>
+      this.deps.repository.selectDigital(
+        scope,
+        customerId,
+        variantId,
+        revision,
+        this.deps.clock.now(),
+      ),
     );
   }
 

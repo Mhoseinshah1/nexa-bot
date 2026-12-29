@@ -7131,6 +7131,7 @@ export function createContainer(
     ids,
   });
   const purchaseRecovery = new PurchaseRecoveryService({
+    digitalAllowed: canShopDigitally,
     repository: growthRepository,
     notifier: customerNotifier,
     scopeActivity: tenants,

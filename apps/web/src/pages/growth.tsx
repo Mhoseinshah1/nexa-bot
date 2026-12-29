@@ -345,7 +345,14 @@ interface Form {
   readonly rules: Readonly<
     Record<
       RecoveryKind,
-      { readonly enabled: boolean; readonly delay: string; readonly window: string }
+      {
+        readonly enabled: boolean;
+        readonly digitalBot: boolean;
+        readonly digitalMiniApp: boolean;
+        readonly digitalWeb: boolean;
+        readonly delay: string;
+        readonly window: string;
+      }
     >
   >;
 }
@@ -366,6 +373,9 @@ const formOf = (saved: GrowthSettings): Form => ({
         kind,
         {
           enabled: rule?.enabled ?? false,
+          digitalBot: rule?.digitalBot ?? false,
+          digitalMiniApp: rule?.digitalMiniApp ?? false,
+          digitalWeb: rule?.digitalWeb ?? false,
           delay: text(rule?.delayMinutes),
           window: text(rule?.windowMinutes),
         },
@@ -394,10 +404,13 @@ function Settings({ saved, mayEdit }: { saved: GrowthSettings; mayEdit: boolean 
   const recoveryMaxMessages = whole(form.recoveryMaxMessages, RECOVERY_CAP_MAX_DAYS);
   const recoveryPerDays = whole(form.recoveryPerDays, RECOVERY_CAP_MAX_DAYS);
   const rules = RECOVERY_KINDS.map((kind) => {
-    const { enabled, delay, window } = form.rules[kind];
+    const { enabled, digitalBot, digitalMiniApp, digitalWeb, delay, window } = form.rules[kind];
     return {
       kind,
       enabled,
+      ...(digitalBot ? { digitalBot: true } : {}),
+      ...(digitalMiniApp ? { digitalMiniApp: true } : {}),
+      ...(digitalWeb ? { digitalWeb: true } : {}),
       delayMinutes: whole(delay, 525_600),
       windowMinutes: whole(window, 525_600),
     };
@@ -415,7 +428,12 @@ function Settings({ saved, mayEdit }: { saved: GrowthSettings; mayEdit: boolean 
     rules.some(
       (rule) =>
         !stated.some((one) => one.kind === rule.kind) &&
-        (rule.enabled || rule.delayMinutes !== null || rule.windowMinutes !== null),
+        (rule.enabled ||
+          rule.digitalBot ||
+          rule.digitalWeb ||
+          rule.digitalMiniApp ||
+          rule.delayMinutes !== null ||
+          rule.windowMinutes !== null),
     )
       ? 'web.growth_problem_number'
       : (form.funnelEnabled || form.attributionEnabled) && retentionDays === null
@@ -424,7 +442,11 @@ function Settings({ saved, mayEdit }: { saved: GrowthSettings; mayEdit: boolean 
           ? 'web.growth_problem_window'
           : form.recoveryEnabled && (recoveryMaxMessages === null || recoveryPerDays === null)
             ? 'web.growth_problem_cap'
-            : form.recoveryEnabled && !stated.some((rule) => rule.enabled)
+            : form.recoveryEnabled &&
+                !stated.some(
+                  (rule) =>
+                    rule.enabled || rule.digitalBot || rule.digitalMiniApp || rule.digitalWeb,
+                )
               ? 'web.growth_problem_rules'
               : null;
 
@@ -497,12 +519,35 @@ function Settings({ saved, mayEdit }: { saved: GrowthSettings; mayEdit: boolean 
           setForm({ ...form, rules: { ...form.rules, [kind]: { ...rule, ...change } } });
         return (
           <div className="form-grid" key={kind}>
+            <strong>{t(KINDS[kind])}</strong>
             <Checkbox
-              label={t(KINDS[kind])}
+              label={t('web.growth_vpn')}
               checked={rule.enabled}
               disabled={!mayEdit}
               onChange={(enabled) => set({ enabled })}
             />
+            <Checkbox
+              label={t('web.growth_digital_bot')}
+              checked={rule.digitalBot}
+              disabled={!mayEdit}
+              onChange={(digitalBot) => set({ digitalBot })}
+            />
+            {kind !== 'SELECTION' && (
+              <>
+                <Checkbox
+                  label={t('web.growth_digital_mini')}
+                  checked={rule.digitalMiniApp}
+                  disabled={!mayEdit}
+                  onChange={(digitalMiniApp) => set({ digitalMiniApp })}
+                />
+                <Checkbox
+                  label={t('web.growth_digital_web')}
+                  checked={rule.digitalWeb}
+                  disabled={!mayEdit}
+                  onChange={(digitalWeb) => set({ digitalWeb })}
+                />
+              </>
+            )}
             {(['delay', 'window'] as const).map((part) => (
               <Field
                 key={part}

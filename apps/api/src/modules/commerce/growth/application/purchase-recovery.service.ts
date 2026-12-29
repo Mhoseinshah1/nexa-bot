@@ -33,6 +33,11 @@ export class PurchaseRecoveryService {
       readonly scopeActivity: ScopeActivityReader;
       readonly uow: UnitOfWork<TransactionScope>;
       readonly clock: Clock;
+      readonly digitalAllowed?: (
+        scope: TenantContext,
+        customerId: string,
+        tx?: TransactionScope,
+      ) => Promise<boolean>;
     },
   ) {}
 
@@ -46,7 +51,8 @@ export class PurchaseRecoveryService {
           tx,
         });
         let told = 0;
-        for (const { orderId, customerId } of due) {
+        for (const { orderId, customerId, digital } of due) {
+          if (digital && !(await this.deps.digitalAllowed?.(scope, customerId, tx))) continue;
           const type = RECOVERY_NOTIFICATIONS[kind];
           if (await this.deps.notifier.notify(scope, customerId, type, orderId, now, tx)) told += 1;
         }
@@ -65,9 +71,9 @@ export class PurchaseRecoveryService {
   ): Promise<boolean> {
     const recovery = recoveryKindOf(kind);
     if (recovery === null) return false;
-    return (
-      (await this.deps.repository.recoverable(scope, recovery, now, 1, { orderId })).length === 1
-    );
+    const [match] = await this.deps.repository.recoverable(scope, recovery, now, 1, { orderId });
+    if (!match) return false;
+    return !match.digital || (await this.deps.digitalAllowed?.(scope, match.customerId)) === true;
   }
 
   purge(scope: TenantContext): Promise<number> {

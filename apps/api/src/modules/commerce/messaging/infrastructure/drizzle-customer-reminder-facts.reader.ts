@@ -31,6 +31,15 @@ import { ScopeBound } from '../../../../infrastructure/persistence/database-scop
 export class DrizzleCustomerReminderFactsReader {
   constructor(private readonly db: Database) {}
 
+  async digitalRecovery(scope: TenantContext, subjectId: string): Promise<boolean> {
+    const tenantId = requireTenantId(scope);
+    const result = await this.db.execute(sql`
+      SELECT 1 FROM orders WHERE tenant_id=${tenantId} AND id=${subjectId} AND business_domain='DIGITAL'
+      UNION ALL SELECT 1 FROM digital_recovery_selections WHERE tenant_id=${tenantId} AND id=${subjectId}
+      LIMIT 1`);
+    return result.rows.length > 0;
+  }
+
   async valuesFor(
     scope: TenantContext,
     kind: CustomerNotificationKind,
@@ -60,15 +69,22 @@ export class DrizzleCustomerReminderFactsReader {
     if (kind === 'RECOVERY_INACTIVE') return {};
     if (recoveryKindOf(kind) !== null) {
       const result = await this.db.execute(sql`
-        SELECT line_title, total_amount, currency
-        FROM (SELECT * FROM orders WHERE business_domain = 'VPN') orders
-        WHERE tenant_id = ${tenantId} AND id = ${subjectId} LIMIT 1`);
+        SELECT line_title, total_amount, currency,business_domain
+        FROM orders
+        WHERE tenant_id = ${tenantId} AND id = ${subjectId}
+          AND (business_domain='VPN' OR (business_domain='DIGITAL' AND purpose='DIGITAL_PRODUCT'))
+        UNION ALL
+        SELECT v.title_fa,NULL,NULL,'DIGITAL' FROM digital_recovery_selections d
+        JOIN dp_variants v ON v.tenant_id=d.tenant_id AND v.id=d.variant_id AND v.revision=d.revision
+        WHERE d.tenant_id=${tenantId} AND d.id=${subjectId} AND ${kind === 'RECOVERY_SELECTION'}
+        LIMIT 1`);
       const row = result.rows[0] as
-        { line_title: string; total_amount: string; currency: string } | undefined;
+        | { line_title: string; total_amount: string; currency: string; business_domain: string }
+        | undefined;
       if (row === undefined) return null;
       return {
         title: row.line_title,
-        ...(kind === 'RECOVERY_CHECKOUT'
+        ...(kind === 'RECOVERY_CHECKOUT' && row.business_domain === 'VPN'
           ? { total: money(BigInt(row.total_amount), row.currency as CurrencyCode) }
           : {}),
       };

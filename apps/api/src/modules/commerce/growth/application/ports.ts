@@ -68,6 +68,13 @@ export interface GrowthRepository {
   ): Promise<void>;
   botExists(scope: TenantContext, id: string, tx: TransactionScope): Promise<boolean>;
 
+  selectDigital(
+    scope: TenantContext,
+    customerId: UserId,
+    variantId: string,
+    revision: number,
+    at: Date,
+  ): Promise<void>;
   /** Written only while the owner collects it; once per customer, stage, surface and day. */
   observe(
     scope: TenantContext,
@@ -114,7 +121,9 @@ export interface GrowthRepository {
     now: Date,
     limit: number,
     options?: { readonly orderId?: string; readonly tx?: TransactionScope },
-  ): Promise<readonly { readonly orderId: string; readonly customerId: UserId }[]>;
+  ): Promise<
+    readonly { readonly orderId: string; readonly customerId: UserId; readonly digital?: boolean }[]
+  >;
 
   /** Removes what is older than the owner keeps it. */
   purge(scope: TenantContext, now: Date, limit: number, tx: TransactionScope): Promise<number>;

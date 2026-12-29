@@ -266,6 +266,7 @@ export const TENANT_TABLES: readonly string[] = [
   // growth.ts: the parents before the rows that name them.
   'growth_settings',
   'purchase_recovery_rules',
+  'digital_recovery_selections',
   'funnel_observations',
   'campaign_links',
   'campaign_touches',

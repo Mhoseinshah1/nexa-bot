@@ -1078,6 +1078,90 @@ describe('the digital shop’s own payment accounts', () => {
     ]);
   });
 
+  it('requires explicit digital recovery consent, rechecks payment and supersedes bot selections', async () => {
+    await configure('WALLET');
+    const variantId = await product('INVENTORY', 3);
+    const { growth, growthRecorder, purchaseRecovery, wallet, clock } = ctx.container;
+    await rows(sql`UPDATE customers SET first_bot_instance_id=${BOT} WHERE id=${buyer}`);
+    const save = async (version: number, on: boolean) =>
+      growth.saveSettings(tenantA, owner, {
+        version,
+        idempotencyKey: randomUUID(),
+        retentionDays: null,
+        funnelEnabled: false,
+        attributionEnabled: false,
+        attributionWindowHours: null,
+        recoveryEnabled: true,
+        recoveryMaxMessages: 2,
+        recoveryPerDays: 7,
+        rules: [
+          { kind: 'SELECTION', enabled: false, digitalBot: on, delayMinutes: 1, windowMinutes: 60 },
+          { kind: 'INACTIVE', enabled: false, digitalWeb: on, delayMinutes: 1, windowMinutes: 60 },
+          { kind: 'EXPIRED', enabled: false, digitalWeb: on, delayMinutes: 1, windowMinutes: 60 },
+          { kind: 'CHECKOUT', enabled: true, digitalWeb: on, delayMinutes: 1, windowMinutes: 60 },
+        ],
+      });
+    const later = () => new Date(clock.now().getTime() + 120000);
+    const selections = () =>
+      rows(sql`SELECT id FROM digital_recovery_selections WHERE customer_id=${buyer}`);
+    const select = () => growthRecorder.digitalSelection(SCOPE, buyer, variantId, 1);
+    await save(0, false);
+    await select();
+    expect(await selections()).toHaveLength(0);
+    await save(1, true);
+    // A recorder failure is isolated from the customer's purchase.
+    await expect(
+      growthRecorder.digitalSelection(SCOPE, buyer, 'invalid-uuid', 1),
+    ).resolves.toBeUndefined();
+    expect(await selections()).toHaveLength(0);
+    await select();
+    const [selected] = await selections();
+    const selectionId = String(selected?.['id']);
+    expect(await purchaseRecovery.holds(tenantA, 'RECOVERY_SELECTION', selectionId, later())).toBe(
+      true,
+    );
+    const { orderId } = await order(variantId);
+    expect(await purchaseRecovery.holds(tenantA, 'RECOVERY_SELECTION', selectionId, later())).toBe(
+      false,
+    );
+    const allowed = () => purchaseRecovery.holds(tenantA, 'RECOVERY_CHECKOUT', orderId, later());
+    expect(await allowed()).toBe(true);
+    await rows(sql`UPDATE customers SET marketing_opt_out_at=now() WHERE id=${buyer}`);
+    expect(await allowed()).toBe(false);
+    await rows(sql`UPDATE customers SET marketing_opt_out_at=NULL WHERE id=${buyer}`);
+    await save(2, false);
+    expect(await allowed()).toBe(false);
+    await save(3, true);
+    await wallet.adjust(tenantA, owner, buyer, {
+      direction: 'CREDIT',
+      amountMinor: PRICE,
+      currency: 'IRT',
+      note: 'آزمایش',
+      idempotencyKey: randomUUID(),
+    });
+    await pay(orderId, 'WALLET');
+    expect(await allowed()).toBe(false);
+
+    const inactive = () => purchaseRecovery.holds(tenantA, 'RECOVERY_INACTIVE', orderId, later());
+    expect(await inactive()).toBe(true);
+    const expired = await order(variantId);
+    expect(await inactive()).toBe(false);
+    await rows(
+      sql`UPDATE orders SET expires_at = now() - interval '1 minute' WHERE id = ${expired.orderId}`,
+    );
+    await ctx.container.digitalWebCheckout.sweep(tenantA, 50);
+    expect(
+      await purchaseRecovery.holds(tenantA, 'RECOVERY_EXPIRED', expired.orderId, later()),
+    ).toBe(true);
+    await configure('MANUAL_TRANSFER', TRANSFER);
+    const pending = await order(variantId);
+    const eligible = () =>
+      purchaseRecovery.holds(tenantA, 'RECOVERY_CHECKOUT', pending.orderId, later());
+    expect(await eligible()).toBe(true);
+    await pay(pending.orderId, 'MANUAL_TRANSFER');
+    expect(await eligible()).toBe(false);
+  });
+
   it('records a capped supplier purchase only through a paid execution intent and reconciles it once', async () => {
     await configure('WALLET');
     const variantId = await product('MANUAL', 0);
