@@ -75,6 +75,41 @@ describe('a shell that could not resolve its session', () => {
     vi.useRealTimers();
   });
 
+  it('updates the API identity after an upgrade on focus and while the tab stays open', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const report = (version: string, commit: string, status = 200) =>
+      stubApi([
+        { url: '/auth/session', body: SESSION },
+        {
+          url: '/health/info',
+          status,
+          body: {
+            name: 'nexa-bot',
+            version,
+            commit,
+            buildTime: '2026-09-04T08:00:00.000Z',
+            nodeVersion: 'v22.11.0',
+            environment: 'production',
+          },
+        },
+      ]);
+    report('1.17.0', 'e6a10ef');
+    const { container } = renderShell();
+    const footer = () => container.querySelector('.build-id');
+    await waitFor(() => expect(footer()?.textContent).toBe('v1.17.0 · e6a10ef'));
+    const updated = report('v1.18.0', '4a67e1eea');
+    window.dispatchEvent(new Event('visibilitychange'));
+    await vi.advanceTimersByTimeAsync(100);
+    expect(footer()?.textContent).toBe('v1.18.0 · 4a67e1e');
+    expect(updated.calls.filter((c) => c.url === '/health/info')).toHaveLength(1);
+    report('', '', 502);
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(footer()).toBeNull();
+    report('1.18.1', 'abcdef123');
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(footer()?.textContent).toBe('v1.18.1 · abcdef1');
+  });
+
   /**
    * The headline scenario of four rounds of `polling.ts`, still true one layer
    * up: a tenant is stopped for maintenance, `authenticate` throws
