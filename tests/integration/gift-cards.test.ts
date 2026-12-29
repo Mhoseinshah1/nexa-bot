@@ -296,7 +296,11 @@ describe('gift cards', () => {
       expect(JSON.stringify(audit[0]?.after)).not.toContain(code);
 
       // The same code again — another key, the same customer — is refused, and nothing moves.
-      expect(await redeem(buyer, code)).toEqual({ outcome: 'REJECTED', rejection: 'USED' });
+      expect(await redeem(buyer, code)).toEqual({
+        outcome: 'REJECTED',
+        rejection: 'USED',
+        own: true,
+      });
       expect(await entries()).toHaveLength(1);
       expect(await attempts(buyer)).toEqual([{ outcome: 'USED' }]);
 
@@ -409,6 +413,12 @@ describe('gift cards', () => {
       // Another customer is not held by this one's limit.
       const other = await customer('950031');
       expect((await redeem(other, limited.codes[1] as string)).outcome).toBe('REDEEMED');
+
+      // Even at their personal cap a customer cannot identify a stranger's spent card.
+      expect(await redeem(buyer, limited.codes[1] as string)).toEqual({
+        outcome: 'REJECTED',
+        rejection: 'USED',
+      });
 
       // Disabled: the unredeemed code stops; the redeemed ones keep their money.
       const preview = await ctx.container.giftCards.disablePreview(tenantA, owner, limited.batchId);
@@ -651,6 +661,55 @@ describe('gift cards', () => {
       });
       const view = await ctx.container.giftCards.get(tenantA, owner, batchId);
       expect(view.exportAvailableUntil).toBeNull();
+    });
+
+    it('reactivates only unused codes without resetting prior redemptions or a two-code limit', async () => {
+      await setFlag(true);
+      const { batchId, codes } = await mint({ count: 4, perCustomerLimit: 2 });
+      const buyer = await customer('950117');
+      const other = await customer('950118');
+      expect((await redeem(buyer, codes[0]!)).outcome).toBe('REDEEMED');
+      const disabled = await ctx.container.giftCards.disable(tenantA, owner, batchId, {
+        reason: 'pause',
+        expectedUnredeemed: 3,
+        idempotencyKey: key(),
+      });
+      const command = {
+        reason: 'resume',
+        expectedUnredeemed: 3,
+        typedCount: 3,
+        confirmed: true as const,
+        disabledAt: disabled.view.batch.disabledAt!.toISOString(),
+        idempotencyKey: key(),
+      };
+      const resume = () => ctx.container.giftCards.reactivate(tenantA, owner, batchId, command);
+      await expect(
+        ctx.container.giftCards.reactivate(tenantA, operator, batchId, command),
+      ).rejects.toMatchObject({ kind: 'PERMISSION_DENIED' });
+      await expect(
+        ctx.container.giftCards.reactivate(tenantA, owner, batchId, { ...command, typedCount: 2 }),
+      ).rejects.toMatchObject({ code: COMMERCE_ERROR_CODES.GIFT_CARD_CONFIRMATION_MISMATCH });
+      await expect(
+        adminAt(disabled.view.batch.expiresAt).reactivate(tenantA, owner, batchId, command),
+      ).rejects.toMatchObject({ code: COMMERCE_ERROR_CODES.GIFT_CARD_BATCH_INVALID });
+      await Promise.all([resume(), resume()]);
+      expect(
+        await count(
+          sql`SELECT count(*)::int AS n FROM outbox_messages WHERE event_type='GiftCardBatchReactivated' AND aggregate_id=${batchId}`,
+        ),
+      ).toBe(1);
+      expect(await redeem(other, codes[0]!)).toEqual({ outcome: 'REJECTED', rejection: 'USED' });
+      expect((await redeem(buyer, codes[1]!)).outcome).toBe('REDEEMED');
+      expect(await redeem(buyer, codes[0]!)).toEqual({
+        outcome: 'REJECTED',
+        rejection: 'USED',
+        own: true,
+      });
+      expect(await redeem(buyer, codes[2]!)).toEqual({
+        outcome: 'REJECTED',
+        rejection: 'LIMIT_REACHED',
+      });
+      expect(await entries(buyer)).toHaveLength(2);
     });
 
     it('disables only the unredeemed codes, confirmed against the previewed count, and says so on a repeat', async () => {

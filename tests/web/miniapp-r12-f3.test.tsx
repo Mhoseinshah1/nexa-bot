@@ -1,8 +1,8 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { COMMERCE_ERROR_CODES } from '@nexa/contracts';
+import { COMMERCE_ERROR_CODES, errors } from '@nexa/contracts';
 import { CATALOGUE_FA } from '@nexa/i18n';
-import { REFUSAL_REPLIES } from '../../apps/api/src/surfaces/telegram/runtime/refusals';
+import { REFUSAL_REPLIES, refusal } from '../../apps/api/src/surfaces/telegram/runtime/refusals';
 import { ApiError, MiniAppApi } from '../../apps/miniapp/src/api';
 import {
   COMMERCE_ERROR_BOT_KEY,
@@ -110,6 +110,18 @@ describe('R12 F3 item 5: every commerce refusal has a sentence or is decided gen
     // The receipt cap is filled in, not printed as a token.
     expect(commerceErrorText(COMMERCE_ERROR_CODES.RECEIPT_LIMIT_REACHED)).not.toContain('{limit}');
     expect(commerceErrorText(COMMERCE_ERROR_CODES.PRODUCT_NOT_FOUND)).not.toContain('{icon');
+  });
+
+  it('uses the same personal discount limit on both surfaces and never renders operator reasons', () => {
+    const code = COMMERCE_ERROR_CODES.DISCOUNT_CODE_REJECTED;
+    const hint = { customerReason: 'CUSTOMER_LIMIT' };
+    const hidden = { reason: 'TOTAL_LIMIT' };
+    expect(errorText(new ApiError(409, code, hint))).toBe(CATALOGUE_FA['bot.discount.limit']);
+    expect(refusal(errors.conflict(code, 'Rejected', hint)).key).toBe('bot.discount.limit');
+    expect(errorText(new ApiError(409, code, hidden))).toBe(
+      fa('miniapp.checkout_discount_refused'),
+    );
+    expect(refusal(errors.conflict(code, 'Rejected', hidden)).key).toBe('bot.discount.rejected');
   });
 
   it('errorText answers a mapped code with it, and an unknown one with the generic sentence', () => {

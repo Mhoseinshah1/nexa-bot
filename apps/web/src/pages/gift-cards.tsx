@@ -1,3 +1,4 @@
+import { latinDigits } from '../ui/jalali';
 import { useLoadedSearch } from '../ui/loaded-search';
 import { Icon } from '../ui/icons';
 import { GiftCardDownloads } from './gift-card-downloads';
@@ -16,6 +17,7 @@ import {
 } from '@nexa/contracts';
 import {
   createGiftCardBatch,
+  reactivateGiftCardBatch,
   disableGiftCardBatch,
   fetchGiftCardBatches,
   fetchGiftCardDisablePreview,
@@ -96,6 +98,7 @@ export function GiftCardsPage({
   );
   const [creating, setCreating] = useState(false);
   const [created, setCreated] = useState<GiftCardBatchWire | null>(null);
+  const [restoring, setRestoring] = useState<GiftCardBatchWire | null>(null);
   const [disabling, setDisabling] = useState<GiftCardBatchWire | null>(null);
 
   const rows = list.data?.batches ?? [];
@@ -178,6 +181,17 @@ export function GiftCardsPage({
       render: (row) => (
         <div className="btn-group gr-gift-row">
           {mayExport && <GiftCardDownloads batch={row} />}
+          {mayCreate &&
+            mayDisable &&
+            enabled &&
+            row.state === 'DISABLED' &&
+            row.disabledCount > 0 &&
+            row.amount.currency === currency &&
+            Date.parse(row.expiresAt) > Date.now() && (
+              <Button size="sm" onClick={() => setRestoring(row)}>
+                {t('web.gift_cards_reactivate')}
+              </Button>
+            )}
           {mayDisable && row.state === 'ACTIVE' && (
             <Button size="sm" variant="danger" onClick={() => setDisabling(row)}>
               {t('web.gift_cards_disable')}
@@ -268,6 +282,7 @@ export function GiftCardsPage({
           }}
         />
       )}
+      {restoring && <ReactivateDialog batch={restoring} onClose={() => setRestoring(null)} />}
       {disabling !== null && <DisableDialog batch={disabling} onClose={() => setDisabling(null)} />}
     </>
   );
@@ -474,6 +489,86 @@ function CreateDialog({
 }
 
 /** Disable: the counted dry run first, then a confirmation bound to that count. */
+function ReactivateDialog({ batch, onClose }: { batch: GiftCardBatchWire; onClose: () => void }) {
+  const client = useQueryClient();
+  const submission = useSubmissionKey();
+  const [reason, setReason] = useState('');
+  const [typed, setTyped] = useState('');
+  const restore = useMutation({
+    mutationFn: () => {
+      if (!batch.disabledAt) throw new Error('Missing disable stamp');
+      const body = {
+        reason: reason.trim(),
+        disabledAt: batch.disabledAt,
+        expectedUnredeemed: batch.disabledCount,
+        typedCount: Number(typed),
+        confirmed: true as const,
+      };
+      return reactivateGiftCardBatch(batch.id, {
+        ...body,
+        idempotencyKey: submission.current(body),
+      });
+    },
+    onSuccess: () => {
+      submission.settle();
+      void client.invalidateQueries({ queryKey: [QUERY_KEY] });
+      onClose();
+    },
+    onError: (error) => {
+      submission.settleOn(error);
+      void client.invalidateQueries({ queryKey: [QUERY_KEY] });
+    },
+  });
+  return (
+    <Modal
+      open
+      danger
+      title={t('web.gift_cards_reactivate')}
+      onClose={onClose}
+      foot={
+        <div className="btn-group">
+          <Button
+            disabled={restore.isPending || typed !== String(batch.disabledCount) || !reason.trim()}
+            onClick={() => restore.mutate()}
+          >
+            {t('web.gift_cards_reactivate')}
+          </Button>
+          <Button onClick={onClose}>{t('web.gift_cards_cancel')}</Button>
+        </div>
+      }
+    >
+      <div className="stack">
+        <strong>{batch.label}</strong>
+        <p>
+          {t('web.gift_cards_reactivate_hint')} <Num value={batch.disabledCount} />
+        </p>
+        <Field label={t('web.gift_cards_type_count')} htmlFor="gc-resume-count" required>
+          <input
+            id="gc-resume-count"
+            inputMode="numeric"
+            value={typed}
+            onChange={(event) => setTyped(latinDigits(event.target.value))}
+          />
+        </Field>
+        <Field label={t('web.gift_cards_reason')} htmlFor="gc-resume-reason" required>
+          <input
+            id="gc-resume-reason"
+            maxLength={GIFT_CARD_REASON_MAX_LENGTH}
+            value={reason}
+            onChange={(event) => setReason(event.target.value)}
+          />
+        </Field>
+        {restore.error && (
+          <Banner tone="danger">
+            {errorText(restore.error)}
+            <ErrorRef error={restore.error} />
+          </Banner>
+        )}
+      </div>
+    </Modal>
+  );
+}
+
 function DisableDialog({ batch, onClose }: { batch: GiftCardBatchWire; onClose: () => void }) {
   const client = useQueryClient();
   const toast = useToast();

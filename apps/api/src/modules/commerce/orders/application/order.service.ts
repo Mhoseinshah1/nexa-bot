@@ -1720,7 +1720,10 @@ export class OrderService {
       throw errors.conflict(
         COMMERCE_ERROR_CODES.DISCOUNT_CODE_REJECTED,
         'That discount code cannot be used.',
-        { reason: priced.code.reason },
+        {
+          reason: priced.code.reason,
+          ...(priced.knownCode ? { customerReason: priced.code.reason } : {}),
+        },
       );
     }
 

@@ -6620,6 +6620,7 @@ import {
   type GiftCardBatchListResponse,
   type GiftCardBatchResponse,
   type GiftCardDisablePreviewResponse,
+  type GiftCardReactivateRequest,
   type GiftCardDisableRequest,
   type GiftCardDisableResponse,
 } from '@nexa/contracts';
@@ -6660,6 +6661,10 @@ export function fetchGiftCardDisablePreview(
   batchId: string,
 ): Promise<GiftCardDisablePreviewResponse> {
   return authedGet(GIFT_CARD_ROUTES.disablePreview(batchId), giftCardDisablePreviewResponseSchema);
+}
+
+export function reactivateGiftCardBatch(batchId: string, body: GiftCardReactivateRequest) {
+  return post(GIFT_CARD_ROUTES.reactivate(batchId), body, giftCardBatchResponseSchema);
 }
 
 export function disableGiftCardBatch(

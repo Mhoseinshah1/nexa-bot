@@ -152,6 +152,13 @@ export interface GiftCardRepository {
     tx: unknown,
   ): Promise<{ readonly changed: boolean; readonly codesDisabled: number }>;
 
+  reactivateBatch(
+    scope: TenantContext,
+    batchId: string,
+    disabledAt: Date,
+    tx: unknown,
+  ): Promise<number>;
+
   recordAttempt(
     scope: TenantContext,
     attempt: {

@@ -288,6 +288,40 @@ export class DrizzleGiftCardRepository implements GiftCardRepository, GiftCardSw
     return { changed: true, codesDisabled: codes.length };
   }
 
+  async reactivateBatch(scope: TenantContext, batchId: string, disabledAt: Date, tx: unknown) {
+    const tenantId = requireTenantId(scope);
+    const db = exec(this.db, tx);
+    const changed = await db
+      .update(giftCardBatches)
+      .set({ state: 'ACTIVE', disabledAt: null, disabledByAdminId: null })
+      .where(
+        and(
+          eq(giftCardBatches.tenantId, tenantId),
+          eq(giftCardBatches.id, batchId),
+          eq(giftCardBatches.state, 'DISABLED'),
+          eq(giftCardBatches.disabledAt, disabledAt),
+        ),
+      )
+      .returning({ id: giftCardBatches.id });
+    if (!changed.length) return 0;
+    // Only the disable operation we just confirmed, never an independently disabled card.
+    const codes = await db
+      .update(giftCardCodes)
+      .set({ state: 'ACTIVE', disabledAt: null })
+      .where(
+        and(
+          eq(giftCardCodes.tenantId, tenantId),
+          eq(giftCardCodes.batchId, batchId),
+          eq(giftCardCodes.state, 'DISABLED'),
+          eq(giftCardCodes.disabledAt, disabledAt),
+          isNull(giftCardCodes.redeemedAt),
+          isNull(giftCardCodes.walletEntryId),
+        ),
+      )
+      .returning({ id: giftCardCodes.id });
+    return codes.length;
+  }
+
   async recordAttempt(
     scope: TenantContext,
     attempt: {

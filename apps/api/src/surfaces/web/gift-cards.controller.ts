@@ -4,6 +4,7 @@ import {
   API_PREFIX,
   giftCardBatchCreateRequestSchema,
   giftCardBatchListQuerySchema,
+  giftCardReactivateRequestSchema,
   giftCardDisableRequestSchema,
   type GiftCardBatchListResponse,
   type GiftCardBatchResponse,
@@ -120,6 +121,25 @@ export class GiftCardsController {
       batchId: preview.batch.id,
       state: preview.batch.state,
       unredeemedCount: preview.unredeemed,
+    };
+  }
+
+  @Post('gift-card-batches/:id/reactivate')
+  async reactivate(
+    @Req() request: FastifyRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ): Promise<GiftCardBatchResponse> {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    return {
+      batch: toWire(
+        await this.container.giftCards.reactivate(
+          scope,
+          actor,
+          id,
+          giftCardReactivateRequestSchema.parse(body),
+        ),
+      ),
     };
   }
 
