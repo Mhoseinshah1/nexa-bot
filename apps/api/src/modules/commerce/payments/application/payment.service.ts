@@ -5528,7 +5528,28 @@ export class PaymentService {
             { state: payment.state },
           );
         }
-        const invoice = await this.deps.gatewayInvoices.findByPayment(scope, paymentId, tx);
+        let invoice = await this.deps.gatewayInvoices.findByPayment(scope, paymentId, tx);
+        if (input.to === 'FAILED' && invoice?.provider === 'TONPAYS_V2') {
+          // The inbox FK takes a key-share lock on the account. Wait for any
+          // incoming approval, then freeze the invoice before reading operationFacts.
+          // Keep the payment → account → invoice order used by CONFIRM_ABSENCE.
+          const account = await this.deps.gatewayCredentials.lockTonPaysV2Account?.(scope, tx);
+          invoice = await this.deps.gatewayInvoices.lockByProviderOrderId(
+            scope,
+            'TONPAYS_V2',
+            invoice.providerOrderId,
+            tx,
+          );
+          if (
+            account == null ||
+            invoice?.paymentId !== paymentId ||
+            invoice.tonPaysV2?.accountId !== account.id
+          )
+            throw errors.conflict(
+              COMMERCE_ERROR_CODES.PAYMENT_STATE_INVALID,
+              'The TonPays account or payment evidence has changed.',
+            );
+        }
         const status = invoice?.providerStatus ?? null;
         /*
          * R5A item 4: a late approval already credited this payment's amount to the wallet

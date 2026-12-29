@@ -1450,7 +1450,7 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
       readonly method?: string | null;
       readonly notBefore?: Date | null;
       readonly rateLimited?: boolean;
-      /** Count an automatic V2 expiry probe even if the gateway throttled the GET. */
+      /** A V2 expiry probe consumes its slot and any manual request even on a 429. */
       readonly expiryProbe?: boolean;
       readonly claimedUntil?: Date;
     },
@@ -1565,14 +1565,14 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
         inquiryAttempts: sql`${gatewayInvoices.inquiryAttempts} + 1`,
         // Round 11 A8: a rate-limited inquiry asked nothing, so it spends none of the
         // post-deadline allowance and leaves an operator's request standing.
-        // Automatic V2 expiry probes have a hard cap, even on repeated 429s.
+        // V2 expiry probes have a hard cap, including manual reads on repeated 429s.
         ...(result.postDeadline && (result.rateLimited !== true || result.expiryProbe === true)
           ? { postDeadlineInquiries: sql`${gatewayInvoices.postDeadlineInquiries} + 1` }
           : {}),
         nextInquiryAt,
         inquiryClaimedUntil: null,
         // An operator's request is answered by the inquiry it let through.
-        ...(result.rateLimited === true
+        ...(result.rateLimited === true && !result.expiryProbe
           ? {}
           : {
               reconcileInquiryRequestedAt:

@@ -1086,6 +1086,59 @@ describe('TonPays V2 custom checkout in the bot', () => {
     ).toEqual([{ post_deadline_inquiries: 3, next_inquiry_at: null, outcome: null }]);
   }, 90_000);
 
+  it.each(['gc', 'REFRESH'])(
+    'F-01 bounds throttled %s beyond the automatic expiry budget and still accepts a fresh request',
+    async (operation) => {
+      clock.at(clock.now());
+      provider.drop = operation === 'gc';
+      const { paymentId } = await choose();
+      for (let i = 1; i <= 75; i++) await minute();
+      const request = async () => {
+        if (operation === 'gc') await tapOn(updateSeq, `gc:${paymentId}`);
+        else
+          expect(
+            await ctx.container.payments.operate(tenantA, owner, paymentId, {
+              operation: 'REFRESH',
+              confirmed: true,
+              idempotencyKey: key(),
+            }),
+          ).toBe(true);
+      };
+      provider.throttleLookups = true;
+      const before = provider.calls.length;
+      await request();
+      await pass();
+      expect(provider.calls.length).toBe(before + 1);
+      await minute();
+      expect(provider.calls.length).toBe(before + 1);
+      for (let i = 0; i < 8; i++) await minute();
+      expect(
+        await rows(
+          sql`SELECT reconcile_inquiry_requested_at, next_inquiry_at, outcome FROM gateway_invoices`,
+        ),
+      ).toEqual([{ reconcile_inquiry_requested_at: null, next_inquiry_at: null, outcome: null }]);
+      expect(provider.calls.length).toBe(before + 1);
+
+      // A new explicit read is allowed, but must wait out the provider's 120 seconds.
+      await request();
+      await pass();
+      expect(provider.calls.length).toBe(before + 2);
+      await minute();
+      await request();
+      provider.throttleLookups = false;
+      await pass();
+      expect(provider.calls.length).toBe(before + 2);
+      await minute();
+      expect(provider.calls.length).toBe(before + 3);
+      expect(await moneyMoved()).toEqual({
+        payments: [{ state: 'EXPIRED' }],
+        entries: [],
+        services: [],
+      });
+    },
+    90_000,
+  );
+
   it('F-01 requires owner attestation scoped to the missing order and serializes concurrent release', async () => {
     clock.at(clock.now());
     provider.drop = true;
@@ -1155,6 +1208,27 @@ describe('TonPays V2 custom checkout in the bot', () => {
     expect(await rows(sql`SELECT id FROM payments WHERE method='GATEWAY'`)).toHaveLength(2);
   }, 90_000);
 
+  it('F-01 refuses archive without the audited owner declaration even with an unsuccessful marker', async () => {
+    provider.drop = true;
+    const { paymentId } = await choose();
+    for (let i = 1; i <= 70; i++) await minute();
+    await rows(
+      sql`UPDATE gateway_invoices SET outcome='UNSUCCESSFUL', outcome_at=now() WHERE payment_id=${paymentId}`,
+    );
+    const archive = () =>
+      ctx.container.payments.operate(tenantA, owner, paymentId, {
+        operation: 'ARCHIVE',
+        confirmed: true,
+        idempotencyKey: key(),
+      });
+    await expect(archive()).rejects.toMatchObject({ code: 'commerce.payment_state_invalid' });
+    // Absence of a transport error is not proof of absence either.
+    await rows(
+      sql`UPDATE gateway_invoices SET last_inquiry_error_code=NULL WHERE payment_id=${paymentId}`,
+    );
+    await expect(archive()).rejects.toMatchObject({ code: 'commerce.payment_state_invalid' });
+  }, 90_000);
+
   it('F-01 keeps a signed approval received after an administrative closure visible for review', async () => {
     provider.drop = true;
     const { paymentId } = await choose();
@@ -1166,10 +1240,29 @@ describe('TonPays V2 custom checkout in the bot', () => {
       idempotencyKey: key(),
       absence: { orderId, supportReference: 'TP-15601', noObligation: true },
     });
+    const listed = async (workspace: 'active' | 'archived') =>
+      (
+        await ctx.container.paymentOperations.list(tenantA, owner, { search: { workspace } }, {})
+      ).items.map((item) => item.id);
+    const alerts = async () =>
+      (await ctx.container.paymentOperations.attention(tenantA, owner, {})).totals.PROVIDER_ERROR;
+    expect(await alerts()).toBe(1);
+    await ctx.container.payments.operate(tenantA, owner, paymentId, {
+      operation: 'ARCHIVE',
+      confirmed: true,
+      idempotencyKey: key(),
+    });
+    expect(await listed('archived')).toEqual([paymentId]);
+    expect(await listed('active')).toEqual([]);
+    expect(await alerts()).toBe(0);
     provider.creates.push(provider.lost!);
     provider.status = 'approved';
     provider.paid = provider.final;
     expect(await deliver('invoice.approved')).toBe('STORED');
+    // No provider_invoice_id is known yet. The signed inbox alone must reopen visibility.
+    expect(await listed('archived')).toEqual([]);
+    expect(await alerts()).toBe(1);
+    expect(await listed('active')).toEqual([paymentId]);
     await minute();
     await minute();
     expect(
@@ -1177,6 +1270,7 @@ describe('TonPays V2 custom checkout in the bot', () => {
         sql`SELECT late_completion_observed_at IS NOT NULL AS review FROM gateway_invoices`,
       ),
     ).toEqual([{ review: true }]);
+    expect(await listed('active')).toEqual([paymentId]);
     expect(await moneyMoved()).toEqual({
       payments: [{ state: 'EXPIRED' }],
       entries: [],

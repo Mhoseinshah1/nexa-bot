@@ -2363,8 +2363,8 @@ export class GatewayPaymentService {
       }
       /*
        * Round 11 A8: a rate limit only DELAYS. It never changes the attempt: no state, no
-       * deadline moved, no post-deadline allowance spent and an operator's request left
-       * standing (`rateLimited` below).
+       * deadline moved. V2 expiry probes consume a bounded read even on a 429.
+       * Other lanes keep their allowance and the operator's request standing.
        *
        * - Provider 429: not before the later of 60 s and what the limiter now pauses the key for
        *   (the provider's `Retry-After`, else the back-off, which grows with each consecutive
@@ -2406,11 +2406,20 @@ export class GatewayPaymentService {
        * post-deadline one, and the bound above stops the row at
        * `POST_DEADLINE_INQUIRY_MAX + GATEWAY_DECISION_RETRY_MAX`.
        */
+      // A manual V2 expiry check can pass the automatic cap once. It must not
+      // turn a persistent 429 into a perpetual operator request. Signed approvals,
+      // recorded decisions and the configured late-credit window keep their lanes.
+      const expiryProbe =
+        checkExpiry &&
+        postDeadline &&
+        !lateWindowOpen &&
+        !approvalUndecided &&
+        !signedApprovalRecheck;
       const ordinaryNextInquiryAt =
         scheduled !== null
           ? scheduled
           : // Round 11 A8: an operator's "ask again" that met a rate limit is asked once allowed.
-            operatorAsked && notBefore !== null
+            operatorAsked && !expiryProbe && notBefore !== null
             ? notBefore
             : approvalUndecided
               ? new Date(
@@ -2453,14 +2462,7 @@ export class GatewayPaymentService {
             // so does Nexa's own back-off when the provider sent none.
             ...(notBefore === null ? {} : { notBefore }),
             rateLimited: outcome.kind === 'RATE_LIMITED',
-            ...(checkExpiry &&
-            postDeadline &&
-            !operatorAsked &&
-            !lateWindowOpen &&
-            !approvalUndecided &&
-            !signedApprovalRecheck
-              ? { expiryProbe: true as const }
-              : {}),
+            ...(expiryProbe ? { expiryProbe: true as const } : {}),
             claimedUntil: leaseUntil,
             ...(tonPaysV2 === undefined
               ? {}

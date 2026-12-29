@@ -1188,7 +1188,7 @@ export interface GatewayInvoiceRepository {
        * post-deadline allowance and does not answer an operator's "ask again".
        */
       readonly rateLimited?: boolean;
-      /** Count an automatic V2 expiry probe even if the gateway throttled the GET. */
+      /** A V2 expiry probe consumes its slot and any manual request even on a 429. */
       readonly expiryProbe?: boolean;
       /**
        * FIX10 R1: the claim's lease this answer was asked under. When given, the answer is
