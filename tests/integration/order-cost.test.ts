@@ -285,16 +285,19 @@ describe('what a sale cost', () => {
       origin = 'STANDARD',
       bytes = 1073741824,
       currency = 'IRT',
+      price = 50000,
     ) => {
       const id = ctx.container.ids.uuid();
       await rows(sql`INSERT INTO orders (id,tenant_id,customer_id,state,purpose,product_id,panel_id,line_title,
         line_duration_days,line_traffic_bytes,line_quantity,line_unit_price_amount,subtotal_amount,
         discount_amount,total_amount,currency,quote,confirmed_at,settled_at,created_at,origin,source,source_ref)
         VALUES (${id},${tenantA.tenantId},${customer},'PAID',${purpose},${purpose === 'CUSTOM_SERVICE' ? null : plan},${panel},'Order',
-        ${purpose === 'ADD_TRAFFIC' ? 0 : 30},${bytes},1,50000,50000,0,50000,${currency},'{}'::jsonb,
+        ${purpose === 'ADD_TRAFFIC' ? 0 : 30},${bytes},1,${price},${price},0,${price},${currency},'{}'::jsonb,
         now(),now(),now(),${origin},${source},${source === 'NEXA' ? null : id})`);
       return id;
     };
+    const freeAddon = await put('ADD_TRAFFIC', 'NEXA', 'STANDARD', 1073741824, 'IRT', 0);
+    await rows(sql`UPDATE orders SET state='REFUNDED', refunded_at=now() WHERE id=${freeAddon}`);
     const undelivered = await sell(plan);
     await rows(sql`UPDATE orders SET state='REFUNDED', refunded_at=now() WHERE id=${undelivered}`);
     await rows(sql`INSERT INTO refunds (id,tenant_id,payment_id,customer_id,order_id,state,channel,

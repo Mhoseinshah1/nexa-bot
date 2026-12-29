@@ -168,6 +168,9 @@ export class DrizzleCostRepository implements CostRepository {
             eq(orders.origin, 'STANDARD'),
             eq(orders.businessDomain, 'VPN'),
             inArray(orders.state, ['PAID', 'REFUNDED']),
+            // Failed zero-price add-ons move to REFUNDED without a monetary refund row.
+            sql`NOT (${orders.state}='REFUNDED' AND ${orders.totalAmount}=0
+              AND ${orders.purpose} IN ('ADD_TRAFFIC','ADD_TIME'))`,
             // Match the automatic refund lane. An operator can enter the same free-text reason.
             sql`NOT EXISTS (
               SELECT 1 FROM refunds r
