@@ -18,6 +18,7 @@ import {
   type RefundCardInput,
 } from './tonpays-telegram.js';
 
+export const TONPAYS_V2_RECEIPT_SEEN = 'gateway_invoice.tonpays_v2_receipt_seen';
 export const TONPAYS_V2_MINIMUM_RIAL = 100_000n;
 export const TONPAYS_V2_MAXIMUM_RIAL = 100_000_000n;
 export const TONPAYS_V2_RECEIPT_LIMIT = 3;
@@ -77,6 +78,10 @@ export interface TonPaysV2InvoiceAmounts {
 }
 
 export interface TonPaysV2InvoiceObservation extends TonPaysV2InvoiceAmounts {
+  /** GET timing only. Never extends Nexa's payment or delivery window. */
+  readonly expiresAt?: Date;
+  /** A receipt uploaded outside Nexa still requires review on an expired invoice. */
+  readonly hasReceipts?: true;
   /** Why it was rejected, when it was. Absent from a signed callback's evidence. */
   readonly rejectionCode?: TonPaysV2RejectionCode | null;
   /** Absent from a signed callback's evidence; null when the invoice asks for none. */

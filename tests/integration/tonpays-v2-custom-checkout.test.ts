@@ -66,6 +66,10 @@ const systemActor = (correlationId: string): ActorContext => ({
 type Verification = 'pending' | 'verified' | 'blocked' | null;
 
 class DocumentedTonPays {
+  throttleLookups = false;
+  lifetimeMs = 3_600_000;
+  drop = false;
+  lost: Record<string, unknown> | null = null;
   status = 'pending';
   verification: Verification = null;
   refusal: { status: number; code: string } | null = null;
@@ -79,6 +83,10 @@ class DocumentedTonPays {
   at = new Date();
 
   reset(at: Date): void {
+    this.throttleLookups = false;
+    this.lifetimeMs = 3_600_000;
+    this.drop = false;
+    this.lost = null;
     this.status = 'pending';
     this.verification = null;
     this.refusal = null;
@@ -136,7 +144,9 @@ class DocumentedTonPays {
       ...(this.refundUrl === undefined ? {} : { web_refund_url: this.refundUrl }),
       created_at: this.at.toISOString(),
       expires_at:
-        this.status === 'pending' ? new Date(this.at.getTime() + 3_600_000).toISOString() : null,
+        this.status === 'pending'
+          ? new Date(this.at.getTime() + this.lifetimeMs).toISOString()
+          : null,
     };
   }
 
@@ -162,10 +172,21 @@ class DocumentedTonPays {
       if (body['source'] !== 'web' && !/^\d{3,64}$/u.test(String(body['payer']))) {
         return this.refuse(400, 'validation_failed', { payer: ['Invalid.'] });
       }
+      if (this.drop) {
+        this.lost = body;
+        throw Object.assign(new TypeError('fetch failed'), {
+          cause: Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }),
+        });
+      }
       this.creates.push(body);
       return ok(201);
     }
     if (init.method === 'GET' && path.startsWith('/invoices/')) {
+      if (this.throttleLookups)
+        return Response.json(
+          { success: false, code: 'throttled', data: null },
+          { status: 429, headers: { 'Retry-After': '120' } },
+        );
       return this.creates.length === 0 ? this.refuse(404, 'not_found') : ok(200);
     }
     if (init.method === 'GET' && path === `/refunds/${INVOICE}/`) {
@@ -951,6 +972,295 @@ describe('TonPays V2 custom checkout in the bot', () => {
     expect(lastOn(noticeId)).toContain('31,001');
     expect(lastOn(noticeId)).toContain('31001');
     expect(lastOn(noticeId)).not.toContain('65003');
+  });
+
+  async function minute() {
+    clock.at(new Date(clock.now().getTime() + 60_000));
+    await pass();
+    await ctx.container.paymentExpirySweep.runOnce(tenantA);
+  }
+
+  it('F-01 polls across expiry minute by minute without an expiry webhook', async () => {
+    clock.at(clock.now());
+    provider.at = clock.now();
+    provider.lifetimeMs = 62 * 60_000;
+    await choose();
+    for (let i = 1; i <= 75; i++) {
+      if (i === 60) {
+        // Also run the final ordinary slot exactly fifteen seconds before the deadline.
+        clock.at(new Date(provider.at.getTime() + 60 * 60_000 - 15_000));
+        await pass();
+        const [row] = await rows<{ due: Date }>(
+          sql`SELECT next_inquiry_at AS due FROM gateway_invoices`,
+        );
+        expect(new Date(row!.due).getTime()).toBe(provider.at.getTime() + 63 * 60_000);
+        clock.at(new Date(provider.at.getTime() + 60 * 60_000));
+        await pass();
+        await ctx.container.paymentExpirySweep.runOnce(tenantA);
+        continue;
+      }
+      if (i === 63) provider.status = 'expired';
+      provider.throttleLookups = i === 63;
+      const before = provider.calls.length;
+      await minute();
+      if (i === 63 || i === 65) expect(provider.calls.length).toBe(before + 1);
+      if (i === 64) expect(provider.calls.length).toBe(before);
+    }
+    expect(await rows(sql`SELECT provider_status, next_inquiry_at FROM gateway_invoices`)).toEqual([
+      { provider_status: 'expired', next_inquiry_at: null },
+    ]);
+    const topup = await topupCallback();
+    await tapOn(updateSeq, topup);
+    expect(await rows(sql`SELECT id FROM payments WHERE method='GATEWAY'`)).toHaveLength(2);
+  }, 90_000);
+
+  it('F-01 keeps lost creates uncertain after 404 and permits customer and audited operator reads', async () => {
+    clock.at(clock.now());
+    provider.drop = true;
+    const { paymentId } = await choose();
+    for (let i = 1; i <= 75; i++) await minute();
+    expect(await rows(sql`SELECT creation_state, outcome FROM gateway_invoices`)).toEqual([
+      { creation_state: 'CREATE_UNKNOWN', outcome: null },
+    ]);
+    const topup = await topupCallback();
+    await tapOn(updateSeq, topup);
+    expect(await rows(sql`SELECT id FROM payments WHERE method='GATEWAY'`)).toHaveLength(1);
+    expect(lastReply()).toContain('دوباره پرداخت نکنید');
+    expect(JSON.stringify(telegram.sent.at(-1))).toContain(`gc:${paymentId}`);
+    const calls = provider.calls.length;
+    await tapOn(updateSeq, `gc:${paymentId}`);
+    await pass();
+    expect(provider.calls.slice(calls)).toHaveLength(1);
+    expect(provider.calls.at(-1)).toContain(String(provider.lost!['order_id']));
+    await expect(
+      ctx.container.payments.reconcileGatewayPayment(tenantA, owner, paymentId, {
+        to: 'FAILED',
+        note: '404',
+        idempotencyKey: key(),
+      }),
+    ).rejects.toThrow();
+    await minute();
+    provider.drop = false;
+    provider.creates.push(provider.lost!);
+    provider.status = 'expired';
+    const command = { operation: 'REFRESH', confirmed: true, idempotencyKey: key() } as const;
+    for (let i = 0; i < 2; i++)
+      expect(await ctx.container.payments.operate(tenantA, owner, paymentId, command)).toBe(true);
+    await pass();
+    expect(await rows(sql`SELECT creation_state, provider_status FROM gateway_invoices`)).toEqual([
+      { creation_state: 'CREATED', provider_status: 'expired' },
+    ]);
+    await tapOn(updateSeq, topup);
+    expect(await rows(sql`SELECT id FROM payments WHERE method='GATEWAY'`)).toHaveLength(2);
+    expect((await moneyMoved()).entries).toEqual([]);
+  }, 90_000);
+
+  it('F-01 bounds automatic reads even if the provider remains pending', async () => {
+    clock.at(clock.now());
+    await choose();
+    for (let i = 1; i <= 85; i++) await minute();
+    expect(
+      await rows(
+        sql`SELECT provider_status, next_inquiry_at, post_deadline_inquiries FROM gateway_invoices`,
+      ),
+    ).toEqual([{ provider_status: 'pending', next_inquiry_at: null, post_deadline_inquiries: 3 }]);
+    const topup = await topupCallback();
+    await tapOn(updateSeq, topup);
+    expect(await rows(sql`SELECT id FROM payments WHERE method='GATEWAY'`)).toHaveLength(1);
+    expect(lastReply()).toContain('دوباره پرداخت نکنید');
+  }, 90_000);
+
+  it('F-01 limits repeated post-expiry throttling without bypassing Retry-After', async () => {
+    clock.at(clock.now());
+    await choose();
+    for (let i = 1; i <= 70; i++) {
+      if (i === 60) provider.throttleLookups = true;
+      const before = provider.calls.length;
+      await minute();
+      if (i >= 60) expect(provider.calls.length - before).toBe([60, 62, 64].includes(i) ? 1 : 0);
+    }
+    expect(
+      await rows(
+        sql`SELECT post_deadline_inquiries, next_inquiry_at, outcome FROM gateway_invoices`,
+      ),
+    ).toEqual([{ post_deadline_inquiries: 3, next_inquiry_at: null, outcome: null }]);
+  }, 90_000);
+
+  it('F-01 requires owner attestation scoped to the missing order and serializes concurrent release', async () => {
+    clock.at(clock.now());
+    provider.drop = true;
+    const { paymentId } = await choose();
+    for (let i = 1; i <= 75; i++) await minute();
+    const orderId = String(provider.lost!['order_id']);
+    const command = {
+      operation: 'CONFIRM_ABSENCE',
+      confirmed: true,
+      idempotencyKey: key(),
+      absence: { orderId, supportReference: 'TP-15600', noObligation: true },
+    } as const;
+    const payments = ctx.container.payments;
+    const reader = adminActorFor(
+      await createAdmin(ctx.container, tenantA, {
+        username: 'observer-f01',
+        roleKeys: ['observer'],
+      }),
+    );
+    await expect(payments.operate(tenantA, reader, paymentId, command)).rejects.toThrow();
+    await expect(
+      payments.operate(tenantA, owner, paymentId, {
+        ...command,
+        absence: { ...command.absence, orderId: 'NX123456789012345678' },
+      }),
+    ).rejects.toThrow();
+    const topup = () =>
+      payments.requestGatewayTopup(SCOPE, systemActor('new-attempt'), customer, {
+        idempotencyKey: key(),
+        amount: money(250000n, 'IRT'),
+        provider: 'TONPAYS_V2',
+      });
+    const blocked = await Promise.allSettled([
+      topup(),
+      payments.requestWalletTopupTyped(SCOPE, systemActor('manual'), customer, {
+        idempotencyKey: key(),
+        provider: 'MANUAL_TRANSFER',
+        amount: money(250000n, 'IRT'),
+      }),
+    ]);
+    expect(blocked).toMatchObject([
+      { status: 'rejected', reason: { paymentId } },
+      { status: 'rejected', reason: { paymentId } },
+    ]);
+    await expect(
+      payments.requestManualTransfer(SCOPE, systemActor('manual-order'), customer, {
+        idempotencyKey: key(),
+        orderId: await draftOrder(),
+      }),
+    ).rejects.toMatchObject({ paymentId });
+    expect(
+      await Promise.all([0, 1].map(() => payments.operate(tenantA, owner, paymentId, command))),
+    ).toEqual([true, true]);
+    expect(
+      await rows(sql`SELECT actor_id, after->>'supportReference' AS ticket, after->>'providerOrderId' AS target FROM audit_logs
+      WHERE entity_id=${paymentId} AND action='payment.operations.confirm_absence' AND result='SUCCESS'`),
+    ).toEqual([{ actor_id: ownerId, ticket: 'TP-15600', target: orderId }]);
+    expect(await moneyMoved()).toEqual({
+      payments: [{ state: 'EXPIRED' }],
+      entries: [],
+      services: [],
+    });
+    expect(await rows(sql`SELECT outcome FROM gateway_invoices`)).toEqual([
+      { outcome: 'UNSUCCESSFUL' },
+    ]);
+    await Promise.allSettled([topup(), topup()]);
+    expect(await rows(sql`SELECT id FROM payments WHERE method='GATEWAY'`)).toHaveLength(2);
+  }, 90_000);
+
+  it('F-01 keeps a signed approval received after an administrative closure visible for review', async () => {
+    provider.drop = true;
+    const { paymentId } = await choose();
+    for (let i = 1; i <= 70; i++) await minute();
+    const orderId = String(provider.lost!['order_id']);
+    await ctx.container.payments.operate(tenantA, owner, paymentId, {
+      operation: 'CONFIRM_ABSENCE',
+      confirmed: true,
+      idempotencyKey: key(),
+      absence: { orderId, supportReference: 'TP-15601', noObligation: true },
+    });
+    provider.creates.push(provider.lost!);
+    provider.status = 'approved';
+    provider.paid = provider.final;
+    expect(await deliver('invoice.approved')).toBe('STORED');
+    await minute();
+    await minute();
+    expect(
+      await rows(
+        sql`SELECT late_completion_observed_at IS NOT NULL AS review FROM gateway_invoices`,
+      ),
+    ).toEqual([{ review: true }]);
+    expect(await moneyMoved()).toEqual({
+      payments: [{ state: 'EXPIRED' }],
+      entries: [],
+      services: [],
+    });
+  }, 90_000);
+
+  it('F-01 keeps expired invoices with provider receipts or competing signed approvals blocked', async () => {
+    const { paymentId } = await choose();
+    provider.receipts.push({
+      file: 'https://api.tonpays.org/media/v2.jpg',
+      created_at: provider.at.toISOString(),
+    });
+    provider.status = 'expired';
+    await later();
+    expect(await rows(sql`SELECT last_inquiry_error_code FROM gateway_invoices`)).toEqual([
+      { last_inquiry_error_code: 'nexa.tonpays_v2_expiry_review' },
+    ]);
+    provider.receipts = [];
+    provider.throttleLookups = true;
+    await later(12);
+    expect(
+      await rows(sql`SELECT inquiry_not_before IS NOT NULL AS paused FROM gateway_invoices`),
+    ).toEqual([{ paused: true }]);
+    provider.throttleLookups = false;
+    await later(12);
+    expect(await rows(sql`SELECT last_inquiry_error_code FROM gateway_invoices`)).toEqual([
+      { last_inquiry_error_code: 'nexa.tonpays_v2_expiry_review' },
+    ]);
+    expect(
+      await rows(
+        sql`SELECT after FROM audit_logs WHERE entity_id=${paymentId} AND action='gateway_invoice.tonpays_v2_receipt_seen'`,
+      ),
+    ).toEqual([{ after: { receiptObserved: true } }]);
+    const check = () =>
+      ctx.container.payments.assertNoPreviousTelegramInvoice(SCOPE, systemActor('same'), customer);
+    await expect(check()).rejects.toMatchObject({ paymentId });
+    const topup = await topupCallback();
+    await tapOn(updateSeq, topup);
+    expect(JSON.stringify(telegram.sent.at(-1))).toContain(`gc:${paymentId}`);
+    provider.status = 'approved';
+    provider.paid = provider.final;
+    expect(await deliver('invoice.approved')).toBe('STORED');
+    await expect(check()).rejects.toMatchObject({ paymentId });
+    expect((await moneyMoved()).entries).toEqual([]);
+  });
+
+  it('F-01 preserves paid rial through a contradictory pending zero and later expiry', async () => {
+    const { paymentId } = await choose();
+    provider.status = 'need_action_less';
+    provider.paid = 55156;
+    await later();
+    provider.status = 'pending';
+    provider.paid = 0;
+    await later(12);
+    expect(
+      await rows(
+        sql`SELECT provider_status,tonpays_v2_paid_amount::text AS paid,last_inquiry_error_code FROM gateway_invoices`,
+      ),
+    ).toEqual([
+      {
+        provider_status: 'need_action_less',
+        paid: '55156',
+        last_inquiry_error_code: 'nexa.tonpays_v2_amount_review',
+      },
+    ]);
+    provider.status = 'expired';
+    await later(12);
+    await expect(
+      ctx.container.payments.assertNoPreviousTelegramInvoice(SCOPE, systemActor('same'), customer),
+    ).rejects.toMatchObject({ paymentId });
+    expect(
+      await rows(
+        sql`SELECT tonpays_v2_paid_amount::text AS paid,last_inquiry_error_code FROM gateway_invoices`,
+      ),
+    ).toEqual([{ paid: '55156', last_inquiry_error_code: 'nexa.tonpays_v2_expiry_review' }]);
+    provider.status = 'rejected';
+    provider.rejection = { code: 'other', user_message: 'x' };
+    provider.paid = 55156;
+    await later(12);
+    await expect(
+      ctx.container.payments.assertNoPreviousTelegramInvoice(SCOPE, systemActor('same'), customer),
+    ).resolves.toBeUndefined();
+    expect((await moneyMoved()).entries).toEqual([]);
   });
 
   it('lets an unpaid purchase past its deadline stop blocking a fresh top-up invoice', async () => {

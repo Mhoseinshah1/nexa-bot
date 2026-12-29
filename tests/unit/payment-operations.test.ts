@@ -3,6 +3,7 @@ import {
   PAYMENT_OPS_QUEUES,
   paymentAttentionQuerySchema,
   paymentListQuerySchema,
+  paymentOperationRequestSchema,
   paymentTimelineResponseSchema,
   type ActorContext,
   type CorrelationId,
@@ -420,4 +421,20 @@ describe('PaymentOperationsService', () => {
     expect(view.window).toBeNull();
     expect(resolved).toEqual([]);
   });
+});
+
+it('requires a separate support attestation for missing TonPays invoices and excludes it from routine actions', () => {
+  const request = { operation: 'CONFIRM_ABSENCE', confirmed: true, idempotencyKey: 'absent-one' };
+  const absence = {
+    orderId: 'NX123456789012345678',
+    supportReference: 'TP-15600',
+    noObligation: true,
+  };
+  const valid = (input: unknown) => paymentOperationRequestSchema.safeParse(input).success;
+  expect(valid(request)).toBe(false);
+  expect(valid({ ...request, note: '404' })).toBe(false);
+  expect(valid({ ...request, absence: { ...absence, supportReference: '404' } })).toBe(false);
+  expect(valid({ ...request, absence: { ...absence, noObligation: false } })).toBe(false);
+  expect(valid({ ...request, operation: 'REFRESH', absence })).toBe(false);
+  expect(valid({ ...request, absence })).toBe(true);
 });

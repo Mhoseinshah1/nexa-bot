@@ -16,6 +16,7 @@ import {
   type RefundState,
   type RefundView,
   type GatewayConversionPolicy,
+  paymentAbsenceSchema,
   type PaymentOperation,
   type PaymentMethod,
   type PaymentReceiptView,
@@ -96,6 +97,7 @@ import {
   RowActions,
   Empty,
   Field,
+  Checkbox,
   Input,
   KV,
   Ltr,
@@ -915,6 +917,7 @@ const operationLabels: Record<PaymentOperation, WebKey> = {
   CANCEL: 'web.payment_manage_cancel',
   EXPIRE: 'web.payment_manage_expire',
   REFRESH: 'web.payment_manage_refresh',
+  CONFIRM_ABSENCE: 'web.payment_manage_absence',
   NOTE: 'web.payment_manage_note',
 };
 const skippedLabels: Record<PaymentOperation, WebKey> = {
@@ -923,6 +926,7 @@ const skippedLabels: Record<PaymentOperation, WebKey> = {
   CANCEL: 'web.payment_skip_cancel',
   EXPIRE: 'web.payment_skip_expire',
   REFRESH: 'web.payment_skip_refresh',
+  CONFIRM_ABSENCE: 'web.payment_manage_skip_reason',
   NOTE: 'web.payment_manage_skip_reason',
 };
 const bulkOperations: readonly PaymentOperation[] = [
@@ -945,13 +949,18 @@ function OperationDialog({
   clear: () => void;
 }) {
   const [note, setNote] = useState('');
+  const [orderId, setOrderId] = useState('');
+  const [supportReference, setSupportReference] = useState('');
+  const [noObligation, setNoObligation] = useState(false);
+  const proof = paymentAbsenceSchema.safeParse({ orderId, supportReference, noObligation });
+  const absence = operation === 'CONFIRM_ABSENCE' && proof.success ? proof.data : undefined;
   const queries = useQueryClient();
   const key = useSubmissionKey();
   const eligible = rows.filter((row) => row.operations?.includes(operation));
   const submit = useMutation({
     retry: false,
     mutationFn: async () => {
-      const batch = key.current({ ids: rows.map((row) => row.id), operation, note });
+      const batch = key.current({ ids: rows.map((row) => row.id), operation, note, absence });
       const results = new Map<string, string>();
       for (const row of eligible) {
         try {
@@ -960,6 +969,7 @@ function OperationDialog({
             confirmed: true,
             idempotencyKey: batch + '-' + row.id,
             ...(operation === 'NOTE' ? { note } : {}),
+            ...(absence === undefined ? {} : { absence }),
           });
           results.set(
             row.id,
@@ -1006,7 +1016,10 @@ function OperationDialog({
             <Button
               variant="primary"
               disabled={
-                submit.isPending || !eligible.length || (operation === 'NOTE' && !note.trim())
+                submit.isPending ||
+                !eligible.length ||
+                (operation === 'NOTE' && !note.trim()) ||
+                (operation === 'CONFIRM_ABSENCE' && (rows.length !== 1 || !absence))
               }
               onClick={() => submit.mutate()}
             >
@@ -1021,6 +1034,34 @@ function OperationDialog({
         {t('web.payment_manage_skipped')} {formatNumber(rows.length - eligible.length)}
       </p>
       {operation === 'ARCHIVE' && <p>{t('web.payment_archive_hint')}</p>}
+      {operation === 'CONFIRM_ABSENCE' && (
+        <fieldset disabled={submit.isPending || !!submit.data}>
+          <p>{t('web.payment_absence_hint')}</p>
+          <Field htmlFor="absence-order" label={t('web.payment_absence_order')}>
+            <Input
+              id="absence-order"
+              dir="ltr"
+              maxLength={20}
+              value={orderId}
+              onChange={(event) => setOrderId(event.target.value)}
+            />
+          </Field>
+          <Field htmlFor="absence-ticket" label={t('web.payment_absence_ticket')}>
+            <Input
+              id="absence-ticket"
+              dir="ltr"
+              maxLength={80}
+              value={supportReference}
+              onChange={(event) => setSupportReference(event.target.value)}
+            />
+          </Field>
+          <Checkbox
+            checked={noObligation}
+            onChange={setNoObligation}
+            label={t('web.payment_absence_confirm')}
+          />
+        </fieldset>
+      )}
       {operation === 'NOTE' && (
         <label>
           {t('web.payment_manage_privacy')}
@@ -2888,6 +2929,14 @@ export function PaymentDetailPage({
                       {row.gatewayProvider === 'TONPAYS_V2' &&
                         row.gatewayInvoice.providerStatus === 'need_action_less' && (
                           <Banner tone="warn">{t('web.payment_v2_short')}</Banner>
+                        )}
+                      {row.gatewayProvider === 'TONPAYS_V2' &&
+                        row.gatewayInvoice.creationState === 'CREATE_UNKNOWN' &&
+                        row.gatewayInvoice.outcome === null && (
+                          <Banner tone="warn">
+                            {t('web.payment_absence_escalate')}{' '}
+                            <Copyable value={row.gatewayInvoice.providerOrderId} />
+                          </Banner>
                         )}
                       {row.gatewayInvoice.tonPaysV2 !== undefined && (
                         <TonPaysV2InvoiceFacts invoice={row.gatewayInvoice.tonPaysV2} />

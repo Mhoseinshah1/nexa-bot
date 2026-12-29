@@ -790,6 +790,11 @@ export interface ClaimedGatewayInvoice {
 }
 
 export interface GatewayInvoiceRepository {
+  hasTonPaysV2ReceiptEvidence(
+    scope: TenantContext,
+    paymentId: PaymentId,
+    tx: unknown,
+  ): Promise<boolean>;
   recordTetraPayWalletApplication?(
     scope: TenantContext,
     paymentId: PaymentId,
@@ -1183,6 +1188,8 @@ export interface GatewayInvoiceRepository {
        * post-deadline allowance and does not answer an operator's "ask again".
        */
       readonly rateLimited?: boolean;
+      /** Count an automatic V2 expiry probe even if the gateway throttled the GET. */
+      readonly expiryProbe?: boolean;
       /**
        * FIX10 R1: the claim's lease this answer was asked under. When given, the answer is
        * recorded only while `inquiry_claimed_until` still carries it — a replica whose lease

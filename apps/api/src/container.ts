@@ -5618,6 +5618,11 @@ export function createContainer(
     ids,
   });
   const paymentServiceDeps: PaymentServiceDeps = {
+    isOwner: async (scope, actor, tx) =>
+      actor.type === 'WEB_ADMIN' &&
+      actor.id !== null &&
+      actor.impersonation === undefined &&
+      (await admins.roleKeysFor(scope, actor.id as AdminId, tx)).includes(OWNER_ROLE_KEY),
     operatorCancels: gatewayProviderRequestRepository,
     resellers: resellerService,
     resellerTiers: resellerTierProgression,

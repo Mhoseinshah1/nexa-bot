@@ -2,10 +2,12 @@ import type { TetraPayEvidence } from '@nexa/contracts';
 import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lte, ne, or, sql } from 'drizzle-orm';
 import { STARS_REFUNDED_STATUS } from '../domain/telegram-stars.js';
 import {
+  TONPAYS_V2_RECEIPT_SEEN,
   tonPaysV2InvoiceBreakdown,
   type TonPaysV2InvoiceObservation,
 } from '../domain/tonpays-v2.js';
-import { receiptInFlight, type PaymentLane } from './drizzle-payment.repository.js';
+import type { PaymentLane } from './drizzle-payment.repository.js';
+import { pendingPayout, receiptFiledCondition, receiptInFlight } from './payment-ops-queue-sql.js';
 import type {
   FxBaseAsset,
   FxSource,
@@ -32,6 +34,7 @@ import {
   type TransactionScope,
 } from '../../../../infrastructure/persistence/unit-of-work.js';
 import {
+  auditLogs,
   gatewayCustomerNumbers,
   gatewayInvoiceCards,
   gatewayInvoices,
@@ -1022,6 +1025,7 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
              */
             and(
               eq(gatewayInvoices.creationState, 'CREATE_UNKNOWN'),
+              or(ne(gatewayInvoices.provider, 'TONPAYS_V2'), isNull(gatewayInvoices.outcome)),
               inArray(gatewayInvoices.provider, [...ORDER_ID_INQUIRY_PROVIDERS]),
             ),
           ),
@@ -1405,6 +1409,25 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
     return rows.length > 0;
   }
 
+  // The tenant's append-only audit history survives retention and tenant
+  // archive restores (ADR 0007). Only the presence of a receipt is retained.
+  async hasTonPaysV2ReceiptEvidence(scope: TenantContext, paymentId: PaymentId, tx: unknown) {
+    const [row] = await this.exec(tx)
+      .select({ id: auditLogs.id })
+      .from(auditLogs)
+      .where(
+        and(
+          eq(auditLogs.tenantId, requireTenantId(scope)),
+          eq(auditLogs.entityType, 'Payment'),
+          eq(auditLogs.entityId, paymentId),
+          eq(auditLogs.action, TONPAYS_V2_RECEIPT_SEEN),
+          eq(auditLogs.result, 'SUCCESS'),
+        ),
+      )
+      .limit(1);
+    return row !== undefined;
+  }
+
   async recordInquiry(
     scope: TenantContext,
     paymentId: PaymentId,
@@ -1427,6 +1450,8 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
       readonly method?: string | null;
       readonly notBefore?: Date | null;
       readonly rateLimited?: boolean;
+      /** Count an automatic V2 expiry probe even if the gateway throttled the GET. */
+      readonly expiryProbe?: boolean;
       readonly claimedUntil?: Date;
     },
     now: Date,
@@ -1540,7 +1565,8 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
         inquiryAttempts: sql`${gatewayInvoices.inquiryAttempts} + 1`,
         // Round 11 A8: a rate-limited inquiry asked nothing, so it spends none of the
         // post-deadline allowance and leaves an operator's request standing.
-        ...(result.postDeadline && result.rateLimited !== true
+        // Automatic V2 expiry probes have a hard cap, even on repeated 429s.
+        ...(result.postDeadline && (result.rateLimited !== true || result.expiryProbe === true)
           ? { postDeadlineInquiries: sql`${gatewayInvoices.postDeadlineInquiries} + 1` }
           : {}),
         nextInquiryAt,
@@ -1885,6 +1911,9 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
           // invoice. A timeout, local deadline, receipt or pending payout keeps the lock.
           sql`NOT COALESCE((
             ${gatewayInvoices.creationState} = 'CREATED'
+            AND ${gatewayInvoices.providerInvoiceId} IS NOT NULL
+            AND ${gatewayInvoices.lastSuccessfulInquiryAt} = ${gatewayInvoices.lastInquiryAt}
+            AND ${gatewayInvoices.lateCompletionObservedAt} IS NULL
             AND ${gatewayInvoices.providerStatus} = 'expired'
             AND ${gatewayInvoices.providerPaid} IS FALSE
             AND ${gatewayInvoices.tonPaysV2PaidAmount} = 0
@@ -1893,6 +1922,12 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
             AND ${gatewayInvoices.lastInquiryErrorCode} IS NULL
             AND (${gatewayInvoices.lastWebhookAt} IS NULL OR ${gatewayInvoices.lastWebhookAt} <= ${gatewayInvoices.lastInquiryAt})
             AND ${payments.providerReviewUntil} IS NULL
+            AND NOT ${receiptFiledCondition()} AND NOT ${pendingPayout()}
+            AND NOT EXISTS (SELECT 1 FROM tonpays_v2_callback_inbox c
+              WHERE c.tenant_id=${gatewayInvoices.tenantId}
+              AND c.provider_account_id=${gatewayInvoices.tonPaysV2AccountId}
+              AND c.order_id=${gatewayInvoices.providerOrderId}
+              AND c.event='invoice.approved')
             AND NOT ${receiptInFlight()}), false)`,
         ),
       )

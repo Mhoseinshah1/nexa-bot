@@ -59,6 +59,7 @@ import {
 } from '../../../../infrastructure/persistence/schema.js';
 import {
   canCloseV2Failure,
+  canConfirmTonPaysAbsence,
   receiptInFlight,
   matchingLateCredit,
   historicalV2Rejection,
@@ -258,6 +259,7 @@ export class DrizzlePaymentRepository implements PaymentRepository {
       .select({
         id: payments.id,
         archived: sql<boolean>`${payments.archivedAt} IS NOT NULL`,
+        canConfirmAbsence: sql<boolean>`${payments.state}='EXPIRED' AND ${canConfirmTonPaysAbsence()}`,
         canCloseV2: sql<boolean>`${canCloseV2Failure()}`,
         hasLateCredit: sql<boolean>`${payments.state}='UNKNOWN' AND ${matchingLateCredit(false)}`,
         historicalV2: sql<boolean>`${payments.state}='UNKNOWN' AND ${historicalV2Rejection()}`,

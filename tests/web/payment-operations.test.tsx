@@ -396,6 +396,36 @@ it('requires confirmation and sends the allowed archive command with a submissio
   });
 });
 
+it('requires explicit order-scoped support evidence before closing a missing invoice', async () => {
+  const api = stubApi([
+    ...routes([gatewayRow({ state: 'EXPIRED', operations: ['CONFIRM_ABSENCE'] })]),
+    { url: `/payments/${ROW_ID}/operations`, body: { requested: true } },
+  ]);
+  renderPage(<PaymentsPage route={routeOf()} denied={false} mayReconcile />);
+  await screen.findByText('np-ref-0001');
+  fireEvent.click(screen.getByText(t('web.payment_actions')));
+  fireEvent.click(screen.getByRole('button', { name: t('web.payment_manage_absence') }));
+  const submit = screen.getByRole('button', { name: t('web.payment_manage_confirm') });
+  const orderId = 'NX123456789012345678';
+  const supportReference = 'TP-15600';
+  fireEvent.change(screen.getByLabelText(t('web.payment_absence_order')), {
+    target: { value: orderId },
+  });
+  fireEvent.change(screen.getByLabelText(t('web.payment_absence_ticket')), {
+    target: { value: supportReference },
+  });
+  fireEvent.click(submit);
+  expect(api.calls.some((call) => call.method === 'POST')).toBe(false);
+  fireEvent.click(screen.getByLabelText(t('web.payment_absence_confirm')));
+  fireEvent.click(submit);
+  await screen.findByText(t('web.payment_manage_done'));
+  expect(api.calls.find((call) => call.method === 'POST')?.body).toMatchObject({
+    operation: 'CONFIRM_ABSENCE',
+    confirmed: true,
+    absence: { orderId, supportReference, noObligation: true },
+  });
+});
+
 it('previews a mixed selection and submits only the eligible row', async () => {
   const api = stubApi([
     ...routes([
