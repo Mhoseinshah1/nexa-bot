@@ -148,6 +148,8 @@ export const digitalShopPaymentSchema = z.strictObject({
   method: z.enum(DIGITAL_PAYMENT_METHODS),
   state: paymentStateSchema,
   receiptFiled: z.boolean(),
+  /** Opt-in only. Older clients parse this payload strictly. */
+  underReview: z.boolean().optional(),
   gateway: miniAppGatewayAttemptSchema.nullable(),
   transfer: miniAppCardInstructionSchema.nullable(),
 });

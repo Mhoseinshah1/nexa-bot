@@ -805,6 +805,7 @@ export const miniAppPaymentListSchema = z.object({
       provider: z.enum(PAYMENT_GATEWAY_PROVIDERS).nullable(),
       /** True for a wallet top-up (no order). */
       topup: z.boolean(),
+      expiresAt: isoSchema.nullable().optional(),
       createdAt: isoSchema,
     }),
   ),
