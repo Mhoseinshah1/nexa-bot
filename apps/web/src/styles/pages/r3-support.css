@@ -1,0 +1,428 @@
+/* Business chat: badges stay together, the hand-off reason has its own line. */
+.r3-chat .bchat-state-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.r3-chat .bchat-markers {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+.r3-chat .bchat-state-sub {
+  flex-basis: auto;
+}
+.r3-chat .bchat-reason {
+  display: block;
+  line-height: 1.75;
+  text-wrap: pretty;
+  font-size: var(--fs-xs);
+  color: var(--fg-2);
+}
+.r3-chat .bchat-inbox a.bchat-preview {
+  -webkit-line-clamp: 3;
+  max-width: none;
+  line-height: 1.8;
+  color: var(--fg-2);
+  font-size: var(--fs-sm);
+  border: 0;
+  text-decoration: none;
+}
+.r3-chat .bchat-inbox a.bchat-preview:hover {
+  text-decoration: underline;
+}
+.r3-chat .bchat-wait {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 9px;
+  font-size: var(--fs-sm);
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+.r3-chat .r3-needs-agent td:first-child {
+  border-inline-start: 3px solid var(--danger);
+}
+:is(.r3-chat, .r3-tickets) .ident-cell {
+  align-items: flex-start;
+  gap: 3px;
+}
+:is(.r3-chat, .r3-tickets) .ident-cell .name {
+  font-weight: 650;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+:is(.r3-chat, .r3-tickets) .ident-cell .handles {
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  line-height: 1.45;
+  max-width: 100%;
+}
+:is(.r3-chat, .r3-tickets) .handles .ltr {
+  overflow-wrap: anywhere;
+  white-space: normal;
+  unicode-bidi: isolate;
+}
+.r3-tickets .tbl a.tickets-number {
+  display: inline-flex;
+  border-radius: 8px;
+  padding: 1px 8px;
+  color: var(--fg);
+  background: var(--accent-soft);
+  text-decoration: none;
+}
+.r3-tickets [data-field='ticket'] .cell-main > span:first-child {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+.r3-tickets [data-field='ticket'] .cell-main > span + span {
+  color: var(--fg-2);
+  line-height: 1.65;
+  font-size: var(--fs-sm);
+  margin-block-start: 4px;
+}
+:is(.r3-tickets, .r3-chat) .tbl [data-field='last'],
+.r3-tickets .tbl [data-field='created'] {
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-2);
+}
+@media (min-width: 821px) {
+  .r3-chat .bchat-inbox .tbl {
+    table-layout: fixed;
+    width: 100%;
+  }
+  .r3-chat .tbl th {
+    white-space: normal;
+  }
+  .r3-chat th[data-field='customer'] {
+    width: 18%;
+  }
+  .r3-chat th[data-field='state'] {
+    width: 28%;
+  }
+  .r3-chat th[data-field='wait'] {
+    width: 116px;
+  }
+  .r3-chat th[data-field='last'] {
+    width: 155px;
+  }
+  .r3-chat .tbl [data-field='wait'],
+  .r3-chat .tbl [data-field='last'],
+  .r3-tickets
+    .tbl
+    :is(
+      [data-field='category'],
+      [data-field='priority'],
+      [data-field='assignee'],
+      [data-field='last'],
+      [data-field='created']
+    ),
+  .sk-articles .tbl :is(th, td):not([data-field='title']),
+  .r3-faq .tbl :is(th, td):not([data-field='question']) {
+    text-align: center;
+  }
+  :is(.r3-faq, .sk-articles) .tbl .row-actions {
+    justify-content: center;
+  }
+  :is(.r3-faq, .sk-articles, .r3-chat, .r3-tickets) .tbl td {
+    padding-block: 11px;
+  }
+  .r3-chat .tbl td[data-field='customer'] .handles {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .r3-tickets .tbl [data-field='customer'] {
+    min-width: 105px;
+  }
+  .r3-tickets .tbl td[data-field='customer'] .handles {
+    max-width: 165px;
+  }
+  .r3-tickets .tbl :is(th, td) {
+    padding-inline: 10px;
+  }
+}
+/* Questions and articles can be read in place, including in read-only mode. */
+.r3-faq-filter,
+.r3-faq-none,
+.r3-knowledge-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.r3-faq-filter {
+  padding: 0 16px 14px;
+  gap: 12px;
+}
+.r3-faq-filter .filter-row {
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+.r3-faq-find {
+  position: relative;
+  flex: 1 1 270px;
+  min-width: 0;
+}
+.r3-faq-find svg {
+  position: absolute;
+  inset-inline-start: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--fg-3);
+  pointer-events: none;
+}
+.r3-faq .r3-faq-find .input {
+  width: 100%;
+  padding-inline-start: 38px;
+  border-radius: 11px;
+}
+.r3-faq-none {
+  justify-content: center;
+  padding: 24px;
+}
+.r3-faq td[data-field='order'] .num {
+  display: inline-grid;
+  place-items: center;
+  min-width: 32px;
+  min-height: 30px;
+  padding: 2px 6px;
+  border-radius: 9px;
+  background: var(--panel-row);
+  border: 1px solid var(--line);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+.r3-excerpt {
+  min-width: 0;
+  max-width: 100%;
+  display: grid;
+  gap: 4px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  text-align: start;
+}
+.r3-excerpt button {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  background: none;
+  text-align: start;
+  font: inherit;
+  font-weight: 650;
+  color: var(--fg);
+  cursor: pointer;
+  border: 0;
+  padding: 0;
+  line-height: 1.7;
+  border-radius: 6px;
+}
+.r3-excerpt button svg {
+  flex: none;
+  align-self: flex-start;
+  margin-block-start: 5px;
+  color: var(--fg-3);
+}
+.r3-excerpt button[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+.r3-excerpt .support-answer {
+  padding-inline-start: 22px;
+  line-height: 1.8;
+  font-size: var(--fs-sm);
+  color: var(--fg-2);
+}
+.r3-excerpt button[aria-expanded='true'] + .support-answer {
+  display: block;
+  white-space: pre-wrap;
+  border-radius: 10px;
+  background: var(--panel-row);
+  border-inline-start: 2px solid var(--fg-3);
+  padding: 10px 14px;
+}
+.r3-knowledge-actions {
+  gap: 6px;
+}
+.sk-articles [data-lifecycle] {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  justify-content: center;
+}
+:is(.r3-faq, .sk-articles) .tbl .row-actions .btn.ghost {
+  background: var(--panel-row);
+  border: 1px solid var(--line);
+}
+:is(.r3-faq, .sk-articles) .tbl .row-actions .btn.ghost:hover {
+  background: var(--accent-soft);
+}
+/* Analytics: six consistent metrics and an optional glossary. */
+.sa-range-card .sa-range p {
+  margin: 0;
+  margin-inline-start: auto;
+  line-height: 1.8;
+  font-variant-numeric: tabular-nums;
+}
+.sa-body > .stat-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 12px;
+}
+.sa-body .stat-grid .card.stat {
+  padding: 14px 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  text-align: center;
+  gap: 8px;
+}
+.sa-body .stat-grid .stat .lbl {
+  font-size: var(--fs-sm);
+  justify-content: center;
+  align-items: center;
+  color: var(--fg-2);
+  white-space: normal;
+  line-height: 1.65;
+}
+.sa-body .stat .lbl svg {
+  flex: none;
+}
+.sa-body .stat-grid .stat .val {
+  font-size: clamp(20px, 1.7vw, 28px);
+  margin: 0;
+  justify-content: center;
+}
+.sa-body .stat-grid .stat .val .num {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.sa-body .stat-grid .stat:nth-child(5) .val {
+  color: var(--ok);
+}
+.sa-body .r3-stat-help {
+  font-size: var(--fs-sm);
+}
+.r3-stat-help summary {
+  cursor: pointer;
+  color: var(--fg-2);
+  width: fit-content;
+}
+.r3-stat-help dl {
+  margin: 10px 0 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+  gap: 12px;
+}
+.r3-stat-help dl > div {
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: var(--panel-row);
+  border: 1px solid var(--line);
+}
+.r3-stat-help dt {
+  font-weight: 650;
+}
+.r3-stat-help dd {
+  line-height: 1.85;
+  color: var(--fg-2);
+  margin: 5px 0 0;
+}
+@media (max-width: 1300px) {
+  .sa-body > .stat-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (max-width: 820px) {
+  .r3-excerpt {
+    width: 100%;
+  }
+  .r3-chat .bchat-state-cell {
+    align-items: flex-start;
+  }
+  .r3-chat .bchat-markers {
+    justify-content: flex-start;
+  }
+  .r3-chat .tbl-wrap.stack .tbl td[data-field='preview'],
+  :is(.sk-articles, .r3-faq) .tbl-wrap.stack .tbl td:has(.r3-excerpt) {
+    display: block;
+  }
+  :is(.sk-articles, .r3-faq) .tbl-wrap.stack .tbl td:has(.r3-excerpt)::before {
+    display: none;
+  }
+  .r3-chat .r3-needs-agent td:first-child {
+    padding-inline-start: 10px;
+  }
+  .r3-knowledge-actions {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .r3-knowledge-actions .btn {
+    padding: 6px;
+    white-space: normal;
+  }
+  .r3-knowledge-actions .btn.primary {
+    grid-column: 1 / -1;
+  }
+  .r3-faq-filter .filter-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  .r3-faq-filter .chip {
+    padding-inline: 8px;
+  }
+}
+@media (max-width: 580px) {
+  .sa-body > .stat-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .sa-range-card .sa-range > .filter-row {
+    display: grid;
+    width: 100%;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .sa-range-card .chip {
+    padding-inline: 5px;
+  }
+  .sa-range-card .sa-range p {
+    margin-inline-start: 0;
+  }
+}
+
+@media (min-width: 821px) and (max-width: 1340px) {
+  .r3-tickets .tbl :is(th, td) {
+    padding-inline: 6px;
+    font-size: var(--fs-sm);
+    white-space: normal;
+  }
+  .r3-tickets .tbl :is(th, td).wrap {
+    min-width: 112px;
+    overflow-wrap: anywhere;
+  }
+  .r3-tickets .tbl [data-field='assignee'] {
+    min-width: 88px;
+    overflow-wrap: anywhere;
+  }
+  .r3-tickets .tbl [data-field='assignee'] .ltr,
+  .r3-tickets .tbl :is([data-field='last'], [data-field='created']) .nowrap {
+    white-space: normal;
+    font-size: var(--fs-xs);
+  }
+  .r3-tickets .tbl [data-field='status'] .badge {
+    white-space: normal;
+    height: auto;
+    padding-block: 4px;
+    line-height: 1.55;
+  }
+}

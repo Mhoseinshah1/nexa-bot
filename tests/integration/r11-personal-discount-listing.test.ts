@@ -566,13 +566,12 @@ describe('R11 A9: price lists show the personal discount the invoice charges', (
     await reseller(20);
     // 20 % tier: 80 000; a 10 % personal discount (90 000) loses to it.
     await setPercent(10);
-    const breakdown =
-      'قیمت پایه 100,000 تومان · قیمت نمایندگی 80,000 تومان · صرفه‌جویی 20,000 تومان (20٪)';
+    const breakdown = '20٪ تخفیف';
     for (const [line, label] of [
       [await plan(), PLAN],
       [await renewal(), RENEW],
     ] as const) {
-      expectListed(line, label.replace(' —', ` · ${breakdown} —`), 80_000n, null);
+      expectListed(line, `${label} | ${breakdown}`, 80_000n, null);
       expect(line.savings).toEqual({
         listPrice: { amountMinor: '100000', currency: 'IRT' },
         resellerPrice: { amountMinor: '80000', currency: 'IRT' },
@@ -590,6 +589,9 @@ describe('R11 A9: price lists show the personal discount the invoice charges', (
     const hidden = await plan();
     expectListed(hidden, PLAN, 80_000n, null);
     expect(hidden.savings).toBeUndefined();
+    const hiddenRenewal = await renewal();
+    expectListed(hiddenRenewal, RENEW, 80_000n, null);
+    expect(hiddenRenewal.savings).toBeUndefined();
   });
 
   it('(d) a reseller whose personal discount is better: the personal price, never stacked', async () => {

@@ -168,7 +168,6 @@ export const WEB_FA_CUSTOMERS = {
   'web.c360_ledger_groups': 'گردش کیف پول به تفکیک نوع (کش‌بک، هدیه، پورسانت و …)',
   'web.c360_service_counts': 'تعداد سرویس‌ها به تفکیک وضعیت',
   'web.c360_timeline_title': 'تاریخچه مدیریتی',
-  'web.c360_timeline_hint': 'آخرین تغییرات ثبت‌شده روی این مشتری، تازه‌ترین در بالا.',
   'web.c360_timeline_denied': 'برای دیدن تاریخچه مدیریتی مجوز audit.view لازم است.',
   'web.c360_timeline_empty': 'هنوز تغییری ثبت نشده است.',
   'web.c360_result_denied': 'رد شد (بدون مجوز)',

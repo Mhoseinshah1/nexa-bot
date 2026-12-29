@@ -1,3 +1,4 @@
+import { useLoadedSearch } from '../ui/loaded-search';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { keepPageWhileTurning } from '../ui/paging';
@@ -298,14 +299,24 @@ export function BroadcastsPage({
       enabled: !denied,
     }),
   );
+  const search = useLoadedSearch(
+    t('web.g3_broadcast_search'),
+    list.data?.broadcasts ?? [],
+    (row) =>
+      [row.title, t(KIND_LABELS[row.contentKind]), t(BROADCAST_STATE_LABELS[row.state])].join(' '),
+    cursor,
+  );
   const columns: readonly Column<BroadcastResponseItem>[] = [
     {
       key: 'title',
       header: t('web.bc_title'),
       render: (row) => (
-        <a href={`/broadcasts/${encodeURIComponent(row.id)}`} onClick={onLink} className="strong">
-          {row.title}
-        </a>
+        <div className="g3-mark">
+          <Icon name="send" size={17} />
+          <a href={`/broadcasts/${encodeURIComponent(row.id)}`} onClick={onLink} className="strong">
+            {row.title}
+          </a>
+        </div>
       ),
     },
     // Demo parity: the message kind is a column of its own again (it had been merged under the title).
@@ -373,22 +384,24 @@ export function BroadcastsPage({
           </>
         }
       />
-      <Card className="bc-list">
+      <Card className="g3 bc-list" title={t('web.g3_broadcasts')} actions={search.field}>
         <StateSwitch query={list} denied={denied}>
           {list.data === undefined ? null : list.data.broadcasts.length === 0 ? (
             <Empty title={t('web.bc_empty')} icon="send" />
           ) : (
             <>
-              <DataTable
-                caption={t('web.bc_page_title')}
-                columns={columns}
-                rows={list.data.broadcasts}
-                rowKey={(row) => row.id}
-                dense
-              />
+              {search.empty ?? (
+                <DataTable
+                  stack
+                  caption={t('web.bc_page_title')}
+                  columns={columns}
+                  rows={search.matches}
+                  rowKey={(row) => row.id}
+                />
+              )}
               <CursorPager
                 order="newest-first"
-                shown={list.data.broadcasts.length}
+                shown={search.matches.length}
                 hasPrevious={cursor !== null}
                 hasNext={list.data.nextCursor !== null}
                 onPrevious={() => setQuery(route, 'cursor', null)}
@@ -811,7 +824,7 @@ function Composer({
   return (
     <Card
       title={t('web.bc_composer')}
-      className="cb-editor-card"
+      className="cb-editor-card g3-compose"
       tight
       foot={
         <SaveBar dirty={dirty}>

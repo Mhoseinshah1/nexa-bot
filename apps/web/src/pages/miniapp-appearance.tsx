@@ -44,6 +44,20 @@ import '../styles/pages/miniapp-appearance.css';
 type ImageDraft = Partial<Record<MiniAppImageSlot, File | null>>;
 type PreviewSize = 'mobile' | 'desktop';
 
+const SECTION_ICON: Record<MiniAppDesign['home'][number]['id'], IconName> = {
+  pending: 'orders',
+  services: 'services',
+  banner: 'megaphone',
+  vpn: 'globe',
+  digital: 'layers',
+  shortcuts: 'grid',
+};
+const MINI_TOOLS = [
+  ['sections', 'layers', 'web.miniapp_appearance_sections'],
+  ['content', 'content', 'web.miniapp_appearance_content'],
+  ['style', 'palette', 'web.miniapp_appearance_style'],
+  ['images', 'upload', 'web.miniapp_appearance_images'],
+] as const;
 const SECTION_LABEL: Readonly<Record<MiniAppDesign['home'][number]['id'], WebKey>> = {
   pending: 'web.miniapp_appearance_section_pending',
   services: 'web.miniapp_appearance_section_services',
@@ -136,6 +150,7 @@ export function MiniAppAppearancePage({ denied, mayEdit }: { denied: boolean; ma
     enabled: !denied,
   });
   const botRows = bots.data?.bots ?? [];
+  const [editorTab, setEditorTab] = useState<(typeof MINI_TOOLS)[number][0]>('sections');
   const [selectedBot, setSelectedBot] = useState('');
   const botId = selectedBot || botRows[0]?.id || '';
   const appearance = useQuery({
@@ -240,7 +255,7 @@ export function MiniAppAppearancePage({ denied, mayEdit }: { denied: boolean; ma
         isEmpty={botRows.length === 0}
         empty={<Banner tone="neutral">{t('web.miniapp_appearance_no_bots')}</Banner>}
       >
-        <Card title={t('web.miniapp_appearance_bot')}>
+        <Card className="br-bot-picker">
           <Field label={t('web.miniapp_appearance_bot')} htmlFor="miniapp-appearance-bot">
             <select
               id="miniapp-appearance-bot"
@@ -275,7 +290,7 @@ export function MiniAppAppearancePage({ denied, mayEdit }: { denied: boolean; ma
                     versionConflict ? (
                       <button
                         type="button"
-                        className="secondary"
+                        className="btn sm secondary"
                         onClick={() =>
                           discard.confirmDiscard(() => {
                             void (async () => {
@@ -302,305 +317,331 @@ export function MiniAppAppearancePage({ denied, mayEdit }: { denied: boolean; ma
               )}
               <div className="miniapp-appearance-grid">
                 <div className="miniapp-appearance-editor">
-                  <Card title={t('web.miniapp_appearance_sections')}>
-                    <ol className="miniapp-appearance-section-list">
-                      {design.home.map((section, index) => (
-                        <li key={section.id}>
-                          <b>{t(SECTION_LABEL[section.id])}</b>
-                          <button
-                            type="button"
-                            className="secondary"
-                            disabled={!canEdit || index === 0}
-                            aria-label={`${t('web.miniapp_appearance_move_up')} ${t(SECTION_LABEL[section.id])}`}
-                            onClick={() => moveSection(index, -1)}
-                          >
-                            ↑
-                          </button>
-                          <button
-                            type="button"
-                            className="secondary"
-                            disabled={!canEdit || index === design.home.length - 1}
-                            aria-label={`${t('web.miniapp_appearance_move_down')} ${t(SECTION_LABEL[section.id])}`}
-                            onClick={() => moveSection(index, 1)}
-                          >
-                            ↓
-                          </button>
-                          <label className="miniapp-appearance-visible">
-                            <input
-                              type="checkbox"
-                              checked={section.enabled}
-                              disabled={!canEdit}
-                              onChange={(event) =>
-                                setPart(
-                                  'home',
-                                  design.home.map((row) =>
-                                    row.id === section.id
-                                      ? { ...row, enabled: event.target.checked }
-                                      : row,
-                                  ),
-                                )
-                              }
-                            />
-                            {t('web.miniapp_appearance_visible')}
-                          </label>
-                        </li>
-                      ))}
-                    </ol>
-                  </Card>
-                  <Card title={t('web.miniapp_appearance_content')}>
-                    <div className="miniapp-appearance-fields">
-                      <Field
-                        label={t('web.miniapp_appearance_banner_title')}
-                        htmlFor="miniapp-banner-title"
+                  <div className="br-mini-tabs">
+                    {MINI_TOOLS.map(([key, icon, label]) => (
+                      <button
+                        key={key}
+                        type="button"
+                        className="btn sm"
+                        aria-pressed={editorTab === key}
+                        onClick={() => setEditorTab(key)}
                       >
-                        <input
-                          id="miniapp-banner-title"
-                          maxLength={80}
-                          value={design.banner.title}
-                          disabled={!canEdit}
-                          onChange={(event) =>
-                            setPart('banner', { ...design.banner, title: event.target.value })
-                          }
-                        />
-                      </Field>
-                      <Field
-                        label={t('web.miniapp_appearance_banner_text')}
-                        htmlFor="miniapp-banner-text"
-                      >
-                        <textarea
-                          id="miniapp-banner-text"
-                          maxLength={260}
-                          rows={3}
-                          value={design.banner.text}
-                          disabled={!canEdit}
-                          onChange={(event) =>
-                            setPart('banner', { ...design.banner, text: event.target.value })
-                          }
-                        />
-                      </Field>
-                      <Field
-                        label={t('web.miniapp_appearance_banner_action')}
-                        htmlFor="miniapp-banner-action"
-                      >
-                        <select
-                          id="miniapp-banner-action"
-                          disabled={!canEdit}
-                          value={
-                            design.banner.action.kind === 'INTERNAL'
-                              ? `internal:${design.banner.action.destination}`
-                              : design.banner.action.kind
-                          }
-                          onChange={(event) => {
-                            const value = event.target.value;
-                            if (value === 'NONE')
-                              setPart('banner', { ...design.banner, action: { kind: 'NONE' } });
-                            else if (value.startsWith('internal:'))
-                              setPart('banner', {
-                                ...design.banner,
-                                action: {
-                                  kind: 'INTERNAL',
-                                  destination: value.slice(9) as
-                                    'store' | 'digital' | 'wallet' | 'support',
-                                },
-                              });
-                            else if (value === 'LINK')
-                              setPart('banner', {
-                                ...design.banner,
-                                action: { kind: 'LINK', url: '' },
-                              });
-                          }}
-                        >
-                          <option value="NONE">{t('web.miniapp_appearance_action_none')}</option>
-                          <option value="internal:store">
-                            {t('web.miniapp_appearance_action_store')}
-                          </option>
-                          <option value="internal:digital">
-                            {t('web.miniapp_appearance_action_digital')}
-                          </option>
-                          <option value="internal:wallet">
-                            {t('web.miniapp_appearance_action_wallet')}
-                          </option>
-                          <option value="internal:support">
-                            {t('web.miniapp_appearance_action_support')}
-                          </option>
-                          <option value="LINK">{t('web.miniapp_appearance_action_link')}</option>
-                        </select>
-                      </Field>
-                      {design.banner.action.kind === 'LINK' && (
+                        <Icon name={icon} size={16} />
+                        {t(label)}
+                      </button>
+                    ))}
+                  </div>
+                  <div hidden={editorTab !== 'sections'}>
+                    <Card title={t('web.miniapp_appearance_sections')}>
+                      <ol className="miniapp-appearance-section-list">
+                        {design.home.map((section, index) => (
+                          <li key={section.id} data-enabled={section.enabled}>
+                            <span className="br-slot-icon">
+                              <Icon name={SECTION_ICON[section.id]} size={17} />
+                            </span>
+                            <b>{t(SECTION_LABEL[section.id])}</b>
+                            <button
+                              type="button"
+                              className="btn sm secondary"
+                              disabled={!canEdit || index === 0}
+                              aria-label={`${t('web.miniapp_appearance_move_up')} ${t(SECTION_LABEL[section.id])}`}
+                              onClick={() => moveSection(index, -1)}
+                            >
+                              <Icon name="arrowUp" size={15} />
+                            </button>
+                            <button
+                              type="button"
+                              className="btn sm secondary"
+                              disabled={!canEdit || index === design.home.length - 1}
+                              aria-label={`${t('web.miniapp_appearance_move_down')} ${t(SECTION_LABEL[section.id])}`}
+                              onClick={() => moveSection(index, 1)}
+                            >
+                              <Icon name="arrowDown" size={15} />
+                            </button>
+                            <label className="miniapp-appearance-visible">
+                              <input
+                                type="checkbox"
+                                checked={section.enabled}
+                                disabled={!canEdit}
+                                onChange={(event) =>
+                                  setPart(
+                                    'home',
+                                    design.home.map((row) =>
+                                      row.id === section.id
+                                        ? { ...row, enabled: event.target.checked }
+                                        : row,
+                                    ),
+                                  )
+                                }
+                              />
+                              {t('web.miniapp_appearance_visible')}
+                            </label>
+                          </li>
+                        ))}
+                      </ol>
+                    </Card>
+                  </div>
+                  <div hidden={editorTab !== 'content'}>
+                    <Card title={t('web.miniapp_appearance_content')}>
+                      <div className="miniapp-appearance-fields">
                         <Field
-                          label={t('web.miniapp_appearance_link')}
-                          htmlFor="miniapp-banner-link"
-                          hint={t('web.miniapp_appearance_link_hint')}
-                          {...(invalidAction
-                            ? { error: t('web.miniapp_appearance_link_invalid') }
-                            : {})}
+                          label={t('web.miniapp_appearance_banner_title')}
+                          htmlFor="miniapp-banner-title"
                         >
                           <input
-                            id="miniapp-banner-link"
-                            dir="ltr"
-                            type="url"
-                            maxLength={512}
-                            value={design.banner.action.url}
+                            id="miniapp-banner-title"
+                            maxLength={80}
+                            value={design.banner.title}
                             disabled={!canEdit}
                             onChange={(event) =>
-                              setPart('banner', {
-                                ...design.banner,
-                                action: { kind: 'LINK', url: event.target.value },
-                              })
+                              setPart('banner', { ...design.banner, title: event.target.value })
                             }
                           />
                         </Field>
-                      )}
-                      {(['vpn', 'digital'] as const).map((kind) => (
-                        <div className="miniapp-appearance-shop" key={kind}>
-                          <h3>
-                            {t(
-                              kind === 'vpn'
-                                ? 'web.miniapp_appearance_vpn'
-                                : 'web.miniapp_appearance_digital',
-                            )}
-                          </h3>
+                        <Field
+                          label={t('web.miniapp_appearance_banner_text')}
+                          htmlFor="miniapp-banner-text"
+                        >
+                          <textarea
+                            id="miniapp-banner-text"
+                            maxLength={260}
+                            rows={3}
+                            value={design.banner.text}
+                            disabled={!canEdit}
+                            onChange={(event) =>
+                              setPart('banner', { ...design.banner, text: event.target.value })
+                            }
+                          />
+                        </Field>
+                        <Field
+                          label={t('web.miniapp_appearance_banner_action')}
+                          htmlFor="miniapp-banner-action"
+                        >
+                          <select
+                            id="miniapp-banner-action"
+                            disabled={!canEdit}
+                            value={
+                              design.banner.action.kind === 'INTERNAL'
+                                ? `internal:${design.banner.action.destination}`
+                                : design.banner.action.kind
+                            }
+                            onChange={(event) => {
+                              const value = event.target.value;
+                              if (value === 'NONE')
+                                setPart('banner', { ...design.banner, action: { kind: 'NONE' } });
+                              else if (value.startsWith('internal:'))
+                                setPart('banner', {
+                                  ...design.banner,
+                                  action: {
+                                    kind: 'INTERNAL',
+                                    destination: value.slice(9) as
+                                      'store' | 'digital' | 'wallet' | 'support',
+                                  },
+                                });
+                              else if (value === 'LINK')
+                                setPart('banner', {
+                                  ...design.banner,
+                                  action: { kind: 'LINK', url: '' },
+                                });
+                            }}
+                          >
+                            <option value="NONE">{t('web.miniapp_appearance_action_none')}</option>
+                            <option value="internal:store">
+                              {t('web.miniapp_appearance_action_store')}
+                            </option>
+                            <option value="internal:digital">
+                              {t('web.miniapp_appearance_action_digital')}
+                            </option>
+                            <option value="internal:wallet">
+                              {t('web.miniapp_appearance_action_wallet')}
+                            </option>
+                            <option value="internal:support">
+                              {t('web.miniapp_appearance_action_support')}
+                            </option>
+                            <option value="LINK">{t('web.miniapp_appearance_action_link')}</option>
+                          </select>
+                        </Field>
+                        {design.banner.action.kind === 'LINK' && (
                           <Field
-                            label={t('web.miniapp_appearance_title_label')}
-                            htmlFor={`miniapp-${kind}-title`}
+                            label={t('web.miniapp_appearance_link')}
+                            htmlFor="miniapp-banner-link"
+                            hint={t('web.miniapp_appearance_link_hint')}
+                            {...(invalidAction
+                              ? { error: t('web.miniapp_appearance_link_invalid') }
+                              : {})}
                           >
                             <input
-                              id={`miniapp-${kind}-title`}
-                              maxLength={80}
-                              value={design[kind].title}
+                              id="miniapp-banner-link"
+                              dir="ltr"
+                              type="url"
+                              maxLength={512}
+                              value={design.banner.action.url}
                               disabled={!canEdit}
                               onChange={(event) =>
-                                setPart(kind, { ...design[kind], title: event.target.value })
+                                setPart('banner', {
+                                  ...design.banner,
+                                  action: { kind: 'LINK', url: event.target.value },
+                                })
                               }
                             />
                           </Field>
-                          <Field
-                            label={t('web.miniapp_appearance_text_label')}
-                            htmlFor={`miniapp-${kind}-text`}
+                        )}
+                        {(['vpn', 'digital'] as const).map((kind) => (
+                          <div className="miniapp-appearance-shop" key={kind}>
+                            <h3>
+                              {t(
+                                kind === 'vpn'
+                                  ? 'web.miniapp_appearance_vpn'
+                                  : 'web.miniapp_appearance_digital',
+                              )}
+                            </h3>
+                            <Field
+                              label={t('web.miniapp_appearance_title_label')}
+                              htmlFor={`miniapp-${kind}-title`}
+                            >
+                              <input
+                                id={`miniapp-${kind}-title`}
+                                maxLength={80}
+                                value={design[kind].title}
+                                disabled={!canEdit}
+                                onChange={(event) =>
+                                  setPart(kind, { ...design[kind], title: event.target.value })
+                                }
+                              />
+                            </Field>
+                            <Field
+                              label={t('web.miniapp_appearance_text_label')}
+                              htmlFor={`miniapp-${kind}-text`}
+                            >
+                              <textarea
+                                id={`miniapp-${kind}-text`}
+                                rows={2}
+                                maxLength={260}
+                                value={design[kind].text}
+                                disabled={!canEdit}
+                                onChange={(event) =>
+                                  setPart(kind, { ...design[kind], text: event.target.value })
+                                }
+                              />
+                            </Field>
+                          </div>
+                        ))}
+                      </div>
+                    </Card>
+                  </div>
+                  <div hidden={editorTab !== 'style'}>
+                    <Card title={t('web.miniapp_appearance_style')}>
+                      <div className="miniapp-appearance-style-grid">
+                        <Field
+                          label={t('web.miniapp_appearance_mode')}
+                          htmlFor="miniapp-appearance-mode"
+                        >
+                          <select
+                            id="miniapp-appearance-mode"
+                            value={design.mode}
+                            disabled={!canEdit}
+                            onChange={(event) =>
+                              setPart('mode', event.target.value as MiniAppDesign['mode'])
+                            }
                           >
-                            <textarea
-                              id={`miniapp-${kind}-text`}
-                              rows={2}
-                              maxLength={260}
-                              value={design[kind].text}
-                              disabled={!canEdit}
-                              onChange={(event) =>
-                                setPart(kind, { ...design[kind], text: event.target.value })
-                              }
-                            />
-                          </Field>
-                        </div>
-                      ))}
-                    </div>
-                  </Card>
-                  <Card title={t('web.miniapp_appearance_style')}>
-                    <div className="miniapp-appearance-style-grid">
-                      <Field
-                        label={t('web.miniapp_appearance_mode')}
-                        htmlFor="miniapp-appearance-mode"
-                      >
-                        <select
-                          id="miniapp-appearance-mode"
-                          value={design.mode}
-                          disabled={!canEdit}
-                          onChange={(event) =>
-                            setPart('mode', event.target.value as MiniAppDesign['mode'])
-                          }
+                            {MINIAPP_APPEARANCE_MODES.map((value) => (
+                              <option key={value} value={value}>
+                                {t(MODE_LABEL[value])}
+                              </option>
+                            ))}
+                          </select>
+                        </Field>
+                        <Field
+                          label={t('web.miniapp_appearance_accent')}
+                          htmlFor="miniapp-appearance-accent"
                         >
-                          {MINIAPP_APPEARANCE_MODES.map((value) => (
-                            <option key={value} value={value}>
-                              {t(MODE_LABEL[value])}
-                            </option>
-                          ))}
-                        </select>
-                      </Field>
-                      <Field
-                        label={t('web.miniapp_appearance_accent')}
-                        htmlFor="miniapp-appearance-accent"
-                      >
-                        <select
-                          id="miniapp-appearance-accent"
-                          value={design.accent}
-                          disabled={!canEdit}
-                          onChange={(event) =>
-                            setPart('accent', event.target.value as MiniAppDesign['accent'])
-                          }
+                          <select
+                            id="miniapp-appearance-accent"
+                            value={design.accent}
+                            disabled={!canEdit}
+                            onChange={(event) =>
+                              setPart('accent', event.target.value as MiniAppDesign['accent'])
+                            }
+                          >
+                            {MINIAPP_APPEARANCE_ACCENTS.map((value) => (
+                              <option key={value} value={value}>
+                                {t(ACCENT_LABEL[value])}
+                              </option>
+                            ))}
+                          </select>
+                        </Field>
+                        <Field
+                          label={t('web.miniapp_appearance_cards')}
+                          htmlFor="miniapp-appearance-cards"
                         >
-                          {MINIAPP_APPEARANCE_ACCENTS.map((value) => (
-                            <option key={value} value={value}>
-                              {t(ACCENT_LABEL[value])}
-                            </option>
-                          ))}
-                        </select>
-                      </Field>
-                      <Field
-                        label={t('web.miniapp_appearance_cards')}
-                        htmlFor="miniapp-appearance-cards"
-                      >
-                        <select
-                          id="miniapp-appearance-cards"
-                          value={design.cards}
-                          disabled={!canEdit}
-                          onChange={(event) =>
-                            setPart('cards', event.target.value as MiniAppDesign['cards'])
-                          }
+                          <select
+                            id="miniapp-appearance-cards"
+                            value={design.cards}
+                            disabled={!canEdit}
+                            onChange={(event) =>
+                              setPart('cards', event.target.value as MiniAppDesign['cards'])
+                            }
+                          >
+                            {MINIAPP_CARD_STYLES.map((value) => (
+                              <option key={value} value={value}>
+                                {t(
+                                  value === 'glass'
+                                    ? 'web.miniapp_appearance_cards_glass'
+                                    : 'web.miniapp_appearance_cards_compact',
+                                )}
+                              </option>
+                            ))}
+                          </select>
+                        </Field>
+                        <Field
+                          label={t('web.miniapp_appearance_dock')}
+                          htmlFor="miniapp-appearance-dock"
                         >
-                          {MINIAPP_CARD_STYLES.map((value) => (
-                            <option key={value} value={value}>
-                              {t(
-                                value === 'glass'
-                                  ? 'web.miniapp_appearance_cards_glass'
-                                  : 'web.miniapp_appearance_cards_compact',
-                              )}
-                            </option>
-                          ))}
-                        </select>
-                      </Field>
-                      <Field
-                        label={t('web.miniapp_appearance_dock')}
-                        htmlFor="miniapp-appearance-dock"
-                      >
-                        <select
-                          id="miniapp-appearance-dock"
-                          value={design.dock}
-                          disabled={!canEdit}
-                          onChange={(event) =>
-                            setPart('dock', event.target.value as MiniAppDesign['dock'])
-                          }
-                        >
-                          {MINIAPP_DOCK_STYLES.map((value) => (
-                            <option key={value} value={value}>
-                              {t(
-                                value === 'floating'
-                                  ? 'web.miniapp_appearance_dock_floating'
-                                  : 'web.miniapp_appearance_dock_bar',
-                              )}
-                            </option>
-                          ))}
-                        </select>
-                      </Field>
-                    </div>
-                  </Card>
-                  <Card title={t('web.miniapp_appearance_images')}>
-                    <div className="miniapp-appearance-image-grid">
-                      {MINIAPP_IMAGE_SLOTS.map((slot) => (
-                        <ImageControl
-                          key={slot}
-                          slot={slot}
-                          botId={botId}
-                          stored={persisted}
-                          draft={draftImages[slot]}
-                          disabled={!canEdit}
-                          onChange={(file) =>
-                            setDraftImages((previous) => ({ ...previous, [slot]: file }))
-                          }
-                        />
-                      ))}
-                    </div>
-                  </Card>
+                          <select
+                            id="miniapp-appearance-dock"
+                            value={design.dock}
+                            disabled={!canEdit}
+                            onChange={(event) =>
+                              setPart('dock', event.target.value as MiniAppDesign['dock'])
+                            }
+                          >
+                            {MINIAPP_DOCK_STYLES.map((value) => (
+                              <option key={value} value={value}>
+                                {t(
+                                  value === 'floating'
+                                    ? 'web.miniapp_appearance_dock_floating'
+                                    : 'web.miniapp_appearance_dock_bar',
+                                )}
+                              </option>
+                            ))}
+                          </select>
+                        </Field>
+                      </div>
+                    </Card>
+                  </div>
+                  <div hidden={editorTab !== 'images'}>
+                    <Card title={t('web.miniapp_appearance_images')}>
+                      <div className="miniapp-appearance-image-grid">
+                        {MINIAPP_IMAGE_SLOTS.map((slot) => (
+                          <ImageControl
+                            key={slot}
+                            slot={slot}
+                            botId={botId}
+                            stored={persisted}
+                            draft={draftImages[slot]}
+                            disabled={!canEdit}
+                            onChange={(file) =>
+                              setDraftImages((previous) => ({ ...previous, [slot]: file }))
+                            }
+                          />
+                        ))}
+                      </div>
+                    </Card>
+                  </div>
                   <div className="miniapp-appearance-save">
                     <button
                       type="button"
+                      className="btn primary"
                       disabled={!canEdit || !dirty || invalidImage || invalidAction}
                       onClick={() => save.mutate()}
                     >
@@ -616,18 +657,20 @@ export function MiniAppAppearancePage({ denied, mayEdit }: { denied: boolean; ma
                   <div className="miniapp-appearance-preview-toolbar">
                     <button
                       type="button"
-                      className={previewSize === 'mobile' ? 'active' : 'secondary'}
+                      className={previewSize === 'mobile' ? 'btn sm primary' : 'btn sm'}
                       aria-pressed={previewSize === 'mobile'}
                       onClick={() => setPreviewSize('mobile')}
                     >
+                      <Icon name="devices" size={15} />
                       {t('web.miniapp_appearance_mobile')}
                     </button>
                     <button
                       type="button"
-                      className={previewSize === 'desktop' ? 'active' : 'secondary'}
+                      className={previewSize === 'desktop' ? 'btn sm primary' : 'btn sm'}
                       aria-pressed={previewSize === 'desktop'}
                       onClick={() => setPreviewSize('desktop')}
                     >
+                      <Icon name="monitor" size={15} />
                       {t('web.miniapp_appearance_desktop')}
                     </button>
                   </div>
@@ -687,7 +730,7 @@ function ImageControl({
       {draft === undefined && stored.images[slot] != null && (
         <button
           type="button"
-          className="secondary"
+          className="btn sm secondary"
           disabled={disabled}
           onClick={() => onChange(null)}
         >
@@ -760,6 +803,9 @@ function Preview({
             .filter((section) => section.enabled)
             .map(({ id }) => (
               <section key={id} className={`preview-section preview-${id}`}>
+                <span className="br-preview-symbol">
+                  <Icon name={SECTION_ICON[id]} size={16} />
+                </span>
                 {id === 'banner' ? (
                   <>
                     {previewImage(botId, 'banner', stored, draft)}

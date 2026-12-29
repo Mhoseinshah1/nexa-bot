@@ -922,6 +922,15 @@ export function TimelineCard({ customerId, mayView }: { customerId: string; mayV
     queryFn: () => fetchCustomerTimeline(customerId),
     enabled: mayView,
   });
+  const [filter, choose] = useState<'all' | 'ok' | 'problem'>('all');
+  const [page, go] = useState(0);
+  const items = (timeline.data?.entries ?? []).filter(
+    (row) => filter === 'all' || (filter === 'ok') === (row.result === 'SUCCESS'),
+  );
+  const size = 5;
+  const pages = Math.ceil(items.length / size);
+  const active = Math.min(page, Math.max(0, pages - 1));
+  const visible = items.slice(active * size, (active + 1) * size);
   if (!mayView) {
     return (
       <Card title={t('web.c360_timeline_title')} id="c360-timeline">
@@ -932,56 +941,118 @@ export function TimelineCard({ customerId, mayView }: { customerId: string; mayV
   return (
     <Card
       title={t('web.c360_timeline_title')}
-      hint={t('web.c360_timeline_hint')}
+      actions={
+        timeline.data && (
+          <a
+            className="btn sm"
+            href={`/audit-log?customerId=${encodeURIComponent(customerId)}`}
+            onClick={onLink}
+          >
+            {t('web.c360_timeline_all')}
+          </a>
+        )
+      }
       id="c360-timeline"
     >
       <StateSwitch query={timeline}>
         {timeline.data === undefined ? null : timeline.data.entries.length === 0 ? (
           <Empty variant="compact" title={t('web.c360_timeline_empty')} />
         ) : (
-          <Timeline
-            items={timeline.data.entries.map((entry) => {
-              const label = ACTION_LABELS[entry.action];
-              return {
-                key: entry.id,
-                at: formatTimestamp(entry.occurredAt),
-                title: (
-                  <span>
-                    {label === undefined ? (
-                      <Ltr>{entry.action}</Ltr>
-                    ) : (
-                      <span title={entry.action}>{t(label)}</span>
+          <div className="db-audit">
+            <div className="db-audit-bar">
+              <div role="group" aria-label={t('web.c360_timeline_title')}>
+                {(['all', 'ok', 'problem'] as const).map((x) => (
+                  <button
+                    key={x}
+                    type="button"
+                    className="btn ghost sm"
+                    aria-pressed={filter === x}
+                    onClick={() => {
+                      choose(x);
+                      go(0);
+                    }}
+                  >
+                    {t(
+                      x === 'all'
+                        ? 'web.db_all_audit'
+                        : x === 'ok'
+                          ? 'web.db_done'
+                          : 'web.db_problem',
                     )}
-                    {entry.result !== 'SUCCESS' && (
-                      <>
-                        {' '}
-                        <Badge tone={RESULT_TONES[entry.result] ?? 'neutral'}>
-                          {entry.result === 'DENIED'
-                            ? t('web.c360_result_denied')
-                            : t('web.c360_result_failed')}
-                        </Badge>
-                      </>
-                    )}
-                  </span>
-                ),
-                detail: (
-                  <span className="muted small">
-                    {entry.actorLabel === null ? t('web.wallet_actor_system') : entry.actorLabel}
-                    {entry.reason === null ? '' : ` — ${entry.reason}`}
-                  </span>
-                ),
-                tone: RESULT_TONES[entry.result] ?? 'neutral',
-              };
-            })}
-          />
+                  </button>
+                ))}
+              </div>
+              <small aria-live="polite">
+                {items.length} {t('web.db_events')}
+              </small>
+            </div>
+            {items.length === 0 ? (
+              <Empty variant="compact" title={t('web.db_nothing')} />
+            ) : (
+              <Timeline
+                items={visible.map((entry) => {
+                  const label = ACTION_LABELS[entry.action];
+                  return {
+                    key: entry.id,
+                    at: formatTimestamp(entry.occurredAt),
+                    title: (
+                      <span>
+                        {label === undefined ? (
+                          <Ltr>{entry.action}</Ltr>
+                        ) : (
+                          <span title={entry.action}>{t(label)}</span>
+                        )}
+                        {entry.result !== 'SUCCESS' && (
+                          <>
+                            {' '}
+                            <Badge tone={RESULT_TONES[entry.result] ?? 'neutral'}>
+                              {entry.result === 'DENIED'
+                                ? t('web.c360_result_denied')
+                                : t('web.c360_result_failed')}
+                            </Badge>
+                          </>
+                        )}
+                      </span>
+                    ),
+                    detail: (
+                      <span className="muted small">
+                        {entry.actorLabel === null
+                          ? t('web.wallet_actor_system')
+                          : entry.actorLabel}
+                        {entry.reason === null ? '' : ` — ${entry.reason}`}
+                      </span>
+                    ),
+                    tone: RESULT_TONES[entry.result] ?? 'neutral',
+                  };
+                })}
+              />
+            )}
+            {pages > 1 && (
+              <div className="db-audit-nav">
+                <button
+                  type="button"
+                  className="btn sm"
+                  disabled={active === 0}
+                  onClick={() => go(active - 1)}
+                >
+                  {t('web.page_previous')}
+                </button>
+                <bdi dir="ltr" aria-live="polite">
+                  {active + 1} / {pages}
+                </bdi>
+                <button
+                  type="button"
+                  className="btn sm"
+                  disabled={active + 1 === pages}
+                  onClick={() => go(active + 1)}
+                >
+                  {t('web.page_next')}
+                </button>
+              </div>
+            )}
+          </div>
         )}
       </StateSwitch>
-      {/* Phase D1: the whole trail — this customer's orders, payments and services too. */}
-      <p className="small">
-        <a href={`/audit-log?customerId=${encodeURIComponent(customerId)}`} onClick={onLink}>
-          {t('web.c360_timeline_all')}
-        </a>
-      </p>
     </Card>
   );
 }

@@ -19,7 +19,7 @@ import { testConfig } from './harness';
  * the previous release's code accepts the upgraded schema as `ahead` (the rollback shape).
  */
 const repo = join(__dirname, '../..');
-const releasedTags = ['v1.10.0', 'v1.7.0', 'v1.2.0', 'v1.1.3', 'v1.0.0'];
+const releasedTags = ['v1.16.1', 'v1.15.0', 'v1.10.0', 'v1.7.0', 'v1.2.0', 'v1.1.3', 'v1.0.0'];
 const hasTag = (tag: string) =>
   spawnSync('git', ['rev-parse', '--verify', `refs/tags/${tag}`], { cwd: repo }).status === 0;
 

@@ -1,3 +1,4 @@
+import { useLoadedSearch } from '../ui/loaded-search';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { keepPageWhileTurning } from '../ui/paging';
@@ -122,6 +123,12 @@ export function PanelHealthPage({
   const [grouping, setGrouping] = useState<PanelSummaryResponse | null>(null);
 
   const rows = health.data?.rows ?? [];
+  const lookup = useLoadedSearch(
+    t('web.r3_panel_search'),
+    rows,
+    (row) => [row.panel.name, hostOf(row.panel.baseUrl), row.panel.providerName].join(' '),
+    cursors.at(-1) ?? null,
+  );
   const nextCursor = health.data?.nextCursor ?? null;
   const windowHours =
     health.data === undefined ? null : Math.round(health.data.failureWindowMs / 3_600_000);
@@ -130,7 +137,12 @@ export function PanelHealthPage({
     <>
       <PageHead
         title={t('web.nav_panel_health')}
-        actions={<ListFreshness query={health} hidden={denied} />}
+        actions={
+          <>
+            {!denied && health.isSuccess && lookup.field}
+            <ListFreshness query={health} hidden={denied} />
+          </>
+        }
       />
 
       <StateSwitch
@@ -161,8 +173,9 @@ export function PanelHealthPage({
             ]}
           />
         </div>
+        {lookup.empty}
         <div className="ph-cards">
-          {rows.map((row) => (
+          {lookup.matches.map((row) => (
             <PanelHealthCard
               key={row.panel.id}
               row={row}
@@ -177,7 +190,7 @@ export function PanelHealthPage({
         </div>
         <CursorPager
           order="oldest-first"
-          shown={rows.length}
+          shown={lookup.matches.length}
           hasPrevious={cursors.length > 0}
           hasNext={nextCursor !== null}
           onPrevious={() => setCursors(cursors.slice(0, -1))}

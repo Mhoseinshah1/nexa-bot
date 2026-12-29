@@ -113,6 +113,14 @@ export async function startServer({
       );
       return;
     }
+    // The settings preview is an image request, outside the JSON registry.
+    if (method === 'GET' && url.pathname === `${API_PREFIX}/settings/captcha-preview/image`) {
+      response.writeHead(200, { 'content-type': 'image/svg+xml', 'cache-control': 'no-store' });
+      response.end(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="120"><rect width="100%" height="100%" fill="white"/><text x="85" y="77" font-size="52">58321</text></svg>',
+      );
+      return;
+    }
     if (url.pathname.startsWith(API_PREFIX) || url.pathname.startsWith('/health/')) {
       const found = findFixture(FIXTURES, method, url.pathname, url.searchParams, API_PREFIX);
       if (found === undefined) {

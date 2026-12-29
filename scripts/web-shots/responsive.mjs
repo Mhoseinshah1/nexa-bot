@@ -119,18 +119,13 @@ const SCENARIOS = [
     dialog: true,
     expect: `!!document.querySelector('.danger-zone')`,
   },
-  /*
-   * The list filters live in the «فیلترها» panel (`ListFilterBar`, W1.3), not in a
-   * `.filter-row` of chips: the scenario opens the panel and presses a chip inside it. The
-   * old selector matched nothing since W1.3 (on main too), so both scenarios failed on a click
-   * that never happened rather than on the page.
-   */
   {
-    name: 'phone filter chip applies a filter',
+    name: 'phone order status selector applies a filter',
     device: 'phone',
     route: '/orders',
-    clicks: ['.lc-advanced', '.drawer [aria-pressed="false"]'],
-    expect: `location.search.includes('state=')`,
+    select: '.r3-order-tools select',
+    expect: `new URLSearchParams(location.search).get('state') === 'PAID' &&
+      document.querySelector('.r3-order-tools select')?.value === 'PAID'`,
   },
   {
     name: 'tablet ticket filters',
@@ -298,6 +293,16 @@ async function measure(cdp, server, options, job) {
     const unsettled = [];
     if (!(await page.settle())) unsettled.push(`never settled within ${options.timeoutMs}ms`);
     const missed = [];
+    if (job.select) {
+      const changed = await page.evaluate(`(() => {
+        const input = document.querySelector(${JSON.stringify(job.select)});
+        if (!(input instanceof HTMLSelectElement) || input.disabled || !input.offsetWidth) return false;
+        input.value = 'PAID';
+        return input.value === 'PAID' && input.dispatchEvent(new Event('change', { bubbles: true }));
+      })()`);
+      if (!changed) missed.push(`cannot choose PAID in ${job.select}`);
+      else if (!(await page.settle())) unsettled.push(`never settled after ${job.select}`);
+    }
     for (const selector of job.clicks ?? []) {
       if (!(await page.click(selector))) missed.push(`click found nothing for ${selector}`);
       else if (!(await page.settle()))

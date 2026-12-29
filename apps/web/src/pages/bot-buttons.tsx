@@ -156,6 +156,14 @@ export function BotButtonsPage({
    */
   const editLabel = (id: MainMenuButtonId) => setOpenText(mainMenuButton(id).label);
 
+  const [labelQuery, setLabelQuery] = useState('');
+  const [onlyCustom, setOnlyCustom] = useState(false);
+  const includesLabel = (template: TemplateViewResponse, extra: string) =>
+    (!onlyCustom || template.source !== 'DEFAULT') &&
+    [template.key, template.body, extra]
+      .join(' ')
+      .toLowerCase()
+      .includes(labelQuery.trim().toLowerCase());
   const labelRows = items.flatMap((item) => {
     const button = mainMenuButton(item.id);
     const template = menuTemplates.find((one) => one.key === button.label);
@@ -165,6 +173,12 @@ export function BotButtonsPage({
     const template = commandTemplates.find((one) => one.key === entry.description);
     return template === undefined ? [] : [{ entry, template }];
   });
+  const shownLabels = labelRows.filter(({ item, template }) =>
+    includesLabel(template, labelOf(item.id, item)),
+  );
+  const shownCommands = commandRows.filter(({ entry, template }) =>
+    includesLabel(template, '/' + entry.command),
+  );
   const sourceBadge = (template: TemplateViewResponse) => (
     <>
       <Badge tone={template.source === 'DEFAULT' ? 'neutral' : 'info'}>
@@ -265,8 +279,30 @@ export function BotButtonsPage({
             <Banner tone="info">{t('web.bot_buttons_labels_denied')}</Banner>
           ) : (
             <StateSwitch query={templates}>
+              <div className="br-label-tools">
+                <input
+                  type="search"
+                  dir="rtl"
+                  className="input sm"
+                  value={labelQuery}
+                  onChange={(e) => setLabelQuery(e.target.value)}
+                  aria-label={t('web.bx_labels_find')}
+                  placeholder={t('web.bx_labels_find')}
+                />
+                <button
+                  type="button"
+                  className={'btn sm ' + (onlyCustom ? 'primary' : '')}
+                  aria-pressed={onlyCustom}
+                  onClick={() => setOnlyCustom(!onlyCustom)}
+                >
+                  {t('web.bx_labels_custom_only')}
+                </button>
+              </div>
               <div className="bx-pair ba-labels">
-                <Card title={t('web.bot_buttons_labels_title')}>
+                <Card
+                  title={t('web.bot_buttons_labels_title')}
+                  actions={<span className="br-count">{shownLabels.length}</span>}
+                >
                   <div className="tbl-wrap">
                     <table className="tbl dense bx-rows" data-testid="bot-buttons-labels">
                       <caption className="visually-hidden">
@@ -280,8 +316,19 @@ export function BotButtonsPage({
                         </tr>
                       </thead>
                       <tbody>
-                        {labelRows.map(({ item, button, template }) => (
-                          <tr key={button.id} id={`bot-buttons-label-${button.id}`}>
+                        {!shownLabels.length && (
+                          <tr>
+                            <td className="muted small" colSpan={3}>
+                              {t('web.ib_none_found')}
+                            </td>
+                          </tr>
+                        )}
+                        {shownLabels.map(({ item, button, template }) => (
+                          <tr
+                            key={button.id}
+                            id={`bot-buttons-label-${button.id}`}
+                            onClick={() => setOpenText(template.key)}
+                          >
                             <td>
                               <button
                                 type="button"
@@ -313,7 +360,10 @@ export function BotButtonsPage({
                     </table>
                   </div>
                 </Card>
-                <Card title={t('web.bot_buttons_command_texts_title')}>
+                <Card
+                  title={t('web.bot_buttons_command_texts_title')}
+                  actions={<span className="br-count">{shownCommands.length}</span>}
+                >
                   <div className="tbl-wrap">
                     <table className="tbl dense bx-rows" data-testid="bot-buttons-command-texts">
                       <caption className="visually-hidden">
@@ -327,8 +377,15 @@ export function BotButtonsPage({
                         </tr>
                       </thead>
                       <tbody>
-                        {commandRows.map(({ entry, template }) => (
-                          <tr key={entry.command}>
+                        {!shownCommands.length && (
+                          <tr>
+                            <td className="muted small" colSpan={3}>
+                              {t('web.ib_none_found')}
+                            </td>
+                          </tr>
+                        )}
+                        {shownCommands.map(({ entry, template }) => (
+                          <tr key={entry.command} onClick={() => setOpenText(template.key)}>
                             <td>
                               <button
                                 type="button"

@@ -105,3 +105,19 @@ It is the reference for the **layout and behaviour** of exactly these four scree
   only where the round prompt's item says so.
 - The file must stay byte-identical (`.prettierignore` lists it). Do not edit it; a new approval
   is a new file.
+
+## Glass R3
+
+Owner-approved reference supplied for the 2026-12-28 integration round, retained with
+the owner's request. The two attachments are identified by their SHA-256 digests.
+
+- `NEXA_Web_Admin_Glass_R3 (3).html` — `fea506220f1aa0bfb0f4329edd2e8b5254a41b7f77972f4fc3701b1b3952cc3c`
+- `NEXA_Admin_UI_R3_Review_6135f15c.zip` — `fbd53ce84812e28eaf512fc848733e9161ba815513f3d57afed41739ff414e4d`
+
+The full patch from `6135f15c` covers the dashboard, reports, customers, services,
+orders, payments and gateways, support, catalogue, marketing, reseller management,
+bot and Mini App settings, panels, operations, backups and hosting. R3 governs
+presentation and interaction. The running application supplies data, capability
+checks, permissions and financial controls, including the newer payment workflows
+in `v1.16.1`. The demo adapter, sample values, fixed dates and simulated access
+stay outside the application. Lucky Wheel keeps its existing implementation.

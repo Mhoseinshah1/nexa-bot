@@ -7403,6 +7403,9 @@ export function publishLuckyWheel(command: PublishLuckyWheelRequest) {
 }
 
 import {
+  historicalCostPreviewSchema,
+  type HistoricalCostInput,
+  type HistoricalCostApply,
   COST_ROUTES,
   costRulesPageSchema,
   orderCostSchema,
@@ -7441,6 +7444,13 @@ export function setCampaignLink(
 export function fetchCostRules(cursor?: string) {
   const query = cursor === undefined ? '' : `?cursor=${encodeURIComponent(cursor)}`;
   return authedGet(`${COST_ROUTES.rules}${query}`, costRulesPageSchema);
+}
+
+export function previewHistoricalCosts(input: HistoricalCostInput) {
+  return post(COST_ROUTES.previewEstimates, input, historicalCostPreviewSchema);
+}
+export function applyHistoricalCosts(input: HistoricalCostApply) {
+  return post(COST_ROUTES.applyEstimates, input, recordedCostSchema);
 }
 
 export function recordCostRule(command: RecordCostRuleRequest) {

@@ -1,6 +1,7 @@
 // Buying a service: catalogue, custom service, draft, username, discount code, confirm, cancel.
 // Moved verbatim out of bot-runtime.ts; BotRuntime keeps a forwarder for every one a router calls.
 import {
+  formatLatinPercent,
   type ActorContext,
   type BotInstanceId,
   formatCustomServiceVolume,
@@ -413,11 +414,15 @@ export async function categoryPage(
     if (product.price === null) continue;
     // R11 A9: the price the draft will quote when the personal discount wins it.
     const personal = product.personalDiscount;
-    const breakdown = (await rt.deps.resellerSavingsText?.(scope, product.resellerSavings)) ?? null;
+    const savings = product.resellerSavings;
+    const percent =
+      savings === undefined
+        ? null
+        : formatLatinPercent(savings.saved.amountMinor, savings.listPrice.amountMinor);
     buttons.push({
       ...inlineDataLabel('catalog.product', {
         kind: 'TEXT',
-        text: breakdown === null ? product.title : `${product.title} · ${breakdown}`,
+        text: product.title,
         amount: personal === null ? product.price : personal.price,
       }),
       data: `${ORDER_CALLBACK_PREFIX}${product.id}`,
@@ -426,6 +431,7 @@ export async function categoryPage(
         trafficBytes: product.specification.trafficBytes,
         durationDays: product.specification.durationDays,
       },
+      ...(percent === null ? {} : { resellerPercent: percent }),
       ...personalDiscountOf(product),
     });
   }

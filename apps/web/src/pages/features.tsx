@@ -1,5 +1,5 @@
 import { foldText } from '../ui/search-text';
-import { Icon } from '../ui/icons';
+import { Icon, type IconName } from '../ui/icons';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { OPS_GROUP_MANAGED_SETTING_KEYS, type FeatureFlagResponse } from '@nexa/contracts';
@@ -9,10 +9,25 @@ import { settingPresentation } from '../settings-presentation';
 import { useSubmissionKey } from '../submission-key';
 import { t } from '../i18n/web.fa';
 import { ConfirmDialog, confirmDialogOpen } from '../ui/confirm-dialog';
-import { Badge, Button, Card, Ltr, PageHead, StateSwitch, Switch, Value } from '../ui/kit';
+import {
+  Badge,
+  Button,
+  Card,
+  Disclosure,
+  Ltr,
+  PageHead,
+  StateSwitch,
+  Switch,
+  Value,
+} from '../ui/kit';
 import { ListFreshness } from '../ui/list-search';
 import { useLinkHandler } from '../router';
-import { FEATURE_WHERE_LABEL, featurePresentation } from './features-catalogue';
+import {
+  FEATURE_CATEGORIES,
+  FEATURE_CATEGORY_TITLE,
+  FEATURE_WHERE_LABEL,
+  featurePresentation,
+} from './features-catalogue';
 import { ErrorReport, registryLabel } from './settings';
 import { AutoDeletePreviewSentence } from './auto-delete-preview';
 import { TechnicalDetails } from '../ui/technical-details';
@@ -38,8 +53,8 @@ export const FEATURES_FIRST_SHOWN = 10;
 
 /**
  * One page, no paging. The API answers with every flag (the earlier ten-at-a-time paging was
- * done here, in the browser). Demo parity: ONE list in the server's order, the first ten rows
- * drawn and «نمایش بقیهٔ قابلیت‌ها (N)» for the rest — no category tabs, no on/off chips, no search.
+ * done here, in the browser). One list in the server order, the first ten rows
+ * drawn by default. Local filters consider all rows.
  */
 export function FeaturesPage({ mayEdit, denied }: { mayEdit: boolean; denied: boolean }) {
   const flags = useQuery({ queryKey: ['features'], queryFn: fetchFeatureFlags, enabled: !denied });
@@ -47,24 +62,31 @@ export function FeaturesPage({ mayEdit, denied }: { mayEdit: boolean; denied: bo
   const [expanded, setExpanded] = useState(false);
   const [text, find] = useState('');
   const [mode, filter] = useState('all');
-  const filtered = rows.filter((row) => {
+  const [category, selectCategory] = useState('all');
+  const categories = [...FEATURE_CATEGORIES, 'other' as const].filter((c) =>
+    rows.some((row) => (featurePresentation(row.key)?.category ?? 'other') === c),
+  );
+  const matching = rows.filter((row) => {
     const pres = featurePresentation(row.key);
     return (
-      (mode === 'all' || (mode === 'on') === row.enabled) &&
+      (category === 'all' || (pres?.category ?? 'other') === category) &&
       foldText(row.key + (pres ? t(pres.title) + ' ' + t(pres.summary) : '')).includes(
         foldText(text),
       )
     );
   });
+  const filtered = matching.filter((row) => mode === 'all' || (mode === 'on') === row.enabled);
   const shown =
-    expanded || text || mode !== 'all' ? filtered : filtered.slice(0, FEATURES_FIRST_SHOWN);
+    expanded || text || mode !== 'all' || category !== 'all'
+      ? filtered
+      : filtered.slice(0, FEATURES_FIRST_SHOWN);
   const hidden = filtered.length - shown.length;
 
   return (
     <>
       <PageHead title={t('web.features_title')} actions={<ListFreshness query={flags} />} />
       <StateSwitch query={flags} denied={denied} isEmpty={rows.length === 0}>
-        <Card tight>
+        <Card tight className="sr-features">
           <div className="gl-searchrow gl-flagfind">
             <div className="lc-input">
               <span className="lc-go">
@@ -87,18 +109,46 @@ export function FeaturesPage({ mayEdit, denied }: { mayEdit: boolean; denied: bo
                 </button>
               )}
             </div>
+            {categories.length > 1 && (
+              <select
+                className="sr-category"
+                aria-label={t('web.feature_filter_category')}
+                value={category}
+                onChange={(e) => selectCategory(e.currentTarget.value)}
+              >
+                <option value="all">{t('web.feature_all_categories')}</option>
+                {categories.map((c) => (
+                  <option key={c} value={c}>
+                    {t(FEATURE_CATEGORY_TITLE[c])}
+                  </option>
+                ))}
+              </select>
+            )}
             <div className="lc-seg" role="group" aria-label={t('web.features_state_filter')}>
               {['all', 'on', 'off'].map((k, i) => (
                 <button type="button" key={k} aria-pressed={mode === k} onClick={() => filter(k)}>
                   {[t('web.word_all'), t('web.word_on'), t('web.word_off')][i]}{' '}
                   <span>
-                    {formatNumber(rows.filter((r) => !i || r.enabled === (i === 1)).length)}
+                    {formatNumber(matching.filter((r) => !i || r.enabled === (i === 1)).length)}
                   </span>
                 </button>
               ))}
             </div>
           </div>
-          {!shown.length && <p className="gl-none">{t('web.features_none_found')}</p>}
+          {!shown.length && (
+            <div className="gl-none">
+              {t('web.features_none_found')}{' '}
+              <Button
+                onClick={() => {
+                  find('');
+                  filter('all');
+                  selectCategory('all');
+                }}
+              >
+                {t('web.feature_reset_filters')}
+              </Button>
+            </div>
+          )}
           <ul className="feature-list">
             {shown.map((flag) => (
               <FlagCard key={flag.key} flag={flag} mayEdit={mayEdit} />
@@ -117,10 +167,21 @@ export function FeaturesPage({ mayEdit, denied }: { mayEdit: boolean; denied: bo
   );
 }
 
+const featureIcons: Record<keyof typeof FEATURE_CATEGORY_TITLE, IconName> = {
+  reminders: 'bell',
+  sales: 'wallet',
+  customer: 'users',
+  referral: 'gift',
+  miniapp: 'layers',
+  bot: 'bots',
+  panel: 'globe',
+  other: 'sliders',
+};
 function FlagCard({ flag, mayEdit }: { flag: FeatureFlagResponse; mayEdit: boolean }) {
   const client = useQueryClient();
   const onLink = useLinkHandler();
   const presentation = featurePresentation(flag.key);
+  const family = presentation?.category ?? 'other';
   // A flag this build has no Persian entry for can only come from a newer server; its
   // own description is then the best there is, and the key is its only name.
   const title = presentation === undefined ? flag.key : t(presentation.title);
@@ -221,40 +282,13 @@ function FlagCard({ flag, mayEdit }: { flag: FeatureFlagResponse; mayEdit: boole
     <li className="feature-row">
       <div className="feature-row-main">
         <div className="feature-row-text">
-          <h3>{title}</h3>
-          <p className="muted small">{summary}</p>
-          {presentation !== undefined && (
-            <dl className="feature-meta small">
-              <div>
-                <dt>{t('web.feature_where_label')}</dt>
-                <dd>
-                  {presentation.where
-                    .map((place) => t(FEATURE_WHERE_LABEL[place]))
-                    .join(t('web.list_separator'))}
-                </dd>
-              </div>
-              <div>
-                <dt>{t('web.feature_off_label')}</dt>
-                <dd>{t(presentation.offEffect)}</dd>
-              </div>
-              {presentation.related !== null && (
-                <div>
-                  <dt>{t('web.feature_open_settings')}</dt>
-                  <dd>
-                    <a href={presentation.related.path} onClick={onLink}>
-                      {t(presentation.related.label)}
-                    </a>
-                  </dd>
-                </div>
-              )}
-            </dl>
-          )}
-          {presentation === undefined && <TechnicalDetails lines={[flag.description]} />}
-          {flag.updatedAt !== null && (
-            <p className="faint small">
-              {t('web.feature_last_changed')}: {formatTimestamp(flag.updatedAt)}
-            </p>
-          )}
+          <span className="sr-feature-icon">
+            <Icon name={featureIcons[family]} size={18} />
+          </span>
+          <div>
+            <span className="sr-category-name">{t(FEATURE_CATEGORY_TITLE[family])}</span>
+            <h3>{title}</h3>
+          </div>
         </div>
         <div className="feature-row-state">
           <Badge tone={flag.enabled ? 'ok' : 'neutral'} dot>
@@ -275,7 +309,46 @@ function FlagCard({ flag, mayEdit }: { flag: FeatureFlagResponse; mayEdit: boole
         </div>
       </div>
 
-      {flag.configuration.length > 0 && <RelatedSettings flag={flag} />}
+      <p className="sr-feature-summary muted small">{summary}</p>
+      <div className="sr-feature-actions">
+        {presentation?.related && (
+          <a className="sr-feature-link" href={presentation.related.path} onClick={onLink}>
+            <Icon name="sliders" size={14} />
+            {t(presentation.related.label)}
+          </a>
+        )}
+        <Disclosure
+          size="sm"
+          className="sr-feature-details"
+          summary={
+            flag.configuration.length > 0 ? t('web.feature_info_settings') : t('web.feature_info')
+          }
+        >
+          {presentation !== undefined && (
+            <dl className="feature-meta small">
+              <div>
+                <dt>{t('web.feature_where_label')}</dt>
+                <dd>
+                  {presentation.where
+                    .map((place) => t(FEATURE_WHERE_LABEL[place]))
+                    .join(t('web.list_separator'))}
+                </dd>
+              </div>
+              <div>
+                <dt>{t('web.feature_off_label')}</dt>
+                <dd>{t(presentation.offEffect)}</dd>
+              </div>
+            </dl>
+          )}
+          {presentation === undefined && <TechnicalDetails lines={[flag.description]} />}
+          {flag.updatedAt !== null && (
+            <p className="faint small">
+              {t('web.feature_last_changed')}: {formatTimestamp(flag.updatedAt)}
+            </p>
+          )}
+          {flag.configuration.length > 0 && <RelatedSettings flag={flag} />}
+        </Disclosure>
+      </div>
 
       {toggle.isError && <ErrorReport error={toggle.error} />}
 

@@ -513,7 +513,15 @@ export function ClientAppsPage({ denied, mayEdit }: { denied: boolean; mayEdit: 
     enabled: !denied,
   });
   const rows = apps.data?.items ?? [];
-  const { rows: pageRows, pager } = usePagedRows(rows);
+  const [platformFilter, setPlatformFilter] = useState('');
+  const [nameFilter, setNameFilter] = useState('');
+  const needle = nameFilter.trim().toLowerCase();
+  const matches = rows.filter(
+    (row) =>
+      (!platformFilter || row.platform === platformFilter) &&
+      row.name.toLowerCase().includes(needle),
+  );
+  const { rows: pageRows, pager } = usePagedRows(matches, platformFilter + ':' + needle);
 
   const [editor, setEditor] = useState<Editor>({ kind: 'closed' });
   /** The entry the operator asked to delete, awaiting the dialog's answer. */
@@ -656,7 +664,15 @@ export function ClientAppsPage({ denied, mayEdit }: { denied: boolean; mayEdit: 
     {
       key: 'platform',
       header: t('web.client_apps_platform'),
-      render: (row) => t(PLATFORM_LABELS[row.platform]),
+      render: (row) => (
+        <span className="r3-app-platform">
+          <Icon
+            name={row.platform === 'ANDROID' || row.platform === 'IOS' ? 'devices' : 'monitor'}
+            size={17}
+          />
+          {t(PLATFORM_LABELS[row.platform])}
+        </span>
+      ),
     },
     {
       key: 'name',
@@ -749,19 +765,55 @@ export function ClientAppsPage({ denied, mayEdit }: { denied: boolean; mayEdit: 
         }
       >
         <Card
+          className="r3-apps"
           title={t('web.client_apps_title')}
           hint={t('web.client_apps_hint')}
           // Kept in place (disabled) while the sheet is open: a header that lost its button
           // would shorten the page under the operator and move what they were looking at.
           actions={mayEdit ? newButton : undefined}
         >
-          <DataTable
-            stack="labelled"
-            columns={columns}
-            rows={pageRows}
-            rowKey={(row) => row.id}
-            caption={t('web.client_apps_title')}
-          />
+          <div className="r3-app-filters">
+            <label>
+              <Icon name="search" size={16} />
+              <input
+                type="search"
+                dir="rtl"
+                className="input sm"
+                value={nameFilter}
+                onChange={(e) => setNameFilter(e.target.value)}
+                aria-label={t('web.client_apps_search')}
+                placeholder={t('web.client_apps_search')}
+              />
+            </label>
+            <select
+              className="input sm"
+              aria-label={t('web.client_apps_platform_all')}
+              value={platformFilter}
+              onChange={(e) => setPlatformFilter(e.target.value)}
+            >
+              <option value="">{t('web.client_apps_platform_all')}</option>
+              {CLIENT_APP_PLATFORMS.map((platform) => (
+                <option key={platform} value={platform}>
+                  {t(PLATFORM_LABELS[platform])} (
+                  {rows.filter((row) => row.platform === platform).length})
+                </option>
+              ))}
+            </select>
+            <span className="muted small" role="status">
+              {matches.length} {t('web.client_apps_matches')}
+            </span>
+          </div>
+          {matches.length === 0 ? (
+            <p className="muted r3-app-empty">{t('web.client_apps_none_found')}</p>
+          ) : (
+            <DataTable
+              stack="labelled"
+              columns={columns}
+              rows={pageRows}
+              rowKey={(row) => row.id}
+              caption={t('web.client_apps_title')}
+            />
+          )}
           {pager}
         </Card>
       </StateSwitch>
@@ -775,7 +827,7 @@ export function ClientAppsPage({ denied, mayEdit }: { denied: boolean; mayEdit: 
         wide
         title={t(editor.kind === 'create' ? 'web.client_apps_creating' : 'web.client_apps_editing')}
       >
-        <div className="bx-drawer-split">
+        <div className="bx-drawer-split r3-app-editor">
           <div className="stack-sm">
             <p className="muted small">{t('web.client_apps_form_hint')}</p>
             <form onSubmit={submit} noValidate>

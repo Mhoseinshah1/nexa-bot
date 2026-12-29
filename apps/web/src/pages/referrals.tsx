@@ -56,6 +56,7 @@ import {
   Num,
   Disclosure,
 } from '../ui/kit';
+import { Icon } from '../ui/icons';
 import { ErrorRef } from '../ui/technical-details';
 
 /**
@@ -126,8 +127,8 @@ function Dash() {
 export function PartyCell({ party }: { party: ReferralPartyResponse }) {
   const onLink = useLinkHandler();
   return (
-    <div>
-      <a href={`/users/${encodeURIComponent(party.customerId)}`} onClick={onLink}>
+    <div className="g3-person">
+      <a dir="auto" href={`/users/${encodeURIComponent(party.customerId)}`} onClick={onLink}>
         {party.displayName ?? <Ltr>{party.telegramUserId}</Ltr>}
       </a>
       {party.displayName !== null && (
@@ -201,11 +202,29 @@ export function ReferralsPage({
 
   return (
     <>
-      <PageHead title={t('web.referrals_title')} />
+      <PageHead
+        title={t('web.referrals_title')}
+        actions={
+          !denied && (
+            <div className="btn-group g3-jump">
+              <a className="btn sm" href="#g3-attrib">
+                <Icon name="users" />
+                {t('web.referrals_attributions_title')}
+              </a>
+              <a className="btn primary sm" href="#g3-ledger">
+                <Icon name="wallet" />
+                {t('web.referrals_commissions_title')}
+              </a>
+            </div>
+          )
+        }
+      />
       {!denied && <ReferrerLookup route={route} mayFindCustomers={mayFindCustomers} />}
 
       {superAdmin && applied === '' && (
-        <ReferralAnalytics route={route} mayExport={mayExportReports} />
+        <div className="g3-overview">
+          <ReferralAnalytics route={route} mayExport={mayExportReports} />
+        </div>
       )}
 
       <div className="gl-refrows">
@@ -267,7 +286,7 @@ function Attributions({ denied, referrerId }: { denied: boolean; referrerId: str
   ];
 
   return (
-    <Card title={t('web.referrals_attributions_title')}>
+    <Card id="g3-attrib" className="g3 g3-attrib" title={t('web.referrals_attributions_title')}>
       <StateSwitch
         query={referrals}
         denied={denied}
@@ -357,28 +376,41 @@ function Commissions({ denied, referrerId }: { denied: boolean; referrerId: stri
     {
       key: 'scope',
       header: t('web.referral_trigger'),
-      render: (row) => t(COMMISSION_SCOPE_LABELS[row.scope]),
-    },
-    {
-      key: 'percent',
-      header: t('web.referral_percent'),
       render: (row) => (
-        <span className="nowrap">
-          <Num value={String(row.percent)} /> {t('web.discount_percent_unit')}
-        </span>
+        <div className="g3-pair">
+          <strong className="nowrap" title={t('web.referral_percent')}>
+            <Num value={String(row.percent)} /> {t('web.discount_percent_unit')}
+          </strong>
+          <span className="small muted">{t(COMMISSION_SCOPE_LABELS[row.scope])}</span>
+        </div>
       ),
+      wrap: true,
     },
     {
       key: 'basis',
       header: t('web.referral_basis'),
-      align: 'end',
-      render: (row) => money(row.basisAmount, row.currency),
+      render: (row) => (
+        <div className="g3-pair">
+          {money(row.basisAmount, row.currency)}
+          <span className="small muted" title={t('web.referral_promised')}>
+            {t('web.g3_promised')} {money(row.promisedAmount, row.currency)}
+          </span>
+        </div>
+      ),
     },
     {
-      key: 'promised',
-      header: t('web.referral_promised'),
-      align: 'end',
-      render: (row) => money(row.promisedAmount, row.currency),
+      key: 'earned',
+      header: t('web.g3_payout'),
+      render: (row) => (
+        <div className="g3-pair">
+          <strong title={t('web.referral_earned')}>
+            {row.earnedAmount === null ? <Dash /> : money(row.earnedAmount, row.currency)}
+          </strong>
+          <span className="small muted" title={t('web.referral_reversed')}>
+            {t('web.g3_reversed')} {money(row.reversedAmount, row.currency)}
+          </span>
+        </div>
+      ),
     },
     {
       key: 'state',
@@ -389,26 +421,9 @@ function Commissions({ denied, referrerId }: { denied: boolean; referrerId: stri
         </Badge>
       ),
     },
-    {
-      key: 'earned',
-      header: t('web.referral_earned'),
-      align: 'end',
-      render: (row) =>
-        row.earnedAmount === null ? <Dash /> : money(row.earnedAmount, row.currency),
-    },
-    {
-      key: 'reversed',
-      header: t('web.referral_reversed'),
-      align: 'end',
-      render: (row) => money(row.reversedAmount, row.currency),
-    },
   ];
 
-  /*
-   * Demo parity X9: the ledger shows the demo's columns up to «برگشت‌داده‌شده», each on one
-   * line; what is left unrecovered and the two times are the row's detail, one toggle away on
-   * the same row, so the table fits its card at 1440 instead of wrapping every cell.
-   */
+  // The financial pairs are visible together. The row disclosure carries reconciliation and times.
   const rowDetail = (row: ReferralCommissionSummaryResponse) => {
     const settled = row.earnedAt ?? row.voidedAt;
     return (
@@ -456,29 +471,32 @@ function Commissions({ denied, referrerId }: { denied: boolean; referrerId: stri
   };
 
   return (
-    <Card title={t('web.referrals_commissions_title')}>
-      {/* Hidden while the list cannot answer: a filter mints a request the server has
-          just refused. */}
-      <div className="cb-filters" hidden={!mayRequest(commissions, denied)}>
-        {/* Demo parity: the state filter lives in the filters panel, not in an always-visible row. */}
-        <ListFilterBar
-          label={t('web.status')}
-          filters={[
-            chipFilter<ReferralCommissionState>({
-              key: 'commission-state',
-              label: t('web.status'),
-              value: state === 'ALL' ? null : state,
-              allLabel: t('web.referrals_state_all'),
-              onChange: (next) => setState(next ?? 'ALL'),
-              items: REFERRAL_COMMISSION_STATES.map((one) => ({
-                id: one,
-                label: t(COMMISSION_STATE_LABELS[one]),
-              })),
-            }),
-          ]}
-        />
-      </div>
-
+    <Card
+      id="g3-ledger"
+      className="g3 g3-ledger"
+      title={t('web.referrals_commissions_title')}
+      actions={
+        <div className="cb-filters" hidden={!mayRequest(commissions, denied)}>
+          {/* Demo parity: the state filter lives in the filters panel, not in an always-visible row. */}
+          <ListFilterBar
+            label={t('web.status')}
+            filters={[
+              chipFilter<ReferralCommissionState>({
+                key: 'commission-state',
+                label: t('web.status'),
+                value: state === 'ALL' ? null : state,
+                allLabel: t('web.referrals_state_all'),
+                onChange: (next) => setState(next ?? 'ALL'),
+                items: REFERRAL_COMMISSION_STATES.map((one) => ({
+                  id: one,
+                  label: t(COMMISSION_STATE_LABELS[one]),
+                })),
+              }),
+            ]}
+          />
+        </div>
+      }
+    >
       <StateSwitch
         query={commissions}
         denied={denied}
@@ -495,13 +513,11 @@ function Commissions({ denied, referrerId }: { denied: boolean; referrerId: stri
         }
       >
         <DataTable
-          stack
+          stack="labelled"
           caption={t('web.referrals_commissions_title')}
           columns={columns}
           rows={rows}
           rowKey={(row) => row.id}
-          // Ten money columns: the compact row keeps the ledger inside its card at 1440 (X9).
-          dense
           detail={{ label: t('web.referral_row_detail'), render: rowDetail }}
         />
         {/* `GET /referral-commissions` pages newest to oldest. */}

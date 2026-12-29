@@ -467,7 +467,7 @@ export function ProductCategoriesPage({
               </Card>
             }
           >
-            <Card title={t('web.categories_title')}>
+            <Card className="r3-cat r3-category" title={t('web.categories_title')}>
               {/* Demo parity: the status chips live in the filters panel, not in an always-visible row. */}
               <ListFilterBar
                 label={t('web.categories_filter_label')}

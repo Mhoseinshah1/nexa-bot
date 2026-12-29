@@ -575,6 +575,23 @@ describe('files-only service detail', () => {
   const serviceId = '01900000-0000-7000-8000-000000000001';
   const botLink = 'https://t.me/nexa_test_bot';
 
+  it.each([true, false])('only acknowledges a verified file delivery (%s)', async (delivered) => {
+    mountApi({ botLink });
+    routes[`GET /services/${serviceId}`] = () => ({
+      body: service({ id: serviceId, connectionFiles: 'TELEGRAM', connectionFilesDownload: true }),
+    });
+    routes[`POST /services/${serviceId}/connection-files/send`] = () => ({ body: { delivered } });
+    render(<ServiceDetail serviceId={serviceId} />);
+    fireEvent.click(await screen.findByText(fa('miniapp.service_files_send')));
+    expect(
+      await screen.findByText(
+        fa(delivered ? 'miniapp.service_files_sent' : 'miniapp.service_files_check_bot'),
+      ),
+    ).toBeTruthy();
+    expect(Boolean(screen.queryByText(fa('miniapp.service_files_bot')))).toBe(delivered);
+    expect(Boolean(screen.queryByText(fa('miniapp.service_files_sent')))).toBe(delivered);
+  });
+
   it('opens the service in Telegram and suppresses link and QR controls', async () => {
     mountApi({ botLink });
     const openTelegramLink = vi.fn();

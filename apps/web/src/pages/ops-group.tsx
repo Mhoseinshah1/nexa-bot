@@ -297,125 +297,127 @@ function OpsGroupSettingsTab({ denied, mayManage }: { denied: boolean; mayManage
               />
             </div>
 
-            <div className="two-col ops-equal-cols ops-group-cols">
-              <Card
-                title={t('web.opsgroup_connection')}
-                actions={
-                  <Badge tone={connected ? 'ok' : 'danger'} dot>
-                    {t(connected ? 'web.opsgroup_connected' : 'web.opsgroup_disconnected')}
-                  </Badge>
-                }
-                {...(mayManage
-                  ? {
-                      foot: (
-                        <div className="ops-group-actions">
-                          {connected && (
-                            <>
+            <div className="two-col ops-group-cols">
+              <div className="stack">
+                <Card
+                  title={t('web.opsgroup_connection')}
+                  actions={
+                    <Badge tone={connected ? 'ok' : 'danger'} dot>
+                      {t(connected ? 'web.opsgroup_connected' : 'web.opsgroup_disconnected')}
+                    </Badge>
+                  }
+                  {...(mayManage
+                    ? {
+                        foot: (
+                          <div className="ops-group-actions">
+                            {connected && (
+                              <>
+                                <button
+                                  type="button"
+                                  className="btn sm"
+                                  disabled={busy}
+                                  onClick={() => act.mutate('verify')}
+                                >
+                                  <Icon name="shield" />
+                                  {t('web.opsgroup_verify')}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn sm"
+                                  disabled={busy}
+                                  onClick={() => test.mutate()}
+                                >
+                                  <Icon name="send" />
+                                  {t('web.opsgroup_test')}
+                                </button>
+                              </>
+                            )}
+                            {view.group !== null && (
                               <button
+                                ref={reconnectButton}
                                 type="button"
                                 className="btn sm"
                                 disabled={busy}
-                                onClick={() => act.mutate('verify')}
+                                onClick={() => act.mutate('reconnect')}
                               >
-                                <Icon name="shield" />
-                                {t('web.opsgroup_verify')}
+                                <Icon name="refresh" />
+                                {t('web.opsgroup_reconnect')}
                               </button>
-                              <button
-                                type="button"
-                                className="btn sm"
-                                disabled={busy}
-                                onClick={() => test.mutate()}
-                              >
-                                <Icon name="send" />
-                                {t('web.opsgroup_test')}
-                              </button>
-                            </>
-                          )}
-                          {view.group !== null && (
-                            <button
-                              ref={reconnectButton}
-                              type="button"
-                              className="btn sm"
-                              disabled={busy}
-                              onClick={() => act.mutate('reconnect')}
-                            >
-                              <Icon name="refresh" />
-                              {t('web.opsgroup_reconnect')}
-                            </button>
-                          )}
-                          {connected && !confirmingDisconnect && (
-                            <>
-                              <span className="spacer" />
-                              <button
-                                ref={disconnectButton}
-                                type="button"
-                                className="btn danger sm"
-                                disabled={busy}
-                                onClick={() => setConfirmingDisconnect(true)}
-                              >
-                                {t('web.opsgroup_disconnect')}
-                              </button>
-                            </>
-                          )}
-                        </div>
-                      ),
-                    }
-                  : {})}
-              >
-                <ConnectionFacts view={view} />
+                            )}
+                            {connected && !confirmingDisconnect && (
+                              <>
+                                <span className="spacer" />
+                                <button
+                                  ref={disconnectButton}
+                                  type="button"
+                                  className="btn danger sm"
+                                  disabled={busy}
+                                  onClick={() => setConfirmingDisconnect(true)}
+                                >
+                                  {t('web.opsgroup_disconnect')}
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        ),
+                      }
+                    : {})}
+                >
+                  <ConnectionFacts view={view} />
 
-                {view.problems.length > 0 && (
-                  <Banner tone="danger" title={t('web.opsgroup_problems_title')}>
-                    <ul className="bot-causes" data-testid="ops-group-problems">
-                      {view.problems.map((problem) => (
-                        <li key={problem}>{t(PROBLEM_TEXT[problem])}</li>
+                  {view.problems.length > 0 && (
+                    <Banner tone="danger" title={t('web.opsgroup_problems_title')}>
+                      <ul className="bot-causes" data-testid="ops-group-problems">
+                        {view.problems.map((problem) => (
+                          <li key={problem}>{t(PROBLEM_TEXT[problem])}</li>
+                        ))}
+                      </ul>
+                    </Banner>
+                  )}
+
+                  {test.isPending && (
+                    /* B8: the test sends one topic at a time, paced for Telegram's rate limit, so
+                     every topic reads "queued" until the answer arrives with each one's result. */
+                    <ul
+                      className="ops-group-test"
+                      role="status"
+                      data-testid="ops-group-test-queued"
+                    >
+                      {OPS_LOG_TOPIC_CATEGORIES.map((category) => (
+                        <li key={category}>
+                          <span>{t(OPS_TOPIC_NAME[category])}</span>
+                          <Badge tone="neutral" dot>
+                            {t('web.opsgroup_test_queued')}
+                          </Badge>
+                        </li>
                       ))}
                     </ul>
-                  </Banner>
-                )}
+                  )}
 
-                {test.isPending && (
-                  /* B8: the test sends one topic at a time, paced for Telegram's rate limit, so
-                     every topic reads "queued" until the answer arrives with each one's result. */
-                  <ul className="ops-group-test" role="status" data-testid="ops-group-test-queued">
-                    {OPS_LOG_TOPIC_CATEGORIES.map((category) => (
-                      <li key={category}>
-                        <span>{t(OPS_TOPIC_NAME[category])}</span>
-                        <Badge tone="neutral" dot>
-                          {t('web.opsgroup_test_queued')}
-                        </Badge>
-                      </li>
-                    ))}
-                  </ul>
-                )}
+                  {!test.isPending && testResult !== null && (
+                    <ul className="ops-group-test" role="status" data-testid="ops-group-test">
+                      {testResult.map((result) => (
+                        <li key={result.category}>
+                          <span>{t(OPS_TOPIC_NAME[result.category])}</span>
+                          <Badge tone={result.outcome === 'SENT' ? 'ok' : 'danger'} dot>
+                            {t(
+                              result.outcome === 'SENT'
+                                ? 'web.opsgroup_test_sent'
+                                : 'web.opsgroup_test_failed',
+                            )}
+                          </Badge>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
 
-                {!test.isPending && testResult !== null && (
-                  <ul className="ops-group-test" role="status" data-testid="ops-group-test">
-                    {testResult.map((result) => (
-                      <li key={result.category}>
-                        <span>{t(OPS_TOPIC_NAME[result.category])}</span>
-                        <Badge tone={result.outcome === 'SENT' ? 'ok' : 'danger'} dot>
-                          {t(
-                            result.outcome === 'SENT'
-                              ? 'web.opsgroup_test_sent'
-                              : 'web.opsgroup_test_failed',
-                          )}
-                        </Badge>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-
-                {failure != null && (
-                  <Banner tone="danger">
-                    {opsMessageFor(failure)}
-                    <ErrorRef error={failure} />
-                  </Banner>
-                )}
-              </Card>
-
-              <div className="stack">
-                <OpsTopicsCard view={view} mayManage={mayManage} />
+                  {failure != null && (
+                    <Banner tone="danger">
+                      {opsMessageFor(failure)}
+                      <ErrorRef error={failure} />
+                    </Banner>
+                  )}
+                </Card>
 
                 <Card title={t('web.opsgroup_queue')}>
                   <p className="muted small">{t('web.opsgroup_queue_hint')}</p>
@@ -433,6 +435,7 @@ function OpsGroupSettingsTab({ denied, mayManage }: { denied: boolean; mayManage
                   )}
                 </Card>
               </div>
+              <OpsTopicsCard view={view} mayManage={mayManage} />
             </div>
 
             {mayManage && (
@@ -590,7 +593,7 @@ export function OpsGroupPage({
     log === undefined ? [groupTab] : denied && !log.denied ? [logTab, groupTab] : [groupTab, logTab]
   ) as readonly (typeof groupTab | typeof logTab)[];
   return (
-    <>
+    <div className="stack ops-group-work">
       <PageHead title={t('web.opsgroup_title')} />
       {items.length === 1 ? (
         <OpsGroupSettingsTab denied={denied} mayManage={mayManage} />
@@ -605,7 +608,7 @@ export function OpsGroupPage({
           }
         </RoutedTabs>
       )}
-    </>
+    </div>
   );
 }
 

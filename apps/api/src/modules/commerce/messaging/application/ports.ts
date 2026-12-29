@@ -113,6 +113,7 @@ export interface CustomerCallbackButton {
    * row of the plan table above the buttons (name | traffic | days | price); an ordinary
    * message ignores them. Presentation only: the route is `data`.
    */
+  readonly resellerPercent?: string;
   readonly planFacts?: { readonly trafficBytes: bigint; readonly durationDays: number };
   /**
    * R11 A9: this line is listed with the customer's personal discount (R10 D3). The label

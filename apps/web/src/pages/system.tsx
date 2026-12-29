@@ -112,7 +112,7 @@ export function SystemPage({
   const onLink = useLinkHandler();
 
   return (
-    <>
+    <div className="stack ops-system">
       <PageHead
         title={t('web.system_title')}
         {...(info.data !== undefined
@@ -176,20 +176,25 @@ export function SystemPage({
         )}
       </TabPanel>
 
-      <Card title={t('web.system_logs_title')} tone="muted">
+      <Card className="ops-logs-shortcut" tone="muted">
         {/* Demo parity: the description, and the way to the group at the end of its row. */}
         <div className="system-logs">
-          <p className="muted small">{t('web.system_logs_destination')}</p>
+          <span className="ops-icon">
+            <Icon name="send" size={19} />
+          </span>
+          <div>
+            <strong>{t('web.system_logs_title')}</strong>
+            <p className="muted small">{t('web.system_logs_destination')}</p>
+          </div>
           {/* The link only where it leads somewhere: `/ops-group` is a `settings.view` page. */}
           {permissions.includes('settings.view') && (
             <a className="btn sm" href="/ops-group" onClick={onLink}>
-              <Icon name="send" size={14} />
               {t('web.opsgroup_title')}
             </a>
           )}
         </div>
       </Card>
-    </>
+    </div>
   );
 }
 
@@ -218,9 +223,6 @@ function StatusSection() {
 
   return (
     <>
-      <div className="toolbar">
-        <ListFreshness query={readiness} />
-      </div>
       {readiness.data !== undefined && (
         <div className="stat-grid system-stats">
           <StatCard
@@ -255,7 +257,7 @@ function StatusSection() {
       )}
 
       <div className="two-col system-cols">
-        <Card title={t('web.system_status')} hint={t('web.system_status_hint')}>
+        <Card title={t('web.system_status')} actions={<ListFreshness query={readiness} />}>
           <StateSwitch query={readiness}>
             <DataTable
               caption={t('web.system_status')}
@@ -302,12 +304,13 @@ function StatusSection() {
           </StateSwitch>
         </Card>
 
-        <Card title={t('web.build_info')}>
+        <Card className="ops-build" title={t('web.build_info')}>
           <StateSwitch query={info}>
             {info.data !== undefined && (
               <KV
                 items={[
                   [t('web.version'), <Ltr key="v">{info.data.version}</Ltr>],
+                  [t('web.sys_commit_id'), <Ltr key="c">{info.data.commit.slice(0, 8)}</Ltr>],
                   [t('web.environment'), <Ltr key="e">{info.data.environment}</Ltr>],
                   [t('web.build_time'), formatTimestamp(info.data.buildTime)],
                   [t('web.node_version'), <Ltr key="n">{info.data.nodeVersion}</Ltr>],

@@ -1,3 +1,4 @@
+import { SupportExcerpt } from './support-excerpt';
 import { Menu as RowMenu } from '../ui/overlays';
 import { Children, isValidElement } from 'react';
 import { useEffect, useState, type FormEvent, type ReactElement, type ReactNode } from 'react';
@@ -477,12 +478,7 @@ export function SupportKnowledgePage({
       key: 'title',
       header: t('web.sk_field_title'),
       wrap: true,
-      render: (row) => (
-        <CellMain
-          primary={<span className="strong">{row.title}</span>}
-          secondary={<span className="support-answer">{row.body}</span>}
-        />
-      ),
+      render: (row) => <SupportExcerpt title={row.title} body={row.body} />,
     },
     {
       key: 'source',
@@ -639,21 +635,25 @@ export function SupportKnowledgePage({
         title={t('web.sk_title')}
         actions={
           mayReview ? (
-            <>
+            <div className="r3-knowledge-actions">
               {newButton}
               <button type="button" className="btn sm" onClick={() => setTransfer('import')}>
+                <Icon name="upload" size={15} />
                 {t('web.sk_import_json')}
               </button>
               <button type="button" className="btn sm" onClick={() => setTransfer('export')}>
+                <Icon name="download" size={15} />
                 {t('web.sk_export_json')}
               </button>
               <button type="button" className="btn sm" onClick={() => setTesting(true)}>
+                <Icon name="message" size={15} />
                 {t('web.saic_title')}
               </button>
               <button type="button" className="btn sm" onClick={() => setReviewing(true)}>
+                <Icon name="check" size={15} />
                 {t('web.sk_review_selected')}
               </button>
-            </>
+            </div>
           ) : undefined
         }
       />

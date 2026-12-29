@@ -1,3 +1,4 @@
+import { GatewayCostRateEditor, MayReadGateways } from './gateway-cost-editor';
 import { SettingsFind } from '../workspace';
 import {
   createContext,
@@ -19,7 +20,6 @@ import {
   SALES_CURRENCY_CODES,
   gatewayCostRatesSchema,
   formatBasisPointsPercent,
-  type PaymentGatewayProvider,
 } from '@nexa/contracts';
 import type { CurrencyCode, MoneyWire, ResolvedSettingResponse } from '@nexa/contracts';
 import { ApiError, fetchSettings, saveSetting } from '../api/client';
@@ -96,7 +96,15 @@ export function settingsQuery(): PageQuery<Awaited<ReturnType<typeof fetchSettin
  * effect is the legacy defect the registry exists to end. That is why `consumer` is a
  * declared field on the frozen registry rather than a list held in this file.
  */
-export function SettingsPage({ mayEdit, denied }: { mayEdit: boolean; denied: boolean }) {
+export function SettingsPage({
+  mayEdit,
+  denied,
+  mayViewGateways = false,
+}: {
+  mayEdit: boolean;
+  denied: boolean;
+  mayViewGateways?: boolean;
+}) {
   const settings = useQuery({ ...settingsQuery(), enabled: !denied });
   const all = settings.data?.settings ?? [];
   const salesCurrency = sellingCurrencyOf(all);
@@ -160,74 +168,93 @@ export function SettingsPage({ mayEdit, denied }: { mayEdit: boolean; denied: bo
       <StateSwitch query={settings} denied={denied} isEmpty={rows.length === 0}>
         <DirtyScope report={report}>
           <BarContext.Provider value={bar.current}>
-            <SettingsFind
-              choose={setCategory}
-              items={sections.flatMap((s) =>
-                s.members.map((m, index) => {
-                  const pr = settingPresentation(m.key);
-                  return {
-                    title: pr ? t(pr.title) : m.key,
-                    cat: t(s.title),
-                    key: m.key,
-                    desc: pr ? t(pr.description) : '',
-                    index,
-                    group: s.group,
-                  };
-                }),
-              )}
-            />
-            <div className="settings-categories">
-              <Tabs
-                boxed
-                label={t('web.settings_categories_label')}
-                panelId="settings-panel"
-                value={activeGroup ?? ''}
-                onChange={setCategory}
-                items={sections.map(({ group, title, members }) => ({
-                  id: group as string,
-                  label: t(title),
-                  count: members.length,
-                }))}
-              />
-            </div>
-            {sections.map(({ group, title, members }) => (
-              <div
-                key={group}
-                id={group === activeGroup ? 'settings-panel' : `settings-${group}`}
-                role="tabpanel"
-                aria-labelledby={`settings-panel-tab-${group}`}
-                hidden={group !== activeGroup}
-                className="settings-group"
-              >
-                <SettingsSection
-                  title={t(title)}
-                  collapsible={false}
-                  changed={members.filter((member) => dirty.has(member.key)).length}
-                >
-                  {/* PR-3: the automatic deletion's preview sits above its own settings. */}
-                  {group === 'services' &&
-                    members.some((member) => member.key.startsWith('service.auto_delete.')) && (
-                      <AutoDeletePreview enabled={!denied} />
-                    )}
-                  <div className="settings-rows">
-                    {members.map((setting, index) => (
-                      <SettingFold
-                        key={setting.key}
-                        setting={setting}
-                        first={index === 0}
-                        unsaved={dirty.has(setting.key)}
-                      >
-                        <SettingRow
-                          setting={setting}
-                          mayEdit={mayEdit}
-                          salesCurrency={salesCurrency}
-                        />
-                      </SettingFold>
-                    ))}
-                  </div>
-                </SettingsSection>
+            <MayReadGateways.Provider value={mayViewGateways && !denied}>
+              <div className="sr-search">
+                <SettingsFind
+                  choose={setCategory}
+                  items={sections.flatMap((s) =>
+                    s.members.map((m, index) => {
+                      const pr = settingPresentation(m.key);
+                      return {
+                        title: pr ? t(pr.title) : m.key,
+                        cat: t(s.title),
+                        key: m.key,
+                        desc: pr ? t(pr.description) : '',
+                        index,
+                        group: s.group,
+                      };
+                    }),
+                  )}
+                />
               </div>
-            ))}
+              <div className="sr-layout">
+                <div className="settings-categories">
+                  <select
+                    className="sr-compact-select"
+                    aria-label={t('web.settings_categories_label')}
+                    value={activeGroup ?? ''}
+                    onChange={(e) => setCategory(e.currentTarget.value)}
+                  >
+                    {sections.map((s) => (
+                      <option key={s.group} value={s.group}>
+                        {t(s.title)} ({formatNumber(s.members.length)})
+                      </option>
+                    ))}
+                  </select>
+                  <Tabs
+                    boxed
+                    vertical
+                    label={t('web.settings_categories_label')}
+                    panelId="settings-panel"
+                    value={activeGroup ?? ''}
+                    onChange={setCategory}
+                    items={sections.map(({ group, title, members }) => ({
+                      id: group as string,
+                      label: t(title),
+                      count: members.length,
+                    }))}
+                  />
+                </div>
+                {sections.map(({ group, title, members }) => (
+                  <div
+                    key={group}
+                    id={group === activeGroup ? 'settings-panel' : `settings-${group}`}
+                    role="tabpanel"
+                    aria-labelledby={`settings-panel-tab-${group}`}
+                    hidden={group !== activeGroup}
+                    className="settings-group"
+                  >
+                    <SettingsSection
+                      title={t(title)}
+                      collapsible={false}
+                      changed={members.filter((member) => dirty.has(member.key)).length}
+                    >
+                      {/* PR-3: the automatic deletion's preview sits above its own settings. */}
+                      {group === 'services' &&
+                        members.some((member) => member.key.startsWith('service.auto_delete.')) && (
+                          <AutoDeletePreview enabled={!denied} />
+                        )}
+                      <div className="settings-rows">
+                        {members.map((setting, index) => (
+                          <SettingFold
+                            key={setting.key}
+                            setting={setting}
+                            first={index === 0}
+                            unsaved={dirty.has(setting.key)}
+                          >
+                            <SettingRow
+                              setting={setting}
+                              mayEdit={mayEdit}
+                              salesCurrency={salesCurrency}
+                            />
+                          </SettingFold>
+                        ))}
+                      </div>
+                    </SettingsSection>
+                  </div>
+                ))}
+              </div>
+            </MayReadGateways.Provider>
             {mayEdit && (
               <StickySaveBar
                 changes={dirty.size}
@@ -594,7 +621,7 @@ function SettingRow({
   return (
     // An article per setting: the row is the unit a reader (and a test) finds by its
     // heading. Not labelled by it — a labelled container would share the input's name.
-    <article className="set-row" ref={rowRef}>
+    <article className="set-row" data-setting-kind={presentation?.control.kind} ref={rowRef}>
       {/* `noValidate`: the server's schema decides what is acceptable and its refusal is
           shown in Persian below. A browser's own validation bubble would speak the
           browser's language and a range the server does not own. */}
@@ -1047,90 +1074,6 @@ function SettingEditor({
     case 'gateway_cost_rates':
       return <GatewayCostRateEditor value={value} onChange={onChange} disabled={disabled} />;
   }
-}
-
-function GatewayCostRateEditor({
-  value,
-  onChange,
-  disabled,
-}: {
-  value: unknown;
-  onChange: (value: unknown) => void;
-  disabled: boolean;
-}) {
-  const [provider, setProvider] = useState<PaymentGatewayProvider>('TONPAYS_V2');
-  const parsed = gatewayCostRatesSchema.safeParse(value);
-  const rules = parsed.success ? parsed.data : {};
-  const current = rules[provider];
-  return (
-    <div className="stack">
-      <label>
-        {t('web.setting_gateway_cost_provider')}
-        <select
-          disabled={disabled}
-          value={provider}
-          onChange={(event) => setProvider(event.target.value as PaymentGatewayProvider)}
-        >
-          {PAYMENT_GATEWAY_PROVIDERS.map((name) => (
-            <option key={name} value={name}>
-              {t(PAYMENT_GATEWAY_LABELS[name])}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label>
-        <input
-          type="checkbox"
-          disabled={disabled}
-          checked={current !== undefined}
-          onChange={(event) => {
-            const next = { ...rules };
-            if (event.target.checked) next[provider] = { basisPoints: 0, basis: 'INITIAL' };
-            else delete next[provider];
-            onChange(next);
-          }}
-        />
-        {t('web.setting_gateway_cost_enabled')}
-      </label>
-      {current !== undefined && (
-        <>
-          <label>
-            {t('web.setting_gateway_cost_basis')}
-            <select
-              disabled={disabled}
-              value={current.basis}
-              onChange={(event) =>
-                onChange({
-                  ...rules,
-                  [provider]: { ...current, basis: event.target.value },
-                })
-              }
-            >
-              <option value="INITIAL">{t('web.setting_gateway_cost_initial')}</option>
-              <option value="FINAL">{t('web.setting_gateway_cost_final')}</option>
-            </select>
-          </label>
-          <label>
-            {t('web.setting_gateway_cost_bps')}
-            <input
-              type="number"
-              dir="ltr"
-              min={0}
-              max={10_000}
-              value={current.basisPoints}
-              disabled={disabled}
-              onChange={(event) => {
-                const next = event.target.valueAsNumber;
-                if (Number.isInteger(next) && next >= 0 && next <= 10_000) {
-                  onChange({ ...rules, [provider]: { ...current, basisPoints: next } });
-                }
-              }}
-            />
-          </label>
-        </>
-      )}
-    </div>
-  );
 }
 
 /**

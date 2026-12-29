@@ -1743,7 +1743,7 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
         captchaAnswer && button.label.kind === 'TEMPLATE'
           ? (button.label.values?.answer ?? button.label.values?.emoji)
           : undefined;
-      const rendered =
+      const baseLabel =
         typeof answer === 'number' || typeof answer === 'string'
           ? String(answer)
           : discount === undefined
@@ -1752,6 +1752,16 @@ export class TelegramCustomerMessenger implements CustomerMessenger {
                 scope,
                 discount.percent,
               )}`;
+      const rendered =
+        'data' in button && button.resellerPercent !== undefined && discount === undefined
+          ? baseLabel +
+            ' | ' +
+            appearanceFallbackText(
+              await this.templates.render(scope, 'bot.reseller.savings_short', {
+                percent: button.resellerPercent,
+              }),
+            )
+          : baseLabel;
       const label =
         'data' in button && button.serviceNote !== undefined
           ? `${rendered} | \u2068${button.serviceNote}\u2069`

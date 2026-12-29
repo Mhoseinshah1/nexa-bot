@@ -19,7 +19,7 @@ import { setQueries, setQuery, useLinkHandler, type Route } from '../router';
 import { ListFreshness, ListSearchBox, appliedListSearch } from '../ui/list-search';
 import { ListFilterBar, type ListFilter } from '../ui/filter-bar';
 import { PurchaseFilterForm } from '../ui/purchase-filter-form';
-import { ListExportBar, useRowSelection, type ExportColumn } from '../ui/row-export';
+import { ListExportBar, selectColumn, useRowSelection, type ExportColumn } from '../ui/row-export';
 import { SavedViewsMenu } from '../ui/saved-views-menu';
 import { routeViewRegistration, type ViewPreset } from '../ui/saved-views';
 import { UsersViews } from './customer-purchases';
@@ -279,18 +279,7 @@ export function UsersPage({
   ];
 
   const columns: readonly Column<CustomerSummaryResponse>[] = [
-    {
-      key: 'select',
-      header: t('web.export_select'),
-      render: (row) => (
-        <input
-          type="checkbox"
-          aria-label={t('web.export_select_row')}
-          checked={selection.selected.has(userKey(row))}
-          onChange={() => selection.toggle(userKey(row))}
-        />
-      ),
-    },
+    selectColumn(selection, userKey),
     {
       /*
        * Demo parity: the Telegram id, the @username and the name are three columns. The row

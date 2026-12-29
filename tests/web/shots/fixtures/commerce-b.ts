@@ -6,6 +6,9 @@ import {
   reportResellersResponseSchema,
   reportServicesResponseSchema,
   reportWalletResponseSchema,
+  resellerWebPanelSummarySchema,
+  resellerAdminTrialsSchema,
+  resellerAddonPriceRowsSchema,
   resellerCreditResponseSchema,
   resellerHistoryResponseSchema,
   resellerListResponseSchema,
@@ -1182,6 +1185,17 @@ export const COMMERCE_B: readonly ShotFixture[] = [
     },
   }),
   fixture('/resellers', resellerListResponseSchema, { resellers: RESELLERS, nextCursor: null }),
+  fixture('/resellers/:id/web-panel', resellerWebPanelSummarySchema, {
+    lastLoginAt: null,
+    activeSessions: 0,
+    secondFactor: false,
+  }),
+  fixture('/resellers/:id/web-panel/trials', resellerAdminTrialsSchema, {
+    today: 0,
+    quota: 1,
+    total: 0,
+  }),
+  fixture('/resellers/:id/addon-prices', resellerAddonPriceRowsSchema, { items: [] }),
   fixture('/resellers/:id/credit', resellerCreditResponseSchema, {
     credit: {
       customerId: FIRST_RESELLER,

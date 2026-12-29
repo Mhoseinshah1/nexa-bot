@@ -1,0 +1,2 @@
+ALTER TABLE "order_cost_lines" DROP CONSTRAINT "order_cost_lines_source_check";--> statement-breakpoint
+ALTER TABLE "order_cost_lines" ADD CONSTRAINT "order_cost_lines_source_check" CHECK (source IN ('RULE', 'DIGITAL_VARIANT', 'GATEWAY_SETTING', 'HISTORICAL_ESTIMATE'));

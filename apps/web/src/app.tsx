@@ -1543,7 +1543,13 @@ export function resolve(
 
   if (route.path === '/settings') {
     return {
-      element: <SettingsPage mayEdit={may('settings.edit')} denied={!may('settings.view')} />,
+      element: (
+        <SettingsPage
+          mayViewGateways={may('payments.gateways.view')}
+          mayEdit={may('settings.edit')}
+          denied={!may('settings.view')}
+        />
+      ),
       crumbs: [{ label: t('web.nav_settings') }],
       title: t('web.nav_settings'),
     };

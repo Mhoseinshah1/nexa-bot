@@ -61,6 +61,7 @@ export const OUTBOX_EVENT_LABELS: Readonly<Record<EventType, WebKey>> = {
   SettingChanged: 'web.outbox_event_setting_changed',
   LuckyWheelConfigChanged: 'web.outbox_event_lucky_wheel_config_changed',
   CostRuleRecorded: 'web.outbox_event_cost_rule',
+  OrderCostEstimated: 'web.outbox_event_cost_estimated',
   OrderCostObserved: 'web.outbox_event_cost_observed',
   LuckyWheelAwardChanged: 'web.outbox_event_lucky_wheel_award_changed',
   DigitalCatalogChanged: 'web.outbox_event_digital_catalog_changed',

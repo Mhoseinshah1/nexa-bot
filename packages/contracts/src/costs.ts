@@ -11,6 +11,8 @@ import { PAYMENT_GATEWAY_PROVIDERS } from './payment-gateways.js';
  * observation. A cost nobody stated is UNKNOWN and is never read as zero.
  */
 export const COST_ROUTES = {
+  previewEstimates: '/costs/estimates/preview',
+  applyEstimates: '/costs/estimates/apply',
   rules: '/costs/rules',
   order: '/costs/orders/:orderId',
   observations: '/costs/orders/:orderId/observations',
@@ -38,7 +40,12 @@ export const RULE_COST_COMPONENTS = ['PROCUREMENT', 'SUPPLIER', 'PROVIDER'] as c
 export type RuleCostComponent = (typeof RULE_COST_COMPONENTS)[number];
 export const COST_LINE_COMPONENTS = [...RULE_COST_COMPONENTS, 'PAYMENT_FEE'] as const;
 export type CostLineComponent = (typeof COST_LINE_COMPONENTS)[number];
-export const COST_LINE_SOURCES = ['RULE', 'DIGITAL_VARIANT', 'GATEWAY_SETTING'] as const;
+export const COST_LINE_SOURCES = [
+  'RULE',
+  'DIGITAL_VARIANT',
+  'GATEWAY_SETTING',
+  'HISTORICAL_ESTIMATE',
+] as const;
 export type CostLineSource = (typeof COST_LINE_SOURCES)[number];
 
 export const GATEWAY_COST_RATES_SETTING = 'costs.gateway_fee_rates' as const;
@@ -71,6 +78,29 @@ export const costAmountSchema = z
   .string()
   .regex(/^(?:0|[1-9][0-9]{0,18})$/)
   .refine((value) => BigInt(value) <= MAX_MINOR);
+
+// A bounded batch identified by the exact eligible order set and its frozen volumes.
+export const HISTORICAL_COST_BATCH = 500;
+export const historicalCostInputSchema = z.strictObject({
+  start: z.iso.datetime(),
+  end: z.iso.datetime(),
+  rateToman: z.number().int().min(1).max(1_000_000_000).default(3000),
+});
+export const historicalCostApplySchema = historicalCostInputSchema.extend({
+  fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+  confirmed: z.literal(true),
+  idempotencyKey: z.string().min(8).max(200),
+});
+export const historicalCostPreviewSchema = z.strictObject({
+  count: z.number().int().nonnegative(),
+  trafficBytes: z.string().regex(/^\d+$/),
+  costToman: z.string().regex(/^\d+$/),
+  fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+  more: z.boolean(),
+});
+export type HistoricalCostInput = z.infer<typeof historicalCostInputSchema>;
+export type HistoricalCostApply = z.infer<typeof historicalCostApplySchema>;
+export type HistoricalCostPreview = z.infer<typeof historicalCostPreviewSchema>;
 
 /** The rate one foreign amount was turned into the order's currency by, kept with the figure. */
 export const costFxSchema = z.object({

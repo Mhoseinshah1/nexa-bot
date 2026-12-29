@@ -2,6 +2,8 @@ import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   INLINE_BUTTONS,
+  inlineButtonStylesSchema,
+  inlineButtonStyleOf,
   SERVICE_CARD_BUTTONS,
   SERVICE_CARD_ROW_MAX,
   serviceCardLayoutSchema,
@@ -14,6 +16,7 @@ import { useSubmissionKey } from '../../submission-key';
 import { Banner, Button, Card, StateSwitch, useToast, useUnsavedChanges } from '../../ui/kit';
 import { TemplateCard } from '../content';
 import { KeptSheet } from '../editor-layout';
+import { Icon } from '../../ui/icons';
 import { LayoutDnd } from '../../ui/layout-dnd';
 import { useReportDirty } from '../ops-b-layout';
 import { ErrorReport } from '../settings';
@@ -136,10 +139,24 @@ export function ServiceCardLayoutSection({
         : templates?.find((one) => one.key === label)?.body;
     return body !== undefined && body !== '' ? body : t(INLINE_BUTTON_NAME[slot]);
   };
+  const arranged = toDndLayout(rows);
+  const looks = inlineButtonStylesSchema.safeParse(
+    settings.data?.settings.find((entry) => entry.key === 'bot.inline_buttons')?.value,
+  );
   const templateOf = (key: string) => templates?.find((one) => one.key === key);
 
   return (
-    <Card title={t('web.scl_title')} hint={t('web.scl_hint')} id="service-card-layout">
+    <Card
+      title={t('web.scl_title')}
+      hint={t('web.bx_layout_service_guide')}
+      actions={
+        <span className="br-count">
+          {arranged.rows.flat().length} {t('web.bx_button_count')} · {arranged.rows.length}{' '}
+          {t('web.bx_row_count')}
+        </span>
+      }
+      id="service-card-layout"
+    >
       <StateSwitch query={settings} denied={denied} isEmpty={false}>
         {invalid && <Banner tone="warn">{t('web.scl_stored_invalid')}</Banner>}
         {!mayEdit && <Banner tone="info">{t('web.scl_denied_edit')}</Banner>}
@@ -151,42 +168,87 @@ export function ServiceCardLayoutSection({
             </Button>
           </Banner>
         )}
-        <div data-testid="service-card-layout" className="scl-dnd">
-          <LayoutDnd
-            label={t('web.scl_title')}
-            layout={toDndLayout(rows)}
-            rules={{ maxPerRow: SERVICE_CARD_ROW_MAX }}
-            disabled={locked}
-            nameOf={(id) => nameOf(id as ServiceCardButton)}
-            onChange={(next) => edit(fromDndLayout(next))}
-            renderItem={(id) => {
-              const button = id as ServiceCardButton;
-              const name = nameOf(button);
-              return (
-                <span className="scl-entry" data-button={button}>
-                  <span className="scl-name">{name}</span>
-                  {mayViewTemplates && labelKeysOf(button).length > 0 && (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      aria-haspopup="dialog"
-                      aria-label={`${t('web.scl_edit_label')}: ${name}`}
-                      onPointerDown={(event) => event.stopPropagation()}
-                      onKeyDown={(event) => event.stopPropagation()}
-                      onClick={() => setOpen(button)}
-                    >
-                      {t('web.scl_edit_label')}
-                    </Button>
-                  )}
+        <div className="br-split">
+          <div data-testid="service-card-layout" className="scl-dnd">
+            <LayoutDnd
+              label={t('web.scl_title')}
+              layout={arranged}
+              rules={{ maxPerRow: SERVICE_CARD_ROW_MAX }}
+              disabled={locked}
+              nameOf={(id) => nameOf(id as ServiceCardButton)}
+              onChange={(next) => edit(fromDndLayout(next))}
+              renderItem={(id) => {
+                const button = id as ServiceCardButton;
+                const name = nameOf(button);
+                return (
+                  <span className="scl-entry" data-button={button}>
+                    <Icon name="grip" size={15} />
+                    <span className="scl-name">{name}</span>
+                    {mayViewTemplates && labelKeysOf(button).length > 0 && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        aria-haspopup="dialog"
+                        aria-label={`${t('web.scl_edit_label')}: ${name}`}
+                        onPointerDown={(event) => event.stopPropagation()}
+                        onKeyDown={(event) => event.stopPropagation()}
+                        onClick={() => setOpen(button)}
+                      >
+                        <Icon name="edit" size={14} />
+                      </Button>
+                    )}
+                  </span>
+                );
+              }}
+            />
+            <p className="muted small" data-testid="scl-back-fixed">
+              {`${t('web.ib_button_service_back_to_list')} — ${t('web.scl_back_fixed')}`}
+            </p>
+          </div>
+          <aside className="br-preview">
+            <h3>
+              <Icon name="devices" size={17} />
+              {t('web.bx_layout_live')}
+            </h3>
+            <div className="br-phone">
+              <div className="br-phone-bar">
+                <Icon name="bots" size={18} />
+                {t('web.ib_preview_bot_name')}
+              </div>
+              <div className="br-keys">
+                {arranged.rows.map((row) => (
+                  <div className="br-keyrow" key={row.join('-')}>
+                    {row.map((id) => {
+                      const slot = id as ServiceCardButton;
+                      const editable = mayViewTemplates && labelKeysOf(slot).length > 0;
+                      return (
+                        <button
+                          key={id}
+                          type="button"
+                          disabled={!editable}
+                          title={nameOf(slot)}
+                          className={
+                            'menu-preview-key bb-style-' +
+                            inlineButtonStyleOf(slot, looks.success ? looks.data : {})
+                          }
+                          onClick={() => setOpen(slot)}
+                        >
+                          {nameOf(slot)}
+                        </button>
+                      );
+                    })}
+                  </div>
+                ))}
+                <span className="br-fixed">
+                  <Icon name="lock" size={13} />
+                  {t('web.ib_button_service_back_to_list')}
                 </span>
-              );
-            }}
-          />
-          <p className="muted small" data-testid="scl-back-fixed">
-            {`${t('web.ib_button_service_back_to_list')} — ${t('web.scl_back_fixed')}`}
-          </p>
+              </div>
+            </div>
+            <p className="muted small">{t('web.bx_preview_note')}</p>
+          </aside>
         </div>
-        <div className="row">
+        <div className="row br-save">
           {unsaved && <span className="muted small">{t('web.scl_unsaved')}</span>}
           <span className="spacer" />
           <Button

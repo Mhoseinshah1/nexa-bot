@@ -66,5 +66,6 @@ export const WEB_FA_COSTS = {
   'web.cost_recorded_at': 'زمان ثبت',
   'web.cost_rule_entity': 'هزینهٔ اعلام‌شده',
   'web.outbox_event_cost_rule': 'اعلام هزینه',
+  'web.outbox_event_cost_estimated': 'ثبت هزینهٔ برآوردی سفارش',
   'web.outbox_event_cost_observed': 'ثبت هزینهٔ واقعی سفارش',
 } as const;

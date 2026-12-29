@@ -65,6 +65,35 @@ describe('the support navigation entry', () => {
 });
 
 describe('the support page', () => {
+  it('searches answers and filters status without opening an editor', async () => {
+    stubApi([
+      listAndRow(
+        [
+          faq(),
+          faq({
+            id: 'inactive',
+            question: 'تمدید قبل از انقضا؟',
+            answer: 'از پنل کاربری.',
+            status: 'INACTIVE',
+          }),
+        ],
+        faq(),
+      ),
+    ]);
+    renderPage(<SupportPage denied={false} mayEdit={false} />);
+    const search = await screen.findByRole('searchbox', { name: t('web.r3_faq_find') });
+    fireEvent.change(search, { target: { value: 'لوکیشن' } });
+    expect(screen.queryByText('تمدید قبل از انقضا؟')).toBeNull();
+    const question = screen.getByRole('button', { name: 'آیا آی‌پی ثابت است؟' });
+    fireEvent.click(question);
+    expect(question).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.click(screen.getByRole('button', { name: t('web.r3_faq_hidden') }));
+    expect(screen.getByText(t('web.r3_faq_none'))).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: t('web.r3_faq_reset') }));
+    expect(search).toHaveValue('');
+    expect(screen.getByText('تمدید قبل از انقضا؟')).toBeInTheDocument();
+  });
+
   it('lists the FAQ in the order the server sent it, and points at the settings page', async () => {
     stubApi([
       listAndRow(

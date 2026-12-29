@@ -5,6 +5,7 @@ import {
   customerReferralResponseSchema,
   customerResponseSchema,
   errorResponseSchema,
+  unifiedOrderListResponseSchema,
   orderListResponseSchema,
   orderPricingResponseSchema,
   orderResponseSchema,
@@ -466,6 +467,10 @@ export const COMMERCE_A: readonly ShotFixture[] = [
 
   // Orders.
   fixture('/orders', orderListResponseSchema, { orders: ORDERS, nextCursor: 'ord-2' }),
+  fixture('/orders/unified', unifiedOrderListResponseSchema, {
+    orders: ORDERS.map((order) => ({ businessDomain: 'VPN', order })),
+    nextCursor: 'ord-2',
+  }),
   fixture('/orders/:id', orderResponseSchema, { order: ORDERS[0] }),
   fixture('/orders/:id/pricing', orderPricingResponseSchema, {
     orderId: ORDER_0,

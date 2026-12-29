@@ -19,6 +19,10 @@ import {
   luckyWheelAttentionPageSchema,
   luckyWheelConfigSchema,
   luckyWheelEconomicsSchema,
+  digitalSupplierCatalogSchema,
+  digitalSupplierPurchasePageSchema,
+  DEFAULT_MINIAPP_DESIGN,
+  miniAppAppearanceSchema,
   orderCostSchema,
   supportAiPricesResponseSchema,
 } from '@nexa/contracts';
@@ -249,6 +253,19 @@ export const COVERAGE_D: readonly ShotFixture[] = [
     ],
   }),
   fixture('/support-ai/prices', supportAiPricesResponseSchema, { rows: [] }),
+  fixture('/virtual-services/suppliers', digitalSupplierCatalogSchema, {
+    suppliers: [],
+    mappings: [],
+  }),
+  fixture('/virtual-services/supplier-purchases', digitalSupplierPurchasePageSchema, {
+    items: [],
+    nextCursor: null,
+  }),
+  fixture('/miniapp-appearance/:id', miniAppAppearanceSchema, {
+    version: 3,
+    design: DEFAULT_MINIAPP_DESIGN,
+    images: { banner: null, vpn: null, digital: null },
+  }),
   fixture('/costs/orders/:id', orderCostSchema, {
     orderId: SWEEP_ID,
     status: 'RECORDED',

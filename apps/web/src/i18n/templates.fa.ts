@@ -3689,9 +3689,10 @@ export const TEMPLATE_COPY_FA: Partial<Record<TemplateKey, TemplateCopyEntry>> =
     'یادآور سفارش پرداخت‌نشده',
     'کمی پیش از پایان مهلت سفارشی که هنوز پرداختی برایش شروع نشده است.',
   ],
+  'bot.reseller.savings_short': ['تخفیف روی دکمهٔ طرح', 'درصد مؤثر پس از قیمت خرید و تمدید.'],
   'bot.reseller.savings_breakdown': [
     'جزئیات صرفه‌جویی نماینده',
-    'قیمت فهرست، قیمت نمایندگی و میزان صرفه‌جویی در فهرست محصول، پیش‌فاکتور و گزینه‌های تمدید.',
+    'قیمت فهرست، قیمت نمایندگی و میزان صرفه‌جویی در پیش‌فاکتور خرید و تمدید.',
   ],
   // Round N, package D: informational only — nothing happens to a reseller below the minimum.
   'bot.reseller.minimum_reminder': [

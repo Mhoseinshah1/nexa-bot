@@ -63,6 +63,7 @@ describe('the dashboard header controls', () => {
     const period = screen.getByRole('group', { name: t('web.period_label') });
     for (const key of [
       'web.period_today',
+      'web.period_yesterday',
       'web.period_7d',
       'web.period_30d',
       'web.period_month',
@@ -92,22 +93,23 @@ describe('the dashboard header controls', () => {
 });
 
 describe('the dashboard composition', () => {
-  it('draws the KPI block as hero, month card and a 2×2 of tiles, in the demo’s order', async () => {
+  it('draws the KPI block as selected revenue, sales count and a 2×2 of tiles, in the demo’s order', async () => {
     stubApi(routesOf(DEMO_PARITY));
     const { container } = renderPage(<DashboardPage permissions={OWNER} superAdmin />);
-    await screen.findByText(t('web.dashboard_today_sales'));
+    await screen.findByText(t('web.db_30'));
     const grid = container.querySelector('.dash-kgrid') as HTMLElement;
     const hero = grid.querySelector(':scope > .kpi-hero') as HTMLElement;
-    expect(hero.textContent).toContain(t('web.dashboard_today_sales'));
-    expect(hero.textContent).toContain('13,623,019');
+    expect(hero.textContent).toContain(t('web.db_30'));
+    expect(hero.textContent).toContain('407,986,382');
     expect(hero.querySelector('svg.area-spark.as-hero')).not.toBeNull();
-    const month = grid.querySelector(':scope > .kpi-card') as HTMLElement;
-    expect(month.textContent).toContain('220,882,810');
+    const sales = grid.querySelector(':scope > .kpi-card') as HTMLElement;
+    expect(sales.textContent).toContain(t('web.dashboard_period_sales'));
+    expect(sales.textContent).toContain('1,360');
     const tiles = [...grid.querySelectorAll('.dash-mini > .kpi-tile')].map(
       (tile) => tile.querySelector('.dash-kpi-lbl')?.textContent,
     );
     expect(tiles).toEqual([
-      t('web.dashboard_active_services'),
+      t('web.db_new_sub'),
       t('web.dashboard_new_customers'),
       t('web.dashboard_renewals'),
       t('web.dashboard_failed_payments'),
@@ -117,7 +119,7 @@ describe('the dashboard composition', () => {
     expect(ops.className).toContain('n4');
     expect(ops.children).toHaveLength(4);
     expect(ops.children[0]?.textContent).toContain(t('web.dashboard_expiring'));
-    expect(ops.children[3]?.textContent).toContain(t('web.dashboard_period_sales'));
+    expect(ops.children[3]?.textContent).toContain(t('web.dashboard_active_services'));
   });
 
   it('heads the operational row with its section label', async () => {
@@ -153,17 +155,21 @@ describe('the dashboard composition', () => {
     expect(card.textContent).toContain(t('web.chart_empty'));
     expect(card.textContent).toContain(t('web.dashboard_methods_empty'));
     expect(container.querySelectorAll('.dash-empty-period')).toHaveLength(1);
-    // No KPI tile (no dash or zero tiles), no second row, no charts, no period cards.
-    for (const selector of ['.dash-kgrid', '.dash-kpi', '.dash-ops', '.dash-charts', '.dash-top']) {
+    // The four real-time gauges are independent of activity in this period.
+    const live = container.querySelector('.dash-ops') as HTMLElement;
+    expect(live.children).toHaveLength(4);
+    expect(live.textContent).toContain(t('web.dashboard_active_services'));
+    expect(container.querySelectorAll('.dash-kpi')).toHaveLength(4);
+    for (const selector of ['.dash-kgrid', '.dash-charts', '.dash-top']) {
       expect(container.querySelector(selector), selector).toBeNull();
     }
-    expect(screen.queryByText(t('web.dashboard_today_sales'))).toBeNull();
+    expect(screen.queryByText(t('web.db_30'))).toBeNull();
     // What stays: the queue first, the operational section below the card.
     expect(container.querySelector('#dash-attention')).not.toBeNull();
     const label = container.querySelector('.dash-sec') as HTMLElement;
     expect(label.textContent).toBe(t('web.dashboard_operations'));
     expect(card.compareDocumentPosition(label) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(screen.getByText(t('web.system_status'))).toBeInTheDocument();
+    expect(label.nextElementSibling).toHaveTextContent(t('web.system_status'));
     // And the header controls, so the empty period can be left.
     expect(screen.getByRole('switch', { name: t('web.period_compare') })).toBeInTheDocument();
   });
@@ -171,7 +177,7 @@ describe('the dashboard composition', () => {
   it('keeps the full layout for a period with data', async () => {
     stubApi(routesOf(DEMO_PARITY));
     const { container } = renderPage(<DashboardPage permissions={OWNER} superAdmin />);
-    await screen.findByText(t('web.dashboard_today_sales'));
+    await screen.findByText(t('web.db_30'));
     expect(container.querySelector('.dash-empty-period')).toBeNull();
     expect(container.querySelector('.dash-kgrid')).not.toBeNull();
     expect(container.querySelector('.dash-ops')).not.toBeNull();

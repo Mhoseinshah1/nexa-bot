@@ -9195,6 +9195,7 @@ export function createContainer(
    * every other panel read, and the same messenger as every other customer send.
    */
   const subscriptionFileService = new SubscriptionFileService({
+    miniAppDelivery: { idempotency, activity: tenants },
     services: provisioningService,
     serviceRecords: serviceRepository,
     panels: panelRepository,

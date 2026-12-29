@@ -9153,6 +9153,20 @@ export const TEMPLATES = [
    * `reseller_minimum_notices` row the notification names and the month's sales.
    */
   {
+    key: 'bot.reseller.savings_short',
+    description: 'Compact effective discount after the payable price on plan buttons.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'percent',
+        type: 'STRING',
+        description: 'Percentage saved.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
     key: 'bot.reseller.savings_breakdown',
     description: 'The exact savings against the published price of a reseller offer.',
     format: 'PLAIN_TEXT',

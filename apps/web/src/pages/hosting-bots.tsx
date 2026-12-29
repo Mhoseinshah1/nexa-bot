@@ -1,3 +1,4 @@
+import { Icon } from '../ui/icons';
 import { useId, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -81,6 +82,16 @@ export function HostedBots({
   const [dialog, setDialog] = useState<Dialog | null>(null);
 
   const create = bots.data?.create ?? fallbackCreate;
+  const [filter, setFilter] = useState('');
+  const [search, setSearch] = useState('');
+  const rows = bots.data?.bots ?? [];
+  const visible = rows.filter(
+    (row) =>
+      (!filter || row.state === filter) &&
+      [row.displayName, row.slug, row.telegramBot?.username, row.webAdmin?.username].some((v) =>
+        v?.toLowerCase().includes(search.trim().toLowerCase().replace(/^@/u, '')),
+      ),
+  );
   const refresh = (): void => {
     void queryClient.invalidateQueries({ queryKey: HOSTING_BOTS_KEY });
     void queryClient.invalidateQueries({ queryKey: HOSTING_SERVER_KEY });
@@ -121,8 +132,40 @@ export function HostedBots({
           />
         }
       >
+        <div className="host-filters">
+          <label className="host-find">
+            <Icon name="search" size={17} />
+            <input
+              type="search"
+              dir="rtl"
+              aria-label={t('web.host_bot_find')}
+              value={search}
+              onChange={(e) => setSearch(e.currentTarget.value)}
+              placeholder={t('web.host_search_placeholder')}
+            />
+          </label>
+          <div className="ops-chips" role="group" aria-label={t('web.host_filter_state')}>
+            <button type="button" aria-pressed={!filter} onClick={() => setFilter('')}>
+              {t('web.all')} <span>{formatNumber(rows.length)}</span>
+            </button>
+            {Array.from(new Set(rows.map((r) => r.state))).map((state) => (
+              <button
+                type="button"
+                key={state}
+                aria-pressed={filter === state}
+                onClick={() => setFilter(state)}
+              >
+                {t(HOSTED_STATE_LABEL[state].label)}{' '}
+                <span>{formatNumber(rows.filter((r) => r.state === state).length)}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+        {rows.length > 0 && visible.length === 0 && (
+          <Empty icon="search" title={t('web.host_search_empty')} />
+        )}
         <div className="hosting-bots">
-          {bots.data?.bots.map((bot) => (
+          {visible.map((bot) => (
             <BotCard
               key={bot.tenantId}
               bot={bot}
@@ -181,6 +224,9 @@ function BotCard({
   return (
     <article className="hosting-bot card" aria-labelledby={nameId}>
       <header className="hosting-bot-head">
+        <span className="ops-icon">
+          <Icon name="bots" size={22} />
+        </span>
         <div className="hosting-bot-title">
           <h3 id={nameId}>{bot.displayName}</h3>
           <Ltr>{bot.slug}</Ltr>

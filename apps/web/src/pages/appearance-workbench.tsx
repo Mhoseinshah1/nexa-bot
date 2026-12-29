@@ -50,6 +50,7 @@ import {
   type AppearanceTransferSource,
 } from './appearance-transfer-model';
 import { AppearanceTestDelivery } from './appearance-test-delivery';
+import { Icon } from '../ui/icons';
 import { ButtonEmojiFields } from './button-emoji-fields';
 import { downloadAppearanceJson } from './custom-emoji-library';
 import { messageFor } from './settings';
@@ -330,6 +331,16 @@ function ScopedAppearanceWorkbench({
     onError: () => setError(true),
   });
   const busy = commit.isPending || read.isPending || download.isPending;
+  // An exported file can contain dozens of identical settings and messages.
+  // Keep the decisions in view. Identical entries have no write action.
+  const unchanged =
+    mode === 'backup'
+      ? (review?.changes.filter((change) => change.issue === 'unchanged') ?? [])
+      : [];
+  const reviewRows =
+    mode === 'backup'
+      ? review?.changes.filter((change) => change.issue !== 'unchanged')
+      : review?.changes;
   const chosen =
     review?.changes.filter((change) => sections.includes(change.id) && canWrite(change)) ?? [];
   useUnsavedChanges(
@@ -438,20 +449,45 @@ function ScopedAppearanceWorkbench({
       )}
       {error && <Banner tone="warn">{t('web.appearance_emoji_import_error')}</Banner>}
       {mode === 'backup' ? (
-        <div className="stack">
-          <p className="muted small">{t('web.appearance_workbench_backup_note')}</p>
-          <Button
-            type="button"
-            disabled={!ready || busy}
-            onClick={() => {
-              setError(false);
-              download.mutate();
-            }}
-          >
-            {t('web.sk_export_json')}
-          </Button>
+        <div className="r3-backup">
+          <section>
+            <h3>
+              <Icon name="download" />
+              {t('web.appearance_download_title')}
+            </h3>
+            <p className="muted small">{t('web.appearance_download_scope')}</p>
+            <ul>
+              {(
+                [
+                  'web.appearance_file_menu',
+                  'web.appearance_file_icons',
+                  'web.appearance_file_library',
+                ] as const
+              ).map((key) => (
+                <li key={key}>
+                  <Icon name="check" size={16} />
+                  {t(key)}
+                </li>
+              ))}
+            </ul>
+            <Button
+              type="button"
+              disabled={!ready || busy}
+              onClick={() => {
+                setError(false);
+                download.mutate();
+              }}
+            >
+              {t('web.sk_export_json')}
+            </Button>
+          </section>
           {(mayEdit || mayEditTemplates) && (
-            <>
+            <section>
+              <h3>
+                <Icon name="upload" />
+                {t('web.appearance_restore_title')}
+              </h3>
+              <p className="muted small">{t('web.appearance_restore_hint')}</p>
               <FilePicker
                 accept=".json,application/json"
                 label={t('web.sk_import_json')}
@@ -498,12 +534,13 @@ function ScopedAppearanceWorkbench({
               >
                 {t('web.appearance_workbench_review')}
               </Button>
-            </>
+              <p className="muted small">{t('web.appearance_workbench_backup_note')}</p>
+            </section>
           )}
         </div>
       ) : (
-        <div className="stack">
-          <div className="bc-chips">
+        <div className="stack r3-bulk">
+          <div className="r3-bulk-filters">
             <select
               aria-label={t('web.appearance_workbench_group')}
               value={group}
@@ -538,6 +575,7 @@ function ScopedAppearanceWorkbench({
               type="search"
               dir="rtl"
               aria-label={t('web.appearance_usage_search_targets')}
+              placeholder={t('web.appearance_usage_search_targets')}
               value={search}
               onChange={(event) => {
                 setFocusedTarget(undefined);
@@ -554,7 +592,26 @@ function ScopedAppearanceWorkbench({
           {filter === 'missing' && (
             <p className="muted small">{t('web.appearance_workbench_missing_hint')}</p>
           )}
-          <ul className="stack">
+          <div className="r3-bulk-count">
+            <span role="status">
+              {t('web.appearance_bulk_selected')} <bdi dir="ltr">{targets.length} / 60</bdi>
+            </span>
+            {targets.length > 0 && (
+              <Button
+                type="button"
+                size="sm"
+                disabled={busy}
+                onClick={() => {
+                  setTargets([]);
+                  setReview(null);
+                }}
+              >
+                {t('web.appearance_bulk_clear')}
+              </Button>
+            )}
+          </div>
+          {visible.length === 0 && <p className="muted small">{t('web.appearance_bulk_none')}</p>}
+          <ul className="r3-bulk-choices">
             {visible.map(({ id, label, target }) => (
               <li key={id}>
                 <label className="radio">
@@ -754,7 +811,7 @@ function ScopedAppearanceWorkbench({
         </div>
       )}
       {review !== null && (
-        <div className="stack">
+        <div className="stack r3-appearance-review">
           {bulkStale && <Banner tone="warn">{t('web.appearance_workbench_bulk_stale')}</Banner>}
           {incompleteBulk && (
             <Banner tone="warn">{t('web.appearance_usage_incomplete_batch')}</Banner>
@@ -823,8 +880,19 @@ function ScopedAppearanceWorkbench({
               )}
             </Disclosure>
           ))}
-          {review.changes.map((change) => (
-            <div key={change.id}>
+          {unchanged.length > 0 && (
+            <Disclosure variant="boxed" summary={`${t(ISSUES.unchanged)} (${unchanged.length})`}>
+              <ul className="r3-unchanged">
+                {unchanged.map((change) => (
+                  <li key={change.id}>
+                    <bdi>{changeTitle(change.id)}</bdi>
+                  </li>
+                ))}
+              </ul>
+            </Disclosure>
+          )}
+          {reviewRows?.map((change) => (
+            <div key={change.id} className="r3-appearance-change">
               <label className="radio">
                 {mode === 'backup' && (
                   <input
@@ -841,9 +909,15 @@ function ScopedAppearanceWorkbench({
               </label>
               {change.after !== undefined && (
                 <Disclosure size="sm" summary={t('web.appearance_workbench_review')}>
-                  <div className="scroll">
-                    <pre>{change.before}</pre>
-                    <pre>{change.after}</pre>
+                  <div className="r3-appearance-diff">
+                    <div>
+                      <b>{t('web.appearance_before')}</b>
+                      <pre dir="auto">{change.before}</pre>
+                    </div>
+                    <div>
+                      <b>{t('web.appearance_after')}</b>
+                      <pre dir="auto">{change.after}</pre>
+                    </div>
                   </div>
                   {change.ordinary !== undefined && <pre>{change.ordinary}</pre>}
                 </Disclosure>
@@ -889,8 +963,8 @@ function Result({
   return result.ok ? (
     <p role="status">{t('web.appearance_override_saved')}</p>
   ) : (
-    <p role="alert">
+    <div role="alert">
       {messageFor(result.error)} <ErrorRef error={result.error} />
-    </p>
+    </div>
   );
 }

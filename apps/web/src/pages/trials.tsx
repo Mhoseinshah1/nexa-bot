@@ -1,3 +1,4 @@
+import { useLoadedSearch } from '../ui/loaded-search';
 import { useState } from 'react';
 import { ListFreshness } from '../ui/list-search';
 import { ListFilterBar } from '../ui/filter-bar';
@@ -120,9 +121,17 @@ function PanelTrialsCard({
 }) {
   const onLink = useLinkHandler();
   const [stateFilter, setStateFilter] = useState<PanelTrialFilter>('all');
+  const lookup = useLoadedSearch(
+    t('web.r3_trial_search'),
+    (panels.data?.panels ?? []).filter(
+      (row) => stateFilter === 'all' || panelTrialStateOf(row) === stateFilter,
+    ),
+    (row) => [row.panelName, row.trial.label].join(' '),
+    stateFilter,
+  );
   if (!mayView) {
     return (
-      <Card title={t('web.trials_panels_title')}>
+      <Card className="r3-cat r3-trial" title={t('web.trials_panels_title')}>
         <Banner tone="info">{t('web.trials_panels_denied')}</Banner>
       </Card>
     );
@@ -171,7 +180,11 @@ function PanelTrialsCard({
     },
   ];
   return (
-    <Card title={t('web.trials_panels_title')}>
+    <Card
+      className="r3-cat r3-trial"
+      title={t('web.trials_panels_title')}
+      actions={panels.isSuccess ? lookup.field : undefined}
+    >
       <StateSwitch query={panels}>
         {panels.data === undefined ? null : panels.data.panels.length === 0 ? (
           <Empty title={t('web.trials_panels_empty')} />
@@ -197,16 +210,16 @@ function PanelTrialsCard({
                 }),
               ]}
             />
-            <DataTable
-              stack="labelled"
-              columns={columns}
-              rows={panels.data.panels.filter(
-                (row) => stateFilter === 'all' || panelTrialStateOf(row) === stateFilter,
-              )}
-              rowKey={(row) => row.panelId}
-              caption={t('web.trials_panels_title')}
-              dense
-            />
+            {lookup.empty ?? (
+              <DataTable
+                stack="labelled"
+                columns={columns}
+                rows={lookup.matches}
+                rowKey={(row) => row.panelId}
+                caption={t('web.trials_panels_title')}
+                dense
+              />
+            )}
           </>
         )}
       </StateSwitch>
@@ -237,7 +250,7 @@ function OverridesCard({ mayView }: { mayView: boolean }) {
 
   if (!mayView) {
     return (
-      <Card title={t('web.trials_overrides_title')}>
+      <Card className="r3-cat r3-overrides" title={t('web.trials_overrides_title')}>
         <Banner tone="info">{t('web.trials_overrides_denied')}</Banner>
       </Card>
     );
@@ -259,7 +272,13 @@ function OverridesCard({ mayView }: { mayView: boolean }) {
     },
     { key: 'limit', header: t('web.trial_override'), render: (row) => String(row.limit) },
     { key: 'used', header: t('web.trial_used'), render: (row) => String(row.used) },
-    { key: 'remaining', header: t('web.trial_remaining'), render: (row) => String(row.remaining) },
+    {
+      key: 'remaining',
+      header: t('web.trial_remaining'),
+      render: (row) => (
+        <Badge tone={row.remaining > 0 ? 'ok' : 'neutral'}>{String(row.remaining)}</Badge>
+      ),
+    },
     {
       key: 'setAt',
       header: t('web.trials_set_at'),
@@ -268,7 +287,7 @@ function OverridesCard({ mayView }: { mayView: boolean }) {
   ];
 
   return (
-    <Card title={t('web.trials_overrides_title')}>
+    <Card className="r3-cat r3-overrides" title={t('web.trials_overrides_title')}>
       <StateSwitch query={overrides}>
         {overrides.data === undefined ? null : overrides.data.overrides.length === 0 &&
           cursor === null ? (
@@ -495,7 +514,7 @@ function HistoryCard({ mayView }: { mayView: boolean }) {
 
   if (!mayView) {
     return (
-      <Card title={t('web.trials_history_title')}>
+      <Card className="r3-cat r3-history" title={t('web.trials_history_title')}>
         <Banner tone="info">{t('web.trials_history_denied')}</Banner>
       </Card>
     );
@@ -526,7 +545,7 @@ function HistoryCard({ mayView }: { mayView: boolean }) {
   ];
 
   return (
-    <Card title={t('web.trials_history_title')}>
+    <Card className="r3-cat r3-history" title={t('web.trials_history_title')}>
       <StateSwitch query={resets}>
         {resets.data === undefined ? null : resets.data.resets.length === 0 && cursor === null ? (
           <Empty title={t('web.trials_history_empty')} />

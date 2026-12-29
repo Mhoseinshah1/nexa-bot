@@ -2,6 +2,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   CUSTOMER_PURCHASE_ROUTES,
+  COST_ROUTES,
   PROFIT_ROUTES,
   customerPurchasesPageSchema,
   customerPurchasesReportSchema,
@@ -117,6 +118,18 @@ describe('profit and loss', () => {
   const show = (mayEdit: boolean) => {
     const api = stubApi([
       { url: PROFIT_ROUTES.report, body: report },
+      {
+        url: COST_ROUTES.previewEstimates,
+        method: 'POST',
+        body: {
+          count: 2,
+          trafficBytes: '1073741824',
+          costToman: '3000',
+          fingerprint: 'a'.repeat(64),
+          more: false,
+        },
+      },
+      { url: COST_ROUTES.applyEstimates, method: 'POST', body: { id: vpnOrder } },
       { url: PROFIT_ROUTES.missing, body: missing },
     ]);
     renderPage(
@@ -124,6 +137,29 @@ describe('profit and loss', () => {
     );
     return api;
   };
+
+  it('binds confirmation to the selected report period and invalidates preview when the rate changes', async () => {
+    const api = show(true);
+    fireEvent.click(await screen.findByText(t('web.estimate_title')));
+    const dialog = within(await screen.findByRole('dialog'));
+    expect(dialog.queryByText(t('web.estimate_apply'))).toBeNull();
+    fireEvent.click(dialog.getByText(t('web.estimate_preview')));
+    await dialog.findByText(t('web.estimate_apply'));
+    expect(api.calls.find((c) => c.url.includes(COST_ROUTES.previewEstimates))?.body).toEqual({
+      start: side.start,
+      end: side.effectiveEnd,
+      rateToman: 3000,
+    });
+    fireEvent.change(dialog.getByRole('textbox'), { target: { value: '۳۵۰۰' } });
+    expect(dialog.queryByText(t('web.estimate_apply'))).toBeNull();
+    fireEvent.click(dialog.getByText(t('web.estimate_preview')));
+    fireEvent.click(await dialog.findByText(t('web.estimate_apply')));
+    await waitFor(() =>
+      expect(api.calls.find((c) => c.url.includes(COST_ROUTES.applyEstimates))?.body).toMatchObject(
+        { rateToman: 3500, fingerprint: 'a'.repeat(64), confirmed: true },
+      ),
+    );
+  });
 
   it('says what is not in the profit, and a loss is a loss', async () => {
     show(true);
@@ -144,6 +180,7 @@ describe('profit and loss', () => {
     const link = await drawer.findByRole('link');
     expect(link.getAttribute('href')).toBe(`/virtual-services/orders/${digitalOrder}`);
     expect(drawer.queryByRole('button', { name: t('web.profit_state_cost') })).toBeNull();
+    expect(screen.queryByText(t('web.estimate_title'))).toBeNull();
     expect(screen.queryByRole('button', { name: t('web.expense_add') })).toBeNull();
   });
 });

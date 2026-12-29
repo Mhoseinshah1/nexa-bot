@@ -1,3 +1,4 @@
+import { Disclosure } from '../ui/kit';
 import { useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -153,13 +154,13 @@ export function SupportAnalyticsPage({
                 label: t(REPORT_RANGE_LABELS[range]),
               }))}
             />
+            {data !== undefined && (
+              <p className="muted small">
+                {`${t('web.sa_period_from')} ${formatTimestamp(data.period.start)} ${t('web.sa_period_to')} ${formatTimestamp(data.period.end)}`}
+              </p>
+            )}
           </div>
         </Card>
-      )}
-      {data !== undefined && (
-        <p className="muted small">
-          {`${t('web.sa_period_from')} ${formatTimestamp(data.period.start)} ${t('web.sa_period_to')} ${formatTimestamp(data.period.end)}`}
-        </p>
       )}
       <StateSwitch query={analytics} denied={denied}>
         {data !== undefined && <AnalyticsBody data={data} mayReadText={mayReadText} />}
@@ -330,7 +331,6 @@ function AnalyticsBody({
           icon="clock"
           label={t('web.sa_auto_dropped_total')}
           value={<Num value={data.auto.dropped} />}
-          hint={t('web.sa_auto_dropped_hint')}
         />
         <StatCard
           icon="edit"
@@ -349,16 +349,30 @@ function AnalyticsBody({
               </>
             )
           }
-          hint={t('web.sa_resolution_rate_hint')}
         />
         <StatCard
           icon="activity"
           label={t('web.sa_tokens_total')}
           value={<Num value={tokenTotal(data)} />}
-          hint={t('web.sa_tokens_hint')}
         />
       </div>
 
+      <Disclosure className="r3-stat-help" summary={t('web.r3_stats_help')}>
+        <dl>
+          <div>
+            <dt>{t('web.r3_stats_drop')}</dt>
+            <dd>{t('web.sa_auto_dropped_hint')}</dd>
+          </div>
+          <div>
+            <dt>{t('web.r3_stats_rate')}</dt>
+            <dd>{t('web.sa_resolution_rate_hint')}</dd>
+          </div>
+          <div>
+            <dt>{t('web.r3_stats_tokens')}</dt>
+            <dd>{t('web.sa_tokens_hint')}</dd>
+          </div>
+        </dl>
+      </Disclosure>
       {data.budget !== undefined && <TenantBudgetCard budget={data.budget} />}
       {data.attemptCosts !== undefined && data.attemptCosts.length > 0 && (
         <AttemptCostCard rows={data.attemptCosts} />

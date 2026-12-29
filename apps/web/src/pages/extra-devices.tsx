@@ -402,7 +402,7 @@ export function ExtraDevicesPage({
   return (
     <>
       {embedded ? (
-        <div className="toolbar">
+        <div className="toolbar r3-package-tools">
           {!denied && <ListFreshness query={rates} />}
           {mayEdit && addButton}
         </div>
@@ -444,7 +444,7 @@ export function ExtraDevicesPage({
             </Card>
           }
         >
-          <Card title={t('web.extra_devices_rates')}>
+          <Card className="r3-cat r3-packs" title={t('web.extra_devices_rates')}>
             <DataTable
               stack="labelled"
               columns={columns}

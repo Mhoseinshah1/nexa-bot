@@ -8,6 +8,7 @@ import {
   type HostedBotView,
   type HostingStatusResponse,
 } from '@nexa/contracts';
+import { formatTimestamp } from '../../apps/web/src/format';
 import { NAV, navPermitted } from '../../apps/web/src/nav';
 import { HostingPage } from '../../apps/web/src/pages/hosting';
 import { t } from '../../apps/web/src/i18n/web.fa';
@@ -27,13 +28,14 @@ const url = (path: string) => `${API_PREFIX}${path}`;
 const TENANT = '01a05e35-c9ad-7e93-bef3-1ed9b55292c8';
 const ROUTE_OF = (template: string) => url(template.replace(':tenantId', TENANT));
 
+const SESSION_EXPIRES_AT = '2026-11-05T20:00:00.000Z';
 const OPEN = { enabled: true, refusal: null } as const;
 
 function status(overrides: Partial<HostingStatusResponse> = {}): HostingStatusResponse {
   return {
     factor: 'ACTIVE',
     recoveryCodesRemaining: 9,
-    session: { expiresAt: '2026-11-05T20:00:00.000Z' },
+    session: { expiresAt: SESSION_EXPIRES_AT },
     lockedUntil: null,
     create: OPEN,
     ...overrides,
@@ -263,7 +265,13 @@ describe('the panel', () => {
     expect(within(card).getByText(t('web.hosting_expiry_none'))).toBeInTheDocument();
     expect(within(card).getByText('acme.owner')).toBeInTheDocument();
     expect(within(card).getByText('@acme_bot')).toBeInTheDocument();
-    expect(screen.getByText(t('web.hosting_session_until'))).toBeInTheDocument();
+    expect(
+      screen.getByText(`${t('web.hosting_session_until')} ${formatTimestamp(SESSION_EXPIRES_AT)}`),
+    ).toBeInTheDocument();
+    const resources = screen.getByRole('tab', { name: t('web.hosting_server_title') });
+    expect(resources).toHaveAttribute('aria-selected', 'false');
+    fireEvent.click(resources);
+    expect(resources).toHaveAttribute('aria-selected', 'true');
     // The server's own estimate, not a figure of the page's.
     expect(
       await screen.findByText(new RegExp(`${t('web.hosting_server_est_prefix')}\\s+49`)),

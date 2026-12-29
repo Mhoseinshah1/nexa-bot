@@ -1,4 +1,17 @@
 export const WEB_FA_PROFIT = {
+  'web.estimate_title': 'برآورد هزینهٔ سفارش‌های پیشین',
+  'web.estimate_range': 'بازهٔ گزارش از {start} تا {end}',
+  'web.estimate_note':
+    'فقط سفارش‌های VPN همین فروشگاه با حجم ثبت‌شده و بدون هزینهٔ مستقیم بررسی می‌شوند. سفارش‌های واردشده کنار گذاشته می‌شوند. محاسبه برای تومان و ریال است و هزینهٔ هر سفارش رو به بالا به تومان گرد می‌شود.',
+  'web.estimate_rate': 'هزینهٔ هر گیگابایت به تومان',
+  'web.estimate_preview': 'پیش‌نمایش محاسبه',
+  'web.estimate_apply': 'تأیید و ثبت هزینهٔ برآوردی',
+  'web.estimate_count': '{count} سفارش با مجموع حجم {volume}',
+  'web.estimate_total': 'مجموع هزینهٔ برآوردی',
+  'web.estimate_more':
+    'فقط 500 سفارش نخست در این مرحله ثبت می‌شوند. برای بقیه دوباره پیش‌نمایش بگیرید.',
+  'web.estimate_saved': 'هزینه‌های برآوردی ثبت شدند.',
+  'web.estimate_refresh': 'ثبت تأیید نشد. پیش‌نمایش را دوباره بررسی کنید.',
   'web.report_tab_profit': 'سود و زیان',
   'web.report_tab_expenses': 'هزینه‌های عملیاتی',
   'web.profit_section': 'بخش فروش',
