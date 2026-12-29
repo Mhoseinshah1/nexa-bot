@@ -1,6 +1,8 @@
 import {
   COMMERCE_ERROR_CODES,
   PLATFORM_ERROR_CODES,
+  supplierReportSchema,
+  supplierReportQuerySchema,
   digitalSupplierCommandSchema,
   digitalSupplierSimulationSchema,
   type DigitalSupplierSimulation,
@@ -27,6 +29,8 @@ import { hashRequest } from '../../../platform/idempotency/infrastructure/drizzl
 import type { ScopeActivityReader } from '../../../platform/system/application/record-ping.service.js';
 import type { ReportAccess } from '../../reporting/application/report-access.js';
 import type { SupplierRepository } from './supplier-purchases.ports.js';
+
+import { supplierReport } from './supplier-report.js';
 
 const CONFIGURE = 'digital.catalog.edit';
 const MANAGE = 'digital.fulfillment.manage';
@@ -152,6 +156,58 @@ export class SupplierPurchasesService {
         return { id: intentId, ...change };
       },
     );
+  }
+
+  async report(scope: TenantContext, actor: ActorContext, input: unknown) {
+    await this.deps.access.authorize(scope, actor, 'reports.view');
+    const query = supplierReportQuerySchema.parse(input);
+    const read = async (tx: TransactionScope) => {
+      const evidence = await this.deps.repository.report(scope, query, tx);
+      if (evidence.length > 1000)
+        throw conflict('Narrow the supplier report range to 1000 purchases.');
+      const orders = await this.deps.guard.has(scope, actor, 'digital.orders.view', tx);
+      const payments = await this.deps.guard.has(scope, actor, 'digital.payments.view', tx);
+      return supplierReportSchema.parse(
+        supplierReport(
+          evidence.map((row) => ({
+            ...row,
+            orderId: orders ? row.orderId : null,
+            paymentId: payments ? row.paymentId : null,
+          })),
+        ),
+      );
+    };
+    if (!query.export) return this.deps.uow.run(scope, read);
+    const audit = {
+      action: 'digital.supplier.report.export',
+      entityType: 'DigitalSupplier',
+      entityId: this.deps.ids.uuid(),
+      relatedPermissions: ['reports.view'] as const,
+    };
+    return runAuthorizedMutation(this.deps, scope, actor, 'reports.export', audit, async (tx) => {
+      await this.deps.guard.check(scope, actor, 'reports.view', tx);
+      await this.deps.access.requireOwner(scope, actor, 'reports.export', tx);
+      const result = await read(tx);
+      await this.deps.audit.record(
+        scope,
+        actor,
+        {
+          action: audit.action,
+          entityType: audit.entityType,
+          entityId: audit.entityId,
+          before: null,
+          after: {
+            format: query.export,
+            from: query.from,
+            to: query.to,
+            count: result.rows.length,
+          },
+          result: 'SUCCESS',
+        },
+        tx,
+      );
+      return result;
+    });
   }
 
   async purchases(

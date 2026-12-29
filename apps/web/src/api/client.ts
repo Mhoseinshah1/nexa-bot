@@ -7654,6 +7654,8 @@ export function fetchCustomerPurchasesReport(
 
 import {
   DIGITAL_SUPPLIER_ROUTES,
+  supplierReportSchema,
+  type SupplierReportQuery,
   digitalSupplierCatalogSchema,
   type DigitalSupplierSimulation,
   digitalSupplierOptionsSchema,
@@ -7697,4 +7699,10 @@ export function simulateSupplierPurchase(intentId: string, input: DigitalSupplie
     input,
     expenseRecordedSchema,
   );
+}
+
+export function fetchSupplierReport(input: SupplierReportQuery) {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(input)) if (value) params.set(key, value);
+  return authedGet(`${DIGITAL_SUPPLIER_ROUTES.report}?${params.toString()}`, supplierReportSchema);
 }

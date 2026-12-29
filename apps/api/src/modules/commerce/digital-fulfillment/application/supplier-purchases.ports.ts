@@ -1,4 +1,6 @@
 import type {
+  SupplierEvidenceRow,
+  SupplierReportQuery,
   DigitalSupplierCommand,
   DigitalSupplierSimulation,
   DigitalSupplierPurchasePage,
@@ -51,6 +53,11 @@ export interface SupplierRepository {
     at: Date,
     tx: TransactionScope,
   ): Promise<SupplierConfigurationChange | null>;
+  report(
+    scope: TenantContext,
+    query: SupplierReportQuery,
+    tx: TransactionScope,
+  ): Promise<SupplierEvidenceRow[]>;
   purchases(
     scope: TenantContext,
     query: { status?: Purchase['status'] | undefined; cursor?: string | undefined; limit: number },

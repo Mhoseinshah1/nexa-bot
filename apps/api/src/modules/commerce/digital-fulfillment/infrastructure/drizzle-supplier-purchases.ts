@@ -1,4 +1,5 @@
 import type {
+  SupplierReportQuery,
   DigitalSupplierCommand,
   DigitalSupplierSimulation,
   DigitalSupplierPurchasePage,
@@ -25,6 +26,7 @@ import {
 } from '../../../../infrastructure/persistence/unit-of-work.js';
 import type { SupplierRepository } from '../application/supplier-purchases.ports.js';
 
+import { readSupplierEvidence } from './supplier-evidence.js';
 import { simulatePurchase } from '../application/supplier-simulation.js';
 
 const option = {
@@ -406,6 +408,10 @@ export class DrizzleSupplierPurchases implements SupplierRepository {
           : {}),
       },
     };
+  }
+
+  report(scope: TenantContext, query: SupplierReportQuery, tx: TransactionScope) {
+    return readSupplierEvidence(requireTenantId(scope), query, tx);
   }
 
   async purchases(
