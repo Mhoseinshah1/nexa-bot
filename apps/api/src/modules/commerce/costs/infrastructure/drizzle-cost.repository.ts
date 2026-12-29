@@ -171,6 +171,8 @@ export class DrizzleCostRepository implements CostRepository {
             // Match the automatic refund lane. An operator can enter the same free-text reason.
             sql`NOT EXISTS (
               SELECT 1 FROM refunds r
+                JOIN payments paid ON paid.tenant_id=r.tenant_id AND paid.id=r.payment_id
+                  AND paid.order_id=r.order_id AND paid.state='CONFIRMED'
                WHERE r.tenant_id=${orders.tenantId} AND r.order_id=${orders.id}
                  AND r.state='COMPLETED' AND r.channel='WALLET_CREDIT'
                  AND r.requested_by_admin_id IS NULL AND r.reason=${AUTOMATIC_REFUND_REASON}
