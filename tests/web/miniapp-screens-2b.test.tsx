@@ -9,6 +9,7 @@ import { applyTheme, type TelegramWebApp } from '../../apps/miniapp/src/telegram
 import { Support } from '../../apps/miniapp/src/screens/support';
 import { NewTicket, Ticket } from '../../apps/miniapp/src/screens/ticket';
 import { Apps } from '../../apps/miniapp/src/screens/apps';
+import { BrowserDownload } from '../../apps/miniapp/src/screens/browser-download';
 import { ServiceDetail } from '../../apps/miniapp/src/screens/service-detail';
 import { PayStatus } from '../../apps/miniapp/src/screens/pay-status';
 import { Gate } from '../../apps/miniapp/src/screens/gate';
@@ -592,6 +593,78 @@ it('opens the purchased service after the server reports delivery', async () => 
 describe('files-only service detail', () => {
   const serviceId = '01900000-0000-7000-8000-000000000001';
   const botLink = 'https://t.me/nexa_test_bot';
+
+  it.each(['ios', 'android', 'tdesktop'])(
+    'uses only external handoff in Telegram %s',
+    async (platform) => {
+      const openLink = vi.fn();
+      vi.stubGlobal('Telegram', { WebApp: { initData: 'test', platform, openLink } });
+      const token = 'x'.repeat(43);
+      routes[`GET /services/${serviceId}`] = () => ({
+        body: service({
+          id: serviceId,
+          connectionFiles: 'TELEGRAM',
+          connectionFilesDownload: true,
+        }),
+      });
+      routes[`POST /services/${serviceId}/connection-files/grant`] = () => ({
+        body: { token, secret: '123456' },
+      });
+      const anchor = vi
+        .spyOn(HTMLAnchorElement.prototype, 'click')
+        .mockImplementation(() => undefined);
+      render(<ServiceDetail serviceId={serviceId} />);
+      fireEvent.click(await screen.findByText(fa('miniapp.service_files_download')));
+      const open = await screen.findByText(fa('miniapp.files_browser'));
+      expect(screen.getByText(/123456/u)).toBeTruthy();
+      expect(openLink).not.toHaveBeenCalled();
+      fireEvent.click(open);
+      expect(openLink).toHaveBeenCalledWith(
+        window.location.origin + '/miniapp/connection-download#' + token,
+      );
+      expect(anchor).not.toHaveBeenCalled();
+      expect(calls).toHaveLength(2);
+    },
+  );
+
+  it('redeems a PIN without sending session credentials and never displays an error as a file', async () => {
+    const post = vi.fn(async () => new Response('error', { status: 404 }));
+    vi.stubGlobal('fetch', post);
+    render(<BrowserDownload ticket={'a'.repeat(43)} />);
+    fireEvent.change(screen.getByLabelText(fa('miniapp.files_pin_prompt')), {
+      target: { value: '۱۲۳۴۵۶' },
+    });
+    fireEvent.click(screen.getByText(fa('miniapp.service_files_download')));
+    await screen.findByText(fa('miniapp.files_failed'));
+    expect(post).toHaveBeenCalledWith(
+      '/miniapp/api/v1/connection-files/redeem',
+      expect.objectContaining({
+        credentials: 'omit',
+        cache: 'no-store',
+        body: JSON.stringify({ token: 'a'.repeat(43), secret: '123456' }),
+      }),
+    );
+    expect(screen.queryByRole('link')).toBeNull();
+  });
+
+  it('reuses the claim after an unanswered send', async () => {
+    mountApi({ botLink });
+    routes[`GET /services/${serviceId}`] = () => ({
+      body: service({ id: serviceId, connectionFiles: 'TELEGRAM', connectionFilesDownload: true }),
+    });
+    routes[`POST /services/${serviceId}/connection-files/send`] = () => ({ status: 503 });
+    render(<ServiceDetail serviceId={serviceId} />);
+    for (let i = 0; i < 2; i++) {
+      fireEvent.click(await screen.findByText(fa('miniapp.service_files_send')));
+      await screen.findByText(fa('miniapp.service_files_check_bot'));
+    }
+    const keys = calls
+      .filter((c) => c.key.startsWith('POST'))
+      .map((c) => c.headers['idempotency-key']);
+    expect(keys).toHaveLength(2);
+    expect(keys[0]).toBeTruthy();
+    expect(keys[1]).toBe(keys[0]);
+  });
 
   it('distinguishes partial bot delivery and never opens chat as confirmation', async () => {
     mountApi({ botLink });

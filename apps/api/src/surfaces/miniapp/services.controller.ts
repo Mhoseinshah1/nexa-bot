@@ -25,6 +25,7 @@ import {
   errors,
   fromWire,
   miniAppAutoRenewRequestSchema,
+  miniAppFileGrantSchema,
   miniAppPageQuerySchema,
   miniAppServiceLocationRequestSchema,
   miniAppServiceNoteRequestSchema,
@@ -59,6 +60,7 @@ import {
 } from '../../modules/commerce/reseller-panel/domain/connection-files.js';
 import {
   miniAppCall,
+  downloadCall,
   miniAppKey,
   notFound,
   owned,
@@ -265,8 +267,30 @@ export class MiniAppServicesController {
       : { delivered: result.delivered };
   }
 
-  private async readFiles(request: FastifyRequest, serviceId: string) {
+  @Post(MINIAPP_ROUTES.serviceFilesGrant)
+  async grant(
+    @Req() request: FastifyRequest,
+    @Param('serviceId') serviceId: string,
+    @Res() reply: FastifyReply,
+  ) {
     const call = await miniAppCall(this.container, request, { gated: true });
+    const service = await this.ownService(call, serviceId);
+    if (!(await this.container.subscriptionFiles.offered(call.context.scope, service)))
+      throw notFound();
+    await reply
+      .header('Cache-Control', 'no-store, private')
+      .send(this.container.miniApp.sessions.grantDownload(call.context, service.id));
+  }
+
+  @Post(MINIAPP_ROUTES.serviceFilesRedeem)
+  @HttpCode(200)
+  async redeem(@Body() body: unknown, @Res() reply: FastifyReply) {
+    const { token: ticket, secret: pin } = parseWith(miniAppFileGrantSchema, body);
+    const { call, serviceId } = await downloadCall(this.container, ticket, pin);
+    await this.zip(call, serviceId, reply);
+  }
+
+  private async readFiles(call: MiniAppCall, serviceId: string) {
     const { scope, customer } = call.context;
     const service = await this.ownService(call, serviceId);
     if (await this.container.provisioning.changeInProgress(scope, service)) throw notFound();
@@ -299,7 +323,10 @@ export class MiniAppServicesController {
     @Param('serviceId') serviceId: string,
     @Res() reply: FastifyReply,
   ) {
-    const { files, failed } = await this.readFiles(request, serviceId);
+    const { files, failed } = await this.readFiles(
+      await miniAppCall(this.container, request, { gated: true }),
+      serviceId,
+    );
     reply.header('X-Files-Failed', String(failed)).header('X-Files-Count', String(files.length));
     const form = new FormData();
     for (const file of files)
@@ -322,7 +349,11 @@ export class MiniAppServicesController {
     @Param('serviceId') serviceId: string,
     @Res() reply: FastifyReply,
   ): Promise<void> {
-    const { files, failed } = await this.readFiles(request, serviceId);
+    await this.zip(await miniAppCall(this.container, request, { gated: true }), serviceId, reply);
+  }
+
+  private async zip(call: MiniAppCall, serviceId: string, reply: FastifyReply) {
+    const { files, failed } = await this.readFiles(call, serviceId);
     reply.header('X-Files-Failed', String(failed)).header('X-Files-Count', String(files.length));
     const archive = buildZip(files);
     await reply

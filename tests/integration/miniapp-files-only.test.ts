@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { sql } from 'drizzle-orm';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   EMPTY_PRODUCT_DISPLAY,
   MINIAPP_API_PREFIX,
@@ -267,6 +267,60 @@ describe('the mini app on a files-only panel', () => {
 
     const list = await call(token, MINIAPP_ROUTES.services);
     expect(list.body).not.toContain(url);
+  }, 60_000);
+
+  it('spends a browser grant once, with a separate PIN and current ownership', async () => {
+    const { token, serviceId, panelId, customerId } = await deliveredService('rickpanel');
+    await ctx.container.panels.update(tenantA, owner, panelId, {
+      filesOnlyDelivery: true,
+      idempotencyKey: key(),
+    });
+    const grant = async () => {
+      const result = await call(token, MINIAPP_ROUTES.serviceFilesGrant, { serviceId }, {});
+      expect(result.headers['cache-control']).toContain('no-store');
+      return JSON.parse(result.body) as { token: string; secret: string };
+    };
+    const redeem = (payload: unknown) =>
+      inject({
+        method: 'POST',
+        url: MINIAPP_API_PREFIX + MINIAPP_ROUTES.serviceFilesRedeem,
+        payload,
+      });
+    const denied = await call(
+      await sessionFor(700902),
+      MINIAPP_ROUTES.serviceFilesGrant,
+      { serviceId },
+      {},
+    );
+    expect(denied.statusCode).toBe(404);
+    const wrong = await grant();
+    expect((await redeem({ ...wrong, secret: '000000' })).statusCode).toBe(404);
+    expect((await redeem(wrong)).statusCode).toBe(404);
+    const expired = await grant();
+    const clock = vi
+      .spyOn(api.container.clock, 'now')
+      .mockReturnValue(new Date(Date.now() + 91_000));
+    try {
+      expect((await redeem(expired)).statusCode).toBe(404);
+    } finally {
+      clock.mockRestore();
+    }
+    (panel as FakeRickpanel).forgetFileReads();
+    const stale = await grant();
+    const valid = await grant();
+    expect((await redeem(stale)).statusCode).toBe(404);
+    const results = await Promise.all([redeem(valid), redeem(valid)]);
+    expect(results.map((r) => r.statusCode).sort()).toEqual([200, 404]);
+    expect(results.find((r) => r.statusCode === 200)?.headers['content-type']).toBe(
+      'application/zip',
+    );
+    const changed = await grant();
+    await ctx.container.customers.block(tenantA, owner, {
+      customerId,
+      reason: 'fixture',
+      idempotencyKey: key(),
+    });
+    expect((await redeem(changed)).statusCode).toBe(403);
   }, 60_000);
 
   it('offers the bot action after expiry even without a stored link', async () => {

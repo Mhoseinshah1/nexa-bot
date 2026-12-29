@@ -1,5 +1,5 @@
 import type { GrowthRecorder } from '../../growth/application/growth-recorder.js';
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import {
   MINIAPP_ERROR_CODES,
   VIRTUAL_SERVICES_FLAG,
@@ -414,6 +414,61 @@ export class MiniAppSessionService {
     const supplied = Buffer.from(tokenHashOf(secret), 'hex');
     const stored = Buffer.from(session.tokenHash, 'hex');
     if (stored.length !== supplied.length || !timingSafeEqual(supplied, stored)) throw invalid();
+    return this.liveSession(session);
+  }
+
+  // Local to the API process. A restart or a different replica fails closed.
+  // Never retain file bytes, session bearers, PINs or link tokens.
+  private readonly downloads = new Map<
+    string,
+    {
+      sessionId: string;
+      serviceId: string;
+      expires: number;
+      proof: string;
+    }
+  >();
+
+  grantDownload(context: MiniAppContext, serviceId: string) {
+    const now = this.deps.clock.now().getTime();
+    for (const [digest, entry] of this.downloads) {
+      if (entry.expires <= now || entry.sessionId === context.sessionId)
+        this.downloads.delete(digest);
+    }
+    if (context.outsideTelegram || this.downloads.size >= 4096)
+      throw errors.notFound(MINIAPP_ERROR_CODES.MINIAPP_UNAVAILABLE, 'Download unavailable.');
+    const ticket = randomBytes(32).toString('base64url');
+    const pin = String(randomInt(100000, 1000000));
+    this.downloads.set(tokenHashOf(ticket), {
+      sessionId: context.sessionId,
+      serviceId,
+      expires: now + 90_000,
+      proof: tokenHashOf(ticket + pin),
+    });
+    return { token: ticket, secret: pin };
+  }
+
+  async consumeDownload(ticket: string, pin: string) {
+    const digest = tokenHashOf(ticket);
+    const grant = this.downloads.get(digest);
+    // One guess, including concurrent requests, before the first await.
+    this.downloads.delete(digest);
+    const invalid = () =>
+      errors.notFound(MINIAPP_ERROR_CODES.MINIAPP_UNAVAILABLE, 'Download unavailable.');
+    if (
+      !grant ||
+      grant.expires <= this.deps.clock.now().getTime() ||
+      grant.proof !== tokenHashOf(ticket + pin)
+    )
+      throw invalid();
+    const session = await this.deps.sessions.findById(grant.sessionId);
+    if (!session || session.outsideTelegram) throw invalid();
+    return { context: await this.liveSession(session), serviceId: grant.serviceId };
+  }
+
+  private async liveSession(session: MiniAppSessionRecord): Promise<MiniAppContext> {
+    const invalid = () =>
+      errors.unauthenticated(MINIAPP_ERROR_CODES.MINIAPP_SESSION_INVALID, 'Sign in again.');
     if (this.deps.clock.now().getTime() >= session.expiresAt.getTime()) throw invalid();
 
     let live: { bot: BotInstance; scope: TenantContext };

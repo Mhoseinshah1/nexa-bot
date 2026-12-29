@@ -152,11 +152,7 @@ export class MiniAppApi {
     });
     if (!response.ok) await this.read(response, { parse: () => null });
     const blob = await response.blob();
-    if (route === MINIAPP_ROUTES.serviceFilesZip) {
-      const signature = new Uint8Array(await blob.slice(0, 4).arrayBuffer());
-      if (blob.type !== 'application/zip' || signature.join(',') !== '80,75,3,4')
-        throw new Error('Invalid archive');
-    }
+    if (route === MINIAPP_ROUTES.serviceFilesZip) await validateArchive(blob);
     report?.(response);
     return URL.createObjectURL(blob);
   }
@@ -236,4 +232,10 @@ function writeToken(botId: string, token: string | null): void {
   } catch (error) {
     if (!(error instanceof DOMException)) throw error;
   }
+}
+
+export async function validateArchive(blob: Blob) {
+  const signature = new Uint8Array(await blob.slice(0, 4).arrayBuffer());
+  if (blob.type !== 'application/zip' || signature.join(',') !== '80,75,3,4')
+    throw new Error('Invalid archive');
 }
