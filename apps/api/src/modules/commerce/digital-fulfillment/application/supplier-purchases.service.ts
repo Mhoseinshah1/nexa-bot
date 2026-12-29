@@ -2,6 +2,8 @@ import {
   COMMERCE_ERROR_CODES,
   PLATFORM_ERROR_CODES,
   supplierReportSchema,
+  supplierCostReviewSchema,
+  type SupplierCostReview,
   supplierReportQuerySchema,
   digitalSupplierCommandSchema,
   digitalSupplierSimulationSchema,
@@ -27,6 +29,7 @@ import {
 import { rememberOnce } from '../../../platform/idempotency/application/remember-once.js';
 import { hashRequest } from '../../../platform/idempotency/infrastructure/drizzle-idempotency-store.js';
 import type { ScopeActivityReader } from '../../../platform/system/application/record-ping.service.js';
+import type { CostService } from '../../costs/application/cost.service.js';
 import type { ReportAccess } from '../../reporting/application/report-access.js';
 import type { SupplierRepository } from './supplier-purchases.ports.js';
 
@@ -43,6 +46,7 @@ type AuditedWrite = Recorded & {
 
 interface Deps extends AuthorizedMutationDeps {
   readonly repository: SupplierRepository;
+  readonly costs: Pick<CostService, 'recordSupplierCharge'>;
   readonly access: Pick<ReportAccess, 'authorize' | 'requireOwner'>;
   readonly idempotency: IdempotencyStore;
   readonly ids: IdGenerator;
@@ -117,15 +121,31 @@ export class SupplierPurchasesService {
 
   async plan(
     scope: TenantContext,
+    actor: ActorContext,
     stepId: string,
     intentId: string,
     input: DigitalSupplierStart,
     at: Date,
     tx: TransactionScope,
   ): Promise<void> {
-    if (!(await this.deps.repository.plan(scope, stepId, intentId, input, at, tx))) {
+    const supplierId = await this.deps.repository.plan(scope, stepId, intentId, input, at, tx);
+    if (supplierId === null) {
       throw conflict('The supplier mapping is unavailable or the purchase exceeds its limit.');
     }
+    // Neither the mapping nor the name identifies the historical supplier after an edit.
+    await this.deps.audit.record(
+      scope,
+      actor,
+      {
+        action: 'digital.supplier.plan',
+        entityType: 'DigitalSupplier',
+        entityId: intentId,
+        before: null,
+        after: { supplierId, mappingId: input.mappingId },
+        result: 'SUCCESS',
+      },
+      tx,
+    );
   }
 
   async simulate(
@@ -236,6 +256,33 @@ export class SupplierPurchasesService {
     };
   }
 
+  async review(
+    scope: TenantContext,
+    actor: ActorContext,
+    input: unknown,
+    body: unknown,
+  ): Promise<Recorded> {
+    const intentId = z.uuid().parse(input);
+    const review = supplierCostReviewSchema.parse(body);
+    return this.write(
+      scope,
+      actor,
+      RECONCILE,
+      'digital.supplier.review',
+      intentId,
+      review,
+      async (tx) => {
+        if (!(await this.deps.repository.canReview(scope, intentId, review.observationId, tx)))
+          throw conflict('This review is unavailable or the observation has changed.');
+        return {
+          id: intentId,
+          before: null,
+          after: { observationId: review.observationId, reference: review.reference },
+        };
+      },
+    );
+  }
+
   async reconcile(
     scope: TenantContext,
     actor: ActorContext,
@@ -252,25 +299,40 @@ export class SupplierPurchasesService {
       intentId,
       charge,
       async (tx) => {
-        if (
-          actor.id === null ||
-          !(await this.deps.repository.reconcile(
-            scope,
+        if (actor.id === null) throw conflict('A reviewer is required.');
+        const now = this.deps.clock.now();
+        const purchase = await this.deps.repository.reconcile(
+          scope,
+          intentId,
+          actor.id,
+          BigInt(charge.actualTotalMinor),
+          charge.reference,
+          now,
+          tx,
+        );
+        if (purchase === null)
+          throw conflict(
+            'The purchase is unresolved, already reconciled or the supplier reference is duplicated.',
+          );
+        await this.deps.costs.recordSupplierCharge(
+          scope,
+          actor,
+          {
+            orderId: purchase.orderId,
+            currency: purchase.currency,
             intentId,
-            actor.id,
-            BigInt(charge.actualTotalMinor),
-            charge.reference,
-            this.deps.clock.now(),
-            tx,
-          ))
-        ) {
-          throw conflict('The purchase is unresolved or is already reconciled.');
-        }
+            reference: charge.reference,
+            actualTotalMinor: charge.actualTotalMinor,
+          },
+          now,
+          tx,
+        );
         return {
           id: intentId,
           before: null,
           after: {
             id: intentId,
+            ...purchase,
             actualTotalMinor: charge.actualTotalMinor,
             reference: charge.reference,
           },
@@ -288,6 +350,7 @@ export class SupplierPurchasesService {
     input:
       | DigitalSupplierCommand
       | DigitalSupplierSimulation
+      | SupplierCostReview
       | z.infer<typeof digitalSupplierReconciliationSchema>,
     mutate: (tx: TransactionScope) => Promise<AuditedWrite>,
   ) {
@@ -300,7 +363,7 @@ export class SupplierPurchasesService {
       action,
       entityType: 'DigitalSupplier',
       entityId,
-      relatedPermissions: ['reports.view'] as const,
+      relatedPermissions: ['reports.view', 'settings.edit', MANAGE] as const,
     };
     return runAuthorizedMutation(this.deps, scope, actor, permission, audit, async (tx) => {
       await this.deps.guard.check(scope, actor, 'reports.view', tx);
@@ -312,6 +375,11 @@ export class SupplierPurchasesService {
           PLATFORM_ERROR_CODES.TENANT_NOT_FOUND,
           'This scope is not accepting work.',
         );
+      }
+      if (action === 'digital.supplier.reconcile' || action === 'digital.supplier.review') {
+        if (action === 'digital.supplier.reconcile')
+          await this.deps.guard.check(scope, actor, 'settings.edit', tx);
+        await this.deps.repository.lockPurchase(scope, entityId, tx);
       }
       const replay = await this.deps.idempotency.find<Recorded>(scope, 'WEB', key, requestHash, tx);
       if (replay !== null) return replay.result;

@@ -61,3 +61,56 @@ describe('supplier simulation controls', () => {
     expect(screen.queryByText(t('web.supplier_mock_note'))).toBeNull();
   });
 });
+
+it.each([true, false])(
+  'requires monetary edit authority to post a statement (grant %s)',
+  async (mayEditCosts) => {
+    const api = stubApi([
+      {
+        url: DIGITAL_SUPPLIER_ROUTES.catalog,
+        method: 'GET',
+        body: { suppliers: [], mappings: [] },
+      },
+      {
+        url: DIGITAL_SUPPLIER_ROUTES.purchases,
+        method: 'GET',
+        body: { items: [{ ...purchase, status: 'EXECUTED', simulation: null }], nextCursor: null },
+      },
+      {
+        url: DIGITAL_SUPPLIER_ROUTES.reconcile.replace(':intentId', intentId),
+        method: 'POST',
+        body: { id: intentId },
+      },
+    ]);
+    renderPage(
+      <DigitalSuppliersPage
+        denied={false}
+        mayEdit={false}
+        mayReconcile
+        mayEditCosts={mayEditCosts}
+        mayManage={false}
+        mayViewCatalog={false}
+        mayViewOrders={false}
+      />,
+    );
+    await screen.findByText(/TEST/u);
+    if (!mayEditCosts) {
+      expect(screen.queryByText(t('web.supplier_record'))).toBeNull();
+      return;
+    }
+    expect(screen.getByText(t('web.supplier_cost_notice'))).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(t('web.supplier_actual_minor') + ' (IRT)'), {
+      target: { value: '۳۰۰' },
+    });
+    fireEvent.change(screen.getByLabelText(t('web.supplier_reference')), {
+      target: { value: 'invoice-A' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: t('web.supplier_record') }));
+    await waitFor(() =>
+      expect(api.calls.find((c) => c.method === 'POST')?.body).toMatchObject({
+        actualTotalMinor: '300',
+        reference: 'invoice-A',
+      }),
+    );
+  },
+);

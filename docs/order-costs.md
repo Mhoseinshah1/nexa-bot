@@ -16,6 +16,17 @@ money.
 All four refuse UPDATE and DELETE in the database. A changed cost is a new statement. A wrong
 charge is a later observation that names it, and withdraws or replaces it.
 
+## Digital supplier statements
+
+For newly reconciled purchases the owner records the confirmed statement total in
+the purchase currency. A `PROCUREMENT` observation uses the intent UUID as its
+original id and carries the statement reference. The order and supplier audit
+records, observation, outbox event and reconciliation commit together. The
+supplier's identity is frozen by the purchase audit entry. A subsequent correction
+uses the normal order-cost supersession chain. A new review is required for the
+corrected observation. The simulation cannot post a charge. See
+[the supplier reconciliation guide](digital-supplier-report.fa.md).
+
 ## Rules
 
 - **Unknown is not zero.** No default cost exists. An order without a statement is `UNKNOWN`; an

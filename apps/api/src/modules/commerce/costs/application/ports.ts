@@ -72,6 +72,7 @@ export interface CostObservationRecord {
 
 /** One settled sale, as far as its cost is concerned. */
 export interface CostedOrder {
+  readonly incompleteSupplierCosts?: boolean;
   readonly id: string;
   readonly purpose: CommercialOrderPurpose;
   readonly currency: CurrencyCode;
@@ -196,6 +197,13 @@ export interface CostRepository {
     orderId: string,
     tx?: TransactionScope,
   ): Promise<CostObservationRecord[]>;
+  referenceAvailable(
+    scope: TenantContext,
+    orderId: string,
+    rootId: string,
+    reference: string,
+    tx: TransactionScope,
+  ): Promise<boolean>;
   insertObservation(
     scope: TenantContext,
     observation: CostObservationRecord,

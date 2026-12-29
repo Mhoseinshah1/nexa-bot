@@ -33,6 +33,7 @@ import {
   walletEntries,
 } from '../../../../infrastructure/persistence/schema.js';
 import { tonPaysMerchantFee } from './provider-fee.js';
+import { incompleteSupplierCosts, procurementReferenceAvailable } from './supplier-cost.js';
 import {
   requireTenantId,
   type TransactionScope,
@@ -408,6 +409,10 @@ export class DrizzleCostRepository implements CostRepository {
       .select({
         id: orders.id,
         purpose: orders.purpose,
+        incompleteSupplierCosts:
+          capture === undefined
+            ? incompleteSupplierCosts(sql`orders.tenant_id`, sql`orders.id`)
+            : sql<boolean>`false`,
         currency: orders.currency,
         settledAt: orders.settledAt,
         productId: orders.productId,
@@ -599,6 +604,16 @@ export class DrizzleCostRepository implements CostRepository {
       ...row,
       converted: convertedAmount,
     }));
+  }
+
+  referenceAvailable(
+    scope: TenantContext,
+    orderId: string,
+    rootId: string,
+    reference: string,
+    { tx }: TransactionScope,
+  ) {
+    return procurementReferenceAvailable(tx, requireTenantId(scope), orderId, rootId, reference);
   }
 
   async insertObservation(

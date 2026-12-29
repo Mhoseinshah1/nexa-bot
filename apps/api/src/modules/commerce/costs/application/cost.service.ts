@@ -12,6 +12,8 @@ import {
   recordCostRuleRequestSchema,
   type ActorContext,
   type CostRule,
+  type RecordCostObservationRequest,
+  type CurrencyCode,
   type CostRulesPage,
   type IdGenerator,
   type IdempotencyStore,
@@ -230,6 +232,10 @@ export class CostService {
       verifiedFee === null || hasRecordedFee
         ? active
         : [...active, { component: 'PAYMENT_FEE', amount: verifiedFee, converted: verifiedFee }],
+    ).map((line) =>
+      order.incompleteSupplierCosts && line.component === 'PROCUREMENT' && line.basis === 'ACTUAL'
+        ? { ...line, converted: null }
+        : line,
     );
     const supply = effective.filter(
       ({ component }) => component !== 'PAYMENT_FEE' && component !== 'COMPENSATION',
@@ -300,73 +306,154 @@ export class CostService {
       idempotencyKey,
       request,
       {
-        write: async (id, adminId, now, tx) => {
-          const { repository } = this.deps;
-          await repository.lockOrder(scope, orderId, tx);
-          const order = await repository.soldOrder(scope, orderId, tx);
-          if (order?.settledAt == null) throw noSale();
-          const observedAt = new Date(input.observedAt);
-          if (observedAt > now)
-            throw invalid('A charge is observed after it happened.', 'FUTURE_DATE');
-          if (input.supersedesId !== undefined) {
-            const earlier = await repository.observations(scope, orderId, tx);
-            const target = earlier.find((row) => row.id === input.supersedesId);
-            if (
-              target?.component !== input.component ||
-              earlier.some((row) => row.supersedesId === target.id)
-            ) {
-              throw errors.conflict(
-                COMMERCE_ERROR_CODES.COMMERCE_REQUEST_INVALID,
-                'That charge was already corrected, or is of another kind.',
-              );
-            }
-          }
-          const amount = input.amountMinor === null ? null : BigInt(input.amountMinor);
-          const converted =
-            amount === null
-              ? { amount: null, fx: null }
-              : convert(
-                  amount,
-                  input.currency,
-                  order.currency,
-                  input.currency === 'USDT' ? await costQuote(this.deps.fx, scope, now, tx) : null,
-                );
-          const inserted = await repository.insertObservation(
-            scope,
-            {
-              id,
-              orderId,
-              component: input.component,
-              amount,
-              currency: input.currency,
-              converted: converted.amount,
-              fx: converted.fx,
-              evidence: input.evidence,
-              reference: input.reference,
-              note: input.note ?? null,
-              observedAt,
-              recordedAt: now,
-              recordedByAdminId: adminId,
-              supersedesId: input.supersedesId ?? null,
-            },
-            tx,
-          );
-          if (!inserted) {
-            throw errors.conflict(
-              COMMERCE_ERROR_CODES.COMMERCE_REQUEST_INVALID,
-              'This charge is already recorded for the order. Correct it instead.',
-            );
-          }
-          await this.deps.outbox.write(tx, actor, {
-            eventType: 'OrderCostObserved',
-            aggregateType: 'Order',
-            aggregateId: orderId,
-            payload: { observationId: id, component: input.component },
-          });
-          return { observationId: id, ...input };
-        },
+        write: (id, adminId, now, tx) =>
+          this.recordObservation(scope, actor, orderId, input, id, adminId, now, tx),
       },
     );
+  }
+
+  /** Internal to the authorized supplier reconciliation transaction. The original observation
+   * shares the immutable intent UUID. Subsequent adjustments use normal supersession. */
+  async recordSupplierCharge(
+    scope: TenantContext,
+    actor: ActorContext,
+    purchase: {
+      orderId: string;
+      currency: CurrencyCode;
+      intentId: string;
+      reference: string;
+      actualTotalMinor: string;
+    },
+    now: Date,
+    tx: TransactionScope,
+  ) {
+    await this.deps.guard.check(scope, actor, 'settings.edit', tx);
+    await this.deps.access.requireOwner(scope, actor, 'settings.edit', tx);
+    if (actor.id === null) throw noSale();
+    const after = await this.recordObservation(
+      scope,
+      actor,
+      purchase.orderId,
+      {
+        component: 'PROCUREMENT',
+        evidence: 'STATEMENT',
+        reference: purchase.reference,
+        amountMinor: purchase.actualTotalMinor,
+        currency: purchase.currency,
+        observedAt: now.toISOString(),
+        note: `digital.supplier.reconcile/${purchase.intentId}`,
+      },
+      purchase.intentId,
+      actor.id,
+      now,
+      tx,
+      true,
+    );
+    await this.deps.audit.record(
+      scope,
+      actor,
+      {
+        action: 'cost.observation',
+        entityType: 'Order',
+        entityId: purchase.orderId,
+        before: null,
+        after: { ...after, supplierIntentId: purchase.intentId },
+        result: 'SUCCESS',
+      },
+      tx,
+    );
+  }
+
+  private async recordObservation(
+    scope: TenantContext,
+    actor: ActorContext,
+    orderId: string,
+    input: Omit<RecordCostObservationRequest, 'idempotencyKey'>,
+    id: string,
+    adminId: string,
+    now: Date,
+    tx: TransactionScope,
+    supplier = false,
+  ) {
+    const { repository } = this.deps;
+    await repository.lockOrder(scope, orderId, tx);
+    const order = await repository.soldOrder(scope, orderId, tx);
+    if (order?.settledAt == null || (supplier && order.purpose !== 'DIGITAL_PRODUCT'))
+      throw noSale();
+    const observedAt = new Date(input.observedAt);
+    if (observedAt > now) throw invalid('A charge is observed after it happened.', 'FUTURE_DATE');
+    const procurement = order.purpose === 'DIGITAL_PRODUCT' && input.component === 'PROCUREMENT';
+    const earlier =
+      procurement || input.supersedesId !== undefined
+        ? await repository.observations(scope, orderId, tx)
+        : [];
+    if (input.supersedesId !== undefined) {
+      const target = earlier.find((row) => row.id === input.supersedesId);
+      if (
+        target?.component !== input.component ||
+        earlier.some((row) => row.supersedesId === target.id)
+      ) {
+        throw errors.conflict(
+          COMMERCE_ERROR_CODES.COMMERCE_REQUEST_INVALID,
+          'That charge was already corrected, or is of another kind.',
+        );
+      }
+    }
+    if (procurement) {
+      if (/^mock-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/iu.test(input.reference))
+        throw invalid('A simulated purchase is not a supplier statement.', 'REFERENCE');
+      const byId = new Map(earlier.map((row) => [row.id, row]));
+      let root = input.supersedesId ?? id;
+      while (byId.get(root)?.supersedesId) root = byId.get(root)!.supersedesId!;
+      if (!(await repository.referenceAvailable(scope, orderId, root, input.reference, tx)))
+        throw errors.conflict(
+          COMMERCE_ERROR_CODES.COMMERCE_REQUEST_INVALID,
+          'This procurement reference belongs to a different charge.',
+        );
+    }
+    const amount = input.amountMinor === null ? null : BigInt(input.amountMinor);
+    const converted =
+      amount === null
+        ? { amount: null, fx: null }
+        : convert(
+            amount,
+            input.currency,
+            order.currency,
+            input.currency === 'USDT' ? await costQuote(this.deps.fx, scope, now, tx) : null,
+          );
+    const inserted = await repository.insertObservation(
+      scope,
+      {
+        id,
+        orderId,
+        component: input.component,
+        amount,
+        currency: input.currency,
+        converted: converted.amount,
+        fx: converted.fx,
+        evidence: input.evidence,
+        reference: input.reference,
+        note: input.note ?? null,
+        observedAt,
+        recordedAt: now,
+        recordedByAdminId: adminId,
+        supersedesId: input.supersedesId ?? null,
+      },
+      tx,
+    );
+    if (!inserted) {
+      throw errors.conflict(
+        COMMERCE_ERROR_CODES.COMMERCE_REQUEST_INVALID,
+        'This charge is already recorded for the order. Correct it instead.',
+      );
+    }
+    await this.deps.outbox.write(tx, actor, {
+      eventType: 'OrderCostObserved',
+      aggregateType: 'Order',
+      aggregateId: orderId,
+      payload: { observationId: id, component: input.component },
+    });
+    return { observationId: id, ...input };
   }
 
   /** One appended row: authority, one answer per key, the audit row, all in one transaction. */

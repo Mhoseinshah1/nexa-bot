@@ -620,6 +620,8 @@ function ObservationForm({
       notify({ tone: 'ok', message: t('web.cost_saved') });
       onDone();
       void queries.invalidateQueries({ queryKey: ['costs', 'order', orderId] });
+      void queries.invalidateQueries({ queryKey: ['supplier-report'] });
+      void queries.invalidateQueries({ queryKey: ['reports'] });
     },
     onError: (error) => {
       key.settleOn(error);
