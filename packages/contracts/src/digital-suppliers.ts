@@ -1,10 +1,12 @@
 import { z } from 'zod';
+import { DIGITAL_MANUAL_FULFILLMENT_STATES } from './virtual-services.js';
 import { currencyCodeSchema } from './money.js';
 
 export const DIGITAL_SUPPLIER_ROUTES = {
   catalog: '/virtual-services/suppliers',
   options: '/virtual-services/deliveries/:stepId/suppliers',
   purchases: '/virtual-services/supplier-purchases',
+  report: '/virtual-services/supplier-report',
   simulate: '/virtual-services/supplier-purchases/:intentId/simulation',
   reconcile: '/virtual-services/supplier-purchases/:intentId/reconciliation',
 } as const;
@@ -119,3 +121,91 @@ export const digitalSupplierPurchasePageSchema = z.strictObject({
   nextCursor: z.string().nullable(),
 });
 export type DigitalSupplierPurchasePage = z.infer<typeof digitalSupplierPurchasePageSchema>;
+
+export const supplierReportQuerySchema = z
+  .strictObject({
+    from: z.iso.datetime(),
+    to: z.iso.datetime(),
+    supplier: label.optional(),
+    product: z.string().trim().min(1).max(300).optional(),
+    variant: z.string().trim().min(1).max(300).optional(),
+    category: z.string().trim().min(1).max(300).optional(),
+    currency: currencyCodeSchema.optional(),
+    buyer: z.enum(['RESELLER', 'DIRECT']).optional(),
+    tier: label.optional(),
+    status: status.optional(),
+    delivery: z.enum(DIGITAL_MANUAL_FULFILLMENT_STATES).optional(),
+    export: z.enum(['csv', 'xlsx']).optional(),
+  })
+  .refine(
+    ({ from, to }) =>
+      Date.parse(from) < Date.parse(to) && Date.parse(to) - Date.parse(from) <= 366 * 86400000,
+  );
+export type SupplierReportQuery = z.infer<typeof supplierReportQuerySchema>;
+const amount = z.string().regex(/^-?[0-9]+$/u);
+const reportRow = z.strictObject({
+  intentId: id,
+  orderId: id.nullable(),
+  createdAt: z.iso.datetime(),
+  supplierName: label,
+  sku: label,
+  quantity: z.number().int().positive(),
+  product: z.string(),
+  variant: z.string(),
+  category: z.string().nullable(),
+  tier: z.string().nullable(),
+  status,
+  delivery: z.enum(DIGITAL_MANUAL_FULFILLMENT_STATES),
+  currency: currencyCodeSchema,
+  saleCurrency: currencyCodeSchema,
+  estimated: amount,
+  actual: amount.nullable(),
+  reference: z.string().nullable(),
+  duplicate: z.boolean(),
+  sales: amount.nullable(),
+  refunds: amount.nullable(),
+  gatewayFee: amount.nullable(),
+  compensation: amount.nullable(),
+  paymentId: id.nullable(),
+  reviewedAt: z.iso.datetime().nullable(),
+});
+export type SupplierEvidenceRow = z.infer<typeof reportRow>;
+export const supplierReportSchema = z.strictObject({
+  rows: z.array(
+    reportRow.extend({
+      variance: amount.nullable(),
+      gross: amount.nullable(),
+      marginBps: amount.nullable(),
+      finding: z.enum([
+        'MATCH',
+        'MISSING',
+        'DUPLICATE',
+        'VARIANCE',
+        'UNCERTAIN',
+        'OPEN',
+        'FAILED_CHARGE',
+      ]),
+    }),
+  ),
+  totals: z.array(
+    z.strictObject({
+      currency: currencyCodeSchema,
+      supplierName: label,
+      count: z.number().int().nonnegative(),
+      executed: z.number().int().nonnegative(),
+      failed: z.number().int().nonnegative(),
+      pending: z.number().int().nonnegative(),
+      uncertain: z.number().int().nonnegative(),
+      estimated: amount,
+      actual: amount.nullable(),
+      variance: amount.nullable(),
+      sales: amount.nullable(),
+      refunds: amount.nullable(),
+      gatewayFee: amount.nullable(),
+      compensation: amount.nullable(),
+      gross: amount.nullable(),
+      marginBps: amount.nullable(),
+    }),
+  ),
+});
+export type SupplierReport = z.infer<typeof supplierReportSchema>;
