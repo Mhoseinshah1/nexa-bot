@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import {
   TENANT_MEDIA_MAX_BYTES,
   TENANT_MEDIA_PURPOSE_MIME_TYPES,
@@ -52,4 +53,30 @@ export function readTenantMedia(file: File, purpose: TenantMediaPurpose): Promis
     };
     reader.readAsDataURL(file);
   });
+}
+
+/** Each selection owns its read, including when names and sizes are identical.
+ * Wheel slots are keyed by purpose so a slot change also disposes its picker. */
+export function useTenantMediaPicker(purpose: TenantMediaPurpose) {
+  const generation = useRef(0);
+  const [chosen, setChosen] = useState<File | null>(null);
+  const [picked, setPicked] = useState<PickedFile>({ kind: 'NONE' });
+  useEffect(
+    () => () => {
+      generation.current++;
+    },
+    [],
+  );
+  const pick = (files: readonly File[]) => {
+    const file = files[0] ?? null;
+    const current = ++generation.current;
+    setChosen(file);
+    setPicked({ kind: 'NONE' });
+    if (file !== null) {
+      void readTenantMedia(file, purpose).then((result) => {
+        if (generation.current === current) setPicked(result);
+      });
+    }
+  };
+  return { chosen, picked, pick };
 }

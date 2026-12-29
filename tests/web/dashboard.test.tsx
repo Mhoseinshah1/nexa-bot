@@ -455,6 +455,28 @@ describe('the owner dashboard', () => {
     expect(card(t('web.dashboard_active_services'))).toHaveTextContent('412');
   });
 
+  it.each([
+    ['1405-06-15', '1405-06-10'],
+    ['1405-07-31', '1405-08-01'],
+    ['1400-01-01', '1405-06-10'],
+  ])('allows correction of a rejected custom range %s to %s', async (from, to) => {
+    const api = stubApi([
+      { url: '/dashboard/summary?range=CUSTOM&from=' + from, status: 400, body: {} },
+      ...OWNER_ROUTES,
+    ]);
+    navigate('/?range=CUSTOM&from=' + from + '&to=' + to, { replace: true, force: true });
+    renderPage(<Routed permissions={OWNER} superAdmin />);
+    await waitFor(() => expect(summaryCalls(api.calls)).toHaveLength(1));
+    fireEvent.click(screen.getByRole('button', { name: t('web.period_custom') }));
+    const dialog = within(await screen.findByRole('dialog', { name: t('web.db_pick') }));
+    expect(summaryCalls(api.calls).map((call) => rangeOf(call.url))).toEqual(['CUSTOM', 'TODAY']);
+    expect(screen.queryByText(t('web.db_30'))).toBeNull();
+    fireEvent.change(dialog.getByLabelText(t('web.db_start')), { target: { value: '1405-06-01' } });
+    fireEvent.change(dialog.getByLabelText(t('web.db_end')), { target: { value: '1405-06-10' } });
+    fireEvent.click(dialog.getByRole('button', { name: t('web.db_custom_apply') }));
+    await waitFor(() => expect(summaryCalls(api.calls).at(-1)?.url).toContain('from=1405-06-01'));
+  });
+
   it('uses the tenant calendar on a direct link with an incomplete custom range', async () => {
     const body = { ...SUMMARY, period: { ...SUMMARY.period, calendar: 'gregorian' } };
     const api = stubApi(

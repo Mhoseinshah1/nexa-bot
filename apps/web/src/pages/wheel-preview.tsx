@@ -82,7 +82,7 @@ export function WheelPreview({
       <div className="gr-wheel-wrap">
         <div className="gr-dial" dir="ltr">
           <svg viewBox="0 0 240 240" aria-hidden="true">
-            <g ref={rotor} className="gr-rotor" transform={`rotate(${rotation} 120 120)`}>
+            <g ref={rotor} className="gr-rotor" transform={`rotate(${rotation})`}>
               <circle cx="120" cy="120" r="118" fill="var(--glass-hi)" stroke="var(--line-2)" />
               <circle
                 cx="120"

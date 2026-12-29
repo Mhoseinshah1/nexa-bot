@@ -160,6 +160,27 @@ describe('the wheel’s preview animation', () => {
   const config = { enabled: false, audience: 'ADMINS_ONLY', animationMs: 0 } as LuckyWheelConfig;
   const spin = () => screen.getByRole('button');
 
+  it('keeps the SVG pivot in CSS and stops at each selected midpoint', async () => {
+    const weights = [3636, 909, 2182, 909, 364, 545, 364, 182, 364, 145, 36, 182, 109, 55, 18];
+    const api = stubApi([]);
+    vi.stubGlobal('matchMedia', () => ({ matches: true }));
+    renderPage(<WheelPreview rows={weights.map((w, i) => prize(i + 1, w))} config={config} />);
+    const random = vi.spyOn(Math, 'random');
+    let start = 0;
+    for (const [i, weight] of weights.entries()) {
+      const mid = (start + weight / 2) / 10000;
+      random.mockReturnValue(mid);
+      fireEvent.click(spin());
+      await waitFor(() => expect(spin()).toBeEnabled());
+      const transform = document.querySelector('.gr-rotor')?.getAttribute('transform');
+      expect(transform).toMatch(/^rotate\([0-9.]+\)$/u);
+      expect(Number(transform?.slice(7, -1)) % 360).toBeCloseTo(360 - mid * 360);
+      expect(document.querySelector('.gr-win')).toHaveTextContent(prize(i + 1, weight).title);
+      start += weight;
+    }
+    expect(api.calls).toEqual([]);
+  });
+
   it('sends no request, and says the server decides the real prize', async () => {
     const api = stubApi([]);
     vi.stubGlobal('matchMedia', () => ({ matches: true }));

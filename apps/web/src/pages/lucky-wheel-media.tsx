@@ -11,7 +11,7 @@ import { errorText } from '../error-text';
 import { formatTimestamp, splitBytes } from '../format';
 import { t, type WebKey } from '../i18n/web.fa';
 import { useSubmissionKey } from '../submission-key';
-import { readTenantMedia, type PickedFile, type ReadyFile } from '../tenant-media-file';
+import { useTenantMediaPicker, type PickedFile, type ReadyFile } from '../tenant-media-file';
 import { ConfirmDialog } from '../ui/confirm-dialog';
 import { FilePicker } from '../ui/file-picker';
 import {
@@ -125,20 +125,13 @@ function Slot({ slot, mayEdit }: { slot: WheelSlot; mayEdit: boolean }) {
   const notify = useToast();
   const uploadKey = useSubmissionKey();
   const clearKey = useSubmissionKey();
-  const [chosen, setChosen] = useState<File | null>(null);
-  const [picked, setPicked] = useState<PickedFile>({ kind: 'NONE' });
+  const { chosen, picked, pick } = useTenantMediaPicker(slot);
   const [confirming, setConfirming] = useState(false);
   const queryKey = ['tenant-media', slot];
   const media = useQuery({ queryKey, queryFn: () => fetchTenantMedia(slot) });
   const current = media.data?.media ?? null;
   const accept = TENANT_MEDIA_PURPOSE_MIME_TYPES[slot];
 
-  const pick = (files: readonly File[]) => {
-    const file = files[0] ?? null;
-    setChosen(file);
-    setPicked({ kind: 'NONE' });
-    if (file !== null) void readTenantMedia(file, slot).then(setPicked);
-  };
   const upload = useMutation({
     // The file travels as the mutation's VARIABLE: see the referral banner.
     mutationFn: (file: ReadyFile) =>
@@ -146,7 +139,11 @@ function Slot({ slot, mayEdit }: { slot: WheelSlot; mayEdit: boolean }) {
         purpose: slot,
         mimeType: file.mimeType,
         contentBase64: file.contentBase64,
-        idempotencyKey: uploadKey.current({ slot, name: file.name, size: file.byteLength }),
+        idempotencyKey: uploadKey.current({
+          slot,
+          mimeType: file.mimeType,
+          contentBase64: file.contentBase64,
+        }),
       }),
     onSuccess: () => {
       uploadKey.settle();
@@ -164,6 +161,7 @@ function Slot({ slot, mayEdit }: { slot: WheelSlot; mayEdit: boolean }) {
       }),
     onSuccess: () => {
       clearKey.settle();
+      pick([]);
       notify({ tone: 'ok', message: t('web.lucky_wheel_media_cleared') });
       void queries.invalidateQueries({ queryKey });
     },
