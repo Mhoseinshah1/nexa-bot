@@ -120,6 +120,7 @@ export const TEMPLATE_GROUPS_FA: readonly TemplateGroupDefinition[] = [
       'bot.order.pending_reminder',
       // W10: the owner's purchase-recovery messages.
       'bot.recovery.',
+      'bot.digital_recovery.',
       // Round N, package D: the reseller monthly minimum.
       'bot.reseller.minimum_',
       // Round 11, C2: told once when the expiry sweep suspends a reseller.

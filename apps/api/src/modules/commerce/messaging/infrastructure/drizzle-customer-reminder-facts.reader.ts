@@ -1,3 +1,7 @@
+import {
+  digitalRecoveryValues,
+  isDigitalRecovery,
+} from '../../growth/infrastructure/digital-recovery-facts.js';
 import { recoveryKindOf } from '../../growth/application/ports.js';
 import { sql } from 'drizzle-orm';
 import {
@@ -32,12 +36,7 @@ export class DrizzleCustomerReminderFactsReader {
   constructor(private readonly db: Database) {}
 
   async digitalRecovery(scope: TenantContext, subjectId: string): Promise<boolean> {
-    const tenantId = requireTenantId(scope);
-    const result = await this.db.execute(sql`
-      SELECT 1 FROM orders WHERE tenant_id=${tenantId} AND id=${subjectId} AND business_domain='DIGITAL'
-      UNION ALL SELECT 1 FROM digital_recovery_selections WHERE tenant_id=${tenantId} AND id=${subjectId}
-      LIMIT 1`);
-    return result.rows.length > 0;
+    return isDigitalRecovery(this.db, scope, subjectId);
   }
 
   async valuesFor(
@@ -67,25 +66,20 @@ export class DrizzleCustomerReminderFactsReader {
     }
     // W10: what the order was for and what it came to, as they were quoted.
     if (kind === 'RECOVERY_INACTIVE') return {};
-    if (recoveryKindOf(kind) !== null) {
+    const recovery = recoveryKindOf(kind);
+    if (recovery !== null) {
       const result = await this.db.execute(sql`
-        SELECT line_title, total_amount, currency,business_domain
-        FROM orders
+        SELECT line_title, total_amount, currency
+        FROM (SELECT * FROM orders WHERE business_domain = 'VPN') orders
         WHERE tenant_id = ${tenantId} AND id = ${subjectId}
-          AND (business_domain='VPN' OR (business_domain='DIGITAL' AND purpose='DIGITAL_PRODUCT'))
-        UNION ALL
-        SELECT v.title_fa,NULL,NULL,'DIGITAL' FROM digital_recovery_selections d
-        JOIN dp_variants v ON v.tenant_id=d.tenant_id AND v.id=d.variant_id AND v.revision=d.revision
-        WHERE d.tenant_id=${tenantId} AND d.id=${subjectId} AND ${kind === 'RECOVERY_SELECTION'}
         LIMIT 1`);
       const row = result.rows[0] as
-        | { line_title: string; total_amount: string; currency: string; business_domain: string }
-        | undefined;
-      if (row === undefined) return null;
+        { line_title: string; total_amount: string; currency: CurrencyCode } | undefined;
+      if (row === undefined) return digitalRecoveryValues(this.db, scope, recovery, subjectId);
       return {
         title: row.line_title,
-        ...(kind === 'RECOVERY_CHECKOUT' && row.business_domain === 'VPN'
-          ? { total: money(BigInt(row.total_amount), row.currency as CurrencyCode) }
+        ...(recovery === 'CHECKOUT'
+          ? { total: money(BigInt(row.total_amount), row.currency) }
           : {}),
       };
     }

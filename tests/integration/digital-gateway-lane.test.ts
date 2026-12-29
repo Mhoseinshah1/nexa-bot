@@ -18,6 +18,7 @@ import {
   type UserId,
 } from '@nexa/contracts';
 import { digitalTermsTextHash } from '../../apps/api/src/modules/commerce/digital-orders/application/digital-order-confirm.service';
+import { DrizzleCustomerReminderFactsReader } from '../../apps/api/src/modules/commerce/messaging/infrastructure/drizzle-customer-reminder-facts.reader';
 import { timestampedSignatureOf } from '../../apps/api/src/modules/commerce/payments/infrastructure/timestamped-webhook-signature';
 import { SafeHttpClient } from '../../apps/api/src/infrastructure/net/safe-http';
 import { MockCustomBridge } from '../support/mock-custom-bridge';
@@ -28,6 +29,7 @@ import {
   createTestContext,
   SEED_IDS,
   tenantA,
+  tenantB,
   type TestContext,
 } from './harness';
 
@@ -1234,6 +1236,41 @@ describe('the digital shop’s own payment accounts', () => {
       ),
     ).toEqual([{ customer_id: buyer }]);
     expect(await purchaseRecovery.runOnce(tenantA)).toBe(0);
+  });
+
+  it('isolates digital selection and checkout facts by tenant, subject kind and variant revision', async () => {
+    await configure('WALLET');
+    const variantId = await product('INVENTORY', 3);
+    await rows(sql`UPDATE customers SET first_bot_instance_id=${BOT} WHERE id=${buyer}`);
+    await saveRecovery(0, true);
+    await ctx.container.growthRecorder.digitalSelection(SCOPE, buyer, variantId, 1);
+    const [selected] = await rows(
+      sql`SELECT id FROM digital_recovery_selections WHERE customer_id=${buyer}`,
+    );
+    const selectionId = String(selected?.['id']);
+    const facts = new DrizzleCustomerReminderFactsReader(ctx.container.database.db);
+    const now = ctx.container.clock.now();
+    expect(await facts.digitalRecovery(tenantA, selectionId)).toBe(true);
+    expect(await facts.digitalRecovery(tenantB, selectionId)).toBe(false);
+    expect(await facts.valuesFor(tenantA, 'RECOVERY_SELECTION', selectionId, now)).toEqual({
+      title: 'گونه',
+    });
+    expect(await facts.valuesFor(tenantB, 'RECOVERY_SELECTION', selectionId, now)).toBeNull();
+    expect(await facts.valuesFor(tenantA, 'RECOVERY_CHECKOUT', selectionId, now)).toBeNull();
+    await rows(
+      sql`UPDATE digital_recovery_selections SET revision=revision+1 WHERE id=${selectionId}`,
+    );
+    expect(await facts.valuesFor(tenantA, 'RECOVERY_SELECTION', selectionId, now)).toBeNull();
+
+    const { orderId } = await order(variantId);
+    expect(await facts.digitalRecovery(tenantA, orderId)).toBe(true);
+    expect(await facts.digitalRecovery(tenantB, orderId)).toBe(false);
+    expect(await facts.valuesFor(tenantA, 'RECOVERY_CHECKOUT', orderId, now)).toEqual({
+      title: 'گونه',
+    });
+    expect(await facts.valuesFor(tenantB, 'RECOVERY_CHECKOUT', orderId, now)).toBeNull();
+    expect(await facts.valuesFor(tenantA, 'ORDER_PENDING_REMINDER', orderId, now)).toBeNull();
+    expect(await facts.valuesFor(tenantA, 'RECOVERY_SELECTION', orderId, now)).toBeNull();
   });
 
   it('requires explicit digital recovery consent, rechecks payment and supersedes bot selections', async () => {
