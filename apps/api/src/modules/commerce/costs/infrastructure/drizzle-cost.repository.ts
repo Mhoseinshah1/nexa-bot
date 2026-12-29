@@ -110,24 +110,27 @@ export class DrizzleCostRepository implements CostRepository {
           bytes: string;
           currency: 'IRT' | 'IRR';
         }>(sql`
-      SELECT o.id, p.id AS operation_id, q.bytes::text AS bytes, coalesce(g.currency,o.currency) AS currency
+      SELECT o.id, p.id AS operation_id, coalesce(g.traffic_bytes, q.bytes)::text AS bytes, coalesce(g.currency,o.currency) AS currency
       FROM provisioning_operations p
       JOIN services s ON s.tenant_id=p.tenant_id AND s.id=p.service_id
       JOIN orders o ON o.tenant_id=s.tenant_id AND o.id=s.order_id
       LEFT JOIN traffic_gift_costs g ON g.tenant_id=p.tenant_id AND g.operation_id=p.id
-      CROSS JOIN LATERAL (SELECT coalesce(g.traffic_bytes, (
-        SELECT b.traffic_bytes FROM bulk_operation_items i
+      LEFT JOIN (
+        SELECT i.tenant_id, i.provisioning_operation_id, i.service_id, min(b.traffic_bytes) AS bytes
+        FROM bulk_operation_items i
         JOIN bulk_operations b ON b.tenant_id=i.tenant_id AND b.id=i.bulk_operation_id
-        WHERE i.tenant_id=p.tenant_id AND i.provisioning_operation_id=p.id
-          AND i.service_id=p.service_id AND b.kind='SERVICE_TRAFFIC'
-      )) AS bytes) q
+        WHERE i.tenant_id=${requireTenantId(scope)} AND i.provisioning_operation_id IS NOT NULL
+          AND b.kind='SERVICE_TRAFFIC'
+        GROUP BY i.tenant_id, i.provisioning_operation_id, i.service_id
+        HAVING count(*)=1
+      ) q ON q.tenant_id=p.tenant_id AND q.provisioning_operation_id=p.id AND q.service_id=p.service_id
       WHERE p.tenant_id=${requireTenantId(scope)} AND s.source='NEXA'
         AND o.source='NEXA' AND o.origin='STANDARD' AND o.business_domain='VPN'
         AND p.type='ADD_TRAFFIC' AND p.state='SUCCEEDED'
         AND p.order_id IS NULL AND p.requested_by_customer_id IS NULL
         AND p.completed_at>=${start.toISOString()}::timestamptz AND p.completed_at<${end.toISOString()}::timestamptz
         AND coalesce(g.currency,o.currency) IN ('IRT','IRR')
-        AND g.amount IS NULL AND (g.rule_ids IS NULL OR g.rule_ids='[]'::jsonb) AND q.bytes>0
+        AND g.amount IS NULL AND (g.rule_ids IS NULL OR g.rule_ids='[]'::jsonb) AND coalesce(g.traffic_bytes,q.bytes)>0
         AND NOT EXISTS (SELECT 1 FROM traffic_gift_estimates e WHERE e.tenant_id=p.tenant_id AND e.operation_id=p.id)
       ORDER BY p.id LIMIT ${HISTORICAL_COST_BATCH + 1} ${lock ? sql`FOR UPDATE OF p` : sql``}
     `)
