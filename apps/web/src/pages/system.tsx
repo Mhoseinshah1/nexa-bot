@@ -107,7 +107,7 @@ export function SystemPage({
   // component state.
   const section: Section = isSection(requested) ? requested : 'status';
 
-  // The shell reads the same `['info']` once per session; this costs no request.
+  // The mounted sidebar refreshes this shared identity on focus and every minute.
   const info = useQuery({ queryKey: ['info'], queryFn: fetchInfo });
   const onLink = useLinkHandler();
 
@@ -115,7 +115,7 @@ export function SystemPage({
     <div className="stack ops-system">
       <PageHead
         title={t('web.system_title')}
-        {...(info.data !== undefined
+        {...(info.isSuccess
           ? {
               actions: (
                 <span className="system-build">
@@ -198,7 +198,17 @@ export function SystemPage({
   );
 }
 
+// Display only the hashed filename already served publicly. Never embed privileged
+// release metadata into a JS bundle that is also served before sign-in.
+function loadedAsset() {
+  const path = document
+    .querySelector<HTMLScriptElement>('script[type="module"][src^="/assets/"]')
+    ?.getAttribute('src');
+  return path?.match(/^\/assets\/([A-Za-z0-9_-]+\.js)$/u)?.[1];
+}
+
 function StatusSection() {
+  const asset = loadedAsset();
   const readiness = useQuery({
     queryKey: ['readiness'],
     queryFn: fetchReadiness,
@@ -306,10 +316,18 @@ function StatusSection() {
 
         <Card className="ops-build" title={t('web.build_info')}>
           <StateSwitch query={info}>
-            {info.data !== undefined && (
+            {info.isSuccess && (
               <KV
                 items={[
-                  [t('web.version'), <Ltr key="v">{info.data.version}</Ltr>],
+                  [t('web.build_identity'), <Ltr key="v">{info.data.version}</Ltr>],
+                  ...(asset
+                    ? [
+                        [t('web.web_asset'), <Ltr key="asset">{asset}</Ltr>] as [
+                          ReactNode,
+                          ReactNode,
+                        ],
+                      ]
+                    : []),
                   [t('web.sys_commit_id'), <Ltr key="c">{info.data.commit.slice(0, 8)}</Ltr>],
                   [t('web.environment'), <Ltr key="e">{info.data.environment}</Ltr>],
                   [t('web.build_time'), formatTimestamp(info.data.buildTime)],
