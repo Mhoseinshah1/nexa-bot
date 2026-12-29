@@ -8,10 +8,10 @@ import {
 } from '@nexa/contracts';
 import { rialOfToman } from './tetrapay.js';
 import type {
-  GatewayInvoiceRecord,
+  GatewayInvoiceFacts,
   GatewayProviderFacts,
-  GatewayReceiptSubmissionRecord,
-} from '../application/gateway-invoice-ports.js';
+  GatewayReceiptSubmissionFacts,
+} from './gateway-evidence.js';
 import {
   asciiDigits,
   receiptSubmissionRecorded,
@@ -177,7 +177,7 @@ export function tonPaysV2InvoiceVerdict(
 /** V2 keeps the original invoice ID when it asks for more money. Match the current ask. */
 export function tonPaysV2RemainderFacts(
   invoice: Pick<
-    GatewayInvoiceRecord,
+    GatewayInvoiceFacts,
     'providerStatus' | 'providerInvoiceId' | 'tonPaysV2RemainingAmount'
   >,
   facts: GatewayProviderFacts | null,
@@ -193,11 +193,11 @@ export function tonPaysV2RemainderFacts(
 
 export function tonPaysV2RemainderReceiptSubmitted(
   invoice: Pick<
-    GatewayInvoiceRecord,
+    GatewayInvoiceFacts,
     'providerStatus' | 'providerInvoiceId' | 'tonPaysV2RemainingAmount'
   >,
   facts: GatewayProviderFacts | null,
-  submissions: readonly GatewayReceiptSubmissionRecord[],
+  submissions: readonly GatewayReceiptSubmissionFacts[],
 ): boolean {
   const stage = tonPaysV2RemainderFacts(invoice, facts)?.remainingStageStartedAt;
   // A receipt with the same timestamp as the provider observation cannot prove it followed it.

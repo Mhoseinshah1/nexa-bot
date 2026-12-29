@@ -1,7 +1,6 @@
 import type {
   ListSearchTerm,
   ListTotal,
-  CurrencyCode,
   Money,
   OrderId,
   OrderCategorySnapshot,
@@ -10,13 +9,15 @@ import type {
   OrderState,
   RecordSource,
   PanelId,
-  PriceQuote,
   ProductId,
   ProductSpecification,
   TenantContext,
   UserId,
   SourceSurface,
 } from '@nexa/contracts';
+import type { OrderTotalsRecord } from '../domain/order-totals.js';
+
+export type { OrderTotalsRecord };
 
 /**
  * An order as the application layer sees it.
@@ -60,15 +61,6 @@ export interface OrderLine {
   readonly durationHours?: number | null;
   readonly unitPrice: Money;
   readonly quantity: number;
-}
-
-export interface OrderTotalsRecord {
-  readonly subtotal: Money;
-  readonly discount: Money;
-  readonly total: Money;
-  readonly currency: CurrencyCode;
-  /** The full quote with its mandatory trace. A quote without one is not a quote. */
-  readonly quote: PriceQuote;
 }
 
 export interface OrderRecord {

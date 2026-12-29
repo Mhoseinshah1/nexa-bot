@@ -22,13 +22,13 @@ import {
   type TonPaysTelegramReceiptMimeType,
 } from '@nexa/contracts';
 import type {
-  GatewayCardChangeRecord,
-  GatewayInvoiceRecord,
+  GatewayCardChangeFacts,
+  GatewayInvoiceFacts,
   GatewayProviderFacts,
-  GatewayProviderRequestRecord,
+  GatewayProviderRequestFacts,
   GatewayReceiptOutcome,
-  GatewayReceiptSubmissionRecord,
-} from '../application/gateway-invoice-ports.js';
+  GatewayReceiptSubmissionFacts,
+} from './gateway-evidence.js';
 import {
   CANCELLED_BY_CUSTOMER_STATUS,
   CANCELLED_BY_NEXA_STATUS,
@@ -233,7 +233,7 @@ export type CardChangeDecision =
   | { readonly kind: 'UNAVAILABLE' };
 
 type CardChangeInvoiceFacts = Pick<
-  GatewayInvoiceRecord,
+  GatewayInvoiceFacts,
   | 'cardChangeShown'
   | 'cardChangeExhausted'
   | 'cardChangeCooldownUntil'
@@ -241,11 +241,11 @@ type CardChangeInvoiceFacts = Pick<
   | 'creationState'
 > & {
   readonly providerStatus?: string | null;
-  readonly provider?: GatewayInvoiceRecord['provider'];
+  readonly provider?: GatewayInvoiceFacts['provider'];
   readonly cardSeq?: number | null;
 };
 
-type CardChangeLatest = Pick<GatewayCardChangeRecord, 'state' | 'requestedAt' | 'decidedAt'> | null;
+type CardChangeLatest = Pick<GatewayCardChangeFacts, 'state' | 'requestedAt' | 'decidedAt'> | null;
 
 export function decideCardChange(
   invoice: CardChangeInvoiceFacts,
@@ -323,8 +323,8 @@ export function cardChangeOffered(
  * payment row under its lock.
  */
 export function receiptUploadAvailable(
-  invoice: Pick<GatewayInvoiceRecord, 'providerStatus' | 'creationState'>,
-  submissions: readonly Pick<GatewayReceiptSubmissionRecord, 'state' | 'inquiryResolvedAt'>[],
+  invoice: Pick<GatewayInvoiceFacts, 'providerStatus' | 'creationState'>,
+  submissions: readonly Pick<GatewayReceiptSubmissionFacts, 'state' | 'inquiryResolvedAt'>[],
 ): boolean {
   if (invoice.creationState !== 'CREATED') return false;
   if (invoice.providerStatus !== null && invoice.providerStatus !== 'pending') return false;
@@ -548,7 +548,7 @@ const inFlight = (state: string): boolean => state === 'REQUESTED' || state === 
 
 /** A receipt submission still on its way, or lost and not yet resolved by an inquiry. */
 function receiptBusy(
-  submissions: readonly Pick<GatewayReceiptSubmissionRecord, 'state' | 'inquiryResolvedAt'>[],
+  submissions: readonly Pick<GatewayReceiptSubmissionFacts, 'state' | 'inquiryResolvedAt'>[],
 ): boolean {
   return submissions.some(
     (one) =>
@@ -573,10 +573,10 @@ function receiptBusy(
  * the provider refuses a second cancel of a cancelled invoice, and only the inquiry decides).
  */
 export function cancelAvailable(
-  invoice: Pick<GatewayInvoiceRecord, 'providerStatus' | 'creationState' | 'providerInvoiceId'> &
-    Partial<Pick<GatewayInvoiceRecord, 'providerPaid'>>,
-  latestCancel: Pick<GatewayProviderRequestRecord, 'state'> | null,
-  submissions: readonly Pick<GatewayReceiptSubmissionRecord, 'state' | 'inquiryResolvedAt'>[],
+  invoice: Pick<GatewayInvoiceFacts, 'providerStatus' | 'creationState' | 'providerInvoiceId'> &
+    Partial<Pick<GatewayInvoiceFacts, 'providerPaid'>>,
+  latestCancel: Pick<GatewayProviderRequestFacts, 'state'> | null,
+  submissions: readonly Pick<GatewayReceiptSubmissionFacts, 'state' | 'inquiryResolvedAt'>[],
 ): boolean {
   if (invoice.creationState !== 'CREATED' || invoice.providerInvoiceId === null) return false;
   if (invoice.providerStatus !== null && invoice.providerStatus !== 'pending') return false;
@@ -602,7 +602,7 @@ export const CANCEL_RETRY_BACKOFF_SECONDS = 30;
  * lost (`UNKNOWN`) or rate-limited previous cancel, counted from when that one was decided.
  */
 export function cancelRetryNotBefore(
-  previous: Pick<GatewayProviderRequestRecord, 'state' | 'decidedAt' | 'requestedAt'> | null,
+  previous: Pick<GatewayProviderRequestFacts, 'state' | 'decidedAt' | 'requestedAt'> | null,
   now: Date,
 ): Date | null {
   if (previous === null) return null;
@@ -625,9 +625,9 @@ export function cancelRetryNotBefore(
  */
 export function cancelTapRefusal(
   payment: { readonly state: string; readonly resolutionNote: string | null },
-  invoice: Pick<GatewayInvoiceRecord, 'providerStatus'> &
-    Partial<Pick<GatewayInvoiceRecord, 'providerPaid'>>,
-  latestCancel: Pick<GatewayProviderRequestRecord, 'state'> | null,
+  invoice: Pick<GatewayInvoiceFacts, 'providerStatus'> &
+    Partial<Pick<GatewayInvoiceFacts, 'providerPaid'>>,
+  latestCancel: Pick<GatewayProviderRequestFacts, 'state'> | null,
 ): 'PAID' | 'ALREADY_CANCELLED' | null {
   if (payment.state === 'CONFIRMED' || invoice.providerPaid === true) return 'PAID';
   if (latestCancel !== null && latestCancel.state === 'APPLIED') return 'ALREADY_CANCELLED';
@@ -650,13 +650,13 @@ type RemainderFacts = Pick<
   'need' | 'remainingInvoiceId' | 'remainingReceiptReceived'
 >;
 type ReceiptEvidence = Pick<
-  GatewayReceiptSubmissionRecord,
+  GatewayReceiptSubmissionFacts,
   'providerInvoiceId' | 'state' | 'inquiryResolvedAt'
 >;
 
 /** Legacy TonPays issues a separate invoice for the remainder. */
 export function legacyRemainderInvoiceId(
-  invoice: Pick<GatewayInvoiceRecord, 'providerInvoiceId'>,
+  invoice: Pick<GatewayInvoiceFacts, 'providerInvoiceId'>,
   facts: RemainderFacts | null,
 ): string | null {
   return invoice.providerInvoiceId !== null &&
@@ -671,7 +671,7 @@ export function receiptSubmissionRecorded(submission: ReceiptEvidence): boolean 
 }
 
 export function legacyRemainderReceiptSubmitted(
-  invoice: Pick<GatewayInvoiceRecord, 'providerInvoiceId'>,
+  invoice: Pick<GatewayInvoiceFacts, 'providerInvoiceId'>,
   facts: RemainderFacts | null,
   submissions: readonly ReceiptEvidence[],
 ): boolean {
@@ -685,7 +685,7 @@ export function legacyRemainderReceiptSubmitted(
 
 /** A supplemental upload must target the current remainder and respect the payment-wide upload lock. */
 export function remainderReceiptAvailable(
-  invoice: Pick<GatewayInvoiceRecord, 'providerStatus' | 'creationState' | 'providerInvoiceId'>,
+  invoice: Pick<GatewayInvoiceFacts, 'providerStatus' | 'creationState' | 'providerInvoiceId'>,
   facts: RemainderFacts | null,
   submissions: readonly ReceiptEvidence[],
 ): boolean {
@@ -705,9 +705,9 @@ export function remainderReceiptAvailable(
  * an automatic one; the provider's `REFUND_ALREADY_OPEN` guards a double.
  */
 export function refundCardAvailable(
-  invoice: Pick<GatewayInvoiceRecord, 'providerStatus' | 'creationState'>,
+  invoice: Pick<GatewayInvoiceFacts, 'providerStatus' | 'creationState'>,
   facts: Pick<GatewayProviderFacts, 'need' | 'refundPending'> | null,
-  latestRefund: Pick<GatewayProviderRequestRecord, 'state' | 'errorCode'> | null,
+  latestRefund: Pick<GatewayProviderRequestFacts, 'state' | 'errorCode'> | null,
 ): boolean {
   if (invoice.creationState !== 'CREATED') return false;
   if (invoice.providerStatus !== TONPAYS_TELEGRAM_STATUS_MORE) return false;

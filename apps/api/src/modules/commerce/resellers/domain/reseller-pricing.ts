@@ -9,7 +9,7 @@ import {
   type PricingStep,
   type ResellerPriceLayer,
 } from '@nexa/contracts';
-import type { OrderTotalsRecord } from '../../orders/application/ports.js';
+import type { OrderTotalsRecord } from '../../orders/domain/order-totals.js';
 
 /** The reseller layer that prices a customer, as `PricingService` applies it (R3). */
 export interface ResellerPricingTerms {
