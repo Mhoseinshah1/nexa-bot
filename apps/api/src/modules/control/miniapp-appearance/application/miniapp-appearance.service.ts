@@ -149,7 +149,13 @@ const DEFAULT_APPEARANCE: MiniAppAppearance = {
 export class MiniAppAppearanceService {
   constructor(private readonly deps: Dependencies) {}
 
-  async catalog(scope: TenantContext, actor: ActorContext, botId: BotInstanceId, shop: ArtShop) {
+  async catalog(
+    scope: TenantContext,
+    actor: ActorContext,
+    botId: BotInstanceId,
+    shop: ArtShop,
+    preview = false,
+  ) {
     await this.deps.guard.check(scope, actor, 'settings.view');
     await this.deps.guard.check(
       scope,
@@ -158,16 +164,26 @@ export class MiniAppAppearanceService {
     );
     await this.requireBot(scope, botId);
     const state = await this.deps.repository.art(scope, botId, shop);
-    const targets = await this.deps.repository.targets(scope, shop);
+    const targets = await this.deps.repository.targets(scope, shop, undefined, undefined, preview);
+    const resolve = resolveArtwork(state, targets);
     return {
       version: state.version,
       enabled: state.enabled,
-      entries: targets.map(({ id, title, category }) => ({
-        id,
-        title,
-        category,
-        digest: state.bindings[artKey(category, id)] ?? null,
-      })),
+      entries: targets.map(({ id, title, category, variant, parent }) => {
+        const digest = state.bindings[artKey(category, id, variant)] ?? null;
+        const inherited =
+          preview && !category && !digest
+            ? resolve(variant && parent ? parent : id)?.[0]
+            : undefined;
+        return {
+          id,
+          title,
+          category,
+          digest,
+          ...(variant ? { variant } : {}),
+          ...(inherited ? { inherited } : {}),
+        };
+      }),
     };
   }
 
@@ -184,17 +200,22 @@ export class MiniAppAppearanceService {
       scope,
       botId,
       'digital',
-      [...products.values()].map((id) => ({ id })),
+      [...products].map(([orderId, { productId, variantId }]) => ({
+        id: productId,
+        orderId,
+        variantId,
+      })),
     );
-    const byId = new Map(images.map((row) => [row.id, row.artwork]));
-    return orders.map((row) => ({ ...row, artwork: byId.get(products.get(row.id) ?? '') }));
+    const byId = new Map(images.map((row) => [row.orderId, row.artwork]));
+    return orders.map((row) => ({ ...row, artwork: byId.get(row.id) }));
   }
 
-  async decorate<T extends { id: string }>(
+  async decorate<T extends { id: string; variantId?: string; variants?: { id: string }[] }>(
     scope: TenantContext,
     botId: BotInstanceId,
     shop: ArtShop,
     rows: T[],
+    includeVariants = false,
   ): Promise<(T & { artwork: ProductArtwork })[]> {
     if (!rows.length) return [];
     const state = await this.deps.repository.art(scope, botId, shop);
@@ -208,7 +229,16 @@ export class MiniAppAppearanceService {
           )
         : [];
     const resolve = resolveArtwork(state, targets);
-    return rows.map((row) => ({ ...row, artwork: resolve(row.id) }));
+    return rows.map((row) => {
+      const artwork = resolve(row.id, shop === 'digital' ? row.variantId : undefined);
+      if (!includeVariants || !state.enabled || shop !== 'digital' || !row.variants)
+        return { ...row, artwork };
+      const variants = row.variants.map((item) => {
+        const imageDigest = state.bindings[artKey(false, item.id, true)];
+        return imageDigest ? { ...item, imageDigest } : item;
+      });
+      return { ...row, artwork, variants };
+    });
   }
 
   async adminCatalogImage(
@@ -313,7 +343,9 @@ export class MiniAppAppearanceService {
       const recorded = await replay(tx);
       if (recorded) return recorded.result;
       const targets =
-        change.kind === 'assign' ? await this.deps.repository.targets(scope, shop, tx) : [];
+        change.kind === 'assign'
+          ? await this.deps.repository.targets(scope, shop, tx, undefined, change.variant)
+          : [];
       const { next, changed, removed } = assignArtwork(
         before,
         targets,
@@ -354,6 +386,9 @@ export class MiniAppAppearanceService {
               enabled: next.enabled,
               digest: asset?.digest ?? null,
               targets: change.kind === 'assign' ? change.ids : [],
+              ...(change.kind === 'assign'
+                ? { target: change.category ? 'category' : change.variant ? 'variant' : 'product' }
+                : {}),
             },
             result: 'SUCCESS',
           },

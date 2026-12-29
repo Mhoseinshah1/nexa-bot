@@ -33,6 +33,38 @@ const command = saveCatalogArtSchema.parse({
   },
 });
 describe('shop product artwork', () => {
+  it('keeps variant and product bindings distinct even for equal UUIDs and limits changes to owned targets', () => {
+    const variant = {
+      id: first,
+      category: false,
+      variant: true as const,
+      parent: first,
+      title: 'one · short',
+    };
+    const input = saveCatalogArtSchema.parse({
+      ...command,
+      change: { ...command.change, variant: true, ids: [first] },
+    });
+    expect(() => assignArtwork(state, targets, input, 'special')).toThrow();
+    expect(() =>
+      assignArtwork(
+        state,
+        [...targets, variant],
+        saveCatalogArtSchema.parse({ ...input, change: { ...input.change, category: true } }),
+        'special',
+      ),
+    ).toThrow();
+    const result = assignArtwork(state, [...targets, variant], input, 'special');
+    expect(resolveArtwork(result.next, targets)(first, first)).toEqual([
+      'special',
+      'one',
+      'child',
+      'parent',
+    ]);
+    expect(resolveArtwork(result.next, targets)(first)).toEqual(['one', 'child', 'parent']);
+    expect(resolveArtwork(result.next, targets)(first, second)).toEqual(['one', 'child', 'parent']);
+    expect(resolveArtwork({ ...result.next, enabled: false }, targets)(first, first)).toBeNull();
+  });
   it('resolves nearest allowed parents, no duplicate fallback, and preserves disabled images', () => {
     expect(resolveArtwork(state, targets)(first)).toEqual(['one', 'child', 'parent']);
     expect(resolveArtwork(state, targets.slice(0, 2))(second)).toEqual([]);
