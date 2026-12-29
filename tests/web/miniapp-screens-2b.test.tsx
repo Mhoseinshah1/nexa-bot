@@ -645,6 +645,43 @@ describe('files-only service detail', () => {
       }),
     );
     expect(screen.queryByRole('link')).toBeNull();
+    expect(screen.queryByText(fa('miniapp.files_save'))).toBeNull();
+  });
+
+  it('saves only the validated ZIP on an explicit browser click, then revokes it', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(new Uint8Array([80, 75, 3, 4]), {
+            headers: { 'Content-Type': 'application/zip' },
+          }),
+      ),
+    );
+    class BrowserURL extends URL {
+      static override createObjectURL = vi.fn(() => 'blob:archive');
+      static override revokeObjectURL = vi.fn();
+    }
+    vi.stubGlobal('URL', BrowserURL);
+    const saves: string[][] = [];
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      saves.push([this.href, this.download]);
+    });
+    const { unmount } = render(<BrowserDownload ticket={'a'.repeat(43)} />);
+    fireEvent.change(screen.getByLabelText(fa('miniapp.files_pin_prompt')), {
+      target: { value: '١۲3٤۵6' },
+    });
+    fireEvent.click(screen.getByText(fa('miniapp.service_files_download')));
+    const save = await screen.findByRole('button', { name: fa('miniapp.files_save') });
+    expect(saves).toHaveLength(0);
+    expect(screen.queryByRole('link')).toBeNull();
+    fireEvent.click(save);
+    expect(saves).toEqual([['blob:archive', 'nexa-connection-files.zip']]);
+    expect(document.querySelector('a[download]')).toBeNull();
+    unmount();
+    expect(BrowserURL.revokeObjectURL).toHaveBeenCalledWith('blob:archive');
   });
 
   it('reuses the claim after an unanswered send', async () => {

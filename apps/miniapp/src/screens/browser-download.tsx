@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { MINIAPP_API_PREFIX, MINIAPP_ROUTES, miniAppFileGrantSchema } from '@nexa/contracts';
 import { validateArchive } from '../api.js';
+import { asciiDigits } from '../format.js';
 import { t } from '../i18n/t.js';
 
 export function BrowserDownload({ ticket }: { ticket: string }) {
@@ -21,6 +22,23 @@ export function BrowserDownload({ ticket }: { ticket: string }) {
       URL.revokeObjectURL(url);
     };
   }, [url]);
+  const save = () => {
+    // This browser page may save only its own validated ZIP, never follow a supplied URL.
+    const link = document.createElement('a');
+    if (!url.startsWith('blob:') || !('download' in link)) {
+      setStatus('failed');
+      setUrl('');
+      return;
+    }
+    link.download = 'nexa-connection-files.zip';
+    link.href = url;
+    document.body.append(link);
+    try {
+      link.click();
+    } finally {
+      link.remove();
+    }
+  };
   const receive = async () => {
     setStatus('loading');
     setPin('');
@@ -75,11 +93,7 @@ export function BrowserDownload({ ticket }: { ticket: string }) {
                   autoComplete="off"
                   maxLength={6}
                   value={pin}
-                  onChange={(event) =>
-                    setPin(
-                      event.target.value.replace(/[۰-۹]/gu, (c) => String(c.charCodeAt(0) - 1776)),
-                    )
-                  }
+                  onChange={(event) => setPin(asciiDigits(event.target.value))}
                 />
               </label>
               <button className="btn btn-primary" disabled={!/^[0-9]{6}$/u.test(pin)}>
@@ -91,9 +105,9 @@ export function BrowserDownload({ ticket }: { ticket: string }) {
           {status === 'expired' && <p role="status">{t('miniapp.files_expired')}</p>}
           {status === 'failed' && <p role="alert">{t('miniapp.files_failed')}</p>}
           {url && (
-            <a className="btn btn-primary" href={url} download="nexa-connection-files.zip">
+            <button type="button" className="btn btn-primary" onClick={save}>
               {t('miniapp.files_save')}
-            </a>
+            </button>
           )}
           {url && partial && <p role="alert">{partial}</p>}
         </main>

@@ -75,6 +75,13 @@ const SEPARATORS = /[,\u066c\u060c\s]/gu;
 const PERSIAN_ZERO = 0x06f0;
 const ARABIC_ZERO = 0x0660;
 
+export function asciiDigits(text: string): string {
+  return text.replace(/[\u06f0-\u06f9\u0660-\u0669]/gu, (digit) => {
+    const code = digit.charCodeAt(0);
+    return String(code >= PERSIAN_ZERO ? code - PERSIAN_ZERO : code - ARABIC_ZERO);
+  });
+}
+
 /**
  * An amount a person typed, in MAJOR units of the wallet's currency, as a wire amount — or
  * null when it is not a plain positive whole number. The same reading the bot gives a typed
@@ -82,13 +89,7 @@ const ARABIC_ZERO = 0x0660;
  * sign, no decimal point); the server still applies the floor, the ceiling and the routes.
  */
 export function parseAmountInput(text: string, currency: CurrencyCode): MoneyWire | null {
-  const cleaned = text
-    .replace(BIDI_MARKS, '')
-    .replace(/[\u06f0-\u06f9\u0660-\u0669]/gu, (digit) => {
-      const code = digit.charCodeAt(0);
-      return String(code >= PERSIAN_ZERO ? code - PERSIAN_ZERO : code - ARABIC_ZERO);
-    })
-    .replace(SEPARATORS, '');
+  const cleaned = asciiDigits(text.replace(BIDI_MARKS, '')).replace(SEPARATORS, '');
   if (cleaned.length === 0 || cleaned.length > 64 || !/^[0-9]+$/u.test(cleaned)) return null;
   const major = BigInt(cleaned);
   if (major === 0n) return null;
