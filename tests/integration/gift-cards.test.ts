@@ -238,6 +238,68 @@ describe('gift cards', () => {
   // -----------------------------------------------------------------------------------
 
   describe('a redemption', () => {
+    it('counts digital-only buyers in gift purchase history and guards both domains', async () => {
+      await setFlag(true);
+      const buyer = await customer('957409');
+      const settled = new Date(ctx.container.clock.now().getTime() - HOUR);
+      await db().execute(sql`
+        INSERT INTO orders (id, tenant_id, customer_id, purpose, business_domain,
+          state, confirmed_at, settled_at, line_title, line_unit_price_amount, line_quantity,
+          subtotal_amount, total_amount, currency, quote)
+        VALUES (${ctx.container.ids.uuid()}, ${tenantA.tenantId}, ${buyer}, 'DIGITAL_PRODUCT', 'DIGITAL',
+          'PAID', ${settled}, ${settled}, 'Synthetic', 25000, 1, 25000, 25000, 'IRT', '{}')`);
+      const base = {
+        version: 1 as const,
+        customerIds: [buyer],
+        qualifyingSales: { period: 'ALL' as const, productIds: [], categoryIds: [] },
+      };
+      for (const rule of [
+        { purchase: 'NEVER_PURCHASED' as const },
+        { noPurchaseForDays: 7 },
+        { lastPurchaseBefore: settled.toISOString() },
+      ]) {
+        const audience = { ...base, ...rule };
+        expect((await ctx.container.audience.preview(tenantA, owner, audience)).customers).toBe(0);
+        const batch = await mint({ audience });
+        expect(await redeem(buyer, batch.codes[0] as string)).toEqual({
+          outcome: 'REJECTED',
+          rejection: 'INELIGIBLE',
+        });
+      }
+      expect(await entries()).toHaveLength(0);
+      const eligible = await mint({
+        audience: { ...base, lastPurchaseFrom: settled.toISOString() },
+      });
+      expect((await redeem(buyer, eligible.codes[0] as string)).outcome).toBe('REDEEMED');
+
+      for (const [index, permission] of ['orders.view', 'digital.orders.view'].entries()) {
+        const role = ctx.container.ids.uuid();
+        const keyName = 'issuer' + String(index);
+        const issuer = await createAdmin(ctx.container, tenantA, { username: keyName });
+        await db().execute(sql`INSERT INTO roles (id,tenant_id,key,name,is_system)
+          VALUES (${role},${tenantA.tenantId},${keyName},${keyName},false)`);
+        for (const perm of [
+          'users.view',
+          'gift_cards.view',
+          'gift_cards.create',
+          'gift_cards.export',
+          permission,
+        ]) {
+          await db().execute(sql`INSERT INTO role_permissions (tenant_id,role_id,permission_key)
+            VALUES (${tenantA.tenantId},${role},${perm})`);
+        }
+        await db().execute(sql`INSERT INTO admin_roles (tenant_id,admin_id,role_id)
+          VALUES (${tenantA.tenantId},${issuer.id},${role})`);
+        const actor = adminActorFor(issuer);
+        await mint({ actor, audience: { version: 1, customerIds: [buyer] } });
+        const before = await count(sql`SELECT count(*)::int AS n FROM gift_card_batches`);
+        await expect(
+          mint({ actor, audience: { ...base, purchase: 'NEVER_PURCHASED' } }),
+        ).rejects.toMatchObject({ kind: 'PERMISSION_DENIED' });
+        expect(await count(sql`SELECT count(*)::int AS n FROM gift_card_batches`)).toBe(before);
+      }
+    });
+
     it('rechecks live membership, preserves an ineligible code and records only successful redemptions', async () => {
       await setFlag(true);
       const buyer = await customer('957400');

@@ -58,6 +58,7 @@ export interface AudienceConditionsProps<Draft> {
   onChange: (next: Draft) => void;
   disabled?: boolean;
   mayUsePurchaseFilters?: boolean;
+  hidePurchaseHistory?: boolean;
 }
 
 /** How long the draft must be still before it is counted. */
@@ -213,6 +214,7 @@ export function AudienceConditions({
   onChange,
   disabled = false,
   mayUsePurchaseFilters = false,
+  hidePurchaseHistory = false,
 }: AudienceConditionsProps<AudienceDraft>) {
   const options = useQuery({ queryKey: ['audience-options'], queryFn: fetchAudienceOptions });
   const opts: AudienceOptionsResponse | undefined = options.data;
@@ -825,7 +827,15 @@ export function AudienceConditions({
       added.includes(one.id) ||
       (pendingService && one.id === 'svcProducts'),
   );
-  const available = conditions.filter((one) => !shown.includes(one));
+  const available = conditions.filter(
+    (one) =>
+      !shown.includes(one) &&
+      (!hidePurchaseHistory ||
+        !['purchase', 'lastPurchase', 'lapse', 'purchaseFilter'].includes(one.id)),
+  );
+  const presets = hidePurchaseHistory
+    ? AUDIENCE_PRESETS.filter((preset) => preset.patch.purchase === undefined)
+    : AUDIENCE_PRESETS;
 
   const add = (id: string) => {
     setMenu(false);
@@ -868,7 +878,7 @@ export function AudienceConditions({
         <AudienceCount value={value} />
         <div className="aq-presets" role="group" aria-label={t('web.aq_quick')}>
           <span className="muted small">{t('web.aq_quick')}</span>
-          {AUDIENCE_PRESETS.map((preset) => (
+          {presets.map((preset) => (
             <Pill
               key={preset.key}
               pressed={presetActive(preset)}

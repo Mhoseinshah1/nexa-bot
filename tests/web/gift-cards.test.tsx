@@ -128,6 +128,27 @@ describe('the gift cards page', () => {
     expect(screen.getByRole('button', { name: t('web.gift_cards_new') })).toBeDisabled();
   });
 
+  it('withholds purchase presets and conditions from a gift issuer lacking order access', async () => {
+    stubApi([{ url: LIST_URL, body: list(), method: 'GET' }]);
+    renderPage(<GiftCardsPage denied={false} mayCreate mayAudience mayExport mayDisable />);
+    await screen.findByText('نوروز');
+    fireEvent.click(screen.getByRole('button', { name: t('web.gift_cards_new') }));
+    const dialog = within(await screen.findByRole('dialog'));
+    fireEvent.click(dialog.getByLabelText(t('web.gift_qualified')));
+    expect(dialog.getByText(t('web.aq_preset_all'))).toBeInTheDocument();
+    expect(dialog.queryByText(t('web.aq_preset_never'))).toBeNull();
+    expect(dialog.queryByText(t('web.aq_preset_lapsed'))).toBeNull();
+    fireEvent.click(dialog.getByRole('button', { name: t('web.aq_add') }));
+    for (const key of [
+      'web.aud_purchase',
+      'web.aq_last_purchase',
+      'web.aq_lapse',
+      'web.users_purchase_filter',
+    ] as const) {
+      expect(screen.queryByText(t(key))).toBeNull();
+    }
+  });
+
   it('mints a batch with the face total and the count typed back, then offers the download', async () => {
     const created: GiftCardBatchWire = {
       ...BATCH,

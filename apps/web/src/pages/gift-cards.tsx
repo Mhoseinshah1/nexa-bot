@@ -537,7 +537,9 @@ function CreateDialog({
             </label>
             {restricted && (
               <div className="stack">
-                <Banner tone="info">{t('web.gift_live')}</Banner>
+                <Banner tone="info">
+                  {t(mayPurchases ? 'web.gift_live' : 'web.gift_live_limited')}
+                </Banner>
                 <label>
                   <input
                     type="checkbox"
@@ -584,6 +586,7 @@ function CreateDialog({
                 <AudienceBuilder
                   value={audience}
                   mayUsePurchaseFilters={mayPurchases}
+                  hidePurchaseHistory={!mayPurchases}
                   onChange={(next) => {
                     const clean = { ...next } as AudienceDraft & {
                       resellersOnly?: boolean;

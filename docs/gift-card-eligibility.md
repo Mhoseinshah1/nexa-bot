@@ -3,7 +3,11 @@
 In Web Admin, open **کارت‌های هدیه**, start a batch and select **محدود به گروه مشتریان**.
 Leave it unchecked for an unrestricted batch. Existing batches keep their current rules.
 Creating a restricted batch requires permission to create gift cards and view customers.
-The cross-domain purchase controls require both order-view permissions.
+All purchase conditions require both order-view permissions. This includes the
+never-purchased and lapsed presets and last-purchase dates. A direct API request
+with any purchase condition must supply `qualifyingSales`. Use period `ALL` and
+empty product and category lists to check paid sales in both shops without
+additional restrictions. Legacy non-gift audiences keep their original semantics.
 
 Select the customer IDs, account age (e.g. maximum age in days for new customers),
 service state, segment or active reseller tiers using the shared audience builder.

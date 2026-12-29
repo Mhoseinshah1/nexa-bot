@@ -198,7 +198,17 @@ export class GiftCardAdminService {
     // Before anything is generated; a refusal is audited DENIED like the transaction's own.
     await this.authorize(scope, actor, GIFT_CARDS_CREATE_PERMISSION, denial);
     const audience = command.audience ? canonicalAudienceDefinition(command.audience) : undefined;
-    if (audience?.purchaseFilter && !audience.qualifyingSales)
+    // Gift eligibility always covers both shops. The unscoped audience engine
+    // deliberately preserves the VPN-only history of legacy campaigns.
+    if (
+      audience &&
+      !audience.qualifyingSales &&
+      (audience.purchase !== 'ANY' ||
+        audience.purchaseFilter != null ||
+        audience.lastPurchaseFrom !== null ||
+        audience.lastPurchaseBefore !== null ||
+        audience.noPurchaseForDays !== null)
+    )
       throw errors.validation(
         AUDIENCE_ERROR_CODES.DEFINITION_INVALID,
         'Purchase filters must specify qualifying sales.',

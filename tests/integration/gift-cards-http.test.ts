@@ -173,6 +173,26 @@ describe('gift cards over HTTP', () => {
     typedCount: count,
   });
 
+  it('rejects gift purchase predicates without a cross-domain scope even in direct requests', async () => {
+    await setFlag('gift_cards', true);
+    for (const predicate of [
+      { purchase: 'NEVER_PURCHASED' },
+      { purchase: 'PURCHASED' },
+      { lastPurchaseFrom: '2026-01-01T00:00:00.000Z' },
+      { lastPurchaseBefore: '2026-01-01T00:00:00.000Z' },
+      { noPurchaseForDays: 30 },
+    ]) {
+      const response = await post(GIFT_CARD_ROUTES.batches, ownerCookie, {
+        ...createBody(1),
+        audience: { version: 1, ...predicate },
+      });
+      expect(response.statusCode).toBe(400);
+      expect(errorCode(response.body)).toBe('audience.definition_invalid');
+    }
+    const result = await api.container.database.db.execute(sql`SELECT id FROM gift_card_batches`);
+    expect(result.rows).toHaveLength(0);
+  });
+
   it('mints, lists, downloads and disables a batch; the operator without the keys is refused', async () => {
     await setFlag('gift_cards', true);
     const created = await post(GIFT_CARD_ROUTES.batches, ownerCookie, createBody());
