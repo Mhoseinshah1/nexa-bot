@@ -198,6 +198,35 @@ export const trafficGiftCosts = pgTable(
   ],
 ).enableRLS();
 
+// A missing gift cost may have a frozen, unknown snapshot. Never replace that evidence.
+export const trafficGiftEstimates = pgTable(
+  'traffic_gift_estimates',
+  {
+    tenantId: tenantId(),
+    operationId: uuid('operation_id').notNull(),
+    batchId: uuid('batch_id').notNull(),
+    recordedAt: timestamptz('recorded_at').notNull(),
+    trafficBytes: bigint('traffic_bytes', { mode: 'bigint' }).notNull(),
+    unitAmount: bigint('unit_amount', { mode: 'bigint' }).notNull(),
+    currency: text('currency').$type<'IRT' | 'IRR'>().notNull(),
+    amount: bigint('amount', { mode: 'bigint' }).notNull(),
+  },
+  (table) => [
+    tenantPolicy(),
+    primaryKey({ columns: [table.tenantId, table.operationId] }),
+    foreignKey({
+      name: 'traffic_gift_estimates_operation_fk',
+      columns: [table.tenantId, table.operationId],
+      foreignColumns: [provisioningOperations.tenantId, provisioningOperations.id],
+    }),
+    check('traffic_gift_estimates_currency_check', enumCheck('currency', ['IRT', 'IRR'])),
+    check(
+      'traffic_gift_estimates_amount_check',
+      sql`traffic_bytes > 0 AND unit_amount > 0 AND amount >= 0`,
+    ),
+  ],
+).enableRLS();
+
 /** What was really charged for one sale, read from evidence after it settled. */
 export const orderCostObservations = pgTable(
   'order_cost_observations',

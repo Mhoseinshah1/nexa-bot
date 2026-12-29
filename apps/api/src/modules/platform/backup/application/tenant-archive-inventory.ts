@@ -361,6 +361,7 @@ export const TENANT_TABLES: readonly string[] = [
   // provisioning.ts
   'provisioning_operations',
   'traffic_gift_costs',
+  'traffic_gift_estimates',
   'operation_card_messages',
   // referrals.ts
   'referrals',

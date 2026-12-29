@@ -3305,6 +3305,20 @@
       "when": 1798526753721,
       "tag": "0471_miniapp_catalog_art",
       "breakpoints": true
+    },
+    {
+      "idx": 472,
+      "version": "7",
+      "when": 1798532792877,
+      "tag": "0472_native_traffic_estimates",
+      "breakpoints": true
+    },
+    {
+      "idx": 473,
+      "version": "7",
+      "when": 1798532920949,
+      "tag": "0473_immutable_gift_estimates",
+      "breakpoints": true
     }
   ]
 }
