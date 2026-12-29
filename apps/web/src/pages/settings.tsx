@@ -1,3 +1,4 @@
+import { FutureCostEditor, futureCostSummary } from './future-cost-editor';
 import { GatewayCostRateEditor, MayReadGateways } from './gateway-cost-editor';
 import { SettingsFind } from '../workspace';
 import {
@@ -19,6 +20,7 @@ import {
   PAYMENT_GATEWAY_PROVIDERS,
   SALES_CURRENCY_CODES,
   gatewayCostRatesSchema,
+  FUTURE_COST_RULES_SETTING,
   formatBasisPointsPercent,
 } from '@nexa/contracts';
 import type { CurrencyCode, MoneyWire, ResolvedSettingResponse } from '@nexa/contracts';
@@ -100,10 +102,12 @@ export function SettingsPage({
   mayEdit,
   denied,
   mayViewGateways = false,
+  mayEditOwnerSettings = false,
 }: {
   mayEdit: boolean;
   denied: boolean;
   mayViewGateways?: boolean;
+  mayEditOwnerSettings?: boolean;
 }) {
   const settings = useQuery({ ...settingsQuery(), enabled: !denied });
   const all = settings.data?.settings ?? [];
@@ -154,8 +158,14 @@ export function SettingsPage({
   });
   const dirtyKeys = rows.map((row) => row.key).filter((key) => dirty.has(key));
   const failedCount = dirtyKeys.filter((key) => flags.failed.has(key)).length;
+  // The dialog focus trap permits one confirmation at a time. Leave the second
+  // draft unsaved until the operator explicitly saves it.
+  const separateConfirmations = dirty.has('sales.currency') && dirty.has(FUTURE_COST_RULES_SETTING);
   const saveAll = () => {
-    for (const key of dirtyKeys) handles.current.get(key)?.current.submit();
+    for (const key of dirtyKeys) {
+      if (separateConfirmations && key === FUTURE_COST_RULES_SETTING) continue;
+      handles.current.get(key)?.current.submit();
+    }
   };
   const cancelAll = () => {
     for (const key of dirtyKeys) handles.current.get(key)?.current.discard();
@@ -244,7 +254,10 @@ export function SettingsPage({
                           >
                             <SettingRow
                               setting={setting}
-                              mayEdit={mayEdit}
+                              mayEdit={
+                                mayEdit &&
+                                (setting.key !== FUTURE_COST_RULES_SETTING || mayEditOwnerSettings)
+                              }
                               salesCurrency={salesCurrency}
                             />
                           </SettingFold>
@@ -255,6 +268,9 @@ export function SettingsPage({
                 ))}
               </div>
             </MayReadGateways.Provider>
+            {mayEdit && separateConfirmations && (
+              <Banner tone="warn">{t('web.future_cost_separate')}</Banner>
+            )}
             {mayEdit && (
               <StickySaveBar
                 changes={dirty.size}
@@ -484,7 +500,7 @@ function SettingRow({
   const [draftProblems, setDraftProblems] = useState<readonly WebKey[]>([]);
   /** Bumped to remount the editor, whose half-typed text is its own state. */
   const [epoch, setEpoch] = useState(0);
-  /** The selling-currency change waiting on its question. */
+  /** Financial change awaiting explicit confirmation. */
   const [asking, setAsking] = useState<{ value: unknown; expectedVersion: number | null } | null>(
     null,
   );
@@ -574,6 +590,7 @@ function SettingRow({
   };
 
   const submit = () => {
+    if (!mayEdit) return;
     // Snapshotted HERE, at the click, so the retry cannot see a later edit.
     const command = { value: draft, expectedVersion: basis.version };
     const problems = settingDraftProblems(setting.key, presentation?.control ?? null, draft);
@@ -582,11 +599,10 @@ function SettingRow({
     // The selling currency re-prices nothing, and every money setting and top-up preset
     // stored in the old one stops applying: asked once, in words, before it is sent.
     if (
-      setting.key === 'sales.currency' &&
-      !sameValue(command.value, basis.value) &&
-      !confirmDialogOpen()
+      (setting.key === 'sales.currency' || setting.key === FUTURE_COST_RULES_SETTING) &&
+      !sameValue(command.value, basis.value)
     ) {
-      setAsking(command);
+      if (!confirmDialogOpen()) setAsking(command);
       return;
     }
     send(command);
@@ -770,9 +786,21 @@ function SettingRow({
       {asking !== null && (
         <ConfirmDialog
           title={title}
-          question={t('web.settings_currency_confirm')}
-          detail={t('web.settings_currency_confirm_detail')}
-          confirmLabel={t('web.settings_currency_confirm_yes')}
+          question={t(
+            setting.key === FUTURE_COST_RULES_SETTING
+              ? 'web.future_cost_confirm'
+              : 'web.settings_currency_confirm',
+          )}
+          detail={
+            setting.key === FUTURE_COST_RULES_SETTING
+              ? futureCostSummary(asking.value)
+              : t('web.settings_currency_confirm_detail')
+          }
+          confirmLabel={t(
+            setting.key === FUTURE_COST_RULES_SETTING
+              ? 'web.future_cost_yes'
+              : 'web.settings_currency_confirm_yes',
+          )}
           cancelLabel={t('web.feature_confirm_cancel')}
           onConfirm={() => {
             const command = asking;
@@ -883,6 +911,8 @@ function CurrentValue({ control, value }: { control: SettingControl | null; valu
       const channels = asChannelList(value);
       return channels.length === 0 ? unset : <>{joined(channels.map(channelSummary))}</>;
     }
+    case 'future_cost_rules':
+      return <>{futureCostSummary(value)}</>;
     case 'gateway_cost_rates': {
       const current = gatewayCostRatesSchema.safeParse(value);
       const labels = current.success
@@ -1071,6 +1101,8 @@ function SettingEditor({
       return (
         <ChannelListEditor value={asChannelList(value)} onChange={onChange} disabled={disabled} />
       );
+    case 'future_cost_rules':
+      return <FutureCostEditor value={value} onChange={onChange} disabled={disabled} />;
     case 'gateway_cost_rates':
       return <GatewayCostRateEditor value={value} onChange={onChange} disabled={disabled} />;
   }

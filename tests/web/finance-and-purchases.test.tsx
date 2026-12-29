@@ -115,18 +115,38 @@ describe('profit and loss', () => {
     ],
     nextCursor: null,
   });
-  const show = (mayEdit: boolean) => {
+  const show = (mayEdit: boolean, kind?: 'TIME' | 'TRIAL' | 'GIFT') => {
     const api = stubApi([
       { url: PROFIT_ROUTES.report, body: report },
       {
         url: COST_ROUTES.previewEstimates,
         method: 'POST',
         body: {
-          count: 2,
-          trafficBytes: '1073741824',
-          costToman: '3000',
+          count: kind ? 500 : 2,
+          trafficBytes: kind === 'TIME' ? '0' : '1073741824',
+          costToman: kind === 'TIME' ? '0' : kind ? '4500' : '3000',
           fingerprint: 'a'.repeat(64),
-          more: false,
+          more: Boolean(kind),
+        },
+      },
+      {
+        url: COST_ROUTES.estimateHistory,
+        method: 'GET',
+        body: {
+          items: [
+            {
+              id: vpnOrder,
+              kind: 'GIFT',
+              recordedBy: vpnOrder,
+              recordedAt: NOW,
+              start: side.start,
+              end: side.effectiveEnd,
+              count: 2,
+              rateToman: 3500,
+              costToman: '7000',
+              trafficBytes: '2147483648',
+            },
+          ],
         },
       },
       { url: COST_ROUTES.applyEstimates, method: 'POST', body: { id: vpnOrder } },
@@ -161,6 +181,65 @@ describe('profit and loss', () => {
     );
   });
 
+  it.each(['TIME', 'TRIAL', 'GIFT'] as const)(
+    'requires a separate confirmed preview for %s',
+    async (kind) => {
+      const api = show(true, kind);
+      fireEvent.click(await screen.findByText(t('web.estimate_title')));
+      const dialog = within(await screen.findByRole('dialog'));
+      fireEvent.click(dialog.getByText(t('web.estimate_preview')));
+      await dialog.findByText(t('web.estimate_apply'));
+      fireEvent.change(dialog.getByRole('combobox'), { target: { value: kind } });
+      expect(dialog.queryByText(t('web.estimate_apply'))).toBeNull();
+      if (kind === 'TIME') {
+        expect(dialog.queryByRole('textbox')).toBeNull();
+        expect(dialog.getByText(t('web.estimate_zero'))).toBeVisible();
+      } else {
+        fireEvent.change(dialog.getByRole('textbox'), { target: { value: '0' } });
+        expect(dialog.getByText(t('web.estimate_preview'))).toBeDisabled();
+        fireEvent.change(dialog.getByRole('textbox'), { target: { value: '4500' } });
+      }
+      fireEvent.click(dialog.getByText(t('web.estimate_preview')));
+      await dialog.findByText(t('web.estimate_more'));
+      const applied = () => api.calls.filter((c) => c.url.includes(COST_ROUTES.applyEstimates));
+      expect(applied()).toHaveLength(0);
+      fireEvent.click(dialog.getByText(t('web.estimate_apply')));
+      await waitFor(() => expect(applied()).toHaveLength(1));
+      expect(applied()[0]?.body).toMatchObject({
+        kind,
+        confirmed: true,
+        start: side.start,
+        end: side.effectiveEnd,
+        rateToman: kind === 'TIME' ? 3000 : 4500,
+        fingerprint: 'a'.repeat(64),
+        idempotencyKey: expect.any(String),
+      });
+    },
+  );
+
+  it('opens the estimate history without writing anything', async () => {
+    const api = show(true);
+    fireEvent.click(await screen.findByText(t('web.estimate_history')));
+    const dialog = within(await screen.findByRole('dialog'));
+    expect(await dialog.findByText(t('web.estimate_gift'))).toBeVisible();
+    expect(dialog.getByText('3,500')).toBeInTheDocument();
+    expect(api.calls.some((c) => c.method === 'POST')).toBe(false);
+  });
+
+  it('keeps missing costs visible even with no paid orders or revenue', async () => {
+    stubApi([
+      {
+        url: PROFIT_ROUTES.report,
+        body: {
+          ...report,
+          totals: { ...report.totals, orders: 0, operatingProfit: '0', netRevenue: '0' },
+        },
+      },
+    ]);
+    renderPage(<ProfitTab route={route()} selection={selection} mayEdit exports={() => null} />);
+    expect(await screen.findByText(t('web.profit_missing_title'))).toBeVisible();
+  });
+
   it('says what is not in the profit, and a loss is a loss', async () => {
     show(true);
     await screen.findByText(t('web.profit_missing_title'));
@@ -181,6 +260,7 @@ describe('profit and loss', () => {
     expect(link.getAttribute('href')).toBe(`/virtual-services/orders/${digitalOrder}`);
     expect(drawer.queryByRole('button', { name: t('web.profit_state_cost') })).toBeNull();
     expect(screen.queryByText(t('web.estimate_title'))).toBeNull();
+    expect(screen.queryByText(t('web.estimate_history'))).toBeNull();
     expect(screen.queryByRole('button', { name: t('web.expense_add') })).toBeNull();
   });
 });

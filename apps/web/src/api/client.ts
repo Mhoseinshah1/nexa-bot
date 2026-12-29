@@ -7424,6 +7424,7 @@ export function publishLuckyWheel(command: PublishLuckyWheelRequest) {
 
 import {
   historicalCostPreviewSchema,
+  historicalCostHistorySchema,
   type HistoricalCostInput,
   type HistoricalCostApply,
   COST_ROUTES,
@@ -7464,6 +7465,10 @@ export function setCampaignLink(
 export function fetchCostRules(cursor?: string) {
   const query = cursor === undefined ? '' : `?cursor=${encodeURIComponent(cursor)}`;
   return authedGet(`${COST_ROUTES.rules}${query}`, costRulesPageSchema);
+}
+
+export function fetchHistoricalCostHistory() {
+  return authedGet(COST_ROUTES.estimateHistory, historicalCostHistorySchema);
 }
 
 export function previewHistoricalCosts(input: HistoricalCostInput) {

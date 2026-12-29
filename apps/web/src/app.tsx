@@ -1546,6 +1546,7 @@ export function resolve(
       element: (
         <SettingsPage
           mayViewGateways={may('payments.gateways.view')}
+          mayEditOwnerSettings={may('settings.destructive')}
           mayEdit={may('settings.edit')}
           denied={!may('settings.view')}
         />
