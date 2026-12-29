@@ -19,7 +19,9 @@ const state = vi.hoisted(() => ({ ctx: null as unknown }));
 vi.mock('../../apps/miniapp/src/app', () => ({ useApp: () => state.ctx }));
 
 const BOT = '01900000-0000-7000-8000-00000000a001';
-const PAYMENT = 'p-stars-1';
+const PAYMENT = '01900000-0000-7000-8000-00000000a002';
+const chatLink = 'https://t.me/nexa_bot?start=tp-' + PAYMENT;
+const openChat = vi.fn();
 const fa = (key: keyof typeof MINIAPP_FA) => MINIAPP_FA[key];
 
 let paymentState: 'PENDING' | 'CONFIRMED' = 'PENDING';
@@ -32,6 +34,7 @@ const openInvoice = vi.fn((_url: string, callback?: (status: InvoiceStatus) => v
 
 const statusBody = (inAppInvoice = true) => ({
   paymentId: PAYMENT,
+  chatLink: paymentState === 'PENDING' ? chatLink : undefined,
   method: 'GATEWAY',
   state: paymentState,
   transferPending: false,
@@ -94,7 +97,7 @@ function mount(inAppInvoice = true) {
       initData: 'query_id=x&hash=y',
       colorScheme: 'dark',
       openLink: vi.fn(),
-      openTelegramLink: vi.fn(),
+      openTelegramLink: openChat,
       openInvoice,
     },
   };
@@ -106,6 +109,7 @@ beforeEach(() => {
   linkStatus = 200;
   invoiceStatus = 'paid';
   openInvoice.mockClear();
+  openChat.mockClear();
 });
 
 afterEach(() => {
@@ -169,6 +173,14 @@ describe('the in-app Stars invoice (R11 B5)', () => {
     expect(await screen.findByText(fa('miniapp.pay_in_chat'))).toBeTruthy();
     expect(screen.queryByText(fa('miniapp.pay_stars_open'))).toBeNull();
     expect(openInvoice).not.toHaveBeenCalled();
+  });
+
+  it('resumes the invoice in its own chat without issuing another payment', async () => {
+    mount(false);
+    render(<PayStatus paymentId={PAYMENT} />);
+    fireEvent.click(await screen.findByText(fa('miniapp.pay_go_bot')));
+    expect(openChat).toHaveBeenCalledWith(chatLink);
+    expect(calls.every((call) => call.startsWith('GET '))).toBe(true);
   });
 
   it('says so on a Telegram without openInvoice, and the chat invoice stays', async () => {

@@ -181,6 +181,15 @@ describe('TonPays V2 payment status in the Mini App', () => {
     expect(screen.queryByText(fa('miniapp.card_number'))).toBeNull();
   });
 
+  it('offers the first authorized card before a financial inquiry', async () => {
+    const { clipboard, posts } = mount({ ...custom, status: null });
+    expect(await screen.findByText(fa('miniapp.tonpays_change_card'))).toBeTruthy();
+    expect(screen.getByText(fa('miniapp.change_card_warning'))).toBeTruthy();
+    fireEvent.click(screen.getByText(fa('miniapp.card_copy_rial')));
+    await waitFor(() => expect(clipboard).toHaveBeenCalledWith(custom.finalAmountRial));
+    expect(posts).toEqual([]);
+  });
+
   it('copies only the unpaid rial remainder and uploads the receipt to the scoped V2 endpoint', async () => {
     const { posts, clipboard } = mount({
       ...custom,

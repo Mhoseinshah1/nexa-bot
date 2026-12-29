@@ -9,7 +9,7 @@ import {
 import { useApp } from '../app.js';
 import { t } from '../i18n/t.js';
 import { dateTime, money } from '../format.js';
-import { Button, Card, Ltr, Row, errorText } from '../ui.js';
+import { CopyButton, Card, Ltr, Row, errorText } from '../ui.js';
 import { base64Of } from '../receipt-file.js';
 
 /**
@@ -25,13 +25,6 @@ export function CardPay({ instruction }: { instruction: MiniAppCardInstruction }
   const { api, replace } = useApp();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [copied, setCopied] = useState<string | null>(null);
-
-  const copy = async (what: string, value: string) => {
-    await navigator.clipboard.writeText(value);
-    setCopied(what);
-  };
-
   const upload = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = '';
@@ -93,13 +86,12 @@ export function CardPay({ instruction }: { instruction: MiniAppCardInstruction }
             {t('miniapp.card_amount_toman', { amount: instruction.amountToman })}
           </p>
         )}
-        <Button onClick={() => copy('amount', instruction.copyAmount)}>
-          {copied === 'amount'
-            ? t('miniapp.copied')
-            : instruction.amountRial === null
-              ? t('miniapp.card_copy')
-              : t('miniapp.card_copy_rial')}
-        </Button>
+        <CopyButton
+          value={instruction.copyAmount}
+          label={t(
+            instruction.amountRial === null ? 'miniapp.card_copy' : 'miniapp.card_copy_rial',
+          )}
+        />
       </Card>
       {destination === null ? (
         <Card>
@@ -114,9 +106,7 @@ export function CardPay({ instruction }: { instruction: MiniAppCardInstruction }
           {destination.bankName !== null && (
             <p className="muted">{t('miniapp.card_bank', { bank: destination.bankName })}</p>
           )}
-          <Button onClick={() => copy('card', destination.copyCardNumber)}>
-            {copied === 'card' ? t('miniapp.copied') : t('miniapp.card_copy')}
-          </Button>
+          <CopyButton value={destination.copyCardNumber} label={t('miniapp.card_copy')} />
         </Card>
       )}
       <Card>

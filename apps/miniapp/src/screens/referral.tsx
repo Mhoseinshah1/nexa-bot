@@ -9,7 +9,7 @@ import { useApp } from '../app.js';
 import { t, type MiniAppKey } from '../i18n/t.js';
 import { dateOnly, money } from '../format.js';
 import { openTelegram } from '../telegram.js';
-import { Button, Card, Loading, Ltr, errorText, useLoad } from '../ui.js';
+import { CopyButton, Button, Card, Loading, Ltr, errorText, useLoad } from '../ui.js';
 import '../styles/approved-account.css';
 
 /**
@@ -162,7 +162,7 @@ export function Referral() {
     () => api.get(MINIAPP_ROUTES.referral, {}, miniAppReferralResponseSchema),
     [api],
   );
-  const [copy, setCopy] = useState<'idle' | 'done' | 'failed'>('idle');
+
   return (
     <main className="page account-page referral-page">
       <h1 className="title">{t('miniapp.referral_title')}</h1>
@@ -191,18 +191,8 @@ export function Referral() {
                   >
                     {t('miniapp.referral_share')}
                   </Button>
-                  <Button
-                    onClick={() => {
-                      navigator.clipboard.writeText(referral.inviteLink).then(
-                        () => setCopy('done'),
-                        () => setCopy('failed'),
-                      );
-                    }}
-                  >
-                    {copy === 'done' ? t('miniapp.copied') : t('miniapp.referral_copy')}
-                  </Button>
+                  <CopyButton value={referral.inviteLink} label={t('miniapp.referral_copy')} />
                 </div>
-                {copy === 'failed' && <p className="error">{t('miniapp.referral_copy_failed')}</p>}
               </Card>
               {referral.stats !== null && (
                 <Card className="referral-stats-card">

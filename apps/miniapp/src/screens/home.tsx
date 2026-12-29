@@ -9,7 +9,7 @@ import {
 } from '@nexa/contracts';
 import { useApp, type Route } from '../app.js';
 import { t, type MiniAppKey } from '../i18n/t.js';
-import { money, usedShare } from '../format.js';
+import { dateTime, money, usedShare } from '../format.js';
 import { Button, Card, Loading, useLoad, useReloadWhenVisible } from '../ui.js';
 import globe from '../assets/vpn-globe.webp';
 import digitalBox from '../assets/digital-box.webp';
@@ -65,7 +65,7 @@ export function Home() {
   useReloadWhenVisible(payments.reload);
   const pending =
     payments.loaded.state === 'ready'
-      ? payments.loaded.data.items.find((payment) => payment.state === 'PENDING')
+      ? payments.loaded.data.items.filter((payment) => payment.state === 'PENDING')
       : undefined;
   const trial = useTrialOffers();
   const name = me.customer.firstName;
@@ -74,17 +74,19 @@ export function Home() {
   const openStore = () => navigate({ name: 'store' });
 
   const sections: Record<MiniAppDesign['home'][number]['id'], ReactNode> = {
-    pending: pending !== undefined && (
+    pending: pending?.map((payment) => (
       <button
         type="button"
+        key={payment.id}
         className="home-pending"
-        onClick={() => navigate({ name: 'pay', paymentId: pending.id })}
+        onClick={() => navigate({ name: 'pay', paymentId: payment.id })}
       >
         <strong>{t('miniapp.home_pending_payment')}</strong>
-        <bdi>{money(pending.amount)}</bdi>
+        <bdi>{money(payment.amount)}</bdi>
+        <bdi>{payment.code ?? dateTime(payment.createdAt)}</bdi>
         <span>{t('miniapp.pay_check')}</span>
       </button>
-    ),
+    )),
     services: (
       <Loading loaded={loaded} reload={reload}>
         {(page) => (

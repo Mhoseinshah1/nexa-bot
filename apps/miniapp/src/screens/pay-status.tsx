@@ -15,6 +15,14 @@ import { Button, Card, Loading, Ltr, errorText, useLoad } from '../ui.js';
 import { TonPaysV2Status, tonPaysV2Headline } from './tonpays-v2-status.js';
 
 /** How often an open payment is read again while this screen is up. */
+function openPayment(url: string) {
+  if (!URL.canParse(url)) return;
+  const destination = new URL(url);
+  if (destination.protocol !== 'https:') return;
+  if (destination.hostname === 't.me') openTelegram(url);
+  else openExternal(url);
+}
+
 const POLL_MS = 5000;
 
 /**
@@ -30,10 +38,11 @@ export function PayStatus({
   /** R11 B5: open the Stars invoice in place once, as the screen arrives from checkout. */
   openInvoice?: boolean;
 }) {
-  const { api, me, replace } = useApp();
+  const { api, replace } = useApp();
   const { loaded, reload } = useLoad(
     () => api.get(MINIAPP_ROUTES.payment, { paymentId }, miniAppPaymentStatusSchema),
     [api, paymentId],
+    true,
   );
   const [error, setError] = useState<string | null>(null);
   /**
@@ -145,6 +154,17 @@ export function PayStatus({
                 <span aria-hidden="true" />
                 {t(headline(status, confirming))}
               </p>
+              {status.state === 'PENDING' && status.instruction && (
+                <Button
+                  primary
+                  onClick={() => {
+                    if (status.instruction)
+                      replace({ name: 'card', instruction: status.instruction });
+                  }}
+                >
+                  {t('miniapp.resume_card')}
+                </Button>
+              )}
               {status.trackingCode && (
                 <p>
                   {t('miniapp.tonpays_tracking')} <Ltr>{status.trackingCode}</Ltr>
@@ -179,18 +199,17 @@ export function PayStatus({
                     )}
                     {status.gateway.paysInChat ? (
                       <>
-                        <p>{t('miniapp.pay_in_chat')}</p>
-                        {me.botLink !== null && (
-                          <Button onClick={() => openTelegram(me.botLink as string)}>
+                        <p>
+                          {t(status.chatLink ? 'miniapp.pay_in_chat' : 'miniapp.pay_preparing')}
+                        </p>
+                        {status.chatLink && (
+                          <Button onClick={() => openTelegram(status.chatLink as string)}>
                             {t('miniapp.pay_go_bot')}
                           </Button>
                         )}
                       </>
                     ) : status.gateway.payUrl !== null ? (
-                      <Button
-                        primary
-                        onClick={() => openExternal(status.gateway?.payUrl as string)}
-                      >
+                      <Button primary onClick={() => openPayment(status.gateway?.payUrl as string)}>
                         {t('miniapp.pay_open_gateway')}
                       </Button>
                     ) : (
@@ -222,6 +241,7 @@ export function PayStatus({
             </Card>
             {status.tonPaysV2 !== undefined && (
               <TonPaysV2Status
+                chatLink={status.chatLink}
                 key={paymentId}
                 paymentId={paymentId}
                 paymentState={status.state}

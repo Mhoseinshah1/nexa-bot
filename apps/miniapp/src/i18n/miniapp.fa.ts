@@ -14,6 +14,10 @@ export const MINIAPP_FA = {
   'miniapp.retry': 'تلاش دوباره',
   'miniapp.not_found': 'پیدا نشد.',
   'miniapp.list_separator': '، ',
+  'miniapp.change_card_warning':
+    'اگر واریز کرده‌اید کارت را عوض نکنید و رسید همان واریز را بفرستید.',
+  'miniapp.change_card_wait': 'تا امکان تعویض دوبارهٔ کارت {seconds} ثانیه مانده است.',
+  'miniapp.manual_copy': 'کپی نشد. مقدار را انتخاب و دستی کپی کنید.',
   'miniapp.copied': 'کپی شد',
 
   // Round 11, B1: the notification centre (bell, list, mark read).
@@ -102,11 +106,17 @@ export const MINIAPP_FA = {
   'miniapp.service_files': 'فایل‌های اتصال',
   'miniapp.service_files_in_bot': 'سرویس را در ربات باز کنید و «دریافت فایل‌های اتصال» را بزنید.',
   'miniapp.service_files_open_bot': 'باز کردن سرویس در ربات',
+  'miniapp.resume_card': 'مشاهدهٔ اطلاعات واریز و ارسال رسید',
+  'miniapp.files_partial':
+    'دریافت موفق {count} فایل، ناموفق {failed} فایل. برای تلاش دوباره فایل‌ها را تازه کنید.',
+  'miniapp.files_refresh': 'تازه‌سازی فایل‌ها',
   'miniapp.service_files_single': 'انتخاب فایل اتصال',
   'miniapp.service_files_wait': 'برای دریافت دوبارهٔ فایل‌ها {seconds} ثانیه صبر کنید.',
   'miniapp.service_files_send': 'ارسال فایل‌ها به ربات',
   'miniapp.service_files_sent': 'همهٔ فایل‌ها به گفت‌وگوی خصوصی شما با ربات ارسال شدند.',
   'miniapp.service_files_bot': 'ورود به ربات',
+  'miniapp.files_send_partial':
+    'فقط بخشی از فایل‌ها ارسال شد. پیش از تلاش دوباره، پیام‌های ربات را بررسی کنید.',
   'miniapp.service_files_check_bot':
     'ارسال همهٔ فایل‌ها تأیید نشد. پیش از تلاش دوباره، گفت‌وگو با ربات را بررسی کنید.',
   'miniapp.service_files_unsupported':
@@ -251,7 +261,7 @@ export const MINIAPP_FA = {
   'miniapp.pay_waiting': 'در انتظار پرداخت',
   'miniapp.pay_preparing': 'درگاه پرداخت در حال آماده شدن است…',
   'miniapp.pay_open_gateway': 'رفتن به صفحهٔ پرداخت',
-  'miniapp.pay_in_chat': 'فاکتور پرداخت در چت ربات برای شما فرستاده می‌شود.',
+  'miniapp.pay_in_chat': 'برای ادامهٔ همین فاکتور، چت ربات را باز کنید.',
   'miniapp.pay_go_bot': 'رفتن به ربات',
   'miniapp.pay_stars_open': 'پرداخت با تلگرام استارز',
   'miniapp.pay_stars_confirming': 'در حال تأیید پرداخت…',
