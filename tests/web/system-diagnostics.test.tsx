@@ -144,3 +144,31 @@ describe('the diagnostics tab', () => {
     ).toHaveLength(0);
   });
 });
+
+it('separates the authenticated API version from the actual entry loaded into this tab', async () => {
+  stubApi([
+    {
+      url: '/health/info',
+      body: {
+        name: 'nexa-bot',
+        version: 'v1.18.0',
+        commit: '4a67e1eea',
+        buildTime: '2026-09-04T08:00:00.000Z',
+        nodeVersion: 'v22.11.0',
+        environment: 'production',
+      },
+    },
+  ]);
+  const module = document.createElement('script');
+  module.type = 'module';
+  module.src = '/assets/index-aBc123456.js';
+  document.head.append(module);
+  try {
+    renderPage(<SystemPage route={{ ...route, query: new URLSearchParams() }} permissions={[]} />);
+    expect(await screen.findByText('index-aBc123456.js')).toBeInTheDocument();
+    expect(screen.getByText(t('web.build_identity'))).toBeInTheDocument();
+    expect(screen.getByText(t('web.web_asset'))).toBeInTheDocument();
+  } finally {
+    module.remove();
+  }
+});
