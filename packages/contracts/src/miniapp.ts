@@ -160,6 +160,8 @@ export const MINIAPP_ROUTES = {
   serviceQrKind: '/services/:serviceId/qr/:kind',
   serviceFiles: '/services/:serviceId/connection-files',
   serviceFilesSend: '/services/:serviceId/connection-files/send',
+  serviceFilesGrant: '/services/:serviceId/connection-files/grant',
+  serviceFilesRedeem: '/connection-files/redeem',
   serviceFilesZip: '/services/:serviceId/connection-files.zip',
   serviceOffer: '/services/:serviceId/offers/:kind',
   serviceQuote: '/services/:serviceId/quotes',
@@ -961,6 +963,12 @@ export const miniAppLocationRemainingSchema = z.object({
 export type MiniAppLocationRemaining = z.infer<typeof miniAppLocationRemainingSchema>;
 
 export const MINIAPP_FILE_RESULT_HEADER = 'x-nexa-file-result';
+// The link alone never grants access. A separate PIN stays inside Telegram.
+export const miniAppFileGrantSchema = z.strictObject({
+  token: z.string().regex(/^[A-Za-z0-9_-]{43}$/u),
+  secret: z.string().regex(/^[0-9]{6}$/u),
+});
+
 export const miniAppFilesSentSchema = z.strictObject({
   issue: z.enum(['PARTIAL', 'UNAVAILABLE']).optional(),
   delivered: z.boolean(),
