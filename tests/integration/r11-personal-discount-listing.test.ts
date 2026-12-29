@@ -603,10 +603,18 @@ describe('R11 A9: price lists show the personal discount the invoice charges', (
       [await plan(), PLAN],
       [await renewal(), RENEW],
     ] as const) {
-      expectListed(line, label, 80_000n, { percent: 35, price: 65_000n });
+      expectListed(line, label, LIST, { percent: 35, price: 65_000n });
       expect(line.savings).toBeUndefined();
     }
     expectListed(await traffic(), PACKAGE_LINE, 40_000n, null);
+  });
+
+  it('uses the original base for a winning personal offer on both surfaces', async () => {
+    await setFlag('personal_discount', true);
+    await reseller(10);
+    await setPercent(20);
+    expectListed(await plan(), PLAN, LIST, { percent: 20, price: 80_000n });
+    expectListed(await renewal(), RENEW, LIST, { percent: 20, price: 80_000n });
   });
 
   it('(e) the flag off: a stored percent changes no list', async () => {
@@ -620,11 +628,8 @@ describe('R11 A9: price lists show the personal discount the invoice charges', (
     await setFlag('personal_discount', true);
     await setPercent(30);
     await automaticRule(40n);
-    // The invoice takes the 40 % rule (60 000), never the 30 % personal price (70 000); the
-    // list shows what it always did — a plan list has never shown an automatic rule.
     const line = await plan();
-    expect(line.bot).toBe(PLAN.replace('{price}', formatMoney(money(LIST, 'IRT'))));
-    expect(line.mini).toEqual({ price: money(LIST, 'IRT'), personal: null });
+    expectListed(line, PLAN, 60_000n, null);
     expect(line.invoice).toEqual(money(60_000n, 'IRT'));
   });
 
