@@ -1,4 +1,4 @@
-import { productArtworkSchema } from './miniapp-appearance.js';
+import { miniAppImageDigestSchema, productArtworkSchema } from './miniapp-appearance.js';
 import { digitalShopSubscriptionSchema } from './digital-subscriptions.js';
 import { z } from 'zod';
 import { currencyCodeSchema } from './money.js';
@@ -77,6 +77,7 @@ export const digitalShopCatalogSchema = z.strictObject({
 export type DigitalShopCatalog = z.infer<typeof digitalShopCatalogSchema>;
 
 export const digitalShopVariantSchema = z.strictObject({
+  imageDigest: miniAppImageDigestSchema.optional(),
   id: z.uuid(),
   title: z.string(),
   revision: z.number().int().positive(),

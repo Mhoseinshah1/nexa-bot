@@ -152,6 +152,7 @@ export class DrizzleMiniAppAppearanceRepository implements MiniAppAppearanceRepo
     shop: ArtShop,
     tx?: TransactionScope,
     ids?: string[],
+    includeVariants = false,
   ): Promise<ArtTarget[]> {
     const db = tx?.tx ?? this.db;
     const rows =
@@ -188,14 +189,39 @@ export class DrizzleMiniAppAppearanceRepository implements MiniAppAppearanceRepo
             })
             .from(dpCategories)
             .where(eq(dpCategories.tenantId, scope.tenantId));
+    const variants =
+      shop === 'digital' && includeVariants
+        ? await db
+            .select({
+              id: dpVariants.id,
+              productId: dpVariants.productId,
+              title: dpVariants.titleFa,
+            })
+            .from(dpVariants)
+            .where(eq(dpVariants.tenantId, scope.tenantId))
+        : [];
+    const names = new Map(rows.map((row) => [row.id, row.title]));
     return [
+      ...variants
+        .filter((row) => names.has(row.productId))
+        .map((row) => ({
+          id: row.id,
+          parent: row.productId,
+          title: names.get(row.productId) + ' · ' + row.title,
+          category: false,
+          variant: true as const,
+        })),
       ...rows.map((row) => ({ ...row, category: false })),
       ...categories.map((row) => ({ ...row, category: true })),
     ];
   }
   async digitalProductsForOrders(scope: TenantContext, ids: string[]) {
     const rows = await this.db
-      .select({ id: dpOrderLines.orderId, product: dpVariants.productId })
+      .select({
+        id: dpOrderLines.orderId,
+        productId: dpVariants.productId,
+        variantId: dpVariants.id,
+      })
       .from(dpOrderLines)
       .innerJoin(
         dpVariants,
@@ -205,7 +231,9 @@ export class DrizzleMiniAppAppearanceRepository implements MiniAppAppearanceRepo
         ),
       )
       .where(and(eq(dpOrderLines.tenantId, scope.tenantId), inArray(dpOrderLines.orderId, ids)));
-    return new Map(rows.map((row) => [row.id, row.product]));
+    return new Map(
+      rows.map((row) => [row.id, { productId: row.productId, variantId: row.variantId }]),
+    );
   }
   async asset(
     scope: TenantContext,

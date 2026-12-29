@@ -47,6 +47,41 @@ function routes(
 }
 
 describe('Mini App appearance', () => {
+  it('shows inherited artwork without marking the variant as assigned and saves only variant IDs', async () => {
+    const url = '/miniapp-appearance/' + BOT + '/catalog-art/digital';
+    const entries = [
+      { id: BOT, category: false, title: 'محصول', digest: 'a'.repeat(64) },
+      {
+        id: BOT,
+        category: false,
+        variant: true,
+        title: 'محصول · نمونه',
+        digest: null,
+        inherited: 'a'.repeat(64),
+      },
+    ];
+    const api = stubApi([
+      ...routes(),
+      { method: 'GET', url: url + '?preview=1', body: { enabled: true, version: 4, entries } },
+      { method: 'POST', url, body: { changed: 1, version: 5 } },
+    ]);
+    renderPage(<MiniAppAppearancePage denied={false} mayEdit digitalArt />);
+    fireEvent.click(await screen.findByRole('button', { name: 'تصاویر' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'گزینه‌های محصول' }));
+    fireEvent.click(screen.getByLabelText('محصول · نمونه'));
+    expect(screen.getByTitle('تصویر جایگزین').getAttribute('src')).toContain('a'.repeat(64));
+    fireEvent.change(document.getElementById('catalog-image-digital')!, {
+      target: { files: [new File(['test'], 'test.png', { type: 'image/png' })] },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'اعمال تصویر' }));
+    fireEvent.click(screen.getAllByRole('button', { name: 'اعمال تصویر' }).at(-1)!);
+    await waitFor(() =>
+      expect(api.calls.find((c) => c.method === 'POST')?.body).toMatchObject({
+        change: { variant: true, category: false, replace: false, ids: [BOT] },
+      }),
+    );
+  });
+
   it('confirms the whole catalogue selection across pages and defaults to missing images', async () => {
     const entries = Array.from({ length: 11 }, (_, i) => ({
       id: BOT.slice(0, -2) + String(i + 1).padStart(2, '0'),

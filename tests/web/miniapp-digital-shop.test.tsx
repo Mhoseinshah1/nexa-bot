@@ -219,6 +219,34 @@ describe('the digital shop’s screens', () => {
     expect(fetcher.mock.calls[2]?.[0]).not.toContain('cursor=');
   });
 
+  it('switches the detail image with the variant and falls back on a failed asset', async () => {
+    const previous = location.pathname;
+    history.replaceState(null, '', '/miniapp/' + BOT + '/shop');
+    try {
+      serve({
+        [`GET /digital-shop/products/${ID}`]: {
+          id: ID,
+          title: 'حساب',
+          description: null,
+          artwork: [HASH],
+          variants: [
+            variant,
+            { ...variant, id: OTHER, title: 'بلندمدت', imageDigest: 'b'.repeat(64) },
+          ],
+        },
+      });
+      const page = render(<DigitalProduct productId={ID} />);
+      const choice = await screen.findByRole('radio', { name: /بلندمدت/u });
+      const image = () => page.container.querySelector('.ds-detail-art img')!;
+      expect(image().getAttribute('src')).toContain(HASH);
+      fireEvent.click(choice);
+      expect(image().getAttribute('src')).toContain('b'.repeat(64));
+      fireEvent.error(image());
+      expect(image().getAttribute('src')).toContain(HASH);
+    } finally {
+      history.replaceState(null, '', previous);
+    }
+  });
   it('shows real variant prices and preserves the selected form', async () => {
     serve({
       [`GET /digital-shop/products/${ID}`]: {
