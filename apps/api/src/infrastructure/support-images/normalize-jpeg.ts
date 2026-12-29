@@ -22,6 +22,7 @@ let active = false;
 export async function normalizeSupportJpeg(
   bytes: Uint8Array,
   networkSandbox = JPEG_NETWORK_SANDBOX,
+  catalog = false,
 ): Promise<JpegNormalization> {
   assertOutsideTransaction('The support JPEG decoder');
   if (bytes.byteLength > SUPPORT_AI_VISION_MAX_BYTES)
@@ -41,6 +42,7 @@ export async function normalizeSupportJpeg(
           process.execPath,
           '--max-old-space-size=64',
           workerFile,
+          ...(catalog ? ['catalog'] : []),
         ],
         {
           env: { MALLOC_ARENA_MAX: '2', VIPS_CONCURRENCY: '1' },
@@ -51,7 +53,12 @@ export async function normalizeSupportJpeg(
           killSignal: 'SIGKILL',
         },
         (error, stdout) => {
-          if (error === null && inspectQrBackgroundPng(stdout).ok) {
+          if (
+            error === null &&
+            (catalog
+              ? stdout.length > 0 && stdout.length <= 196608
+              : inspectQrBackgroundPng(stdout).ok)
+          ) {
             resolve({ outcome: 'NORMALIZED', bytes: stdout });
             return;
           }

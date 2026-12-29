@@ -462,6 +462,7 @@ import { QuietHoursGuard } from './modules/control/settings/application/quiet-ho
 import { DrizzleQuietHoursLock } from './modules/control/settings/infrastructure/drizzle-quiet-hours.lock.js';
 import { SignupGiftTermsGuard } from './modules/control/settings/application/signup-gift-terms.guard.js';
 import { SignupGiftActivationGuard } from './modules/control/features/application/signup-gift-activation.guard.js';
+import { normalizeSupportJpeg } from './infrastructure/support-images/normalize-jpeg.js';
 import { MiniAppAppearanceService } from './modules/control/miniapp-appearance/application/miniapp-appearance.service.js';
 import { DrizzleMiniAppAppearanceRepository } from './modules/control/miniapp-appearance/infrastructure/drizzle-miniapp-appearance.repository.js';
 import { TenantMediaService } from './modules/control/media/application/tenant-media.service.js';
@@ -5363,6 +5364,10 @@ export function createContainer(
   });
 
   const miniAppAppearance = new MiniAppAppearanceService({
+    normalizeCatalogImage: async (bytes) => {
+      const result = await normalizeSupportJpeg(bytes, undefined, true);
+      return result.outcome === 'NORMALIZED' ? result.bytes : null;
+    },
     repository: new DrizzleMiniAppAppearanceRepository(database.db),
     guard,
     audit,

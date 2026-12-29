@@ -257,7 +257,7 @@ function Category({ categoryId, serverId }: { categoryId: string; serverId: stri
   const list = (hasMore: boolean) => (
     <section className="section vpn-plans">
       {plans.length === 0 && <p className="muted">{t('miniapp.store_category_empty')}</p>}
-      {plans.map((product, index) => (
+      {plans.map((product) => (
         <Card key={product.id} className="plan">
           <div className="card-head">
             <strong className="plan-title">{product.title}</strong>
@@ -269,9 +269,15 @@ function Category({ categoryId, serverId }: { categoryId: string; serverId: stri
           </div>
           <ResellerSavings compact value={product.resellerSavings} />
           <div className="vpn-plan-overview">
-            {index === 0 && (
+            {product.artwork !== null && (
               <div className="vpn-plan-art">
-                <DesignImage slot="vpn" fallback={globe} width={118} height={118} />
+                <DesignImage
+                  slot="vpn"
+                  artwork={product.artwork}
+                  fallback={globe}
+                  width={118}
+                  height={118}
+                />
               </div>
             )}
             <div className="vpn-plan-specs">

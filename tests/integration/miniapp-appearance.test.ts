@@ -264,6 +264,35 @@ describe('Mini App appearance over HTTP', () => {
     expect((await get(designPath(), ownerCookie)).json()).toMatchObject({ version: 1 });
   });
 
+  it('scopes catalogue visibility to a bot and shop with atomic replay and stale write refusal', async () => {
+    const path = designPath() + '/catalog-art/vpn';
+    const input = {
+      expectedVersion: 0,
+      idempotencyKey: key(),
+      change: { kind: 'visibility', enabled: false },
+    };
+    expect((await save(input, observerCookie, path)).statusCode).toBe(403);
+    expect(
+      (await save(input, ownerCookie, designPath(SEED_IDS.botB1) + '/catalog-art/vpn')).statusCode,
+    ).toBe(404);
+    for (let i = 0; i < 2; i++) {
+      const response = await save(input, ownerCookie, path);
+      expect(response.statusCode, response.body).toBe(201);
+      expect(response.json()).toEqual({ version: 1, changed: 1 });
+    }
+    expect((await save({ ...input, idempotencyKey: key() }, ownerCookie, path)).statusCode).toBe(
+      409,
+    );
+    expect((await get(path, ownerCookie)).json()).toMatchObject({ enabled: false, version: 1 });
+    expect(
+      (await get(designPath(SEED_IDS.botA2) + '/catalog-art/vpn', ownerCookie)).json(),
+    ).toMatchObject({ enabled: true, version: 0 });
+    expect((await get(designPath() + '/catalog-art/digital', ownerCookie)).json()).toMatchObject({
+      enabled: true,
+      version: 0,
+    });
+    expect((await get(designPath(), ownerCookie)).json()).toMatchObject({ version: 0 });
+  });
   it('rejects unsafe banner links and images with the wrong type or above the size bound', async () => {
     const badLink = (url: string) =>
       draft({

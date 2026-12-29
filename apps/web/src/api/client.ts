@@ -8,6 +8,11 @@ import {
 } from '@nexa/contracts';
 import {
   MINIAPP_APPEARANCE_ROUTES,
+  CATALOG_ART_ROUTE,
+  catalogArtSchema,
+  catalogArtResultSchema,
+  type SaveCatalogArt,
+  type ArtShop,
   miniAppAppearanceSchema,
   saveMiniAppAppearanceResponseSchema,
   type MiniAppAppearance,
@@ -4754,6 +4759,21 @@ export function fetchBotMenu(): Promise<BotMenuConfigResponse> {
 }
 
 /** Read the bot-scoped Mini App design and its current image metadata. */
+function catalogArtPath(bot: string, shop: ArtShop) {
+  return CATALOG_ART_ROUTE.replace(':botInstanceId', encodeURIComponent(bot)).replace(
+    ':shop',
+    shop,
+  );
+}
+export function catalogArtImageUrl(bot: string, shop: ArtShop, digest: string) {
+  return API_PREFIX + catalogArtPath(bot, shop) + '/' + encodeURIComponent(digest);
+}
+export function fetchCatalogArt(bot: string, shop: ArtShop) {
+  return authedGet(catalogArtPath(bot, shop), catalogArtSchema);
+}
+export function saveCatalogArt(bot: string, shop: ArtShop, input: SaveCatalogArt) {
+  return post(catalogArtPath(bot, shop), input, catalogArtResultSchema);
+}
 export function fetchMiniAppAppearance(botInstanceId: string): Promise<MiniAppAppearance> {
   return authedGet(
     MINIAPP_APPEARANCE_ROUTES.design.replace(':botInstanceId', encodeURIComponent(botInstanceId)),

@@ -14,6 +14,7 @@ import type { FastifyRequest } from 'fastify';
 import {
   DIGITAL_SHOP_ROUTES,
   MINIAPP_API_PREFIX,
+  CATALOG_ART_HEADER,
   MINIAPP_ERROR_CODES,
   digitalShopPayRequestSchema,
   digitalShopQuerySchema,
@@ -61,24 +62,45 @@ export class MiniAppDigitalOrdersController {
   @Header('Cache-Control', 'no-store')
   async catalog(@Req() request: FastifyRequest, @Query() query: unknown) {
     const call = await miniAppCall(this.container, request, SHOP);
-    return this.container.digitalShop.catalog(
+    const result = await this.container.digitalShop.catalog(
       call.context.scope,
       channelOf(call),
       parseWith(digitalShopQuerySchema, query),
       call.context.customer.id,
     );
+    return request.headers[CATALOG_ART_HEADER] === '1'
+      ? {
+          ...result,
+          products: await this.container.miniAppAppearance.decorate(
+            call.context.scope,
+            call.context.botInstanceId,
+            'digital',
+            result.products,
+          ),
+        }
+      : result;
   }
 
   @Get(DIGITAL_SHOP_ROUTES.product)
   @Header('Cache-Control', 'no-store')
   async product(@Req() request: FastifyRequest, @Param('productId') productId: string) {
     const call = await miniAppCall(this.container, request, SHOP);
-    return this.container.digitalShop.product(
+    const result = await this.container.digitalShop.product(
       call.context.scope,
       channelOf(call),
       parseWith(id, productId),
       call.context.customer.id,
     );
+    return request.headers[CATALOG_ART_HEADER] === '1'
+      ? (
+          await this.container.miniAppAppearance.decorate(
+            call.context.scope,
+            call.context.botInstanceId,
+            'digital',
+            [result],
+          )
+        )[0]!
+      : result;
   }
 
   @Post(DIGITAL_SHOP_ROUTES.confirm)
@@ -103,7 +125,21 @@ export class MiniAppDigitalOrdersController {
   async orders(@Req() request: FastifyRequest, @Query() query: unknown) {
     const call = await miniAppCall(this.container, request, SHOP);
     const { cursor } = parseWith(miniAppCursorQuerySchema, query);
-    return this.container.digitalShop.orders(call.context.scope, call.context.customer.id, cursor);
+    const result = await this.container.digitalShop.orders(
+      call.context.scope,
+      call.context.customer.id,
+      cursor,
+    );
+    return request.headers[CATALOG_ART_HEADER] === '1'
+      ? {
+          ...result,
+          items: await this.container.miniAppAppearance.decorateOrders(
+            call.context.scope,
+            call.context.botInstanceId,
+            result.items,
+          ),
+        }
+      : result;
   }
 
   @Get(DIGITAL_SHOP_ROUTES.order)
@@ -126,6 +162,16 @@ export class MiniAppDigitalOrdersController {
     ]);
     return {
       ...found,
+      order:
+        request.headers[CATALOG_ART_HEADER] === '1'
+          ? (
+              await this.container.miniAppAppearance.decorateOrders(
+                scope,
+                call.context.botInstanceId,
+                [found.order],
+              )
+            )[0]!
+          : found.order,
       payment: latestPaymentId === null ? null : await this.payment(call, latestPaymentId),
       refundRequest:
         request_ === undefined

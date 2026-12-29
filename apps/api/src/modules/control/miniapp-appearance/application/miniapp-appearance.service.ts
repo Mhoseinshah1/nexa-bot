@@ -9,6 +9,9 @@ import {
   errors,
   miniAppAppearanceSchema,
   type ActorContext,
+  type ArtShop,
+  type ProductArtwork,
+  type SaveCatalogArt,
   type AuditWriter,
   type BotInstanceId,
   type Clock,
@@ -21,6 +24,7 @@ import {
   type TenantContext,
   type UnitOfWork,
 } from '@nexa/contracts';
+import { assignArtwork, artKey, resolveArtwork } from './catalog-art.js';
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 import {
   recordMutationDenial,
@@ -39,6 +43,7 @@ import type {
 } from './ports.js';
 
 interface Dependencies {
+  readonly normalizeCatalogImage: (bytes: Uint8Array) => Promise<Buffer | null>;
   readonly repository: MiniAppAppearanceRepository;
   readonly guard: PermissionGuard;
   readonly audit: AuditWriter;
@@ -143,6 +148,219 @@ const DEFAULT_APPEARANCE: MiniAppAppearance = {
 
 export class MiniAppAppearanceService {
   constructor(private readonly deps: Dependencies) {}
+
+  async catalog(scope: TenantContext, actor: ActorContext, botId: BotInstanceId, shop: ArtShop) {
+    await this.deps.guard.check(scope, actor, 'settings.view');
+    await this.deps.guard.check(
+      scope,
+      actor,
+      shop === 'vpn' ? 'catalog.view' : 'digital.catalog.view',
+    );
+    await this.requireBot(scope, botId);
+    const state = await this.deps.repository.art(scope, botId, shop);
+    const targets = await this.deps.repository.targets(scope, shop);
+    return {
+      version: state.version,
+      enabled: state.enabled,
+      entries: targets.map(({ id, title, category }) => ({
+        id,
+        title,
+        category,
+        digest: state.bindings[artKey(category, id)] ?? null,
+      })),
+    };
+  }
+
+  async decorateOrders<T extends { id: string }>(
+    scope: TenantContext,
+    botId: BotInstanceId,
+    orders: T[],
+  ) {
+    const products = await this.deps.repository.digitalProductsForOrders(
+      scope,
+      orders.map((row) => row.id),
+    );
+    const images = await this.decorate(
+      scope,
+      botId,
+      'digital',
+      [...products.values()].map((id) => ({ id })),
+    );
+    const byId = new Map(images.map((row) => [row.id, row.artwork]));
+    return orders.map((row) => ({ ...row, artwork: byId.get(products.get(row.id) ?? '') }));
+  }
+
+  async decorate<T extends { id: string }>(
+    scope: TenantContext,
+    botId: BotInstanceId,
+    shop: ArtShop,
+    rows: T[],
+  ): Promise<(T & { artwork: ProductArtwork })[]> {
+    if (!rows.length) return [];
+    const state = await this.deps.repository.art(scope, botId, shop);
+    const targets =
+      state.enabled && Object.keys(state.bindings).length
+        ? await this.deps.repository.targets(
+            scope,
+            shop,
+            undefined,
+            rows.map((row) => row.id),
+          )
+        : [];
+    const resolve = resolveArtwork(state, targets);
+    return rows.map((row) => ({ ...row, artwork: resolve(row.id) }));
+  }
+
+  async adminCatalogImage(
+    scope: TenantContext,
+    actor: ActorContext,
+    botId: BotInstanceId,
+    shop: ArtShop,
+    digest: string,
+  ) {
+    await this.deps.guard.check(scope, actor, 'settings.view');
+    await this.deps.guard.check(
+      scope,
+      actor,
+      shop === 'vpn' ? 'catalog.view' : 'digital.catalog.view',
+    );
+    await this.requireBot(scope, botId);
+    return this.catalogImage(scope, botId, shop, digest);
+  }
+
+  async catalogImage(scope: TenantContext, botId: BotInstanceId, shop: ArtShop, digest: string) {
+    const bytes = await this.deps.repository.asset(scope, botId, shop, digest);
+    return bytes && createHash('sha256').update(bytes).digest('hex') === digest ? bytes : null;
+  }
+
+  async saveCatalog(
+    scope: TenantContext,
+    actor: ActorContext,
+    botId: BotInstanceId,
+    shop: ArtShop,
+    input: SaveCatalogArt,
+  ) {
+    const permission: 'catalog.edit' | 'digital.catalog.edit' =
+      shop === 'vpn' ? 'catalog.edit' : 'digital.catalog.edit';
+    const denial = {
+      action: 'miniapp_catalog_art.save',
+      entityType: 'MiniAppCatalogArt',
+      entityId: botId,
+      relatedPermissions: [permission] as const,
+    };
+    try {
+      await this.deps.guard.check(scope, actor, 'settings.edit');
+      await this.deps.guard.check(scope, actor, permission);
+    } catch (error) {
+      await recordMutationDenial(this.deps, scope, actor, 'settings.edit', denial, error);
+      throw error;
+    }
+    await this.requireBot(scope, botId);
+    const change = input.change;
+    const upload = change.kind === 'assign' ? change.image : null;
+    const raw = upload ? unpackImages({ [shop]: upload })[shop] : null;
+    const requestHash = hashRequest({
+      action: denial.action,
+      botId,
+      shop,
+      actor: actor.id,
+      version: input.expectedVersion,
+      change: change.kind === 'assign' ? { ...change, image: raw?.sha256 ?? null } : change,
+    });
+    const replay = (tx?: TransactionScope) =>
+      this.deps.idempotency.find<{ version: number; changed: number }>(
+        scope,
+        actor.surface,
+        input.idempotencyKey,
+        requestHash,
+        tx,
+      );
+    const prior = await replay();
+    if (prior) return prior.result;
+    let image = null;
+    if (raw) {
+      const decoded = await this.deps.normalizeCatalogImage(raw.bytes);
+      if (decoded === null)
+        throw errors.validation(
+          COMMERCE_ERROR_CODES.MEDIA_INVALID,
+          'Could not decode the selected image.',
+        );
+      image = {
+        digest: createHash('sha256').update(decoded).digest('hex'),
+        bytes: decoded,
+      };
+    }
+    const asset = image;
+    return runAuthorizedMutation(this.deps, scope, actor, 'settings.edit', denial, async (tx) => {
+      await this.deps.guard.check(scope, actor, permission, tx);
+      if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx)))
+        throw errors.conflict(
+          COMMERCE_ERROR_CODES.COMMERCE_REQUEST_INVALID,
+          'Inactive installation.',
+        );
+      await this.requireBot(scope, botId, tx);
+      const before = await this.deps.repository.art(scope, botId, shop, tx);
+      const recorded = await replay(tx);
+      if (recorded) return recorded.result;
+      const targets =
+        change.kind === 'assign' ? await this.deps.repository.targets(scope, shop, tx) : [];
+      const { next, changed, removed } = assignArtwork(
+        before,
+        targets,
+        input,
+        asset?.digest ?? null,
+      );
+      if (
+        changed &&
+        !(await this.deps.repository.setArt(
+          scope,
+          botId,
+          shop,
+          next,
+          asset,
+          removed,
+          this.deps.clock.now(),
+          tx,
+        ))
+      ) {
+        const concurrent = await replay(tx);
+        if (concurrent) return concurrent.result;
+        throw errors.conflict(
+          CONTROL_ERROR_CODES.VERSION_CONFLICT,
+          'Catalogue artwork has changed.',
+        );
+      }
+      const result = { version: next.version, changed };
+      if (changed)
+        await this.deps.audit.record(
+          scope,
+          actor,
+          {
+            ...denial,
+            before: { version: before.version },
+            after: {
+              shop,
+              ...result,
+              enabled: next.enabled,
+              digest: asset?.digest ?? null,
+              targets: change.kind === 'assign' ? change.ids : [],
+            },
+            result: 'SUCCESS',
+          },
+          tx,
+        );
+      await rememberOnce(
+        this.deps.idempotency,
+        scope,
+        actor.surface,
+        input.idempotencyKey,
+        requestHash,
+        result,
+        tx,
+      );
+      return result;
+    });
+  }
 
   async view(
     scope: TenantContext,

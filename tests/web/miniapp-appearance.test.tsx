@@ -47,6 +47,39 @@ function routes(
 }
 
 describe('Mini App appearance', () => {
+  it('confirms the whole catalogue selection across pages and defaults to missing images', async () => {
+    const entries = Array.from({ length: 11 }, (_, i) => ({
+      id: BOT.slice(0, -2) + String(i + 1).padStart(2, '0'),
+      title: 'محصول ' + i,
+      category: false,
+      digest: i === 0 ? 'a'.repeat(64) : null,
+    }));
+    const url = '/miniapp-appearance/' + BOT + '/catalog-art/vpn';
+    const api = stubApi([
+      ...routes(),
+      { method: 'GET', url, body: { enabled: true, version: 4, entries } },
+      { method: 'POST', url, body: { changed: 10, version: 5 } },
+    ]);
+    renderPage(<MiniAppAppearancePage denied={false} mayEdit vpnArt />);
+    fireEvent.click(await screen.findByRole('button', { name: 'تصاویر' }));
+    fireEvent.click(await screen.findByLabelText('همهٔ محصولات در تمام صفحه‌ها'));
+    fireEvent.click(screen.getByRole('button', { name: 'صفحهٔ بعد' }));
+    expect(screen.getByLabelText('محصول 10')).toBeChecked();
+    fireEvent.change(document.getElementById('catalog-image-vpn')!, {
+      target: { files: [new File(['test'], 'test.png', { type: 'image/png' })] },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'اعمال تصویر' }));
+    expect(await screen.findByText('فقط موارد بدون تصویر')).toBeVisible();
+    expect(api.calls.filter((c) => c.method === 'POST')).toHaveLength(0);
+    fireEvent.click(screen.getAllByRole('button', { name: 'اعمال تصویر' }).at(-1)!);
+    await waitFor(() =>
+      expect(api.calls.find((c) => c.method === 'POST')?.body).toMatchObject({
+        expectedVersion: 4,
+        change: { replace: false, category: false, ids: entries.map((x) => x.id) },
+      }),
+    );
+  });
+
   it('previews section ordering, style and independent VPN/Digital copy before save', async () => {
     stubApi(routes());
     renderPage(<MiniAppAppearancePage denied={false} mayEdit />);

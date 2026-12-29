@@ -2,6 +2,8 @@ import { Controller, Get, Inject, Param, Res } from '@nestjs/common';
 import type { FastifyReply } from 'fastify';
 import {
   MINIAPP_APPEARANCE_IMAGE_ROUTE,
+  CATALOG_ASSET_ROUTE,
+  artShopSchema,
   MINIAPP_APPEARANCE_IMAGE_TYPES,
   MINIAPP_ERROR_CODES,
   MINIAPP_PATH,
@@ -17,6 +19,34 @@ import { CONTAINER, type Container } from '../../container.js';
 export class MiniAppAppearanceAssetsController {
   constructor(@Inject(CONTAINER) private readonly container: Container) {}
 
+  @Get(CATALOG_ASSET_ROUTE)
+  async catalogImage(
+    @Param('botInstanceId') id: string,
+    @Param('shop') kind: string,
+    @Param('digest') digest: string,
+    @Res() reply: FastifyReply,
+  ): Promise<void> {
+    const shop = artShopSchema.parse(kind);
+    const { bot, scope } = await this.container.miniApp.sessions.liveBot(
+      id,
+      'mini_app',
+      shop === 'digital' ? VIRTUAL_SERVICES_FLAG.key : undefined,
+    );
+    const bytes = await this.container.miniAppAppearance.catalogImage(
+      scope,
+      bot.id,
+      shop,
+      miniAppImageDigestSchema.parse(digest),
+    );
+    if (!bytes)
+      throw errors.notFound(MINIAPP_ERROR_CODES.MINIAPP_NOT_FOUND, 'Catalogue image not found.');
+    await reply
+      .header('Cache-Control', 'public, max-age=60')
+      .header('X-Content-Type-Options', 'nosniff')
+      .header('Content-Security-Policy', "default-src 'none'; sandbox")
+      .type('image/png')
+      .send(bytes);
+  }
   @Get(MINIAPP_APPEARANCE_IMAGE_ROUTE)
   async image(
     @Param('botInstanceId') id: string,
