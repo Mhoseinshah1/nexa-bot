@@ -1,12 +1,10 @@
-import { DraftImage, fileAsBase64 } from './appearance-image';
+import { DraftImage, fileAsBase64, draftImageError, imageSaveError } from './appearance-image';
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   CONTROL_ERROR_CODES,
   DEFAULT_MINIAPP_DESIGN,
   MINIAPP_APPEARANCE_ACCENTS,
-  MINIAPP_APPEARANCE_IMAGE_MAX_BYTES,
-  MINIAPP_APPEARANCE_IMAGE_TYPES,
   MINIAPP_APPEARANCE_MODES,
   MINIAPP_CARD_STYLES,
   MINIAPP_DOCK_STYLES,
@@ -163,13 +161,7 @@ export function MiniAppAppearancePage({
     baseline !== null && (!same(design, baseline.design) || Object.keys(draftImages).length > 0);
   const discard = useDiscardGuard(mayEdit && dirty);
   const invalidImage = Object.values(draftImages).some(
-    (file) =>
-      file instanceof File &&
-      (file.size < 1 ||
-        file.size > MINIAPP_APPEARANCE_IMAGE_MAX_BYTES ||
-        !MINIAPP_APPEARANCE_IMAGE_TYPES.includes(
-          file.type as (typeof MINIAPP_APPEARANCE_IMAGE_TYPES)[number],
-        )),
+    (file) => file instanceof File && draftImageError(file) !== null,
   );
   const invalidAction =
     design.banner.action.kind === 'LINK' &&
@@ -293,7 +285,9 @@ export function MiniAppAppearancePage({
                     ) : undefined
                   }
                 >
-                  {versionConflict ? t('web.miniapp_appearance_conflict') : messageFor(save.error)}
+                  {versionConflict
+                    ? t('web.miniapp_appearance_conflict')
+                    : (imageSaveError(save.error) ?? messageFor(save.error))}
                   <ErrorRef error={save.error} />
                 </Banner>
               )}
@@ -706,13 +700,7 @@ function ImageControl({
   disabled: boolean;
   onChange: (value: File | null) => void;
 }) {
-  const error =
-    draft instanceof File &&
-    (draft.size <= 0 ||
-      draft.size > MINIAPP_APPEARANCE_IMAGE_MAX_BYTES ||
-      !MINIAPP_APPEARANCE_IMAGE_TYPES.includes(
-        draft.type as (typeof MINIAPP_APPEARANCE_IMAGE_TYPES)[number],
-      ));
+  const error = draft instanceof File ? draftImageError(draft) : null;
   return (
     <div className="miniapp-appearance-image">
       <h3>{t(SLOT_LABEL[slot])}</h3>
@@ -738,7 +726,7 @@ function ImageControl({
       <Field
         label={t('web.miniapp_appearance_choose_image')}
         htmlFor={`miniapp-appearance-${slot}`}
-        {...(error ? { error: t('web.miniapp_appearance_image_invalid') } : {})}
+        {...(error ? { error } : {})}
       >
         <FilePicker
           id={`miniapp-appearance-${slot}`}

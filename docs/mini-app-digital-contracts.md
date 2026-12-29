@@ -29,3 +29,21 @@ to the ticket; there is no separate claim screen or claim state for them.
 
 Unchanged. Inside Telegram the server offers Telegram Stars only. A client shows the methods the
 server lists and must not add, name or link to another.
+
+## Catalogue artwork and design slots
+
+Public artwork uses the live bot and shop gates under `MINIAPP_PATH`. The
+catalogue path is `/:botInstanceId/catalog-images/:shop/:digest`. Design
+slots use `/:botInstanceId/design-images/:slot/:digest`. The quoted SHA-256
+digest is the ETag. Clients may keep a private copy and send `If-None-Match`
+before reuse. A matching validator returns 304 only while the asset is
+still published at that URL. Hiding or removing the image invalidates the
+request immediately. Admin previews remain authenticated and uncached.
+
+Catalogue assignments accept PNG and JPEG up to 192 KiB and 2048 pixels
+per edge. The sandbox produces a PNG within 448 × 448 and 192 KiB.
+Support and catalogue decoding share a single worker slot per API process.
+Retry `control.image_processor_unavailable` with the same file. For
+`commerce.media_invalid`, inspect `details.reason` for dimension, size or
+format errors. Original design slot uploads retain their separate 4096
+pixel limit because they do not pass through the catalogue decoder.

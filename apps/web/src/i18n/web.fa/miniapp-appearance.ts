@@ -81,8 +81,15 @@ export const WEB_FA_MINIAPP_APPEARANCE = {
   'web.miniapp_appearance_preview_screen': 'صفحهٔ پیش‌نمایش',
   'web.miniapp_appearance_choose_image': 'انتخاب تصویر',
   'web.miniapp_appearance_image_removed': 'این تصویر پس از ذخیره حذف می‌شود.',
-  'web.miniapp_appearance_image_invalid': 'فایل باید PNG یا JPEG و حداکثر 192 کیبی‌بایت باشد.',
-  'web.miniapp_appearance_image_limit': 'PNG یا JPEG؛ حداکثر 192 کیبی‌بایت.',
+  'web.miniapp_appearance_image_invalid': 'تصویر خوانده نشد. یک فایل سالم PNG یا JPEG انتخاب کنید.',
+  'web.miniapp_appearance_image_limit': 'PNG یا JPEG، حداکثر 192 کیبی‌بایت و 4096 پیکسل در هر ضلع.',
+  'web.catalog_image_limit': 'PNG یا JPEG، حداکثر 192 کیبی‌بایت و 2048 پیکسل در هر ضلع.',
+  'web.appearance_image_large':
+    'حجم تصویر بیش از حد مجاز است. تصویر را به 192 کیبی‌بایت یا کمتر کاهش دهید.',
+  'web.catalog_image_dimensions': 'طول و عرض تصویر هر کدام باید حداکثر 2048 پیکسل باشند.',
+  'web.appearance_image_dimensions': 'طول و عرض تصویر هر کدام باید حداکثر 4096 پیکسل باشند.',
+  'web.appearance_image_busy':
+    'پردازش تصویر فعلاً در دسترس نیست. کمی بعد همین تصویر را دوباره ارسال کنید.',
   'web.miniapp_appearance_preview': 'پیش‌نمایش تعاملی',
   'web.miniapp_appearance_mobile': 'موبایل',
   'web.miniapp_appearance_desktop': 'دسکتاپ',

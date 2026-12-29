@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import {
+  CATALOG_IMAGE_MAX_SIDE,
   COMMERCE_ERROR_CODES,
+  NexaError,
   CONTROL_ERROR_CODES,
   DEFAULT_MINIAPP_DESIGN,
   MINIAPP_APPEARANCE_IMAGE_MAX_BYTES,
@@ -43,7 +45,12 @@ import type {
 } from './ports.js';
 
 interface Dependencies {
-  readonly normalizeCatalogImage: (bytes: Uint8Array) => Promise<Buffer | null>;
+  readonly normalizeCatalogImage: (
+    bytes: Uint8Array,
+  ) => Promise<
+    | { outcome: 'NORMALIZED'; bytes: Buffer }
+    | { outcome: 'SKIPPED'; reason: 'UNSUPPORTED_TYPE' | 'TOO_LARGE' | 'OVER_LIMIT' }
+  >;
   readonly repository: MiniAppAppearanceRepository;
   readonly guard: PermissionGuard;
   readonly audit: AuditWriter;
@@ -55,7 +62,8 @@ interface Dependencies {
   readonly clock: Clock;
 }
 
-const MAX_IMAGE_SIDE = 4096;
+// Design slots keep original bytes and do not enter the catalogue decoder.
+const DESIGN_IMAGE_MAX_SIDE = 4096;
 
 function pngDimensions(bytes: Buffer): readonly [number, number] | null {
   if (
@@ -88,7 +96,10 @@ function jpegDimensions(bytes: Buffer): readonly [number, number] | null {
   return null;
 }
 
-function unpackImages(input: SaveMiniAppAppearance['images']): AppearanceImageChanges {
+function unpackImages(
+  input: SaveMiniAppAppearance['images'],
+  maxSide: number,
+): AppearanceImageChanges {
   const changes: AppearanceImageChanges = {};
   for (const slot of MINIAPP_IMAGE_SLOTS) {
     const upload = input[slot];
@@ -120,13 +131,18 @@ function unpackImages(input: SaveMiniAppAppearance['images']): AppearanceImageCh
     }
     const dimensions =
       upload.mimeType === 'image/png' ? pngDimensions(buffer) : jpegDimensions(buffer);
-    if (dimensions === null || dimensions.some((side) => side < 1 || side > MAX_IMAGE_SIDE)) {
+    if (dimensions === null || dimensions.some((side) => side < 1)) {
+      throw errors.validation(COMMERCE_ERROR_CODES.MEDIA_INVALID, 'Invalid image header.', {
+        reason: 'UNREADABLE',
+      });
+    }
+    if (dimensions.some((side) => side > maxSide)) {
       throw errors.validation(
         COMMERCE_ERROR_CODES.MEDIA_INVALID,
         'The image header or dimensions are invalid.',
         {
           reason: 'IMAGE_DIMENSIONS_INVALID',
-          maxSide: MAX_IMAGE_SIDE,
+          maxSide,
         },
       );
     }
@@ -258,7 +274,17 @@ export class MiniAppAppearanceService {
     return this.readCatalogImage(scope, botId, shop, digest, 'ADMIN');
   }
 
-  async catalogImage(scope: TenantContext, botId: BotInstanceId, shop: ArtShop, digest: string) {
+  async catalogImage(
+    scope: TenantContext,
+    botId: BotInstanceId,
+    shop: ArtShop,
+    digest: string,
+    revalidate = false,
+  ): Promise<Buffer | 'NOT_MODIFIED' | null> {
+    if (revalidate) {
+      const current = await this.deps.repository.asset(scope, botId, shop, digest, 'REVALIDATE');
+      return current ? 'NOT_MODIFIED' : null;
+    }
     return this.readCatalogImage(scope, botId, shop, digest, 'PUBLIC');
   }
 
@@ -269,7 +295,7 @@ export class MiniAppAppearanceService {
     digest: string,
     audience: 'ADMIN' | 'PUBLIC',
   ) {
-    const bytes = await this.deps.repository.asset(scope, botId, shop, digest, audience);
+    const bytes = (await this.deps.repository.asset(scope, botId, shop, digest, audience))?.bytes;
     return bytes && createHash('sha256').update(bytes).digest('hex') === digest ? bytes : null;
   }
 
@@ -298,7 +324,7 @@ export class MiniAppAppearanceService {
     await this.requireBot(scope, botId);
     const change = input.change;
     const upload = change.kind === 'assign' ? change.image : null;
-    const raw = upload ? unpackImages({ [shop]: upload })[shop] : null;
+    const raw = upload ? unpackImages({ [shop]: upload }, CATALOG_IMAGE_MAX_SIDE)[shop] : null;
     const requestHash = hashRequest({
       action: denial.action,
       botId,
@@ -320,14 +346,21 @@ export class MiniAppAppearanceService {
     let image = null;
     if (raw) {
       const decoded = await this.deps.normalizeCatalogImage(raw.bytes);
-      if (decoded === null)
-        throw errors.validation(
-          COMMERCE_ERROR_CODES.MEDIA_INVALID,
-          'Could not decode the selected image.',
-        );
+      if (decoded.outcome === 'SKIPPED') {
+        if (decoded.reason === 'OVER_LIMIT') {
+          throw new NexaError({
+            kind: 'UPSTREAM_UNAVAILABLE',
+            code: CONTROL_ERROR_CODES.IMAGE_PROCESSOR_UNAVAILABLE,
+            message: 'The image processor is temporarily unavailable.',
+          });
+        }
+        throw errors.validation(COMMERCE_ERROR_CODES.MEDIA_INVALID, 'Image normalization failed.', {
+          reason: decoded.reason === 'TOO_LARGE' ? 'TOO_LARGE' : 'UNREADABLE',
+        });
+      }
       image = {
-        digest: createHash('sha256').update(decoded).digest('hex'),
-        bytes: decoded,
+        digest: createHash('sha256').update(decoded.bytes).digest('hex'),
+        bytes: decoded.bytes,
       };
     }
     const asset = image;
@@ -461,7 +494,7 @@ export class MiniAppAppearanceService {
       throw error;
     }
     await this.requireBot(scope, botId);
-    const changes = unpackImages(input.images);
+    const changes = unpackImages(input.images, DESIGN_IMAGE_MAX_SIDE);
     // Retain only metadata in hashes, audit and idempotency responses.
     const imageMetadata: Partial<MiniAppAppearance['images']> = {};
     for (const slot of MINIAPP_IMAGE_SLOTS) {

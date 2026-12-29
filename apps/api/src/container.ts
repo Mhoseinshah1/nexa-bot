@@ -5368,10 +5368,7 @@ export function createContainer(
   });
 
   const miniAppAppearance = new MiniAppAppearanceService({
-    normalizeCatalogImage: async (bytes) => {
-      const result = await normalizeSupportJpeg(bytes, undefined, true);
-      return result.outcome === 'NORMALIZED' ? result.bytes : null;
-    },
+    normalizeCatalogImage: (bytes) => normalizeSupportJpeg(bytes, undefined, true),
     repository: new DrizzleMiniAppAppearanceRepository(database.db),
     guard,
     audit,
