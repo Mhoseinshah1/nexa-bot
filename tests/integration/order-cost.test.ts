@@ -342,14 +342,14 @@ describe('what a sale cost', () => {
     expect((await profit()).totals.directCost).toBe('11000');
     await refund(delivered, false);
     expect((await profit()).totals).toMatchObject({ directCost: '11000', grossProfit: '-11000' });
-    expect((await costOf(delivered)).profit.grossMinor).toBe('-11000');
+    expect((await costOf(delivered)).profit?.grossMinor).toBe('-11000');
     expect((await costOf(failed)).effective).toEqual([]);
     const manual = await sell(plan);
     await refund(manual, false);
-    expect((await costOf(manual)).profit.grossMinor).toBe('-11000');
+    expect((await costOf(manual)).profit?.grossMinor).toBe('-11000');
     // Conflicting fulfillment evidence must also win, even on the automatic lane.
     await succeed(failed);
-    expect((await costOf(failed)).profit.grossMinor).toBe('-11000');
+    expect((await costOf(failed)).profit?.grossMinor).toBe('-11000');
     expect((await profit()).totals.directCost).toBe('33000');
   });
 
