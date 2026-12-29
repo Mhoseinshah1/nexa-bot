@@ -43,6 +43,8 @@ import {
   errorText,
   useLoad,
   useReloadWhenVisible,
+  appendPage,
+  CopyButton,
 } from '../ui.js';
 
 /**
@@ -99,15 +101,19 @@ export function DigitalShop() {
   const [typed, setTyped] = useState('');
   const [q, setQ] = useState('');
   const [categoryId, setCategoryId] = useState<string | null>(null);
-  const [earlier, setEarlier] = useState<DigitalShopCatalog['products']>([]);
+  const [earlier, setEarlier] = useState<Readonly<DigitalShopCatalog['products']>>([]);
   const [cursor, setCursor] = useState<string | null>(null);
-  const { loaded, reload } = useLoad(() => {
-    const query = new URLSearchParams();
-    if (q !== '') query.set('q', q);
-    if (categoryId !== null) query.set('categoryId', categoryId);
-    if (cursor !== null) query.set('cursor', cursor);
-    return api.get(DIGITAL_SHOP_ROUTES.catalog, {}, digitalShopCatalogSchema, query.toString());
-  }, [api, q, categoryId, cursor]);
+  const { loaded, reload } = useLoad(
+    () => {
+      const query = new URLSearchParams();
+      if (q !== '') query.set('q', q);
+      if (categoryId !== null) query.set('categoryId', categoryId);
+      if (cursor !== null) query.set('cursor', cursor);
+      return api.get(DIGITAL_SHOP_ROUTES.catalog, {}, digitalShopCatalogSchema, query.toString());
+    },
+    [api, q, categoryId, cursor],
+    true,
+  );
   const restart = () => {
     setEarlier([]);
     setCursor(null);
@@ -157,10 +163,7 @@ export function DigitalShop() {
       <Loading loaded={loaded} reload={reload}>
         {(page) => {
           if (!page.open) return <p className="muted">{t('miniapp.digital_closed')}</p>;
-          const shown = [
-            ...earlier,
-            ...page.products.filter(({ id }) => !earlier.some((one) => one.id === id)),
-          ];
+          const shown = appendPage(earlier, page.products);
           const level = page.categories.filter(({ parentId }) => parentId === categoryId);
           const current = page.categories.find(({ id }) => id === categoryId);
           return (
@@ -204,9 +207,17 @@ export function DigitalShop() {
                   const category = page.categories.find(({ id }) => id === product.categoryId);
                   return (
                     <article key={product.id} className="ds-product">
-                      <div className="ds-product-art" aria-hidden="true">
-                        <img src={digitalBox} alt="" loading="lazy" decoding="async" />
-                      </div>
+                      {product.artwork !== null && (
+                        <div className="ds-product-art" aria-hidden="true">
+                          <DesignImage
+                            slot="digital"
+                            artwork={product.artwork}
+                            fallback={digitalBox}
+                            width={120}
+                            height={120}
+                          />
+                        </div>
+                      )}
                       <div className="ds-product-body">
                         {category !== undefined && (
                           <small className="muted">{category.title}</small>
@@ -278,9 +289,17 @@ export function DigitalProduct({ productId }: { productId: string }) {
             product.variants[0];
           return (
             <>
-              <div className="ds-detail-art" aria-hidden="true">
-                <img src={digitalBox} alt="" decoding="async" />
-              </div>
+              {product.artwork !== null && (
+                <div className="ds-detail-art" aria-hidden="true">
+                  <DesignImage
+                    slot="digital"
+                    artwork={product.artwork}
+                    fallback={digitalBox}
+                    width={120}
+                    height={120}
+                  />
+                </div>
+              )}
               <div className="ds-detail-intro">
                 <h1 className="title">{product.title}</h1>
                 {product.description !== null && <p className="prose">{product.description}</p>}
@@ -536,25 +555,31 @@ export function DigitalOrders() {
         cursor === null ? undefined : new URLSearchParams({ cursor }).toString(),
       ),
     [api, cursor],
+    true,
   );
   return (
     <main className="page ds-orders">
       <h1 className="title">{t('miniapp.digital_orders')}</h1>
       <Loading loaded={loaded} reload={reload}>
         {(page) => {
-          const shown = [
-            ...earlier,
-            ...page.items.filter(({ id }) => !earlier.some((one) => one.id === id)),
-          ];
+          const shown = appendPage(earlier, page.items);
           return (
             <section className="section">
               {shown.length === 0 && <p className="muted">{t('miniapp.digital_no_orders')}</p>}
               {shown.map((order) => (
                 <Card key={order.id} className="ds-order-card">
                   <div className="ds-order-header">
-                    <div className="ds-order-art" aria-hidden="true">
-                      <img src={digitalBox} alt="" loading="lazy" />
-                    </div>
+                    {order.artwork !== null && (
+                      <div className="ds-order-art" aria-hidden="true">
+                        <DesignImage
+                          slot="digital"
+                          fallback={digitalBox}
+                          width={56}
+                          height={56}
+                          artwork={order.artwork}
+                        />
+                      </div>
+                    )}
                     <div className="ds-order-name">
                       <strong>{order.productTitle}</strong>
                       <small className="muted">{order.variantTitle}</small>
@@ -616,6 +641,17 @@ export function DigitalOrder({ orderId }: { orderId: string }) {
           return (
             <>
               <div className="ds-detail-intro">
+                {order.artwork != null && (
+                  <div className="ds-order-art">
+                    <DesignImage
+                      slot="digital"
+                      fallback={digitalBox}
+                      width={56}
+                      height={56}
+                      artwork={order.artwork}
+                    />
+                  </div>
+                )}
                 <h1 className="title">{order.productTitle}</h1>
               </div>
               <Card className="ds-order-summary">
@@ -1056,9 +1092,7 @@ function Delivery({ detail }: { detail: DigitalShopOrderDetail }) {
                 <p className="secret prose" dir="auto">
                   {text}
                 </p>
-                <Button small onClick={() => void navigator.clipboard.writeText(text)}>
-                  {t('miniapp.card_copy')}
-                </Button>
+                <CopyButton small value={text} label={t('miniapp.card_copy')} />
               </>
             )}
           </div>

@@ -473,6 +473,24 @@ describe('the QR and link sheet', () => {
     URL.revokeObjectURL = vi.fn();
   });
 
+  it('drops the old QR and clipboard confirmation when a connection rotates', async () => {
+    let link = 'https://sub.example.test/first';
+    routes['GET /services/s1'] = () => ({ body: service({ subscriptionUrl: link }) });
+    routes['GET /services/s1/qr/SUB_LINK'] = () => ({ body: {} });
+    render(<ServiceDetail serviceId="s1" />);
+    fireEvent.click(await screen.findByText(fa('miniapp.service_copy_link')));
+    await screen.findByText(fa('miniapp.service_copied'));
+    fireEvent.click(screen.getByText(fa('miniapp.service_show_qr')));
+    await screen.findByAltText(fa('miniapp.service_qr_alt'));
+    link = 'https://sub.example.test/second';
+    fireEvent(document, new Event('visibilitychange'));
+    await waitFor(() => expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:qr'));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByText(fa('miniapp.service_copied'))).toBeNull();
+    fireEvent.click(screen.getByText(fa('miniapp.service_copy_link')));
+    await waitFor(() => expect(write).toHaveBeenLastCalledWith(link));
+  });
+
   it('draws the server’s QR, copies the link, and closes with Escape', async () => {
     routes['GET /services/s1'] = () => ({ body: service() });
     routes['GET /services/s1/qr/SUB_LINK'] = () => ({ body: {} });

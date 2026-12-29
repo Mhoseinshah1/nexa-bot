@@ -5,7 +5,7 @@
 .ds-banner {
   display: grid;
   place-items: center;
-  min-block-size: 122px;
+  grid-template-columns: minmax(0, 1fr);
   overflow: hidden;
   border: 1px solid var(--edge);
   border-radius: var(--radius-card);
@@ -29,11 +29,13 @@
 .ds-search input {
   inline-size: 100%;
 }
-.ds-categories {
-  scrollbar-width: none;
+.chips.ds-categories {
+  flex-wrap: wrap;
 }
-.ds-categories::-webkit-scrollbar {
-  display: none;
+.ds-categories .chip {
+  max-inline-size: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .ds-products {
   display: grid;
@@ -79,6 +81,9 @@
   white-space: normal;
 }
 .ds-product-body .btn {
+  margin-block-start: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
   inline-size: 100%;
 }
 .ds-availability {

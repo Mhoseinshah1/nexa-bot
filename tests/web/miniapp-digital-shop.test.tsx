@@ -180,6 +180,45 @@ describe('the digital shop’s screens', () => {
     expect(last.has('cursor')).toBe(false);
   });
 
+  it('uses the newer overlapping product and blocks stale pagination while filtering', async () => {
+    serve({}, false);
+    const category = { id: OTHER, parentId: null, title: 'انتخاب دسته' };
+    function answer(second: boolean) {
+      return new Response(
+        JSON.stringify({
+          channel: 'TELEGRAM_MINIAPP',
+          open: true,
+          categories: [category],
+          products: [
+            {
+              id: ID,
+              categoryId: OTHER,
+              title: second ? 'نسخه جدید' : 'نسخه قدیم',
+              available: !second,
+              fromPrice: { kind: 'STARS', stars: second ? '56' : '40' },
+            },
+          ],
+          nextCursor: second ? 'third' : 'second',
+        }),
+      );
+    }
+    const fetcher = vi
+      .fn()
+      .mockResolvedValueOnce(answer(false))
+      .mockResolvedValueOnce(answer(true))
+      .mockImplementation(() => new Promise(() => {}));
+    vi.stubGlobal('fetch', fetcher);
+    render(<DigitalShop />);
+    await screen.findByText('نسخه قدیم');
+    fireEvent.click(screen.getByText(fa('miniapp.store_more')));
+    await screen.findByText('نسخه جدید');
+    expect(screen.queryByText('نسخه قدیم')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: category.title }));
+    expect(screen.queryByText('نسخه جدید')).toBeNull();
+    expect(screen.queryByText(fa('miniapp.store_more'))).toBeNull();
+    expect(fetcher.mock.calls[2]?.[0]).not.toContain('cursor=');
+  });
+
   it('shows real variant prices and preserves the selected form', async () => {
     serve({
       [`GET /digital-shop/products/${ID}`]: {

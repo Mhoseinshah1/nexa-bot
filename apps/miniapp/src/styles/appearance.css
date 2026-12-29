@@ -39,7 +39,7 @@
   align-content: start;
 }
 
-.screen[data-card-variant='compact'] :is(.service, .plan, .ds-product-card) {
+.screen[data-card-variant='compact'] :is(.service, .plan, .ds-product) {
   padding: clamp(8px, 2vw, 12px);
   border-radius: 14px;
   backdrop-filter: none;
@@ -59,6 +59,6 @@
 .ds-banner [data-custom-art='true'] {
   inline-size: 100%;
   block-size: auto;
-  max-block-size: 300px;
+  max-block-size: min(300px, 30svh);
   object-fit: contain;
 }
