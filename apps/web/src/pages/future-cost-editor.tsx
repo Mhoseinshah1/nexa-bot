@@ -43,9 +43,11 @@ export function FutureCostEditor({
   if (!draft) return <p role="alert">{t('web.settings_invalid_value')}</p>;
   const edit = (next: NonNullable<typeof draft>) => {
     setDraft(next);
+    const optional = !(next.sales || next.trial || next.gift);
+    const rate = optional && next.rateToman === '' ? '0' : next.rateToman;
     onChange({
       ...next,
-      rateToman: /^[0-9]+$/u.test(next.rateToman) ? Number(next.rateToman) : null,
+      rateToman: /^[0-9]+$/u.test(rate) ? Number(rate) : null,
     });
   };
   return (

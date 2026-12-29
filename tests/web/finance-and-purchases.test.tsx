@@ -242,7 +242,33 @@ describe('profit and loss', () => {
     ]);
     renderPage(<ProfitTab route={route()} selection={selection} mayEdit exports={() => null} />);
     expect(await screen.findByText(t('web.profit_missing_title'))).toBeVisible();
+    expect(screen.queryByRole('button', { name: t('web.profit_missing_list') })).toBeNull();
   });
+
+  it.each([
+    { estimated: 3, missing: 0, ratio: '100%', progress: '100' },
+    { estimated: 2, missing: 1, ratio: '66.7%', progress: '67' },
+  ])(
+    'assesses a sale and two trials together at $ratio coverage',
+    async ({ estimated, missing, ratio, progress }) => {
+      stubApi([
+        {
+          url: PROFIT_ROUTES.report,
+          body: {
+            ...report,
+            totals: { ...report.totals, orders: 1 },
+            quality: { ...report.quality, actual: 0, estimated, missing },
+          },
+        },
+      ]);
+      renderPage(<ProfitTab route={route()} selection={selection} mayEdit exports={() => null} />);
+      const bar = await screen.findByRole('progressbar', {
+        name: t('web.profit_quality_estimated'),
+      });
+      expect(bar).toHaveAttribute('aria-valuenow', progress);
+      expect(bar.parentElement).toHaveTextContent(ratio);
+    },
+  );
 
   it('says what is not in the profit, and a loss is a loss', async () => {
     show(true);
@@ -258,8 +284,9 @@ describe('profit and loss', () => {
 
   it('lets only the owner of the settings state a missing cost', async () => {
     show(false);
-    fireEvent.click(await screen.findByRole('button', { name: /سفارش بدون هزینه/u }));
+    fireEvent.click(await screen.findByRole('button', { name: t('web.profit_missing_list') }));
     const drawer = within(await selected(t('web.profit_missing_list')));
+    expect(drawer.getByText(t('web.profit_missing_help'))).toBeVisible();
     const link = await drawer.findByRole('link');
     expect(link.getAttribute('href')).toBe(`/virtual-services/orders/${digitalOrder}`);
     expect(drawer.queryByRole('button', { name: t('web.profit_state_cost') })).toBeNull();

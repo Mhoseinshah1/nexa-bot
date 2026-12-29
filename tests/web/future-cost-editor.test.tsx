@@ -56,6 +56,7 @@ describe('future native traffic costs', () => {
     const { rate, posts } = await openRules(true, true);
     expect(rate).toHaveValue('0');
     fireEvent.click(screen.getByRole('checkbox', { name: t('web.estimate_time') }));
+    fireEvent.change(rate, { target: { value: '' } });
     fireEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
     fireEvent.click(await screen.findByText(t('web.future_cost_yes')));
     await waitFor(() => expect(posts()).toHaveLength(1));

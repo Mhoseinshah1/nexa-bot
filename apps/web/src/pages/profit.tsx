@@ -242,11 +242,15 @@ function Report({
               key: 'missing',
               label: t('web.profit_missing'),
               count: quality.missing,
-              onClick: onMissing,
             },
           ]}
         >
           <span className="small">{t('web.profit_missing_note')}</span>
+          {totals.orders > 0 && (
+            <Button size="sm" onClick={onMissing}>
+              {t('web.profit_missing_list')}
+            </Button>
+          )}
         </AttentionStrip>
       )}
       {(quality.ordersWithoutFee > 0 ||
@@ -374,6 +378,8 @@ function Steps({ totals, whole, money }: { totals: ProfitLines; whole: boolean; 
 
 function Quality({ data, money }: { data: ProfitReport; money: MoneyOf }) {
   const { quality, totals } = data;
+  // Free trials are assessed for costs but excluded from commercial order counts.
+  const assessed = quality.actual + quality.estimated + quality.missing;
   const rows: readonly (readonly [WebKey, number, Tone & ('ok' | 'info' | 'warn')])[] = [
     ['web.profit_quality_actual', quality.actual, 'ok'],
     ['web.profit_quality_estimated', quality.estimated, 'info'],
@@ -391,9 +397,9 @@ function Quality({ data, money }: { data: ProfitReport; money: MoneyOf }) {
               <span className="muted small">
                 {fill(t('web.profit_quality_orders'), { n: formatNumber(count) })}
               </span>
-              <b className="num">{ratio(BigInt(count), BigInt(totals.orders))}</b>
+              <b className="num">{ratio(BigInt(count), BigInt(assessed))}</b>
             </span>
-            <Progress label={t(label)} value={count} max={Math.max(1, totals.orders)} tone={tone} />
+            <Progress label={t(label)} value={count} max={Math.max(1, assessed)} tone={tone} />
           </div>
         ))}
       </div>
