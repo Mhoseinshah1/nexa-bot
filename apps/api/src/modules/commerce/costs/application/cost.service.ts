@@ -54,15 +54,16 @@ export class CostService {
   constructor(private readonly deps: CostDeps) {}
 
   private async estimates(scope: TenantContext, input: HistoricalCostInput, tx?: TransactionScope) {
-    const { start, end, rateToman } = input;
+    const { start, end, kind = 'SALES' } = input;
+    const rateToman = kind === 'TIME' ? 0 : input.rateToman;
     const from = new Date(start),
       to = new Date(end);
     if (from >= to) throw invalid('Invalid date range', 'RANGE');
-    const rows = await this.deps.repository.estimateCandidates(scope, from, to, tx);
+    const rows = await this.deps.repository.estimateCandidates(scope, from, to, kind, tx);
     const lines = rows.slice(0, HISTORICAL_COST_BATCH).map((row) => {
       const factor = row.currency === 'IRR' ? 10n : 1n;
       const rate = BigInt(rateToman) * factor;
-      const toman = amountFor('PER_GB', BigInt(rateToman), {
+      const toman = amountFor(kind === 'TIME' ? 'PER_ORDER' : 'PER_GB', BigInt(rateToman), {
         trafficBytes: row.bytes,
         days: null,
       });
@@ -81,10 +82,22 @@ export class CostService {
         start,
         end,
         rateToman,
-        orders: lines.map((row) => [row.id, row.bytes.toString(), row.currency]),
+        kind,
+        orders: lines.map((row) => [
+          row.id,
+          row.operationId ?? null,
+          row.bytes.toString(),
+          row.currency,
+        ]),
       }),
     };
     return { preview, lines };
+  }
+
+  async estimateHistory(scope: TenantContext, actor: ActorContext) {
+    await this.deps.access.authorize(scope, actor, 'settings.edit');
+    await this.deps.access.authorize(scope, actor, 'reports.view');
+    return this.deps.repository.estimateHistory(scope);
   }
 
   async previewEstimates(scope: TenantContext, actor: ActorContext, body: unknown) {
@@ -109,18 +122,26 @@ export class CostService {
           const { preview, lines } = await this.estimates(scope, input, tx);
           if (!lines.length || preview.fingerprint !== input.fingerprint)
             throw invalid('Refresh the estimate preview', 'STALE_PREVIEW');
-          await this.deps.repository.appendEstimates(scope, lines, now, tx);
+          const kind = input.kind ?? 'SALES';
+          await this.deps.repository.appendEstimates(scope, kind, batchId, lines, now, tx);
           await this.deps.outbox.writeMany(
             tx,
             actor,
-            lines.map(({ id }) => ({
+            lines.map(({ id, operationId }) => ({
               eventType: 'OrderCostEstimated' as const,
               aggregateType: 'Order' as const,
               aggregateId: id,
-              payload: { batchId },
+              payload: operationId ? { batchId, operationId } : { batchId },
             })),
           );
-          return { ...input, ...preview, orderIds: lines.map((line) => line.id) };
+          return {
+            ...input,
+            ...preview,
+            kind,
+            rateToman: kind === 'TIME' ? 0 : input.rateToman,
+            orderIds: lines.map((line) => line.id),
+            ...(kind === 'GIFT' ? { operationIds: lines.map((line) => line.operationId) } : {}),
+          };
         },
       },
     );

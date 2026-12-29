@@ -9,6 +9,8 @@ import type {
   CostLineSource,
   CostSubject,
   CurrencyCode,
+  HistoricalCostHistory,
+  HistoricalCostKind,
   OrderCostStatus,
   PaymentGatewayProvider,
   RuleCostComponent,
@@ -96,19 +98,24 @@ export interface OrderMoneyMovements {
 }
 
 export interface EstimateCandidate {
+  readonly operationId?: string;
   readonly id: string;
   readonly bytes: bigint;
   readonly currency: 'IRT' | 'IRR';
 }
 export interface CostRepository {
+  estimateHistory(scope: TenantContext): Promise<HistoricalCostHistory>;
   estimateCandidates(
     scope: TenantContext,
     start: Date,
     end: Date,
+    kind: HistoricalCostKind,
     tx?: TransactionScope,
   ): Promise<EstimateCandidate[]>;
   appendEstimates(
     scope: TenantContext,
+    kind: HistoricalCostKind,
+    batchId: string,
     lines: readonly (EstimateCandidate & { rate: bigint; amount: bigint })[],
     now: Date,
     tx: TransactionScope,

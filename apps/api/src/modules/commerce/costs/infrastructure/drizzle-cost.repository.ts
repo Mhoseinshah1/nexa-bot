@@ -1,6 +1,8 @@
 import { and, asc, desc, eq, inArray, lt, lte, sql } from 'drizzle-orm';
 import {
   HISTORICAL_COST_BATCH,
+  historicalCostHistorySchema,
+  type HistoricalCostKind,
   SALE_ORDER_ORIGINS,
   SALE_ORDER_PURPOSES,
   PAYMENT_GATEWAY_PROVIDERS,
@@ -25,6 +27,8 @@ import {
   products,
   refunds,
   trafficGiftCosts,
+  trafficGiftEstimates,
+  auditLogs,
   walletEntries,
 } from '../../../../infrastructure/persistence/schema.js';
 import { tonPaysMerchantFee } from './provider-fee.js';
@@ -57,13 +61,98 @@ export class DrizzleCostRepository implements CostRepository {
     return tx?.tx ?? this.db;
   }
 
-  async estimateCandidates(
+  async estimateHistory(scope: TenantContext) {
+    // Limit this projection to cost batch summaries. Never expose the audit payload or
+    // individual order identifiers to a caller of the history endpoint.
+    const rows = await this.db
+      .select({
+        id: auditLogs.entityId,
+        recordedAt: auditLogs.occurredAt,
+        recordedBy: auditLogs.actorId,
+        kind: sql<string>`coalesce(${auditLogs.after}->>'kind','SALES')`,
+        start: sql<string>`${auditLogs.after}->>'start'`,
+        end: sql<string>`${auditLogs.after}->>'end'`,
+        rateToman: sql<number>`(${auditLogs.after}->>'rateToman')::int`,
+        count: sql<number>`(${auditLogs.after}->>'count')::int`,
+        trafficBytes: sql<string>`${auditLogs.after}->>'trafficBytes'`,
+        costToman: sql<string>`${auditLogs.after}->>'costToman'`,
+      })
+      .from(auditLogs)
+      .where(
+        and(
+          eq(auditLogs.tenantId, requireTenantId(scope)),
+          eq(auditLogs.action, 'cost.estimate'),
+          eq(auditLogs.entityType, 'CostEstimateBatch'),
+          eq(auditLogs.result, 'SUCCESS'),
+          sql`${auditLogs.actedInTenantId} IS NULL`,
+        ),
+      )
+      .orderBy(desc(auditLogs.occurredAt), desc(auditLogs.id))
+      .limit(50);
+    return historicalCostHistorySchema.parse({
+      items: rows.map((row) => ({ ...row, recordedAt: row.recordedAt.toISOString() })),
+    });
+  }
+
+  private async giftCandidates(
     scope: TenantContext,
     start: Date,
     end: Date,
     tx?: TransactionScope,
   ): Promise<EstimateCandidate[]> {
+    // A grant's target is cumulative. Only a frozen gift delta or a linked bulk grant
+    // states the amount actually allocated. Never estimate from today's service limit.
+    const query = async (lock: boolean) =>
+      (
+        await this.exec(tx).execute<{
+          id: string;
+          operation_id: string;
+          bytes: string;
+          currency: 'IRT' | 'IRR';
+        }>(sql`
+      SELECT o.id, p.id AS operation_id, q.bytes::text AS bytes, coalesce(g.currency,o.currency) AS currency
+      FROM provisioning_operations p
+      JOIN services s ON s.tenant_id=p.tenant_id AND s.id=p.service_id
+      JOIN orders o ON o.tenant_id=s.tenant_id AND o.id=s.order_id
+      LEFT JOIN traffic_gift_costs g ON g.tenant_id=p.tenant_id AND g.operation_id=p.id
+      CROSS JOIN LATERAL (SELECT coalesce(g.traffic_bytes, (
+        SELECT b.traffic_bytes FROM bulk_operation_items i
+        JOIN bulk_operations b ON b.tenant_id=i.tenant_id AND b.id=i.bulk_operation_id
+        WHERE i.tenant_id=p.tenant_id AND i.provisioning_operation_id=p.id
+          AND i.service_id=p.service_id AND b.kind='SERVICE_TRAFFIC'
+      )) AS bytes) q
+      WHERE p.tenant_id=${requireTenantId(scope)} AND s.source='NEXA'
+        AND o.source='NEXA' AND o.origin='STANDARD' AND o.business_domain='VPN'
+        AND p.type='ADD_TRAFFIC' AND p.state='SUCCEEDED'
+        AND p.order_id IS NULL AND p.requested_by_customer_id IS NULL
+        AND p.completed_at>=${start.toISOString()}::timestamptz AND p.completed_at<${end.toISOString()}::timestamptz
+        AND coalesce(g.currency,o.currency) IN ('IRT','IRR')
+        AND g.amount IS NULL AND (g.rule_ids IS NULL OR g.rule_ids='[]'::jsonb) AND q.bytes>0
+        AND NOT EXISTS (SELECT 1 FROM traffic_gift_estimates e WHERE e.tenant_id=p.tenant_id AND e.operation_id=p.id)
+      ORDER BY p.id LIMIT ${HISTORICAL_COST_BATCH + 1} ${lock ? sql`FOR UPDATE OF p` : sql``}
+    `)
+      ).rows;
+    const locked = tx ? await query(true) : null;
+    const rows = await query(false);
+    if (locked && rows.some((row, index) => locked[index]?.operation_id !== row.operation_id))
+      return [];
+    return rows.map((row) => ({
+      id: row.id,
+      operationId: row.operation_id,
+      bytes: BigInt(row.bytes),
+      currency: row.currency,
+    }));
+  }
+
+  async estimateCandidates(
+    scope: TenantContext,
+    start: Date,
+    end: Date,
+    kind: HistoricalCostKind,
+    tx?: TransactionScope,
+  ): Promise<EstimateCandidate[]> {
     const tenantId = requireTenantId(scope);
+    if (kind === 'GIFT') return this.giftCandidates(scope, start, end, tx);
     const query = () =>
       this.exec(tx)
         .select({ id: orders.id, bytes: orders.lineTrafficBytes, currency: orders.currency })
@@ -76,14 +165,30 @@ export class DrizzleCostRepository implements CostRepository {
             eq(orders.businessDomain, 'VPN'),
             inArray(orders.state, ['PAID', 'REFUNDED']),
             inArray(orders.currency, ['IRT', 'IRR']),
-            inArray(orders.purpose, [
-              'NEW_SERVICE',
-              'CUSTOM_SERVICE',
-              'RENEW',
-              'ADD_TRAFFIC',
-              'ADD_TRAFFIC_TIME',
-            ]),
-            sql`${orders.lineTrafficBytes}>0 AND ${orders.settledAt}>=${start.toISOString()}::timestamptz AND ${orders.settledAt}<${end.toISOString()}::timestamptz
+            kind === 'TIME'
+              ? and(
+                  eq(orders.purpose, 'ADD_TIME'),
+                  eq(orders.lineTrafficBytes, 0n),
+                  sql`${orders.lineDurationDays}>0`,
+                )
+              : kind === 'TRIAL'
+                ? and(
+                    eq(orders.purpose, 'TRIAL'),
+                    eq(orders.totalAmount, 0n),
+                    sql`EXISTS (
+              SELECT 1 FROM services s JOIN provisioning_operations p ON p.tenant_id=s.tenant_id AND p.service_id=s.id
+              WHERE s.tenant_id=${orders.tenantId} AND s.order_id=${orders.id} AND s.source='NEXA'
+                AND p.type='PROVISION' AND p.state='SUCCEEDED')`,
+                  )
+                : inArray(orders.purpose, [
+                    'NEW_SERVICE',
+                    'CUSTOM_SERVICE',
+                    'RENEW',
+                    'ADD_TRAFFIC',
+                    'ADD_TRAFFIC_TIME',
+                  ]),
+            kind === 'TIME' ? undefined : sql`${orders.lineTrafficBytes}>0`,
+            sql`${orders.settledAt}>=${start.toISOString()}::timestamptz AND ${orders.settledAt}<${end.toISOString()}::timestamptz
         AND NOT EXISTS (SELECT 1 FROM order_cost_lines l WHERE l.tenant_id=${orders.tenantId} AND l.order_id=${orders.id} AND l.component NOT IN ('PAYMENT_FEE','COMPENSATION'))
         AND NOT EXISTS (SELECT 1 FROM order_cost_observations o WHERE o.tenant_id=${orders.tenantId} AND o.order_id=${orders.id} AND o.component NOT IN ('PAYMENT_FEE','COMPENSATION'))`,
           ),
@@ -104,11 +209,28 @@ export class DrizzleCostRepository implements CostRepository {
   }
   async appendEstimates(
     scope: TenantContext,
+    kind: HistoricalCostKind,
+    batchId: string,
     lines: readonly (EstimateCandidate & { rate: bigint; amount: bigint })[],
     now: Date,
     tx: TransactionScope,
   ) {
     const tenantId = requireTenantId(scope);
+    if (kind === 'GIFT') {
+      await tx.tx.insert(trafficGiftEstimates).values(
+        lines.map((line) => ({
+          tenantId,
+          batchId,
+          recordedAt: now,
+          operationId: line.operationId!,
+          trafficBytes: line.bytes,
+          unitAmount: line.rate,
+          currency: line.currency,
+          amount: line.amount,
+        })),
+      );
+      return;
+    }
     // Preserve the original settlement snapshot, including an UNKNOWN assessment.
     await tx.tx
       .insert(orderCostSnapshots)
@@ -129,7 +251,7 @@ export class DrizzleCostRepository implements CostRepository {
         lineNo: 0,
         component: 'PROVIDER' as const,
         source: 'HISTORICAL_ESTIMATE' as const,
-        basis: 'PER_GB' as const,
+        basis: kind === 'TIME' ? ('PER_ORDER' as const) : ('PER_GB' as const),
         unitAmount: rate,
         currency,
         amount,
@@ -292,9 +414,8 @@ export class DrizzleCostRepository implements CostRepository {
                 eq(orders.totalAmount, 0n),
               )
             : inArray(orders.purpose, [...SOLD_PURPOSES]),
-          capture === undefined
-            ? undefined
-            : and(eq(orders.source, 'NEXA'), eq(orders.state, 'PAID')),
+          eq(orders.source, 'NEXA'),
+          capture === undefined ? undefined : eq(orders.state, 'PAID'),
           inArray(orders.origin, [...SALE_ORDER_ORIGINS]),
         ),
       );

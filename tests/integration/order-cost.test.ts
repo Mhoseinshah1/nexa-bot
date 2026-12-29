@@ -138,6 +138,145 @@ describe('what a sale cost', () => {
       ...more,
     });
 
+  const window = { start: '2000-01-01T00:00:00.000Z', end: '2099-01-01T00:00:00.000Z' };
+  async function seedOrder(plan: string, purpose: string, source = 'NEXA', origin = 'STANDARD') {
+    const id = ctx.container.ids.uuid();
+    const total = purpose === 'TRIAL' ? 0 : 40000;
+    await rows(sql`INSERT INTO orders (id,tenant_id,customer_id,state,purpose,product_id,panel_id,line_title,
+      line_duration_days,line_traffic_bytes,line_quantity,line_unit_price_amount,subtotal_amount,
+      discount_amount,total_amount,currency,quote,confirmed_at,settled_at,created_at,origin,source,source_ref)
+      VALUES (${id},${tenantA.tenantId},${customer},'PAID',${purpose},${plan},${panel},'Order',
+      ${purpose === 'ADD_TRAFFIC' ? 0 : 30},${purpose === 'ADD_TIME' ? 0 : 1073741824},1,${total},${total},0,${total},'IRT','{}'::jsonb,
+      now(),now(),now(),${origin},${source},${source === 'NEXA' ? null : id})`);
+    return id;
+  }
+  async function seedService(orderId: string, plan: string, source = 'NEXA') {
+    const id = ctx.container.ids.uuid();
+    await rows(sql`INSERT INTO services(id,tenant_id,customer_id,order_id,panel_id,product_id,state,
+     provider_username,traffic_limit_bytes,provisioned_at,created_at,source,source_ref)
+     VALUES(${id},${tenantA.tenantId},${customer},${orderId},${panel},${plan},'ACTIVE',
+     ${'nx' + String(++n)},1073741824,now(),now(),${source},${source === 'NEXA' ? null : id})`);
+    return id;
+  }
+  async function provision(serviceId: string, type: string, orderId: string | null) {
+    const id = ctx.container.ids.uuid();
+    await rows(sql`INSERT INTO provisioning_operations (id,tenant_id,operation_id,service_id,panel_id,
+      type,state,order_id,completed_at,target_expires_at,target_traffic_limit_bytes)
+      VALUES (${id},${tenantA.tenantId},${id.replaceAll('-', '').slice(-16)},${serviceId},${panel},
+      ${type},'SUCCEEDED',${orderId},now(),${type === 'RENEW' ? new Date().toISOString() : null},${type === 'ADD_TRAFFIC' ? 1610612736 : null})`);
+    return id;
+  }
+
+  it('charges only the new NEXA renewal of a Mirza service, never its original purchase, imported history or foreign rows', async () => {
+    const plan = await product();
+    const imported = await seedOrder(plan, 'NEW_SERVICE', 'MIRZA', 'LEGACY_HISTORY');
+    const service = await seedService(imported, plan, 'MIRZA');
+    const renewal = await seedOrder(plan, 'RENEW');
+    await provision(service, 'RENEW', renewal);
+    await seedOrder(plan, 'ADD_TRAFFIC', 'MIRZA');
+    await seedOrder(plan, 'ADD_TIME', 'MIRZA');
+    await seedOrder(plan, 'RENEW', 'MIRZA', 'LEGACY_HISTORY');
+    const cost = ctx.container.costs;
+    await expect(cost.previewEstimates(tenantA, owner, window)).rejects.toThrow();
+    const preview = await cost.previewEstimates(tenantA, owner, { ...window, rateToman: 3000 });
+    expect(preview).toMatchObject({ count: 1, costToman: '3000' });
+    await cost.applyEstimates(tenantA, owner, {
+      ...window,
+      rateToman: 3000,
+      fingerprint: preview.fingerprint,
+      confirmed: true,
+      idempotencyKey: key(),
+    });
+    expect(await rows(sql`select order_id, amount::text from order_cost_lines`)).toEqual([
+      { order_id: renewal, amount: '3000' },
+    ]);
+    expect((await cost.previewEstimates(tenantA, owner, { ...window, kind: 'TIME' })).count).toBe(
+      0,
+    );
+  });
+
+  it('prices only fulfilled native trials and exact gift deltas, preserving unknown snapshots and excluding Mirza', async () => {
+    const plan = await product();
+    await seedOrder(plan, 'TRIAL');
+    for (const source of ['NEXA', 'MIRZA']) {
+      const trial = await seedOrder(plan, 'TRIAL', source);
+      const service = await seedService(trial, plan, source);
+      await provision(service, 'PROVISION', trial);
+      const gift = await provision(service, 'ADD_TRAFFIC', null);
+      await rows(sql`INSERT INTO traffic_gift_costs(tenant_id,operation_id,completed_at,traffic_bytes,currency,amount,rule_ids)
+        VALUES (${tenantA.tenantId},${gift},now(),536870912,'IRT',NULL,'[]')`);
+    }
+    const cost = ctx.container.costs;
+    for (const [kind, expected] of [
+      ['TRIAL', '4000'],
+      ['GIFT', '2000'],
+    ] as const) {
+      const input = { ...window, kind, rateToman: 4000 };
+      const preview = await cost.previewEstimates(tenantA, owner, input);
+      expect(preview).toMatchObject({ count: 1, costToman: expected });
+      const apply = {
+        ...input,
+        confirmed: true,
+        idempotencyKey: key(),
+        fingerprint: preview.fingerprint,
+      };
+      const result = await cost.applyEstimates(tenantA, owner, apply);
+      expect(await cost.applyEstimates(tenantA, owner, apply)).toEqual(result);
+      expect((await cost.previewEstimates(tenantA, owner, input)).count).toBe(0);
+    }
+    expect(await rows(sql`select amount::text from traffic_gift_estimates`)).toEqual([
+      { amount: '2000' },
+    ]);
+    expect(
+      await rows(sql`select count(*)::int as n from traffic_gift_costs where amount IS NULL`),
+    ).toEqual([{ n: 2 }]);
+    await expect(rows(sql`update traffic_gift_estimates set amount=0`)).rejects.toThrow();
+    const report = await ctx.container.reports.profit(
+      tenantA,
+      owner,
+      { range: 'TODAY' },
+      { section: 'VPN' },
+    );
+    expect(report.totals).toMatchObject({
+      orders: 0,
+      netRevenue: '0',
+      directCost: '4000',
+      trafficGiftCost: '2000',
+      operatingProfit: '-6000',
+    });
+  });
+
+  it('requires confirmation, caps zero-cost time batches at 500 and never rewrites an existing zero', async () => {
+    const plan = await product();
+    await rows(sql`INSERT INTO orders (id,tenant_id,customer_id,state,purpose,product_id,panel_id,line_title,
+      line_duration_days,line_traffic_bytes,line_quantity,line_unit_price_amount,subtotal_amount,
+      discount_amount,total_amount,currency,quote,confirmed_at,settled_at,created_at)
+      SELECT gen_random_uuid(),${tenantA.tenantId},${customer},'PAID','ADD_TIME',${plan},${panel},'Time',
+      30,0,1,1000,1000,0,1000,'IRT','{}'::jsonb,now(),now(),now() FROM generate_series(1,501)`);
+    const cost = ctx.container.costs;
+    const input = { ...window, kind: 'TIME' };
+    const preview = await cost.previewEstimates(tenantA, owner, input);
+    expect(preview).toMatchObject({ count: 500, costToman: '0', more: true, trafficBytes: '0' });
+    const apply = { ...input, idempotencyKey: key(), fingerprint: preview.fingerprint };
+    await expect(cost.applyEstimates(tenantA, owner, apply)).rejects.toThrow();
+    await cost.applyEstimates(tenantA, owner, { ...apply, confirmed: true });
+    await expect(
+      cost.applyEstimates(tenantA, owner, { ...apply, confirmed: true, idempotencyKey: key() }),
+    ).rejects.toThrow();
+    expect(await cost.previewEstimates(tenantA, owner, input)).toMatchObject({
+      count: 1,
+      more: false,
+    });
+    expect(
+      await rows(
+        sql`select count(*)::int as n from order_cost_lines where amount=0 and converted_amount=0 and basis='PER_ORDER'`,
+      ),
+    ).toEqual([{ n: 500 }]);
+    expect((await cost.estimateHistory(tenantA, owner)).items).toMatchObject([
+      { kind: 'TIME', count: 500, rateToman: 0, costToman: '0' },
+    ]);
+  });
+
   it('estimates only native sales using the quantity on each historical order, including rial', async () => {
     const plan = await product();
     const put = async (
@@ -164,7 +303,11 @@ describe('what a sale cost', () => {
     await put('CUSTOM_SERVICE');
     const rial = await put('ADD_TRAFFIC', 'NEXA', 'STANDARD', 536870912, 'IRR');
     const cost = ctx.container.costs;
-    const input = { start: '2000-01-01T00:00:00.000Z', end: '2099-01-01T00:00:00.000Z' };
+    const input = {
+      rateToman: 3000,
+      start: '2000-01-01T00:00:00.000Z',
+      end: '2099-01-01T00:00:00.000Z',
+    };
     const preview = await cost.previewEstimates(tenantA, owner, input);
     expect(preview).toMatchObject({ count: 4, trafficBytes: '3758096384', costToman: '10500' });
     await cost.applyEstimates(tenantA, owner, {
@@ -185,7 +328,11 @@ describe('what a sale cost', () => {
     const productId = await product();
     const orderId = await sell(productId);
     const { costs, reports } = ctx.container;
-    const input = { start: '2000-01-01T00:00:00.000Z', end: '2099-01-01T00:00:00.000Z' };
+    const input = {
+      rateToman: 3000,
+      start: '2000-01-01T00:00:00.000Z',
+      end: '2099-01-01T00:00:00.000Z',
+    };
     const preview = () => costs.previewEstimates(tenantA, owner, input);
     const other = adminActorFor(
       await createAdmin(ctx.container, tenantB, { username: 'other-cost', roleKeys: ['owner'] }),
