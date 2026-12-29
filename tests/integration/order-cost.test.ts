@@ -295,6 +295,12 @@ describe('what a sale cost', () => {
         now(),now(),now(),${origin},${source},${source === 'NEXA' ? null : id})`);
       return id;
     };
+    const undelivered = await sell(plan);
+    await rows(sql`UPDATE orders SET state='REFUNDED', refunded_at=now() WHERE id=${undelivered}`);
+    await rows(sql`INSERT INTO refunds (id,tenant_id,payment_id,customer_id,order_id,state,channel,
+        amount,currency,reason,completed_at,created_at)
+      SELECT ${ctx.container.ids.uuid()},tenant_id,id,customer_id,order_id,'COMPLETED','WALLET_CREDIT',
+        amount,currency,'UNDELIVERABLE',now(),now() FROM payments WHERE order_id=${undelivered}`);
     await put('NEW_SERVICE', 'MIRZA', 'LEGACY_HISTORY');
     await put('NEW_SERVICE', 'MIRZA');
     await put('NEW_SERVICE', 'NEXA', 'STANDARD', 0);

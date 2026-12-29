@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, inArray, lt, lte, sql } from 'drizzle-orm';
 import {
+  AUTOMATIC_REFUND_REASON,
   HISTORICAL_COST_BATCH,
   historicalCostHistorySchema,
   type HistoricalCostKind,
@@ -167,6 +168,13 @@ export class DrizzleCostRepository implements CostRepository {
             eq(orders.origin, 'STANDARD'),
             eq(orders.businessDomain, 'VPN'),
             inArray(orders.state, ['PAID', 'REFUNDED']),
+            // Match the automatic refund lane. An operator can enter the same free-text reason.
+            sql`NOT EXISTS (
+              SELECT 1 FROM refunds r
+               WHERE r.tenant_id=${orders.tenantId} AND r.order_id=${orders.id}
+                 AND r.state='COMPLETED' AND r.channel='WALLET_CREDIT'
+                 AND r.requested_by_admin_id IS NULL AND r.reason=${AUTOMATIC_REFUND_REASON}
+            )`,
             inArray(orders.currency, ['IRT', 'IRR']),
             kind === 'TIME'
               ? and(
