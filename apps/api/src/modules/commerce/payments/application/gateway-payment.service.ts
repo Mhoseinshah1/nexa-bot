@@ -124,7 +124,7 @@ import {
   sanitizedErrorCode,
 } from '../../../platform/opslog/application/error-events.js';
 import { GatewayInquiryHealth } from './gateway-inquiry-health.js';
-import { readCardSwitchLimits } from './card-switch-limits.js';
+import { readGatewaySwitchLimits } from './card-switch-limits.js';
 import {
   cancelledAttemptPollingOpen,
   lateCreditPollAt,
@@ -615,7 +615,7 @@ export interface GatewayPaymentServiceDeps {
    * (a courtesy: the tap decides again under the payment's lock). Absent, the screen applies
    * the provider's rules alone.
    */
-  readonly cardSwitchSettings?: Pick<SettingsResolver, 'valueOf'>;
+  readonly cardSwitchSettings?: Pick<SettingsResolver, 'valueOf' | 'resolve'>;
   /**
    * R9 C1: one provider rejection reason as the customer reads it (`rejectReasonFa`, bound
    * from `@nexa/i18n` by the container: this layer may not import the catalogue). Absent:
@@ -5264,7 +5264,7 @@ export class GatewayPaymentService {
       latestCancel,
       latestRefund,
       openElsewherePaymentId,
-      changeAllowance: await this.changeAllowanceFor(scope, invoice.paymentId),
+      changeAllowance: await this.changeAllowanceFor(scope, invoice.paymentId, invoice.provider),
       ...(invoice.tonPaysV2 === undefined
         ? {}
         : {
@@ -5284,13 +5284,14 @@ export class GatewayPaymentService {
   private async changeAllowanceFor(
     scope: TenantContext,
     paymentId: PaymentId,
+    provider: GatewayInvoiceRecord['provider'],
   ): Promise<CardChangeAllowance | null> {
     const settings = this.deps.cardSwitchSettings;
     const cards = this.deps.cardTransfer;
     if (settings === undefined || cards === undefined) return null;
     try {
       return {
-        limits: await readCardSwitchLimits(settings, scope),
+        limits: await readGatewaySwitchLimits(settings, scope, provider),
         ...(await cards.cardChangeUsage(scope, paymentId)),
       };
     } catch (error: unknown) {
