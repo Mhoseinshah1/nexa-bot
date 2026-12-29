@@ -611,6 +611,8 @@ export const CONTROL_ERROR_CODES = {
   CLIENT_APP_VIDEO_BOT_UNAVAILABLE: 'control.client_app_video_bot_unavailable',
   /** No such video prompt of this administrator for this app. */
   CLIENT_APP_VIDEO_SESSION_NOT_FOUND: 'control.client_app_video_session_not_found',
+  /** The isolated artwork decoder is busy or unavailable. Retry with the same image. */
+  IMAGE_PROCESSOR_UNAVAILABLE: 'control.image_processor_unavailable',
 } as const;
 
 /**
