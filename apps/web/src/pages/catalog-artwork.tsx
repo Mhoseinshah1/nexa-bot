@@ -7,6 +7,7 @@ import {
   type CatalogArt,
 } from '@nexa/contracts';
 import { catalogArtImageUrl, fetchCatalogArt, saveCatalogArt } from '../api/client';
+import { formatNumber } from '../format';
 import { t } from '../i18n/web.fa';
 import { useSubmissionKey } from '../submission-key';
 import { Card, Banner, ErrorRef, StateSwitch, useToast } from '../ui/kit';
@@ -82,7 +83,7 @@ function Editor({
       submission.settle();
       toast({
         tone: 'ok',
-        message: t('web.catalog_art_changed') + ' ' + result.changed.toLocaleString('fa-IR'),
+        message: t('web.catalog_art_changed') + ' ' + formatNumber(result.changed),
       });
       await reload();
     },
@@ -99,11 +100,11 @@ function Editor({
     ' · ' +
     t('web.catalog_art_selected') +
     ' ' +
-    ids.length.toLocaleString('fa-IR') +
+    formatNumber(ids.length) +
     ' · ' +
     t('web.catalog_art_existing') +
     ' ' +
-    existing.toLocaleString('fa-IR');
+    formatNumber(existing);
   return (
     <fieldset disabled={save.isPending} className="miniapp-appearance-image">
       <label>
