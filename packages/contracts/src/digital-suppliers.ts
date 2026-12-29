@@ -153,6 +153,7 @@ export const supplierReportQuerySchema = z
 export type SupplierReportQuery = z.infer<typeof supplierReportQuerySchema>;
 const amount = z.string().regex(/^-?[0-9]+$/u);
 const reportRow = z.strictObject({
+  supplierId: id.nullable().optional(),
   intentId: id,
   orderId: id.nullable(),
   createdAt: z.iso.datetime(),
@@ -203,6 +204,7 @@ export const supplierReportSchema = z.strictObject({
     z.strictObject({
       currency: currencyCodeSchema,
       supplierName: label,
+      supplierId: id.nullable().optional(),
       count: z.number().int().nonnegative(),
       executed: z.number().int().nonnegative(),
       failed: z.number().int().nonnegative(),
