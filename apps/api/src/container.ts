@@ -665,6 +665,7 @@ import {
   DIGITAL_MANUAL_DELIVERY_HOURS_SETTING,
   DIGITAL_RESERVATION_MINUTES_SETTING,
   DIGITAL_STORE_ACCESS_MODE_SETTING,
+  FUTURE_COST_RULES_SETTING,
   GATEWAY_COST_RATES_SETTING,
   formatLatinPercent,
   TELEGRAM_STARS_PRE_CHECKOUT_MARGIN_MS,
@@ -673,6 +674,7 @@ import {
   type PermissionKey,
   miniAppShopPath,
   type DigitalPaymentMethod,
+  type FutureCostRules,
   type GatewayCostRates,
   type PaymentId,
   type SalesChannel,
@@ -4811,6 +4813,8 @@ export function createContainer(
   const growthRecorder = new GrowthRecorder({ repository: growthRepository, uow, clock, logger });
   const costCapture = new CostCaptureService({
     repository: costRepository,
+    futureRules: (scope, tx) =>
+      settingsResolver.valueOf<FutureCostRules>(scope, FUTURE_COST_RULES_SETTING, tx),
     feeRates: (scope, tx) =>
       settingsResolver.valueOf<GatewayCostRates>(scope, GATEWAY_COST_RATES_SETTING, tx),
     giftCurrency: (scope, tx) =>
@@ -9103,6 +9107,7 @@ export function createContainer(
 
   const bulkRickpanelUsage = role === 'provisioner' && config.RICKPANEL_BULK_USAGE_SYNC_ENABLED;
   const provisioner = new ProvisionerService({
+    captureTrialCost: (...args) => costCapture.trialDelivered(...args),
     captureTrafficGiftCost: (...args) => costCapture.trafficGift(...args),
     bulkRickpanelUsage,
     isWheelDeliveryOperation: (scope, operationId, tx) =>
