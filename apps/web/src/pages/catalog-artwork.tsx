@@ -16,8 +16,8 @@ import { FilePicker } from '../ui/file-picker';
 import { DraftImage, fileAsBase64 } from './appearance-image';
 import { messageFor } from './settings';
 
-type Props = { botId: string; shop: ArtShop };
-export function CatalogArtwork({ botId, shop }: Props) {
+type Props = { botId: string; shop: ArtShop; fallback: string | null };
+export function CatalogArtwork({ botId, shop, fallback }: Props) {
   const query = useQuery({
     queryKey: ['catalog-art', botId, shop],
     queryFn: () => fetchCatalogArt(botId, shop),
@@ -32,6 +32,7 @@ export function CatalogArtwork({ botId, shop }: Props) {
             data={query.data}
             botId={botId}
             shop={shop}
+            fallback={fallback}
             reload={async () => {
               await query.refetch();
             }}
@@ -44,10 +45,13 @@ export function CatalogArtwork({ botId, shop }: Props) {
 function Editor({
   botId,
   shop,
+  fallback,
   data,
   reload,
 }: Props & { data: CatalogArt; reload: () => Promise<void> }) {
-  const [category, setCategory] = useState(false);
+  const [target, setTarget] = useState<'product' | 'category' | 'variant'>('product');
+  const category = target === 'category';
+  const variant = target === 'variant';
   const [ids, setIds] = useState<string[]>([]);
   const [page, setPage] = useState(0);
   const [replace, setReplace] = useState(false);
@@ -55,7 +59,7 @@ function Editor({
   const [confirm, setConfirm] = useState<'apply' | 'delete' | null>(null);
   const submission = useSubmissionKey();
   const toast = useToast();
-  const rows = data.entries.filter((row) => row.category === category);
+  const rows = data.entries.filter((row) => row.category === category && !!row.variant === variant);
   const selected = new Set(ids);
   const overLimit = ids.length > 10000;
   const existing = rows.filter((row) => selected.has(row.id) && row.digest).length;
@@ -68,7 +72,14 @@ function Editor({
       const change =
         action === 'visibility'
           ? { kind: 'visibility', enabled: !data.enabled }
-          : { kind: 'assign', category, ids, replace: replace || action === 'delete', image };
+          : {
+              kind: 'assign',
+              category,
+              ...(variant ? { variant: true } : {}),
+              ids,
+              replace: replace || action === 'delete',
+              image,
+            };
       const payload = { change, expectedVersion: data.version };
       return saveCatalogArt(
         botId,
@@ -94,7 +105,13 @@ function Editor({
     (!['image/png', 'image/jpeg'].includes(file.type) ||
       file.size > MINIAPP_APPEARANCE_IMAGE_MAX_BYTES ||
       !file.size);
-  const scope = t(category ? 'web.catalog_art_categories' : 'web.catalog_art_products');
+  const scope = t(
+    variant
+      ? 'web.catalog_art_variants'
+      : category
+        ? 'web.catalog_art_categories'
+        : 'web.catalog_art_products',
+  );
   const summary =
     scope +
     ' · ' +
@@ -111,19 +128,34 @@ function Editor({
         <input type="checkbox" checked={data.enabled} onChange={() => save.mutate('visibility')} />
         {t('web.catalog_art_visible')}
       </label>
-      <button
-        type="button"
-        className="btn secondary"
-        onClick={() => {
-          setCategory(!category);
-          setIds([]);
-          setPage(0);
-          setReplace(false);
-          setFile(null);
-        }}
-      >
-        {t(category ? 'web.catalog_art_products' : 'web.catalog_art_categories')}
-      </button>
+      <div className="btn-group">
+        {(['product', 'category', 'variant'] as const).map((kind) =>
+          kind === 'variant' && shop !== 'digital' ? null : (
+            <button
+              key={kind}
+              type="button"
+              className="btn secondary"
+              aria-pressed={kind === target}
+              onClick={() => {
+                if (kind === target) return;
+                setTarget(kind);
+                setIds([]);
+                setPage(0);
+                setReplace(false);
+                setFile(null);
+              }}
+            >
+              {t(
+                kind === 'variant'
+                  ? 'web.catalog_art_variants'
+                  : kind === 'category'
+                    ? 'web.catalog_art_categories'
+                    : 'web.catalog_art_products',
+              )}
+            </button>
+          ),
+        )}
+      </div>
       <h3>{scope}</h3>
       {overLimit && <Banner tone="danger">{t('web.catalog_art_limit')}</Banner>}
       {!category && (
@@ -133,7 +165,7 @@ function Editor({
             checked={rows.length > 0 && ids.length === rows.length}
             onChange={(event) => setIds(event.target.checked ? rows.map((row) => row.id) : [])}
           />
-          {t('web.catalog_art_all')}
+          {t(variant ? 'web.catalog_art_all_variants' : 'web.catalog_art_all')}
         </label>
       )}
       {rows.slice(page * 10, page * 10 + 10).map((row) => (
@@ -153,13 +185,18 @@ function Editor({
             }
           />
           {row.title}
-          {row.digest && (
+          {(row.digest || (data.enabled && !category && (row.inherited || fallback))) && (
             <img
               loading="lazy"
               width={60}
               height={60}
-              src={catalogArtImageUrl(botId, shop, row.digest)}
-              alt={row.title}
+              src={
+                row.digest || row.inherited
+                  ? catalogArtImageUrl(botId, shop, (row.digest ?? row.inherited)!)
+                  : (fallback ?? undefined)
+              }
+              alt=""
+              title={row.digest ? row.title : t('web.catalog_art_inherited')}
             />
           )}
         </label>
