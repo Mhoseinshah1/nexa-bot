@@ -9,7 +9,7 @@ import {
 } from '@nexa/contracts';
 import { fetchSupplierReport } from '../api/client';
 import { t, type WebKey } from '../i18n/web.fa';
-import { Card, Field, Select, Input, Button, Banner, ErrorRef } from '../ui/kit';
+import { Card, Field, Select, Input, Button, Banner, Disclosure, ErrorRef } from '../ui/kit';
 import { DateField } from '../ui/date-field';
 import { downloadCsv, toCsv } from '../ui/row-export';
 import { buildXlsx, XLSX_TYPE } from '../ui/xlsx';
@@ -252,10 +252,14 @@ export function SupplierReportPanel({
             </div>
           )}
           {report.data.rows.map((row) => (
-            <details key={row.intentId}>
-              <summary>
-                {row.supplierName} · {row.sku} · {row.variant} · {t(finding[row.finding])}
-              </summary>
+            <Disclosure
+              key={row.intentId}
+              summary={
+                <>
+                  {row.supplierName} · {row.sku} · {row.variant} · {t(finding[row.finding])}
+                </>
+              }
+            >
               <dl>
                 {columns().map((column) => (
                   <div key={column.header}>
@@ -273,7 +277,7 @@ export function SupplierReportPanel({
               {mayViewOrders && row.orderId && (
                 <DigLink to={`orders/${row.orderId}`}>{t('web.order_detail')}</DigLink>
               )}
-            </details>
+            </Disclosure>
           ))}
         </>
       )}
