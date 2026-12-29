@@ -1,9 +1,10 @@
-import { useState, type ChangeEvent } from 'react';
+import { useEffect, useState, type ChangeEvent } from 'react';
 import {
   MINIAPP_RECEIPT_IMAGE_TYPES,
   MINIAPP_RECEIPT_MAX_BYTES,
   MINIAPP_ROUTES,
   miniAppReceiptResponseSchema,
+  miniAppPaymentStatusSchema,
   type MiniAppCardInstruction,
 } from '@nexa/contracts';
 import { useApp } from '../app.js';
@@ -25,6 +26,40 @@ export function CardPay({ instruction }: { instruction: MiniAppCardInstruction }
   const { api, replace } = useApp();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The invoice may have changed in chat. Preserve the file picker when the
+  // same transfer is still payable and let the server decide any late receipt.
+  useEffect(() => {
+    if (busy) return;
+    const { paymentId, expiresAt } = instruction;
+    let live = true;
+    const status = () => replace({ name: 'pay', paymentId });
+    const check = async () => {
+      if (document.visibilityState !== 'visible') return;
+      try {
+        const current = await api.get(
+          MINIAPP_ROUTES.payment,
+          { paymentId },
+          miniAppPaymentStatusSchema,
+        );
+        if (!live) return;
+        if (current.state !== 'PENDING' || current.receiptFiled || !current.instruction) status();
+        else if (JSON.stringify(current.instruction) !== JSON.stringify(instruction))
+          replace({ name: 'card', instruction: current.instruction });
+      } catch {
+        if (live) status();
+      }
+    };
+    document.addEventListener('visibilitychange', check);
+    const timer =
+      expiresAt === null
+        ? undefined
+        : window.setTimeout(status, Math.max(0, Date.parse(expiresAt) - Date.now()));
+    return () => {
+      live = false;
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', check);
+    };
+  }, [api, busy, instruction, replace]);
   const upload = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = '';

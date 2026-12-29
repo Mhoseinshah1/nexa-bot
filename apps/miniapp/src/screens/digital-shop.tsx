@@ -878,7 +878,8 @@ function Pay({
     </Button>
   );
 
-  if (live?.method === 'TELEGRAM_STARS') {
+  const review = live?.state === 'UNKNOWN' || live?.receiptFiled === true;
+  if (!review && live?.method === 'TELEGRAM_STARS') {
     return (
       <Card>
         {live.gateway?.inAppInvoice === true ? (
@@ -960,10 +961,10 @@ function Pay({
           </Button>
         </Card>
       )}
-      {order.channel === 'EXTERNAL_WEB' && live?.receiptFiled !== true && (
+      {order.channel === 'EXTERNAL_WEB' && !review && (
         <Methods orderId={orderId} current={live?.method ?? null} busy={busy} act={act} />
       )}
-      {cancel}
+      {!review && cancel}
     </>
   );
 }

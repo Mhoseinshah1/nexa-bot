@@ -209,8 +209,14 @@ export class MiniAppDigitalOrdersController {
         paymentId,
       ));
     if (payment === null) return null;
+    const payable =
+      payment.state === 'PENDING' &&
+      payment.providerReviewUntil === null &&
+      payment.expiresAt !== null &&
+      payment.expiresAt > this.container.clock.now() &&
+      (attempt === null || attempt.invoice.outcome === null);
     const instruction =
-      payment.method === 'MANUAL_TRANSFER' && payment.state === 'PENDING'
+      payment.method === 'MANUAL_TRANSFER' && payable
         ? await this.container.digitalPaymentService.pendingTransferInstructionForCustomer(
             scope,
             customer.id,
@@ -226,12 +232,14 @@ export class MiniAppDigitalOrdersController {
       gateway = {
         ...attemptWire(
           attempt,
-          stars && (await this.container.digitalStarsInvoice.offersInApp(call.context, attempt)),
+          payable &&
+            stars &&
+            (await this.container.digitalStarsInvoice.offersInApp(call.context, attempt)),
         ),
         // Outside Telegram the customer goes to the provider's own page, whichever provider.
-        ...(stars ? {} : { paysInChat: false, payUrl: webPayUrl(attempt) }),
+        ...(stars ? {} : { paysInChat: false, payUrl: payable ? webPayUrl(attempt) : null }),
       };
-      if (payment.state === 'PENDING') transfer = providerCardWire(attempt);
+      if (payable) transfer = providerCardWire(attempt);
       const facts = stars ? null : await lane.cardFactsFor(scope, attempt.invoice);
       receiptFiled = (facts?.submissions.length ?? 0) > 0;
     } else if (payment.method === 'MANUAL_TRANSFER') {
@@ -249,8 +257,11 @@ export class MiniAppDigitalOrdersController {
         : payment.method) as DigitalPaymentMethod,
       state: payment.state,
       receiptFiled,
-      gateway,
-      transfer,
+      gateway:
+        gateway && (!payable || receiptFiled)
+          ? { ...gateway, payUrl: null, inAppInvoice: false }
+          : gateway,
+      transfer: receiptFiled ? null : transfer,
     };
   }
 

@@ -284,6 +284,26 @@ describe('the digital shop’s screens', () => {
     ]);
   });
 
+  it('holds an unknown payment for review without offering another charge', async () => {
+    serve({
+      [`GET /digital-orders/${ID}`]: detail({
+        payment: {
+          id: OTHER,
+          method: 'TONPAYS',
+          state: 'UNKNOWN',
+          receiptFiled: false,
+          transfer: null,
+          gateway: null,
+        },
+      }),
+    });
+    render(<DigitalOrder orderId={ID} />);
+    await screen.findByText(fa('miniapp.digital_under_review'));
+    expect(screen.queryByText(fa('miniapp.digital_cancel'))).toBeNull();
+    expect(screen.queryByText(fa('miniapp.digital_other_method'))).toBeNull();
+    expect(sent).toEqual([]);
+  });
+
   it('offers the shop’s methods on the web, and Stars alone inside Telegram', async () => {
     serve({
       [`GET /digital-orders/${ID}`]: detail({}),
