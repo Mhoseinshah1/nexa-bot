@@ -40,7 +40,7 @@ import {
  * - the create answers the batch and never a code; the CSV is an attachment, no-store, nosniff;
  * - an operator without the keys gets 403 on every write and on the download;
  * - the mini app draws the field only while the flag is on, redeems through the same service as
- *   the bot, and answers one REJECTED for a used code.
+ *   the bot, and discloses a past redemption only to the customer who redeemed it.
  */
 
 const ORIGIN = 'https://admin.example.test';
@@ -317,12 +317,22 @@ describe('gift cards over HTTP', () => {
         balance: { amountMinor: '40000', currency: 'IRT' },
       });
       const again = await call(token, 'POST', MINIAPP_ROUTES.walletGiftCard, { code });
-      expect(JSON.parse(again.body)).toEqual({ outcome: 'REJECTED' });
+      expect(JSON.parse(again.body)).toEqual({ outcome: 'REJECTED', hint: 'own' });
       // The audit row of the redemption names the mini app as its source.
       const rows = (await api.container.database.db.execute(
         sql`SELECT source_surface FROM audit_logs WHERE action = 'gift_card.redeem'`,
       )) as unknown as { rows: { source_surface: string }[] };
       expect(rows.rows.map((row) => row.source_surface)).toEqual(['MINI_APP']);
+
+      // A different customer cannot distinguish a spent code from an unknown one.
+      const other = await sessionFor(960002);
+      const spent = await call(other, 'POST', MINIAPP_ROUTES.walletGiftCard, { code });
+      const unknown = await call(other, 'POST', MINIAPP_ROUTES.walletGiftCard, {
+        code: 'ABCD-EFGH-JKMN-PQRS-TVWX',
+      });
+      expect(spent.statusCode).toBe(unknown.statusCode);
+      expect(JSON.parse(spent.body)).toEqual({ outcome: 'REJECTED' });
+      expect(JSON.parse(unknown.body)).toEqual({ outcome: 'REJECTED' });
     });
   });
 });
