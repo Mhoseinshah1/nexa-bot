@@ -34,7 +34,31 @@ export interface MiniAppSessionRecord {
   readonly expiresAt: Date;
 }
 
+export interface MiniAppDownloadGrant {
+  readonly sessionId: string;
+  readonly serviceId: string;
+  readonly ticketHash: string;
+  readonly proof: string;
+  readonly expiresAt: Date;
+}
+
 export interface MiniAppSessionRepository {
+  issueDownload(
+    scope: TenantContext,
+    grant: MiniAppDownloadGrant,
+    now: Date,
+    tx: unknown,
+  ): Promise<void>;
+  /** Pre-authentication lookup by the unique digest only, as with findById. */
+  findDownloadSession(ticketHash: string): Promise<string | null>;
+  /** Delete only the matching generation. One attempt spends it even if the PIN is wrong. */
+  takeDownload(
+    scope: TenantContext,
+    sessionId: string,
+    ticketHash: string,
+    tx: unknown,
+  ): Promise<MiniAppDownloadGrant | null>;
+
   /**
    * Inserts the session, or reports that this launch already minted one. ONE statement
    * (`INSERT … ON CONFLICT (tenant, bot, init_data_hash) DO NOTHING`), so two replicas asked

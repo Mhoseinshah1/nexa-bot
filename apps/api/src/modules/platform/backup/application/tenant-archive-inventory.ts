@@ -99,6 +99,8 @@ export const NEVER_TABLES: Readonly<Record<string, string>> = {
   admin_login_throttle: 'sign-in counters (also excluded from the installation dump)',
   admin_read_windows: 'one-day bulk-read alert windows',
   ops_log_connect_codes: 'ten-minute group-connect codes',
+  miniapp_download_grants:
+    'one-use browser downloads must never become redeemable again on restore',
   heavy_job_tickets: "this server's live queue (leases)",
   panel_probe_claims: 'connection-test cooldowns (also excluded from the installation dump)',
   support_ai_budget_reservations:

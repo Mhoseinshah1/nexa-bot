@@ -279,7 +279,9 @@ export class MiniAppServicesController {
       throw notFound();
     await reply
       .header('Cache-Control', 'no-store, private')
-      .send(this.container.miniApp.sessions.grantDownload(call.context, service.id));
+      .send(
+        await this.container.miniApp.sessions.grantDownload(call.context, call.actor, service.id),
+      );
   }
 
   @Post(MINIAPP_ROUTES.serviceFilesRedeem)

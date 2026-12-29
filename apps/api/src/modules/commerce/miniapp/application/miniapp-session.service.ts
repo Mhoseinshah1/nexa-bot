@@ -187,6 +187,39 @@ export function tokenHashOf(secret: string): string {
   return createHash('sha256').update(secret, 'utf8').digest('hex');
 }
 
+const DOWNLOAD_TTL_MS = 90_000;
+
+// The high-entropy ticket is never persisted. Bind the PIN to the exact handoff so
+// copying a stored proof to another service, identity or deadline cannot authorize it.
+function downloadProof(
+  ticket: string,
+  pin: string,
+  tenantId: TenantId,
+  botId: BotInstanceId,
+  customerId: UserId,
+  sessionId: string,
+  serviceId: string,
+  expiresAt: Date,
+): string {
+  return tokenHashOf(
+    JSON.stringify([
+      'miniapp-download-v1',
+      ticket,
+      pin,
+      tenantId,
+      botId,
+      customerId,
+      sessionId,
+      serviceId,
+      expiresAt.getTime(),
+    ]),
+  );
+}
+
+function downloadUnavailable() {
+  return errors.notFound(MINIAPP_ERROR_CODES.MINIAPP_UNAVAILABLE, 'Download unavailable.');
+}
+
 const SECRET_SHAPE = /^[A-Za-z0-9_-]{43}$/u;
 
 /**
@@ -417,52 +450,96 @@ export class MiniAppSessionService {
     return this.liveSession(session);
   }
 
-  // Local to the API process. A restart or a different replica fails closed.
-  // Never retain file bytes, session bearers, PINs or link tokens.
-  private readonly downloads = new Map<
-    string,
-    {
-      sessionId: string;
-      serviceId: string;
-      expires: number;
-      proof: string;
-    }
-  >();
-
-  grantDownload(context: MiniAppContext, serviceId: string) {
-    const now = this.deps.clock.now().getTime();
-    for (const [digest, entry] of this.downloads) {
-      if (entry.expires <= now || entry.sessionId === context.sessionId)
-        this.downloads.delete(digest);
-    }
-    if (context.outsideTelegram || this.downloads.size >= 4096)
-      throw errors.notFound(MINIAPP_ERROR_CODES.MINIAPP_UNAVAILABLE, 'Download unavailable.');
+  async grantDownload(context: MiniAppContext, actor: ActorContext, serviceId: string) {
+    if (context.outsideTelegram) throw downloadUnavailable();
+    const { scope, botInstanceId, customer, sessionId } = context;
+    const now = this.deps.clock.now();
+    const expiresAt = new Date(now.getTime() + DOWNLOAD_TTL_MS);
     const ticket = randomBytes(32).toString('base64url');
     const pin = String(randomInt(100000, 1000000));
-    this.downloads.set(tokenHashOf(ticket), {
-      sessionId: context.sessionId,
+    const proof = downloadProof(
+      ticket,
+      pin,
+      scope.tenantId,
+      botInstanceId,
+      customer.id,
+      sessionId,
       serviceId,
-      expires: now + 90_000,
-      proof: tokenHashOf(ticket + pin),
+      expiresAt,
+    );
+    await this.deps.uow.run(scope, async (tx) => {
+      if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) throw downloadUnavailable();
+      await this.deps.sessions.issueDownload(
+        scope,
+        {
+          sessionId,
+          serviceId,
+          ticketHash: tokenHashOf(ticket),
+          proof,
+          expiresAt,
+        },
+        now,
+        tx,
+      );
+      await this.deps.audit.record(
+        scope,
+        actor,
+        {
+          action: 'miniapp.download.issue',
+          entityType: 'Service',
+          entityId: serviceId,
+          before: null,
+          after: { sessionId, expiresAt: expiresAt.toISOString() },
+          result: 'SUCCESS',
+        },
+        tx,
+      );
     });
     return { token: ticket, secret: pin };
   }
 
-  async consumeDownload(ticket: string, pin: string) {
+  async consumeDownload(ticket: string, pin: string, correlationId: CorrelationId) {
     const digest = tokenHashOf(ticket);
-    const grant = this.downloads.get(digest);
-    // One guess, including concurrent requests, before the first await.
-    this.downloads.delete(digest);
-    const invalid = () =>
-      errors.notFound(MINIAPP_ERROR_CODES.MINIAPP_UNAVAILABLE, 'Download unavailable.');
-    if (
-      !grant ||
-      grant.expires <= this.deps.clock.now().getTime() ||
-      grant.proof !== tokenHashOf(ticket + pin)
-    )
-      throw invalid();
-    const session = await this.deps.sessions.findById(grant.sessionId);
-    if (!session || session.outsideTelegram) throw invalid();
+    const sessionId = await this.deps.sessions.findDownloadSession(digest);
+    if (!sessionId) throw downloadUnavailable();
+    const session = await this.deps.sessions.findById(sessionId);
+    if (!session || session.outsideTelegram) throw downloadUnavailable();
+    const { tenantId, botInstanceId, customerId } = session;
+    const scope = { tenantId, botInstanceId };
+    const grant = await this.deps.uow.run(scope, async (tx) => {
+      if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) throw downloadUnavailable();
+      const row = await this.deps.sessions.takeDownload(scope, sessionId, digest, tx);
+      if (row)
+        await this.deps.audit.record(
+          scope,
+          miniAppActor(`miniapp:${sessionId}`, correlationId),
+          {
+            action: 'miniapp.download.spend',
+            entityType: 'Service',
+            entityId: row.serviceId,
+            before: { sessionId },
+            after: null,
+            result: 'SUCCESS',
+          },
+          tx,
+        );
+      return row;
+    });
+    // Commit the delete before checking the PIN or making live authorization calls.
+    // A wrong guess, expiry, blocked user or failed delivery cannot revive the grant.
+    if (!grant || grant.expiresAt.getTime() <= this.deps.clock.now().getTime())
+      throw downloadUnavailable();
+    const proof = downloadProof(
+      ticket,
+      pin,
+      tenantId,
+      botInstanceId,
+      customerId,
+      sessionId,
+      grant.serviceId,
+      grant.expiresAt,
+    );
+    if (!timingSafeEqual(Buffer.from(proof), Buffer.from(grant.proof))) throw downloadUnavailable();
     return { context: await this.liveSession(session), serviceId: grant.serviceId };
   }
 

@@ -1,5 +1,10 @@
 import { useEffect, useState } from 'react';
-import { MINIAPP_API_PREFIX, MINIAPP_ROUTES, miniAppFileGrantSchema } from '@nexa/contracts';
+import {
+  MINIAPP_API_PREFIX,
+  MINIAPP_ROUTES,
+  miniAppErrorSchema,
+  miniAppFileGrantSchema,
+} from '@nexa/contracts';
 import { validateArchive } from '../api.js';
 import { asciiDigits } from '../format.js';
 import { t } from '../i18n/t.js';
@@ -11,6 +16,7 @@ export function BrowserDownload({ ticket }: { ticket: string }) {
   );
   const [url, setUrl] = useState('');
   const [partial, setPartial] = useState('');
+  const [retryAfter, setRetryAfter] = useState<number | null>(null);
   useEffect(() => {
     if (!url) return;
     const timer = window.setTimeout(() => {
@@ -54,6 +60,12 @@ export function BrowserDownload({ ticket }: { ticket: string }) {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(miniAppFileGrantSchema.parse({ token: ticket, secret: pin })),
       });
+      if (result.status === 429) {
+        const parsed = miniAppErrorSchema.safeParse(await result.json());
+        const seconds = parsed.success ? parsed.data.error.details?.['retryAfterSeconds'] : null;
+        if (typeof seconds === 'number' && Number.isSafeInteger(seconds) && seconds > 0)
+          setRetryAfter(seconds);
+      }
       if (!result.ok) throw new Error('Unavailable');
       const archive = await result.blob();
       await validateArchive(archive);
@@ -103,7 +115,13 @@ export function BrowserDownload({ ticket }: { ticket: string }) {
           )}
           {status === 'loading' && <p role="status">{t('miniapp.files_loading')}</p>}
           {status === 'expired' && <p role="status">{t('miniapp.files_expired')}</p>}
-          {status === 'failed' && <p role="alert">{t('miniapp.files_failed')}</p>}
+          {status === 'failed' && (
+            <p role="alert">
+              {retryAfter === null
+                ? t('miniapp.files_failed')
+                : t('miniapp.files_browser_wait', { seconds: retryAfter })}
+            </p>
+          )}
           {url && (
             <button type="button" className="btn btn-primary" onClick={save}>
               {t('miniapp.files_save')}

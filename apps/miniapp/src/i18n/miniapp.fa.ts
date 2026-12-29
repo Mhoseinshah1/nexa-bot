@@ -129,6 +129,8 @@ export const MINIAPP_FA = {
   'miniapp.files_pin_prompt': 'رمز ۶ رقمی نمایش‌داده‌شده در مینی‌اپ',
   'miniapp.files_save': 'ذخیرهٔ بستهٔ ZIP',
   'miniapp.files_loading': 'در حال آماده‌سازی فایل‌ها…',
+  'miniapp.files_browser_wait':
+    'دریافت فایل موقتاً محدود است. {seconds} ثانیه صبر کنید، سپس در مینی‌اپ رمز تازه بگیرید و دوباره مرورگر را باز کنید.',
   'miniapp.files_failed':
     'دریافت فایل انجام نشد. از مینی‌اپ رمز تازه بگیرید یا ارسال به ربات را انتخاب کنید.',
   'miniapp.service_files_download': 'دانلود فایل‌های اتصال',

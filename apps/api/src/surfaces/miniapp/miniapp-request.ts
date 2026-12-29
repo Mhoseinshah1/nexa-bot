@@ -55,7 +55,11 @@ export async function miniAppCall(
 }
 
 export async function downloadCall(container: Container, ticket: string, pin: string) {
-  const { context, serviceId } = await container.miniApp.sessions.consumeDownload(ticket, pin);
+  const { context, serviceId } = await container.miniApp.sessions.consumeDownload(
+    ticket,
+    pin,
+    correlationOf(container),
+  );
   return { call: await checkedCall(container, context, { gated: true }), serviceId };
 }
 

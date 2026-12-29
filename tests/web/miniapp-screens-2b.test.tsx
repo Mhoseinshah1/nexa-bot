@@ -648,6 +648,26 @@ describe('files-only service detail', () => {
     expect(screen.queryByText(fa('miniapp.files_save'))).toBeNull();
   });
 
+  it('shows the provider cooldown and requires a fresh PIN after a limited browser download', async () => {
+    const error = {
+      kind: 'RATE_LIMITED',
+      code: 'miniapp.rate_limited',
+      details: { retryAfterSeconds: 17 },
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify({ error }), { status: 429 })),
+    );
+    render(<BrowserDownload ticket={'a'.repeat(43)} />);
+    fireEvent.change(screen.getByLabelText(fa('miniapp.files_pin_prompt')), {
+      target: { value: '۱۲۳۴۵۶' },
+    });
+    fireEvent.click(screen.getByText(fa('miniapp.service_files_download')));
+    await screen.findByText(fa('miniapp.files_browser_wait').replace('{seconds}', '17'));
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(screen.queryByText(fa('miniapp.files_save'))).toBeNull();
+  });
+
   it('saves only the validated ZIP on an explicit browser click, then revokes it', async () => {
     vi.stubGlobal(
       'fetch',
