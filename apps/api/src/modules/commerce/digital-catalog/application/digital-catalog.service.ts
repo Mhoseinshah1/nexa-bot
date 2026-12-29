@@ -104,6 +104,9 @@ function visibleVariant(row: DigitalCatalogEntity, cost: boolean, offers: boolea
   const { resellerOffers, resellerOnly, pricing, ...retailTerms } = row.policy;
   return {
     ...row,
+    // A calculated variant has no fixed price. Readers without rule access
+    // must not see an older fixed amount as the current sale price.
+    price: !cost && pricing ? { ...row.price, amountMinor: '0' } : row.price,
     cost: cost ? row.cost : null,
     policy: {
       ...retailTerms,

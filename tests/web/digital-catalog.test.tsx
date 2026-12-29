@@ -1,5 +1,6 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
+import { PriceFields } from '../../apps/web/src/pages/digital-catalog/pricing';
 import type { DigitalFormField } from '@nexa/contracts';
 import { DigitalCatalogPage } from '../../apps/web/src/pages/digital-catalog';
 import { t } from '../../apps/web/src/i18n/web.fa';
@@ -36,7 +37,124 @@ const form = {
   fields: [field],
 };
 
+const foreign = {
+  amount: '1',
+  conversion: {
+    source: 'MANUAL',
+    asset: 'USD',
+    rate: '100.01',
+    asOf: '2020-01-01T00:00:00Z',
+    expiresAt: '2100-01-01T00:00:00Z',
+  },
+  markupBps: '0',
+  fixedMinor: '0',
+  feesMinor: '0',
+  minimumMinor: '0',
+  roundToMinor: '1',
+} as const;
+
 describe('digital catalog admin pages', () => {
+  it.each([true, false])(
+    'never shows the zero placeholder as a sale price, edit=%s',
+    async (mayEdit) => {
+      const variant = {
+        id: '019250ab-cdef-7012-8345-6789abcdef04',
+        createdAt: product.createdAt,
+        productId: product.id,
+        titleFa: 'گونهٔ محاسبه‌شده',
+        titleEn: null,
+        durationDays: null,
+        denomination: null,
+        region: null,
+        minQuantity: 1,
+        maxQuantity: 1,
+        price: { amountMinor: '0', currency: 'IRT' },
+        fixedStars: null,
+        cost: null,
+        form: null,
+        availability: { startsAt: null, endsAt: null },
+        purchaseLimits: { perCustomer: null },
+        policy: { termsFa: 'آزمایش', warrantyDays: null, ...(mayEdit ? { pricing: foreign } : {}) },
+        fulfillmentPlan: {
+          strategy: 'INVENTORY',
+          steps: [{ kind: 'ALLOCATE_INVENTORY' }],
+          revealAfter: 'COMPLETION',
+        },
+        status: 'PUBLISHED',
+        publishable: true,
+        revision: 1,
+      };
+      const api = stubApi([
+        { url: '/digital-catalog/products', body: { items: [product], next: null } },
+        { url: '/digital-catalog/categories', body: { items: [], next: null } },
+        { url: '/digital-catalog/variants', body: { items: [variant], next: null } },
+        { url: '/digital-catalog/forms', body: { items: [], next: null } },
+      ]);
+      renderPage(
+        <DigitalCatalogPage
+          resource="products"
+          title="محصولات و گونه‌ها"
+          mayEdit={mayEdit}
+          denied={false}
+        />,
+      );
+      const row = (await screen.findByText(variant.titleFa)).closest('.dg-variant')!;
+      expect(row.querySelector('.money')).toBeNull();
+      expect(row).toHaveTextContent(mayEdit ? t('web.dp_calculated') : '—');
+      if (!mayEdit) {
+        expect(row).not.toHaveTextContent(t('web.dp_calculated'));
+        fireEvent.click(
+          within(row as HTMLElement).getByRole('button', { name: t('web.word_details') }),
+        );
+        const drawer = within(screen.getByRole('dialog'));
+        expect(drawer.getByLabelText(t('web.digital_price'))).toHaveProperty('value', '');
+        expect(drawer.queryByLabelText(t('web.dp_method'))).toBeNull();
+        expect(api.calls.some((c) => c.url.includes('/fx/status'))).toBe(false);
+      }
+    },
+  );
+
+  it('compares foreign procurement with the same exact rule, without applying its retail rounding to cost', () => {
+    const fields = (cost: string, asset: 'USD' | 'USDT', step = '1') => (
+      <PriceFields
+        context={{ currency: 'IRT', cost: { amountMinor: cost, currency: asset }, rate: null }}
+        input={{ pricing: { ...foreign, roundToMinor: step }, discountBps: null }}
+        amount="0"
+        change={() => {}}
+      />
+    );
+    // 1 USD rounds up to 101. 1.01 USD costs 101.0101, strictly more than 101.
+    const view = renderPage(fields('101', 'USD'));
+    expect(screen.getByText(t('web.dp_below_cost'))).toBeVisible();
+    view.rerender(fields('101', 'USD', '10'));
+    expect(screen.queryByText(t('web.dp_below_cost'))).toBeNull();
+    view.rerender(fields('1010000', 'USDT'));
+    expect(screen.getByText(t('web.dp_cost_unavailable'))).toBeVisible();
+    expect(screen.queryByText(t('web.dp_below_cost'))).toBeNull();
+  });
+
+  it('uses the retail conversion for a tier discount and never assumes an expired rate', () => {
+    const fields = (expiresAt: string) => (
+      <PriceFields
+        context={{
+          currency: 'IRT',
+          cost: { amountMinor: '100', currency: 'USD' },
+          rate: null,
+          retailConversion: { ...foreign.conversion, expiresAt },
+        }}
+        input={{ pricing: null, discountBps: '1000' }}
+        retail="101"
+        amount="0"
+        change={() => {}}
+      />
+    );
+    const view = renderPage(fields(foreign.conversion.expiresAt));
+    expect(screen.getByText(t('web.digital_reseller_below_cost'))).toBeVisible();
+    view.rerender(fields('2021-01-01T00:00:00Z'));
+    expect(screen.queryByText(t('web.digital_reseller_below_cost'))).toBeNull();
+    expect(screen.getByText(t('web.dp_cost_unavailable'))).toBeVisible();
+  });
+
   it('does not request catalog data when the actor lacks digital.catalog.view', () => {
     const api = stubApi([]);
     renderPage(<DigitalCatalogPage resource="categories" title="دسته‌ها" mayEdit={false} denied />);

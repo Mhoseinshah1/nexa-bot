@@ -306,6 +306,7 @@ export function VariantEditor({
   mayEditResellerOffers?: boolean;
 }) {
   const initial = { ...variantInput(row), productId: row?.productId || defaultProduct };
+  if (!editor.mayEdit && row?.price.amountMinor === '0') initial.amount = '';
   const [input, setInput] = useState(initial);
   const rate = useDigitalRate(
     editor.mayEdit &&
@@ -318,6 +319,7 @@ export function VariantEditor({
     currency: input.currency,
     cost: input.cost ? { amountMinor: input.cost, currency: input.costCurrency } : null,
     rate,
+    retailConversion: input.pricing.pricing?.conversion ?? null,
   };
   const retail = preview(input.pricing, input.amount, context);
   const editable = row?.status !== 'PUBLISHED' && row?.status !== 'ARCHIVED';

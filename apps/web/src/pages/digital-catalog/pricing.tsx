@@ -20,6 +20,7 @@ export type PricingContext = {
   currency: CurrencyCode;
   cost: DigitalMoneyInput | null;
   rate: DigitalRateView | null;
+  retailConversion?: DigitalPricingRule['conversion'];
 };
 const central = { source: 'CENTRAL', asset: 'USDT', allowStale: false } as const;
 const nonnegative = (s: string) => /^(0|[1-9][0-9]{0,14})$/u.test(s);
@@ -61,6 +62,28 @@ export function preview(
         ?.amountMinor ?? null)
     : null;
 }
+// Compare a whole minor-unit sale against the unmarked acquisition cost.
+// Rounding the cost up to ONE minor unit preserves the strict comparison.
+function comparableCost(context: PricingContext, rule: DigitalPricingRule | null) {
+  const { cost, currency, rate, retailConversion } = context;
+  if (!cost || !nonnegative(cost.amountMinor)) return null;
+  if (cost.currency === currency || cost.amountMinor === '0') return cost.amountMinor;
+  const conversion = rule?.conversion ?? retailConversion;
+  if (!conversion || conversion.asset !== cost.currency) return null;
+  const basis = digitalPricingRuleSchema.safeParse({
+    amount: null,
+    conversion,
+    markupBps: '0',
+    fixedMinor: '0',
+    feesMinor: '0',
+    minimumMinor: '0',
+    roundToMinor: '1',
+  });
+  return basis.success
+    ? (digitalPrice(basis.data, currency, cost, rate, new Date())?.amountMinor ?? null)
+    : null;
+}
+
 export function PriceFields({
   input,
   amount,
@@ -78,6 +101,7 @@ export function PriceFields({
   const { cost, currency, rate } = context;
   const estimated = preview(input, amount, context, retail);
   const conversion = rule?.conversion;
+  const basis = comparableCost(context, rule);
   const patch = (next: Partial<DigitalPricingRule>) => {
     if (rule) change({ ...input, pricing: { ...rule, ...next } });
   };
@@ -225,13 +249,16 @@ export function PriceFields({
           <p>
             {t('web.dp_preview')} · {formatMoneyText({ amountMinor: estimated, currency })}
           </p>
-          {cost?.currency === currency &&
-            nonnegative(cost.amountMinor) &&
-            BigInt(cost.amountMinor) > BigInt(estimated) && (
-              <Banner tone="warn" slim>
-                {t(retail === undefined ? 'web.dp_below_cost' : 'web.digital_reseller_below_cost')}
-              </Banner>
-            )}
+          {cost && nonnegative(cost.amountMinor) && basis === null && (
+            <Banner tone="warn" slim>
+              {t('web.dp_cost_unavailable')}
+            </Banner>
+          )}
+          {basis !== null && BigInt(basis) > BigInt(estimated) && (
+            <Banner tone="warn" slim>
+              {t(retail === undefined ? 'web.dp_below_cost' : 'web.digital_reseller_below_cost')}
+            </Banner>
+          )}
         </>
       ) : (
         kind !== 'FIXED' && (
