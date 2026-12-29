@@ -69,6 +69,7 @@ export const SUBSCRIPTION_FILES_PERMISSION: PermissionKey = 'maintenance.run';
  */
 export const SUBSCRIPTION_FILE_STATES: readonly ServiceState[] = ['ACTIVE', 'SUSPENDED', 'EXPIRED'];
 
+type MiniAppFileResult = { delivered: boolean; issue?: 'PARTIAL' | 'UNAVAILABLE' };
 export interface SubscriptionFileDeps {
   readonly services: Pick<ProvisioningService, 'getForCustomer'>;
   readonly serviceRecords: Pick<ServiceRepository, 'findById'>;
@@ -282,7 +283,7 @@ export class SubscriptionFileService {
       botInstanceId: BotInstanceId;
       key: string;
     },
-  ): Promise<{ delivered: boolean; issue?: 'PARTIAL' | 'UNAVAILABLE' }> {
+  ): Promise<MiniAppFileResult> {
     await this.deps.guard.check(scope, actor, SUBSCRIPTION_FILES_PERMISSION);
     const delivery = this.deps.miniAppDelivery;
     if (!delivery || !/^[1-9][0-9]{0,18}$/.test(input.chatId)) return { delivered: false };
@@ -300,8 +301,16 @@ export class SubscriptionFileService {
       return idempotency.remember(scope, 'MINI_APP', input.key, hash, true, tx);
     });
     if (!claimed) {
-      const previous = await idempotency.find<boolean>(scope, 'MINI_APP', resultKey, hash);
-      return { delivered: previous?.result === true };
+      const previous = await idempotency.find<boolean | MiniAppFileResult>(
+        scope,
+        'MINI_APP',
+        resultKey,
+        hash,
+      );
+      // Older records held just the confirmation bit. A claim with no result
+      // is still uncertain, and cannot authorize a second network send.
+      const saved = previous?.result;
+      return saved && typeof saved === 'object' ? saved : { delivered: saved === true };
     }
     const result = await this.send(scope, actor, input);
     if (result.outcome === 'RATE_LIMITED')
@@ -312,18 +321,19 @@ export class SubscriptionFileService {
         details: { retryAfterSeconds: result.retryAfterSeconds },
       });
     const delivered = result.outcome === 'SENT' && result.sent > 0 && result.failed === 0;
-    await this.deps.uow.run(scope, (tx) =>
-      idempotency.remember(scope, 'MINI_APP', resultKey, hash, delivered, tx),
-    );
+    const response: MiniAppFileResult = { delivered };
     if (
       (result.outcome === 'SENT' || result.outcome === 'STOPPED') &&
       !delivered &&
       result.sent > 0
     )
-      return { delivered: false, issue: 'PARTIAL' };
+      response.issue = 'PARTIAL';
     if (result.outcome === 'NOT_FOUND' || result.outcome === 'UNAVAILABLE')
-      return { delivered: false, issue: 'UNAVAILABLE' };
-    return { delivered };
+      response.issue = 'UNAVAILABLE';
+    await this.deps.uow.run(scope, (tx) =>
+      idempotency.remember(scope, 'MINI_APP', resultKey, hash, response, tx),
+    );
+    return response;
   }
 
   /**

@@ -604,6 +604,9 @@ describe('files-only service detail', () => {
     render(<ServiceDetail serviceId={serviceId} />);
     fireEvent.click(await screen.findByText(fa('miniapp.service_files_send')));
     await screen.findByText(fa('miniapp.files_send_partial'));
+    expect(calls.find((call) => call.key.startsWith('POST'))?.headers['x-nexa-file-result']).toBe(
+      '1',
+    );
     expect(screen.queryByText(fa('miniapp.service_files_bot'))).toBeNull();
     expect(screen.queryByText(fa('miniapp.service_files_sent'))).toBeNull();
     expect(calls.filter((call) => call.key.startsWith('POST'))).toHaveLength(1);

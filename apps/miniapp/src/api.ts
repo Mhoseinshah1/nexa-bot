@@ -1,6 +1,7 @@
 import {
   DIGITAL_SHOP_ROUTES,
   CATALOG_ART_HEADER,
+  MINIAPP_FILE_RESULT_HEADER,
   MINIAPP_API_PREFIX,
   MINIAPP_IDEMPOTENCY_HEADER,
   MINIAPP_ROUTES,
@@ -172,7 +173,10 @@ export class MiniAppApi {
     const url = `${MINIAPP_API_PREFIX}${miniAppPath(route, params)}${query === undefined ? '' : `?${query}`}`;
     const response = await fetch(url, {
       method,
-      headers: this.headers(method !== 'GET', idempotencyKey),
+      headers: {
+        ...this.headers(method !== 'GET', idempotencyKey),
+        ...(route === MINIAPP_ROUTES.serviceFilesSend ? { [MINIAPP_FILE_RESULT_HEADER]: '1' } : {}),
+      },
       ...(method === 'GET' ? {} : { body: JSON.stringify(body) }),
     });
     return this.read(response, schema);

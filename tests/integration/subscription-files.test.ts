@@ -414,6 +414,30 @@ describe('Package E — RickPanel subscription files', () => {
     expect(uploads()).toHaveLength(1);
   });
 
+  it('replays a partial Mini App delivery without repeating any Telegram upload', async () => {
+    const service = await deliveredService('replay-partial');
+    panel.filesBody = JSON.stringify({
+      files: [
+        { filename: 'a.json', media_type: 'application/json', content_b64: b64('{"a":1}') },
+        { filename: 'b.yaml', media_type: 'application/yaml', error: 'build failed' },
+      ],
+    });
+    const input = {
+      customerId,
+      serviceId: service.id,
+      chatId: CUSTOMER_TG,
+      botInstanceId: BOT_A,
+      key: randomUUID(),
+    };
+    const actor = systemActor('replay-files');
+    const request = () => ctx.container.subscriptionFiles.sendFromMiniApp(tenantA, actor, input);
+    const first = await request();
+    expect(first).toEqual({ delivered: false, issue: 'PARTIAL' });
+    expect(await request()).toEqual(first);
+    expect(uploads()).toHaveLength(1);
+    expect(panel.filesCalls()).toBe(1);
+  });
+
   it('refuses malformed Base64 as a failed format, never a partial decode', async () => {
     const service = await deliveredService('b64');
     panel.filesBody = JSON.stringify([

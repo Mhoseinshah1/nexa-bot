@@ -15,6 +15,7 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import {
   ADDON_QUANTITY_STEP,
   CATALOG_ART_HEADER,
+  MINIAPP_FILE_RESULT_HEADER,
   MINIAPP_ERROR_CODES,
   NexaError,
   MINIAPP_API_PREFIX,
@@ -251,13 +252,17 @@ export class MiniAppServicesController {
     const key = miniAppKey(request, call, 'service-files');
     const service = await this.ownService(call, serviceId);
     if (await this.container.provisioning.changeInProgress(scope, service)) throw notFound();
-    return this.container.subscriptionFiles.sendFromMiniApp(scope, call.actor, {
+    const result = await this.container.subscriptionFiles.sendFromMiniApp(scope, call.actor, {
       customerId: customer.id,
       serviceId: service.id,
       chatId: customer.telegramUserId,
       botInstanceId,
       key,
     });
+    // The legacy strict schema understands only the delivery confirmation.
+    return request.headers[MINIAPP_FILE_RESULT_HEADER] === '1'
+      ? result
+      : { delivered: result.delivered };
   }
 
   private async readFiles(request: FastifyRequest, serviceId: string) {
