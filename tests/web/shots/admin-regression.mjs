@@ -1,4 +1,6 @@
 /** Run with node tests/web/shots/admin-regression.mjs after building @nexa/web. */
+import { Buffer } from 'node:buffer';
+import process from 'node:process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import { FIXTURES } from './index.ts';
@@ -59,7 +61,7 @@ try {
  return {text:label.textContent,overflow:Math.max(0,card.left-rect.left,rect.right-card.right,label.scrollWidth-label.clientWidth)};
  })()`);
     await capture(page, 'system-' + width);
-    console.log(width, result);
+    process.stdout.write(JSON.stringify({ width, result }) + '\n');
     assert.equal(result.text, 'اختلال در وابستگی');
     assert.ok(result.overflow <= 1);
     await page.close();
@@ -102,7 +104,7 @@ try {
       assert.equal(after.winner, wheel.draft[i].title);
       start += w;
     }
-    console.log(width, weights.length, maxError);
+    process.stdout.write(JSON.stringify({ width, stops: weights.length, maxError }) + '\n');
     await page.close();
   }
 } finally {
