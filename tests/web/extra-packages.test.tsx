@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import {
   ExtraPackagesPage,
@@ -69,6 +69,38 @@ const page = (tab: string | null, mayEdit = true) => (
 );
 
 describe('the extra packages page', () => {
+  it('keeps the previous refusal in place while retrying and clears it on success', async () => {
+    stubApi([
+      {
+        url: '/service-addons/' + TRAFFIC.id + '/deactivate',
+        method: 'POST',
+        status: 400,
+        body: {},
+      },
+      ...routes(),
+    ]);
+    renderPage(page(null));
+    const button = await screen.findByRole('button', { name: t('web.extra_devices_disable') });
+    fireEvent.click(button);
+    const refusal = await screen.findByRole('alert');
+    let answer!: (response: Response) => void;
+    vi.mocked(fetch).mockReturnValueOnce(
+      new Promise<Response>((resolve) => {
+        answer = resolve;
+      }),
+    );
+    fireEvent.click(button);
+    await waitFor(() => expect(button).toBeDisabled());
+    expect(refusal).toBeInTheDocument();
+    answer(
+      new Response(JSON.stringify({ addon: addon({ status: 'INACTIVE' }) }), {
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+    await waitFor(() => expect(refusal).not.toBeInTheDocument());
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   it('opens on the traffic tab and lists GB packages with their hand-typed price', async () => {
     const api = stubApi(routes());
     const { container } = renderPage(page(null));

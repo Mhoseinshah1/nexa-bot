@@ -56,6 +56,7 @@ import {
   Num,
   Disclosure,
 } from '../ui/kit';
+import { Icon } from '../ui/icons';
 import { ErrorRef } from '../ui/technical-details';
 
 /**
@@ -206,25 +207,14 @@ export function ReferralsPage({
         actions={
           !denied && (
             <div className="btn-group g3-jump">
-              <Button
-                icon="users"
-                size="sm"
-                onClick={() =>
-                  document.getElementById('g3-attrib')?.scrollIntoView?.({ block: 'start' })
-                }
-              >
+              <a className="btn sm" href="#g3-attrib">
+                <Icon name="users" />
                 {t('web.referrals_attributions_title')}
-              </Button>
-              <Button
-                icon="wallet"
-                variant="primary"
-                size="sm"
-                onClick={() =>
-                  document.getElementById('g3-ledger')?.scrollIntoView?.({ block: 'start' })
-                }
-              >
+              </a>
+              <a className="btn primary sm" href="#g3-ledger">
+                <Icon name="wallet" />
                 {t('web.referrals_commissions_title')}
-              </Button>
+              </a>
             </div>
           )
         }

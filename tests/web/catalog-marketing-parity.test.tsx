@@ -738,6 +738,17 @@ describe('/referrals', () => {
     );
   };
 
+  it('provides keyboard-accessible deep links to both referral sections', async () => {
+    draw();
+    for (const [name, id] of [
+      [t('web.referrals_attributions_title'), 'g3-attrib'],
+      [t('web.referrals_commissions_title'), 'g3-ledger'],
+    ] as const) {
+      expect(await screen.findByRole('link', { name })).toHaveAttribute('href', '#' + id);
+      expect(document.getElementById(id)).toBeInTheDocument();
+    }
+  });
+
   it('keeps the commission state filter in the «فیلترها» panel, not in a chip row', async () => {
     draw();
     await screen

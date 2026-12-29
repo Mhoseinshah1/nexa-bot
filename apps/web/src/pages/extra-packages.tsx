@@ -281,6 +281,9 @@ function PackageSection({
     onError: (error) => submission.settleOn(error),
   });
 
+  // Clearing the previous refusal on submit collapses the list and moves the
+  // pressed control. Keep the last response until the next one settles.
+  const [toggleError, setToggleError] = useState<Error | null>(null);
   const toggle = useMutation({
     mutationFn: (input: { id: string; active: boolean }) =>
       setServiceAddonActive({
@@ -288,11 +291,15 @@ function PackageSection({
         idempotencyKey: submission.current({ toggle: input.id, active: input.active }),
       }),
     onSuccess: () => {
+      setToggleError(null);
       submission.settle();
       notify({ tone: 'ok', message: t('web.extra_packages_saved') });
       refresh();
     },
-    onError: (error) => submission.settleOn(error),
+    onError: (error) => {
+      setToggleError(error);
+      submission.settleOn(error);
+    },
   });
 
   const busy = save.isPending || toggle.isPending;
@@ -450,10 +457,10 @@ function PackageSection({
                 traffic ? 'web.extra_packages_list_traffic' : 'web.extra_packages_list_time',
               )}
             />
-            {toggle.error !== null && (
+            {toggleError !== null && (
               <Banner tone="danger">
-                {messageFor(toggle.error)}
-                <ErrorRef error={toggle.error} />
+                {messageFor(toggleError)}
+                <ErrorRef error={toggleError} />
               </Banner>
             )}
             <CursorPager
