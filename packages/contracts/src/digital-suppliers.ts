@@ -16,10 +16,21 @@ const minor = z.string().regex(/^(0|[1-9][0-9]{0,17})$/u);
 const status = z.enum(['COMMITTED', 'UNCERTAIN', 'EXECUTED', 'NOT_EXECUTED']);
 const supplierDraft = { name: label, enabled: z.boolean() };
 export const SUPPLIER_SIMULATION_STATES = [
-  'UNKNOWN', 'DELIVERY_PENDING', 'DELIVERED', 'REJECTED', 'MANUAL_REVIEW', 'REFUNDED', 'CANCELLED', 'RATE_LIMITED',
+  'UNKNOWN',
+  'DELIVERY_PENDING',
+  'DELIVERED',
+  'REJECTED',
+  'MANUAL_REVIEW',
+  'REFUNDED',
+  'CANCELLED',
+  'RATE_LIMITED',
 ] as const;
 export const SUPPLIER_SIMULATION_SCENARIOS = [
-  'SUCCESS', 'TIMEOUT', 'DELAYED', 'REJECTION', 'THROTTLED',
+  'SUCCESS',
+  'TIMEOUT',
+  'DELAYED',
+  'REJECTION',
+  'THROTTLED',
 ] as const;
 export const digitalSupplierSimulationSchema = z.discriminatedUnion('action', [
   z.strictObject({
