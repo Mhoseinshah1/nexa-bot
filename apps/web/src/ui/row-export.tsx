@@ -93,12 +93,14 @@ export function selectColumn<T>(selection: RowSelection<T>, keyOf: (row: T) => s
     render: (row) => {
       const key = keyOf(row);
       return (
-        <input
-          type="checkbox"
-          aria-label={t('web.export_select_row')}
-          checked={selection.selected.has(key)}
-          onChange={() => selection.toggle(key)}
-        />
+        <label className="export-row-target">
+          <input
+            type="checkbox"
+            aria-label={t('web.export_select_row')}
+            checked={selection.selected.has(key)}
+            onChange={() => selection.toggle(key)}
+          />
+        </label>
       );
     },
   };
