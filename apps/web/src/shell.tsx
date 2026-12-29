@@ -1,3 +1,4 @@
+import { pollUnlessFinal } from './polling';
 import { foldText } from './ui/search-text';
 import { PageTools, Favorites } from './workspace';
 import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react';
@@ -30,19 +31,19 @@ import { roleLabel } from './rbac-labels';
 
 /* ---------------------------------------------------------- build identity --- */
 
-/**
- * The build the server reports (`GET /health/info`, session-only). Read once
- * per session and never refetched on a timer: a deploy restarts the API and a
- * reload picks up the new build, and a failure simply draws no identity — the
- * shell never guesses a version.
- */
-function useBuildInfo() {
-  return useQuery({
+// The API can restart while the admin is editing. One observer owns refresh;
+// the owner menu shares its result without adding another timer or reloading a draft.
+function useBuildInfo(refresh = false) {
+  const info = useQuery({
     queryKey: ['info'],
     queryFn: fetchInfo,
-    staleTime: Number.POSITIVE_INFINITY,
+    staleTime: 60_000,
+    refetchOnWindowFocus: refresh ? 'always' : false,
+    refetchInterval: refresh ? pollUnlessFinal(60_000) : false,
     retry: false,
   });
+  // React Query retains old data after a failed refetch.
+  return info.isSuccess ? info.data : undefined;
 }
 
 /* ----------------------------------------------------------------- sidebar --- */
@@ -114,7 +115,7 @@ export function Sidebar({
   onIntent?: (path: string) => void;
 }) {
   const onLink = useLinkHandler();
-  const info = useBuildInfo();
+  const info = useBuildInfo(true);
   const describedBy = useId();
   const [filter, setFilter] = useState('');
   useEffect(() => {
@@ -373,9 +374,9 @@ export function Sidebar({
 
       {/* The reference's footer: the build line, then compact mode and the theme. */}
       <div className="sidebar-foot">
-        {info.data !== undefined && (
-          <span className="build-id" title={`${t('web.build_identity')} — ${info.data.buildTime}`}>
-            <span className="ltr mono">{`v${info.data.version} · ${info.data.commit.slice(0, 7)}`}</span>
+        {info !== undefined && (
+          <span className="build-id" title={`${t('web.build_identity')} — ${info.buildTime}`}>
+            <span className="ltr mono">{`v${info.version.replace(/^v(?=\d)/u, '')} · ${info.commit.slice(0, 7)}`}</span>
           </span>
         )}
         <span className="spacer" />
@@ -627,11 +628,11 @@ export function Topbar({
             key: 'identity',
             heading: (
               <span className="identity" aria-label={t('web.identity_label')} role="group">
-                <i className={`dot ${info.data === undefined ? '' : 'ok'}`} aria-hidden="true" />
+                <i className={`dot ${info === undefined ? '' : 'ok'}`} aria-hidden="true" />
                 <span className="identity-name">{t('web.title')}</span>
-                {info.data !== undefined && (
+                {info !== undefined && (
                   <span className="identity-env">
-                    <span className="ltr">{`${info.data.environment} · ${info.data.name}`}</span>
+                    <span className="ltr">{`${info.environment} · ${info.name}`}</span>
                   </span>
                 )}
               </span>
