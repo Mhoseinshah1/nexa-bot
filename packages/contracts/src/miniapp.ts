@@ -26,7 +26,7 @@ import { QR_PAYLOAD_KINDS } from './panel-qr.js';
 import { START_CAPTCHA_QUESTION_KINDS } from './anti-abuse.js';
 import { SERVICE_SEARCH_MAX_LENGTH, serviceLastConnectionSchema } from './customer-ux.js';
 
-import { miniAppAppearanceSchema } from './miniapp-appearance.js';
+import { productArtworkSchema, miniAppAppearanceSchema } from './miniapp-appearance.js';
 /**
  * The customer's Telegram Mini App (Round 9, C5): its paths, its wire shapes and its bounds.
  *
@@ -431,6 +431,7 @@ export const miniAppResellerSavingsSchema = z.object({
 export type MiniAppResellerSavings = z.infer<typeof miniAppResellerSavingsSchema>;
 
 export const miniAppProductSchema = z.object({
+  artwork: productArtworkSchema.optional(),
   id: idSchema,
   title: z.string(),
   price: moneySchema,
@@ -463,6 +464,7 @@ export const miniAppCreateOrderRequestSchema = z.object({ productId: idSchema })
 export const MINIAPP_USERNAME_MODES = ['CUSTOM', 'AUTOMATIC'] as const;
 
 const miniAppOrderFields = z.object({
+  artwork: productArtworkSchema.optional(),
   id: idSchema,
   /** The public code the customer quotes and every log prints. */
   code: z.string(),
@@ -761,6 +763,12 @@ export const miniAppPaymentStatusSchema = z.object({
   state: z.enum(PAYMENT_STATES).nullable(),
   /** True while a card-to-card transfer is still open for this customer. */
   transferPending: z.boolean(),
+  instruction: miniAppCardInstructionSchema.optional(),
+  /** Server-selected bot and payment, resolved again under the chat owner. */
+  chatLink: z
+    .string()
+    .regex(/^https:\/\/t\.me\/[A-Za-z][A-Za-z0-9_]{4,31}\?start=tp-[a-f0-9-]{36}$/u)
+    .optional(),
   receiptFiled: z.boolean(),
   gateway: miniAppGatewayAttemptSchema.nullable(),
   tonPaysV2: miniAppTonPaysV2PaymentSchema.optional(),
@@ -952,6 +960,7 @@ export const miniAppLocationRemainingSchema = z.object({
 export type MiniAppLocationRemaining = z.infer<typeof miniAppLocationRemainingSchema>;
 
 export const miniAppFilesSentSchema = z.strictObject({
+  issue: z.enum(['PARTIAL', 'UNAVAILABLE']).optional(),
   delivered: z.boolean(),
 });
 
@@ -1012,6 +1021,7 @@ export const miniAppServiceOfferSchema = z.object({
     .optional(),
   options: z.array(
     z.object({
+      artwork: productArtworkSchema.optional(),
       /** What a quote names: a package id, a panel plan id, or null for the service's own renewal. */
       addonId: idSchema.nullable(),
       planId: idSchema.nullable(),

@@ -1,3 +1,4 @@
+import { productArtworkSchema } from './miniapp-appearance.js';
 import { digitalShopSubscriptionSchema } from './digital-subscriptions.js';
 import { z } from 'zod';
 import { currencyCodeSchema } from './money.js';
@@ -66,6 +67,7 @@ export const digitalShopCatalogSchema = z.strictObject({
       id: z.uuid(),
       title: z.string(),
       categoryId: z.uuid(),
+      artwork: productArtworkSchema.optional(),
       fromPrice: digitalShopPriceSchema,
       available: z.boolean(),
     }),
@@ -102,6 +104,7 @@ export const digitalShopVariantSchema = z.strictObject({
 });
 export type DigitalShopVariant = z.infer<typeof digitalShopVariantSchema>;
 export const digitalShopProductSchema = z.strictObject({
+  artwork: productArtworkSchema.optional(),
   id: z.uuid(),
   title: z.string(),
   description: z.string().nullable(),
@@ -118,6 +121,7 @@ export const digitalOrderConfirmationSchema = z.strictObject({
 });
 
 export const digitalShopOrderSchema = z.strictObject({
+  artwork: productArtworkSchema.optional(),
   id: z.uuid(),
   code: z.string().nullable(),
   state: orderStateSchema,
