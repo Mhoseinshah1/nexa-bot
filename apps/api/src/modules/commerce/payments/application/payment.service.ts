@@ -6064,19 +6064,35 @@ export class PaymentService {
           );
         }
         const options = await this.operationOptions(scope, actor, [payment], tx);
-        if (!options.get(paymentId)?.includes('REFRESH')) {
-          throw errors.conflict(
-            COMMERCE_ERROR_CODES.PAYMENT_STATE_INVALID,
-            'No inquiry is available for this payment.',
+        let requested = false;
+        if (options.get(paymentId)?.includes('REFRESH')) {
+          requested = await this.deps.gatewayInvoices.requestReconcileInquiry(
+            scope,
+            paymentId,
+            now,
+            RECONCILE_INQUIRY_SPACING_MS,
+            tx,
           );
+        } else {
+          // A late approval can close polling while the operator still has the button.
+          // Honour the same spacing minute without scheduling a closed invoice again.
+          const invoice = await this.deps.gatewayInvoices.findByPayment(scope, paymentId, tx);
+          if (
+            invoice?.outcome !== 'LATE_COMPLETION' ||
+            invoice.provider !== payment.gatewayProvider ||
+            (invoice.providerInvoiceId === null && invoice.hintedInvoiceId === null) ||
+            invoice.providerPaid !== true ||
+            invoice.lastInquiryErrorCode !== null ||
+            invoice.lastInquiryAt === null ||
+            invoice.lastInquiryAt > now ||
+            now.getTime() - invoice.lastInquiryAt.getTime() >= RECONCILE_INQUIRY_SPACING_MS
+          ) {
+            throw errors.conflict(
+              COMMERCE_ERROR_CODES.PAYMENT_STATE_INVALID,
+              'No inquiry is available for this payment.',
+            );
+          }
         }
-        const requested = await this.deps.gatewayInvoices.requestReconcileInquiry(
-          scope,
-          paymentId,
-          now,
-          RECONCILE_INQUIRY_SPACING_MS,
-          tx,
-        );
         await this.deps.audit.record(
           scope,
           actor,
