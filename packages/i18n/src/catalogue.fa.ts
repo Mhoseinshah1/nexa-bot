@@ -376,6 +376,14 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
     'قیمت این سفارش تغییر کرده است. هیچ مبلغی کسر نشده است. لطفاً سفارش را دوباره شروع کنید.',
   'bot.order.expired': 'مهلت این سفارش به پایان رسیده است. لطفاً دوباره سفارش دهید.',
   'bot.order.not_awaiting_payment': 'این سفارش دیگر در انتظار پرداخت نیست.',
+  'bot.digital_recovery.selection':
+    'انتخاب «{title}» نیمه‌کاره ماند. می‌توانید دوباره آن را در فروشگاه دیجیتال ببینید.',
+  'bot.digital_recovery.checkout':
+    'سفارش «{title}» در انتظار پرداخت است. برای بررسی مبلغ و روش پرداخت، سفارش را باز کنید.',
+  'bot.digital_recovery.expired':
+    'مهلت سفارش «{title}» تمام شده است. اگر مایلید، شرایط فعلی را در فروشگاه دیجیتال ببینید.',
+  'bot.digital_recovery.inactive':
+    'مدتی از آخرین خرید شما گذشته است. می‌توانید محصولات فروشگاه دیجیتال را ببینید.',
   'bot.recovery.selection':
     'انتخاب «{title}» هنوز نیمه‌کاره مانده است. اگر هنوز آن را می‌خواهید، از فروشگاه ادامه دهید.',
   'bot.recovery.checkout':

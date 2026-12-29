@@ -47,6 +47,10 @@ const count = (max: number) => z.number().int().min(1).max(max);
 
 export const recoveryRuleSchema = z.strictObject({
   kind: z.enum(RECOVERY_KINDS),
+  /** Source channels, never inherited from the existing VPN rule. */
+  digitalBot: z.boolean().optional(),
+  digitalMiniApp: z.boolean().optional(),
+  digitalWeb: z.boolean().optional(),
   enabled: z.boolean(),
   /** From the moment it became true to the first moment a message may be sent. */
   delayMinutes: count(MAX_MINUTES),
@@ -116,10 +120,20 @@ export const saveGrowthSettingsRequestSchema = z
     (s) => !s.recoveryEnabled || (s.recoveryMaxMessages !== null && s.recoveryPerDays !== null),
     { path: ['recoveryMaxMessages'], message: 'Say how often a customer may be written to.' },
   )
-  .refine((s) => !s.recoveryEnabled || s.rules.some(({ enabled }) => enabled), {
-    path: ['rules'],
-    message: 'Switch on at least one kind of message.',
-  });
+  .refine(
+    (s) =>
+      !s.recoveryEnabled ||
+      s.rules.some(
+        (r) =>
+          r.enabled ||
+          r.digitalBot ||
+          (r.kind !== 'SELECTION' && (r.digitalMiniApp || r.digitalWeb)),
+      ),
+    {
+      path: ['rules'],
+      message: 'Switch on at least one kind of message.',
+    },
+  );
 export type SaveGrowthSettingsRequest = z.infer<typeof saveGrowthSettingsRequestSchema>;
 
 /**
