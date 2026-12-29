@@ -302,6 +302,9 @@ describe('the digital shop’s screens', () => {
       });
       render(<DigitalOrder orderId={ID} />);
       await screen.findByText(fa('miniapp.digital_under_review'));
+      expect(
+        vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes('?reviewStatus=1')),
+      ).toBe(true);
       expect(screen.queryByText(fa('miniapp.digital_cancel'))).toBeNull();
       expect(screen.queryByText(fa('miniapp.digital_other_method'))).toBeNull();
       expect(sent).toEqual([]);

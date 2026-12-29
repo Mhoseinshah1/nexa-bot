@@ -175,6 +175,17 @@ describe('the in-app Stars invoice (R11 B5)', () => {
     expect(openInvoice).not.toHaveBeenCalled();
   });
 
+  it('keeps the existing invoice when Telegram refuses the chat link', async () => {
+    mount(false);
+    openChat.mockImplementationOnce(() => {
+      throw new Error('unsupported');
+    });
+    render(<PayStatus paymentId={PAYMENT} />);
+    fireEvent.click(await screen.findByText(fa('miniapp.pay_go_bot')));
+    await screen.findByText(fa('miniapp.pay_chat_unavailable'));
+    expect(calls.every((call) => call.startsWith('GET '))).toBe(true);
+  });
+
   it('resumes the invoice in its own chat without issuing another payment', async () => {
     mount(false);
     render(<PayStatus paymentId={PAYMENT} />);

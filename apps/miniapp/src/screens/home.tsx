@@ -267,11 +267,12 @@ function PendingPayments({ first }: { first: MiniAppPaymentList }) {
         miniAppPaymentListSchema,
         'cursor=' + encodeURIComponent(page.nextCursor),
       );
-      const known = new Set(page.items.map((item) => item.id));
+      const updated = new Map(pending.map((item) => [item.id, item]));
+      for (const item of next.items) updated.set(item.id, item);
       setExtra({
         base: first,
         page: {
-          items: [...pending, ...next.items.filter((item) => !known.has(item.id))],
+          items: [...updated.values()],
           nextCursor: next.nextCursor,
         },
       });

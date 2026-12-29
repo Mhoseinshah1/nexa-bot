@@ -10,19 +10,11 @@ import { ApiError } from '../api.js';
 import { useApp } from '../app.js';
 import { dateTime, trafficLimit } from '../format.js';
 import { t, type MiniAppKey } from '../i18n/t.js';
-import { openExternal, openStarsInvoice, openTelegram } from '../telegram.js';
+import { openPaymentLink, openStarsInvoice } from '../telegram.js';
 import { Button, Card, Loading, Ltr, errorText, useLoad } from '../ui.js';
 import { TonPaysV2Status, tonPaysV2Headline } from './tonpays-v2-status.js';
 
 /** How often an open payment is read again while this screen is up. */
-function openPayment(url: string) {
-  if (!URL.canParse(url)) return;
-  const destination = new URL(url);
-  if (destination.protocol !== 'https:') return;
-  if (destination.hostname === 't.me') openTelegram(url);
-  else openExternal(url);
-}
-
 const POLL_MS = 5000;
 
 /**
@@ -207,13 +199,26 @@ export function PayStatus({
                           )}
                         </p>
                         {status.chatLink && (
-                          <Button onClick={() => openTelegram(status.chatLink as string)}>
+                          <Button
+                            onClick={() =>
+                              openPaymentLink(status.chatLink as string, () =>
+                                setError(t('miniapp.pay_chat_unavailable')),
+                              )
+                            }
+                          >
                             {t('miniapp.pay_go_bot')}
                           </Button>
                         )}
                       </>
                     ) : status.gateway.payUrl !== null ? (
-                      <Button primary onClick={() => openPayment(status.gateway?.payUrl as string)}>
+                      <Button
+                        primary
+                        onClick={() =>
+                          openPaymentLink(status.gateway?.payUrl as string, () =>
+                            setError(t('miniapp.error')),
+                          )
+                        }
+                      >
                         {t('miniapp.pay_open_gateway')}
                       </Button>
                     ) : (

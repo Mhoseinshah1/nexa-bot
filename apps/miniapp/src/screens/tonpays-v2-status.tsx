@@ -15,7 +15,7 @@ import { useApp } from '../app.js';
 import { dateTime, money } from '../format.js';
 import { t, type MiniAppKey } from '../i18n/t.js';
 import { base64Of } from '../receipt-file.js';
-import { openExternal, openTelegram } from '../telegram.js';
+import { openExternal, openPaymentLink } from '../telegram.js';
 import { CopyButton, Button, Card, Ltr, Row, errorText } from '../ui.js';
 
 type TonPaysView = MiniAppTonPaysV2Payment;
@@ -156,7 +156,13 @@ export function TonPaysV2Status({
             </Button>
           )}
           {view.telegramUrl !== null && (
-            <Button onClick={() => openTelegram(view.telegramUrl as string)}>
+            <Button
+              onClick={() =>
+                openPaymentLink(view.telegramUrl as string, () =>
+                  setNotice({ kind: 'error', text: t('miniapp.pay_chat_unavailable') }),
+                )
+              }
+            >
               {t(expired ? 'miniapp.tonpays_open_late_telegram' : 'miniapp.tonpays_open_telegram')}
             </Button>
           )}
@@ -166,7 +172,15 @@ export function TonPaysV2Status({
         <>
           <p>{t(chatLink ? 'miniapp.pay_in_chat' : 'miniapp.pay_chat_unavailable')}</p>
           {chatLink && (
-            <Button onClick={() => openTelegram(chatLink)}>{t('miniapp.pay_go_bot')}</Button>
+            <Button
+              onClick={() =>
+                openPaymentLink(chatLink, () =>
+                  setNotice({ kind: 'error', text: t('miniapp.pay_chat_unavailable') }),
+                )
+              }
+            >
+              {t('miniapp.pay_go_bot')}
+            </Button>
           )}
         </>
       )}
