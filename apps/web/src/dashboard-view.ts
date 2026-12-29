@@ -35,8 +35,8 @@ export const DASHBOARD_PRESET_RANGES: Readonly<Record<PeriodPreset, ReportRange>
   custom: 'CUSTOM',
 };
 
-/** Thirty days, as the reference opens: daily buckets, and a month's shape at a glance. */
-export const DASHBOARD_DEFAULT_RANGE: ReportRange = 'LAST_30_DAYS';
+/** The server resolves today in the tenant’s timezone and calendar. */
+export const DASHBOARD_DEFAULT_RANGE: ReportRange = 'TODAY';
 
 /**
  * The period the dashboard asks for, read from its URL (`?range=`, and `from`/`to`
@@ -57,7 +57,7 @@ export function presetOf(range: ReportRange): PeriodPreset {
   const entry = (Object.entries(DASHBOARD_PRESET_RANGES) as [PeriodPreset, ReportRange][]).find(
     ([, candidate]) => candidate === range,
   );
-  return entry === undefined ? '30d' : entry[0];
+  return entry === undefined ? 'today' : entry[0];
 }
 
 /** Comparison is on unless the URL turned it off (`?compare=0`). */
