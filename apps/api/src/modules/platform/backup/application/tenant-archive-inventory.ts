@@ -331,6 +331,9 @@ export const TENANT_TABLES: readonly string[] = [
   'dp_supplier_mappings',
   'dp_supplier_purchases',
   'dp_supplier_reconciliations',
+  // supplier-rehearsal.ts
+  'dp_rehearsal_policies',
+  'dp_rehearsals',
   // expenses.ts
   'operating_expenses',
   // digital-subscriptions.ts

@@ -14,6 +14,7 @@ import {
   dpManualSteps,
   dpOrderLines,
   dpSupplierMappings,
+  dpRehearsals,
   dpSupplierPurchases,
   dpSupplierReconciliations,
   dpSuppliers,
@@ -374,6 +375,13 @@ export class DrizzleSupplierPurchases implements SupplierRepository {
         terms.estimatedTotal <= 0n
       )
         return null;
+      // A manual purchase remains independent. Do not start a second mock
+      // transaction on a step already admitted to the automatic simulator.
+      const [prior] = await tx
+        .select({ id: dpRehearsals.intentId })
+        .from(dpRehearsals)
+        .where(and(eq(dpRehearsals.tenantId, tenantId), eq(dpRehearsals.stepId, step.id)));
+      if (prior) return null;
       const [lease] = await tx
         .select({ version: dpManualClaims.version })
         .from(dpManualClaims)

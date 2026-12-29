@@ -22,6 +22,7 @@ export * from './schema/digital-subscriptions.js';
 export * from './schema/digital-warranty.js';
 export * from './schema/digital-manual-fulfillment.js';
 export * from './schema/digital-suppliers.js';
+export * from './schema/supplier-rehearsal.js';
 export * from './schema/digital-gateways.js';
 export * from './schema/digital-payments.js';
 export * from './schema/gateway-invoices.js';

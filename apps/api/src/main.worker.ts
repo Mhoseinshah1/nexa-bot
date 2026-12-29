@@ -166,6 +166,7 @@ async function main(): Promise<void> {
         // or asks about is a customer who paid and was never credited, and silence is
         // exactly what a stalled lane looks like.
         ['gateway-payments', true, () => container.gatewayPaymentLoop.isFresh(at)],
+        ['supplier-rehearsal', true, () => container.supplierRehearsalLoop.isFresh(at)],
         ['digital-gateway-payments', true, () => container.digitalGatewayPaymentLoop.isFresh(at)],
         [
           'digital-refund-reconciliation',
@@ -354,6 +355,7 @@ async function main(): Promise<void> {
   // And the digital shop's own accounts, on a loop of their own: neither lane waits for the other.
   container.digitalGatewayPaymentLoop.start();
   container.digitalRefundReconciliationLoop.start();
+  container.supplierRehearsalLoop.start();
   // Package FX: and the exchange-rate refresh, outside every transaction, primary then
   // fallback, under a lease so two replicas do not both dial.
   container.fxRefreshLoop.start();

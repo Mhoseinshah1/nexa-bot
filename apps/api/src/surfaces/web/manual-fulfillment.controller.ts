@@ -15,6 +15,7 @@ import {
   API_PREFIX,
   DIGITAL_MANUAL_FULFILLMENT_ROUTES,
   DIGITAL_SUPPLIER_ROUTES,
+  SUPPLIER_REHEARSAL_ROUTE,
 } from '@nexa/contracts';
 import { CONTAINER, type Container } from '../../container.js';
 import { authenticateAdmin } from './authenticated-request.js';
@@ -48,6 +49,20 @@ export class ManualFulfillmentController {
   ) {
     const { scope, actor } = await authenticateAdmin(this.container, request);
     return this.container.manualFulfillment.command(scope, actor, stepId, input);
+  }
+
+  @Get(SUPPLIER_REHEARSAL_ROUTE)
+  @Header('Cache-Control', 'no-store')
+  async rehearsals(@Req() request: FastifyRequest, @Query() query: Record<string, unknown>) {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    return this.container.supplierRehearsal.list(scope, actor, singleValued(query));
+  }
+
+  @Post(SUPPLIER_REHEARSAL_ROUTE)
+  @HttpCode(200)
+  async rehearse(@Req() request: FastifyRequest, @Body() input: unknown) {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    return this.container.supplierRehearsal.command(scope, actor, input);
   }
 
   @Get(DIGITAL_SUPPLIER_ROUTES.catalog)

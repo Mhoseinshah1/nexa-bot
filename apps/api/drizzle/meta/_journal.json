@@ -3326,6 +3326,13 @@
       "when": 1798559382033,
       "tag": "0474_supplier_mock_state",
       "breakpoints": true
+    },
+    {
+      "idx": 475,
+      "version": "7",
+      "when": 1798583546626,
+      "tag": "0475_supplier_rehearsals",
+      "breakpoints": true
     }
   ]
 }
