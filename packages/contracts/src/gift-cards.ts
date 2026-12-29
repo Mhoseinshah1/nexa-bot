@@ -79,8 +79,8 @@ export const GIFT_CARD_FAILED_WINDOW_MS = 60 * 60 * 1000;
 
 /**
  * Why a redemption was refused, recorded per attempt for the limiter and the operator. The
- * CUSTOMER is told one sentence for all of them (`bot.wallet.gift_card_rejected`): naming
- * which one would turn the redeem endpoint into an oracle for which codes exist.
+ * customer may see their own use, a personal limit or a malformed input hint. Never
+ * reveal whether an unknown, disabled, expired or other customer's spent code exists.
  */
 export const GIFT_CARD_REJECTIONS = [
   /** Not 20 symbols of the alphabet after normalising. */
@@ -111,6 +111,7 @@ export const GIFT_CARD_ROUTES = {
   batch: (id: string) => `/gift-card-batches/${encodeURIComponent(id)}`,
   exportCsv: (id: string) => `/gift-card-batches/${encodeURIComponent(id)}/export`,
   disablePreview: (id: string) => `/gift-card-batches/${encodeURIComponent(id)}/disable-preview`,
+  reactivate: (id: string) => `/gift-card-batches/${encodeURIComponent(id)}/reactivate`,
   disable: (id: string) => `/gift-card-batches/${encodeURIComponent(id)}/disable`,
 } as const;
 
@@ -199,6 +200,12 @@ export const giftCardDisableRequestSchema = z
   })
   .strict();
 export type GiftCardDisableRequest = z.input<typeof giftCardDisableRequestSchema>;
+
+export const giftCardReactivateRequestSchema = giftCardDisableRequestSchema.extend({
+  disabledAt: z.iso.datetime(),
+  typedCount: z.number().int().positive(),
+});
+export type GiftCardReactivateRequest = z.input<typeof giftCardReactivateRequestSchema>;
 
 export const giftCardDisableResponseSchema = z.object({
   batch: giftCardBatchSchema,
