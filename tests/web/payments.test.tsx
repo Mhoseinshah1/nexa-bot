@@ -1938,6 +1938,92 @@ describe('a TonPays Telegram payment on the detail', () => {
     expect(typeof (sent?.body as { idempotencyKey?: unknown }).idempotencyKey).toBe('string');
   });
 
+  it.each(['TONPAYS_TELEGRAM', 'TONPAYS_V2'])(
+    'only offers silent closure for a %s late credit',
+    async (provider) => {
+      const api = render(
+        {
+          state: 'UNKNOWN',
+          operations: ['NOTE'],
+          queues: ['UNKNOWN', 'NEEDS_RECONCILIATION'],
+          gatewayInvoice: {
+            ...INVOICE,
+            provider,
+            providerStatus: provider === 'TONPAYS_V2' ? 'approved' : 'completed',
+            outcome: 'LATE_CREDITED',
+          },
+        },
+        true,
+        [
+          {
+            url: `/payments/${ROW_ID}/reconcile`,
+            body: {
+              payment: {
+                ...payment({ state: 'FAILED', method: 'GATEWAY' }),
+                evidenceNote: null,
+                resolutionNote: null,
+                destination: null,
+              },
+            },
+          },
+        ],
+      );
+      const button = await screen.findByText(t('web.payment_close_credited'));
+      expect(screen.queryByText(t('web.payment_reconcile_confirm'))).toBeNull();
+      expect(screen.queryByText(t('web.payment_reconcile_fail'))).toBeNull();
+      expect(screen.queryByText(t('web.payment_reinquire'))).toBeNull();
+      fireEvent.click(button);
+      expect(screen.getAllByText(t('web.payment_close_credited_hint')).length).toBeGreaterThan(0);
+      fireEvent.click(inDialog(t('web.payment_close_credited')));
+      await waitFor(() =>
+        expect(
+          api.calls.find((call) => call.url.endsWith(PAYMENT_ROUTES.reconcile(ROW_ID)))?.body,
+        ).toMatchObject({ to: 'FAILED' }),
+      );
+    },
+  );
+
+  it.each([true, false])(
+    'keeps an unresolved partial open and follows server refresh permission %s',
+    async (enabled) => {
+      render(
+        {
+          state: 'UNKNOWN',
+          operations: enabled ? ['NOTE', 'REFRESH'] : ['NOTE'],
+          queues: ['UNKNOWN', 'PARTIAL'],
+          gatewayInvoice: {
+            ...INVOICE,
+            provider: 'TONPAYS_V2',
+            providerStatus: 'need_action_less',
+            providerPaid: false,
+          },
+        },
+        true,
+      );
+      await screen.findByText(t('web.payment_reconcile_title'));
+      expect(screen.queryByText(t('web.payment_reconcile_confirm'))).toBeNull();
+      expect(screen.queryByText(t('web.payment_reconcile_fail'))).toBeNull();
+      expect(Boolean(screen.queryByText(t('web.payment_reinquire')))).toBe(enabled);
+      expect(Boolean(screen.queryByText(t('web.payment_reconcile_wait')))).toBe(!enabled);
+    },
+  );
+
+  it('holds a settlement discrepancy without offering to pay or fail again', async () => {
+    render(
+      {
+        state: 'UNKNOWN',
+        operations: ['NOTE'],
+        queues: ['UNKNOWN'],
+        gatewayInvoice: { ...INVOICE, outcome: 'SETTLED' },
+      },
+      true,
+    );
+    expect(await screen.findByText(t('web.payment_settled_discrepancy'))).toBeInTheDocument();
+    expect(screen.queryByText(t('web.payment_reconcile_confirm'))).toBeNull();
+    expect(screen.queryByText(t('web.payment_reconcile_fail'))).toBeNull();
+    expect(screen.queryByText(t('web.payment_reinquire'))).toBeNull();
+  });
+
   it('UNKNOWN without payments.reconcile: names the permission and draws no control', async () => {
     render({ state: 'UNKNOWN' }, false);
     expect(await screen.findByText(t('web.payment_reconcile_denied'))).toBeInTheDocument();

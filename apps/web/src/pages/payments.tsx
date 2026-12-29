@@ -2612,7 +2612,11 @@ export function PaymentDetailPage({
                   'reconcile',
                   row.state === 'UNKNOWN' && row.method === 'GATEWAY' && (
                     <div id="pay-card-reconcile" className="pay-anchor">
-                      <ReconcileCard payment={row} mayReconcile={mayReconcile} />
+                      <ReconcileCard
+                        key={row.id + ':' + (row.gatewayInvoice?.outcome ?? '')}
+                        payment={row}
+                        mayReconcile={mayReconcile}
+                      />
                     </div>
                   ),
                 ],
@@ -3446,23 +3450,33 @@ function ReconcileCard({
   const [note, setNote] = useState('');
   /** Which decision's dialog is open. */
   const [deciding, setDeciding] = useState<'CONFIRMED' | 'FAILED' | null>(null);
-  const v2 = payment.gatewayInvoice?.provider === 'TONPAYS_V2' ? payment.gatewayInvoice : null;
-  const showApproval = !v2 || (v2.providerStatus === 'approved' && v2.providerPaid === true);
-  const showFailure =
-    !v2 ||
-    v2.outcome === 'LATE_CREDITED' ||
-    (v2.outcome === 'UNSUCCESSFUL' &&
-      v2.providerPaid === false &&
-      v2.lastInquiryErrorCode === null &&
-      v2.lateCompletionObservedAt === null &&
-      (v2.providerStatus === 'rejected' || v2.providerStatus === 'cancelled') &&
-      ((v2.tonPaysV2?.paidAmount === '0' && !v2.tonPaysV2.refundPageAvailable) ||
-        v2.tonPaysV2?.refundStatus === 'paid'));
   const invoice = payment.gatewayInvoice;
+  const credited =
+    invoice?.outcome === 'LATE_CREDITED' || payment.situation?.situation === 'LATE_CREDITED';
+  const ask = !credited && payment.operations?.includes('REFRESH') === true;
+  const recordedSettlement =
+    invoice?.outcome === 'SETTLED' || invoice?.outcome === 'ALREADY_SETTLED';
+  const canDecide = !recordedSettlement && payment.queues.includes('NEEDS_RECONCILIATION');
+  // Older servers omitted operations on detail. Retain the recorded approval
+  // prompt there, but do not infer a V2 failure from raw status or a balance.
+  const showApproval =
+    !credited &&
+    !recordedSettlement &&
+    invoice?.providerPaid === true &&
+    (canDecide || payment.operations === undefined) &&
+    (invoice.provider !== 'TONPAYS_V2' || invoice.providerStatus === 'approved');
+  const showFailure = canDecide && invoice !== null && !showApproval;
+  const failureLabel = t(credited ? 'web.payment_close_credited' : 'web.payment_reconcile_fail');
+  const hint = t(
+    credited && canDecide ? 'web.payment_close_credited_hint' : 'web.payment_reconcile_hint',
+  );
+  const decidingAllowed =
+    deciding === 'FAILED' ? showFailure : deciding === 'CONFIRMED' && showApproval;
 
   const refresh = () => {
     void queries.invalidateQueries({ queryKey: ['payment', payment.id] });
     void queries.invalidateQueries({ queryKey: ['payments'] });
+    void queries.invalidateQueries({ queryKey: ['payment-attention'] });
     void queries.invalidateQueries({ queryKey: ['payment-timeline', payment.id] });
     void queries.invalidateQueries({ queryKey: ['order'] });
     void queries.invalidateQueries({ queryKey: ['wallet'] });
@@ -3543,7 +3557,7 @@ function ReconcileCard({
   ];
 
   return (
-    <Card title={t('web.payment_reconcile_title')} hint={t('web.payment_reconcile_hint')}>
+    <Card title={t('web.payment_reconcile_title')} hint={hint}>
       <KV items={evidenceFacts} />
       {mayReconcile ? (
         <>
@@ -3565,12 +3579,23 @@ function ReconcileCard({
             )}
             {showFailure && (
               <Button size="sm" disabled={busy} onClick={() => setDeciding('FAILED')}>
-                {t('web.payment_reconcile_fail')}
+                {failureLabel}
               </Button>
             )}
-            <Button size="sm" disabled={busy} onClick={() => reinquire.mutate()}>
-              {t('web.payment_reinquire')}
-            </Button>
+            {ask && (
+              <Button size="sm" disabled={busy} onClick={() => reinquire.mutate()}>
+                {t('web.payment_reinquire')}
+              </Button>
+            )}
+            {!ask && !showFailure && !showApproval && (
+              <Banner tone="info">
+                {t(
+                  recordedSettlement
+                    ? 'web.payment_settled_discrepancy'
+                    : 'web.payment_reconcile_wait',
+                )}
+              </Banner>
+            )}
           </div>
           {reconcile.error !== null && deciding === null && (
             <Banner tone="danger">
@@ -3585,13 +3610,9 @@ function ReconcileCard({
             </Banner>
           )}
           <Modal
-            open={deciding !== null}
+            open={decidingAllowed}
             onClose={() => setDeciding(null)}
-            title={t(
-              deciding === 'FAILED'
-                ? 'web.payment_reconcile_fail'
-                : 'web.payment_reconcile_confirm',
-            )}
+            title={deciding === 'FAILED' ? failureLabel : t('web.payment_reconcile_confirm')}
             foot={
               <>
                 <Button size="sm" onClick={() => setDeciding(null)}>
@@ -3602,19 +3623,15 @@ function ReconcileCard({
                   size="sm"
                   disabled={busy}
                   onClick={() => {
-                    if (deciding !== null) reconcile.mutate(deciding);
+                    if (deciding !== null && decidingAllowed) reconcile.mutate(deciding);
                   }}
                 >
-                  {t(
-                    deciding === 'FAILED'
-                      ? 'web.payment_reconcile_fail'
-                      : 'web.payment_reconcile_confirm',
-                  )}
+                  {deciding === 'FAILED' ? failureLabel : t('web.payment_reconcile_confirm')}
                 </Button>
               </>
             }
           >
-            <p className="muted small">{t('web.payment_reconcile_hint')}</p>
+            <p className="muted small">{hint}</p>
             <KV items={evidenceFacts} />
             <Field label={t('web.payment_reconcile_note')} htmlFor="reconcile-note">
               <Input

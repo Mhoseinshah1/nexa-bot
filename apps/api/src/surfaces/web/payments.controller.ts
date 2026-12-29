@@ -245,23 +245,29 @@ export class PaymentsController {
     const cardFacts =
       invoice === null ? null : await this.container.gatewayPayments.cardFactsFor(scope, invoice);
     // Roadmap E1: the situation the detail's guidance card renders, and the row signal.
-    const [situations, signals] = await Promise.all([
+    const [situations, signals, options] = await Promise.all([
       this.container.payments.situations(scope, actor, [payment]),
       this.container.payments.gatewaySignals(scope, actor, [payment]),
+      payment.method === 'GATEWAY' && payment.state === 'UNKNOWN'
+        ? this.container.payments.operationOptions(scope, actor, [payment])
+        : null,
     ]);
     return {
-      payment: toDetail(
-        payment,
-        invoice,
-        destination,
-        credit,
-        identities.get(payment.customerId),
-        dispositions.get(payment.id) ?? null,
-        cardFacts,
-        situations.get(payment.id) ?? null,
-        signals.get(payment.id) ?? null,
-        await this.orderCodes(scope, actor, [payment]),
-      ),
+      payment: {
+        ...toDetail(
+          payment,
+          invoice,
+          destination,
+          credit,
+          identities.get(payment.customerId),
+          dispositions.get(payment.id) ?? null,
+          cardFacts,
+          situations.get(payment.id) ?? null,
+          signals.get(payment.id) ?? null,
+          await this.orderCodes(scope, actor, [payment]),
+        ),
+        ...(options === null ? {} : { operations: options.get(payment.id) ?? [] }),
+      },
     };
   }
 

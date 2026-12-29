@@ -249,7 +249,7 @@ describe('the Payment Operations Center', () => {
 
   // -----------------------------------------------------------------------------------
 
-  it('NEEDS_RECONCILIATION in SQL gives exactly the answer reconcileGatewayPayment’s evidence rules give, over every provider, status, paid and reference', async () => {
+  async function createV2Account() {
     await exec(sql`INSERT INTO payment_gateways (tenant_id, provider, status)
       VALUES (${tenantA.tenantId}, 'TONPAYS_V2', 'DISABLED') ON CONFLICT DO NOTHING`);
     await ctx.container.paymentGateways.setCredential(tenantA, owner, {
@@ -262,6 +262,183 @@ describe('the Payment Operations Center', () => {
         WHERE tenant_id = ${tenantA.tenantId} AND provider = 'TONPAYS_V2'`)
     ).rows;
     if (v2Account === undefined) throw new Error('Expected the synthetic TonPays V2 account.');
+
+    return v2Account;
+  }
+
+  it('requires bound terminal evidence for historical V2 amounts and rejects stale or partial claims', async () => {
+    const account = await createV2Account();
+    const at = new Date();
+    for (const reason of [
+      'other',
+      'underpaid',
+      'stale',
+      'missing',
+      'partial',
+      'overpaid',
+      'refund',
+    ]) {
+      const id = await payment({ provider: 'TONPAYS_V2', state: 'UNKNOWN' });
+      await invoice(id, 'TONPAYS_V2', {
+        tonpays_v2_account_id: account.id,
+        provider_status: reason === 'partial' ? 'need_action_less' : 'rejected',
+        provider_paid: false,
+        last_inquiry_at: at,
+        last_successful_inquiry_at: at,
+        outcome: 'UNSUCCESSFUL',
+        outcome_at: at,
+        tonpays_v2_paid_amount: 55156,
+        tonpays_v2_overpayment_amount: reason === 'overpaid' ? 100 : null,
+        tonpays_v2_refund_url: reason === 'refund' ? 'https://pay.tonpays.org/synthetic' : null,
+        last_webhook_at: reason === 'stale' ? new Date(+at + 5000) : null,
+      });
+      if (reason !== 'missing')
+        await insertRow('gateway_invoice_provider_facts', {
+          tenant_id: tenantA.tenantId,
+          payment_id: id,
+          observed_at: at,
+          reject_reasons: JSON.stringify([reason === 'underpaid' ? reason : 'other']),
+        });
+      const service = ctx.container.payments;
+      const options = await service.operationOptions(tenantA, owner, [
+        await service.get(tenantA, owner, id),
+      ]);
+      expect(options.get(id)).not.toContain('REFRESH');
+      expect((await listed('NEEDS_RECONCILIATION')).includes(id)).toBe(reason === 'other');
+      await expect(
+        service.reinquireGatewayPayment(tenantA, owner, id, {
+          idempotencyKey: 'ops-ask-' + reason,
+        }),
+      ).rejects.toThrow();
+      const resolve = () =>
+        service.reconcileGatewayPayment(tenantA, owner, id, {
+          to: 'FAILED',
+          note: null,
+          idempotencyKey: 'ops-v2-' + reason,
+        });
+      if (reason === 'other') {
+        expect((await resolve()).state).toBe('FAILED');
+        expect(
+          (await exec(sql`SELECT kind FROM customer_notifications WHERE subject_id=${id}`)).rows,
+        ).toEqual([]);
+        expect(
+          (await exec(sql`SELECT reason FROM wallet_entries WHERE payment_id=${id}`)).rows,
+        ).toEqual([]);
+      } else {
+        await expect(resolve()).rejects.toThrow();
+        expect((await service.get(tenantA, owner, id)).state).toBe('UNKNOWN');
+      }
+    }
+  });
+
+  it('refuses closure and archive when an invoice marker has no matching late credit', async () => {
+    for (const state of ['FAILED', 'UNKNOWN'] as const) {
+      const id = await payment({ state });
+      await invoice(id, 'TONPAYS', {
+        outcome: 'LATE_CREDITED',
+        outcome_at: new Date(),
+        provider_status: 'completed',
+        provider_paid: true,
+      });
+      const service = ctx.container.payments;
+      if (state === 'UNKNOWN') {
+        for (const to of ['CONFIRMED', 'FAILED'] as const)
+          await expect(
+            service.reconcileGatewayPayment(tenantA, owner, id, {
+              to,
+              note: null,
+              idempotencyKey: 'missing-credit-' + to,
+            }),
+          ).rejects.toThrow();
+      }
+      await expect(
+        service.operate(tenantA, owner, id, {
+          operation: 'ARCHIVE',
+          confirmed: true,
+          idempotencyKey: 'no-credit-' + state,
+        }),
+      ).rejects.toThrow();
+    }
+  });
+
+  it('refuses closure and archive when a late credit has been reversed', async () => {
+    const service = ctx.container.payments;
+    for (const state of ['FAILED', 'UNKNOWN'] as const) {
+      const id = await payment({ state });
+      await invoice(id, 'TONPAYS', {
+        outcome: 'LATE_CREDITED',
+        outcome_at: new Date(),
+        provider_status: 'completed',
+        provider_paid: true,
+      });
+      const creditId = ctx.container.ids.uuid();
+      const entry = {
+        tenant_id: tenantA.tenantId,
+        customer_id: customerA,
+        amount: 250000,
+        currency: 'IRT',
+        payment_id: id,
+      };
+      await insertRow('wallet_entries', {
+        ...entry,
+        id: creditId,
+        direction: 'CREDIT',
+        reason: 'GATEWAY_LATE_CREDIT',
+        reference: id + ':late-credit',
+      });
+      await insertRow('wallet_entries', {
+        ...entry,
+        id: ctx.container.ids.uuid(),
+        direction: 'DEBIT',
+        reason: 'CORRECTION',
+        reference: id + ':reversal',
+        reverses_entry_id: creditId,
+      });
+      expect(await listed('NEEDS_RECONCILIATION')).not.toContain(id);
+      if (state === 'UNKNOWN')
+        await expect(
+          service.reconcileGatewayPayment(tenantA, owner, id, {
+            to: 'FAILED',
+            note: null,
+            idempotencyKey: 'reversed-credit',
+          }),
+        ).rejects.toThrow();
+      await expect(
+        service.operate(tenantA, owner, id, {
+          operation: 'ARCHIVE',
+          confirmed: true,
+          idempotencyKey: 'reversed-credit-' + state,
+        }),
+      ).rejects.toThrow();
+    }
+  });
+
+  it('does not re-settle or fail an UNKNOWN whose invoice records settlement', async () => {
+    for (const outcome of ['SETTLED', 'ALREADY_SETTLED']) {
+      const id = await payment({ state: 'UNKNOWN' });
+      await invoice(id, 'TONPAYS', {
+        outcome,
+        outcome_at: new Date(),
+        provider_status: 'completed',
+        provider_paid: true,
+      });
+      expect(await listed('NEEDS_RECONCILIATION')).not.toContain(id);
+      for (const to of ['CONFIRMED', 'FAILED'] as const)
+        await expect(
+          ctx.container.payments.reconcileGatewayPayment(tenantA, owner, id, {
+            to,
+            note: null,
+            idempotencyKey: 'settled-' + outcome + '-' + to,
+          }),
+        ).rejects.toThrow();
+      expect(
+        (await exec(sql`SELECT reason FROM wallet_entries WHERE payment_id=${id}`)).rows,
+      ).toEqual([]);
+    }
+  });
+
+  it('NEEDS_RECONCILIATION in SQL gives exactly the answer reconcileGatewayPayment’s evidence rules give, over every provider, status, paid and reference', async () => {
+    const v2Account = await createV2Account();
 
     const statuses = [
       ...new Set(reconciliationVocabularies().flatMap((v) => [...v.confirmed, ...v.failed])),

@@ -292,6 +292,8 @@ export interface PaymentRepository {
       archived: boolean;
       canArchive: boolean;
       canCloseV2: boolean;
+      hasLateCredit: boolean;
+      historicalV2: boolean;
       untouched: boolean;
       canCancelV2: boolean;
       canInquire: boolean;

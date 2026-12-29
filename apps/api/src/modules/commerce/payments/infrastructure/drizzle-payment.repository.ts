@@ -59,6 +59,9 @@ import {
 } from '../../../../infrastructure/persistence/schema.js';
 import {
   canCloseV2Failure,
+  receiptInFlight,
+  matchingLateCredit,
+  historicalV2Rejection,
   archivable,
   operationallyArchived,
   pendingPayout,
@@ -255,7 +258,9 @@ export class DrizzlePaymentRepository implements PaymentRepository {
       .select({
         id: payments.id,
         archived: sql<boolean>`${payments.archivedAt} IS NOT NULL`,
-        canCloseV2: sql<boolean>`${canCloseV2Failure()} AND NOT ${receiptInFlight()} AND NOT ${pendingPayout()}`,
+        canCloseV2: sql<boolean>`${canCloseV2Failure()}`,
+        hasLateCredit: sql<boolean>`${payments.state}='UNKNOWN' AND ${matchingLateCredit(false)}`,
+        historicalV2: sql<boolean>`${payments.state}='UNKNOWN' AND ${historicalV2Rejection()}`,
         canArchive: sql<boolean>`${archivable()}`,
         untouched: sql<boolean>`NOT ${receiptFiledCondition()} AND NOT ${receiptInFlight()} AND NOT ${pendingPayout()}`,
         canCancelV2: sql<boolean>`EXISTS (SELECT 1 FROM gateway_invoices gi WHERE gi.tenant_id=${payments.tenantId}
@@ -270,7 +275,7 @@ export class DrizzlePaymentRepository implements PaymentRepository {
          ((gi.outcome='UNSUCCESSFUL' AND gi.provider_status='rejected' AND ${payments.state}='FAILED') OR
           (gi.outcome IN ('SETTLED','ALREADY_SETTLED') AND gi.provider_status='approved' AND ${payments.state}='CONFIRMED'))))
        AND gi.creation_state IN ('CREATED','CREATE_UNKNOWN')
-       AND (gi.provider_invoice_id IS NOT NULL OR gi.hinted_invoice_id IS NOT NULL OR gi.provider IN ('CUSTOM','TONPAYS_V2')))`,
+       AND (gi.provider_invoice_id IS NOT NULL OR gi.hinted_invoice_id IS NOT NULL OR (gi.creation_state='CREATE_UNKNOWN' AND gi.provider IN ('CUSTOM','TONPAYS_V2'))))`,
       })
       .from(payments)
       .where(and(laneScope(this.lane, requireTenantId(scope)), inArray(payments.id, [...ids])));
@@ -1474,22 +1479,7 @@ function notHeldAt(now: Date) {
   return or(isNull(payments.checkoutHeldUntil), lte(payments.checkoutHeldUntil, now));
 }
 
-/**
- * A provider receipt the customer has SENT for this payment that the provider has not yet
- * answered, or whose answer is still being decided (`docs/tonpays-telegram-gateway-audit.md`
- * §9.6.3 f; independent review F3): queued, on the wire, accepted, or lost and not yet
- * resolved by an inquiry. Money the customer has very probably moved — the manual-transfer
- * precedent is `customer_signalled_at`. Raw SQL over the submissions table, correlated on
- * the payment row, so the predicate composes into any payments query.
- */
-export function receiptInFlight(): SQL {
-  return sql`EXISTS (
-    SELECT 1 FROM gateway_receipt_submissions s
-     WHERE s.tenant_id = ${payments.tenantId}
-       AND s.payment_id = ${payments.id}
-       AND (s.state IN ('QUEUED', 'SENDING', 'ACCEPTED')
-            OR (s.state = 'UNKNOWN' AND s.inquiry_resolved_at IS NULL)))`;
-}
+export { receiptInFlight };
 
 /**
  * The payment list's one search box (spec §10), as a predicate every arm of which an index

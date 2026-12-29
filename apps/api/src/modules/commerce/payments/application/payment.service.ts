@@ -5530,9 +5530,36 @@ export class PaymentService {
          * provider's `completed` could not be for a FAILED — and it moves nothing and tells the
          * customer nothing (they were told the credit).
          */
-        const lateCredited =
-          (await this.deps.wallet.findByReference(scope, lateCreditReference(paymentId), tx)) !==
-          null;
+        const credit = await this.deps.wallet.findByReference(
+          scope,
+          lateCreditReference(paymentId),
+          tx,
+        );
+        const lateCredited = credit !== null;
+        const facts =
+          lateCredited || invoice?.provider === 'TONPAYS_V2'
+            ? (await this.deps.repository.operationFacts(scope, [paymentId], tx))[0]
+            : undefined;
+        if (invoice?.outcome === 'SETTLED' || invoice?.outcome === 'ALREADY_SETTLED') {
+          throw errors.conflict(
+            COMMERCE_ERROR_CODES.PAYMENT_STATE_INVALID,
+            'This invoice already records a settlement. Review the original records before proceeding.',
+          );
+        }
+        const expected = this.tetraPayCreditAmount(payment, invoice);
+        if (
+          (invoice?.outcome === 'LATE_CREDITED' && !lateCredited) ||
+          (credit !== null &&
+            (expected === null ||
+              credit.amount.amountMinor !== expected.amountMinor ||
+              facts?.hasLateCredit !== true))
+        ) {
+          throw errors.conflict(
+            COMMERCE_ERROR_CODES.PAYMENT_STATE_INVALID,
+            'The recorded late credit does not match the payment.',
+            { reason: 'LATE_CREDIT_EVIDENCE_MISMATCH' },
+          );
+        }
         if (lateCredited && input.to === 'CONFIRMED') {
           throw errors.conflict(
             COMMERCE_ERROR_CODES.PAYMENT_STATE_INVALID,
@@ -5549,8 +5576,7 @@ export class PaymentService {
             (input.to === 'FAILED' &&
               invoice.provider === 'TONPAYS_V2' &&
               invoice.outcome === 'UNSUCCESSFUL' &&
-              (await this.deps.repository.operationFacts(scope, [paymentId], tx))[0]?.canCloseV2 ===
-                true) ||
+              facts?.canCloseV2 === true) ||
             (reconciliationEvidenceAllows(payment.gatewayProvider ?? invoice.provider, input.to, {
               status,
               paid: invoice.providerPaid,
@@ -5680,7 +5706,9 @@ export class PaymentService {
            * the customer was told the credit, and a "your payment failed" now would contradict
            * it (nor would the log's "payment failed" line be true).
            */
-          if (!lateCredited) {
+          // A verified rejection with explicit code other and historical funds
+          // closes silently. A verified underpayment refund retains its own events.
+          if (!lateCredited && facts?.historicalV2 !== true) {
             await this.deps.notifier.notify(
               scope,
               payment.customerId,
@@ -6033,6 +6061,13 @@ export class PaymentService {
             COMMERCE_ERROR_CODES.PAYMENT_STATE_INVALID,
             'Only a payment whose outcome is unknown can be asked about again.',
             { state: payment.state },
+          );
+        }
+        const options = await this.operationOptions(scope, actor, [payment], tx);
+        if (!options.get(paymentId)?.includes('REFRESH')) {
+          throw errors.conflict(
+            COMMERCE_ERROR_CODES.PAYMENT_STATE_INVALID,
+            'No inquiry is available for this payment.',
           );
         }
         const requested = await this.deps.gatewayInvoices.requestReconcileInquiry(
