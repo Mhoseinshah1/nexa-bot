@@ -13,6 +13,8 @@ import {
 } from '@nexa/contracts';
 import { DrizzleProductRepository } from '../../apps/api/src/modules/commerce/catalog/infrastructure/drizzle-product.repository';
 import { DrizzleServiceRepository } from '../../apps/api/src/modules/commerce/provisioning/infrastructure/drizzle-service.repository';
+import { profitStatement } from '../../apps/api/src/modules/commerce/reporting/application/profit-statement';
+import { DrizzleProfitReader } from '../../apps/api/src/modules/commerce/reporting/infrastructure/drizzle-profit.reader';
 import { startFakeMarzban, type FakeMarzban } from '../support/fake-marzban';
 import {
   adminActorFor,
@@ -288,6 +290,35 @@ describe('a mass traffic grant through the provisioner', () => {
         operatingProfit: '70000',
       });
       expect(report.quality.trafficGiftsWithoutCost).toBe(0);
+      // The service was paid earlier. In the grant-only window the cost is still
+      // incurred, and a historical estimate must not override a recorded charge.
+      const db = ctx.container.database.db;
+      const [gift] = (
+        await db.execute<{ id: string; completed_at: Date }>(sql`
+        SELECT id,completed_at FROM provisioning_operations
+        WHERE tenant_id=${tenantA.tenantId} AND service_id=${service.id}
+          AND type='ADD_TRAFFIC' AND state='SUCCEEDED'`)
+      ).rows;
+      if (!gift) throw new Error('Missing completed grant');
+      await db.execute(sql`INSERT INTO traffic_gift_estimates
+        (tenant_id,operation_id,batch_id,recorded_at,traffic_bytes,unit_amount,currency,amount)
+        VALUES (${tenantA.tenantId},${gift.id},${ctx.container.ids.uuid()},now(),10737418240,9000,'IRT',90000)`);
+      const from = new Date(gift.completed_at);
+      const facts = await new DrizzleProfitReader(db).facts(tenantA, [
+        from,
+        new Date(from.getTime() + 1),
+      ]);
+      const grantOnly = profitStatement(facts, 'IRT', 'VPN');
+      expect(grantOnly.totals).toMatchObject({
+        orders: 0,
+        netRevenue: '0',
+        directCost: '0',
+        trafficGiftCost: '30000',
+        grossProfit: '0',
+        operatingProfit: '-30000',
+      });
+      expect(grantOnly.lines(0)).toEqual(grantOnly.totals);
+      expect(grantOnly.quality.trafficGiftsWithoutCost).toBe(0);
     },
   );
 });
