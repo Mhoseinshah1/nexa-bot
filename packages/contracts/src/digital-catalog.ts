@@ -1,3 +1,4 @@
+import { digitalPricingRuleSchema } from './digital-pricing.js';
 import { z } from 'zod';
 import { digitalPeriodStartSchema, digitalReminderDaysSchema } from './digital-subscriptions.js';
 import { CURRENCY_CODES } from './money.js';
@@ -133,11 +134,26 @@ const positiveInt = z.number().int().min(1).max(100_000);
 const minor = z.string().regex(/^(0|[1-9][0-9]{0,14})$/u);
 const positiveMinor = z.string().regex(/^[1-9][0-9]{0,14}$/u);
 const money = z.object({ amountMinor: minor, currency: z.enum(CURRENCY_CODES) }).strict();
-const digitalTierOffer = z.strictObject({
-  tierId: id,
-  amountMinor: positiveMinor,
-  fixedStars: positiveMinor.nullable(),
-});
+const digitalTierOffer = z
+  .strictObject({
+    tierId: id,
+    amountMinor: minor,
+    fixedStars: positiveMinor.nullable(),
+    pricing: digitalPricingRuleSchema.optional(),
+    discountBps: z
+      .string()
+      .regex(/^[1-9][0-9]{0,3}$/u)
+      .optional(),
+    minQuantity: positiveInt.optional(),
+    compareRetail: z.literal(true).optional(),
+  })
+  .refine(
+    (o) =>
+      !(o.pricing && o.discountBps) &&
+      (!!o.pricing || !!o.discountBps || o.amountMinor !== '0') &&
+      o.pricing?.amount !== null,
+    { message: 'Select one positive tier price' },
+  );
 export type DigitalTierOffer = z.infer<typeof digitalTierOffer>;
 const resellerOffers = z
   .array(digitalTierOffer)
@@ -203,6 +219,8 @@ const variantShape = z
         warrantyDays: positiveInt.nullable(),
         /** Omission reads old variants; null keeps the ordinary sale terms. */
         resellerOffers: resellerOffers.nullable().optional(),
+        resellerOnly: z.boolean().optional(),
+        pricing: digitalPricingRuleSchema.nullable().optional(),
       })
       .strict(),
     fulfillmentPlan: fulfillment,
@@ -210,6 +228,19 @@ const variantShape = z
   .strict();
 
 const variantDraft = variantShape.superRefine((draft, ctx) => {
+  const { pricing, resellerOffers: offers } = draft.policy;
+  if (
+    pricing?.amount === null &&
+    (!draft.cost || draft.cost.currency !== (pricing.conversion?.asset ?? draft.price.currency))
+  )
+    ctx.addIssue({ code: 'custom', message: 'A matching procurement cost is required' });
+  if (
+    (pricing || offers?.some((offer) => offer.pricing)) &&
+    !['IRT', 'IRR'].includes(draft.price.currency)
+  )
+    ctx.addIssue({ code: 'custom', message: 'FX requires a local sale currency' });
+  if (offers?.some((o) => (o.minQuantity ?? 1) > draft.maxQuantity))
+    ctx.addIssue({ code: 'custom', message: 'The tier minimum exceeds the sale maximum' });
   if (draft.minQuantity > draft.maxQuantity)
     ctx.addIssue({
       code: 'custom',
@@ -260,6 +291,7 @@ export const digitalCatalogCommandSchema = z.discriminatedUnion('action', [
     .object({
       ...base,
       action: z.literal('UPDATE_VARIANT'),
+      pricingVersion: z.literal(1).optional(),
       id,
       expectedRevision: version,
       draft: variantDraft,
