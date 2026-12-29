@@ -108,6 +108,34 @@ describe('the gift cards page', () => {
     expect(screen.queryByRole('button', { name: t('web.gift_cards_new') })).toBeNull();
   });
 
+  it('links each redemption to its customer without printing internal IDs', async () => {
+    const entry = {
+      id: '0190a5b2-7c3d-7e4f-8a1b-2c3d4e5f6a7c',
+      customerId: '0190a5b2-7c3d-7e4f-8a1b-2c3d4e5f6a7d',
+      redeemedAt: '2026-10-27T09:00:00.000Z',
+    };
+    stubApi([
+      { url: LIST_URL, body: list() },
+      { url: GIFT_CARD_ROUTES.history(BATCH.id), body: { entries: [entry], next: null } },
+    ]);
+    renderPage(
+      <GiftCardsPage
+        denied={false}
+        mayCreate={false}
+        mayExport={false}
+        mayDisable={false}
+        mayAudience
+      />,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: t('web.gift_history') }));
+    const history = await screen.findByRole('dialog');
+    expect(
+      await within(history).findByRole('link', { name: t('web.record_open') }),
+    ).toHaveAttribute('href', `/users/${entry.customerId}`);
+    expect(history).not.toHaveTextContent(entry.customerId);
+    expect(history).not.toHaveTextContent(entry.id);
+  });
+
   it('hides the download once the export window has closed', async () => {
     stubApi([
       {

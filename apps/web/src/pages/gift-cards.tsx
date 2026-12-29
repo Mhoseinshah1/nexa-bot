@@ -47,6 +47,7 @@ import {
   type Column,
   type Tone,
 } from '../ui/kit';
+import { RecordLink, recordHref } from '../ui/record-ref';
 import { Modal } from '../ui/overlays';
 import { ListFreshness } from '../ui/list-search';
 import { DateField } from '../ui/date-field';
@@ -331,7 +332,12 @@ function GiftHistory({ batch, close }: { batch: GiftCardBatchWire; close: () => 
       <StateSwitch query={result}>
         {result.data?.entries.map((entry) => (
           <p key={entry.id}>
-            <bdi>{entry.customerId}</bdi> · {formatTimestamp(entry.redeemedAt)}
+            <RecordLink
+              href={recordHref.customer(entry.customerId)}
+              id={entry.customerId}
+              code={null}
+            />{' '}
+            · {formatTimestamp(entry.redeemedAt)}
           </p>
         ))}
         <Button disabled={!pages.length} onClick={() => setPages(pages.slice(0, -1))}>

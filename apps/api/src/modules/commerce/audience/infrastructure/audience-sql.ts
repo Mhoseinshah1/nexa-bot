@@ -1,4 +1,4 @@
-import { sql, type SQL } from 'drizzle-orm';
+import { sql, type SQL, type SQLWrapper } from 'drizzle-orm';
 import { SALE_ORDER_PURPOSES, type AudienceDefinition } from '@nexa/contracts';
 import { SALE } from '../../reporting/infrastructure/drizzle-profit.reader.js';
 import { purchaseFilterPredicate } from '../../reporting/infrastructure/purchase-filter.js';
@@ -40,6 +40,14 @@ export interface AudienceEvaluation {
    * so the count an operator confirmed is the count that is materialised.
    */
   readonly excludeMarketingOptOuts?: boolean;
+}
+
+/**
+ * Match assertAudiencePurchaseAccess before paging or aggregating persisted audiences.
+ * Canonical definitions omit unset filters. Either sales scope can occur independently.
+ */
+export function withoutPurchaseCriteria(definition: SQLWrapper): SQL {
+  return sql`NOT (${definition} ?| ARRAY['purchaseFilter', 'qualifyingSales'])`;
 }
 
 const DAY_MS = 86_400_000;
