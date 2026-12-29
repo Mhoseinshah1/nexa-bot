@@ -71,8 +71,38 @@ describe('the shared audience', () => {
 
   const sorted = (...ids: string[]) => [...ids].sort();
 
+  it('uses tenant midnight and rolling windows over qualifying product sales', async () => {
+    const panelId = await a.panel();
+    const productId = await a.product(panelId);
+    now = new Date('2026-01-05T01:00:00.000Z');
+    const earlier = await a.customer({ telegramUserId: '1995' });
+    const later = await a.customer({ telegramUserId: '1996' });
+    await a.order({
+      customerId: earlier,
+      panelId,
+      productId,
+      state: 'PAID',
+      settledAt: new Date('2026-01-04T20:29:59Z'),
+    });
+    await a.order({
+      customerId: later,
+      panelId,
+      productId,
+      state: 'PAID',
+      settledAt: new Date('2026-01-04T20:30:00Z'),
+    });
+    const qualifyingSales = { period: 'TODAY' as const, productIds: [productId], categoryIds: [] };
+    expect(await members({ qualifyingSales })).toEqual([later]);
+    expect(await members({ qualifyingSales: { ...qualifyingSales, period: '7' } })).toEqual(
+      sorted(earlier, later),
+    );
+    now = new Date('2026-01-15T00:00:00.000Z');
+    expect(await members({ qualifyingSales: { ...qualifyingSales, period: '7' } })).toEqual([]);
+  });
+
   it('selects customer-list purchase totals over settled sales in a bounded interval', async () => {
     const panel = await a.panel();
+    now = new Date('2026-01-05T00:00:00.000Z');
     const buyer = await a.customer({ telegramUserId: '1901' });
     const empty = await a.customer({ telegramUserId: '1902' });
     await a.order({
@@ -110,6 +140,19 @@ describe('the shared audience', () => {
     const page = await repository.list(tenantA, { purchaseFilter }, 100, null);
     expect(page.items.map((row) => row.id)).toEqual([buyer]);
     expect(await members({ purchaseFilter })).toEqual([buyer]);
+    const qualifyingSales = { period: 'ALL' as const, productIds: [], categoryIds: [] };
+    // Both domains qualify, even without an upper date bound the third, refunded sale never counts.
+    expect(
+      await members({ purchaseFilter: { ...purchaseFilter, before: null }, qualifyingSales }),
+    ).toEqual([buyer]);
+    expect(await members({ purchase: 'NEVER_PURCHASED', qualifyingSales })).toEqual([empty]);
+    expect(
+      await members({
+        qualifyingSales: { ...qualifyingSales, productIds: [ctx.container.ids.uuid()] },
+      }),
+    ).toEqual([]);
+    expect(await members({ qualifyingSales: { ...qualifyingSales, period: 'TODAY' } })).toEqual([]);
+
     const zero = await repository.list(
       tenantA,
       {

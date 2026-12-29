@@ -111,6 +111,7 @@ export class MiniAppAccountController {
     if (result.outcome === 'REJECTED') {
       if (result.own) return { outcome: 'REJECTED', hint: 'own' };
       if (result.rejection === 'LIMIT_REACHED') return { outcome: 'REJECTED', hint: 'limit' };
+      if (result.rejection === 'INELIGIBLE') return { outcome: 'REJECTED', hint: 'ineligible' };
       if (result.rejection === 'MALFORMED') return { outcome: 'REJECTED', hint: 'invalid' };
     }
     return { outcome: result.outcome };

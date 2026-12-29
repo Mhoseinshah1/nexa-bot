@@ -8,6 +8,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { keepPageWhileTurning } from '../ui/paging';
 import {
   GIFT_CARD_BATCH_MAX_CODES,
+  audienceDefinitionSchema,
+  type AudienceDefinition,
   GIFT_CARD_LABEL_MAX_LENGTH,
   GIFT_CARD_PER_CUSTOMER_LIMIT_MAX,
   GIFT_CARD_REASON_MAX_LENGTH,
@@ -17,6 +19,7 @@ import {
 } from '@nexa/contracts';
 import {
   createGiftCardBatch,
+  fetchGiftCardHistory,
   reactivateGiftCardBatch,
   disableGiftCardBatch,
   fetchGiftCardBatches,
@@ -49,6 +52,12 @@ import { ListFreshness } from '../ui/list-search';
 import { DateField } from '../ui/date-field';
 import { ErrorRef } from '../ui/technical-details';
 import { useUnsavedChanges } from '../ui/unsaved';
+import {
+  AudienceBuilder,
+  EMPTY_AUDIENCE,
+  wireAudience,
+  type AudienceDraft,
+} from './audience-builder';
 import { fromLocalInput } from './incidents';
 
 /**
@@ -78,12 +87,16 @@ const QUERY_KEY = 'gift-card-batches';
 export function GiftCardsPage({
   denied,
   mayCreate,
+  mayAudience = false,
+  mayPurchases = false,
   mayExport,
   mayDisable,
 }: {
   /** `gift_cards.view`: without it the page issues no request at all. */
   denied: boolean;
   mayCreate: boolean;
+  mayAudience?: boolean;
+  mayPurchases?: boolean;
   mayExport: boolean;
   mayDisable: boolean;
 }) {
@@ -96,6 +109,7 @@ export function GiftCardsPage({
       enabled: !denied,
     }),
   );
+  const [history, setHistory] = useState<GiftCardBatchWire | null>(null);
   const [creating, setCreating] = useState(false);
   const [created, setCreated] = useState<GiftCardBatchWire | null>(null);
   const [restoring, setRestoring] = useState<GiftCardBatchWire | null>(null);
@@ -125,6 +139,7 @@ export function GiftCardsPage({
         <div className="g3-mark">
           <Icon name="gift" size={18} />
           <strong>{row.label}</strong>
+          {row.restricted && <Badge>{t('web.gift_qualified')}</Badge>}
         </div>
       ),
       wrap: true,
@@ -180,6 +195,11 @@ export function GiftCardsPage({
       header: t('web.gift_cards_col_actions'),
       render: (row) => (
         <div className="btn-group gr-gift-row">
+          {mayAudience && row.redeemedCount > 0 && (
+            <Button size="sm" onClick={() => setHistory(row)}>
+              {t('web.gift_history')}
+            </Button>
+          )}
           {mayExport && <GiftCardDownloads batch={row} />}
           {mayCreate &&
             mayDisable &&
@@ -273,6 +293,8 @@ export function GiftCardsPage({
       </Card>
       {creating && currency !== null && (
         <CreateDialog
+          mayAudience={mayAudience}
+          mayPurchases={mayPurchases}
           currency={currency}
           onClose={() => setCreating(false)}
           onCreated={(batch) => {
@@ -282,6 +304,7 @@ export function GiftCardsPage({
           }}
         />
       )}
+      {history && <GiftHistory batch={history} close={() => setHistory(null)} />}
       {restoring && <ReactivateDialog batch={restoring} onClose={() => setRestoring(null)} />}
       {disabling !== null && <DisableDialog batch={disabling} onClose={() => setDisabling(null)} />}
     </>
@@ -294,18 +317,66 @@ function faceTotal(amount: string, count: string): bigint | null {
   return BigInt(amount) * BigInt(count);
 }
 
+function GiftHistory({ batch, close }: { batch: GiftCardBatchWire; close: () => void }) {
+  const [pages, setPages] = useState<string[]>([]);
+  const before = pages.at(-1);
+  const result = useQuery({
+    queryKey: ['gift-history', batch.id, before],
+    queryFn: () => fetchGiftCardHistory(batch.id, before),
+    retry: false,
+  });
+  const next = result.data?.next;
+  return (
+    <Modal open onClose={close} title={t('web.gift_history') + ' · ' + batch.label}>
+      <StateSwitch query={result}>
+        {result.data?.entries.map((entry) => (
+          <p key={entry.id}>
+            <bdi>{entry.customerId}</bdi> · {formatTimestamp(entry.redeemedAt)}
+          </p>
+        ))}
+        <Button disabled={!pages.length} onClick={() => setPages(pages.slice(0, -1))}>
+          {t('web.catalog_art_previous')}
+        </Button>
+        <Button disabled={!next} onClick={() => next && setPages([...pages, next])}>
+          {t('web.catalog_art_next')}
+        </Button>
+      </StateSwitch>
+    </Modal>
+  );
+}
+
 function CreateDialog({
   currency,
+  mayAudience,
+  mayPurchases,
   onClose,
   onCreated,
 }: {
   currency: CurrencyCode;
+  mayAudience: boolean;
+  mayPurchases: boolean;
   onClose: () => void;
   onCreated: (batch: GiftCardBatchWire) => void;
 }) {
   const client = useQueryClient();
   const toast = useToast();
   const submission = useSubmissionKey();
+  const [restricted, setRestricted] = useState(false);
+  const [draft, setDraft] = useState<AudienceDraft>(EMPTY_AUDIENCE);
+  const [period, setPeriod] =
+    useState<NonNullable<AudienceDefinition['qualifyingSales']>['period']>('ALL');
+  const [products, setProducts] = useState('');
+  const [categories, setCategories] = useState('');
+  const [resellers, setResellers] = useState(false);
+  const ids = (text: string) => text.split(/[\s,]+/u).filter(Boolean);
+  const audience = {
+    ...draft,
+    ...(resellers ? { resellersOnly: true } : {}),
+    ...(mayPurchases
+      ? { qualifyingSales: { period, productIds: ids(products), categoryIds: ids(categories) } }
+      : {}),
+  };
+  const parsed = audienceDefinitionSchema.safeParse(wireAudience(audience));
   const [label, setLabel] = useState('');
   const [amount, setAmount] = useState('');
   const [count, setCount] = useState('');
@@ -313,7 +384,7 @@ function CreateDialog({
   const [limit, setLimit] = useState('');
   const [reason, setReason] = useState('');
   const [typed, setTyped] = useState('');
-  const dirty = label !== '' || amount !== '' || count !== '' || reason !== '';
+  const dirty = restricted || label !== '' || amount !== '' || count !== '' || reason !== '';
   useUnsavedChanges(dirty);
 
   const total = faceTotal(amount, count);
@@ -326,6 +397,7 @@ function CreateDialog({
       limitValue >= 1 &&
       limitValue <= GIFT_CARD_PER_CUSTOMER_LIMIT_MAX);
   const ready =
+    (!restricted || parsed.success) &&
     label.trim() !== '' &&
     total !== null &&
     countValue <= GIFT_CARD_BATCH_MAX_CODES &&
@@ -339,6 +411,7 @@ function CreateDialog({
       if (total === null || expiresAt === null) throw new Error('form');
       const body = {
         label: label.trim(),
+        ...(restricted && parsed.success ? { audience: parsed.data } : {}),
         amountMinor: amount,
         currency,
         count: countValue,
@@ -452,6 +525,80 @@ function CreateDialog({
             />
           </Field>
         </div>
+        {mayAudience && (
+          <>
+            <label>
+              <input
+                type="checkbox"
+                checked={restricted}
+                onChange={(event) => setRestricted(event.target.checked)}
+              />
+              {t('web.gift_qualified')}
+            </label>
+            {restricted && (
+              <div className="stack">
+                <Banner tone="info">{t('web.gift_live')}</Banner>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={resellers}
+                    onChange={(event) => setResellers(event.target.checked)}
+                  />
+                  {t('web.gift_active_resellers')}
+                </label>
+                {mayPurchases && (
+                  <>
+                    <Field htmlFor="gc-period" label={t('web.gift_period')}>
+                      <select
+                        id="gc-period"
+                        value={period}
+                        onChange={(event) => setPeriod(event.target.value as typeof period)}
+                      >
+                        <option value="ALL">{t('web.gift_no_period')}</option>
+                        <option value="TODAY">{t('web.gift_today')}</option>
+                        {(['7', '30', '90'] as const).map((days) => (
+                          <option key={days} value={days}>
+                            {days} {t('web.gift_days')}
+                          </option>
+                        ))}
+                      </select>
+                    </Field>
+                    <Field htmlFor="gc-products" label={t('web.gift_products')}>
+                      <input
+                        dir="ltr"
+                        id="gc-products"
+                        value={products}
+                        onChange={(e) => setProducts(e.target.value)}
+                      />
+                    </Field>
+                    <Field htmlFor="gc-categories" label={t('web.gift_categories')}>
+                      <input
+                        dir="ltr"
+                        id="gc-categories"
+                        value={categories}
+                        onChange={(e) => setCategories(e.target.value)}
+                      />
+                    </Field>
+                  </>
+                )}
+                <AudienceBuilder
+                  value={audience}
+                  mayUsePurchaseFilters={mayPurchases}
+                  onChange={(next) => {
+                    const clean = { ...next } as AudienceDraft & {
+                      resellersOnly?: boolean;
+                      qualifyingSales?: unknown;
+                    };
+                    delete clean.resellersOnly;
+                    delete clean.qualifyingSales;
+                    setDraft(clean);
+                  }}
+                />
+                {!parsed.success && <Banner tone="danger">{t('web.gift_bad_audience')}</Banner>}
+              </div>
+            )}
+          </>
+        )}
         {total !== null && (
           <Banner tone="warn" title={t('web.gift_cards_total_title')}>
             <p>

@@ -860,6 +860,7 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
     '{icon:success} کارت هدیه پذیرفته شد.\n\n{icon:wallet} {amount} به کیف پول شما اضافه شد.\n👛 موجودی فعلی: {balance}',
   'bot.wallet.gift_card_limit': 'شما به سقف مجاز استفاده از این سری کارت هدیه رسیده‌اید.',
   'bot.wallet.gift_card_own': 'شما قبلاً از این کارت هدیه استفاده کرده‌اید.',
+  'bot.wallet.gift_card_ineligible': 'شما در حال حاضر شرایط استفاده از این هدیه را ندارید.',
   'bot.wallet.gift_card_invalid': 'کد هدیه واردشده معتبر نیست.',
   'bot.wallet.gift_card_rejected':
     '{icon:error} این کد پذیرفته نشد. ممکن است اشتباه وارد شده باشد، قبلاً استفاده شده باشد یا دیگر معتبر نباشد.',

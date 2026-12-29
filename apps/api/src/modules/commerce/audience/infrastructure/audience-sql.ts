@@ -1,5 +1,6 @@
 import { sql, type SQL } from 'drizzle-orm';
 import { SALE_ORDER_PURPOSES, type AudienceDefinition } from '@nexa/contracts';
+import { SALE } from '../../reporting/infrastructure/drizzle-profit.reader.js';
 import { purchaseFilterPredicate } from '../../reporting/infrastructure/purchase-filter.js';
 
 /**
@@ -139,9 +140,42 @@ export function audienceCustomerPredicate(
     parts.push(sql`(${sql.join(branches, sql` OR `)})`);
   }
 
-  if (d.purchaseFilter != null) parts.push(purchaseFilterPredicate(c, d.purchaseFilter));
+  if (d.resellersOnly)
+    parts.push(
+      sql`EXISTS(SELECT 1 FROM resellers r WHERE r.tenant_id=${c}.tenant_id AND r.customer_id=${c}.id AND r.status='ACTIVE')`,
+    );
+  if (d.qualifyingSales) {
+    const sales = d.qualifyingSales;
+    const scoped =
+      sales.period !== 'ALL' || sales.productIds.length > 0 || sales.categoryIds.length > 0;
+    const filter = d.purchaseFilter ?? {
+      from: null,
+      before: null,
+      minCount: null,
+      maxCount: null,
+      minMinor: null,
+      maxMinor: null,
+      currency: null,
+    };
+    if (scoped || d.purchaseFilter || d.purchase !== 'ANY') {
+      parts.push(
+        purchaseFilterPredicate(
+          c,
+          {
+            ...filter,
+            minCount:
+              d.purchase === 'PURCHASED' || (scoped && d.purchase !== 'NEVER_PURCHASED')
+                ? Math.max(1, filter.minCount ?? 0)
+                : filter.minCount,
+            maxCount: d.purchase === 'NEVER_PURCHASED' ? 0 : filter.maxCount,
+          },
+          { asOf: evaluation.asOf, sales },
+        ),
+      );
+    }
+  } else if (d.purchaseFilter != null) parts.push(purchaseFilterPredicate(c, d.purchaseFilter));
 
-  if (d.purchase !== 'ANY') {
+  if (!d.qualifyingSales && d.purchase !== 'ANY') {
     const exists = sql`EXISTS (SELECT 1 FROM orders o WHERE ${saleOrderOf(c, sql`o`)})`;
     parts.push(d.purchase === 'PURCHASED' ? exists : sql`NOT ${exists}`);
   }
@@ -162,8 +196,11 @@ export function audienceCustomerPredicate(
     parts.push(sql`${c}.first_seen_at > ${instant(earliest)}`);
   }
 
+  const historicalSale = d.qualifyingSales
+    ? sql`o.tenant_id=${c}.tenant_id AND o.customer_id=${c}.id AND ${SALE} AND o.state='PAID' AND o.settled_at<=${instant(evaluation.asOf)}`
+    : saleOrderOf(c, sql`o`);
   if (d.lastPurchaseFrom !== null || d.lastPurchaseBefore !== null) {
-    const last = sql`(SELECT max(o.settled_at) FROM orders o WHERE ${saleOrderOf(c, sql`o`)})`;
+    const last = sql`(SELECT max(o.settled_at) FROM orders o WHERE ${historicalSale})`;
     if (d.lastPurchaseFrom !== null) parts.push(sql`${last} >= ${instant(d.lastPurchaseFrom)}`);
     if (d.lastPurchaseBefore !== null) parts.push(sql`${last} < ${instant(d.lastPurchaseBefore)}`);
   }
@@ -171,7 +208,7 @@ export function audienceCustomerPredicate(
   if (d.noPurchaseForDays !== null) {
     const since = new Date(evaluation.asOf.getTime() - d.noPurchaseForDays * DAY_MS);
     parts.push(sql`NOT EXISTS (
-      SELECT 1 FROM orders o WHERE ${saleOrderOf(c, sql`o`)} AND o.settled_at >= ${instant(since)})`);
+      SELECT 1 FROM orders o WHERE ${historicalSale} AND o.settled_at >= ${instant(since)})`);
   }
 
   if (d.walletBalance !== null) {

@@ -2288,6 +2288,7 @@ export const TEMPLATE_COPY_FA: Partial<Record<TemplateKey, TemplateCopyEntry>> =
     'کارت مصرف‌شدهٔ مشتری',
     'شما قبلاً از این کارت هدیه استفاده کرده‌اید.',
   ],
+  'bot.wallet.gift_card_ineligible': ['شرایط دریافت هدیه', 'مشتری عضو گروه مجاز این دسته نیست.'],
   'bot.wallet.gift_card_invalid': ['قالب نامعتبر کارت', 'کد هدیه واردشده معتبر نیست.'],
   'bot.wallet.gift_card_rejected': [
     'کارت هدیه پذیرفته نشد',

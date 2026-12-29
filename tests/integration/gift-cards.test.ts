@@ -7,6 +7,7 @@ import {
   giftCardReference,
   money,
   type ActorContext,
+  type AudienceDefinitionInput,
   type BotInstanceId,
   type CorrelationId,
   type DomainEvent,
@@ -154,6 +155,7 @@ describe('gift cards', () => {
   /** A batch minted through the service, and its codes read back from the CSV export. */
   async function mint(
     options: {
+      readonly audience?: AudienceDefinitionInput;
       readonly count?: number;
       readonly amountMinor?: bigint;
       readonly perCustomerLimit?: number | null;
@@ -169,6 +171,7 @@ describe('gift cards', () => {
     const amountMinor = options.amountMinor ?? 50_000n;
     const view = await ctx.container.giftCards.create(scope, actor, {
       idempotencyKey: key(),
+      ...(options.audience ? { audience: options.audience } : {}),
       label: options.label ?? 'یلدا',
       amountMinor,
       currency: 'IRT',
@@ -235,6 +238,47 @@ describe('gift cards', () => {
   // -----------------------------------------------------------------------------------
 
   describe('a redemption', () => {
+    it('rechecks live membership, preserves an ineligible code and records only successful redemptions', async () => {
+      await setFlag(true);
+      const buyer = await customer('957400');
+      const other = await customer('957401');
+      const audience = {
+        version: 1 as const,
+        customerIds: [buyer],
+        walletBalance: { currency: 'IRT' as const, minMinor: '100', maxMinor: null },
+      };
+      const batch = await mint({ audience });
+      const code = batch.codes[0] as string;
+      const denied = { outcome: 'REJECTED', rejection: 'INELIGIBLE' };
+      expect((await ctx.container.audience.preview(tenantA, owner, audience)).customers).toBe(0);
+      expect(await redeem(buyer, code)).toEqual(denied);
+      expect(await entries()).toHaveLength(0);
+      expect(await ctx.container.giftCards.history(tenantA, owner, batch.batchId)).toEqual({
+        entries: [],
+        next: null,
+      });
+      const unlocked = await mint();
+      for (const [index, id] of [buyer, other].entries())
+        expect((await redeem(id, unlocked.codes[index] as string)).outcome).toBe('REDEEMED');
+      expect((await ctx.container.audience.preview(tenantA, owner, audience)).customers).toBe(1);
+      expect(await redeem(other, code)).toEqual(denied);
+      const replayKey = key();
+      expect((await redeem(buyer, code, replayKey)).outcome).toBe('REDEEMED');
+      expect((await redeem(buyer, code, replayKey)).outcome).toBe('REDEEMED');
+      const page = await ctx.container.giftCards.history(tenantA, owner, batch.batchId);
+      expect(page.entries).toEqual([
+        { id: expect.any(String), customerId: buyer, redeemedAt: expect.any(String) },
+      ]);
+      expect(JSON.stringify(page)).not.toContain(code);
+      await expect(
+        ctx.container.giftCards.history(tenantA, operator, batch.batchId),
+      ).rejects.toThrow();
+      await expect(
+        ctx.container.giftCards.history(tenantB, ownerB, batch.batchId),
+      ).rejects.toThrow();
+      expect(await entries()).toHaveLength(3);
+    });
+
     it('credits the wallet once through the ledger, with both events, the audit row and the ops log line', async () => {
       await setFlag(true);
       const { batchId, codes } = await mint({ count: 2, amountMinor: 50_000n, label: 'نوروز' });

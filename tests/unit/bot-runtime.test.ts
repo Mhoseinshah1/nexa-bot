@@ -1549,6 +1549,7 @@ describe('profile metadata, normalised before it is ever stored', () => {
       // R10 D4: gift cards — the wallet button, the ask, and the three answers.
       'bot.wallet.gift_card_ask',
       'bot.wallet.gift_card_button',
+      'bot.wallet.gift_card_ineligible',
       'bot.wallet.gift_card_invalid',
       'bot.wallet.gift_card_limit',
       'bot.wallet.gift_card_own',

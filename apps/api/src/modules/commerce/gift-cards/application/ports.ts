@@ -1,5 +1,6 @@
 import type {
   GiftCardBatchState,
+  AudienceDefinition,
   GiftCardCodeState,
   GiftCardRejection,
   Money,
@@ -20,6 +21,7 @@ export interface GiftCardBatchRecord {
   readonly amount: Money;
   readonly codeCount: number;
   readonly perCustomerLimit: number | null;
+  readonly audience?: AudienceDefinition;
   readonly expiresAt: Date;
   readonly state: GiftCardBatchState;
   readonly reason: string;
@@ -66,6 +68,7 @@ export interface NewGiftCardBatch {
   readonly amount: Money;
   readonly codeCount: number;
   readonly perCustomerLimit: number | null;
+  readonly audience?: AudienceDefinition;
   readonly expiresAt: Date;
   readonly reason: string;
   readonly createdByAdminId: string | null;
@@ -81,6 +84,22 @@ export interface NewGiftCardCode {
 }
 
 export interface GiftCardRepository {
+  eligible(
+    scope: TenantContext,
+    definition: AudienceDefinition,
+    customerId: UserId,
+    asOf: Date,
+    tx: unknown,
+  ): Promise<boolean>;
+  history(
+    scope: TenantContext,
+    batchId: string,
+    before?: string,
+  ): Promise<{
+    entries: { id: string; customerId: string; redeemedAt: string }[];
+    next: string | null;
+  }>;
+
   /** The batch and every code, in the caller's transaction. A hash collision fails the insert. */
   insertBatch(
     scope: TenantContext,

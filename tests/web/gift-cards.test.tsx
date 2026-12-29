@@ -142,7 +142,9 @@ describe('the gift cards page', () => {
       { url: LIST_URL, body: list(), method: 'GET' },
       { url: LIST_URL, body: { batch: created }, method: 'POST' },
     ]);
-    renderPage(<GiftCardsPage denied={false} mayCreate mayExport mayDisable />);
+    renderPage(
+      <GiftCardsPage denied={false} mayCreate mayAudience mayPurchases mayExport mayDisable />,
+    );
     // Enabled once the list has said the feature is on and which currency the wallet keeps.
     await screen.findByText('نوروز');
     fireEvent.click(screen.getByRole('button', { name: t('web.gift_cards_new') }));
@@ -161,6 +163,9 @@ describe('the gift cards page', () => {
     fireEvent.change(byId(dialog, 'gc-reason'), {
       target: { value: 'کمپین یلدا' },
     });
+    fireEvent.click(within(dialog).getByLabelText(t('web.gift_qualified')));
+    fireEvent.change(byId(dialog, 'gc-period'), { target: { value: '7' } });
+    fireEvent.change(byId(dialog, 'gc-products'), { target: { value: BATCH.id } });
     // The face total is shown before anything is confirmed.
     expect(within(dialog).getByText(t('web.gift_cards_total_title'))).toBeInTheDocument();
     expect(submit).toBeDisabled();
@@ -171,8 +176,9 @@ describe('the gift cards page', () => {
     expect(submit).toBeEnabled();
     fireEvent.click(submit);
     await screen.findByText(t('web.gift_cards_created_hint'));
-    const write = api.calls.find((call) => call.method === 'POST');
+    const write = api.calls.find((call) => call.method === 'POST' && call.url === LIST_URL);
     expect(write?.body).toMatchObject({
+      audience: { qualifyingSales: { period: '7', productIds: [BATCH.id], categoryIds: [] } },
       label: 'یلدا',
       amountMinor: '20000',
       currency: 'IRT',

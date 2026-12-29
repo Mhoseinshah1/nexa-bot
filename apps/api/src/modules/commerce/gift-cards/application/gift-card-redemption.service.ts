@@ -288,6 +288,12 @@ export class GiftCardRedemptionService {
       if (used >= batch.perCustomerLimit) return reject('LIMIT_REACHED');
     }
 
+    if (
+      batch.audience &&
+      !(await this.deps.repository.eligible(scope, batch.audience, customerId, now, tx))
+    )
+      return reject('INELIGIBLE');
+
     // 4. The conditional UPDATE decides that the code is spent.
     const entryId = this.deps.ids.uuid();
     const stamped = await this.deps.repository.redeemCode(
