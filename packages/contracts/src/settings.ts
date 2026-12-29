@@ -643,7 +643,7 @@ export const SETTINGS = [
     description:
       'Opt-in cost estimates for new native VPN sales, time-only extensions, trials and traffic gifts without a stated cost. Rates are in toman per GiB.',
     schema: futureCostRulesSchema,
-    defaultValue: { sales: false, time: false, trial: false, gift: false, rateToman: 3000 },
+    defaultValue: { sales: false, time: false, trial: false, gift: false, rateToman: 0 },
     zeroMeaning: 'LITERAL',
     mutability: 'RUNTIME',
     classification: 'PUBLIC',
