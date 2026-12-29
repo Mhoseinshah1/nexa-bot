@@ -583,6 +583,7 @@ export const SUPPORT_AI_SCREENSHOT_TRANSFER_CONSENT_KEY = 'support.ai.screenshot
 export const SUPPORT_AI_HANDOFF_QUALITY_KEY = 'support.ai.handoff_quality_enabled';
 
 export const OWNER_ONLY_SETTING_KEYS: readonly string[] = [
+  FUTURE_COST_RULES_SETTING,
   'support.ai.payment_selection_enabled',
   SUPPORT_AI_SERVICE_DISPATCH_KEY,
   SUPPORT_AI_TROUBLESHOOTING_DISPATCH_KEY,
