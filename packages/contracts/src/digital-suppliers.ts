@@ -8,6 +8,7 @@ export const DIGITAL_SUPPLIER_ROUTES = {
   purchases: '/virtual-services/supplier-purchases',
   report: '/virtual-services/supplier-report',
   simulate: '/virtual-services/supplier-purchases/:intentId/simulation',
+  review: '/virtual-services/supplier-purchases/:intentId/review',
   reconcile: '/virtual-services/supplier-purchases/:intentId/reconciliation',
 } as const;
 
@@ -92,6 +93,14 @@ export const digitalSupplierOptionsSchema = z.strictObject({
   ),
 });
 
+// A review acknowledges this exact cost observation, never a later correction.
+export const supplierCostReviewSchema = z.strictObject({
+  observationId: id,
+  reference: label,
+  idempotencyKey: key,
+});
+export type SupplierCostReview = z.infer<typeof supplierCostReviewSchema>;
+
 export const digitalSupplierReconciliationSchema = z.strictObject({
   actualTotalMinor: minor,
   reference: label,
@@ -168,6 +177,9 @@ const reportRow = z.strictObject({
   compensation: amount.nullable(),
   paymentId: id.nullable(),
   reviewedAt: z.iso.datetime().nullable(),
+  /** Missing on old servers. Null for reconciliations predating order-cost posting. */
+  observationId: id.nullable().optional(),
+  reviewReference: z.string().nullable().optional(),
 });
 export type SupplierEvidenceRow = z.infer<typeof reportRow>;
 export const supplierReportSchema = z.strictObject({
