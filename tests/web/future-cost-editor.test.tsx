@@ -29,13 +29,12 @@ async function openRules(mayEdit: boolean, mayEditOwnerSettings: boolean) {
 describe('future native traffic costs', () => {
   it('requires an explicit confirmation of the selected types and valid rate', async () => {
     const { rate, options, posts } = await openRules(true, true);
-    expect(rate).toHaveValue('3000');
+    expect(rate).toHaveValue('0');
     for (const option of options) {
       expect(option).not.toBeChecked();
       fireEvent.click(option);
     }
     const save = () => fireEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
-    fireEvent.change(rate, { target: { value: '0' } });
     save();
     expect(screen.queryByRole('alertdialog')).toBeNull();
     expect(posts()).toHaveLength(0);
@@ -51,6 +50,17 @@ describe('future native traffic costs', () => {
     expect(posts()[0]?.body).toMatchObject({
       expectedVersion: 3,
       value: { sales: true, time: true, trial: true, gift: true, rateToman: 4500 },
+    });
+  });
+  it('lets the owner opt in to time-only estimates at zero', async () => {
+    const { rate, posts } = await openRules(true, true);
+    expect(rate).toHaveValue('0');
+    fireEvent.click(screen.getByRole('checkbox', { name: t('web.estimate_time') }));
+    fireEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
+    fireEvent.click(await screen.findByText(t('web.future_cost_yes')));
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    expect(posts()[0]?.body).toMatchObject({
+      value: { sales: false, time: true, trial: false, gift: false, rateToman: 0 },
     });
   });
   it.each([

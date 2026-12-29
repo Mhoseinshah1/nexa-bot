@@ -163,6 +163,9 @@ describe('profit and loss', () => {
     fireEvent.click(await screen.findByText(t('web.estimate_title')));
     const dialog = within(await screen.findByRole('dialog'));
     expect(dialog.queryByText(t('web.estimate_apply'))).toBeNull();
+    expect(dialog.getByRole('textbox')).toHaveValue('0');
+    expect(dialog.getByText(t('web.estimate_preview'))).toBeDisabled();
+    fireEvent.change(dialog.getByRole('textbox'), { target: { value: '3000' } });
     fireEvent.click(dialog.getByText(t('web.estimate_preview')));
     await dialog.findByText(t('web.estimate_apply'));
     expect(api.calls.find((c) => c.url.includes(COST_ROUTES.previewEstimates))?.body).toEqual({
@@ -187,6 +190,7 @@ describe('profit and loss', () => {
       const api = show(true, kind);
       fireEvent.click(await screen.findByText(t('web.estimate_title')));
       const dialog = within(await screen.findByRole('dialog'));
+      fireEvent.change(dialog.getByRole('textbox'), { target: { value: '3000' } });
       fireEvent.click(dialog.getByText(t('web.estimate_preview')));
       await dialog.findByText(t('web.estimate_apply'));
       fireEvent.change(dialog.getByRole('combobox'), { target: { value: kind } });
@@ -195,7 +199,7 @@ describe('profit and loss', () => {
         expect(dialog.queryByRole('textbox')).toBeNull();
         expect(dialog.getByText(t('web.estimate_zero'))).toBeVisible();
       } else {
-        fireEvent.change(dialog.getByRole('textbox'), { target: { value: '0' } });
+        expect(dialog.getByRole('textbox')).toHaveValue('0');
         expect(dialog.getByText(t('web.estimate_preview'))).toBeDisabled();
         fireEvent.change(dialog.getByRole('textbox'), { target: { value: '4500' } });
       }
@@ -210,7 +214,7 @@ describe('profit and loss', () => {
         confirmed: true,
         start: side.start,
         end: side.effectiveEnd,
-        rateToman: kind === 'TIME' ? 3000 : 4500,
+        rateToman: kind === 'TIME' ? 0 : 4500,
         fingerprint: 'a'.repeat(64),
         idempotencyKey: expect.any(String),
       });

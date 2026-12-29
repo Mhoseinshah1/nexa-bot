@@ -59,7 +59,12 @@ export function FutureCostEditor({
           onChange={(checked) => edit({ ...draft, [key]: checked })}
         />
       ))}
-      <Field label={t('web.estimate_rate')} htmlFor={id} required>
+      <Field
+        label={t('web.estimate_rate')}
+        hint={t('web.estimate_rate_hint')}
+        htmlFor={id}
+        required={draft.sales || draft.trial || draft.gift}
+      >
         <Input
           id={id}
           dir="ltr"

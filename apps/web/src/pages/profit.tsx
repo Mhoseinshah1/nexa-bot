@@ -3,6 +3,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tansta
 import {
   CURRENCY_CODES,
   HISTORICAL_COST_KINDS,
+  historicalCostInputSchema,
   type HistoricalCostKind,
   type HistoricalCostInput,
   type HistoricalCostHistory,
@@ -794,7 +795,7 @@ function EstimateCosts({
 }) {
   const [kind, setKind] = useState<HistoricalCostKind>('SALES');
   const kindId = useId();
-  const [rate, setRate] = useState('3000');
+  const [rate, setRate] = useState('0');
   const id = useId();
   const client = useQueryClient();
   const notify = useToast();
@@ -803,7 +804,7 @@ function EstimateCosts({
     ...(kind === 'SALES' ? {} : { kind }),
     start: period.start,
     end: period.effectiveEnd,
-    rateToman: kind === 'TIME' ? 3000 : Number(minorOf(rate, 'IRT')),
+    rateToman: kind === 'TIME' ? 0 : Number(minorOf(rate, 'IRT')),
   };
   const preview = useMutation({ mutationFn: previewHistoricalCosts });
   const save = useMutation({
@@ -846,7 +847,7 @@ function EstimateCosts({
           </Button>
         ) : (
           <Button
-            disabled={busy || input.rateToman < 1 || input.rateToman > 1_000_000_000}
+            disabled={busy || !historicalCostInputSchema.safeParse(input).success}
             onClick={() => {
               save.reset();
               preview.mutate(input);
@@ -877,6 +878,7 @@ function EstimateCosts({
               if (!selected) return;
               preview.reset();
               save.reset();
+              setRate('0');
               setKind(selected);
             }}
           >
@@ -890,7 +892,12 @@ function EstimateCosts({
         {kind === 'TIME' ? (
           <Banner tone="info">{t('web.estimate_zero')}</Banner>
         ) : (
-          <Field label={t('web.estimate_rate')} htmlFor={id} required>
+          <Field
+            label={t('web.estimate_rate')}
+            hint={t('web.estimate_rate_hint')}
+            htmlFor={id}
+            required
+          >
             <Input
               id={id}
               dir="ltr"
