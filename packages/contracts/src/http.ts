@@ -5019,18 +5019,35 @@ export const paymentOperationSchema = z.enum([
   'CANCEL',
   'EXPIRE',
   'REFRESH',
+  'CONFIRM_ABSENCE',
   'NOTE',
 ]);
 export type PaymentOperation = z.infer<typeof paymentOperationSchema>;
+// A merchant-scoped 404 alone cannot attest that a missing TonPays invoice never existed.
+export const paymentAbsenceSchema = z
+  .object({
+    orderId: z
+      .string()
+      .trim()
+      .regex(/^NX[a-f0-9]{18}$/u),
+    supportReference: z
+      .string()
+      .trim()
+      .regex(/^[A-Za-z0-9][A-Za-z0-9._/-]{3,79}$/u),
+    noObligation: z.literal(true),
+  })
+  .strict();
 export const paymentOperationRequestSchema = z
   .object({
     operation: paymentOperationSchema,
+    absence: paymentAbsenceSchema.optional(),
     confirmed: z.literal(true),
     idempotencyKey: z.string().min(8).max(255),
     note: z.string().trim().min(1).max(500).optional(),
   })
   .strict()
-  .refine((input) => (input.operation === 'NOTE') === (input.note !== undefined));
+  .refine((input) => (input.operation === 'NOTE') === (input.note !== undefined))
+  .refine((input) => (input.operation === 'CONFIRM_ABSENCE') === (input.absence !== undefined));
 export type PaymentOperationRequest = z.infer<typeof paymentOperationRequestSchema>;
 
 /**
