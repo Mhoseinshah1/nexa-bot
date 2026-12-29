@@ -1,16 +1,30 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import type {
   BotInstanceId,
+  ArtShop,
   MiniAppAppearance,
   MiniAppImageSlot,
   TenantContext,
 } from '@nexa/contracts';
 import type { Database } from '../../../../infrastructure/persistence/database.js';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
-import { botInstances, miniAppAppearances } from '../../../../infrastructure/persistence/schema.js';
+import {
+  products,
+  productCategories,
+  dpProducts,
+  dpVariants,
+  dpOrderLines,
+  dpCategories,
+  miniAppCatalogArt as art,
+  miniAppCatalogImages as assets,
+  botInstances,
+  miniAppAppearances,
+} from '../../../../infrastructure/persistence/schema.js';
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 import type {
   AppearanceImage,
+  ArtState,
+  ArtTarget,
   AppearanceImageChanges,
   MiniAppAppearanceRepository,
 } from '../application/ports.js';
@@ -117,5 +131,162 @@ export class DrizzleMiniAppAppearanceRepository implements MiniAppAppearanceRepo
       .where(and(forBot(scope, botId), eq(miniAppAppearances.version, expectedVersion)))
       .returning({ version: miniAppAppearances.version });
     return updated.length === 1;
+  }
+
+  async art(
+    scope: TenantContext,
+    botId: BotInstanceId,
+    shop: ArtShop,
+    tx?: TransactionScope,
+  ): Promise<ArtState> {
+    const [state] = await (tx?.tx ?? this.db)
+      .select({ enabled: art.enabled, version: art.version, bindings: art.bindings })
+      .from(art)
+      .where(
+        and(eq(art.tenantId, scope.tenantId), eq(art.botInstanceId, botId), eq(art.shop, shop)),
+      );
+    return state ?? { enabled: true, version: 0, bindings: {} };
+  }
+  async targets(
+    scope: TenantContext,
+    shop: ArtShop,
+    tx?: TransactionScope,
+    ids?: string[],
+  ): Promise<ArtTarget[]> {
+    const db = tx?.tx ?? this.db;
+    const rows =
+      shop === 'vpn'
+        ? await db
+            .select({ id: products.id, title: products.title, parent: products.categoryId })
+            .from(products)
+            .where(and(eq(products.tenantId, scope.tenantId), ids && inArray(products.id, ids)))
+        : await db
+            .select({ id: dpProducts.id, title: dpProducts.titleFa, parent: dpProducts.categoryId })
+            .from(dpProducts)
+            .where(
+              and(eq(dpProducts.tenantId, scope.tenantId), ids && inArray(dpProducts.id, ids)),
+            );
+    const categories =
+      shop === 'vpn'
+        ? (
+            await db
+              .select({ id: productCategories.id, title: productCategories.name })
+              .from(productCategories)
+              .where(
+                and(
+                  eq(productCategories.tenantId, scope.tenantId),
+                  ids && eq(productCategories.status, 'ACTIVE'),
+                  ids && eq(productCategories.visibility, 'VISIBLE'),
+                ),
+              )
+          ).map((row) => ({ ...row, parent: null }))
+        : await db
+            .select({
+              id: dpCategories.id,
+              title: dpCategories.titleFa,
+              parent: dpCategories.parentId,
+            })
+            .from(dpCategories)
+            .where(eq(dpCategories.tenantId, scope.tenantId));
+    return [
+      ...rows.map((row) => ({ ...row, category: false })),
+      ...categories.map((row) => ({ ...row, category: true })),
+    ];
+  }
+  async digitalProductsForOrders(scope: TenantContext, ids: string[]) {
+    const rows = await this.db
+      .select({ id: dpOrderLines.orderId, product: dpVariants.productId })
+      .from(dpOrderLines)
+      .innerJoin(
+        dpVariants,
+        and(
+          eq(dpVariants.tenantId, dpOrderLines.tenantId),
+          eq(dpVariants.id, dpOrderLines.variantId),
+        ),
+      )
+      .where(and(eq(dpOrderLines.tenantId, scope.tenantId), inArray(dpOrderLines.orderId, ids)));
+    return new Map(rows.map((row) => [row.id, row.product]));
+  }
+  async asset(
+    scope: TenantContext,
+    botId: BotInstanceId,
+    shop: ArtShop,
+    digest: string,
+    audience: 'ADMIN' | 'PUBLIC',
+  ) {
+    const [row] = await this.db
+      .select({ bytes: assets.bytes })
+      .from(assets)
+      .innerJoin(
+        art,
+        and(
+          eq(assets.tenantId, art.tenantId),
+          eq(assets.botInstanceId, art.botInstanceId),
+          eq(assets.shop, art.shop),
+        ),
+      )
+      .where(
+        and(
+          eq(assets.tenantId, scope.tenantId),
+          eq(assets.botInstanceId, botId),
+          eq(assets.shop, shop),
+          eq(assets.digest, digest),
+          audience === 'PUBLIC' ? eq(art.enabled, true) : undefined,
+          sql`exists (select 1 from jsonb_each_text(${art.bindings}) as assigned where assigned.value = ${assets.digest})`,
+        ),
+      );
+    return row?.bytes ?? null;
+  }
+  async setArt(
+    scope: TenantContext,
+    botId: BotInstanceId,
+    shop: ArtShop,
+    next: ArtState,
+    image: { digest: string; bytes: Buffer } | null,
+    removed: string[],
+    updatedAt: Date,
+    tx: TransactionScope,
+  ) {
+    const key = { tenantId: scope.tenantId, botInstanceId: botId, shop };
+    const result =
+      next.version === 1
+        ? await tx.tx
+            .insert(art)
+            .values({ ...key, ...next, updatedAt })
+            .onConflictDoNothing()
+            .returning({ version: art.version })
+        : await tx.tx
+            .update(art)
+            .set({ ...next, updatedAt })
+            .where(
+              and(
+                eq(art.tenantId, scope.tenantId),
+                eq(art.botInstanceId, botId),
+                eq(art.shop, shop),
+                eq(art.version, next.version - 1),
+              ),
+            )
+            .returning({ version: art.version });
+    if (!result.length) return false;
+    if (image)
+      await tx.tx
+        .insert(assets)
+        .values({ ...key, ...image, updatedAt })
+        .onConflictDoUpdate({
+          target: [assets.tenantId, assets.botInstanceId, assets.shop, assets.digest],
+          set: { bytes: image.bytes, updatedAt },
+        });
+    if (removed.length)
+      await tx.tx
+        .delete(assets)
+        .where(
+          and(
+            eq(assets.tenantId, scope.tenantId),
+            eq(assets.botInstanceId, botId),
+            eq(assets.shop, shop),
+            inArray(assets.digest, removed),
+          ),
+        );
+    return true;
   }
 }

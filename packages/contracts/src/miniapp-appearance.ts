@@ -135,3 +135,44 @@ export const saveMiniAppAppearanceResponseSchema = miniAppAppearanceSchema.exten
   changed: z.boolean(),
 });
 export type SaveMiniAppAppearanceResponse = z.infer<typeof saveMiniAppAppearanceResponseSchema>;
+
+// Negotiated separately from the legacy strict appearance and digital-shop payloads.
+export const CATALOG_ART_HEADER = 'x-nexa-catalog-art';
+export const CATALOG_ART_ROUTE = '/miniapp-appearance/:botInstanceId/catalog-art/:shop';
+export const CATALOG_ASSET_ROUTE = '/:botInstanceId/catalog-images/:shop/:digest';
+export const artShopSchema = z.enum(['vpn', 'digital']);
+export type ArtShop = z.infer<typeof artShopSchema>;
+export const productArtworkSchema = z.array(miniAppImageDigestSchema).max(4).nullable();
+export type ProductArtwork = z.infer<typeof productArtworkSchema>;
+export const catalogArtSchema = z.strictObject({
+  version: z.number().int().nonnegative(),
+  enabled: z.boolean(),
+  entries: z.array(
+    z.strictObject({
+      id: z.uuid(),
+      title: z.string(),
+      category: z.boolean(),
+      digest: miniAppImageDigestSchema.nullable(),
+    }),
+  ),
+});
+export type CatalogArt = z.infer<typeof catalogArtSchema>;
+export const saveCatalogArtSchema = z.strictObject({
+  expectedVersion: z.number().int().nonnegative(),
+  idempotencyKey: z.string().trim().min(1).max(200),
+  change: z.discriminatedUnion('kind', [
+    z.strictObject({ kind: z.literal('visibility'), enabled: z.boolean() }),
+    z.strictObject({
+      kind: z.literal('assign'),
+      category: z.boolean(),
+      ids: z.array(z.uuid()).min(1).max(10000),
+      replace: z.boolean(),
+      image: upload.nullable(),
+    }),
+  ]),
+});
+export type SaveCatalogArt = z.infer<typeof saveCatalogArtSchema>;
+export const catalogArtResultSchema = z.strictObject({
+  version: z.number().int(),
+  changed: z.number().int(),
+});

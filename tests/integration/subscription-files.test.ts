@@ -395,8 +395,47 @@ describe('Package E — RickPanel subscription files', () => {
         { filename: 'b.yaml', media_type: 'application/yaml', error: 'build failed' },
       ],
     });
+    const downloaded = await ctx.container.subscriptionFiles.filesInMemory(
+      tenantA,
+      systemActor(randomUUID()),
+      { customerId, serviceId: service.id },
+    );
+    expect(downloaded).toMatchObject({
+      outcome: 'FILES',
+      failed: 1,
+      files: [{ fileName: 'a.json' }],
+    });
+    // Downloads and chat share the upstream cooldown. An explicit retry after it
+    // expires must preserve the same partial result and send only the usable file.
+    expect((await send(service.id)).outcome).toBe('RATE_LIMITED');
+    expect(uploads()).toHaveLength(0);
+    panel.forgetFileReads();
     expect(await send(service.id)).toEqual({ outcome: 'SENT', sent: 1, failed: 1 });
     expect(uploads()).toHaveLength(1);
+  });
+
+  it('replays a partial Mini App delivery without repeating any Telegram upload', async () => {
+    const service = await deliveredService('replay-partial');
+    panel.filesBody = JSON.stringify({
+      files: [
+        { filename: 'a.json', media_type: 'application/json', content_b64: b64('{"a":1}') },
+        { filename: 'b.yaml', media_type: 'application/yaml', error: 'build failed' },
+      ],
+    });
+    const input = {
+      customerId,
+      serviceId: service.id,
+      chatId: CUSTOMER_TG,
+      botInstanceId: BOT_A,
+      key: randomUUID(),
+    };
+    const actor = systemActor('replay-files');
+    const request = () => ctx.container.subscriptionFiles.sendFromMiniApp(tenantA, actor, input);
+    const first = await request();
+    expect(first).toEqual({ delivered: false, issue: 'PARTIAL' });
+    expect(await request()).toEqual(first);
+    expect(uploads()).toHaveLength(1);
+    expect(panel.filesCalls()).toBe(1);
   });
 
   it('refuses malformed Base64 as a failed format, never a partial decode', async () => {

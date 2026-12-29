@@ -99,10 +99,10 @@ export interface ProductServiceDeps {
   readonly resellers: Pick<ResellerService, 'standing' | 'offeredPrices'>;
   /**
    * R11 A9: the personal discount a customer's list shows — `PricingService`'s own
-   * `personalListPrices`, the boundary every draft is priced at, so a listed price is the
+   * `quoteListPrices`, the boundary every draft is priced at, so a listed price is the
    * invoice's. Read only; it writes nothing.
    */
-  readonly pricing: Pick<PricingService, 'personalListPrices'>;
+  readonly pricing: Pick<PricingService, 'quoteListPrices'>;
   /** Membership only — see `PanelDirectory`. Never a panel projection. */
   readonly panels: PanelDirectory;
   /**
@@ -514,12 +514,20 @@ export class ProductService {
      * `PricingService.price` (`quoteProduct` over the product's own price) — never from the
      * reseller's offered price below, which the pricing boundary applies itself.
      */
-    const personal = await this.personalDiscounts(scope, page.items, customerId);
-    const listed = (product: ProductRecord): ListedProduct => ({
-      ...product,
-      personalDiscount: personal.get(product.id) ?? null,
-      listPrice: product.price,
-    });
+    const quotes = await this.listQuotes(scope, page.items, customerId);
+    const listed = (product: ProductRecord): ListedProduct => {
+      const quote = quotes.get(product.id);
+      const personalDiscount =
+        quote && quote.personalPercent !== null
+          ? { price: quote.total, percent: quote.personalPercent }
+          : null;
+      return {
+        ...product,
+        personalDiscount,
+        listPrice: product.price,
+        price: personalDiscount === null ? (quote?.total ?? product.price) : product.price,
+      };
+    };
     if (view.standing === undefined) return { ...page, items: page.items.map(listed) };
     const offered = await this.deps.resellers.offeredPrices(
       scope,
@@ -538,9 +546,11 @@ export class ProductService {
           : [
               {
                 ...line,
-                price,
+                price: quotes.has(product.id) ? line.price : price,
                 resellerSavings:
-                  show && line.personalDiscount === null
+                  show &&
+                  line.personalDiscount === null &&
+                  line.price?.amountMinor === price.amountMinor
                     ? resellerSavings(product.price, price)
                     : undefined,
               },
@@ -549,15 +559,17 @@ export class ProductService {
     };
   }
 
-  /** R11 A9: one `personalListPrices` read for the whole page; nothing for an anonymous one. */
-  private async personalDiscounts(
+  /** R11 A9: one `quoteListPrices` read for the whole page; nothing for an anonymous one. */
+  private async listQuotes(
     scope: TenantContext,
     items: readonly ProductRecord[],
     customerId: string | undefined,
-  ): Promise<ReadonlyMap<string, ListedPersonalDiscount>> {
+  ): Promise<
+    ReadonlyMap<string, { readonly total: Money; readonly personalPercent: number | null }>
+  > {
     if (customerId === undefined) return new Map();
     const now = this.deps.clock.now();
-    return this.deps.pricing.personalListPrices(scope, {
+    return this.deps.pricing.quoteListPrices(scope, {
       purpose: 'NEW_SERVICE',
       customerId,
       now,

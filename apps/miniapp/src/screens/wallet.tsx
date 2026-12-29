@@ -428,6 +428,10 @@ function Payments() {
                       t(PAYMENT_METHOD_KEY[payment.method]),
                       t(PAYMENT_STATE_KEY[payment.state]),
                       dateTime(payment.createdAt),
+                      ...(payment.code ? [payment.code] : []),
+                      ...(payment.state === 'PENDING' && payment.expiresAt
+                        ? [t('miniapp.digital_deadline', { at: dateTime(payment.expiresAt) })]
+                        : []),
                     ].join(t('miniapp.list_separator'))}
                   </span>
                 </span>

@@ -2,6 +2,7 @@ import { Buffer } from 'node:buffer';
 import process from 'node:process';
 import sharp from 'sharp';
 
+const catalog = process.argv[2] === 'catalog';
 const maxBytes = 5 * 1024 * 1024;
 const maxSide = 2048;
 const maxPixels = maxSide * maxSide;
@@ -10,7 +11,11 @@ const maxPixels = maxSide * maxSide;
 sharp.cache(false);
 sharp.concurrency(1);
 sharp.block({ operation: ['VipsForeignLoad'] });
-sharp.unblock({ operation: ['VipsForeignLoadJpegBuffer'] });
+sharp.unblock({
+  operation: catalog
+    ? ['VipsForeignLoadJpegBuffer', 'VipsForeignLoadPngBuffer']
+    : ['VipsForeignLoadJpegBuffer'],
+});
 
 async function run() {
   /** @type {Buffer[]} */
@@ -27,7 +32,7 @@ async function run() {
     chunks.push(bytes);
   }
   const input = Buffer.concat(chunks, size);
-  if (input.length < 4 || input[0] !== 0xff || input[1] !== 0xd8) {
+  if (!catalog && (input.length < 4 || input[0] !== 0xff || input[1] !== 0xd8)) {
     process.exitCode = 2;
     return;
   }
@@ -39,7 +44,7 @@ async function run() {
   });
   const metadata = await image.metadata();
   if (
-    metadata.format !== 'jpeg' ||
+    (metadata.format !== 'jpeg' && !(catalog && metadata.format === 'png')) ||
     !metadata.width ||
     !metadata.height ||
     (metadata.pages ?? 1) !== 1
@@ -51,7 +56,12 @@ async function run() {
     process.exitCode = 3;
     return;
   }
-  const normalized = await image.autoOrient().toColourspace('srgb').png().toBuffer();
+  if (catalog) image.resize({ width: 448, height: 448, fit: 'inside', withoutEnlargement: true });
+  const normalized = await image
+    .autoOrient()
+    .toColourspace('srgb')
+    .png(catalog ? { palette: true, colours: 192 } : {})
+    .toBuffer();
   if (normalized.length > maxBytes) {
     process.exitCode = 3;
     return;

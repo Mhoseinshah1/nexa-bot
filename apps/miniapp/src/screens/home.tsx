@@ -1,16 +1,18 @@
-import { Fragment, useEffect, type ReactNode } from 'react';
+import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import {
   DEFAULT_MINIAPP_DESIGN,
   MINIAPP_ROUTES,
   type MiniAppDesign,
+  type MiniAppPaymentList,
   miniAppPaymentListSchema,
   miniAppServicesResponseSchema,
   type MiniAppServiceSummary,
 } from '@nexa/contracts';
 import { useApp, type Route } from '../app.js';
 import { t, type MiniAppKey } from '../i18n/t.js';
-import { money, usedShare } from '../format.js';
+import { dateTime, money, usedShare } from '../format.js';
 import { Button, Card, Loading, useLoad, useReloadWhenVisible } from '../ui.js';
+import { PAYMENT_METHOD_KEY } from './wallet-labels.js';
 import globe from '../assets/vpn-globe.webp';
 import digitalBox from '../assets/digital-box.webp';
 import { ServiceCard } from './service-card.js';
@@ -63,10 +65,6 @@ export function Home() {
     [api],
   );
   useReloadWhenVisible(payments.reload);
-  const pending =
-    payments.loaded.state === 'ready'
-      ? payments.loaded.data.items.find((payment) => payment.state === 'PENDING')
-      : undefined;
   const trial = useTrialOffers();
   const name = me.customer.firstName;
   const design = me.appearance?.design ?? DEFAULT_MINIAPP_DESIGN;
@@ -74,17 +72,7 @@ export function Home() {
   const openStore = () => navigate({ name: 'store' });
 
   const sections: Record<MiniAppDesign['home'][number]['id'], ReactNode> = {
-    pending: pending !== undefined && (
-      <button
-        type="button"
-        className="home-pending"
-        onClick={() => navigate({ name: 'pay', paymentId: pending.id })}
-      >
-        <strong>{t('miniapp.home_pending_payment')}</strong>
-        <bdi>{money(pending.amount)}</bdi>
-        <span>{t('miniapp.pay_check')}</span>
-      </button>
-    ),
+    pending: payments.loaded.state === 'ready' && <PendingPayments first={payments.loaded.data} />,
     services: (
       <Loading loaded={loaded} reload={reload}>
         {(page) => (
@@ -258,5 +246,72 @@ function HomeBanner() {
         </Button>
       )}
     </Card>
+  );
+}
+
+function PendingPayments({ first }: { first: MiniAppPaymentList }) {
+  const { api, navigate } = useApp();
+  const [extra, setExtra] = useState<{ base: MiniAppPaymentList; page: MiniAppPaymentList }>();
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const page = extra?.base === first ? extra.page : first;
+  const pending = page.items.filter((payment) => payment.state === 'PENDING');
+  const more = async () => {
+    if (!page.nextCursor || busy) return;
+    setBusy(true);
+    setFailed(false);
+    try {
+      const next = await api.get(
+        MINIAPP_ROUTES.payments,
+        {},
+        miniAppPaymentListSchema,
+        'cursor=' + encodeURIComponent(page.nextCursor),
+      );
+      const updated = new Map(pending.map((item) => [item.id, item]));
+      for (const item of next.items) updated.set(item.id, item);
+      setExtra({
+        base: first,
+        page: {
+          items: [...updated.values()],
+          nextCursor: next.nextCursor,
+        },
+      });
+    } catch {
+      setFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      {pending.map((payment) => (
+        <button
+          type="button"
+          key={payment.id}
+          className="home-pending"
+          onClick={() => navigate({ name: 'pay', paymentId: payment.id })}
+        >
+          <strong>{t('miniapp.home_pending_payment')}</strong>
+          <span>
+            {t(payment.topup ? 'miniapp.wallet_payment_topup' : 'miniapp.wallet_payment_order')}
+            {t('miniapp.list_separator')}
+            {t(PAYMENT_METHOD_KEY[payment.method])}
+          </span>
+          {payment.expiresAt && (
+            <span>{t('miniapp.digital_deadline', { at: dateTime(payment.expiresAt) })}</span>
+          )}
+          <bdi>{money(payment.amount)}</bdi>
+          <bdi>{payment.code ?? dateTime(payment.createdAt)}</bdi>
+          <span>{t('miniapp.pay_check')}</span>
+        </button>
+      ))}
+
+      {failed && <p className="error">{t('miniapp.error')}</p>}
+      {page.nextCursor && (
+        <Button small disabled={busy} onClick={() => void more()}>
+          {t('miniapp.older_payments')}
+        </Button>
+      )}
+    </>
   );
 }

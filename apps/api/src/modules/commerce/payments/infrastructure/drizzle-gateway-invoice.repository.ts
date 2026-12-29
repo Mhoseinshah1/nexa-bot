@@ -873,6 +873,50 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
     return restored !== undefined;
   }
 
+  async refreshTonPaysV2CardPolicy(
+    scope: TenantContext,
+    invoice: GatewayInvoiceRecord,
+    policy: GatewayCardChangePolicy | null,
+    now: Date,
+    tx: unknown,
+  ): Promise<boolean> {
+    if (invoice.cardSeq === null || invoice.cardNumber === null) return false;
+    const shown = policy?.showChangeCard ?? null;
+    const exhausted = policy?.exhausted ?? null;
+    const until = cooldownUntil(policy, now);
+    // Keep an outstanding provider hold (including a 429) even if an earlier read
+    // arrives late. An absent permission is never carried over as permission.
+    const extend =
+      until !== null &&
+      until > now &&
+      (invoice.cardChangeCooldownUntil === null || until > invoice.cardChangeCooldownUntil);
+    if (!extend && invoice.cardChangeShown === shown && invoice.cardChangeExhausted === exhausted)
+      return false;
+    const rows = await this.exec(tx)
+      .update(gatewayInvoices)
+      .set({
+        cardChangeShown: shown,
+        cardChangeExhausted: exhausted,
+        ...(extend
+          ? {
+              cardChangeCooldownUntil: sql`GREATEST(${gatewayInvoices.cardChangeCooldownUntil}, ${until.toISOString()}::timestamptz)`,
+            }
+          : {}),
+        updatedAt: now,
+      })
+      .where(
+        and(
+          this.mine(requireTenantId(scope)),
+          eq(gatewayInvoices.paymentId, invoice.paymentId),
+          eq(gatewayInvoices.provider, 'TONPAYS_V2'),
+          eq(gatewayInvoices.cardSeq, invoice.cardSeq),
+          eq(gatewayInvoices.cardNumber, invoice.cardNumber),
+        ),
+      )
+      .returning({ paymentId: gatewayInvoices.paymentId });
+    return rows.length !== 0;
+  }
+
   async holdTonPaysV2CardChangeUntil(
     scope: TenantContext,
     paymentId: PaymentId,

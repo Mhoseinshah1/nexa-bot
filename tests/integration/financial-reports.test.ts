@@ -1050,6 +1050,126 @@ describe('Phase E2: the financial statement', () => {
       await stated(60_000, [5_000, null]);
     });
 
+    it('keeps Mirza VPN history out of profit even with a standard origin and matching charge', async () => {
+      const before = await profit(RANGE);
+      for (const origin of ['LEGACY_HISTORY', 'STANDARD']) {
+        const id = uuid();
+        const value = origin === 'STANDARD' ? 46001 : 46002;
+        await run(sql`INSERT INTO orders (id,tenant_id,customer_id,state,purpose,product_id,panel_id,line_title,
+          line_duration_days,line_traffic_bytes,line_quantity,line_unit_price_amount,subtotal_amount,
+          discount_amount,total_amount,currency,quote,confirmed_at,settled_at,created_at,origin,source,source_ref)
+          VALUES (${id},${tenantA.tenantId},${ids.c1},'PAID','NEW_SERVICE',${ids.product},${ids.panel},'Imported',
+          30,1073741824,1,${value},${value},0,${value},'IRT','{}'::jsonb,
+          ${at(1, 10)},${at(1, 10)},${at(1, 10)},${origin},'MIRZA',${id})`);
+        await stated(value, [12000]);
+        const paymentId = await payment({
+          customerId: ids.c1,
+          orderId: id,
+          method: 'WALLET',
+          amount: value,
+          at: at(1, 10),
+        });
+        await refund({
+          paymentId,
+          customerId: ids.c1,
+          orderId: id,
+          amount: 9000,
+          channel: 'WALLET_CREDIT',
+          at: at(1, 11),
+        });
+        await entry({
+          customerId: ids.c1,
+          direction: 'CREDIT',
+          reason: 'CASHBACK_PURCHASE',
+          amount: 120,
+          orderId: id,
+          at: at(1, 10),
+        });
+      }
+      const result = await profit(RANGE);
+      expect(result.totals).toEqual(before.totals);
+      expect(result.quality).toEqual(before.quality);
+      expect(result.products).toEqual(before.products);
+    });
+
+    it('deducts native free trials once without creating sales or importing legacy costs', async () => {
+      const period = 'range=CUSTOM&from=1405-06-08&to=1405-06-08';
+      const trial = async (
+        source: 'NEXA' | 'MIRZA',
+        origin: 'STANDARD' | 'LEGACY_HISTORY',
+        amount: number | null,
+        successes = 1,
+      ) => {
+        const id = uuid();
+        await run(sql`INSERT INTO orders (id,tenant_id,customer_id,state,purpose,product_id,panel_id,line_title,
+          line_duration_days,line_traffic_bytes,line_quantity,line_unit_price_amount,subtotal_amount,
+          discount_amount,total_amount,currency,quote,confirmed_at,settled_at,created_at,origin,source,source_ref)
+          VALUES (${id},${tenantA.tenantId},${ids.c1},'PAID','TRIAL',NULL,${ids.panel},'Trial',
+          1,1073741824,1,0,0,0,0,'IRT','{}'::jsonb,
+          ${at(-2, 10)},${at(-2, 10)},${at(-2, 10)},${origin},${source},${source === 'NEXA' ? null : id})`);
+        const serviceId = uuid();
+        await run(sql`INSERT INTO services (id,tenant_id,customer_id,order_id,panel_id,state,provider_username,
+          traffic_limit_bytes,provisioned_at,created_at)
+          VALUES (${serviceId},${tenantA.tenantId},${ids.c1},${id},${ids.panel},
+          ${successes ? 'ACTIVE' : 'PENDING_PROVISION'},${'nxtrial' + String(++n)},1073741824,
+          ${successes ? at(-2, 10) : null},${at(-2, 10)})`);
+        for (let attempt = 0; attempt < successes; attempt++) {
+          await run(sql`INSERT INTO provisioning_operations(id,tenant_id,operation_id,service_id,order_id,panel_id,
+            type,state,attempts,completed_at) VALUES(${uuid()},${tenantA.tenantId},${uuid().replaceAll('-', '').slice(-16)},
+            ${serviceId},${id},${ids.panel},'PROVISION','SUCCEEDED',1,${at(-2, 10)})`);
+        }
+        if (amount !== null) {
+          await run(sql`INSERT INTO order_cost_snapshots (tenant_id, order_id, status, captured_at)
+            VALUES (${tenantA.tenantId}, ${id}, 'RECORDED', now())`);
+          await run(sql`INSERT INTO order_cost_lines(tenant_id,order_id,line_no,component,source,basis,unit_amount,currency,amount,converted_amount)
+            VALUES (${tenantA.tenantId},${id},0,'PROVIDER','HISTORICAL_ESTIMATE','PER_GB',${amount},'IRT',${amount},${amount})`);
+        }
+        return id;
+      };
+      const recorded = await trial('NEXA', 'STANDARD', 3000, 2);
+      await trial('NEXA', 'STANDARD', 4500, 0);
+      await trial('NEXA', 'STANDARD', null);
+      await trial('MIRZA', 'LEGACY_HISTORY', 50000);
+      await trial('MIRZA', 'STANDARD', 60000);
+      const report = await profit(period + '&granularity=DAY');
+      expect(report.totals).toMatchObject({
+        orders: 0,
+        listed: '0',
+        discounts: '0',
+        netRevenue: '0',
+        directCost: '3000',
+        trafficGiftCost: '0',
+        grossProfit: '-3000',
+        operatingProfit: '-3000',
+      });
+      expect(report.quality).toMatchObject({ estimated: 1, estimatedCost: '3000', missing: 1 });
+      expect(report.buckets[0]?.lines).toEqual(report.totals);
+      expect(report.products).toHaveLength(1);
+      expect(report.products[0]?.lines).toEqual(report.totals);
+      expect((await profit(period + '&section=DIGITAL')).totals.directCost).toBe('0');
+      const missing = profitMissingPageSchema.parse(
+        (await get(`${PROFIT_ROUTES.missing}?${period}`)).json(),
+      );
+      expect(missing.items).toEqual([]);
+      await run(sql`INSERT INTO order_cost_observations(tenant_id,id,order_id,component,amount,
+        currency,converted_amount,evidence,reference,observed_at,recorded_at,recorded_by_admin_id)
+        VALUES (${tenantA.tenantId},${uuid()},${recorded},'PROVIDER',2500,'IRT',2500,'INVOICE',${uuid()},now(),now(),${ownerId})`);
+      const updated = await profit(period);
+      expect(updated.totals).toMatchObject({
+        orders: 0,
+        netRevenue: '0',
+        directCost: '2500',
+        grossProfit: '-2500',
+        operatingProfit: '-2500',
+      });
+      expect(updated.quality).toMatchObject({
+        actual: 1,
+        estimated: 0,
+        estimatedCost: '0',
+        missing: 1,
+      });
+    });
+
     it('takes every cost once, and leaves out the revenue whose cost is not known', async () => {
       const report = await profit(`${RANGE}&granularity=DAY`);
       expect(report.totals).toEqual({

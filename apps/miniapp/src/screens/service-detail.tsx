@@ -1,5 +1,7 @@
+import globe from '../assets/vpn-globe.webp';
+import { DesignImage } from './design-image.js';
 import { ApiError } from '../api.js';
-import { useState } from 'react';
+import { useLayoutEffect, useEffect, useRef, useState } from 'react';
 import {
   MINIAPP_ROUTES,
   SERVICE_NOTE_MAX_LENGTH,
@@ -60,12 +62,27 @@ export function ServiceDetail({ serviceId }: { serviceId: string }) {
   const { loaded, reload } = useLoad(
     () => api.get(MINIAPP_ROUTES.service, { serviceId }, miniAppServiceDetailSchema),
     [api, serviceId],
+    true,
   );
   useReloadWhenVisible(reload);
   return (
     <main className="page approved-service-detail">
       <Loading loaded={loaded} reload={reload}>
-        {(service) => <Detail key={service.id} service={service} onChanged={reload} />}
+        {(service) => (
+          <Detail
+            key={JSON.stringify([
+              service.id,
+              service.subscriptionUrl,
+              service.connectionFiles,
+              service.connectionFilesDownload,
+              service.qr,
+              service.qrKinds,
+              service.working,
+            ])}
+            service={service}
+            onChanged={reload}
+          />
+        )}
       </Loading>
     </main>
   );
@@ -102,12 +119,43 @@ function Detail({
   const [action, setAction] = useState<MiniAppServiceAction | null>(null);
   const [downloading, setDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState<string | null>(null);
-  const [delivery, setDelivery] = useState<'idle' | 'sending' | 'sent' | 'uncertain'>('idle');
+  const [delivery, setDelivery] = useState<
+    'idle' | 'sending' | 'sent' | 'uncertain' | 'PARTIAL' | 'UNAVAILABLE'
+  >('idle');
+  const live = useRef(false);
+  useLayoutEffect(() => {
+    live.current = true;
+    return () => {
+      live.current = false;
+    };
+  }, []);
+  const [partial, setPartial] = useState<string | null>(null);
+  const report = (response: Response) => {
+    const failed = Number(response.headers.get('X-Files-Failed'));
+    const count = Number(response.headers.get('X-Files-Count'));
+    setPartial(failed > 0 ? t('miniapp.files_partial', { count, failed }) : null);
+  };
+  const [until, setUntil] = useState(0);
+  const [remaining, setRemaining] = useState(0);
+  useEffect(() => {
+    if (!until) return;
+    const tick = () => {
+      const seconds = Math.max(0, Math.ceil((until - Date.now()) / 1000));
+      setRemaining(seconds);
+      if (!seconds) setUntil(0);
+    };
+    const timer = window.setInterval(tick, 250);
+    return () => window.clearInterval(timer);
+  }, [until]);
+  const blocked = downloading || delivery === 'sending' || remaining > 0;
   const fileError = (failure: unknown) => {
     const seconds = failure instanceof ApiError ? failure.details['retryAfterSeconds'] : null;
-    return typeof seconds === 'number' && seconds > 0
-      ? t('miniapp.service_files_wait', { seconds })
-      : errorText(failure);
+    if (typeof seconds === 'number' && Number.isFinite(seconds) && seconds > 0) {
+      setUntil(Date.now() + seconds * 1000);
+      setRemaining(Math.ceil(seconds));
+      return null;
+    }
+    return errorText(failure);
   };
   const sendFiles = async () => {
     setDelivery('sending');
@@ -118,7 +166,7 @@ function Detail({
         { serviceId: service.id },
         miniAppFilesSentSchema,
       );
-      setDelivery(result.delivered ? 'sent' : 'uncertain');
+      setDelivery(result.delivered ? 'sent' : (result.issue ?? 'uncertain'));
     } catch (failure) {
       if (failure instanceof ApiError && failure.code === 'miniapp.rate_limited') {
         setDelivery('idle');
@@ -133,25 +181,37 @@ function Detail({
     setDownloadError(null);
     setDownloading(true);
     try {
-      setFiles(await api.connectionFiles(service.id));
+      setFiles([]);
+      setPartial(null);
+      setFiles(await api.connectionFiles(service.id, report));
     } catch (failure) {
       setDownloadError(fileError(failure));
     } finally {
       setDownloading(false);
     }
   };
-  const saveFile = (file: File) => {
-    if (navigator.canShare?.({ files: [file] })) {
-      void navigator
-        .share({ files: [file] })
-        .catch(() => setDownloadError(t('miniapp.service_files_unsupported')));
-      return;
+  const saveFile = async (file: File) => {
+    setDownloadError(null);
+    setDownloading(true);
+    try {
+      if (typeof navigator.share === 'function' && navigator.canShare?.({ files: [file] })) {
+        await navigator.share({ files: [file] });
+        return;
+      }
+      if (
+        typeof URL.createObjectURL !== 'function' ||
+        !('download' in document.createElement('a'))
+      ) {
+        setDownloadError(t('miniapp.service_files_unsupported'));
+        return;
+      }
+      saveUrl(URL.createObjectURL(file), file.name);
+    } catch (error) {
+      if (!(error && typeof error === 'object' && 'name' in error && error.name === 'AbortError'))
+        setDownloadError(t('miniapp.service_files_unsupported'));
+    } finally {
+      setDownloading(false);
     }
-    if (typeof URL.createObjectURL !== 'function' || !('download' in document.createElement('a'))) {
-      setDownloadError(t('miniapp.service_files_unsupported'));
-      return;
-    }
-    saveUrl(URL.createObjectURL(file), file.name);
   };
   const saveUrl = (url: string, name: string) => {
     const link = document.createElement('a');
@@ -173,7 +233,12 @@ function Detail({
         setDownloadError(t('miniapp.service_files_unsupported'));
         return;
       }
-      const url = await api.blob(MINIAPP_ROUTES.serviceFilesZip, { serviceId: service.id });
+      setPartial(null);
+      const url = await api.blob(MINIAPP_ROUTES.serviceFilesZip, { serviceId: service.id }, report);
+      if (!live.current) {
+        URL.revokeObjectURL(url);
+        return;
+      }
       saveUrl(url, 'nexa-connection-files.zip');
     } catch (failure) {
       setDownloadError(fileError(failure));
@@ -227,26 +292,23 @@ function Detail({
           </p>
           <div className="actions">
             {service.connectionFilesDownload === true && (
-              <Button primary disabled={downloading} onClick={() => void downloadFiles()}>
+              <Button primary disabled={blocked} onClick={() => void downloadFiles()}>
                 {t('miniapp.service_files_download')}
               </Button>
             )}
-            {service.connectionFilesDownload === true && files.length === 0 && (
-              <Button disabled={downloading} onClick={() => void loadFiles()}>
-                {t('miniapp.service_files_single')}
+            {service.connectionFilesDownload === true && (
+              <Button disabled={blocked} onClick={() => void loadFiles()}>
+                {t(files.length ? 'miniapp.files_refresh' : 'miniapp.service_files_single')}
               </Button>
             )}
             {service.connectionFilesDownload === true &&
               files.map((file) => (
-                <Button key={file.name} onClick={() => saveFile(file)}>
+                <Button disabled={downloading} key={file.name} onClick={() => void saveFile(file)}>
                   <Ltr>{file.name}</Ltr>
                 </Button>
               ))}
             {service.connectionFilesDownload === true && delivery !== 'sent' && (
-              <Button
-                disabled={downloading || delivery === 'sending'}
-                onClick={() => void sendFiles()}
-              >
+              <Button disabled={blocked} onClick={() => void sendFiles()}>
                 {t('miniapp.service_files_send')}
               </Button>
             )}
@@ -255,14 +317,22 @@ function Detail({
                 {t('miniapp.service_files_bot')}
               </Button>
             )}
-            {delivery !== 'sent' && serviceBotLink !== null && (
+            {delivery === 'idle' && serviceBotLink !== null && !service.connectionFilesDownload && (
               <Button onClick={() => openTelegram(serviceBotLink)}>
                 {t('miniapp.service_files_open_bot')}
               </Button>
             )}
           </div>
           {delivery === 'sent' && <p role="status">{t('miniapp.service_files_sent')}</p>}
+          {delivery === 'PARTIAL' && <p role="alert">{t('miniapp.files_send_partial')}</p>}
+          {delivery === 'UNAVAILABLE' && (
+            <p role="alert">{t('miniapp.service_files_unavailable')}</p>
+          )}
           {delivery === 'uncertain' && <p role="alert">{t('miniapp.service_files_check_bot')}</p>}
+          {remaining > 0 && (
+            <p role="status">{t('miniapp.service_files_wait', { seconds: remaining })}</p>
+          )}
+          {partial && <p role="alert">{partial}</p>}
           {downloadError !== null && <p className="error">{downloadError}</p>}
         </Card>
       )}
@@ -321,7 +391,7 @@ function Detail({
       {service.blockManagement === true && (
         <ServiceBlocks key={service.id} serviceId={service.id} />
       )}
-      {sheet === 'qr' && subscriptionUrl !== null && (
+      {sheet === 'qr' && service.qr && subscriptionUrl !== null && (
         <QrSheet
           serviceId={service.id}
           link={subscriptionUrl}
@@ -587,6 +657,17 @@ function Offer({ serviceId, kind }: { serviceId: string; kind: MiniAppServiceAct
                 disabled={pagePending}
                 onClick={() => void quote(option)}
               >
+                {option.artwork != null && (
+                  <span className="offer-thumbnail">
+                    <DesignImage
+                      slot="vpn"
+                      artwork={option.artwork}
+                      fallback={globe}
+                      width={56}
+                      height={56}
+                    />
+                  </span>
+                )}
                 <strong>{option.title}</strong>
                 {option.personalDiscount === null ? (
                   <span>{money(option.price)}</span>

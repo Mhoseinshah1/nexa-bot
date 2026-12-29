@@ -195,7 +195,7 @@ export async function resetDatabase(db: Database): Promise<void> {
        -- Premium UI: the appearance slots, before the tenants and admins they name.
        bot_appearance_slots,
        -- Round P: the command-sync rows, before the bots they name.
-       bot_command_syncs, miniapp_appearances,
+       bot_command_syncs, miniapp_appearances, miniapp_catalog_art, miniapp_catalog_images,
        -- Round 9, C5: mini-app sessions, before the bots and customers they name.
        miniapp_sessions,
        -- Round T: the button builder's draft/published heads and revisions, before the
@@ -233,7 +233,7 @@ export async function resetDatabase(db: Database): Promise<void> {
        -- Package D: the custom service, before the orders, panels and customers it names.
        order_attributions, campaign_touches, campaign_links, funnel_observations,
        purchase_recovery_rules, growth_settings, service_addon_rates,
-       traffic_gift_costs, order_cost_observations, order_cost_lines, order_cost_snapshots, cost_rules,
+       traffic_gift_estimates, traffic_gift_costs, order_cost_observations, order_cost_lines, order_cost_snapshots, cost_rules,
        order_custom_service_terms, custom_service_price_rules, custom_service_locations,
        -- WP-A4: the operations log group, its topics and its connection codes.
        ops_log_topics, ops_log_connect_codes, ops_log_groups,

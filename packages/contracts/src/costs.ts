@@ -11,6 +11,7 @@ import { PAYMENT_GATEWAY_PROVIDERS } from './payment-gateways.js';
  * observation. A cost nobody stated is UNKNOWN and is never read as zero.
  */
 export const COST_ROUTES = {
+  estimateHistory: '/costs/estimates/history',
   previewEstimates: '/costs/estimates/preview',
   applyEstimates: '/costs/estimates/apply',
   rules: '/costs/rules',
@@ -45,6 +46,7 @@ export const COST_LINE_SOURCES = [
   'DIGITAL_VARIANT',
   'GATEWAY_SETTING',
   'HISTORICAL_ESTIMATE',
+  'TRAFFIC_SETTING',
 ] as const;
 export type CostLineSource = (typeof COST_LINE_SOURCES)[number];
 
@@ -79,14 +81,38 @@ export const costAmountSchema = z
   .regex(/^(?:0|[1-9][0-9]{0,18})$/)
   .refine((value) => BigInt(value) <= MAX_MINOR);
 
+export const FUTURE_COST_RULES_SETTING = 'costs.future_estimates' as const;
+const trafficRateToman = z.number().int().min(0).max(1_000_000_000);
+export const futureCostRulesSchema = z
+  .strictObject({
+    sales: z.boolean(),
+    time: z.boolean(),
+    trial: z.boolean(),
+    gift: z.boolean(),
+    rateToman: trafficRateToman,
+  })
+  .refine((value) => value.rateToman > 0 || !(value.sales || value.trial || value.gift), {
+    path: ['rateToman'],
+    message: 'Enter a positive rate before enabling volume charges.',
+  });
+export type FutureCostRules = z.infer<typeof futureCostRulesSchema>;
+export const HISTORICAL_COST_KINDS = ['SALES', 'TIME', 'TRIAL', 'GIFT'] as const;
+export type HistoricalCostKind = (typeof HISTORICAL_COST_KINDS)[number];
+
 // A bounded batch identified by the exact eligible order set and its frozen volumes.
 export const HISTORICAL_COST_BATCH = 500;
-export const historicalCostInputSchema = z.strictObject({
-  start: z.iso.datetime(),
-  end: z.iso.datetime(),
-  rateToman: z.number().int().min(1).max(1_000_000_000).default(3000),
-});
-export const historicalCostApplySchema = historicalCostInputSchema.extend({
+export const historicalCostInputSchema = z
+  .strictObject({
+    start: z.iso.datetime(),
+    end: z.iso.datetime(),
+    rateToman: trafficRateToman.default(0),
+    kind: z.enum(HISTORICAL_COST_KINDS).optional(),
+  })
+  .refine((value) => (value.kind === 'TIME' ? value.rateToman === 0 : value.rateToman > 0), {
+    path: ['rateToman'],
+    message: 'Time-only extensions cost zero. Traffic requires an explicit positive rate.',
+  });
+export const historicalCostApplySchema = historicalCostInputSchema.safeExtend({
   fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
   confirmed: z.literal(true),
   idempotencyKey: z.string().min(8).max(200),
@@ -98,6 +124,20 @@ export const historicalCostPreviewSchema = z.strictObject({
   fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
   more: z.boolean(),
 });
+export const historicalCostHistorySchema = z.strictObject({
+  items: z.array(
+    historicalCostPreviewSchema.pick({ count: true, trafficBytes: true, costToman: true }).extend({
+      id: z.uuid(),
+      recordedAt: z.iso.datetime(),
+      recordedBy: z.string(),
+      kind: z.enum(HISTORICAL_COST_KINDS),
+      rateToman: z.number().int().nonnegative(),
+      start: z.iso.datetime(),
+      end: z.iso.datetime(),
+    }),
+  ),
+});
+export type HistoricalCostHistory = z.infer<typeof historicalCostHistorySchema>;
 export type HistoricalCostInput = z.infer<typeof historicalCostInputSchema>;
 export type HistoricalCostApply = z.infer<typeof historicalCostApplySchema>;
 export type HistoricalCostPreview = z.infer<typeof historicalCostPreviewSchema>;

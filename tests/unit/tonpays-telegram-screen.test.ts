@@ -13,6 +13,7 @@ import { TemplateResolver } from '../../apps/api/src/modules/control/templates/a
 import { I18nTemplateCatalogue } from '../../apps/api/src/modules/control/templates/infrastructure/i18n-template-catalogue';
 import type { TemplateRepository } from '../../apps/api/src/modules/control/templates/application/ports';
 import type { FeatureFlagResolver } from '../../apps/api/src/modules/control/features/application/feature-flags.service';
+import { chatContinuationAllowed } from '../../apps/api/src/surfaces/miniapp/projections';
 import { gatewayAttemptScreen } from '../../apps/api/src/surfaces/telegram/bot-runtime';
 import type { PaymentRecord } from '../../apps/api/src/modules/commerce/payments/application/ports';
 import type {
@@ -509,6 +510,28 @@ describe('the TonPays Telegram payment screen', () => {
     expect(bare).not.toContain('تومان');
     expect(bare).not.toMatch(/\{[A-Za-z]+\}/u);
   });
+
+  it.each(['action_required_less', 'action_required_more'])(
+    'continues %s in the issuing chat only during the settlement window',
+    (providerStatus) => {
+      const afterExpiry = new Date(EXPIRES_AT.getTime() + 1);
+      const reviewUntil = new Date(EXPIRES_AT.getTime() + 60_000);
+      const attempt = {
+        payment: payment({ providerReviewStartedAt: AT, providerReviewUntil: reviewUntil }),
+        invoice: invoice({ providerStatus, botInstanceId: 'original' }),
+      };
+      expect(chatContinuationAllowed(attempt, 'original', afterExpiry)).toBe(true);
+      expect(chatContinuationAllowed(attempt, 'other', afterExpiry)).toBe(false);
+      expect(chatContinuationAllowed(attempt, 'original', reviewUntil)).toBe(false);
+      expect(
+        chatContinuationAllowed(
+          { ...attempt, invoice: { ...attempt.invoice, providerStatus: 'pending' } },
+          'original',
+          afterExpiry,
+        ),
+      ).toBe(false);
+    },
+  );
 
   it('action_required_less inside the provider’s review window is still the remainder screen, not "in review"; past the settlement deadline it is closed', () => {
     const reviewUntil = new Date(AT.getTime() + 24 * 3_600_000);

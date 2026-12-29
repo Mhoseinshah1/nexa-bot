@@ -3,6 +3,7 @@ import {
   type CostFx,
   type CurrencyCode,
   type FxQuote,
+  type FutureCostRules,
   type GatewayCostRates,
   type TenantContext,
 } from '@nexa/contracts';
@@ -11,7 +12,14 @@ import type {
   TransactionScope,
 } from '../../../../infrastructure/persistence/unit-of-work.js';
 import type { FxService } from '../../fx/application/fx.service.js';
-import { amountFor, convert, measures, statusOf } from '../domain/cost.js';
+import {
+  amountFor,
+  convert,
+  futureEstimate,
+  measures,
+  statusOf,
+  trafficEstimateRate,
+} from '../domain/cost.js';
 import type { CostedOrder, CostLineRecord, CostRepository } from './ports.js';
 
 export type OrderCostCapture = Pick<CostCaptureService, 'orderSettled'>;
@@ -32,8 +40,8 @@ export async function costQuote(
  *
  * Both settlement paths call it — the VPN one in `PaymentService` and the digital one in
  * `DigitalStarsLifecycle` — and an order settles through exactly one of them, once; the snapshot's
- * key makes a second copy impossible anyway. A trial, a prize, a top-up, an adopted or an attached
- * service never reaches either call, so none of them is ever given a cost of sale.
+ * key makes a second copy impossible anyway. A free trial enters separately, only when
+ * provisioned. Neither imported orders nor service attachments are eligible.
  *
  * It never stands between a customer and what they paid for: it runs in a savepoint, and a failure
  * leaves the order without a snapshot, which reads as unknown.
@@ -45,22 +53,38 @@ export class CostCaptureService {
       readonly fx: Pick<FxService, 'quoteFor'>;
       readonly uow: Pick<DrizzleUnitOfWork, 'runNested'>;
       readonly logger: { error(bindings: object, message: string): void };
+      readonly futureRules: (
+        scope: TenantContext,
+        tx: TransactionScope,
+      ) => Promise<FutureCostRules>;
       readonly feeRates?: (scope: TenantContext, tx: TransactionScope) => Promise<GatewayCostRates>;
       readonly giftCurrency?: (scope: TenantContext, tx: TransactionScope) => Promise<CurrencyCode>;
     },
   ) {}
 
-  async orderSettled(
+  orderSettled(scope: TenantContext, orderId: string, now: Date, tx: TransactionScope) {
+    return this.capture(scope, orderId, now, tx, 'SALE');
+  }
+
+  trialDelivered(scope: TenantContext, orderId: string, now: Date, tx: TransactionScope) {
+    return this.capture(scope, orderId, now, tx, 'TRIAL');
+  }
+
+  private async capture(
     scope: TenantContext,
     orderId: string,
     now: Date,
     tx: TransactionScope,
+    kind: 'SALE' | 'TRIAL',
   ): Promise<void> {
     try {
       await this.deps.uow.runNested(scope, tx, async (nested) => {
-        const order = await this.deps.repository.soldOrder(scope, orderId, nested);
+        const order = await this.deps.repository.orderForCapture(scope, orderId, kind, nested);
         if (order === null) return;
-        const lines = await this.linesOf(scope, order, now, nested);
+        const rules =
+          order.purpose === 'DIGITAL_PRODUCT' ? null : await this.deps.futureRules(scope, nested);
+        if (kind === 'TRIAL' && !rules?.trial) return;
+        const lines = await this.linesOf(scope, order, now, nested, rules);
         await this.deps.repository.insertSnapshot(
           scope,
           orderId,
@@ -83,7 +107,13 @@ export class CostCaptureService {
 
   async trafficGift(
     scope: TenantContext,
-    gift: { operationId: string; productId: string | null; panelId: string; trafficBytes: bigint },
+    gift: {
+      orderId: string;
+      operationId: string;
+      productId: string | null;
+      panelId: string;
+      trafficBytes: bigint;
+    },
     now: Date,
     tx: TransactionScope,
   ): Promise<void> {
@@ -91,6 +121,7 @@ export class CostCaptureService {
     if (currencyFor === undefined) return;
     try {
       await this.deps.uow.runNested(scope, tx, async (nested) => {
+        if (!(await this.deps.repository.nativeGiftOrder(scope, gift.orderId, nested))) return;
         const currency = await currencyFor(scope, nested);
         const rules = (await this.deps.repository.rulesInForce(scope, gift, now, nested)).filter(
           (rule) => rule.basis === 'PER_GB',
@@ -107,6 +138,17 @@ export class CostCaptureService {
             ? await costQuote(this.deps.fx, scope, now, nested)
             : null;
         let total: bigint | null = applied.length === 0 ? null : 0n;
+        if (applied.length === 0) {
+          const settings = await this.deps.futureRules(scope, nested);
+          const rate = trafficEstimateRate(settings);
+          if (settings.gift && rate !== null) {
+            const amount = amountFor('PER_GB', rate, {
+              trafficBytes: gift.trafficBytes,
+              days: null,
+            });
+            total = amount === null ? null : convert(amount, 'IRT', currency, null).amount;
+          }
+        }
         const fxByRule: Record<string, CostFx> = {};
         for (const rule of applied) {
           const amount =
@@ -145,6 +187,7 @@ export class CostCaptureService {
     order: CostedOrder,
     now: Date,
     tx: TransactionScope,
+    settings: FutureCostRules | null,
   ): Promise<CostLineRecord[]> {
     let quote: FxQuote | null | undefined;
     const inOrderCurrency = async (amount: bigint | null, from: CurrencyCode) => {
@@ -170,7 +213,8 @@ export class CostCaptureService {
       });
     }
     const rules = (await this.deps.repository.rulesInForce(scope, order, now, tx)).filter(
-      ({ basis }) => measures(basis, order.purpose),
+      ({ basis }) =>
+        order.purpose === 'TRIAL' ? basis === 'PER_GB' : measures(basis, order.purpose),
     );
     for (const rule of rules) {
       // The product's own statement stands in place of its panel's, withdrawn or not.
@@ -190,6 +234,24 @@ export class CostCaptureService {
         ...(await inOrderCurrency(amount, rule.currency)),
       });
     }
+    // Even an explicit withdrawal takes precedence over a tenant-wide fallback.
+    const estimate =
+      rules.length === 0 && settings !== null ? futureEstimate(order.purpose, settings) : null;
+    if (estimate !== null) {
+      const amount = amountFor(estimate.basis, estimate.amount, order);
+      const currency = estimate.basis === 'PER_ORDER' ? order.currency : 'IRT';
+      lines.push({
+        component: 'PROVIDER',
+        source: 'TRAFFIC_SETTING',
+        ruleId: null,
+        basis: estimate.basis,
+        unitAmount: estimate.amount,
+        currency,
+        amount,
+        ...(await inOrderCurrency(amount, currency)),
+      });
+    }
+    if (order.purpose === 'TRIAL') return lines;
     const rates = await this.deps.feeRates?.(scope, tx);
     if (rates !== undefined && Object.keys(rates).length > 0) {
       const payment = await this.deps.repository.feePayment(scope, order.id, tx);

@@ -30,6 +30,8 @@ import { paysInChat } from '../../modules/commerce/checkout/application/checkout
 import { amountToTransfer } from '../../modules/commerce/payments/domain/amount-to-transfer.js';
 import { cardNumberToCopy } from '../../modules/commerce/payments/domain/card-number.js';
 import { chooseTonPaysLink } from '../../modules/commerce/payments/domain/tonpays.js';
+import { providerNeedOfStatus } from '../../modules/commerce/payments/domain/tonpays-telegram.js';
+import { gatewaySettlementDeadline } from '../../modules/commerce/payments/domain/settlement.js';
 import { transferFigures } from '../../modules/commerce/payments/domain/transfer-figures.js';
 import { personalDiscountPercentOf } from '../../modules/commerce/pricing/domain/pricing-engine.js';
 import {
@@ -204,6 +206,45 @@ export function providerCardWire({
       bankName: null,
     },
   };
+}
+
+export function chatContinuationAllowed(
+  { payment, invoice }: GatewayAttemptView,
+  botInstanceId: string,
+  at: Date,
+): boolean {
+  if (
+    payment.state !== 'PENDING' ||
+    invoice.creationState !== 'CREATED' ||
+    invoice.outcome !== null ||
+    invoice.botInstanceId !== botInstanceId
+  )
+    return false;
+  if (
+    invoice.provider === 'TONPAYS_TELEGRAM' &&
+    providerNeedOfStatus(invoice.providerStatus ?? '') !== null
+  ) {
+    // The bot handles the provider's shortfall or refund, never a new invoice.
+    const deadline = gatewaySettlementDeadline(payment);
+    return deadline !== null && deadline > at;
+  }
+  if (invoice.provider === 'TONPAYS_V2') {
+    const mode = invoice.tonPaysV2?.paymentMode;
+    if (mode?.mode !== 'custom' || mode.source !== 'telegram') return false;
+    if (invoice.providerStatus === 'need_action_less') {
+      // Only the bot may present the remainder. The original amount is no longer payable.
+      const deadline = gatewaySettlementDeadline(payment);
+      return deadline !== null && deadline > at && (invoice.tonPaysV2RemainingAmount ?? 0n) > 0n;
+    }
+    if (
+      (invoice.providerStatus !== null && invoice.providerStatus !== 'pending') ||
+      (invoice.tonPaysV2PaidAmount ?? 0n) !== 0n
+    )
+      return false;
+  } else if (!paysInChat(invoice.provider)) return false;
+  return (
+    payment.providerReviewUntil === null && payment.expiresAt !== null && payment.expiresAt > at
+  );
 }
 
 /**

@@ -86,6 +86,7 @@ export const APPEND_ONLY_TABLES = [
   'order_cost_lines',
   'order_cost_observations',
   'traffic_gift_costs',
+  'traffic_gift_estimates',
   'lucky_wheel_points',
   'lucky_wheel_test_effects',
   'processed_messages',

@@ -3,6 +3,7 @@ import type { FastifyRequest } from 'fastify';
 import {
   COMMERCE_ERROR_CODES,
   MINIAPP_API_PREFIX,
+  CATALOG_ART_HEADER,
   MINIAPP_ERROR_CODES,
   MINIAPP_ROUTES,
   errors,
@@ -129,10 +130,19 @@ export class MiniAppShopController {
         serverId,
       ),
     );
+    const rows = result.items
+      .map(productWire)
+      .filter((product): product is MiniAppProduct => product !== null);
     return {
-      items: result.items
-        .map(productWire)
-        .filter((product): product is MiniAppProduct => product !== null),
+      items:
+        request.headers[CATALOG_ART_HEADER] === '1'
+          ? await this.container.miniAppAppearance.decorate(
+              call.context.scope,
+              call.context.botInstanceId,
+              'vpn',
+              rows,
+            )
+          : rows,
       page,
       hasMore: result.hasMore,
     };
@@ -174,7 +184,18 @@ export class MiniAppShopController {
     @Param('orderId') orderId: string,
   ): Promise<MiniAppOrder> {
     const call = await miniAppCall(this.container, request, { gated: true });
-    return this.view(call, await this.ownOrder(call, orderId));
+    const order = await this.ownOrder(call, orderId);
+    const result = await this.view(call, order);
+    if (request.headers[CATALOG_ART_HEADER] === '1' && order.line.productId) {
+      const [plan] = await this.container.miniAppAppearance.decorate(
+        call.context.scope,
+        call.context.botInstanceId,
+        'vpn',
+        [{ id: order.line.productId }],
+      );
+      result.artwork = plan?.artwork;
+    }
+    return result;
   }
 
   @Post(MINIAPP_ROUTES.orderUsername)

@@ -1151,6 +1151,18 @@ form.set-row > * + * {
     font-size: 18px;
     overflow-wrap: anywhere;
   }
+  .system-stats .val .status-dot {
+    min-width: 0;
+    max-width: 100%;
+    white-space: normal;
+  }
+  .system-stats .val .status-dot > span {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .system-stats .val .status-dot > .dot {
+    flex-shrink: 0;
+  }
   .system-stats > :nth-child(3) {
     grid-column: 1 / -1;
   }

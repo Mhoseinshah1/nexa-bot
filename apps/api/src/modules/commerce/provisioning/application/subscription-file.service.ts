@@ -69,6 +69,7 @@ export const SUBSCRIPTION_FILES_PERMISSION: PermissionKey = 'maintenance.run';
  */
 export const SUBSCRIPTION_FILE_STATES: readonly ServiceState[] = ['ACTIVE', 'SUSPENDED', 'EXPIRED'];
 
+type MiniAppFileResult = { delivered: boolean; issue?: 'PARTIAL' | 'UNAVAILABLE' };
 export interface SubscriptionFileDeps {
   readonly services: Pick<ProvisioningService, 'getForCustomer'>;
   readonly serviceRecords: Pick<ServiceRepository, 'findById'>;
@@ -243,6 +244,8 @@ function filesOnlyMetadata(
  * receives a count, never a file.
  */
 export class SubscriptionFileService {
+  // Contention only. Credentials and file bytes never enter shared state.
+  private readonly reading = new Set<string>();
   constructor(private readonly deps: SubscriptionFileDeps) {}
 
   /**
@@ -280,7 +283,7 @@ export class SubscriptionFileService {
       botInstanceId: BotInstanceId;
       key: string;
     },
-  ): Promise<{ delivered: boolean }> {
+  ): Promise<MiniAppFileResult> {
     await this.deps.guard.check(scope, actor, SUBSCRIPTION_FILES_PERMISSION);
     const delivery = this.deps.miniAppDelivery;
     if (!delivery || !/^[1-9][0-9]{0,18}$/.test(input.chatId)) return { delivered: false };
@@ -298,8 +301,16 @@ export class SubscriptionFileService {
       return idempotency.remember(scope, 'MINI_APP', input.key, hash, true, tx);
     });
     if (!claimed) {
-      const previous = await idempotency.find<boolean>(scope, 'MINI_APP', resultKey, hash);
-      return { delivered: previous?.result === true };
+      const previous = await idempotency.find<boolean | MiniAppFileResult>(
+        scope,
+        'MINI_APP',
+        resultKey,
+        hash,
+      );
+      // Older records held just the confirmation bit. A claim with no result
+      // is still uncertain, and cannot authorize a second network send.
+      const saved = previous?.result;
+      return saved && typeof saved === 'object' ? saved : { delivered: saved === true };
     }
     const result = await this.send(scope, actor, input);
     if (result.outcome === 'RATE_LIMITED')
@@ -310,10 +321,19 @@ export class SubscriptionFileService {
         details: { retryAfterSeconds: result.retryAfterSeconds },
       });
     const delivered = result.outcome === 'SENT' && result.sent > 0 && result.failed === 0;
+    const response: MiniAppFileResult = { delivered };
+    if (
+      (result.outcome === 'SENT' || result.outcome === 'STOPPED') &&
+      !delivered &&
+      result.sent > 0
+    )
+      response.issue = 'PARTIAL';
+    if (result.outcome === 'NOT_FOUND' || result.outcome === 'UNAVAILABLE')
+      response.issue = 'UNAVAILABLE';
     await this.deps.uow.run(scope, (tx) =>
-      idempotency.remember(scope, 'MINI_APP', resultKey, hash, delivered, tx),
+      idempotency.remember(scope, 'MINI_APP', resultKey, hash, response, tx),
     );
-    return { delivered };
+    return response;
   }
 
   /**
@@ -568,46 +588,53 @@ export class SubscriptionFileService {
     const credentials = toProviderCredentials(stored, adapter.descriptor.credentialShape);
     if (credentials === null) return { outcome: 'UNAVAILABLE', reason: 'CREDENTIALS_MISSING' };
 
-    // The tenant's outbound panel budget, as every panel read spends it. An empty
-    // bucket asks nothing of the panel.
-    const now = this.deps.clock.now();
-    const budget = await this.deps.uow.run(scope, async (tx) =>
-      this.deps.panels.takeProbeBudget(scope, this.deps.probeBudget, now, tx, 0),
-    );
-    if (!budget.permitted) return { outcome: 'UNAVAILABLE', reason: 'PROBE_BUDGET_EXHAUSTED' };
+    const key = scope.tenantId + '/' + service.id;
+    if (this.reading.has(key)) return { outcome: 'RATE_LIMITED', retryAfterSeconds: 1 };
+    this.reading.add(key);
+    try {
+      // The tenant's outbound panel budget, as every panel read spends it. An empty
+      // bucket asks nothing of the panel.
+      const now = this.deps.clock.now();
+      const budget = await this.deps.uow.run(scope, async (tx) =>
+        this.deps.panels.takeProbeBudget(scope, this.deps.probeBudget, now, tx, 0),
+      );
+      if (!budget.permitted) return { outcome: 'UNAVAILABLE', reason: 'PROBE_BUDGET_EXHAUSTED' };
 
-    const fetched = await adapter.fetchSubscriptionFiles(
-      {
-        baseUrl: operable.baseUrl,
-        credentials,
-        activation: operable.activation,
-        ...panelAuthenticationScope(scope, view),
-      },
-      panelClient(this.deps.http, operable),
-      providerRefFor(service),
-    );
-    if (!fetched.ok) {
-      if (fetched.failure === 'RATE_LIMITED') {
-        const waitMs = fetched.retryAfterMs ?? 60_000;
-        return {
-          outcome: 'RATE_LIMITED',
-          retryAfterSeconds: Math.max(1, Math.ceil(waitMs / 1000)),
-        };
+      const fetched = await adapter.fetchSubscriptionFiles(
+        {
+          baseUrl: operable.baseUrl,
+          credentials,
+          activation: operable.activation,
+          ...panelAuthenticationScope(scope, view),
+        },
+        panelClient(this.deps.http, operable),
+        providerRefFor(service),
+      );
+      if (!fetched.ok) {
+        if (fetched.failure === 'RATE_LIMITED') {
+          const waitMs = fetched.retryAfterMs ?? 60_000;
+          return {
+            outcome: 'RATE_LIMITED',
+            retryAfterSeconds: Math.max(1, Math.ceil(waitMs / 1000)),
+          };
+        }
+        return { outcome: 'UNAVAILABLE', reason: fetched.failure, httpStatus: fetched.status };
       }
-      return { outcome: 'UNAVAILABLE', reason: fetched.failure, httpStatus: fetched.status };
+      if (!fetched.found)
+        return { outcome: 'UNAVAILABLE', reason: 'FILES_NOT_FOUND', httpStatus: 404 };
+      if (fetched.files.length === 0) {
+        return { outcome: 'UNAVAILABLE', reason: 'NO_USABLE_FILES', failed: fetched.failed };
+      }
+      // Provider captions can contain the link in plain text or in a link entity. Files-only
+      // omits the entire provider caption and allows plain attachment names, for both Telegram
+      // and the in-memory downloads. Attachment bytes and media types are preserved.
+      const files = view.panel.filesOnlyDelivery
+        ? fetched.files.map(filesOnlyMetadata)
+        : fetched.files;
+      return { outcome: 'FILES', files, failed: fetched.failed, view };
+    } finally {
+      this.reading.delete(key);
     }
-    if (!fetched.found)
-      return { outcome: 'UNAVAILABLE', reason: 'FILES_NOT_FOUND', httpStatus: 404 };
-    if (fetched.files.length === 0) {
-      return { outcome: 'UNAVAILABLE', reason: 'NO_USABLE_FILES', failed: fetched.failed };
-    }
-    // Provider captions can contain the link in plain text or in a link entity. Files-only
-    // omits the entire provider caption and allows plain attachment names, for both Telegram
-    // and the in-memory downloads. Attachment bytes and media types are preserved.
-    const files = view.panel.filesOnlyDelivery
-      ? fetched.files.map(filesOnlyMetadata)
-      : fetched.files;
-    return { outcome: 'FILES', files, failed: fetched.failed, view };
   }
 
   /**

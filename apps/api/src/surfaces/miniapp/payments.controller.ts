@@ -31,7 +31,8 @@ import {
   parseWith,
   type MiniAppCall,
 } from './miniapp-request.js';
-import { attemptWire, wire } from './projections.js';
+import { tetrapayCallbackUrl } from '../../modules/commerce/payments/domain/tetrapay.js';
+import { attemptWire, chatContinuationAllowed, instructionWire, wire } from './projections.js';
 import { receiptInput } from './receipt-input.js';
 
 /**
@@ -80,6 +81,40 @@ export class MiniAppPaymentsController {
             payment.id as PaymentId,
           )
         : false;
+    const payable =
+      payment.state === 'PENDING' &&
+      payment.providerReviewUntil === null &&
+      payment.expiresAt !== null &&
+      payment.expiresAt > this.container.clock.now();
+    const instruction =
+      payable && payment.method === 'MANUAL_TRANSFER' && !receiptFiled
+        ? await this.container.payments.pendingTransferInstructionForCustomer(
+            scope,
+            customer.id,
+            payment.id,
+          )
+        : null;
+    const gateway =
+      attempt === null
+        ? null
+        : attemptWire(
+            attempt,
+            await this.container.miniApp.starsInvoice.offersInApp(call.context, attempt),
+          );
+    // The existing /start return handler re-reads this payment under the chat owner.
+    let chatLink: string | null = null;
+    if (
+      attempt !== null &&
+      (attempt.invoice.provider !== 'TONPAYS_V2' ||
+        (tonPaysV2?.kind === 'CUSTOM_TELEGRAM' &&
+          tonPaysV2.status === attempt.invoice.providerStatus)) &&
+      chatContinuationAllowed(attempt, call.context.botInstanceId, this.container.clock.now())
+    ) {
+      const bot = await this.container.botInstances.findById(call.context.botInstanceId);
+      if (bot !== null && /^[A-Za-z][A-Za-z0-9_]{4,31}$/u.test(bot.username)) {
+        chatLink = tetrapayCallbackUrl(`https://t.me/${bot.username}`, payment.id);
+      }
+    }
     const order =
       payment.orderId === null
         ? null
@@ -94,10 +129,12 @@ export class MiniAppPaymentsController {
     const delivery = payment.state === 'CONFIRMED' ? await this.deliveryOf(call, order) : undefined;
     return {
       paymentId: payment.id,
+      trackingCode: paymentTrackingCode(payment),
+      ...(chatLink === null ? {} : { chatLink }),
+      ...(instruction === null ? {} : { instruction: instructionWire(instruction) }),
       ...(tonPaysV2 === null
         ? {}
         : {
-            trackingCode: paymentTrackingCode(payment),
             lastSuccessfulInquiryAt:
               attempt?.invoice.lastSuccessfulInquiryAt?.toISOString() ?? null,
           }),
@@ -109,12 +146,9 @@ export class MiniAppPaymentsController {
       ...(delivery === undefined ? {} : { delivery }),
       ...(tonPaysV2 === null ? {} : { tonPaysV2: miniAppTonPaysV2PaymentSchema.parse(tonPaysV2) }),
       gateway:
-        attempt === null
-          ? null
-          : attemptWire(
-              attempt,
-              await this.container.miniApp.starsInvoice.offersInApp(call.context, attempt),
-            ),
+        gateway === null || (payable && attempt?.invoice.outcome === null)
+          ? gateway
+          : { ...gateway, payUrl: null, inAppInvoice: false },
       order:
         order === null
           ? null
@@ -307,6 +341,7 @@ export class MiniAppPaymentsController {
         amount: wire(payment.amount),
         provider: payment.gatewayProvider,
         topup: payment.orderId === null,
+        expiresAt: payment.expiresAt?.toISOString() ?? null,
         createdAt: payment.createdAt.toISOString(),
       })),
       nextCursor: page.nextCursor === null ? null : encodeKeysetCursor(page.nextCursor),

@@ -1,3 +1,5 @@
+import globe from '../assets/vpn-globe.webp';
+import { DesignImage } from './design-image.js';
 import { useState, type FormEvent } from 'react';
 import {
   MINIAPP_ROUTES,
@@ -194,6 +196,17 @@ function Invoice({
     <>
       <div className="checkout-layout">
         <Card className="checkout-summary">
+          {order.artwork != null && (
+            <span className="offer-thumbnail">
+              <DesignImage
+                slot="vpn"
+                artwork={order.artwork}
+                fallback={globe}
+                width={56}
+                height={56}
+              />
+            </span>
+          )}
           <Row label={t('miniapp.checkout_order')} value={<Ltr>{order.code}</Ltr>} />
           <Row label={t('miniapp.checkout_plan')} value={order.title} />
           {order.trafficBytes !== null && (

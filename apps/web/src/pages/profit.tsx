@@ -2,6 +2,11 @@ import { useId, useState, type ReactNode } from 'react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   CURRENCY_CODES,
+  HISTORICAL_COST_KINDS,
+  historicalCostInputSchema,
+  type HistoricalCostKind,
+  type HistoricalCostInput,
+  type HistoricalCostHistory,
   EXPENSE_CATEGORIES,
   EXPENSE_SCOPES,
   FINANCIAL_GRANULARITIES,
@@ -19,6 +24,7 @@ import {
 import {
   ApiError,
   previewHistoricalCosts,
+  fetchHistoricalCostHistory,
   applyHistoricalCosts,
   fetchExpenses,
   fetchOrdersWithoutCost,
@@ -30,6 +36,7 @@ import {
 } from '../api/client';
 import {
   formatTrafficGbText,
+  formatTimestamp,
   currencyLabel,
   formatDate,
   formatMoneyText,
@@ -107,6 +114,7 @@ export function ProfitTab({
   const section = oneOf(PROFIT_SECTIONS, route.query.get('section')) ?? 'ALL';
   const granularity = oneOf(FINANCIAL_GRANULARITIES, route.query.get('granularity'));
   const currency = oneOf(CURRENCY_CODES, route.query.get('currency'));
+  const [history, setHistory] = useState(false);
   const [estimate, setEstimate] = useState<ProfitReport['period']['current'] | null>(null);
   const [missing, setMissing] = useState(false);
   const [adding, setAdding] = useState(false);
@@ -122,6 +130,7 @@ export function ProfitTab({
     data.totals.orders === 0 &&
     data.totals.netRevenue === '0' &&
     data.totals.operatingProfit === '0' &&
+    data.quality.missing === 0 &&
     (data.quality.trafficGiftsWithoutCost ?? 0) === 0 &&
     data.currencies.length <= 1;
   return (
@@ -157,6 +166,12 @@ export function ProfitTab({
                 {t('web.estimate_title')}
               </Button>
             )}
+          {mayEdit && (section === 'VPN' || section === 'ALL') && (
+            <Button size="sm" onClick={() => setHistory(true)}>
+              {t('web.estimate_history')}
+            </Button>
+          )}
+          {mayEdit && history && <EstimateHistory close={() => setHistory(false)} />}
           {mayEdit && estimate && (
             <EstimateCosts period={estimate} close={() => setEstimate(null)} />
           )}
@@ -227,11 +242,15 @@ function Report({
               key: 'missing',
               label: t('web.profit_missing'),
               count: quality.missing,
-              onClick: onMissing,
             },
           ]}
         >
           <span className="small">{t('web.profit_missing_note')}</span>
+          {totals.orders > 0 && (
+            <Button size="sm" onClick={onMissing}>
+              {t('web.profit_missing_list')}
+            </Button>
+          )}
         </AttentionStrip>
       )}
       {(quality.ordersWithoutFee > 0 ||
@@ -359,6 +378,8 @@ function Steps({ totals, whole, money }: { totals: ProfitLines; whole: boolean; 
 
 function Quality({ data, money }: { data: ProfitReport; money: MoneyOf }) {
   const { quality, totals } = data;
+  // Free trials are assessed for costs but excluded from commercial order counts.
+  const assessed = quality.actual + quality.estimated + quality.missing;
   const rows: readonly (readonly [WebKey, number, Tone & ('ok' | 'info' | 'warn')])[] = [
     ['web.profit_quality_actual', quality.actual, 'ok'],
     ['web.profit_quality_estimated', quality.estimated, 'info'],
@@ -376,9 +397,9 @@ function Quality({ data, money }: { data: ProfitReport; money: MoneyOf }) {
               <span className="muted small">
                 {fill(t('web.profit_quality_orders'), { n: formatNumber(count) })}
               </span>
-              <b className="num">{ratio(BigInt(count), BigInt(totals.orders))}</b>
+              <b className="num">{ratio(BigInt(count), BigInt(assessed))}</b>
             </span>
-            <Progress label={t(label)} value={count} max={Math.max(1, totals.orders)} tone={tone} />
+            <Progress label={t(label)} value={count} max={Math.max(1, assessed)} tone={tone} />
           </div>
         ))}
       </div>
@@ -690,6 +711,87 @@ function MissingCosts({
   );
 }
 
+const estimateLabels: Record<HistoricalCostKind, WebKey> = {
+  SALES: 'web.estimate_sales',
+  TIME: 'web.estimate_time',
+  TRIAL: 'web.estimate_trial',
+  GIFT: 'web.estimate_gift',
+};
+
+const historyKey = ['costs', 'estimate-history'] as const;
+function EstimateHistory({ close }: { close: () => void }) {
+  const page = useQuery({ queryKey: historyKey, queryFn: fetchHistoricalCostHistory });
+  const rows = page.data?.items ?? [];
+  const columns: Column<HistoricalCostHistory['items'][number]>[] = [
+    {
+      key: 'kind',
+      header: t('web.estimate_kind'),
+      render: (row) => t(estimateLabels[row.kind]),
+      wrap: true,
+    },
+    {
+      key: 'date',
+      header: t('web.estimate_recorded'),
+      render: (row) => formatTimestamp(row.recordedAt),
+    },
+    { key: 'count', header: t('web.estimate_items'), render: (row) => formatNumber(row.count) },
+    {
+      key: 'volume',
+      header: t('web.estimate_volume'),
+      render: (row) => formatTrafficGbText(BigInt(row.trafficBytes)),
+    },
+    {
+      key: 'rate',
+      header: t('web.estimate_rate'),
+      render: (row) => (row.kind === 'TIME' ? '—' : formatNumber(row.rateToman)),
+    },
+    {
+      key: 'cost',
+      header: t('web.estimate_total'),
+      render: (row) => <Money value={{ amountMinor: row.costToman, currency: 'IRT' }} />,
+    },
+  ];
+  return (
+    <Drawer open wide title={t('web.estimate_history')} onClose={close}>
+      <p className="muted small">{t('web.estimate_history_hint')}</p>
+      <StateSwitch
+        query={page}
+        isEmpty={page.data !== undefined && !rows.length}
+        empty={<Empty title={t('web.estimate_history_empty')} />}
+      >
+        <DataTable
+          stack
+          caption={t('web.estimate_history')}
+          columns={columns}
+          rows={rows}
+          rowKey={(row) => row.id}
+          detail={{
+            label: t('web.estimate_window'),
+            render: (row) => (
+              <KV
+                items={[
+                  [
+                    t('web.estimate_window'),
+                    <bdi key="window" dir="ltr">
+                      {formatTimestamp(row.start)} – {formatTimestamp(row.end)}
+                    </bdi>,
+                  ],
+                  [
+                    t('web.estimate_actor'),
+                    <bdi key="admin" dir="ltr">
+                      {row.recordedBy}
+                    </bdi>,
+                  ],
+                ]}
+              />
+            ),
+          }}
+        />
+      </StateSwitch>
+    </Drawer>
+  );
+}
+
 function EstimateCosts({
   period,
   close,
@@ -697,29 +799,26 @@ function EstimateCosts({
   period: ProfitReport['period']['current'];
   close: () => void;
 }) {
-  const [rate, setRate] = useState('3000');
+  const [kind, setKind] = useState<HistoricalCostKind>('SALES');
+  const kindId = useId();
+  const [rate, setRate] = useState('0');
   const id = useId();
   const client = useQueryClient();
   const notify = useToast();
   const submission = useSubmissionKey();
-  const input = {
+  const input: HistoricalCostInput = {
+    ...(kind === 'SALES' ? {} : { kind }),
     start: period.start,
     end: period.effectiveEnd,
-    rateToman: Number(minorOf(rate, 'IRT')),
+    rateToman: kind === 'TIME' ? 0 : Number(minorOf(rate, 'IRT')),
   };
-  const preview = useMutation({ mutationFn: () => previewHistoricalCosts(input) });
+  const preview = useMutation({ mutationFn: previewHistoricalCosts });
   const save = useMutation({
-    mutationFn: () => {
-      const command = {
-        ...input,
-        confirmed: true as const,
-        fingerprint: preview.data!.fingerprint,
-      };
-      return applyHistoricalCosts({ ...command, idempotencyKey: submission.current(command) });
-    },
+    mutationFn: applyHistoricalCosts,
     onSuccess: () => {
       submission.settle();
       notify({ tone: 'ok', message: t('web.estimate_saved') });
+      void client.invalidateQueries({ queryKey: historyKey });
       void client.invalidateQueries({ queryKey: [KEY] });
       void client.invalidateQueries({ queryKey: ['costs', 'order'] });
       close();
@@ -730,6 +829,15 @@ function EstimateCosts({
     },
   });
   const result = preview.data;
+  const apply = () => {
+    if (!result || !preview.variables) return;
+    const command = {
+      ...preview.variables,
+      confirmed: true as const,
+      fingerprint: result.fingerprint,
+    };
+    save.mutate({ ...command, idempotencyKey: submission.current(command) });
+  };
   const busy = preview.isPending || save.isPending;
   return (
     <Modal
@@ -740,15 +848,15 @@ function EstimateCosts({
       }}
       foot={
         result && result.count > 0 ? (
-          <Button variant="primary" disabled={busy} onClick={() => save.mutate()}>
+          <Button variant="primary" disabled={busy} onClick={apply}>
             {t('web.estimate_apply')}
           </Button>
         ) : (
           <Button
-            disabled={busy || input.rateToman < 1 || input.rateToman > 1_000_000_000}
+            disabled={busy || !historicalCostInputSchema.safeParse(input).success}
             onClick={() => {
               save.reset();
-              preview.mutate();
+              preview.mutate(input);
             }}
           >
             {t('web.estimate_preview')}
@@ -764,21 +872,53 @@ function EstimateCosts({
           })}
         </p>
         <p className="muted small">{t('web.estimate_note')}</p>
-        <Field label={t('web.estimate_rate')} htmlFor={id} required>
-          <Input
-            id={id}
-            dir="ltr"
-            inputMode="numeric"
-            value={rate}
+        <Field label={t('web.estimate_kind')} htmlFor={kindId}>
+          <Select
+            id={kindId}
+            value={kind}
             disabled={busy}
-            maxLength={10}
-            onChange={(e) => {
+            onChange={(event) => {
+              const selected = HISTORICAL_COST_KINDS.find(
+                (candidate) => candidate === event.target.value,
+              );
+              if (!selected) return;
               preview.reset();
               save.reset();
-              setRate(e.target.value);
+              setRate('0');
+              setKind(selected);
             }}
-          />
+          >
+            {HISTORICAL_COST_KINDS.map((key) => (
+              <option key={key} value={key}>
+                {t(estimateLabels[key])}
+              </option>
+            ))}
+          </Select>
         </Field>
+        {kind === 'TIME' ? (
+          <Banner tone="info">{t('web.estimate_zero')}</Banner>
+        ) : (
+          <Field
+            label={t('web.estimate_rate')}
+            hint={t('web.estimate_rate_hint')}
+            htmlFor={id}
+            required
+          >
+            <Input
+              id={id}
+              dir="ltr"
+              inputMode="numeric"
+              value={rate}
+              disabled={busy}
+              maxLength={10}
+              onChange={(e) => {
+                preview.reset();
+                save.reset();
+                setRate(e.target.value);
+              }}
+            />
+          </Field>
+        )}
         {result && (
           <div role="status">
             <p>

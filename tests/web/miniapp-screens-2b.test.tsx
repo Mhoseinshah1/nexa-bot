@@ -473,6 +473,24 @@ describe('the QR and link sheet', () => {
     URL.revokeObjectURL = vi.fn();
   });
 
+  it('drops the old QR and clipboard confirmation when a connection rotates', async () => {
+    let link = 'https://sub.example.test/first';
+    routes['GET /services/s1'] = () => ({ body: service({ subscriptionUrl: link }) });
+    routes['GET /services/s1/qr/SUB_LINK'] = () => ({ body: {} });
+    render(<ServiceDetail serviceId="s1" />);
+    fireEvent.click(await screen.findByText(fa('miniapp.service_copy_link')));
+    await screen.findByText(fa('miniapp.service_copied'));
+    fireEvent.click(screen.getByText(fa('miniapp.service_show_qr')));
+    await screen.findByAltText(fa('miniapp.service_qr_alt'));
+    link = 'https://sub.example.test/second';
+    fireEvent(document, new Event('visibilitychange'));
+    await waitFor(() => expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:qr'));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByText(fa('miniapp.service_copied'))).toBeNull();
+    fireEvent.click(screen.getByText(fa('miniapp.service_copy_link')));
+    await waitFor(() => expect(write).toHaveBeenLastCalledWith(link));
+  });
+
   it('draws the server’s QR, copies the link, and closes with Escape', async () => {
     routes['GET /services/s1'] = () => ({ body: service() });
     routes['GET /services/s1/qr/SUB_LINK'] = () => ({ body: {} });
@@ -574,6 +592,62 @@ it('opens the purchased service after the server reports delivery', async () => 
 describe('files-only service detail', () => {
   const serviceId = '01900000-0000-7000-8000-000000000001';
   const botLink = 'https://t.me/nexa_test_bot';
+
+  it('distinguishes partial bot delivery and never opens chat as confirmation', async () => {
+    mountApi({ botLink });
+    routes[`GET /services/${serviceId}`] = () => ({
+      body: service({ id: serviceId, connectionFiles: 'TELEGRAM', connectionFilesDownload: true }),
+    });
+    routes[`POST /services/${serviceId}/connection-files/send`] = () => ({
+      body: { delivered: false, issue: 'PARTIAL' },
+    });
+    render(<ServiceDetail serviceId={serviceId} />);
+    fireEvent.click(await screen.findByText(fa('miniapp.service_files_send')));
+    await screen.findByText(fa('miniapp.files_send_partial'));
+    expect(calls.find((call) => call.key.startsWith('POST'))?.headers['x-nexa-file-result']).toBe(
+      '1',
+    );
+    expect(screen.queryByText(fa('miniapp.service_files_bot'))).toBeNull();
+    expect(screen.queryByText(fa('miniapp.service_files_sent'))).toBeNull();
+    expect(calls.filter((call) => call.key.startsWith('POST'))).toHaveLength(1);
+  });
+
+  it('keeps partial file counts, clears a prior share failure and treats cancellation as neutral', async () => {
+    const share = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('unsupported'))
+      .mockRejectedValueOnce(new DOMException('cancel', 'AbortError'))
+      .mockResolvedValueOnce(undefined);
+    vi.stubGlobal('navigator', { canShare: () => true, share });
+    const read = vi
+      .spyOn(MiniAppApi.prototype, 'connectionFiles')
+      .mockImplementation(async (_id, report) => {
+        report?.(new Response(null, { headers: { 'X-Files-Failed': '1', 'X-Files-Count': '2' } }));
+        return [new File(['a'], 'one.ovpn'), new File(['b'], 'two.ovpn')];
+      });
+    routes[`GET /services/${serviceId}`] = () => ({
+      body: service({ id: serviceId, connectionFiles: 'TELEGRAM', connectionFilesDownload: true }),
+    });
+    render(<ServiceDetail serviceId={serviceId} />);
+    fireEvent.click(await screen.findByText(fa('miniapp.service_files_single')));
+    const name = await screen.findByText('one.ovpn');
+    expect(
+      screen.getByText(
+        fa('miniapp.files_partial').replace('{failed}', '1').replace('{count}', '2'),
+      ),
+    ).toBeTruthy();
+    fireEvent.click(name);
+    await screen.findByText(fa('miniapp.service_files_unsupported'));
+    for (const n of [2, 3]) {
+      fireEvent.click(name);
+      await waitFor(() => expect(name.closest('button')?.disabled).toBe(false));
+      expect(share).toHaveBeenCalledTimes(n);
+      expect(screen.queryByText(fa('miniapp.service_files_unsupported'))).toBeNull();
+    }
+    expect(read).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByText(fa('miniapp.files_refresh')));
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+  });
 
   it.each([true, false])('only acknowledges a verified file delivery (%s)', async (delivered) => {
     mountApi({ botLink });

@@ -26,7 +26,7 @@ import {
 import { formatTimestamp, splitBytes } from '../format';
 import { useSubmissionKey } from '../submission-key';
 import { mayRequest } from '../view-state';
-import { readTenantMedia, type PickedFile, type ReadyFile } from '../tenant-media-file';
+import { useTenantMediaPicker, type PickedFile, type ReadyFile } from '../tenant-media-file';
 import { t, type WebKey } from '../i18n/web.fa';
 import { RecordLink, recordHref } from '../ui/record-ref';
 import { useLinkHandler, type Route } from '../router';
@@ -584,9 +584,7 @@ function BannerCard({ mayEdit }: { mayEdit: boolean }) {
   const queries = useQueryClient();
   const notify = useToast();
   const submission = useSubmissionKey();
-  const [picked, setPicked] = useState<PickedFile>({ kind: 'NONE' });
-  /** The file the picker shows: what was chosen, read or not, valid or not. */
-  const [chosen, setChosen] = useState<File | null>(null);
+  const { chosen, picked, pick } = useTenantMediaPicker('REFERRAL_BANNER');
 
   const media = useQuery({
     queryKey: ['tenant-media', 'REFERRAL_BANNER'],
@@ -609,18 +607,16 @@ function BannerCard({ mayEdit }: { mayEdit: boolean }) {
         mimeType: file.mimeType,
         contentBase64: file.contentBase64,
       };
-      // Keyed to the digest-sized fingerprint of the payload: picking a different file is
-      // a new command, retrying the same one after an ambiguous failure is not.
+      // Different bytes can share a filename and size. Compare the actual payload.
       return uploadTenantMedia({
         ...body,
-        idempotencyKey: submission.current({ name: file.name, size: file.byteLength }),
+        idempotencyKey: submission.current(body),
       });
     },
     onSuccess: () => {
       submission.settle();
       notify({ tone: 'ok', message: t('web.referral_banner_uploaded') });
-      setPicked({ kind: 'NONE' });
-      setChosen(null);
+      pick([]);
       refresh();
     },
     onError: (error) => submission.settleOn(error),
@@ -638,21 +634,12 @@ function BannerCard({ mayEdit }: { mayEdit: boolean }) {
       }),
     onSuccess: () => {
       clearKey.settle();
+      pick([]);
       notify({ tone: 'ok', message: t('web.referral_banner_cleared') });
       refresh();
     },
     onError: (error) => clearKey.settleOn(error),
   });
-
-  const onPick = (files: readonly File[]) => {
-    const file = files[0];
-    setChosen(file ?? null);
-    if (file === undefined) {
-      setPicked({ kind: 'NONE' });
-      return;
-    }
-    void readTenantMedia(file, 'REFERRAL_BANNER').then(setPicked);
-  };
 
   const busy = upload.isPending || clear.isPending;
   const failure = upload.error ?? clear.error;
@@ -687,9 +674,9 @@ function BannerCard({ mayEdit }: { mayEdit: boolean }) {
               id="referral-banner-file"
               kind="image"
               accept={TENANT_MEDIA_PURPOSE_MIME_TYPES.REFERRAL_BANNER.join(',')}
-              onFiles={onPick}
+              onFiles={pick}
               selected={chosen}
-              onClear={() => onPick([])}
+              onClear={() => pick([])}
               disabled={busy}
             />
           </Field>

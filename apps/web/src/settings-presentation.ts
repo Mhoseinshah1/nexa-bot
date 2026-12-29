@@ -122,6 +122,7 @@ export type SettingControl =
   | { readonly kind: 'money_list' }
   | { readonly kind: 'handle_list' }
   | { readonly kind: 'channel_list' }
+  | { readonly kind: 'future_cost_rules' }
   | { readonly kind: 'gateway_cost_rates' };
 
 /**
@@ -904,6 +905,12 @@ export const SETTING_PRESENTATION: Readonly<Record<SettingKey, SettingPresentati
         PUBLIC: 'web.setting_dp_store_access_public',
       }),
     },
+  },
+  'costs.future_estimates': {
+    title: 'web.future_cost_title',
+    description: 'web.future_cost_desc',
+    group: 'sales',
+    control: { kind: 'future_cost_rules' },
   },
   'costs.gateway_fee_rates': {
     title: 'web.setting_gateway_cost_rates',

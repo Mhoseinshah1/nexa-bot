@@ -133,6 +133,21 @@ export function applyStoreAppearance(defaultAppearance: Appearance): void {
   applyTheme(webApp());
 }
 
+/**
+ * Reject invalid destinations and surface a client opening failure. Returning from the
+ * opener does not establish that the invoice opened, or that a payment was made.
+ */
+export function openPaymentLink(url: string, unavailable: () => void): void {
+  try {
+    const destination = new URL(url);
+    if (destination.protocol !== 'https:') return unavailable();
+    if (destination.hostname === 't.me') openTelegram(url);
+    else openExternal(url);
+  } catch {
+    unavailable();
+  }
+}
+
 /** Opens a provider's payment page or any other link the server handed back. */
 export function openExternal(url: string): void {
   const app = webApp();

@@ -14,6 +14,8 @@ import {
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import {
   ADDON_QUANTITY_STEP,
+  CATALOG_ART_HEADER,
+  MINIAPP_FILE_RESULT_HEADER,
   MINIAPP_ERROR_CODES,
   NexaError,
   MINIAPP_API_PREFIX,
@@ -250,13 +252,17 @@ export class MiniAppServicesController {
     const key = miniAppKey(request, call, 'service-files');
     const service = await this.ownService(call, serviceId);
     if (await this.container.provisioning.changeInProgress(scope, service)) throw notFound();
-    return this.container.subscriptionFiles.sendFromMiniApp(scope, call.actor, {
+    const result = await this.container.subscriptionFiles.sendFromMiniApp(scope, call.actor, {
       customerId: customer.id,
       serviceId: service.id,
       chatId: customer.telegramUserId,
       botInstanceId,
       key,
     });
+    // The legacy strict schema understands only the delivery confirmation.
+    return request.headers[MINIAPP_FILE_RESULT_HEADER] === '1'
+      ? result
+      : { delivered: result.delivered };
   }
 
   private async readFiles(request: FastifyRequest, serviceId: string) {
@@ -275,12 +281,15 @@ export class MiniAppServicesController {
         message: 'Connection file cooldown',
         details: { retryAfterSeconds: result.retryAfterSeconds },
       });
-    if (result.outcome !== 'FILES') throw notFound();
+    if (result.outcome !== 'FILES' || !result.files.length) throw notFound();
     const names = uniqueNames(result.files.map((file) => sanitizeFileName(file.fileName)));
-    return result.files.map((file, index) => ({
-      name: names[index] ?? `file-${String(index)}`,
-      bytes: file.bytes,
-    }));
+    return {
+      failed: result.failed,
+      files: result.files.map((file, index) => ({
+        name: names[index] ?? `file-${String(index)}`,
+        bytes: file.bytes,
+      })),
+    };
   }
 
   // The WebView can save or share a single original file. Never mint a public download URL.
@@ -290,7 +299,8 @@ export class MiniAppServicesController {
     @Param('serviceId') serviceId: string,
     @Res() reply: FastifyReply,
   ) {
-    const files = await this.readFiles(request, serviceId);
+    const { files, failed } = await this.readFiles(request, serviceId);
+    reply.header('X-Files-Failed', String(failed)).header('X-Files-Count', String(files.length));
     const form = new FormData();
     for (const file of files)
       form.append(
@@ -312,7 +322,9 @@ export class MiniAppServicesController {
     @Param('serviceId') serviceId: string,
     @Res() reply: FastifyReply,
   ): Promise<void> {
-    const archive = buildZip(await this.readFiles(request, serviceId));
+    const { files, failed } = await this.readFiles(request, serviceId);
+    reply.header('X-Files-Failed', String(failed)).header('X-Files-Count', String(files.length));
+    const archive = buildZip(files);
     await reply
       .header('Cache-Control', 'no-store, private')
       .header('X-Content-Type-Options', 'nosniff')
@@ -489,6 +501,17 @@ export class MiniAppServicesController {
           personalDiscount: listedPersonalDiscountWire(addon.personalDiscount),
         });
       }
+    }
+    if (action === 'RENEW' && request.headers[CATALOG_ART_HEADER] === '1') {
+      const plans = await this.container.miniAppAppearance.decorate(
+        call.context.scope,
+        call.context.botInstanceId,
+        'vpn',
+        options.map((row) => ({ id: row.planId! })),
+      );
+      options.forEach((row, index) => {
+        row.artwork = plans[index]?.artwork;
+      });
     }
     return {
       kind: action,

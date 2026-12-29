@@ -13,6 +13,12 @@ const orderIdSchema = z.uuid();
 export class CostsController {
   constructor(@Inject(CONTAINER) private readonly container: Container) {}
 
+  @Get(COST_ROUTES.estimateHistory)
+  async estimateHistory(@Req() request: FastifyRequest) {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    return this.container.costs.estimateHistory(scope, actor);
+  }
+
   @Post(COST_ROUTES.previewEstimates)
   @HttpCode(200)
   async previewEstimates(@Req() request: FastifyRequest, @Body() body: unknown) {

@@ -582,7 +582,10 @@ function invoiceCardPolicy(
   invoice: TonPaysV2Invoice,
   minimumCooldownSeconds = 0,
 ): GatewayCardChangePolicy {
-  const allowed = invoice.can_change_card ?? null;
+  const allowed =
+    invoice.receipts.length === 0 && invoice.paid_amount === 0
+      ? (invoice.can_change_card ?? null)
+      : false;
   const providerSeconds =
     invoice.card_change_available_at == null
       ? 0

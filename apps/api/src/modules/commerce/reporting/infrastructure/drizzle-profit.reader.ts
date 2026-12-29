@@ -42,6 +42,21 @@ const UNCLASSIFIED: readonly LedgerReason[] = [
 export const SALE = sql`(o.state IN ('PAID', 'REFUNDED') AND o.origin = ANY(${list(SALE_ORDER_ORIGINS)})
   AND (o.business_domain = 'DIGITAL' OR o.purpose = ANY(${list(SALE_ORDER_PURPOSES)})))`;
 
+// Only P&L reads the cost of a trial. It is not a purchase, a refund, or
+// revenue. Its effective components use the same precedence as paid orders.
+const NATIVE_VPN = sql`o.source = 'NEXA' AND o.origin = 'STANDARD' AND o.business_domain = 'VPN'`;
+// Revenue, refunds and attributed costs must describe the same population.
+const PROFIT_SALE = sql`(${SALE} AND (o.business_domain = 'DIGITAL' OR ${NATIVE_VPN}))`;
+const PROFIT_ORDER = sql`(${PROFIT_SALE} OR (${NATIVE_VPN} AND o.state IN ('PAID', 'REFUNDED')
+  AND o.purpose = 'TRIAL' AND o.total_amount = 0
+  AND EXISTS (
+    SELECT 1 FROM services issued
+      JOIN provisioning_operations delivery
+        ON delivery.tenant_id = issued.tenant_id AND delivery.service_id = issued.id
+     WHERE issued.tenant_id = o.tenant_id AND issued.order_id = o.id AND issued.source = 'NEXA'
+       AND delivery.type = 'PROVISION' AND delivery.state = 'SUCCEEDED'
+  )))`;
+
 /** What an order `o` sold, by the names a report uses. Joined with `ITEM_JOINS`. */
 export const ITEM = sql`o.business_domain AS section,
   CASE WHEN o.business_domain = 'DIGITAL' THEN dl.variant_id::text
@@ -177,9 +192,10 @@ export class DrizzleProfitReader implements ProfitReader {
       >(sql`
         WITH sold AS MATERIALIZED (
           SELECT o.tenant_id, o.id, ${bucket(sql`o.settled_at`)} AS bucket, o.currency,
+                 o.purpose <> 'TRIAL' AS commercial,
                  o.subtotal_amount, o.discount_amount, o.total_amount, o.settled_at, ${ITEM}, ${TIER}
             FROM orders o ${ITEM_JOINS} ${TIER_JOINS}
-           WHERE o.tenant_id = ${tenantId} AND ${SALE} AND ${during(sql`o.settled_at`)}
+           WHERE o.tenant_id = ${tenantId} AND ${PROFIT_ORDER} AND ${during(sql`o.settled_at`)}
         ), ${COST_CTES}, paid AS (
           SELECT p.order_id, sum(p.customer_fee_amount) AS customer_fee,
                  sum(${tonPaysMerchantFee(sql`g.tonpays_v2_merchant_fee`, sql`p.currency`)}) AS verified_fee,
@@ -196,8 +212,9 @@ export class DrizzleProfitReader implements ProfitReader {
                (array_agg(s.title ORDER BY s.settled_at DESC, s.id))[1] AS title,
                (array_agg(s.category ORDER BY s.settled_at DESC, s.id))[1] AS category,
                (array_agg(s.tier_name ORDER BY s.settled_at DESC, s.id))[1] AS tier_name,
-               count(*)::int AS orders, sum(s.subtotal_amount)::text AS listed,
-               sum(s.discount_amount)::text AS discounts,
+               count(*) FILTER (WHERE s.commercial)::int AS orders,
+               COALESCE(sum(s.subtotal_amount) FILTER (WHERE s.commercial), 0)::text AS listed,
+               COALESCE(sum(s.discount_amount) FILTER (WHERE s.commercial), 0)::text AS discounts,
                COALESCE(sum(s.total_amount) FILTER (WHERE ${MISSING}), 0)::text AS paid_without_cost,
                COALESCE(sum(k.total) FILTER (WHERE NOT ${MISSING}), 0)::text AS cost,
                COALESCE(sum(k.estimated) FILTER (WHERE NOT ${MISSING}), 0)::text AS estimated_cost,
@@ -230,7 +247,7 @@ export class DrizzleProfitReader implements ProfitReader {
           SELECT DISTINCT o.tenant_id, o.id, ${ITEM}, ${TIER}
             FROM back JOIN orders o ON o.tenant_id = ${tenantId} AND o.id = back.order_id
             ${ITEM_JOINS} ${TIER_JOINS}
-           WHERE ${SALE}
+           WHERE ${PROFIT_SALE}
         ), ${COST_CTES}
         SELECT b.bucket, b.refund_currency AS currency, s.section, s.item_key, s.title,
                s.category_key, s.category, s.tier_id, s.tier_name, sum(b.amount)::text AS amount,
@@ -252,6 +269,7 @@ export class DrizzleProfitReader implements ProfitReader {
               LEFT JOIN orders o ON o.tenant_id = w.tenant_id AND o.id = w.order_id
               ${ITEM_JOINS} ${TIER_JOINS}
              WHERE w.tenant_id = ${tenantId} AND ${during(sql`w.created_at`)}
+               AND (o.id IS NULL OR o.business_domain = 'DIGITAL' OR (${NATIVE_VPN}))
                AND w.reason = ANY(${list([...COMMISSION, ...REWARD, ...UNCLASSIFIED])})
           ) e
          GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10`),
@@ -268,16 +286,20 @@ export class DrizzleProfitReader implements ProfitReader {
          WHERE x.tenant_id = ${tenantId} AND x.voided_at IS NULL AND ${during(sql`x.incurred_at`)}
          GROUP BY 1, 2, 3, 4`),
       this.rows<ItemRow & { amount: string; unknown: number }>(sql`
-        SELECT ${bucket(sql`p.completed_at`)} AS bucket, COALESCE(g.currency, o.currency) AS currency,
+        SELECT ${bucket(sql`p.completed_at`)} AS bucket,
+               CASE WHEN g.amount IS NOT NULL THEN g.currency
+                    ELSE COALESCE(e.currency, g.currency, o.currency) END AS currency,
                ${ITEM}, ${TIER},
-               COALESCE(sum(g.amount), 0)::text AS amount,
-               count(*) FILTER (WHERE g.amount IS NULL)::int AS unknown
+               COALESCE(sum(COALESCE(g.amount, e.amount)), 0)::text AS amount,
+               count(*) FILTER (WHERE g.amount IS NULL AND e.amount IS NULL)::int AS unknown
           FROM provisioning_operations p
           JOIN services s ON s.tenant_id = p.tenant_id AND s.id = p.service_id
           JOIN orders o ON o.tenant_id = s.tenant_id AND o.id = s.order_id
           ${ITEM_JOINS} ${TIER_JOINS}
           LEFT JOIN traffic_gift_costs g ON g.tenant_id = p.tenant_id AND g.operation_id = p.id
-         WHERE p.tenant_id = ${tenantId} AND p.type = 'ADD_TRAFFIC' AND p.state = 'SUCCEEDED'
+          LEFT JOIN traffic_gift_estimates e ON e.tenant_id = p.tenant_id AND e.operation_id = p.id
+         WHERE ${NATIVE_VPN} AND s.source = 'NEXA'
+           AND p.tenant_id = ${tenantId} AND p.type = 'ADD_TRAFFIC' AND p.state = 'SUCCEEDED'
            AND p.order_id IS NULL AND p.requested_by_customer_id IS NULL AND ${during(sql`p.completed_at`)}
          GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9`),
     ]);
@@ -347,7 +369,7 @@ export class DrizzleProfitReader implements ProfitReader {
       WITH sold AS MATERIALIZED (
         SELECT o.tenant_id, o.id, o.code, o.purpose, o.settled_at, o.currency, o.total_amount, ${ITEM}
           FROM orders o ${ITEM_JOINS}
-         WHERE o.tenant_id = ${tenantId} AND ${SALE} AND o.currency = ${filter.currency}
+         WHERE o.tenant_id = ${tenantId} AND ${PROFIT_SALE} AND o.currency = ${filter.currency}
            AND o.settled_at >= ${window.from} AND o.settled_at < ${window.to}
            ${filter.section === 'ALL' ? sql`` : sql`AND o.business_domain = ${filter.section}`}
            ${

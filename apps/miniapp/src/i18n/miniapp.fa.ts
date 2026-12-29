@@ -14,6 +14,10 @@ export const MINIAPP_FA = {
   'miniapp.retry': 'تلاش دوباره',
   'miniapp.not_found': 'پیدا نشد.',
   'miniapp.list_separator': '، ',
+  'miniapp.change_card_warning':
+    'اگر واریز کرده‌اید کارت را عوض نکنید و رسید همان واریز را بفرستید.',
+  'miniapp.change_card_wait': 'تا امکان تعویض دوبارهٔ کارت {seconds} ثانیه مانده است.',
+  'miniapp.manual_copy': 'کپی نشد. مقدار را انتخاب و دستی کپی کنید.',
   'miniapp.copied': 'کپی شد',
 
   // Round 11, B1: the notification centre (bell, list, mark read).
@@ -102,11 +106,17 @@ export const MINIAPP_FA = {
   'miniapp.service_files': 'فایل‌های اتصال',
   'miniapp.service_files_in_bot': 'سرویس را در ربات باز کنید و «دریافت فایل‌های اتصال» را بزنید.',
   'miniapp.service_files_open_bot': 'باز کردن سرویس در ربات',
+  'miniapp.resume_card': 'مشاهدهٔ اطلاعات واریز و ارسال رسید',
+  'miniapp.files_partial':
+    'دریافت موفق {count} فایل، ناموفق {failed} فایل. برای تلاش دوباره فایل‌ها را تازه کنید.',
+  'miniapp.files_refresh': 'تازه‌سازی فایل‌ها',
   'miniapp.service_files_single': 'انتخاب فایل اتصال',
   'miniapp.service_files_wait': 'برای دریافت دوبارهٔ فایل‌ها {seconds} ثانیه صبر کنید.',
   'miniapp.service_files_send': 'ارسال فایل‌ها به ربات',
   'miniapp.service_files_sent': 'همهٔ فایل‌ها به گفت‌وگوی خصوصی شما با ربات ارسال شدند.',
   'miniapp.service_files_bot': 'ورود به ربات',
+  'miniapp.files_send_partial':
+    'فقط بخشی از فایل‌ها ارسال شد. پیش از تلاش دوباره، پیام‌های ربات را بررسی کنید.',
   'miniapp.service_files_check_bot':
     'ارسال همهٔ فایل‌ها تأیید نشد. پیش از تلاش دوباره، گفت‌وگو با ربات را بررسی کنید.',
   'miniapp.service_files_unsupported':
@@ -249,9 +259,12 @@ export const MINIAPP_FA = {
   'miniapp.pay_renewal_pending': 'تمدید سرویس در حال اعمال است.',
   'miniapp.pay_renewal_traffic': 'حجم خریداری‌شده در تمدید: {traffic}',
   'miniapp.pay_waiting': 'در انتظار پرداخت',
+  'miniapp.pay_chat_unavailable':
+    'ادامه در ربات فعلاً در دسترس نیست. وضعیت را دوباره بررسی کنید و اگر مشکل باقی ماند، کد پیگیری را برای پشتیبانی بفرستید.',
+  'miniapp.older_payments': 'بررسی پرداخت‌های قدیمی‌تر',
   'miniapp.pay_preparing': 'درگاه پرداخت در حال آماده شدن است…',
   'miniapp.pay_open_gateway': 'رفتن به صفحهٔ پرداخت',
-  'miniapp.pay_in_chat': 'فاکتور پرداخت در چت ربات برای شما فرستاده می‌شود.',
+  'miniapp.pay_in_chat': 'برای ادامهٔ همین فاکتور، چت ربات را باز کنید.',
   'miniapp.pay_go_bot': 'رفتن به ربات',
   'miniapp.pay_stars_open': 'پرداخت با تلگرام استارز',
   'miniapp.pay_stars_confirming': 'در حال تأیید پرداخت…',
@@ -326,7 +339,6 @@ export const MINIAPP_FA = {
   'miniapp.tonpays_open_late_web': 'ارسال رسید واریز قبلی از وب',
   'miniapp.tonpays_open_late_telegram': 'ارسال رسید واریز قبلی از تلگرام',
   'miniapp.tonpays_copy_card': 'کپی شماره کارت',
-  'miniapp.tonpays_copy_failed': 'کپی نشد. مقدار را دستی کپی کنید.',
   'miniapp.tonpays_change_card': 'تعویض کارت مقصد',
   'miniapp.tonpays_change_available': 'زودترین زمان تعویض دوباره کارت {at} است.',
   'miniapp.tonpays_cancel': 'لغو فاکتور',
@@ -552,7 +564,6 @@ export const MINIAPP_FA = {
     'پاداش مستقیم به کیف پول شما اضافه می‌شود و در خرید بعدی قابل استفاده است.',
   'miniapp.referral_share': 'ارسال برای دوستان',
   'miniapp.referral_copy': 'کپی لینک',
-  'miniapp.referral_copy_failed': 'کپی انجام نشد. لینک را به‌صورت دستی انتخاب کنید.',
   'miniapp.referral_stat_invited': 'دعوت‌شده',
   'miniapp.referral_stat_purchased': 'خرید کرده',
   'miniapp.referral_stat_earned': 'پاداش دریافتی',

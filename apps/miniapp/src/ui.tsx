@@ -9,6 +9,46 @@ import type { Tab } from './app.js';
 
 /** The mini app's kit: a handful of components every screen is drawn from. */
 
+export function CopyButton({
+  value,
+  label,
+  small = false,
+}: {
+  value: string;
+  label: string;
+  small?: boolean;
+}) {
+  const [result, setResult] = useState<{ value: string; ok: boolean } | null>(null);
+  const [busy, setBusy] = useState(false);
+  async function copy() {
+    setBusy(true);
+    setResult(null);
+    try {
+      await navigator.clipboard.writeText(value);
+      setResult({ value, ok: true });
+    } catch {
+      setResult({ value, ok: false });
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <>
+      <Button small={small} disabled={busy} onClick={() => void copy()}>
+        {result?.value === value && result.ok ? t('miniapp.copied') : label}
+      </Button>
+      {result?.value === value && !result.ok && (
+        <p role="alert" className="error">
+          {t('miniapp.manual_copy')}{' '}
+          <bdi dir="ltr" className="secret">
+            {value}
+          </bdi>
+        </p>
+      )}
+    </>
+  );
+}
+
 export function Message({ text, action }: { text: string; action?: ReactNode }) {
   return (
     <main className="message" role="status">
@@ -220,11 +260,23 @@ export function appendPage<T extends { readonly id: string }>(
 }
 
 /** One read, re-run when `deps` change, with a `reload` for after a write. */
-export function useLoad<T>(load: () => Promise<T>, deps: readonly unknown[]) {
-  const [loaded, setLoaded] = useState<Loaded<T>>({ state: 'loading' });
+export function useLoad<T>(
+  load: () => Promise<T>,
+  deps: readonly unknown[],
+  clearOnChange = false,
+) {
+  const [answer, setAnswer] = useState<{ inputs: readonly unknown[]; result: Loaded<T> }>({
+    inputs: deps,
+    result: { state: 'loading' },
+  });
+  const loaded: Loaded<T> =
+    clearOnChange && deps.some((value, index) => !Object.is(answer.inputs[index], value))
+      ? { state: 'loading' }
+      : answer.result;
   const [round, setRound] = useState(0);
   useEffect(() => {
     let live = true;
+    const setLoaded = (result: Loaded<T>) => setAnswer({ inputs: deps, result });
     load().then(
       (data) => live && setLoaded({ state: 'ready', data }),
       (error: unknown) => live && setLoaded({ state: 'failed', error }),

@@ -465,7 +465,7 @@ export async function gatewayCheck(
 ): Promise<PendingReply> {
   const view = await rt.deps.gateway.attemptFor(scope, customer.id, paymentId);
   if (
-    view?.invoice.provider === 'TONPAYS_V2' &&
+    view !== null &&
     view.invoice.botInstanceId !== null &&
     view.invoice.botInstanceId !== scope.botInstanceId
   ) {

@@ -30,11 +30,13 @@ import {
   tonPaysV2RemainderFacts,
   tonPaysV2RemainderReceiptSubmitted,
   tonPaysV2ReceiptDeadline,
+  tonPaysV2Unverified,
 } from '../domain/tonpays-v2.js';
 import {
   cancelAvailable,
   cancelRetryNotBefore,
   cardChangeAvailable,
+  decideCardChange,
   type CardChangeAllowance,
   legacyRemainderInvoiceId,
   maskRefundCard,
@@ -923,12 +925,22 @@ export class GatewayReceiptCaptureService {
     );
   }
 
+  async tonPaysV2CardChangeDecision(scope: TenantContext, invoice: GatewayInvoiceRecord) {
+    if (!(await this.canChangeV2Card(scope, invoice))) return { kind: 'UNAVAILABLE' } as const;
+    const latest = await this.deps.cardTransfer.latestCardChange(scope, invoice.paymentId);
+    return decideCardChange(invoice, latest, this.deps.clock.now(), {
+      limits: await readCardSwitchLimits(this.deps.settings, scope),
+      ...(await this.deps.cardTransfer.cardChangeUsage(scope, invoice.paymentId)),
+    });
+  }
+
   private async canChangeV2Card(
     scope: TenantContext,
     invoice: GatewayInvoiceRecord,
-    tx: TransactionScope,
+    tx?: TransactionScope,
   ): Promise<boolean> {
     if (
+      tonPaysV2Unverified(invoice.tonPaysV2Verification) ||
       (invoice.providerStatus !== null && invoice.providerStatus !== 'pending') ||
       invoice.cardChangeShown !== true ||
       invoice.cardNumber === null ||

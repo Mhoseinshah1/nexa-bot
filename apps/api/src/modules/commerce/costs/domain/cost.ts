@@ -6,6 +6,7 @@ import {
   type CostFx,
   type CurrencyCode,
   type FxQuote,
+  type FutureCostRules,
   type OrderCostStatus,
 } from '@nexa/contracts';
 
@@ -42,6 +43,35 @@ export function measures(basis: CostBasis, purpose: CommercialOrderPurpose): boo
       return basis !== 'PER_ORDER';
     default:
       return false;
+  }
+}
+
+export function trafficEstimateRate(rules: FutureCostRules): bigint | null {
+  return Number.isSafeInteger(rules.rateToman) && rules.rateToman > 0
+    ? BigInt(rules.rateToman)
+    : null;
+}
+
+/**
+ * A configured fallback is an estimate on this order’s frozen quantity. Absence of
+ * a time charge is explicit, while missing traffic never means zero consumption.
+ */
+export function futureEstimate(purpose: CommercialOrderPurpose, rules: FutureCostRules) {
+  const rate = trafficEstimateRate(rules);
+  const unit = rate === null ? null : { basis: 'PER_GB' as const, amount: rate };
+  switch (purpose) {
+    case 'NEW_SERVICE':
+    case 'CUSTOM_SERVICE':
+    case 'RENEW':
+    case 'ADD_TRAFFIC':
+    case 'ADD_TRAFFIC_TIME':
+      return rules.sales ? unit : null;
+    case 'TRIAL':
+      return rules.trial ? unit : null;
+    case 'ADD_TIME':
+      return rules.time ? { basis: 'PER_ORDER' as const, amount: 0n } : null;
+    default:
+      return null;
   }
 }
 

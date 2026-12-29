@@ -1546,6 +1546,7 @@ export function resolve(
       element: (
         <SettingsPage
           mayViewGateways={may('payments.gateways.view')}
+          mayEditOwnerSettings={may('settings.destructive')}
           mayEdit={may('settings.edit')}
           denied={!may('settings.view')}
         />
@@ -1757,7 +1758,12 @@ export function resolve(
   if (route.path === '/miniapp-appearance') {
     return {
       element: (
-        <MiniAppAppearancePage denied={!may('settings.view')} mayEdit={may('settings.edit')} />
+        <MiniAppAppearancePage
+          vpnArt={may('catalog.edit') && may('catalog.view')}
+          digitalArt={may('digital.catalog.edit') && may('digital.catalog.view')}
+          denied={!may('settings.view')}
+          mayEdit={may('settings.edit')}
+        />
       ),
       crumbs: [{ label: t('web.nav_miniapp_appearance') }],
       title: t('web.miniapp_appearance_title'),

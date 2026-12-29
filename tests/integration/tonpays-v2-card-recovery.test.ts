@@ -39,6 +39,7 @@ describe('TonPays V2 card recovery on a synthetic provider', () => {
   let context: TestContext;
   let customerId: UserId;
   let now: Date;
+  let permission: boolean | undefined;
   let cardWrites: number;
   let invoiceReads: number;
   let change: 'RATE_LIMITED' | 'NO_RESPONSE';
@@ -61,7 +62,7 @@ describe('TonPays V2 card recovery on a synthetic provider', () => {
       receipts: [],
       created_at: now.toISOString(),
       card: { card_number: CARD, card_name: CARD_HOLDER, bank_name: CARD_BANK },
-      can_change_card: true,
+      can_change_card: permission,
       card_change_available_at: null,
     };
   }
@@ -111,6 +112,7 @@ describe('TonPays V2 card recovery on a synthetic provider', () => {
   beforeEach(async () => {
     await context.reset();
     now = new Date();
+    permission = true;
     cardWrites = 0;
     invoiceReads = 0;
     create = null;
@@ -184,7 +186,7 @@ describe('TonPays V2 card recovery on a synthetic provider', () => {
     expect(report).toMatchObject({ laneFailures: 0, rowFailures: 0 });
   }
 
-  async function open() {
+  async function open(initial = false) {
     const { payment } = await context.container.payments.requestGatewayTopup(
       SCOPE,
       actor,
@@ -196,6 +198,7 @@ describe('TonPays V2 card recovery on a synthetic provider', () => {
       },
     );
     await runWorker();
+    if (initial) return payment.id;
     advance(120);
     await runWorker();
     return payment.id;
@@ -223,6 +226,35 @@ describe('TonPays V2 card recovery on a synthetic provider', () => {
       idempotencyKey,
     });
   }
+
+  it('serializes competing switches immediately on the initial card', async () => {
+    const id = await open(true);
+    expect((await currentCard(id)).providerStatus).toBeNull();
+    const results = await Promise.all([requestCard(id, 'first'), requestCard(id, 'second')]);
+    expect(results.filter(Boolean)).toHaveLength(1);
+    await runWorker();
+    expect(cardWrites).toBe(1);
+  });
+
+  it('refreshes permission in both directions without issuing another card', async () => {
+    permission = undefined;
+    const id = await open(true);
+    const initial = await currentCard(id);
+    expect(initial.cardChangeShown).toBeNull();
+    expect(await requestCard(id, 'unknown-permission')).toBe(false);
+    for (const shown of [true, false, true]) {
+      permission = shown;
+      advance(65);
+      await context.container.gatewayPayments.requestCheck(SCOPE, await currentAttempt(id));
+      await runWorker();
+      expect(await currentCard(id)).toMatchObject({
+        cardChangeShown: shown,
+        cardNumber: CARD,
+        cardSeq: 1,
+        cardReceivedAt: initial.cardReceivedAt,
+      });
+    }
+  });
 
   it('keeps the active card and enforces the delay from a definite rate limit', async () => {
     const paymentId = await open();

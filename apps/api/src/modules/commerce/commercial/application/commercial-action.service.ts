@@ -2096,14 +2096,26 @@ export class CommercialActionService {
         ];
       });
     }
-    const personal = await this.deps.pricing.personalListPrices(scope, request);
-    return (await this.offeredRenewals(scope, service, items)).map((product) => {
-      const personalDiscount = personal.get(product.id) ?? null;
-      return {
-        ...product,
-        personalDiscount,
-        resellerSavings: personalDiscount === null ? product.resellerSavings : undefined,
-      };
+    const quotes = await this.deps.pricing.quoteListPrices(scope, request);
+    const listPrices = new Map(items.map((item) => [item.id, item.price]));
+    return (await this.offeredRenewals(scope, service, items)).flatMap((product) => {
+      const quote = quotes.get(product.id);
+      if (!quote) return [];
+      const personalDiscount =
+        quote.personalPercent === null
+          ? null
+          : { price: quote.total, percent: quote.personalPercent };
+      return [
+        {
+          ...product,
+          price: personalDiscount === null ? quote.total : (listPrices.get(product.id) ?? null),
+          personalDiscount,
+          resellerSavings:
+            personalDiscount === null && product.price?.amountMinor === quote.total.amountMinor
+              ? product.resellerSavings
+              : undefined,
+        },
+      ];
     });
   }
 

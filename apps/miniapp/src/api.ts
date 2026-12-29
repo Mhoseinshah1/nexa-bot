@@ -1,5 +1,7 @@
 import {
   DIGITAL_SHOP_ROUTES,
+  CATALOG_ART_HEADER,
+  MINIAPP_FILE_RESULT_HEADER,
   MINIAPP_API_PREFIX,
   MINIAPP_IDEMPOTENCY_HEADER,
   MINIAPP_ROUTES,
@@ -123,7 +125,7 @@ export class MiniAppApi {
     return this.send('PUT', route, params, schema, body);
   }
 
-  async connectionFiles(serviceId: string): Promise<File[]> {
+  async connectionFiles(serviceId: string, report?: (response: Response) => void): Promise<File[]> {
     const path = miniAppPath(MINIAPP_ROUTES.serviceFiles, { serviceId });
     const response = await fetch(`${MINIAPP_API_PREFIX}${path}`, {
       headers: this.headers(false),
@@ -134,11 +136,16 @@ export class MiniAppApi {
       .getAll('file')
       .filter((file): file is File => typeof file !== 'string' && file.size > 0);
     if (!files.length) throw new Error('Empty download');
+    report?.(response);
     return files;
   }
 
   /** The caller revokes the resulting image or archive URL. */
-  async blob(route: string, params: Record<string, string>): Promise<string> {
+  async blob(
+    route: string,
+    params: Record<string, string>,
+    report?: (response: Response) => void,
+  ): Promise<string> {
     const response = await fetch(`${MINIAPP_API_PREFIX}${miniAppPath(route, params)}`, {
       headers: this.headers(false),
       cache: 'no-store',
@@ -150,6 +157,7 @@ export class MiniAppApi {
       if (blob.type !== 'application/zip' || signature.join(',') !== '80,75,3,4')
         throw new Error('Invalid archive');
     }
+    report?.(response);
     return URL.createObjectURL(blob);
   }
 
@@ -165,7 +173,10 @@ export class MiniAppApi {
     const url = `${MINIAPP_API_PREFIX}${miniAppPath(route, params)}${query === undefined ? '' : `?${query}`}`;
     const response = await fetch(url, {
       method,
-      headers: this.headers(method !== 'GET', idempotencyKey),
+      headers: {
+        ...this.headers(method !== 'GET', idempotencyKey),
+        ...(route === MINIAPP_ROUTES.serviceFilesSend ? { [MINIAPP_FILE_RESULT_HEADER]: '1' } : {}),
+      },
       ...(method === 'GET' ? {} : { body: JSON.stringify(body) }),
     });
     return this.read(response, schema);
@@ -173,6 +184,7 @@ export class MiniAppApi {
 
   private headers(write: boolean, idempotencyKey?: string): Record<string, string> {
     return {
+      ...(!write ? { [CATALOG_ART_HEADER]: '1' } : {}),
       ...(this.token === null ? {} : { authorization: `Bearer ${this.token}` }),
       ...(write
         ? {

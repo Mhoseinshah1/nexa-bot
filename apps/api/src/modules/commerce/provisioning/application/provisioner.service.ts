@@ -321,9 +321,21 @@ export const SERVICE_PROVISION_CYCLE_LIMIT = 3;
 
 export interface ProvisionerDeps {
   readonly operations: OperationRepository;
+  readonly captureTrialCost?: (
+    scope: TenantContext,
+    orderId: string,
+    now: Date,
+    tx: TransactionScope,
+  ) => Promise<void>;
   readonly captureTrafficGiftCost?: (
     scope: TenantContext,
-    gift: { operationId: string; productId: string | null; panelId: string; trafficBytes: bigint },
+    gift: {
+      orderId: string;
+      operationId: string;
+      productId: string | null;
+      panelId: string;
+      trafficBytes: bigint;
+    },
     now: Date,
     tx: TransactionScope,
   ) => Promise<void>;
@@ -2261,6 +2273,8 @@ export class ProvisionerService {
           tx,
         );
         if (adopted) {
+          if (current.isTrial && current.source === 'NEXA')
+            await this.deps.captureTrialCost?.(scope, current.orderId, now, tx);
           /*
            * R10 B5: the create this installation made DID take effect, so the service was
            * provisioned — the same fact the create path states, in the same transaction as
@@ -3315,6 +3329,7 @@ export class ProvisionerService {
         operation.type === 'ADD_TRAFFIC' &&
         operation.orderId === null &&
         operation.requestedByCustomerId === null &&
+        service.source === 'NEXA' &&
         service.trafficLimitBytes > 0n &&
         newLimit !== null &&
         newLimit > service.trafficLimitBytes
@@ -3322,6 +3337,7 @@ export class ProvisionerService {
         await this.deps.captureTrafficGiftCost?.(
           scope,
           {
+            orderId: service.orderId,
             operationId: operation.id,
             productId: service.productId,
             panelId: service.panelId,
@@ -5052,6 +5068,8 @@ export class ProvisionerService {
          */
         return;
       }
+      if (service.isTrial && service.source === 'NEXA')
+        await this.deps.captureTrialCost?.(scope, service.orderId, now, tx);
       await this.deps.audit.record(
         scope,
         actor,

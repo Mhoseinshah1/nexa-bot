@@ -77,6 +77,7 @@ it('keeps the matched Custom Web remainder payable during review after the ordin
     captures: {
       cancelOffered: vi.fn().mockResolvedValue(true),
       refundCardOffered: vi.fn().mockResolvedValue(false),
+      tonPaysV2CardChangeDecision: vi.fn(),
       tonPaysV2ReceiptOffered: vi.fn().mockResolvedValue(true),
       requestCancel: vi.fn(),
       requestCardChange: vi.fn(),

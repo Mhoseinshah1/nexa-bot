@@ -828,6 +828,38 @@ describe('home', () => {
     await screen.findByText(text('miniapp.wallet_topup_title'));
   });
 
+  it('finds an older pending invoice behind a settled page without opening a new attempt', async () => {
+    const calls = serve({
+      'GET /payments': (url) => ({
+        items: [
+          {
+            id: url.search
+              ? '01900000-0000-7000-8000-00000000a008'
+              : '01900000-0000-7000-8000-00000000a009',
+            state: url.search ? 'PENDING' : 'CONFIRMED',
+            code: 'OLDER123',
+            method: 'MANUAL_TRANSFER',
+            amount: IRT(10000),
+            provider: null,
+            topup: true,
+            createdAt: '2026-10-25T13:00:00.000Z',
+            expiresAt: '2035-10-25T13:00:00.000Z',
+          },
+        ],
+        nextCursor: url.search ? null : 'abc 1',
+      }),
+    });
+    await mount();
+    fireEvent.click(await screen.findByRole('button', { name: /پرداخت‌های قدیمی‌تر/u }));
+    const button = await screen.findByRole('button', { name: /OLDER123/u });
+    expect(button.textContent).toContain(text('miniapp.wallet_payment_topup'));
+    expect(button.textContent).toContain('مهلت پرداخت');
+    expect(calls.filter((c) => c.route === '/payments').map((c) => c.query)).toEqual([
+      '',
+      '?cursor=abc%201',
+    ]);
+  });
+
   it('opens the actual pending payment and ignores newer settled payments', async () => {
     const pending = '01900000-0000-7000-8000-00000000a008';
     const settled = '01900000-0000-7000-8000-00000000a009';

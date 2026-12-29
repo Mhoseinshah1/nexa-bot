@@ -1,4 +1,4 @@
-import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   MINIAPP_RECEIPT_IMAGE_TYPES,
   MINIAPP_RECEIPT_MAX_BYTES,
@@ -15,8 +15,8 @@ import { useApp } from '../app.js';
 import { dateTime, money } from '../format.js';
 import { t, type MiniAppKey } from '../i18n/t.js';
 import { base64Of } from '../receipt-file.js';
-import { openExternal, openTelegram } from '../telegram.js';
-import { Button, Card, Ltr, Row, errorText } from '../ui.js';
+import { openExternal, openPaymentLink } from '../telegram.js';
+import { CopyButton, Button, Card, Ltr, Row, errorText } from '../ui.js';
 
 type TonPaysView = MiniAppTonPaysV2Payment;
 type TonPaysStatus = NonNullable<TonPaysView['status']>;
@@ -27,19 +27,21 @@ export function tonPaysV2Headline(status: TonPaysStatus): MiniAppKey {
 }
 
 export function TonPaysV2Status({
+  chatLink,
   paymentId,
   paymentState,
   view,
   reload,
   check,
 }: {
+  chatLink?: string | undefined;
   paymentId: string;
   paymentState: MiniAppPaymentStatus['state'];
   view: TonPaysView;
   reload: () => void;
   check: () => Promise<void>;
 }) {
-  const { api, me } = useApp();
+  const { api } = useApp();
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ kind: 'error' | 'status'; text: string } | null>(null);
   const pendingRef = useRef<{ kind: MiniAppTonPaysV2Action['kind']; key: string } | null>(null);
@@ -54,10 +56,14 @@ export function TonPaysV2Status({
     view.status !== 'cancelled';
   const { verification } = view;
   const verifying = verification?.status === 'pending' && verification.url !== null;
+  const cardVisible =
+    stillPayable && verification?.status !== 'pending' && verification?.status !== 'blocked';
   const displayAmount =
     view.status === 'need_action_less' ? view.remainingAmountRial : view.finalAmountRial;
   const amountToCopy =
-    (view.status === 'pending' || view.status === 'need_action_less') &&
+    (view.status === 'pending' ||
+      view.status === 'need_action_less' ||
+      (view.kind === 'CUSTOM_WEB' && view.status === null && view.destination !== null)) &&
     displayAmount !== null &&
     BigInt(displayAmount) > 0n
       ? displayAmount
@@ -112,15 +118,6 @@ export function TonPaysV2Status({
     );
   };
 
-  const copy = async (value: string) => {
-    try {
-      await navigator.clipboard.writeText(value);
-      setNotice({ kind: 'status', text: t('miniapp.copied') });
-    } catch {
-      setNotice({ kind: 'error', text: t('miniapp.tonpays_copy_failed') });
-    }
-  };
-
   return (
     <Card className="tonpays-payment-panel">
       {view.finalAmountRial !== null && (
@@ -159,7 +156,13 @@ export function TonPaysV2Status({
             </Button>
           )}
           {view.telegramUrl !== null && (
-            <Button onClick={() => openTelegram(view.telegramUrl as string)}>
+            <Button
+              onClick={() =>
+                openPaymentLink(view.telegramUrl as string, () =>
+                  setNotice({ kind: 'error', text: t('miniapp.pay_chat_unavailable') }),
+                )
+              }
+            >
               {t(expired ? 'miniapp.tonpays_open_late_telegram' : 'miniapp.tonpays_open_telegram')}
             </Button>
           )}
@@ -167,9 +170,15 @@ export function TonPaysV2Status({
       )}
       {view.kind === 'CUSTOM_TELEGRAM' && stillPayable && (
         <>
-          <p>{t('miniapp.pay_in_chat')}</p>
-          {me.botLink !== null && (
-            <Button onClick={() => openTelegram(me.botLink as string)}>
+          <p>{t(chatLink ? 'miniapp.pay_in_chat' : 'miniapp.pay_chat_unavailable')}</p>
+          {chatLink && (
+            <Button
+              onClick={() =>
+                openPaymentLink(chatLink, () =>
+                  setNotice({ kind: 'error', text: t('miniapp.pay_chat_unavailable') }),
+                )
+              }
+            >
               {t('miniapp.pay_go_bot')}
             </Button>
           )}
@@ -196,22 +205,19 @@ export function TonPaysV2Status({
       )}
       {view.kind === 'CUSTOM_WEB' && (
         <>
-          {view.destination !== null && amountToCopy !== null && paymentState === 'PENDING' && (
-            <TransferInstructions
-              destination={view.destination}
-              amount={amountToCopy}
-              copy={copy}
-            />
+          {view.destination !== null && amountToCopy !== null && cardVisible && (
+            <TransferInstructions destination={view.destination} amount={amountToCopy} />
           )}
-          {view.actions.canChangeCard && (
-            <Button disabled={busy} onClick={() => void action({ kind: 'CHANGE_CARD' })}>
-              {t('miniapp.tonpays_change_card')}
-            </Button>
+          {view.actions.canChangeCard && cardVisible && view.destination !== null && (
+            <>
+              <p className="muted">{t('miniapp.change_card_warning')}</p>
+              <Button disabled={busy} onClick={() => void action({ kind: 'CHANGE_CARD' })}>
+                {t('miniapp.tonpays_change_card')}
+              </Button>
+            </>
           )}
           {!view.actions.canChangeCard && view.cardChangeAvailableAt !== null && stillPayable && (
-            <p className="muted">
-              {t('miniapp.tonpays_change_available', { at: dateTime(view.cardChangeAvailableAt) })}
-            </p>
+            <CardCountdown at={view.cardChangeAvailableAt} />
           )}
           {view.actions.canSubmitReceipt && (
             <>
@@ -266,14 +272,28 @@ export function TonPaysV2Status({
   );
 }
 
+function CardCountdown({ at }: { at: string }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const seconds = Math.ceil((Date.parse(at) - now) / 1000);
+  return (
+    <p className="muted">
+      {seconds > 0
+        ? t('miniapp.change_card_wait', { seconds })
+        : t('miniapp.tonpays_change_available', { at: dateTime(at) })}
+    </p>
+  );
+}
+
 function TransferInstructions({
   destination,
   amount,
-  copy,
 }: {
   destination: NonNullable<Extract<TonPaysView, { kind: 'CUSTOM_WEB' }>['destination']>;
   amount: string;
-  copy: (value: string) => Promise<void>;
 }) {
   return (
     <>
@@ -284,10 +304,8 @@ function TransferInstructions({
       {destination.bankName !== null && (
         <p>{t('miniapp.card_bank', { bank: destination.bankName })}</p>
       )}
-      <Button onClick={() => void copy(destination.cardNumber)}>
-        {t('miniapp.tonpays_copy_card')}
-      </Button>
-      <Button onClick={() => void copy(amount)}>{t('miniapp.card_copy_rial')}</Button>
+      <CopyButton value={destination.cardNumber} label={t('miniapp.tonpays_copy_card')} />
+      <CopyButton value={amount} label={t('miniapp.card_copy_rial')} />
     </>
   );
 }

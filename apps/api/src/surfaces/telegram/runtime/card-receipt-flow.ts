@@ -749,7 +749,20 @@ export async function unreceiptedTransfer(
     customer.id,
     instruction.payment.id,
   );
-  return filed ? null : transferInstruction(rt, scope, instruction, instruction.payment.orderId);
+  if (filed) return null;
+  const { payment } = instruction;
+  if (
+    payment.providerReviewUntil !== null ||
+    (payment.expiresAt !== null && payment.expiresAt <= rt.deps.clock.now())
+  ) {
+    return {
+      key: 'bot.payment.gateway_closed',
+      values: {},
+      buttons: [mainMenuButton()],
+      orderId: payment.orderId,
+    };
+  }
+  return transferInstruction(rt, scope, instruction, payment.orderId);
 }
 
 /**

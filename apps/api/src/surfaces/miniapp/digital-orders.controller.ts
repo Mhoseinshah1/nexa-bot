@@ -14,6 +14,7 @@ import type { FastifyRequest } from 'fastify';
 import {
   DIGITAL_SHOP_ROUTES,
   MINIAPP_API_PREFIX,
+  CATALOG_ART_HEADER,
   MINIAPP_ERROR_CODES,
   digitalShopPayRequestSchema,
   digitalShopQuerySchema,
@@ -61,24 +62,45 @@ export class MiniAppDigitalOrdersController {
   @Header('Cache-Control', 'no-store')
   async catalog(@Req() request: FastifyRequest, @Query() query: unknown) {
     const call = await miniAppCall(this.container, request, SHOP);
-    return this.container.digitalShop.catalog(
+    const result = await this.container.digitalShop.catalog(
       call.context.scope,
       channelOf(call),
       parseWith(digitalShopQuerySchema, query),
       call.context.customer.id,
     );
+    return request.headers[CATALOG_ART_HEADER] === '1'
+      ? {
+          ...result,
+          products: await this.container.miniAppAppearance.decorate(
+            call.context.scope,
+            call.context.botInstanceId,
+            'digital',
+            result.products,
+          ),
+        }
+      : result;
   }
 
   @Get(DIGITAL_SHOP_ROUTES.product)
   @Header('Cache-Control', 'no-store')
   async product(@Req() request: FastifyRequest, @Param('productId') productId: string) {
     const call = await miniAppCall(this.container, request, SHOP);
-    return this.container.digitalShop.product(
+    const result = await this.container.digitalShop.product(
       call.context.scope,
       channelOf(call),
       parseWith(id, productId),
       call.context.customer.id,
     );
+    return request.headers[CATALOG_ART_HEADER] === '1'
+      ? (
+          await this.container.miniAppAppearance.decorate(
+            call.context.scope,
+            call.context.botInstanceId,
+            'digital',
+            [result],
+          )
+        )[0]!
+      : result;
   }
 
   @Post(DIGITAL_SHOP_ROUTES.confirm)
@@ -103,7 +125,21 @@ export class MiniAppDigitalOrdersController {
   async orders(@Req() request: FastifyRequest, @Query() query: unknown) {
     const call = await miniAppCall(this.container, request, SHOP);
     const { cursor } = parseWith(miniAppCursorQuerySchema, query);
-    return this.container.digitalShop.orders(call.context.scope, call.context.customer.id, cursor);
+    const result = await this.container.digitalShop.orders(
+      call.context.scope,
+      call.context.customer.id,
+      cursor,
+    );
+    return request.headers[CATALOG_ART_HEADER] === '1'
+      ? {
+          ...result,
+          items: await this.container.miniAppAppearance.decorateOrders(
+            call.context.scope,
+            call.context.botInstanceId,
+            result.items,
+          ),
+        }
+      : result;
   }
 
   @Get(DIGITAL_SHOP_ROUTES.order)
@@ -111,6 +147,7 @@ export class MiniAppDigitalOrdersController {
   async order(
     @Req() request: FastifyRequest,
     @Param('orderId') orderId: string,
+    @Query('reviewStatus') reviewStatus?: string,
   ): Promise<DigitalShopOrderDetail> {
     const call = await miniAppCall(this.container, request, SHOP);
     const { scope, customer } = call.context;
@@ -126,7 +163,20 @@ export class MiniAppDigitalOrdersController {
     ]);
     return {
       ...found,
-      payment: latestPaymentId === null ? null : await this.payment(call, latestPaymentId),
+      order:
+        request.headers[CATALOG_ART_HEADER] === '1'
+          ? (
+              await this.container.miniAppAppearance.decorateOrders(
+                scope,
+                call.context.botInstanceId,
+                [found.order],
+              )
+            )[0]!
+          : found.order,
+      payment:
+        latestPaymentId === null
+          ? null
+          : await this.payment(call, latestPaymentId, reviewStatus === '1'),
       refundRequest:
         request_ === undefined
           ? null
@@ -147,6 +197,7 @@ export class MiniAppDigitalOrdersController {
   private async payment(
     call: MiniAppCall,
     paymentId: string,
+    includeReview: boolean,
   ): Promise<DigitalShopOrderDetail['payment']> {
     const { scope, customer } = call.context;
     // Stars attempts are the Stars lane's to read, every other payment the shop's own lane's.
@@ -163,8 +214,14 @@ export class MiniAppDigitalOrdersController {
         paymentId,
       ));
     if (payment === null) return null;
+    const payable =
+      payment.state === 'PENDING' &&
+      payment.providerReviewUntil === null &&
+      payment.expiresAt !== null &&
+      payment.expiresAt > this.container.clock.now() &&
+      (attempt === null || attempt.invoice.outcome === null);
     const instruction =
-      payment.method === 'MANUAL_TRANSFER' && payment.state === 'PENDING'
+      payment.method === 'MANUAL_TRANSFER' && payable
         ? await this.container.digitalPaymentService.pendingTransferInstructionForCustomer(
             scope,
             customer.id,
@@ -180,12 +237,14 @@ export class MiniAppDigitalOrdersController {
       gateway = {
         ...attemptWire(
           attempt,
-          stars && (await this.container.digitalStarsInvoice.offersInApp(call.context, attempt)),
+          payable &&
+            stars &&
+            (await this.container.digitalStarsInvoice.offersInApp(call.context, attempt)),
         ),
         // Outside Telegram the customer goes to the provider's own page, whichever provider.
-        ...(stars ? {} : { paysInChat: false, payUrl: webPayUrl(attempt) }),
+        ...(stars ? {} : { paysInChat: false, payUrl: payable ? webPayUrl(attempt) : null }),
       };
-      if (payment.state === 'PENDING') transfer = providerCardWire(attempt);
+      if (payable) transfer = providerCardWire(attempt);
       const facts = stars ? null : await lane.cardFactsFor(scope, attempt.invoice);
       receiptFiled = (facts?.submissions.length ?? 0) > 0;
     } else if (payment.method === 'MANUAL_TRANSFER') {
@@ -203,8 +262,12 @@ export class MiniAppDigitalOrdersController {
         : payment.method) as DigitalPaymentMethod,
       state: payment.state,
       receiptFiled,
-      gateway,
-      transfer,
+      ...(includeReview ? { underReview: payment.providerReviewUntil !== null } : {}),
+      gateway:
+        gateway && (!payable || receiptFiled)
+          ? { ...gateway, payUrl: null, inAppInvoice: false }
+          : gateway,
+      transfer: receiptFiled ? null : transfer,
     };
   }
 

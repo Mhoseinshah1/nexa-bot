@@ -1,3 +1,4 @@
+import { DraftImage, fileAsBase64 } from './appearance-image';
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -37,6 +38,7 @@ import {
   useToast,
   useUnsavedChanges,
 } from '../ui/kit';
+import { CatalogArtwork } from './catalog-artwork';
 import { FilePicker } from '../ui/file-picker';
 import { Icon, type IconName } from '../ui/icons';
 import '../styles/pages/miniapp-appearance.css';
@@ -100,36 +102,6 @@ const PREVIEW_TABS: readonly { label: WebKey; icon: IconName }[] = [
 
 const copy = (design: MiniAppDesign): MiniAppDesign => structuredClone(design);
 const same = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
-function fileAsBase64(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error('Could not read the selected image.'));
-    reader.onload = () => {
-      const result = reader.result;
-      if (typeof result !== 'string')
-        return reject(new Error('Could not read the selected image.'));
-      const comma = result.indexOf(',');
-      if (comma < 0) return reject(new Error('Could not encode the selected image.'));
-      resolve(result.slice(comma + 1));
-    };
-    reader.readAsDataURL(file);
-  });
-}
-
-function useObjectUrl(file: File | null | undefined): string | null {
-  const [url, setUrl] = useState<string | null>(null);
-  useEffect(() => {
-    if (!(file instanceof File)) {
-      setUrl(null);
-      return;
-    }
-    const next = URL.createObjectURL(file);
-    setUrl(next);
-    return () => URL.revokeObjectURL(next);
-  }, [file]);
-  return url;
-}
-
 function imageSource(
   botId: string,
   slot: MiniAppImageSlot,
@@ -143,7 +115,17 @@ function imageSource(
   return asset == null ? null : miniAppAppearanceImageUrl(botId, slot, asset.sha256);
 }
 
-export function MiniAppAppearancePage({ denied, mayEdit }: { denied: boolean; mayEdit: boolean }) {
+export function MiniAppAppearancePage({
+  denied,
+  mayEdit,
+  vpnArt,
+  digitalArt,
+}: {
+  denied: boolean;
+  mayEdit: boolean;
+  vpnArt?: boolean;
+  digitalArt?: boolean;
+}) {
   const bots = useQuery({
     queryKey: ['miniapp-appearance', 'bots'],
     queryFn: fetchBots,
@@ -637,6 +619,12 @@ export function MiniAppAppearancePage({ denied, mayEdit }: { denied: boolean; ma
                         ))}
                       </div>
                     </Card>
+                    {editorTab === 'images' && mayEdit && vpnArt && (
+                      <CatalogArtwork key={botId + 'vpn'} botId={botId} shop="vpn" />
+                    )}
+                    {editorTab === 'images' && mayEdit && digitalArt && (
+                      <CatalogArtwork key={botId + 'digital'} botId={botId} shop="digital" />
+                    )}
                   </div>
                   <div className="miniapp-appearance-save">
                     <button
@@ -860,9 +848,4 @@ function previewImage(
   if (file instanceof File) return <DraftImage file={file} alt={t(SLOT_LABEL[slot])} />;
   const src = imageSource(botId, slot, stored, draft);
   return src === null ? null : <img alt={t(SLOT_LABEL[slot])} src={src} />;
-}
-
-function DraftImage({ file, alt }: { file: File; alt: string }) {
-  const url = useObjectUrl(file);
-  return url === null ? null : <img alt={alt} src={url} />;
 }

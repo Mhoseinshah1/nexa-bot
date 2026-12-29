@@ -19,7 +19,7 @@ import {
 import { formatNumber } from '../format';
 import { t, type WebKey } from '../i18n/web.fa';
 import { useSubmissionKey } from '../submission-key';
-import { readTenantMedia, type PickedFile } from '../tenant-media-file';
+import { useTenantMediaPicker, type PickedFile } from '../tenant-media-file';
 import {
   Banner,
   Button,
@@ -132,14 +132,8 @@ function ImageCard({
   const notify = useToast();
   const submission = useSubmissionKey();
   const removal = useSubmissionKey();
-  const [picked, setPicked] = useState<PickedFile>({ kind: 'NONE' });
-  const [chosen, setChosen] = useState<File | null>(null);
+  const { chosen, picked, pick } = useTenantMediaPicker(SLOT);
   const [asking, setAsking] = useState(false);
-  const pick = (file: File | null) => {
-    setChosen(file);
-    setPicked({ kind: 'NONE' });
-    if (file !== null) void readTenantMedia(file, SLOT).then(setPicked);
-  };
   const refresh = () => void client.invalidateQueries({ queryKey: KEY });
   const upload = useMutation({
     mutationFn: (file: Extract<PickedFile, { kind: 'READY' }>) =>
@@ -147,12 +141,15 @@ function ImageCard({
         purpose: SLOT,
         mimeType: file.mimeType,
         contentBase64: file.contentBase64,
-        idempotencyKey: submission.current({ name: file.name, size: file.byteLength }),
+        idempotencyKey: submission.current({
+          mimeType: file.mimeType,
+          contentBase64: file.contentBase64,
+        }),
       }),
     onSuccess: () => {
       submission.settle();
       notify({ tone: 'ok', message: t('web.welcome_image_saved') });
-      pick(null);
+      pick([]);
       refresh();
     },
     onError: (error) => submission.settleOn(error),
@@ -165,6 +162,7 @@ function ImageCard({
       }),
     onSuccess: () => {
       removal.settle();
+      pick([]);
       notify({ tone: 'ok', message: t('web.welcome_image_removed') });
       refresh();
     },
@@ -188,9 +186,9 @@ function ImageCard({
                 id="welcome-image-file"
                 kind="image"
                 accept={TENANT_MEDIA_PURPOSE_MIME_TYPES[SLOT].join(',')}
-                onFiles={(files) => pick(files[0] ?? null)}
+                onFiles={pick}
                 selected={chosen}
-                onClear={() => pick(null)}
+                onClear={() => pick([])}
                 disabled={busy}
               />
             </Field>

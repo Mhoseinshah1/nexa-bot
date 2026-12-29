@@ -16,9 +16,8 @@ export function sanitizeFileName(name: string, fallback = 'connection'): string 
   })
     .join('')
     .replace(/^[.\s]+/u, '')
-    .trim()
-    .slice(0, 120);
-  return cleaned.length === 0 ? fallback : cleaned;
+    .replace(/[.\s]+$/u, '');
+  return cleaned.length === 0 ? fallback : fitName(cleaned, '');
 }
 
 const BY_EXTENSION: Readonly<Record<string, string>> = {
@@ -51,16 +50,34 @@ export function attachmentDisposition(fileName: string): string {
 
 /** Distinct names inside one archive: a repeated name gets ` (2)`, ` (3)` before its extension. */
 export function uniqueNames(names: readonly string[]): string[] {
-  const seen = new Map<string, number>();
+  const key = (name: string) => name.normalize('NFC').toUpperCase();
+  const reserved = new Set(names.map(key));
+  const used = new Set<string>();
   return names.map((name) => {
-    const count = (seen.get(name) ?? 0) + 1;
-    seen.set(name, count);
-    if (count === 1) return name;
-    const dot = name.lastIndexOf('.');
-    return dot > 0
-      ? `${name.slice(0, dot)} (${String(count)})${name.slice(dot)}`
-      : `${name} (${String(count)})`;
+    let candidate = name;
+    let count = 1;
+    while (used.has(key(candidate))) {
+      do {
+        candidate = fitName(name, ' (' + String(++count) + ')');
+      } while (reserved.has(key(candidate)));
+    }
+    used.add(key(candidate));
+    return candidate;
   });
+}
+
+// Keep the suffix and extension within the component limit, even for UTF-8 filenames.
+function fitName(name: string, suffix: string): string {
+  const dot = name.lastIndexOf('.');
+  const extension = dot > 0 && name.length - dot <= 32 ? name.slice(dot) : '';
+  const tail = suffix + extension;
+  let stem = '';
+  for (const char of name.slice(0, name.length - extension.length)) {
+    const next = stem + char + tail;
+    if (next.length > 120 || Buffer.byteLength(next) > 255) break;
+    stem += char;
+  }
+  return stem + tail;
 }
 
 const DOS_DATE = (1 << 5) | 1; // 1980-01-01, so the bytes depend only on the contents

@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   API_PREFIX,
@@ -36,6 +36,7 @@ const show = (
   mayEdit = true,
 ) => {
   const api = stubApi([
+    { url: '/media/START_WELCOME', method: 'POST', status: 502, body: {} },
     { url: WELCOME_MESSAGE_ROUTES.state, body: one },
     { url: WELCOME_MESSAGE_ROUTES.test, method: 'POST', body: { outcome } },
     {
@@ -70,6 +71,56 @@ afterEach(() => {
 });
 
 describe('the welcome message page', () => {
+  it('uploads only the newest selection and keys ambiguous retries by the actual bytes', async () => {
+    const reads: FileReader[] = [];
+    vi.spyOn(FileReader.prototype, 'readAsDataURL').mockImplementation(function (this: FileReader) {
+      reads.push(this);
+    });
+    const finish = async (index: number, bytes: string) => {
+      const reader = reads[index]!;
+      Object.defineProperty(reader, 'result', { value: 'data:image/png;base64,' + bytes });
+      await act(async () => {
+        reader.dispatchEvent(new ProgressEvent('load'));
+      });
+    };
+    const api = show(state({ image: null }));
+    const upload = await screen.findByRole('button', { name: t('web.welcome_image_upload') });
+    const pick = (bytes: string, type = 'image/png') =>
+      fireEvent.change(document.querySelector('input[type=file]')!, {
+        target: { files: [new File([bytes], 'same.png', { type })] },
+      });
+    const posts = () =>
+      api.calls
+        .filter((c) => c.method === 'POST')
+        .map((c) => c.body as { contentBase64: string; idempotencyKey: string });
+    pick('A');
+    pick('B');
+    await finish(1, 'Qg==');
+    await finish(0, 'QQ==');
+    fireEvent.click(upload);
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    expect(posts()[0]?.contentBase64).toBe('Qg==');
+    await waitFor(() => expect(upload).toBeEnabled());
+    fireEvent.click(upload);
+    await waitFor(() => expect(posts()).toHaveLength(2));
+    expect(posts()[1]?.idempotencyKey).toBe(posts()[0]?.idempotencyKey);
+    await waitFor(() => expect(upload).toBeEnabled());
+    pick('A');
+    expect(upload).toBeDisabled();
+    await finish(2, 'QQ==');
+    fireEvent.click(upload);
+    await waitFor(() => expect(posts()).toHaveLength(3));
+    expect(posts()[2]?.idempotencyKey).not.toBe(posts()[0]?.idempotencyKey);
+    await waitFor(() => expect(upload).toBeEnabled());
+    pick('X', 'text/plain');
+    await act(async () => {});
+    expect(upload).toBeDisabled();
+    pick('C');
+    fireEvent.click(screen.getByRole('button', { name: t('web.file_remove_label') }));
+    await finish(3, 'Qw==');
+    expect(upload).toBeDisabled();
+  });
+
   it('shows the picture over the text, and says when a text is too long to go under it', async () => {
     show(state());
     expect(await screen.findByText('سلام مینا')).toBeTruthy();
