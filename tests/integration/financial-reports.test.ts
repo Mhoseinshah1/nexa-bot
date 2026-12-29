@@ -1035,12 +1035,12 @@ describe('Phase E2: the financial statement', () => {
           ${amount}, 'INVOICE', ${id}, now(), now(), ${ownerId}, ${supersedes})`);
       return id;
     };
-    /** Seven sales: four whose cost is known, three whose cost is not, in three different ways. */
+    /** Seven sales: three with effective supply costs and four without, for four different reasons. */
     beforeEach(async () => {
       await stated(300_000, [100_000]);
       await stated(40_000, [15_000]);
       await charged(40_000, 'PROVIDER', 10_000); // the invoice replaces its own estimate
-      await stated(200_000, [50_000]);
+      await stated(200_000, [50_000]); // automatic non-delivery refund voids the estimate only
       await charged(200_000, 'PAYMENT_FEE', 3_000); // the customer paid 4 000 on top
       await stated(400_000, [80_000]);
       const wrong = await charged(400_000, 'PROVIDER', 30_000);
@@ -1127,10 +1127,10 @@ describe('Phase E2: the financial statement', () => {
         return id;
       };
       const recorded = await trial('NEXA', 'STANDARD', 3000, 2);
-      await trial('NEXA', 'STANDARD', 4500, 0);
-      await trial('NEXA', 'STANDARD', null);
+      const pending = await trial('NEXA', 'STANDARD', 4500, 0);
+      const unknown = await trial('NEXA', 'STANDARD', null);
       await trial('MIRZA', 'LEGACY_HISTORY', 50000);
-      await trial('MIRZA', 'STANDARD', 60000);
+      const imported = await trial('MIRZA', 'STANDARD', 60000);
       const report = await profit(period + '&granularity=DAY');
       expect(report.totals).toMatchObject({
         orders: 0,
@@ -1147,10 +1147,16 @@ describe('Phase E2: the financial statement', () => {
       expect(report.products).toHaveLength(1);
       expect(report.products[0]?.lines).toEqual(report.totals);
       expect((await profit(period + '&section=DIGITAL')).totals.directCost).toBe('0');
-      const missing = profitMissingPageSchema.parse(
-        (await get(`${PROFIT_ROUTES.missing}?${period}`)).json(),
-      );
-      expect(missing.items).toEqual([]);
+      const missing = async (filters = '') =>
+        profitMissingPageSchema.parse(
+          (await get(`${PROFIT_ROUTES.missing}?${period}${filters}`)).json(),
+        ).items;
+      expect(await missing()).toMatchObject([
+        { orderId: unknown, purpose: 'TRIAL', paidMinor: '0' },
+      ]);
+      expect(await missing('&section=VPN&currency=IRT')).toEqual(await missing());
+      expect(await missing('&section=DIGITAL')).toEqual([]);
+      expect(await missing('&currency=USD')).toEqual([]);
       await run(sql`INSERT INTO order_cost_observations(tenant_id,id,order_id,component,amount,
         currency,converted_amount,evidence,reference,observed_at,recorded_at,recorded_by_admin_id)
         VALUES (${tenantA.tenantId},${uuid()},${recorded},'PROVIDER',2500,'IRT',2500,'INVOICE',${uuid()},now(),now(),${ownerId})`);
@@ -1168,6 +1174,24 @@ describe('Phase E2: the financial statement', () => {
         estimatedCost: '0',
         missing: 1,
       });
+      const url = COST_ROUTES.observations.replace(':orderId', unknown);
+      const zero = {
+        component: 'PROVIDER',
+        amountMinor: '0',
+        currency: 'IRT',
+        evidence: 'STATEMENT',
+        reference: 'free',
+        observedAt: new Date().toISOString(),
+      };
+      expect((await post(url, zero, observerCookie)).statusCode).toBe(403);
+      for (const id of [pending, imported]) {
+        const refused = await post(COST_ROUTES.observations.replace(':orderId', id), zero);
+        expect(refused.statusCode, refused.body).toBe(404);
+      }
+      const result = await post(url, zero);
+      expect(result.statusCode, result.body).toBe(200);
+      expect(await missing()).toEqual([]);
+      expect((await profit(period)).quality).toMatchObject({ actual: 2, missing: 0 });
     });
 
     it('takes every cost once, and leaves out the revenue whose cost is not known', async () => {
@@ -1179,7 +1203,7 @@ describe('Phase E2: the financial statement', () => {
         refunds: '350000',
         netRevenue: '890000',
         revenueWithoutCost: String(90_000 + 150_000 + 60_000),
-        directCost: String(100_000 + 10_000 + 50_000 + 80_000),
+        directCost: String(100_000 + 10_000 + 80_000),
         gatewayFees: String(3_000 - 4_000),
         gatewayCustomerFees: '4000',
         gatewayActualFees: '3000',
@@ -1188,15 +1212,15 @@ describe('Phase E2: the financial statement', () => {
         trafficGiftCost: '0',
         commission: '6250',
         rewards: '12500',
-        grossProfit: String(890_000 - 300_000 - 240_000),
+        grossProfit: String(890_000 - 300_000 - 190_000),
         expenses: '0',
-        operatingProfit: '332250',
+        operatingProfit: '382250',
       });
       expect(report.quality).toEqual({
         actual: 1,
-        estimated: 3,
-        missing: 3,
-        estimatedCost: '230000',
+        estimated: 2,
+        missing: 4,
+        estimatedCost: '180000',
         ordersWithoutFee: 0,
         trafficGiftsWithoutCost: 0,
         ordersWithoutCompensationAmount: 0,
@@ -1221,7 +1245,7 @@ describe('Phase E2: the financial statement', () => {
       const { totals } = await profit(RANGE);
       expect(totals.netRevenue).toBe('890000');
       expect(totals.revenueWithoutCost).toBe(String(300_000 + 400_000 - 150_000));
-      expect(totals.directCost).toBe('160000');
+      expect(totals.directCost).toBe('110000');
     });
 
     it('takes a running cost from its own day and section, and a shared one from the shop only', async () => {
@@ -1249,11 +1273,11 @@ describe('Phase E2: the financial statement', () => {
 
       const all = await profit(`${RANGE}&granularity=DAY`);
       expect(all.totals.expenses).toBe('50000');
-      expect(all.totals.operatingProfit).toBe(String(332_250 - 50_000));
+      expect(all.totals.operatingProfit).toBe(String(382_250 - 50_000));
       expect(all.sharedCosts).toBeNull();
       expect(all.buckets.map((bucket) => bucket.lines?.expenses)).toEqual(['0', '20000', '30000']);
       const vpn = await profit(`${RANGE}&section=VPN`);
-      expect(vpn.totals.operatingProfit).toBe(String(332_250 - 30_000));
+      expect(vpn.totals.operatingProfit).toBe(String(382_250 - 30_000));
       expect(vpn.sharedCosts).toBe('20000');
       expect((await profit(`${RANGE}&section=DIGITAL`)).totals.operatingProfit).toBe('0');
 
@@ -1312,7 +1336,12 @@ describe('Phase E2: the financial statement', () => {
           (await get(`${PROFIT_ROUTES.missing}?${RANGE}${cursor}`)).json(),
         );
       const found = await missing();
-      expect(found.items.map((row) => row.paidMinor).sort()).toEqual(['150000', '60000', '90000']);
+      expect(found.items.map((row) => row.paidMinor).sort()).toEqual([
+        '150000',
+        '200000',
+        '60000',
+        '90000',
+      ]);
       const times = found.items.map((row) => row.settledAt);
       expect([...times].sort().reverse()).toEqual(times);
       const observed = await post(
@@ -1327,11 +1356,11 @@ describe('Phase E2: the financial statement', () => {
         },
       );
       expect(observed.statusCode, observed.body).toBe(200);
-      expect((await missing()).items).toHaveLength(2);
+      expect((await missing()).items).toHaveLength(3);
       const { totals, quality } = await profit(RANGE);
       expect(totals.revenueWithoutCost).toBe('210000');
-      expect(totals.directCost).toBe('270000');
-      expect(quality).toMatchObject({ actual: 2, missing: 2 });
+      expect(totals.directCost).toBe('220000');
+      expect(quality).toMatchObject({ actual: 2, missing: 3 });
     });
 
     it('keeps currencies apart and says what credit it did not count', async () => {
@@ -1346,7 +1375,7 @@ describe('Phase E2: the financial statement', () => {
       });
       const report = await profit(RANGE);
       expect(report.unclassifiedCredit).toBe('7000');
-      expect(report.totals.operatingProfit).toBe('332250');
+      expect(report.totals.operatingProfit).toBe('382250');
     });
 
     it('is the owner’s alone, in their own shop', async () => {

@@ -1,8 +1,7 @@
 # Order costs (W12, first part)
 
-What a sale cost the shop, recorded as evidence. It is not a profit report: `profitSupported`
-stays `false`, no figure on the reports page is made from these rows, and nothing here moves
-money.
+The [profit report](financial-reports.md) and each order read the effective costs from the same
+evidence. Recording costs does not move money.
 
 ## What is recorded
 
@@ -34,8 +33,23 @@ charge is a later observation that names it, and withdraws or replaces it.
   the installation's stored USDT quote is used, and only while it is fresh. Without one the amount
   stays in its own currency and the order is `PARTIAL`.
 - **Actual replaces estimated, per component.** The two are never added.
-- **A payment fee is only ever observed.** It has no estimate.
+- **A payment fee is independent of delivery.** A verified fee replaces the gateway estimate.
 - **Other money keeps its own name.** Discounts, refunds, cashback, commissions and the fee the
   customer paid are shown beside the cost, each from its own record, and are not costs.
 
 Reading and writing both need the owner role: `reports.view` to read, `settings.edit` to write.
+
+## راهنمای مالک برای بررسی هزینه‌های نامعلوم
+
+در گزارش سود، بازه، بخش و ارز را انتخاب کنید و فهرست هزینه‌های نامعلوم را باز کنید.
+سرویس آزمایشی رایگان نِکسا پس از تحویل موفق در همین فهرست می‌آید. درآمد و تعداد فروش
+با تحویل آزمایشی تغییر نمی‌کنند. برای ثبت هزینه، مبلغ واقعی و مرجع سند را وارد کنید.
+فقط وقتی سند نشان می‌دهد که تأمین‌کننده مبلغی نگرفته است، صفر وارد کنید. بدون سند،
+هزینه را نامعلوم بگذارید.
+
+اگر تحویل انجام نشود و سامانه مبلغ سفارش را خودکار برگرداند، برآورد اولیه در سابقه
+می‌ماند و در سود محاسبه نمی‌شود. در نبود سند هزینه، سود همان سفارش نامعلوم است.
+در بازه‌ای که فروش و برگشت کامل هر دو ثبت شده‌اند، سهم این سفارش از سود ناخالص صفر
+است. کارمزد و هزینهٔ واقعی تأمین همچنان اثر دارند. اگر سند هزینه را پس بگیرید،
+برآورد نامعتبر دوباره وارد سود نمی‌شود. برگشت وجه به درخواست مدیر پس از تحویل،
+برآورد تأمین را حذف نمی‌کند. برآورد خودکار سفارش‌های آینده در حالت پیش‌فرض خاموش است.

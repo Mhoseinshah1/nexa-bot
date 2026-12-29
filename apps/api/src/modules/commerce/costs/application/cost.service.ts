@@ -225,8 +225,11 @@ export class CostService {
     const hasRecordedFee = active.some(
       (row) => row.component === 'PAYMENT_FEE' && row.amount !== null,
     );
+    // A refund after capture changes the projection, never the original statement.
     const effective = effectiveCosts(
-      lines,
+      movements.supplyEstimateEligible
+        ? lines
+        : lines.filter((line) => line.component === 'PAYMENT_FEE'),
       verifiedFee === null || hasRecordedFee
         ? active
         : [...active, { component: 'PAYMENT_FEE', amount: verifiedFee, converted: verifiedFee }],
