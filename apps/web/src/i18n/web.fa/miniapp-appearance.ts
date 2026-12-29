@@ -4,6 +4,7 @@ export const WEB_FA_MINIAPP_APPEARANCE = {
   'web.catalog_art_visible': 'نمایش تصاویر محصولات',
   'web.catalog_art_categories': 'دسته‌ها و زیردسته‌ها',
   'web.catalog_art_products': 'محصولات',
+  'web.catalog_art_limit': 'در هر مرحله حداکثر ۱۰٬۰۰۰ محصول انتخاب کنید.',
   'web.catalog_art_all': 'همهٔ محصولات در تمام صفحه‌ها',
   'web.catalog_art_selected': 'تعداد انتخاب‌شده',
   'web.catalog_art_existing': 'دارای تصویر اختصاصی',

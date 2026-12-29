@@ -1,4 +1,4 @@
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import type {
   BotInstanceId,
   ArtShop,
@@ -207,16 +207,32 @@ export class DrizzleMiniAppAppearanceRepository implements MiniAppAppearanceRepo
       .where(and(eq(dpOrderLines.tenantId, scope.tenantId), inArray(dpOrderLines.orderId, ids)));
     return new Map(rows.map((row) => [row.id, row.product]));
   }
-  async asset(scope: TenantContext, botId: BotInstanceId, shop: ArtShop, digest: string) {
+  async asset(
+    scope: TenantContext,
+    botId: BotInstanceId,
+    shop: ArtShop,
+    digest: string,
+    audience: 'ADMIN' | 'PUBLIC',
+  ) {
     const [row] = await this.db
       .select({ bytes: assets.bytes })
       .from(assets)
+      .innerJoin(
+        art,
+        and(
+          eq(assets.tenantId, art.tenantId),
+          eq(assets.botInstanceId, art.botInstanceId),
+          eq(assets.shop, art.shop),
+        ),
+      )
       .where(
         and(
           eq(assets.tenantId, scope.tenantId),
           eq(assets.botInstanceId, botId),
           eq(assets.shop, shop),
           eq(assets.digest, digest),
+          audience === 'PUBLIC' ? eq(art.enabled, true) : undefined,
+          sql`exists (select 1 from jsonb_each_text(${art.bindings}) as assigned where assigned.value = ${assets.digest})`,
         ),
       );
     return row?.bytes ?? null;

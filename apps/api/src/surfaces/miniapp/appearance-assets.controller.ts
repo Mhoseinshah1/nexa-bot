@@ -41,7 +41,7 @@ export class MiniAppAppearanceAssetsController {
     if (!bytes)
       throw errors.notFound(MINIAPP_ERROR_CODES.MINIAPP_NOT_FOUND, 'Catalogue image not found.');
     await reply
-      .header('Cache-Control', 'public, max-age=60')
+      .header('Cache-Control', 'private, no-cache')
       .header('X-Content-Type-Options', 'nosniff')
       .header('Content-Security-Policy', "default-src 'none'; sandbox")
       .type('image/png')

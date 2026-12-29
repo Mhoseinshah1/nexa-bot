@@ -225,11 +225,21 @@ export class MiniAppAppearanceService {
       shop === 'vpn' ? 'catalog.view' : 'digital.catalog.view',
     );
     await this.requireBot(scope, botId);
-    return this.catalogImage(scope, botId, shop, digest);
+    return this.readCatalogImage(scope, botId, shop, digest, 'ADMIN');
   }
 
   async catalogImage(scope: TenantContext, botId: BotInstanceId, shop: ArtShop, digest: string) {
-    const bytes = await this.deps.repository.asset(scope, botId, shop, digest);
+    return this.readCatalogImage(scope, botId, shop, digest, 'PUBLIC');
+  }
+
+  private async readCatalogImage(
+    scope: TenantContext,
+    botId: BotInstanceId,
+    shop: ArtShop,
+    digest: string,
+    audience: 'ADMIN' | 'PUBLIC',
+  ) {
+    const bytes = await this.deps.repository.asset(scope, botId, shop, digest, audience);
     return bytes && createHash('sha256').update(bytes).digest('hex') === digest ? bytes : null;
   }
 

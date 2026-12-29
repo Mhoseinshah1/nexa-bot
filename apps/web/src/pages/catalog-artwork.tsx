@@ -56,6 +56,7 @@ function Editor({
   const toast = useToast();
   const rows = data.entries.filter((row) => row.category === category);
   const selected = new Set(ids);
+  const overLimit = ids.length > 10000;
   const existing = rows.filter((row) => selected.has(row.id) && row.digest).length;
   const save = useMutation({
     mutationFn: async (action: 'apply' | 'delete' | 'visibility') => {
@@ -123,6 +124,7 @@ function Editor({
         {t(category ? 'web.catalog_art_products' : 'web.catalog_art_categories')}
       </button>
       <h3>{scope}</h3>
+      {overLimit && <Banner tone="danger">{t('web.catalog_art_limit')}</Banner>}
       {!category && (
         <label>
           <input
@@ -204,7 +206,9 @@ function Editor({
       <button
         type="button"
         className="btn primary"
-        disabled={!file || invalid || !ids.length || (!replace && ids.length === existing)}
+        disabled={
+          overLimit || !file || invalid || !ids.length || (!replace && ids.length === existing)
+        }
         onClick={() => setConfirm('apply')}
       >
         {t('web.catalog_art_apply')}
@@ -212,7 +216,7 @@ function Editor({
       <button
         type="button"
         className="btn secondary"
-        disabled={!existing}
+        disabled={overLimit || !existing}
         onClick={() => setConfirm('delete')}
       >
         {t('web.catalog_art_delete')}
