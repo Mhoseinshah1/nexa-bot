@@ -62,7 +62,7 @@
     "@nexa/contracts": "workspace:*",
     "@nexa/i18n": "workspace:*",
     "drizzle-orm": "0.45.2",
-    "fastify": "5.12.4",
+    "fastify": "5.12.6",
     "ioredis": "5.9.0",
     "mysql2": "3.25.0",
     "pg": "8.23.0",
