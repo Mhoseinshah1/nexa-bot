@@ -294,7 +294,11 @@ export function DigitalProduct({ productId }: { productId: string }) {
                 <div className="ds-detail-art" aria-hidden="true">
                   <DesignImage
                     slot="digital"
-                    artwork={product.artwork}
+                    artwork={
+                      variant?.imageDigest
+                        ? [variant.imageDigest, ...(product.artwork ?? [])]
+                        : product.artwork
+                    }
                     fallback={digitalBox}
                     width={120}
                     height={120}

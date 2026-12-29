@@ -15,6 +15,7 @@ import {
   DIGITAL_SHOP_ROUTES,
   MINIAPP_API_PREFIX,
   CATALOG_ART_HEADER,
+  VARIANT_ART_HEADER,
   MINIAPP_ERROR_CODES,
   digitalShopPayRequestSchema,
   digitalShopQuerySchema,
@@ -103,6 +104,7 @@ export class MiniAppDigitalOrdersController {
             call.context.botInstanceId,
             'digital',
             [result],
+            request.headers[VARIANT_ART_HEADER] === '1',
           )
         )[0]!
       : result;
