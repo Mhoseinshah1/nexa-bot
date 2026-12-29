@@ -19,6 +19,9 @@ import type { PaymentRecord } from '../../apps/api/src/modules/commerce/payments
 import { confirmedTonPaysV2RefundCard } from '../../apps/api/src/modules/commerce/payments/domain/tonpays-v2';
 import { decideCardChange } from '../../apps/api/src/modules/commerce/payments/domain/tonpays-telegram';
 import { GATEWAY_CARD_CHANGE_CALLBACK_PREFIX } from '../../apps/api/src/surfaces/telegram/runtime/callbacks';
+import { tetrapayCallbackUrl } from '../../apps/api/src/modules/commerce/payments/domain/tetrapay';
+import { chatContinuationAllowed } from '../../apps/api/src/surfaces/miniapp/projections';
+import { intentOf } from '../../apps/api/src/surfaces/telegram/runtime/intent-of';
 import type { BotRuntime } from '../../apps/api/src/surfaces/telegram/bot-runtime';
 import { gatewayCheck } from '../../apps/api/src/surfaces/telegram/runtime/checkout-flow';
 import { gatewayAttemptScreen } from '../../apps/api/src/surfaces/telegram/runtime/payment-screens';
@@ -50,7 +53,7 @@ const OVERPAYMENT_FACTS: GatewayCardFacts = {
   },
 };
 
-function render(
+function attemptFixture(
   overrides: Partial<GatewayInvoiceRecord> = {},
   paymentOverrides: Partial<PaymentRecord> = {},
   facts: GatewayCardFacts = CARD_FACTS,
@@ -97,6 +100,11 @@ function render(
     tonPaysV2CardBankName: 'بانک نمونه',
     ...overrides,
   } as GatewayInvoiceRecord;
+  return { payment, invoice, facts };
+}
+
+function render(...args: Parameters<typeof attemptFixture>) {
+  const { payment, invoice, facts } = attemptFixture(...args);
   return gatewayAttemptScreen({ payment, invoice }, null, AT, facts);
 }
 
@@ -246,6 +254,52 @@ describe('TonPays V2 Telegram payment presentation', () => {
     expect(attemptFor).toHaveBeenCalledWith(scope, customer.id, PAYMENT_ID);
     expect(requestCheck).not.toHaveBeenCalled();
     expect(reply).toMatchObject({ key: 'bot.payment.gateway_closed', values: {}, orderId: null });
+  });
+
+  it('resumes only the original bot’s shortfall until its review deadline via /start', async () => {
+    const bot = 'synthetic-bot-a';
+    const deadline = new Date(+AT + 10_000);
+    const attempt = attemptFixture(
+      {
+        providerStatus: 'need_action_less',
+        tonPaysV2PaidAmount: 2_444_248n,
+        tonPaysV2RemainingAmount: 65_003n,
+      },
+      { expiresAt: new Date(+AT - 10_000), providerReviewUntil: deadline },
+    );
+    expect(chatContinuationAllowed(attempt, bot, AT)).toBe(true);
+    expect(chatContinuationAllowed(attempt, bot, deadline)).toBe(false);
+    expect(chatContinuationAllowed(attempt, 'foreign', AT)).toBe(false);
+    expect(
+      chatContinuationAllowed(
+        { ...attempt, payment: { ...attempt.payment, state: 'CONFIRMED' } },
+        bot,
+        AT,
+      ),
+    ).toBe(false);
+    const link = tetrapayCallbackUrl('https://t.me/fixture_bot', attempt.payment.id);
+    const payload = new URL(link!).searchParams.get('start');
+    const command = intentOf({ message: { chat: { type: 'private' }, text: `/start ${payload}` } });
+    expect(command).toMatchObject({ intent: 'GATEWAY_RETURN', targetId: PAYMENT_ID });
+    const rt = {
+      deps: {
+        gateway: {
+          attemptFor: vi.fn().mockResolvedValue(attempt),
+          requestCheck: vi.fn(),
+          cardFactsFor: vi.fn().mockResolvedValue(CARD_FACTS),
+        },
+        clock: { now: () => AT },
+      },
+    } as unknown as BotRuntime;
+    const reply = await gatewayCheck(
+      rt,
+      { botInstanceId: bot } as TenantContext,
+      {} as ActorContext,
+      command.targetId!,
+      { id: 'customer' } as CustomerRecord,
+    );
+    expect(reply.key).toBe('bot.payment.gateway_card_underpaid');
+    expect(reply.values).toMatchObject({ amountRial: '65,003' });
   });
 
   it('shows the remaining rial amount without a receipt action until the shortfall is recorded', () => {

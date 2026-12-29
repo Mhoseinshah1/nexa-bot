@@ -9,7 +9,7 @@ const state = vi.hoisted(() => ({ ctx: null as unknown }));
 vi.mock('../../apps/miniapp/src/app', () => ({ useApp: () => state.ctx }));
 
 const BOT = '01900000-0000-7000-8000-00000000a001';
-const PAYMENT = 'payment-v2-fixture';
+const PAYMENT = '01900000-0000-7000-8000-00000000a002';
 const WEB = 'https://pay.tonpays.org/i/TP-MOCKINVOICE';
 const TELEGRAM = 'https://t.me/TonPaysInvoiceApp?start=TP-MOCKINVOICE';
 const fa = (key: keyof typeof MINIAPP_FA) => MINIAPP_FA[key];
@@ -39,6 +39,7 @@ const custom = {
 function mount(
   tonPaysV2: MiniAppTonPaysV2Payment,
   paymentState: 'PENDING' | 'CONFIRMED' | 'EXPIRED' | 'UNKNOWN' | 'FAILED' = 'PENDING',
+  chatLink?: string,
 ) {
   const posts: { path: string; key: string | null; body: unknown }[] = [];
   const openLink = vi.fn();
@@ -74,6 +75,7 @@ function mount(
         paymentId: PAYMENT,
         method: 'GATEWAY',
         state: paymentState,
+        chatLink,
         transferPending: false,
         receiptFiled: false,
         order: null,
@@ -257,6 +259,25 @@ describe('TonPays V2 payment status in the Mini App', () => {
     expect(screen.queryByText(fa('miniapp.tonpays_refund_paid'))).toBeNull();
   });
 
+  it('continues a supplemental Telegram payment only via the server-selected chat', async () => {
+    const link = 'https://t.me/nexa_fixture_bot?start=tp-' + PAYMENT;
+    const { openTelegramLink, posts } = mount(
+      {
+        ...details,
+        kind: 'CUSTOM_TELEGRAM',
+        status: 'need_action_less',
+        paidAmountRial: '250000',
+        remainingAmountRial: '2259250',
+      },
+      'PENDING',
+      link,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: fa('miniapp.pay_go_bot') }));
+    expect(openTelegramLink).toHaveBeenCalledWith(link);
+    expect(screen.queryByText(fa('miniapp.tonpays_change_card'))).toBeNull();
+    expect(posts).toEqual([]);
+  });
+
   it('keeps recipient fields out of Telegram custom checkout and waits for server settlement', async () => {
     const telegramFixture = { ...custom, kind: 'CUSTOM_TELEGRAM', status: 'approved' } as const;
     const { posts } = mount(telegramFixture);
@@ -315,6 +336,7 @@ it('keeps the hosted withdrawal page and a real status check on a lapsed partial
     'UNKNOWN',
   );
   expect(await screen.findByText(fa('miniapp.tonpays_short_review'))).toBeTruthy();
+  expect(screen.queryByText(fa('miniapp.pay_go_bot'))).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: fa('miniapp.tonpays_refund_page') }));
   expect(openLink).toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: fa('miniapp.pay_check') }));

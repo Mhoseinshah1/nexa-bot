@@ -32,7 +32,7 @@ import {
   type MiniAppCall,
 } from './miniapp-request.js';
 import { tetrapayCallbackUrl } from '../../modules/commerce/payments/domain/tetrapay.js';
-import { attemptWire, instructionWire, wire } from './projections.js';
+import { attemptWire, chatContinuationAllowed, instructionWire, wire } from './projections.js';
 import { receiptInput } from './receipt-input.js';
 
 /**
@@ -104,16 +104,11 @@ export class MiniAppPaymentsController {
     // The existing /start return handler re-reads this payment under the chat owner.
     let chatLink: string | null = null;
     if (
-      payable &&
-      gateway?.paysInChat &&
-      gateway.invoiceReady &&
       attempt !== null &&
-      attempt.invoice.botInstanceId === call.context.botInstanceId &&
-      attempt.invoice.outcome === null &&
       (attempt.invoice.provider !== 'TONPAYS_V2' ||
         (tonPaysV2?.kind === 'CUSTOM_TELEGRAM' &&
-          (tonPaysV2.status === null || tonPaysV2.status === 'pending') &&
-          (attempt.invoice.tonPaysV2PaidAmount ?? 0n) === 0n))
+          tonPaysV2.status === attempt.invoice.providerStatus)) &&
+      chatContinuationAllowed(attempt, call.context.botInstanceId, this.container.clock.now())
     ) {
       const bot = await this.container.botInstances.findById(call.context.botInstanceId);
       if (bot !== null && /^[A-Za-z][A-Za-z0-9_]{4,31}$/u.test(bot.username)) {
