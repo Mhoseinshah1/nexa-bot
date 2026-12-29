@@ -157,6 +157,15 @@ export function matchingLateCredit(requirePrincipal: boolean): SQL {
           AND reversal.reverses_entry_id=w.id))`;
 }
 
+// A signed approval may arrive even after the case was archived. Include
+// unprocessed deliveries, since only a verified inquiry can resolve a conflict.
+function noConflictingApproval(): SQL {
+  return sql`NOT EXISTS (SELECT 1 FROM tonpays_v2_callback_inbox c
+    WHERE c.tenant_id=gi.tenant_id AND c.provider_account_id=gi.tonpays_v2_account_id
+      AND c.invoice_id=gi.provider_invoice_id AND c.order_id=gi.provider_order_id
+      AND c.event='invoice.approved')`;
+}
+
 // Re-evaluate on every read so a later obligation resurfaces even a previously archived row.
 export function archivable(): SQL {
   return sql`(${payments.state} IN ('CONFIRMED','FAILED','CANCELLED','EXPIRED')
@@ -164,7 +173,8 @@ export function archivable(): SQL {
    AND (${payments.method} <> 'GATEWAY' OR ${invoiceWhere(sql`
      (gi.creation_state = 'CREATE_FAILED' OR gi.outcome IN ('SETTLED','ALREADY_SETTLED','UNSUCCESSFUL','LATE_CREDITED'))
      AND NOT COALESCE((gi.provider='TONPAYS_V2' AND gi.outcome='UNSUCCESSFUL'
-       AND gi.provider_status IN ('processing','approved','need_action_more')),false)
+       AND (gi.provider_status IN ('processing','approved','need_action_more')
+         OR NOT ${noConflictingApproval()})),false)
      AND CASE WHEN gi.outcome = 'LATE_CREDITED' THEN ${matchingLateCredit(true)}
               ELSE gi.late_completion_observed_at IS NULL END
      AND gi.last_inquiry_error_code IS NULL
@@ -329,11 +339,9 @@ function historicalOther(): SQL {
         AND COALESCE(gi.tonpays_v2_overpayment_amount,0)=0
         AND gi.creation_state='CREATED' AND gi.provider_invoice_id IS NOT NULL AND gi.tonpays_v2_account_id IS NOT NULL
         AND EXISTS (SELECT 1 FROM gateway_invoice_provider_facts f WHERE f.tenant_id=gi.tenant_id
-          AND f.payment_id=gi.payment_id AND f.observed_at=gi.last_successful_inquiry_at
-          AND f.reject_reasons='["other"]'::jsonb)
-        AND NOT EXISTS (SELECT 1 FROM tonpays_v2_callback_inbox c WHERE c.tenant_id=gi.tenant_id
-          AND c.provider_account_id=gi.tonpays_v2_account_id AND c.invoice_id=gi.provider_invoice_id
-          AND c.order_id=gi.provider_order_id AND c.event='invoice.approved'))`;
+          AND f.payment_id=gi.payment_id AND f.observed_at=gi.outcome_at
+          AND f.observed_at <= gi.last_successful_inquiry_at
+          AND f.reject_reasons='["other"]'::jsonb))`;
 }
 
 export function historicalV2Rejection(): SQL {
@@ -343,7 +351,7 @@ export function historicalV2Rejection(): SQL {
 // Only a terminal unpaid attempt, an explicit closed rejection, or a verified full return.
 function closedV2Failure(): SQL {
   return sql`(gi.provider='TONPAYS_V2' AND gi.outcome='UNSUCCESSFUL'
-    AND NOT ${receiptInFlight()} AND NOT ${pendingPayout()}
+    AND ${noConflictingApproval()} AND NOT ${receiptInFlight()} AND NOT ${pendingPayout()}
     AND gi.provider_paid IS FALSE AND gi.last_inquiry_at IS NOT NULL AND gi.last_inquiry_error_code IS NULL
     AND (gi.last_webhook_at IS NULL OR gi.last_webhook_at <= gi.last_inquiry_at)
     AND gi.late_completion_observed_at IS NULL AND gi.provider_status IN ('rejected','cancelled')

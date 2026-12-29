@@ -324,6 +324,24 @@ describe('the Payment Operations Center', () => {
         expect(
           (await exec(sql`SELECT reason FROM wallet_entries WHERE payment_id=${id}`)).rows,
         ).toEqual([]);
+        await service.operate(tenantA, owner, id, {
+          operation: 'ARCHIVE',
+          confirmed: true,
+          idempotencyKey: 'archive-other',
+        });
+        const archived = async () =>
+          (await ops().list(tenantA, owner, { search: { workspace: 'archived' } }, {})).items;
+        expect(await archived()).toHaveLength(1);
+        await exec(sql`
+          INSERT INTO tonpays_v2_callback_inbox
+            (tenant_id, provider_account_id, delivery_id, event, invoice_id, order_id, payer,
+             currency, request_amount, final_amount, paid_amount, payer_fee_amount, merchant_fee_amount,
+             provider_created_at, provider_updated_at, evidence_digest, received_at, next_attempt_at)
+          SELECT tenant_id, tonpays_v2_account_id, 'approval-after-archive', 'invoice.approved',
+            provider_invoice_id, provider_order_id, provider_user_id, 'IRR', sent_amount, sent_amount,
+            sent_amount, 0, 0, now(), now(), ${'a'.repeat(64)}, now(), now()
+          FROM gateway_invoices WHERE payment_id=${id}`);
+        expect(await archived()).toEqual([]);
       } else {
         await expect(resolve()).rejects.toThrow();
         expect((await service.get(tenantA, owner, id)).state).toBe('UNKNOWN');
