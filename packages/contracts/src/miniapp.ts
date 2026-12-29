@@ -1159,7 +1159,7 @@ export const miniAppGiftCardResponseSchema = z.discriminatedUnion('outcome', [
   z.object({ outcome: z.literal('REDEEMED'), amount: moneySchema, balance: moneySchema }),
   z.object({
     outcome: z.literal('REJECTED'),
-    hint: z.enum(['limit', 'own', 'invalid']).optional(),
+    hint: z.enum(['limit', 'own', 'invalid', 'ineligible']).optional(),
   }),
   z.object({ outcome: z.literal('RATE_LIMITED') }),
 ]);
