@@ -25,6 +25,7 @@ import {
   Button,
   Card,
   Checkbox,
+  Disclosure,
   ErrorRef,
   Field,
   Input,
@@ -647,11 +648,14 @@ function Simulation({ row }: { readonly row: Purchase }) {
   });
   const state = row.simulation;
   return (
-    <details>
-      <summary>
-        {t('web.supplier_mock')}
-        {state && <> · {t(resultLabels[state])}</>}
-      </summary>
+    <Disclosure
+      summary={
+        <>
+          {t('web.supplier_mock')}
+          {state && <> · {t(resultLabels[state])}</>}
+        </>
+      }
+    >
       <p>{t('web.supplier_mock_note')}</p>
       {state == null && (
         <>
@@ -694,6 +698,6 @@ function Simulation({ row }: { readonly row: Purchase }) {
         </Button>
       )}
       {run.isError && <Failure error={run.error} />}
-    </details>
+    </Disclosure>
   );
 }
