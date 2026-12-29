@@ -12,7 +12,14 @@ import type {
   TransactionScope,
 } from '../../../../infrastructure/persistence/unit-of-work.js';
 import type { FxService } from '../../fx/application/fx.service.js';
-import { amountFor, convert, futureEstimate, measures, statusOf } from '../domain/cost.js';
+import {
+  amountFor,
+  convert,
+  futureEstimate,
+  measures,
+  statusOf,
+  trafficEstimateRate,
+} from '../domain/cost.js';
 import type { CostedOrder, CostLineRecord, CostRepository } from './ports.js';
 
 export type OrderCostCapture = Pick<CostCaptureService, 'orderSettled'>;
@@ -133,8 +140,9 @@ export class CostCaptureService {
         let total: bigint | null = applied.length === 0 ? null : 0n;
         if (applied.length === 0) {
           const settings = await this.deps.futureRules(scope, nested);
-          if (settings.gift) {
-            const amount = amountFor('PER_GB', BigInt(settings.rateToman), {
+          const rate = trafficEstimateRate(settings);
+          if (settings.gift && rate !== null) {
+            const amount = amountFor('PER_GB', rate, {
               trafficBytes: gift.trafficBytes,
               days: null,
             });

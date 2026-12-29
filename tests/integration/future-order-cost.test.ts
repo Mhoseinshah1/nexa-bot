@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import {
   EMPTY_PRODUCT_DISPLAY,
   FUTURE_COST_RULES_SETTING,
@@ -29,8 +29,8 @@ let ctx: TestContext;
 
 beforeAll(async () => {
   ctx = await createTestContext();
-  await ctx.reset();
 }, 240_000);
+beforeEach(async () => ctx.reset());
 afterAll(async () => ctx?.close());
 
 it('requires more than settings.edit to enable estimates and audits the denial', async () => {

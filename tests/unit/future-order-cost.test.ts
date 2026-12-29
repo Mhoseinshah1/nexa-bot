@@ -112,9 +112,30 @@ describe('opt-in estimates for future VPN orders', () => {
       );
     },
   );
+  it.each([0, -1, 0.1])(
+    'does not turn a missing or invalid rate (%s) into a free transfer',
+    async (rateToman) => {
+      for (const purpose of ['RENEW', 'TRIAL'] as const) {
+        const { settle, snapshot } = setup({ purpose }, { rateToman });
+        await settle();
+        expect(snapshot).toHaveBeenCalledWith(
+          scope,
+          'order',
+          expect.objectContaining({ status: 'UNKNOWN', lines: [] }),
+          tx,
+        );
+      }
+      const { gift, grant } = setup({}, { rateToman });
+      await gift();
+      expect(grant).toHaveBeenCalledWith(scope, expect.objectContaining({ amount: null }), tx);
+    },
+  );
   it('only a configured time extension has a known zero cost', async () => {
     for (const time of [false, true]) {
-      const { settle, snapshot } = setup({ purpose: 'ADD_TIME', trafficBytes: 0n }, { time });
+      const { settle, snapshot } = setup(
+        { purpose: 'ADD_TIME', trafficBytes: 0n },
+        { time, rateToman: 0 },
+      );
       await settle();
       expect(snapshot).toHaveBeenCalledWith(
         scope,
