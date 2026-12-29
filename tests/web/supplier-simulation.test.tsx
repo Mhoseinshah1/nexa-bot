@@ -45,6 +45,29 @@ function open(simulation: 'UNKNOWN' | null, mayManage = true) {
   return api;
 }
 
+it('renders a redacted purchase without linking to a hidden order after a permission change', async () => {
+  stubApi([
+    { url: DIGITAL_SUPPLIER_ROUTES.catalog, method: 'GET', body: { suppliers: [], mappings: [] } },
+    {
+      url: DIGITAL_SUPPLIER_ROUTES.purchases,
+      method: 'GET',
+      body: { items: [{ ...purchase, orderId: null }], nextCursor: null },
+    },
+  ]);
+  renderPage(
+    <DigitalSuppliersPage
+      denied={false}
+      mayEdit={false}
+      mayReconcile={false}
+      mayManage={false}
+      mayViewCatalog={false}
+      mayViewOrders
+    />,
+  );
+  await screen.findByText(/TEST/u);
+  expect(screen.queryByText(t('web.order_detail'))).toBeNull();
+});
+
 describe('supplier simulation controls', () => {
   it('only offers inquiry after a timeout', async () => {
     const api = open('UNKNOWN');

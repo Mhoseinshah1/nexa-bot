@@ -238,8 +238,8 @@ export class SupplierPurchasesService {
     await this.deps.access.authorize(scope, actor, 'reports.view');
     const query = digitalSupplierPurchaseQuerySchema.parse(input);
     const cursor = query.cursor === undefined ? undefined : z.uuid().parse(query.cursor);
-    const rows = await this.deps.uow.run(scope, (tx) =>
-      this.deps.repository.purchases(
+    return this.deps.uow.run(scope, async (tx) => {
+      const rows = await this.deps.repository.purchases(
         scope,
         {
           status: query.status,
@@ -247,13 +247,16 @@ export class SupplierPurchasesService {
           limit: query.limit + 1,
         },
         tx,
-      ),
-    );
-    const items = rows.slice(0, query.limit);
-    return {
-      items,
-      nextCursor: rows.length > query.limit ? (items.at(-1)?.intentId ?? null) : null,
-    };
+      );
+      const orders = await this.deps.guard.has(scope, actor, 'digital.orders.view', tx);
+      const items = rows
+        .slice(0, query.limit)
+        .map((row) => (orders ? row : { ...row, orderId: null }));
+      return {
+        items,
+        nextCursor: rows.length > query.limit ? (items.at(-1)?.intentId ?? null) : null,
+      };
+    });
   }
 
   async review(
