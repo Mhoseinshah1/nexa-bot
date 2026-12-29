@@ -284,7 +284,7 @@ describe('the digital shop’s screens', () => {
     ]);
   });
 
-  it.each(['UNKNOWN', 'PENDING'])(
+  it.each(['UNKNOWN', 'PENDING'] as const)(
     'holds a %s payment under review without offering another charge',
     async (state) => {
       serve({
