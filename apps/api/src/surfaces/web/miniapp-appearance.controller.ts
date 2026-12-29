@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Inject, Param, Post, Req, Res } from '@nestjs/common';
+import { Body, Controller, Get, Inject, Param, Post, Query, Req, Res } from '@nestjs/common';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import {
   API_PREFIX,
@@ -26,6 +26,7 @@ export class AdminMiniAppAppearanceController {
     @Req() request: FastifyRequest,
     @Param('botInstanceId') id: string,
     @Param('shop') shop: string,
+    @Query('preview') preview?: string,
   ) {
     const { scope, actor } = await authenticateAdmin(this.container, request);
     return this.container.miniAppAppearance.catalog(
@@ -33,6 +34,7 @@ export class AdminMiniAppAppearanceController {
       actor,
       botInstanceIdSchema.parse(id),
       artShopSchema.parse(shop),
+      preview === '1',
     );
   }
   @Get(CATALOG_ART_ROUTE + '/:digest')

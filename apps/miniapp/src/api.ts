@@ -1,6 +1,7 @@
 import {
   DIGITAL_SHOP_ROUTES,
   CATALOG_ART_HEADER,
+  VARIANT_ART_HEADER,
   MINIAPP_FILE_RESULT_HEADER,
   MINIAPP_API_PREFIX,
   MINIAPP_IDEMPOTENCY_HEADER,
@@ -175,6 +176,7 @@ export class MiniAppApi {
       method,
       headers: {
         ...this.headers(method !== 'GET', idempotencyKey),
+        ...(route === DIGITAL_SHOP_ROUTES.product ? { [VARIANT_ART_HEADER]: '1' } : {}),
         ...(route === MINIAPP_ROUTES.serviceFilesSend ? { [MINIAPP_FILE_RESULT_HEADER]: '1' } : {}),
       },
       ...(method === 'GET' ? {} : { body: JSON.stringify(body) }),

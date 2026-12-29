@@ -65,6 +65,10 @@
 .miniapp-appearance-image {
   min-width: 0;
 }
+.miniapp-appearance-image label img {
+  object-fit: contain;
+  vertical-align: middle;
+}
 .miniapp-appearance-image > img {
   display: block;
   width: 100%;

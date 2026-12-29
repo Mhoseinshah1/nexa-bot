@@ -24,9 +24,13 @@ export interface ArtTarget {
   title: string;
   parent: string | null;
   category: boolean;
+  variant?: true;
 }
 export interface MiniAppAppearanceRepository {
-  digitalProductsForOrders(scope: TenantContext, ids: string[]): Promise<Map<string, string>>;
+  digitalProductsForOrders(
+    scope: TenantContext,
+    ids: string[],
+  ): Promise<Map<string, { productId: string; variantId: string }>>;
   art(
     scope: TenantContext,
     botId: BotInstanceId,
@@ -38,6 +42,7 @@ export interface MiniAppAppearanceRepository {
     shop: ArtShop,
     tx?: TransactionScope,
     products?: string[],
+    includeVariants?: boolean,
   ): Promise<ArtTarget[]>;
   asset(
     scope: TenantContext,

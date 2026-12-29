@@ -6,20 +6,24 @@ import {
 } from '@nexa/contracts';
 import type { ArtState, ArtTarget } from './ports.js';
 
-export const artKey = (category: boolean, id: string) => (category ? 'c:' : 'p:') + id;
+export const artKey = (category: boolean, id: string, variant = false) =>
+  (variant ? 'v:' : category ? 'c:' : 'p:') + id;
 
 export function resolveArtwork(state: ArtState, targets: ArtTarget[]) {
-  const index = new Map(targets.map((row) => [artKey(row.category, row.id), row]));
-  return (id: string) => {
+  const index = new Map(targets.map((row) => [artKey(row.category, row.id, row.variant), row]));
+  return (id: string, variantId?: string) => {
     if (!state.enabled) return null;
     const result = new Set<string>();
     let target = index.get(artKey(false, id));
+    // Variant ids come from the already authorized product or order line.
+    const variant = variantId && state.bindings[artKey(false, variantId, true)];
+    if (target && variant) result.add(variant);
     for (let step = 0; target && step < 4; step++) {
       const digest = state.bindings[artKey(target.category, target.id)];
       if (digest) result.add(digest);
       target = target.parent ? index.get(artKey(true, target.parent)) : undefined;
     }
-    return [...result];
+    return [...result].slice(0, 4);
   };
 }
 
@@ -39,7 +43,9 @@ export function assignArtwork(
     changed = Number(next.enabled !== before.enabled);
   } else {
     const allowed = new Set(
-      targets.filter((row) => row.category === change.category).map((row) => row.id),
+      targets
+        .filter((row) => row.category === change.category && row.variant === change.variant)
+        .map((row) => row.id),
     );
     if (
       (!digest && !change.replace) ||
@@ -53,7 +59,7 @@ export function assignArtwork(
       );
     }
     for (const id of change.ids) {
-      const key = artKey(change.category, id);
+      const key = artKey(change.category, id, change.variant);
       const old = before.bindings[key] ?? null;
       if (old === digest || (old && !change.replace)) continue;
       if (digest) next.bindings[key] = digest;
