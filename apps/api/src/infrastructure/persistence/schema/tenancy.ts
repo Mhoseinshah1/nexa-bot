@@ -425,3 +425,56 @@ export const miniAppAppearances = pgTable(
     }),
   ],
 ).enableRLS();
+
+export const miniAppCatalogArt = pgTable(
+  'miniapp_catalog_art',
+  {
+    tenantId: uuid('tenant_id').notNull(),
+    botInstanceId: uuid('bot_instance_id').notNull(),
+    shop: text('shop').notNull(),
+    version: integer('version').notNull(),
+    enabled: boolean('enabled').notNull(),
+    bindings: jsonb('bindings').$type<Record<string, string>>().notNull(),
+    updatedAt: timestamptz('updated_at').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.tenantId, table.botInstanceId, table.shop] }),
+    foreignKey({
+      name: 'miniapp_catalog_art_bot_fk',
+      columns: [table.tenantId, table.botInstanceId],
+      foreignColumns: [botInstances.tenantId, botInstances.id],
+    }).onDelete('cascade'),
+    check('miniapp_catalog_art_shop_check', sql`shop IN ('vpn','digital')`),
+
+    pgPolicy(TENANT_POLICY, {
+      using: sql.raw(TENANT_POLICY_PREDICATE),
+      withCheck: sql.raw(TENANT_POLICY_PREDICATE),
+    }),
+  ],
+).enableRLS();
+
+export const miniAppCatalogImages = pgTable(
+  'miniapp_catalog_images',
+  {
+    tenantId: uuid('tenant_id').notNull(),
+    botInstanceId: uuid('bot_instance_id').notNull(),
+    shop: text('shop').notNull(),
+    digest: text('digest').notNull(),
+    bytes: bytea('bytes').notNull(),
+    updatedAt: timestamptz('updated_at').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.tenantId, table.botInstanceId, table.shop, table.digest] }),
+    foreignKey({
+      name: 'miniapp_catalog_images_bot_fk',
+      columns: [table.tenantId, table.botInstanceId],
+      foreignColumns: [botInstances.tenantId, botInstances.id],
+    }).onDelete('cascade'),
+    check('miniapp_catalog_images_shop_check', sql`shop IN ('vpn','digital')`),
+    check('miniapp_catalog_images_size', sql`octet_length(bytes) BETWEEN 1 AND 196608`),
+    pgPolicy(TENANT_POLICY, {
+      using: sql.raw(TENANT_POLICY_PREDICATE),
+      withCheck: sql.raw(TENANT_POLICY_PREDICATE),
+    }),
+  ],
+).enableRLS();

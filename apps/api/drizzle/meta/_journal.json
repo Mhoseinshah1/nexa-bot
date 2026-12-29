@@ -3298,6 +3298,13 @@
       "when": 1798493289267,
       "tag": "0470_historical_estimate_source",
       "breakpoints": true
+    },
+    {
+      "idx": 471,
+      "version": "7",
+      "when": 1798526753721,
+      "tag": "0471_miniapp_catalog_art",
+      "breakpoints": true
     }
   ]
 }
