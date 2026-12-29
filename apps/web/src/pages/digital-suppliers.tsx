@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   CURRENCY_CODES,
+  SUPPLIER_SIMULATION_SCENARIOS,
+  type DigitalSupplierSimulation,
   digitalVariantSchema,
   type DigitalSupplierCommand,
   type DigitalSupplierPurchasePage,
@@ -12,6 +14,7 @@ import {
   fetchSupplierPurchases,
   reconcileSupplierPurchase,
   saveDigitalSupplier,
+  simulateSupplierPurchase,
 } from '../api/client';
 import { currencyLabel, formatMoneyText, formatTimestamp } from '../format';
 import { t } from '../i18n/web.fa';
@@ -56,12 +59,14 @@ export function DigitalSuppliersPage({
   denied,
   mayEdit,
   mayReconcile,
+  mayManage,
   mayViewCatalog,
   mayViewOrders,
 }: {
   readonly denied: boolean;
   readonly mayEdit: boolean;
   readonly mayReconcile: boolean;
+  readonly mayManage: boolean;
   readonly mayViewCatalog: boolean;
   readonly mayViewOrders: boolean;
 }) {
@@ -175,6 +180,7 @@ export function DigitalSuppliersPage({
                   key={row.intentId}
                   row={row}
                   mayReconcile={mayReconcile}
+                  mayManage={mayManage}
                   mayViewOrders={mayViewOrders}
                 />
               ))}
@@ -304,6 +310,8 @@ function MappingForm({
     value === 'new' ? 'IRT' : value.currency,
   );
   const [quantity, setQuantity] = useState(value === 'new' ? '1' : String(value.maxQuantity));
+  const [available, setAvailable] = useState(value === 'new' || value.available !== false);
+  const [priority, setPriority] = useState(value === 'new' ? '100' : String(value.priority ?? 100));
   const [cap, setCap] = useState(value === 'new' ? '' : (value.maxTotalMinor ?? ''));
   const [enabled, setEnabled] = useState(value === 'new' || value.enabled);
   const [dirty, setDirty] = useState(false);
@@ -325,6 +333,8 @@ function MappingForm({
     sku: sku.trim(),
     currency,
     maxQuantity: Number(quantity),
+    priority: Number(priority),
+    available,
     maxTotalMinor: cap === '' ? null : cap,
     enabled,
   };
@@ -334,6 +344,7 @@ function MappingForm({
     sku.trim() !== '' &&
     /^[1-9][0-9]*$/u.test(quantity) &&
     Number(quantity) <= 100000 &&
+    /^[1-9][0-9]{0,3}$/u.test(priority) &&
     (cap === '' || minor.test(cap));
   return (
     <>
@@ -435,6 +446,23 @@ function MappingForm({
             onChange={(e) => setQuantity(latinDigits(e.target.value))}
           />
         </Field>
+        <Field label={t('web.supplier_priority')} htmlFor="mapping-priority">
+          <Input
+            id="mapping-priority"
+            dir="ltr"
+            inputMode="numeric"
+            value={priority}
+            onChange={(e) => setPriority(latinDigits(e.target.value))}
+          />
+        </Field>
+        <Checkbox
+          label={t('web.supplier_available')}
+          checked={available}
+          onChange={(v) => {
+            setAvailable(v);
+            setDirty(true);
+          }}
+        />
         <Field label={t('web.supplier_cap_minor')} htmlFor="mapping-cap">
           <Input
             id="mapping-cap"
@@ -465,10 +493,12 @@ function MappingForm({
 function PurchaseRow({
   row,
   mayReconcile,
+  mayManage,
   mayViewOrders,
 }: {
   readonly row: Purchase;
   readonly mayReconcile: boolean;
+  readonly mayManage: boolean;
   readonly mayViewOrders: boolean;
 }) {
   const [amount, setAmount] = useState('');
@@ -509,6 +539,9 @@ function PurchaseRow({
         {t('web.supplier_estimated')}:{' '}
         {formatMoneyText({ amountMinor: row.estimatedTotalMinor, currency: row.currency })}
       </p>
+      {mayReconcile && mayManage && (row.status === 'COMMITTED' || row.simulation != null) && (
+        <Simulation row={row} />
+      )}
       {row.reconciliation !== null ? (
         <p>
           {t('web.supplier_actual')}:{' '}
@@ -564,5 +597,99 @@ function PurchaseRow({
         )
       )}
     </Card>
+  );
+}
+
+const scenarioLabels = {
+  SUCCESS: 'web.supplier_mock_ok',
+  TIMEOUT: 'web.supplier_mock_timeout',
+  DELAYED: 'web.supplier_mock_delayed',
+  REJECTION: 'web.supplier_mock_rejected',
+  THROTTLED: 'web.supplier_mock_throttled',
+} as const;
+const resultLabels = {
+  UNKNOWN: 'web.supplier_mock_unknown',
+  DELIVERY_PENDING: 'web.supplier_mock_waiting',
+  DELIVERED: 'web.supplier_mock_delivered',
+  REJECTED: 'web.supplier_mock_rejected',
+  MANUAL_REVIEW: 'web.supplier_mock_manual',
+  REFUNDED: 'web.supplier_mock_refunded',
+  CANCELLED: 'web.supplier_mock_cancelled',
+  RATE_LIMITED: 'web.supplier_mock_throttled',
+} as const;
+
+function Simulation({ row }: { readonly row: Purchase }) {
+  type Scenario = (typeof SUPPLIER_SIMULATION_SCENARIOS)[number];
+  const [scenario, setScenario] = useState<Scenario>('SUCCESS');
+  const [manualFallback, setManualFallback] = useState(false);
+  const client = useQueryClient();
+  const key = useSubmissionKey();
+  const run = useMutation({
+    mutationFn: (action: DigitalSupplierSimulation['action']) => {
+      const body =
+        action === 'START'
+          ? ({ action, scenario, manualFallback } as const)
+          : ({ action } as const);
+      return simulateSupplierPurchase(row.intentId, {
+        ...body,
+        idempotencyKey: key.current({ intentId: row.intentId, ...body }),
+      });
+    },
+    onSuccess: async () => {
+      key.settle();
+      await client.invalidateQueries({ queryKey: ['supplier-purchases'] });
+    },
+    onError: (error) => key.settleOn(error),
+  });
+  const state = row.simulation;
+  return (
+    <details>
+      <summary>
+        {t('web.supplier_mock')}
+        {state && <> · {t(resultLabels[state])}</>}
+      </summary>
+      <p>{t('web.supplier_mock_note')}</p>
+      {state == null && (
+        <>
+          <Field label={t('web.supplier_mock')} htmlFor={'mock-' + row.intentId}>
+            <Select
+              id={'mock-' + row.intentId}
+              value={scenario}
+              onChange={(e) => setScenario(e.target.value as Scenario)}
+            >
+              {SUPPLIER_SIMULATION_SCENARIOS.map((item) => (
+                <option key={item} value={item}>
+                  {t(scenarioLabels[item])}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Checkbox
+            label={t('web.supplier_mock_fallback')}
+            checked={manualFallback}
+            onChange={setManualFallback}
+          />
+          <Button disabled={run.isPending} onClick={() => run.mutate('START')}>
+            {t('web.supplier_mock')}
+          </Button>
+        </>
+      )}
+      {(state === 'UNKNOWN' || state === 'DELIVERY_PENDING') && (
+        <Button disabled={run.isPending} onClick={() => run.mutate('INQUIRE')}>
+          {t('web.supplier_mock_check')}
+        </Button>
+      )}
+      {state === 'DELIVERY_PENDING' && (
+        <Button disabled={run.isPending} onClick={() => run.mutate('CANCEL')}>
+          {t('web.supplier_mock_cancel')}
+        </Button>
+      )}
+      {state === 'DELIVERED' && (
+        <Button disabled={run.isPending} onClick={() => run.mutate('REFUND')}>
+          {t('web.supplier_mock_refund')}
+        </Button>
+      )}
+      {run.isError && <Failure error={run.error} />}
+    </details>
   );
 }

@@ -1,5 +1,6 @@
 import type {
   DigitalSupplierCommand,
+  DigitalSupplierSimulation,
   DigitalSupplierPurchasePage,
   DigitalSupplierStart,
   TenantContext,
@@ -42,6 +43,14 @@ export interface SupplierRepository {
     at: Date,
     tx: TransactionScope,
   ): Promise<boolean>;
+  simulate(
+    scope: TenantContext,
+    intentId: string,
+    operatorId: string,
+    command: DigitalSupplierSimulation,
+    at: Date,
+    tx: TransactionScope,
+  ): Promise<SupplierConfigurationChange | null>;
   purchases(
     scope: TenantContext,
     query: { status?: Purchase['status'] | undefined; cursor?: string | undefined; limit: number },

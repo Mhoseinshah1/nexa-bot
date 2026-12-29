@@ -1,5 +1,6 @@
 import type {
   DigitalSupplierCommand,
+  DigitalSupplierSimulation,
   DigitalSupplierPurchasePage,
   DigitalSupplierStart,
   TenantContext,
@@ -24,6 +25,8 @@ import {
 } from '../../../../infrastructure/persistence/unit-of-work.js';
 import type { SupplierRepository } from '../application/supplier-purchases.ports.js';
 
+import { simulatePurchase } from '../application/supplier-simulation.js';
+
 const option = {
   id: dpSupplierMappings.id,
   supplierName: dpSuppliers.name,
@@ -42,6 +45,8 @@ const mappingView = ({
   variantId,
   sku,
   currency,
+  available,
+  priority,
   maxQuantity,
   maxTotal,
   enabled,
@@ -51,6 +56,8 @@ const mappingView = ({
   variantId,
   sku,
   currency,
+  available,
+  priority,
   maxQuantity,
   maxTotalMinor: maxTotal?.toString() ?? null,
   enabled,
@@ -127,6 +134,8 @@ export class DrizzleSupplierPurchases implements SupplierRepository {
       .for('share');
     if (supplier === undefined || variant === undefined) return null;
     const values = {
+      priority: command.priority,
+      available: command.available,
       supplierId,
       variantId,
       sku,
@@ -148,6 +157,8 @@ export class DrizzleSupplierPurchases implements SupplierRepository {
       before.variantId === variantId &&
       before.sku === sku &&
       before.currency === currency &&
+      (command.available === undefined || before.available === command.available) &&
+      (command.priority === undefined || before.priority === command.priority) &&
       before.maxQuantity === maxQuantity &&
       before.maxTotal === values.maxTotal &&
       before.enabled === enabled
@@ -175,6 +186,7 @@ export class DrizzleSupplierPurchases implements SupplierRepository {
     { tx }: TransactionScope,
   ) {
     const rows = await this.eligible(scope, stepId, tx, undefined, { operatorId, at }).orderBy(
+      asc(dpSupplierMappings.priority),
       asc(dpSuppliers.name),
       asc(dpSupplierMappings.id),
     );
@@ -213,6 +225,7 @@ export class DrizzleSupplierPurchases implements SupplierRepository {
           eq(dpSupplierMappings.tenantId, dpOrderLines.tenantId),
           eq(dpSupplierMappings.variantId, dpOrderLines.variantId),
           eq(dpSupplierMappings.enabled, true),
+          eq(dpSupplierMappings.available, true),
           lte(dpOrderLines.quantity, dpSupplierMappings.maxQuantity),
         ),
       )
@@ -299,6 +312,102 @@ export class DrizzleSupplierPurchases implements SupplierRepository {
     return result.rowCount === 1;
   }
 
+  async simulate(
+    scope: TenantContext,
+    intentId: string,
+    operatorId: string,
+    command: DigitalSupplierSimulation,
+    at: Date,
+    { tx }: TransactionScope,
+  ) {
+    const tenantId = requireTenantId(scope);
+    const purchase = dpSupplierPurchases;
+    const where = and(eq(purchase.tenantId, tenantId), eq(purchase.intentId, intentId));
+    // Serialize all simulation actions on the single immutable purchase identity.
+    // Inquiry and refund remain available when a mapping is disabled after START.
+    const [row] = await tx
+      .select({
+        terms: purchase,
+        intent: { state: dpExecutionIntents.state, claimVersion: dpExecutionIntents.claimVersion },
+        step: {
+          id: dpManualSteps.id,
+          state: dpManualSteps.state,
+          leaseVersion: dpManualSteps.leaseVersion,
+          deadline: dpManualSteps.deadline,
+        },
+        orderState: orders.state,
+      })
+      .from(purchase)
+      .innerJoin(
+        dpExecutionIntents,
+        and(
+          eq(dpExecutionIntents.tenantId, tenantId),
+          eq(dpExecutionIntents.id, purchase.intentId),
+        ),
+      )
+      .innerJoin(
+        dpManualSteps,
+        and(eq(dpManualSteps.tenantId, tenantId), eq(dpManualSteps.id, dpExecutionIntents.stepId)),
+      )
+      .innerJoin(orders, and(eq(orders.tenantId, tenantId), eq(orders.id, dpManualSteps.orderId)))
+      .where(where)
+      .for('update', { of: [purchase, orders] });
+    if (row === undefined) return null;
+    const { terms, intent, step } = row;
+    if (command.action === 'START') {
+      if (
+        terms.simulation !== null ||
+        intent.state !== 'COMMITTED' ||
+        row.orderState !== 'PAID' ||
+        step.state !== 'EXECUTING' ||
+        step.leaseVersion !== intent.claimVersion ||
+        step.deadline <= at ||
+        terms.estimatedTotal <= 0n
+      )
+        return null;
+      const [lease] = await tx
+        .select({ version: dpManualClaims.version })
+        .from(dpManualClaims)
+        .where(
+          and(
+            eq(dpManualClaims.tenantId, tenantId),
+            eq(dpManualClaims.stepId, step.id),
+            eq(dpManualClaims.version, intent.claimVersion),
+            eq(dpManualClaims.operatorId, operatorId),
+            eq(dpManualClaims.state, 'ACTIVE'),
+            gt(dpManualClaims.expiresAt, at),
+          ),
+        );
+      if (!lease) return null;
+      const [mapping] = await this.eligible(scope, step.id, tx, terms.mappingId).for('share', {
+        of: [dpSuppliers, dpSupplierMappings],
+      });
+      if (
+        !mapping ||
+        mapping.maxTotal === null ||
+        terms.estimatedTotal > mapping.maxTotal ||
+        mapping.supplierName !== terms.supplierName ||
+        mapping.currency !== terms.currency ||
+        mapping.sku !== terms.sku ||
+        mapping.quantity !== terms.quantity
+      )
+        return null;
+    }
+    const next = await simulatePurchase(terms, terms.simulation, command);
+    if (next === null) return null;
+    await tx.update(purchase).set({ simulation: next }).where(where);
+    return {
+      before: { simulation: terms.simulation },
+      after: {
+        simulation: next,
+        action: command.action,
+        ...(command.action === 'START'
+          ? { scenario: command.scenario, manualFallback: command.manualFallback }
+          : {}),
+      },
+    };
+  }
+
   async purchases(
     scope: TenantContext,
     query: {
@@ -317,6 +426,7 @@ export class DrizzleSupplierPurchases implements SupplierRepository {
         quantity: dpSupplierPurchases.quantity,
         currency: dpSupplierPurchases.currency,
         estimatedTotal: dpSupplierPurchases.estimatedTotal,
+        simulation: dpSupplierPurchases.simulation,
         status: dpExecutionIntents.state,
         createdAt: dpSupplierPurchases.createdAt,
         reconciliation: {
