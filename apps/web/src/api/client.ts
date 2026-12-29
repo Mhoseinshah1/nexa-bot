@@ -990,7 +990,10 @@ export function fetchSystemDiagnostics(): Promise<SystemDiagnosticsResponse> {
  * made silently.
  */
 export function fetchInfo(): Promise<HealthInfoResponse> {
-  return authedGet(HEALTH_ROUTES.info, healthInfoResponseSchema, { absolute: true });
+  return authedGet(HEALTH_ROUTES.info, healthInfoResponseSchema, {
+    absolute: true,
+    cache: 'no-store',
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -1428,9 +1431,10 @@ export function setAdminTelegramBinding(input: {
 async function authedGet<T>(
   path: string,
   schema: { parse: (v: unknown) => T },
-  options: { absolute?: boolean } = {},
+  options: { absolute?: boolean; cache?: RequestCache } = {},
 ): Promise<T> {
   const response = await fetch(options.absolute === true ? path : `${API_PREFIX}${path}`, {
+    ...(options.cache === undefined ? {} : { cache: options.cache }),
     credentials: 'same-origin',
     headers: { accept: 'application/json' },
   });
