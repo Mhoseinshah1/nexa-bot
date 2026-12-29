@@ -185,6 +185,8 @@ function usageFromUser(record: Record<string, unknown>): ProviderUsage | null {
   return read.ok ? read.usage : null;
 }
 
+type ReadPurpose = 'DELIVERY' | 'EXISTING' | 'USAGE';
+
 /** What a bounded read-back found, or why it could not say. */
 type ReadBack =
   | { readonly ok: true; readonly found: true; readonly record: Record<string, unknown> }
@@ -562,6 +564,7 @@ export class RickpanelAdapter implements ProviderAdapter {
     token: string,
     username: string,
     attempts: number,
+    purpose: ReadPurpose = 'DELIVERY',
   ): Promise<ReadBack> {
     let last: ReadBack = { ok: true, found: false };
     for (let attempt = 0; attempt < attempts; attempt += 1) {
@@ -581,7 +584,15 @@ export class RickpanelAdapter implements ProviderAdapter {
         return { ok: false, failure: 'PROVIDER_ERROR', status: read.status };
       }
       const record = parseJson(read.bodyText);
-      if (record === null) {
+      // RickPanel has no documented GET response schema. An omitted echo is
+      // compatible with an addressed read, but a contradictory one can never
+      // authorize delivery or adoption. Import requires a positive match.
+      if (
+        record === null ||
+        (purpose !== 'USAGE' &&
+          (purpose === 'EXISTING' || Object.hasOwn(record, 'username')) &&
+          record['username'] !== username)
+      ) {
         return { ok: false, failure: 'MALFORMED_RESPONSE', status: read.status };
       }
       return { ok: true, found: true, record };
@@ -607,7 +618,7 @@ export class RickpanelAdapter implements ProviderAdapter {
     http: ProviderHttpClient,
     ref: ProviderUserRef,
   ): Promise<ProviderLookupOutcome> {
-    return this.lookupByName(target, http, ref.username, false);
+    return this.lookupByName(target, http, ref.username, 'DELIVERY');
   }
 
   async lookupExistingUser(
@@ -616,21 +627,21 @@ export class RickpanelAdapter implements ProviderAdapter {
     username: string,
     options: { readonly withDelivery?: boolean } = {},
   ): Promise<ProviderLookupOutcome> {
-    return this.lookupByName(target, http, username, true, options.withDelivery === true);
+    return this.lookupByName(target, http, username, 'EXISTING', options.withDelivery === true);
   }
 
   private async lookupByName(
     target: ProviderServiceTarget,
     http: ProviderHttpClient,
     username: string,
-    insistOnIdentity: boolean,
-    withDelivery = !insistOnIdentity,
+    purpose: ReadPurpose,
+    withDelivery = purpose === 'DELIVERY',
   ): Promise<ProviderLookupOutcome> {
     const auth = await this.authenticate(target, http);
     if (!auth.ok) return auth;
 
     // One attempt, not the create path's poll: a lookup asks what is true now.
-    const read = await this.readBack(target, auth.http, auth.token, username, 1);
+    const read = await this.readBack(target, auth.http, auth.token, username, 1, purpose);
     if (!read.ok) return read;
     if (!read.found) return { ok: true, found: false };
 
@@ -638,9 +649,6 @@ export class RickpanelAdapter implements ProviderAdapter {
     // found", and the detail is what lets an operator tell the two apart (G5).
     const matchesAccount =
       !Object.hasOwn(read.record, 'username') || read.record['username'] === username;
-    if (insistOnIdentity && read.record['username'] !== username) {
-      return { ok: false, failure: 'MALFORMED_RESPONSE', status: null };
-    }
     const usage = readRecordUsage(read.record, {
       lastSeen: matchesAccount ? RICKPANEL_USAGE.lastSeen : 'NOT_READ',
       includeDisabled: true,
@@ -649,9 +657,8 @@ export class RickpanelAdapter implements ProviderAdapter {
       return { ok: false, failure: 'MALFORMED_RESPONSE', status: null, detail: usage.detail };
     }
     const url = withDelivery ? subscriptionFrom(target.baseUrl, read.record) : null;
-    const accountStatus = insistOnIdentity
-      ? observedAccountStatus(read.record['status'])
-      : undefined;
+    const accountStatus =
+      purpose === 'EXISTING' ? observedAccountStatus(read.record['status']) : undefined;
     return {
       ok: true,
       found: true,
@@ -1034,7 +1041,7 @@ export class RickpanelAdapter implements ProviderAdapter {
     http: ProviderHttpClient,
     ref: ProviderUserRef,
   ): Promise<ProviderUsageOutcome> {
-    const found = await this.lookupUser(target, http, ref);
+    const found = await this.lookupByName(target, http, ref.username, 'USAGE');
     if (!found.ok) return found;
     if (!found.found) {
       // A service Nexa believes is ACTIVE whose account is gone from the panel is
