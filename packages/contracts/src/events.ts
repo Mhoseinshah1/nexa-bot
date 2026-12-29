@@ -410,7 +410,7 @@ export const EVENT_PAYLOAD_SCHEMAS = {
     subjectId: z.uuid(),
     component: z.enum(RULE_COST_COMPONENTS),
   }),
-  OrderCostEstimated: z.object({ batchId: z.uuid() }).strict(),
+  OrderCostEstimated: z.object({ batchId: z.uuid(), operationId: z.uuid().optional() }).strict(),
   OrderCostObserved: z.object({
     observationId: z.uuid(),
     component: z.enum(COST_COMPONENTS),

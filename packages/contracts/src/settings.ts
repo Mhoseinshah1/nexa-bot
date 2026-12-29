@@ -1,5 +1,10 @@
 import { z } from 'zod';
-import { GATEWAY_COST_RATES_SETTING, gatewayCostRatesSchema } from './costs.js';
+import {
+  FUTURE_COST_RULES_SETTING,
+  futureCostRulesSchema,
+  GATEWAY_COST_RATES_SETTING,
+  gatewayCostRatesSchema,
+} from './costs.js';
 import {
   DIGITAL_MANUAL_DELIVERY_HOURS_DEFAULT,
   DIGITAL_MANUAL_DELIVERY_HOURS_MAX,
@@ -632,6 +637,18 @@ export const SETTING_ENABLE_PERMISSIONS: Readonly<Record<string, string>> = {
 };
 
 export const SETTINGS = [
+  {
+    key: FUTURE_COST_RULES_SETTING,
+    description:
+      'Opt-in cost estimates for new native VPN sales, time-only extensions, trials and traffic gifts without a stated cost. Rates are in toman per GiB.',
+    schema: futureCostRulesSchema,
+    defaultValue: { sales: false, time: false, trial: false, gift: false, rateToman: 3000 },
+    zeroMeaning: 'LITERAL',
+    mutability: 'RUNTIME',
+    classification: 'PUBLIC',
+    configures: null,
+    consumer: 'ACTIVE',
+  },
   {
     key: GATEWAY_COST_RATES_SETTING,
     description:
