@@ -496,6 +496,7 @@ import {
   SERVICE_REMINDER_DEFAULTS,
   TERMS_ENFORCEMENT_FLAG,
   isNexaError,
+  MINIAPP_ERROR_CODES,
 } from '@nexa/contracts';
 import { DrizzleFeatureFlagRepository } from './modules/control/features/infrastructure/drizzle-feature-flags.repository.js';
 import {
@@ -7136,6 +7137,17 @@ export function createContainer(
   });
   const purchaseRecovery = new PurchaseRecoveryService({
     digitalAllowed: canShopDigitally,
+    digitalOfferAvailable: async (scope, channel, variantId, customerId) => {
+      try {
+        const { variant } = await digitalShop.variant(scope, channel, variantId, customerId);
+        return variant.available;
+      } catch (error) {
+        if (!isNexaError(error) || error.code !== MINIAPP_ERROR_CODES.MINIAPP_NOT_FOUND) {
+          logger.warn({ tenantId: scope.tenantId }, 'Could not verify a digital recovery offer');
+        }
+        return false;
+      }
+    },
     digitalAudience: async (scope, tx) => {
       const mode = await digitalShopMode(scope, tx);
       if (mode === 'PUBLIC') return 'PUBLIC' as const;

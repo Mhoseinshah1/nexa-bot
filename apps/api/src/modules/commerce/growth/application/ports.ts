@@ -1,4 +1,6 @@
 import type {
+  BotInstanceId,
+  SalesChannel,
   CustomerNotificationKind,
   FunnelStage,
   GrowthSettings,
@@ -128,7 +130,16 @@ export interface GrowthRepository {
     limit: number,
     options: RecoveryLookup,
   ): Promise<
-    readonly { readonly orderId: string; readonly customerId: UserId; readonly digital?: boolean }[]
+    readonly {
+      readonly orderId: string;
+      readonly customerId: UserId;
+      readonly digital?: boolean;
+      readonly offer?: {
+        readonly botInstanceId: BotInstanceId;
+        readonly channel: SalesChannel;
+        readonly variantId: string;
+      };
+    }[]
   >;
 
   /** Removes what is older than the owner keeps it. */

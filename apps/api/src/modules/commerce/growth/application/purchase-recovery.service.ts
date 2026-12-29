@@ -1,6 +1,7 @@
 import {
   RECOVERY_KINDS,
   type Clock,
+  type SalesChannel,
   type UnitOfWork,
   type CustomerNotificationKind,
   type TenantContext,
@@ -37,6 +38,12 @@ export class PurchaseRecoveryService {
         scope: TenantContext,
         tx: TransactionScope,
       ) => Promise<'PUBLIC' | readonly string[]>;
+      readonly digitalOfferAvailable: (
+        scope: TenantContext,
+        channel: SalesChannel,
+        variantId: string,
+        customerId: string,
+      ) => Promise<boolean>;
       readonly digitalAllowed?: (
         scope: TenantContext,
         customerId: string,
@@ -78,7 +85,21 @@ export class PurchaseRecoveryService {
     if (recovery === null) return false;
     const [match] = await this.deps.repository.recoverable(scope, recovery, now, 1, { orderId });
     if (!match) return false;
-    return !match.digital || (await this.deps.digitalAllowed?.(scope, match.customerId)) === true;
+    if (!match.digital) return true;
+    if (recovery === 'SELECTION' || recovery === 'EXPIRED') {
+      // Only a new purchase needs a current offer. Look up this one send,
+      // never the entire sweep, under the customer's original shop and bot.
+      const offer = match.offer;
+      if (!offer || (scope.botInstanceId !== null && scope.botInstanceId !== offer.botInstanceId))
+        return false;
+      return this.deps.digitalOfferAvailable(
+        { ...scope, botInstanceId: offer.botInstanceId },
+        offer.channel,
+        offer.variantId,
+        match.customerId,
+      );
+    }
+    return (await this.deps.digitalAllowed?.(scope, match.customerId)) === true;
   }
 
   purge(scope: TenantContext): Promise<number> {

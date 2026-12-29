@@ -1098,12 +1098,81 @@ describe('the digital shop’s own payment accounts', () => {
       ],
     });
 
+  it('rechecks the original shop channel and current tier before inviting another purchase', async () => {
+    await configure('WALLET');
+    const variantId = await product('INVENTORY', 3);
+    const { growthRecorder, purchaseRecovery, clock, digitalShop } = ctx.container;
+    await rows(sql`UPDATE customers SET first_bot_instance_id=${BOT} WHERE id=${buyer}`);
+    await saveRecovery(0, true);
+    const tierId = randomUUID();
+    await rows(sql`INSERT INTO reseller_tiers (id, tenant_id, name, pricing_mode, credit_limit_currency)
+      VALUES (${tierId}, ${tenantA.tenantId}, 'Digital recovery tier', 'LIST_PRICE', 'IRT')`);
+    // Only this tier has a Stars price. A retail shopper can still buy on the web.
+    await rows(
+      sql`UPDATE dp_variants SET policy = ${JSON.stringify({
+        termsFa: TERMS,
+        warrantyDays: null,
+        resellerOffers: [{ tierId, amountMinor: PRICE.toString(), fixedStars: '42' }],
+      })}::jsonb WHERE id=${variantId}`,
+    );
+    const resellerId = randomUUID();
+    await rows(sql`INSERT INTO resellers (id, tenant_id, customer_id, tier_id, status, credit_limit_amount)
+      VALUES (${resellerId}, ${tenantA.tenantId}, ${buyer}, ${tierId}, 'ACTIVE', NULL)`);
+    await growthRecorder.digitalSelection(SCOPE, buyer, variantId, 1);
+    const [selection] = await rows(
+      sql`SELECT id FROM digital_recovery_selections WHERE customer_id=${buyer}`,
+    );
+    const later = () => new Date(clock.now().getTime() + 120000);
+    const selected = () =>
+      purchaseRecovery.holds(tenantA, 'RECOVERY_SELECTION', String(selection?.['id']), later());
+    expect(await selected()).toBe(true);
+    await rows(sql`UPDATE resellers SET status='SUSPENDED' WHERE id=${resellerId}`);
+    expect(await selected()).toBe(false);
+
+    const { orderId } = await order(variantId);
+    const lookup = vi.spyOn(digitalShop, 'variant');
+    try {
+      expect(await purchaseRecovery.holds(tenantA, 'RECOVERY_CHECKOUT', orderId, later())).toBe(
+        true,
+      );
+      expect(lookup).not.toHaveBeenCalled();
+      await rows(
+        sql`UPDATE orders SET expires_at = now() - interval '1 minute' WHERE id = ${orderId}`,
+      );
+      await ctx.container.digitalWebCheckout.sweep(tenantA, 50);
+      const expired = () => purchaseRecovery.holds(tenantA, 'RECOVERY_EXPIRED', orderId, later());
+      expect(await expired()).toBe(true);
+      expect(lookup).toHaveBeenLastCalledWith(
+        expect.objectContaining(SCOPE),
+        'EXTERNAL_WEB',
+        variantId,
+        buyer,
+      );
+      const offer = await digitalShop.variant(SCOPE, 'EXTERNAL_WEB', variantId, buyer);
+      lookup.mockResolvedValueOnce({ ...offer, variant: { ...offer.variant, available: false } });
+      expect(await expired()).toBe(false);
+      lookup.mockRejectedValueOnce(new Error('Shop unavailable'));
+      expect(await expired()).toBe(false);
+      // A retail web offer disappears for a reseller in an unlisted tier.
+      const unlisted = randomUUID();
+      await rows(sql`INSERT INTO reseller_tiers (id, tenant_id, name, pricing_mode, credit_limit_currency)
+        VALUES (${unlisted}, ${tenantA.tenantId}, 'Unlisted tier', 'LIST_PRICE', 'IRT')`);
+      await rows(
+        sql`UPDATE resellers SET status='ACTIVE',tier_id=${unlisted} WHERE id=${resellerId}`,
+      );
+      expect(await expired()).toBe(false);
+    } finally {
+      lookup.mockRestore();
+    }
+  });
+
   it('suppresses a selection if a previously open order settles after it', async () => {
     await configure('WALLET');
     const variantId = await product('INVENTORY', 3);
     const { growthRecorder, purchaseRecovery, wallet, clock } = ctx.container;
     await rows(sql`UPDATE customers SET first_bot_instance_id=${BOT} WHERE id=${buyer}`);
     await saveRecovery(0, true);
+    await rows(sql`UPDATE dp_variants SET fixed_stars=42 WHERE id=${variantId}`);
     const { orderId } = await order(variantId);
     await growthRecorder.digitalSelection(SCOPE, buyer, variantId, 1);
     const [selection] = await rows(
@@ -1175,6 +1244,7 @@ describe('the digital shop’s own payment accounts', () => {
     const later = () => new Date(clock.now().getTime() + 120000);
     const selections = () =>
       rows(sql`SELECT id FROM digital_recovery_selections WHERE customer_id=${buyer}`);
+    await rows(sql`UPDATE dp_variants SET fixed_stars=42 WHERE id=${variantId}`);
     const select = () => growthRecorder.digitalSelection(SCOPE, buyer, variantId, 1);
     await saveRecovery(0, false);
     await select();

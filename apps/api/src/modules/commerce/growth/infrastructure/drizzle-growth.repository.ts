@@ -5,6 +5,8 @@ import {
   RECOVERY_KINDS,
   SALE_ORDER_ORIGINS,
   SALE_ORDER_PURPOSES,
+  salesChannelSchema,
+  type BotInstanceId,
   type CurrencyCode,
   type FunnelStage,
   type GrowthSettings,
@@ -420,7 +422,8 @@ export class DrizzleGrowthRepository implements GrowthRepository {
       AND ((v.availability->>'endsAt') IS NULL OR (v.availability->>'endsAt')::timestamptz>${now})`;
     const digitalSource = selection
       ? sql`
-      SELECT d.id,d.tenant_id,d.customer_id,d.selected_at AS started,true AS digital
+      SELECT d.id,d.tenant_id,d.customer_id,d.selected_at AS started,true AS digital,
+             d.variant_id,'TELEGRAM_BOT'::text AS channel
       FROM digital_recovery_selections d
       JOIN customers c ON c.tenant_id=d.tenant_id AND c.id=d.customer_id AND c.first_bot_instance_id=d.bot_instance_id
       JOIN dp_variants v ON v.tenant_id=d.tenant_id AND v.id=d.variant_id AND v.revision=d.revision
@@ -429,7 +432,8 @@ export class DrizzleGrowthRepository implements GrowthRepository {
       AND NOT EXISTS (SELECT 1 FROM orders n WHERE n.tenant_id=d.tenant_id AND n.customer_id=d.customer_id
           AND (n.created_at>=d.selected_at OR n.settled_at>=d.selected_at))`
       : sql`
-      SELECT o.id,o.tenant_id,o.customer_id,${at} AS started,true AS digital
+      SELECT o.id,o.tenant_id,o.customer_id,${at} AS started,true AS digital,
+             l.variant_id,l.sales_channel::text AS channel
       FROM orders o
       JOIN dp_order_lines l ON l.tenant_id=o.tenant_id AND l.order_id=o.id
       JOIN customers c ON c.tenant_id=o.tenant_id AND c.id=o.customer_id AND c.first_bot_instance_id=l.bot_instance_id
@@ -471,7 +475,8 @@ export class DrizzleGrowthRepository implements GrowthRepository {
           AND d.customer_id=o.customer_id AND d.selected_at>o.created_at)`;
     const { rows } = await this.exec(options.tx).execute(sql`
       WITH candidates AS (
-        SELECT o.id,o.tenant_id,o.customer_id,${at} AS started,false AS digital
+        SELECT o.id,o.tenant_id,o.customer_id,${at} AS started,false AS digital,
+               NULL::uuid AS variant_id,NULL::text AS channel
         FROM orders o JOIN purchase_recovery_rules r ON r.tenant_id=o.tenant_id AND r.kind=${kind} AND r.enabled
         WHERE o.tenant_id=${tenantId} AND o.origin IN (${SALE_ORIGINS}) AND o.source='NEXA'
         AND o.business_domain='VPN' AND ${inactive ? sql`o.purpose IN (${SOLD})` : sql`o.purpose='NEW_SERVICE'`}
@@ -490,7 +495,7 @@ export class DrizzleGrowthRepository implements GrowthRepository {
         UNION ALL
         ${digitalSource}
       )
-      SELECT o.id,o.customer_id,o.digital FROM candidates o
+      SELECT o.id,o.customer_id,o.digital,o.variant_id,o.channel,c.first_bot_instance_id FROM candidates o
         JOIN growth_settings s ON s.tenant_id=o.tenant_id AND s.recovery_enabled
         JOIN purchase_recovery_rules r ON r.tenant_id=o.tenant_id AND r.kind=${kind}
         JOIN customers c ON c.tenant_id=o.tenant_id AND c.id=o.customer_id
@@ -520,6 +525,17 @@ export class DrizzleGrowthRepository implements GrowthRepository {
     return rows.map((row) => ({
       orderId: String(row['id']),
       ...(row['digital'] === true ? { digital: true } : {}),
+      ...('orderId' in options &&
+      typeof row['variant_id'] === 'string' &&
+      typeof row['first_bot_instance_id'] === 'string'
+        ? {
+            offer: {
+              botInstanceId: row['first_bot_instance_id'] as BotInstanceId,
+              channel: salesChannelSchema.parse(row['channel']),
+              variantId: row['variant_id'],
+            },
+          }
+        : {}),
       customerId: String(row['customer_id']) as UserId,
     }));
   }
