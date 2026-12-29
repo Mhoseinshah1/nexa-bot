@@ -405,6 +405,11 @@ describe('Package E — RickPanel subscription files', () => {
       failed: 1,
       files: [{ fileName: 'a.json' }],
     });
+    // Downloads and chat share the upstream cooldown. An explicit retry after it
+    // expires must preserve the same partial result and send only the usable file.
+    expect((await send(service.id)).outcome).toBe('RATE_LIMITED');
+    expect(uploads()).toHaveLength(0);
+    panel.forgetFileReads();
     expect(await send(service.id)).toEqual({ outcome: 'SENT', sent: 1, failed: 1 });
     expect(uploads()).toHaveLength(1);
   });

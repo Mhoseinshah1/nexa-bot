@@ -190,20 +190,28 @@ function Detail({
       setDownloading(false);
     }
   };
-  const saveFile = (file: File) => {
+  const saveFile = async (file: File) => {
     setDownloadError(null);
-    if (navigator.canShare?.({ files: [file] })) {
-      void navigator.share({ files: [file] }).catch((error: unknown) => {
-        if (!(error instanceof Error && error.name === 'AbortError'))
-          setDownloadError(t('miniapp.service_files_unsupported'));
-      });
-      return;
+    setDownloading(true);
+    try {
+      if (typeof navigator.share === 'function' && navigator.canShare?.({ files: [file] })) {
+        await navigator.share({ files: [file] });
+        return;
+      }
+      if (
+        typeof URL.createObjectURL !== 'function' ||
+        !('download' in document.createElement('a'))
+      ) {
+        setDownloadError(t('miniapp.service_files_unsupported'));
+        return;
+      }
+      saveUrl(URL.createObjectURL(file), file.name);
+    } catch (error) {
+      if (!(error && typeof error === 'object' && 'name' in error && error.name === 'AbortError'))
+        setDownloadError(t('miniapp.service_files_unsupported'));
+    } finally {
+      setDownloading(false);
     }
-    if (typeof URL.createObjectURL !== 'function' || !('download' in document.createElement('a'))) {
-      setDownloadError(t('miniapp.service_files_unsupported'));
-      return;
-    }
-    saveUrl(URL.createObjectURL(file), file.name);
   };
   const saveUrl = (url: string, name: string) => {
     const link = document.createElement('a');
@@ -295,7 +303,7 @@ function Detail({
             )}
             {service.connectionFilesDownload === true &&
               files.map((file) => (
-                <Button key={file.name} onClick={() => saveFile(file)}>
+                <Button disabled={downloading} key={file.name} onClick={() => void saveFile(file)}>
                   <Ltr>{file.name}</Ltr>
                 </Button>
               ))}

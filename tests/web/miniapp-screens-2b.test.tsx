@@ -593,6 +593,59 @@ describe('files-only service detail', () => {
   const serviceId = '01900000-0000-7000-8000-000000000001';
   const botLink = 'https://t.me/nexa_test_bot';
 
+  it('distinguishes partial bot delivery and never opens chat as confirmation', async () => {
+    mountApi({ botLink });
+    routes[`GET /services/${serviceId}`] = () => ({
+      body: service({ id: serviceId, connectionFiles: 'TELEGRAM', connectionFilesDownload: true }),
+    });
+    routes[`POST /services/${serviceId}/connection-files/send`] = () => ({
+      body: { delivered: false, issue: 'PARTIAL' },
+    });
+    render(<ServiceDetail serviceId={serviceId} />);
+    fireEvent.click(await screen.findByText(fa('miniapp.service_files_send')));
+    await screen.findByText(fa('miniapp.files_send_partial'));
+    expect(screen.queryByText(fa('miniapp.service_files_bot'))).toBeNull();
+    expect(screen.queryByText(fa('miniapp.service_files_sent'))).toBeNull();
+    expect(calls.filter((call) => call.key.startsWith('POST'))).toHaveLength(1);
+  });
+
+  it('keeps partial file counts, clears a prior share failure and treats cancellation as neutral', async () => {
+    const share = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('unsupported'))
+      .mockRejectedValueOnce(new DOMException('cancel', 'AbortError'))
+      .mockResolvedValueOnce(undefined);
+    vi.stubGlobal('navigator', { canShare: () => true, share });
+    const read = vi
+      .spyOn(MiniAppApi.prototype, 'connectionFiles')
+      .mockImplementation(async (_id, report) => {
+        report?.(new Response(null, { headers: { 'X-Files-Failed': '1', 'X-Files-Count': '2' } }));
+        return [new File(['a'], 'one.ovpn'), new File(['b'], 'two.ovpn')];
+      });
+    routes[`GET /services/${serviceId}`] = () => ({
+      body: service({ id: serviceId, connectionFiles: 'TELEGRAM', connectionFilesDownload: true }),
+    });
+    render(<ServiceDetail serviceId={serviceId} />);
+    fireEvent.click(await screen.findByText(fa('miniapp.service_files_single')));
+    const name = await screen.findByText('one.ovpn');
+    expect(
+      screen.getByText(
+        fa('miniapp.files_partial').replace('{failed}', '1').replace('{count}', '2'),
+      ),
+    ).toBeTruthy();
+    fireEvent.click(name);
+    await screen.findByText(fa('miniapp.service_files_unsupported'));
+    for (const n of [2, 3]) {
+      fireEvent.click(name);
+      await waitFor(() => expect(name.closest('button')?.disabled).toBe(false));
+      expect(share).toHaveBeenCalledTimes(n);
+      expect(screen.queryByText(fa('miniapp.service_files_unsupported'))).toBeNull();
+    }
+    expect(read).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByText(fa('miniapp.files_refresh')));
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+  });
+
   it.each([true, false])('only acknowledges a verified file delivery (%s)', async (delivered) => {
     mountApi({ botLink });
     routes[`GET /services/${serviceId}`] = () => ({
