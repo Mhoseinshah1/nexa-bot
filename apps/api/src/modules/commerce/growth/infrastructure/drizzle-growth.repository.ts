@@ -32,6 +32,7 @@ import {
   type CampaignFigures,
   type CampaignLinkRecord,
   type GrowthRepository,
+  type RecoveryLookup,
 } from '../application/ports.js';
 
 const list = (values: readonly string[]) =>
@@ -391,13 +392,20 @@ export class DrizzleGrowthRepository implements GrowthRepository {
     kind: RecoveryKind,
     now: Date,
     limit: number,
-    options: { readonly orderId?: string; readonly tx?: TransactionScope } = {},
+    options: RecoveryLookup,
   ) {
     const { at, holds } = RECOVERY[kind];
     const type = RECOVERY_NOTIFICATIONS[kind];
     const inactive = kind === 'INACTIVE';
     const tenantId = requireTenantId(scope);
     const selection = kind === 'SELECTION';
+    const audience = 'digitalAudience' in options ? options.digitalAudience : 'PUBLIC';
+    const digitalAccess =
+      audience === 'PUBLIC'
+        ? sql`TRUE`
+        : audience.length === 0
+          ? sql`FALSE`
+          : sql`c.telegram_user_id = ANY(${sql.param(audience)}::text[])`;
     const stock =
       kind === 'CHECKOUT'
         ? sql`i.state='RESERVED' AND i.reserved_order_line_id=l.id AND i.reserved_until>${now}`
@@ -419,7 +427,7 @@ export class DrizzleGrowthRepository implements GrowthRepository {
       JOIN purchase_recovery_rules r ON r.tenant_id=d.tenant_id AND r.kind='SELECTION' AND r.digital_bot
       WHERE d.tenant_id=${tenantId} AND d.expires_at>${now} AND ${available}
       AND NOT EXISTS (SELECT 1 FROM orders n WHERE n.tenant_id=d.tenant_id AND n.customer_id=d.customer_id
-          AND n.created_at>=d.selected_at)`
+          AND (n.created_at>=d.selected_at OR n.settled_at>=d.selected_at))`
       : sql`
       SELECT o.id,o.tenant_id,o.customer_id,${at} AS started,true AS digital
       FROM orders o
@@ -487,7 +495,7 @@ export class DrizzleGrowthRepository implements GrowthRepository {
         JOIN purchase_recovery_rules r ON r.tenant_id=o.tenant_id AND r.kind=${kind}
         JOIN customers c ON c.tenant_id=o.tenant_id AND c.id=o.customer_id
        WHERE o.tenant_id=${tenantId}
-         ${options.orderId === undefined ? sql`` : sql`AND o.id=${options.orderId}`}
+         ${'orderId' in options ? sql`AND o.id=${options.orderId}` : sql`AND (NOT o.digital OR ${digitalAccess})`}
          AND (NOT o.digital OR NOT EXISTS (SELECT 1 FROM payments p WHERE p.tenant_id=o.tenant_id
            AND p.customer_id=o.customer_id AND p.state IN ('PENDING','UNKNOWN')))
          AND o.started <= ${now}::timestamptz - make_interval(mins => r.delay_minutes)
@@ -495,7 +503,7 @@ export class DrizzleGrowthRepository implements GrowthRepository {
          AND c.status='ACTIVE' AND c.marketing_opt_out_at IS NULL AND c.first_bot_instance_id IS NOT NULL
          -- Once per order and kind; the message being sent is not counted against itself.
          AND ${
-           options.orderId === undefined
+           !('orderId' in options)
              ? sql`NOT EXISTS (SELECT 1 FROM customer_notifications n
                                 WHERE n.tenant_id = o.tenant_id AND n.kind = ${type}
                                   AND n.subject_id = o.id)`

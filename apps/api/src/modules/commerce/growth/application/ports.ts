@@ -43,6 +43,12 @@ export interface CampaignFigures {
   readonly refundedOrders: number;
 }
 
+/** A sweep limits digital candidates before sharing the queue with VPN.
+ * A send checks its one recipient through the live shop policy instead. */
+export type RecoveryLookup =
+  | { readonly orderId: string; readonly tx?: TransactionScope }
+  | { readonly digitalAudience: 'PUBLIC' | readonly string[]; readonly tx: TransactionScope };
+
 export interface GrowthRepository {
   settings(scope: TenantContext, tx?: TransactionScope): Promise<GrowthSettings>;
   /** False when the row is not at `expected` any more. */
@@ -120,7 +126,7 @@ export interface GrowthRepository {
     kind: RecoveryKind,
     now: Date,
     limit: number,
-    options?: { readonly orderId?: string; readonly tx?: TransactionScope },
+    options: RecoveryLookup,
   ): Promise<
     readonly { readonly orderId: string; readonly customerId: UserId; readonly digital?: boolean }[]
   >;

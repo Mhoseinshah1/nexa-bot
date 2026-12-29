@@ -33,6 +33,10 @@ export class PurchaseRecoveryService {
       readonly scopeActivity: ScopeActivityReader;
       readonly uow: UnitOfWork<TransactionScope>;
       readonly clock: Clock;
+      readonly digitalAudience: (
+        scope: TenantContext,
+        tx: TransactionScope,
+      ) => Promise<'PUBLIC' | readonly string[]>;
       readonly digitalAllowed?: (
         scope: TenantContext,
         customerId: string,
@@ -48,6 +52,7 @@ export class PurchaseRecoveryService {
         if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) return 0;
         const now = this.deps.clock.now();
         const due = await this.deps.repository.recoverable(scope, kind, now, RECOVERY_SWEEP_LIMIT, {
+          digitalAudience: await this.deps.digitalAudience(scope, tx),
           tx,
         });
         let told = 0;

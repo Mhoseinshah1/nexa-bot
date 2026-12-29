@@ -3,6 +3,7 @@ import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   DIGITAL_PAYMENT_METHODS,
+  DIGITAL_STORE_ACCESS_MODE_SETTING,
   VIRTUAL_SERVICES_FLAG,
   digitalMethodPermittedOn,
   money,
@@ -1078,37 +1079,107 @@ describe('the digital shop’s own payment accounts', () => {
     ]);
   });
 
+  const saveRecovery = async (version: number, on: boolean) =>
+    ctx.container.growth.saveSettings(tenantA, owner, {
+      version,
+      idempotencyKey: randomUUID(),
+      retentionDays: null,
+      funnelEnabled: false,
+      attributionEnabled: false,
+      attributionWindowHours: null,
+      recoveryEnabled: true,
+      recoveryMaxMessages: 2,
+      recoveryPerDays: 7,
+      rules: [
+        { kind: 'SELECTION', enabled: false, digitalBot: on, delayMinutes: 1, windowMinutes: 60 },
+        { kind: 'INACTIVE', enabled: false, digitalWeb: on, delayMinutes: 1, windowMinutes: 60 },
+        { kind: 'EXPIRED', enabled: false, digitalWeb: on, delayMinutes: 1, windowMinutes: 60 },
+        { kind: 'CHECKOUT', enabled: true, digitalWeb: on, delayMinutes: 1, windowMinutes: 60 },
+      ],
+    });
+
+  it('suppresses a selection if a previously open order settles after it', async () => {
+    await configure('WALLET');
+    const variantId = await product('INVENTORY', 3);
+    const { growthRecorder, purchaseRecovery, wallet, clock } = ctx.container;
+    await rows(sql`UPDATE customers SET first_bot_instance_id=${BOT} WHERE id=${buyer}`);
+    await saveRecovery(0, true);
+    const { orderId } = await order(variantId);
+    await growthRecorder.digitalSelection(SCOPE, buyer, variantId, 1);
+    const [selection] = await rows(
+      sql`SELECT id FROM digital_recovery_selections WHERE customer_id=${buyer}`,
+    );
+    const later = new Date(clock.now().getTime() + 120000);
+    const eligible = () =>
+      purchaseRecovery.holds(tenantA, 'RECOVERY_SELECTION', String(selection?.['id']), later);
+    expect(await eligible()).toBe(true);
+    await wallet.adjust(tenantA, owner, buyer, {
+      direction: 'CREDIT',
+      amountMinor: PRICE,
+      currency: 'IRT',
+      note: 'آزمایش',
+      idempotencyKey: randomUUID(),
+    });
+    await pay(orderId, 'WALLET');
+    expect(await eligible()).toBe(false);
+    const ahead = vi.spyOn(clock, 'now').mockReturnValue(later);
+    try {
+      await purchaseRecovery.runOnce(tenantA);
+      expect(
+        await rows(sql`SELECT 1 FROM customer_notifications WHERE kind='RECOVERY_SELECTION'`),
+      ).toEqual([]);
+    } finally {
+      ahead.mockRestore();
+    }
+  });
+
+  it('keeps an eligible pilot in the sweep behind a full page of inaccessible selections', async () => {
+    const variantId = await product('MANUAL', 0);
+    const { purchaseRecovery, settingsService } = ctx.container;
+    await saveRecovery(0, true);
+    await createAdmin(ctx.container, tenantA, {
+      username: 'digital-pilot',
+      roleKeys: ['owner'],
+      telegramUserId: TELEGRAM_ID,
+    });
+    await rows(sql`UPDATE customers SET first_bot_instance_id=${BOT} WHERE id=${buyer}`);
+    await rows(sql`INSERT INTO customers (id,tenant_id,telegram_user_id,first_name,first_bot_instance_id)
+      SELECT gen_random_uuid(), ${tenantA.tenantId}, n::text,'Visitor',${BOT}
+      FROM generate_series(920001,920100) n`);
+    await rows(sql`INSERT INTO digital_recovery_selections
+      (tenant_id,customer_id,bot_instance_id,variant_id,revision,selected_at,expires_at)
+      SELECT tenant_id,id,first_bot_instance_id,${variantId},1,
+        now()-CASE WHEN id=${buyer} THEN interval '2 minutes' ELSE interval '3 minutes' END,
+        now()+interval '30 minutes'
+      FROM customers WHERE tenant_id=${tenantA.tenantId} AND first_bot_instance_id=${BOT}`);
+    await settingsService.set(tenantA, owner, {
+      key: DIGITAL_STORE_ACCESS_MODE_SETTING,
+      value: 'AUTHORIZED_ADMINS',
+      expectedVersion: null,
+      idempotencyKey: randomUUID(),
+    });
+    expect(await purchaseRecovery.runOnce(tenantA)).toBe(1);
+    expect(
+      await rows(
+        sql`SELECT customer_id FROM customer_notifications WHERE kind='RECOVERY_SELECTION'`,
+      ),
+    ).toEqual([{ customer_id: buyer }]);
+    expect(await purchaseRecovery.runOnce(tenantA)).toBe(0);
+  });
+
   it('requires explicit digital recovery consent, rechecks payment and supersedes bot selections', async () => {
     await configure('WALLET');
     const variantId = await product('INVENTORY', 3);
-    const { growth, growthRecorder, purchaseRecovery, wallet, clock } = ctx.container;
+    const { growthRecorder, purchaseRecovery, wallet, clock } = ctx.container;
     await rows(sql`UPDATE customers SET first_bot_instance_id=${BOT} WHERE id=${buyer}`);
-    const save = async (version: number, on: boolean) =>
-      growth.saveSettings(tenantA, owner, {
-        version,
-        idempotencyKey: randomUUID(),
-        retentionDays: null,
-        funnelEnabled: false,
-        attributionEnabled: false,
-        attributionWindowHours: null,
-        recoveryEnabled: true,
-        recoveryMaxMessages: 2,
-        recoveryPerDays: 7,
-        rules: [
-          { kind: 'SELECTION', enabled: false, digitalBot: on, delayMinutes: 1, windowMinutes: 60 },
-          { kind: 'INACTIVE', enabled: false, digitalWeb: on, delayMinutes: 1, windowMinutes: 60 },
-          { kind: 'EXPIRED', enabled: false, digitalWeb: on, delayMinutes: 1, windowMinutes: 60 },
-          { kind: 'CHECKOUT', enabled: true, digitalWeb: on, delayMinutes: 1, windowMinutes: 60 },
-        ],
-      });
     const later = () => new Date(clock.now().getTime() + 120000);
     const selections = () =>
       rows(sql`SELECT id FROM digital_recovery_selections WHERE customer_id=${buyer}`);
     const select = () => growthRecorder.digitalSelection(SCOPE, buyer, variantId, 1);
-    await save(0, false);
+    await saveRecovery(0, false);
     await select();
     expect(await selections()).toHaveLength(0);
-    await save(1, true);
+    await saveRecovery(1, true);
     // A recorder failure is isolated from the customer's purchase.
     await expect(
       growthRecorder.digitalSelection(SCOPE, buyer, 'invalid-uuid', 1),
@@ -1129,9 +1200,9 @@ describe('the digital shop’s own payment accounts', () => {
     await rows(sql`UPDATE customers SET marketing_opt_out_at=now() WHERE id=${buyer}`);
     expect(await allowed()).toBe(false);
     await rows(sql`UPDATE customers SET marketing_opt_out_at=NULL WHERE id=${buyer}`);
-    await save(2, false);
+    await saveRecovery(2, false);
     expect(await allowed()).toBe(false);
-    await save(3, true);
+    await saveRecovery(3, true);
     await wallet.adjust(tenantA, owner, buyer, {
       direction: 'CREDIT',
       amountMinor: PRICE,

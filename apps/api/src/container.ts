@@ -4687,20 +4687,24 @@ export function createContainer(
     return admin?.permissions.has(permission) === true;
   };
 
-  const canShopDigitally = async (
-    scope: TenantContext,
-    customerId: string,
-    tx?: TransactionScope,
-  ): Promise<boolean> => {
-    if (!(await featureFlagResolver.isEnabled(scope, VIRTUAL_SERVICES_FLAG.key, tx))) return false;
+  const digitalShopMode = async (scope: TenantContext, tx?: TransactionScope) => {
+    if (!(await featureFlagResolver.isEnabled(scope, VIRTUAL_SERVICES_FLAG.key, tx)))
+      return 'DISABLED';
     const setting = await settingsResolver.resolve(
       scope,
       DIGITAL_STORE_ACCESS_MODE_SETTING,
       tx,
       tx !== undefined,
     );
-    if (setting.storedValueInvalid) return false;
-    const mode = setting.value;
+    return setting.storedValueInvalid ? 'DISABLED' : setting.value;
+  };
+
+  const canShopDigitally = async (
+    scope: TenantContext,
+    customerId: string,
+    tx?: TransactionScope,
+  ): Promise<boolean> => {
+    const mode = await digitalShopMode(scope, tx);
     return (
       mode === 'PUBLIC' ||
       (mode === 'AUTHORIZED_ADMINS' &&
@@ -7132,6 +7136,21 @@ export function createContainer(
   });
   const purchaseRecovery = new PurchaseRecoveryService({
     digitalAllowed: canShopDigitally,
+    digitalAudience: async (scope, tx) => {
+      const mode = await digitalShopMode(scope, tx);
+      if (mode === 'PUBLIC') return 'PUBLIC' as const;
+      if (mode !== 'AUTHORIZED_ADMINS') return [];
+      // Bound the permission lookups by the Telegram admin roster, not the customer base.
+      const pilots = await telegramAdmins.reviewers(
+        scope,
+        'digital.catalog.edit',
+        newCorrelationId(ids.uuid()),
+        tx,
+      );
+      return pilots.flatMap(({ admin }) =>
+        admin.telegramUserId === null ? [] : [admin.telegramUserId],
+      );
+    },
     repository: growthRepository,
     notifier: customerNotifier,
     scopeActivity: tenants,
