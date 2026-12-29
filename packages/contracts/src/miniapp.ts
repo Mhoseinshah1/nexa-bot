@@ -959,6 +959,7 @@ export const miniAppLocationRemainingSchema = z.object({
 });
 export type MiniAppLocationRemaining = z.infer<typeof miniAppLocationRemainingSchema>;
 
+export const MINIAPP_FILE_RESULT_HEADER = 'x-nexa-file-result';
 export const miniAppFilesSentSchema = z.strictObject({
   issue: z.enum(['PARTIAL', 'UNAVAILABLE']).optional(),
   delivered: z.boolean(),
