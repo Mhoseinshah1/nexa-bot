@@ -33,21 +33,19 @@ export async function readSupplierEvidence(
     WITH purchases AS MATERIALIZED (
       SELECT b.*, ${supplierAtPurchase(sql`b.tenant_id`, sql`b.intent_id`)} AS supplier_id
       FROM dp_supplier_purchases b WHERE b.tenant_id=${tenantId}
-    ), duplicate_refs AS (
-      SELECT lower(btrim(r.reference)) AS ref, b.supplier_id
-      FROM dp_supplier_reconciliations r
-      JOIN purchases b ON b.tenant_id=r.tenant_id AND b.intent_id=r.intent_id
-      WHERE r.tenant_id=${tenantId}
-      GROUP BY 1,2 HAVING count(*) > 1
     ), history AS (
       SELECT b.*, i.state AS status, s.order_id, s.line_id, s.state AS delivery,
         r.actual_total_minor, r.reference, r.created_at AS reviewed_at,
-        d.ref IS NOT NULL AS duplicate
+        -- Match supplierReport's identity groups. An old purchase has only
+        -- its frozen name. A renamed supplier with an ID keeps its identity.
+        count(r.reference) OVER (
+          PARTITION BY b.supplier_id, CASE WHEN b.supplier_id IS NULL THEN b.supplier_name END,
+                       lower(btrim(r.reference))
+        ) > 1 AS duplicate
       FROM purchases b
       JOIN dp_execution_intents i ON i.tenant_id=b.tenant_id AND i.id=b.intent_id
       JOIN dp_manual_steps s ON s.tenant_id=i.tenant_id AND s.id=i.step_id
       LEFT JOIN dp_supplier_reconciliations r ON r.tenant_id=b.tenant_id AND r.intent_id=b.intent_id
-      LEFT JOIN duplicate_refs d ON d.supplier_id IS NOT DISTINCT FROM b.supplier_id AND d.ref=lower(btrim(r.reference))
       WHERE b.tenant_id=${tenantId}
     ), selected AS MATERIALIZED (
       SELECT h.*, dl.product_title, dl.variant_title, dc.title_fa AS category,

@@ -103,7 +103,21 @@ describe('supplier evidence in order costs and profit', () => {
         supersedesId,
         idempotencyKey: randomUUID(),
       });
+    // Reproduce pre-plan rows without modifying an append-only audit log.
+    async function legacyStatement(name: string, reference: string) {
+      await run({ action: 'CLAIM' });
+      const leaseVersion = 1;
+      const intentId = (await run({ action: 'START', leaseVersion })).intent!.id;
+      await run({ action: 'COMPLETE', leaseVersion, intentId, delivery: 'تحویل' });
+      await world.rows(sql`INSERT INTO dp_supplier_purchases
+        (tenant_id, intent_id, mapping_id, supplier_name, sku, quantity, currency, estimated_total_minor, created_at)
+        VALUES (${tenantA.tenantId}, ${intentId}, ${mappingId}, ${name}, 'S-1', 1, ${currency}, 450, now())`);
+      await world.rows(sql`INSERT INTO dp_supplier_reconciliations
+        (tenant_id, intent_id, reviewer_id, actual_total_minor, reference, created_at)
+        VALUES (${tenantA.tenantId}, ${intentId}, ${owner.id}, 450, ${reference}, now())`);
+    }
     return {
+      legacyStatement,
       token,
       orderId,
       attempt,
@@ -226,6 +240,24 @@ describe('supplier evidence in order costs and profit', () => {
     ]);
     expect((await profit()).totals.directCost).toBe('500');
   });
+  it('distinguishes legacy statements by frozen name while flagging repeats for the same name', async () => {
+    const a = await purchase();
+    const b = await purchase('IRT', a.supplierId);
+    await a.legacyStatement('first', 'INV-001');
+    await b.legacyStatement('second', 'INV-001');
+    const distinct = await a.report();
+    expect(distinct.rows).toHaveLength(2);
+    for (const row of distinct.rows)
+      expect(row).toMatchObject({ supplierId: null, duplicate: false, finding: 'MATCH' });
+    expect(distinct.totals).toMatchObject([{ actual: '450' }, { actual: '450' }]);
+
+    const repeat = await purchase('IRT', a.supplierId);
+    await repeat.legacyStatement('first', ' inv-001 ');
+    const repeated = await a.report();
+    expect(repeated.rows.filter((row) => row.finding === 'DUPLICATE')).toHaveLength(2);
+    expect(repeated.totals.find((row) => row.supplierName === 'first')?.actual).toBeNull();
+    expect(repeated.totals.find((row) => row.supplierName === 'second')?.actual).toBe('450');
+  });
   it('keeps an exception review tied to the specific statement through adjustment and withdrawal', async () => {
     const { attempt, reconcile, adjust, cost, report } = await purchase();
     const id = await attempt(1, true);
@@ -263,10 +295,16 @@ describe('supplier evidence in order costs and profit', () => {
       { actual: '450', finding: 'MATCH', reviewReference: null, observationId: next.id },
     ]);
     expect((await profit()).totals.directCost).toBe('450');
-    await adjust(next.id, null, 'retraction');
+    const withdrawal = await adjust(next.id, null, 'retraction');
     expect((await cost()).observations).toHaveLength(3);
     expect((await report()).rows).toMatchObject([{ actual: null, finding: 'MISSING' }]);
     expect((await profit()).quality.estimated).toBe(1);
+    const restored = await adjust(withdrawal.id, '350', 'invoice-12');
+    expect((await cost()).observations).toHaveLength(4);
+    expect((await report()).rows).toMatchObject([
+      { actual: '350', finding: 'VARIANCE', reviewReference: null, observationId: restored.id },
+    ]);
+    expect((await profit()).totals).toMatchObject({ directCost: '350', grossProfit: '650' });
   });
   it.each([
     ['IRR', '35'],

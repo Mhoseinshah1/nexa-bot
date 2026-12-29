@@ -565,7 +565,7 @@ function observationColumns(
       render: (row) =>
         !row.current ? (
           t('web.cost_replaced')
-        ) : onCorrect === null || row.amountMinor === null ? (
+        ) : onCorrect === null ? (
           t('web.cost_in_force')
         ) : (
           <Button size="sm" onClick={() => onCorrect(row)}>
@@ -670,7 +670,7 @@ function ObservationForm({
         onChange={setEvidence}
       />
       <Text label={t('web.cost_reference')} value={reference} onChange={setReference} />
-      {correcting !== null && (
+      {correcting !== null && correcting.amountMinor !== null && (
         <Checkbox label={t('web.cost_withdraw_charge')} checked={withdraw} onChange={setWithdraw} />
       )}
       <div className="full">
