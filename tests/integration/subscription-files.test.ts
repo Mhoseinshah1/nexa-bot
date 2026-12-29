@@ -395,6 +395,16 @@ describe('Package E — RickPanel subscription files', () => {
         { filename: 'b.yaml', media_type: 'application/yaml', error: 'build failed' },
       ],
     });
+    const downloaded = await ctx.container.subscriptionFiles.filesInMemory(
+      tenantA,
+      systemActor(randomUUID()),
+      { customerId, serviceId: service.id },
+    );
+    expect(downloaded).toMatchObject({
+      outcome: 'FILES',
+      failed: 1,
+      files: [{ fileName: 'a.json' }],
+    });
     expect(await send(service.id)).toEqual({ outcome: 'SENT', sent: 1, failed: 1 });
     expect(uploads()).toHaveLength(1);
   });
