@@ -18,7 +18,10 @@ import type {
 import type { GatewayReceiptCaptureService } from '../../payments/application/gateway-receipt-capture.service.js';
 import type { PaymentRepository } from '../../payments/application/ports.js';
 import { gatewaySettlementDeadline } from '../../payments/domain/settlement.js';
-import type { TonPaysV2InvoiceObservation } from '../../payments/domain/tonpays-v2.js';
+import {
+  tonPaysV2Unverified,
+  type TonPaysV2InvoiceObservation,
+} from '../../payments/domain/tonpays-v2.js';
 import { checkReceiptImage } from '../domain/receipt-image.js';
 import { uploadMiniAppReceiptFile } from './miniapp-receipt.service.js';
 import type { ReceiptImageUploader } from './ports.js';
@@ -64,6 +67,7 @@ export class TonPaysV2CustomerService {
         | 'cancelOffered'
         | 'refundCardOffered'
         | 'tonPaysV2ReceiptOffered'
+        | 'tonPaysV2CardChangeDecision'
         | 'requestCancel'
         | 'requestCardChange'
         | 'requestRefund'
@@ -107,11 +111,24 @@ export class TonPaysV2CustomerService {
         : { refundUrl: invoice.tonPaysV2RefundUrl }),
     };
     if (config.mode === 'hosted') {
+      // The provider also accepts proof of an earlier transfer on the expired page.
+      const showPage =
+        (status === 'expired' && payment.state !== 'CONFIRMED') ||
+        (payment.state === 'PENDING' &&
+          invoice.creationState === 'CREATED' &&
+          ((status === 'need_action_less' &&
+            (gatewaySettlementDeadline(payment)?.getTime() ?? 0) >
+              this.deps.clock.now().getTime()) ||
+            ((status === null || status === 'pending') &&
+              payment.providerReviewUntil === null &&
+              payment.expiresAt !== null &&
+              payment.expiresAt > this.deps.clock.now() &&
+              (invoice.tonPaysV2PaidAmount ?? 0n) === 0n)));
       return {
         kind: 'HOSTED',
         ...common,
-        webUrl: invoice.webInvoiceUrl,
-        telegramUrl: invoice.invoiceUrl,
+        webUrl: showPage ? invoice.webInvoiceUrl : null,
+        telegramUrl: showPage ? invoice.invoiceUrl : null,
         ...(input.botInstanceId !== null && invoice.botInstanceId === scope.botInstanceId
           ? {
               actions: {
@@ -158,6 +175,7 @@ export class TonPaysV2CustomerService {
       facts.remainingAmount === remaining &&
       (facts.remainingCardNumber === null || facts.remainingCardNumber === invoice.cardNumber);
     const destination =
+      !tonPaysV2Unverified(invoice.tonPaysV2Verification) &&
       (beforeTransfer || supplemental) &&
       invoice.cardNumber !== null &&
       invoice.cardName !== null &&
@@ -168,18 +186,21 @@ export class TonPaysV2CustomerService {
             bankName: invoice.tonPaysV2CardBankName,
           }
         : null;
+    const change =
+      beforeTransfer && destination !== null
+        ? await this.deps.captures.tonPaysV2CardChangeDecision(scope, invoice)
+        : null;
     return {
       kind: 'CUSTOM_WEB',
       ...common,
       destination,
-      cardChangeAvailableAt: invoice.cardChangeCooldownUntil?.toISOString() ?? null,
+      cardChangeAvailableAt:
+        change?.kind === 'COOLDOWN'
+          ? new Date(at.getTime() + change.retryAfterSeconds * 1000).toISOString()
+          : null,
       actions: {
         canCancel: beforeTransfer && (await this.deps.captures.cancelOffered(scope, botPayment)),
-        canChangeCard:
-          beforeTransfer &&
-          destination !== null &&
-          invoice.cardChangeShown === true &&
-          (invoice.cardChangeCooldownUntil === null || invoice.cardChangeCooldownUntil <= at),
+        canChangeCard: change?.kind === 'AVAILABLE',
         canSubmitReceipt: await this.deps.captures.tonPaysV2ReceiptOffered(scope, payment, invoice),
         canSetRefundDestination:
           status === 'need_action_more' &&

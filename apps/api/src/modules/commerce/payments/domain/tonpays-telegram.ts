@@ -239,7 +239,11 @@ type CardChangeInvoiceFacts = Pick<
   | 'cardChangeCooldownUntil'
   | 'cardReceivedAt'
   | 'creationState'
-> & { readonly providerStatus?: string | null };
+> & {
+  readonly providerStatus?: string | null;
+  readonly provider?: GatewayInvoiceRecord['provider'];
+  readonly cardSeq?: number | null;
+};
 
 type CardChangeLatest = Pick<GatewayCardChangeRecord, 'state' | 'requestedAt' | 'decidedAt'> | null;
 
@@ -255,6 +259,7 @@ export function decideCardChange(
   // for the ORIGINAL transfer is not it.
   if (invoice.providerStatus === TONPAYS_TELEGRAM_STATUS_LESS) return unavailable;
   if (invoice.providerStatus === TONPAYS_TELEGRAM_STATUS_MORE) return unavailable;
+  if (invoice.provider === 'TONPAYS_V2' && invoice.cardChangeShown !== true) return unavailable;
   if (invoice.cardChangeShown === false || invoice.cardChangeExhausted === true) {
     return unavailable;
   }
@@ -272,7 +277,9 @@ export function decideCardChange(
   const localFrom =
     latest !== null && latest.state === 'UNKNOWN'
       ? (latest.decidedAt ?? latest.requestedAt)
-      : invoice.cardReceivedAt;
+      : invoice.provider === 'TONPAYS_V2' && invoice.cardSeq === 1
+        ? null
+        : invoice.cardReceivedAt;
   if (localFrom !== null) {
     readyAt.push(localFrom.getTime() + TONPAYS_TELEGRAM_CARD_CHANGE_COOLDOWN_SECONDS * 1000);
   }

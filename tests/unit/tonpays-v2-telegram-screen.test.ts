@@ -17,6 +17,8 @@ import type {
 import type { GatewayCardFacts } from '../../apps/api/src/modules/commerce/payments/application/gateway-payment.service';
 import type { PaymentRecord } from '../../apps/api/src/modules/commerce/payments/application/ports';
 import { confirmedTonPaysV2RefundCard } from '../../apps/api/src/modules/commerce/payments/domain/tonpays-v2';
+import { decideCardChange } from '../../apps/api/src/modules/commerce/payments/domain/tonpays-telegram';
+import { GATEWAY_CARD_CHANGE_CALLBACK_PREFIX } from '../../apps/api/src/surfaces/telegram/runtime/callbacks';
 import type { BotRuntime } from '../../apps/api/src/surfaces/telegram/bot-runtime';
 import { gatewayCheck } from '../../apps/api/src/surfaces/telegram/runtime/checkout-flow';
 import { gatewayAttemptScreen } from '../../apps/api/src/surfaces/telegram/runtime/payment-screens';
@@ -536,4 +538,47 @@ it('keeps withdrawal reachable for a lapsed short payment without inviting a new
   );
   expect(reply.key).toBe('bot.payment.tonpays_v2_partial_review');
   expect(reply.values).toMatchObject({ paidRial: '۲۵۰٬۰۰۰', remainingRial: '۲٬۲۵۹٬۲۵۱' });
+});
+
+describe('TonPays V2 first card and switch policy', () => {
+  it.each([true, false, null])(
+    'uses explicit permission %s on a verified create before inquiry',
+    (permission) => {
+      const reply = render({ providerStatus: null, cardChangeShown: permission });
+      expect(
+        reply.buttons?.some(
+          (b) => 'data' in b && b.data === GATEWAY_CARD_CHANGE_CALLBACK_PREFIX + PAYMENT_ID,
+        ),
+      ).toBe(permission === true);
+    },
+  );
+  const first = {
+    provider: 'TONPAYS_V2',
+    creationState: 'CREATED',
+    cardChangeShown: true,
+    cardChangeCooldownUntil: null,
+    cardReceivedAt: AT,
+    cardChangeExhausted: false,
+    cardSeq: 1,
+  } as const;
+  it('only starts local cooldown after a switch and honours longer provider holds', () => {
+    const after = (seconds: number) => new Date(+AT + seconds * 1000);
+    expect(decideCardChange(first, null, AT).kind).toBe('AVAILABLE');
+    const changed = { ...first, cardSeq: 2 };
+    expect(decideCardChange(changed, null, AT)).toEqual({
+      kind: 'COOLDOWN',
+      retryAfterSeconds: 60,
+    });
+    expect(decideCardChange(changed, null, after(59))).toEqual({
+      kind: 'COOLDOWN',
+      retryAfterSeconds: 1,
+    });
+    expect(decideCardChange(changed, null, after(60)).kind).toBe('AVAILABLE');
+    expect(
+      decideCardChange({ ...changed, cardChangeCooldownUntil: after(91) }, null, after(60)),
+    ).toEqual({ kind: 'COOLDOWN', retryAfterSeconds: 31 });
+    expect(decideCardChange({ ...first, provider: 'TONPAYS_TELEGRAM' }, null, AT).kind).toBe(
+      'COOLDOWN',
+    );
+  });
 });

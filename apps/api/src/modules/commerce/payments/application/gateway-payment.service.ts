@@ -2902,7 +2902,7 @@ export class GatewayPaymentService {
       if (
         tonPaysV2?.paymentMode.mode === 'custom' &&
         invoice.creationState === 'CREATED' &&
-        invoice.cardNumber === null &&
+        invoice.providerInvoiceId === outcome.tonPaysV2?.invoiceId &&
         eligible &&
         verdict === 'OPEN' &&
         outcome.status === 'pending' &&
@@ -2911,7 +2911,27 @@ export class GatewayPaymentService {
         this.deps.cardTransfer !== undefined
       ) {
         const change = await this.deps.cardTransfer.latestCardChange(scope, invoice.paymentId, tx);
-        if (
+        if (invoice.cardNumber !== null) {
+          if (
+            observedCard.instructions.cardNumber === invoice.cardNumber &&
+            invoice.cardReceivedAt !== null &&
+            invoice.cardReceivedAt <= sentAt &&
+            (invoice.lastSuccessfulInquiryAt == null ||
+              invoice.lastSuccessfulInquiryAt <= sentAt) &&
+            change?.state !== 'REQUESTED' &&
+            change?.state !== 'SENT' &&
+            (change?.decidedAt == null || change.decidedAt <= sentAt)
+          ) {
+            const updated = await this.deps.invoices.refreshTonPaysV2CardPolicy(
+              scope,
+              invoice,
+              observedCard.policy,
+              at,
+              tx,
+            );
+            screenChanged ||= updated;
+          }
+        } else if (
           change === null &&
           (await this.deps.invoices.cardsFor(scope, invoice.paymentId, tx)).length === 0
         ) {
@@ -4170,8 +4190,14 @@ export class GatewayPaymentService {
         if (
           payment?.state !== 'PENDING' ||
           payment.expiresAt === null ||
-          payment.expiresAt <= now ||
+          payment.expiresAt <= this.deps.clock.now() ||
+          payment.providerReviewUntil !== null ||
           current === null ||
+          current.cardSeq !== invoice.cardSeq ||
+          current.cardNumber !== invoice.cardNumber ||
+          current.providerInvoiceId !== invoice.providerInvoiceId ||
+          current.cardChangeExhausted === true ||
+          tonPaysV2Unverified(current.tonPaysV2Verification) ||
           current.cardNumber === null ||
           (current.cardChangeCooldownUntil !== null && current.cardChangeCooldownUntil > now) ||
           current.cardChangeShown !== true ||

@@ -1239,6 +1239,15 @@ export interface GatewayInvoiceRepository {
     tx: unknown,
   ): Promise<boolean>;
 
+  /** A verified inquiry can update the policy without issuing the card again. */
+  refreshTonPaysV2CardPolicy(
+    scope: TenantContext,
+    invoice: GatewayInvoiceRecord,
+    policy: GatewayCardChangePolicy | null,
+    now: Date,
+    tx: unknown,
+  ): Promise<boolean>;
+
   /** Extend the V2 card-change cooldown after a definite rate limit. */
   holdTonPaysV2CardChangeUntil(
     scope: TenantContext,

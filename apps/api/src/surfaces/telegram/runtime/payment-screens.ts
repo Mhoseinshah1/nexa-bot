@@ -246,7 +246,7 @@ function cardTransferScreen(
     cancelAvailable(invoice, cancelRequest, submissions);
   const mayChangeV2Card =
     invoice.cardNumber !== null &&
-    invoice.providerStatus === 'pending' &&
+    (invoice.providerStatus === 'pending' || invoice.providerStatus === null) &&
     invoice.cardChangeShown === true &&
     (invoice.tonPaysV2PaidAmount ?? 0n) === 0n &&
     !submissions.some(

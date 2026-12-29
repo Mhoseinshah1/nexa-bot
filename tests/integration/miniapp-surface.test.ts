@@ -1428,6 +1428,12 @@ describe('the mini-app surface', () => {
       });
       expect(instruction.destination?.cardNumber).toMatch(/^\d{16}$/u);
 
+      const resumed = await call(token, 'GET', MINIAPP_ROUTES.payment, {
+        paymentId: instruction.paymentId,
+      });
+      expect(miniAppPaymentStatusSchema.parse(JSON.parse(resumed.body)).instruction).toEqual(
+        instruction,
+      );
       const filed = await upload(token, instruction.paymentId, PNG, 'image/png');
       expect(filed.statusCode, filed.body).toBe(201);
       expect(JSON.parse(filed.body)).toMatchObject({ filed: true, first: true });
@@ -1568,6 +1574,7 @@ describe('the mini-app surface', () => {
       const status = await call(token, 'GET', MINIAPP_ROUTES.payment, {
         paymentId: instruction.paymentId,
       });
+      expect(JSON.parse(status.body)).not.toHaveProperty('instruction');
       expect(JSON.parse(status.body)).toMatchObject({
         method: 'MANUAL_TRANSFER',
         state: 'PENDING',

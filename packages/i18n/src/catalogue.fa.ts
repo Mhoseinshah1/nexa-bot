@@ -1593,7 +1593,7 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
   'bot.payment.gateway_closed':
     'این فاکتور دیگر قابل پرداخت نیست (مهلت آن تمام شده یا بسته شده است). برای پرداخت می‌توانید دوباره اقدام کنید.\n\nکد پیگیری پرداخت: {reference}',
   'bot.payment.tonpays_v2_card_invoice':
-    '{icon:invoice} فاکتور کارت‌به‌کارت تون‌پیز نسخهٔ ۲\nمبلغ دقیق قابل واریز:\n<b>{amountRial} ریال</b>\n(معادل {amountToman} تومان)\n{icon:payment} کارت مقصد: {cardGrouped}\n{icon:user} به نام: {cardName}\nبانک: {bankName}\n{icon:time} مهلت واریز: ساعت {expiresTime}\n\nدقیقاً همین مبلغ را واریز کنید و تصویر رسید را بفرستید. پرداخت پس از دریافت تأیید معتبر ثبت می‌شود.\n\nکد پیگیری پرداخت: {reference}',
+    '{icon:invoice} فاکتور کارت‌به‌کارت تون‌پیز نسخهٔ ۲\nمبلغ دقیق قابل واریز:\n<b>{amountRial} ریال</b>\n(معادل {amountToman} تومان)\n{icon:payment} کارت مقصد: {cardGrouped}\n{icon:user} به نام: {cardName}\nبانک: {bankName}\n{icon:time} مهلت واریز: ساعت {expiresTime}\n\nدقیقاً همین مبلغ را واریز کنید و تصویر رسید را بفرستید. اگر واریز کرده‌اید، کارت را عوض نکنید و رسید همان واریز را بفرستید. پرداخت پس از دریافت تأیید معتبر ثبت می‌شود.\n\nکد پیگیری پرداخت: {reference}',
   'bot.payment.tonpays_v2_verify':
     'برای این پرداخت، تون‌پیز پیش از نمایش کارت مقصد باید مالکیت کارت شما را تأیید کند.\n\n۱) دکمهٔ زیر را بزنید و در صفحهٔ تون‌پیز احراز هویت کنید.\n۲) به همین گفتگو برگردید و «بررسی وضعیت» را بزنید تا کارت مقصد نمایش داده شود.\n\nتا نمایش کارت هیچ مبلغی واریز نکنید.\nمبلغ قابل پرداخت: {amountRial}\nتلاش باقی‌مانده: {attemptsLeft}\nمهلت پرداخت: {expiresAt}\nکد پیگیری پرداخت: {reference}\n\nما هرگز کد ملی یا تاریخ تولد شما را در این گفتگو نمی‌پرسیم.',
   'bot.payment.tonpays_v2_verify_button': '🔐 احراز هویت در تون‌پیز',
