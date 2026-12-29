@@ -257,8 +257,9 @@ function Routed({
   return <DashboardPage permissions={permissions} route={route} superAdmin={superAdmin} />;
 }
 
-const ownerPage = () => {
-  navigate('/', { replace: true, force: true });
+// The common summary fixture contains thirty days of daily data.
+const ownerPage = (url = '/?range=LAST_30_DAYS') => {
+  navigate(url, { replace: true, force: true });
   return renderPage(<Routed permissions={OWNER} superAdmin />);
 };
 
@@ -411,7 +412,7 @@ describe('the owner dashboard', () => {
     const api = stubApi(OWNER_ROUTES);
     ownerPage();
     await screen.findByText(t('web.db_30'));
-    // The default: thirty days, as the reference opens.
+    // An explicit period in the URL survives opening the dashboard.
     expect(summaryCalls(api.calls).map((call) => rangeOf(call.url))).toEqual(['LAST_30_DAYS']);
 
     fireEvent.click(screen.getByRole('button', { name: t('web.period_7d') }));
@@ -438,11 +439,18 @@ describe('the owner dashboard', () => {
         },
       }),
     });
-    stubApi([...OWNER_ROUTES, day('TODAY', '13125012', 12), day('YESTERDAY', '12000000', 10)]);
-    ownerPage();
-    await screen.findByText(t('web.db_30'));
-    fireEvent.click(screen.getByRole('button', { name: t('web.period_today') }));
+    const api = stubApi([
+      ...OWNER_ROUTES,
+      day('TODAY', '13125012', 12),
+      day('YESTERDAY', '12000000', 10),
+    ]);
+    ownerPage('/');
     await screen.findByText(t('web.dashboard_today_sales'));
+    expect(summaryCalls(api.calls).map((call) => rangeOf(call.url))).toEqual(['TODAY']);
+    expect(screen.getByRole('button', { name: t('web.period_today') })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
     expect(card(t('web.dashboard_today_sales'))).toHaveTextContent('13,125,012');
     expect(deltaOf(t('web.dashboard_today_sales'))).toHaveTextContent('+9.3%');
     expect(card(t('web.dashboard_period_sales'))).toHaveTextContent('12');
@@ -522,7 +530,7 @@ describe('the owner dashboard', () => {
     fireEvent.click(screen.getByRole('button', { name: t('web.period_custom') }));
     const dialog = within(await screen.findByRole('dialog', { name: t('web.db_pick') }));
     expect(dialog.getByText(t('web.db_pick_start'))).toBeInTheDocument();
-    expect(window.location.search).toBe('');
+    expect(window.location.search).toBe('?range=LAST_30_DAYS');
     expect(card(t('web.db_30')).textContent).toContain('20,000,000');
     expect(summaryCalls(api.calls)).toHaveLength(before);
 
@@ -927,14 +935,18 @@ describe('the attention card', () => {
 describe('dashboard presentation rules', () => {
   const route = (query = '') => ({ path: '/', query: new URLSearchParams(query) });
 
-  it('asks for the six offered ranges only, thirty days by default', () => {
-    expect(dashboardSelection(route())).toEqual({ range: 'LAST_30_DAYS' });
+  it('asks for the six offered ranges only, today by default', () => {
+    expect(dashboardSelection(route())).toEqual({ range: 'TODAY' });
+    expect(dashboardSelection(route('compare=0&other=stay'))).toEqual({ range: 'TODAY' });
+    expect(dashboardSelection(route('range=LAST_30_DAYS&compare=0'))).toEqual({
+      range: 'LAST_30_DAYS',
+    });
     expect(dashboardSelection(route('range=TODAY'))).toEqual({ range: 'TODAY' });
     expect(dashboardSelection(route('range=THIS_MONTH'))).toEqual({ range: 'THIS_MONTH' });
     expect(dashboardSelection(route('range=YESTERDAY'))).toEqual({ range: 'YESTERDAY' });
     // A report range with no button falls back rather than drawing an unnamed period.
-    expect(dashboardSelection(route('range=PREVIOUS_MONTH'))).toEqual({ range: 'LAST_30_DAYS' });
-    expect(dashboardSelection(route('range=nonsense'))).toEqual({ range: 'LAST_30_DAYS' });
+    expect(dashboardSelection(route('range=PREVIOUS_MONTH'))).toEqual({ range: 'TODAY' });
+    expect(dashboardSelection(route('range=nonsense'))).toEqual({ range: 'TODAY' });
     expect(dashboardSelection(route('range=CUSTOM&from=1405-06-01&to=1405-06-10'))).toEqual({
       range: 'CUSTOM',
       from: '1405-06-01',
