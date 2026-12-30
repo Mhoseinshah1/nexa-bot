@@ -94,6 +94,16 @@ const EMPTY: AutoDeleteReport = { stamped: 0, scheduled: 0, warned: 0, planned: 
 
 export interface ServiceAutoDeleteDeps {
   readonly repository: AutoDeleteRepository;
+  readonly historical?: {
+    authorized(
+      scope: TenantContext,
+      operation: OperationRecord,
+      days: AutoDeleteDays,
+      now: Date,
+      tx: TransactionScope,
+      recovery?: boolean,
+    ): Promise<boolean | null>;
+  };
   readonly services: Pick<ServiceRepository, 'lockForUpdate' | 'lockLifecycle'>;
   readonly provisioning: Pick<ProvisioningService, 'planAutoDeleteWithin'>;
   /** Readers, not services, for the reason `ServiceReminderService` gives. */
@@ -214,6 +224,32 @@ export class ServiceAutoDeleteService implements AutoDeleteExecutionGuard {
     await this.deps.services.lockLifecycle(scope, operation.serviceId, tx);
     const { days, warnHours } = await this.config(scope, tx);
     const now = this.deps.clock.now();
+    const historical = await this.deps.historical?.authorized(scope, operation, days, now, tx);
+    if (historical != null) {
+      const current =
+        service !== null &&
+        service.panelId === operation.panelId &&
+        (preparedService === undefined ||
+          (service.providerUsername === preparedService.providerUsername &&
+            service.providerClientId === preparedService.providerClientId &&
+            service.providerUserId === preparedService.providerUserId &&
+            service.subscriptionRef === preparedService.subscriptionRef &&
+            service.customerId === preparedService.customerId &&
+            service.trafficLimitBytes === preparedService.trafficLimitBytes &&
+            service.expiresAt?.getTime() === preparedService.expiresAt?.getTime()));
+      return historical &&
+        current &&
+        (await this.deps.scopeActivity.scopeIsActive(scope, tx)) &&
+        (await this.featureOn(scope, tx))
+        ? { kind: 'PROCEED', runId: operation.id }
+        : {
+            kind: 'HOLD',
+            runId: operation.id,
+            serviceId: operation.serviceId,
+            reason: 'BLOCKED',
+            warningState: null,
+          };
+    }
     const facts = await this.deps.repository.executionFacts(scope, operation, { days, now }, tx);
     if (
       facts === null ||
@@ -262,6 +298,15 @@ export class ServiceAutoDeleteService implements AutoDeleteExecutionGuard {
     operation: OperationRecord,
     tx: TransactionScope,
   ): Promise<boolean> {
+    const historical = await this.deps.historical?.authorized(
+      scope,
+      operation,
+      { traffic: 0, time: 0, suspended: 0 },
+      this.deps.clock.now(),
+      tx,
+      true,
+    );
+    if (historical != null) return historical;
     const facts = await this.deps.repository.executionFacts(
       scope,
       operation,

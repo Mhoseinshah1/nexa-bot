@@ -1123,6 +1123,7 @@ import { ServiceTransferService } from './modules/commerce/provisioning/applicat
 import { ServiceAutoRenewService } from './modules/commerce/provisioning/application/service-auto-renew.service.js';
 import { DrizzleServiceAutoRenewRepository } from './modules/commerce/provisioning/infrastructure/drizzle-service-auto-renew.repository.js';
 import { ServiceAutoDeleteService } from './modules/commerce/provisioning/application/service-auto-delete.service.js';
+import { DrizzleHistoricalCleanupRepository } from './modules/commerce/provisioning/infrastructure/drizzle-historical-cleanup.repository.js';
 import { DrizzleServiceAutoDeleteRepository } from './modules/commerce/provisioning/infrastructure/drizzle-service-auto-delete.repository.js';
 import { DrizzleUsageSnapshotRepository } from './modules/commerce/provisioning/infrastructure/drizzle-usage-snapshot.repository.js';
 import { UsageSnapshotService } from './modules/commerce/provisioning/application/usage-snapshots.js';
@@ -2357,7 +2358,7 @@ export interface Container {
    * The same read-only source, as itself: for the G6 probe CLI (`rickpanel-probe.cli.ts`),
    * which reads through `withReadSession` — the importer's gate, pacing and one login.
    */
-  readonly rickpanelInventorySource: () => RickpanelInventorySource;
+  readonly rickpanelInventorySource: (options?: LegacyInventoryOptions) => RickpanelInventorySource;
 
   shutdown(): Promise<void>;
 }
@@ -7142,6 +7143,7 @@ export function createContainer(
    */
   const serviceAutoDeleteService = new ServiceAutoDeleteService({
     repository: new DrizzleServiceAutoDeleteRepository(database.db),
+    historical: new DrizzleHistoricalCleanupRepository(database.db),
     services: serviceRepository,
     provisioning: provisioningService,
     features: featureFlagResolver,
@@ -13141,7 +13143,7 @@ export function createContainer(
     outboundAllowList,
     installationKeyRepository,
     legacyPanelInventory: (options = {}) => legacyInventory(options),
-    rickpanelInventorySource: () => legacyInventory(),
+    rickpanelInventorySource: (options = {}) => legacyInventory(options),
     legacyImporter: (options = {}) => {
       const importerRepository = new DrizzleLegacyImporterRepository(database.db, (scope) =>
         settingsResolver.valueOf<CurrencyCode>(scope, 'sales.currency'),
