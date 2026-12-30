@@ -230,18 +230,66 @@ describe('profit and loss', () => {
     expect(api.calls.some((c) => c.method === 'POST')).toBe(false);
   });
 
-  it('keeps missing costs visible even with no paid orders or revenue', async () => {
-    stubApi([
+  it('lists delivered trials even without sales and removes a documented zero after saving', async () => {
+    const trial = {
+      orderId: vpnOrder,
+      section: 'VPN',
+      purpose: 'TRIAL',
+      title: 'پلن نمونه',
+      code: 'TRIAL123',
+      settledAt: NOW,
+      currency: 'IRT',
+      paidMinor: '0',
+    };
+    const missingPage = profitMissingPageSchema.parse({ items: [trial], nextCursor: null });
+    const data = {
+      ...report,
+      totals: { ...report.totals, orders: 0, operatingProfit: '0', netRevenue: '0' },
+      quality: { ...report.quality, actual: 0, estimated: 0, missing: 1 },
+    };
+    const api = stubApi([
+      { url: PROFIT_ROUTES.report, body: data },
+      { url: PROFIT_ROUTES.missing, body: missingPage },
       {
-        url: PROFIT_ROUTES.report,
-        body: {
-          ...report,
-          totals: { ...report.totals, orders: 0, operatingProfit: '0', netRevenue: '0' },
-        },
+        url: COST_ROUTES.observations.replace(':orderId', vpnOrder),
+        method: 'POST',
+        body: { id: customerId },
       },
     ]);
     renderPage(<ProfitTab route={route()} selection={selection} mayEdit exports={() => null} />);
     expect(await screen.findByText(t('web.profit_missing_title'))).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: t('web.profit_missing_list') }));
+    const drawer = within(await selected(t('web.profit_missing_list')));
+    expect(await drawer.findByRole('link')).toHaveAttribute('href', `/orders/${vpnOrder}`);
+    expect(drawer.getByText(t('web.report_purpose_trial'))).toBeVisible();
+    fireEvent.click(drawer.getByRole('button', { name: t('web.profit_state_cost') }));
+    const form = within(await screen.findByRole('dialog', { name: /TRIAL123/u }));
+    const submit = form.getByRole('button', { name: t('web.save') });
+    const amount = form.getByLabelText(t('web.profit_state_cost_amount'), { exact: false });
+    fireEvent.change(amount, { target: { value: '۰' } });
+    expect(submit).toBeDisabled();
+    fireEvent.change(form.getByLabelText(t('web.profit_state_cost_reference'), { exact: false }), {
+      target: { value: 'TR-1' },
+    });
+    expect(submit).toBeEnabled();
+    // The following reads reflect the server's new count and list.
+    missingPage.items.length = 0;
+    data.quality.actual = 1;
+    data.quality.missing = 0;
+    fireEvent.click(submit);
+    expect(await drawer.findByText(t('web.profit_missing_done'))).toBeVisible();
+    expect(api.calls.filter((c) => c.method === 'POST').map((c) => c.body)).toEqual([
+      expect.objectContaining({
+        amountMinor: '0',
+        currency: 'IRT',
+        evidence: 'STATEMENT',
+        component: 'PROVIDER',
+        reference: 'TR-1',
+        observedAt: NOW,
+      }),
+    ]);
+    expect(drawer.queryByRole('link')).toBeNull();
+    await waitFor(() => expect(screen.queryByText(t('web.profit_missing_title'))).toBeNull());
     expect(screen.queryByRole('button', { name: t('web.profit_missing_list') })).toBeNull();
   });
 

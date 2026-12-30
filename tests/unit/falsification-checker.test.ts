@@ -89,6 +89,22 @@ describe('the falsification checker, on sources that look like this repository',
     }
   });
 
+  it('keeps UTF-16 offsets across literals, division and adjacent comments', () => {
+    const body = '🧭//متن/*';
+    const line = '// فارسی\r';
+    const text = `const نام = "${body}";\r\nconst n = 8 / 2; ${line}\nd./*🌙\n*//*a*/skip();`;
+    const expected = `const نام = "${' '.repeat(body.length)}";\r\nconst n = 8 / 2; ${' '.repeat(line.length)}\nd.    \n       skip();`;
+    expect(maskLiterals(text, 'a.ts')).toBe(expected);
+    expect(unresolvedModifiers(text, 'a.ts')).toEqual(['3  d.skip(']);
+  });
+
+  it('masks comments up to EOF and preserves unpaired code units outside them', () => {
+    const prefix = 'const value = 1;\n\ud800';
+    for (const tail of ['//x', '/*x', '/*x\ny']) {
+      expect(maskLiterals(prefix + tail, 'a.tsx')).toBe(prefix + tail.replace(/[^\n]/g, ' '));
+    }
+  });
+
   it.each([
     ["describe.skip('x', () => {", 'the plain spelling'],
     ["describe['skip']('x', () => {", 'a bracket key'],

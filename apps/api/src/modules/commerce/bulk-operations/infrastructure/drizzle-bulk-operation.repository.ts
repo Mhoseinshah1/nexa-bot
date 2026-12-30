@@ -21,6 +21,7 @@ import {
   audienceCustomersQuery,
   audienceServicesQuery,
   fingerprintOf,
+  withoutPurchaseCriteria,
   type AudienceEvaluation,
 } from '../../audience/infrastructure/audience-sql.js';
 import type {
@@ -247,7 +248,7 @@ export class DrizzleBulkOperationRepository implements BulkOperationRepository {
     const rows = await this.rows<OperationRow>(
       this.select(
         sql`o.tenant_id = ${tenantId}::uuid AND ${after}
-          ${hidePurchaseAudiences ? sql`AND NOT (o.audience_definition ? 'purchaseFilter')` : sql``}`,
+          ${hidePurchaseAudiences ? sql`AND ${withoutPurchaseCriteria(sql`o.audience_definition`)}` : sql``}`,
         sql`ORDER BY o.created_at DESC, o.id DESC LIMIT ${limit}`,
       ),
     );
@@ -299,7 +300,7 @@ export class DrizzleBulkOperationRepository implements BulkOperationRepository {
   private withoutPurchaseFilter() {
     return sql`AND EXISTS (SELECT 1 FROM bulk_operations o
       WHERE o.tenant_id = i.tenant_id AND o.id = i.bulk_operation_id
-        AND NOT (o.audience_definition ? 'purchaseFilter'))`;
+        AND ${withoutPurchaseCriteria(sql`o.audience_definition`)})`;
   }
 
   async creditedTotals(

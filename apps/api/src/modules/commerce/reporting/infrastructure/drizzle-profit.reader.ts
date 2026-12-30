@@ -15,7 +15,12 @@ import {
 import type { Database } from '../../../../infrastructure/persistence/database.js';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
 import { requireTenantId } from '../../../../infrastructure/persistence/unit-of-work.js';
+import {
+  deliveredTrial,
+  supplyEstimateEligible,
+} from '../../costs/infrastructure/estimate-eligibility.js';
 import { tonPaysMerchantFee } from '../../costs/infrastructure/provider-fee.js';
+import { incompleteSupplierCosts } from '../../costs/infrastructure/supplier-cost.js';
 import type { ProfitFacts, ProfitItem } from '../application/profit-statement.js';
 import type { ProfitReader, Window } from '../application/ports.js';
 
@@ -47,15 +52,7 @@ export const SALE = sql`(o.state IN ('PAID', 'REFUNDED') AND o.origin = ANY(${li
 const NATIVE_VPN = sql`o.source = 'NEXA' AND o.origin = 'STANDARD' AND o.business_domain = 'VPN'`;
 // Revenue, refunds and attributed costs must describe the same population.
 const PROFIT_SALE = sql`(${SALE} AND (o.business_domain = 'DIGITAL' OR ${NATIVE_VPN}))`;
-const PROFIT_ORDER = sql`(${PROFIT_SALE} OR (${NATIVE_VPN} AND o.state IN ('PAID', 'REFUNDED')
-  AND o.purpose = 'TRIAL' AND o.total_amount = 0
-  AND EXISTS (
-    SELECT 1 FROM services issued
-      JOIN provisioning_operations delivery
-        ON delivery.tenant_id = issued.tenant_id AND delivery.service_id = issued.id
-     WHERE issued.tenant_id = o.tenant_id AND issued.order_id = o.id AND issued.source = 'NEXA'
-       AND delivery.type = 'PROVISION' AND delivery.state = 'SUCCEEDED'
-  )))`;
+const PROFIT_ORDER = sql`(${PROFIT_SALE} OR ${deliveredTrial(sql`o`)})`;
 
 /** What an order `o` sold, by the names a report uses. Joined with `ITEM_JOINS`. */
 export const ITEM = sql`o.business_domain AS section,
@@ -84,22 +81,25 @@ const TIER_JOINS = sql`
  * it. A component charged for real is its charges; another is what settlement stated. `unknown`
  * says that a component has no amount in the order's currency.
  */
-const COST_CTES = sql`
+export const COST_CTES = sql`
   charged AS (
     SELECT ob.order_id, ob.component,
-           CASE WHEN bool_or(ob.converted_amount IS NULL) THEN NULL
+           CASE WHEN bool_or(ob.converted_amount IS NULL)
+                 OR (ob.component='PROCUREMENT' AND ${incompleteSupplierCosts(sql`ob.tenant_id`, sql`ob.order_id`)}) THEN NULL
                 ELSE sum(ob.converted_amount) END AS amount
       FROM order_cost_observations ob JOIN sold ON sold.id = ob.order_id
      WHERE ob.tenant_id = sold.tenant_id AND ob.amount IS NOT NULL
        AND NOT EXISTS (SELECT 1 FROM order_cost_observations later
                         WHERE later.tenant_id = ob.tenant_id AND later.supersedes_id = ob.id)
-     GROUP BY 1, 2
+     GROUP BY 1, 2, ob.tenant_id
   ), stated AS (
     SELECT cl.order_id, cl.component,
            CASE WHEN bool_or(cl.converted_amount IS NULL) THEN NULL
                 ELSE sum(cl.converted_amount) END AS amount
       FROM order_cost_lines cl JOIN sold ON sold.id = cl.order_id
+      JOIN orders ON orders.tenant_id = sold.tenant_id AND orders.id = sold.id
      WHERE cl.tenant_id = sold.tenant_id
+       AND (cl.component = 'PAYMENT_FEE' OR ${supplyEstimateEligible})
      GROUP BY 1, 2
   ), effective AS (
     SELECT COALESCE(c.order_id, s.order_id) AS order_id,
@@ -369,7 +369,7 @@ export class DrizzleProfitReader implements ProfitReader {
       WITH sold AS MATERIALIZED (
         SELECT o.tenant_id, o.id, o.code, o.purpose, o.settled_at, o.currency, o.total_amount, ${ITEM}
           FROM orders o ${ITEM_JOINS}
-         WHERE o.tenant_id = ${tenantId} AND ${PROFIT_SALE} AND o.currency = ${filter.currency}
+         WHERE o.tenant_id = ${tenantId} AND ${PROFIT_ORDER} AND o.currency = ${filter.currency}
            AND o.settled_at >= ${window.from} AND o.settled_at < ${window.to}
            ${filter.section === 'ALL' ? sql`` : sql`AND o.business_domain = ${filter.section}`}
            ${

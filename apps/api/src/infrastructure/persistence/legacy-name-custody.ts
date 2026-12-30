@@ -1,21 +1,8 @@
 import { sql } from 'drizzle-orm';
-import type { LegacyServiceReviewState } from '@nexa/contracts';
+import type { LegacyNameHolder } from '../../modules/commerce/provisioning/domain/legacy-name-claim.js';
 import type { Executor } from './database.js';
 
-/** One archived invoice of a shop that holds an account's name. */
-export interface LegacyNameHolder {
-  readonly invoiceKey: string;
-  readonly archiveId: string;
-  readonly checksum: string;
-  /** The legacy `id_user`: a Telegram id. */
-  readonly ownerId: string | null;
-  readonly live: boolean;
-  /** Its owner is a user of the same import, its key has the known shape, and it is no test. */
-  readonly proven: boolean;
-  /** Null when the import made no service candidate of it. */
-  readonly reviewState: LegacyServiceReviewState | null;
-  readonly mappedPanelId: string | null;
-}
+export type { LegacyNameHolder };
 
 /**
  * The invoices of ONE shop that `nexa_legacy_name_held_anywhere` holds this name for: whose they

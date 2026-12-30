@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   EMPTY_PRODUCT_DISPLAY,
+  FUTURE_COST_RULES_SETTING,
   GATEWAY_COST_RATES_SETTING,
   money,
   orderCostSchema,
@@ -277,6 +278,81 @@ describe('what a sale cost', () => {
     ]);
   });
 
+  async function refund(orderId: string, automatic = true) {
+    const adminId = automatic ? null : owner.id;
+    await rows(
+      sql`UPDATE orders SET state='REFUNDED', refunded_at=now() WHERE tenant_id=${tenantA.tenantId} AND id=${orderId}`,
+    );
+    await rows(sql`INSERT INTO refunds (id,tenant_id,payment_id,customer_id,order_id,state,channel,
+        amount,currency,reason,requested_by_admin_id,completed_by_admin_id,completed_at,created_at)
+      SELECT ${ctx.container.ids.uuid()},tenant_id,id,customer_id,order_id,'COMPLETED','WALLET_CREDIT',
+        amount,currency,'UNDELIVERABLE',${adminId},${adminId},now(),now() FROM payments WHERE tenant_id=${tenantA.tenantId} AND order_id=${orderId}`);
+  }
+
+  const profit = () =>
+    ctx.container.reports.profit(tenantA, owner, { range: 'LAST_7_DAYS' }, { section: 'VPN' });
+
+  it('excludes the undelivered automatic refund estimate without erasing charges or history', async () => {
+    const plan = await product();
+    await ctx.container.settingsService.set(tenantA, owner, {
+      key: FUTURE_COST_RULES_SETTING,
+      expectedVersion: null,
+      idempotencyKey: key(),
+      value: { sales: true, time: false, trial: false, gift: false, rateToman: 3000 },
+    });
+    const id = await sell(plan);
+    const original = await costOf(id);
+    expect(original.lines).toMatchObject([{ source: 'TRAFFIC_SETTING', convertedMinor: '150000' }]);
+    await refund(id);
+    const report = await profit();
+    expect(report.totals).toMatchObject({ netRevenue: '0', directCost: '0', operatingProfit: '0' });
+    expect(report.quality).toMatchObject({ missing: 1, estimated: 0, actual: 0 });
+    expect(await costOf(id)).toMatchObject({
+      lines: original.lines,
+      effective: [],
+      profit: { grossMinor: null, netMinor: null },
+    });
+    expect(
+      await ctx.container.costs.previewEstimates(tenantA, owner, { ...window, rateToman: 3000 }),
+    ).toMatchObject({ count: 0 });
+    await charge(id, { component: 'PAYMENT_FEE', amountMinor: '300', reference: 'fee' });
+    const paid = await charge(id, { component: 'PROVIDER', amountMinor: '4300' });
+    expect((await profit()).totals).toMatchObject({ directCost: '4300', operatingProfit: '-4600' });
+    expect((await costOf(id)).profit).toEqual({ grossMinor: '-4300', netMinor: '-4600' });
+    await charge(id, { component: 'PROVIDER', amountMinor: null, supersedesId: paid.id });
+    expect((await profit()).totals).toMatchObject({ directCost: '0', operatingProfit: '-300' });
+    expect((await costOf(id)).effective).toEqual([
+      { component: 'PAYMENT_FEE', basis: 'ACTUAL', convertedMinor: '300' },
+    ]);
+  });
+
+  it('retains explicit estimates for deliveries and operator refunds even with the automatic reason', async () => {
+    const plan = await product();
+    await state({ subjectId: plan, amountMinor: '11000' });
+    const failed = await sell(plan);
+    await refund(failed);
+    const delivered = await sell(plan);
+    const succeed = async (id: string) => {
+      const [service] = await rows(
+        sql`SELECT id FROM services WHERE tenant_id=${tenantA.tenantId} AND order_id=${id}`,
+      );
+      await provision(String(service?.id), 'PROVISION', id);
+    };
+    await succeed(delivered);
+    expect((await profit()).totals.directCost).toBe('11000');
+    await refund(delivered, false);
+    expect((await profit()).totals).toMatchObject({ directCost: '11000', grossProfit: '-11000' });
+    expect((await costOf(delivered)).profit?.grossMinor).toBe('-11000');
+    expect((await costOf(failed)).effective).toEqual([]);
+    const manual = await sell(plan);
+    await refund(manual, false);
+    expect((await costOf(manual)).profit?.grossMinor).toBe('-11000');
+    // Conflicting fulfillment evidence must also win, even on the automatic lane.
+    await succeed(failed);
+    expect((await costOf(failed)).profit?.grossMinor).toBe('-11000');
+    expect((await profit()).totals.directCost).toBe('33000');
+  });
+
   it('estimates only native sales using the quantity on each historical order, including rial', async () => {
     const plan = await product();
     const put = async (
@@ -299,11 +375,7 @@ describe('what a sale cost', () => {
     const freeAddon = await put('ADD_TRAFFIC', 'NEXA', 'STANDARD', 1073741824, 'IRT', 0);
     await rows(sql`UPDATE orders SET state='REFUNDED', refunded_at=now() WHERE id=${freeAddon}`);
     const undelivered = await sell(plan);
-    await rows(sql`UPDATE orders SET state='REFUNDED', refunded_at=now() WHERE id=${undelivered}`);
-    await rows(sql`INSERT INTO refunds (id,tenant_id,payment_id,customer_id,order_id,state,channel,
-        amount,currency,reason,completed_at,created_at)
-      SELECT ${ctx.container.ids.uuid()},tenant_id,id,customer_id,order_id,'COMPLETED','WALLET_CREDIT',
-        amount,currency,'UNDELIVERABLE',now(),now() FROM payments WHERE order_id=${undelivered}`);
+    await refund(undelivered);
     await put('NEW_SERVICE', 'MIRZA', 'LEGACY_HISTORY');
     await put('NEW_SERVICE', 'MIRZA');
     await put('NEW_SERVICE', 'NEXA', 'STANDARD', 0);

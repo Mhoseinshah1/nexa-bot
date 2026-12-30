@@ -1,5 +1,5 @@
 {
-  "id": "0a9d006f-ac60-4df6-85c9-43d842b55171",
+  "id": "b4f1a190-e489-4a5e-bfb4-bae9ac5a5119",
   "prevId": "c392aba3-7a1b-4eee-b55d-b08facd856f7",
   "version": "7",
   "dialect": "postgresql",
@@ -10762,132 +10762,6 @@
         "customers_phone_format_check": {
           "name": "customers_phone_format_check",
           "value": "phone_number IS NULL OR phone_number ~ '^[+][1-9][0-9]{7,14}$'"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.miniapp_download_grants": {
-      "name": "miniapp_download_grants",
-      "schema": "",
-      "columns": {
-        "tenant_id": {
-          "name": "tenant_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "session_id": {
-          "name": "session_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "service_id": {
-          "name": "service_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "ticket_hash": {
-          "name": "ticket_hash",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "proof": {
-          "name": "proof",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "expires_at": {
-          "name": "expires_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {
-        "miniapp_download_grants_ticket_key": {
-          "name": "miniapp_download_grants_ticket_key",
-          "columns": [
-            {
-              "expression": "ticket_hash",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "miniapp_download_grants_expiry_idx": {
-          "name": "miniapp_download_grants_expiry_idx",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "expires_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "miniapp_download_grants_tenant_id_tenants_id_fk": {
-          "name": "miniapp_download_grants_tenant_id_tenants_id_fk",
-          "tableFrom": "miniapp_download_grants",
-          "tableTo": "tenants",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "miniapp_download_grants_session_id_miniapp_sessions_id_fk": {
-          "name": "miniapp_download_grants_session_id_miniapp_sessions_id_fk",
-          "tableFrom": "miniapp_download_grants",
-          "tableTo": "miniapp_sessions",
-          "columnsFrom": [
-            "session_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "miniapp_download_grants_tenant_id_session_id_pk": {
-          "name": "miniapp_download_grants_tenant_id_session_id_pk",
-          "columns": [
-            "tenant_id",
-            "session_id"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "miniapp_download_grants_hash_check": {
-          "name": "miniapp_download_grants_hash_check",
-          "value": "ticket_hash ~ '^[0-9a-f]{64}$' AND proof ~ '^[0-9a-f]{64}$'"
         }
       },
       "isRLSEnabled": false
@@ -25581,6 +25455,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "audience": {
+          "name": "audience",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
         "expires_at": {
           "name": "expires_at",
           "type": "timestamp with time zone",
@@ -26063,7 +25943,7 @@
       "checkConstraints": {
         "gift_card_redemption_attempts_outcome_check": {
           "name": "gift_card_redemption_attempts_outcome_check",
-          "value": "outcome IN ('MALFORMED', 'UNKNOWN', 'USED', 'EXPIRED', 'DISABLED', 'LIMIT_REACHED', 'CURRENCY_MISMATCH')"
+          "value": "outcome IN ('MALFORMED', 'UNKNOWN', 'USED', 'EXPIRED', 'DISABLED', 'LIMIT_REACHED', 'INELIGIBLE', 'CURRENCY_MISMATCH')"
         }
       },
       "isRLSEnabled": false

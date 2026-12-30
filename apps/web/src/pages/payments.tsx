@@ -16,6 +16,7 @@ import {
   type RefundState,
   type RefundView,
   type GatewayConversionPolicy,
+  paymentAbsenceSchema,
   type PaymentOperation,
   type PaymentMethod,
   type PaymentReceiptView,
@@ -96,6 +97,7 @@ import {
   RowActions,
   Empty,
   Field,
+  Checkbox,
   Input,
   KV,
   Ltr,
@@ -103,6 +105,7 @@ import {
   PageHead,
   StateSwitch,
   useToast,
+  useConfirmedClose,
   useUnsavedChanges,
   type Column,
   type Tone,
@@ -915,7 +918,10 @@ const operationLabels: Record<PaymentOperation, WebKey> = {
   CANCEL: 'web.payment_manage_cancel',
   EXPIRE: 'web.payment_manage_expire',
   REFRESH: 'web.payment_manage_refresh',
+  CONFIRM_ABSENCE: 'web.payment_manage_absence',
   NOTE: 'web.payment_manage_note',
+  MARK_REVIEWED: 'web.payment_case_mark',
+  REOPEN_REVIEW: 'web.payment_case_reopen',
 };
 const skippedLabels: Record<PaymentOperation, WebKey> = {
   ARCHIVE: 'web.payment_skip_archive',
@@ -923,7 +929,10 @@ const skippedLabels: Record<PaymentOperation, WebKey> = {
   CANCEL: 'web.payment_skip_cancel',
   EXPIRE: 'web.payment_skip_expire',
   REFRESH: 'web.payment_skip_refresh',
+  CONFIRM_ABSENCE: 'web.payment_manage_skip_reason',
   NOTE: 'web.payment_manage_skip_reason',
+  MARK_REVIEWED: 'web.payment_case_already_reviewed',
+  REOPEN_REVIEW: 'web.payment_case_not_reviewed',
 };
 const bulkOperations: readonly PaymentOperation[] = [
   'REFRESH',
@@ -931,7 +940,34 @@ const bulkOperations: readonly PaymentOperation[] = [
   'EXPIRE',
   'ARCHIVE',
   'RESTORE',
+  'MARK_REVIEWED',
+  'REOPEN_REVIEW',
 ];
+
+function availableOperations(row: PaymentSummaryResponse): readonly PaymentOperation[] {
+  return row.caseReview
+    ? [...(row.operations ?? []), row.caseReview.action]
+    : (row.operations ?? []);
+}
+
+function CaseReviewBadge({
+  review,
+}: {
+  review: NonNullable<PaymentSummaryResponse['caseReview']>;
+}) {
+  const labels: Record<typeof review.status, WebKey> = {
+    OPEN: 'web.payment_case_open',
+    CHANGED: 'web.payment_case_changed',
+    REVIEWED: 'web.payment_case_reviewed',
+    REOPENED: 'web.payment_case_reopened',
+  };
+  return (
+    <Badge tone={review.status === 'CHANGED' ? 'warn' : 'info'} outline>
+      {t(labels[review.status])}
+      {review.at ? ' · ' + formatTimestamp(review.at) : null}
+    </Badge>
+  );
+}
 
 function OperationDialog({
   rows,
@@ -942,16 +978,29 @@ function OperationDialog({
   rows: readonly PaymentSummaryResponse[];
   operation: PaymentOperation;
   close: () => void;
-  clear: () => void;
+  clear?: () => void;
 }) {
   const [note, setNote] = useState('');
+  const [orderId, setOrderId] = useState('');
+  const [supportReference, setSupportReference] = useState('');
+  const [noObligation, setNoObligation] = useState(false);
+  const proof = paymentAbsenceSchema.safeParse({ orderId, supportReference, noObligation });
+  const absence = operation === 'CONFIRM_ABSENCE' && proof.success ? proof.data : undefined;
   const queries = useQueryClient();
   const key = useSubmissionKey();
-  const eligible = rows.filter((row) => row.operations?.includes(operation));
+  const isReview = operation === 'MARK_REVIEWED' || operation === 'REOPEN_REVIEW';
+  const needsNote = operation === 'NOTE' || isReview;
+  const eligible = rows.filter((row) => availableOperations(row).includes(operation));
   const submit = useMutation({
     retry: false,
     mutationFn: async () => {
-      const batch = key.current({ ids: rows.map((row) => row.id), operation, note });
+      const batch = key.current({
+        ids: rows.map((row) => row.id),
+        operation,
+        note,
+        absence,
+        ...(isReview ? { revisions: rows.map((row) => row.caseReview?.revision) } : {}),
+      });
       const results = new Map<string, string>();
       for (const row of eligible) {
         try {
@@ -959,7 +1008,9 @@ function OperationDialog({
             operation,
             confirmed: true,
             idempotencyKey: batch + '-' + row.id,
-            ...(operation === 'NOTE' ? { note } : {}),
+            ...(needsNote ? { note } : {}),
+            ...(isReview && row.caseReview ? { reviewRevision: row.caseReview.revision } : {}),
+            ...(absence === undefined ? {} : { absence }),
           });
           results.set(
             row.id,
@@ -974,13 +1025,20 @@ function OperationDialog({
             ),
           );
         } catch (error) {
-          results.set(row.id, messageFor(error));
+          results.set(
+            row.id,
+            isReview &&
+              error instanceof ApiError &&
+              error.code === COMMERCE_ERROR_CODES.PAYMENT_STATE_INVALID
+              ? t('web.payment_case_stale')
+              : messageFor(error),
+          );
         }
       }
       return results;
     },
     onSuccess: () => {
-      clear();
+      clear?.();
       for (const queryKey of [
         ['payments'],
         ['payment-attention'],
@@ -990,23 +1048,30 @@ function OperationDialog({
         void queries.invalidateQueries({ queryKey });
     },
   });
-  return (
+  const dirty = needsNote && note.trim() !== '' && !submit.data;
+  useUnsavedChanges(dirty);
+  const { requestClose, dialog } = useConfirmedClose(dirty, close);
+  const dismiss = () => {
+    if (!submit.isPending) requestClose();
+  };
+  const modal = (
     <Modal
       open
-      onClose={() => {
-        if (!submit.isPending) close();
-      }}
+      onClose={dismiss}
       title={t(operationLabels[operation])}
       foot={
         <>
-          <Button disabled={submit.isPending} onClick={close}>
+          <Button disabled={submit.isPending} onClick={dismiss}>
             {t('web.money_cancel')}
           </Button>
           {!submit.data && (
             <Button
               variant="primary"
               disabled={
-                submit.isPending || !eligible.length || (operation === 'NOTE' && !note.trim())
+                submit.isPending ||
+                !eligible.length ||
+                (needsNote && !note.trim()) ||
+                (operation === 'CONFIRM_ABSENCE' && (rows.length !== 1 || !absence))
               }
               onClick={() => submit.mutate()}
             >
@@ -1021,7 +1086,36 @@ function OperationDialog({
         {t('web.payment_manage_skipped')} {formatNumber(rows.length - eligible.length)}
       </p>
       {operation === 'ARCHIVE' && <p>{t('web.payment_archive_hint')}</p>}
-      {operation === 'NOTE' && (
+      {operation === 'CONFIRM_ABSENCE' && (
+        <fieldset disabled={submit.isPending || !!submit.data}>
+          <p>{t('web.payment_absence_hint')}</p>
+          <Field htmlFor="absence-order" label={t('web.payment_absence_order')}>
+            <Input
+              id="absence-order"
+              dir="ltr"
+              maxLength={20}
+              value={orderId}
+              onChange={(event) => setOrderId(event.target.value)}
+            />
+          </Field>
+          <Field htmlFor="absence-ticket" label={t('web.payment_absence_ticket')}>
+            <Input
+              id="absence-ticket"
+              dir="ltr"
+              maxLength={80}
+              value={supportReference}
+              onChange={(event) => setSupportReference(event.target.value)}
+            />
+          </Field>
+          <Checkbox
+            checked={noObligation}
+            onChange={setNoObligation}
+            label={t('web.payment_absence_confirm')}
+          />
+        </fieldset>
+      )}
+      {isReview && <p>{t('web.payment_case_hint')}</p>}
+      {needsNote && (
         <label>
           {t('web.payment_manage_privacy')}
           <textarea
@@ -1039,13 +1133,23 @@ function OperationDialog({
             <span>
               {submit.data?.get(row.id) ??
                 t(
-                  eligible.includes(row) ? 'web.payment_manage_eligible' : skippedLabels[operation],
+                  eligible.includes(row)
+                    ? 'web.payment_manage_eligible'
+                    : isReview && !row.caseReview
+                      ? 'web.payment_manage_skip_reason'
+                      : skippedLabels[operation],
                 )}
             </span>
           </li>
         ))}
       </ul>
     </Modal>
+  );
+  return (
+    <>
+      {modal}
+      {dialog}
+    </>
   );
 }
 
@@ -1235,6 +1339,7 @@ export function PaymentsPage({
       render: (row) => (
         <span className="pay-state-cell">
           <StateBadge value={row.state} />
+          {mayReconcile && row.caseReview && <CaseReviewBadge review={row.caseReview} />}
           {inProviderReview(row) && (
             <Badge tone="info">{t('web.payment_provider_review_badge')}</Badge>
           )}
@@ -1319,7 +1424,7 @@ export function PaymentsPage({
               </div>
               {mayReconcile && (
                 <div className="form-actions">
-                  {row.operations?.map((operation) => (
+                  {availableOperations(row).map((operation) => (
                     <Button
                       key={operation}
                       size="sm"
@@ -1580,7 +1685,7 @@ export function PaymentsPage({
           <div className="form-actions" role="group" aria-label={t('web.payment_selected_actions')}>
             {bulkOperations
               .filter((operation) =>
-                selection.chosen.some((row) => row.operations?.includes(operation)),
+                selection.chosen.some((row) => availableOperations(row).includes(operation)),
               )
               .map((operation) => (
                 <Button
@@ -2488,6 +2593,7 @@ export function PaymentDetailPage({
         (row.gatewayInvoice.cardSeq !== null || row.gatewayInvoice.receiptSubmissions.length > 0)));
   const hasReview =
     mayReviewReceipts && row?.state === 'PENDING' && row.method === 'MANUAL_TRANSFER';
+  const [casePreview, setCasePreview] = useState<PaymentSummaryResponse | null>(null);
   const hasLateDecision = mayReconcile && (row?.situation?.actions ?? []).includes('LATE_DELIVER');
   const jumpTo = (anchor: string) =>
     document.getElementById(anchor)?.scrollIntoView?.({ block: 'start' });
@@ -2520,6 +2626,21 @@ export function PaymentDetailPage({
         {row === undefined ? null : (
           <>
             <PaymentHeaderCard row={row} onLink={onLink} />
+            {mayReconcile && row.caseReview && (
+              <div className="form-actions">
+                <CaseReviewBadge review={row.caseReview} />
+                <Button size="sm" onClick={() => setCasePreview(row)}>
+                  {t(operationLabels[row.caseReview.action])}
+                </Button>
+                {casePreview?.id === row.id && casePreview.caseReview && (
+                  <OperationDialog
+                    rows={[casePreview]}
+                    operation={casePreview.caseReview.action}
+                    close={() => setCasePreview(null)}
+                  />
+                )}
+              </div>
+            )}
             {(row.state === 'UNKNOWN' || hasReview || hasLateDecision) && (
               /* The yellow strip (redesign PR-2): what waits for a decision on this payment. */
               <AttentionStrip>
@@ -2612,7 +2733,11 @@ export function PaymentDetailPage({
                   'reconcile',
                   row.state === 'UNKNOWN' && row.method === 'GATEWAY' && (
                     <div id="pay-card-reconcile" className="pay-anchor">
-                      <ReconcileCard payment={row} mayReconcile={mayReconcile} />
+                      <ReconcileCard
+                        key={row.id + ':' + (row.gatewayInvoice?.outcome ?? '')}
+                        payment={row}
+                        mayReconcile={mayReconcile}
+                      />
                     </div>
                   ),
                 ],
@@ -2884,6 +3009,14 @@ export function PaymentDetailPage({
                       {row.gatewayProvider === 'TONPAYS_V2' &&
                         row.gatewayInvoice.providerStatus === 'need_action_less' && (
                           <Banner tone="warn">{t('web.payment_v2_short')}</Banner>
+                        )}
+                      {row.gatewayProvider === 'TONPAYS_V2' &&
+                        row.gatewayInvoice.creationState === 'CREATE_UNKNOWN' &&
+                        row.gatewayInvoice.outcome === null && (
+                          <Banner tone="warn">
+                            {t('web.payment_absence_escalate')}{' '}
+                            <Copyable value={row.gatewayInvoice.providerOrderId} />
+                          </Banner>
                         )}
                       {row.gatewayInvoice.tonPaysV2 !== undefined && (
                         <TonPaysV2InvoiceFacts invoice={row.gatewayInvoice.tonPaysV2} />
@@ -3446,23 +3579,33 @@ function ReconcileCard({
   const [note, setNote] = useState('');
   /** Which decision's dialog is open. */
   const [deciding, setDeciding] = useState<'CONFIRMED' | 'FAILED' | null>(null);
-  const v2 = payment.gatewayInvoice?.provider === 'TONPAYS_V2' ? payment.gatewayInvoice : null;
-  const showApproval = !v2 || (v2.providerStatus === 'approved' && v2.providerPaid === true);
-  const showFailure =
-    !v2 ||
-    v2.outcome === 'LATE_CREDITED' ||
-    (v2.outcome === 'UNSUCCESSFUL' &&
-      v2.providerPaid === false &&
-      v2.lastInquiryErrorCode === null &&
-      v2.lateCompletionObservedAt === null &&
-      (v2.providerStatus === 'rejected' || v2.providerStatus === 'cancelled') &&
-      ((v2.tonPaysV2?.paidAmount === '0' && !v2.tonPaysV2.refundPageAvailable) ||
-        v2.tonPaysV2?.refundStatus === 'paid'));
   const invoice = payment.gatewayInvoice;
+  const credited =
+    invoice?.outcome === 'LATE_CREDITED' || payment.situation?.situation === 'LATE_CREDITED';
+  const ask = !credited && payment.operations?.includes('REFRESH') === true;
+  const recordedSettlement =
+    invoice?.outcome === 'SETTLED' || invoice?.outcome === 'ALREADY_SETTLED';
+  const canDecide = !recordedSettlement && payment.queues.includes('NEEDS_RECONCILIATION');
+  // Older servers omitted operations on detail. Retain the recorded approval
+  // prompt there, but do not infer a V2 failure from raw status or a balance.
+  const showApproval =
+    !credited &&
+    !recordedSettlement &&
+    invoice?.providerPaid === true &&
+    (canDecide || payment.operations === undefined) &&
+    (invoice.provider !== 'TONPAYS_V2' || invoice.providerStatus === 'approved');
+  const showFailure = canDecide && invoice !== null && !showApproval;
+  const failureLabel = t(credited ? 'web.payment_close_credited' : 'web.payment_reconcile_fail');
+  const hint = t(
+    credited && canDecide ? 'web.payment_close_credited_hint' : 'web.payment_reconcile_hint',
+  );
+  const decidingAllowed =
+    deciding === 'FAILED' ? showFailure : deciding === 'CONFIRMED' && showApproval;
 
   const refresh = () => {
     void queries.invalidateQueries({ queryKey: ['payment', payment.id] });
     void queries.invalidateQueries({ queryKey: ['payments'] });
+    void queries.invalidateQueries({ queryKey: ['payment-attention'] });
     void queries.invalidateQueries({ queryKey: ['payment-timeline', payment.id] });
     void queries.invalidateQueries({ queryKey: ['order'] });
     void queries.invalidateQueries({ queryKey: ['wallet'] });
@@ -3543,7 +3686,7 @@ function ReconcileCard({
   ];
 
   return (
-    <Card title={t('web.payment_reconcile_title')} hint={t('web.payment_reconcile_hint')}>
+    <Card title={t('web.payment_reconcile_title')} hint={hint}>
       <KV items={evidenceFacts} />
       {mayReconcile ? (
         <>
@@ -3565,12 +3708,23 @@ function ReconcileCard({
             )}
             {showFailure && (
               <Button size="sm" disabled={busy} onClick={() => setDeciding('FAILED')}>
-                {t('web.payment_reconcile_fail')}
+                {failureLabel}
               </Button>
             )}
-            <Button size="sm" disabled={busy} onClick={() => reinquire.mutate()}>
-              {t('web.payment_reinquire')}
-            </Button>
+            {ask && (
+              <Button size="sm" disabled={busy} onClick={() => reinquire.mutate()}>
+                {t('web.payment_reinquire')}
+              </Button>
+            )}
+            {!ask && !showFailure && !showApproval && (
+              <Banner tone="info">
+                {t(
+                  recordedSettlement
+                    ? 'web.payment_settled_discrepancy'
+                    : 'web.payment_reconcile_wait',
+                )}
+              </Banner>
+            )}
           </div>
           {reconcile.error !== null && deciding === null && (
             <Banner tone="danger">
@@ -3585,13 +3739,9 @@ function ReconcileCard({
             </Banner>
           )}
           <Modal
-            open={deciding !== null}
+            open={decidingAllowed}
             onClose={() => setDeciding(null)}
-            title={t(
-              deciding === 'FAILED'
-                ? 'web.payment_reconcile_fail'
-                : 'web.payment_reconcile_confirm',
-            )}
+            title={deciding === 'FAILED' ? failureLabel : t('web.payment_reconcile_confirm')}
             foot={
               <>
                 <Button size="sm" onClick={() => setDeciding(null)}>
@@ -3602,19 +3752,15 @@ function ReconcileCard({
                   size="sm"
                   disabled={busy}
                   onClick={() => {
-                    if (deciding !== null) reconcile.mutate(deciding);
+                    if (deciding !== null && decidingAllowed) reconcile.mutate(deciding);
                   }}
                 >
-                  {t(
-                    deciding === 'FAILED'
-                      ? 'web.payment_reconcile_fail'
-                      : 'web.payment_reconcile_confirm',
-                  )}
+                  {deciding === 'FAILED' ? failureLabel : t('web.payment_reconcile_confirm')}
                 </Button>
               </>
             }
           >
-            <p className="muted small">{t('web.payment_reconcile_hint')}</p>
+            <p className="muted small">{hint}</p>
             <KV items={evidenceFacts} />
             <Field label={t('web.payment_reconcile_note')} htmlFor="reconcile-note">
               <Input

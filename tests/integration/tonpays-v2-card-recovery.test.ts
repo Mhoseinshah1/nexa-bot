@@ -8,6 +8,7 @@ import {
   type PaymentId,
   type UserId,
 } from '@nexa/contracts';
+import { gatewayAttemptScreen } from '../../apps/api/src/surfaces/telegram/runtime/payment-screens';
 import type { FetchLike } from '../../apps/api/src/modules/commerce/payments/infrastructure/tonpays-adapter';
 import {
   adminActorFor,
@@ -42,7 +43,7 @@ describe('TonPays V2 card recovery on a synthetic provider', () => {
   let permission: boolean | undefined;
   let cardWrites: number;
   let invoiceReads: number;
-  let change: 'RATE_LIMITED' | 'NO_RESPONSE';
+  let change: 'RATE_LIMITED' | 'NO_RESPONSE' | 'SUCCESS';
   let create: { order_id: string; payer: string; amount: number } | null;
 
   function invoice() {
@@ -61,7 +62,11 @@ describe('TonPays V2 card recovery on a synthetic provider', () => {
       rejection: null,
       receipts: [],
       created_at: now.toISOString(),
-      card: { card_number: CARD, card_name: CARD_HOLDER, bank_name: CARD_BANK },
+      card: {
+        card_number: change === 'SUCCESS' ? String(cardWrites).padStart(16, '0') : CARD,
+        card_name: CARD_HOLDER,
+        bank_name: CARD_BANK,
+      },
       can_change_card: permission,
       card_change_available_at: null,
     };
@@ -81,6 +86,8 @@ describe('TonPays V2 card recovery on a synthetic provider', () => {
     }
     if (init.method === 'POST' && path === `/api/v2/invoices/${INVOICE_ID}/change-card/`) {
       cardWrites += 1;
+      if (change === 'SUCCESS')
+        return Response.json({ success: true, data: invoice() }, { status: 201 });
       if (change === 'NO_RESPONSE')
         throw new DOMException('Synthetic card-change timeout', 'TimeoutError');
       return Response.json(
@@ -233,6 +240,50 @@ describe('TonPays V2 card recovery on a synthetic provider', () => {
     const results = await Promise.all([requestCard(id, 'first'), requestCard(id, 'second')]);
     expect(results.filter(Boolean)).toHaveLength(1);
     await runWorker();
+    expect(cardWrites).toBe(1);
+  });
+
+  it('permits successive provider-approved cards after each hold and stops on exhaustion', async () => {
+    change = 'SUCCESS';
+    const id = await open(true);
+    for (let seq = 2; seq <= 4; seq += 1) {
+      expect(await requestCard(id, 'switch-' + seq)).toBe(true);
+      await runWorker();
+      const invoice = await currentCard(id);
+      expect(invoice.cardSeq).toBe(seq);
+      expect(cardWrites).toBe(seq - 1);
+      expect(
+        await context.container.gatewayReceiptCaptures.tonPaysV2CardChangeDecision(SCOPE, invoice),
+      ).toEqual({ kind: 'COOLDOWN', retryAfterSeconds: 60 });
+      const facts = await context.container.gatewayPayments.cardFactsFor(SCOPE, invoice);
+      expect(facts?.changeAllowance?.distinctCards).toBe(seq);
+      const screen = gatewayAttemptScreen(await currentAttempt(id), null, now, facts);
+      expect(screen.buttons).toContainEqual(expect.objectContaining({ data: 'gk:' + id }));
+      advance(59);
+      expect(await requestCard(id, 'early-' + seq)).toBe(false);
+      advance(1);
+    }
+    permission = false;
+    await context.container.gatewayPayments.requestCheck(SCOPE, await currentAttempt(id));
+    await runWorker();
+    expect((await currentCard(id)).cardChangeShown).toBe(false);
+    expect(await requestCard(id, 'exhausted')).toBe(false);
+    expect(cardWrites).toBe(3);
+  });
+
+  it.each([
+    ['payments.card_switch_limit', 1],
+    ['payments.card_switch_max_distinct_cards', 2],
+  ] as const)('preserves explicit %s on a V2 invoice', async (key, value) => {
+    await context.container.database.db.execute(sql`
+      INSERT INTO setting_values (id, tenant_id, setting_key, value, version, updated_at)
+      VALUES (${context.container.ids.uuid()}, ${tenantA.tenantId}, ${key}, ${String(value)}::jsonb, 1, now())`);
+    change = 'SUCCESS';
+    const id = await open(true);
+    expect(await requestCard(id, 'switch')).toBe(true);
+    await runWorker();
+    advance(61);
+    expect(await requestCard(id, 'capped')).toBe(false);
     expect(cardWrites).toBe(1);
   });
 

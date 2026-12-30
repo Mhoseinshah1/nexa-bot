@@ -1,4 +1,4 @@
-import { RECOVERY_NOTIFICATIONS } from '../../growth/application/ports.js';
+import { RECOVERY_NOTIFICATIONS, recoveryKindOf } from '../../growth/application/ports.js';
 import type { FeatureFlagKey, Money } from '@nexa/contracts';
 import {
   CUSTOMER_NOTIFICATION_BACKOFF_MS,
@@ -417,6 +417,7 @@ export interface CustomerNotificationDeps {
    * sent. Absent, those three kinds render nothing and are not sent.
    */
   readonly reminderFacts?: {
+    digitalRecovery?(scope: TenantContext, subjectId: string): Promise<boolean>;
     valuesFor(
       scope: TenantContext,
       kind: CustomerNotificationKind,
@@ -470,6 +471,7 @@ export interface CustomerNotificationDeps {
       readonly reorder?: OrderReorderTarget;
       /** R12 F3 item 1: the order a pending-order reminder is about. */
       readonly orderId?: string;
+      readonly digitalRecovery?: boolean;
       /**
        * R12 F3 item 1: the payment a payment notice is about, with the order it pays for —
        * null for a wallet top-up, whose way on is the top-up menu.
@@ -1312,9 +1314,18 @@ export class CustomerNotificationService {
      * point at a service, an order or a payment read that id back from the subject row (below)
      * — still a reader, never a payload.
      */
+    const subject = await this.buttonSubject(scope, row);
+    const recovery = recoveryKindOf(row.kind);
+    const digitalKeys = {
+      SELECTION: 'bot.digital_recovery.selection',
+      CHECKOUT: 'bot.digital_recovery.checkout',
+      EXPIRED: 'bot.digital_recovery.expired',
+      INACTIVE: 'bot.digital_recovery.inactive',
+    } as const;
     return {
       values,
-      buttons: this.deps.buttonsFor?.(row.kind, await this.buttonSubject(scope, row)) ?? [],
+      ...(subject.digitalRecovery && recovery ? { templateKey: digitalKeys[recovery] } : {}),
+      buttons: this.deps.buttonsFor?.(row.kind, subject) ?? [],
     };
   }
 
@@ -1330,11 +1341,18 @@ export class CustomerNotificationService {
   ): Promise<{
     readonly serviceId?: string;
     readonly orderId?: string;
+    readonly digitalRecovery?: boolean;
     readonly payment?: { readonly orderId: string | null; readonly paymentId?: string };
   }> {
     if (REMINDER_NOTIFICATION_KINDS.has(row.kind)) {
       const snapshot = await this.deps.reminderSnapshots.snapshotOf(scope, row.subjectId);
       return snapshot?.serviceId === undefined ? {} : { serviceId: snapshot.serviceId };
+    }
+    if (
+      recoveryKindOf(row.kind) !== null &&
+      (await this.deps.reminderFacts?.digitalRecovery?.(scope, row.subjectId))
+    ) {
+      return { digitalRecovery: true, orderId: row.subjectId };
     }
     if (row.kind === 'ORDER_PENDING_REMINDER' || row.kind === 'RECOVERY_CHECKOUT') {
       return { orderId: row.subjectId };

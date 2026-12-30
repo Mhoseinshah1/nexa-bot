@@ -142,6 +142,30 @@ export function pendingPayout(): SQL {
     (SELECT 1 FROM tonpays_v2_refund_reconciliations r WHERE r.tenant_id = gi.tenant_id AND r.payment_id = gi.payment_id AND r.status = 'paid')`)})`;
 }
 
+// A late marker survives the wallet credit. Only an unreversed exact principal
+// linked to this customer and payment resolves it for archival. Partial credits
+// stay visible until their own reconciliation is complete.
+export function matchingLateCredit(requirePrincipal: boolean): SQL {
+  return sql`EXISTS (SELECT 1 FROM wallet_entries w
+    WHERE w.tenant_id = ${payments.tenantId} AND w.payment_id = ${payments.id}
+      AND w.reference = ${payments.id}::text || ':late-credit'
+      AND w.customer_id = ${payments.customerId} AND w.order_id IS NULL
+      AND w.direction = 'CREDIT' AND w.reason = 'GATEWAY_LATE_CREDIT'
+      AND w.currency = ${payments.currency} ${requirePrincipal ? sql`AND w.amount = ${payments.amount}` : sql``}
+      AND NOT EXISTS (SELECT 1 FROM wallet_entries reversal
+        WHERE reversal.tenant_id=w.tenant_id AND reversal.customer_id=w.customer_id
+          AND reversal.reverses_entry_id=w.id))`;
+}
+
+// A signed approval may arrive even after the case was archived. Include
+// unprocessed deliveries, since only a verified inquiry can resolve a conflict.
+function noConflictingApproval(): SQL {
+  return sql`NOT EXISTS (SELECT 1 FROM tonpays_v2_callback_inbox c
+    WHERE c.tenant_id=gi.tenant_id AND c.provider_account_id=gi.tonpays_v2_account_id
+      AND c.invoice_id=gi.provider_invoice_id AND c.order_id=gi.provider_order_id
+      AND c.event='invoice.approved')`;
+}
+
 // Re-evaluate on every read so a later obligation resurfaces even a previously archived row.
 export function archivable(): SQL {
   return sql`(${payments.state} IN ('CONFIRMED','FAILED','CANCELLED','EXPIRED')
@@ -149,9 +173,21 @@ export function archivable(): SQL {
    AND (${payments.method} <> 'GATEWAY' OR ${invoiceWhere(sql`
      (gi.creation_state = 'CREATE_FAILED' OR gi.outcome IN ('SETTLED','ALREADY_SETTLED','UNSUCCESSFUL','LATE_CREDITED'))
      AND NOT COALESCE((gi.provider='TONPAYS_V2' AND gi.outcome='UNSUCCESSFUL'
-       AND gi.provider_status IN ('processing','approved','need_action_more')),false)
-     AND gi.late_completion_observed_at IS NULL
-     AND gi.last_inquiry_error_code IS NULL
+       AND (gi.provider_status IN ('processing','approved','need_action_more')
+         OR NOT ${noConflictingApproval()})),false)
+     AND CASE WHEN gi.outcome = 'LATE_CREDITED' THEN ${matchingLateCredit(true)}
+              ELSE gi.late_completion_observed_at IS NULL END
+     AND CASE WHEN gi.provider='TONPAYS_V2' AND gi.outcome='UNSUCCESSFUL'
+                   AND ${payments.state}='EXPIRED' AND ${auditedAbsence()}
+              THEN ${uncontestedMissingInvoice()} AND NOT ${receiptFiledCondition()}
+                   AND ${payments.customerSignalledAt} IS NULL AND ${payments.providerReviewUntil} IS NULL
+                   AND ${payments.evidenceKind} IS NULL
+              WHEN gi.provider='TONPAYS_V2' AND gi.outcome='UNSUCCESSFUL'
+                   AND gi.creation_state='CREATE_UNKNOWN'
+              THEN gi.provider_invoice_id IS NOT NULL AND gi.last_inquiry_error_code IS NULL
+                   AND gi.last_successful_inquiry_at=gi.last_inquiry_at
+                   AND gi.provider_status IN ('cancelled','rejected') AND gi.provider_paid IS FALSE
+              ELSE gi.last_inquiry_error_code IS NULL END
      AND NOT COALESCE(${partialStatus()},false)
      AND NOT EXISTS (SELECT 1 FROM gateway_receipt_submissions s WHERE s.tenant_id=gi.tenant_id AND s.payment_id=gi.payment_id
        AND (s.state IN ('QUEUED','SENDING') OR (s.state='UNKNOWN' AND s.inquiry_resolved_at IS NULL)))`)})
@@ -285,21 +321,101 @@ function reconcilableEvidence(): SQL {
     return sql`(gi.provider = ${v.provider} AND gi.provider_status IS NOT NULL AND (${confirmable} OR ${failable}))`;
   });
   arms.push(closedV2Failure());
-  return arms.length === 0 ? sql`false` : sql`(${sql.join(arms, sql` OR `)})`;
+  return sql`(CASE WHEN gi.outcome='LATE_CREDITED' THEN ${matchingLateCredit(true)}
+    WHEN gi.outcome IN ('SETTLED','ALREADY_SETTLED') THEN false
+    ELSE (${sql.join(arms, sql` OR `)}) END)`;
 }
 
-// Failure can close an unpaid attempt or one with an independently verified full return.
+/**
+ * A provider receipt the customer has SENT for this payment that the provider has not yet
+ * answered, or whose answer is still being decided (`docs/tonpays-telegram-gateway-audit.md`
+ * §9.6.3 f; independent review F3): queued, on the wire, accepted, or lost and not yet
+ * resolved by an inquiry. Money the customer has very probably moved — the manual-transfer
+ * precedent is `customer_signalled_at`. Raw SQL over the submissions table, correlated on
+ * the payment row, so the predicate composes into any payments query.
+ */
+export function receiptInFlight(): SQL {
+  return sql`EXISTS (
+    SELECT 1 FROM gateway_receipt_submissions s
+     WHERE s.tenant_id = ${payments.tenantId}
+       AND s.payment_id = ${payments.id}
+       AND (s.state IN ('QUEUED', 'SENDING', 'ACCEPTED')
+            OR (s.state = 'UNKNOWN' AND s.inquiry_resolved_at IS NULL)))`;
+}
+
+function historicalOther(): SQL {
+  return sql`(gi.provider_status='rejected' AND gi.tonpays_v2_paid_amount > 0
+        AND gi.tonpays_v2_refund_url IS NULL AND gi.last_successful_inquiry_at=gi.last_inquiry_at
+        AND COALESCE(gi.tonpays_v2_overpayment_amount,0)=0
+        AND gi.creation_state='CREATED' AND gi.provider_invoice_id IS NOT NULL AND gi.tonpays_v2_account_id IS NOT NULL
+        AND EXISTS (SELECT 1 FROM gateway_invoice_provider_facts f WHERE f.tenant_id=gi.tenant_id
+          AND f.payment_id=gi.payment_id AND f.observed_at=gi.outcome_at
+          AND f.observed_at <= gi.last_successful_inquiry_at
+          AND f.reject_reasons='["other"]'::jsonb))`;
+}
+
+export function historicalV2Rejection(): SQL {
+  return invoiceWhere(sql`gi.provider='TONPAYS_V2' AND ${historicalOther()}`);
+}
+
+// Only a terminal unpaid attempt, an explicit closed rejection, or a verified full return.
 function closedV2Failure(): SQL {
   return sql`(gi.provider='TONPAYS_V2' AND gi.outcome='UNSUCCESSFUL'
+    AND ${noConflictingApproval()} AND NOT ${receiptInFlight()} AND NOT ${pendingPayout()}
     AND gi.provider_paid IS FALSE AND gi.last_inquiry_at IS NOT NULL AND gi.last_inquiry_error_code IS NULL
     AND (gi.last_webhook_at IS NULL OR gi.last_webhook_at <= gi.last_inquiry_at)
     AND gi.late_completion_observed_at IS NULL AND gi.provider_status IN ('rejected','cancelled')
     AND ((gi.tonpays_v2_paid_amount=0 AND gi.tonpays_v2_refund_url IS NULL)
+      OR ${historicalOther()}
       OR (gi.provider_status='rejected' AND gi.tonpays_v2_paid_amount > 0 AND EXISTS (
         SELECT 1 FROM tonpays_v2_refund_reconciliations r WHERE r.tenant_id=gi.tenant_id
         AND r.payment_id=gi.payment_id AND r.provider_account_id=gi.tonpays_v2_account_id
         AND r.invoice_id=gi.provider_invoice_id AND r.amount=gi.tonpays_v2_paid_amount
         AND r.currency='IRR' AND r.status='paid'))))`;
+}
+
+// A 404 is a reason to consult support, never evidence to close automatically.
+// Only a lost create with a post-expiry lookup under the original account can
+// accept the owner's separate attestation. Include unprocessed signed events.
+export function canConfirmTonPaysAbsence(): SQL {
+  return invoiceWhere(sql`gi.outcome IS NULL AND ${uncontestedMissingInvoice()}`);
+}
+
+// The retained CREATE_UNKNOWN and not_found are historical evidence. Only a
+// successful, order-bound owner declaration can qualify them for archival.
+function auditedAbsence(): SQL {
+  return sql`EXISTS (SELECT 1 FROM audit_logs a WHERE a.tenant_id=gi.tenant_id
+    AND a.entity_type='Payment' AND a.entity_id=gi.payment_id::text
+    AND a.action='payment.operations.confirm_absence' AND a.result='SUCCESS'
+    AND a.actor_type='WEB_ADMIN' AND a.actor_id IS NOT NULL
+    AND a.after->>'providerOrderId'=gi.provider_order_id
+    AND a.after->>'noObligation'='true' AND length(a.after->>'supportReference')>0
+    AND a.after->>'confirmedAt'=to_char(gi.outcome_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))`;
+}
+
+// Every signed event for this order contradicts an absence declaration,
+// including events still in the inbox before an invoice ID has been adopted.
+function uncontestedMissingInvoice(): SQL {
+  return sql`gi.provider='TONPAYS_V2' AND gi.payment_lane='ORDINARY'
+    AND gi.bot_instance_id IS NOT NULL AND gi.creation_state='CREATE_UNKNOWN'
+    AND gi.creation_sent_at IS NOT NULL AND gi.creation_claimed_until IS NULL
+    AND gi.creation_error_code IS DISTINCT FROM 'order_id_already_used'
+    AND gi.provider_invoice_id IS NULL AND gi.hinted_invoice_id IS NULL
+    AND gi.provider_charge_id IS NULL
+    AND gi.inquiry_claimed_until IS NULL AND gi.next_inquiry_at IS NULL
+    AND gi.last_inquiry_at >= ${payments.expiresAt} AND gi.last_inquiry_error_code='not_found'
+    AND gi.last_successful_inquiry_at IS NULL AND gi.provider_status IS NULL
+    AND gi.provider_paid IS NOT TRUE AND COALESCE(gi.tonpays_v2_paid_amount,0)=0
+    AND gi.tonpays_v2_refund_url IS NULL AND COALESCE(gi.tonpays_v2_overpayment_amount,0)=0
+    AND gi.late_completion_observed_at IS NULL AND gi.last_webhook_at IS NULL
+    AND EXISTS (SELECT 1 FROM payment_gateway_credentials k WHERE k.tenant_id=gi.tenant_id
+      AND k.id=gi.tonpays_v2_account_id AND k.provider=gi.provider
+      AND k.api_key_set_at=(gi.tonpays_v2_mode->>'credentialSetAt')::timestamptz)
+    AND NOT EXISTS (SELECT 1 FROM tonpays_v2_callback_inbox c WHERE c.tenant_id=gi.tenant_id
+      AND c.provider_account_id=gi.tonpays_v2_account_id AND c.order_id=gi.provider_order_id)
+    AND NOT EXISTS (SELECT 1 FROM gateway_receipt_submissions s WHERE s.tenant_id=gi.tenant_id AND s.payment_id=gi.payment_id)
+    AND NOT EXISTS (SELECT 1 FROM gateway_provider_requests r WHERE r.tenant_id=gi.tenant_id AND r.payment_id=gi.payment_id)
+    AND NOT EXISTS (SELECT 1 FROM wallet_entries w WHERE w.tenant_id=gi.tenant_id AND w.payment_id=gi.payment_id)`;
 }
 
 export function canCloseV2Failure(): SQL {

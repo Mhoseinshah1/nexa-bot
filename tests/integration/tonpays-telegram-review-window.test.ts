@@ -1864,6 +1864,19 @@ describe('the TonPays Telegram provider review window', () => {
       // The inquiry just made spaces it too, though the request it answered is cleared.
       clock.at(new Date(review.reviewUntil.getTime() + 130_000));
       expect(await ask()).toBe(false);
+      // The late answer ends polling. A throttled request must not reopen it.
+      const after = await invoiceOf(review.paymentId);
+      expect(after.outcome).toBe('LATE_COMPLETION');
+      expect(after.next_inquiry_at).toBeNull();
+      expect((await paymentOf(review.paymentId)).state).toBe('UNKNOWN');
+      clock.at(new Date(review.reviewUntil.getTime() + 180_000));
+      await expect(ask()).rejects.toMatchObject({ code: 'commerce.payment_state_invalid' });
+      expect((await invoiceOf(review.paymentId)).next_inquiry_at).toBeNull();
+      expect(
+        await rows(
+          sql`SELECT 1 FROM wallet_entries WHERE tenant_id = ${tenantA.tenantId} AND payment_id = ${review.paymentId}`,
+        ),
+      ).toEqual([]);
     });
 
     it('review F5: in review, a customer’s check is spaced a minute after the last inquiry', async () => {

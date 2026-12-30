@@ -1158,15 +1158,17 @@ export const miniAppTopupResponseSchema = z.discriminatedUnion('kind', [
 
 /**
  * R10 D4: a gift card typed into the wallet screen. The code is bounded before anything reads
- * it; the answer is one of three, and `REJECTED` is the same for an unknown, used, expired or
- * disabled code, a reached limit and a currency mismatch, so the endpoint is no oracle.
+ * it. Rejection hints name only malformed input or this customer's own history.
  */
 export const miniAppGiftCardRequestSchema = z.object({
   code: z.string().min(1).max(GIFT_CARD_CODE_INPUT_MAX_LENGTH),
 });
 export const miniAppGiftCardResponseSchema = z.discriminatedUnion('outcome', [
   z.object({ outcome: z.literal('REDEEMED'), amount: moneySchema, balance: moneySchema }),
-  z.object({ outcome: z.literal('REJECTED') }),
+  z.object({
+    outcome: z.literal('REJECTED'),
+    hint: z.enum(['limit', 'own', 'invalid', 'ineligible']).optional(),
+  }),
   z.object({ outcome: z.literal('RATE_LIMITED') }),
 ]);
 export type MiniAppGiftCardResponse = z.infer<typeof miniAppGiftCardResponseSchema>;

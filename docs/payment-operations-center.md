@@ -2,6 +2,8 @@
 
 The Web Admin `/payments` list defaults to active records. Operators with payment view and reconciliation permissions can add audited notes, request spaced gateway inquiries, cancel untouched manual attempts, expire them after their deadline, or queue a TonPays V2 cancellation subject to provider verification. The server checks each selection again under lock. Bulk actions use individual confirmed requests and report each result. Approval, reconciliation and refunds retain their dedicated workflows.
 
+Local Web Admin operators with both permissions can mark the current evidence reviewed or reopen it from the list or detail. Preview bulk selections first. Each eligible record gets the same required internal note in its own audit event. The status shows the last administrative action time. New payment, invoice, receipt, refund, order or late-credit evidence can invalidate that review. Refresh a stale preview and review the new evidence. Review never settles, suppresses an obligation, archives a payment, changes a queue or messages a customer. Continue to use the financial actions above for actual settlement.
+
 Archive and restore change only `archived_at`. Historical reporting includes both views. Unresolved payments remain visible and later obligations can bring an archived payment back into the active queue. Search the archived view to restore an eligible record. The timeline restricts internal note content to audit readers.
 
 ## Audit (what existed, and what it decided)

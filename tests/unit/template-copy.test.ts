@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { TEMPLATE_KEYS, TEMPLATES } from '@nexa/contracts';
+import { TEMPLATE_KEYS, TEMPLATES, templateCategoryOf } from '@nexa/contracts';
 import {
   PLACEHOLDER_LABEL_OVERRIDES_FA,
   PLACEHOLDER_LABELS_FA,
@@ -72,6 +72,15 @@ describe('the Persian template registry', () => {
     }
     expect(stale).toEqual([]);
   });
+
+  it.each(['selection', 'checkout', 'expired', 'inactive'])(
+    'groups digital recovery %s with automated notifications',
+    (kind) => {
+      const key = `bot.digital_recovery.${kind}`;
+      expect(templateCategoryOf(key)).toBe('notifications');
+      expect(templateGroupOf(key).id).toBe('reminders');
+    },
+  );
 
   it('puts every catalogue key in a named section rather than the catch-all', () => {
     const unsectioned = TEMPLATE_KEYS.filter((key) => templateGroupOf(key).id === 'other');

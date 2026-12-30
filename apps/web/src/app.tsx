@@ -1162,6 +1162,9 @@ export function resolve(
     return {
       element: (
         <DigitalSuppliersPage
+          mayEditCosts={may('settings.edit')}
+          mayExport={may('reports.export')}
+          mayManage={may('digital.fulfillment.manage')}
           denied={!superAdmin || !may('reports.view')}
           mayEdit={superAdmin && may('reports.view') && may('digital.catalog.edit')}
           mayReconcile={superAdmin && may('reports.view') && may('digital.reconcile')}
@@ -1277,6 +1280,8 @@ export function resolve(
         <GiftCardsPage
           denied={!may('gift_cards.view')}
           mayCreate={may('gift_cards.create')}
+          mayAudience={may('users.view')}
+          mayPurchases={may('orders.view') && may('digital.orders.view')}
           mayExport={may('gift_cards.export')}
           mayDisable={may('gift_cards.disable')}
         />

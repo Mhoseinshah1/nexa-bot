@@ -1140,6 +1140,7 @@ export function openInvoiceNotice(
 ): PendingReply {
   const { payment, invoice } = attempt;
   const screen = gatewayAttemptScreen(attempt, payment.orderId, at, facts);
+  if (screen.key === 'bot.payment.tonpays_v2_waiting_for_evidence') return screen;
   const paying = screen.buttons.some((button) => button.inline === 'payment.copy_card');
   const remaining = paying ? screen.values.amountRial : undefined;
   const cardNumber = paying ? screen.values.cardNumber : undefined;
@@ -1386,6 +1387,26 @@ export function gatewayAttemptScreen(
     inReview: 'bot.payment.gateway_in_review',
     unresolved: 'bot.payment.gateway_review_unresolved',
   };
+  if (
+    isV2 &&
+    invoice.outcome === null &&
+    (payment.state === 'PENDING' || payment.state === 'EXPIRED') &&
+    (invoice.creationState === 'CREATE_UNKNOWN' ||
+      (invoice.creationState === 'CREATED' &&
+        (invoice.providerStatus !== 'expired' ||
+          invoice.lastInquiryErrorCode !== null ||
+          (invoice.tonPaysV2PaidAmount ?? 0n) > 0n ||
+          invoice.tonPaysV2RefundUrl != null ||
+          cardFacts?.submissions.some((submission) => submission.state === 'ACCEPTED') === true) &&
+        (payment.state !== 'PENDING' ||
+          (gatewaySettlementDeadline(payment)?.getTime() ?? 0) <= at.getTime())))
+  ) {
+    return screen(
+      'bot.payment.tonpays_v2_waiting_for_evidence',
+      [...tonPaysV2RefundPageButton(invoice), check],
+      'INVOICE',
+    );
+  }
   if (payment.state === 'UNKNOWN') {
     return screen(reviewKeys.unresolved, [], 'INVOICE');
   }

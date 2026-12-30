@@ -97,10 +97,11 @@ describe('gift cards in the bot', () => {
     });
   }
 
-  async function mintOne(): Promise<string> {
+  async function mintOne(restricted = false): Promise<string> {
     const view = await ctx.container.giftCards.create(tenantA, owner, {
       idempotencyKey: key(),
       label: 'آزمون ربات',
+      ...(restricted ? { audience: { version: 1 as const, resellersOnly: true as const } } : {}),
       amountMinor: 30_000n,
       currency: 'IRT',
       count: 1,
@@ -165,6 +166,13 @@ describe('gift cards in the bot', () => {
     expect(await walletButtons()).toContain(GIFT_CARD_CALLBACK_DATA);
   });
 
+  it('returns a private eligibility hint without explaining the restriction', async () => {
+    await setFlag(true);
+    const code = await mintOne(true);
+    await tap(GIFT_CARD_CALLBACK_DATA);
+    expect((await send(code)).replyKey).toBe('bot.wallet.gift_card_ineligible');
+  });
+
   it('reads the next message as the code, credits it once, and reads the message after that as nothing', async () => {
     await setFlag(true);
     const code = await mintOne();
@@ -187,9 +195,9 @@ describe('gift cards in the bot', () => {
     // The window closed with the read: the same text again is not a code any more.
     expect((await send(code)).replyKey).not.toBe('bot.wallet.gift_card_rejected');
 
-    // Asked again, the used code gets the one refusal and nothing moves.
+    // Asked again, the customer sees their own redemption and nothing moves.
     await tap(GIFT_CARD_CALLBACK_DATA);
-    expect((await send(code)).replyKey).toBe('bot.wallet.gift_card_rejected');
+    expect((await send(code)).replyKey).toBe('bot.wallet.gift_card_own');
     expect(
       (
         await ctx.container.database.db.execute(

@@ -268,6 +268,7 @@ export const TENANT_TABLES: readonly string[] = [
   // growth.ts: the parents before the rows that name them.
   'growth_settings',
   'purchase_recovery_rules',
+  'digital_recovery_selections',
   'funnel_observations',
   'campaign_links',
   'campaign_touches',
@@ -333,6 +334,9 @@ export const TENANT_TABLES: readonly string[] = [
   'dp_supplier_mappings',
   'dp_supplier_purchases',
   'dp_supplier_reconciliations',
+  // supplier-rehearsal.ts
+  'dp_rehearsal_policies',
+  'dp_rehearsals',
   // expenses.ts
   'operating_expenses',
   // digital-subscriptions.ts

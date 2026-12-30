@@ -376,6 +376,14 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
     'قیمت این سفارش تغییر کرده است. هیچ مبلغی کسر نشده است. لطفاً سفارش را دوباره شروع کنید.',
   'bot.order.expired': 'مهلت این سفارش به پایان رسیده است. لطفاً دوباره سفارش دهید.',
   'bot.order.not_awaiting_payment': 'این سفارش دیگر در انتظار پرداخت نیست.',
+  'bot.digital_recovery.selection':
+    'انتخاب «{title}» نیمه‌کاره ماند. می‌توانید دوباره آن را در فروشگاه دیجیتال ببینید.',
+  'bot.digital_recovery.checkout':
+    'سفارش «{title}» در انتظار پرداخت است. برای بررسی مبلغ و روش پرداخت، سفارش را باز کنید.',
+  'bot.digital_recovery.expired':
+    'مهلت سفارش «{title}» تمام شده است. اگر مایلید، شرایط فعلی را در فروشگاه دیجیتال ببینید.',
+  'bot.digital_recovery.inactive':
+    'مدتی از آخرین خرید شما گذشته است. می‌توانید محصولات فروشگاه دیجیتال را ببینید.',
   'bot.recovery.selection':
     'انتخاب «{title}» هنوز نیمه‌کاره مانده است. اگر هنوز آن را می‌خواهید، از فروشگاه ادامه دهید.',
   'bot.recovery.checkout':
@@ -858,6 +866,10 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
     '{icon:referral} کد کارت هدیه را همین‌جا بفرستید.\n\nکد ۲۰ حرفی است؛ با خط تیره یا بدون آن، با حروف کوچک یا بزرگ، فرقی نمی‌کند.',
   'bot.wallet.gift_card_redeemed':
     '{icon:success} کارت هدیه پذیرفته شد.\n\n{icon:wallet} {amount} به کیف پول شما اضافه شد.\n👛 موجودی فعلی: {balance}',
+  'bot.wallet.gift_card_limit': 'شما به سقف مجاز استفاده از این سری کارت هدیه رسیده‌اید.',
+  'bot.wallet.gift_card_own': 'شما قبلاً از این کارت هدیه استفاده کرده‌اید.',
+  'bot.wallet.gift_card_ineligible': 'شما در حال حاضر شرایط استفاده از این هدیه را ندارید.',
+  'bot.wallet.gift_card_invalid': 'کد هدیه واردشده معتبر نیست.',
   'bot.wallet.gift_card_rejected':
     '{icon:error} این کد پذیرفته نشد. ممکن است اشتباه وارد شده باشد، قبلاً استفاده شده باشد یا دیگر معتبر نباشد.',
   'bot.wallet.gift_card_rate_limited':
@@ -1261,6 +1273,14 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
   'bot.discount.applied': 'کد تخفیف {code} اعمال شد. مبلغ تخفیف: {amount}',
   // One message for every rejection reason, so the bot is not an oracle for guessing
   // codes. `templates.ts` records the reasoning.
+  'bot.discount.limit': 'شما به سقف مجاز استفاده از این کد تخفیف رسیده‌اید.',
+  'bot.discount.total': 'ظرفیت استفاده از این کد تخفیف تمام شده است.',
+  'bot.discount.expired': 'مهلت استفاده از این کد تخفیف به پایان رسیده است.',
+  'bot.discount.inactive': 'این کد تخفیف در حال حاضر فعال نیست.',
+  'bot.discount.minimum': 'مبلغ خرید شما به حداقل لازم برای این تخفیف نرسیده است.',
+  'bot.discount.ineligible': 'شما در حال حاضر شرایط استفاده از این تخفیف را ندارید.',
+  'bot.discount.product': 'این تخفیف برای محصول یا دستهٔ انتخاب‌شده قابل استفاده نیست.',
+  'bot.discount.purpose': 'این تخفیف برای این نوع خرید قابل استفاده نیست.',
   'bot.discount.rejected': 'این کد تخفیف قابل استفاده نیست.',
   'bot.discount.enter_button': '🏷 اعمال کد تخفیف',
   'bot.discount.remove_button': 'حذف کد تخفیف',
@@ -1617,7 +1637,7 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
   'bot.payment.tonpays_v2_partial_review':
     'طبق آخرین استعلام تون‌پیز بخشی از مبلغ فاکتور واریز شده است. تا روشن شدن نتیجه دوباره واریز نکنید. برای پیگیری، وضعیت را بررسی کنید یا با پشتیبانی تماس بگیرید. اگر از تکمیل پرداخت منصرف شده‌اید، از صفحهٔ عودت تون‌پیز اقدام کنید.\n\nمبلغ فاکتور: {finalRial} ریال\nواریزی: {paidRial} ریال\nمانده: {remainingRial} ریال\nمهلت اولیه: {expiresAt}\nکد پیگیری: {reference}',
   'bot.payment.tonpays_v2_waiting_for_evidence':
-    '{icon:time} تأیید معتبر پرداخت هنوز دریافت نشده است. سفارش با این فاکتور پرداخت نشده و اعتباری به کیف پول اضافه نشده است. لطفاً دوباره پرداخت نکنید و وضعیت همین فاکتور را بررسی کنید.\n\nکد پیگیری پرداخت: {reference}',
+    '{icon:time} تأیید معتبر پرداخت هنوز دریافت نشده است. سفارش با این فاکتور پرداخت نشده و اعتباری به کیف پول اضافه نشده است. لطفاً دوباره پرداخت نکنید. «بررسی وضعیت پرداخت» را بزنید. اگر نتیجه همچنان نامشخص بود، کد پیگیری را برای پشتیبانی بفرستید.\n\nکد پیگیری پرداخت: {reference}',
   'bot.payment.tonpays_v2_refund_card_prompt':
     '{icon:payment} قبل از ثبت کارت بازگشت وجه، شماره و نام صاحب کارت را بررسی کنید. پس از ثبت، کارت قابل تغییر نیست.\n\nدر یک پیام، خط اول شمارهٔ ۱۶ رقمی کارت، خط دوم نام صاحب کارت و خط سوم این عبارت را بنویسید: تأیید می‌کنم\n\nاین تأیید فقط برای ثبت مقصد عودت اضافه‌پرداخت است. نتیجهٔ واریز جداگانه بررسی می‌شود.\n\nکد پیگیری پرداخت: {reference}',
   'bot.payment.tonpays_v2_refund_destination_due':

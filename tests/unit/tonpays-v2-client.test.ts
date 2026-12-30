@@ -472,6 +472,29 @@ describe('TonPays V2 HTTP transport with provider fixtures', () => {
     expect(fetch.mock.calls.map(([, request]) => request.method)).toEqual(['GET', 'POST']);
   });
 
+  it('does not send a change at the provider deadline even if pending and permitted', async () => {
+    const { fetch } = clientFor(
+      success({ ...hostedInvoice, can_change_card: true, expires_at: UPDATED }, 200),
+    );
+    const adapter = new TonPaysV2Adapter(fetch);
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.parse(UPDATED));
+    try {
+      const result = await adapter.changeCard(API_KEY, INVOICE, {
+        accountId: 'synthetic-merchant',
+        paymentMode: { mode: 'custom', source: 'telegram', returnUrl: null },
+        orderId: ORDER,
+        payer: PAYER,
+        sentAmount: 2_500_000n,
+        finalAmount: 2_509_250n,
+        overpaymentAmount: null,
+      });
+      expect(result).toMatchObject({ kind: 'REFUSED', code: 'nexa.tonpays_v2_state_changed' });
+      expect(fetch.mock.calls.map(([, request]) => request.method)).toEqual(['GET']);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it('cancels without a request body and sends the documented custom-card reason', async () => {
     const { client, fetch } = clientFor(
       success({ ...hostedInvoice, status: 'cancelled' }),
