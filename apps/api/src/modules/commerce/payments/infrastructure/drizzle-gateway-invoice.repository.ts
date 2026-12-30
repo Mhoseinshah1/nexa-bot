@@ -1,5 +1,6 @@
 import type { TetraPayEvidence } from '@nexa/contracts';
 import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lte, ne, or, sql } from 'drizzle-orm';
+import { TETRAPAY_CLAIM_MS } from '../application/tetrapay-ports.js';
 import { STARS_REFUNDED_STATUS } from '../domain/telegram-stars.js';
 import {
   TONPAYS_V2_RECEIPT_SEEN,
@@ -1601,7 +1602,21 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
         // A read already in flight might still describe the rejected one.
         ...(result.tetraPay != null && pendingDecisionRead !== null
           ? {
+              // A read already in flight at timeout cannot authorize a replay. Preserve
+              // the original decision and permit it only for the same underpayment.
               tetraPayPartialRequest: sql`CASE
+                WHEN (coalesce(${gatewayInvoices.tetraPayPartialRequest}->>'responseCode', 'UNKNOWN') = 'UNKNOWN'
+                    OR ${gatewayInvoices.tetraPayPartialRequest}->>'responseCode' ~ '^http[.](timeout|network([.][A-Z0-9_]+)?|5[0-9][0-9])$')
+                  AND coalesce(
+                    (${gatewayInvoices.tetraPayPartialRequest}->>'unknownAt')::timestamptz,
+                    (${gatewayInvoices.tetraPayPartialRequest}->>'sentAt')::timestamptz + ${TETRAPAY_CLAIM_MS} * interval '1 millisecond'
+                  ) < ${result.tetraPayReadStartedAt}::timestamptz
+                  AND ${result.tetraPay.status}::text = 'pending'
+                  AND coalesce(${gatewayInvoices.tetraPayPartialRequest}->>'receivedRial',
+                    ${gatewayInvoices.tetraPayEvidence}->'underpaid'->>'receivedRial')
+                      = ${result.tetraPay.underpaid?.receivedRial ?? null}::text
+                  THEN ${gatewayInvoices.tetraPayPartialRequest}
+                    || jsonb_build_object('responseCode', 'UNKNOWN', 'retryAt', ${now.toISOString()}::text)
                 WHEN ${gatewayInvoices.tetraPayPartialRequest}->>'decision' = 'reject'
                   AND (((${gatewayInvoices.tetraPayPartialRequest}->>'rejectedAt')::timestamptz
                       < ${result.tetraPayReadStartedAt}::timestamptz)

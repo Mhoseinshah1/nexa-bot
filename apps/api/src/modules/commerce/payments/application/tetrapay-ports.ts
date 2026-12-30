@@ -23,12 +23,16 @@ export type SandboxAttempt = Omit<
   readonly decision: TetraPayPartialDecision | null;
 };
 
+export const TETRAPAY_CLAIM_MS = 30_000;
+
 export interface TetraPayPartialRequest {
   readonly id: string;
   readonly decision: TetraPayPartialDecision;
   readonly sentAt: string;
   readonly responseCode: string | null;
   readonly rejectedAt?: string;
+  readonly unknownAt?: string;
+  readonly receivedRial?: string;
   readonly retryAt?: string;
 }
 

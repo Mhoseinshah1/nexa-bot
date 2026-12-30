@@ -68,6 +68,7 @@ class Provider {
   missing = false;
   rateLimit = false;
   loseCreateResponse = false;
+  loseDecision: 'before' | 'after' | null = null;
 
   readonly fetch: typeof globalThis.fetch = async (input, options) => {
     const url = new URL(String(input));
@@ -111,6 +112,7 @@ class Provider {
     const link = this.links.find((l) => l.host === base && l.token === token);
     if (link === undefined || this.missing) return this.json(404, { error: { code: 'NOT_FOUND' } });
     if (action === 'partial') {
+      if (this.loseDecision === 'before') throw new DOMException('timeout', 'AbortError');
       if (!link.underpaid) return this.json(409, { error: { code: 'NOT_UNDERPAID' } });
       link.underpaid = false;
       if (decision === 'accept') {
@@ -119,6 +121,7 @@ class Provider {
         link.status = 'created';
         link.received = null;
       }
+      if (this.loseDecision === 'after') throw new DOMException('timeout', 'AbortError');
     }
     return this.json(200, {
       ...this.figures(link),
@@ -632,6 +635,42 @@ describe('TetraPay v1, with the real container and isolated database', () => {
     ).rejects.toThrow();
     expect(provider.requests).toHaveLength(1);
   });
+
+  it.each(['before', 'after'] as const)(
+    'reconciles an answer lost %s the provider applied a partial decision',
+    async (when) => {
+      const { link, paymentId } = await prodTopup();
+      provider.underpay(link);
+      await productionVerify(paymentId);
+      const decide = (decision: 'accept' | 'reject') =>
+        ctx.container.tetraPay.decideProduction(tenantA, owner, paymentId, decision, key());
+      provider.loseDecision = when;
+      await decide('accept');
+      provider.loseDecision = null;
+      expect((await consoleView()).productionUnderpayments[0]).toMatchObject({
+        responseCode: 'UNKNOWN',
+      });
+      await expect(decide('accept')).rejects.toThrow();
+      expect((await effects())?.['wallet']).toBe(0);
+      await productionVerify(paymentId);
+      await expect(decide('reject')).rejects.toThrow();
+      if (when === 'before') {
+        expect((await consoleView()).productionUnderpayments[0]).toMatchObject({
+          decision: 'accept',
+          responseCode: 'RETRY_ALLOWED',
+        });
+        await decide('accept');
+        expect((await effects())?.['wallet']).toBe(0);
+        await productionVerify(paymentId);
+      } else {
+        await expect(decide('accept')).rejects.toThrow();
+      }
+      expect(provider.requests.filter(({ path }) => path.includes('/partial/'))).toHaveLength(
+        when === 'before' ? 2 : 1,
+      );
+      expect((await effects())?.['wallet']).toBe(1);
+    },
+  );
 
   it.each(['accept', 'reject'] as const)(
     'records a manual %s and confirms only through the worker verify',
