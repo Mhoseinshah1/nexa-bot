@@ -232,6 +232,8 @@ export const orderCostObservationSchema = z.object({
   recordedAt: z.iso.datetime(),
   recordedBy: z.uuid(),
   supersedesId: z.uuid().nullable(),
+  /** Only on a reconciled purchase or its revisions. Corrections retain the purchase currency. */
+  supplier: z.object({ currency: currencyCodeSchema, mayCorrect: z.boolean() }).optional(),
   /** No later correction replaces it. */
   current: z.boolean(),
 });

@@ -89,6 +89,77 @@ describe('what a sale cost, in the Web Admin', () => {
     });
   });
 
+  it('restores a withdrawn statement by correcting the current revision, never its root', async () => {
+    const withdrawal = {
+      ...observation,
+      id: '01920000-0000-7000-8000-000000000005',
+      evidence: 'STATEMENT' as const,
+      amountMinor: null,
+      convertedMinor: null,
+      supersedesId: observation.id,
+    };
+    const api = stubApi([
+      {
+        url,
+        method: 'GET',
+        body: cost({ observations: [{ ...observation, current: false }, withdrawal] }),
+      },
+      { url: observe, method: 'POST', body: { id: '01920000-0000-7000-8000-000000000006' } },
+    ]);
+    renderPage(<OrderCostCard orderId={ORDER} mayEdit />);
+    const table = await screen.findByRole('table', { name: t('web.cost_observations') });
+    fireEvent.click(within(table).getByRole('button', { name: t('web.cost_correct') }));
+    const form = within(screen.getByRole('form', { name: t('web.cost_correct') }));
+    expect(form.queryByLabelText(t('web.cost_withdraw_charge'))).toBeNull();
+    const submit = form.getByRole('button', { name: t('web.cost_correct') });
+    expect(submit).toBeDisabled();
+    fireEvent.change(form.getByLabelText(t('web.cost_amount')), { target: { value: '۳۵۰' } });
+    fireEvent.click(submit);
+    await waitFor(() => {
+      expect(api.calls.find(({ method }) => method === 'POST')?.body).toMatchObject({
+        component: 'PROCUREMENT',
+        evidence: 'STATEMENT',
+        amountMinor: '350',
+        currency: 'IRT',
+        reference: 'INV-1',
+        supersedesId: withdrawal.id,
+      });
+    });
+  });
+
+  it.each([true, false])(
+    'keeps supplier corrections within the purchase currency and grant (%s)',
+    async (mayCorrect) => {
+      const linked = { ...observation, supplier: { currency: 'IRT' as const, mayCorrect } };
+      const api = stubApi([
+        { url, method: 'GET', body: cost({ observations: [linked] }) },
+        { url: observe, method: 'POST', body: { id: observation.id } },
+      ]);
+      renderPage(<OrderCostCard orderId={ORDER} mayEdit />);
+      const table = await screen.findByRole('table', { name: t('web.cost_observations') });
+      const correct = within(table).queryByRole('button', { name: t('web.cost_correct') });
+      expect(screen.getByLabelText(t('web.cost_currency'))).toBeEnabled();
+      if (!mayCorrect) {
+        expect(correct).toBeNull();
+        return;
+      }
+      fireEvent.click(correct!);
+      const form = within(screen.getByRole('form', { name: t('web.cost_correct') }));
+      const currency = form.getByLabelText(t('web.cost_currency'));
+      expect(currency).toBeDisabled();
+      expect(currency).toHaveValue('IRT');
+      fireEvent.change(form.getByLabelText(t('web.cost_amount')), { target: { value: '300' } });
+      fireEvent.click(form.getByRole('button', { name: t('web.cost_correct') }));
+      await waitFor(() =>
+        expect(api.calls.find(({ method }) => method === 'POST')?.body).toMatchObject({
+          currency: 'IRT',
+          amountMinor: '300',
+          supersedesId: observation.id,
+        }),
+      );
+    },
+  );
+
   it('states a cost in the currency’s own units, and refuses more decimals than it has', async () => {
     const api = stubApi([
       { url: API_PREFIX + COST_ROUTES.rules, method: 'GET', body: { items: [], nextCursor: null } },

@@ -20,6 +20,7 @@ import {
   supplyEstimateEligible,
 } from '../../costs/infrastructure/estimate-eligibility.js';
 import { tonPaysMerchantFee } from '../../costs/infrastructure/provider-fee.js';
+import { incompleteSupplierCosts } from '../../costs/infrastructure/supplier-cost.js';
 import type { ProfitFacts, ProfitItem } from '../application/profit-statement.js';
 import type { ProfitReader, Window } from '../application/ports.js';
 
@@ -83,13 +84,14 @@ const TIER_JOINS = sql`
 export const COST_CTES = sql`
   charged AS (
     SELECT ob.order_id, ob.component,
-           CASE WHEN bool_or(ob.converted_amount IS NULL) THEN NULL
+           CASE WHEN bool_or(ob.converted_amount IS NULL)
+                 OR (ob.component='PROCUREMENT' AND ${incompleteSupplierCosts(sql`ob.tenant_id`, sql`ob.order_id`)}) THEN NULL
                 ELSE sum(ob.converted_amount) END AS amount
       FROM order_cost_observations ob JOIN sold ON sold.id = ob.order_id
      WHERE ob.tenant_id = sold.tenant_id AND ob.amount IS NOT NULL
        AND NOT EXISTS (SELECT 1 FROM order_cost_observations later
                         WHERE later.tenant_id = ob.tenant_id AND later.supersedes_id = ob.id)
-     GROUP BY 1, 2
+     GROUP BY 1, 2, ob.tenant_id
   ), stated AS (
     SELECT cl.order_id, cl.component,
            CASE WHEN bool_or(cl.converted_amount IS NULL) THEN NULL

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useQuery, useMutation } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   CURRENCY_CODES,
   DIGITAL_MANUAL_FULFILLMENT_STATES,
@@ -7,7 +7,9 @@ import {
   type SupplierReport,
   type SupplierReportQuery,
 } from '@nexa/contracts';
-import { fetchSupplierReport } from '../api/client';
+import { useSubmissionKey } from '../submission-key';
+import { useUnsavedChanges } from '../ui/unsaved';
+import { fetchSupplierReport, reviewSupplierCost } from '../api/client';
 import { t, type WebKey } from '../i18n/web.fa';
 import { Card, Field, Select, Input, Button, Banner, Disclosure, ErrorRef } from '../ui/kit';
 import { DateField } from '../ui/date-field';
@@ -55,6 +57,9 @@ const money = {
 const labels = {
   createdAt: 'web.sr_created',
   supplierName: 'web.supplier_name',
+  supplierId: 'web.sr_supplier_id',
+  observationId: 'web.sr_observation',
+  reviewReference: 'web.sr_reference',
   sku: 'web.supplier_sku',
   quantity: 'web.sr_quantity',
   product: 'web.sr_product',
@@ -105,9 +110,11 @@ function download(rows: Row[], format: 'csv' | 'xlsx') {
 const day = 86400000;
 export function SupplierReportPanel({
   mayExport,
+  mayReview = false,
   mayViewOrders,
 }: {
   readonly mayExport: boolean;
+  readonly mayReview?: boolean;
   readonly mayViewOrders: boolean;
 }) {
   const [from, setFrom] = useState(() =>
@@ -225,7 +232,7 @@ export function SupplierReportPanel({
           <p>{t('web.sr_warning')}</p>
           {report.data.totals.map((total) => (
             <Card
-              key={total.supplierName + total.currency}
+              key={(total.supplierId ?? total.supplierName) + total.currency}
               title={total.supplierName + ' · ' + total.currency}
             >
               <p>
@@ -274,6 +281,17 @@ export function SupplierReportPanel({
                   <bdi>{row.paymentId ?? '—'}</bdi>
                 </dd>
               </dl>
+              {row.reference && !row.observationId && <p>{t('web.sr_historical')}</p>}
+              {mayReview &&
+                row.observationId &&
+                !row.reviewReference &&
+                row.finding !== 'MATCH' && (
+                  <Review
+                    key={row.observationId}
+                    intentId={row.intentId}
+                    observationId={row.observationId}
+                  />
+                )}
               {mayViewOrders && row.orderId && (
                 <DigLink to={`orders/${row.orderId}`}>{t('web.order_detail')}</DigLink>
               )}
@@ -282,5 +300,61 @@ export function SupplierReportPanel({
         </>
       )}
     </Card>
+  );
+}
+
+function Review({
+  intentId,
+  observationId,
+}: {
+  readonly intentId: string;
+  readonly observationId: string;
+}) {
+  const client = useQueryClient();
+  const [value, setValue] = useState('');
+  const reference = value.trim();
+  useUnsavedChanges(value !== '');
+  const key = useSubmissionKey();
+  const save = useMutation({
+    mutationFn: () =>
+      reviewSupplierCost(intentId, {
+        observationId,
+        reference,
+        idempotencyKey: key.current({ intentId, observationId, reference }),
+      }),
+    onSuccess: async () => {
+      key.settle();
+      setValue('');
+      await client.invalidateQueries({ queryKey: ['supplier-report'] });
+    },
+    onError: (error) => key.settleOn(error),
+  });
+  const id = 'sr-review-' + observationId;
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (reference && !save.isPending) save.mutate();
+      }}
+    >
+      <p>{t('web.sr_review_note')}</p>
+      <Field htmlFor={id} label={t('web.sr_reference')}>
+        <Input
+          id={id}
+          disabled={save.isPending}
+          maxLength={120}
+          value={value}
+          onChange={(event) => setValue(event.target.value)}
+        />
+      </Field>
+      {save.isError && (
+        <Banner tone="danger">
+          {messageFor(save.error)} <ErrorRef error={save.error} />
+        </Banner>
+      )}
+      <Button type="submit" disabled={!reference || save.isPending}>
+        {t('web.sr_review_action')}
+      </Button>
+    </form>
   );
 }

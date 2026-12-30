@@ -7668,6 +7668,7 @@ import {
   DIGITAL_SUPPLIER_ROUTES,
   supplierReportSchema,
   type SupplierReportQuery,
+  type SupplierCostReview,
   digitalSupplierCatalogSchema,
   type DigitalSupplierSimulation,
   digitalSupplierOptionsSchema,
@@ -7694,6 +7695,14 @@ export function fetchSupplierPurchases(status: string | null, cursor: string | n
     digitalSupplierPurchasePageSchema,
   );
 }
+export function reviewSupplierCost(intentId: string, input: SupplierCostReview) {
+  return post(
+    DIGITAL_SUPPLIER_ROUTES.review.replace(':intentId', encodeURIComponent(intentId)),
+    input,
+    expenseRecordedSchema,
+  );
+}
+
 export function reconcileSupplierPurchase(
   intentId: string,
   input: { actualTotalMinor: string; reference: string; idempotencyKey: string },

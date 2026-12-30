@@ -61,6 +61,7 @@ export function DigitalSuppliersPage({
   denied,
   mayEdit,
   mayExport,
+  mayEditCosts = false,
   mayReconcile,
   mayManage,
   mayViewCatalog,
@@ -69,6 +70,7 @@ export function DigitalSuppliersPage({
   readonly denied: boolean;
   readonly mayEdit: boolean;
   readonly mayExport?: boolean;
+  readonly mayEditCosts?: boolean;
   readonly mayReconcile: boolean;
   readonly mayManage: boolean;
   readonly mayViewCatalog: boolean;
@@ -158,7 +160,11 @@ export function DigitalSuppliersPage({
           </>
         )}
       </StateSwitch>
-      <SupplierReportPanel mayExport={mayExport === true} mayViewOrders={mayViewOrders} />
+      <SupplierReportPanel
+        mayReview={mayReconcile}
+        mayExport={mayExport === true}
+        mayViewOrders={mayViewOrders}
+      />
       <Card title={t('web.supplier_purchases')}>
         <Field label={t('web.status')} htmlFor="supplier-status">
           <Select
@@ -185,6 +191,7 @@ export function DigitalSuppliersPage({
                   key={row.intentId}
                   row={row}
                   mayReconcile={mayReconcile}
+                  mayEditCosts={mayEditCosts}
                   mayManage={mayManage}
                   mayViewOrders={mayViewOrders}
                 />
@@ -496,11 +503,13 @@ function MappingForm({
   );
 }
 function PurchaseRow({
+  mayEditCosts,
   row,
   mayReconcile,
   mayManage,
   mayViewOrders,
 }: {
+  readonly mayEditCosts: boolean;
   readonly row: Purchase;
   readonly mayReconcile: boolean;
   readonly mayManage: boolean;
@@ -523,7 +532,15 @@ function PurchaseRow({
     onSuccess: async () => {
       key.settle();
       setDirty(false);
-      await client.invalidateQueries({ queryKey: ['supplier-purchases'] });
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ['supplier-report'] }),
+        client.invalidateQueries({ queryKey: ['reports'] }),
+        client.invalidateQueries({
+          queryKey: row.orderId === null ? ['costs', 'order'] : ['costs', 'order', row.orderId],
+          refetchType: row.orderId === null ? 'none' : 'active',
+        }),
+        client.invalidateQueries({ queryKey: ['supplier-purchases'] }),
+      ]);
     },
     onError: (error) => key.settleOn(error),
   });
@@ -533,7 +550,7 @@ function PurchaseRow({
         {row.supplierName} · {row.sku} · {t(STATUS[row.status])}
       </p>
       <p>
-        {mayViewOrders && (
+        {mayViewOrders && row.orderId !== null && (
           <>
             <DigLink to={`orders/${row.orderId}`}>{t('web.order_detail')}</DigLink> ·{' '}
           </>
@@ -549,7 +566,7 @@ function PurchaseRow({
       )}
       {row.reconciliation !== null ? (
         <p>
-          {t('web.supplier_actual')}:{' '}
+          {t('web.supplier_original_cost')}:{' '}
           {formatMoneyText({
             amountMinor: row.reconciliation.actualTotalMinor,
             currency: row.currency,
@@ -558,6 +575,7 @@ function PurchaseRow({
         </p>
       ) : (
         mayReconcile &&
+        mayEditCosts &&
         (row.status === 'EXECUTED' || row.status === 'NOT_EXECUTED') && (
           <form
             onSubmit={(e) => {
@@ -565,6 +583,7 @@ function PurchaseRow({
               if (minor.test(amount) && reference.trim()) save.mutate();
             }}
           >
+            <p>{t('web.supplier_cost_notice')}</p>
             <Field
               label={`${t('web.supplier_actual_minor')} (${row.currency})`}
               htmlFor={`actual-${row.intentId}`}

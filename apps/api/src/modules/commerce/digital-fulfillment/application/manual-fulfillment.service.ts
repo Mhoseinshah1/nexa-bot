@@ -207,7 +207,15 @@ export class ManualFulfillmentService {
       await repository.change(scope, before, mutation, tx);
       if (command.action === 'START' && command.supplier !== undefined) {
         if (mutation.kind !== 'START' || this.deps.suppliers === undefined) throw unavailable();
-        await this.deps.suppliers.plan(scope, stepId, mutation.intentId, command.supplier, at, tx);
+        await this.deps.suppliers.plan(
+          scope,
+          actor,
+          stepId,
+          mutation.intentId,
+          command.supplier,
+          at,
+          tx,
+        );
       }
       const result = statusOf(await repository.read(scope, stepId, tx), actor.id);
       if (result.state === 'DELIVERED' || result.state === 'REFUND_REQUESTED') {

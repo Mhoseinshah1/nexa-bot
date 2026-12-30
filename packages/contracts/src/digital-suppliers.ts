@@ -8,6 +8,7 @@ export const DIGITAL_SUPPLIER_ROUTES = {
   purchases: '/virtual-services/supplier-purchases',
   report: '/virtual-services/supplier-report',
   simulate: '/virtual-services/supplier-purchases/:intentId/simulation',
+  review: '/virtual-services/supplier-purchases/:intentId/review',
   reconcile: '/virtual-services/supplier-purchases/:intentId/reconciliation',
 } as const;
 
@@ -92,6 +93,14 @@ export const digitalSupplierOptionsSchema = z.strictObject({
   ),
 });
 
+// A review acknowledges this exact cost observation, never a later correction.
+export const supplierCostReviewSchema = z.strictObject({
+  observationId: id,
+  reference: label,
+  idempotencyKey: key,
+});
+export type SupplierCostReview = z.infer<typeof supplierCostReviewSchema>;
+
 export const digitalSupplierReconciliationSchema = z.strictObject({
   actualTotalMinor: minor,
   reference: label,
@@ -106,7 +115,8 @@ export const digitalSupplierPurchasePageSchema = z.strictObject({
   items: z.array(
     z.strictObject({
       intentId: id,
-      orderId: id,
+      /** Redacted without digital.orders.view, as in the financial report. */
+      orderId: id.nullable(),
       supplierName: label,
       sku: label,
       quantity: z.number().int().positive(),
@@ -144,6 +154,7 @@ export const supplierReportQuerySchema = z
 export type SupplierReportQuery = z.infer<typeof supplierReportQuerySchema>;
 const amount = z.string().regex(/^-?[0-9]+$/u);
 const reportRow = z.strictObject({
+  supplierId: id.nullable().optional(),
   intentId: id,
   orderId: id.nullable(),
   createdAt: z.iso.datetime(),
@@ -168,6 +179,9 @@ const reportRow = z.strictObject({
   compensation: amount.nullable(),
   paymentId: id.nullable(),
   reviewedAt: z.iso.datetime().nullable(),
+  /** Missing on old servers. Null for reconciliations predating order-cost posting. */
+  observationId: id.nullable().optional(),
+  reviewReference: z.string().nullable().optional(),
 });
 export type SupplierEvidenceRow = z.infer<typeof reportRow>;
 export const supplierReportSchema = z.strictObject({
@@ -191,6 +205,7 @@ export const supplierReportSchema = z.strictObject({
     z.strictObject({
       currency: currencyCodeSchema,
       supplierName: label,
+      supplierId: id.nullable().optional(),
       count: z.number().int().nonnegative(),
       executed: z.number().int().nonnegative(),
       failed: z.number().int().nonnegative(),

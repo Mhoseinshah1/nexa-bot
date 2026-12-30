@@ -32,6 +32,7 @@ import {
 } from '../../../../infrastructure/persistence/schema.js';
 import { deliveredTrial, supplyEstimateEligible } from './estimate-eligibility.js';
 import { tonPaysMerchantFee } from './provider-fee.js';
+import { incompleteSupplierCosts, procurementReferenceAvailable } from './supplier-cost.js';
 import {
   requireTenantId,
   type TransactionScope,
@@ -389,6 +390,10 @@ export class DrizzleCostRepository implements CostRepository {
       .select({
         id: orders.id,
         purpose: orders.purpose,
+        incompleteSupplierCosts:
+          capture === undefined
+            ? incompleteSupplierCosts(sql`orders.tenant_id`, sql`orders.id`)
+            : sql<boolean>`false`,
         currency: orders.currency,
         settledAt: orders.settledAt,
         productId: orders.productId,
@@ -583,6 +588,34 @@ export class DrizzleCostRepository implements CostRepository {
       ...row,
       converted: convertedAmount,
     }));
+  }
+
+  async supplierCurrencies(scope: TenantContext, orderId: string, tx?: TransactionScope) {
+    const tenantId = requireTenantId(scope);
+    // Follow the immutable purchase intent, never a note, a supplier name or the live mapping.
+    // Include old revisions so an idempotent retry is subject to the same authority.
+    const { rows } = await this.exec(tx).execute<{ id: string; currency: CurrencyCode }>(sql`
+      WITH RECURSIVE linked AS (
+        SELECT o.id,p.currency FROM order_cost_observations o
+        JOIN dp_supplier_purchases p ON p.tenant_id=o.tenant_id AND p.intent_id=o.id
+        WHERE o.tenant_id=${tenantId} AND o.order_id=${orderId}
+          AND o.component='PROCUREMENT' AND o.supersedes_id IS NULL
+        UNION ALL
+        SELECT n.id,l.currency FROM linked l JOIN order_cost_observations n
+          ON n.tenant_id=${tenantId} AND n.order_id=${orderId} AND n.supersedes_id=l.id
+          AND n.component='PROCUREMENT'
+      ) SELECT id,currency FROM linked`);
+    return new Map(rows.map(({ id, currency }) => [id, currency]));
+  }
+
+  referenceAvailable(
+    scope: TenantContext,
+    orderId: string,
+    rootId: string,
+    reference: string,
+    { tx }: TransactionScope,
+  ) {
+    return procurementReferenceAvailable(tx, requireTenantId(scope), orderId, rootId, reference);
   }
 
   async insertObservation(

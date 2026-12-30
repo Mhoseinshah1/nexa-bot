@@ -1,8 +1,23 @@
 import { sql, type SQL } from 'drizzle-orm';
 import type { SupplierEvidenceRow, SupplierReportQuery } from '@nexa/contracts';
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
+import {
+  currentSupplierCost,
+  supplierAtPurchase,
+} from '../../costs/infrastructure/supplier-cost.js';
 import { tonPaysMerchantFee } from '../../costs/infrastructure/provider-fee.js';
 import { COST_CTES, SALE } from '../../reporting/infrastructure/drizzle-profit.reader.js';
+
+export function latestSupplierEvidence(tenant: SQL, order: SQL, intent: SQL) {
+  return sql`
+ SELECT r.*, (
+    SELECT a.after->>'reference' FROM audit_logs a
+    WHERE a.tenant_id=${tenant} AND a.entity_type='DigitalSupplier'
+      AND a.entity_id=${intent}::text AND a.action='digital.supplier.review'
+      AND a.result='SUCCESS' AND a.after->>'observationId'=r.id::text
+    ORDER BY a.occurred_at DESC,a.id DESC LIMIT 1
+ ) AS review_ref FROM (${currentSupplierCost(tenant, order, intent)}) r`;
+}
 
 export async function readSupplierEvidence(
   tenantId: string,
@@ -15,21 +30,22 @@ export async function readSupplierEvidence(
   // Detect duplicated references and non-unique order attribution BEFORE
   // narrowing by day, SKU or status. A filter cannot erase a second claim.
   const result = await tx.execute(sql`
-    WITH duplicate_refs AS (
-      SELECT lower(btrim(b.supplier_name)) AS supplier,lower(btrim(r.reference)) AS ref
-      FROM dp_supplier_reconciliations r
-      JOIN dp_supplier_purchases b ON b.tenant_id=r.tenant_id AND b.intent_id=r.intent_id
-      WHERE r.tenant_id=${tenantId}
-      GROUP BY 1,2 HAVING count(*) > 1
+    WITH purchases AS MATERIALIZED (
+      SELECT b.*, ${supplierAtPurchase(sql`b.tenant_id`, sql`b.intent_id`)} AS supplier_id
+      FROM dp_supplier_purchases b WHERE b.tenant_id=${tenantId}
     ), history AS (
       SELECT b.*, i.state AS status, s.order_id, s.line_id, s.state AS delivery,
         r.actual_total_minor, r.reference, r.created_at AS reviewed_at,
-        d.ref IS NOT NULL AS duplicate
-      FROM dp_supplier_purchases b
+        -- Match supplierReport's identity groups. An old purchase has only
+        -- its frozen name. A renamed supplier with an ID keeps its identity.
+        count(r.reference) OVER (
+          PARTITION BY b.supplier_id, CASE WHEN b.supplier_id IS NULL THEN b.supplier_name END,
+                       lower(btrim(r.reference))
+        ) > 1 AS duplicate
+      FROM purchases b
       JOIN dp_execution_intents i ON i.tenant_id=b.tenant_id AND i.id=b.intent_id
       JOIN dp_manual_steps s ON s.tenant_id=i.tenant_id AND s.id=i.step_id
       LEFT JOIN dp_supplier_reconciliations r ON r.tenant_id=b.tenant_id AND r.intent_id=b.intent_id
-      LEFT JOIN duplicate_refs d ON d.supplier=lower(btrim(b.supplier_name)) AND d.ref=lower(btrim(r.reference))
       WHERE b.tenant_id=${tenantId}
     ), selected AS MATERIALIZED (
       SELECT h.*, dl.product_title, dl.variant_title, dc.title_fa AS category,
@@ -63,10 +79,13 @@ export async function readSupplierEvidence(
       SELECT DISTINCT tenant_id, order_id AS id FROM selected WHERE attributable
     ), ${COST_CTES}
     SELECT h.intent_id AS "intentId", h.order_id AS "orderId", h.supplier_name AS "supplierName",
-      h.sku,h.quantity,h.product_title AS product,h.variant_title AS variant,h.category,h.tier,
+      h.supplier_id AS "supplierId", h.sku,h.quantity,h.product_title AS product,h.variant_title AS variant,h.category,h.tier,
       h.status,h.delivery,h.currency,h.sale_currency AS "saleCurrency",
-      h.estimated_total_minor::text AS estimated,h.actual_total_minor::text AS actual,
-      h.reference,h.duplicate,h.created_at::text AS "createdAt",h.reviewed_at::text AS "reviewedAt",
+      h.estimated_total_minor::text AS estimated,CASE WHEN c.id IS NULL THEN h.actual_total_minor::text
+            WHEN c.currency=h.currency THEN c.amount::text END AS actual,
+      c.id AS "observationId", c.review_ref AS "reviewReference",
+      coalesce(c.reference,h.reference) AS reference,h.duplicate,h.created_at::text AS "createdAt",
+      coalesce(c.recorded_at,h.reviewed_at)::text AS "reviewedAt",
       CASE WHEN h.attributable THEN h.total_amount::text END AS sales,
       CASE WHEN h.attributable AND NOT coalesce(r.incompatible,false)
            AND (h.total_amount=0 OR r.total IS NOT NULL OR o.state <> 'REFUNDED')
@@ -77,6 +96,7 @@ export async function readSupplierEvidence(
     FROM selected h
     JOIN orders o ON o.tenant_id=h.tenant_id AND o.id=h.order_id
     LEFT JOIN cost k ON k.order_id=h.order_id
+    LEFT JOIN LATERAL (${latestSupplierEvidence(sql`h.tenant_id`, sql`h.order_id`, sql`h.intent_id`)}) c ON true
     LEFT JOIN LATERAL (
       SELECT CASE WHEN count(*)=1 THEN min(p.id::text) END AS payment_id,
         CASE WHEN count(*)=1 THEN sum(${tonPaysMerchantFee(sql`g.tonpays_v2_merchant_fee`, sql`p.currency`)}) END AS fee

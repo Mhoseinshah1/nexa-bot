@@ -98,6 +98,18 @@ export class ManualFulfillmentController {
     return this.container.supplierPurchases.simulate(scope, actor, intentId, input);
   }
 
+  @Post(DIGITAL_SUPPLIER_ROUTES.review)
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  async reviewSupplier(
+    @Req() request: FastifyRequest,
+    @Param('intentId') intentId: string,
+    @Body() input: unknown,
+  ) {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    return this.container.supplierPurchases.review(scope, actor, intentId, input);
+  }
+
   @Post(DIGITAL_SUPPLIER_ROUTES.reconcile)
   @HttpCode(200)
   @Header('Cache-Control', 'no-store')

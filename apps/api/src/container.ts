@@ -7310,6 +7310,7 @@ export function createContainer(
   const reportAccess = new ReportAccess(guard, admins, opsLog);
   const supplierPurchases = new SupplierPurchasesService({
     repository: new DrizzleSupplierPurchases(),
+    costs: { recordSupplierCharge: (...args) => costService.recordSupplierCharge(...args) },
     access: reportAccess,
     scopeActivity: tenants,
     idempotency,

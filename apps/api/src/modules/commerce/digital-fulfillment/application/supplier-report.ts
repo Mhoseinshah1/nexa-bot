@@ -22,7 +22,7 @@ function margin(gross: string | null, sales: string | null, refunds: string | nu
 export function supplierReport(evidence: SupplierEvidenceRow[]): SupplierReport {
   const rows = evidence.map((row): ReportRow => {
     const issue = finding(row);
-    const complete = issue === 'MATCH' || issue === 'VARIANCE';
+    const complete = issue === 'MATCH' || issue === 'VARIANCE' || issue === 'FAILED_CHARGE';
     const variance =
       complete && row.actual !== null
         ? (BigInt(row.actual) - BigInt(row.estimated)).toString()
@@ -44,11 +44,15 @@ export function supplierReport(evidence: SupplierEvidenceRow[]): SupplierReport 
       marginBps: margin(gross, row.sales, row.refunds),
     };
   });
-  // The frozen supplier name is the only historical supplier identifier on a
-  // purchase. A mapping may have been reassigned after the purchase.
+  // A mutable mapping or label cannot identify an older purchase. Keep legacy
+  // entries without a frozen identity separate from identified purchases.
   const groups = new Map<string, ReportRow[]>();
   for (const row of rows) {
-    const key = JSON.stringify([row.supplierName, row.currency]);
+    const key = JSON.stringify([
+      row.supplierId ?? null,
+      row.supplierId ? null : row.supplierName,
+      row.currency,
+    ]);
     const existing = groups.get(key);
     if (existing) existing.push(row);
     else groups.set(key, [row]);
@@ -78,6 +82,7 @@ export function supplierReport(evidence: SupplierEvidenceRow[]): SupplierReport 
     return {
       currency,
       supplierName,
+      supplierId: first.supplierId ?? null,
       count: group.length,
       executed: count('EXECUTED'),
       failed: count('NOT_EXECUTED'),

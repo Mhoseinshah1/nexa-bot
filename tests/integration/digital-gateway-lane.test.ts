@@ -1214,6 +1214,7 @@ describe('the digital shop’s own payment accounts', () => {
     await check('DELIVERED');
     await simulate({ action: 'REFUND', idempotencyKey: randomUUID() });
     await check('REFUNDED');
+    expect((await ctx.container.costs.order(tenantA, owner, orderId)).observations).toEqual([]);
     const range = {
       from: new Date(ctx.container.clock.now().getTime() - 86400000).toISOString(),
       to: new Date(ctx.container.clock.now().getTime() + 86400000).toISOString(),

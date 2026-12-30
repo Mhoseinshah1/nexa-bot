@@ -86,3 +86,15 @@ describe('supplier report evidence', () => {
     ).toBe(false);
   });
 });
+
+it('tracks stable identities across renames and retains failed paid attempts without allocating sales', () => {
+  const rows = supplierReport([
+    { ...base, supplierId: 'one', status: 'NOT_EXECUTED', sales: null },
+    { ...base, supplierId: 'one', supplierName: 'renamed', intentId: 'b', sales: null },
+    { ...base, supplierId: 'two', intentId: 'c' },
+  ]).totals;
+  expect(rows).toMatchObject([
+    { supplierId: 'one', count: 2, failed: 1, actual: '130', gross: null, sales: null },
+    { supplierId: 'two', count: 1, actual: '65' },
+  ]);
+});
