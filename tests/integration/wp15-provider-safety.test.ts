@@ -261,6 +261,35 @@ describe('WP15 provider safety: provenance, propagation and termination', () => 
   // G7 — provenance
   // =========================================================================
 
+  it('G7: acceptance cannot authorize delivery or adoption of a different account', async () => {
+    panel.userReadExtras['username'] = 'another-account';
+    panel.userReadExtras['subscription_url'] = '/sub/another-account/token';
+    const orderId = await paidOrder('g7-wrong-account');
+    await ctx.container.provisionerLoop.tick();
+    const service = await serviceOf(orderId);
+    const create = (await opsOf(service.id)).find((one) => one.type === 'PROVISION');
+    expect(create?.state).toBe('UNKNOWN');
+    expect(create?.createAcceptedAt).not.toBeNull();
+    expect(service).toMatchObject({ state: 'UNRECONCILED', subscriptionUrl: null });
+
+    await makeDue();
+    await ctx.container.provisionerLoop.tick();
+    expect(await services.findById(tenantA, service.id)).toMatchObject({
+      state: 'UNRECONCILED',
+      subscriptionUrl: null,
+    });
+
+    delete panel.userReadExtras['username'];
+    delete panel.userReadExtras['subscription_url'];
+    await makeDue();
+    await ctx.container.provisionerLoop.tick();
+    const after = await services.findById(tenantA, service.id);
+    expect(after?.state).toBe('ACTIVE');
+    expect(after?.subscriptionUrl).toContain(`/sub/${service.providerUsername}/`);
+    expect(panel.createCalls()).toBe(1);
+    expect(await refundCount(orderId)).toBe(0);
+  });
+
   it('G7: an accepted create whose read-back was lost is adopted later, from durable state', async () => {
     panel.droppedReads = 1;
     const orderId = await paidOrder('g7-accepted');

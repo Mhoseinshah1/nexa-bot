@@ -361,8 +361,9 @@ export class MarzbanAdapter implements ProviderAdapter {
     }
     // From here the panel answered the create with a success: every failure below carries
     // `accepted`, the one provenance a later READ may adopt on (G7).
+    // Marzban's UserResponse identifies the account by username alone.
     const record = parseJson(created.bodyText);
-    if (record === null) {
+    if (record === null || record['username'] !== input.username) {
       return { ok: false, failure: 'MALFORMED_RESPONSE', status: created.status, accepted: true };
     }
     const url = absoluteSubscription(target.baseUrl, record['subscription_url']);
@@ -419,8 +420,8 @@ export class MarzbanAdapter implements ProviderAdapter {
     target: ProviderServiceTarget,
     http: ProviderHttpClient,
     username: string,
-    insistOnIdentity: boolean,
-    withDelivery = !insistOnIdentity,
+    includeAccountStatus: boolean,
+    withDelivery = !includeAccountStatus,
   ): Promise<ProviderLookupOutcome> {
     const auth = await this.authenticate(target, http);
     if (!auth.ok) return auth;
@@ -437,7 +438,7 @@ export class MarzbanAdapter implements ProviderAdapter {
       return { ok: false, failure: 'PROVIDER_ERROR', status: read.status };
     }
     const record = parseJson(read.bodyText);
-    if (record === null || (insistOnIdentity && record['username'] !== username)) {
+    if (record === null || record['username'] !== username) {
       return { ok: false, failure: 'MALFORMED_RESPONSE', status: read.status };
     }
     // The record is THERE and its usage cannot be read: a different fact from "not
@@ -454,7 +455,9 @@ export class MarzbanAdapter implements ProviderAdapter {
     const url = withDelivery
       ? absoluteSubscription(target.baseUrl, record['subscription_url'])
       : null;
-    const accountStatus = insistOnIdentity ? observedAccountStatus(record['status']) : undefined;
+    const accountStatus = includeAccountStatus
+      ? observedAccountStatus(record['status'])
+      : undefined;
     return {
       ok: true,
       found: true,
