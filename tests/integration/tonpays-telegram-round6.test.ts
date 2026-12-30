@@ -803,6 +803,45 @@ describe('TonPays Telegram Round 6: remainder, refund, cancel', () => {
     expect(row?.creation_state).toBe('CREATING');
   });
 
+  it.each(['NEW_INVOICE', 'BUYER_CONFLICT'])(
+    'does not cancel a sibling for a stale creation lease (%s)',
+    async (reason) => {
+      const { paymentId: first } = await cardOnScreen();
+      const second = await topupIn(100_000n);
+      const repo = new DrizzleGatewayInvoiceRepository(ctx.container.database.db);
+      let looks = 0;
+      lane = telegramLaneWith(ctx, fake, {
+        providerRequests: (real) =>
+          new Proxy(real, {
+            get(target, property, receiver) {
+              if (property === 'siblingAttempts') {
+                return async (...args: Parameters<typeof real.siblingAttempts>) => {
+                  if (++looks === 1 && reason === 'BUYER_CONFLICT') return [];
+                  const siblings = await real.siblingAttempts(...args);
+                  // Between sibling discovery and enqueuing the cancel a new
+                  // worker acquires the original creation, without sending yet.
+                  clock.shift(180_000);
+                  const taken = await ctx.container.uow.run(tenantA, (tx) =>
+                    repo.claimCreating(tenantA, clock.now(), 60_000, 1, tx),
+                  );
+                  expect(taken.map((row) => row.invoice.paymentId)).toEqual([second.payment.id]);
+                  return siblings;
+                };
+              }
+              return Reflect.get(target, property, receiver) as unknown;
+            },
+          }),
+      });
+      const report = await lane.runOnce(tenantA);
+      expect(fake.cancels).toHaveLength(0);
+      expect((await paymentOf(first)).state).toBe('PENDING');
+      expect(report).toMatchObject({ leaseLost: 1, rowFailures: 0 });
+      expect(
+        await rows(sql`SELECT id FROM gateway_provider_requests WHERE payment_id=${first}`),
+      ).toEqual([]);
+    },
+  );
+
   it('BUYER_HAS_PENDING_INVOICE: the customer’s own pending invoice is cancelled and the create retried ONCE, with the same order id', async () => {
     const { paymentId: first } = await cardOnScreen();
     // Race: the pre-create look finds no sibling; the provider then refuses the create.

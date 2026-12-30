@@ -71,7 +71,11 @@ export interface GatewayProviderRequestLaneDeps {
   readonly requests: GatewayProviderRequestRepository;
   readonly invoices: Pick<
     GatewayInvoiceRepository,
-    'findByPayment' | 'requestInquiry' | 'recordOutcome' | 'lockByProviderOrderId'
+    | 'findByPayment'
+    | 'requestInquiry'
+    | 'recordOutcome'
+    | 'lockByProviderOrderId'
+    | 'lockCreationForCancel'
   >;
   readonly paymentRecords: Pick<PaymentRepository, 'findById'>;
   readonly payments: Pick<PaymentService, 'failGatewayPayment'>;
@@ -531,7 +535,8 @@ export class GatewayProviderRequestLane {
     actor: ActorContext,
     invoice: GatewayInvoiceRecord,
     customerId: string,
-  ): Promise<'PROCEED' | 'DEFER'> {
+    claimedUntil: Date,
+  ): Promise<'PROCEED' | 'DEFER' | 'LOST'> {
     if (invoice.botInstanceId === null) return 'PROCEED';
     const siblings = await this.deps.requests.siblingAttempts(scope, {
       customerId,
@@ -544,8 +549,15 @@ export class GatewayProviderRequestLane {
     if (siblings.some(cancelOutstanding)) return 'DEFER';
     for (const sibling of siblings) {
       if (!cancellable(sibling)) continue;
-      const result = await this.cancelNow(scope, actor, sibling, invoice.paymentId, 'NEW_INVOICE');
-      if (result === 'DEFER') return 'DEFER';
+      const result = await this.cancelNow(
+        scope,
+        actor,
+        sibling,
+        invoice.paymentId,
+        claimedUntil,
+        'NEW_INVOICE',
+      );
+      if (result === 'DEFER' || result === 'LOST') return result;
     }
     return 'PROCEED';
   }
@@ -561,7 +573,8 @@ export class GatewayProviderRequestLane {
     actor: ActorContext,
     invoice: GatewayInvoiceRecord,
     customerId: string,
-  ): Promise<'RETRY' | 'FINAL'> {
+    claimedUntil: Date,
+  ): Promise<'RETRY' | 'FINAL' | 'LOST'> {
     if (invoice.botInstanceId === null) return 'FINAL';
     const siblings = await this.deps.requests.siblingAttempts(scope, {
       customerId,
@@ -577,8 +590,10 @@ export class GatewayProviderRequestLane {
         actor,
         sibling,
         invoice.paymentId,
+        claimedUntil,
         'BUYER_CONFLICT',
       );
+      if (result === 'LOST') return 'LOST';
       if (result === 'CANCELLED') return 'RETRY';
     }
     return 'FINAL';
@@ -594,11 +609,15 @@ export class GatewayProviderRequestLane {
     actor: ActorContext,
     sibling: GatewaySiblingAttempt,
     forPaymentId: PaymentId,
+    claimedUntil: Date,
     reason: 'NEW_INVOICE' | 'BUYER_CONFLICT',
-  ): Promise<'CANCELLED' | 'DEFER' | 'NOT_CANCELLED'> {
+  ): Promise<'CANCELLED' | 'DEFER' | 'NOT_CANCELLED' | 'LOST'> {
     const now = this.deps.clock.now();
     const id = this.deps.ids.uuid();
     const claimed = await this.deps.uow.run(scope, async (tx) => {
+      // A late worker must not cancel an unrelated, still-payable invoice.
+      if (!(await this.deps.invoices.lockCreationForCancel(scope, forPaymentId, claimedUntil, tx)))
+        return 'LOST' as const;
       const row = await this.deps.requests.request(
         scope,
         {
@@ -631,6 +650,7 @@ export class GatewayProviderRequestLane {
       );
       return this.deps.requests.claimedById(scope, id, tx);
     });
+    if (claimed === 'LOST') return 'LOST';
     if (claimed === null) return 'NOT_CANCELLED';
     const result = await this.process(scope, actor, claimed);
     const after = await this.deps.requests.latest(scope, sibling.paymentId, 'CANCEL');

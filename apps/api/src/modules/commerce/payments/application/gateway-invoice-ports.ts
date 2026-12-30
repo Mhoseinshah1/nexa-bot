@@ -963,6 +963,14 @@ export interface GatewayInvoiceRepository {
     excludeProvider?: PaymentGatewayProvider,
   ): Promise<readonly ClaimedGatewayInvoice[]>;
 
+  /** Check ownership under lock in the transaction requesting an automatic sibling cancel. */
+  lockCreationForCancel(
+    scope: TenantContext,
+    paymentId: PaymentId,
+    claimedUntil: Date,
+    tx: unknown,
+  ): Promise<boolean>;
+
   /** Stamp before dispatch. Only a queued same-order V2 retry may consume an existing stamp and must preserve its time. */
   markCreationSent(
     scope: TenantContext,
@@ -989,7 +997,8 @@ export interface GatewayInvoiceRepository {
       readonly finalAmount: bigint | null;
       readonly tetraPay?: TetraPayEvidence | null;
       readonly tonPaysV2?: TonPaysV2InvoiceObservation;
-      readonly recoverTonPaysV2?: true;
+      /** A POST must still own its extended claim. Recovery is an independently fenced GET. */
+      readonly source: { readonly holdUntil: Date } | 'V2_INQUIRY';
       readonly botPaymentUrl?: string | null;
       readonly buyerChatIdSent: boolean;
       readonly callbackUrlSent: boolean;
@@ -1027,10 +1036,11 @@ export interface GatewayInvoiceRepository {
     tx: unknown,
   ): Promise<boolean>;
 
-  /** `CREATING → CREATE_FAILED | CREATE_UNKNOWN`, conditional on CREATING. */
+  /** `CREATING → CREATE_FAILED | CREATE_UNKNOWN`, conditional on CREATING and the caller's claim. */
   recordCreationEnded(
     scope: TenantContext,
     paymentId: PaymentId,
+    claimedUntil: Date,
     to: 'CREATE_FAILED' | 'CREATE_UNKNOWN',
     errorCode: string,
     now: Date,
@@ -1045,6 +1055,7 @@ export interface GatewayInvoiceRepository {
   deferCreation(
     scope: TenantContext,
     paymentId: PaymentId,
+    claimedUntil: Date,
     errorCode: string,
     retryAt: Date,
     now: Date,

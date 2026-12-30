@@ -1,6 +1,6 @@
 import { createHmac } from 'node:crypto';
 import { sql } from 'drizzle-orm';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   EMPTY_PRODUCT_DISPLAY,
   MINIAPP_API_PREFIX,
@@ -19,6 +19,8 @@ import {
   type UserId,
 } from '@nexa/contracts';
 import { DrizzleProductRepository } from '../../apps/api/src/modules/commerce/catalog/infrastructure/drizzle-product.repository';
+import { DrizzleGatewayInvoiceRepository } from '../../apps/api/src/modules/commerce/payments/infrastructure/drizzle-gateway-invoice.repository';
+import { DrizzleGatewayCallBudget } from '../../apps/api/src/modules/commerce/payments/infrastructure/drizzle-gateway-credentials';
 import { timestampedSignatureOf } from '../../apps/api/src/modules/commerce/payments/infrastructure/timestamped-webhook-signature';
 import type { FetchLike } from '../../apps/api/src/modules/commerce/payments/infrastructure/tonpays-adapter';
 import { seed } from '../../apps/api/src/infrastructure/persistence/seed';
@@ -66,6 +68,7 @@ const systemActor = (correlationId: string): ActorContext => ({
 type Verification = 'pending' | 'verified' | 'blocked' | null;
 
 class DocumentedTonPays {
+  onCreate: (() => Promise<void>) | null = null;
   throttleLookups = false;
   missingStatus = 404;
   missingCode = 'not_found';
@@ -85,6 +88,7 @@ class DocumentedTonPays {
   at = new Date();
 
   reset(at: Date): void {
+    this.onCreate = null;
     this.throttleLookups = false;
     this.missingStatus = 404;
     this.missingCode = 'not_found';
@@ -170,6 +174,7 @@ class DocumentedTonPays {
     const ok = (status: number) =>
       Response.json({ success: true, message: 'Success.', data: this.invoice() }, { status });
     if (init.method === 'POST' && path === '/invoices/') {
+      await this.onCreate?.();
       if (this.refusal !== null) return this.refuse(this.refusal.status, this.refusal.code);
       const body = JSON.parse(String(init.body)) as Record<string, unknown>;
       // p. 49: anywhere but the custom Web gateway the payer is a numeric Telegram id.
@@ -1069,6 +1074,123 @@ describe('TonPays V2 custom checkout in the bot', () => {
       expect(await rows(sql`SELECT creation_state, provider_status FROM gateway_invoices`)).toEqual(
         [{ creation_state: 'CREATED', provider_status: 'expired' }],
       );
+    },
+  );
+
+  it.each([false, true])(
+    'F-01 ignores a late budget refusal after another worker stamped the send (retry=%s)',
+    async (retry) => {
+      clock.at(clock.now());
+      if (retry) {
+        provider.drop = true;
+        await choose();
+        provider.drop = false;
+        clock.at(new Date(clock.now().getTime() + 15_000));
+      } else {
+        await tapOn(null, `gp:${await draftOrder()}.TONPAYS_V2`);
+      }
+      const repo = new DrizzleGatewayInvoiceRepository(ctx.container.database.db);
+      const snapshot = () =>
+        rows(sql`SELECT creation_claimed_until, creation_state, creation_attempts,
+        creation_retry_at, creation_sent_at, creation_error_code FROM gateway_invoices`);
+      let secondStamp: unknown[] | undefined;
+      const budget = vi
+        .spyOn(DrizzleGatewayCallBudget.prototype, 'take')
+        .mockImplementationOnce(async () => {
+          const [claim] = await rows<{ until: Date }>(
+            sql`SELECT creation_claimed_until AS until FROM gateway_invoices`,
+          );
+          const now = new Date(new Date(claim!.until).getTime() + 1);
+          clock.at(now);
+          await ctx.container.uow.run(tenantA, async (tx) => {
+            const [second] = await repo.claimCreating(tenantA, now, 60_000, 1, tx);
+            const stamped = await repo.markCreationSent(
+              tenantA,
+              second!.invoice.paymentId,
+              now,
+              {
+                claimedUntil: new Date(now.getTime() + 60_000),
+                holdUntil: new Date(now.getTime() + 105_000),
+              },
+              tx,
+            );
+            expect(stamped).toBe(true);
+          });
+          secondStamp = await snapshot();
+          return false;
+        });
+      try {
+        const report = await ctx.container.gatewayPayments.runOnce(tenantA);
+        expect(secondStamp).toBeDefined();
+        expect(await snapshot()).toEqual(secondStamp);
+        expect(report).toMatchObject({ leaseLost: 1, rowFailures: 0, budgetExhausted: false });
+        clock.at(new Date(clock.now().getTime() + 6_000));
+        await pass();
+        expect(provider.calls.filter((call) => call === 'POST /invoices/')).toHaveLength(
+          retry ? 1 : 0,
+        );
+      } finally {
+        budget.mockRestore();
+      }
+    },
+  );
+
+  it.each(['created', 'refused', 'throttled', 'reclaimed', 'reclaimed-refused'] as const)(
+    'F-01 ignores a stale POST response (%s) after a second worker takes the invoice',
+    async (answer) => {
+      clock.at(clock.now());
+      await tapOn(null, `gp:${await draftOrder()}.TONPAYS_V2`);
+      provider.missingStatus = 500;
+      const claimedOnly =
+        answer === 'reclaimed' || answer === 'throttled' || answer === 'reclaimed-refused';
+      if (answer === 'refused' || answer === 'reclaimed-refused')
+        provider.refusal = { status: 400, code: 'validation_failed' };
+      if (answer === 'throttled') provider.refusal = { status: 429, code: 'throttled' };
+      const snapshot = () =>
+        rows(sql`SELECT creation_claimed_until, creation_state, creation_attempts,
+        creation_retry_at, creation_sent_at, creation_error_code, provider_invoice_id, p.state, p.external_reference
+        FROM gateway_invoices g JOIN payments p ON g.payment_id=p.id`);
+      let takeover: unknown[] | undefined;
+      provider.onCreate = async () => {
+        const [claim] = await rows<{ until: Date }>(
+          sql`SELECT creation_claimed_until AS until FROM gateway_invoices`,
+        );
+        clock.at(new Date(new Date(claim!.until).getTime() + 1));
+        if (claimedOnly) {
+          const repo = new DrizzleGatewayInvoiceRepository(ctx.container.database.db);
+          await ctx.container.uow.run(tenantA, (tx) =>
+            repo.claimCreating(tenantA, clock.now(), 60_000, 1, tx),
+          );
+        } else {
+          await pass();
+        }
+        takeover = await snapshot();
+      };
+      const report = await ctx.container.gatewayPayments.runOnce(tenantA);
+      expect(takeover).toMatchObject([
+        {
+          creation_state: claimedOnly ? 'CREATING' : 'CREATE_UNKNOWN',
+          state: 'PENDING',
+        },
+      ]);
+      expect(await snapshot()).toEqual(takeover);
+      expect(report).toMatchObject({
+        leaseLost: 1,
+        rowFailures: 0,
+        created: 0,
+        createFailed: 0,
+        createDeferred: 0,
+      });
+      expect(
+        await rows(
+          sql`SELECT action FROM audit_logs WHERE action IN ('gateway_invoice.created', 'gateway_invoice.create_failed', 'payment.gateway_fail')`,
+        ),
+      ).toEqual([]);
+      expect(
+        await rows(sql`SELECT id FROM outbox_messages WHERE event_type='PaymentFailed'`),
+      ).toEqual([]);
+      expect(await rows(sql`SELECT payment_id FROM gateway_invoice_cards`)).toEqual([]);
+      expect(await moneyMoved()).toEqual(UNPAID);
     },
   );
 
