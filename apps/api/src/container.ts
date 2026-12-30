@@ -2443,6 +2443,22 @@ export function usageSyncBudgetReserveFor(capacity: number, monitorReserve: numb
   return Math.max(monitorReserve, half);
 }
 
+/**
+ * Short-lived panel commands need the boot-time network scope without starting
+ * background tasks or changing roles. The target slug never confers ownership.
+ */
+export async function preparePanelCommand(
+  container: Pick<Container, 'tenants' | 'setInstallationTenant' | 'outboundAllowList'>,
+): Promise<void> {
+  const primary = await container.tenants.findPrimary();
+  if (primary?.kind !== 'PRIMARY') {
+    container.setInstallationTenant(null, null);
+    return;
+  }
+  container.setInstallationTenant(primary.id, primary.kind);
+  await container.outboundAllowList.refreshQuietly();
+}
+
 export interface ContainerOptions {
   /** Detached network boundary for the isolated TonPays V2 acceptance fixture. */
   readonly tonPaysV2Fetch?: ConstructorParameters<typeof TonPaysV2Adapter>[0];

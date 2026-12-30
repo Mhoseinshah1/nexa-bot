@@ -8,7 +8,7 @@ import {
   type CorrelationId,
   type TenantContext,
 } from '@nexa/contracts';
-import { createContainer, type ContainerOptions } from './container.js';
+import { createContainer, preparePanelCommand, type ContainerOptions } from './container.js';
 import {
   DSN_PASSWORD_REFUSAL,
   PACKAGE_SECRET_VALUE_REFUSAL,
@@ -1373,6 +1373,7 @@ async function cutoverGateMain(argv: readonly string[]): Promise<number> {
     const tenantId = await importer.resolveTenant(args.tenant);
     if (tenantId === null) throw new UsageError(`No tenant ${args.tenant} in the target.`);
     const scope: TenantContext = { tenantId: tenantId as never, botInstanceId: null };
+    await preparePanelCommand(container);
     const report = await runCutoverGate(
       {
         importer,
@@ -1599,6 +1600,7 @@ async function runMain(
       process.stdout.write(`Run ${runs} ABORTED.\n`);
       return 0;
     }
+    await preparePanelCommand(container);
     const report = await runMode(importer, args, connector, mappingText, container.ids.uuid(), {
       tenantId,
       productionLikeTarget: target.productionLike,
