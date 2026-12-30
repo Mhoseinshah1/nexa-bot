@@ -123,6 +123,7 @@ describe('supplier evidence in order costs and profit', () => {
     }
     return {
       legacyStatement,
+      run,
       token,
       orderId,
       attempt,
@@ -346,6 +347,30 @@ describe('supplier evidence in order costs and profit', () => {
     await revoke('digital.orders.view');
     expect((await page()).items).toMatchObject([{ intentId, orderId: null }]);
     expect((await report()).rows).toMatchObject([{ intentId, orderId: null }]);
+  });
+
+  it('matches order loss for a failed purchase only after the actual refund is recorded', async () => {
+    const { attempt, reconcile, report, orderId, run } = await purchase();
+    const id = await attempt(1, false);
+    await reconcile(id, evidence('20'));
+    expect((await report()).rows).toMatchObject([{ finding: 'FAILED_CHARGE', gross: null }]);
+    await run({ action: 'GIVE_UP', reason: 'امکان تحویل نیست' });
+    expect((await report()).rows).toMatchObject([
+      { delivery: 'REFUND_REQUESTED', refunds: '0', gross: null },
+    ]);
+    await world.ctx.container.digitalRefundDesk.recordRefund(tenantA, world.owner, {
+      orderId,
+      note: 'بازگشت آزمایشی',
+      externalReference: 'TEST-REF-FAILED',
+      idempotencyKey: randomUUID(),
+    });
+    const { totals } = await profit();
+    expect(totals).toMatchObject({ netRevenue: '0', directCost: '20', grossProfit: '-20' });
+    const result = await report();
+    for (const list of [result.rows, result.totals])
+      expect(list).toMatchObject([
+        { sales: '1000', refunds: '1000', gross: totals.grossProfit, marginBps: null },
+      ]);
   });
 
   it('retains a failed partial charge alongside a later purchase without counting a duplicate reference', async () => {
