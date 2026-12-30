@@ -6,6 +6,8 @@ import type { Container } from './container.js';
 import { loadConfig } from './infrastructure/config/load-config.js';
 import { sha256Hex } from './infrastructure/crypto/operation-id.js';
 import { newCorrelationId } from './infrastructure/logging/logger.js';
+import { DrizzlePanelRepository } from './modules/platform/panels/infrastructure/drizzle-panel.repository.js';
+import { configurationFingerprint } from './modules/platform/panels/application/probe-core.js';
 import { hashSessionToken } from './modules/platform/identity/application/session-token.js';
 import {
   autoDeleteActor,
@@ -116,7 +118,7 @@ export async function runHistoricalCleanup(
 ) {
   const { tenant, panel: panelId, approved } = options;
   const scope: TenantContext = { tenantId: asId<'TenantId'>(tenant), botInstanceId: null };
-  const repo = new DrizzleHistoricalCleanupRepository(c.database.db,c.guard);
+  const repo = new DrizzleHistoricalCleanupRepository(c.database.db, c.guard);
   const session = await c.sessions.findByTokenHash(hashSessionToken(sessionToken));
   if (
     !session ||
@@ -136,7 +138,7 @@ export async function runHistoricalCleanup(
   if (
     !(await c.tenants.scopeIsActive(scope)) ||
     !(await c.guard.has(scope, actor, 'services.terminate')) ||
-    !(await c.serviceAutoDelete.featureOn(scope))
+    (approved !== null && !(await c.serviceAutoDelete.featureOn(scope)))
   )
     throw new Error('Maintenance disabled');
   const batch = approved ? approvedCandidates(options, rawPlan, c.clock.now().getTime()) : null;
@@ -154,6 +156,22 @@ export async function runHistoricalCleanup(
   const now = c.clock.now();
   const configuration = await c.serviceAutoDelete.config(scope);
   const facts = await repo.facts(scope, panelId, now);
+  const currentPanel = await new DrizzlePanelRepository(c.database.db).find(scope, panelId);
+  if (!currentPanel || scan.revision !== configurationFingerprint(currentPanel))
+    return {
+      mode: 'STOPPED' as const,
+      diagnostics: { ...scan.diagnostics, complete: false, reason: 'PANEL_CHANGED_DURING_SCAN' },
+    };
+  // A scan can wait behind another long read. Do not release its results after revocation.
+  if (
+    !(await repo.owner(scope, session.adminId, session.id, c.clock.now())) ||
+    !(await c.tenants.scopeIsActive(scope)) ||
+    !(await c.guard.has(scope, actor, 'services.terminate'))
+  )
+    throw new Error('Review authority expired');
+  if (!(await c.serviceAutoDelete.featureOn(scope))) {
+    for (const f of facts) f.blockers.push('FEATURE_OFF');
+  }
   const report = historicalReport(
     scan.accounts,
     facts,
@@ -161,9 +179,14 @@ export async function runHistoricalCleanup(
     configuration.days,
     now.getTime(),
   );
-  const missing=new Set(report.missingRemotely);
-  const review=(await repo.unresolved(scope,panelId)).map(row=>({...row, finding:missing.has(row.serviceId)
-    ? 'UNSEEN_BOTH_WALKS_OWNERSHIP_UNCERTAIN' : 'PRESENT_OR_MAPPING_CHANGED',retry:false}));
+  const missing = new Set(report.missingRemotely);
+  const review = (await repo.unresolved(scope, panelId)).map((row) => ({
+    ...row,
+    finding: missing.has(row.serviceId)
+      ? 'UNSEEN_BOTH_WALKS_OWNERSHIP_UNCERTAIN'
+      : 'PRESENT_OR_MAPPING_CHANGED',
+    retry: false,
+  }));
   if (!approved || !batch)
     return {
       mode: 'DRY_RUN' as const,
@@ -171,10 +194,17 @@ export async function runHistoricalCleanup(
       panelId,
       createdAt: now.getTime(),
       diagnostics: scan.diagnostics,
-      ...report,review,
+      ...report,
+      review,
     };
 
-  if(review.length) return {mode:'APPLY' as const, diagnostics:scan.diagnostics,results:review.map(r=>({...r,state:'UNKNOWN'})),stopped:true};
+  if (review.length)
+    return {
+      mode: 'APPLY' as const,
+      diagnostics: scan.diagnostics,
+      results: review.map((r) => ({ ...r, state: 'UNKNOWN' })),
+      stopped: true,
+    };
   const services = new DrizzleServiceRepository(c.database.db);
   const rate = new DrizzleServiceAutoDeleteRepository(c.database.db);
   const results: { serviceId: string; state: string; reason?: string }[] = [];
@@ -225,6 +255,7 @@ export async function runHistoricalCleanup(
           return skip('AUTHORIZATION_EXPIRED');
         const prior = await repo.outcome(scope, panelId, serviceId, approved, tx);
         if (prior) return prior;
+        if ((await repo.unresolved(scope, panelId, tx)).length) return skip('PANEL_CLEANUP_BUSY');
         if (
           !fresh ||
           candidate.binding !== fresh.binding ||
@@ -300,6 +331,7 @@ export async function runHistoricalCleanup(
       if (
         (state !== 'SUCCEEDED' && state !== 'SKIPPED') ||
         reason === 'AUTHORIZATION_EXPIRED' ||
+        reason === 'PANEL_CLEANUP_BUSY' ||
         reason === 'RATE_LIMITED'
       ) {
         stopped = true;
@@ -332,7 +364,7 @@ async function main() {
   }
   const boundary = input.indexOf('\n');
   if (boundary !== 43) throw new Error('Session required');
-  const {createContainer,preparePanelCommand}=await import('./container.js');
+  const { createContainer, preparePanelCommand } = await import('./container.js');
   const c = createContainer(loadConfig(), 'worker', { logTo: 'stderr' });
   try {
     await preparePanelCommand(c);

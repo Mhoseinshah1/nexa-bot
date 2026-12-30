@@ -32,7 +32,7 @@ export type HistoricalCause = 'TRAFFIC' | 'TIME';
 export const PLAN_LIFETIME_MS = 60 * 60 * 1000;
 const DAY_MS = 86_400_000;
 
-export function historicalDeadline(f: HistoricalFacts, days: AutoDeleteDays) {
+export function historicalDeadline(f: HistoricalFacts, days: AutoDeleteDays, now: number) {
   const deadlines: { cause: HistoricalCause; due: number }[] = [];
   if (
     days.traffic > 0 &&
@@ -46,6 +46,7 @@ export function historicalDeadline(f: HistoricalFacts, days: AutoDeleteDays) {
   if (
     days.time > 0 &&
     f.expiresAt !== null &&
+    f.expiresAt <= now &&
     (f.lastMutation === null || f.expiresAt > f.lastMutation)
   ) {
     deadlines.push({ cause: 'TIME', due: f.expiresAt + days.time * DAY_MS });
@@ -54,7 +55,7 @@ export function historicalDeadline(f: HistoricalFacts, days: AutoDeleteDays) {
 }
 
 export function historicalDecision(f: HistoricalFacts, days: AutoDeleteDays, now: number) {
-  const deadline = historicalDeadline(f, days);
+  const deadline = historicalDeadline(f, days, now);
   const reasons = [...f.blockers];
   if (!f.legacy) reasons.push('NOT_LEGACY');
   if (f.state === 'TERMINATED') reasons.push('TERMINATED_REMOTE_PRESENT');

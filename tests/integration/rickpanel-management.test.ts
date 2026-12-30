@@ -318,7 +318,7 @@ describe('RickPanel service management through the application layer', () => {
           .execute(sql`INSERT INTO service_usage_snapshots(tenant_id,service_id,bucket_at,taken_at,total_bytes,used_bytes,expires_at)
         SELECT tenant_id,id,date_trunc('hour',stamp),stamp,traffic_limit_bytes,traffic_limit_bytes,expires_at FROM services,
           generate_series(${now}::timestamptz-interval '36 hours',${now}::timestamptz,interval '6 hours') stamp WHERE id=${service.id}`);
-        const runId=c.ids.uuid();
+        const runId = c.ids.uuid();
         await c.database.db.execute(sql`INSERT INTO service_auto_delete_runs(
           id,tenant_id,service_id,customer_id,panel_id,cycle_state,cycle_since,cause,days,service_label,
           delete_after,warned_at,state,created_at,updated_at)
@@ -337,11 +337,16 @@ describe('RickPanel service management through the application layer', () => {
           ).rows[0];
         const dry = cleanupArgs(['--tenant', tenantA.tenantId, '--panel', panelId]);
         const before = await snapshot();
-        if (mode==='success'){
-          await expect(runHistoricalCleanup(c,{...dry,tenant:SEED_IDS.tenantB},session,'')).rejects.toThrow('Owner required');
-          panel.listMode='bare-array';
-          expect(await runHistoricalCleanup(c,dry,session,'')).toMatchObject({mode:'STOPPED',diagnostics:{complete:false,reason:'NOT_A_PAGE',attempts:1,pagesRequested:1}});
-          panel.listMode='documented';
+        if (mode === 'success') {
+          await expect(
+            runHistoricalCleanup(c, { ...dry, tenant: SEED_IDS.tenantB }, session, ''),
+          ).rejects.toThrow('Owner required');
+          panel.listMode = 'bare-array';
+          expect(await runHistoricalCleanup(c, dry, session, '')).toMatchObject({
+            mode: 'STOPPED',
+            diagnostics: { complete: false, reason: 'NOT_A_PAGE', attempts: 1, pagesRequested: 1 },
+          });
+          panel.listMode = 'documented';
         }
         const report = await runHistoricalCleanup(c, dry, session, '');
         expect(report).toMatchObject({
@@ -416,10 +421,18 @@ describe('RickPanel service management through the application layer', () => {
             expect((await services.listedCountsForCustomer(tenantA, customerId, now)).listed).toBe(
               0,
             );
-          expect((await c.database.db.execute(sql`SELECT state FROM customer_notifications WHERE subject_id=${runId}`)).rows).toEqual([{state:'SUPERSEDED'}]);
-          if (mode==='unknown') {
+          expect(
+            (
+              await c.database.db.execute(
+                sql`SELECT state FROM customer_notifications WHERE subject_id=${runId}`,
+              )
+            ).rows,
+          ).toEqual([{ state: 'SUPERSEDED' }]);
+          if (mode === 'unknown') {
             panel.removeUser(service.providerUsername);
-            expect(await runHistoricalCleanup(c,dry,session,'')).toMatchObject({review:[{finding:'UNSEEN_BOTH_WALKS_OWNERSHIP_UNCERTAIN',retry:false}]});
+            expect(await runHistoricalCleanup(c, dry, session, '')).toMatchObject({
+              review: [{ finding: 'UNSEEN_BOTH_WALKS_OWNERSHIP_UNCERTAIN', retry: false }],
+            });
             expect(deletes()).toBe(1);
           }
           const after = await snapshot();
