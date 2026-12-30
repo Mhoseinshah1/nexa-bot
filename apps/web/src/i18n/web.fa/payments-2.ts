@@ -31,6 +31,17 @@ export const WEB_FA_PAYMENTS_2 = {
   'web.payment_absence_confirm':
     'پشتیبانی تون‌پیز برای همین فروشگاه و سفارش، ایجاد نشدن فاکتور و نبود واریز یا تعهد عودت را تأیید کرده است.',
   'web.payment_manage_refresh': 'استعلام وضعیت درگاه',
+  'web.payment_case_mark': 'ثبت بررسی اداری',
+  'web.payment_case_reopen': 'بازگشایی بررسی اداری',
+  'web.payment_case_open': 'بررسی اداری ثبت نشده',
+  'web.payment_case_reopened': 'بررسی اداری بازگشایی شده',
+  'web.payment_case_reviewed': 'بررسی اداری ثبت شده',
+  'web.payment_case_changed': 'شواهد تغییر کرده و بررسی دوباره لازم است',
+  'web.payment_case_hint':
+    'برای هر مورد مجاز، همین یادداشت داخلی ثبت می‌شود. وضعیت مالی، صف رسیدگی و بایگانی تغییر نمی‌کند و پیامی برای مشتری فرستاده نمی‌شود.',
+  'web.payment_case_already_reviewed': 'برای شواهد فعلی، بررسی اداری ثبت شده است.',
+  'web.payment_case_not_reviewed': 'برای شواهد فعلی، بررسی ثبت‌شده‌ای برای بازگشایی وجود ندارد.',
+  'web.payment_case_stale': 'شواهد یا وضعیت بررسی تغییر کرده است. پیش‌نمایش تازه را بررسی کنید.',
   'web.payment_manage_note': 'یادداشت داخلی در سابقهٔ ممیزی',
   'web.payment_manage_privacy': 'اطلاعات کارت یا رمز را در یادداشت ننویسید.',
   'web.payment_manage_confirm': 'تأیید و اجرا',

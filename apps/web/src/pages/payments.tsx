@@ -105,6 +105,7 @@ import {
   PageHead,
   StateSwitch,
   useToast,
+  useConfirmedClose,
   useUnsavedChanges,
   type Column,
   type Tone,
@@ -919,6 +920,8 @@ const operationLabels: Record<PaymentOperation, WebKey> = {
   REFRESH: 'web.payment_manage_refresh',
   CONFIRM_ABSENCE: 'web.payment_manage_absence',
   NOTE: 'web.payment_manage_note',
+  MARK_REVIEWED: 'web.payment_case_mark',
+  REOPEN_REVIEW: 'web.payment_case_reopen',
 };
 const skippedLabels: Record<PaymentOperation, WebKey> = {
   ARCHIVE: 'web.payment_skip_archive',
@@ -928,6 +931,8 @@ const skippedLabels: Record<PaymentOperation, WebKey> = {
   REFRESH: 'web.payment_skip_refresh',
   CONFIRM_ABSENCE: 'web.payment_manage_skip_reason',
   NOTE: 'web.payment_manage_skip_reason',
+  MARK_REVIEWED: 'web.payment_case_already_reviewed',
+  REOPEN_REVIEW: 'web.payment_case_not_reviewed',
 };
 const bulkOperations: readonly PaymentOperation[] = [
   'REFRESH',
@@ -935,7 +940,34 @@ const bulkOperations: readonly PaymentOperation[] = [
   'EXPIRE',
   'ARCHIVE',
   'RESTORE',
+  'MARK_REVIEWED',
+  'REOPEN_REVIEW',
 ];
+
+function availableOperations(row: PaymentSummaryResponse): readonly PaymentOperation[] {
+  return row.caseReview
+    ? [...(row.operations ?? []), row.caseReview.action]
+    : (row.operations ?? []);
+}
+
+function CaseReviewBadge({
+  review,
+}: {
+  review: NonNullable<PaymentSummaryResponse['caseReview']>;
+}) {
+  const labels: Record<typeof review.status, WebKey> = {
+    OPEN: 'web.payment_case_open',
+    CHANGED: 'web.payment_case_changed',
+    REVIEWED: 'web.payment_case_reviewed',
+    REOPENED: 'web.payment_case_reopened',
+  };
+  return (
+    <Badge tone={review.status === 'CHANGED' ? 'warn' : 'info'} outline>
+      {t(labels[review.status])}
+      {review.at ? ' · ' + formatTimestamp(review.at) : null}
+    </Badge>
+  );
+}
 
 function OperationDialog({
   rows,
@@ -946,7 +978,7 @@ function OperationDialog({
   rows: readonly PaymentSummaryResponse[];
   operation: PaymentOperation;
   close: () => void;
-  clear: () => void;
+  clear?: () => void;
 }) {
   const [note, setNote] = useState('');
   const [orderId, setOrderId] = useState('');
@@ -956,11 +988,19 @@ function OperationDialog({
   const absence = operation === 'CONFIRM_ABSENCE' && proof.success ? proof.data : undefined;
   const queries = useQueryClient();
   const key = useSubmissionKey();
-  const eligible = rows.filter((row) => row.operations?.includes(operation));
+  const isReview = operation === 'MARK_REVIEWED' || operation === 'REOPEN_REVIEW';
+  const needsNote = operation === 'NOTE' || isReview;
+  const eligible = rows.filter((row) => availableOperations(row).includes(operation));
   const submit = useMutation({
     retry: false,
     mutationFn: async () => {
-      const batch = key.current({ ids: rows.map((row) => row.id), operation, note, absence });
+      const batch = key.current({
+        ids: rows.map((row) => row.id),
+        operation,
+        note,
+        absence,
+        ...(isReview ? { revisions: rows.map((row) => row.caseReview?.revision) } : {}),
+      });
       const results = new Map<string, string>();
       for (const row of eligible) {
         try {
@@ -968,7 +1008,8 @@ function OperationDialog({
             operation,
             confirmed: true,
             idempotencyKey: batch + '-' + row.id,
-            ...(operation === 'NOTE' ? { note } : {}),
+            ...(needsNote ? { note } : {}),
+            ...(isReview && row.caseReview ? { reviewRevision: row.caseReview.revision } : {}),
             ...(absence === undefined ? {} : { absence }),
           });
           results.set(
@@ -984,13 +1025,20 @@ function OperationDialog({
             ),
           );
         } catch (error) {
-          results.set(row.id, messageFor(error));
+          results.set(
+            row.id,
+            isReview &&
+              error instanceof ApiError &&
+              error.code === COMMERCE_ERROR_CODES.PAYMENT_STATE_INVALID
+              ? t('web.payment_case_stale')
+              : messageFor(error),
+          );
         }
       }
       return results;
     },
     onSuccess: () => {
-      clear();
+      clear?.();
       for (const queryKey of [
         ['payments'],
         ['payment-attention'],
@@ -1000,16 +1048,20 @@ function OperationDialog({
         void queries.invalidateQueries({ queryKey });
     },
   });
-  return (
+  const dirty = needsNote && note.trim() !== '' && !submit.data;
+  useUnsavedChanges(dirty);
+  const { requestClose, dialog } = useConfirmedClose(dirty, close);
+  const dismiss = () => {
+    if (!submit.isPending) requestClose();
+  };
+  const modal = (
     <Modal
       open
-      onClose={() => {
-        if (!submit.isPending) close();
-      }}
+      onClose={dismiss}
       title={t(operationLabels[operation])}
       foot={
         <>
-          <Button disabled={submit.isPending} onClick={close}>
+          <Button disabled={submit.isPending} onClick={dismiss}>
             {t('web.money_cancel')}
           </Button>
           {!submit.data && (
@@ -1018,7 +1070,7 @@ function OperationDialog({
               disabled={
                 submit.isPending ||
                 !eligible.length ||
-                (operation === 'NOTE' && !note.trim()) ||
+                (needsNote && !note.trim()) ||
                 (operation === 'CONFIRM_ABSENCE' && (rows.length !== 1 || !absence))
               }
               onClick={() => submit.mutate()}
@@ -1062,7 +1114,8 @@ function OperationDialog({
           />
         </fieldset>
       )}
-      {operation === 'NOTE' && (
+      {isReview && <p>{t('web.payment_case_hint')}</p>}
+      {needsNote && (
         <label>
           {t('web.payment_manage_privacy')}
           <textarea
@@ -1080,13 +1133,23 @@ function OperationDialog({
             <span>
               {submit.data?.get(row.id) ??
                 t(
-                  eligible.includes(row) ? 'web.payment_manage_eligible' : skippedLabels[operation],
+                  eligible.includes(row)
+                    ? 'web.payment_manage_eligible'
+                    : isReview && !row.caseReview
+                      ? 'web.payment_manage_skip_reason'
+                      : skippedLabels[operation],
                 )}
             </span>
           </li>
         ))}
       </ul>
     </Modal>
+  );
+  return (
+    <>
+      {modal}
+      {dialog}
+    </>
   );
 }
 
@@ -1276,6 +1339,7 @@ export function PaymentsPage({
       render: (row) => (
         <span className="pay-state-cell">
           <StateBadge value={row.state} />
+          {mayReconcile && row.caseReview && <CaseReviewBadge review={row.caseReview} />}
           {inProviderReview(row) && (
             <Badge tone="info">{t('web.payment_provider_review_badge')}</Badge>
           )}
@@ -1360,7 +1424,7 @@ export function PaymentsPage({
               </div>
               {mayReconcile && (
                 <div className="form-actions">
-                  {row.operations?.map((operation) => (
+                  {availableOperations(row).map((operation) => (
                     <Button
                       key={operation}
                       size="sm"
@@ -1621,7 +1685,7 @@ export function PaymentsPage({
           <div className="form-actions" role="group" aria-label={t('web.payment_selected_actions')}>
             {bulkOperations
               .filter((operation) =>
-                selection.chosen.some((row) => row.operations?.includes(operation)),
+                selection.chosen.some((row) => availableOperations(row).includes(operation)),
               )
               .map((operation) => (
                 <Button
@@ -2529,6 +2593,7 @@ export function PaymentDetailPage({
         (row.gatewayInvoice.cardSeq !== null || row.gatewayInvoice.receiptSubmissions.length > 0)));
   const hasReview =
     mayReviewReceipts && row?.state === 'PENDING' && row.method === 'MANUAL_TRANSFER';
+  const [casePreview, setCasePreview] = useState<PaymentSummaryResponse | null>(null);
   const hasLateDecision = mayReconcile && (row?.situation?.actions ?? []).includes('LATE_DELIVER');
   const jumpTo = (anchor: string) =>
     document.getElementById(anchor)?.scrollIntoView?.({ block: 'start' });
@@ -2561,6 +2626,21 @@ export function PaymentDetailPage({
         {row === undefined ? null : (
           <>
             <PaymentHeaderCard row={row} onLink={onLink} />
+            {mayReconcile && row.caseReview && (
+              <div className="form-actions">
+                <CaseReviewBadge review={row.caseReview} />
+                <Button size="sm" onClick={() => setCasePreview(row)}>
+                  {t(operationLabels[row.caseReview.action])}
+                </Button>
+                {casePreview?.id === row.id && casePreview.caseReview && (
+                  <OperationDialog
+                    rows={[casePreview]}
+                    operation={casePreview.caseReview.action}
+                    close={() => setCasePreview(null)}
+                  />
+                )}
+              </div>
+            )}
             {(row.state === 'UNKNOWN' || hasReview || hasLateDecision) && (
               /* The yellow strip (redesign PR-2): what waits for a decision on this payment. */
               <AttentionStrip>

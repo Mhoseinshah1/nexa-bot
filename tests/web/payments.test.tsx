@@ -2214,3 +2214,52 @@ describe('the redesigned payment detail (PR-2)', () => {
     expect(done.container.querySelector('.attention-strip')).toBeNull();
   });
 });
+
+it('reopens from the detail preview and gives a safe reason on stale evidence', async () => {
+  const revision = 'c'.repeat(64);
+  const api = stubApi([
+    {
+      url: `/payments/${ROW_ID}/operations`,
+      method: 'POST',
+      status: 409,
+      body: {
+        error: {
+          kind: 'CONFLICT',
+          code: 'commerce.payment_state_invalid',
+          message: 'sensitive diagnostic',
+          correlationId: 'c',
+        },
+      },
+    },
+    ...detail({
+      caseReview: {
+        status: 'REVIEWED',
+        action: 'REOPEN_REVIEW',
+        revision,
+        at: '2026-09-10T13:00:00.000Z',
+      },
+    }),
+  ]);
+  renderPage(
+    <PaymentDetailPage
+      id={ROW_ID}
+      mayViewReceipts={false}
+      mayViewRefunds={false}
+      mayIssueRefunds={false}
+      mayReconcile
+      denied={false}
+    />,
+  );
+  fireEvent.click(await screen.findByRole('button', { name: t('web.payment_case_reopen') }));
+  fireEvent.change(screen.getByLabelText(t('web.payment_manage_privacy')), {
+    target: { value: 'needs more proof' },
+  });
+  fireEvent.click(inDialog(t('web.payment_manage_confirm')));
+  await screen.findByText(t('web.payment_case_stale'));
+  expect(screen.queryByText('sensitive diagnostic', { exact: false })).toBeNull();
+  expect(api.calls.find((call) => call.method === 'POST')?.body).toMatchObject({
+    operation: 'REOPEN_REVIEW',
+    reviewRevision: revision,
+    note: 'needs more proof',
+  });
+});
