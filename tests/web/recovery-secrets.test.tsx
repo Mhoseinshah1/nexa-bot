@@ -251,7 +251,7 @@ describe('a restore refused for unreadable secrets', () => {
     expect(screen.getByText(/کارت بازپرداخت درگاه با این بازیابی پاک نمی‌شود/)).toBeInTheDocument();
   });
 
-  it.each(['digital_inventory.code', 'digital_order.input'] as const)(
+  it.each(['digital_inventory.code', 'digital_inventory.digest_key', 'digital_order.input'] as const)(
     'cannot continue past an unreadable %s',
     async (purpose) => {
       await reachRefusal([], refused({ unreadableSecrets: [{ purpose, count: 1 }] }));

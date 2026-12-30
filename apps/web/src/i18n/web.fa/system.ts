@@ -296,6 +296,7 @@ export const WEB_FA_SYSTEM = {
   'web.secret_purpose_gift_card_export': 'کلید خروجی کارت هدیه',
   'web.secret_purpose_hosting_totp': 'رمز ورود دومرحله‌ای پنل سازندگان',
   'web.secret_purpose_reseller_web_totp': 'رمز ورود دومرحله‌ای پنل وب نماینده',
+  'web.secret_purpose_digital_inventory_digest_key': 'کلید تشخیص کدهای تکراری موجودی دیجیتال',
   'web.secret_purpose_digital_inventory_code': 'کد موجودی محصول دیجیتال',
   'web.secret_purpose_digital_order_input': 'اطلاعات خصوصی سفارش دیجیتال',
   'web.secret_purpose_digital_order_delivery': 'متن تحویل سفارش دیجیتال',
