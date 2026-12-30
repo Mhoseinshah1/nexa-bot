@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNull, lte, notInArray, or, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, isNull, lte, notInArray, or, sql } from 'drizzle-orm';
 import { CUSTOMER_NOTIFICATION_KINDS, CUSTOMER_NOTIFICATION_QUIET_HOURS } from '@nexa/contracts';
 import type {
   BotInstanceId,
@@ -239,7 +239,10 @@ export class DrizzleCustomerNotificationRepository implements CustomerNotificati
           isNull(customerNotifications.sendStartedAt),
           lease === null
             ? isNull(customerNotifications.nextAttemptAt)
-            : eq(customerNotifications.nextAttemptAt, lease),
+            : and(
+                eq(customerNotifications.nextAttemptAt, lease),
+                gt(customerNotifications.nextAttemptAt, now),
+              ),
         ),
       )
       .returning({ id: customerNotifications.id });
@@ -296,7 +299,10 @@ export class DrizzleCustomerNotificationRepository implements CustomerNotificati
                 isNull(customerNotifications.sendStartedAt),
                 claim.lease === null
                   ? isNull(customerNotifications.nextAttemptAt)
-                  : eq(customerNotifications.nextAttemptAt, claim.lease),
+                  : and(
+                      eq(customerNotifications.nextAttemptAt, claim.lease),
+                      gt(customerNotifications.nextAttemptAt, now),
+                    ),
                 claim.policyDisabled
                   ? eq(customerNotifications.kind, 'SERVICE_AUTO_DELETE_WARNING')
                   : undefined,

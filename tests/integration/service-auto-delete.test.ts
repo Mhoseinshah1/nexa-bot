@@ -595,6 +595,26 @@ describe('PR-3 — automatic deletion of finished services', () => {
         (row) => row.subjectId === runId,
       )!;
     const first = await claim(0, 100);
+    await ctx.container.uow.run(tenantA, async (tx) => {
+      // No replacement claim yet. Expiry itself ends both rights.
+      expect(await repo.markSendStarted(tenantA, first.id, at(100), tx, first.nextAttemptAt)).toBe(
+        false,
+      );
+      expect(
+        await repo.record(
+          tenantA,
+          first.id,
+          'SUPERSEDED',
+          {
+            resolvedAt: at(100),
+            nextAttemptAt: null,
+            supersession: { lease: first.nextAttemptAt, policyDisabled: true },
+          },
+          at(100),
+          tx,
+        ),
+      ).toBe(false);
+    });
     const second = await claim(101, 1000);
     await ctx.container.uow.run(tenantA, async (tx) => {
       const supersede = (lease: Date | null) =>
