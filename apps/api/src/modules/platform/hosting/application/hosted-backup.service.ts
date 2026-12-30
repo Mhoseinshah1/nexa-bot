@@ -1,6 +1,7 @@
 import {
   errors,
   HOSTED_BACKUP_DEFAULTS,
+  BACKUP_OVERDUE_TOLERANCE,
   hostedBackupDownloadRequestSchema,
   hostedBackupPasswordRequestSchema,
   hostedBackupRunRequestSchema,
@@ -17,6 +18,7 @@ import {
   type HostedOwnBackupResponse,
   type IdempotencyStore,
   type IdGenerator,
+  type OperationalEventRecorder,
   type PermissionKey,
   type ScopeContext,
   type SecretCipher,
@@ -43,6 +45,11 @@ import type {
 
 /** How many archive runs of one bot its card lists. */
 const ARCHIVES_SHOWN = 30;
+
+function overdue(now: Date, last: Date | null, passwordSetAt: Date | null) {
+  const since = last ?? passwordSetAt;
+  return since !== null && now.getTime() - since.getTime() > BACKUP_OVERDUE_TOLERANCE * 86_400_000;
+}
 /** The hosted owner's own page reads under the key every tenant's backup page reads under. */
 const BACKUP_VIEW: PermissionKey = 'backup.view';
 
@@ -66,6 +73,7 @@ export interface HostedBackupServiceDeps {
   readonly installationTenantId: () => string | null;
   /** Phase 6A D0: every archive leaving the server is announced to the owner. */
   readonly ownerAlerts?: OwnerExportAlerts;
+  readonly opsLog: OperationalEventRecorder;
   readonly logger: {
     info(context: Record<string, unknown>, message: string): void;
     warn(context: Record<string, unknown>, message: string): void;
@@ -409,13 +417,25 @@ export class HostedBackupService {
       );
     }
     await this.deps.guard.check(scope, actor, BACKUP_VIEW);
-    const [enabled, last] = await Promise.all([
-      this.deps.policies.enabledFor(scope),
+    const [schedule, last, recent] = await Promise.all([
+      this.deps.policies.scheduleFor(scope),
       this.deps.runs.lastVerifiedAt(scope.tenantId),
+      this.deps.runs.recent(scope.tenantId, 1),
     ]);
+    const state =
+      schedule?.enabled === false
+        ? 'DISABLED'
+        : schedule?.passwordSetAt == null
+          ? 'WAITING_FOR_PASSWORD'
+          : recent[0]?.state === 'FAILED'
+            ? 'FAILED'
+            : overdue(this.deps.clock.now(), last, schedule.passwordSetAt)
+              ? 'OVERDUE'
+              : 'SCHEDULED';
     return {
       managedByHost: true,
-      enabled: enabled ?? HOSTED_BACKUP_DEFAULTS.enabled,
+      state,
+      enabled: state !== 'DISABLED' && state !== 'WAITING_FOR_PASSWORD',
       lastBackupAt: last?.toISOString() ?? null,
     };
   }
@@ -441,6 +461,16 @@ export class HostedBackupService {
       if (bot === null || bot.state === 'PURGED') continue;
       const now = this.deps.clock.now();
       const requested = policy.runRequestedAt;
+      if (
+        policy.enabled &&
+        overdue(
+          now,
+          await this.deps.runs.lastVerifiedAt(policy.hostedTenantId),
+          policy.passwordSetAt,
+        )
+      ) {
+        await this.notice(policy, 'backup.interval_exceeded');
+      }
       if (requested === null) {
         if (!policy.enabled) continue;
         const last = await this.deps.runs.lastAttemptAt(policy.hostedTenantId);
@@ -459,6 +489,7 @@ export class HostedBackupService {
           { hostedTenantId: policy.hostedTenantId },
           'a hosted bot’s backup password does not open; its archive is skipped',
         );
+        await this.notice(policy, 'backup.run_failed');
         failed.push(policy.hostedTenantId);
         continue;
       }
@@ -476,10 +507,52 @@ export class HostedBackupService {
           requestedAt: requested,
         });
       }
-      (outcome.run.state === 'SUCCEEDED' ? ran : failed).push(policy.hostedTenantId);
+      if (outcome.run.state === 'SUCCEEDED') {
+        await this.notice(policy, 'backup.run_ok');
+        await this.notice(policy, 'backup.interval_ok');
+        ran.push(policy.hostedTenantId);
+      } else {
+        await this.notice(policy, 'backup.run_failed');
+        failed.push(policy.hostedTenantId);
+      }
       pruned += await this.prune(policy);
     }
     return { ran, failed, pruned, deferred: false };
+  }
+
+  /** Use the subject tenant's notification center. The installation has its own conditions. */
+  private async notice(
+    policy: HostedBackupPolicyRow,
+    code: 'backup.run_failed' | 'backup.interval_exceeded' | 'backup.run_ok' | 'backup.interval_ok',
+  ) {
+    const scope = { tenantId: policy.hostedTenantId, botInstanceId: null } as TenantContext;
+    const dedupeKey = 'hosted-backup:' + policy.hostedTenantId;
+    const recoversCode =
+      code === 'backup.run_ok'
+        ? 'backup.run_failed'
+        : code === 'backup.interval_ok'
+          ? 'backup.interval_exceeded'
+          : null;
+    const message =
+      code === 'backup.run_failed'
+        ? 'تهیهٔ بکاپ ربات ناموفق بود. با میزبان تماس بگیرید.'
+        : code === 'backup.interval_exceeded'
+          ? 'زمان بکاپ تأییدشدهٔ ربات گذشته است. با میزبان تماس بگیرید.'
+          : 'بکاپ ربات تأیید شد.';
+    try {
+      await this.deps.opsLog.record(scope, {
+        code,
+        message,
+        ...(recoversCode === null
+          ? { severity: 'ERROR' as const, dedupeKey }
+          : { severity: 'INFO' as const, recoversCode, recoversDedupeKey: dedupeKey }),
+      });
+    } catch (error) {
+      this.deps.logger.warn(
+        { error, hostedTenantId: policy.hostedTenantId },
+        'hosted archive notification failed',
+      );
+    }
   }
 
   /** This bot's archives beyond its newest `keep` verified ones; never the newest verified. */

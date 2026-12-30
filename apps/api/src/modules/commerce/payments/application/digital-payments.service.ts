@@ -210,6 +210,13 @@ export class DigitalPaymentsService {
         const previousEndpoint = before?.config.endpointBaseUrl;
         if (
           provider === 'CUSTOM' &&
+          previousEndpoint === undefined &&
+          nextConfig.endpointBaseUrl !== undefined
+        ) {
+          refuseImpersonatedSecretWrite(actor, 'digital_gateway.api_key');
+        }
+        if (
+          provider === 'CUSTOM' &&
           previousEndpoint !== undefined &&
           (nextConfig.endpointBaseUrl === undefined ||
             new URL(previousEndpoint).origin !== new URL(nextConfig.endpointBaseUrl).origin)

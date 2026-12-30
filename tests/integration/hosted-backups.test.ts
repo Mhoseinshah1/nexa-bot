@@ -266,6 +266,7 @@ describe('hosted-bot backups (phase 6B PR-2)', () => {
     // His own page: managed by the host, the host's switch, no archive yet.
     expect(await backups.ownView(bot.scope, hosted)).toEqual({
       managedByHost: true,
+      state: 'DISABLED',
       enabled: false,
       lastBackupAt: null,
     });

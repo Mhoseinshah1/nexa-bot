@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { SecretCipher, TemplateKey, TenantContext } from '@nexa/contracts';
 import { HostedBackupService } from '../../apps/api/src/modules/platform/hosting/application/hosted-backup.service';
 import { HostedBackupLoop } from '../../apps/api/src/modules/platform/hosting/application/hosted-backup-loop';
@@ -55,13 +55,16 @@ function serviceWith(input: {
   lastAttempt?: Record<string, Date | null>;
   outcome?: 'COMPLETED' | 'NOT_ADMITTED' | 'BUSY';
   candidates?: BackupRunRow[];
+  failed?: boolean;
 }) {
   const ran: { tenantId: string; trigger: string; password: string }[] = [];
   const removed: string[] = [];
   const cleared: string[] = [];
   let inFlight = 0;
   let maxInFlight = 0;
+  const record = vi.fn().mockResolvedValue({});
   const service = new HostedBackupService({
+    opsLog: { record },
     section: {} as never,
     owner: {} as never,
     bots: {
@@ -69,11 +72,14 @@ function serviceWith(input: {
     } as never,
     policies: {
       withPassword: async () => input.policies,
+      scheduleFor: async () => input.policies[0] ?? null,
       clearRunRequest: async (_s: unknown, p: { id: string }) => {
         cleared.push(p.id);
       },
     } as never,
     runs: {
+      lastVerifiedAt: async () => null,
+      recent: async () => [],
       lastAttemptAt: async (id: string) => input.lastAttempt?.[id] ?? null,
       pruneCandidates: async () => input.candidates ?? [],
       markPruned: async () => true,
@@ -87,7 +93,10 @@ function serviceWith(input: {
         ran.push(job);
         const kind = input.outcome ?? 'COMPLETED';
         if (kind === 'COMPLETED') {
-          return { kind, run: { id: 'r', state: 'SUCCEEDED' } as BackupRunRow };
+          return {
+            kind,
+            run: { id: 'r', state: input.failed ? 'FAILED' : 'SUCCEEDED' } as BackupRunRow,
+          };
         }
         if (kind === 'BUSY') return { kind, holder: {} as BackupRunRow };
         return { kind };
@@ -101,7 +110,7 @@ function serviceWith(input: {
       },
     },
     cipher,
-    guard: {} as never,
+    guard: { check: vi.fn() } as never,
     idempotency: {} as never,
     audit: {} as never,
     clock: { now: () => new Date(input.now) },
@@ -109,13 +118,33 @@ function serviceWith(input: {
     installationTenantId: () => INSTALLATION,
     logger: { info: () => undefined, warn: () => undefined },
   });
-  return { service, ran, removed, cleared, maxInFlight: () => maxInFlight };
+  return { service, record, ran, removed, cleared, maxInFlight: () => maxInFlight };
 }
 
 describe('the hosted schedule (runDue)', () => {
   // 2026-11-09T01:30Z is 05:00 in Asia/Tehran (UTC+03:30): today's 04:30 slot has passed.
   const AFTER_SLOT = '2026-11-09T01:30:00Z';
   const BEFORE_SLOT = '2026-11-09T00:30:00Z';
+
+  it('reports waiting instead of an enabled schedule without a password', async () => {
+    const t = serviceWith({ policies: [], now: AFTER_SLOT });
+    expect(
+      await t.service.ownView(
+        { tenantId: BOT_A, botInstanceId: null } as TenantContext,
+        {} as never,
+      ),
+    ).toMatchObject({ state: 'WAITING_FOR_PASSWORD', enabled: false });
+  });
+
+  it('alerts the hosted owner about a failed, overdue archive', async () => {
+    const t = serviceWith({ policies: [policy()], now: AFTER_SLOT, failed: true });
+    await t.service.runDue();
+    for (const code of ['backup.run_failed', 'backup.interval_exceeded'])
+      expect(t.record).toHaveBeenCalledWith(
+        expect.objectContaining({ tenantId: BOT_A }),
+        expect.objectContaining({ code, severity: 'ERROR' }),
+      );
+  });
 
   it('takes a bot whose last attempt is older than today’s slot, as SCHEDULED, with its password', async () => {
     const t = serviceWith({
