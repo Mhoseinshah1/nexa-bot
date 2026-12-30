@@ -6,6 +6,7 @@ import type { Container } from './container.js';
 import { loadConfig } from './infrastructure/config/load-config.js';
 import { sha256Hex } from './infrastructure/crypto/operation-id.js';
 import { newCorrelationId } from './infrastructure/logging/logger.js';
+import { DrizzleInvoiceReviewHints } from './modules/platform/legacy-invoice-archive/infrastructure/drizzle-invoice-review-hints.js';
 import { DrizzlePanelRepository } from './modules/platform/panels/infrastructure/drizzle-panel.repository.js';
 import { configurationFingerprint } from './modules/platform/panels/application/probe-core.js';
 import { hashSessionToken } from './modules/platform/identity/application/session-token.js';
@@ -109,6 +110,13 @@ export function approvedCandidates(
   };
 }
 
+export function decorateReviewHints(rows:ReturnType<typeof historicalReport>['rows'],hints:ReadonlySet<number>){
+  for(const row of rows){
+    if(row.eligible || row.serviceId!==null || !hints.has(row.ordinal))continue;
+    row.reasons=row.reasons.map(reason=>reason==='MANUAL_OR_RENAMED_UNVERIFIED'?'MIRZA_ARCHIVE_UNMAPPED':reason);
+  }
+}
+
 /** Runtime image entry point. The login bearer is read only from stdin and never persisted. */
 export async function runHistoricalCleanup(
   c: Container,
@@ -176,7 +184,6 @@ export async function runHistoricalCleanup(
   const report = historicalReport(
     scan.accounts,
     facts,
-    await repo.archiveNames(scope),
     configuration.days,
     now.getTime(),
   );
@@ -188,7 +195,16 @@ export async function runHistoricalCleanup(
       : 'PRESENT_OR_MAPPING_CHANGED',
     retry: false,
   }));
-  if (!approved || !batch)
+  if (!approved || !batch) {
+    // Import hints decorate excluded rows only, after all eligibility decisions. The
+    // worker and APPLY never read the invoice archive and receive no archived fields.
+    const unmapped=report.rows.flatMap((row,index)=>{
+      const account=scan.accounts[index];
+      return !row.eligible && row.reasons.includes('MANUAL_OR_RENAMED_UNVERIFIED') && account
+        ? [{ordinal:row.ordinal,name:account.providerUsername}] : [];
+    });
+    const hints=await new DrizzleInvoiceReviewHints(c.database.db,c.guard).matchingPositions(scope,actor,unmapped);
+    decorateReviewHints(report.rows,hints);
     return {
       mode: 'DRY_RUN' as const,
       tenantId: tenant,
@@ -198,6 +214,7 @@ export async function runHistoricalCleanup(
       ...report,
       review,
     };
+  }
 
   if (review.length)
     return {

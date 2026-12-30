@@ -53,13 +53,6 @@ export class DrizzleHistoricalCleanupRepository {
     return rows.rows.length === 1;
   }
 
-  async archiveNames(scope: TenantContext) {
-    const rows = await this.db
-      .execute(sql`SELECT DISTINCT lower(username) AS name FROM legacy_invoice_archive
-      WHERE tenant_id=${requireTenantId(scope)} AND username IS NOT NULL`);
-    return new Set(rows.rows.map((r) => String(r['name'])));
-  }
-
   /** Match observations to this exact allowance. Work backwards only through a dense,
    * monotonically exhausted suffix. Gaps, resets and settlement start a new evidence window. */
   async facts(

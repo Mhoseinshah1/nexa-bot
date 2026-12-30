@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { cleanupArgs, approvedCandidates } from '../../apps/api/src/historical-cleanup.cli';
+import { cleanupArgs, approvedCandidates, decorateReviewHints } from '../../apps/api/src/historical-cleanup.cli';
 import { sha256Hex } from '../../apps/api/src/infrastructure/crypto/operation-id';
 import {
   historicalReport,
@@ -37,7 +37,7 @@ const account: HistoricalAccount = {
   usage: { usedBytes: 100n, totalBytes: 100n, expiresAt: new Date(now + 60 * day) },
 };
 const dry = (local: HistoricalFacts[] = [facts], remote: HistoricalAccount[] = [account]) =>
-  historicalReport(remote, local, new Set(['imported']), days, now);
+  historicalReport(remote, local, days, now);
 
 describe('historical cleanup reporting', () => {
   it('uses the earliest independently enabled deadline and omits account names', () => {
@@ -84,7 +84,14 @@ describe('historical cleanup reporting', () => {
       ...account,
       providerUsername,
     }));
-    expect(dry([facts], remote).rows.map((r) => r.reasons)).toEqual([
+    const excluded=dry([facts],remote);
+    decorateReviewHints(excluded.rows,new Set([2]));
+    expect(excluded.eligible).toBe(0);
+    const approved=dry();
+    const before=JSON.stringify(approved);
+    decorateReviewHints(approved.rows,new Set([1]));
+    expect(JSON.stringify(approved)).toBe(before);
+    expect(excluded.rows.map((r) => r.reasons)).toEqual([
       ['SPELLING_OR_OWNERSHIP_MISMATCH'],
       ['MIRZA_ARCHIVE_UNMAPPED'],
       ['MANUAL_OR_RENAMED_UNVERIFIED'],
