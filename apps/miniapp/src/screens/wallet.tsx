@@ -1,3 +1,4 @@
+import { CATALOGUE_FA } from '@nexa/i18n';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import {
   GIFT_CARD_CODE_INPUT_MAX_LENGTH,
@@ -98,7 +99,11 @@ function GiftCard({ onRedeemed }: { onRedeemed: () => void }) {
         } else if (answer.outcome === 'RATE_LIMITED') {
           setError(t('miniapp.wallet_gift_rate_limited'));
         } else {
-          setError(t('miniapp.wallet_gift_rejected'));
+          setError(
+            answer.hint
+              ? CATALOGUE_FA[`bot.wallet.gift_card_${answer.hint}`]
+              : t('miniapp.wallet_gift_rejected'),
+          );
         }
       } catch (failure) {
         setError(errorText(failure));

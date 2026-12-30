@@ -204,6 +204,15 @@ export const audienceDefinitionSchema = z
     purchase: z.enum(AUDIENCE_PURCHASE_FILTERS).default('ANY'),
     /** Explicit cross-domain gross sales aggregate; omitted for existing definitions. */
     purchaseFilter: customerPurchaseFilterSchema.nullable().default(null),
+    /** Optional live paid-order scope for the purchase aggregate. Omission preserves old audience hashes. */
+    qualifyingSales: z
+      .strictObject({
+        period: z.enum(['ALL', 'TODAY', '7', '30', '90']),
+        productIds: z.array(z.uuid()).max(AUDIENCE_LIST_MAX),
+        categoryIds: z.array(z.uuid()).max(AUDIENCE_LIST_MAX),
+      })
+      .optional(),
+    resellersOnly: z.literal(true).optional(),
     /** Registration (`customers.first_seen_at`), half-open. */
     registeredFrom: isoInstant.nullable().default(null),
     registeredBefore: isoInstant.nullable().default(null),
@@ -358,6 +367,16 @@ export function canonicalAudienceDefinition(input: unknown): AudienceDefinition 
     ...(d.activeService === 'ANY' ? {} : { activeService: d.activeService }),
     // Roadmap C3, by the same rule: absent unless it narrows, so every older hash holds.
     ...(d.botInstanceIds === null ? {} : { botInstanceIds: sortedUnique(d.botInstanceIds) }),
+    ...(d.qualifyingSales
+      ? {
+          qualifyingSales: {
+            period: d.qualifyingSales.period,
+            productIds: sortedUnique(d.qualifyingSales.productIds),
+            categoryIds: sortedUnique(d.qualifyingSales.categoryIds),
+          },
+        }
+      : {}),
+    ...(d.resellersOnly ? { resellersOnly: true as const } : {}),
     ...(d.purchaseFilter === null
       ? {}
       : {

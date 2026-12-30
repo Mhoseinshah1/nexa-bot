@@ -1278,6 +1278,8 @@ export function resolve(
         <GiftCardsPage
           denied={!may('gift_cards.view')}
           mayCreate={may('gift_cards.create')}
+          mayAudience={may('users.view')}
+          mayPurchases={may('orders.view') && may('digital.orders.view')}
           mayExport={may('gift_cards.export')}
           mayDisable={may('gift_cards.disable')}
         />

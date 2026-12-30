@@ -1,5 +1,5 @@
 {
-  "id": "7d591b52-48d0-4bc0-869a-65503644b600",
+  "id": "b4f1a190-e489-4a5e-bfb4-bae9ac5a5119",
   "prevId": "c392aba3-7a1b-4eee-b55d-b08facd856f7",
   "version": "7",
   "dialect": "postgresql",
@@ -20545,20 +20545,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "available": {
-          "name": "available",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": true
-        },
-        "priority": {
-          "name": "priority",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 100
-        },
         "max_quantity": {
           "name": "max_quantity",
           "type": "integer",
@@ -20679,10 +20665,6 @@
         }
       },
       "checkConstraints": {
-        "dp_supplier_mappings_priority_check": {
-          "name": "dp_supplier_mappings_priority_check",
-          "value": "\"dp_supplier_mappings\".\"priority\" BETWEEN 1 AND 9999"
-        },
         "dp_supplier_mappings_currency_check": {
           "name": "dp_supplier_mappings_currency_check",
           "value": "currency IN ('IRT', 'IRR', 'USD', 'EUR', 'USDT')"
@@ -20739,12 +20721,6 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
-        },
-        "simulation": {
-          "name": "simulation",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
         },
         "estimated_total_minor": {
           "name": "estimated_total_minor",
@@ -20837,10 +20813,6 @@
         }
       },
       "checkConstraints": {
-        "dp_supplier_purchases_simulation_check": {
-          "name": "dp_supplier_purchases_simulation_check",
-          "value": "simulation IN ('UNKNOWN', 'DELIVERY_PENDING', 'DELIVERED', 'REJECTED', 'MANUAL_REVIEW', 'REFUNDED', 'CANCELLED', 'RATE_LIMITED')"
-        },
         "dp_supplier_purchases_currency_check": {
           "name": "dp_supplier_purchases_currency_check",
           "value": "currency IN ('IRT', 'IRR', 'USD', 'EUR', 'USDT')"
@@ -25483,6 +25455,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "audience": {
+          "name": "audience",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
         "expires_at": {
           "name": "expires_at",
           "type": "timestamp with time zone",
@@ -25965,7 +25943,7 @@
       "checkConstraints": {
         "gift_card_redemption_attempts_outcome_check": {
           "name": "gift_card_redemption_attempts_outcome_check",
-          "value": "outcome IN ('MALFORMED', 'UNKNOWN', 'USED', 'EXPIRED', 'DISABLED', 'LIMIT_REACHED', 'CURRENCY_MISMATCH')"
+          "value": "outcome IN ('MALFORMED', 'UNKNOWN', 'USED', 'EXPIRED', 'DISABLED', 'LIMIT_REACHED', 'INELIGIBLE', 'CURRENCY_MISMATCH')"
         }
       },
       "isRLSEnabled": false

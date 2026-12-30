@@ -858,6 +858,10 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
     '{icon:referral} کد کارت هدیه را همین‌جا بفرستید.\n\nکد ۲۰ حرفی است؛ با خط تیره یا بدون آن، با حروف کوچک یا بزرگ، فرقی نمی‌کند.',
   'bot.wallet.gift_card_redeemed':
     '{icon:success} کارت هدیه پذیرفته شد.\n\n{icon:wallet} {amount} به کیف پول شما اضافه شد.\n👛 موجودی فعلی: {balance}',
+  'bot.wallet.gift_card_limit': 'شما به سقف مجاز استفاده از این سری کارت هدیه رسیده‌اید.',
+  'bot.wallet.gift_card_own': 'شما قبلاً از این کارت هدیه استفاده کرده‌اید.',
+  'bot.wallet.gift_card_ineligible': 'شما در حال حاضر شرایط استفاده از این هدیه را ندارید.',
+  'bot.wallet.gift_card_invalid': 'کد هدیه واردشده معتبر نیست.',
   'bot.wallet.gift_card_rejected':
     '{icon:error} این کد پذیرفته نشد. ممکن است اشتباه وارد شده باشد، قبلاً استفاده شده باشد یا دیگر معتبر نباشد.',
   'bot.wallet.gift_card_rate_limited':
@@ -1261,6 +1265,14 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
   'bot.discount.applied': 'کد تخفیف {code} اعمال شد. مبلغ تخفیف: {amount}',
   // One message for every rejection reason, so the bot is not an oracle for guessing
   // codes. `templates.ts` records the reasoning.
+  'bot.discount.limit': 'شما به سقف مجاز استفاده از این کد تخفیف رسیده‌اید.',
+  'bot.discount.total': 'ظرفیت استفاده از این کد تخفیف تمام شده است.',
+  'bot.discount.expired': 'مهلت استفاده از این کد تخفیف به پایان رسیده است.',
+  'bot.discount.inactive': 'این کد تخفیف در حال حاضر فعال نیست.',
+  'bot.discount.minimum': 'مبلغ خرید شما به حداقل لازم برای این تخفیف نرسیده است.',
+  'bot.discount.ineligible': 'شما در حال حاضر شرایط استفاده از این تخفیف را ندارید.',
+  'bot.discount.product': 'این تخفیف برای محصول یا دستهٔ انتخاب‌شده قابل استفاده نیست.',
+  'bot.discount.purpose': 'این تخفیف برای این نوع خرید قابل استفاده نیست.',
   'bot.discount.rejected': 'این کد تخفیف قابل استفاده نیست.',
   'bot.discount.enter_button': '🏷 اعمال کد تخفیف',
   'bot.discount.remove_button': 'حذف کد تخفیف',

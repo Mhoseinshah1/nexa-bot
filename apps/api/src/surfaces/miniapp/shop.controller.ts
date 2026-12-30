@@ -2,6 +2,7 @@ import { Body, Controller, Get, Inject, Param, Post, Put, Query, Req } from '@ne
 import type { FastifyRequest } from 'fastify';
 import {
   COMMERCE_ERROR_CODES,
+  isNexaError,
   MINIAPP_API_PREFIX,
   CATALOG_ART_HEADER,
   MINIAPP_ERROR_CODES,
@@ -229,12 +230,24 @@ export class MiniAppShopController {
     const call = await miniAppCall(this.container, request, { gated: true });
     const input = parseWith(miniAppDiscountRequestSchema, body);
     const order = await this.ownOrder(call, orderId);
-    const repriced = await this.container.orders.applyDiscountCode(call.context.scope, call.actor, {
-      idempotencyKey: `${miniAppKey(request, call, 'discount')}:discount`,
-      customerId: call.context.customer.id,
-      orderId: order.id,
-      code: input.code,
-    });
+    const repriced = await this.container.orders
+      .applyDiscountCode(call.context.scope, call.actor, {
+        idempotencyKey: `${miniAppKey(request, call, 'discount')}:discount`,
+        customerId: call.context.customer.id,
+        orderId: order.id,
+        code: input.code,
+      })
+      .catch((error: unknown) => {
+        if (!isNexaError(error) || error.code !== COMMERCE_ERROR_CODES.DISCOUNT_CODE_REJECTED)
+          throw error;
+        // Do not expose operator diagnostics through the HTTP error details.
+        const customerReason = error.details['customerReason'];
+        throw errors.conflict(
+          COMMERCE_ERROR_CODES.DISCOUNT_CODE_REJECTED,
+          'That discount code cannot be used.',
+          customerReason ? { customerReason } : {},
+        );
+      });
     return this.view(call, repriced);
   }
 

@@ -6617,6 +6617,7 @@ export function savePanelSetting(
 import {
   GIFT_CARD_ROUTES,
   giftCardBatchListResponseSchema,
+  giftCardHistorySchema,
   giftCardBatchResponseSchema,
   giftCardDisablePreviewResponseSchema,
   giftCardDisableResponseSchema,
@@ -6624,11 +6625,18 @@ import {
   type GiftCardBatchListResponse,
   type GiftCardBatchResponse,
   type GiftCardDisablePreviewResponse,
+  type GiftCardReactivateRequest,
   type GiftCardDisableRequest,
   type GiftCardDisableResponse,
 } from '@nexa/contracts';
 
 /** One page of batches, newest first, with the wallet currency and the feature's state. */
+export function fetchGiftCardHistory(id: string, before?: string) {
+  return authedGet(
+    GIFT_CARD_ROUTES.history(id) + (before ? '?before=' + encodeURIComponent(before) : ''),
+    giftCardHistorySchema,
+  );
+}
 export function fetchGiftCardBatches(cursor?: string): Promise<GiftCardBatchListResponse> {
   const path =
     cursor === undefined
@@ -6664,6 +6672,10 @@ export function fetchGiftCardDisablePreview(
   batchId: string,
 ): Promise<GiftCardDisablePreviewResponse> {
   return authedGet(GIFT_CARD_ROUTES.disablePreview(batchId), giftCardDisablePreviewResponseSchema);
+}
+
+export function reactivateGiftCardBatch(batchId: string, body: GiftCardReactivateRequest) {
+  return post(GIFT_CARD_ROUTES.reactivate(batchId), body, giftCardBatchResponseSchema);
 }
 
 export function disableGiftCardBatch(

@@ -227,7 +227,11 @@ function quoteWith(
 export class PricingService {
   constructor(private readonly deps: PricingServiceDeps) {}
 
-  async price(scope: TenantContext, request: PriceRequest, tx?: unknown): Promise<PricingResult> {
+  async price(
+    scope: TenantContext,
+    request: PriceRequest,
+    tx?: unknown,
+  ): Promise<PricingResult & { readonly knownCode?: true }> {
     /*
      * The reseller layer first (R3): `TIER_PRICE` or `USER_OVERRIDE` replaces the list
      * subtotal, and every promotion below is taken off the reseller price. Only for a
@@ -250,7 +254,20 @@ export class PricingService {
         );
     const facts = await this.factsFor(scope, request, tx);
     const personal = await this.personalPercentFor(scope, request, tx);
-    return quoteWith(request, terms, facts, personal);
+    const result = quoteWith(request, terms, facts, personal);
+    // Give specific feedback only for the customer's own assignment or past use.
+    // A guessed campaign otherwise stays indistinguishable from an unknown code.
+    const rule = facts.coded;
+    if (
+      request.customerId !== null &&
+      rule &&
+      result.code &&
+      !result.code.accepted &&
+      (rule.customerId === request.customerId ||
+        (facts.usage.get(rule.id)?.liveForCustomer ?? 0) > 0)
+    )
+      return { ...result, knownCode: true };
+    return result;
   }
 
   /**
