@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import { sql } from 'drizzle-orm';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   EMPTY_PRODUCT_DISPLAY,
   money,
@@ -223,6 +223,106 @@ describe('WP15 provider safety: provenance, propagation and termination', () => 
     (panel.users as Map<string, FakeRickpanelUser>).set(username, foreign);
     return foreign;
   }
+
+  it('renews a slow exchange before read-back and fences the result on its new deadline', async () => {
+    const orderId = await paidOrder('slow-read-back');
+    const service = await serviceOf(orderId);
+    const deps = (ctx.container.provisioner as unknown as { deps: ProvisionerDeps }).deps;
+    const send = deps.http.send.bind(deps.http);
+    const clock = vi.spyOn(deps.clock, 'now');
+    const deadline = async () =>
+      (await opsOf(service.id)).find((op) => op.type === 'PROVISION')?.leaseUntil?.getTime() ?? 0;
+    let first = 0;
+    let renewed = 0;
+    const slow = vi.spyOn(deps.http, 'send').mockImplementation(async (...args) => {
+      const result = await send(...args);
+      if (args[1].method === 'POST' && args[1].path === 'api/user') {
+        first = await deadline();
+        clock.mockReturnValue(new Date(first - 5_000));
+      } else if (first > 0) {
+        renewed = await deadline();
+      }
+      return result;
+    });
+    try {
+      await ctx.container.provisioner.runOnce(tenantA);
+    } finally {
+      slow.mockRestore();
+      clock.mockRestore();
+    }
+    expect(first).toBeGreaterThan(0);
+    expect(renewed).toBeGreaterThan(first);
+    expect((await serviceOf(orderId)).state).toBe('ACTIVE');
+  });
+
+  it.each([409, 200])(
+    'fences a late create response (%i) after another worker reaps it',
+    async (status) => {
+      const orderId = await paidOrder('late-' + String(status));
+      const service = await serviceOf(orderId);
+      if (status === 409) seedForeignAccount(service.providerUsername);
+      const deps = (ctx.container.provisioner as unknown as { deps: ProvisionerDeps }).deps;
+      const send = deps.http.send.bind(deps.http);
+      const pause = vi.spyOn(deps.http, 'send').mockImplementation(async (...args) => {
+        const result = await send(...args);
+        if (args[1].method === 'POST' && args[1].path === 'api/user') {
+          await ctx.container.database.db.execute(sql`
+          UPDATE provisioning_operations SET lease_until = now() - interval '1 second'
+          WHERE order_id = ${orderId} AND state = 'IN_FLIGHT'`);
+          await ctx.container.provisioner.runOnce(tenantA);
+        }
+        return result;
+      });
+      try {
+        await ctx.container.provisioner.runOnce(tenantA);
+      } finally {
+        pause.mockRestore();
+      }
+      expect(await refundCount(orderId)).toBe(0);
+      expect((await serviceOf(orderId)).state).toBe('UNRECONCILED');
+      await makeDue();
+      await ctx.container.provisioner.runOnce(tenantA);
+      expect((await serviceOf(orderId)).state).toBe(status === 200 ? 'ACTIVE' : 'UNRECONCILED');
+      expect(panel.createCalls()).toBe(1);
+      expect(await refundCount(orderId)).toBe(0);
+    },
+  );
+
+  it('records a panel acceptance without delivering when the order closed during create', async () => {
+    const orderId = await paidOrder('mid-create-refund');
+    const deps = (ctx.container.provisioner as unknown as { deps: ProvisionerDeps }).deps;
+    const send = deps.http.send.bind(deps.http);
+    const pause = vi.spyOn(deps.http, 'send').mockImplementation(async (...args) => {
+      const result = await send(...args);
+      if (args[1].method === 'POST' && args[1].path === 'api/user') {
+        await ctx.container.database.db.execute(
+          sql`UPDATE orders SET state = 'REFUNDED', refunded_at = now() WHERE id = ${orderId}`,
+        );
+      }
+      return result;
+    });
+    try {
+      expect(await ctx.container.provisioner.runOnce(tenantA)).toMatchObject({
+        outcome: 'ABANDONED',
+      });
+    } finally {
+      pause.mockRestore();
+    }
+    const service = await serviceOf(orderId);
+    expect(service.state).not.toBe('ACTIVE');
+    expect(service.subscriptionUrl).toBeNull();
+    expect(await stalledReason(service.id)).toBe('ORDER_CLOSED_DURING_CREATE');
+  });
+
+  it('does not send a re-planned create for a refunded order', async () => {
+    const orderId = await paidOrder('closed-create');
+    await ctx.container.database.db.execute(
+      sql`UPDATE orders SET state = 'REFUNDED', refunded_at = now() WHERE id = ${orderId}`,
+    );
+    await ctx.container.provisioner.runOnce(tenantA);
+    expect(panel.createCalls()).toBe(0);
+    expect((await serviceOf(orderId)).state).not.toBe('ACTIVE');
+  });
 
   // =========================================================================
   // G3 — propagation

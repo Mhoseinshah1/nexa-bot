@@ -1182,6 +1182,22 @@ export interface OperationRepository {
     tx: TransactionScope,
   ): Promise<OperationRecord | null>;
 
+  renewLease(
+    scope: TenantContext,
+    operation: OperationRecord,
+    at: Date,
+    until: Date,
+    tx: TransactionScope,
+  ): Promise<boolean>;
+
+  /** Acceptance evidence only. A worker that lost ownership cannot settle the operation. */
+  recordLateAcceptance(
+    scope: TenantContext,
+    operation: OperationRecord,
+    at: Date,
+    tx: TransactionScope,
+  ): Promise<void>;
+
   /**
    * Stamps `call_started_at` in a transaction OF ITS OWN, before the provider is called.
    *

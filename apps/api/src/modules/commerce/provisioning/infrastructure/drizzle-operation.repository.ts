@@ -840,6 +840,53 @@ export class DrizzleOperationRepository implements OperationRepository {
     return row === undefined ? null : toRecord(row);
   }
 
+  async renewLease(
+    scope: TenantContext,
+    operation: OperationRecord,
+    at: Date,
+    until: Date,
+    tx: TransactionScope,
+  ): Promise<boolean> {
+    const op = provisioningOperations;
+    const rows = await this.exec(tx)
+      .update(op)
+      .set({ leaseUntil: until, updatedAt: at })
+      .where(
+        and(
+          eq(op.tenantId, requireTenantId(scope)),
+          eq(op.id, operation.id),
+          eq(op.state, 'IN_FLIGHT'),
+          matchingClaim(operation),
+          sql`${op.leaseUntil} > ${at}`,
+        ),
+      )
+      .returning({ id: op.id });
+    return rows.length === 1;
+  }
+
+  async recordLateAcceptance(
+    scope: TenantContext,
+    operation: OperationRecord,
+    at: Date,
+    tx: TransactionScope,
+  ): Promise<void> {
+    const op = provisioningOperations;
+    await this.exec(tx)
+      .update(op)
+      .set({ createAcceptedAt: at })
+      .where(
+        and(
+          eq(op.tenantId, requireTenantId(scope)),
+          eq(op.id, operation.id),
+          eq(op.type, 'PROVISION'),
+          eq(op.attempts, operation.attempts),
+          inArray(op.state, ['UNKNOWN', 'IN_FLIGHT']),
+          isNull(op.createAcceptedAt),
+          sql`${op.callStartedAt} IS NOT NULL`,
+        ),
+      );
+  }
+
   /**
    * Stamps `call_started_at`, in a transaction of its own.
    *
@@ -997,6 +1044,9 @@ export class DrizzleOperationRepository implements OperationRepository {
           eq(provisioningOperations.id, id),
           eq(provisioningOperations.state, from),
           matchingClaim(result.expectedClaim),
+          from === 'IN_FLIGHT' && result.expectedClaim !== undefined
+            ? sql`${provisioningOperations.leaseUntil} > ${now}`
+            : undefined,
           result.onlyBeforeCall === true
             ? and(
                 isNull(provisioningOperations.callStartedAt),
