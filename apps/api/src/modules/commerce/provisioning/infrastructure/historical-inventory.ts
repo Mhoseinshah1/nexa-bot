@@ -31,6 +31,7 @@ export async function scanHistoricalInventory(
   source: RickpanelInventorySource,
   signal?: AbortSignal,
 ) {
+  let revision: string | undefined;
   const progress = {
     attempts: 0,
     walksStarted: 0,
@@ -46,6 +47,10 @@ export async function scanHistoricalInventory(
       scope,
       panelId,
       ({ target, http }) => {
+        const identity = target.authenticationScope;
+        if (!identity || identity.tenantId !== scope.tenantId || identity.panelId !== panelId)
+          throw new Error('Unverified panel');
+        revision = identity.credentialRevision;
         progress.attempts++;
         return new RickpanelInventoryReader().listAll(
           target,
@@ -83,7 +88,7 @@ export async function scanHistoricalInventory(
         diagnostics: { ...diagnostics, complete: false, reason: 'REFUSED_WRITE' },
       };
     if (!scan.value.ok || !scan.value.complete) return { ok: false as const, diagnostics };
-    return { ok: true as const, diagnostics, accounts: scan.value.accounts };
+    return { ok: true as const, diagnostics, accounts: scan.value.accounts, revision };
   } catch {
     return {
       ok: false as const,

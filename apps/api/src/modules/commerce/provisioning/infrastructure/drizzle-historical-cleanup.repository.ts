@@ -28,7 +28,10 @@ export function historicalKey(planDigest: string) {
 
 @ScopeBound()
 export class DrizzleHistoricalCleanupRepository {
-  constructor(private readonly db: Database, private readonly guard:Pick<PermissionGuard,'has'>) {}
+  constructor(
+    private readonly db: Database,
+    private readonly guard: Pick<PermissionGuard, 'has'>,
+  ) {}
 
   async owner(
     scope: TenantContext,
@@ -72,7 +75,7 @@ export class DrizzleHistoricalCleanupRepository {
       SELECT s.id,s.customer_id,s.panel_id,s.provider_username,s.provider_user_id,
         s.subscription_ref,s.provider_client_id,s.state,s.state_since,s.expires_at,s.traffic_limit_bytes,
         p.status AS panel_status,p.archived_at,s.traffic_used_bytes,s.auto_delete_legacy,s.usage_synced_at,s.missing_on_panel_at,
-        p.base_url,c.updated_at AS credential_revision,original.origin,
+        p.base_url,p.updated_at AS panel_revision,c.updated_at AS credential_revision,original.origin,
         financial.draft,financial.payment,financial.awaiting,mutation.last_change,
         CASE WHEN s.traffic_limit_bytes>0 AND s.usage_synced_at IS NOT NULL AND
           s.traffic_used_bytes>=s.traffic_limit_bytes THEN history.first_seen END AS observed,
@@ -163,10 +166,11 @@ export class DrizzleHistoricalCleanupRepository {
             'expires_at',
             'traffic_limit_bytes',
             'base_url',
+            'panel_revision',
             'credential_revision',
             'observed',
             'last_change',
-          ].map((k) => typeof r[k] === 'bigint' ? String(r[k]) : r[k]),
+          ].map((k) => (typeof r[k] === 'bigint' ? String(r[k]) : r[k])),
         ]),
       );
       return {
@@ -187,13 +191,17 @@ export class DrizzleHistoricalCleanupRepository {
     });
   }
 
-  async unresolved(scope:TenantContext,panelId:string) {
-    const rows=await this.db.execute(sql`SELECT op.id,op.service_id FROM provisioning_operations op
-      WHERE op.tenant_id=${requireTenantId(scope)} AND op.panel_id=${panelId} AND op.state='UNKNOWN'
+  async unresolved(scope: TenantContext, panelId: string, tx?: TransactionScope) {
+    const rows = await (tx?.tx ?? this.db)
+      .execute(sql`SELECT op.id,op.service_id FROM provisioning_operations op
+      WHERE op.tenant_id=${requireTenantId(scope)} AND op.panel_id=${panelId} AND ${tx ? sql`op.state IN ('UNKNOWN','PLANNED','IN_FLIGHT')` : sql`op.state='UNKNOWN'`}
         AND op.type='TERMINATE' AND EXISTS (SELECT 1 FROM audit_logs a WHERE a.tenant_id=op.tenant_id
           AND a.entity_type='Service' AND a.entity_id=op.service_id::text AND a.action='service.historical_cleanup.authorized'
           AND a.after->>'operationId'=op.id::text AND a.result='SUCCESS')`);
-    return rows.rows.map(row=>({serviceId:String(row['service_id']),operationId:String(row['id'])}));
+    return rows.rows.map((row) => ({
+      serviceId: String(row['service_id']),
+      operationId: String(row['id']),
+    }));
   }
 
   async silence(scope: TenantContext, serviceId: string, now: Date, tx: TransactionScope) {
@@ -275,7 +283,19 @@ export class DrizzleHistoricalCleanupRepository {
       age >= 0 &&
       age < PLAN_LIFETIME_MS &&
       (await this.owner(scope, String(a['actor_id']), String(record['approval']), now, tx)) &&
-      await this.guard.has(scope,{type:'WEB_ADMIN',id:String(a['actor_id']),label:'historical-cleanup',surface:'WORKER',sessionId:String(record['approval']),correlationId:operation.id as CorrelationId},'services.terminate',tx)
+      (await this.guard.has(
+        scope,
+        {
+          type: 'WEB_ADMIN',
+          id: String(a['actor_id']),
+          label: 'historical-cleanup',
+          surface: 'WORKER',
+          sessionId: String(record['approval']),
+          correlationId: operation.id as CorrelationId,
+        },
+        'services.terminate',
+        tx,
+      ))
     );
   }
 }
