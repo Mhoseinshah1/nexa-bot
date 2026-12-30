@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { costFxSchema } from './costs.js';
 import { DIGITAL_MANUAL_FULFILLMENT_STATES } from './virtual-services.js';
 import { currencyCodeSchema } from './money.js';
 
@@ -153,6 +154,18 @@ export const supplierReportQuerySchema = z
   );
 export type SupplierReportQuery = z.infer<typeof supplierReportQuerySchema>;
 const amount = z.string().regex(/^-?[0-9]+$/u);
+/** All of these amounts are in saleCurrency. Absent on older servers. */
+const saleCosts = {
+  convertedActual: amount.nullable().optional(),
+  supplierFee: amount.nullable().optional(),
+  directCost: amount.nullable().optional(),
+  customerFee: amount.nullable().optional(),
+  rewards: amount.nullable().optional(),
+};
+const profit = {
+  net: amount.nullable().optional(),
+  fxDifference: amount.nullable().optional(),
+};
 const reportRow = z.strictObject({
   supplierId: id.nullable().optional(),
   intentId: id,
@@ -177,6 +190,11 @@ const reportRow = z.strictObject({
   refunds: amount.nullable(),
   gatewayFee: amount.nullable(),
   compensation: amount.nullable(),
+  ...saleCosts,
+  actualFx: costFxSchema.nullable().optional(),
+  estimateFx: costFxSchema.nullable().optional(),
+  supplierFeeBasis: z.enum(['ACTUAL', 'ESTIMATE']).nullable().optional(),
+  directCostBasis: z.enum(['ACTUAL', 'MIXED']).nullable().optional(),
   paymentId: id.nullable(),
   reviewedAt: z.iso.datetime().nullable(),
   /** Missing on old servers. Null for reconciliations predating order-cost posting. */
@@ -187,6 +205,9 @@ export type SupplierEvidenceRow = z.infer<typeof reportRow>;
 export const supplierReportSchema = z.strictObject({
   rows: z.array(
     reportRow.extend({
+      ...profit,
+      missingCost: z.boolean().optional(),
+      missingReference: z.boolean().optional(),
       variance: amount.nullable(),
       gross: amount.nullable(),
       marginBps: amount.nullable(),
@@ -204,6 +225,9 @@ export const supplierReportSchema = z.strictObject({
   totals: z.array(
     z.strictObject({
       currency: currencyCodeSchema,
+      saleCurrency: currencyCodeSchema.optional(),
+      ...saleCosts,
+      ...profit,
       supplierName: label,
       supplierId: id.nullable().optional(),
       count: z.number().int().nonnegative(),
