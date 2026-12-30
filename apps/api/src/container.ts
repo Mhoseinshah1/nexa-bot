@@ -9233,7 +9233,8 @@ export function createContainer(
     usageSnapshots: usageSnapshotService,
     settings: settingsResolver,
     workerId: `${role}:${ids.uuid()}`,
-    leaseMs: OPERATION_LEASE_SECONDS_MIN * 1000,
+    // Renew halfway through the claim, leaving a full request deadline plus headroom.
+    leaseMs: OPERATION_LEASE_SECONDS_MIN * 1000 + 2 * config.PANEL_HTTP_TIMEOUT_MS,
     // WP-A6: the frozen change request a move carries out, for the name it records.
     locationChanges: locationChangeRepository,
   });
