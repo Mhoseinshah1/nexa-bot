@@ -881,7 +881,12 @@ export class DrizzleOperationRepository implements OperationRepository {
     const op = provisioningOperations;
     await this.exec(tx)
       .update(op)
-      .set({ createAcceptedAt: at })
+      // New evidence can overturn a previous "found without provenance" verdict.
+      // Reopen one bounded read only once, on the first acceptance stamp.
+      .set({
+        createAcceptedAt: at,
+        verificationAttempts: sql`LEAST(${op.verificationAttempts}, ${RECONCILE_ROUNDS - 1})`,
+      })
       .where(
         and(
           eq(op.tenantId, requireTenantId(scope)),
@@ -1464,7 +1469,9 @@ export class DrizzleOperationRepository implements OperationRepository {
         ),
       )
       .orderBy(asc(provisioningOperations.createdAt), asc(provisioningOperations.id))
-      .limit(limit);
+      .limit(limit)
+      // Keep the basis for the round key stable until its counter is committed.
+      .for('update', { of: provisioningOperations, skipLocked: true });
     return rows.map((row) => toRecord(row.operation));
   }
 
@@ -1475,21 +1482,23 @@ export class DrizzleOperationRepository implements OperationRepository {
   ): Promise<boolean> {
     const tenantId = requireTenantId(scope);
     const rows = await this.exec(tx)
-      .select({ id: provisioningOperations.id })
+      .select({
+        state: provisioningOperations.state,
+        accepted: provisioningOperations.createAcceptedAt,
+      })
       .from(provisioningOperations)
       .where(
         and(
           eq(provisioningOperations.tenantId, tenantId),
           eq(provisioningOperations.serviceId, serviceId),
           eq(provisioningOperations.type, 'PROVISION'),
-          or(
-            sql`${provisioningOperations.createAcceptedAt} IS NOT NULL`,
-            eq(provisioningOperations.state, 'SUCCEEDED'),
-          ),
         ),
       )
-      .limit(1);
-    return rows.length > 0;
+      // Lock even the unproven create. Otherwise an acceptance between this check
+      // and exhaustReconcileRounds could have its newly granted read taken away.
+      .orderBy(asc(provisioningOperations.id))
+      .for('update');
+    return rows.some((row) => row.accepted !== null || row.state === 'SUCCEEDED');
   }
 
   async countReconcileRound(
