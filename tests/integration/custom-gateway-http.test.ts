@@ -89,22 +89,22 @@ describe('the custom gateway over HTTP', () => {
     });
 
   async function configure(allowlist: readonly string[] = []) {
-    const secret = await post(PAYMENT_GATEWAY_ROUTES.credential('CUSTOM'), {
-      idempotencyKey: idempotencyKey(),
-      apiKey: SECRET,
-    });
-    expect(secret.statusCode).toBe(201);
-    expect(secret.body).not.toContain(SECRET);
     const endpoint = await post(PAYMENT_GATEWAY_ROUTES.endpoint('CUSTOM'), {
       idempotencyKey: idempotencyKey(),
       baseUrl: BASE,
       ipAllowlist: allowlist,
     });
     expect(endpoint.statusCode).toBe(201);
+    const secret = await post(PAYMENT_GATEWAY_ROUTES.credential('CUSTOM'), {
+      idempotencyKey: idempotencyKey(),
+      apiKey: SECRET,
+    });
+    expect(secret.statusCode).toBe(201);
+    expect(secret.body).not.toContain(SECRET);
     return endpoint;
   }
 
-  it('is DISABLED by default; enabling needs the secret, then the bridge address; the secret is never returned', async () => {
+  it('is DISABLED by default; enabling needs a secret bound to the bridge address; the secret is never returned', async () => {
     const listed = paymentGatewayListResponseSchema.parse(
       (await get(PAYMENT_GATEWAY_ROUTES.list)).json(),
     );
@@ -149,6 +149,13 @@ describe('the custom gateway over HTTP', () => {
       baseUrl: BASE,
       ipAllowlist: ['203.0.113.0/24'],
     });
+    expect(saved.json().gateway.credential.setAt).toBeNull();
+    const bound = await post(PAYMENT_GATEWAY_ROUTES.credential('CUSTOM'), {
+      idempotencyKey: idempotencyKey(),
+      apiKey: SECRET,
+    });
+    expect(bound.statusCode).toBe(201);
+    expect(bound.body).not.toContain(SECRET);
     const enabled = await post(PAYMENT_GATEWAY_ROUTES.status('CUSTOM'), {
       idempotencyKey: idempotencyKey(),
       status: 'ACTIVE',
