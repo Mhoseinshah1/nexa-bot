@@ -43,6 +43,7 @@ import { provisioningOperations, services } from '../../../../infrastructure/per
 import { redactStoredText } from '../../../../infrastructure/redaction.js';
 import type {
   OperationClaim,
+  OperationExclusions,
   OperationDraft,
   OperationRecord,
   OperationRepository,
@@ -755,6 +756,7 @@ export class DrizzleOperationRepository implements OperationRepository {
     now: Date,
     leaseUntil: Date,
     tx: TransactionScope,
+    exclude?: OperationExclusions,
   ): Promise<OperationRecord | null> {
     const tenantId = requireTenantId(scope);
     const due = this.exec(tx)
@@ -762,6 +764,12 @@ export class DrizzleOperationRepository implements OperationRepository {
       .from(provisioningOperations)
       .where(
         and(
+          exclude?.excludedPanels.length
+            ? notInArray(provisioningOperations.panelId, [...exclude.excludedPanels])
+            : undefined,
+          exclude?.excludedServices.length
+            ? notInArray(provisioningOperations.serviceId, [...exclude.excludedServices])
+            : undefined,
           eq(provisioningOperations.tenantId, tenantId),
           eq(provisioningOperations.state, 'PLANNED'),
           sql`${provisioningOperations.attempts} < ${MAX_ATTEMPTS}`,
@@ -1537,6 +1545,7 @@ export class DrizzleOperationRepository implements OperationRepository {
     leaseUntil: Date,
     maxReads: number,
     tx: TransactionScope,
+    exclude?: OperationExclusions,
   ): Promise<OperationRecord | null> {
     const tenantId = requireTenantId(scope);
     /*
@@ -1549,6 +1558,12 @@ export class DrizzleOperationRepository implements OperationRepository {
       .from(provisioningOperations)
       .where(
         and(
+          exclude?.excludedPanels.length
+            ? notInArray(provisioningOperations.panelId, [...exclude.excludedPanels])
+            : undefined,
+          exclude?.excludedServices.length
+            ? notInArray(provisioningOperations.serviceId, [...exclude.excludedServices])
+            : undefined,
           eq(provisioningOperations.tenantId, tenantId),
           eq(provisioningOperations.state, 'UNKNOWN'),
           or(

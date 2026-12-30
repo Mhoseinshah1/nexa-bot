@@ -1142,7 +1142,10 @@ import {
   PURCHASED_AS,
   ProvisionerService,
 } from './modules/commerce/provisioning/application/provisioner.service.js';
-import { ProvisionerLoop } from './modules/commerce/provisioning/application/provisioner-loop.js';
+import {
+  ProvisionerLoop,
+  PROVISIONER_TENANT_PARALLELISM,
+} from './modules/commerce/provisioning/application/provisioner-loop.js';
 import { DeliveryService } from './modules/commerce/provisioning/application/delivery.service.js';
 import { PngQrCodeEncoder } from './infrastructure/qr/qr-png.js';
 import {
@@ -9706,6 +9709,8 @@ export function createContainer(
      * stopped scope inside its own transaction, as before.
      */
     scope: tenantFanOut.pass('provisioner', {
+      // A slow panel on the installation tenant must not occupy the only tenant slot.
+      parallelism: PROVISIONER_TENANT_PARALLELISM,
       budgetMs: config.PROVISIONER_TICK_MS,
       noTenant: 'throw',
       tenants: 'all',

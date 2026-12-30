@@ -124,6 +124,7 @@ import {
 import { completedAddon, isIndependentAddon } from '../domain/service-addons.js';
 import type {
   OperationRecord,
+  OperationExclusions,
   OperationRepository,
   PurchaseSnapshotReader,
   ServiceRecord,
@@ -318,6 +319,12 @@ export const SERVICE_EXPIRY_SWEEP_LIMIT = 200;
  * deliberate way back in.
  */
 export const SERVICE_PROVISION_CYCLE_LIMIT = 3;
+
+export interface ProvisionDispatch extends OperationExclusions {
+  readonly verify: boolean;
+  /** A committed claim reserves its panel before another lane can query the queue. */
+  claimed(panelId: string, serviceId: string): void;
+}
 
 export interface ProvisionerDeps {
   readonly operations: OperationRepository;
@@ -586,7 +593,7 @@ export class ProvisionerService {
    * readiness learned that the hard way, and a provisioner whose queue is jammed would
    * otherwise look healthy for ever.
    */
-  async runOnce(scope: TenantContext): Promise<ExecutionResult> {
+  async runOnce(scope: TenantContext, dispatch?: ProvisionDispatch): Promise<ExecutionResult> {
     const now = this.deps.clock.now();
 
     /*
@@ -648,7 +655,10 @@ export class ProvisionerService {
      * Before the claim, so a tick whose budget is tight answers a customer who already
      * paid before it starts new work — and it is one read, so it cannot starve the claim.
      */
-    await this.verifyOneAllowance(scope, now);
+    // A verification occupies its own slot while the other lane can claim paid work.
+    const verified =
+      dispatch?.verify !== false && (await this.verifyOneAllowance(scope, now, dispatch));
+    if (verified && dispatch !== undefined) return { kind: 'IDLE' };
 
     const claimAt = this.deps.clock.now();
     const leaseUntil = new Date(claimAt.getTime() + this.deps.leaseMs);
@@ -667,9 +677,17 @@ export class ProvisionerService {
      */
     const claimed = await this.deps.uow.run(scope, async (tx) => {
       await this.deps.operations.releaseExpiredLeases(scope, claimAt, LEASE_SWEEP_LIMIT, tx);
-      return this.deps.operations.claimDue(scope, this.deps.workerId, claimAt, leaseUntil, tx);
+      return this.deps.operations.claimDue(
+        scope,
+        this.deps.workerId,
+        claimAt,
+        leaseUntil,
+        tx,
+        dispatch,
+      );
     });
     if (claimed === null) return { kind: 'IDLE' };
+    dispatch?.claimed(claimed.panelId, claimed.serviceId);
     const operation = { ...claimed };
 
     const automatic =
@@ -3528,7 +3546,11 @@ export class ProvisionerService {
    * - no answer, or an incomplete one → read again later; after the last read the row
    *   stays `UNKNOWN`, nothing is refunded, and an operator is told.
    */
-  private async verifyOneAllowance(scope: TenantContext, now: Date): Promise<void> {
+  private async verifyOneAllowance(
+    scope: TenantContext,
+    now: Date,
+    dispatch?: ProvisionDispatch,
+  ): Promise<boolean> {
     const leaseUntil = new Date(now.getTime() + this.deps.leaseMs);
     const operation = await this.deps.uow.run(scope, async (tx) =>
       // The tenant must still accept work, checked in the claim's own transaction.
@@ -3539,10 +3561,12 @@ export class ProvisionerService {
             leaseUntil,
             ALLOWANCE_VERIFICATION_READS,
             tx,
+            dispatch,
           )
         : null,
     );
-    if (operation === null) return;
+    if (operation === null) return false;
+    dispatch?.claimed(operation.panelId, operation.serviceId);
     /*
      * One verification must never abort the tick that claims the next paid operation.
      * A throw here is not evidence about the write, so it costs this read and nothing
@@ -3560,6 +3584,7 @@ export class ProvisionerService {
         now,
       );
     }
+    return true;
   }
 
   private async verifyClaimed(

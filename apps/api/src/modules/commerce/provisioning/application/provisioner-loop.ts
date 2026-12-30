@@ -155,6 +155,117 @@ export class ProvisionerLoop {
     this.timer = null;
   }
 
+  // Tenant + panel isolation is deliberately local. The database still serializes
+  // a service across replicas; no claim or attempt is spent on a blocked panel.
+  private readonly timeouts = new Map<
+    string,
+    { tenantId: string; panelId: string; at: number; blocked: boolean }
+  >();
+
+  private async drain(scope: TenantContext): Promise<number> {
+    const active = new Set<Promise<void>>();
+    const busy = new Map<string, string>();
+    let stopped = false;
+    let failure: unknown;
+    let deliveries = DRAIN_LIMIT;
+    // Serialize only until claim commit. Two exchanges may run for this tenant,
+    // with at most one on any panel. A free lane can refill while another hangs.
+    for (let n = 0; n < DRAIN_LIMIT && !stopped; n += 1) {
+      if (active.size >= 2) await Promise.race(active);
+      if (stopped) break;
+      const hadBusyPanel = busy.size > 0;
+      const excludedPanels = [...busy.keys()];
+      for (const [key, timeout] of this.timeouts) {
+        const age = this.options.now() - timeout.at;
+        if (age >= 600_000) this.timeouts.delete(key);
+        else if (timeout.tenantId === scope.tenantId && timeout.blocked && age < 30_000)
+          excludedPanels.push(timeout.panelId);
+      }
+      let panel: string | undefined;
+      let idle = false;
+      let claimed!: () => void;
+      const reserved = new Promise<void>((resolve) => {
+        claimed = resolve;
+      });
+      const run = async () => {
+        const result = await this.executor.runOnce(scope, {
+          excludedPanels,
+          excludedServices: [...busy.values()],
+          verify: n === 0,
+          claimed: (id, serviceId) => {
+            panel = id;
+            busy.set(id, serviceId);
+            claimed();
+          },
+        });
+        this.touch();
+        if (result.kind === 'IDLE') {
+          // A verification also claims a slot, but has no announcement of its own.
+          idle = panel === undefined;
+          return;
+        }
+        if (result.kind === 'ATTEMPTED' && result.panelId != null) {
+          const key = scope.tenantId + ':' + result.panelId;
+          if (result.failureKind === 'TIMEOUT') {
+            this.timeouts.set(key, {
+              tenantId: scope.tenantId,
+              panelId: result.panelId,
+              at: this.options.now(),
+              blocked: this.timeouts.has(key),
+            });
+          } else this.timeouts.delete(key);
+        }
+        this.options.logger.info(
+          { ...result, worker: 'provisioner' },
+          result.kind === 'REFUSED' ? 'provisioning refused' : 'provisioning attempted',
+        );
+        // A refusal can itself be terminal. Announce it before stopping the drain.
+        await this.outcomes.announce(scope, result.operationId);
+        this.touch();
+        await this.options.cards?.answer(scope, result.operationId);
+        this.touch();
+        if (
+          result.kind === 'REFUSED' &&
+          (result.reason !== 'PANEL_DISABLED' || result.terminal !== false)
+        )
+          stopped = true;
+        // Don't wait for a slower exchange before delivering an activated account.
+        // Count this against the same per-tick Telegram budget as the final sweep.
+        if (
+          active.size > 1 &&
+          result.kind === 'ATTEMPTED' &&
+          result.outcome === 'SUCCEEDED' &&
+          (result.operationType === 'PROVISION' || result.operationType === 'RECONCILE')
+        ) {
+          deliveries -= 1;
+          await this.delivery.deliverDue(scope, 1);
+          this.touch();
+        }
+      };
+      const job = run()
+        .catch((error: unknown) => {
+          stopped = true;
+          failure ??= error;
+        })
+        .finally(() => {
+          if (panel !== undefined) busy.delete(panel);
+          active.delete(job);
+        });
+      active.add(job);
+      await Promise.race([reserved, job]);
+      if (idle) {
+        if (!hadBusyPanel) break;
+        // The other panel might have completed during this query. An empty
+        // filtered query costs no attempt and must not cut the drain in half.
+        if (active.size > 0) await Promise.race(active);
+        n -= 1;
+      }
+    }
+    await Promise.all(active);
+    if (failure !== undefined) throw failure;
+    return deliveries;
+  }
+
   /**
    * One tick, drained until idle or until the budget refuses.
    *
@@ -187,76 +298,8 @@ export class ProvisionerLoop {
       await forEachLoopTenant(this.options.scope, async (scope) => {
         let failed = false;
         try {
-          for (let drained = 0; drained < DRAIN_LIMIT; drained += 1) {
-            const result = await this.executor.runOnce(scope);
-            this.touch();
-            if (result.kind === 'IDLE') break;
-            /*
-             * ONE LINE PER OPERATION, and the reason it is here rather than inside
-             * the executor.
-             *
-             * The production report for order `01a0c54b` says the provisioner logs
-             * "contained no useful per-operation failure entry", and that was exactly
-             * true: this loop logged only a thrown tick, and a refusal does not throw
-             * — it returns a value. Seven minutes of retries produced no line at all.
-             *
-             * At `info` rather than `error`, including for failures: every one of
-             * these is an expected outcome the database already records, and a log
-             * level is how an operator decides what to wake up for. The operational
-             * event and `provisioning.stalled` are the alerting path; this is the
-             * trail that says what happened in what order.
-             *
-             * `secretsSafe` is the shape rather than a filter: `ExecutionResult`
-             * carries ids and enums and has nowhere to put a credential, a
-             * subscription URL or a provider's body. Spreading it is safe BECAUSE
-             * that is true, which is why the type says so at length.
-             */
-            this.options.logger.info(
-              { ...result, worker: 'provisioner' },
-              result.kind === 'REFUSED' ? 'provisioning refused' : 'provisioning attempted',
-            );
-            /*
-             * Announced BEFORE the `REFUSED` break, and for a refusal too.
-             *
-             * Three refusal paths terminalise the operation to `ABANDONED` — a missing
-             * service, a capability this release does not implement, a service in a state
-             * the operation is not legal from — and this used to break on `REFUSED` first.
-             * So a customer whose renewal was refused because their panel type cannot be
-             * renewed on was told nothing at all, deterministically, every time. Found by
-             * the Codex review of PR #30.
-             *
-             * `announce` reads the operation's own state and queues nothing for one that is
-             * not terminal, so calling it for every refusal — including the ones that hold
-             * off and retry — is correct rather than merely harmless. Queued, not sent.
-             */
-            await this.outcomes.announce(scope, result.operationId);
-            this.touch();
-            /*
-             * R3 item 10: a disable or enable asked from a service card is answered ON the
-             * card, in this tick. `answer` claims first and does nothing for any other
-             * operation, so calling it for every result is safe.
-             */
-            await this.options.cards?.answer(scope, result.operationId);
-            this.touch();
-            // A paused wheel grant was rescheduled. Other panels can still make progress.
-            if (
-              result.kind === 'REFUSED' &&
-              (result.reason !== 'PANEL_DISABLED' || result.terminal !== false)
-            ) {
-              break;
-            }
-          }
-          /*
-           * Then the announcements, for the services the drain above just activated.
-           *
-           * ONE batch per tick, not drained to empty like the provisioning half. A
-           * provisioning backlog clears against panels this installation's operator owns
-           * and whose rate this installation's own budget already bounds; an announcement
-           * backlog clears against Telegram, whose limits are somebody else's and which
-           * answers a burst by refusing the rest. `DRAIN_LIMIT` per tick is the ceiling,
-           * and a backlog larger than that takes more ticks rather than one long one.
-           */
-          await this.delivery.deliverDue(scope, DRAIN_LIMIT);
+          const remaining = await this.drain(scope);
+          if (remaining > 0) await this.delivery.deliverDue(scope, remaining);
           this.touch();
           /*
            * And the operations a CRASH left terminal and unanswered.
@@ -423,6 +466,7 @@ export type ProvisionerLane = (typeof PROVISIONER_LANES)[number];
 
 /** How many operations one tick may drain before yielding. */
 export const DRAIN_LIMIT = 10;
+export const PROVISIONER_TENANT_PARALLELISM = 2;
 
 /**
  * How many missed ticks before this process stops calling itself ready.
