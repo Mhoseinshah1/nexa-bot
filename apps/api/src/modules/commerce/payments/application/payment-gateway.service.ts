@@ -672,12 +672,11 @@ export class PaymentGatewayService {
         'This installation has stopped accepting work.',
       );
     }
-    // Resolve the destination before loading its key so a concurrent move cannot
-    // pair an old key with the new origin.
+    // The credential lookup checks this address again in the secret SELECT.
     const endpoint = PAYMENT_GATEWAY_DESCRIPTORS[provider].operatorEndpoint
       ? ((await this.deps.repository.find(scope, provider))?.endpointBaseUrl ?? null)
       : null;
-    const apiKey = await this.deps.credentials.read(scope, provider);
+    const apiKey = await this.deps.credentials.read(scope, provider, endpoint);
     if (apiKey === null) {
       throw errors.conflict(
         COMMERCE_ERROR_CODES.PAYMENT_GATEWAY_UNAVAILABLE,

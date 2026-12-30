@@ -735,6 +735,7 @@ export interface PanelCredentialStore {
   read(
     scope: TenantContext,
     panelId: string,
+    expectedBaseUrl: string,
   ): Promise<{ username: string | null; password: string | null; apiToken: string | null } | null>;
   /** Applies a partial write. Absent fields are left alone; nulls are removed. */
   write(

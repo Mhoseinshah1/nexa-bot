@@ -637,7 +637,7 @@ export class ServiceRefreshService {
       return { refused: 'PANEL_UNAVAILABLE' };
     }
     const adapter = this.deps.adapters(operable.providerType as ProviderType);
-    const stored = await this.deps.credentials.read(scope, panelId);
+    const stored = await this.deps.credentials.read(scope, panelId, operable.baseUrl);
     const credentials = toProviderCredentials(stored, adapter.descriptor.credentialShape);
     if (credentials === null) return { refused: 'PANEL_UNAVAILABLE' };
     return {

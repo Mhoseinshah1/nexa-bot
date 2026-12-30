@@ -176,7 +176,7 @@ export async function attemptProbe(
     };
   }
 
-  const stored = await deps.credentials.read(tenant, panelId);
+  const stored = await deps.credentials.read(tenant, panelId, before.panel.baseUrl);
   const target = toProviderCredentials(stored, provider.descriptor.credentialShape);
   if (target === null) return { probed: false, refusal: { kind: 'CREDENTIALS_MISSING' } };
 

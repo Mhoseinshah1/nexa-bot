@@ -2,6 +2,7 @@ import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { preparePanelCommand } from '../../apps/api/src/container';
 import {
   IMAGE_UID,
   LEGACY_IMPORT_DEFAULT_INVENTORY_PAGE_SIZE,
@@ -271,4 +272,25 @@ describe('§4 --out: a report computed but not written', () => {
   it('an ordinary error is still exit 1, never mistaken for a persistence failure', () => {
     expect(exitCodeForError(errno('EACCES'))).toBe(1);
   });
+});
+
+it('grants the installation network policy only to an actual primary tenant', async () => {
+  const setInstallationTenant = vi.fn();
+  const refreshQuietly = vi.fn();
+  const findPrimary = vi.fn();
+  const container = {
+    tenants: { findPrimary },
+    setInstallationTenant,
+    outboundAllowList: { refreshQuietly },
+  } as never;
+  for (const result of [null, { kind: 'HOSTED', id: 'target-slug' }]) {
+    findPrimary.mockResolvedValueOnce(result);
+    await preparePanelCommand(container);
+    expect(setInstallationTenant).toHaveBeenLastCalledWith(null, null);
+  }
+  expect(refreshQuietly).not.toHaveBeenCalled();
+  findPrimary.mockResolvedValueOnce({ kind: 'PRIMARY', id: 'installation' });
+  await preparePanelCommand(container);
+  expect(setInstallationTenant).toHaveBeenLastCalledWith('installation', 'PRIMARY');
+  expect(refreshQuietly).toHaveBeenCalledTimes(1);
 });

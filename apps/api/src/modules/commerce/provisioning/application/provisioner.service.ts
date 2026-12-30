@@ -914,7 +914,7 @@ export class ProvisionerService {
     }
 
     const adapter = this.deps.adapters(operable.providerType as ProviderType);
-    const stored = await this.deps.credentials.read(scope, operation.panelId);
+    const stored = await this.deps.credentials.read(scope, operation.panelId, operable.baseUrl);
     const credentials = toProviderCredentials(stored, adapter.descriptor.credentialShape);
     if (credentials === null) {
       /*
@@ -3653,7 +3653,7 @@ export class ProvisionerService {
       return again('the panel address is refused by policy');
     }
     const adapter = this.deps.adapters(operable.providerType as ProviderType);
-    const stored = await this.deps.credentials.read(scope, operation.panelId);
+    const stored = await this.deps.credentials.read(scope, operation.panelId, operable.baseUrl);
     const credentials = toProviderCredentials(stored, adapter.descriptor.credentialShape);
     if (credentials === null) return again('CREDENTIALS_MISSING');
     const budget = await this.deps.uow.run(scope, async (tx) =>

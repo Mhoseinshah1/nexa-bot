@@ -30,7 +30,7 @@ import {
   type ProductCategoryId,
   type ProductId,
 } from '@nexa/contracts';
-import { createContainer } from '../../apps/api/src/container';
+import { createContainer, preparePanelCommand } from '../../apps/api/src/container';
 import { loadConfig } from '../../apps/api/src/infrastructure/config/load-config';
 import { DrizzleProductRepository } from '../../apps/api/src/modules/commerce/catalog/infrastructure/drizzle-product.repository';
 import { adminActorFor, createAdmin } from '../integration/harness';
@@ -112,6 +112,7 @@ async function main(): Promise<void> {
   );
   const fakes: FakeRickpanel[] = [];
   try {
+    await preparePanelCommand(container);
     const found = await container.database.db.execute<{ id: string }>(
       sql`SELECT id FROM tenants WHERE slug = ${tenantSlug}`,
     );

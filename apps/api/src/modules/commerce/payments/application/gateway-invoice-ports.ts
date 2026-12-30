@@ -1358,7 +1358,11 @@ export interface GatewayCredentialStore {
   /** When the key was last replaced, or null. Never the key. */
   setAt(scope: TenantContext, provider: PaymentGatewayProvider, tx?: unknown): Promise<Date | null>;
   /** The key, decrypted, or null. For the adapter call only; never logged or returned. */
-  read(scope: TenantContext, provider: PaymentGatewayProvider): Promise<string | null>;
+  read(
+    scope: TenantContext,
+    provider: PaymentGatewayProvider,
+    expectedEndpoint?: string | null,
+  ): Promise<string | null>;
   /** Replaces the key. Returns the new set-at time. */
   replace(
     scope: TenantContext,

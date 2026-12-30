@@ -250,6 +250,7 @@ export interface PanelReadAccess {
   credentials(
     scope: TenantContext,
     panelId: string,
+    expectedBaseUrl: string,
   ): Promise<{ username: string | null; password: string | null; apiToken: string | null } | null>;
   /** The installation's panel client (URL policy, timeouts, response cap) for an address. */
   http(baseUrl: string, tenantId: string): ProviderHttpClient;
@@ -351,7 +352,7 @@ export class RickpanelInventorySource implements LegacyInventoryPort {
       return this.nothingNeeded(panelId);
     }
     const credentials = toProviderCredentials(
-      await this.access.credentials(scope, panelId),
+      await this.access.credentials(scope, panelId, panel.baseUrl),
       'USERNAME_PASSWORD',
     );
     if (credentials === null) return { ok: false, failure: 'CREDENTIALS_MISSING' };
@@ -470,7 +471,7 @@ export class RickpanelInventorySource implements LegacyInventoryPort {
       return { ok: false, failure: 'NOT_A_RICKPANEL' };
     }
     const credentials = toProviderCredentials(
-      await this.access.credentials(scope, panelId),
+      await this.access.credentials(scope, panelId, panel.baseUrl),
       'USERNAME_PASSWORD',
     );
     if (credentials === null) return { ok: false, failure: 'CREDENTIALS_MISSING' };
