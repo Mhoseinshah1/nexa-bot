@@ -271,8 +271,26 @@ describe('PR-3 — automatic deletion of finished services', () => {
   }
 
   /** Moves the service's clock back, as if it had been in its state for `days`. */
-  const age = (serviceId: string, days: number) =>
-    run(sql`UPDATE services SET state_since = ${ago(days * DAY)} WHERE id = ${serviceId}`);
+  const age = async (serviceId: string, days: number) => {
+    await run(sql`UPDATE services SET state_since = ${ago(days * DAY)},
+      expires_at = CASE WHEN state = 'EXPIRED' THEN ${ago(days * DAY)} ELSE expires_at END,
+      traffic_exhausted_observed_at = CASE WHEN traffic_exhausted_observed_at IS NOT NULL
+        THEN ${ago(days * DAY)}::timestamptz END
+      WHERE id = ${serviceId}`);
+    const service = await services.findById(tenantA, serviceId);
+    if (!service) return;
+    const remote = marzban.users.get(service.providerUsername);
+    if (!remote) throw new Error('Missing fixture provider user');
+    remote.expire =
+      service.expiresAt === null ? null : Math.floor(service.expiresAt.getTime() / 1000);
+    remote.usedTraffic = Number(service.trafficUsedBytes);
+    remote.status =
+      service.state === 'SUSPENDED'
+        ? 'disabled'
+        : service.state === 'EXPIRED'
+          ? 'expired'
+          : 'limited';
+  };
 
   const serviceRow = async (serviceId: string) =>
     (
@@ -331,6 +349,164 @@ describe('PR-3 — automatic deletion of finished services', () => {
 
   const deps = (): ServiceAutoDeleteDeps =>
     (ctx.container.serviceAutoDelete as unknown as { deps: ServiceAutoDeleteDeps }).deps;
+
+  it('starts on the first finite exhausted read with future expiry and clears on restored traffic', async () => {
+    await setSetting(a, 'after_traffic_days', 2);
+    const id = await activeService(a, '969801');
+    const sync = (delta: number) =>
+      run(sql`UPDATE services SET traffic_used_bytes = traffic_limit_bytes,
+      usage_synced_at = now() + make_interval(secs => ${delta}::int) WHERE id = ${id}`);
+    const clock = async () =>
+      (
+        await rows(sql`SELECT traffic_exhausted_observed_at::text AS first_read,
+      usage_synced_at::text AS synced, state, auto_delete_legacy FROM services WHERE id = ${id}`)
+      )[0];
+    await sync(1);
+    const first = await clock();
+    expect(first?.['first_read']).toBe(first?.['synced']);
+    expect(first?.['state']).toBe('ACTIVE');
+    await sync(2);
+    expect((await clock())?.['first_read']).toBe(first?.['first_read']);
+    expect((await ctx.container.serviceAutoDelete.runOnce(tenantA)).scheduled).toBe(0);
+    await age(id, 3);
+    expect((await ctx.container.serviceAutoDelete.runOnce(tenantA)).warned).toBe(1);
+    const runId = String((await runsOf(id))[0]?.['id']);
+    const reader = new DrizzleNotificationSubjectReader(ctx.container.database.db);
+    expect(
+      await reader.stillHolds(
+        tenantA,
+        'SERVICE_AUTO_DELETE_WARNING',
+        runId,
+        ctx.container.clock.now(),
+      ),
+    ).toBe(true);
+    await run(
+      sql`UPDATE services SET traffic_limit_bytes = traffic_limit_bytes * 2 WHERE id = ${id}`,
+    );
+    expect((await clock())?.['first_read']).toBeNull();
+    expect((await runsOf(id))[0]?.['state']).toBe('CANCELLED');
+    expect(
+      await reader.stillHolds(
+        tenantA,
+        'SERVICE_AUTO_DELETE_WARNING',
+        runId,
+        ctx.container.clock.now(),
+      ),
+    ).toBe(false);
+    await leadElapsed();
+    await ctx.container.serviceAutoDelete.runOnce(tenantA);
+    expect(await terminates(id)).toHaveLength(0);
+  });
+
+  it('does not reclassify the legacy backlog on sync or count unlimited traffic', async () => {
+    await setSetting(a, 'after_traffic_days', 1);
+    const id = await activeService(a, '969802');
+    await run(sql`UPDATE services SET auto_delete_legacy = true, expires_at = NULL,
+       traffic_used_bytes = traffic_limit_bytes, usage_synced_at = now() WHERE id = ${id}`);
+    await run(
+      sql`UPDATE services SET usage_synced_at = now() + interval '1 minute' WHERE id = ${id}`,
+    );
+    expect(
+      await rows(
+        sql`SELECT auto_delete_legacy, traffic_exhausted_observed_at FROM services WHERE id = ${id}`,
+      ),
+    ).toEqual([{ auto_delete_legacy: true, traffic_exhausted_observed_at: null }]);
+    expect((await ctx.container.serviceAutoDelete.runOnce(tenantA)).warned).toBe(0);
+    await run(
+      sql`UPDATE services SET traffic_limit_bytes = 0, usage_synced_at = now() + interval '2 minutes' WHERE id = ${id}`,
+    );
+    expect(
+      await rows(
+        sql`SELECT auto_delete_legacy, traffic_exhausted_observed_at FROM services WHERE id = ${id}`,
+      ),
+    ).toEqual([{ auto_delete_legacy: false, traffic_exhausted_observed_at: null }]);
+    await run(sql`UPDATE services SET traffic_limit_bytes = traffic_used_bytes,
+      usage_synced_at = now() + interval '3 minutes' WHERE id = ${id}`);
+    await age(id, 2);
+    expect((await ctx.container.serviceAutoDelete.runOnce(tenantA)).warned).toBe(1);
+  });
+
+  it('uses the earliest enabled independent deadline even if traffic came first', async () => {
+    const id = await activeService(a, '969803');
+    await expire(id, { trafficUsedUp: true });
+    await age(id, 4);
+    await run(
+      sql`UPDATE services SET traffic_exhausted_observed_at = now() - interval '7 days' WHERE id = ${id}`,
+    );
+    const preview = (afterTrafficDays: number, afterTimeDays: number) =>
+      ctx.container.serviceAutoDelete.preview(tenantA, a.owner, {
+        afterTrafficDays,
+        afterTimeDays,
+        warnHours: 0,
+      });
+    expect(await preview(12, 3)).toMatchObject({ traffic: 0, time: 1 });
+    expect(await preview(6, 8)).toMatchObject({ traffic: 1, time: 0 });
+    expect(await preview(0, 3)).toMatchObject({ traffic: 0, time: 1 });
+    expect(await preview(6, 0)).toMatchObject({ traffic: 1, time: 0 });
+    expect(await preview(0, 0)).toMatchObject({ total: 0 });
+  });
+
+  it('expires only abandoned commercial quotes without funding and silently releases their deletion hold', async () => {
+    await setSetting(a, 'after_time_days', 2);
+    const id = await activeService(a, '969804');
+    await expire(id, { trafficUsedUp: false });
+    await age(id, 3);
+    const service = await services.findById(tenantA, id);
+    if (!service) throw new Error('No service');
+    const draft = await ctx.container.commercialActions.draft(
+      tenantA,
+      botActor('renew'),
+      service.customerId,
+      { serviceId: id, kind: 'RENEW', idempotencyKey: key('renew') },
+    );
+    const orderId = draft.order.id;
+    await ctx.container.paymentExpirySweep.runOnce(tenantA);
+    expect(await rows(sql`SELECT state FROM orders WHERE id = ${orderId}`)).toEqual([
+      { state: 'DRAFT' },
+    ]);
+    expect((await ctx.container.serviceAutoDelete.runOnce(tenantA)).scheduled).toBe(0);
+    await run(sql`UPDATE orders SET expires_at = now() - interval '1 hour' WHERE id = ${orderId}`);
+    await ctx.container.paymentExpirySweep.runOnce(tenantA);
+    expect(await rows(sql`SELECT state FROM orders WHERE id = ${orderId}`)).toEqual([
+      { state: 'EXPIRED' },
+    ]);
+    expect(
+      await rows(sql`SELECT 1 FROM customer_notifications WHERE subject_id = ${orderId}`),
+    ).toHaveLength(0);
+    expect((await ctx.container.serviceAutoDelete.runOnce(tenantA)).warned).toBe(1);
+  });
+
+  it('requires explicit non-delivery evidence for an ambiguous warning, then grants the full lead', async () => {
+    const { runId, serviceId } = await warnedPastDeadline('969805');
+    const retry = (evidence: 'FAILED' | 'CONFIRMED_NOT_SENT') =>
+      ctx.container.serviceAutoDelete.retryWarning(tenantA, a.owner, runId, evidence);
+    await expect(retry('FAILED')).rejects.toThrow();
+    await settleWarnings('UNCONFIRMED', HOUR, runId);
+    await expect(retry('FAILED')).rejects.toThrow();
+    await retry('CONFIRMED_NOT_SENT');
+    expect(
+      await rows(
+        sql`SELECT state, resolved_at FROM customer_notifications WHERE subject_id = ${runId}`,
+      ),
+    ).toEqual([{ state: 'PENDING', resolved_at: null }]);
+    await settleWarnings('FAILED', HOUR, runId);
+    await expect(retry('FAILED')).rejects.toThrow();
+    expect(
+      await rows(sql`SELECT 1 FROM audit_logs WHERE entity_id = ${serviceId}
+      AND action = 'service.auto_delete.warning_requeued'`),
+    ).toHaveLength(1);
+    expect((await ctx.container.serviceAutoDelete.runOnce(tenantA)).planned).toBe(0);
+  });
+
+  it('holds a queued termination when the panel has newer subscription terms', async () => {
+    const queued = await queuedAutoDelete('969806');
+    const remote = marzban.users.get(queued.username);
+    if (!remote) throw new Error('No remote fixture');
+    remote.expire = Math.floor(ctx.container.clock.now().getTime() / 1000) + 3600;
+    remote.status = 'active';
+    await ctx.container.provisionerLoop.tick();
+    await expectHeld(queued, 'PROVIDER_MISMATCH', 'EXPIRED');
+  });
 
   it('stores the moment and the cause when a service expires: traffic used up → TRAFFIC, else TIME', async () => {
     const byTraffic = await activeService(a, '960001');
