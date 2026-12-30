@@ -55,6 +55,34 @@ describe('digital inventory admin', () => {
     expect(screen.queryByText(privateText)).toBeNull();
   });
 
+  it('limits automatic legacy indexing to ten pages and keeps the entered codes', async () => {
+    const api = stubApi([
+      { url: URL, method: 'GET', body: list(12) },
+      {
+        url: `${URL}/preview`,
+        method: 'POST',
+        status: 409,
+        body: {
+          error: {
+            code: COMMERCE_ERROR_CODES.COMMERCE_REQUEST_INVALID,
+            kind: 'CONFLICT',
+            message: 'progress',
+            correlationId: 'inventory-progress',
+            details: { reason: 'INVENTORY_INDEX_PROGRESS' },
+          },
+        },
+      },
+    ]);
+    renderPage(<DigitalInventoryPage denied={false} mayIngest />);
+    fireEvent.click(await screen.findByRole('button', { name: t('web.digital_stock_add') }));
+    const codes = screen.getByLabelText(t('web.digital_inventory_codes'));
+    fireEvent.change(codes, { target: { value: 'sample-A' } });
+    fireEvent.click(screen.getByRole('button', { name: t('web.digital_inventory_preview') }));
+    expect(await screen.findByText(t('web.digital_inventory_indexing'))).toBeInTheDocument();
+    expect(codes).toHaveValue('sample-A');
+    expect(api.calls.filter((call) => call.method === 'POST')).toHaveLength(10);
+  });
+
   it('shows opaque preview counts and requires them typed before committing', async () => {
     const api = stubApi([
       { url: URL, method: 'GET', body: list(12) },

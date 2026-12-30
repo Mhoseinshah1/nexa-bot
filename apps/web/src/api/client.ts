@@ -7361,12 +7361,21 @@ export function fetchDigitalInventory() {
   return authedGet(DIGITAL_INVENTORY_PATH, digitalInventoryListResponseSchema);
 }
 
-export function previewDigitalInventory(input: {
-  variantId: string;
-  codes: readonly string[];
-  expiresAt: string | null;
-}) {
-  return post(`${DIGITAL_INVENTORY_PATH}/preview`, input, digitalInventoryPreviewResponseSchema);
+export function previewDigitalInventory(
+  input: {
+    variantId: string;
+    codes: readonly string[];
+    expiresAt: string | null;
+  },
+  signal?: AbortSignal,
+) {
+  return post(
+    `${DIGITAL_INVENTORY_PATH}/preview`,
+    input,
+    digitalInventoryPreviewResponseSchema,
+    undefined,
+    signal,
+  );
 }
 
 export function confirmDigitalInventory(input: { previewId: string; typedCount: number }) {

@@ -10,6 +10,7 @@ import {
   botInstances,
   digitalGatewayCredentials,
   dpInventoryItems,
+  dpInventoryDigestKeys,
   dpManualDeliveries,
   dpOrderLines,
   giftCardBatches,
@@ -1403,6 +1404,17 @@ export const SECRET_COLUMNS: readonly SecretColumn[] = [
   resellerBotToken,
   resellerActivationLink,
   digitalInventoryCode,
+  envelope(
+    'digital_inventory.digest_key',
+    dpInventoryDigestKeys,
+    {
+      id: dpInventoryDigestKeys.tenantId,
+      tenantId: dpInventoryDigestKeys.tenantId,
+      ciphertext: dpInventoryDigestKeys.digestCiphertext,
+      keyId: dpInventoryDigestKeys.digestKeyId,
+    },
+    (next) => ({ digestCiphertext: next.ciphertext, digestKeyId: next.keyId }),
+  ),
   digitalOrderInput,
   envelope(
     'digital_gateway.api_key',
