@@ -103,7 +103,12 @@ describe('RickPanel restriction admission across tenant-scoped application repli
       serveRestrictions(upstream);
       serveRestrictions(reseller);
       const primary = await fixture(tenantA, upstream, 'burst');
-      const hosted = await fixture(tenantB, reseller, 'hosted');
+      // A local fake is reachable only from its own installation. Keep the
+      // databases and budgets shared, switching the test installation only for B's dial.
+      ctx.container.setInstallationTenant(tenantB.tenantId);
+      const hosted = await fixture(tenantB, reseller, 'hosted').finally(() => {
+        ctx.container.setInstallationTenant(tenantA.tenantId);
+      });
       const customerId = await resolveCustomer(ctx, tenantA, '901827');
       const orderId = await paidOrder(ctx, tenantA, primary.actor, {
         customerId,
@@ -167,15 +172,21 @@ describe('RickPanel restriction admission across tenant-scoped application repli
       expect(blockedWrite).toEqual({ outcome: 'BUSY' });
       expect(upstream.requests.length - restrictCallsBefore).toBe(50);
 
-      // A different hosted tenant still has its own bucket, scope and provider connection.
-      expect(
-        await replica.serviceBlocks.access(
-          tenantB,
-          hosted.actor,
-          hosted.service.customerId,
-          hosted.service.id,
-        ),
-      ).toMatchObject({ outcome: 'READY' });
+      // A different tenant still has its own bucket, scope and provider connection.
+      replica.setInstallationTenant(tenantB.tenantId);
+      try {
+        expect(
+          await replica.serviceBlocks.access(
+            tenantB,
+            hosted.actor,
+            hosted.service.customerId,
+            hosted.service.id,
+          ),
+        ).toMatchObject({ outcome: 'READY' });
+      } finally {
+        replica.setInstallationTenant(tenantA.tenantId);
+      }
+
       await expect(
         replica.serviceBlocks.access(
           tenantB,
