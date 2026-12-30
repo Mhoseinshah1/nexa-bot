@@ -71,9 +71,13 @@ describe('the dashboard header controls', () => {
     ] as const) {
       expect(within(period).getByRole('button', { name: t(key) })).toBeInTheDocument();
     }
-    expect(within(period).getByRole('button', { name: t('web.period_30d') })).toHaveAttribute(
+    expect(within(period).getByRole('button', { name: t('web.period_today') })).toHaveAttribute(
       'aria-pressed',
       'true',
+    );
+    expect(within(period).getByRole('button', { name: t('web.period_30d') })).toHaveAttribute(
+      'aria-pressed',
+      'false',
     );
     const toggle = screen.getByRole('switch', { name: t('web.period_compare') });
     expect(toggle).toHaveAttribute('aria-checked', 'true');

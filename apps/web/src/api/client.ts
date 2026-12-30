@@ -4773,7 +4773,7 @@ export function catalogArtImageUrl(bot: string, shop: ArtShop, digest: string) {
   return API_PREFIX + catalogArtPath(bot, shop) + '/' + encodeURIComponent(digest);
 }
 export function fetchCatalogArt(bot: string, shop: ArtShop) {
-  return authedGet(catalogArtPath(bot, shop), catalogArtSchema);
+  return authedGet(catalogArtPath(bot, shop) + '?preview=1', catalogArtSchema);
 }
 export function saveCatalogArt(bot: string, shop: ArtShop, input: SaveCatalogArt) {
   return post(catalogArtPath(bot, shop), input, catalogArtResultSchema);

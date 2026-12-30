@@ -620,10 +620,20 @@ export function MiniAppAppearancePage({
                       </div>
                     </Card>
                     {editorTab === 'images' && mayEdit && vpnArt && (
-                      <CatalogArtwork key={botId + 'vpn'} botId={botId} shop="vpn" />
+                      <CatalogArtwork
+                        key={botId + 'vpn'}
+                        botId={botId}
+                        shop="vpn"
+                        fallback={imageSource(botId, 'vpn', persisted, {})}
+                      />
                     )}
                     {editorTab === 'images' && mayEdit && digitalArt && (
-                      <CatalogArtwork key={botId + 'digital'} botId={botId} shop="digital" />
+                      <CatalogArtwork
+                        key={botId + 'digital'}
+                        botId={botId}
+                        shop="digital"
+                        fallback={imageSource(botId, 'digital', persisted, {})}
+                      />
                     )}
                   </div>
                   <div className="miniapp-appearance-save">

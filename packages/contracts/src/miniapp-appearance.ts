@@ -138,6 +138,7 @@ export type SaveMiniAppAppearanceResponse = z.infer<typeof saveMiniAppAppearance
 
 // Negotiated separately from the legacy strict appearance and digital-shop payloads.
 export const CATALOG_ART_HEADER = 'x-nexa-catalog-art';
+export const VARIANT_ART_HEADER = 'x-nexa-variant-art';
 export const CATALOG_ART_ROUTE = '/miniapp-appearance/:botInstanceId/catalog-art/:shop';
 export const CATALOG_ASSET_ROUTE = '/:botInstanceId/catalog-images/:shop/:digest';
 export const artShopSchema = z.enum(['vpn', 'digital']);
@@ -152,7 +153,9 @@ export const catalogArtSchema = z.strictObject({
       id: z.uuid(),
       title: z.string(),
       category: z.boolean(),
+      variant: z.literal(true).optional(),
       digest: miniAppImageDigestSchema.nullable(),
+      inherited: miniAppImageDigestSchema.optional(),
     }),
   ),
 });
@@ -165,6 +168,7 @@ export const saveCatalogArtSchema = z.strictObject({
     z.strictObject({
       kind: z.literal('assign'),
       category: z.boolean(),
+      variant: z.literal(true).optional(),
       ids: z.array(z.uuid()).min(1).max(10000),
       replace: z.boolean(),
       image: upload.nullable(),
