@@ -115,6 +115,7 @@ export const dpProducts = pgTable(
     titleEn: text('title_en'),
     /** Shown to the customer above the variants. */
     descriptionFa: text('description_fa'),
+    productPricing: jsonb('product_pricing'),
     mediaFileIds: text('media_file_ids')
       .array()
       .notNull()

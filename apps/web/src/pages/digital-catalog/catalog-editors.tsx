@@ -1,4 +1,7 @@
 import { useState } from 'react';
+import { CURRENCY_CODES, type CurrencyCode } from '@nexa/contracts';
+import { latinDigits } from '../../ui/jalali';
+import { PriceFields, useDigitalRate, type PricingInput } from './pricing';
 import { t } from '../../i18n/web.fa';
 import { ChoiceInput, optional, optionalChoice, Text, TitleFields } from './controls';
 import { Editor, type CategoryRow, type EditorBase, type ProductRow } from './editor';
@@ -94,15 +97,39 @@ export function ProductEditor({
           mediaFileIds: row.mediaFileIds,
         };
   const [draft, setDraft] = useState(initial);
+  const defaults = row?.productPricing;
+  const initialPrice = {
+    enabled: !!defaults,
+    amount: defaults?.price.amountMinor ?? '',
+    currency: defaults?.price.currency ?? ('IRT' as CurrencyCode),
+    input: { pricing: defaults?.pricing ?? null, discountBps: null } as PricingInput,
+  };
+  const [price, setPrice] = useState(initialPrice);
+  const rate = useDigitalRate(
+    editor.mayEdit && price.enabled && price.input.pricing?.conversion?.source === 'CENTRAL',
+  );
   const [media, setMedia] = useState(initial.mediaFileIds.join('\n'));
   return (
     <Editor
       {...editor}
-      initial={{ ...initial, media: initial.mediaFileIds.join('\n') }}
-      value={{ ...draft, media }}
+      initial={{ ...initial, price: initialPrice, media: initial.mediaFileIds.join('\n') }}
+      value={{ ...draft, price, media }}
       command={() => {
         const payload = {
           ...draft,
+          ...(price.enabled
+            ? {
+                productPricing: {
+                  price: {
+                    amountMinor: price.input.pricing ? '0' : price.amount,
+                    currency: price.currency,
+                  },
+                  pricing: price.input.pricing,
+                },
+              }
+            : defaults
+              ? { productPricing: null }
+              : {}),
           mediaFileIds: media
             .split('\n')
             .map((id) => id.trim())
@@ -112,6 +139,7 @@ export function ProductEditor({
           ? { action: 'CREATE_PRODUCT', draft: payload }
           : {
               action: 'UPDATE_PRODUCT',
+              ...(defaults ? { expectedProductPricing: defaults } : {}),
               id: row.id,
               draft: payload,
             };
@@ -142,6 +170,44 @@ export function ProductEditor({
         change={(value) => setDraft({ ...draft, descriptionFa: optional(value) })}
         multiline
       />
+      {editor.mayEdit && (
+        <>
+          <label>
+            <input
+              type="checkbox"
+              checked={price.enabled}
+              onChange={(event) => setPrice({ ...price, enabled: event.target.checked })}
+            />
+            {t('web.dp_product_price')}
+          </label>
+          {price.enabled && (
+            <div className="grid c2">
+              <small>{t('web.dp_product_hint')}</small>
+              <ChoiceInput
+                label={t('web.digital_currency')}
+                value={price.currency}
+                choices={CURRENCY_CODES.map((value) => ({ value, label: value }))}
+                change={(currency) => setPrice({ ...price, currency: currency as CurrencyCode })}
+              />
+              <PriceFields
+                context={{ currency: price.currency, cost: null, rate }}
+                amount={price.amount}
+                input={price.input}
+                change={(input) => setPrice({ ...price, input })}
+              />
+              {!price.input.pricing && (
+                <Text
+                  label={t('web.digital_price')}
+                  value={price.amount}
+                  required
+                  change={(amount) => setPrice({ ...price, amount: latinDigits(amount) })}
+                />
+              )}
+              {price.input.pricing?.amount === null && <small>{t('web.dp_product_cost')}</small>}
+            </div>
+          )}
+        </>
+      )}
       <Text label={t('web.digital_media')} value={media} change={setMedia} multiline />
     </Editor>
   );

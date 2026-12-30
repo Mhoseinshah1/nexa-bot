@@ -48,11 +48,13 @@ function auditView(row: DigitalCatalogEntity | null): Record<string, unknown> | 
       maxQuantity: row.maxQuantity,
       form: row.form,
       price: row.price,
+      ...(row.policy.pricing?.amount === null ? { procurementBasis: row.cost } : {}),
       fixedStars: row.fixedStars,
       availability: row.availability,
       purchaseLimits: row.purchaseLimits,
       policy: {
         warrantyDays: row.policy.warrantyDays,
+        ...(row.policy.followProduct ? { followProduct: true } : {}),
         ...(row.policy.pricing === undefined ? {} : { pricing: row.policy.pricing }),
         ...(row.policy.resellerOnly === undefined ? {} : { resellerOnly: row.policy.resellerOnly }),
         termsFingerprint: hashRequest(row.policy.termsFa),
@@ -74,6 +76,7 @@ function auditView(row: DigitalCatalogEntity | null): Record<string, unknown> | 
     return {
       ...labels,
       categoryId: row.categoryId,
+      productPricing: row.productPricing ?? null,
       descriptionFa: row.descriptionFa,
       sortOrder: row.sortOrder,
       // Preserve list order and substitutions without placing usable media references in audit.
@@ -100,6 +103,10 @@ const EDIT_RESELLERS = 'resellers.edit';
 const ENTITY = 'DigitalCatalog';
 
 function visibleVariant(row: DigitalCatalogEntity, cost: boolean, offers: boolean) {
+  if ('categoryId' in row && !cost) {
+    const { productPricing: _private, ...publicProduct } = row;
+    return publicProduct;
+  }
   if (!('cost' in row)) return row;
   const { resellerOffers, resellerOnly, pricing, ...retailTerms } = row.policy;
   return {
@@ -127,7 +134,7 @@ export class DigitalCatalogService {
       digitalCatalogResourceSchema.parse(resource),
       digitalCatalogQuerySchema.parse(query).after,
     );
-    if (resource !== 'variants') return page;
+    if (resource !== 'variants' && resource !== 'products') return page;
     const [cost, offers] = await Promise.all([
       this.deps.guard.has(scope, actor, EDIT),
       this.deps.guard.has(scope, actor, VIEW_RESELLERS),

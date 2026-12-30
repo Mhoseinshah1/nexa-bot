@@ -71,6 +71,7 @@ function variantInput(row: VariantRow | null) {
     titleFa: row?.titleFa ?? '',
     titleEn: row?.titleEn ?? null,
     productId: row?.productId ?? '',
+    followProduct: row?.policy.followProduct ?? false,
     denomination: row?.denomination ?? '',
     duration: String(row?.durationDays ?? ''),
     periodStart: row?.periodStart ?? ('DELIVERY' as DigitalPeriodStart),
@@ -307,7 +308,18 @@ export function VariantEditor({
 }) {
   const initial = { ...variantInput(row), productId: row?.productId || defaultProduct };
   if (!editor.mayEdit && row?.price.amountMinor === '0') initial.amount = '';
-  const [input, setInput] = useState(initial);
+  const [local, setInput] = useState(initial);
+  const defaults = products.find((product) => product.id === local.productId)?.productPricing;
+  const input =
+    local.followProduct && defaults && row?.status !== 'ARCHIVED'
+      ? {
+          ...local,
+          amount: defaults.price.amountMinor,
+          currency: defaults.price.currency,
+          pricing: { pricing: defaults.pricing, discountBps: null },
+        }
+      : local;
+  const missingDefault = input.followProduct && !defaults;
   const rate = useDigitalRate(
     editor.mayEdit &&
       (input.pricing.pricing?.conversion?.source === 'CENTRAL' ||
@@ -379,7 +391,7 @@ export function VariantEditor({
         {...editor}
         initial={initial}
         value={input}
-        canSave={editable}
+        canSave={editable && !missingDefault}
         actions={
           row === null || dirty
             ? undefined
@@ -431,6 +443,9 @@ export function VariantEditor({
             purchaseLimits: { perCustomer: numberOrNull(input.limit) },
             policy: {
               termsFa: input.terms,
+              ...(input.followProduct || initial.followProduct
+                ? { followProduct: input.followProduct }
+                : {}),
               ...(input.pricing.pricing || row?.policy.pricing
                 ? { pricing: input.pricing.pricing }
                 : {}),
@@ -496,22 +511,42 @@ export function VariantEditor({
             {text('web.digital_region', 'region')}
             {text('web.digital_min_qty', 'minimum', { numeric: true, required: true })}
             {text('web.digital_max_qty', 'maximum', { numeric: true, required: true })}
-            {editor.mayEdit && (
-              <PriceFields
-                context={context}
-                amount={input.amount}
-                input={input.pricing}
-                change={(pricing) => setInput({ ...input, pricing })}
-              />
+            {editor.mayEdit && (defaults || input.followProduct) && (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={input.followProduct}
+                  onChange={(event) => setInput({ ...local, followProduct: event.target.checked })}
+                />
+                {t('web.dp_follow_product')}
+              </label>
             )}
-            {!input.pricing.pricing &&
-              text('web.digital_price', 'amount', { numeric: true, required: true })}
-            <ChoiceInput
-              label={t('web.digital_currency')}
-              value={input.currency}
-              choices={currencyChoices}
-              change={(currency) => setInput({ ...input, currency: currency as CurrencyCode })}
-            />
+            {editor.mayEdit && missingDefault && (
+              <Banner tone="warn" slim>
+                {t('web.dp_missing_product_price')}
+              </Banner>
+            )}
+            {editor.mayEdit && input.followProduct && dirty && row && (
+              <Banner slim>{t('web.dp_review_product_price')}</Banner>
+            )}
+            <fieldset disabled={input.followProduct} className="digital-editor-fields">
+              {editor.mayEdit && (
+                <PriceFields
+                  context={context}
+                  amount={input.amount}
+                  input={input.pricing}
+                  change={(pricing) => setInput({ ...input, pricing })}
+                />
+              )}
+              {!input.pricing.pricing &&
+                text('web.digital_price', 'amount', { numeric: true, required: true })}
+              <ChoiceInput
+                label={t('web.digital_currency')}
+                value={input.currency}
+                choices={currencyChoices}
+                change={(currency) => setInput({ ...input, currency: currency as CurrencyCode })}
+              />
+            </fieldset>
             {text('web.digital_stars', 'stars', { numeric: true })}
             {editor.mayEdit && (
               <>

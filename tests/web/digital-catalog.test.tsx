@@ -162,6 +162,95 @@ describe('digital catalog admin pages', () => {
     expect(api.calls).toEqual([]);
   });
 
+  it('requires an explicit choice to inherit a product rule and previews the selected cost', async () => {
+    const productPricing = {
+      price: { amountMinor: '0', currency: 'IRT' },
+      pricing: { ...foreign, amount: null, conversion: null },
+    };
+    const api = stubApi([
+      {
+        url: '/digital-catalog/products',
+        body: { items: [{ ...product, productPricing }], next: null },
+      },
+      { url: '/digital-catalog/categories', body: { items: [], next: null } },
+      { url: '/digital-catalog/variants', body: { items: [], next: null } },
+      { url: '/digital-catalog/forms', body: { items: [], next: null } },
+      { url: '/digital-catalog/commands', method: 'POST', status: 409, body: {} },
+    ]);
+    renderPage(
+      <DigitalCatalogPage resource="products" title="محصولات و گونه‌ها" mayEdit denied={false} />,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: t('web.digital_variant_add') }));
+    const panel = within(screen.getByRole('dialog'));
+    const control = panel.getByLabelText(t('web.dp_follow_product'));
+    expect(control).not.toBeChecked();
+    fireEvent.click(control);
+    expect(panel.getByLabelText(t('web.dp_method'))).toBeDisabled();
+    fireEvent.change(panel.getByLabelText(t('web.digital_title_fa')), {
+      target: { value: 'گونه' },
+    });
+    fireEvent.change(panel.getByLabelText(t('web.digital_terms')), { target: { value: 'شرایط' } });
+    fireEvent.change(panel.getByLabelText(t('web.digital_cost')), { target: { value: '1200' } });
+    expect(panel.getByText(new RegExp(t('web.dp_preview'), 'u'))).toBeVisible();
+    fireEvent.click(panel.getByRole('button', { name: t('web.digital_save') }));
+    await waitFor(() =>
+      expect(api.calls.find((c) => c.method === 'POST')?.body).toMatchObject({
+        draft: {
+          price: productPricing.price,
+          policy: { followProduct: true, pricing: productPricing.pricing },
+        },
+      }),
+    );
+  });
+  it('saves an independent product rule with the observed default', async () => {
+    const productPricing = { price: { amountMinor: '500', currency: 'IRT' }, pricing: null };
+    const api = stubApi([
+      {
+        url: '/digital-catalog/products',
+        body: { items: [{ ...product, productPricing }], next: null },
+      },
+      {
+        url: '/digital-catalog/categories',
+        body: {
+          items: [
+            {
+              id: product.categoryId,
+              createdAt: product.createdAt,
+              parentId: null,
+              depth: 0,
+              titleFa: 'دسته',
+              titleEn: null,
+              sortOrder: 1,
+            },
+          ],
+          next: null,
+        },
+      },
+      { url: '/digital-catalog/variants', body: { items: [], next: null } },
+      { url: '/digital-catalog/forms', body: { items: [], next: null } },
+      { url: '/digital-catalog/commands', method: 'POST', status: 409, body: {} },
+    ]);
+    renderPage(
+      <DigitalCatalogPage resource="products" title="محصولات و گونه‌ها" mayEdit denied={false} />,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: t('web.digital_product_edit') }));
+    const panel = within(screen.getByRole('dialog'));
+    expect(panel.getByLabelText(t('web.dp_product_price'))).toBeChecked();
+    fireEvent.change(panel.getByLabelText(t('web.dp_method')), { target: { value: 'COST' } });
+    fireEvent.click(panel.getByRole('button', { name: t('web.digital_save') }));
+    await waitFor(() =>
+      expect(api.calls.find((c) => c.method === 'POST')?.body).toMatchObject({
+        action: 'UPDATE_PRODUCT',
+        expectedProductPricing: productPricing,
+        draft: {
+          productPricing: {
+            price: { amountMinor: '0' },
+            pricing: { amount: null, conversion: null },
+          },
+        },
+      }),
+    );
+  });
   it('previews procurement markup and submits a cost rule without a fallback sale price', async () => {
     const api = stubApi([
       { url: '/digital-catalog/products', body: { items: [product], next: null } },

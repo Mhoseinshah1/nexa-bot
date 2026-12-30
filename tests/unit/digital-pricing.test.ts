@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   digitalPricingRuleSchema,
+  digitalCatalogCommandSchema,
   digitalVariantSchema,
   digitalPrice,
   type DigitalVariant,
@@ -56,6 +57,67 @@ const variant = (policy: Partial<DigitalVariant['policy']>) =>
     policy: { termsFa: 'test', warrantyDays: null, ...policy },
   }) as DigitalVariant;
 describe('exact digital pricing', () => {
+  it('reads legacy tier amounts but requires a single source for every new price', () => {
+    const draft = {
+      ...variant({}),
+      productId: tierId,
+      titleFa: 'گونه',
+      titleEn: null,
+      durationDays: null,
+      denomination: null,
+      region: null,
+      maxQuantity: 4,
+      form: null,
+      availability: { startsAt: null, endsAt: null },
+      purchaseLimits: { perCustomer: null },
+      fulfillmentPlan: {
+        strategy: 'MANUAL',
+        steps: [{ kind: 'MANUAL_ACTION', instructionsFa: 'تحویل' }],
+        revealAfter: 'COMPLETION',
+      },
+    };
+    for (const source of [{ pricing: rule }, { discountBps: '100' }]) {
+      const policy = { ...draft.policy, resellerOffers: [{ ...offer, ...source }] };
+      expect(digitalVariantSchema.shape.policy.safeParse(policy).success).toBe(true);
+      const valid = (amountMinor: string) =>
+        digitalCatalogCommandSchema.safeParse({
+          action: 'CREATE_VARIANT',
+          idempotencyKey: 'test',
+          draft: {
+            ...draft,
+            policy: { ...policy, resellerOffers: [{ ...offer, ...source, amountMinor }] },
+          },
+        }).success;
+      expect(valid('0')).toBe(true);
+      expect(valid('500')).toBe(false);
+    }
+  });
+  it('does not present a zero placeholder as a comparison or discount basis', () => {
+    const v = {
+      ...variant({ resellerOnly: true, resellerOffers: [{ ...offer, compareRetail: true }] }),
+      price: { amountMinor: '0', currency: 'IRT' as const },
+    };
+    expect(digitalSaleTerms(v, tierId, now, null)).toMatchObject({
+      price: { amountMinor: '500' },
+      fixedStars: '99',
+    });
+    expect(digitalSaleTerms(v, tierId, now, null)).not.toHaveProperty('comparison');
+    expect(
+      digitalSaleTerms(
+        {
+          ...v,
+          policy: {
+            ...v.policy,
+            resellerOffers: [{ ...offer, amountMinor: '0', discountBps: '500' }],
+          },
+        },
+        tierId,
+        now,
+        null,
+      ),
+    ).toBeNull();
+    expect(digitalSaleTerms(v, null, now, null)).toBeNull();
+  });
   it('rounds once after profit and fees and enforces the floor', () => {
     expect(digitalPrice(manual, 'IRT', null, null, now)?.amountMinor).toBe('13100');
     expect(

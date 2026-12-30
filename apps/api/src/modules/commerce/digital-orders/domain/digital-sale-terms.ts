@@ -58,7 +58,9 @@ export function digitalSaleTerms(
       : null;
   const retail = pricing
     ? digitalPrice(pricing, currency, variant.cost, rate, now)
-    : { ...variant.price, rate: null };
+    : variant.price.amountMinor === '0'
+      ? null
+      : { ...variant.price, rate: null };
   // An independent tier price never falls back to retail, including during an FX outage.
   const rule = offer ? (offer.pricing ?? null) : (pricing ?? null);
   const selected = !offer

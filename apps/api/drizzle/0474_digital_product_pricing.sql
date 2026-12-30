@@ -1,0 +1,1 @@
+ALTER TABLE "dp_products" ADD COLUMN "product_pricing" jsonb;

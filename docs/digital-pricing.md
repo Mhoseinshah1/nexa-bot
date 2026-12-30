@@ -1,9 +1,14 @@
-# Digital variant pricing
+# قیمت‌گذاری محصول و گونهٔ دیجیتال
 
-Open **خدمات مجازی → محصولات و گونه‌ها**, select the product, and edit each sellable
-variant under **روش قیمت‌گذاری**. Unpublish a live variant before editing it. The product
-groups its variants, each with its own sales currency and rule. To update a group, edit
-each variant explicitly. Publish the tested revision when ready.
+در «خدمات مجازی ← محصولات و گونه‌ها»، «ویرایش محصول» را باز کنید و «قیمت پیش‌فرض محصول» را فعال کنید.
+قیمت ثابت، مبلغ ارزی یا بهای تأمین را با ارز فروش و قاعدهٔ سود ثبت کنید. در حالت بهای تأمین، پیش‌نمایش هر گونه به هزینه و ارز ثبت‌شدهٔ همان گونه وابسته است.
+
+- برای هر گونه‌ای که باید با قیمت محصول فروخته شود، «تبعیت از قیمت محصول» را انتخاب، پیش‌نمایش را بررسی و گونه را ذخیره کنید. بقیهٔ گونه‌ها و محصولات قیمت مستقل دارند.
+- پیش از تغییر یا حذف پیش‌فرض، گونه‌های تابع را از انتشار خارج کنید. پس از تغییر، قیمت جدید را در ویرایش هر گونهٔ تابع بررسی و ذخیره و سپس منتشر کنید. نسخهٔ قدیمی با قیمتی متفاوت قابل انتشار نیست. اگر پیش‌فرض را حذف کردید، تبعیت را بردارید و قیمت مستقل را تأیید کنید. فاکتور و سفارش قبلی تغییر نمی‌کند.
+- برای فروش فقط به نماینده بدون قیمت عمومی، مبلغ ثابت عمومی را صفر بگذارید و برای هر سطح مجاز قیمت مثبت مستقل یا قاعدهٔ ارزی تعیین کنید. تخفیف درصدی و نمایش مقایسه به قیمت مبنای معتبر نیاز دارند. برای تلگرام قیمت ستارهٔ هر سطح را جداگانه ثبت کنید.
+- در گزارش ممیزی، نوع موجودیت `DigitalCatalog` و شناسهٔ محصول یا گونه را جست‌وجو کنید. فیلد `productPricing` سیاست محصول و `procurementBasis` مبلغ و ارز بهای تأمین در زمان ثبت قیمت هزینه‌محور را نشان می‌دهد. دیدن این جزئیات علاوه بر دسترسی ممیزی به مجوز ویرایش کاتالوگ دیجیتال نیاز دارد. مقادیر قدیمی که ثبت نشده‌اند قابل بازسازی نیستند.
+
+## Pricing details
 
 - **قیمت ثابت** keeps the original fixed minor-unit price and currency.
 - **مبلغ ارزی** takes a decimal number of whole currency units, up to eight fractional
@@ -46,7 +51,10 @@ The order line freezes the unit amount, cost, buyer tier and applicable reseller
 Calculated sales also store the applicable rule, conversion and timestamp under
 `dp_order_lines.fx_snapshot.digital`. Existing invoices use their confirmed terms.
 
-The catalogue stores optional fields in the current variant policy JSON. Older strict
+Product defaults live in the nullable dp_products.product_pricing column. Keep this additive
+column on rollback. Detach followers explicitly before rolling back, removing followProduct
+from active policies with the current editor. The catalogue also stores optional fields
+in the current variant policy JSON. Older strict
 readers reject unknown fields. Before rolling application code back, suspend new
 digital checkout and back up the database. Using the newer editor, unpublish affected
 variants and replace calculated prices with verified fixed prices. Remove advanced

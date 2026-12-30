@@ -3,14 +3,16 @@ import {
   digitalFormFieldsSchema,
   digitalCatalogCommandSchema,
   digitalVariantSchema,
+  digitalProductSchema,
   errors,
   type DigitalCatalogCommand,
   type DigitalCatalogEntity,
   type DigitalCatalogPage,
   type DigitalCatalogResource,
+  type DigitalVariant,
   type TenantContext,
 } from '@nexa/contracts';
-import { and, asc, desc, eq, gt, inArray } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, sql } from 'drizzle-orm';
 import type { Database, Executor } from '../../../../infrastructure/persistence/database.js';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
 import {
@@ -40,7 +42,7 @@ function category({
 }
 
 function product({ tenantId: _tenantId, createdAt, ...record }: typeof dpProducts.$inferSelect) {
-  return { ...record, createdAt: createdAt.toISOString() };
+  return digitalProductSchema.parse({ ...record, createdAt: createdAt.toISOString() });
 }
 
 function form(row: typeof dpInputSchemas.$inferSelect) {
@@ -57,8 +59,14 @@ function form(row: typeof dpInputSchemas.$inferSelect) {
  * with its steps, a form that exists; a price is what a draft may still be missing.
  */
 function readyToSell(row: Pick<typeof dpVariants.$inferSelect, 'priceAmount' | 'policy'>): boolean {
+  const { pricing, resellerOnly, resellerOffers } = digitalVariantSchema.shape.policy.parse(
+    row.policy,
+  );
+  if (row.priceAmount > 0n || pricing) return true;
   return (
-    row.priceAmount > 0n || digitalVariantSchema.shape.policy.parse(row.policy).pricing != null
+    !!resellerOnly &&
+    !!resellerOffers?.length &&
+    resellerOffers.every((offer) => !offer.discountBps)
   );
 }
 
@@ -106,13 +114,31 @@ function conflict(message: string): never {
 
 type VariantEdit = Extract<DigitalCatalogCommand, { action: 'CREATE_VARIANT' | 'UPDATE_VARIANT' }>;
 
+// A revision carries its exact retail terms, including inherited ones. Never
+// activate a revision against a different default from the one the editor saw.
+async function checkProduct(
+  tx: Executor,
+  tenantId: string,
+  draft: Pick<DigitalVariant, 'productId' | 'policy' | 'price'>,
+) {
+  const owner = expectRow(
+    await tx
+      .select({ productPricing: dpProducts.productPricing })
+      .from(dpProducts)
+      .where(and(eq(dpProducts.tenantId, tenantId), eq(dpProducts.id, draft.productId)))
+      .for('share'),
+  );
+  if (
+    draft.policy.followProduct &&
+    hashRequest(owner.productPricing) !==
+      hashRequest({ price: draft.price, pricing: draft.policy.pricing ?? null })
+  )
+    conflict('Review the current product price and save a new variant revision.');
+}
+
 async function variantValues(tx: Executor, tenantId: string, { draft }: VariantEdit) {
   const { price, fixedStars, cost, form: formRef, ...details } = draft;
-  const [owner] = await tx
-    .select({ id: dpProducts.id })
-    .from(dpProducts)
-    .where(and(eq(dpProducts.tenantId, tenantId), eq(dpProducts.id, draft.productId)));
-  if (owner === undefined) absent();
+  await checkProduct(tx, tenantId, draft);
   const tierIds = draft.policy.resellerOffers?.map(({ tierId }) => tierId) ?? [];
   if (tierIds.length > 0) {
     const tiers = await tx
@@ -310,6 +336,30 @@ export class DrizzleDigitalCatalogRepository implements DigitalCatalogRepository
           expectRow(await tx.select().from(dpProducts).where(where).for('update')),
         );
         requireChange(before, draft);
+        if (
+          draft.productPricing !== undefined &&
+          hashRequest(draft.productPricing) !== hashRequest(before.productPricing ?? null)
+        ) {
+          if (
+            hashRequest(command.expectedProductPricing ?? null) !==
+            hashRequest(before.productPricing ?? null)
+          )
+            conflict('The product price has changed.');
+          // The product lock serializes this check with saving or publishing a follower.
+          const [live] = await tx
+            .select({ id: dpVariants.id })
+            .from(dpVariants)
+            .where(
+              and(
+                eq(dpVariants.tenantId, tenantId),
+                eq(dpVariants.productId, command.id),
+                eq(dpVariants.status, 'PUBLISHED'),
+                sql`${dpVariants.policy}->>'followProduct' = 'true'`,
+              ),
+            )
+            .limit(1);
+          if (live) conflict('Unpublish dependent variants before changing this price.');
+        }
         const after = product(
           expectRow(await tx.update(dpProducts).set(draft).where(where).returning()),
         );
@@ -381,6 +431,8 @@ export class DrizzleDigitalCatalogRepository implements DigitalCatalogRepository
             conflict('Confirm the reseller prices explicitly when changing the sale currency.');
           }
           // An old editor must never silently discard pricing or open a restricted variant.
+          if (before.policy.followProduct && command.draft.policy.followProduct === undefined)
+            conflict('Confirm whether this variant follows its product price.');
           if (before.policy.pricing && command.draft.policy.pricing === undefined)
             conflict('Confirm the pricing rule explicitly.');
           if (
@@ -395,7 +447,23 @@ export class DrizzleDigitalCatalogRepository implements DigitalCatalogRepository
           const draft = { ...command.draft, policy: { ...before.policy, ...command.draft.policy } };
           if (draft.policy.pricing === null) delete draft.policy.pricing;
           if (draft.policy.resellerOnly === false) delete draft.policy.resellerOnly;
-          digitalCatalogCommandSchema.parse({ ...command, draft });
+          if (draft.policy.followProduct === false) delete draft.policy.followProduct;
+          // Validate inherited legacy offers without rewriting their ignored fixed fields.
+          const offers = draft.policy.resellerOffers;
+          digitalCatalogCommandSchema.parse({
+            ...command,
+            draft: !offers
+              ? draft
+              : {
+                  ...draft,
+                  policy: {
+                    ...draft.policy,
+                    resellerOffers: offers.map((o) =>
+                      o.pricing || o.discountBps ? { ...o, amountMinor: '0' } : o,
+                    ),
+                  },
+                },
+          });
           requireChange(before, draft);
           const values = await variantValues(tx, tenantId, { ...command, draft });
           const rows = await tx
@@ -409,6 +477,7 @@ export class DrizzleDigitalCatalogRepository implements DigitalCatalogRepository
         if (command.status === 'PUBLISHED') {
           if ((before.status !== 'DRAFT' && before.status !== 'UNPUBLISHED') || !before.publishable)
             conflict('This variant is not ready to be sold.');
+          if (before.policy.followProduct) await checkProduct(tx, tenantId, before);
           // Who put this exact revision on sale. A checkout sells no revision without one.
           await tx
             .insert(dpActivationRecords)

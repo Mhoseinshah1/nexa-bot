@@ -51,6 +51,15 @@ export const WEB_FA_DIGITAL_CATALOG = {
   'web.digital_min_qty': 'حداقل تعداد سفارش',
   'web.digital_max_qty': 'حداکثر تعداد سفارش',
   'web.dp_method': 'روش قیمت‌گذاری',
+  'web.dp_product_price': 'قیمت پیش‌فرض محصول',
+  'web.dp_product_hint':
+    'برای تغییر قیمت، ابتدا گونه‌های تابع را از انتشار خارج کنید. پس از تغییر، قیمت هر گونهٔ تابع را بازبینی و ذخیره کنید.',
+  'web.dp_product_cost': 'پیش‌نمایش بهای تأمین با هزینهٔ ثبت‌شده در هر گونه محاسبه می‌شود.',
+  'web.dp_follow_product': 'تبعیت از قیمت محصول',
+  'web.dp_missing_product_price':
+    'قیمت محصول در دسترس نیست. محصول را بارگیری یا قیمت مستقل انتخاب کنید.',
+  'web.dp_review_product_price':
+    'پیش از انتشار، قیمت و ارز گونه را بررسی و نسخهٔ جدید را ذخیره کنید.',
   'web.dp_fixed': 'قیمت ثابت',
   'web.dp_foreign': 'مبلغ ارزی',
   'web.dp_cost': 'بهای تأمین ثبت‌شدهٔ گونه',
