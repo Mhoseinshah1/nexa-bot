@@ -120,10 +120,27 @@ export const digitalFormFieldsSchema = z
 const categoryDraft = z
   .object({ ...titles, parentId: id.nullable(), sortOrder: position })
   .strict();
+const minor = z.string().regex(/^(0|[1-9][0-9]{0,14})$/u);
+const positiveMinor = z.string().regex(/^[1-9][0-9]{0,14}$/u);
+const money = z.object({ amountMinor: minor, currency: z.enum(CURRENCY_CODES) }).strict();
+const productPricing = z
+  .strictObject({
+    price: money,
+    pricing: digitalPricingRuleSchema.nullable(),
+  })
+  .refine(
+    ({ price, pricing }) =>
+      pricing === null
+        ? price.amountMinor !== '0'
+        : price.amountMinor === '0' && ['IRT', 'IRR'].includes(price.currency),
+    { message: 'Select a positive fixed price or a local calculated price' },
+  );
 const productDraft = z
   .object({
     ...titles,
     categoryId: id,
+    /** Explicit default for opt-in variants. Omission preserves existing settings. */
+    productPricing: productPricing.nullable().optional(),
     /** What the customer reads about the product, above its variants. */
     descriptionFa: z.string().trim().min(1).max(2000).nullable().default(null),
     sortOrder: position,
@@ -131,9 +148,6 @@ const productDraft = z
   })
   .strict();
 const positiveInt = z.number().int().min(1).max(100_000);
-const minor = z.string().regex(/^(0|[1-9][0-9]{0,14})$/u);
-const positiveMinor = z.string().regex(/^[1-9][0-9]{0,14}$/u);
-const money = z.object({ amountMinor: minor, currency: z.enum(CURRENCY_CODES) }).strict();
 const digitalTierOffer = z
   .strictObject({
     tierId: id,
@@ -220,6 +234,7 @@ const variantShape = z
         /** Omission reads old variants; null keeps the ordinary sale terms. */
         resellerOffers: resellerOffers.nullable().optional(),
         resellerOnly: z.boolean().optional(),
+        followProduct: z.boolean().optional(),
         pricing: digitalPricingRuleSchema.nullable().optional(),
       })
       .strict(),
@@ -229,6 +244,12 @@ const variantShape = z
 
 const variantDraft = variantShape.superRefine((draft, ctx) => {
   const { pricing, resellerOffers: offers } = draft.policy;
+  // Old rows may contain ignored fixed amounts. Only new writes require a single basis.
+  if (
+    (pricing && draft.price.amountMinor !== '0') ||
+    offers?.some((o) => (o.pricing || o.discountBps) && o.amountMinor !== '0')
+  )
+    ctx.addIssue({ code: 'custom', message: 'A calculated price must have a zero fixed amount' });
   if (
     pricing?.amount === null &&
     (!draft.cost || draft.cost.currency !== (pricing.conversion?.asset ?? draft.price.currency))
@@ -275,7 +296,15 @@ export const digitalCatalogCommandSchema = z.discriminatedUnion('action', [
     })
     .strict(),
   z.object({ ...base, action: z.literal('CREATE_PRODUCT'), draft: productDraft }).strict(),
-  z.object({ ...base, action: z.literal('UPDATE_PRODUCT'), id, draft: productDraft }).strict(),
+  z
+    .object({
+      ...base,
+      action: z.literal('UPDATE_PRODUCT'),
+      id,
+      draft: productDraft,
+      expectedProductPricing: productPricing.nullable().optional(),
+    })
+    .strict(),
   z.object({ ...base, action: z.literal('CREATE_FORM'), fields: digitalFormFieldsSchema }).strict(),
   z
     .object({
