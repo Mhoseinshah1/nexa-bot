@@ -71,10 +71,7 @@ describe('legacy held-name guard (0355)', () => {
     panels.aOwn = await create(tenantA, adminActorFor(adminA), independent, 'a-own');
     panels.bShared = await create(tenantB, adminActorFor(adminB), shared, 'b-shared');
     // Same host as A's own panel but another port: a different namespace (namespaceKeyFor).
-    const otherPort = independent.replace(
-      /:(\d+)$/u,
-      (_m, p: string) => `:${Number(p) + 1}`,
-    );
+    const otherPort = independent.replace(/:(\d+)$/u, (_m, p: string) => `:${Number(p) + 1}`);
     panels.bOwn = await create(tenantB, adminActorFor(adminB), otherPort, 'b-own');
 
     const db = ctx.container.database.db;
