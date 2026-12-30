@@ -91,6 +91,7 @@ export interface CostedOrder {
 }
 
 export interface OrderMoneyMovements {
+  readonly supplyEstimateEligible: boolean;
   readonly refunded: bigint;
   readonly cashback: bigint;
   readonly commission: bigint;
