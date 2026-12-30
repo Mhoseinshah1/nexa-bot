@@ -351,6 +351,26 @@ describe('PR-3 — automatic deletion of finished services', () => {
   const deps = (): ServiceAutoDeleteDeps =>
     (ctx.container.serviceAutoDelete as unknown as { deps: ServiceAutoDeleteDeps }).deps;
 
+  it('starts a new grace period after a counter drop even above the limit', async () => {
+    await setSetting(a, 'after_traffic_days', 2);
+    const id = await activeService(a, '969802');
+    await run(sql`UPDATE services SET traffic_limit_bytes=100,traffic_used_bytes=120,
+        usage_synced_at=now()+interval '1 second' WHERE id=${id}`);
+    await age(id, 3);
+    expect((await ctx.container.serviceAutoDelete.runOnce(tenantA)).warned).toBe(1);
+    await run(sql`UPDATE services SET traffic_used_bytes=101,
+        usage_synced_at=now()+interval '2 seconds' WHERE id=${id}`);
+    expect(
+      (
+        await rows(
+          sql`SELECT traffic_exhausted_observed_at=usage_synced_at AS fresh FROM services WHERE id=${id}`,
+        )
+      )[0]?.['fresh'],
+    ).toBe(true);
+    expect((await runsOf(id))[0]?.['state']).toBe('CANCELLED');
+    expect((await ctx.container.serviceAutoDelete.runOnce(tenantA)).warned).toBe(0);
+  });
+
   it('starts on the first finite exhausted read with future expiry and clears on restored traffic', async () => {
     await setSetting(a, 'after_traffic_days', 2);
     const id = await activeService(a, '969801');

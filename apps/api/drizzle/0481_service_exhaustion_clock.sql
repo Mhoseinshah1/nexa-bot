@@ -29,6 +29,7 @@ DECLARE
     IS DISTINCT FROM (NEW.panel_id, NEW.provider_username);
 BEGIN
   IF different_account OR NEW.usage_synced_at IS NULL OR healthy OR
+      NEW.traffic_used_bytes < OLD.traffic_used_bytes OR
       NEW.traffic_limit_bytes <> OLD.traffic_limit_bytes OR NEW.state = 'TERMINATED' THEN
     NEW.traffic_exhausted_observed_at := NULL;
   END IF;
@@ -43,7 +44,10 @@ BEGIN
       AND (NEW.expires_at IS NULL OR NEW.expires_at > NEW.usage_synced_at) THEN
     NEW.auto_delete_legacy := false;
   END IF;
-  IF fresh AND NOT different_account AND NOT healthy AND NOT NEW.auto_delete_legacy
+  IF fresh AND NOT different_account AND NOT healthy
+      -- For quarantined accounts a verified counter drop only fences off pre-reset
+      -- snapshots. The ordinary scheduler still cannot act on a legacy service.
+      AND (NOT NEW.auto_delete_legacy OR NEW.traffic_used_bytes < OLD.traffic_used_bytes)
       AND NEW.state IN ('ACTIVE','EXPIRED') AND NEW.traffic_exhausted_observed_at IS NULL THEN
     NEW.traffic_exhausted_observed_at := NEW.usage_synced_at;
   END IF;
