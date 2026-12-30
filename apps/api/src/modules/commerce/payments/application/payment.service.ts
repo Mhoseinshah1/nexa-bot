@@ -5215,7 +5215,9 @@ export class PaymentService {
           },
           tx,
         );
-        if (input.notifyCustomer) {
+        // A historical UNKNOWN may be reconciled by an operator's read.
+        // Check the locked state too, in case the worker claimed a live row.
+        if (input.notifyCustomer && payment.state === 'PENDING') {
           await this.deps.notifier.notify(
             scope,
             payment.customerId,

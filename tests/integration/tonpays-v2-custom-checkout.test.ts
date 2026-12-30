@@ -67,6 +67,8 @@ type Verification = 'pending' | 'verified' | 'blocked' | null;
 
 class DocumentedTonPays {
   throttleLookups = false;
+  missingStatus = 404;
+  missingCode = 'not_found';
   lifetimeMs = 3_600_000;
   drop = false;
   lost: Record<string, unknown> | null = null;
@@ -84,6 +86,8 @@ class DocumentedTonPays {
 
   reset(at: Date): void {
     this.throttleLookups = false;
+    this.missingStatus = 404;
+    this.missingCode = 'not_found';
     this.lifetimeMs = 3_600_000;
     this.drop = false;
     this.lost = null;
@@ -187,7 +191,9 @@ class DocumentedTonPays {
           { success: false, code: 'throttled', data: null },
           { status: 429, headers: { 'Retry-After': '120' } },
         );
-      return this.creates.length === 0 ? this.refuse(404, 'not_found') : ok(200);
+      return this.creates.length === 0
+        ? this.refuse(this.missingStatus, this.missingCode)
+        : ok(200);
     }
     if (init.method === 'GET' && path === `/refunds/${INVOICE}/`) {
       if (this.rejection?.code !== 'underpaid') return this.refuse(404, 'not_found');
@@ -1013,6 +1019,245 @@ describe('TonPays V2 custom checkout in the bot', () => {
     await tapOn(updateSeq, topup);
     expect(await rows(sql`SELECT id FROM payments WHERE method='GATEWAY'`)).toHaveLength(2);
   }, 90_000);
+
+  it.each([10, 120])(
+    'F-01 retains the first send when a 404 arrives %i seconds before expiry and the retry runs too late',
+    async (seconds) => {
+      clock.at(clock.now());
+      provider.drop = true;
+      provider.missingStatus = 500;
+      const { paymentId } = await choose();
+      const [attempt] = await rows<{ expires_at: Date; creation_sent_at: Date }>(
+        sql`SELECT expires_at, creation_sent_at FROM payments JOIN gateway_invoices ON payment_id=id WHERE id=${paymentId}`,
+      );
+      expect(attempt!.creation_sent_at).not.toBeNull();
+      const end = new Date(attempt!.expires_at).getTime();
+      provider.missingStatus = 404;
+      clock.at(new Date(end - seconds * 1000));
+      const calls = provider.calls.length;
+      await pass();
+      expect(provider.calls.slice(calls)).toHaveLength(1);
+      expect(provider.calls.at(-1)).toContain(String(provider.lost!['order_id']));
+      // Even if the retry had room when scheduled, the worker may not run until expiry.
+      clock.at(new Date(end + 5_000));
+      await pass();
+      await ctx.container.paymentExpirySweep.runOnce(tenantA);
+      expect(provider.calls.filter((c) => c === 'POST /invoices/')).toHaveLength(1);
+      expect(
+        await rows(sql`SELECT creation_state, creation_sent_at, outcome FROM gateway_invoices`),
+      ).toEqual([
+        {
+          creation_state: 'CREATE_UNKNOWN',
+          creation_sent_at: attempt!.creation_sent_at,
+          outcome: null,
+        },
+      ]);
+      const payments = ctx.container.payments;
+      const actions = (
+        await payments.operationOptions(tenantA, owner, [
+          await payments.get(tenantA, owner, paymentId),
+        ])
+      ).get(paymentId);
+      expect(actions).not.toContain('ARCHIVE');
+      expect(actions).toContain('REFRESH');
+      await expect(
+        payments.assertNoPreviousTelegramInvoice(SCOPE, systemActor('same'), customer),
+      ).rejects.toMatchObject({ paymentId });
+      provider.creates.push(provider.lost!);
+      provider.status = 'expired';
+      await minute();
+      expect(await rows(sql`SELECT creation_state, provider_status FROM gateway_invoices`)).toEqual(
+        [{ creation_state: 'CREATED', provider_status: 'expired' }],
+      );
+    },
+  );
+
+  it('F-01 keeps a lost first create open if its same-ID retry is refused', async () => {
+    clock.at(clock.now());
+    provider.drop = true;
+    const { paymentId } = await choose();
+    provider.refusal = { status: 400, code: 'validation_failed' };
+    clock.at(new Date(clock.now().getTime() + 15_000));
+    await pass();
+    expect(provider.calls.filter((c) => c === 'POST /invoices/')).toHaveLength(2);
+    expect(await moneyMoved()).toEqual(UNPAID);
+    await expect(
+      ctx.container.payments.assertNoPreviousTelegramInvoice(SCOPE, systemActor('same'), customer),
+    ).rejects.toMatchObject({ paymentId });
+    provider.creates.push(provider.lost!);
+    await minute();
+    expect(
+      await rows(sql`SELECT creation_state, provider_invoice_id FROM gateway_invoices`),
+    ).toEqual([{ creation_state: 'CREATED', provider_invoice_id: INVOICE }]);
+  });
+
+  it('F-01 retains uncertainty through a throttled same-ID retry that expires', async () => {
+    clock.at(clock.now());
+    provider.drop = true;
+    const { paymentId } = await choose();
+    provider.refusal = { status: 429, code: 'throttled' };
+    clock.at(new Date(clock.now().getTime() + 15_000));
+    await pass();
+    expect(provider.calls.filter((c) => c === 'POST /invoices/')).toHaveLength(2);
+    clock.at(new Date(clock.now().getTime() + 75 * 60_000));
+    await pass();
+    await ctx.container.paymentExpirySweep.runOnce(tenantA);
+    expect(
+      await rows(
+        sql`SELECT creation_state, creation_sent_at IS NOT NULL AS stamped FROM gateway_invoices`,
+      ),
+    ).toEqual([{ creation_state: 'CREATE_UNKNOWN', stamped: true }]);
+    await expect(
+      ctx.container.payments.assertNoPreviousTelegramInvoice(SCOPE, systemActor('same'), customer),
+    ).rejects.toMatchObject({ paymentId });
+  });
+
+  it('F-01 recovers a legacy retry whose first send stamp was already cleared', async () => {
+    clock.at(clock.now());
+    provider.drop = true;
+    const { paymentId } = await choose();
+    // In a previous binary the order-ID miss cleared the prior stamp, even though
+    // gateway_invoice.create_unknown and the provider order ID remained durable.
+    await rows(sql`UPDATE gateway_invoices SET creation_sent_at=NULL, creation_error_code='transport_error'
+      WHERE payment_id=${paymentId} AND creation_state='CREATING'`);
+    clock.at(new Date(clock.now().getTime() + 75 * 60_000));
+    await pass();
+    await ctx.container.paymentExpirySweep.runOnce(tenantA);
+    expect(await rows(sql`SELECT creation_state, outcome FROM gateway_invoices`)).toEqual([
+      { creation_state: 'CREATE_UNKNOWN', outcome: null },
+    ]);
+    await expect(
+      ctx.container.payments.assertNoPreviousTelegramInvoice(SCOPE, systemActor('same'), customer),
+    ).rejects.toMatchObject({ paymentId });
+    await minute();
+    await minute();
+    const payments = ctx.container.payments;
+    expect(
+      (
+        await payments.operationOptions(tenantA, owner, [
+          await payments.get(tenantA, owner, paymentId),
+        ])
+      ).get(paymentId),
+    ).toContain('CONFIRM_ABSENCE');
+  });
+
+  it('F-01 recovers a lost request with one permitted same-order create', async () => {
+    clock.at(clock.now());
+    provider.drop = true;
+    const { paymentId } = await choose();
+    provider.drop = false;
+    clock.at(new Date(clock.now().getTime() + 15_000));
+    await pass();
+    expect(provider.creates).toHaveLength(1);
+    expect(provider.creates[0]?.['order_id']).toBe(provider.lost!['order_id']);
+    expect(
+      await rows(sql`SELECT creation_state FROM gateway_invoices WHERE payment_id=${paymentId}`),
+    ).toEqual([{ creation_state: 'CREATED' }]);
+    expect(await moneyMoved()).toEqual(UNPAID);
+  });
+
+  it.each([500, 429, 'legacy', 'spoof'])(
+    'F-01 denies absence confirmation for an ambiguous not_found (%s)',
+    async (source) => {
+      clock.at(clock.now());
+      provider.drop = true;
+      const { paymentId } = await choose();
+      for (let i = 1; i <= 75; i++) await minute();
+      const payments = ctx.container.payments;
+      const options = async () =>
+        (
+          await payments.operationOptions(tenantA, owner, [
+            await payments.get(tenantA, owner, paymentId),
+          ])
+        ).get(paymentId);
+      expect(await options()).toContain('CONFIRM_ABSENCE');
+      if (source === 'legacy') {
+        await rows(
+          sql`UPDATE gateway_invoices SET last_inquiry_error_code='not_found' WHERE payment_id=${paymentId}`,
+        );
+      } else {
+        provider.missingStatus = source === 'spoof' ? 404 : Number(source);
+        if (source === 'spoof') provider.missingCode = 'nexa.tonpays_v2_order_not_found';
+        const before = provider.calls.length;
+        expect(
+          await payments.operate(tenantA, owner, paymentId, {
+            operation: 'REFRESH',
+            confirmed: true,
+            idempotencyKey: key(),
+          }),
+        ).toBe(true);
+        await pass();
+        expect(provider.calls.slice(before)).toHaveLength(1);
+      }
+      expect(await options()).not.toContain('CONFIRM_ABSENCE');
+      await expect(
+        payments.operate(tenantA, owner, paymentId, {
+          operation: 'CONFIRM_ABSENCE',
+          confirmed: true,
+          idempotencyKey: key(),
+          absence: {
+            orderId: String(provider.lost!['order_id']),
+            supportReference: 'TP-15600',
+            noObligation: true,
+          },
+        }),
+      ).rejects.toMatchObject({ code: 'commerce.payment_state_invalid' });
+      await expect(
+        payments.assertNoPreviousTelegramInvoice(SCOPE, systemActor('same'), customer),
+      ).rejects.toMatchObject({ paymentId });
+    },
+    90_000,
+  );
+
+  it.each(['UNKNOWN', 'PENDING'])(
+    'A5 records an official other rejection on %s and notifies only the live attempt',
+    async (state) => {
+      clock.at(clock.now());
+      const { paymentId, orderId } = await choose();
+      const order = () => rows(sql`SELECT state FROM orders WHERE id=${orderId}`);
+      const before = await order();
+      const messages = telegram.sent.length;
+      if (state === 'UNKNOWN') {
+        clock.at(new Date(clock.now().getTime() + 75 * 60_000));
+        await rows(sql`UPDATE payments SET state='UNKNOWN' WHERE id=${paymentId}`);
+      } else {
+        clock.at(new Date(clock.now().getTime() + 2 * 60_000));
+      }
+      provider.status = 'rejected';
+      provider.paid = 55156;
+      provider.rejection = { code: 'other', user_message: 'x' };
+      expect(
+        await ctx.container.payments.operate(tenantA, owner, paymentId, {
+          operation: 'REFRESH',
+          confirmed: true,
+          idempotencyKey: key(),
+        }),
+      ).toBe(true);
+      await pass();
+      expect(await moneyMoved()).toEqual({
+        payments: [{ state: 'FAILED' }],
+        entries: [],
+        services: [],
+      });
+      expect(await order()).toEqual(before);
+      expect(
+        await rows(
+          sql`SELECT id FROM outbox_messages WHERE aggregate_id=${paymentId} AND event_type='PaymentFailed'`,
+        ),
+      ).toHaveLength(1);
+      expect(
+        await rows(
+          sql`SELECT id FROM audit_logs WHERE entity_id=${paymentId} AND action='payment.gateway_fail'`,
+        ),
+      ).toHaveLength(1);
+      expect(
+        await rows(
+          sql`SELECT id FROM customer_notifications WHERE subject_id=${paymentId} AND kind='GATEWAY_PAYMENT_FAILED'`,
+        ),
+      ).toHaveLength(state === 'UNKNOWN' ? 0 : 1);
+      if (state === 'UNKNOWN') expect(telegram.sent).toHaveLength(messages);
+    },
+  );
 
   it('F-01 keeps lost creates uncertain after 404 and permits customer and audited operator reads', async () => {
     clock.at(clock.now());

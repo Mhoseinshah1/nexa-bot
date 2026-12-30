@@ -3,11 +3,17 @@ import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lte, ne, or, sql } 
 import { STARS_REFUNDED_STATUS } from '../domain/telegram-stars.js';
 import {
   TONPAYS_V2_RECEIPT_SEEN,
+  TONPAYS_V2_RETRY_PENDING,
   tonPaysV2InvoiceBreakdown,
   type TonPaysV2InvoiceObservation,
 } from '../domain/tonpays-v2.js';
 import type { PaymentLane } from './drizzle-payment.repository.js';
-import { pendingPayout, receiptFiledCondition, receiptInFlight } from './payment-ops-queue-sql.js';
+import {
+  lostV2CreateAudit,
+  pendingPayout,
+  receiptFiledCondition,
+  receiptInFlight,
+} from './payment-ops-queue-sql.js';
 import type {
   FxBaseAsset,
   FxSource,
@@ -658,7 +664,16 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
       .for('update', { skipLocked: true });
     const rows = await this.exec(tx)
       .update(gatewayInvoices)
-      .set({ creationClaimedUntil: leaseUntil, updatedAt: now })
+      .set({
+        creationClaimedUntil: leaseUntil,
+        // A pre-upgrade worker could have left a lost send queued without a
+        // stamp. Reconcile it by READ before considering another send.
+        creationErrorCode: sql`CASE WHEN ${gatewayInvoices.provider}='TONPAYS_V2'
+          AND ${gatewayInvoices.creationSentAt} IS NULL AND ${gatewayInvoices.creationAttempts}>0
+          AND ${lostV2CreateAudit(gatewayInvoices.tenantId, gatewayInvoices.paymentId, gatewayInvoices.providerOrderId)}
+          THEN ${TONPAYS_V2_RETRY_PENDING} ELSE ${gatewayInvoices.creationErrorCode} END`,
+        updatedAt: now,
+      })
       .where(and(claimable, sql`${gatewayInvoices.paymentId} IN ${due}`))
       .returning();
     return this.withPayments(scope, rows, tx);
@@ -675,7 +690,12 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
     const rows = await this.exec(tx)
       .update(gatewayInvoices)
       .set({
-        creationSentAt: now,
+        // Consume the same-order retry permission with the lease. A crash
+        // after this write leaves a stamp and no permission to send again.
+        creationSentAt: sql`COALESCE(${gatewayInvoices.creationSentAt}, ${now.toISOString()}::timestamptz)`,
+        creationErrorCode: sql`CASE WHEN ${gatewayInvoices.provider}='TONPAYS_V2'
+          AND ${gatewayInvoices.creationErrorCode}=${TONPAYS_V2_RETRY_PENDING}
+          THEN NULL ELSE ${gatewayInvoices.creationErrorCode} END`,
         creationAttempts: sql`${gatewayInvoices.creationAttempts} + 1`,
         creationClaimedUntil: fence.holdUntil,
         updatedAt: now,
@@ -685,7 +705,16 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
           this.mine(tenantId),
           eq(gatewayInvoices.paymentId, paymentId),
           eq(gatewayInvoices.creationState, 'CREATING'),
-          isNull(gatewayInvoices.creationSentAt),
+          or(
+            isNull(gatewayInvoices.creationSentAt),
+            and(
+              eq(gatewayInvoices.provider, 'TONPAYS_V2'),
+              eq(gatewayInvoices.creationErrorCode, TONPAYS_V2_RETRY_PENDING),
+              isNull(gatewayInvoices.providerInvoiceId),
+              isNull(gatewayInvoices.hintedInvoiceId),
+              isNull(gatewayInvoices.outcome),
+            ),
+          ),
           eq(gatewayInvoices.creationClaimedUntil, fence.claimedUntil),
         ),
       )
@@ -1095,10 +1124,9 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
     const rows = await this.exec(tx)
       .update(gatewayInvoices)
       .set({
-        // Cleared ONLY here, where the provider said in so many words that it did not
-        // process the request — or (Round 11 A8) where it was never asked: the adapter's own
-        // limiter held it. Anywhere else a stamped send means the answer is unknown.
-        creationSentAt: null,
+        // A deferral clears only this send. A prior unanswered V2 send
+        // remains possible even when this particular retry was throttled.
+        ...(errorCode === TONPAYS_V2_RETRY_PENDING ? {} : { creationSentAt: null }),
         // Round 11 A8: a send that never left gives back the attempt its stamp counted.
         ...(options?.notSent === true
           ? { creationAttempts: sql`GREATEST(${gatewayInvoices.creationAttempts} - 1, 0)` }
@@ -1133,7 +1161,7 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
       .update(table)
       .set({
         creationState: 'CREATING',
-        creationSentAt: null,
+        creationErrorCode: TONPAYS_V2_RETRY_PENDING,
         creationRetryAt: retryAt,
         nextInquiryAt: null,
         inquiryClaimedUntil: null,
@@ -1146,6 +1174,8 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
           eq(table.provider, 'TONPAYS_V2'),
           eq(table.creationState, 'CREATE_UNKNOWN'),
           eq(table.inquiryClaimedUntil, leaseUntil),
+          isNull(table.outcome),
+          isNotNull(table.creationSentAt),
           isNull(table.providerInvoiceId),
           isNull(table.hintedInvoiceId),
           sql`${table.creationErrorCode} IS DISTINCT FROM 'order_id_already_used'`,

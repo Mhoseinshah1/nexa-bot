@@ -902,7 +902,7 @@ export interface GatewayInvoiceRepository {
     excludeProvider?: PaymentGatewayProvider,
   ): Promise<readonly ClaimedGatewayInvoice[]>;
 
-  /** Stamps `creation_sent_at` BEFORE the call, conditional on it being unset. */
+  /** Stamp before dispatch. Only a queued same-order V2 retry may consume an existing stamp and must preserve its time. */
   markCreationSent(
     scope: TenantContext,
     paymentId: PaymentId,
@@ -977,7 +977,7 @@ export interface GatewayInvoiceRepository {
   ): Promise<boolean>;
 
   /**
-   * A rate-limited create: stays CREATING, send stamp cleared, retried later. `notSent`
+   * A rate-limited create stays CREATING and retains any prior unresolved V2 send. `notSent`
    * (Round 11 A8): the request never left the process (the adapter's limiter held it), so the
    * send this pass stamped is given back — it does not count toward the create's retries.
    */

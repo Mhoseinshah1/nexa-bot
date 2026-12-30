@@ -18,6 +18,10 @@ import {
   type RefundCardInput,
 } from './tonpays-telegram.js';
 
+// Internal evidence. The client accepts only the provider's closed vocabulary,
+// which cannot supply either of these codes.
+export const TONPAYS_V2_ORDER_NOT_FOUND = 'nexa.tonpays_v2_order_not_found';
+export const TONPAYS_V2_RETRY_PENDING = 'nexa.tonpays_v2_retry_pending';
 export const TONPAYS_V2_RECEIPT_SEEN = 'gateway_invoice.tonpays_v2_receipt_seen';
 export const TONPAYS_V2_MINIMUM_RIAL = 100_000n;
 export const TONPAYS_V2_MAXIMUM_RIAL = 100_000_000n;
