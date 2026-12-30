@@ -98,7 +98,6 @@ export function verifyHistoricalAccount(
 export function historicalReport(
   accounts: readonly HistoricalAccount[],
   facts: readonly HistoricalFacts[],
-  archiveNames: ReadonlySet<string>,
   days: AutoDeleteDays,
   now: number,
 ) {
@@ -121,7 +120,6 @@ export function historicalReport(
     if (matches.length > 1 || remote.get(key) !== 1) reasons.push('AMBIGUOUS_OWNERSHIP');
     if (!f) {
       if (matches.length) reasons.push('SPELLING_OR_OWNERSHIP_MISMATCH');
-      else if (archiveNames.has(key)) reasons.push('MIRZA_ARCHIVE_UNMAPPED');
       else reasons.push('MANUAL_OR_RENAMED_UNVERIFIED');
     }
     const decision = f ? historicalDecision(f, days, now) : null;
