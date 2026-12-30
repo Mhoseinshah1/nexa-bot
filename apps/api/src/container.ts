@@ -843,6 +843,15 @@ import { DigitalRefundAttemptExecution } from './modules/commerce/payments/appli
 import { DigitalRefundOperatorService } from './modules/commerce/payments/application/digital-refund-operator.service.js';
 import { ManualFulfillmentService } from './modules/commerce/digital-fulfillment/application/manual-fulfillment.service.js';
 import { DrizzleManualFulfillmentRepository } from './modules/commerce/digital-fulfillment/infrastructure/drizzle-manual-fulfillment.repository.js';
+import {
+  SupplierRehearsalService,
+  SUPPLIER_JOB,
+} from './modules/commerce/digital-fulfillment/application/supplier-rehearsal.service.js';
+import {
+  SupplierRehearsalLoop,
+  REHEARSAL_INTERVAL_MS,
+} from './modules/commerce/digital-fulfillment/application/supplier-rehearsal-loop.js';
+import { DrizzleSupplierRehearsal } from './modules/commerce/digital-fulfillment/infrastructure/drizzle-supplier-rehearsal.js';
 import { SupplierPurchasesService } from './modules/commerce/digital-fulfillment/application/supplier-purchases.service.js';
 import { DrizzleSupplierPurchases } from './modules/commerce/digital-fulfillment/infrastructure/drizzle-supplier-purchases.js';
 import {
@@ -1572,6 +1581,8 @@ export interface Container {
   readonly digitalWebCheckout: DigitalWebCheckoutService;
   readonly digitalRefundOperator: DigitalRefundOperatorService;
   readonly manualFulfillment: ManualFulfillmentService;
+  readonly supplierRehearsal: SupplierRehearsalService;
+  readonly supplierRehearsalLoop: SupplierRehearsalLoop;
   readonly supplierPurchases: SupplierPurchasesService;
   readonly digitalRefundReconciliationLoop: DigitalRefundReconciliationLoop;
   /** Package FX: the central exchange rate, and the worker's lane that keeps it fresh. */
@@ -5187,6 +5198,7 @@ export function createContainer(
     sessions,
     clock,
   });
+  const manualRepository = new DrizzleManualFulfillmentRepository();
   const manualFulfillment = new ManualFulfillmentService({
     cipher: credentialCipher,
     suppliers: { plan: (...args) => supplierPurchases.plan(...args) },
@@ -5202,7 +5214,7 @@ export function createContainer(
     clock,
     scopeActivity: tenants,
     ids,
-    repository: new DrizzleManualFulfillmentRepository(),
+    repository: manualRepository,
     idempotency,
   });
   const digitalRefundReconciliationLoop = new DigitalRefundReconciliationLoop(
@@ -7308,6 +7320,27 @@ export function createContainer(
   });
 
   const reportAccess = new ReportAccess(guard, admins, opsLog);
+  const supplierRehearsal = new SupplierRehearsalService({
+    repository: new DrizzleSupplierRehearsal(manualRepository, clock),
+    shopEnabled: (scope, tx) => featureFlagResolver.isEnabled(scope, VIRTUAL_SERVICES_FLAG.key, tx),
+    access: reportAccess,
+    admins,
+    scopeActivity: tenants,
+    idempotency,
+    ids,
+    uow,
+    guard,
+    audit,
+    opsLog: opsLogWriter,
+    sessions,
+    clock,
+  });
+  const supplierRehearsalLoop = new SupplierRehearsalLoop(supplierRehearsal, {
+    scope: tenantFanOut.pass(SUPPLIER_JOB, { budgetMs: REHEARSAL_INTERVAL_MS }),
+    clock,
+    correlationId: () => newCorrelationId(ids.uuid()),
+    logger,
+  });
   const supplierPurchases = new SupplierPurchasesService({
     repository: new DrizzleSupplierPurchases(),
     costs: { recordSupplierCharge: (...args) => costService.recordSupplierCharge(...args) },
@@ -12361,6 +12394,8 @@ export function createContainer(
     digitalRefundOperator,
     manualFulfillment,
     supplierPurchases,
+    supplierRehearsal,
+    supplierRehearsalLoop,
     digitalRefundReconciliationLoop,
     fx: fxService,
     fxRefreshLoop,
@@ -13143,6 +13178,7 @@ export function createContainer(
       await gatewayPaymentLoop.stop();
       await digitalGatewayPaymentLoop.stop();
       await digitalRefundReconciliationLoop.stop();
+      await supplierRehearsalLoop.stop();
       await serviceReminderLoop.stop();
       await nightlyReportLoop.stop();
       await supportSessionOutcomeLoop.stop();

@@ -7665,6 +7665,9 @@ export function fetchCustomerPurchasesReport(
 }
 
 import {
+  SUPPLIER_REHEARSAL_ROUTE,
+  supplierRehearsalPageSchema,
+  type SupplierRehearsalCommand,
   DIGITAL_SUPPLIER_ROUTES,
   supplierReportSchema,
   type SupplierReportQuery,
@@ -7676,6 +7679,13 @@ import {
   type DigitalSupplierCommand,
 } from '@nexa/contracts';
 
+export const fetchSupplierRehearsals = (cursor?: string) =>
+  authedGet(
+    SUPPLIER_REHEARSAL_ROUTE + (cursor ? '?cursor=' + encodeURIComponent(cursor) : ''),
+    supplierRehearsalPageSchema,
+  );
+export const saveSupplierRehearsal = (command: SupplierRehearsalCommand) =>
+  post(SUPPLIER_REHEARSAL_ROUTE, command, expenseRecordedSchema);
 export const fetchDigitalSuppliers = () =>
   authedGet(DIGITAL_SUPPLIER_ROUTES.catalog, digitalSupplierCatalogSchema);
 export const saveDigitalSupplier = (command: DigitalSupplierCommand) =>
