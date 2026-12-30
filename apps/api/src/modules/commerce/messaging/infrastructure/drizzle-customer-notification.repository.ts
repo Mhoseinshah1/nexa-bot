@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNull, lte, notInArray, or, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, isNull, lte, notInArray, or, sql } from 'drizzle-orm';
 import { CUSTOMER_NOTIFICATION_KINDS, CUSTOMER_NOTIFICATION_QUIET_HOURS } from '@nexa/contracts';
 import type {
   BotInstanceId,
@@ -239,7 +239,10 @@ export class DrizzleCustomerNotificationRepository implements CustomerNotificati
           isNull(customerNotifications.sendStartedAt),
           lease === null
             ? isNull(customerNotifications.nextAttemptAt)
-            : eq(customerNotifications.nextAttemptAt, lease),
+            : and(
+                eq(customerNotifications.nextAttemptAt, lease),
+                gt(customerNotifications.nextAttemptAt, now),
+              ),
         ),
       )
       .returning({ id: customerNotifications.id });
@@ -262,16 +265,20 @@ export class DrizzleCustomerNotificationRepository implements CustomerNotificati
     stamps: {
       readonly resolvedAt: Date | null;
       readonly nextAttemptAt: Date | null;
+      readonly supersession?: { readonly lease: Date | null; readonly policyDisabled: boolean };
       readonly renderedText?: string | null;
     },
     now: Date,
     tx: TransactionScope,
   ): Promise<boolean> {
     const tenantId = requireTenantId(scope);
+    const claim = to === 'SUPERSEDED' ? stamps.supersession : undefined;
+    if (to === 'SUPERSEDED' && !claim) return false;
     const rows = await this.exec(tx)
       .update(customerNotifications)
       .set({
         state: to,
+        ...(claim?.policyDisabled ? { policySupersededAt: now } : {}),
         attempts: sql`${customerNotifications.attempts} + 1`,
         resolvedAt: stamps.resolvedAt,
         nextAttemptAt: stamps.nextAttemptAt,
@@ -287,6 +294,20 @@ export class DrizzleCustomerNotificationRepository implements CustomerNotificati
           eq(customerNotifications.tenantId, tenantId),
           eq(customerNotifications.id, id),
           eq(customerNotifications.state, 'PENDING'),
+          claim
+            ? and(
+                isNull(customerNotifications.sendStartedAt),
+                claim.lease === null
+                  ? isNull(customerNotifications.nextAttemptAt)
+                  : and(
+                      eq(customerNotifications.nextAttemptAt, claim.lease),
+                      gt(customerNotifications.nextAttemptAt, now),
+                    ),
+                claim.policyDisabled
+                  ? eq(customerNotifications.kind, 'SERVICE_AUTO_DELETE_WARNING')
+                  : undefined,
+              )
+            : undefined,
         ),
       )
       .returning({ id: customerNotifications.id });

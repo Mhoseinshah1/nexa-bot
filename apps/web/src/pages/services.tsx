@@ -74,6 +74,7 @@ import {
   type Column,
   type Tone,
 } from '../ui/kit';
+import { ServiceLifecycle } from './service-lifecycle';
 import { ServiceDeleteModal } from './service-delete-modal';
 import {
   OpenServiceRefundRequestsCard,
@@ -335,6 +336,7 @@ export function ServicesPage({
   mayViewCatalog = false,
   mayMassStatus = false,
   mayMassGrant = false,
+  mayResolveWarnings = false,
 }: {
   route: Route;
   denied: boolean;
@@ -348,6 +350,7 @@ export function ServicesPage({
   mayMassStatus?: boolean;
   /** Program §13: `services.mass.grant`. */
   mayMassGrant?: boolean;
+  mayResolveWarnings?: boolean;
 }) {
   const onLink = useLinkHandler();
   const cursor = route.query.get('cursor');
@@ -652,6 +655,7 @@ export function ServicesPage({
         countEstimated={total?.estimated}
         actions={
           <>
+            {!denied && <ServiceLifecycle mayResolve={mayResolveWarnings} />}
             <ListFreshness query={services} hidden={toolbarHidden} />
             {/* Program §13 / W3: one mass action over exactly what the filters select. */}
             {!denied && (

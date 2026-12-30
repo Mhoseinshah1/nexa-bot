@@ -286,6 +286,10 @@ export const services = pgTable(
      * Read only while the state is EXPIRED; NULL for a row that expired before the column.
      */
     expiryCause: text('expiry_cause'),
+    /** First verified exhausted read, independent of subscription expiry. */
+    trafficExhaustedObservedAt: timestamptz('traffic_exhausted_observed_at'),
+    /** Quarantine pre-upgrade cycles until a fresh healthy observation. */
+    autoDeleteLegacy: boolean('auto_delete_legacy').notNull().default(false),
     createdAt: timestamptz('created_at').notNull().defaultNow(),
     updatedAt: timestamptz('updated_at').notNull().defaultNow(),
     ...recordSourceColumns(),

@@ -144,3 +144,82 @@ export type ServiceAutoDeletePreviewResponse = z.infer<
 
 /** The Web Admin's preview route (under the admin API base), served by the services controller. */
 export const SERVICE_AUTO_DELETE_PREVIEW_ROUTE = '/services/auto-delete/preview' as const;
+
+/** Service management offers a read-only lifecycle queue and a separate, audited warning action. */
+export const SERVICE_LIFECYCLE_ROUTES = {
+  list: '/services/auto-delete/lifecycle',
+  retry: '/services/auto-delete/warning-retry',
+} as const;
+export const SERVICE_LIFECYCLE_FILTERS = [
+  'TRAFFIC',
+  'TIME',
+  'GRACE',
+  'HISTORICAL',
+  'FINANCIAL',
+  'DRAFT',
+  'WARNING',
+  'TERMINATED',
+  'HISTORY',
+] as const;
+export const serviceLifecycleQuerySchema = z
+  .object({
+    filter: z.enum(SERVICE_LIFECYCLE_FILTERS),
+    cursor: z.string().uuid().optional(),
+  })
+  .strict();
+export type ServiceLifecycleQuery = z.infer<typeof serviceLifecycleQuerySchema>;
+export const SERVICE_CLEANUP_EVENTS = [
+  'AUTHORIZED',
+  'SKIPPED',
+  'FAILED',
+  'DISPATCH',
+  'ACKNOWLEDGED',
+  'HELD',
+  'REQUEUED',
+] as const;
+export const serviceLifecyclePageSchema = z
+  .object({
+    tenantId: z.string().uuid(),
+    enabled: z.boolean(),
+    next: z.string().uuid().nullable(),
+    items: z
+      .array(
+        z
+          .object({
+            serviceId: z.string().uuid(),
+            code: z.string().nullable(),
+            terminated: z.boolean(),
+            legacy: z.boolean(),
+            traffic: z.boolean(),
+            time: z.boolean(),
+            draft: z.boolean(),
+            financial: z.boolean(),
+            blocked: z.boolean(),
+            cause: autoDeleteCauseSchema.nullable(),
+            deadline: z.string().datetime().nullable(),
+            runId: z.string().uuid().nullable(),
+            warning: z
+              .enum(['FAILED', 'PENDING', 'UNCONFIRMED', 'MISSING', 'SUPERSEDED', 'DELIVERED'])
+              .nullable(),
+            retryAvailable: z.boolean(),
+            operation: z
+              .enum(['PLANNED', 'IN_FLIGHT', 'SUCCEEDED', 'FAILED', 'UNKNOWN', 'ABANDONED'])
+              .nullable(),
+            event: z.enum(SERVICE_CLEANUP_EVENTS).nullable(),
+            eventAt: z.string().datetime().nullable(),
+          })
+          .strict(),
+      )
+      .max(10),
+  })
+  .strict();
+export type ServiceLifecyclePage = z.infer<typeof serviceLifecyclePageSchema>;
+export const retryServiceWarningSchema = z
+  .object({
+    runId: z.string().uuid(),
+    evidence: z.enum(['FAILED', 'CONFIRMED_NOT_SENT']),
+    idempotencyKey: z.string().min(8).max(255),
+  })
+  .strict();
+export type RetryServiceWarning = z.infer<typeof retryServiceWarningSchema>;
+export const retryServiceWarningResultSchema = z.object({ requeued: z.literal(true) }).strict();

@@ -22,6 +22,77 @@ the operation remains open for operator review. RickPanel also returns 404 for a
 outside the credential’s ownership, so its 404 remains open for operator review. No held
 warning or ambiguous provider write is replayed automatically.
 
+## Independent deadlines and upgrading existing installations
+
+The effective deadline is the earliest enabled deadline. Each day setting under
+`service.auto_delete` accepts zero to disable that cause.
+
+- `after_traffic_days` starts with the first fresh observation at or above a positive
+  allowance. The timestamp records when NEXA saw exhaustion. The provider may have
+  stopped traffic earlier. Ordinary exhausted polls keep the timestamp. A usage reset
+  or a new allowance clears stale evidence. An exhausted account can stay locally
+  ACTIVE for renewal and top-up, including subscriptions with unlimited duration.
+- `after_time_days` uses the actual `expires_at` on an expired service even if it
+  has traffic left. No expiry means no time deadline.
+- `after_suspend_days` uses the suspension clock. A suspension and a provider
+  traffic limit have different meanings.
+
+Migration 0481 adds two service fields using PostgreSQL constant defaults. It retains
+existing usage history untouched. Existing accounts start with `auto_delete_legacy`
+set. Legacy exhausted and expired accounts are excluded from ordinary warnings,
+scheduling and dispatch, even if a stale queue entry exists. Suspension keeps its
+ordinary policy. A healthy fresh read while the subscription is active clears the
+legacy flag. A healthy subscription expiring after the installation cutover also
+enters ordinary processing before its next poll. Leave uncertain historical records
+for the separate reviewed cleanup plan. Installing the migration grants no cleanup
+authorization.
+
+Fence old workers before applying the migration. Rollback to older application
+binaries requires disabling automatic deletion and draining or reconciling queued
+operations first. Older binaries lack the historical quarantine and the independent
+clocks. Keep the additive schema and do not manufacture a clock by editing a usage
+sync time or a service state.
+
+## Commercial drafts, warning holds and dispatch review
+
+A commercial draft expires at the quotation deadline already stored on the order.
+This deadline comes from `sales.order_expiry_minutes` when the customer requests
+the quote. The payment expiry worker rechecks the locked order and skips any draft
+with a payment record, settlement, live input capture or pending service mutation.
+Wallet settlement writes a payment in the same transaction. The worker preserves
+the expired order and its audit, releases unfunded reservations and sends no
+payment-screen notification for an unconfirmed draft.
+
+For a PENDING warning, inspect the normal notification queue and allow its bounded
+retry and abandoned-send handling to finish. A send with no definitive outcome
+becomes UNCONFIRMED. For a FAILED warning, correct the delivery problem first.
+An administrator with `services.terminate` can requeue a failed warning once.
+For UNCONFIRMED, independently establish that the message was never sent before
+explicitly confirming non-delivery. Leave an ambiguous send on hold. Entered
+sessions cannot resolve a warning. A successful requeue records
+`service.auto_delete.warning_requeued`, returns the warning to PENDING and preserves
+the complete grace period after Telegram accepts the new send. It never asserts
+that Telegram delivered a message.
+
+When disabling a cause supersedes a pending warning before dispatch, re-enabling
+that cause with a positive warning period schedules a new warning. The old record
+remains SUPERSEDED. Migration 0482 adds a nullable timestamp on the notification,
+set only when the dispatcher still owns the lease, no send has begun and the
+deletion policy explicitly disabled that cause. Existing rows, emergency pauses
+and stale subjects have no marker and cannot rearm. The new warning retains at least the original lead and must
+pass the full delivery gate. An ambiguous send cannot use this path.
+
+Pending refunds, including unresolved TonPays V2 payouts, hold deletion for both
+the original order and later service purchases. The history view links each event
+to its own termination operation. An event without a verified operation link has
+no operation status.
+
+A fresh provider lookup precedes automatic termination. A changed identity,
+subscription, status or exhausted allowance, missing facts, or an inaccessible
+account blocks dispatch. When reviewing `PROVIDER_MISMATCH`, reconcile the
+provider and local subscription before authorizing any new action. Provider
+absence alone does not establish a successful deletion on RickPanel.
+
 ## Owner preflight before an upgrade from v1.8.1 or rollback to it
 
 In the Web Admin open **Features → Panel → Automatic deletion of finished services**

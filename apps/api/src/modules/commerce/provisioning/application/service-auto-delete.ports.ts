@@ -1,3 +1,4 @@
+import type { ServiceLifecyclePage, ServiceLifecycleQuery } from '@nexa/contracts';
 import type { AutoDeleteCause, AutoDeleteRunState, TenantContext, UserId } from '@nexa/contracts';
 import type { OperationRecord, ServiceRecord } from './ports.js';
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
@@ -106,6 +107,7 @@ export const AUTO_DELETE_HOLD_REASONS = [
   'FEATURE_OFF',
   'SCOPE_STOPPED',
   'INVALID_PROVENANCE',
+  'PROVIDER_MISMATCH',
   'RETENTION_NOT_ELAPSED',
   'RUN_NOT_PLANNED',
   'OWNER_CHANGED',
@@ -135,8 +137,14 @@ export interface AutoDeleteExecutionGuard {
     operation: OperationRecord,
     tx: TransactionScope,
     preparedService?: ServiceRecord,
+    verifiedUsedBytes?: bigint,
   ): Promise<AutoDeleteExecutionVerdict>;
   /** The stamped DELETE used this exact provider target. */
+  hasRemovalReceipt?(
+    scope: TenantContext,
+    operation: OperationRecord,
+    tx: TransactionScope,
+  ): Promise<boolean>;
   hasDispatchTarget(
     scope: TenantContext,
     operation: OperationRecord,
@@ -162,6 +170,21 @@ export interface AutoDeleteDispatchLock {
 }
 
 export interface AutoDeleteRepository {
+  lifecycle(
+    scope: TenantContext,
+    query: ServiceLifecycleQuery,
+    options: { now: Date; days: AutoDeleteDays; enabled: boolean },
+    tx: TransactionScope,
+  ): Promise<ServiceLifecyclePage>;
+
+  retryWarning(
+    scope: TenantContext,
+    runId: string,
+    expected: 'FAILED' | 'UNCONFIRMED',
+    input: { readonly now: Date; readonly days: AutoDeleteDays; readonly warnHours: number },
+    tx: TransactionScope,
+  ): Promise<string | null>;
+
   /**
    * Gives an EXPIRED or SUSPENDED service with no known clock (`state_since` NULL: a row from
    * before the column, or one an import wrote) the moment it is first seen, `now`. Never a
@@ -177,7 +200,7 @@ export interface AutoDeleteRepository {
   /** Services due by `horizon` with no run for their current cycle and nothing blocking them. */
   listToSchedule(
     scope: TenantContext,
-    input: { readonly horizon: Date; readonly days: AutoDeleteDays },
+    input: { readonly horizon: Date; readonly days: AutoDeleteDays; readonly warn: boolean },
     limit: number,
     tx: TransactionScope,
   ): Promise<readonly AutoDeleteCandidate[]>;
@@ -254,6 +277,11 @@ export interface AutoDeleteRepository {
   ): Promise<boolean>;
 
   /** Check durable, tenant-bound evidence for the stamped DELETE target. */
+  hasRemovalReceipt?(
+    scope: TenantContext,
+    operation: OperationRecord,
+    tx: TransactionScope,
+  ): Promise<boolean>;
   hasDispatchTarget(
     scope: TenantContext,
     operation: OperationRecord,

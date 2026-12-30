@@ -1,0 +1,1 @@
+ALTER TABLE "customer_notifications" ADD COLUMN "policy_superseded_at" timestamp with time zone;

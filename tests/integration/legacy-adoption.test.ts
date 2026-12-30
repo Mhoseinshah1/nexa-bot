@@ -974,10 +974,13 @@ describe('Migration P6: legacy service adoption', () => {
     for (const [state, nexa] of expected) {
       const o = await adopted(command({ telegramUserId, runtime: facts({ state }) }));
       expect(o.state).toBe(nexa);
-      const [svc] = await rows<{ state: string }>(
-        sql`SELECT state FROM services WHERE id = ${o.serviceId}`,
+      const [svc] = await rows<{ state: string; auto_delete_legacy: boolean; due: Date | null }>(
+        sql`SELECT state,auto_delete_legacy,nexa_deletion_clock(s,'TIME') AS due
+              FROM services s WHERE id = ${o.serviceId}`,
       );
       expect(svc?.state).toBe(nexa);
+      expect(svc?.auto_delete_legacy).toBe(true);
+      expect(svc?.due).toBeNull();
     }
     // on_hold and an unrecognised state are adopted as ACTIVE and FLAGGED, never dropped
     // (owner decision 2026-10-17): the flag is on the outcome and the audit row.

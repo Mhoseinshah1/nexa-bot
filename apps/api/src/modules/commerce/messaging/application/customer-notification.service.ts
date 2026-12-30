@@ -73,6 +73,11 @@ import {
  * only agree.
  */
 export interface NotificationSubjectReader {
+  deletionWarningDisposition?(
+    scope: TenantContext,
+    subjectId: string,
+  ): Promise<'SEND' | 'DISABLED' | 'STALE'>;
+
   stillHolds(
     scope: TenantContext,
     kind: CustomerNotificationKind,
@@ -1539,22 +1544,26 @@ export class CustomerNotificationService {
   private async heldByEmergencySwitch(
     scope: TenantContext,
     row: CustomerNotificationRecord,
-  ): Promise<boolean> {
-    if (this.deps.automatedPaused === undefined) return false;
-    if (CUSTOMER_NOTIFICATION_AUTOMATED[row.kind] !== true) return false;
-    if (!(await this.deps.automatedPaused(scope))) return false;
-    const at = this.deps.clock.now();
-    await this.deps.uow.run(scope, async (tx) =>
-      this.deps.notifications.record(
+  ): Promise<'superseded' | 'lost' | null> {
+    if (this.deps.automatedPaused === undefined) return null;
+    if (CUSTOMER_NOTIFICATION_AUTOMATED[row.kind] !== true) return null;
+    if (!(await this.deps.automatedPaused(scope))) return null;
+    const moved = await this.deps.uow.run(scope, async (tx) => {
+      const at = this.deps.clock.now();
+      return this.deps.notifications.record(
         scope,
         row.id,
         'SUPERSEDED',
-        { resolvedAt: at, nextAttemptAt: null },
+        {
+          resolvedAt: at,
+          nextAttemptAt: null,
+          supersession: { lease: row.nextAttemptAt, policyDisabled: false },
+        },
         at,
         tx,
-      ),
-    );
-    return true;
+      );
+    });
+    return moved ? 'superseded' : 'lost';
   }
 
   private async deliverOne(
@@ -1597,7 +1606,8 @@ export class CustomerNotificationService {
       /*
        * The emergency switch (R5A-2 item 5), before anything is stamped or sent.
        */
-      if (await this.heldByEmergencySwitch(scope, row)) return 'superseded';
+      const emergency = await this.heldByEmergencySwitch(scope, row);
+      if (emergency !== null) return emergency;
 
       /*
        * The precondition, re-checked AFTER the claim and before the send.
@@ -1611,25 +1621,36 @@ export class CustomerNotificationService {
        * was sent and nothing went wrong.
        */
       if (CUSTOMER_NOTIFICATION_PRECONDITIONS[row.kind]) {
-        const holds = await this.deps.subjects.stillHolds(
-          scope,
-          row.kind,
-          row.subjectId,
-          this.deps.clock.now(),
-        );
+        const decision =
+          row.kind === 'SERVICE_AUTO_DELETE_WARNING'
+            ? await this.deps.subjects.deletionWarningDisposition?.(scope, row.subjectId)
+            : undefined;
+        const holds =
+          decision !== undefined
+            ? decision === 'SEND'
+            : await this.deps.subjects.stillHolds(
+                scope,
+                row.kind,
+                row.subjectId,
+                this.deps.clock.now(),
+              );
         if (!holds) {
-          const at = this.deps.clock.now();
-          await this.deps.uow.run(scope, async (tx) =>
-            this.deps.notifications.record(
+          const moved = await this.deps.uow.run(scope, async (tx) => {
+            const at = this.deps.clock.now();
+            return this.deps.notifications.record(
               scope,
               row.id,
               'SUPERSEDED',
-              { resolvedAt: at, nextAttemptAt: null },
+              {
+                resolvedAt: at,
+                nextAttemptAt: null,
+                supersession: { lease: row.nextAttemptAt, policyDisabled: decision === 'DISABLED' },
+              },
               at,
               tx,
-            ),
-          );
-          return 'superseded';
+            );
+          });
+          return moved ? 'superseded' : 'lost';
         }
       }
 
@@ -1798,7 +1819,7 @@ export class CustomerNotificationService {
        * The stamp commits before transport. For ticket replies, take the ticket lock
        * first so a staff assignment or hold can supersede the notice without a send.
        */
-      const sendStartedAt = this.deps.clock.now();
+      let sendStartedAt = this.deps.clock.now();
       const started = await this.deps.uow.run(scope, async (tx) => {
         if (
           row.kind === 'TICKET_REPLY' &&
@@ -1814,6 +1835,8 @@ export class CustomerNotificationService {
             ? 'superseded'
             : 'lost';
         }
+        // Acquiring the transaction and ticket lock can outlast the claim.
+        sendStartedAt = this.deps.clock.now();
         return (await this.deps.notifications.markSendStarted(
           scope,
           row.id,

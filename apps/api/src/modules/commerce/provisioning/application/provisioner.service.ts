@@ -1016,6 +1016,7 @@ export class ProvisionerService {
      * the crash rolled it back, which is precisely the case it records — so it gets one
      * of its own, which is also what puts it inside ADR-0028's quiesce gate.
      */
+    let verifiedUsedBytes: bigint | undefined;
     const stamp = async (): Promise<void> => {
       const refusal = await this.deps.uow.run(
         scope,
@@ -1036,7 +1037,14 @@ export class ProvisionerService {
            * licenses the DELETE, under the service's locks — so nothing the earlier check saw can
            * change between it and the panel call.
            */
-          const held = await this.holdAutoDeleteWithin(scope, operation, tx, service);
+          const held = await this.holdAutoDeleteWithin(
+            scope,
+            operation,
+            tx,
+            service,
+            false,
+            verifiedUsedBytes,
+          );
           if (held === 'AUTO_DELETE_HELD') return held;
           if (
             held === 'LEASE_LOST' ||
@@ -1143,6 +1151,50 @@ export class ProvisionerService {
 
     try {
       if (!stampAtWrite) await stamp();
+      if (automaticDelete) {
+        // Exact-name reads on RickPanel and Marzban reject a response for a different
+        // account and expose status. Other adapters must verify their stored user ref.
+        const evidence =
+          adapter.lookupExistingUser === undefined
+            ? await adapter.lookupUser(target, http, providerRefFor(service))
+            : await adapter.lookupExistingUser(target, http, service.providerUsername);
+        const usage = evidence.ok && evidence.found ? evidence.usage : null;
+        verifiedUsedBytes = usage?.usedBytes;
+        const finite = service.trafficLimitBytes > 0n;
+        const exhausted = finite && service.trafficUsedBytes >= service.trafficLimitBytes;
+        const expired = service.expiresAt !== null && service.expiresAt <= now;
+        const status = evidence.ok && evidence.found ? evidence.accountStatus : undefined;
+        const matchesStatus =
+          service.state === 'SUSPENDED'
+            ? status === 'DISABLED' || usage?.disabled === true
+            : (status === 'LIMITED' && exhausted) ||
+              (status === 'EXPIRED' && expired) ||
+              (status === undefined &&
+                adapter.lookupExistingUser === undefined &&
+                usage?.disabled !== true &&
+                (expired || exhausted));
+        const matches =
+          evidence.ok &&
+          evidence.found &&
+          evidence.providerUserId === service.providerUserId &&
+          matchesStatus &&
+          usage !== null &&
+          (usage.omittedAllowanceFields?.length ?? 0) === 0 &&
+          usage.totalBytes === (finite ? service.trafficLimitBytes : null) &&
+          usage.usedBytes >= service.trafficUsedBytes &&
+          (finite && usage.usedBytes >= service.trafficLimitBytes) === exhausted &&
+          (service.expiresAt === null
+            ? usage.expiresAt === null
+            : usage.expiresAt !== null &&
+              Math.floor(usage.expiresAt.getTime() / 1000) ===
+                Math.floor(service.expiresAt.getTime() / 1000));
+        if (!matches) {
+          const held = await this.deps.uow.run(scope, (tx) =>
+            this.holdAutoDeleteWithin(scope, operation, tx, service, true),
+          );
+          return this.refused(operation, held === 'AUTO_DELETE_HELD' ? held : 'LEASE_LOST');
+        }
+      }
       return await this.executeClaimed(
         scope,
         operation,
@@ -1342,11 +1394,42 @@ export class ProvisionerService {
           await this.refuse(scope, operation, service, 'CAPABILITY_UNSUPPORTED', now);
           return this.refused(operation, 'CAPABILITY_UNSUPPORTED');
         }
+        const removal = await terminateCall(adapter, target, http, ref, {
+          operationId: operation.id,
+        });
+        // RickPanel hides accounts outside the credential's visibility with a 404.
+        // On automated paths only a positive acknowledgement proves remote success.
+        const ambiguous =
+          automaticDelete &&
+          adapter.descriptor.key === 'rickpanel' &&
+          removal.ok &&
+          (!removal.wasPresent || removal.unconfirmedStatus !== undefined);
+        if (automaticDelete && removal.ok && removal.wasPresent && !ambiguous) {
+          // A separate commit survives a failure to transition the service locally. Recovery
+          // still requires the original dispatch, unchanged cycle and a read showing no account.
+          await this.deps.uow.run(scope, (tx) =>
+            this.deps.audit.record(
+              scope,
+              this.actor(),
+              {
+                action: 'service.auto_delete.acknowledged',
+                entityType: 'Service',
+                entityId: service.id,
+                before: null,
+                after: { operationId: operation.id, attempt: operation.attempts },
+                result: 'SUCCESS',
+              },
+              tx,
+            ),
+          );
+        }
         return this.finishTerminate(
           scope,
           operation,
           service,
-          await terminateCall(adapter, target, http, ref, { operationId: operation.id }),
+          ambiguous
+            ? { ok: false, failure: 'PROVIDER_ERROR', status: removal.unconfirmedStatus ?? 404 }
+            : removal,
           automaticDelete,
         );
       }
@@ -1664,16 +1747,29 @@ export class ProvisionerService {
     operation: OperationRecord,
     tx: TransactionScope,
     preparedService?: ServiceRecord,
+    providerMismatch = false,
+    verifiedUsedBytes?: bigint,
   ): Promise<
     'AUTOMATIC_DELETE' | 'AUTO_DELETE_HELD' | 'AUTO_DELETE_UNCERTAIN' | 'LEASE_LOST' | null
   > {
     if (operation.type !== 'TERMINATE') return null;
-    const verdict = await this.deps.autoDeleteGuard.judgeExecution(
+    const checked = await this.deps.autoDeleteGuard.judgeExecution(
       scope,
       operation,
       tx,
       preparedService,
+      verifiedUsedBytes,
     );
+    const verdict =
+      providerMismatch && checked.kind === 'PROCEED'
+        ? {
+            kind: 'HOLD' as const,
+            reason: 'PROVIDER_MISMATCH' as const,
+            serviceId: operation.serviceId,
+            runId: checked.runId,
+            warningState: null,
+          }
+        : checked;
     if (verdict.kind === 'NOT_AUTO_DELETE') return null;
     const now = this.deps.clock.now();
     // Legacy retry/recovery cleared the original dispatch stamp. A later claim cannot prove
@@ -3700,7 +3796,15 @@ export class ProvisionerService {
       // Presence is only a snapshot. The timed-out DELETE can still reach or complete on the panel.
       if (looked.found) return again('the account is present; deletion remains uncertain');
       // RickPanel also returns 404 for accounts outside the credential's ownership.
-      if (operable.providerType === 'rickpanel') {
+      if (
+        operable.providerType === 'rickpanel' &&
+        !(await this.deps.uow.run(
+          scope,
+          (tx) =>
+            this.deps.autoDeleteGuard.hasRemovalReceipt?.(scope, operation, tx) ??
+            Promise.resolve(false),
+        ))
+      ) {
         return this.rescheduleVerification(
           scope,
           operation,
@@ -4251,6 +4355,25 @@ export class ProvisionerService {
 
     const actor = this.actor();
     const recorded = await this.deps.uow.run(scope, async (tx) => {
+      if (automaticDelete) {
+        const current = await this.deps.services.lockForUpdate(scope, serviceId, tx);
+        await this.deps.services.lockLifecycle(scope, serviceId, tx);
+        // Keep a positive receipt, but never close a newer service cycle after a slow DELETE.
+        if (
+          current === null ||
+          current.panelId !== service.panelId ||
+          current.customerId !== service.customerId ||
+          current.providerUsername !== service.providerUsername ||
+          current.providerClientId !== service.providerClientId ||
+          current.providerUserId !== service.providerUserId ||
+          current.subscriptionRef !== service.subscriptionRef ||
+          current.expiresAt?.getTime() !== service.expiresAt?.getTime() ||
+          current.trafficLimitBytes !== service.trafficLimitBytes ||
+          !(await this.deps.autoDeleteGuard.identifiesCycle(scope, operation, tx))
+        ) {
+          throw new Error('Automatic deletion lost its service cycle after dispatch');
+        }
+      }
       const settled = await this.deps.operations.transition(
         scope,
         operation.id,
@@ -4270,6 +4393,8 @@ export class ProvisionerService {
         now,
         tx,
       );
+      if (!moved && automaticDelete)
+        throw new Error('Automatic deletion lost its service transition');
       if (!moved) return true;
       await this.deps.audit.record(
         scope,

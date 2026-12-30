@@ -546,7 +546,7 @@ export class DrizzleOrderRepository implements OrderRepository {
     now: Date,
     limit: number,
     tx: unknown,
-  ): Promise<readonly OrderRecord[]> {
+  ): Promise<readonly (OrderRecord & { readonly expiredFrom: 'DRAFT' | 'AWAITING_PAYMENT' })[]> {
     const tenantId = requireTenantId(scope);
     if (limit <= 0) return [];
 
@@ -583,13 +583,32 @@ export class DrizzleOrderRepository implements OrderRepository {
      */
     const noLivePayment = sql`NOT ${orderHasPaymentIn(ORDER_HELD_OPEN_BY_PAYMENT.live)}`;
 
+    // The order deadline is also the commercial quote's immutable checkout deadline.
+    // Wallet funding creates a payment in the same transaction. Any payment, even a
+    // failed one, excludes a draft from this narrow sweep. Never expire product drafts.
+    const abandoned = sql`${orders.state} = 'DRAFT' AND ${orders.settledAt} IS NULL
+      AND EXISTS (SELECT 1 FROM service_commercial_actions a
+        WHERE a.tenant_id = ${orders.tenantId} AND a.order_id = ${orders.id}
+          AND a.customer_id = ${orders.customerId} AND a.kind = ${orders.purpose}
+          AND NOT EXISTS (SELECT 1 FROM provisioning_operations op
+            WHERE op.tenant_id = a.tenant_id AND op.service_id = a.service_id
+              AND op.state IN ('PLANNED','IN_FLIGHT','UNKNOWN')
+              AND op.type NOT IN ('SYNC_USAGE','RECONCILE')))
+      AND NOT EXISTS (SELECT 1 FROM (SELECT * FROM payments WHERE business_domain = 'VPN') p
+        WHERE p.tenant_id = ${orders.tenantId} AND p.order_id = ${orders.id})
+      AND NOT EXISTS (SELECT 1 FROM discount_code_captures d
+        WHERE d.tenant_id = ${orders.tenantId} AND d.order_id = ${orders.id}
+          AND d.closed_at IS NULL AND d.expires_at > ${now})
+      AND NOT EXISTS (SELECT 1 FROM username_captures u
+        WHERE u.tenant_id = ${orders.tenantId} AND u.order_id = ${orders.id}
+          AND u.closed_at IS NULL AND u.expires_at > ${now})`;
     const due = this.exec(tx)
-      .select({ id: orders.id })
+      .select({ id: orders.id, before: orders.state })
       .from(orders)
       .where(
         and(
           vpnOrderScope(tenantId),
-          eq(orders.state, 'AWAITING_PAYMENT'),
+          or(eq(orders.state, 'AWAITING_PAYMENT'), abandoned),
           isNotNull(orders.expiresAt),
           lte(orders.expiresAt, now),
           noConfirmedPayment,
@@ -600,6 +619,10 @@ export class DrizzleOrderRepository implements OrderRepository {
       .limit(limit)
       .for('update', { skipLocked: true });
 
+    const locked = await due;
+    if (locked.length === 0) return [];
+    // A separate READ COMMITTED statement sees payment/capture rows committed while
+    // acquiring the order lock. Both payment creation and confirmation lock this order.
     const rows = await this.exec(tx)
       .update(orders)
       .set({
@@ -615,17 +638,24 @@ export class DrizzleOrderRepository implements OrderRepository {
       .where(
         and(
           vpnOrderScope(tenantId),
-          eq(orders.state, 'AWAITING_PAYMENT'),
+          or(eq(orders.state, 'AWAITING_PAYMENT'), abandoned),
           isNotNull(orders.expiresAt),
           lte(orders.expiresAt, now),
           noConfirmedPayment,
           noLivePayment,
-          sql`${orders.id} IN ${due}`,
+          inArray(
+            orders.id,
+            locked.map((row) => row.id),
+          ),
         ),
       )
       .returning();
 
-    return rows.map(toRecord);
+    const drafts = new Set(locked.filter((row) => row.before === 'DRAFT').map((row) => row.id));
+    return rows.map((row) => ({
+      ...toRecord(row),
+      expiredFrom: drafts.has(row.id) ? 'DRAFT' : 'AWAITING_PAYMENT',
+    }));
   }
 
   async reprice(

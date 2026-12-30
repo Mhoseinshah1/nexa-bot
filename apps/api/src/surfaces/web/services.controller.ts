@@ -29,6 +29,9 @@ import {
   type TenantContext,
   type UserId,
   SERVICE_AUTO_DELETE_PREVIEW_ROUTE,
+  SERVICE_LIFECYCLE_ROUTES,
+  serviceLifecycleQuerySchema,
+  retryServiceWarningSchema,
   serviceAutoDeletePreviewQuerySchema,
   type ServiceAutoDeletePreviewResponse,
 } from '@nexa/contracts';
@@ -197,6 +200,29 @@ export class ServicesController {
       ),
     );
     return this.container.serviceAutoDelete.preview(scope, actor, query);
+  }
+
+  @Get(SERVICE_LIFECYCLE_ROUTES.list)
+  async lifecycle(@Req() request: FastifyRequest, @Query() raw: Record<string, unknown>) {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    return this.container.serviceAutoDelete.lifecycle(
+      scope,
+      actor,
+      serviceLifecycleQuerySchema.parse(singleValued(raw)),
+    );
+  }
+
+  @Post(SERVICE_LIFECYCLE_ROUTES.retry)
+  async retryWarning(@Req() request: FastifyRequest, @Body() body: unknown) {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    const command = retryServiceWarningSchema.parse(body);
+    return this.container.serviceAutoDelete.retryWarning(
+      scope,
+      actor,
+      command.runId,
+      command.evidence,
+      command.idempotencyKey,
+    );
   }
 
   @Get('services/:id')

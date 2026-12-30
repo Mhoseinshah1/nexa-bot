@@ -1,7 +1,14 @@
 import { createServer, type Server } from 'node:http';
+import { cleanupArgs, runHistoricalCleanup } from '../../apps/api/src/historical-cleanup.cli';
+import {
+  generateSessionToken,
+  hashSessionToken,
+} from '../../apps/api/src/modules/platform/identity/application/session-token';
+import { sha256Hex } from '../../apps/api/src/infrastructure/crypto/operation-id';
 import { sql } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  asId,
   EMPTY_PRODUCT_DISPLAY,
   money,
   type ActorContext,
@@ -221,12 +228,265 @@ describe('RickPanel service management through the application layer', () => {
     return service;
   }
 
+  it('re-reads exact RickPanel identity and limited allowance before an ACTIVE deletion', async () => {
+    const service = await deliveredService('ad-verified');
+    const remote = panel.users.get(service.providerUsername);
+    if (!remote || !service.expiresAt) throw new Error('Missing fixture user');
+    expect(service.providerUserId).toBeNull();
+    remote.status = 'limited';
+    remote.usedTraffic = remote.dataLimit;
+    const flags = await ctx.container.featureFlags.list(tenantA, owner);
+    await ctx.container.featureFlags.set(tenantA, owner, {
+      key: 'service_auto_delete',
+      enabled: true,
+      expectedVersion: flags.find((flag) => flag.key === 'service_auto_delete')?.version ?? null,
+      idempotencyKey: 'ad-verified-flag',
+      confirmKey: 'service_auto_delete',
+      reason: 'Verified fixture',
+    });
+    for (const [name, value] of [
+      ['after_traffic_days', 2],
+      ['warn_hours', 0],
+    ] as const) {
+      await ctx.container.settingsService.set(tenantA, owner, {
+        key: `service.auto_delete.${name}`,
+        value,
+        expectedVersion: null,
+        idempotencyKey: `ad-verified-${name}`,
+      });
+    }
+    await ctx.container.database.db
+      .execute(sql`UPDATE services SET traffic_used_bytes = traffic_limit_bytes,
+      usage_synced_at = clock_timestamp() + interval '1 second' WHERE id = ${service.id}`);
+    await ctx.container.database.db.execute(sql`UPDATE services SET traffic_exhausted_observed_at =
+      now() - interval '3 days' WHERE id = ${service.id} AND traffic_exhausted_observed_at IS NOT NULL`);
+    expect((await ctx.container.serviceAutoDelete.runOnce(tenantA)).planned).toBe(1);
+    await ctx.container.provisionerLoop.tick();
+    expect((await reload(service.id)).state).toBe('TERMINATED');
+    expect(panel.users.has(service.providerUsername)).toBe(false);
+  });
+
   const reload = async (id: string): Promise<ServiceRecord> => {
     const found = await services.findById(tenantA, id as never);
     if (found === null) throw new Error('service vanished');
     return found;
   };
 
+  it.each([
+    'success',
+    'replacement',
+    'unknown',
+    'local-failure',
+    'baseline',
+    'lower-on-rescan',
+    'lower-after-scan',
+    'accepted',
+  ] as const)('silent historical cleanup with a real worker: %s', async (mode) => {
+    const c = ctx.container;
+    const service = await deliveredService('backlog');
+    const remote = panel.users.get(service.providerUsername);
+    if (!remote || !owner.id) throw new Error('fixture incomplete');
+    remote.usedTraffic = remote.dataLimit + (mode.startsWith('lower-') ? 20 : 0);
+    remote.status = 'limited';
+    const current = (await c.featureFlags.list(tenantA, owner)).find(
+      (f) => f.key === 'service_auto_delete',
+    );
+    await c.featureFlags.set(tenantA, owner, {
+      key: 'service_auto_delete',
+      enabled: true,
+      expectedVersion: current?.version ?? null,
+      idempotencyKey: 'cleanup-feature',
+      confirmKey: 'service_auto_delete',
+      reason: 'integration test',
+    });
+    await c.settingsService.set(tenantA, owner, {
+      key: 'service.auto_delete.after_traffic_days',
+      value: 1,
+      expectedVersion: null,
+      idempotencyKey: 'cleanup-days',
+    });
+    const now = new Date(Date.now() + 2 * DAY_MS);
+    const clock = vi.spyOn(c.clock, 'now').mockImplementation(() => now);
+    try {
+      const session = generateSessionToken();
+      await c.sessions.create(tenantA, {
+        id: asId<'AdminSessionId'>(c.ids.uuid()),
+        adminId: asId<'AdminId'>(owner.id),
+        tokenHash: hashSessionToken(session),
+        issuedAt: now,
+        expiresAt: new Date(now.getTime() + DAY_MS),
+        ip: null,
+        userAgent: null,
+      });
+      await c.database.db
+        .execute(sql`UPDATE services SET traffic_used_bytes=traffic_limit_bytes,auto_delete_legacy=true,
+        usage_synced_at=${now} WHERE id=${service.id}`);
+      await c.database.db
+        .execute(sql`INSERT INTO service_usage_snapshots(tenant_id,service_id,bucket_at,taken_at,total_bytes,used_bytes,expires_at)
+        SELECT tenant_id,id,date_trunc('hour',stamp),stamp,traffic_limit_bytes,traffic_limit_bytes,expires_at FROM services,
+          generate_series(${now}::timestamptz-interval '36 hours',${now}::timestamptz,interval '6 hours') stamp WHERE id=${service.id}`);
+      if (mode === 'baseline') {
+        await c.database.db.execute(
+          sql`DELETE FROM service_usage_snapshots WHERE service_id=${service.id} AND taken_at<${now}::timestamptz-interval '18 hours'`,
+        );
+        await c.database.db
+          .execute(sql`INSERT INTO service_reminder_baselines(tenant_id,service_id,baseline_at,basis_expires_at,basis_traffic_limit_bytes,used_bytes)
+          SELECT tenant_id,id,${now}::timestamptz-interval '36 hours',expires_at,traffic_limit_bytes,traffic_limit_bytes FROM services WHERE id=${service.id}`);
+        const dry = cleanupArgs(['--tenant', tenantA.tenantId, '--panel', panelId]);
+        expect(await runHistoricalCleanup(c, dry, session, '')).toMatchObject({
+          mode: 'DRY_RUN',
+          eligible: 0,
+          rows: [
+            { observedExhaustion: now.getTime() - 18 * 3600000, reasons: ['GRACE_OR_NOT_EXPIRED'] },
+          ],
+        });
+        return;
+      }
+      const runId = c.ids.uuid();
+      await c.database.db.execute(sql`INSERT INTO service_auto_delete_runs(
+          id,tenant_id,service_id,customer_id,panel_id,cycle_state,cycle_since,cause,days,service_label,
+          delete_after,warned_at,state,created_at,updated_at)
+          SELECT ${runId},tenant_id,id,customer_id,panel_id,'EXPIRED',${now}::timestamptz-interval '2 days',
+            'TRAFFIC',1,provider_username,${now},${now},'SCHEDULED',${now},${now} FROM services WHERE id=${service.id}`);
+      await c.database.db.execute(sql`INSERT INTO customer_notifications(
+          id,tenant_id,customer_id,bot_instance_id,kind,subject_id,state)
+          VALUES (${c.ids.uuid()},${tenantA.tenantId},${customerId},${BOT_A},'SERVICE_AUTO_DELETE_WARNING',${runId},'PENDING')`);
+      const snapshot = async () =>
+        (
+          await c.database.db.execute(sql`SELECT
+       (SELECT count(*) FROM orders WHERE business_domain='VPN') AS orders,
+       (SELECT count(*) FROM payments WHERE business_domain='VPN') AS payments,
+       (SELECT count(*) FROM customer_notifications) AS notices,
+       (SELECT count(*) FROM audit_logs) AS logs,(SELECT count(*) FROM provisioning_operations) AS operations`)
+        ).rows[0];
+      const dry = cleanupArgs(['--tenant', tenantA.tenantId, '--panel', panelId]);
+      const before = await snapshot();
+      if (mode === 'success') {
+        await expect(
+          runHistoricalCleanup(c, { ...dry, tenant: SEED_IDS.tenantB }, session, ''),
+        ).rejects.toThrow('Owner required');
+        panel.listMode = 'bare-array';
+        expect(await runHistoricalCleanup(c, dry, session, '')).toMatchObject({
+          mode: 'STOPPED',
+          diagnostics: { complete: false, reason: 'NOT_A_PAGE', attempts: 1, pagesRequested: 1 },
+        });
+        panel.listMode = 'documented';
+      }
+      const report = await runHistoricalCleanup(c, dry, session, '');
+      expect(report).toMatchObject({
+        mode: 'DRY_RUN',
+        eligible: 1,
+        rows: [{ serviceId: service.id, reasons: [], cause: 'TRAFFIC' }],
+      });
+      expect(await snapshot()).toEqual(before);
+      const raw = JSON.stringify(report) + '\n';
+      expect(raw).not.toContain(service.providerUsername);
+      const apply = { ...dry, approved: sha256Hex(raw) };
+      const sentBefore = sent.length;
+      if (mode === 'replacement') remote.expire += 86400;
+      if (mode === 'lower-on-rescan') remote.usedTraffic = remote.dataLimit + 1;
+      const unresolved = mode === 'unknown' || mode === 'accepted';
+      if (unresolved)
+        panel.intercept = (req) =>
+          req.method === 'DELETE' ? { status: mode === 'accepted' ? 202 : 404 } : null;
+      const worker = async () => {
+        if (mode === 'lower-after-scan') remote.usedTraffic = remote.dataLimit + 1;
+        await c.provisioner.runOnce(tenantA);
+      };
+      let failed = false;
+      const transition = DrizzleServiceRepository.prototype.transition;
+      const spy = vi
+        .spyOn(DrizzleServiceRepository.prototype, 'transition')
+        .mockImplementation(function (
+          this: DrizzleServiceRepository,
+          ...args: Parameters<typeof transition>
+        ) {
+          if (mode === 'local-failure' && !failed && args[3] === 'TERMINATED') {
+            failed = true;
+            return Promise.resolve(false);
+          }
+          return transition.apply(this, args);
+        });
+      try {
+        const run = () => runHistoricalCleanup(c, apply, session, raw, worker);
+        const result = await run();
+        const deletes = () => panel.requests.filter((r) => r.method === 'DELETE').length;
+        if (mode === 'lower-after-scan') {
+          expect(result).toMatchObject({ results: [{ state: 'ABANDONED' }] });
+          expect(deletes()).toBe(0);
+          expect((await reload(service.id)).state).toBe('ACTIVE');
+          return;
+        }
+        if (mode === 'replacement' || mode === 'lower-on-rescan') {
+          expect(result).toMatchObject({ results: [{ state: 'SKIPPED' }] });
+          expect(deletes()).toBe(0);
+          return;
+        }
+        if (mode === 'local-failure') {
+          expect(failed).toBe(true);
+          expect((await reload(service.id)).state).toBe('ACTIVE');
+          expect(
+            (
+              await c.database.db.execute(
+                sql`SELECT 1 FROM audit_logs WHERE action='service.auto_delete.acknowledged'`,
+              )
+            ).rows,
+          ).toHaveLength(1);
+          await c.database.db
+            .execute(sql`UPDATE provisioning_operations SET lease_until=${new Date(now.getTime() - 1000)}
+            WHERE type='TERMINATE' AND state='IN_FLIGHT'`);
+          await c.provisionerLoop.tick();
+          await c.database.db.execute(sql`UPDATE provisioning_operations SET next_attempt_at=${now}
+            WHERE type='TERMINATE' AND state='UNKNOWN'`);
+          await c.provisionerLoop.tick();
+        } else
+          expect(result).toMatchObject({
+            results: [{ state: mode === 'success' ? 'SUCCEEDED' : 'UNKNOWN' }],
+          });
+        const expected = unresolved ? 'ACTIVE' : 'TERMINATED';
+        expect((await reload(service.id)).state).toBe(expected);
+        expect(panel.users.has(service.providerUsername)).toBe(unresolved);
+        expect(await run()).toMatchObject({
+          results: [{ state: unresolved ? 'UNKNOWN' : 'SUCCEEDED' }],
+        });
+        expect(deletes()).toBe(1);
+        if (!unresolved)
+          expect((await services.listedCountsForCustomer(tenantA, customerId, now)).listed).toBe(0);
+        expect(
+          (
+            await c.database.db.execute(
+              sql`SELECT state FROM customer_notifications WHERE subject_id=${runId}`,
+            )
+          ).rows,
+        ).toEqual([{ state: 'SUPERSEDED' }]);
+        if (unresolved) {
+          expect(
+            (
+              await c.database.db.execute(
+                sql`SELECT 1 FROM audit_logs WHERE action='service.auto_delete.acknowledged'`,
+              )
+            ).rows,
+          ).toHaveLength(0);
+          panel.removeUser(service.providerUsername);
+          expect(await runHistoricalCleanup(c, dry, session, '')).toMatchObject({
+            review: [{ finding: 'UNSEEN_BOTH_WALKS_OWNERSHIP_UNCERTAIN', retry: false }],
+          });
+          expect(deletes()).toBe(1);
+        }
+        const after = await snapshot();
+        expect(after).toMatchObject({
+          orders: before?.['orders'],
+          payments: before?.['payments'],
+          notices: before?.['notices'],
+        });
+        expect(sent.length).toBe(sentBefore);
+      } finally {
+        spy.mockRestore();
+      }
+    } finally {
+      clock.mockRestore();
+    }
+  });
   /** A purchasable package of one kind. */
   async function offeredAddon(
     kind: 'ADD_TRAFFIC' | 'ADD_TIME',

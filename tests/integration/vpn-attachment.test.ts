@@ -416,10 +416,13 @@ describe('attaching an existing VPN account', () => {
       );
       expect(result).toMatchObject({ outcome: 'ATTACHED', state, hasLink: false });
       const [row] = await rows<Record<string, unknown>>(sql`
-        SELECT state, expires_at, traffic_limit_bytes, subscription_url FROM services
+        SELECT state, expires_at, traffic_limit_bytes, subscription_url, auto_delete_legacy,
+               nexa_deletion_clock(s,'TIME') AS due FROM services s
          WHERE provider_username = ${username}`);
       expect(row).toMatchObject({
         state,
+        auto_delete_legacy: true,
+        due: null,
         traffic_limit_bytes: totalBytes ?? 0n,
         subscription_url: null,
       });

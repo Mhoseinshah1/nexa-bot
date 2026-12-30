@@ -3368,6 +3368,20 @@
       "when": 1798655193508,
       "tag": "0480_inventory_code_digest",
       "breakpoints": true
+    },
+    {
+      "idx": 481,
+      "version": "7",
+      "when": 1798664652054,
+      "tag": "0481_service_exhaustion_clock",
+      "breakpoints": true
+    },
+    {
+      "idx": 482,
+      "version": "7",
+      "when": 1798667370003,
+      "tag": "0482_deletion_warning_policy_supersession",
+      "breakpoints": true
     }
   ]
 }

@@ -1,5 +1,9 @@
+import type { ServiceLifecyclePage, ServiceLifecycleQuery } from '@nexa/contracts';
 import {
   AUTO_DELETE_PREVIEW_WINDOW_HOURS,
+  COMMERCE_ERROR_CODES,
+  PLATFORM_ERROR_CODES,
+  errors,
   SERVICE_AUTO_DELETE_FEATURE,
   SERVICE_AUTO_DELETE_SETTING_KEYS,
   SERVICE_TERMINATE_REASON_AUTO_DELETE,
@@ -9,6 +13,7 @@ import {
   type CorrelationId,
   type FeatureFlagKey,
   type IdGenerator,
+  type IdempotencyStore,
   type PermissionKey,
   type ScopeContext,
   type ServiceAutoDeletePreviewQuery,
@@ -18,6 +23,7 @@ import {
   type UnitOfWork,
 } from '@nexa/contracts';
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
+import { hashRequest } from '../../../platform/idempotency/infrastructure/drizzle-idempotency-store.js';
 import type { PermissionGuard } from '../../../platform/access/application/permission-guard.js';
 import type { ScopeActivityReader } from '../../../platform/system/application/record-ping.service.js';
 import type { OutboxWriter } from '../../../platform/eventing/infrastructure/outbox-writer.js';
@@ -90,7 +96,19 @@ export interface AutoDeleteReport {
 const EMPTY: AutoDeleteReport = { stamped: 0, scheduled: 0, warned: 0, planned: 0, deferred: 0 };
 
 export interface ServiceAutoDeleteDeps {
+  readonly idempotency: IdempotencyStore;
   readonly repository: AutoDeleteRepository;
+  readonly historical?: {
+    authorized(
+      scope: TenantContext,
+      operation: OperationRecord,
+      days: AutoDeleteDays,
+      now: Date,
+      tx: TransactionScope,
+      recovery?: boolean,
+      verifiedUsedBytes?: bigint,
+    ): Promise<boolean | null>;
+  };
   readonly services: Pick<ServiceRepository, 'lockForUpdate' | 'lockLifecycle'>;
   readonly provisioning: Pick<ProvisioningService, 'planAutoDeleteWithin'>;
   /** Readers, not services, for the reason `ServiceReminderService` gives. */
@@ -145,12 +163,114 @@ export interface ServiceAutoDeleteDeps {
 export class ServiceAutoDeleteService implements AutoDeleteExecutionGuard {
   constructor(private readonly deps: ServiceAutoDeleteDeps) {}
 
+  async lifecycle(
+    scope: TenantContext,
+    actor: ActorContext,
+    query: ServiceLifecycleQuery,
+  ): Promise<ServiceLifecyclePage> {
+    await this.deps.guard.check(scope, actor, 'services.view');
+    return this.deps.uow.run(scope, async (tx) => {
+      const { days } = await this.config(scope, tx);
+      const enabled =
+        (await this.featureOn(scope, tx)) &&
+        (await this.deps.scopeActivity.scopeIsActive(scope, tx));
+      return this.deps.repository.lifecycle(
+        scope,
+        query,
+        { days, enabled, now: this.deps.clock.now() },
+        tx,
+      );
+    });
+  }
+
+  /** A definitive refusal, or explicit administrative confirmation of non-delivery. */
+  async retryWarning(
+    scope: TenantContext,
+    actor: ActorContext,
+    runId: string,
+    evidence: 'FAILED' | 'CONFIRMED_NOT_SENT',
+    idempotencyKey: string,
+  ): Promise<{ readonly requeued: true }> {
+    if (actor.type !== 'WEB_ADMIN' || actor.impersonation !== undefined) {
+      throw errors.permissionDenied(
+        PLATFORM_ERROR_CODES.PERMISSION_DENIED,
+        'Administrator required.',
+      );
+    }
+    await this.deps.guard.check(scope, actor, 'services.terminate');
+    return this.deps.uow.run(scope, async (tx) => {
+      await this.deps.guard.check(scope, actor, 'services.terminate', tx);
+      const key = 'service.warning.retry:' + hashRequest({ idempotencyKey });
+      const hash = hashRequest({ actorId: actor.id, runId, evidence });
+      const result = { requeued: true } as const;
+      // The command and its result commit together. A concurrent duplicate waits
+      // on this unique insert before reading the winner's result and payload hash.
+      const claimed = await this.deps.idempotency.remember(
+        scope,
+        actor.surface,
+        key,
+        hash,
+        result,
+        tx,
+      );
+      if (!claimed) {
+        const previous = await this.deps.idempotency.find<typeof result>(
+          scope,
+          actor.surface,
+          key,
+          hash,
+          tx,
+        );
+        if (previous) return previous.result;
+        throw errors.conflict(
+          PLATFORM_ERROR_CODES.IDEMPOTENCY_IN_FLIGHT,
+          'Retry this warning request.',
+        );
+      }
+      const expected = evidence === 'CONFIRMED_NOT_SENT' ? 'UNCONFIRMED' : 'FAILED';
+      const serviceId =
+        (await this.deps.scopeActivity.scopeIsActive(scope, tx)) &&
+        (await this.featureOn(scope, tx)) &&
+        (await this.deps.repository.retryWarning(
+          scope,
+          runId,
+          expected,
+          {
+            ...(await this.config(scope, tx)),
+            now: this.deps.clock.now(),
+          },
+          tx,
+        ));
+      if (!serviceId) {
+        throw errors.conflict(
+          COMMERCE_ERROR_CODES.SERVICE_ACTION_NOT_ALLOWED,
+          'This warning is no longer eligible for retry.',
+        );
+      }
+      await this.deps.audit.record(
+        scope,
+        actor,
+        {
+          action: 'service.auto_delete.warning_requeued',
+          entityType: 'Service',
+          entityId: serviceId,
+          before: { state: expected },
+          after: { runId, evidence, state: 'PENDING' },
+          result: 'SUCCESS',
+        },
+        tx,
+      );
+      return result;
+    });
+  }
+
   /** Revalidate a queued deletion using the operation's own service and current policy. */
   async judgeExecution(
     scope: TenantContext,
     operation: OperationRecord,
     tx: TransactionScope,
     preparedService?: ServiceRecord,
+    verifiedUsedBytes?: bigint,
   ): Promise<AutoDeleteExecutionVerdict> {
     if (!(await this.deps.repository.hasAutomaticOrigin(scope, operation, tx))) {
       return { kind: 'NOT_AUTO_DELETE' };
@@ -159,6 +279,42 @@ export class ServiceAutoDeleteService implements AutoDeleteExecutionGuard {
     await this.deps.services.lockLifecycle(scope, operation.serviceId, tx);
     const { days, warnHours } = await this.config(scope, tx);
     const now = this.deps.clock.now();
+    const historical = await this.deps.historical?.authorized(
+      scope,
+      operation,
+      days,
+      now,
+      tx,
+      false,
+      verifiedUsedBytes,
+    );
+    if (historical != null) {
+      const current =
+        service !== null &&
+        service.panelId === operation.panelId &&
+        (preparedService === undefined ||
+          (verifiedUsedBytes !== undefined &&
+            service.providerUsername === preparedService.providerUsername &&
+            service.providerClientId === preparedService.providerClientId &&
+            service.providerUserId === preparedService.providerUserId &&
+            service.subscriptionRef === preparedService.subscriptionRef &&
+            service.customerId === preparedService.customerId &&
+            service.trafficUsedBytes === preparedService.trafficUsedBytes &&
+            service.trafficLimitBytes === preparedService.trafficLimitBytes &&
+            service.expiresAt?.getTime() === preparedService.expiresAt?.getTime()));
+      return historical &&
+        current &&
+        (await this.deps.scopeActivity.scopeIsActive(scope, tx)) &&
+        (await this.featureOn(scope, tx))
+        ? { kind: 'PROCEED', runId: operation.id }
+        : {
+            kind: 'HOLD',
+            runId: operation.id,
+            serviceId: operation.serviceId,
+            reason: 'BLOCKED',
+            warningState: null,
+          };
+    }
     const facts = await this.deps.repository.executionFacts(scope, operation, { days, now }, tx);
     if (
       facts === null ||
@@ -167,7 +323,10 @@ export class ServiceAutoDeleteService implements AutoDeleteExecutionGuard {
         (service.providerUsername !== preparedService.providerUsername ||
           service.providerClientId !== preparedService.providerClientId ||
           service.providerUserId !== preparedService.providerUserId ||
-          service.subscriptionRef !== preparedService.subscriptionRef))
+          service.subscriptionRef !== preparedService.subscriptionRef ||
+          service.trafficUsedBytes !== preparedService.trafficUsedBytes ||
+          service.trafficLimitBytes !== preparedService.trafficLimitBytes ||
+          service.expiresAt?.getTime() !== preparedService.expiresAt?.getTime()))
     ) {
       return {
         kind: 'HOLD',
@@ -191,11 +350,28 @@ export class ServiceAutoDeleteService implements AutoDeleteExecutionGuard {
     return this.deps.repository.hasDispatchTarget(scope, operation, fingerprint, tx);
   }
 
+  async hasRemovalReceipt(
+    scope: TenantContext,
+    operation: OperationRecord,
+    tx: TransactionScope,
+  ): Promise<boolean> {
+    return this.deps.repository.hasRemovalReceipt?.(scope, operation, tx) ?? false;
+  }
+
   async identifiesCycle(
     scope: TenantContext,
     operation: OperationRecord,
     tx: TransactionScope,
   ): Promise<boolean> {
+    const historical = await this.deps.historical?.authorized(
+      scope,
+      operation,
+      { traffic: 0, time: 0, suspended: 0 },
+      this.deps.clock.now(),
+      tx,
+      true,
+    );
+    if (historical != null) return historical;
     const facts = await this.deps.repository.executionFacts(
       scope,
       operation,
@@ -269,7 +445,7 @@ export class ServiceAutoDeleteService implements AutoDeleteExecutionGuard {
       const horizon = new Date(now.getTime() + config.warnHours * HOUR_MS);
       const candidates = await this.deps.repository.listToSchedule(
         scope,
-        { horizon, days },
+        { horizon, days, warn: config.warnHours > 0 },
         AUTO_DELETE_SCHEDULE_LIMIT,
         tx,
       );
