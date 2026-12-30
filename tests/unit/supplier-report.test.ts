@@ -62,6 +62,44 @@ describe('supplier report evidence', () => {
       { count: 4, uncertain: 1, failed: 1, gross: null, actual: null },
     ]);
   });
+  it('attributes the failed charge only after a fully refunded, abandoned delivery', () => {
+    const row: SupplierEvidenceRow = {
+      ...base,
+      status: 'NOT_EXECUTED',
+      delivery: 'REFUND_REQUESTED',
+      actual: '20',
+      convertedActual: '20',
+      directCost: '20',
+      refunds: '100',
+    };
+    const result = supplierReport([row]);
+    for (const list of [result.rows, result.totals])
+      expect(list).toMatchObject([{ gross: '-20', marginBps: null, net: null }]);
+    expect(result.rows[0]?.finding).toBe('FAILED_CHARGE');
+    const zero = supplierReport([
+      { ...row, delivery: 'REFUNDED', actual: '0', convertedActual: '0', directCost: '0' },
+    ]);
+    expect(zero.rows).toMatchObject([{ finding: 'MATCH', gross: '0' }]);
+    for (const change of [
+      { actual: null },
+      { status: 'UNCERTAIN' },
+      { delivery: 'RECONCILING' },
+      { refunds: '99' },
+      { refunds: '101' },
+      { refunds: null },
+      { sales: null },
+      { sales: '0', refunds: '0' },
+      { reference: null },
+      { duplicate: true },
+      { convertedActual: null },
+      { currency: 'USDT' },
+      { directCost: null },
+    ] satisfies Partial<SupplierEvidenceRow>[]) {
+      const unknown = supplierReport([{ ...row, ...change }]);
+      for (const list of [unknown.rows, unknown.totals])
+        expect(list).toMatchObject([{ gross: null, net: null }]);
+    }
+  });
   it('never counts ambiguous revenue and preserves exact large amounts', () => {
     const result = supplierReport([{ ...base, actual: '999999999999999999', sales: null }]);
     expect(result.totals).toMatchObject([

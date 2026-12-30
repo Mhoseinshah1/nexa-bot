@@ -48,8 +48,16 @@ export function supplierReport(evidence: SupplierEvidenceRow[]): SupplierReport 
       convertedActual !== null && atEstimate !== null
         ? (BigInt(convertedActual) - atEstimate).toString()
         : null;
+    // Giving up on delivery only requests a refund. The evidence reader
+    // attributes sales and completed same-currency refunds to a single purchase.
+    const refundedFailure =
+      row.status === 'NOT_EXECUTED' &&
+      (row.delivery === 'REFUND_REQUESTED' || row.delivery === 'REFUNDED') &&
+      row.sales !== null &&
+      BigInt(row.sales) > 0n &&
+      row.refunds === row.sales;
     const gross =
-      row.status === 'EXECUTED' &&
+      (row.status === 'EXECUTED' || refundedFailure) &&
       convertedActual !== null &&
       row.directCost != null &&
       row.sales !== null &&
