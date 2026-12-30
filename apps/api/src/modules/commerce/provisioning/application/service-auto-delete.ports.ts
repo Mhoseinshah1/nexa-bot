@@ -200,7 +200,7 @@ export interface AutoDeleteRepository {
   /** Services due by `horizon` with no run for their current cycle and nothing blocking them. */
   listToSchedule(
     scope: TenantContext,
-    input: { readonly horizon: Date; readonly days: AutoDeleteDays },
+    input: { readonly horizon: Date; readonly days: AutoDeleteDays; readonly warn: boolean },
     limit: number,
     tx: TransactionScope,
   ): Promise<readonly AutoDeleteCandidate[]>;

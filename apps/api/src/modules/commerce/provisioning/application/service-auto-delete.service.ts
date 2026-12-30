@@ -445,7 +445,7 @@ export class ServiceAutoDeleteService implements AutoDeleteExecutionGuard {
       const horizon = new Date(now.getTime() + config.warnHours * HOUR_MS);
       const candidates = await this.deps.repository.listToSchedule(
         scope,
-        { horizon, days },
+        { horizon, days, warn: config.warnHours > 0 },
         AUTO_DELETE_SCHEDULE_LIMIT,
         tx,
       );

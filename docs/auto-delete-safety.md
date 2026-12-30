@@ -74,6 +74,16 @@ sessions cannot resolve a warning. A successful requeue records
 the complete grace period after Telegram accepts the new send. It never asserts
 that Telegram delivered a message.
 
+When disabling a cause supersedes a pending warning before dispatch, re-enabling
+that cause with a positive warning period schedules a new warning. The old record
+remains SUPERSEDED. The new warning retains at least the original lead and must
+pass the full delivery gate. An ambiguous send cannot use this path.
+
+Pending refunds, including unresolved TonPays V2 payouts, hold deletion for both
+the original order and later service purchases. The history view links each event
+to its own termination operation. An event without a verified operation link has
+no operation status.
+
 A fresh provider lookup precedes automatic termination. A changed identity,
 subscription, status or exhausted allowance, missing facts, or an inaccessible
 account blocks dispatch. When reviewing `PROVIDER_MISMATCH`, reconcile the
