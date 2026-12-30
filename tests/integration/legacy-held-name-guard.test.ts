@@ -6,7 +6,6 @@ import { namespaceKeyFor } from '../../apps/api/src/modules/commerce/provisionin
 import { createDatabase } from '../../apps/api/src/infrastructure/persistence/database';
 import { withDatabaseScope } from '../../apps/api/src/infrastructure/persistence/database-scope';
 import { TENANT_POLICY } from '../../apps/api/src/infrastructure/persistence/row-level-security';
-import { startFakeRickpanel, type FakeRickpanel } from '../support/fake-rickpanel';
 import { seedArchivedInvoice, seedFinishedImport } from '../support/legacy-archive-seed';
 import {
   adminActorFor,
@@ -24,8 +23,9 @@ import {
  */
 describe('legacy held-name guard (0355)', () => {
   let ctx: TestContext;
-  let shared: FakeRickpanel;
-  let independent: FakeRickpanel;
+  // These are namespace comparisons only. No tenant needs to dial a panel.
+  const shared = 'https://shared.example.test:8443';
+  const independent = 'https://independent.example.test:8443';
   let adminB: Awaited<ReturnType<typeof createAdmin>>;
   const panels: Record<'aShared' | 'aOwn' | 'bShared' | 'bOwn', string> = {
     aShared: '',
@@ -35,7 +35,7 @@ describe('legacy held-name guard (0355)', () => {
   };
 
   beforeAll(async () => {
-    ctx = await createTestContext({ PANEL_HTTP_ALLOW_LOOPBACK: 'true' });
+    ctx = await createTestContext();
   });
   afterAll(async () => {
     await ctx.close();
@@ -43,10 +43,6 @@ describe('legacy held-name guard (0355)', () => {
 
   beforeEach(async () => {
     await ctx.reset();
-    await shared?.close();
-    await independent?.close();
-    shared = await startFakeRickpanel({ host: '127.0.0.2' });
-    independent = await startFakeRickpanel({ host: '127.0.0.3' });
     const adminA = await createAdmin(ctx.container, tenantA, {
       username: 'held-a',
       roleKeys: ['owner'],
@@ -66,19 +62,16 @@ describe('legacy held-name guard (0355)', () => {
           name: key,
           providerType: 'rickpanel',
           baseUrl,
-          credentials: { username: shared.username, password: shared.password },
+          credentials: { username: 'fixture', password: 'fixture-password' },
           activation: {},
           idempotencyKey: `panel-${key}`,
         })
       ).view.panel.id;
-    panels.aShared = await create(tenantA, adminActorFor(adminA), shared.baseUrl, 'a-shared');
-    panels.aOwn = await create(tenantA, adminActorFor(adminA), independent.baseUrl, 'a-own');
-    panels.bShared = await create(tenantB, adminActorFor(adminB), shared.baseUrl, 'b-shared');
+    panels.aShared = await create(tenantA, adminActorFor(adminA), shared, 'a-shared');
+    panels.aOwn = await create(tenantA, adminActorFor(adminA), independent, 'a-own');
+    panels.bShared = await create(tenantB, adminActorFor(adminB), shared, 'b-shared');
     // Same host as A's own panel but another port: a different namespace (namespaceKeyFor).
-    const otherPort = independent.baseUrl.replace(
-      /:(\d+)$/u,
-      (_m, p: string) => `:${Number(p) + 1}`,
-    );
+    const otherPort = independent.replace(/:(\d+)$/u, (_m, p: string) => `:${Number(p) + 1}`);
     panels.bOwn = await create(tenantB, adminActorFor(adminB), otherPort, 'b-own');
 
     const db = ctx.container.database.db;
@@ -105,7 +98,8 @@ describe('legacy held-name guard (0355)', () => {
 
   it('derives the same namespace key in SQL as the allocator', async () => {
     for (const url of [
-      shared.baseUrl,
+      shared,
+      'http://127.0.0.2:8443',
       'https://P.Example:443/x',
       'http://p.example:8080',
       'https://[::1]:2053',
@@ -162,8 +156,8 @@ describe('legacy held-name guard (0355)', () => {
     const alias = await ctx.container.panels.create(tenantB, adminActorFor(adminB), {
       name: 'b-alias',
       providerType: 'rickpanel',
-      baseUrl: shared.baseUrl.replace('127.0.0.2', '127.0.0.4'),
-      credentials: { username: shared.username, password: shared.password },
+      baseUrl: shared.replace('shared.', 'alias.'),
+      credentials: { username: 'fixture', password: 'fixture-password' },
       activation: {},
       idempotencyKey: 'panel-b-alias',
     });

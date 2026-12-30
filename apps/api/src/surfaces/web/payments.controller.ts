@@ -160,6 +160,9 @@ export class PaymentsController {
       resource: 'payments',
       rows: result.items.length,
     });
+    // Snapshot the revision before projecting gateway evidence so newer
+    // callbacks cannot be acknowledged on the strength of an older signal.
+    const reviews = await this.container.payments.caseReviews(scope, actor, result.items);
     const identities = await this.container.payments.customerIdentities(scope, actor, result.items);
     // How each receipt left review (WP10 follow-up §5): a credited FAILED is not a rejection.
     const dispositions = await this.container.payments.receiptDispositions(
@@ -180,6 +183,7 @@ export class PaymentsController {
       // permission. A list is the thing most likely to end up on a shared screen.
       payments: result.items.map((record) => ({
         operations: options.get(record.id) ?? [],
+        ...(reviews.has(record.id) ? { caseReview: reviews.get(record.id) } : {}),
         ...toSummary(
           record,
           identities.get(record.customerId),
@@ -234,6 +238,7 @@ export class PaymentsController {
       // The receipt's credit-to-wallet disposition, when that is how it was decided (D2).
       this.container.receiptDispositions.creditFor(scope, actor, id),
     ]);
+    const reviews = await this.container.payments.caseReviews(scope, actor, [payment]);
     const identities = await this.container.payments.customerIdentities(scope, actor, [payment]);
     const dispositions = await this.container.payments.receiptDispositions(scope, actor, [payment]);
     // The external gateway's side (WP11A), read only after `get` charged `payments.view`.
@@ -245,23 +250,30 @@ export class PaymentsController {
     const cardFacts =
       invoice === null ? null : await this.container.gatewayPayments.cardFactsFor(scope, invoice);
     // Roadmap E1: the situation the detail's guidance card renders, and the row signal.
-    const [situations, signals] = await Promise.all([
+    const [situations, signals, options] = await Promise.all([
       this.container.payments.situations(scope, actor, [payment]),
       this.container.payments.gatewaySignals(scope, actor, [payment]),
+      payment.method === 'GATEWAY' && payment.state === 'UNKNOWN'
+        ? this.container.payments.operationOptions(scope, actor, [payment])
+        : null,
     ]);
     return {
-      payment: toDetail(
-        payment,
-        invoice,
-        destination,
-        credit,
-        identities.get(payment.customerId),
-        dispositions.get(payment.id) ?? null,
-        cardFacts,
-        situations.get(payment.id) ?? null,
-        signals.get(payment.id) ?? null,
-        await this.orderCodes(scope, actor, [payment]),
-      ),
+      payment: {
+        ...toDetail(
+          payment,
+          invoice,
+          destination,
+          credit,
+          identities.get(payment.customerId),
+          dispositions.get(payment.id) ?? null,
+          cardFacts,
+          situations.get(payment.id) ?? null,
+          signals.get(payment.id) ?? null,
+          await this.orderCodes(scope, actor, [payment]),
+        ),
+        ...(reviews.has(payment.id) ? { caseReview: reviews.get(payment.id) } : {}),
+        ...(options === null ? {} : { operations: options.get(payment.id) ?? [] }),
+      },
     };
   }
 

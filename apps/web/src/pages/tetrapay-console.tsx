@@ -243,9 +243,14 @@ export function TetraPayConsolePanel({ mayEdit }: { mayEdit: boolean }) {
   const botId = bot ?? data.bots[0]?.id ?? '';
   const busy = settings.isPending || create.isPending || read.isPending || decision.isPending;
   const error = settings.error ?? create.error ?? read.error ?? decision.error;
-  const decisionButtons = (environment: TetraPayEnvironment, id: string, mayAccept: boolean) => (
+  const decisionButtons = (
+    environment: TetraPayEnvironment,
+    id: string,
+    mayAccept: boolean,
+    retry?: TetraPayPartialDecision | null,
+  ) => (
     <div className="row-actions">
-      {mayAccept && (
+      {mayAccept && retry !== 'reject' && (
         <button
           type="button"
           className="btn"
@@ -255,14 +260,16 @@ export function TetraPayConsolePanel({ mayEdit }: { mayEdit: boolean }) {
           {t(DECISION.accept)}
         </button>
       )}
-      <button
-        type="button"
-        className="btn"
-        disabled={busy}
-        onClick={() => setPendingDecision({ environment, id, decision: 'reject' })}
-      >
-        {t(DECISION.reject)}
-      </button>
+      {retry !== 'accept' && (
+        <button
+          type="button"
+          className="btn"
+          disabled={busy}
+          onClick={() => setPendingDecision({ environment, id, decision: 'reject' })}
+        >
+          {t(DECISION.reject)}
+        </button>
+      )}
     </div>
   );
 
@@ -486,14 +493,19 @@ export function TetraPayConsolePanel({ mayEdit }: { mayEdit: boolean }) {
               {!item.walletTopup && (
                 <Banner tone="warn">{t('web.tetrapay_order_underpaid')}</Banner>
               )}
-              {item.decision === null || item.responseCode === 'tetrapay.RATE_LIMITED' ? (
+              {item.responseCode === 'RETRY_ALLOWED' ? (
+                decisionButtons('PRODUCTION', item.paymentId, item.canAccept, item.decision)
+              ) : item.responseCode === 'UNKNOWN' ? (
+                <Banner tone="warn">{t('web.tetrapay_state_unknown')}</Banner>
+              ) : item.decision === null || item.responseCode === 'tetrapay.RATE_LIMITED' ? (
                 decisionButtons('PRODUCTION', item.paymentId, item.canAccept)
               ) : (
                 <Banner tone="info">{t('web.tetrapay_decision_recorded')}</Banner>
               )}
-              {item.responseCode !== null && item.responseCode !== 'OK' && (
-                <ErrorCodeLabel code={item.responseCode} />
-              )}
+              {item.responseCode !== null &&
+                !['OK', 'UNKNOWN', 'RETRY_ALLOWED'].includes(item.responseCode) && (
+                  <ErrorCodeLabel code={item.responseCode} />
+                )}
             </Disclosure>
           ))}
         </Card>

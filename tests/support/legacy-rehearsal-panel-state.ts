@@ -31,7 +31,7 @@
 import { createHash, createHmac } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { sql } from 'drizzle-orm';
-import { createContainer } from '../../apps/api/src/container';
+import { createContainer, preparePanelCommand } from '../../apps/api/src/container';
 import { loadConfig } from '../../apps/api/src/infrastructure/config/load-config';
 import type { LegacyInventoryRead } from '../../apps/api/src/modules/platform/legacy-importer/application/ports';
 
@@ -171,6 +171,7 @@ async function snapshot(): Promise<void> {
   }
   const container = createContainer(loadConfig(process.env), 'api');
   try {
+    await preparePanelCommand(container);
     const found = await container.database.db.execute<{ id: string }>(
       sql`SELECT id FROM tenants WHERE slug = ${tenantSlug}`,
     );

@@ -5,6 +5,8 @@ import {
   RECOVERY_KINDS,
   SALE_ORDER_ORIGINS,
   SALE_ORDER_PURPOSES,
+  salesChannelSchema,
+  type BotInstanceId,
   type CurrencyCode,
   type FunnelStage,
   type GrowthSettings,
@@ -32,6 +34,7 @@ import {
   type CampaignFigures,
   type CampaignLinkRecord,
   type GrowthRepository,
+  type RecoveryLookup,
 } from '../application/ports.js';
 
 const list = (values: readonly string[]) =>
@@ -93,12 +96,17 @@ export class DrizzleGrowthRepository implements GrowthRepository {
       rules: RECOVERY_KINDS.flatMap((kind) =>
         rules
           .filter((rule) => rule.kind === kind)
-          .map(({ enabled, delayMinutes, windowMinutes }) => ({
-            kind,
-            enabled,
-            delayMinutes,
-            windowMinutes,
-          })),
+          .map(
+            ({ enabled, delayMinutes, windowMinutes, digitalBot, digitalMiniApp, digitalWeb }) => ({
+              ...(digitalBot ? { digitalBot: true } : {}),
+              ...(digitalMiniApp ? { digitalMiniApp: true } : {}),
+              ...(digitalWeb ? { digitalWeb: true } : {}),
+              kind,
+              enabled,
+              delayMinutes,
+              windowMinutes,
+            }),
+          ),
       ),
       version: row.version,
       funnelCollectingSince: row.funnelSince?.toISOString() ?? null,
@@ -196,6 +204,32 @@ export class DrizzleGrowthRepository implements GrowthRepository {
       .from(botInstances)
       .where(and(eq(botInstances.tenantId, requireTenantId(scope)), eq(botInstances.id, id)));
     return rows.length === 1;
+  }
+
+  async selectDigital(
+    scope: TenantContext,
+    customerId: UserId,
+    variantId: string,
+    revision: number,
+    at: Date,
+  ) {
+    if (!scope.botInstanceId) return;
+    await this.db.execute(sql`
+      INSERT INTO digital_recovery_selections
+        (tenant_id,customer_id,bot_instance_id,variant_id,revision,selected_at,expires_at)
+      SELECT c.tenant_id,c.id,c.first_bot_instance_id,v.id,v.revision,
+        ${at}::timestamptz,${at}::timestamptz + make_interval(mins => r.delay_minutes+r.window_minutes)
+      FROM customers c
+      JOIN growth_settings s ON s.tenant_id=c.tenant_id AND s.recovery_enabled
+      JOIN purchase_recovery_rules r ON r.tenant_id=c.tenant_id AND r.kind='SELECTION' AND r.digital_bot
+      JOIN dp_variants v ON v.tenant_id=c.tenant_id AND v.id=${variantId} AND v.revision=${revision}
+      WHERE c.tenant_id=${requireTenantId(scope)} AND c.id=${customerId} AND c.status='ACTIVE'
+        AND c.marketing_opt_out_at IS NULL AND c.first_bot_instance_id=${scope.botInstanceId}
+        AND v.status='PUBLISHED' AND v.publishable
+      ON CONFLICT (tenant_id,customer_id) DO UPDATE SET id=excluded.id,variant_id=excluded.variant_id,
+        revision=excluded.revision,bot_instance_id=excluded.bot_instance_id,
+        selected_at=excluded.selected_at,expires_at=excluded.expires_at
+      WHERE digital_recovery_selections.selected_at < excluded.selected_at`);
   }
 
   async observe(
@@ -360,57 +394,121 @@ export class DrizzleGrowthRepository implements GrowthRepository {
     kind: RecoveryKind,
     now: Date,
     limit: number,
-    options: { readonly orderId?: string; readonly tx?: TransactionScope } = {},
+    options: RecoveryLookup,
   ) {
     const { at, holds } = RECOVERY[kind];
     const type = RECOVERY_NOTIFICATIONS[kind];
     const inactive = kind === 'INACTIVE';
-    /*
-     * A sale of any kind ends an inactivity; only a shop purchase can be left unfinished. A digital
-     * order is not reminded about: its payment and its stock have a life of their own.
-     */
+    const tenantId = requireTenantId(scope);
+    const selection = kind === 'SELECTION';
+    const audience = 'digitalAudience' in options ? options.digitalAudience : 'PUBLIC';
+    const digitalAccess =
+      audience === 'PUBLIC'
+        ? sql`TRUE`
+        : audience.length === 0
+          ? sql`FALSE`
+          : sql`c.telegram_user_id = ANY(${sql.param(audience)}::text[])`;
+    const stock =
+      kind === 'CHECKOUT'
+        ? sql`i.state='RESERVED' AND i.reserved_order_line_id=l.id AND i.reserved_until>${now}`
+        : sql`i.state='AVAILABLE'`;
+    const available = sql`v.status='PUBLISHED' AND v.publishable
+      AND EXISTS (SELECT 1 FROM dp_activation_records a WHERE a.tenant_id=v.tenant_id
+        AND a.variant_id=v.id AND a.revision=v.revision)
+      AND (v.fulfillment_plan->>'strategy'='MANUAL' OR
+        (SELECT count(*) FROM dp_inventory_items i WHERE i.tenant_id=v.tenant_id
+        AND i.variant_id=v.id AND ${stock}) >= ${selection ? sql`v.min_quantity` : sql`l.quantity`})
+      AND ((v.availability->>'startsAt') IS NULL OR (v.availability->>'startsAt')::timestamptz<=${now})
+      AND ((v.availability->>'endsAt') IS NULL OR (v.availability->>'endsAt')::timestamptz>${now})`;
+    const digitalSource = selection
+      ? sql`
+      SELECT d.id,d.tenant_id,d.customer_id,d.selected_at AS started,true AS digital,
+             d.variant_id,'TELEGRAM_BOT'::text AS channel
+      FROM digital_recovery_selections d
+      JOIN customers c ON c.tenant_id=d.tenant_id AND c.id=d.customer_id AND c.first_bot_instance_id=d.bot_instance_id
+      JOIN dp_variants v ON v.tenant_id=d.tenant_id AND v.id=d.variant_id AND v.revision=d.revision
+      JOIN purchase_recovery_rules r ON r.tenant_id=d.tenant_id AND r.kind='SELECTION' AND r.digital_bot
+      WHERE d.tenant_id=${tenantId} AND d.expires_at>${now} AND ${available}
+      AND NOT EXISTS (SELECT 1 FROM orders n WHERE n.tenant_id=d.tenant_id AND n.customer_id=d.customer_id
+          AND (n.created_at>=d.selected_at OR n.settled_at>=d.selected_at))`
+      : sql`
+      SELECT o.id,o.tenant_id,o.customer_id,${at} AS started,true AS digital,
+             l.variant_id,l.sales_channel::text AS channel
+      FROM orders o
+      JOIN dp_order_lines l ON l.tenant_id=o.tenant_id AND l.order_id=o.id
+      JOIN customers c ON c.tenant_id=o.tenant_id AND c.id=o.customer_id AND c.first_bot_instance_id=l.bot_instance_id
+      JOIN purchase_recovery_rules r ON r.tenant_id=o.tenant_id AND r.kind=${kind}
+       AND ((l.sales_channel='TELEGRAM_BOT' AND r.digital_bot) OR (l.sales_channel='TELEGRAM_MINIAPP' AND r.digital_mini_app)
+         OR (l.sales_channel='EXTERNAL_WEB' AND r.digital_web))
+      JOIN dp_variants v ON v.tenant_id=l.tenant_id AND v.id=l.variant_id
+      WHERE o.tenant_id=${tenantId} AND o.source='NEXA' AND o.origin IN (${SALE_ORIGINS})
+        AND o.business_domain='DIGITAL' AND o.purpose='DIGITAL_PRODUCT' AND ${holds}
+        AND ${
+          inactive
+            ? sql`o.state='PAID'
+          AND NOT EXISTS (SELECT 1 FROM payments p JOIN refunds rf ON rf.tenant_id=p.tenant_id AND rf.payment_id=p.id
+             WHERE p.tenant_id=o.tenant_id AND p.order_id=o.id)
+          AND EXISTS (SELECT 1 FROM dp_order_fulfillments f
+          WHERE f.tenant_id=o.tenant_id AND f.order_id=o.id AND f.state='DELIVERED')`
+            : sql`o.settled_at IS NULL AND ${available} AND v.revision=l.variant_revision
+            AND NOT EXISTS (SELECT 1 FROM payments p LEFT JOIN gateway_invoices g
+              ON g.tenant_id=p.tenant_id AND g.payment_id=p.id
+             WHERE p.tenant_id=o.tenant_id AND p.order_id=o.id AND (p.state NOT IN ('FAILED','EXPIRED','CANCELLED')
+                OR p.checkout_held_until IS NOT NULL OR p.provider_review_until IS NOT NULL OR p.method='MANUAL_TRANSFER'
+                OR EXISTS (SELECT 1 FROM refunds rf WHERE rf.tenant_id=p.tenant_id AND rf.payment_id=p.id)
+                OR EXISTS (SELECT 1 FROM gateway_receipt_submissions rs WHERE rs.tenant_id=p.tenant_id AND rs.payment_id=p.id)
+                OR (p.method='GATEWAY' AND (g.outcome IS DISTINCT FROM 'UNSUCCESSFUL' OR g.provider_paid IS DISTINCT FROM false
+                  OR g.last_inquiry_error_code IS NOT NULL OR g.late_completion_observed_at IS NOT NULL
+                  OR g.last_successful_inquiry_at IS NULL OR g.last_successful_inquiry_at IS DISTINCT FROM g.last_inquiry_at
+                  OR g.last_webhook_at>g.last_successful_inquiry_at OR g.provider_status IS NULL
+                  OR (g.provider='TONPAYS_V2' AND (g.tonpays_v2_paid_amount IS DISTINCT FROM 0
+                    OR g.tonpays_v2_refund_url IS NOT NULL OR g.tonpays_v2_overpayment_amount>0
+                    OR EXISTS (SELECT 1 FROM digital_tonpays_v2_callback_inbox cb WHERE cb.tenant_id=g.tenant_id
+                      AND cb.provider_account_id=g.digital_account_id AND cb.invoice_id=g.provider_invoice_id
+                      AND cb.event='invoice.approved')))
+                  OR g.provider_status NOT IN ('cancelled','rejected','expired')))))`
+        }
+        AND ${kind === 'CHECKOUT' ? sql`o.expires_at>${now}` : sql`TRUE`}
+        AND NOT EXISTS (SELECT 1 FROM orders n WHERE n.tenant_id=o.tenant_id AND n.customer_id=o.customer_id
+          AND n.id<>o.id AND (n.created_at>=o.created_at OR n.settled_at>=o.created_at))
+        AND NOT EXISTS (SELECT 1 FROM digital_recovery_selections d WHERE d.tenant_id=o.tenant_id
+          AND d.customer_id=o.customer_id AND d.selected_at>o.created_at)`;
     const { rows } = await this.exec(options.tx).execute(sql`
-      SELECT o.id, o.customer_id
-        FROM orders o
-        JOIN growth_settings s ON s.tenant_id = o.tenant_id AND s.recovery_enabled
-        JOIN purchase_recovery_rules r
-          ON r.tenant_id = o.tenant_id AND r.kind = ${kind} AND r.enabled
-        JOIN customers c ON c.tenant_id = o.tenant_id AND c.id = o.customer_id
-       WHERE o.tenant_id = ${requireTenantId(scope)}
-         ${options.orderId === undefined ? sql`` : sql`AND o.id = ${options.orderId}`}
-         AND o.origin IN (${SALE_ORIGINS}) AND o.source = 'NEXA'
-         AND ${inactive ? sql`o.purpose IN (${SOLD})` : sql`o.purpose = 'NEW_SERVICE' AND o.business_domain = 'VPN'`}
-         AND ${holds}
-         AND ${at} <= ${now}::timestamptz - make_interval(mins => r.delay_minutes)
-         AND ${at} > ${now}::timestamptz - make_interval(mins => r.delay_minutes)
-                                       - make_interval(mins => r.window_minutes)
-         AND ${kind === 'CHECKOUT' ? sql`(o.expires_at IS NULL OR o.expires_at > ${now}::timestamptz)` : sql`true`}
-         -- The offer still stands. Not asked of an inactive customer: that message offers nothing.
-         AND ${
-           inactive
-             ? sql`true`
-             : sql`EXISTS (SELECT 1 FROM products p WHERE p.tenant_id = o.tenant_id
-                            AND p.id = o.product_id AND p.status = 'ACTIVE')`
-         }
-         -- Nobody who can not or does not want to be written to.
-         AND c.status = 'ACTIVE' AND c.marketing_opt_out_at IS NULL
-         AND c.first_bot_instance_id IS NOT NULL
-         -- They have not paid for anything since, are not paying now, and began nothing newer.
-         AND NOT EXISTS (
-           SELECT 1 FROM orders n
-            WHERE n.tenant_id = o.tenant_id AND n.customer_id = o.customer_id AND n.id <> o.id
-              AND n.origin IN (${SALE_ORIGINS})
-              AND (n.settled_at >= ${inactive ? sql`o.settled_at` : sql`o.created_at`}
-                   OR n.created_at > o.created_at))
-         AND ${
-           inactive
-             ? sql`true`
-             : sql`NOT EXISTS (SELECT 1 FROM payments p WHERE p.tenant_id = o.tenant_id
-                                AND p.order_id = o.id AND p.state IN ('PENDING', 'CONFIRMED', 'UNKNOWN'))`
-         }
+      WITH candidates AS (
+        SELECT o.id,o.tenant_id,o.customer_id,${at} AS started,false AS digital,
+               NULL::uuid AS variant_id,NULL::text AS channel
+        FROM orders o JOIN purchase_recovery_rules r ON r.tenant_id=o.tenant_id AND r.kind=${kind} AND r.enabled
+        WHERE o.tenant_id=${tenantId} AND o.origin IN (${SALE_ORIGINS}) AND o.source='NEXA'
+        AND o.business_domain='VPN' AND ${inactive ? sql`o.purpose IN (${SOLD})` : sql`o.purpose='NEW_SERVICE'`}
+        AND ${holds}
+        AND ${kind === 'CHECKOUT' ? sql`(o.expires_at IS NULL OR o.expires_at > ${now}::timestamptz)` : sql`true`}
+        AND ${
+          inactive
+            ? sql`true`
+            : sql`EXISTS (SELECT 1 FROM products p WHERE p.tenant_id=o.tenant_id
+          AND p.id=o.product_id AND p.status='ACTIVE') AND NOT EXISTS (SELECT 1 FROM payments p
+          WHERE p.tenant_id=o.tenant_id AND p.order_id=o.id AND p.state IN ('PENDING','CONFIRMED','UNKNOWN'))`
+        }
+        AND NOT EXISTS (SELECT 1 FROM orders n WHERE n.tenant_id=o.tenant_id AND n.customer_id=o.customer_id
+          AND n.id<>o.id AND n.origin IN (${SALE_ORIGINS})
+          AND (n.settled_at>=${inactive ? sql`o.settled_at` : sql`o.created_at`} OR n.created_at>o.created_at))
+        UNION ALL
+        ${digitalSource}
+      )
+      SELECT o.id,o.customer_id,o.digital,o.variant_id,o.channel,c.first_bot_instance_id FROM candidates o
+        JOIN growth_settings s ON s.tenant_id=o.tenant_id AND s.recovery_enabled
+        JOIN purchase_recovery_rules r ON r.tenant_id=o.tenant_id AND r.kind=${kind}
+        JOIN customers c ON c.tenant_id=o.tenant_id AND c.id=o.customer_id
+       WHERE o.tenant_id=${tenantId}
+         ${'orderId' in options ? sql`AND o.id=${options.orderId}` : sql`AND (NOT o.digital OR ${digitalAccess})`}
+         AND (NOT o.digital OR NOT EXISTS (SELECT 1 FROM payments p WHERE p.tenant_id=o.tenant_id
+           AND p.customer_id=o.customer_id AND p.state IN ('PENDING','UNKNOWN')))
+         AND o.started <= ${now}::timestamptz - make_interval(mins => r.delay_minutes)
+         AND o.started > ${now}::timestamptz - make_interval(mins => r.delay_minutes+r.window_minutes)
+         AND c.status='ACTIVE' AND c.marketing_opt_out_at IS NULL AND c.first_bot_instance_id IS NOT NULL
          -- Once per order and kind; the message being sent is not counted against itself.
          AND ${
-           options.orderId === undefined
+           !('orderId' in options)
              ? sql`NOT EXISTS (SELECT 1 FROM customer_notifications n
                                 WHERE n.tenant_id = o.tenant_id AND n.kind = ${type}
                                   AND n.subject_id = o.id)`
@@ -422,10 +520,22 @@ export class DrizzleGrowthRepository implements GrowthRepository {
                  AND NOT (n.kind = ${type} AND n.subject_id = o.id)
                  AND n.created_at > ${now}::timestamptz - make_interval(days => s.recovery_per_days)
              ) < s.recovery_max_messages
-       ORDER BY ${at}, o.id
+       ORDER BY o.started, o.id
        LIMIT ${limit}`);
     return rows.map((row) => ({
       orderId: String(row['id']),
+      ...(row['digital'] === true ? { digital: true } : {}),
+      ...('orderId' in options &&
+      typeof row['variant_id'] === 'string' &&
+      typeof row['first_bot_instance_id'] === 'string'
+        ? {
+            offer: {
+              botInstanceId: row['first_bot_instance_id'] as BotInstanceId,
+              channel: salesChannelSchema.parse(row['channel']),
+              variantId: row['variant_id'],
+            },
+          }
+        : {}),
       customerId: String(row['customer_id']) as UserId,
     }));
   }
@@ -437,7 +547,14 @@ export class DrizzleGrowthRepository implements GrowthRepository {
     tx: TransactionScope,
   ): Promise<number> {
     const tenantId = requireTenantId(scope);
-    let removed = 0;
+    const purged = await this.exec(tx).execute(sql`
+      DELETE FROM digital_recovery_selections WHERE tenant_id=${tenantId} AND ctid IN (
+        SELECT d.ctid FROM digital_recovery_selections d WHERE d.tenant_id=${tenantId}
+         AND (d.expires_at<=${now} OR NOT EXISTS (SELECT 1 FROM growth_settings s
+           JOIN purchase_recovery_rules r ON r.tenant_id=s.tenant_id AND r.kind='SELECTION' AND r.digital_bot
+           WHERE s.tenant_id=d.tenant_id AND s.recovery_enabled))
+        LIMIT ${limit})`);
+    let removed = purged.rowCount ?? 0;
     for (const [table, at] of [
       ['funnel_observations', 'observed_at'],
       ['campaign_touches', 'touched_at'],

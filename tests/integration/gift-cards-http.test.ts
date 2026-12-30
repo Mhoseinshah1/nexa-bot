@@ -40,7 +40,7 @@ import {
  * - the create answers the batch and never a code; the CSV is an attachment, no-store, nosniff;
  * - an operator without the keys gets 403 on every write and on the download;
  * - the mini app draws the field only while the flag is on, redeems through the same service as
- *   the bot, and answers one REJECTED for a used code.
+ *   the bot, and discloses a past redemption only to the customer who redeemed it.
  */
 
 const ORIGIN = 'https://admin.example.test';
@@ -173,6 +173,26 @@ describe('gift cards over HTTP', () => {
     typedCount: count,
   });
 
+  it('rejects gift purchase predicates without a cross-domain scope even in direct requests', async () => {
+    await setFlag('gift_cards', true);
+    for (const predicate of [
+      { purchase: 'NEVER_PURCHASED' },
+      { purchase: 'PURCHASED' },
+      { lastPurchaseFrom: '2026-01-01T00:00:00.000Z' },
+      { lastPurchaseBefore: '2026-01-01T00:00:00.000Z' },
+      { noPurchaseForDays: 30 },
+    ]) {
+      const response = await post(GIFT_CARD_ROUTES.batches, ownerCookie, {
+        ...createBody(1),
+        audience: { version: 1, ...predicate },
+      });
+      expect(response.statusCode).toBe(400);
+      expect(errorCode(response.body)).toBe('audience.definition_invalid');
+    }
+    const result = await api.container.database.db.execute(sql`SELECT id FROM gift_card_batches`);
+    expect(result.rows).toHaveLength(0);
+  });
+
   it('mints, lists, downloads and disables a batch; the operator without the keys is refused', async () => {
     await setFlag('gift_cards', true);
     const created = await post(GIFT_CARD_ROUTES.batches, ownerCookie, createBody());
@@ -226,6 +246,7 @@ describe('gift cards over HTTP', () => {
     for (const refused of [
       await post(GIFT_CARD_ROUTES.batches, technicalCookie, createBody()),
       await get(GIFT_CARD_ROUTES.exportCsv(batch.id), technicalCookie),
+      await get(GIFT_CARD_ROUTES.history(batch.id), technicalCookie),
       await get(GIFT_CARD_ROUTES.batches, technicalCookie),
       await post(GIFT_CARD_ROUTES.disable(batch.id), technicalCookie, {
         idempotencyKey: key(),
@@ -287,6 +308,26 @@ describe('gift cards over HTTP', () => {
       return (JSON.parse(response.body) as { token: string }).token;
     }
 
+    it('enforces a restricted batch on the wallet API without exposing the rule', async () => {
+      await setFlag('mini_app', true);
+      await setFlag('gift_cards', true);
+      const token = await sessionFor(960004);
+      const created = await post(GIFT_CARD_ROUTES.batches, ownerCookie, {
+        ...createBody(1),
+        audience: { version: 1, resellersOnly: true },
+      });
+      const { batch } = giftCardBatchResponseSchema.parse(JSON.parse(created.body));
+      expect(batch.restricted).toBe(true);
+      expect(created.body).not.toContain('resellersOnly');
+      const csv = (await get(GIFT_CARD_ROUTES.exportCsv(batch.id), ownerCookie)).body;
+      const code = (csv.trimEnd().split('\r\n')[1]?.split(',')[0] ?? '').replace(/"/g, '');
+      const refused = await call(token, 'POST', MINIAPP_ROUTES.walletGiftCard, { code });
+      expect(JSON.parse(refused.body)).toEqual({ outcome: 'REJECTED', hint: 'ineligible' });
+      expect(JSON.parse((await get(GIFT_CARD_ROUTES.history(batch.id), ownerCookie)).body)).toEqual(
+        { entries: [], next: null },
+      );
+    });
+
     it('draws the field only while the flag is on and redeems through the same service', async () => {
       await setFlag('mini_app', true);
       const token = await sessionFor(960001);
@@ -317,12 +358,36 @@ describe('gift cards over HTTP', () => {
         balance: { amountMinor: '40000', currency: 'IRT' },
       });
       const again = await call(token, 'POST', MINIAPP_ROUTES.walletGiftCard, { code });
-      expect(JSON.parse(again.body)).toEqual({ outcome: 'REJECTED' });
+      expect(JSON.parse(again.body)).toEqual({ outcome: 'REJECTED', hint: 'own' });
+      const history = await get(GIFT_CARD_ROUTES.history(batch.id), ownerCookie);
+      expect(history.statusCode).toBe(200);
+      expect(history.headers['cache-control']).toContain('no-store');
+      expect(JSON.parse(history.body)).toMatchObject({
+        entries: [
+          {
+            id: expect.any(String),
+            customerId: expect.any(String),
+            redeemedAt: expect.any(String),
+          },
+        ],
+        next: null,
+      });
+      expect(history.body).not.toContain(code);
       // The audit row of the redemption names the mini app as its source.
       const rows = (await api.container.database.db.execute(
         sql`SELECT source_surface FROM audit_logs WHERE action = 'gift_card.redeem'`,
       )) as unknown as { rows: { source_surface: string }[] };
       expect(rows.rows.map((row) => row.source_surface)).toEqual(['MINI_APP']);
+
+      // A different customer cannot distinguish a spent code from an unknown one.
+      const other = await sessionFor(960002);
+      const spent = await call(other, 'POST', MINIAPP_ROUTES.walletGiftCard, { code });
+      const unknown = await call(other, 'POST', MINIAPP_ROUTES.walletGiftCard, {
+        code: 'ABCD-EFGH-JKMN-PQRS-TVWX',
+      });
+      expect(spent.statusCode).toBe(unknown.statusCode);
+      expect(JSON.parse(spent.body)).toEqual({ outcome: 'REJECTED' });
+      expect(JSON.parse(unknown.body)).toEqual({ outcome: 'REJECTED' });
     });
   });
 });

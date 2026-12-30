@@ -172,6 +172,9 @@ export const SYSTEM_PATH_ALLOWLIST: readonly string[] = [
   'DrizzleLoginChallengeRepository.purgeExpiredBefore',
   'DrizzleLoginThrottleRepository.purgeExpired',
   'DrizzleMiniAppSessionRepository.findById',
+  // Before authentication only the browser ticket is known. Its unique digest locates
+  // a session id. Consumption matches tenant, session and digest inside tenant scope.
+  'DrizzleMiniAppSessionRepository.findDownloadSession',
   'DrizzleNotificationRepository.activeTenants',
   'DrizzleNotificationRepository.claimDue',
   'DrizzleNotificationRepository.failExhausted',
@@ -302,6 +305,7 @@ export const SYSTEM_PATH_ALLOWLIST: readonly string[] = [
   // tenant, order, customer and confirmed payment; allocation delivery stays tenant-bound.
   'reason: digital order: persist confirmed terms',
   'reason: digital order: inventory custody',
+  'reason: digital inventory: index legacy item digests',
   'reason: digital fulfillment: record the paid order outcome',
   'reason: digital fulfillment: hand over the waiting codes',
   // The hand-made part: the operator's permission, the claim and the tenant are checked before

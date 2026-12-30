@@ -1,6 +1,11 @@
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { inspectQrBackgroundPng, SUPPORT_AI_VISION_MAX_BYTES } from '@nexa/contracts';
+import {
+  CATALOG_IMAGE_MAX_SIDE,
+  MINIAPP_APPEARANCE_IMAGE_MAX_BYTES,
+  inspectQrBackgroundPng,
+  SUPPORT_AI_VISION_MAX_BYTES,
+} from '@nexa/contracts';
 import { assertOutsideTransaction } from '../transaction-boundary.js';
 
 type JpegNormalization =
@@ -25,8 +30,8 @@ export async function normalizeSupportJpeg(
   catalog = false,
 ): Promise<JpegNormalization> {
   assertOutsideTransaction('The support JPEG decoder');
-  if (bytes.byteLength > SUPPORT_AI_VISION_MAX_BYTES)
-    return { outcome: 'SKIPPED', reason: 'TOO_LARGE' };
+  const maxBytes = catalog ? MINIAPP_APPEARANCE_IMAGE_MAX_BYTES : SUPPORT_AI_VISION_MAX_BYTES;
+  if (bytes.byteLength > maxBytes) return { outcome: 'SKIPPED', reason: 'TOO_LARGE' };
   if (active) return { outcome: 'SKIPPED', reason: 'OVER_LIMIT' };
   active = true;
   try {
@@ -42,13 +47,13 @@ export async function normalizeSupportJpeg(
           process.execPath,
           '--max-old-space-size=64',
           workerFile,
-          ...(catalog ? ['catalog'] : []),
+          ...(catalog ? ['catalog', String(CATALOG_IMAGE_MAX_SIDE), String(maxBytes)] : []),
         ],
         {
           env: { MALLOC_ARENA_MAX: '2', VIPS_CONCURRENCY: '1' },
           cwd: '/',
           encoding: 'buffer',
-          maxBuffer: SUPPORT_AI_VISION_MAX_BYTES,
+          maxBuffer: maxBytes,
           timeout: timeoutMs,
           killSignal: 'SIGKILL',
         },
@@ -56,18 +61,21 @@ export async function normalizeSupportJpeg(
           if (
             error === null &&
             (catalog
-              ? stdout.length > 0 && stdout.length <= 196608
+              ? stdout.length > 0 && stdout.length <= maxBytes
               : inspectQrBackgroundPng(stdout).ok)
           ) {
             resolve({ outcome: 'NORMALIZED', bytes: stdout });
             return;
           }
+          if (error?.code === 3 || error?.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
+            resolve({ outcome: 'SKIPPED', reason: 'TOO_LARGE' });
+            return;
+          }
+          // Exit 2 is the decoder's explicit rejection of unreadable input.
+          // Sandbox failure, a killed worker or missing output can be retried.
           resolve({
             outcome: 'SKIPPED',
-            reason:
-              error?.code === 3 || error?.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
-                ? 'TOO_LARGE'
-                : 'UNSUPPORTED_TYPE',
+            reason: catalog && error?.code !== 2 ? 'OVER_LIMIT' : 'UNSUPPORTED_TYPE',
           });
         },
       );

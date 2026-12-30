@@ -7,6 +7,7 @@ import {
   giftCardReference,
   money,
   type ActorContext,
+  type AudienceDefinitionInput,
   type BotInstanceId,
   type CorrelationId,
   type DomainEvent,
@@ -154,6 +155,7 @@ describe('gift cards', () => {
   /** A batch minted through the service, and its codes read back from the CSV export. */
   async function mint(
     options: {
+      readonly audience?: AudienceDefinitionInput;
       readonly count?: number;
       readonly amountMinor?: bigint;
       readonly perCustomerLimit?: number | null;
@@ -169,6 +171,7 @@ describe('gift cards', () => {
     const amountMinor = options.amountMinor ?? 50_000n;
     const view = await ctx.container.giftCards.create(scope, actor, {
       idempotencyKey: key(),
+      ...(options.audience ? { audience: options.audience } : {}),
       label: options.label ?? 'یلدا',
       amountMinor,
       currency: 'IRT',
@@ -235,6 +238,109 @@ describe('gift cards', () => {
   // -----------------------------------------------------------------------------------
 
   describe('a redemption', () => {
+    it('counts digital-only buyers in gift purchase history and guards both domains', async () => {
+      await setFlag(true);
+      const buyer = await customer('957409');
+      const settled = new Date(ctx.container.clock.now().getTime() - HOUR);
+      await db().execute(sql`
+        INSERT INTO orders (id, tenant_id, customer_id, purpose, business_domain,
+          state, confirmed_at, settled_at, line_title, line_unit_price_amount, line_quantity,
+          subtotal_amount, total_amount, currency, quote)
+        VALUES (${ctx.container.ids.uuid()}, ${tenantA.tenantId}, ${buyer}, 'DIGITAL_PRODUCT', 'DIGITAL',
+          'PAID', ${settled}, ${settled}, 'Synthetic', 25000, 1, 25000, 25000, 'IRT', '{}')`);
+      const base = {
+        version: 1 as const,
+        customerIds: [buyer],
+        qualifyingSales: { period: 'ALL' as const, productIds: [], categoryIds: [] },
+      };
+      for (const rule of [
+        { purchase: 'NEVER_PURCHASED' as const },
+        { noPurchaseForDays: 7 },
+        { lastPurchaseBefore: settled.toISOString() },
+      ]) {
+        const audience = { ...base, ...rule };
+        expect((await ctx.container.audience.preview(tenantA, owner, audience)).customers).toBe(0);
+        const batch = await mint({ audience });
+        expect(await redeem(buyer, batch.codes[0] as string)).toEqual({
+          outcome: 'REJECTED',
+          rejection: 'INELIGIBLE',
+        });
+      }
+      expect(await entries()).toHaveLength(0);
+      const eligible = await mint({
+        audience: { ...base, lastPurchaseFrom: settled.toISOString() },
+      });
+      expect((await redeem(buyer, eligible.codes[0] as string)).outcome).toBe('REDEEMED');
+
+      for (const [index, permission] of ['orders.view', 'digital.orders.view'].entries()) {
+        const role = ctx.container.ids.uuid();
+        const keyName = 'issuer' + String(index);
+        const issuer = await createAdmin(ctx.container, tenantA, { username: keyName });
+        await db().execute(sql`INSERT INTO roles (id,tenant_id,key,name,is_system)
+          VALUES (${role},${tenantA.tenantId},${keyName},${keyName},false)`);
+        for (const perm of [
+          'users.view',
+          'gift_cards.view',
+          'gift_cards.create',
+          'gift_cards.export',
+          permission,
+        ]) {
+          await db().execute(sql`INSERT INTO role_permissions (tenant_id,role_id,permission_key)
+            VALUES (${tenantA.tenantId},${role},${perm})`);
+        }
+        await db().execute(sql`INSERT INTO admin_roles (tenant_id,admin_id,role_id)
+          VALUES (${tenantA.tenantId},${issuer.id},${role})`);
+        const actor = adminActorFor(issuer);
+        await mint({ actor, audience: { version: 1, customerIds: [buyer] } });
+        const before = await count(sql`SELECT count(*)::int AS n FROM gift_card_batches`);
+        await expect(
+          mint({ actor, audience: { ...base, purchase: 'NEVER_PURCHASED' } }),
+        ).rejects.toMatchObject({ kind: 'PERMISSION_DENIED' });
+        expect(await count(sql`SELECT count(*)::int AS n FROM gift_card_batches`)).toBe(before);
+      }
+    });
+
+    it('rechecks live membership, preserves an ineligible code and records only successful redemptions', async () => {
+      await setFlag(true);
+      const buyer = await customer('957400');
+      const other = await customer('957401');
+      const audience = {
+        version: 1 as const,
+        customerIds: [buyer],
+        walletBalance: { currency: 'IRT' as const, minMinor: '100', maxMinor: null },
+      };
+      const batch = await mint({ audience });
+      const code = batch.codes[0] as string;
+      const denied = { outcome: 'REJECTED', rejection: 'INELIGIBLE' };
+      expect((await ctx.container.audience.preview(tenantA, owner, audience)).customers).toBe(0);
+      expect(await redeem(buyer, code)).toEqual(denied);
+      expect(await entries()).toHaveLength(0);
+      expect(await ctx.container.giftCards.history(tenantA, owner, batch.batchId)).toEqual({
+        entries: [],
+        next: null,
+      });
+      const unlocked = await mint();
+      for (const [index, id] of [buyer, other].entries())
+        expect((await redeem(id, unlocked.codes[index] as string)).outcome).toBe('REDEEMED');
+      expect((await ctx.container.audience.preview(tenantA, owner, audience)).customers).toBe(1);
+      expect(await redeem(other, code)).toEqual(denied);
+      const replayKey = key();
+      expect((await redeem(buyer, code, replayKey)).outcome).toBe('REDEEMED');
+      expect((await redeem(buyer, code, replayKey)).outcome).toBe('REDEEMED');
+      const page = await ctx.container.giftCards.history(tenantA, owner, batch.batchId);
+      expect(page.entries).toEqual([
+        { id: expect.any(String), customerId: buyer, redeemedAt: expect.any(String) },
+      ]);
+      expect(JSON.stringify(page)).not.toContain(code);
+      await expect(
+        ctx.container.giftCards.history(tenantA, operator, batch.batchId),
+      ).rejects.toThrow();
+      await expect(
+        ctx.container.giftCards.history(tenantB, ownerB, batch.batchId),
+      ).rejects.toThrow();
+      expect(await entries()).toHaveLength(3);
+    });
+
     it('credits the wallet once through the ledger, with both events, the audit row and the ops log line', async () => {
       await setFlag(true);
       const { batchId, codes } = await mint({ count: 2, amountMinor: 50_000n, label: 'نوروز' });
@@ -296,7 +402,11 @@ describe('gift cards', () => {
       expect(JSON.stringify(audit[0]?.after)).not.toContain(code);
 
       // The same code again — another key, the same customer — is refused, and nothing moves.
-      expect(await redeem(buyer, code)).toEqual({ outcome: 'REJECTED', rejection: 'USED' });
+      expect(await redeem(buyer, code)).toEqual({
+        outcome: 'REJECTED',
+        rejection: 'USED',
+        own: true,
+      });
       expect(await entries()).toHaveLength(1);
       expect(await attempts(buyer)).toEqual([{ outcome: 'USED' }]);
 
@@ -409,6 +519,12 @@ describe('gift cards', () => {
       // Another customer is not held by this one's limit.
       const other = await customer('950031');
       expect((await redeem(other, limited.codes[1] as string)).outcome).toBe('REDEEMED');
+
+      // Even at their personal cap a customer cannot identify a stranger's spent card.
+      expect(await redeem(buyer, limited.codes[1] as string)).toEqual({
+        outcome: 'REJECTED',
+        rejection: 'USED',
+      });
 
       // Disabled: the unredeemed code stops; the redeemed ones keep their money.
       const preview = await ctx.container.giftCards.disablePreview(tenantA, owner, limited.batchId);
@@ -651,6 +767,55 @@ describe('gift cards', () => {
       });
       const view = await ctx.container.giftCards.get(tenantA, owner, batchId);
       expect(view.exportAvailableUntil).toBeNull();
+    });
+
+    it('reactivates only unused codes without resetting prior redemptions or a two-code limit', async () => {
+      await setFlag(true);
+      const { batchId, codes } = await mint({ count: 4, perCustomerLimit: 2 });
+      const buyer = await customer('950117');
+      const other = await customer('950118');
+      expect((await redeem(buyer, codes[0]!)).outcome).toBe('REDEEMED');
+      const disabled = await ctx.container.giftCards.disable(tenantA, owner, batchId, {
+        reason: 'pause',
+        expectedUnredeemed: 3,
+        idempotencyKey: key(),
+      });
+      const command = {
+        reason: 'resume',
+        expectedUnredeemed: 3,
+        typedCount: 3,
+        confirmed: true as const,
+        disabledAt: disabled.view.batch.disabledAt!.toISOString(),
+        idempotencyKey: key(),
+      };
+      const resume = () => ctx.container.giftCards.reactivate(tenantA, owner, batchId, command);
+      await expect(
+        ctx.container.giftCards.reactivate(tenantA, operator, batchId, command),
+      ).rejects.toMatchObject({ kind: 'PERMISSION_DENIED' });
+      await expect(
+        ctx.container.giftCards.reactivate(tenantA, owner, batchId, { ...command, typedCount: 2 }),
+      ).rejects.toMatchObject({ code: COMMERCE_ERROR_CODES.GIFT_CARD_CONFIRMATION_MISMATCH });
+      await expect(
+        adminAt(disabled.view.batch.expiresAt).reactivate(tenantA, owner, batchId, command),
+      ).rejects.toMatchObject({ code: COMMERCE_ERROR_CODES.GIFT_CARD_BATCH_INVALID });
+      await Promise.all([resume(), resume()]);
+      expect(
+        await count(
+          sql`SELECT count(*)::int AS n FROM outbox_messages WHERE event_type='GiftCardBatchReactivated' AND aggregate_id=${batchId}`,
+        ),
+      ).toBe(1);
+      expect(await redeem(other, codes[0]!)).toEqual({ outcome: 'REJECTED', rejection: 'USED' });
+      expect((await redeem(buyer, codes[1]!)).outcome).toBe('REDEEMED');
+      expect(await redeem(buyer, codes[0]!)).toEqual({
+        outcome: 'REJECTED',
+        rejection: 'USED',
+        own: true,
+      });
+      expect(await redeem(buyer, codes[2]!)).toEqual({
+        outcome: 'REJECTED',
+        rejection: 'LIMIT_REACHED',
+      });
+      expect(await entries(buyer)).toHaveLength(2);
     });
 
     it('disables only the unredeemed codes, confirmed against the previewed count, and says so on a repeat', async () => {

@@ -3,6 +3,7 @@ import {
   type Clock,
   type IdempotencyStore,
   type IdGenerator,
+  type OperationalEventRecorder,
   type SecretCipher,
   type SettingKey,
   type TemplateKey,
@@ -77,6 +78,7 @@ export function buildHostedBackups(deps: {
   readonly clock: Clock;
   readonly ids: IdGenerator;
   readonly ownerAlerts?: OwnerExportAlerts;
+  readonly opsLog: OperationalEventRecorder;
   /** The ops group's backups topic, asked in the HOSTED tenant's scope (its own group). */
   readonly opsGroup: Pick<OpsGroupBackupTopic, 'route' | 'delivered'>;
   readonly channelFor: HostedGroupDeliveryDeps['channelFor'];
@@ -167,6 +169,7 @@ export function buildHostedBackups(deps: {
   const hostedRuns = new DrizzleHostedArchiveRuns(deps.database.db);
   const hostedFiles = new FilesystemHostedArchiveFiles(deps.workRoot);
   const hostedBackups = new HostedBackupService({
+    opsLog: deps.opsLog,
     section: deps.section,
     owner: deps.owner,
     bots: deps.bots,

@@ -48,11 +48,15 @@ function auditView(row: DigitalCatalogEntity | null): Record<string, unknown> | 
       maxQuantity: row.maxQuantity,
       form: row.form,
       price: row.price,
+      ...(row.policy.pricing?.amount === null ? { procurementBasis: row.cost } : {}),
       fixedStars: row.fixedStars,
       availability: row.availability,
       purchaseLimits: row.purchaseLimits,
       policy: {
         warrantyDays: row.policy.warrantyDays,
+        ...(row.policy.followProduct ? { followProduct: true } : {}),
+        ...(row.policy.pricing === undefined ? {} : { pricing: row.policy.pricing }),
+        ...(row.policy.resellerOnly === undefined ? {} : { resellerOnly: row.policy.resellerOnly }),
         termsFingerprint: hashRequest(row.policy.termsFa),
         ...(row.policy.resellerOffers === undefined
           ? {}
@@ -72,6 +76,7 @@ function auditView(row: DigitalCatalogEntity | null): Record<string, unknown> | 
     return {
       ...labels,
       categoryId: row.categoryId,
+      productPricing: row.productPricing ?? null,
       descriptionFa: row.descriptionFa,
       sortOrder: row.sortOrder,
       // Preserve list order and substitutions without placing usable media references in audit.
@@ -98,9 +103,25 @@ const EDIT_RESELLERS = 'resellers.edit';
 const ENTITY = 'DigitalCatalog';
 
 function visibleVariant(row: DigitalCatalogEntity, cost: boolean, offers: boolean) {
+  if ('categoryId' in row && !cost) {
+    const { productPricing: _private, ...publicProduct } = row;
+    return publicProduct;
+  }
   if (!('cost' in row)) return row;
-  const { resellerOffers: _offers, ...retailTerms } = row.policy;
-  return { ...row, cost: cost ? row.cost : null, policy: offers ? row.policy : retailTerms };
+  const { resellerOffers, resellerOnly, pricing, ...retailTerms } = row.policy;
+  return {
+    ...row,
+    // A calculated variant has no fixed price. Readers without rule access
+    // must not see an older fixed amount as the current sale price.
+    price: !cost && pricing ? { ...row.price, amountMinor: '0' } : row.price,
+    cost: cost ? row.cost : null,
+    policy: {
+      ...retailTerms,
+      ...(cost && pricing !== undefined ? { pricing } : {}),
+      ...(offers && resellerOffers !== undefined ? { resellerOffers } : {}),
+      ...(offers && resellerOnly !== undefined ? { resellerOnly } : {}),
+    },
+  };
 }
 
 export class DigitalCatalogService {
@@ -113,7 +134,7 @@ export class DigitalCatalogService {
       digitalCatalogResourceSchema.parse(resource),
       digitalCatalogQuerySchema.parse(query).after,
     );
-    if (resource !== 'variants') return page;
+    if (resource !== 'variants' && resource !== 'products') return page;
     const [cost, offers] = await Promise.all([
       this.deps.guard.has(scope, actor, EDIT),
       this.deps.guard.has(scope, actor, VIEW_RESELLERS),
@@ -152,7 +173,8 @@ export class DigitalCatalogService {
       if (
         'draft' in command &&
         'policy' in command.draft &&
-        command.draft.policy.resellerOffers !== undefined
+        (command.draft.policy.resellerOffers !== undefined ||
+          command.draft.policy.resellerOnly !== undefined)
       ) {
         await this.deps.guard.check(scope, actor, EDIT_RESELLERS, tx);
       }

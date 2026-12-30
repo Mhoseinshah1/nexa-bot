@@ -28,11 +28,13 @@ export function AudienceBuilder({
   onChange,
   disabled = false,
   mayUsePurchaseFilters = false,
+  hidePurchaseHistory = false,
 }: {
   value: AudienceDraft;
   onChange: (next: AudienceDraft) => void;
   disabled?: boolean;
   mayUsePurchaseFilters?: boolean;
+  hidePurchaseHistory?: boolean;
 }) {
   return (
     <AudienceConditions
@@ -40,6 +42,7 @@ export function AudienceBuilder({
       onChange={onChange}
       disabled={disabled}
       mayUsePurchaseFilters={mayUsePurchaseFilters}
+      hidePurchaseHistory={hidePurchaseHistory}
     />
   );
 }

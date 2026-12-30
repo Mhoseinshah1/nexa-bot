@@ -1,5 +1,6 @@
+import { digitalMoneyInFlight } from './digital-money-in-flight.js';
 import { digitalFormFieldsSchema, digitalVariantSchema, type TenantContext } from '@nexa/contracts';
-import { and, count, eq, exists, gt, isNotNull, ne, notInArray, or, sql } from 'drizzle-orm';
+import { and, count, eq, exists, gt, ne, notInArray, or, sql } from 'drizzle-orm';
 import {
   ScopeBound,
   withSystemScopeIn,
@@ -12,7 +13,6 @@ import {
   dpOrderLines,
   dpProducts,
   dpVariants,
-  gatewayInvoices,
   orders,
   payments,
 } from '../../../../infrastructure/persistence/schema.js';
@@ -182,7 +182,6 @@ export class DrizzleDigitalOrderConfirmRepository
           eq(dpOrderLines.variantId, variantId),
           eq(orders.customerId, customerId),
           notInArray(orders.state, ['CANCELLED', 'EXPIRED', 'REFUNDED']),
-          // A granted pre-checkout can still produce a charge after its stock hold expires.
           or(
             ne(orders.state, 'AWAITING_PAYMENT'),
             gt(orders.expiresAt, at),
@@ -190,33 +189,7 @@ export class DrizzleDigitalOrderConfirmRepository
               tx
                 .select({ id: payments.id })
                 .from(payments)
-                .where(
-                  and(
-                    eq(payments.orderId, orders.id),
-                    eq(payments.tenantId, orders.tenantId),
-                    eq(payments.businessDomain, 'DIGITAL'),
-                    eq(payments.state, 'PENDING'),
-                    or(
-                      isNotNull(payments.checkoutHeldUntil),
-                      // An authenticated charge recorded before settlement is still an obligation.
-                      exists(
-                        tx
-                          .select({ id: gatewayInvoices.paymentId })
-                          .from(gatewayInvoices)
-                          .where(
-                            and(
-                              eq(gatewayInvoices.tenantId, payments.tenantId),
-                              eq(gatewayInvoices.paymentId, payments.id),
-                              eq(gatewayInvoices.provider, 'TELEGRAM_STARS'),
-                              eq(gatewayInvoices.conversionPolicy, 'FIXED_STARS'),
-                              eq(gatewayInvoices.providerPaid, true),
-                              isNotNull(gatewayInvoices.providerChargeId),
-                            ),
-                          ),
-                      ),
-                    ),
-                  ),
-                ),
+                .where(digitalMoneyInFlight(orders.tenantId, orders.id)),
             ),
           ),
         ),

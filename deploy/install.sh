@@ -988,7 +988,27 @@ install_assets() {
   nexa_ok "assets installed; botctl is at ${NEXA_BIN_DIR}/botctl"
 }
 
+# Read values, never source deploy.env. Explicit installer arguments win.
+load_deploy_defaults() {
+  local file="${NEXA_CONFIG_DIR}/deploy.env" proxy
+  DOMAIN="${DOMAIN:-$(nexa_env_value "$file" NEXA_DOMAIN || true)}"
+  ACME_EMAIL="${ACME_EMAIL:-$(nexa_env_value "$file" NEXA_ACME_EMAIL || true)}"
+  if [ -z "${NEXA_EDGE_SUBNET:-}" ]; then
+    NEXA_EDGE_SUBNET="$(nexa_env_value "$file" NEXA_EDGE_SUBNET || true)"
+  fi
+  NEXA_EDGE_SUBNET="${NEXA_EDGE_SUBNET:-172.29.0.0/24}"
+  if [ -z "${NEXA_DATA_SUBNET:-}" ]; then
+    NEXA_DATA_SUBNET="$(nexa_env_value "$file" NEXA_DATA_SUBNET || true)"
+  fi
+  if [ -f "${NEXA_CONFIG_DIR}/nexa.env" ]; then
+    proxy="$(nexa_env_value "${NEXA_CONFIG_DIR}/nexa.env" TRUSTED_PROXY_IPS || true)"
+    [ "$proxy" = "$NEXA_EDGE_SUBNET" ] ||
+      nexa_die "TRUSTED_PROXY_IPS in nexa.env must match NEXA_EDGE_SUBNET in deploy.env before reinstalling."
+  fi
+}
+
 write_deploy_env() {
+  load_deploy_defaults
   local image="$1"
   local file="${NEXA_CONFIG_DIR}/deploy.env"
   nexa_step "recording the deployment settings"
@@ -996,7 +1016,13 @@ write_deploy_env() {
   # F-02: the operator's own memory limits survive a rerun of the installer, which rewrites
   # this file whole, and a fresh install may be given them in its environment
   # (`NEXA_OVERRIDE_MEM_ASSISTANT=512m ./install.sh ...`). The environment wins.
-  local key kept overrides=""
+  local key kept overrides="" host_memory
+  host_memory="${NEXA_HOST_MEMORY_MB:-$(nexa_env_value "$file" NEXA_HOST_MEMORY_MB || true)}"
+  if [ -n "$host_memory" ]; then
+    [[ $host_memory =~ ^[1-9][0-9]*$ ]] || nexa_die "NEXA_HOST_MEMORY_MB must be a positive number."
+    overrides="NEXA_HOST_MEMORY_MB=${host_memory}
+"
+  fi
   for key in NEXA_OVERRIDE_MEM_PROVISIONER NEXA_OVERRIDE_MEM_ASSISTANT \
     NEXA_OVERRIDE_BACKUP_VERIFY_MEMORY NEXA_PILOT_ASSISTANT_MEMORY; do
     kept="${!key:-}"
@@ -1020,7 +1046,7 @@ write_deploy_env() {
     printf 'NEXA_ACME_EMAIL=%s\n' "$ACME_EMAIL"
     printf 'NEXA_CONFIG_DIR=%s\n' "$NEXA_CONFIG_DIR"
     printf 'NEXA_DEPLOY_DIR=%s\n' "$NEXA_DEPLOY_DIR"
-    printf 'NEXA_EDGE_SUBNET=%s\n' "${NEXA_EDGE_SUBNET:-172.29.0.0/24}"
+    printf 'NEXA_EDGE_SUBNET=%s\n' "$NEXA_EDGE_SUBNET"
     printf 'NEXA_DATA_SUBNET=%s\n' "${NEXA_DATA_SUBNET:-172.29.1.0/24}"
     # The generation of the edge configuration this installation starts with.
     # `install_assets` has already put the Caddy files on the host, so this is a
@@ -1621,6 +1647,8 @@ INCOMPLETE_UNPROVEN
 }
 
 main() {
+  move_refuse_if_frozen
+  load_deploy_defaults
   # Preflight and the layout come FIRST, and only then the lock.
   #
   # The lock file lives in the state directory, so taking it earlier would
@@ -1636,6 +1664,7 @@ main() {
   # One writer at a time, exactly as botctl update and rollback take it: an
   # installer racing an update would interleave migrations.
   nexa_acquire_lock 0
+  move_refuse_if_frozen
 
   check_registry
 

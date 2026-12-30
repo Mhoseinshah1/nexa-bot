@@ -47,11 +47,28 @@ export async function miniAppCall(
   /** `shop`: a route of the digital shop, the only ones a session outside Telegram reaches. */
   options: { readonly gated: boolean; readonly shop?: true },
 ): Promise<MiniAppCall> {
-  const correlationId = correlationOf(container);
   const header = request.headers['authorization'];
   const context = await container.miniApp.sessions.authenticate(
     typeof header === 'string' ? header : undefined,
   );
+  return checkedCall(container, context, options);
+}
+
+export async function downloadCall(container: Container, ticket: string, pin: string) {
+  const { context, serviceId } = await container.miniApp.sessions.consumeDownload(
+    ticket,
+    pin,
+    correlationOf(container),
+  );
+  return { call: await checkedCall(container, context, { gated: true }), serviceId };
+}
+
+async function checkedCall(
+  container: Container,
+  context: MiniAppContext,
+  options: { readonly gated: boolean; readonly shop?: true },
+): Promise<MiniAppCall> {
+  const correlationId = correlationOf(container);
   if (context.outsideTelegram && options.shop !== true) throw notFound();
   await container.miniApp.rateLimit.check(
     {

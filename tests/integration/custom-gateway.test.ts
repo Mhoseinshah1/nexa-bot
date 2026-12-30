@@ -202,12 +202,12 @@ describe('the custom gateway, through the one settlement path', () => {
       provider: 'CUSTOM',
       config: { ...OPEN_ROUTE, customerFeeBasisPoints: options.fee ?? 0 },
     });
+    await setEndpoint(BASE, options.allowlist ?? []);
     await ctx.container.paymentGateways.setCredential(tenantA, owner, {
       idempotencyKey: key(),
       provider: 'CUSTOM',
       apiKey: SECRET,
     });
-    await setEndpoint(BASE, options.allowlist ?? []);
     await setStatus('ACTIVE');
   }
 
@@ -354,6 +354,15 @@ describe('the custom gateway, through the one settlement path', () => {
       );
       expect(facts.endpointSet).toBe(false);
       await setEndpoint();
+      // A secret saved before the first address was never bound to that origin.
+      expect(
+        (await ctx.container.paymentGateways.factsFor(tenantA, 'CUSTOM')).credentialSetAt,
+      ).toBeNull();
+      await ctx.container.paymentGateways.setCredential(tenantA, owner, {
+        idempotencyKey: key(),
+        provider: 'CUSTOM',
+        apiKey: SECRET,
+      });
       expect((await setStatus('ACTIVE')).status).toBe('ACTIVE');
     });
 
@@ -416,6 +425,24 @@ describe('the custom gateway, through the one settlement path', () => {
       expect(audits[0]?.after).toMatchObject({ endpointBaseUrl: BASE });
     });
 
+    it('does not check an earlier destination with the new bridge key', async () => {
+      await setEndpoint();
+      const moved = 'https://other-bridge.example/new';
+      await setEndpoint(moved);
+      await ctx.container.paymentGateways.setCredential(tenantA, owner, {
+        idempotencyKey: key(),
+        provider: 'CUSTOM',
+        apiKey: SECRET,
+      });
+      const store = new DrizzleGatewayCredentialStore(
+        ctx.container.database.db,
+        ctx.container.cipher,
+        () => ctx.container.ids.uuid(),
+      );
+      expect(await store.read(tenantA, 'CUSTOM', BASE)).toBeNull();
+      expect(await store.read(tenantA, 'CUSTOM', moved)).toBe(SECRET);
+    });
+
     it('refuses to change the bridge address while the route is ACTIVE', async () => {
       await enableCustom();
       const refused = await setEndpoint('https://other-bridge.example').catch(
@@ -442,12 +469,12 @@ describe('the custom gateway, through the one settlement path', () => {
     });
 
     it('the connection test pings the bridge with the stored secret and records the result', async () => {
+      await setEndpoint();
       await ctx.container.paymentGateways.setCredential(tenantA, owner, {
         idempotencyKey: key(),
         provider: 'CUSTOM',
         apiKey: SECRET,
       });
-      await setEndpoint();
       // The container's own adapter would dial out; the check is exercised against the lane's
       // adapter in the unit and TLS suites. Here: the route exposes the check.
       expect(ctx.container.paymentGateways.checkSupported('CUSTOM')).toBe(true);
@@ -723,6 +750,9 @@ describe('the custom gateway, through the one settlement path', () => {
       await setStatus('DISABLED');
       await setEndpoint('https://new-bridge.example/v2');
       expect((await route())?.endpointBaseUrl).toBe('https://new-bridge.example/v2');
+      expect(
+        (await ctx.container.paymentGateways.factsFor(tenantA, 'CUSTOM')).credentialSetAt,
+      ).toBeNull();
     });
 
     it('an open attempt keeps asking the bridge that created it after the route’s URL changes', async () => {

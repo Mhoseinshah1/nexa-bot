@@ -62,6 +62,8 @@ export const PROVIDER_CODE_LABELS: Readonly<Record<string, WebKey>> = {
   CREATED: 'web.provcode_created',
   CREATE_FAILED: 'web.provcode_create_failed',
   CREATE_UNKNOWN: 'web.provcode_create_unknown',
+  'nexa.tonpays_v2_order_not_found': 'web.provcode_v2_order_not_found',
+  'nexa.tonpays_v2_retry_pending': 'web.provcode_v2_retry_pending',
   CREATING: 'web.provcode_creating',
   'gateway_invoice.reconcile_inquiry_requested':
     'web.provcode_gateway_invoice_reconcile_inquiry_requested',

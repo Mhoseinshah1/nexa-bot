@@ -1529,14 +1529,23 @@ describe('PR-3 — automatic deletion of finished services', () => {
   });
 
   it('RLS: one tenant’s pass and its rows never reach another tenant', async () => {
-    const b = await tenantFixture(tenantB, SEED_IDS.categoryB, BOT_B, 'b');
-    await setFlag(b, true);
+    const inA = await activeService(a, '960111');
+    // Build both installations' active services through the real loopback fake.
+    // Only the current installation may dial it. Restore A before testing either pass.
+    let b: TenantFixture;
+    let inB: string;
+    ctx.container.setInstallationTenant(tenantB.tenantId);
+    try {
+      b = await tenantFixture(tenantB, SEED_IDS.categoryB, BOT_B, 'b');
+      await setFlag(b, true);
+      inB = await activeService(b, '960112');
+    } finally {
+      ctx.container.setInstallationTenant(tenantA.tenantId);
+    }
     for (const t of [a, b]) {
       await setSetting(t, 'after_time_days', 2);
       await setSetting(t, 'warn_hours', 24);
     }
-    const inA = await activeService(a, '960111');
-    const inB = await activeService(b, '960112');
     for (const id of [inA, inB]) {
       await expire(id, { trafficUsedUp: false });
       await age(id, 3);

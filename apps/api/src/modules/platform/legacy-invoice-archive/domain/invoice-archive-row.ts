@@ -8,8 +8,10 @@ import {
   type LegacyInvoiceRevisionReason,
 } from '@nexa/contracts';
 import { parseLegacyTomanMinor } from '../../../commerce/legacy-product-review/domain/legacy-product-facts.js';
-import { legacyCodePanel } from '../../legacy-importer/application/decisions.js';
-import { LEGACY_LIVE_STATUSES } from '../../legacy-importer/application/source-port.js';
+import {
+  LEGACY_LIVE_STATUSES,
+  legacyCodePanel,
+} from '../../legacy-importer/domain/legacy-invoice.js';
 
 /**
  * Mirza migration PR3 — what ONE archived legacy invoice is (`docs/legacy-migration/

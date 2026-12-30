@@ -611,6 +611,8 @@ export const CONTROL_ERROR_CODES = {
   CLIENT_APP_VIDEO_BOT_UNAVAILABLE: 'control.client_app_video_bot_unavailable',
   /** No such video prompt of this administrator for this app. */
   CLIENT_APP_VIDEO_SESSION_NOT_FOUND: 'control.client_app_video_session_not_found',
+  /** The isolated artwork decoder is busy or unavailable. Retry with the same image. */
+  IMAGE_PROCESSOR_UNAVAILABLE: 'control.image_processor_unavailable',
 } as const;
 
 /**
@@ -1479,10 +1481,8 @@ export const COMMERCE_ERROR_CODES = {
    * An entered discount code that will not be applied — for EVERY reason.
    *
    * Unknown, inactive, out of its window, out of scope, exhausted, or skipped by the
-   * stacking rule: one code and one customer sentence (`bot.discount.rejected`), because
-   * distinguishing them tells a customer which guessed codes exist. The reason is in the
-   * error's details as a `DISCOUNT_REFUSAL_REASONS` member, for the audit row and the
-   * operator. `docs/wp8-pricing-audit.md` P4.
+   * stacking rule: one error code. Raw reasons stay internal. A separate customerReason
+   * may be shown only for a personally used or individually assigned discount.
    */
   DISCOUNT_CODE_REJECTED: 'commerce.discount_code_rejected',
   /**

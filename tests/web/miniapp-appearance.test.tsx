@@ -47,6 +47,44 @@ function routes(
 }
 
 describe('Mini App appearance', () => {
+  it.each([
+    ['control.image_processor_unavailable', null, /کمی بعد همین تصویر/u],
+    ['commerce.media_invalid', 'TOO_LARGE', /حجم تصویر بیش از حد مجاز/u],
+    ['commerce.media_invalid', 'IMAGE_DIMENSIONS_INVALID', /حداکثر 2048 پیکسل باشند/u],
+    ['commerce.media_invalid', 'UNREADABLE', /تصویر خوانده نشد/u],
+  ] as const)('shows a Persian catalogue remedy for %s %s', async (code, reason, message) => {
+    const url = '/miniapp-appearance/' + BOT + '/catalog-art/digital';
+    const entries = [{ id: BOT, category: false, title: 'محصول', digest: null }];
+    stubApi([
+      ...routes(),
+      { method: 'GET', url: url + '?preview=1', body: { enabled: true, version: 4, entries } },
+      {
+        method: 'POST',
+        url,
+        status: reason ? 400 : 502,
+        body: {
+          error: {
+            kind: reason ? 'VALIDATION' : 'UPSTREAM_UNAVAILABLE',
+            code,
+            message: 'Failure',
+            correlationId: 'image-test',
+            ...(reason ? { details: { reason, maxSide: 2048 } } : {}),
+          },
+        },
+      },
+    ]);
+    renderPage(<MiniAppAppearancePage denied={false} mayEdit digitalArt />);
+    fireEvent.click(await screen.findByRole('button', { name: 'تصاویر' }));
+    fireEvent.click(await screen.findByLabelText('محصول'));
+    fireEvent.change(document.getElementById('catalog-image-digital')!, {
+      target: { files: [new File(['test'], 'test.png', { type: 'image/png' })] },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'اعمال تصویر' }));
+    fireEvent.click(screen.getAllByRole('button', { name: 'اعمال تصویر' }).at(-1)!);
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'اعمال تصویر' })).toBeEnabled();
+  });
+
   it('shows inherited artwork without marking the variant as assigned and saves only variant IDs', async () => {
     const url = '/miniapp-appearance/' + BOT + '/catalog-art/digital';
     const entries = [

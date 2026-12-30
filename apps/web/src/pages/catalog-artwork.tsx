@@ -1,11 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import {
-  MINIAPP_APPEARANCE_IMAGE_MAX_BYTES,
-  saveCatalogArtSchema,
-  type ArtShop,
-  type CatalogArt,
-} from '@nexa/contracts';
+import { saveCatalogArtSchema, type ArtShop, type CatalogArt } from '@nexa/contracts';
 import { catalogArtImageUrl, fetchCatalogArt, saveCatalogArt } from '../api/client';
 import { formatNumber } from '../format';
 import { t } from '../i18n/web.fa';
@@ -13,7 +8,7 @@ import { useSubmissionKey } from '../submission-key';
 import { Card, Banner, ErrorRef, StateSwitch, useToast } from '../ui/kit';
 import { ConfirmDialog } from '../ui/confirm-dialog';
 import { FilePicker } from '../ui/file-picker';
-import { DraftImage, fileAsBase64 } from './appearance-image';
+import { DraftImage, fileAsBase64, draftImageError, imageSaveError } from './appearance-image';
 import { messageFor } from './settings';
 
 type Props = { botId: string; shop: ArtShop; fallback: string | null };
@@ -100,11 +95,7 @@ function Editor({
     },
     onError: (error) => submission.settleOn(error),
   });
-  const invalid =
-    file !== null &&
-    (!['image/png', 'image/jpeg'].includes(file.type) ||
-      file.size > MINIAPP_APPEARANCE_IMAGE_MAX_BYTES ||
-      !file.size);
+  const invalid = file ? draftImageError(file) : null;
   const scope = t(
     variant
       ? 'web.catalog_art_variants'
@@ -236,8 +227,9 @@ function Editor({
         onFiles={(files) => setFile(files[0] ?? null)}
         disabled={save.isPending}
       />
+      <p className="muted small">{t('web.catalog_image_limit')}</p>
       {invalid ? (
-        <Banner tone="danger">{t('web.miniapp_appearance_image_invalid')}</Banner>
+        <Banner tone="danger">{invalid}</Banner>
       ) : (
         file && <DraftImage file={file} alt={scope} />
       )}
@@ -245,7 +237,11 @@ function Editor({
         type="button"
         className="btn primary"
         disabled={
-          overLimit || !file || invalid || !ids.length || (!replace && ids.length === existing)
+          overLimit ||
+          !file ||
+          invalid !== null ||
+          !ids.length ||
+          (!replace && ids.length === existing)
         }
         onClick={() => setConfirm('apply')}
       >
@@ -283,7 +279,7 @@ function Editor({
       )}
       {save.isError && (
         <Banner tone="danger">
-          <p>{messageFor(save.error)}</p>
+          <p>{imageSaveError(save.error) ?? messageFor(save.error)}</p>
           <ErrorRef error={save.error} />
           <button type="button" className="btn secondary" onClick={() => void reload()}>
             {t('web.miniapp_appearance_reload')}

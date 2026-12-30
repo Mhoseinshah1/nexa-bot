@@ -18,7 +18,7 @@ import {
   type PriceQuotePersonalDiscount,
   type PriceQuoteStep,
 } from '@nexa/contracts';
-import type { OrderTotalsRecord } from '../../orders/application/ports.js';
+import type { OrderTotalsRecord } from '../../orders/domain/order-totals.js';
 
 /**
  * The purposes that make a customer no longer a first-time buyer (Package D): a service

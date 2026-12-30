@@ -1,4 +1,4 @@
-import { CURRENCY_CODES } from '@nexa/contracts';
+import { CURRENCY_CODES, SUPPLIER_SIMULATION_STATES } from '@nexa/contracts';
 import { sql } from 'drizzle-orm';
 import {
   bigint,
@@ -56,6 +56,8 @@ export const dpSupplierMappings = pgTable(
     variantId: uuid('variant_id').notNull(),
     sku: text('sku').notNull(),
     currency: text('currency', { enum: CURRENCY_CODES }).notNull(),
+    available: boolean('available').notNull().default(true),
+    priority: integer('priority').notNull().default(100),
     maxQuantity: integer('max_quantity').notNull(),
     maxTotal: bigint('max_total_minor', { mode: 'bigint' }),
     enabled: boolean('enabled').notNull(),
@@ -81,6 +83,7 @@ export const dpSupplierMappings = pgTable(
       columns: [table.tenantId, table.variantId],
       foreignColumns: [dpVariants.tenantId, dpVariants.id],
     }),
+    check('dp_supplier_mappings_priority_check', sql`${table.priority} BETWEEN 1 AND 9999`),
     check('dp_supplier_mappings_currency_check', enumCheck('currency', CURRENCY_CODES)),
     check(
       'dp_supplier_mappings_limits_check',
@@ -102,6 +105,7 @@ export const dpSupplierPurchases = pgTable(
     sku: text('sku').notNull(),
     quantity: integer('quantity').notNull(),
     currency: text('currency', { enum: CURRENCY_CODES }).notNull(),
+    simulation: text('simulation', { enum: SUPPLIER_SIMULATION_STATES }),
     estimatedTotal: bigint('estimated_total_minor', { mode: 'bigint' }).notNull(),
     createdAt: timestamptz('created_at').notNull(),
   },
@@ -118,6 +122,10 @@ export const dpSupplierPurchases = pgTable(
       columns: [table.tenantId, table.mappingId],
       foreignColumns: [dpSupplierMappings.tenantId, dpSupplierMappings.id],
     }),
+    check(
+      'dp_supplier_purchases_simulation_check',
+      enumCheck('simulation', SUPPLIER_SIMULATION_STATES),
+    ),
     check('dp_supplier_purchases_currency_check', enumCheck('currency', CURRENCY_CODES)),
     check(
       'dp_supplier_purchases_amount_check',

@@ -1,11 +1,20 @@
 import type { TetraPayEvidence } from '@nexa/contracts';
 import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lte, ne, or, sql } from 'drizzle-orm';
+import { TETRAPAY_CLAIM_MS } from '../application/tetrapay-ports.js';
 import { STARS_REFUNDED_STATUS } from '../domain/telegram-stars.js';
 import {
+  TONPAYS_V2_RECEIPT_SEEN,
+  TONPAYS_V2_RETRY_PENDING,
   tonPaysV2InvoiceBreakdown,
   type TonPaysV2InvoiceObservation,
 } from '../domain/tonpays-v2.js';
-import { receiptInFlight, type PaymentLane } from './drizzle-payment.repository.js';
+import type { PaymentLane } from './drizzle-payment.repository.js';
+import {
+  lostV2CreateAudit,
+  pendingPayout,
+  receiptFiledCondition,
+  receiptInFlight,
+} from './payment-ops-queue-sql.js';
 import type {
   FxBaseAsset,
   FxSource,
@@ -32,6 +41,7 @@ import {
   type TransactionScope,
 } from '../../../../infrastructure/persistence/unit-of-work.js';
 import {
+  auditLogs,
   gatewayCustomerNumbers,
   gatewayInvoiceCards,
   gatewayInvoices,
@@ -655,10 +665,48 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
       .for('update', { skipLocked: true });
     const rows = await this.exec(tx)
       .update(gatewayInvoices)
-      .set({ creationClaimedUntil: leaseUntil, updatedAt: now })
+      .set({
+        creationClaimedUntil: leaseUntil,
+        // A pre-upgrade worker could have left a lost send queued without a
+        // stamp. Reconcile it by READ before considering another send.
+        creationErrorCode: sql`CASE WHEN ${gatewayInvoices.provider}='TONPAYS_V2'
+          AND ${gatewayInvoices.creationSentAt} IS NULL AND ${gatewayInvoices.creationAttempts}>0
+          AND ${lostV2CreateAudit(gatewayInvoices.tenantId, gatewayInvoices.paymentId, gatewayInvoices.providerOrderId)}
+          THEN ${TONPAYS_V2_RETRY_PENDING} ELSE ${gatewayInvoices.creationErrorCode} END`,
+        updatedAt: now,
+      })
       .where(and(claimable, sql`${gatewayInvoices.paymentId} IN ${due}`))
       .returning();
     return this.withPayments(scope, rows, tx);
+  }
+
+  // The token is the original lease before dispatch and the extended hold
+  // afterwards. Merely seeing CREATING cannot distinguish successive workers.
+  private creatingUnder(claimedUntil: Date) {
+    return and(
+      eq(gatewayInvoices.creationState, 'CREATING'),
+      eq(gatewayInvoices.creationClaimedUntil, claimedUntil),
+    );
+  }
+
+  async lockCreationForCancel(
+    scope: TenantContext,
+    paymentId: PaymentId,
+    claimedUntil: Date,
+    tx: unknown,
+  ): Promise<boolean> {
+    const rows = await this.exec(tx)
+      .select({ paymentId: gatewayInvoices.paymentId })
+      .from(gatewayInvoices)
+      .where(
+        and(
+          this.mine(requireTenantId(scope)),
+          eq(gatewayInvoices.paymentId, paymentId),
+          this.creatingUnder(claimedUntil),
+        ),
+      )
+      .for('update');
+    return rows.length > 0;
   }
 
   async markCreationSent(
@@ -672,7 +720,12 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
     const rows = await this.exec(tx)
       .update(gatewayInvoices)
       .set({
-        creationSentAt: now,
+        // Consume the same-order retry permission with the lease. A crash
+        // after this write leaves a stamp and no permission to send again.
+        creationSentAt: sql`COALESCE(${gatewayInvoices.creationSentAt}, ${now.toISOString()}::timestamptz)`,
+        creationErrorCode: sql`CASE WHEN ${gatewayInvoices.provider}='TONPAYS_V2'
+          AND ${gatewayInvoices.creationErrorCode}=${TONPAYS_V2_RETRY_PENDING}
+          THEN NULL ELSE ${gatewayInvoices.creationErrorCode} END`,
         creationAttempts: sql`${gatewayInvoices.creationAttempts} + 1`,
         creationClaimedUntil: fence.holdUntil,
         updatedAt: now,
@@ -681,9 +734,17 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
         and(
           this.mine(tenantId),
           eq(gatewayInvoices.paymentId, paymentId),
-          eq(gatewayInvoices.creationState, 'CREATING'),
-          isNull(gatewayInvoices.creationSentAt),
-          eq(gatewayInvoices.creationClaimedUntil, fence.claimedUntil),
+          this.creatingUnder(fence.claimedUntil),
+          or(
+            isNull(gatewayInvoices.creationSentAt),
+            and(
+              eq(gatewayInvoices.provider, 'TONPAYS_V2'),
+              eq(gatewayInvoices.creationErrorCode, TONPAYS_V2_RETRY_PENDING),
+              isNull(gatewayInvoices.providerInvoiceId),
+              isNull(gatewayInvoices.hintedInvoiceId),
+              isNull(gatewayInvoices.outcome),
+            ),
+          ),
         ),
       )
       .returning({ paymentId: gatewayInvoices.paymentId });
@@ -702,7 +763,8 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
       readonly finalAmount: bigint | null;
       readonly tetraPay?: TetraPayEvidence | null;
       readonly tonPaysV2?: TonPaysV2InvoiceObservation;
-      readonly recoverTonPaysV2?: true;
+      /** A POST must still own its extended claim. Recovery is an independently fenced GET. */
+      readonly source: { readonly holdUntil: Date } | 'V2_INQUIRY';
       readonly botPaymentUrl?: string | null;
       readonly buyerChatIdSent: boolean;
       readonly callbackUrlSent: boolean;
@@ -756,12 +818,12 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
         and(
           this.mine(tenantId),
           eq(gatewayInvoices.paymentId, paymentId),
-          created.recoverTonPaysV2 === true
+          created.source === 'V2_INQUIRY'
             ? and(
                 eq(gatewayInvoices.provider, 'TONPAYS_V2'),
                 eq(gatewayInvoices.creationState, 'CREATE_UNKNOWN'),
               )
-            : eq(gatewayInvoices.creationState, 'CREATING'),
+            : this.creatingUnder(created.source.holdUntil),
         ),
       )
       .returning({ paymentId: gatewayInvoices.paymentId });
@@ -1022,6 +1084,7 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
              */
             and(
               eq(gatewayInvoices.creationState, 'CREATE_UNKNOWN'),
+              or(ne(gatewayInvoices.provider, 'TONPAYS_V2'), isNull(gatewayInvoices.outcome)),
               inArray(gatewayInvoices.provider, [...ORDER_ID_INQUIRY_PROVIDERS]),
             ),
           ),
@@ -1042,6 +1105,7 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
   async recordCreationEnded(
     scope: TenantContext,
     paymentId: PaymentId,
+    claimedUntil: Date,
     to: 'CREATE_FAILED' | 'CREATE_UNKNOWN',
     errorCode: string,
     now: Date,
@@ -1071,7 +1135,7 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
         and(
           this.mine(tenantId),
           eq(gatewayInvoices.paymentId, paymentId),
-          eq(gatewayInvoices.creationState, 'CREATING'),
+          this.creatingUnder(claimedUntil),
         ),
       )
       .returning({ paymentId: gatewayInvoices.paymentId });
@@ -1081,6 +1145,7 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
   async deferCreation(
     scope: TenantContext,
     paymentId: PaymentId,
+    claimedUntil: Date,
     errorCode: string,
     retryAt: Date,
     now: Date,
@@ -1091,10 +1156,9 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
     const rows = await this.exec(tx)
       .update(gatewayInvoices)
       .set({
-        // Cleared ONLY here, where the provider said in so many words that it did not
-        // process the request — or (Round 11 A8) where it was never asked: the adapter's own
-        // limiter held it. Anywhere else a stamped send means the answer is unknown.
-        creationSentAt: null,
+        // A deferral clears only this send. A prior unanswered V2 send
+        // remains possible even when this particular retry was throttled.
+        ...(errorCode === TONPAYS_V2_RETRY_PENDING ? {} : { creationSentAt: null }),
         // Round 11 A8: a send that never left gives back the attempt its stamp counted.
         ...(options?.notSent === true
           ? { creationAttempts: sql`GREATEST(${gatewayInvoices.creationAttempts} - 1, 0)` }
@@ -1108,7 +1172,7 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
         and(
           this.mine(tenantId),
           eq(gatewayInvoices.paymentId, paymentId),
-          eq(gatewayInvoices.creationState, 'CREATING'),
+          this.creatingUnder(claimedUntil),
         ),
       )
       .returning({ paymentId: gatewayInvoices.paymentId });
@@ -1129,7 +1193,7 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
       .update(table)
       .set({
         creationState: 'CREATING',
-        creationSentAt: null,
+        creationErrorCode: TONPAYS_V2_RETRY_PENDING,
         creationRetryAt: retryAt,
         nextInquiryAt: null,
         inquiryClaimedUntil: null,
@@ -1142,6 +1206,8 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
           eq(table.provider, 'TONPAYS_V2'),
           eq(table.creationState, 'CREATE_UNKNOWN'),
           eq(table.inquiryClaimedUntil, leaseUntil),
+          isNull(table.outcome),
+          isNotNull(table.creationSentAt),
           isNull(table.providerInvoiceId),
           isNull(table.hintedInvoiceId),
           sql`${table.creationErrorCode} IS DISTINCT FROM 'order_id_already_used'`,
@@ -1405,6 +1471,25 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
     return rows.length > 0;
   }
 
+  // The tenant's append-only audit history survives retention and tenant
+  // archive restores (ADR 0007). Only the presence of a receipt is retained.
+  async hasTonPaysV2ReceiptEvidence(scope: TenantContext, paymentId: PaymentId, tx: unknown) {
+    const [row] = await this.exec(tx)
+      .select({ id: auditLogs.id })
+      .from(auditLogs)
+      .where(
+        and(
+          eq(auditLogs.tenantId, requireTenantId(scope)),
+          eq(auditLogs.entityType, 'Payment'),
+          eq(auditLogs.entityId, paymentId),
+          eq(auditLogs.action, TONPAYS_V2_RECEIPT_SEEN),
+          eq(auditLogs.result, 'SUCCESS'),
+        ),
+      )
+      .limit(1);
+    return row !== undefined;
+  }
+
   async recordInquiry(
     scope: TenantContext,
     paymentId: PaymentId,
@@ -1427,6 +1512,8 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
       readonly method?: string | null;
       readonly notBefore?: Date | null;
       readonly rateLimited?: boolean;
+      /** A V2 expiry probe consumes its slot and any manual request even on a 429. */
+      readonly expiryProbe?: boolean;
       readonly claimedUntil?: Date;
     },
     now: Date,
@@ -1515,7 +1602,21 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
         // A read already in flight might still describe the rejected one.
         ...(result.tetraPay != null && pendingDecisionRead !== null
           ? {
+              // A read already in flight at timeout cannot authorize a replay. Preserve
+              // the original decision and permit it only for the same underpayment.
               tetraPayPartialRequest: sql`CASE
+                WHEN (coalesce(${gatewayInvoices.tetraPayPartialRequest}->>'responseCode', 'UNKNOWN') = 'UNKNOWN'
+                    OR ${gatewayInvoices.tetraPayPartialRequest}->>'responseCode' ~ '^http[.](timeout|network([.][A-Z0-9_]+)?|5[0-9][0-9])$')
+                  AND coalesce(
+                    (${gatewayInvoices.tetraPayPartialRequest}->>'unknownAt')::timestamptz,
+                    (${gatewayInvoices.tetraPayPartialRequest}->>'sentAt')::timestamptz + ${TETRAPAY_CLAIM_MS} * interval '1 millisecond'
+                  ) < ${result.tetraPayReadStartedAt}::timestamptz
+                  AND ${result.tetraPay.status}::text = 'pending'
+                  AND coalesce(${gatewayInvoices.tetraPayPartialRequest}->>'receivedRial',
+                    ${gatewayInvoices.tetraPayEvidence}->'underpaid'->>'receivedRial')
+                      = ${result.tetraPay.underpaid?.receivedRial ?? null}::text
+                  THEN ${gatewayInvoices.tetraPayPartialRequest}
+                    || jsonb_build_object('responseCode', 'UNKNOWN', 'retryAt', ${now.toISOString()}::text)
                 WHEN ${gatewayInvoices.tetraPayPartialRequest}->>'decision' = 'reject'
                   AND (((${gatewayInvoices.tetraPayPartialRequest}->>'rejectedAt')::timestamptz
                       < ${result.tetraPayReadStartedAt}::timestamptz)
@@ -1540,13 +1641,14 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
         inquiryAttempts: sql`${gatewayInvoices.inquiryAttempts} + 1`,
         // Round 11 A8: a rate-limited inquiry asked nothing, so it spends none of the
         // post-deadline allowance and leaves an operator's request standing.
-        ...(result.postDeadline && result.rateLimited !== true
+        // V2 expiry probes have a hard cap, including manual reads on repeated 429s.
+        ...(result.postDeadline && (result.rateLimited !== true || result.expiryProbe === true)
           ? { postDeadlineInquiries: sql`${gatewayInvoices.postDeadlineInquiries} + 1` }
           : {}),
         nextInquiryAt,
         inquiryClaimedUntil: null,
         // An operator's request is answered by the inquiry it let through.
-        ...(result.rateLimited === true
+        ...(result.rateLimited === true && !result.expiryProbe
           ? {}
           : {
               reconcileInquiryRequestedAt:
@@ -1885,6 +1987,9 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
           // invoice. A timeout, local deadline, receipt or pending payout keeps the lock.
           sql`NOT COALESCE((
             ${gatewayInvoices.creationState} = 'CREATED'
+            AND ${gatewayInvoices.providerInvoiceId} IS NOT NULL
+            AND ${gatewayInvoices.lastSuccessfulInquiryAt} = ${gatewayInvoices.lastInquiryAt}
+            AND ${gatewayInvoices.lateCompletionObservedAt} IS NULL
             AND ${gatewayInvoices.providerStatus} = 'expired'
             AND ${gatewayInvoices.providerPaid} IS FALSE
             AND ${gatewayInvoices.tonPaysV2PaidAmount} = 0
@@ -1893,6 +1998,12 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
             AND ${gatewayInvoices.lastInquiryErrorCode} IS NULL
             AND (${gatewayInvoices.lastWebhookAt} IS NULL OR ${gatewayInvoices.lastWebhookAt} <= ${gatewayInvoices.lastInquiryAt})
             AND ${payments.providerReviewUntil} IS NULL
+            AND NOT ${receiptFiledCondition()} AND NOT ${pendingPayout()}
+            AND NOT EXISTS (SELECT 1 FROM tonpays_v2_callback_inbox c
+              WHERE c.tenant_id=${gatewayInvoices.tenantId}
+              AND c.provider_account_id=${gatewayInvoices.tonPaysV2AccountId}
+              AND c.order_id=${gatewayInvoices.providerOrderId}
+              AND c.event='invoice.approved')
             AND NOT ${receiptInFlight()}), false)`,
         ),
       )

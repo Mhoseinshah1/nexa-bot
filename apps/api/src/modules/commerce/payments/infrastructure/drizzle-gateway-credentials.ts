@@ -16,6 +16,8 @@ import {
   paymentGatewayCallBudgets,
   digitalGatewayCredentials,
   paymentGatewayCredentials,
+  paymentGateways,
+  paymentGatewayDomainSettings,
 } from '../../../../infrastructure/persistence/schema.js';
 import type {
   GatewayCallBudget,
@@ -117,15 +119,32 @@ export class DrizzleGatewayCredentialStore implements GatewayCredentialStore {
     return row ?? null;
   }
 
-  async read(scope: TenantContext, provider: PaymentGatewayProvider): Promise<string | null> {
-    return (await this.readVersioned(scope, provider))?.apiKey ?? null;
+  async read(
+    scope: TenantContext,
+    provider: PaymentGatewayProvider,
+    expectedEndpoint?: string | null,
+  ): Promise<string | null> {
+    return (await this.readVersioned(scope, provider, expectedEndpoint))?.apiKey ?? null;
   }
 
   async readVersioned(
     scope: TenantContext,
     provider: PaymentGatewayProvider,
+    expectedEndpoint?: string | null,
   ): Promise<{ readonly id: string; readonly apiKey: string; readonly setAt: Date } | null> {
     const tenantId = requireTenantId(scope);
+    // Connection checks must never combine an earlier route with a replacement
+    // account. Read both in one statement, keeping network I/O out of transactions.
+    const route = paymentGatewayDomainSettings;
+    const matches =
+      provider !== 'CUSTOM' || expectedEndpoint === undefined
+        ? undefined
+        : this.table === digitalGatewayCredentials
+          ? sql`EXISTS (SELECT 1 FROM ${route} WHERE ${route.tenantId}=${tenantId}
+            AND ${route.provider}=${provider} AND ${route.businessDomain}='DIGITAL'
+            AND ${route.providerConfig}->>'endpointBaseUrl' = ${expectedEndpoint})`
+          : sql`EXISTS (SELECT 1 FROM ${paymentGateways} WHERE ${paymentGateways.tenantId}=${tenantId}
+            AND ${paymentGateways.provider}=${provider} AND ${paymentGateways.endpointBaseUrl}=${expectedEndpoint})`;
     const [row] = await this.db
       .select({
         id: this.table.id,
@@ -136,7 +155,7 @@ export class DrizzleGatewayCredentialStore implements GatewayCredentialStore {
       .from(this.table)
       // Scoped by tenant AND provider: a key read that trusted either alone would be the
       // worst place in the payment module to omit a predicate.
-      .where(and(eq(this.table.tenantId, tenantId), eq(this.table.provider, provider)))
+      .where(and(eq(this.table.tenantId, tenantId), eq(this.table.provider, provider), matches))
       .limit(1);
     if (row === undefined) return null;
     const apiKey = this.cipher.decrypt(

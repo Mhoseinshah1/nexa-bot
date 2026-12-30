@@ -341,7 +341,13 @@ export function CatalogBrowser({
                         </div>
                       </div>
                       <span>
-                        <Money value={v.price} />
+                        {mayEdit && v.policy.pricing ? (
+                          t('web.dp_calculated')
+                        ) : v.price.amountMinor === '0' ? (
+                          '—'
+                        ) : (
+                          <Money value={v.price} />
+                        )}
                       </span>
                       <span>
                         {manual ? (

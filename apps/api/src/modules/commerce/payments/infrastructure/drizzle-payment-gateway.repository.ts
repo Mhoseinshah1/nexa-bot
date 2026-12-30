@@ -19,6 +19,7 @@ import {
 import {
   customers,
   gatewayInvoices,
+  paymentGatewayCredentials,
   paymentGateways,
   payments,
   tonPaysV2RefundReconciliations,
@@ -384,7 +385,11 @@ export class DrizzlePaymentGatewayRepository implements PaymentGatewayRepository
   async setEndpoint(
     scope: TenantContext,
     provider: PaymentGatewayProvider,
-    input: { readonly baseUrl: string; readonly ipAllowlist: readonly string[] },
+    input: {
+      readonly baseUrl: string;
+      readonly ipAllowlist: readonly string[];
+      readonly originChanged: boolean;
+    },
     now: Date,
     tx: unknown,
   ): Promise<PaymentGatewayRecord | null> {
@@ -406,6 +411,16 @@ export class DrizzlePaymentGatewayRepository implements PaymentGatewayRepository
       )
       .returning(COLUMNS);
     const row = rows[0];
+    if (row !== undefined && provider === 'CUSTOM' && input.originChanged) {
+      await this.exec(tx)
+        .delete(paymentGatewayCredentials)
+        .where(
+          and(
+            eq(paymentGatewayCredentials.tenantId, tenantId),
+            eq(paymentGatewayCredentials.provider, provider),
+          ),
+        );
+    }
     return row === undefined ? null : toRecord(row);
   }
 

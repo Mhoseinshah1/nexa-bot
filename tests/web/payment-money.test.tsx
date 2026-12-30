@@ -162,6 +162,46 @@ describe('the payment’s money on the Web Admin', () => {
     expect(document.body.textContent).not.toContain('103500.0000');
   });
 
+  it('gives support the order ID even when a lost create has no invoice ID', async () => {
+    const orderId = 'NX123456789012345678';
+    stubApi(
+      routes({
+        gatewayProvider: 'TONPAYS_V2',
+        state: 'EXPIRED',
+        evidenceKind: null,
+        confirmedAt: null,
+        gatewayInvoice: {
+          provider: 'TONPAYS_V2',
+          providerOrderId: orderId,
+          providerInvoiceId: null,
+          creationState: 'CREATE_UNKNOWN',
+          creationErrorCode: 'timeout',
+          providerStatus: null,
+          providerPaid: null,
+          lastInquiryAt: '2026-10-07T09:05:00.000Z',
+          lastInquiryErrorCode: 'nexa.tonpays_v2_order_not_found',
+          webhookStatusHint: null,
+          lastWebhookAt: null,
+          webhookCount: 0,
+          providerUnit: 'IRR',
+          sentAmount: '2500000',
+          conversionRateMinor: null,
+          providerChargeId: null,
+          requestAmount: null,
+          finalAmount: null,
+          creditAmount: null,
+          outcome: null,
+          lateCompletionObservedAt: null,
+          createdAt: '2026-10-07T08:00:00.000Z',
+        },
+      }),
+    );
+    renderPage(page());
+    const warning = await screen.findByText(t('web.payment_absence_escalate'));
+    expect(warning.textContent).toContain(orderId);
+    expect(document.body.textContent).toContain(t('web.provcode_v2_order_not_found'));
+  });
+
   it('shows TonPays V2 figures in provider rials and keeps its overpayment refund separate', async () => {
     stubApi(
       routes({

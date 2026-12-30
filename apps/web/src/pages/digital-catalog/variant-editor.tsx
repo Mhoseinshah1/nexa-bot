@@ -1,3 +1,10 @@
+import {
+  PriceFields,
+  preview,
+  useDigitalRate,
+  type PricingContext,
+  type PricingInput,
+} from './pricing';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -64,6 +71,7 @@ function variantInput(row: VariantRow | null) {
     titleFa: row?.titleFa ?? '',
     titleEn: row?.titleEn ?? null,
     productId: row?.productId ?? '',
+    followProduct: row?.policy.followProduct ?? false,
     denomination: row?.denomination ?? '',
     duration: String(row?.durationDays ?? ''),
     periodStart: row?.periodStart ?? ('DELIVERY' as DigitalPeriodStart),
@@ -72,6 +80,8 @@ function variantInput(row: VariantRow | null) {
     region: row?.region ?? '',
     minimum: String(row?.minQuantity ?? 1),
     maximum: String(row?.maxQuantity ?? 1),
+    pricing: { pricing: row?.policy.pricing ?? null, discountBps: null } as PricingInput,
+    resellerOnly: row?.policy.resellerOnly ?? false,
     amount: row?.price.amountMinor ?? '',
     currency: row?.price.currency ?? ('IRT' as CurrencyCode),
     stars: row?.fixedStars ?? '',
@@ -85,7 +95,14 @@ function variantInput(row: VariantRow | null) {
     warranty: String(row?.policy.warrantyDays ?? ''),
     resellerOffers:
       row?.policy.resellerOffers?.map((offer) => ({
-        ...offer,
+        tierId: offer.tierId,
+        amountMinor: offer.amountMinor,
+        minimum: String(offer.minQuantity ?? ''),
+        compareRetail: Boolean(offer.compareRetail),
+        pricing: {
+          pricing: offer.pricing ?? null,
+          discountBps: offer.discountBps ?? null,
+        } as PricingInput,
         fixedStars: offer.fixedStars ?? '',
       })) ?? null,
     strategy: plan?.strategy ?? ('INVENTORY' as Plan['strategy']),
@@ -104,13 +121,15 @@ function TierOffers({
   offers,
   tiers,
   currency,
-  cost,
+  context,
+  retail,
   onChange,
 }: {
   offers: OfferInput[];
   tiers: readonly { readonly id: string; readonly name: string }[];
   currency: CurrencyCode;
-  cost: string;
+  context: PricingContext;
+  retail: string | null;
   onChange: (offers: OfferInput[]) => void;
 }) {
   const choices = tiers
@@ -124,25 +143,42 @@ function TierOffers({
         <fieldset className="digital-editor-fields" key={offer.tierId}>
           <legend>{tiers.find(({ id }) => id === offer.tierId)?.name ?? offer.tierId}</legend>
           <div className="grid c2">
-            <Text
-              label={`${t('web.digital_price')} (${currency})`}
-              value={offer.amountMinor}
-              required
-              change={(amountMinor) =>
-                change(offer.tierId, { amountMinor: latinDigits(amountMinor) })
-              }
+            <PriceFields
+              context={context}
+              retail={retail}
+              amount={offer.amountMinor}
+              input={offer.pricing}
+              change={(pricing) => change(offer.tierId, { pricing })}
             />
+            <Text
+              label={t('web.dp_min_quantity')}
+              value={offer.minimum}
+              change={(v) => change(offer.tierId, { minimum: latinDigits(v) })}
+            />
+            <label>
+              <input
+                type="checkbox"
+                checked={offer.compareRetail}
+                onChange={(event) => change(offer.tierId, { compareRetail: event.target.checked })}
+              />
+              {t('web.dp_compare')}
+            </label>
+            {!offer.pricing.pricing && offer.pricing.discountBps === null && (
+              <Text
+                label={`${t('web.digital_price')} (${currency})`}
+                value={offer.amountMinor}
+                required
+                change={(amountMinor) =>
+                  change(offer.tierId, { amountMinor: latinDigits(amountMinor) })
+                }
+              />
+            )}
             <Text
               label={t('web.digital_stars')}
               value={offer.fixedStars}
               change={(fixedStars) => change(offer.tierId, { fixedStars: latinDigits(fixedStars) })}
             />
           </div>
-          {/^[0-9]+$/u.test(cost) &&
-            /^[0-9]+$/u.test(offer.amountMinor) &&
-            BigInt(offer.amountMinor) < BigInt(cost) && (
-              <Banner slim>{t('web.digital_reseller_below_cost')}</Banner>
-            )}
           <Button type="button" onClick={() => onChange(offers.filter((item) => item !== offer))}>
             {t('web.digital_reseller_remove_tier')}
           </Button>
@@ -154,7 +190,18 @@ function TierOffers({
           value=""
           choices={[optionalChoice, ...choices]}
           change={(tierId) => {
-            if (tierId !== '') onChange([...offers, { tierId, amountMinor: '', fixedStars: '' }]);
+            if (tierId !== '')
+              onChange([
+                ...offers,
+                {
+                  tierId,
+                  amountMinor: '',
+                  fixedStars: '',
+                  minimum: '',
+                  compareRetail: false,
+                  pricing: { pricing: null, discountBps: null },
+                },
+              ]);
           }}
         />
       )}
@@ -260,7 +307,33 @@ export function VariantEditor({
   mayEditResellerOffers?: boolean;
 }) {
   const initial = { ...variantInput(row), productId: row?.productId || defaultProduct };
-  const [input, setInput] = useState(initial);
+  if (!editor.mayEdit && row?.price.amountMinor === '0') initial.amount = '';
+  const [local, setInput] = useState(initial);
+  const defaults = products.find((product) => product.id === local.productId)?.productPricing;
+  const input =
+    local.followProduct && defaults && row?.status !== 'ARCHIVED'
+      ? {
+          ...local,
+          amount: defaults.price.amountMinor,
+          currency: defaults.price.currency,
+          pricing: { pricing: defaults.pricing, discountBps: null },
+        }
+      : local;
+  const missingDefault = input.followProduct && !defaults;
+  const rate = useDigitalRate(
+    editor.mayEdit &&
+      (input.pricing.pricing?.conversion?.source === 'CENTRAL' ||
+        !!input.resellerOffers?.some(
+          (offer) => offer.pricing.pricing?.conversion?.source === 'CENTRAL',
+        )),
+  );
+  const context = {
+    currency: input.currency,
+    cost: input.cost ? { amountMinor: input.cost, currency: input.costCurrency } : null,
+    rate,
+    retailConversion: input.pricing.pricing?.conversion ?? null,
+  };
+  const retail = preview(input.pricing, input.amount, context);
   const editable = row?.status !== 'PUBLISHED' && row?.status !== 'ARCHIVED';
   const mayManageOffers = editor.mayEdit && mayEditResellerOffers;
   const tiers = useQuery({
@@ -318,7 +391,7 @@ export function VariantEditor({
         {...editor}
         initial={initial}
         value={input}
-        canSave={editable}
+        canSave={editable && !missingDefault}
         actions={
           row === null || dirty
             ? undefined
@@ -349,7 +422,10 @@ export function VariantEditor({
             region: optional(input.region),
             minQuantity: Number(input.minimum),
             maxQuantity: Number(input.maximum),
-            price: { amountMinor: input.amount, currency: input.currency },
+            price: {
+              amountMinor: input.pricing.pricing ? '0' : input.amount,
+              currency: input.currency,
+            },
             fixedStars: optional(input.stars),
             cost:
               input.cost === '' ? null : { amountMinor: input.cost, currency: input.costCurrency },
@@ -367,6 +443,15 @@ export function VariantEditor({
             purchaseLimits: { perCustomer: numberOrNull(input.limit) },
             policy: {
               termsFa: input.terms,
+              ...(input.followProduct || initial.followProduct
+                ? { followProduct: input.followProduct }
+                : {}),
+              ...(input.pricing.pricing || row?.policy.pricing
+                ? { pricing: input.pricing.pricing }
+                : {}),
+              ...(mayManageOffers && input.resellerOnly !== initial.resellerOnly
+                ? { resellerOnly: input.resellerOnly }
+                : {}),
               warrantyDays: numberOrNull(input.warranty),
               ...(mayManageOffers &&
               (JSON.stringify(initial.resellerOffers) !== JSON.stringify(input.resellerOffers) ||
@@ -374,7 +459,17 @@ export function VariantEditor({
                 ? {
                     resellerOffers:
                       input.resellerOffers?.map((offer) => ({
-                        ...offer,
+                        tierId: offer.tierId,
+                        amountMinor:
+                          offer.pricing.pricing || offer.pricing.discountBps !== null
+                            ? '0'
+                            : offer.amountMinor,
+                        ...(offer.minimum ? { minQuantity: Number(offer.minimum) } : {}),
+                        ...(offer.compareRetail ? { compareRetail: true as const } : {}),
+                        ...(offer.pricing.pricing ? { pricing: offer.pricing.pricing } : {}),
+                        ...(offer.pricing.discountBps !== null
+                          ? { discountBps: offer.pricing.discountBps }
+                          : {}),
                         fixedStars: optional(offer.fixedStars),
                       })) ?? null,
                   }
@@ -386,6 +481,7 @@ export function VariantEditor({
             ? { action: 'CREATE_VARIANT', draft }
             : {
                 action: 'UPDATE_VARIANT',
+                pricingVersion: 1,
                 id: row.id,
                 expectedRevision: row.revision,
                 draft,
@@ -415,13 +511,42 @@ export function VariantEditor({
             {text('web.digital_region', 'region')}
             {text('web.digital_min_qty', 'minimum', { numeric: true, required: true })}
             {text('web.digital_max_qty', 'maximum', { numeric: true, required: true })}
-            {text('web.digital_price', 'amount', { numeric: true, required: true })}
-            <ChoiceInput
-              label={t('web.digital_currency')}
-              value={input.currency}
-              choices={currencyChoices}
-              change={(currency) => setInput({ ...input, currency: currency as CurrencyCode })}
-            />
+            {editor.mayEdit && (defaults || input.followProduct) && (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={input.followProduct}
+                  onChange={(event) => setInput({ ...local, followProduct: event.target.checked })}
+                />
+                {t('web.dp_follow_product')}
+              </label>
+            )}
+            {editor.mayEdit && missingDefault && (
+              <Banner tone="warn" slim>
+                {t('web.dp_missing_product_price')}
+              </Banner>
+            )}
+            {editor.mayEdit && input.followProduct && dirty && row && (
+              <Banner slim>{t('web.dp_review_product_price')}</Banner>
+            )}
+            <fieldset disabled={input.followProduct} className="digital-editor-fields">
+              {editor.mayEdit && (
+                <PriceFields
+                  context={context}
+                  amount={input.amount}
+                  input={input.pricing}
+                  change={(pricing) => setInput({ ...input, pricing })}
+                />
+              )}
+              {!input.pricing.pricing &&
+                text('web.digital_price', 'amount', { numeric: true, required: true })}
+              <ChoiceInput
+                label={t('web.digital_currency')}
+                value={input.currency}
+                choices={currencyChoices}
+                change={(currency) => setInput({ ...input, currency: currency as CurrencyCode })}
+              />
+            </fieldset>
             {text('web.digital_stars', 'stars', { numeric: true })}
             {editor.mayEdit && (
               <>
@@ -477,17 +602,38 @@ export function VariantEditor({
                   type="checkbox"
                   checked={input.resellerOffers !== null}
                   onChange={(event) =>
-                    setInput({ ...input, resellerOffers: event.target.checked ? [] : null })
+                    setInput({
+                      ...input,
+                      resellerOnly: false,
+                      resellerOffers: event.target.checked ? [] : null,
+                    })
                   }
                 />
                 {t('web.digital_reseller_restrict')}
+              </label>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={input.resellerOnly}
+                  onChange={(event) =>
+                    setInput({
+                      ...input,
+                      resellerOnly: event.target.checked,
+                      resellerOffers: event.target.checked
+                        ? (input.resellerOffers ?? [])
+                        : input.resellerOffers,
+                    })
+                  }
+                />
+                {t('web.dp_reseller_only')}
               </label>
               {input.resellerOffers !== null && (
                 <TierOffers
                   offers={input.resellerOffers}
                   tiers={tiers.data?.tiers ?? []}
                   currency={input.currency}
-                  cost={input.currency === input.costCurrency ? input.cost : ''}
+                  context={context}
+                  retail={retail}
                   onChange={(resellerOffers) => setInput({ ...input, resellerOffers })}
                 />
               )}

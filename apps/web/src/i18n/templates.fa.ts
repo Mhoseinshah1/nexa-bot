@@ -120,6 +120,7 @@ export const TEMPLATE_GROUPS_FA: readonly TemplateGroupDefinition[] = [
       'bot.order.pending_reminder',
       // W10: the owner's purchase-recovery messages.
       'bot.recovery.',
+      'bot.digital_recovery.',
       // Round N, package D: the reseller monthly minimum.
       'bot.reseller.minimum_',
       // Round 11, C2: told once when the expiry sweep suspends a reseller.
@@ -2078,9 +2079,26 @@ export const TEMPLATE_COPY_FA: Partial<Record<TemplateKey, TemplateCopyEntry>> =
     'کد تخفیف اعمال شد',
     'تأیید کد تخفیف واردشده و مبلغی که از قیمت کم کرده است.',
   ],
+  'bot.discount.limit': [
+    'سقف استفادهٔ مشتری',
+    'شما به سقف مجاز استفاده از این کد تخفیف رسیده‌اید.',
+  ],
+  'bot.discount.total': ['سقف کلی مصرف', 'ظرفیت استفاده از این کد تخفیف تمام شده است.'],
+  'bot.discount.expired': ['انقضای تخفیف', 'مهلت استفاده از این کد تخفیف به پایان رسیده است.'],
+  'bot.discount.inactive': ['تخفیف غیرفعال', 'این کد تخفیف در حال حاضر فعال نیست.'],
+  'bot.discount.minimum': ['حداقل خرید', 'مبلغ خرید شما به حداقل لازم برای این تخفیف نرسیده است.'],
+  'bot.discount.ineligible': [
+    'شرایط مشتری',
+    'شما در حال حاضر شرایط استفاده از این تخفیف را ندارید.',
+  ],
+  'bot.discount.product': [
+    'محدودیت محصول',
+    'این تخفیف برای محصول یا دستهٔ انتخاب‌شده قابل استفاده نیست.',
+  ],
+  'bot.discount.purpose': ['محدودیت نوع سفارش', 'این تخفیف برای این نوع خرید قابل استفاده نیست.'],
   'bot.discount.rejected': [
     'کد تخفیف پذیرفته نشد',
-    'یک پیام برای همهٔ دلایل رد کد، تا وجود یا اتمام کدها قابل حدس زدن نباشد.',
+    'پیام عمومی وقتی توضیح دقیق می‌تواند وجود کد یا وضعیت آن را فاش کند.',
   ],
   'bot.discount.enter_button': [
     'دکمهٔ اعمال کد تخفیف',
@@ -2263,9 +2281,19 @@ export const TEMPLATE_COPY_FA: Partial<Record<TemplateKey, TemplateCopyEntry>> =
     'کارت هدیه پذیرفته شد',
     'وقتی کد درست است و مبلغ آن به کیف پول اضافه شده؛ مبلغ و موجودی پس از آن.',
   ],
+  'bot.wallet.gift_card_limit': [
+    'سقف استفاده از سری کارت',
+    'شما به سقف مجاز استفاده از این سری کارت هدیه رسیده‌اید.',
+  ],
+  'bot.wallet.gift_card_own': [
+    'کارت مصرف‌شدهٔ مشتری',
+    'شما قبلاً از این کارت هدیه استفاده کرده‌اید.',
+  ],
+  'bot.wallet.gift_card_ineligible': ['شرایط دریافت هدیه', 'مشتری عضو گروه مجاز این دسته نیست.'],
+  'bot.wallet.gift_card_invalid': ['قالب نامعتبر کارت', 'کد هدیه واردشده معتبر نیست.'],
   'bot.wallet.gift_card_rejected': [
     'کارت هدیه پذیرفته نشد',
-    'یک جمله برای همهٔ حالت‌ها: کد اشتباه، استفاده‌شده، منقضی، غیرفعال یا رسیدن به سقف هر مشتری؛ تا معلوم نشود کدام کدها وجود دارند.',
+    'پیام عمومی برای کد ناشناس، منقضی، غیرفعال یا مصرف‌شده توسط شخص دیگر.',
   ],
   'bot.wallet.gift_card_rate_limited': [
     'تلاش‌های ناموفق زیاد',
@@ -3668,6 +3696,22 @@ export const TEMPLATE_COPY_FA: Partial<Record<TemplateKey, TemplateCopyEntry>> =
   'bot.payment.pending_reminder': [
     'یادآور مهلت پرداخت کارت‌به‌کارت',
     'کمی پیش از پایان مهلت پرداخت، اگر مشتری هنوز واریز نکرده و رسیدی نفرستاده باشد.',
+  ],
+  'bot.digital_recovery.selection': [
+    'بازیابی انتخاب دیجیتال',
+    'پس از انتخاب گونه در ربات و پیش از ثبت سفارش دیجیتال.',
+  ],
+  'bot.digital_recovery.checkout': [
+    'بازیابی پرداخت دیجیتال',
+    'فقط برای سفارش باز و بدون تعهد پرداخت جاری.',
+  ],
+  'bot.digital_recovery.expired': [
+    'بازیابی سفارش دیجیتال منقضی',
+    'پس از پایان مهلت خرید بدون پرداخت.',
+  ],
+  'bot.digital_recovery.inactive': [
+    'دعوت دوباره به فروشگاه دیجیتال',
+    'فقط پس از خرید تحویل‌شده و دورهٔ عدم فعالیت.',
   ],
   'bot.recovery.selection': [
     'بازیابی خرید: انتخاب نیمه‌کاره',

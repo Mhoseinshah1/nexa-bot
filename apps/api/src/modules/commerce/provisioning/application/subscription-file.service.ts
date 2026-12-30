@@ -566,7 +566,7 @@ export class SubscriptionFileService {
         view !== null && this.deps.implementedProviderTypes.includes(view.panel.providerType),
     });
     if (!operable.ok) return { outcome: 'UNAVAILABLE', reason: operable.reason };
-    if (!checkUrl(operable.baseUrl, this.deps.urlPolicy).allowed) {
+    if (!checkUrl(operable.baseUrl, this.deps.urlPolicy, scope.tenantId).allowed) {
       return { outcome: 'UNAVAILABLE', reason: 'BLOCKED_TARGET' };
     }
     const adapter = this.deps.adapters(operable.providerType as ProviderType);
@@ -584,7 +584,7 @@ export class SubscriptionFileService {
     ) {
       return { outcome: 'UNAVAILABLE', reason: 'FILES_ACTION_DISABLED' };
     }
-    const stored = await this.deps.credentials.read(scope, service.panelId);
+    const stored = await this.deps.credentials.read(scope, service.panelId, operable.baseUrl);
     const credentials = toProviderCredentials(stored, adapter.descriptor.credentialShape);
     if (credentials === null) return { outcome: 'UNAVAILABLE', reason: 'CREDENTIALS_MISSING' };
 
@@ -607,7 +607,7 @@ export class SubscriptionFileService {
           activation: operable.activation,
           ...panelAuthenticationScope(scope, view),
         },
-        panelClient(this.deps.http, operable),
+        panelClient(this.deps.http, operable, scope.tenantId),
         providerRefFor(service),
       );
       if (!fetched.ok) {

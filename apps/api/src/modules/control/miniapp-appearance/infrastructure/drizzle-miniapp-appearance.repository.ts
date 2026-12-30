@@ -240,10 +240,13 @@ export class DrizzleMiniAppAppearanceRepository implements MiniAppAppearanceRepo
     botId: BotInstanceId,
     shop: ArtShop,
     digest: string,
-    audience: 'ADMIN' | 'PUBLIC',
+    audience: 'ADMIN' | 'PUBLIC' | 'REVALIDATE',
   ) {
+    // A conditional hit still verifies the actual content, but only a
+    // presence result crosses the database connection.
+    const revalidate = audience === 'REVALIDATE';
     const [row] = await this.db
-      .select({ bytes: assets.bytes })
+      .select({ bytes: revalidate ? sql<null>`null` : assets.bytes })
       .from(assets)
       .innerJoin(
         art,
@@ -259,11 +262,12 @@ export class DrizzleMiniAppAppearanceRepository implements MiniAppAppearanceRepo
           eq(assets.botInstanceId, botId),
           eq(assets.shop, shop),
           eq(assets.digest, digest),
-          audience === 'PUBLIC' ? eq(art.enabled, true) : undefined,
+          audience === 'ADMIN' ? undefined : eq(art.enabled, true),
+          revalidate ? sql`encode(sha256(${assets.bytes}), 'hex') = ${assets.digest}` : undefined,
           sql`exists (select 1 from jsonb_each_text(${art.bindings}) as assigned where assigned.value = ${assets.digest})`,
         ),
       );
-    return row?.bytes ?? null;
+    return row ?? null;
   }
   async setArt(
     scope: TenantContext,

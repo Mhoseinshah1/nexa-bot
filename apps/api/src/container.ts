@@ -496,6 +496,7 @@ import {
   SERVICE_REMINDER_DEFAULTS,
   TERMS_ENFORCEMENT_FLAG,
   isNexaError,
+  MINIAPP_ERROR_CODES,
 } from '@nexa/contracts';
 import { DrizzleFeatureFlagRepository } from './modules/control/features/infrastructure/drizzle-feature-flags.repository.js';
 import {
@@ -843,6 +844,15 @@ import { DigitalRefundAttemptExecution } from './modules/commerce/payments/appli
 import { DigitalRefundOperatorService } from './modules/commerce/payments/application/digital-refund-operator.service.js';
 import { ManualFulfillmentService } from './modules/commerce/digital-fulfillment/application/manual-fulfillment.service.js';
 import { DrizzleManualFulfillmentRepository } from './modules/commerce/digital-fulfillment/infrastructure/drizzle-manual-fulfillment.repository.js';
+import {
+  SupplierRehearsalService,
+  SUPPLIER_JOB,
+} from './modules/commerce/digital-fulfillment/application/supplier-rehearsal.service.js';
+import {
+  SupplierRehearsalLoop,
+  REHEARSAL_INTERVAL_MS,
+} from './modules/commerce/digital-fulfillment/application/supplier-rehearsal-loop.js';
+import { DrizzleSupplierRehearsal } from './modules/commerce/digital-fulfillment/infrastructure/drizzle-supplier-rehearsal.js';
 import { SupplierPurchasesService } from './modules/commerce/digital-fulfillment/application/supplier-purchases.service.js';
 import { DrizzleSupplierPurchases } from './modules/commerce/digital-fulfillment/infrastructure/drizzle-supplier-purchases.js';
 import {
@@ -1132,7 +1142,10 @@ import {
   PURCHASED_AS,
   ProvisionerService,
 } from './modules/commerce/provisioning/application/provisioner.service.js';
-import { ProvisionerLoop } from './modules/commerce/provisioning/application/provisioner-loop.js';
+import {
+  ProvisionerLoop,
+  PROVISIONER_TENANT_PARALLELISM,
+} from './modules/commerce/provisioning/application/provisioner-loop.js';
 import { DeliveryService } from './modules/commerce/provisioning/application/delivery.service.js';
 import { PngQrCodeEncoder } from './infrastructure/qr/qr-png.js';
 import {
@@ -1572,6 +1585,8 @@ export interface Container {
   readonly digitalWebCheckout: DigitalWebCheckoutService;
   readonly digitalRefundOperator: DigitalRefundOperatorService;
   readonly manualFulfillment: ManualFulfillmentService;
+  readonly supplierRehearsal: SupplierRehearsalService;
+  readonly supplierRehearsalLoop: SupplierRehearsalLoop;
   readonly supplierPurchases: SupplierPurchasesService;
   readonly digitalRefundReconciliationLoop: DigitalRefundReconciliationLoop;
   /** Package FX: the central exchange rate, and the worker's lane that keeps it fresh. */
@@ -2429,6 +2444,22 @@ export const USAGE_SYNC_BUDGET_RESERVE_PERCENT = 50;
 export function usageSyncBudgetReserveFor(capacity: number, monitorReserve: number): number {
   const half = Math.max(1, Math.ceil((capacity * USAGE_SYNC_BUDGET_RESERVE_PERCENT) / 100));
   return Math.max(monitorReserve, half);
+}
+
+/**
+ * Short-lived panel commands need the boot-time network scope without starting
+ * background tasks or changing roles. The target slug never confers ownership.
+ */
+export async function preparePanelCommand(
+  container: Pick<Container, 'tenants' | 'setInstallationTenant' | 'outboundAllowList'>,
+): Promise<void> {
+  const primary = await container.tenants.findPrimary();
+  if (primary?.kind !== 'PRIMARY') {
+    container.setInstallationTenant(null, null);
+    return;
+  }
+  container.setInstallationTenant(primary.id, primary.kind);
+  await container.outboundAllowList.refreshQuietly();
 }
 
 export interface ContainerOptions {
@@ -4473,7 +4504,11 @@ export function createContainer(
    * same CA bundle as the panel calls, the protocol's 15 s budget and 64 KiB cap, and no retry
    * (a create is never re-sent; an inquiry is re-asked by the lane's own schedule).
    */
-  const customGatewayUrlPolicy = panelUrlPolicy(config, outboundAllowList);
+  const customGatewayUrlPolicy = panelUrlPolicy(
+    config,
+    outboundAllowList,
+    () => installationTenantId,
+  );
   const customGatewayHttp = new SafeHttpClient({
     ...customGatewayUrlPolicy,
     ...(config.PANEL_HTTP_CA_FILE === undefined
@@ -4483,7 +4518,7 @@ export function createContainer(
     maxResponseBytes: CUSTOM_GATEWAY_MAX_RESPONSE_BYTES,
     maxRetries: 0,
   });
-  const customGatewayAdapter = new CustomGatewayAdapter({ http: customGatewayHttp });
+
   /*
    * Package A — Telegram Stars. The invoice is sent with the ATTEMPT's bot token through
    * the one Telegram call module, bounded by the same send timeout every customer message
@@ -4515,7 +4550,10 @@ export function createContainer(
       case 'RIALIT':
         return rialitAdapter;
       case 'CUSTOM':
-        return customGatewayAdapter;
+        return new CustomGatewayAdapter({
+          http:
+            scope === undefined ? customGatewayHttp : customGatewayHttp.forTenant(scope.tenantId),
+        });
       case 'MANUAL_TRANSFER':
         return null;
       default:
@@ -4687,20 +4725,24 @@ export function createContainer(
     return admin?.permissions.has(permission) === true;
   };
 
-  const canShopDigitally = async (
-    scope: TenantContext,
-    customerId: string,
-    tx?: TransactionScope,
-  ): Promise<boolean> => {
-    if (!(await featureFlagResolver.isEnabled(scope, VIRTUAL_SERVICES_FLAG.key, tx))) return false;
+  const digitalShopMode = async (scope: TenantContext, tx?: TransactionScope) => {
+    if (!(await featureFlagResolver.isEnabled(scope, VIRTUAL_SERVICES_FLAG.key, tx)))
+      return 'DISABLED';
     const setting = await settingsResolver.resolve(
       scope,
       DIGITAL_STORE_ACCESS_MODE_SETTING,
       tx,
       tx !== undefined,
     );
-    if (setting.storedValueInvalid) return false;
-    const mode = setting.value;
+    return setting.storedValueInvalid ? 'DISABLED' : setting.value;
+  };
+
+  const canShopDigitally = async (
+    scope: TenantContext,
+    customerId: string,
+    tx?: TransactionScope,
+  ): Promise<boolean> => {
+    const mode = await digitalShopMode(scope, tx);
     return (
       mode === 'PUBLIC' ||
       (mode === 'AUTHORIZED_ADMINS' &&
@@ -4751,8 +4793,8 @@ export function createContainer(
     callbackUrlFor: digitalCallbackUrlFor,
     shopUrl: (scope, tx) => publicOrigins.shopUrlFor(scope, tx),
     centralRateOn: (scope) => featureFlagResolver.isEnabled(scope, 'central_fx'),
-    endpointRefusal: (baseUrl) => {
-      const verdict = checkUrl(baseUrl, customGatewayUrlPolicy);
+    endpointRefusal: (baseUrl, tenantId) => {
+      const verdict = checkUrl(baseUrl, customGatewayUrlPolicy, tenantId);
       return verdict.allowed ? null : verdict.refusal;
     },
     stored: digitalStoredRoute,
@@ -4859,7 +4901,13 @@ export function createContainer(
     },
   });
   const digitalOrderRepository = new DrizzleDigitalOrderConfirmRepository();
+  const digitalRate = async (scope: TenantContext, when: Date, tx?: unknown) => {
+    const answer = await fxService.quoteFor(scope, 'USDT', when, tx);
+    return answer.kind === 'QUOTE' ? answer.quote : null;
+  };
   const digitalOrderConfirm = new DigitalOrderConfirmService({
+    digitalRate,
+    recordStaleUse: (scope, quote, tx) => fxService.recordStaleUse(scope, quote, tx),
     repository: digitalOrderRepository,
     resellerTier: async (scope, customerId, tx) => {
       const tier = (await resellerService.standing(scope, customerId, tx))?.tier;
@@ -4983,8 +5031,8 @@ export function createContainer(
     // Spec §8: a route priced only by the central rate cannot be enabled while it is off.
     features: featureFlagResolver,
     // Round 10 C1: a bridge URL the installation's URL policy refuses is refused when SET.
-    endpointRefusal: (baseUrl) => {
-      const verdict = checkUrl(baseUrl, customGatewayUrlPolicy);
+    endpointRefusal: (baseUrl, tenantId) => {
+      const verdict = checkUrl(baseUrl, customGatewayUrlPolicy, tenantId);
       return verdict.allowed ? null : verdict.refusal;
     },
   });
@@ -5187,6 +5235,7 @@ export function createContainer(
     sessions,
     clock,
   });
+  const manualRepository = new DrizzleManualFulfillmentRepository();
   const manualFulfillment = new ManualFulfillmentService({
     cipher: credentialCipher,
     suppliers: { plan: (...args) => supplierPurchases.plan(...args) },
@@ -5202,7 +5251,7 @@ export function createContainer(
     clock,
     scopeActivity: tenants,
     ids,
-    repository: new DrizzleManualFulfillmentRepository(),
+    repository: manualRepository,
     idempotency,
   });
   const digitalRefundReconciliationLoop = new DigitalRefundReconciliationLoop(
@@ -5368,10 +5417,7 @@ export function createContainer(
   });
 
   const miniAppAppearance = new MiniAppAppearanceService({
-    normalizeCatalogImage: async (bytes) => {
-      const result = await normalizeSupportJpeg(bytes, undefined, true);
-      return result.outcome === 'NORMALIZED' ? result.bytes : null;
-    },
+    normalizeCatalogImage: (bytes) => normalizeSupportJpeg(bytes, undefined, true),
     repository: new DrizzleMiniAppAppearanceRepository(database.db),
     guard,
     audit,
@@ -5618,6 +5664,11 @@ export function createContainer(
     ids,
   });
   const paymentServiceDeps: PaymentServiceDeps = {
+    isOwner: async (scope, actor, tx) =>
+      actor.type === 'WEB_ADMIN' &&
+      actor.id !== null &&
+      actor.impersonation === undefined &&
+      (await admins.roleKeysFor(scope, actor.id as AdminId, tx)).includes(OWNER_ROLE_KEY),
     operatorCancels: gatewayProviderRequestRepository,
     resellers: resellerService,
     resellerTiers: resellerTierProgression,
@@ -6238,7 +6289,7 @@ export function createContainer(
   // extra networks the operator listed — see `panelUrlPolicy`, which the
   // deployment smoke test runs inside the real container against the real
   // environment.
-  const urlPolicy = panelUrlPolicy(config, outboundAllowList);
+  const urlPolicy = panelUrlPolicy(config, outboundAllowList, () => installationTenantId);
 
   const panelCredentials = new DrizzlePanelCredentialStore(database.db, credentialCipher);
 
@@ -6365,13 +6416,17 @@ export function createContainer(
   });
   const fxService = new FxService({
     repository: new DrizzleFxQuoteRepository(database.db),
-    sources: new Map<FxSource, FxSourceAdapter>([
-      ['NOBITEX', new NobitexFxSource(fxHttp.forBase(config.FX_NOBITEX_BASE_URL))],
-      ['WALLEX', new WallexFxSource(wallexHttp.forBase(config.FX_WALLEX_BASE_URL))],
-      ['TABDEAL', new TabdealFxSource(fxHttp.forBase(config.FX_TABDEAL_BASE_URL))],
-      ['BITPIN', new BitpinFxSource(bitpinHttp.forBase(config.FX_BITPIN_BASE_URL))],
-      ['RAMZINEX', new RamzinexFxSource(fxHttp.forBase(config.FX_RAMZINEX_BASE_URL))],
-    ]),
+    sources: (tenantId) =>
+      new Map<FxSource, FxSourceAdapter>([
+        ['NOBITEX', new NobitexFxSource(fxHttp.forBase(config.FX_NOBITEX_BASE_URL, { tenantId }))],
+        ['WALLEX', new WallexFxSource(wallexHttp.forBase(config.FX_WALLEX_BASE_URL, { tenantId }))],
+        ['TABDEAL', new TabdealFxSource(fxHttp.forBase(config.FX_TABDEAL_BASE_URL, { tenantId }))],
+        ['BITPIN', new BitpinFxSource(bitpinHttp.forBase(config.FX_BITPIN_BASE_URL, { tenantId }))],
+        [
+          'RAMZINEX',
+          new RamzinexFxSource(fxHttp.forBase(config.FX_RAMZINEX_BASE_URL, { tenantId })),
+        ],
+      ]),
     settings: settingsResolver,
     features: featureFlagResolver,
     gateways: paymentGatewayRepository,
@@ -7131,6 +7186,33 @@ export function createContainer(
     ids,
   });
   const purchaseRecovery = new PurchaseRecoveryService({
+    digitalAllowed: canShopDigitally,
+    digitalOfferAvailable: async (scope, channel, variantId, customerId) => {
+      try {
+        const { variant } = await digitalShop.variant(scope, channel, variantId, customerId);
+        return variant.available;
+      } catch (error) {
+        if (!isNexaError(error) || error.code !== MINIAPP_ERROR_CODES.MINIAPP_NOT_FOUND) {
+          logger.warn({ tenantId: scope.tenantId }, 'Could not verify a digital recovery offer');
+        }
+        return false;
+      }
+    },
+    digitalAudience: async (scope, tx) => {
+      const mode = await digitalShopMode(scope, tx);
+      if (mode === 'PUBLIC') return 'PUBLIC' as const;
+      if (mode !== 'AUTHORIZED_ADMINS') return [];
+      // Bound the permission lookups by the Telegram admin roster, not the customer base.
+      const pilots = await telegramAdmins.reviewers(
+        scope,
+        'digital.catalog.edit',
+        newCorrelationId(ids.uuid()),
+        tx,
+      );
+      return pilots.flatMap(({ admin }) =>
+        admin.telegramUserId === null ? [] : [admin.telegramUserId],
+      );
+    },
     repository: growthRepository,
     notifier: customerNotifier,
     scopeActivity: tenants,
@@ -7303,8 +7385,30 @@ export function createContainer(
   });
 
   const reportAccess = new ReportAccess(guard, admins, opsLog);
+  const supplierRehearsal = new SupplierRehearsalService({
+    repository: new DrizzleSupplierRehearsal(manualRepository, clock),
+    shopEnabled: (scope, tx) => featureFlagResolver.isEnabled(scope, VIRTUAL_SERVICES_FLAG.key, tx),
+    access: reportAccess,
+    admins,
+    scopeActivity: tenants,
+    idempotency,
+    ids,
+    uow,
+    guard,
+    audit,
+    opsLog: opsLogWriter,
+    sessions,
+    clock,
+  });
+  const supplierRehearsalLoop = new SupplierRehearsalLoop(supplierRehearsal, {
+    scope: tenantFanOut.pass(SUPPLIER_JOB, { budgetMs: REHEARSAL_INTERVAL_MS }),
+    clock,
+    correlationId: () => newCorrelationId(ids.uuid()),
+    logger,
+  });
   const supplierPurchases = new SupplierPurchasesService({
     repository: new DrizzleSupplierPurchases(),
+    costs: { recordSupplierCharge: (...args) => costService.recordSupplierCharge(...args) },
     access: reportAccess,
     scopeActivity: tenants,
     idempotency,
@@ -9159,7 +9263,8 @@ export function createContainer(
     usageSnapshots: usageSnapshotService,
     settings: settingsResolver,
     workerId: `${role}:${ids.uuid()}`,
-    leaseMs: OPERATION_LEASE_SECONDS_MIN * 1000,
+    // Renew halfway through the claim, leaving a full request deadline plus headroom.
+    leaseMs: OPERATION_LEASE_SECONDS_MIN * 1000 + 2 * config.PANEL_HTTP_TIMEOUT_MS,
     // WP-A6: the frozen change request a move carries out, for the name it records.
     locationChanges: locationChangeRepository,
   });
@@ -9620,6 +9725,8 @@ export function createContainer(
      * stopped scope inside its own transaction, as before.
      */
     scope: tenantFanOut.pass('provisioner', {
+      // A slow panel on the installation tenant must not occupy the only tenant slot.
+      parallelism: PROVISIONER_TENANT_PARALLELISM,
       budgetMs: config.PROVISIONER_TICK_MS,
       noTenant: 'throw',
       tenants: 'all',
@@ -11275,6 +11382,7 @@ export function createContainer(
     tenantRestoreRequests,
     tenantRestoreAdmin,
   } = buildHostedBackups({
+    opsLog,
     database,
     scratch: backupTools,
     sevenZip: {
@@ -11830,8 +11938,9 @@ export function createContainer(
                 ...panelAuthenticationScope(scope, view),
               };
         },
-        credentials: (scope, panelId) => panelCredentials.read(scope, panelId),
-        http: (baseUrl) => inventoryHttp.forBase(baseUrl),
+        credentials: (scope, panelId, expectedBaseUrl) =>
+          panelCredentials.read(scope, panelId, expectedBaseUrl),
+        http: (baseUrl, tenantId) => inventoryHttp.forBase(baseUrl, { tenantId }),
       },
       {
         ...(options.inventoryPageSize === undefined ? {} : { pageSize: options.inventoryPageSize }),
@@ -12111,6 +12220,7 @@ export function createContainer(
     }),
   };
   const digitalShop = new DigitalShopService({
+    digitalRate,
     repository: new DrizzleDigitalShopRepository(database.db),
     resellerTier: async (scope, customerId) =>
       (await resellerService.standing(scope, customerId, undefined))?.tier.id ?? null,
@@ -12355,6 +12465,8 @@ export function createContainer(
     digitalRefundOperator,
     manualFulfillment,
     supplierPurchases,
+    supplierRehearsal,
+    supplierRehearsalLoop,
     digitalRefundReconciliationLoop,
     fx: fxService,
     fxRefreshLoop,
@@ -13137,6 +13249,7 @@ export function createContainer(
       await gatewayPaymentLoop.stop();
       await digitalGatewayPaymentLoop.stop();
       await digitalRefundReconciliationLoop.stop();
+      await supplierRehearsalLoop.stop();
       await serviceReminderLoop.stop();
       await nightlyReportLoop.stop();
       await supportSessionOutcomeLoop.stop();

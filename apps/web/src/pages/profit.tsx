@@ -246,11 +246,9 @@ function Report({
           ]}
         >
           <span className="small">{t('web.profit_missing_note')}</span>
-          {totals.orders > 0 && (
-            <Button size="sm" onClick={onMissing}>
-              {t('web.profit_missing_list')}
-            </Button>
-          )}
+          <Button size="sm" onClick={onMissing}>
+            {t('web.profit_missing_list')}
+          </Button>
         </AttentionStrip>
       )}
       {(quality.ordersWithoutFee > 0 ||
@@ -657,7 +655,19 @@ function MissingCosts({
         </a>
       ),
     },
-    { key: 'title', header: t('web.dsub_product'), render: (row) => row.title, wrap: true },
+    {
+      key: 'title',
+      header: t('web.dsub_product'),
+      render: (row) =>
+        row.purpose === 'TRIAL' ? (
+          <>
+            {row.title} <Badge tone="neutral">{t('web.report_purpose_trial')}</Badge>
+          </>
+        ) : (
+          row.title
+        ),
+      wrap: true,
+    },
     {
       key: 'day',
       header: t('web.expense_day'),
@@ -977,6 +987,7 @@ function StateCost({ order, onClose }: { order: MissingOrder; onClose: () => voi
     onSuccess: () => {
       submission.settle();
       notify({ tone: 'ok', message: t('web.profit_state_cost_saved') });
+      void client.invalidateQueries({ queryKey: ['costs', 'order', order.orderId] });
       void client.invalidateQueries({ queryKey: [KEY] });
       onClose();
     },

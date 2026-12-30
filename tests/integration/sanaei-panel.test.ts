@@ -277,7 +277,7 @@ describe('a Sanaei panel keeps its credentials sealed and unquotable', () => {
   it('refuses an api_token ciphertext moved to another tenant', async () => {
     const server = await panel({ tokens: TOKENS });
     const source = await create(owner, tenantA, server.baseUrl, { apiToken: CANARY.token }, 'Src');
-    const target = await create(ownerB, tenantB, server.baseUrl, undefined, 'Dst B');
+    const target = await create(ownerB, tenantB, 'https://panel.example.test', undefined, 'Dst B');
 
     const [row] = await ctx.container.database.db
       .select()
@@ -293,6 +293,7 @@ describe('a Sanaei panel keeps its credentials sealed and unquotable', () => {
     });
 
     await expect(test(ownerB, tenantB, target.view.panel.id)).rejects.toThrow();
+    expect(server.requests).toHaveLength(0);
   });
 });
 

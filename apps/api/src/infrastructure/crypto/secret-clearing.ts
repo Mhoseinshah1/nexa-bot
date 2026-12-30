@@ -35,8 +35,9 @@ import type { SecretRowQueryable, UnreadableSecret } from './secret-trial.js';
  * - `payment_gateway.refund_card` — REFUSED. The sealed card exists exactly while a
  *   refund is REQUESTED (a CHECK), so clearing it means changing a refund's state, and a
  *   restore never moves money.
- * - `digital_inventory.code`, `digital_order.input`, `digital_order.delivery` — REFUSED. The encrypted values are
- *   part of the stock and order records and must survive the restore.
+ * - `digital_inventory.code`, `digital_inventory.digest_key`, `digital_order.input`,
+ *   `digital_order.delivery` — REFUSED. These encrypted stock and order records and their
+ *   duplicate detection key must survive the restore.
  */
 
 export interface SecretClearingInput {

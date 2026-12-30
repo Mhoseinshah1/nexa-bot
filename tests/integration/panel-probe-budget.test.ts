@@ -195,8 +195,13 @@ describe('the tenant-wide probe budget', () => {
     // Time passes between an operator's actions; the configuration identity
     // is a timestamp tuple, so let it.
     clock.advance(1_000);
-    await svc.update(tenantA, adminActorFor(owner), panelId, {
+    const moved = await svc.update(tenantA, adminActorFor(owner), panelId, {
       baseUrl: `https://${host}`,
+      idempotencyKey: key(),
+    });
+    expect(moved.credentials.passwordSetAt).toBeNull();
+    await svc.setCredentials(tenantA, adminActorFor(owner), panelId, {
+      credentials: { username: USERNAME, password: PASSWORD },
       idempotencyKey: key(),
     });
   };

@@ -972,6 +972,11 @@ export interface OperationDraft {
   readonly background?: boolean;
 }
 
+export interface OperationExclusions {
+  readonly excludedPanels: readonly string[];
+  readonly excludedServices: readonly string[];
+}
+
 export interface OperationRepository {
   /**
    * Plans an operation, or reports that one with this derived id already exists.
@@ -1180,7 +1185,24 @@ export interface OperationRepository {
     now: Date,
     leaseUntil: Date,
     tx: TransactionScope,
+    exclude?: OperationExclusions,
   ): Promise<OperationRecord | null>;
+
+  renewLease(
+    scope: TenantContext,
+    operation: OperationRecord,
+    at: Date,
+    until: Date,
+    tx: TransactionScope,
+  ): Promise<boolean>;
+
+  /** Acceptance evidence only. A worker that lost ownership cannot settle the operation. */
+  recordLateAcceptance(
+    scope: TenantContext,
+    operation: OperationRecord,
+    at: Date,
+    tx: TransactionScope,
+  ): Promise<void>;
 
   /**
    * Stamps `call_started_at` in a transaction OF ITS OWN, before the provider is called.
@@ -1287,6 +1309,7 @@ export interface OperationRepository {
     leaseUntil: Date,
     maxReads: number,
     tx: TransactionScope,
+    exclude?: OperationExclusions,
   ): Promise<OperationRecord | null>;
 
   /**

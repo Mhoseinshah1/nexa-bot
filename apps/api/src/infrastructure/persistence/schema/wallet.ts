@@ -10,6 +10,7 @@ import {
   foreignKey,
   index,
   integer,
+  jsonb,
   pgTable,
   primaryKey,
   text,
@@ -593,6 +594,7 @@ export const giftCardBatches = pgTable(
     codeCount: integer('code_count').notNull(),
     /** How many codes of this batch one customer may redeem; NULL is no limit. */
     perCustomerLimit: integer('per_customer_limit'),
+    audience: jsonb('audience'),
     /** Redeemable while `now < expires_at`: the interval is half-open. */
     expiresAt: timestamptz('expires_at').notNull(),
     state: text('state').notNull().default('ACTIVE'),

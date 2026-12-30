@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   botInstanceIdSchema,
   CATALOG_ART_HEADER,
+  MINIAPP_PATH,
   VARIANT_ART_HEADER,
   DIGITAL_SHOP_ROUTES,
   MINIAPP_API_PREFIX,
@@ -39,7 +41,11 @@ describe('digital variant artwork', () => {
     const sample = await world.variant('test');
     const art = world.ctx.container.miniAppAppearance;
     const bot = botInstanceIdSchema.parse(SEED_IDS.botA1);
-    const save = (expectedVersion: number, variant: boolean, color: number | null) =>
+    const save = (
+      expectedVersion: number,
+      variant: boolean,
+      image: { mimeType: 'image/jpeg' | 'image/png'; contentBase64: string } | null,
+    ) =>
       art.saveCatalog(tenantA, world.owner, bot, 'digital', {
         expectedVersion,
         idempotencyKey: randomUUID(),
@@ -49,15 +55,7 @@ describe('digital variant artwork', () => {
           category: false,
           ...(variant ? { variant: true as const } : {}),
           ids: [variant ? sample.variantId : sample.productId],
-          image:
-            color === null
-              ? null
-              : {
-                  mimeType: 'image/png',
-                  contentBase64: Buffer.from(
-                    encodeRgbPng({ width: 8, height: 8, rgb: Buffer.alloc(8 * 8 * 3, color) }),
-                  ).toString('base64'),
-                },
+          image,
         },
       });
     const list = async () =>
@@ -69,13 +67,40 @@ describe('digital variant artwork', () => {
         (e) => e.id === sample.variantId,
       ),
     ).toBe(false);
-    await save(0, false, 70);
+    const jpeg = await readFile(
+      new URL('../fixtures/support-images/synthetic-with-exif.jpg', import.meta.url),
+    );
+    await save(0, false, { mimeType: 'image/jpeg', contentBase64: jpeg.toString('base64') });
     const inherited = (await list())?.inherited;
     expect(inherited).toMatch(/^[a-f0-9]{64}$/u);
-    await save(1, true, 210);
+    await save(1, true, {
+      mimeType: 'image/png',
+      contentBase64: Buffer.from(
+        encodeRgbPng({ width: 8, height: 8, rgb: Buffer.alloc(8 * 8 * 3, 210) }),
+      ).toString('base64'),
+    });
     const digest = (await list())?.digest;
     expect(digest).toMatch(/^[a-f0-9]{64}$/u);
     expect(digest).not.toBe(inherited);
+    const fetchArt = (validator: string, id: string = bot) =>
+      world.api.app
+        .getHttpAdapter()
+        .getInstance()
+        .inject({
+          method: 'GET',
+          url: `${MINIAPP_PATH}/${id}/catalog-images/digital/${digest}`,
+          headers: { 'if-none-match': validator },
+        } as never);
+    const tag = `"${digest}"`;
+    const served = await fetchArt(`"${inherited}"`);
+    expect(served.statusCode).toBe(200);
+    expect(served.headers.etag).toBe(tag);
+    expect(served.headers['cache-control']).toBe('private, no-cache, must-revalidate');
+    const hit = await fetchArt(tag);
+    expect(hit.statusCode).toBe(304);
+    expect(hit.body).toBe('');
+    expect(hit.headers.etag).toBe(tag);
+    expect((await fetchArt(tag, SEED_IDS.botB1)).statusCode).toBe(404);
     const token = await world.session(89253211);
     const product = async (enabled: boolean) => {
       const response = await world.api.app
@@ -103,7 +128,18 @@ describe('digital variant artwork', () => {
     const orderId = await world.order(token, sample);
     const orders = () => art.decorateOrders(tenantA, bot, [{ id: orderId }]);
     expect((await orders())[0]?.artwork).toEqual([digest, inherited]);
-    await save(2, true, null);
+    const setVisibility = (expectedVersion: number, enabled: boolean) =>
+      art.saveCatalog(tenantA, world.owner, bot, 'digital', {
+        expectedVersion,
+        idempotencyKey: randomUUID(),
+        change: { kind: 'visibility', enabled },
+      });
+    await setVisibility(2, false);
+    expect((await fetchArt(tag)).statusCode).toBe(404);
+    await setVisibility(3, true);
+    expect((await fetchArt('*')).statusCode).toBe(304);
+    await save(4, true, null);
+    expect((await fetchArt(tag)).statusCode).toBe(404);
     expect((await product(true)).variants[0]).not.toHaveProperty('imageDigest');
     expect((await orders())[0]?.artwork).toEqual([inherited]);
   }, 60000);

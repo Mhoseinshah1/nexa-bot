@@ -1,10 +1,13 @@
 import type {
+  SupplierReportQuery,
+  SupplierEvidenceRow,
   DigitalSupplierCommand,
+  DigitalSupplierSimulation,
   DigitalSupplierPurchasePage,
   DigitalSupplierStart,
   TenantContext,
 } from '@nexa/contracts';
-import { and, asc, desc, eq, exists, gt, inArray, lt, lte } from 'drizzle-orm';
+import { sql, and, asc, desc, eq, exists, gt, inArray, lt, lte } from 'drizzle-orm';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
 import {
   dpExecutionIntents,
@@ -12,6 +15,7 @@ import {
   dpManualSteps,
   dpOrderLines,
   dpSupplierMappings,
+  dpRehearsals,
   dpSupplierPurchases,
   dpSupplierReconciliations,
   dpSuppliers,
@@ -23,6 +27,14 @@ import {
   type TransactionScope,
 } from '../../../../infrastructure/persistence/unit-of-work.js';
 import type { SupplierRepository } from '../application/supplier-purchases.ports.js';
+
+import { finding } from '../application/supplier-report.js';
+import {
+  latestSupplierEvidence,
+  readSupplierEvidence,
+  supplierHistory,
+} from './supplier-evidence.js';
+import { simulatePurchase } from '../application/supplier-simulation.js';
 
 const option = {
   id: dpSupplierMappings.id,
@@ -42,6 +54,8 @@ const mappingView = ({
   variantId,
   sku,
   currency,
+  available,
+  priority,
   maxQuantity,
   maxTotal,
   enabled,
@@ -51,6 +65,8 @@ const mappingView = ({
   variantId,
   sku,
   currency,
+  available,
+  priority,
   maxQuantity,
   maxTotalMinor: maxTotal?.toString() ?? null,
   enabled,
@@ -127,6 +143,8 @@ export class DrizzleSupplierPurchases implements SupplierRepository {
       .for('share');
     if (supplier === undefined || variant === undefined) return null;
     const values = {
+      priority: command.priority,
+      available: command.available,
       supplierId,
       variantId,
       sku,
@@ -148,6 +166,8 @@ export class DrizzleSupplierPurchases implements SupplierRepository {
       before.variantId === variantId &&
       before.sku === sku &&
       before.currency === currency &&
+      (command.available === undefined || before.available === command.available) &&
+      (command.priority === undefined || before.priority === command.priority) &&
       before.maxQuantity === maxQuantity &&
       before.maxTotal === values.maxTotal &&
       before.enabled === enabled
@@ -175,10 +195,13 @@ export class DrizzleSupplierPurchases implements SupplierRepository {
     { tx }: TransactionScope,
   ) {
     const rows = await this.eligible(scope, stepId, tx, undefined, { operatorId, at }).orderBy(
+      asc(dpSupplierMappings.priority),
       asc(dpSuppliers.name),
       asc(dpSupplierMappings.id),
     );
-    return rows.map(({ maxTotal: _maxTotal, quantity: _quantity, ...row }) => row);
+    return rows.map(
+      ({ supplierId: _supplierId, maxTotal: _maxTotal, quantity: _quantity, ...row }) => row,
+    );
   }
 
   private eligible(
@@ -190,7 +213,12 @@ export class DrizzleSupplierPurchases implements SupplierRepository {
   ) {
     const tenantId = requireTenantId(scope);
     return tx
-      .select({ ...option, maxTotal: dpSupplierMappings.maxTotal, quantity: dpOrderLines.quantity })
+      .select({
+        ...option,
+        supplierId: dpSuppliers.id,
+        maxTotal: dpSupplierMappings.maxTotal,
+        quantity: dpOrderLines.quantity,
+      })
       .from(dpManualSteps)
       .innerJoin(
         orders,
@@ -213,6 +241,7 @@ export class DrizzleSupplierPurchases implements SupplierRepository {
           eq(dpSupplierMappings.tenantId, dpOrderLines.tenantId),
           eq(dpSupplierMappings.variantId, dpOrderLines.variantId),
           eq(dpSupplierMappings.enabled, true),
+          eq(dpSupplierMappings.available, true),
           lte(dpOrderLines.quantity, dpSupplierMappings.maxQuantity),
         ),
       )
@@ -275,13 +304,13 @@ export class DrizzleSupplierPurchases implements SupplierRepository {
           eq(dpExecutionIntents.state, 'COMMITTED'),
         ),
       );
-    if (intent === undefined) return false;
+    if (intent === undefined) return null;
     const [mapping] = await this.eligible(scope, stepId, tx, input.mappingId).for('share', {
       of: [dpSuppliers, dpSupplierMappings],
     });
     const estimatedTotal = BigInt(input.estimatedTotalMinor);
     if (mapping === undefined || (mapping.maxTotal !== null && estimatedTotal > mapping.maxTotal))
-      return false;
+      return null;
     const result = await tx
       .insert(dpSupplierPurchases)
       .values({
@@ -296,7 +325,114 @@ export class DrizzleSupplierPurchases implements SupplierRepository {
         createdAt: at,
       })
       .onConflictDoNothing();
-    return result.rowCount === 1;
+    return result.rowCount === 1 ? mapping.supplierId : null;
+  }
+
+  async simulate(
+    scope: TenantContext,
+    intentId: string,
+    operatorId: string,
+    command: DigitalSupplierSimulation,
+    at: Date,
+    { tx }: TransactionScope,
+  ) {
+    const tenantId = requireTenantId(scope);
+    const purchase = dpSupplierPurchases;
+    const where = and(eq(purchase.tenantId, tenantId), eq(purchase.intentId, intentId));
+    // Serialize all simulation actions on the single immutable purchase identity.
+    // Inquiry and refund remain available when a mapping is disabled after START.
+    const [row] = await tx
+      .select({
+        terms: purchase,
+        intent: { state: dpExecutionIntents.state, claimVersion: dpExecutionIntents.claimVersion },
+        step: {
+          id: dpManualSteps.id,
+          state: dpManualSteps.state,
+          leaseVersion: dpManualSteps.leaseVersion,
+          deadline: dpManualSteps.deadline,
+        },
+        orderState: orders.state,
+      })
+      .from(purchase)
+      .innerJoin(
+        dpExecutionIntents,
+        and(
+          eq(dpExecutionIntents.tenantId, tenantId),
+          eq(dpExecutionIntents.id, purchase.intentId),
+        ),
+      )
+      .innerJoin(
+        dpManualSteps,
+        and(eq(dpManualSteps.tenantId, tenantId), eq(dpManualSteps.id, dpExecutionIntents.stepId)),
+      )
+      .innerJoin(orders, and(eq(orders.tenantId, tenantId), eq(orders.id, dpManualSteps.orderId)))
+      .where(where)
+      .for('update', { of: [purchase, orders] });
+    if (row === undefined) return null;
+    const { terms, intent, step } = row;
+    if (command.action === 'START') {
+      if (
+        terms.simulation !== null ||
+        intent.state !== 'COMMITTED' ||
+        row.orderState !== 'PAID' ||
+        step.state !== 'EXECUTING' ||
+        step.leaseVersion !== intent.claimVersion ||
+        step.deadline <= at ||
+        terms.estimatedTotal <= 0n
+      )
+        return null;
+      // A manual purchase remains independent. Do not start a second mock
+      // transaction on a step already admitted to the automatic simulator.
+      const [prior] = await tx
+        .select({ id: dpRehearsals.intentId })
+        .from(dpRehearsals)
+        .where(and(eq(dpRehearsals.tenantId, tenantId), eq(dpRehearsals.stepId, step.id)));
+      if (prior) return null;
+      const [lease] = await tx
+        .select({ version: dpManualClaims.version })
+        .from(dpManualClaims)
+        .where(
+          and(
+            eq(dpManualClaims.tenantId, tenantId),
+            eq(dpManualClaims.stepId, step.id),
+            eq(dpManualClaims.version, intent.claimVersion),
+            eq(dpManualClaims.operatorId, operatorId),
+            eq(dpManualClaims.state, 'ACTIVE'),
+            gt(dpManualClaims.expiresAt, at),
+          ),
+        );
+      if (!lease) return null;
+      const [mapping] = await this.eligible(scope, step.id, tx, terms.mappingId).for('share', {
+        of: [dpSuppliers, dpSupplierMappings],
+      });
+      if (
+        !mapping ||
+        mapping.maxTotal === null ||
+        terms.estimatedTotal > mapping.maxTotal ||
+        mapping.supplierName !== terms.supplierName ||
+        mapping.currency !== terms.currency ||
+        mapping.sku !== terms.sku ||
+        mapping.quantity !== terms.quantity
+      )
+        return null;
+    }
+    const next = await simulatePurchase(terms, terms.simulation, command);
+    if (next === null) return null;
+    await tx.update(purchase).set({ simulation: next }).where(where);
+    return {
+      before: { simulation: terms.simulation },
+      after: {
+        simulation: next,
+        action: command.action,
+        ...(command.action === 'START'
+          ? { scenario: command.scenario, manualFallback: command.manualFallback }
+          : {}),
+      },
+    };
+  }
+
+  report(scope: TenantContext, query: SupplierReportQuery, tx: TransactionScope) {
+    return readSupplierEvidence(requireTenantId(scope), query, tx);
   }
 
   async purchases(
@@ -317,6 +453,7 @@ export class DrizzleSupplierPurchases implements SupplierRepository {
         quantity: dpSupplierPurchases.quantity,
         currency: dpSupplierPurchases.currency,
         estimatedTotal: dpSupplierPurchases.estimatedTotal,
+        simulation: dpSupplierPurchases.simulation,
         status: dpExecutionIntents.state,
         createdAt: dpSupplierPurchases.createdAt,
         reconciliation: {
@@ -369,6 +506,46 @@ export class DrizzleSupplierPurchases implements SupplierRepository {
     }));
   }
 
+  async lockPurchase(scope: TenantContext, intentId: string, { tx }: TransactionScope) {
+    // Serialize before consulting the idempotency store, including concurrent HTTP retries.
+    await tx
+      .select({ id: dpSupplierPurchases.intentId })
+      .from(dpSupplierPurchases)
+      .where(
+        and(
+          eq(dpSupplierPurchases.tenantId, requireTenantId(scope)),
+          eq(dpSupplierPurchases.intentId, intentId),
+        ),
+      )
+      .for('update');
+  }
+
+  async canReview(
+    scope: TenantContext,
+    intentId: string,
+    observationId: string,
+    { tx }: TransactionScope,
+  ) {
+    const tenantId = requireTenantId(scope);
+    // Cost corrections lock the same order. Re-read the active revision after waiting.
+    await tx.execute(sql`SELECT o.id FROM orders o
+      JOIN dp_manual_steps s ON s.tenant_id=o.tenant_id AND s.order_id=o.id
+      JOIN dp_execution_intents i ON i.tenant_id=s.tenant_id AND i.step_id=s.id
+      WHERE i.tenant_id=${tenantId} AND i.id=${intentId} FOR UPDATE OF o`);
+    const result = await tx.execute<
+      Pick<SupplierEvidenceRow, 'status' | 'actual' | 'estimated' | 'reference' | 'duplicate'>
+    >(sql`
+      WITH ${supplierHistory(tenantId)}
+      SELECT h.status,h.estimated_total_minor::text AS estimated,h.duplicate,c.reference,
+        CASE WHEN c.currency=h.currency THEN c.amount::text END AS actual
+      FROM history h
+      JOIN LATERAL (${latestSupplierEvidence(sql`h.tenant_id`, sql`h.order_id`, sql`h.intent_id`)}) c ON true
+      WHERE h.tenant_id=${tenantId} AND h.intent_id=${intentId} AND c.id=${observationId} AND c.review_ref IS NULL
+    `);
+    const row = result.rows[0];
+    return row !== undefined && finding(row) !== 'MATCH';
+  }
+
   async reconcile(
     scope: TenantContext,
     intentId: string,
@@ -380,8 +557,19 @@ export class DrizzleSupplierPurchases implements SupplierRepository {
   ) {
     const tenantId = requireTenantId(scope);
     const [resolved] = await tx
-      .select({ id: dpExecutionIntents.id })
+      .select({
+        orderId: dpManualSteps.orderId,
+        currency: dpSupplierPurchases.currency,
+        supplierName: dpSupplierPurchases.supplierName,
+      })
       .from(dpExecutionIntents)
+      .innerJoin(
+        dpManualSteps,
+        and(
+          eq(dpManualSteps.tenantId, dpExecutionIntents.tenantId),
+          eq(dpManualSteps.id, dpExecutionIntents.stepId),
+        ),
+      )
       .innerJoin(
         dpSupplierPurchases,
         and(
@@ -396,11 +584,11 @@ export class DrizzleSupplierPurchases implements SupplierRepository {
           inArray(dpExecutionIntents.state, ['EXECUTED', 'NOT_EXECUTED']),
         ),
       );
-    if (resolved === undefined) return false;
+    if (resolved === undefined) return null;
     const result = await tx
       .insert(dpSupplierReconciliations)
       .values({ tenantId, intentId, reviewerId, actualTotal, reference, createdAt: at })
       .onConflictDoNothing();
-    return result.rowCount === 1;
+    return result.rowCount === 1 ? resolved : null;
   }
 }

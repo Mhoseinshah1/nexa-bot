@@ -327,3 +327,17 @@ describe('the hostnames derived from this installation’s own connection string
     expect(checkUrl('https://panel.example.com:2053', options).allowed).toBe(true);
   });
 });
+
+it.each([
+  '100.100.100.200',
+  '192.0.0.192',
+  'fd00:ec2::254',
+  '::ffff:100.100.100.200',
+  '::ffff:192.0.0.192',
+  'fd00:0ec2:0:0:0:0:0:254',
+])('always denies metadata %s', (address) => {
+  expect(
+    addressAllowed(address, { allowLoopback: true, allowedPrivateTargets: () => [address] })
+      .allowed,
+  ).toBe(false);
+});

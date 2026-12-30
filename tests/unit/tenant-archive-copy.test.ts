@@ -63,6 +63,26 @@ describe('tenant archive signing secret columns', () => {
   const slots = (columns: string[], head?: typeof historicalHead) =>
     secretSlots('payment_gateway_credentials', columns, head);
 
+  it('reads legacy stock without the digest table and binds new archived keys to their tenant', () => {
+    const oldHead = { ...historicalHead, lastTag: '0479_digital_product_pricing', count: 480 };
+    const legacyColumns = ['tenant_id', 'id', 'variant_id', 'code_ciphertext', 'code_key_id'];
+    expect(secretSlots('dp_inventory_items', legacyColumns, oldHead)).toEqual([
+      { purpose: 'digital_inventory.code', ciphertext: 3, keyId: 4, entityId: 1, tenantId: 0 },
+    ]);
+    expect(
+      secretSlots('dp_inventory_digest_keys', ['tenant_id', 'digest_ciphertext', 'digest_key_id']),
+    ).toEqual([
+      {
+        purpose: 'digital_inventory.digest_key',
+        ciphertext: 1,
+        keyId: 2,
+        entityId: 0,
+        tenantId: 0,
+      },
+    ]);
+    expect(() => secretSlots('dp_inventory_digest_keys', ['tenant_id'])).toThrow('not readable');
+  });
+
   it('only omits the entire previous TonPays V2 signing-key layout at a historical archive head', () => {
     expect(slots(legacy, historicalHead).map(({ purpose }) => purpose)).toEqual([
       'payment_gateway.api_key',

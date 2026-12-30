@@ -107,7 +107,7 @@ export class AuditLogService {
     const shown = rows.slice(0, limit);
     const last = shown[shown.length - 1];
     return {
-      entries: await this.entriesOf(scope, shown),
+      entries: await this.entriesOf(scope, await this.visibleRecords(scope, actor, shown)),
       next: rows.length > limit && last !== undefined ? last.position : null,
     };
   }
@@ -169,7 +169,9 @@ export class AuditLogService {
       if (batch.length < EXPORT_BATCH || last === undefined) break;
       after = last.position;
     }
-    const bytes = this.deps.writer.csv(rows.map(exportRowOf));
+    const bytes = this.deps.writer.csv(
+      (await this.visibleRecords(scope, actor, rows)).map(exportRowOf),
+    );
     const now = this.deps.clock.now();
     // Before the file is returned; a row that cannot be written throws and no file leaves.
     // From an entered session the row is the owner's and names the hosted bot (PR-N N3).
@@ -233,6 +235,41 @@ export class AuditLogService {
       ...(query.from === undefined ? {} : { from: query.from }),
       ...(query.to === undefined ? {} : { to: query.to }),
     };
+  }
+
+  // The audit browser and its CSV cannot grant access to procurement costs
+  // or wholesale rules hidden from the same actor in the digital catalogue.
+  private async visibleRecords(scope: TenantContext, actor: ActorContext, rows: AuditLogRecord[]) {
+    if (!rows.some((row) => row.entityType === 'DigitalCatalog')) return rows;
+    const [cost, tiers] = await Promise.all([
+      this.deps.guard.has(scope, actor, 'digital.catalog.edit'),
+      this.deps.guard.has(scope, actor, 'resellers.view'),
+    ]);
+    if (cost && tiers) return rows;
+    function project(value: AuditLogRecord['before']) {
+      if (!value) return null;
+      const result = { ...value };
+      if (!cost) {
+        delete result['procurementBasis'];
+        delete result['productPricing'];
+      }
+      const policy = result['policy'];
+      if (policy && typeof policy === 'object') {
+        result['policy'] = Object.fromEntries(
+          Object.entries(policy).filter(
+            ([key]) =>
+              (cost || key !== 'pricing') &&
+              (tiers || !['resellerOffers', 'resellerOnly'].includes(key)),
+          ),
+        );
+      }
+      return result;
+    }
+    return rows.map((row) =>
+      row.entityType === 'DigitalCatalog'
+        ? { ...row, before: project(row.before), after: project(row.after) }
+        : row,
+    );
   }
 
   /** The page's rows with their security slices and their links — one read per entity kind. */

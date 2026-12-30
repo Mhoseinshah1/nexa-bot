@@ -892,7 +892,69 @@ describe('panels', () => {
     expect(await ctx.container.database.db.select().from(panels)).toEqual([]);
   });
 
+  it('blocks private panel addresses for hosted tenants', async () => {
+    ctx.container.setInstallationTenant(tenantA.tenantId);
+    await expect(create(ownerB, tenantB, { baseUrl: 'https://10.8.0.4' })).rejects.toMatchObject({
+      code: 'panel.target_blocked',
+    });
+  });
+
+  it('binds panel credentials to the origin and requires rotation permission to move', async () => {
+    const { view } = await create(owner, tenantA, {
+      credentials: { username: USERNAME, password: PASSWORD },
+    });
+    const move = (actor: SeededAdmin, baseUrl: string) =>
+      ctx.container.panels.update(tenantA, adminActorFor(actor), view.panel.id, {
+        idempotencyKey: key(),
+        baseUrl,
+      });
+    const same = await move(technical, 'https://panel.example.test:443/new');
+    expect(same.credentials.passwordSetAt).toBeInstanceOf(Date);
+    await expect(move(technical, 'https://panel.example.test:8443')).rejects.toMatchObject({
+      code: 'platform.permission_denied',
+    });
+    await expect(
+      ctx.container.panels.update(
+        tenantA,
+        {
+          ...adminActorFor(owner),
+          impersonation: {
+            installationTenantId: tenantB.tenantId,
+            ownerAdminId: ownerB.id,
+            ownerLabel: 'owner',
+            hostingSessionId: 'h',
+          },
+        },
+        view.panel.id,
+        { idempotencyKey: key(), baseUrl: 'https://new.example.test' },
+      ),
+    ).rejects.toMatchObject({ code: 'platform.permission_denied' });
+    const moved = await move(owner, 'https://new.example.test');
+    await expect(
+      ctx.container.panels.testConnection(tenantA, adminActorFor(owner), view.panel.id, {
+        idempotencyKey: key(),
+      }),
+    ).rejects.toMatchObject({ code: 'panel.credentials_missing' });
+    expect(moved.credentials).toMatchObject({
+      usernameSetAt: null,
+      passwordSetAt: null,
+      apiTokenSetAt: null,
+    });
+    // A worker loaded the old panel before the move, but reads its credential
+    // only after the owner has saved the replacement for the new destination.
+    await ctx.container.panels.setCredentials(tenantA, adminActorFor(owner), view.panel.id, {
+      credentials: { username: USERNAME, password: 'replacement-password' },
+      idempotencyKey: key(),
+    });
+    const store = new DrizzlePanelCredentialStore(ctx.container.database.db, ctx.container.cipher);
+    expect(await store.read(tenantA, view.panel.id, same.panel.baseUrl)).toBeNull();
+    expect((await store.read(tenantA, view.panel.id, moved.panel.baseUrl))?.password).toBe(
+      'replacement-password',
+    );
+  });
+
   it('accepts a private-network panel, which is the ordinary self-hosted case', async () => {
+    ctx.container.setInstallationTenant(tenantA.tenantId);
     const { view } = await create(owner, tenantA, { baseUrl: 'https://10.8.0.4:8443' });
     expect(view.panel.baseUrl).toBe('https://10.8.0.4:8443/');
   });

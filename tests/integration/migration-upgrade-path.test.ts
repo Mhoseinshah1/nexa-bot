@@ -11,6 +11,7 @@ import {
   expectedMigrations,
   migrationsFolder,
 } from '../../apps/api/src/infrastructure/persistence/migration-state';
+import { validateOnlineConstraints } from '../../apps/api/src/infrastructure/persistence/online-constraints';
 import { testConfig } from './harness';
 
 /**
@@ -19,7 +20,16 @@ import { testConfig } from './harness';
  * the previous release's code accepts the upgraded schema as `ahead` (the rollback shape).
  */
 const repo = join(__dirname, '../..');
-const releasedTags = ['v1.16.1', 'v1.15.0', 'v1.10.0', 'v1.7.0', 'v1.2.0', 'v1.1.3', 'v1.0.0'];
+const releasedTags = [
+  'v1.18.0',
+  'v1.16.1',
+  'v1.15.0',
+  'v1.10.0',
+  'v1.7.0',
+  'v1.2.0',
+  'v1.1.3',
+  'v1.0.0',
+];
 const hasTag = (tag: string) =>
   spawnSync('git', ['rev-parse', '--verify', `refs/tags/${tag}`], { cwd: repo }).status === 0;
 
@@ -187,6 +197,47 @@ describe('migration upgrade paths from released schemas', () => {
 
         const client = new Client(url);
         await client.connect();
+        if (tag === 'v1.18.0') {
+          // The old rows must be scanned after Drizzle releases the stronger DDL lock.
+          // Keep the lock ordinary writers take while the separate validation runs.
+          const validation = createDatabase(url, 1, {
+            statementTimeoutMs: 15000,
+            lockTimeoutMs: 2000,
+            idleInTransactionTimeoutMs: 15000,
+          });
+          const expectValidation = async (convalidated: boolean) => {
+            const result = await client.query(`
+              SELECT conname, convalidated FROM pg_catalog.pg_constraint
+              WHERE (conrelid, conname) IN (
+                ('gift_card_redemption_attempts'::regclass, 'gift_card_redemption_attempts_outcome_check'),
+                ('dp_supplier_mappings'::regclass, 'dp_supplier_mappings_priority_check'),
+                ('dp_supplier_purchases'::regclass, 'dp_supplier_purchases_simulation_check')
+              )
+              ORDER BY conname
+            `);
+            expect(result.rows).toEqual([
+              { conname: 'dp_supplier_mappings_priority_check', convalidated },
+              { conname: 'dp_supplier_purchases_simulation_check', convalidated },
+              { conname: 'gift_card_redemption_attempts_outcome_check', convalidated },
+            ]);
+          };
+          try {
+            await expectValidation(false);
+            await client.query('BEGIN');
+            await client.query(`
+              LOCK TABLE gift_card_redemption_attempts, dp_supplier_mappings, dp_supplier_purchases
+              IN ROW EXCLUSIVE MODE
+            `);
+            await validateOnlineConstraints(validation);
+            await expectValidation(true);
+          } catch (error) {
+            await client.end();
+            throw error;
+          } finally {
+            await validation.close();
+          }
+          await client.query('ROLLBACK');
+        }
         if (tag === 'v1.2.0') {
           const settings = await client.query(
             `SELECT setting_key, value, version FROM setting_values WHERE tenant_id = $1`,

@@ -52,6 +52,8 @@ const WRITERS: Readonly<Record<ActiveSecretPurpose, string>> = {
   'legacy_migration.package_key':
     'modules/platform/legacy-migration/application/legacy-migration.service.ts',
   'backup.archive_password': 'modules/platform/backup/application/backup-password.service.ts',
+  'digital_inventory.digest_key':
+    'modules/commerce/digital-inventory/application/digital-inventory.service.ts',
   'digital_inventory.code':
     'modules/commerce/digital-inventory/application/digital-inventory.service.ts',
   'digital_order.input':

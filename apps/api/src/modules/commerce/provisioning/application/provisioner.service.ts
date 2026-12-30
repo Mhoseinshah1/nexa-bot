@@ -124,6 +124,7 @@ import {
 import { completedAddon, isIndependentAddon } from '../domain/service-addons.js';
 import type {
   OperationRecord,
+  OperationExclusions,
   OperationRepository,
   PurchaseSnapshotReader,
   ServiceRecord,
@@ -319,6 +320,12 @@ export const SERVICE_EXPIRY_SWEEP_LIMIT = 200;
  */
 export const SERVICE_PROVISION_CYCLE_LIMIT = 3;
 
+export interface ProvisionDispatch extends OperationExclusions {
+  readonly verify: boolean;
+  /** A committed claim reserves its panel before another lane can query the queue. */
+  claimed(panelId: string, serviceId: string): void;
+}
+
 export interface ProvisionerDeps {
   readonly operations: OperationRepository;
   readonly captureTrialCost?: (
@@ -346,11 +353,8 @@ export interface ProvisionerDeps {
   ) => Promise<boolean>;
   readonly services: ServiceRepository;
   readonly purchases: PurchaseSnapshotReader;
-  /**
-   * The ORDER a failed operation was bought by, read to decide whether money is owed
-   * back. `findById` alone: this lane never manages an order, it asks one question.
-   */
-  readonly orders: Pick<OrderRepository, 'findById'>;
+  /** Serialize create and adoption decisions with order closure. */
+  readonly orders: Pick<OrderRepository, 'findById' | 'lock'>;
   /**
    * The confirmed payment behind that order, which is what bounds the refund.
    *
@@ -589,7 +593,7 @@ export class ProvisionerService {
    * readiness learned that the hard way, and a provisioner whose queue is jammed would
    * otherwise look healthy for ever.
    */
-  async runOnce(scope: TenantContext): Promise<ExecutionResult> {
+  async runOnce(scope: TenantContext, dispatch?: ProvisionDispatch): Promise<ExecutionResult> {
     const now = this.deps.clock.now();
 
     /*
@@ -651,9 +655,13 @@ export class ProvisionerService {
      * Before the claim, so a tick whose budget is tight answers a customer who already
      * paid before it starts new work — and it is one read, so it cannot starve the claim.
      */
-    await this.verifyOneAllowance(scope, now);
+    // A verification occupies its own slot while the other lane can claim paid work.
+    const verified =
+      dispatch?.verify !== false && (await this.verifyOneAllowance(scope, now, dispatch));
+    if (verified && dispatch !== undefined) return { kind: 'IDLE' };
 
-    const leaseUntil = new Date(now.getTime() + this.deps.leaseMs);
+    const claimAt = this.deps.clock.now();
+    const leaseUntil = new Date(claimAt.getTime() + this.deps.leaseMs);
     /*
      * Both writes inside `uow.run`, which is where ADR-0028's quiesce gate lives.
      *
@@ -667,11 +675,20 @@ export class ProvisionerService {
      * One transaction for both, because the release is what makes the claim's
      * candidate set correct and a reader between them would see neither state.
      */
-    const operation = await this.deps.uow.run(scope, async (tx) => {
-      await this.deps.operations.releaseExpiredLeases(scope, now, LEASE_SWEEP_LIMIT, tx);
-      return this.deps.operations.claimDue(scope, this.deps.workerId, now, leaseUntil, tx);
+    const claimed = await this.deps.uow.run(scope, async (tx) => {
+      await this.deps.operations.releaseExpiredLeases(scope, claimAt, LEASE_SWEEP_LIMIT, tx);
+      return this.deps.operations.claimDue(
+        scope,
+        this.deps.workerId,
+        claimAt,
+        leaseUntil,
+        tx,
+        dispatch,
+      );
     });
-    if (operation === null) return { kind: 'IDLE' };
+    if (claimed === null) return { kind: 'IDLE' };
+    dispatch?.claimed(claimed.panelId, claimed.serviceId);
+    const operation = { ...claimed };
 
     const automatic =
       operation.type === 'TERMINATE'
@@ -700,7 +717,10 @@ export class ProvisionerService {
           operation.id,
           'IN_FLIGHT',
           'ABANDONED',
-          { failureMessage: 'the service this operation names does not exist' },
+          {
+            expectedClaim: operation,
+            failureMessage: 'the service this operation names does not exist',
+          },
           now,
           tx,
         );
@@ -736,7 +756,10 @@ export class ProvisionerService {
           operation.id,
           'IN_FLIGHT',
           'ABANDONED',
-          { failureMessage: `this release does not perform ${operation.type} operations` },
+          {
+            expectedClaim: operation,
+            failureMessage: `this release does not perform ${operation.type} operations`,
+          },
           now,
           tx,
         );
@@ -784,6 +807,7 @@ export class ProvisionerService {
           'IN_FLIGHT',
           'ABANDONED',
           {
+            expectedClaim: operation,
             failureMessage: `the service is ${service.state}, not ${legalFrom.join(' or ')}`,
           },
           now,
@@ -877,7 +901,7 @@ export class ProvisionerService {
      * a stored panel — an installation's data subnet, say — and a refusal that costs
      * nothing is the right answer to that. The same reasoning `attemptProbe` gives.
      */
-    if (!checkUrl(operable.baseUrl, this.deps.urlPolicy).allowed) {
+    if (!checkUrl(operable.baseUrl, this.deps.urlPolicy, scope.tenantId).allowed) {
       /*
        * The stored address is no longer one this installation will dial.
        *
@@ -890,7 +914,7 @@ export class ProvisionerService {
     }
 
     const adapter = this.deps.adapters(operable.providerType as ProviderType);
-    const stored = await this.deps.credentials.read(scope, operation.panelId);
+    const stored = await this.deps.credentials.read(scope, operation.panelId, operable.baseUrl);
     const credentials = toProviderCredentials(stored, adapter.descriptor.credentialShape);
     if (credentials === null) {
       /*
@@ -946,7 +970,26 @@ export class ProvisionerService {
       activation: operable.activation,
       ...panelAuthenticationScope(scope, view),
     };
-    const transport = panelClient(this.deps.http, operable);
+    const client = panelClient(this.deps.http, operable, scope.tenantId);
+    // Refresh between requests, including authentication and read-back. The lease
+    // timestamp is part of the claim fence, so only advance our copy after commit.
+    const transport: ProviderHttpClient = {
+      send: async (request) => {
+        const at = this.deps.clock.now();
+        if (
+          operation.leaseUntil === null ||
+          operation.leaseUntil.getTime() - at.getTime() <= this.deps.leaseMs / 2
+        ) {
+          const until = new Date(at.getTime() + this.deps.leaseMs);
+          const renewed = await this.deps.uow.run(scope, (tx) =>
+            this.deps.operations.renewLease(scope, operation, at, until, tx),
+          );
+          if (!renewed) return { ok: false, failure: 'TIMEOUT', status: null };
+          operation.leaseUntil = until;
+        }
+        return client.send(request);
+      },
+    };
     const preparedRevision = target.authenticationScope?.credentialRevision;
     const stampAtWrite =
       automaticDelete ||
@@ -977,6 +1020,8 @@ export class ProvisionerService {
       const refusal = await this.deps.uow.run(
         scope,
         async (tx): Promise<'SERVICE_ABSENT' | 'LEASE_LOST' | 'AUTO_DELETE_HELD' | null> => {
+          // Canonical lock order is order, then panel, then service.
+          const paid = operation.type !== 'PROVISION' || (await this.orderPaid(scope, service, tx));
           if (stampAtWrite) {
             await this.checkProviderPreparation(
               scope,
@@ -1011,7 +1056,7 @@ export class ProvisionerService {
            */
           if (operation.type === 'PROVISION') {
             const locked = await this.deps.services.lockForUpdate(scope, service.id, tx);
-            if (locked === null || locked.state !== 'PENDING_PROVISION') {
+            if (!paid || locked === null || locked.state !== 'PENDING_PROVISION') {
               const moved = await this.deps.operations.transition(
                 scope,
                 operation.id,
@@ -1019,7 +1064,9 @@ export class ProvisionerService {
                 'ABANDONED',
                 {
                   expectedClaim: operation,
-                  failureMessage: `the service is ${locked?.state ?? 'gone'}, not PENDING_PROVISION`,
+                  failureMessage: !paid
+                    ? 'the order is not PAID'
+                    : `the service is ${locked?.state ?? 'gone'}, not PENDING_PROVISION`,
                 },
                 this.deps.clock.now(),
                 tx,
@@ -1566,7 +1613,7 @@ export class ProvisionerService {
       return this.attempted(operation, service.id, outcome, created.failure);
     }
 
-    await this.persistSuccess(
+    const recorded = await this.persistSuccess(
       scope,
       operation,
       service,
@@ -1581,7 +1628,9 @@ export class ProvisionerService {
       },
       finishedAt,
     );
-    return this.attempted(operation, service.id, 'SUCCEEDED', null);
+    return recorded === null
+      ? this.refused(operation, 'LEASE_LOST')
+      : this.attempted(operation, service.id, recorded, null);
   }
 
   /**
@@ -1827,11 +1876,16 @@ export class ProvisionerService {
          */
         const round = unknown.verificationAttempts + 1;
         const key = `${unknown.serviceId}:RECONCILE:${unknown.operationId}`;
+        // The pre-acceptance round may already exist and be terminal. A late
+        // acknowledgement grants one new read with its own stable idempotency key.
+        const evidence = unknown.createAcceptedAt === null ? '' : ':accepted';
         await this.deps.operations.plan(
           scope,
           {
             id: this.deps.ids.uuid(),
-            operationId: this.deps.operationId(round === 1 ? key : `${key}:round${round}`),
+            operationId: this.deps.operationId(
+              round === 1 ? key : `${key}:round${round}${evidence}`,
+            ),
             serviceId: unknown.serviceId,
             orderId: unknown.orderId,
             /* This installation asking a panel what it did. Nobody requested it. */
@@ -2128,6 +2182,7 @@ export class ProvisionerService {
           'IN_FLIGHT',
           'PLANNED',
           {
+            expectedClaim: operation,
             absenceObservedAt: now,
             failureMessage: 'the account was not visible; asking once more before any create',
             nextAttemptAt: new Date(now.getTime() + backoffMs(operation.attempts + 1)),
@@ -2141,8 +2196,9 @@ export class ProvisionerService {
 
     const actor = this.actor();
     const blocked = await this.deps.uow.run(scope, async (tx) => {
+      const paid = await this.orderPaid(scope, service, tx);
       const current = await this.deps.services.lockForUpdate(scope, serviceId, tx);
-      if (current === null || current.state !== 'UNRECONCILED') {
+      if (!paid || current === null || current.state !== 'UNRECONCILED') {
         // Nothing to reconcile any more: close this read now instead of leaving it
         // IN_FLIGHT for the lease sweep. No refund, no provider call.
         await this.deps.operations.transition(
@@ -2151,7 +2207,10 @@ export class ProvisionerService {
           'IN_FLIGHT',
           'FAILED',
           {
-            failureMessage: 'the service no longer awaits reconciliation',
+            expectedClaim: operation,
+            failureMessage: !paid
+              ? 'the order is not PAID'
+              : 'the service no longer awaits reconciliation',
             nextAttemptAt: null,
           },
           now,
@@ -2172,6 +2231,7 @@ export class ProvisionerService {
           'IN_FLIGHT',
           'FAILED',
           {
+            expectedClaim: operation,
             failureMessage: held
               ? 'the username is held for an imported legacy account'
               : 'an account with this username exists and nothing shows it is ours',
@@ -2208,15 +2268,16 @@ export class ProvisionerService {
         );
         return true;
       }
-      await this.deps.operations.transition(
+      const settled = await this.deps.operations.transition(
         scope,
         operation.id,
         'IN_FLIGHT',
         'SUCCEEDED',
-        {},
+        { expectedClaim: operation },
         now,
         tx,
       );
+      if (!settled) return true;
       /*
        * The unknowns this read just answered, closed in the same transaction.
        *
@@ -2706,15 +2767,16 @@ export class ProvisionerService {
 
     const actor = this.actor();
     await this.deps.uow.run(scope, async (tx) => {
-      await this.deps.operations.transition(
+      const settled = await this.deps.operations.transition(
         scope,
         operation.id,
         'IN_FLIGHT',
         'SUCCEEDED',
-        {},
+        { expectedClaim: operation },
         now,
         tx,
       );
+      if (!settled) return;
       /*
        * The service moves only if it is still where the state check found it.
        *
@@ -2814,15 +2876,16 @@ export class ProvisionerService {
 
     const actor = this.actor();
     await this.deps.uow.run(scope, async (tx) => {
-      await this.deps.operations.transition(
+      const settled = await this.deps.operations.transition(
         scope,
         operation.id,
         'IN_FLIGHT',
         'SUCCEEDED',
-        {},
+        { expectedClaim: operation },
         now,
         tx,
       );
+      if (!settled) return;
       const moved = await this.deps.services.recordRotation(
         scope,
         serviceId,
@@ -3161,11 +3224,14 @@ export class ProvisionerService {
         operation.id,
         fromOperationState,
         'SUCCEEDED',
-        fromOperationState === 'UNKNOWN' ? { nextAttemptAt: null } : {},
+        {
+          expectedClaim: operation,
+          ...(fromOperationState === 'UNKNOWN' ? { nextAttemptAt: null } : {}),
+        },
         now,
         tx,
       );
-      if (!moved && fromOperationState === 'UNKNOWN') return;
+      if (!moved) return;
       const change = await this.deps.locationChanges.findForOperation(scope, operation, tx);
       /*
        * The name the customer chose it by. A change request is written with every
@@ -3263,12 +3329,12 @@ export class ProvisionerService {
         'SUCCEEDED',
         {
           ...(fromOperationState === 'UNKNOWN' ? { nextAttemptAt: null } : {}),
-          ...(isAddon ? { expectedClaim: operation } : {}),
+          expectedClaim: operation,
         },
         now,
         tx,
       );
-      if (!moved && (isAddon || serviceAtCall.isTrial || fromOperationState === 'UNKNOWN')) return;
+      if (!moved) return;
       // Expiry or suspension can change while the provider call is on the wire.
       // Use the latest service state to record an independent add-on.
       const service =
@@ -3458,7 +3524,7 @@ export class ProvisionerService {
         'IN_FLIGHT',
         'UNKNOWN',
         {
-          ...(isIndependentAddon(operation.type) ? { expectedClaim: operation } : {}),
+          expectedClaim: operation,
           failureKind: failure,
           failureMessage: message,
           nextAttemptAt: new Date(now.getTime() + BACKOFF_BASE_MS),
@@ -3485,7 +3551,11 @@ export class ProvisionerService {
    * - no answer, or an incomplete one → read again later; after the last read the row
    *   stays `UNKNOWN`, nothing is refunded, and an operator is told.
    */
-  private async verifyOneAllowance(scope: TenantContext, now: Date): Promise<void> {
+  private async verifyOneAllowance(
+    scope: TenantContext,
+    now: Date,
+    dispatch?: ProvisionDispatch,
+  ): Promise<boolean> {
     const leaseUntil = new Date(now.getTime() + this.deps.leaseMs);
     const operation = await this.deps.uow.run(scope, async (tx) =>
       // The tenant must still accept work, checked in the claim's own transaction.
@@ -3496,10 +3566,12 @@ export class ProvisionerService {
             leaseUntil,
             ALLOWANCE_VERIFICATION_READS,
             tx,
+            dispatch,
           )
         : null,
     );
-    if (operation === null) return;
+    if (operation === null) return false;
+    dispatch?.claimed(operation.panelId, operation.serviceId);
     /*
      * One verification must never abort the tick that claims the next paid operation.
      * A throw here is not evidence about the write, so it costs this read and nothing
@@ -3517,6 +3589,7 @@ export class ProvisionerService {
         now,
       );
     }
+    return true;
   }
 
   private async verifyClaimed(
@@ -3581,11 +3654,11 @@ export class ProvisionerService {
         view !== null && this.deps.implementedProviderTypes.includes(view.panel.providerType),
     });
     if (!operable.ok) return again(`the panel cannot be read: ${operable.reason}`);
-    if (!checkUrl(operable.baseUrl, this.deps.urlPolicy).allowed) {
+    if (!checkUrl(operable.baseUrl, this.deps.urlPolicy, scope.tenantId).allowed) {
       return again('the panel address is refused by policy');
     }
     const adapter = this.deps.adapters(operable.providerType as ProviderType);
-    const stored = await this.deps.credentials.read(scope, operation.panelId);
+    const stored = await this.deps.credentials.read(scope, operation.panelId, operable.baseUrl);
     const credentials = toProviderCredentials(stored, adapter.descriptor.credentialShape);
     if (credentials === null) return again('CREDENTIALS_MISSING');
     const budget = await this.deps.uow.run(scope, async (tx) =>
@@ -3600,7 +3673,7 @@ export class ProvisionerService {
       activation: operable.activation,
       ...panelAuthenticationScope(scope, view),
     };
-    const http = panelClient(this.deps.http, operable);
+    const http = panelClient(this.deps.http, operable, scope.tenantId);
     if (verifyingDeletion) {
       const revision = providerTarget.authenticationScope?.credentialRevision;
       if (
@@ -3792,7 +3865,7 @@ export class ProvisionerService {
         'UNKNOWN',
         'FAILED',
         {
-          ...(isIndependentAddon(operation.type) ? { expectedClaim: operation } : {}),
+          expectedClaim: operation,
           failureMessage: accountFound
             ? 'verified: the panel does not hold what this operation asked for'
             : 'verified: the panel does not have this service’s account',
@@ -4183,7 +4256,7 @@ export class ProvisionerService {
         operation.id,
         'IN_FLIGHT',
         'SUCCEEDED',
-        automaticDelete ? { expectedClaim: operation } : {},
+        { expectedClaim: operation },
         now,
         tx,
       );
@@ -4275,11 +4348,8 @@ export class ProvisionerService {
         'IN_FLIGHT',
         retryable ? 'PLANNED' : outcome,
         {
-          ...(options.preparation === undefined
-            ? isIndependentAddon(operation.type)
-              ? { expectedClaim: operation }
-              : {}
-            : { expectedClaim: operation, onlyBeforeCall: true }),
+          expectedClaim: operation,
+          ...(options.preparation === undefined ? {} : { onlyBeforeCall: true as const }),
           ...(failure === null ? {} : { failureKind: failure }),
           failureMessage: message,
           nextAttemptAt: retryable ? new Date(now.getTime() + backoffMs(operation.attempts)) : null,
@@ -4289,7 +4359,7 @@ export class ProvisionerService {
       );
       if (!moved && options.preparation !== undefined)
         throw new ProviderCallNotStarted('LEASE_LOST');
-      if (!moved && isIndependentAddon(operation.type)) return;
+      if (!moved) return;
       /*
        * Three of the five types that reach here are nobody's purchase — a `SUSPEND`,
        * a `RESUME` and a `TERMINATE` are operator or customer decisions about a
@@ -4771,7 +4841,6 @@ export class ProvisionerService {
     now: Date,
   ): Promise<void> {
     const permanent = refusalIsPermanent(reason) || exhausted(operation.attempts);
-    const guardClaim = operation.type === 'SYNC_USAGE' || isIndependentAddon(operation.type);
     const actor = this.actor();
     await this.deps.uow.run(scope, async (tx) => {
       const moved = await this.deps.operations.transition(
@@ -4780,14 +4849,14 @@ export class ProvisionerService {
         'IN_FLIGHT',
         permanent ? 'FAILED' : 'PLANNED',
         {
-          ...(guardClaim ? { expectedClaim: operation } : {}),
+          expectedClaim: operation,
           failureMessage: reason,
           nextAttemptAt: permanent ? null : new Date(now.getTime() + backoffMs(operation.attempts)),
         },
         now,
         tx,
       );
-      if (!moved && guardClaim) return;
+      if (!moved) return;
       if (permanent && operation.type === 'SYNC_USAGE') {
         await this.reportUsageSyncFailure(scope, operation, reason, tx);
       } else if (permanent) {
@@ -4907,6 +4976,7 @@ export class ProvisionerService {
     const actor = this.actor();
     await this.deps.uow.run(scope, async (tx) => {
       if (extras.preparation !== undefined) {
+        if (operation.type === 'PROVISION') await this.deps.orders.lock(scope, service.orderId, tx);
         await this.checkProviderPreparation(scope, operation, extras.preparation.revision, tx);
       }
       const moved = await this.deps.operations.transition(
@@ -4915,9 +4985,8 @@ export class ProvisionerService {
         'IN_FLIGHT',
         retryable ? 'PLANNED' : outcome,
         {
-          ...(extras.preparation === undefined
-            ? {}
-            : { expectedClaim: operation, onlyBeforeCall: true }),
+          expectedClaim: operation,
+          ...(extras.preparation === undefined ? {} : { onlyBeforeCall: true as const }),
           failureKind: failure,
           failureMessage: extras.note ?? failureNote(failure, status, extras.detail),
           nextAttemptAt: retryable ? new Date(now.getTime() + backoffMs(operation.attempts)) : null,
@@ -4930,6 +4999,12 @@ export class ProvisionerService {
       );
       if (!moved && extras.preparation !== undefined)
         throw new ProviderCallNotStarted('LEASE_LOST');
+
+      if (!moved) {
+        if (extras.accepted === true && operation.type === 'PROVISION')
+          await this.deps.operations.recordLateAcceptance(scope, operation, now, tx);
+        return;
+      }
 
       if (serviceEventFor(outcome) === 'PROVISION_LOST_TRACK') {
         await this.deps.services.transition(
@@ -5023,6 +5098,17 @@ export class ProvisionerService {
     return retryable;
   }
 
+  private async orderPaid(
+    scope: TenantContext,
+    service: ServiceRecord,
+    tx: TransactionScope,
+  ): Promise<boolean> {
+    return (
+      (await this.deps.orders.lock(scope, service.orderId, tx)) &&
+      (await this.deps.orders.findById(scope, service.orderId, tx))?.state === 'PAID'
+    );
+  }
+
   private async persistSuccess(
     scope: TenantContext,
     operation: OperationRecord,
@@ -5035,19 +5121,49 @@ export class ProvisionerService {
       readonly usageSyncedAt: Date | null;
     },
     now: Date,
-  ): Promise<void> {
+  ): Promise<'SUCCEEDED' | 'ABANDONED' | null> {
     const serviceId = service.id;
     const actor = this.actor();
-    await this.deps.uow.run(scope, async (tx) => {
-      await this.deps.operations.transition(
+    return this.deps.uow.run(scope, async (tx): Promise<'SUCCEEDED' | 'ABANDONED' | null> => {
+      const paid = await this.orderPaid(scope, service, tx);
+      const settled = await this.deps.operations.transition(
         scope,
         operation.id,
         'IN_FLIGHT',
-        'SUCCEEDED',
-        { providerReference: outcome.providerUserId },
+        paid ? 'SUCCEEDED' : 'ABANDONED',
+        {
+          expectedClaim: operation,
+          providerReference: outcome.providerUserId,
+          ...(!paid
+            ? { createAcceptedAt: now, failureMessage: 'the order closed during create' }
+            : {}),
+        },
         now,
         tx,
       );
+      if (!settled) {
+        await this.deps.operations.recordLateAcceptance(scope, operation, now, tx);
+        return null;
+      }
+      if (!paid) {
+        await this.deps.opsLog.record(
+          scope,
+          {
+            code: PROVISIONING_STALLED_CODE,
+            severity: 'ERROR',
+            message: 'A panel accepted a create after the order closed. Delivery was blocked.',
+            context: {
+              serviceId,
+              panelId: service.panelId,
+              operationType: operation.type,
+              reason: 'ORDER_CLOSED_DURING_CREATE',
+            },
+            dedupeKey: provisioningConditionKey(serviceId),
+          },
+          tx,
+        );
+        return 'ABANDONED';
+      }
       const moved = await this.deps.services.transition(
         scope,
         serviceId,
@@ -5066,7 +5182,7 @@ export class ProvisionerService {
          * exactly as whoever moved it left it. Throwing here would roll back the
          * operation's success and invite a second create.
          */
-        return;
+        return 'SUCCEEDED';
       }
       if (service.isTrial && service.source === 'NEXA')
         await this.deps.captureTrialCost?.(scope, service.orderId, now, tx);
@@ -5106,6 +5222,7 @@ export class ProvisionerService {
         },
         tx,
       );
+      return 'SUCCEEDED';
     });
   }
 }

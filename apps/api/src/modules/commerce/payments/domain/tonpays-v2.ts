@@ -8,16 +8,21 @@ import {
 } from '@nexa/contracts';
 import { rialOfToman } from './tetrapay.js';
 import type {
-  GatewayInvoiceRecord,
+  GatewayInvoiceFacts,
   GatewayProviderFacts,
-  GatewayReceiptSubmissionRecord,
-} from '../application/gateway-invoice-ports.js';
+  GatewayReceiptSubmissionFacts,
+} from './gateway-evidence.js';
 import {
   asciiDigits,
   receiptSubmissionRecorded,
   type RefundCardInput,
 } from './tonpays-telegram.js';
 
+// Internal evidence. The client accepts only the provider's closed vocabulary,
+// which cannot supply either of these codes.
+export const TONPAYS_V2_ORDER_NOT_FOUND = 'nexa.tonpays_v2_order_not_found';
+export const TONPAYS_V2_RETRY_PENDING = 'nexa.tonpays_v2_retry_pending';
+export const TONPAYS_V2_RECEIPT_SEEN = 'gateway_invoice.tonpays_v2_receipt_seen';
 export const TONPAYS_V2_MINIMUM_RIAL = 100_000n;
 export const TONPAYS_V2_MAXIMUM_RIAL = 100_000_000n;
 export const TONPAYS_V2_RECEIPT_LIMIT = 3;
@@ -77,6 +82,10 @@ export interface TonPaysV2InvoiceAmounts {
 }
 
 export interface TonPaysV2InvoiceObservation extends TonPaysV2InvoiceAmounts {
+  /** GET timing only. Never extends Nexa's payment or delivery window. */
+  readonly expiresAt?: Date;
+  /** A receipt uploaded outside Nexa still requires review on an expired invoice. */
+  readonly hasReceipts?: true;
   /** Why it was rejected, when it was. Absent from a signed callback's evidence. */
   readonly rejectionCode?: TonPaysV2RejectionCode | null;
   /** Absent from a signed callback's evidence; null when the invoice asks for none. */
@@ -177,7 +186,7 @@ export function tonPaysV2InvoiceVerdict(
 /** V2 keeps the original invoice ID when it asks for more money. Match the current ask. */
 export function tonPaysV2RemainderFacts(
   invoice: Pick<
-    GatewayInvoiceRecord,
+    GatewayInvoiceFacts,
     'providerStatus' | 'providerInvoiceId' | 'tonPaysV2RemainingAmount'
   >,
   facts: GatewayProviderFacts | null,
@@ -193,11 +202,11 @@ export function tonPaysV2RemainderFacts(
 
 export function tonPaysV2RemainderReceiptSubmitted(
   invoice: Pick<
-    GatewayInvoiceRecord,
+    GatewayInvoiceFacts,
     'providerStatus' | 'providerInvoiceId' | 'tonPaysV2RemainingAmount'
   >,
   facts: GatewayProviderFacts | null,
-  submissions: readonly GatewayReceiptSubmissionRecord[],
+  submissions: readonly GatewayReceiptSubmissionFacts[],
 ): boolean {
   const stage = tonPaysV2RemainderFacts(invoice, facts)?.remainingStageStartedAt;
   // A receipt with the same timestamp as the provider observation cannot prove it followed it.

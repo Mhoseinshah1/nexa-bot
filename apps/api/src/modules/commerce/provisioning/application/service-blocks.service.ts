@@ -546,7 +546,7 @@ export class ServiceBlocksService {
     )
       return null;
     const credentials = toProviderCredentials(
-      await this.deps.credentials.read(scope, view.panel.id),
+      await this.deps.credentials.read(scope, view.panel.id, view.panel.baseUrl),
       'USERNAME_PASSWORD',
     );
     if (credentials === null) return null;
@@ -564,7 +564,7 @@ export class ServiceBlocksService {
         activation: view.panel.activation,
         ...auth,
       },
-      http: panelClient(this.deps.http, view.panel),
+      http: panelClient(this.deps.http, view.panel, scope.tenantId),
     };
   }
 

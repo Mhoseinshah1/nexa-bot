@@ -144,7 +144,7 @@ export class DigitalPaymentsService {
         { reason: 'DIGITAL_CONFIG_NOT_USED', provider, fields: misplaced },
       );
     }
-    if (config !== undefined) this.deps.accounts.assertConfig(config);
+    if (config !== undefined) this.deps.accounts.assertConfig(config, scope.tenantId);
     // An enabled method is one a customer can pay with. What would not work is refused here and not
     // saved as «enabled», so the switch never says more than the checkout does.
     if (settings.enabled) {
@@ -207,6 +207,28 @@ export class DigitalPaymentsService {
           ...(pilot ? { rolloutAudience: 'AUTHORIZED_ADMINS' } : {}),
         };
         const nextConfig = config ?? before?.config ?? {};
+        const previousEndpoint = before?.config.endpointBaseUrl;
+        if (
+          provider === 'CUSTOM' &&
+          previousEndpoint === undefined &&
+          nextConfig.endpointBaseUrl !== undefined
+        ) {
+          refuseImpersonatedSecretWrite(actor, 'digital_gateway.api_key');
+        }
+        if (
+          provider === 'CUSTOM' &&
+          previousEndpoint !== undefined &&
+          (nextConfig.endpointBaseUrl === undefined ||
+            new URL(previousEndpoint).origin !== new URL(nextConfig.endpointBaseUrl).origin)
+        ) {
+          // Digital attempts can still depend on this account. Never silently
+          // transfer or destroy their signing key.
+          throw errors.conflict(
+            COMMERCE_ERROR_CODES.PAYMENT_GATEWAY_UNAVAILABLE,
+            'Cannot move an existing digital bridge to another origin.',
+            { reason: 'DIGITAL_ENDPOINT_ORIGIN_CHANGE' },
+          );
+        }
         const changed =
           before === null ||
           hashRequest(before.settings) !== hashRequest(next) ||

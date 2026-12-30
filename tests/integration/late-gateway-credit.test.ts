@@ -829,6 +829,17 @@ describe('a late gateway approval, credited to the wallet', () => {
     expect(await walletTotal()).toBe(250_000n);
     expect(await ledgerOf(paymentId)).toHaveLength(1);
     expect(await serviceCount()).toBe(0);
+    const alerts = await notices(paymentId);
+    // Historical approvals may keep the original late-completion observation.
+    await ctx.container.database.db.execute(sql`
+      UPDATE gateway_invoices SET late_completion_observed_at = now() WHERE payment_id = ${paymentId}`);
+    const manage = (operation: 'ARCHIVE' | 'RESTORE') =>
+      ctx.container.payments.operate(tenantA, owner, paymentId, {
+        operation,
+        confirmed: true,
+        idempotencyKey: 'ops-late-' + operation,
+      });
+    await expect(manage('ARCHIVE')).rejects.toThrow();
     // Closing it as not paid is still the operator's, and moves nothing.
     await ctx.container.payments.reconcileGatewayPayment(tenantA, owner, paymentId, {
       to: 'FAILED',
@@ -837,6 +848,12 @@ describe('a late gateway approval, credited to the wallet', () => {
     });
     expect((await paymentOf(paymentId)).state).toBe('FAILED');
     expect(await walletTotal()).toBe(250_000n);
+    expect(await Promise.all([manage('ARCHIVE'), manage('ARCHIVE')])).toEqual([true, true]);
+    expect(await manage('RESTORE')).toBe(true);
+    expect(await ledgerOf(paymentId)).toEqual(entries);
+    expect(await notices(paymentId)).toEqual(alerts);
+    expect(await outboxCount('PaymentFailed', paymentId)).toBe(0);
+    expect(await serviceCount()).toBe(0);
   });
 
   it('an operator who reconciled first is not credited again by a later approval', async () => {

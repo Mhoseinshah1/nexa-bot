@@ -42,7 +42,12 @@ import {
   invalidOrder,
   type CheckoutInput,
 } from '../domain/digital-checkout-input.js';
-import { digitalSaleTerms, type DigitalSaleTerms } from '../domain/digital-sale-terms.js';
+import type { FxQuote } from '@nexa/contracts';
+import {
+  digitalSaleTerms,
+  needsDigitalRate,
+  type DigitalSaleTerms,
+} from '../domain/digital-sale-terms.js';
 
 const integer = z.number().int().min(1).max(2147483647);
 export const digitalOrderConfirmSchema = z.strictObject({
@@ -130,6 +135,16 @@ export interface DigitalOrderConfirmDeps extends AuthorizedMutationDeps {
   readonly idempotency: IdempotencyStore;
   readonly scopeActivity: ScopeActivityReader;
   readonly wallet: WalletBalanceReader;
+  readonly digitalRate?: (
+    scope: TenantContext,
+    when: Date,
+    tx: TransactionScope,
+  ) => Promise<FxQuote | null>;
+  readonly recordStaleUse?: (
+    scope: TenantContext,
+    quote: FxQuote,
+    tx: TransactionScope,
+  ) => Promise<void>;
   readonly resellerTier: (
     scope: TenantContext,
     customerId: string,
@@ -200,7 +215,14 @@ const dayMs = 86_400_000;
 const maxStars = BigInt(Number.MAX_SAFE_INTEGER); // Telegram's JSON invoice amount must be an exact integer.
 
 export function digitalTermsTextHash(terms: string, sale?: DigitalSaleTerms): string {
-  return sale?.tierId == null ? hashRequest(terms) : hashRequest({ terms, sale });
+  // Bind the public price and the exact rate revision, never procurement details.
+  if (sale?.pricing || sale?.minQuantity) {
+    const { pricing, comparison: _comparison, ...published } = sale;
+    return hashRequest({ terms, published, quoteId: pricing?.rate?.quoteId ?? null });
+  }
+  if (sale?.tierId == null) return hashRequest(terms);
+  const { comparison: _comparison, ...binding } = sale;
+  return hashRequest({ terms, sale: binding });
 }
 
 function conflict() {
@@ -293,7 +315,11 @@ export class DigitalOrderConfirmService {
           const buyerResellerTier = await this.deps.resellerTier(scope, customerId, tx);
           const tierId =
             variant.policy.resellerOffers == null ? null : (buyerResellerTier?.id ?? null);
-          const sale = digitalSaleTerms(variant, tierId);
+          const now = this.deps.clock.now();
+          const rate = needsDigitalRate(variant, tierId)
+            ? ((await this.deps.digitalRate?.(scope, now, tx)) ?? null)
+            : null;
+          const sale = digitalSaleTerms(variant, tierId, now, rate);
           if (
             sale === null ||
             (!outsideTelegram && sale.tierId !== null && sale.fixedStars === null)
@@ -306,7 +332,7 @@ export class DigitalOrderConfirmService {
             !variant.publishable ||
             variant.revision !== command.expectedRevision ||
             plan === null ||
-            quantity < variant.minQuantity ||
+            quantity < (sale.minQuantity ?? variant.minQuantity) ||
             quantity > variant.maxQuantity ||
             termsTextHash !== command.termsTextHash ||
             variant.form?.id !== command.expectedForm?.id ||
@@ -322,7 +348,6 @@ export class DigitalOrderConfirmService {
             command.inputs,
             quantity,
           );
-          const now = this.deps.clock.now();
           const perCustomer = variant.purchaseLimits.perCustomer;
           if (
             perCustomer !== null &&
@@ -423,13 +448,29 @@ export class DigitalOrderConfirmService {
             unitPrice,
             total,
             starsAmount: quote.starsAmount,
-            fxSnapshot: quote.fxSnapshot,
+            fxSnapshot: sale.pricing
+              ? {
+                  ...quote.fxSnapshot,
+                  digital: {
+                    ...sale.pricing,
+                    ...(sale.pricing.rule?.amount === null
+                      ? { procurementCost: variant.cost }
+                      : {}),
+                    unitPrice: sale.price,
+                    tierId: sale.tierId,
+                    minQuantity: sale.minQuantity ?? variant.minQuantity,
+                    confirmedAt: now.toISOString(),
+                  },
+                }
+              : quote.fxSnapshot,
             termsTextHash,
             publicIdentifiers,
             privateInputs: encrypted,
             createdAt: now,
             expiresAt,
           };
+          if (rate && sale.pricing?.rate?.state === 'STALE_ALLOWED')
+            await this.deps.recordStaleUse?.(scope, rate, tx);
           await this.deps.repository.insert(scope, order, tx);
           if (
             planUsesStock(plan) &&

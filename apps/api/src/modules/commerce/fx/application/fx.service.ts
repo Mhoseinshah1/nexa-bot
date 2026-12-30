@@ -105,7 +105,9 @@ export const FX_REFRESH_LEASE_MS = FX_SOURCES.length * FX_REFRESH_PER_SOURCE_MS 
 
 export interface FxServiceDeps {
   readonly repository: FxQuoteRepository;
-  readonly sources: ReadonlyMap<FxSource, FxSourceAdapter>;
+  readonly sources:
+    | ReadonlyMap<FxSource, FxSourceAdapter>
+    | ((tenantId: string) => ReadonlyMap<FxSource, FxSourceAdapter>);
   readonly settings: SettingsResolver;
   readonly features: FeatureFlagResolver;
   /** The ONE read: a route's stored fixed rate, for the status block beside the central figure. */
@@ -459,6 +461,10 @@ export class FxService {
     // Sources left alone this pass because their cooldown or backoff has not elapsed.
     const coolingDown: { source: FxSource; code: string }[] = [];
 
+    const adapters =
+      typeof this.deps.sources === 'function'
+        ? this.deps.sources(scope.tenantId)
+        : this.deps.sources;
     for (const source of order) {
       const state = states.find((entry) => entry.source === source);
       const now = this.deps.clock.now();
@@ -471,7 +477,7 @@ export class FxService {
           continue;
         }
       }
-      const adapter = this.deps.sources.get(source);
+      const adapter = adapters.get(source);
       if (adapter === undefined) {
         failures.push({ source, code: 'nexa.no_adapter', retryAfter: null, streak: 0 });
         continue;

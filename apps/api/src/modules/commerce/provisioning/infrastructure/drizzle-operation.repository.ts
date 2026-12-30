@@ -43,6 +43,7 @@ import { provisioningOperations, services } from '../../../../infrastructure/per
 import { redactStoredText } from '../../../../infrastructure/redaction.js';
 import type {
   OperationClaim,
+  OperationExclusions,
   OperationDraft,
   OperationRecord,
   OperationRepository,
@@ -755,6 +756,7 @@ export class DrizzleOperationRepository implements OperationRepository {
     now: Date,
     leaseUntil: Date,
     tx: TransactionScope,
+    exclude?: OperationExclusions,
   ): Promise<OperationRecord | null> {
     const tenantId = requireTenantId(scope);
     const due = this.exec(tx)
@@ -762,6 +764,12 @@ export class DrizzleOperationRepository implements OperationRepository {
       .from(provisioningOperations)
       .where(
         and(
+          exclude?.excludedPanels.length
+            ? notInArray(provisioningOperations.panelId, [...exclude.excludedPanels])
+            : undefined,
+          exclude?.excludedServices.length
+            ? notInArray(provisioningOperations.serviceId, [...exclude.excludedServices])
+            : undefined,
           eq(provisioningOperations.tenantId, tenantId),
           eq(provisioningOperations.state, 'PLANNED'),
           sql`${provisioningOperations.attempts} < ${MAX_ATTEMPTS}`,
@@ -838,6 +846,58 @@ export class DrizzleOperationRepository implements OperationRepository {
       .returning();
     const row = rows[0];
     return row === undefined ? null : toRecord(row);
+  }
+
+  async renewLease(
+    scope: TenantContext,
+    operation: OperationRecord,
+    at: Date,
+    until: Date,
+    tx: TransactionScope,
+  ): Promise<boolean> {
+    const op = provisioningOperations;
+    const rows = await this.exec(tx)
+      .update(op)
+      .set({ leaseUntil: until, updatedAt: at })
+      .where(
+        and(
+          eq(op.tenantId, requireTenantId(scope)),
+          eq(op.id, operation.id),
+          eq(op.state, 'IN_FLIGHT'),
+          matchingClaim(operation),
+          sql`${op.leaseUntil} > ${at}`,
+        ),
+      )
+      .returning({ id: op.id });
+    return rows.length === 1;
+  }
+
+  async recordLateAcceptance(
+    scope: TenantContext,
+    operation: OperationRecord,
+    at: Date,
+    tx: TransactionScope,
+  ): Promise<void> {
+    const op = provisioningOperations;
+    await this.exec(tx)
+      .update(op)
+      // New evidence can overturn a previous "found without provenance" verdict.
+      // Reopen one bounded read only once, on the first acceptance stamp.
+      .set({
+        createAcceptedAt: at,
+        verificationAttempts: sql`LEAST(${op.verificationAttempts}, ${RECONCILE_ROUNDS - 1})`,
+      })
+      .where(
+        and(
+          eq(op.tenantId, requireTenantId(scope)),
+          eq(op.id, operation.id),
+          eq(op.type, 'PROVISION'),
+          eq(op.attempts, operation.attempts),
+          inArray(op.state, ['UNKNOWN', 'IN_FLIGHT']),
+          isNull(op.createAcceptedAt),
+          sql`${op.callStartedAt} IS NOT NULL`,
+        ),
+      );
   }
 
   /**
@@ -997,6 +1057,9 @@ export class DrizzleOperationRepository implements OperationRepository {
           eq(provisioningOperations.id, id),
           eq(provisioningOperations.state, from),
           matchingClaim(result.expectedClaim),
+          from === 'IN_FLIGHT' && result.expectedClaim !== undefined
+            ? sql`${provisioningOperations.leaseUntil} > ${now}`
+            : undefined,
           result.onlyBeforeCall === true
             ? and(
                 isNull(provisioningOperations.callStartedAt),
@@ -1406,7 +1469,9 @@ export class DrizzleOperationRepository implements OperationRepository {
         ),
       )
       .orderBy(asc(provisioningOperations.createdAt), asc(provisioningOperations.id))
-      .limit(limit);
+      .limit(limit)
+      // Keep the basis for the round key stable until its counter is committed.
+      .for('update', { of: provisioningOperations, skipLocked: true });
     return rows.map((row) => toRecord(row.operation));
   }
 
@@ -1417,21 +1482,23 @@ export class DrizzleOperationRepository implements OperationRepository {
   ): Promise<boolean> {
     const tenantId = requireTenantId(scope);
     const rows = await this.exec(tx)
-      .select({ id: provisioningOperations.id })
+      .select({
+        state: provisioningOperations.state,
+        accepted: provisioningOperations.createAcceptedAt,
+      })
       .from(provisioningOperations)
       .where(
         and(
           eq(provisioningOperations.tenantId, tenantId),
           eq(provisioningOperations.serviceId, serviceId),
           eq(provisioningOperations.type, 'PROVISION'),
-          or(
-            sql`${provisioningOperations.createAcceptedAt} IS NOT NULL`,
-            eq(provisioningOperations.state, 'SUCCEEDED'),
-          ),
         ),
       )
-      .limit(1);
-    return rows.length > 0;
+      // Lock even the unproven create. Otherwise an acceptance between this check
+      // and exhaustReconcileRounds could have its newly granted read taken away.
+      .orderBy(asc(provisioningOperations.id))
+      .for('update');
+    return rows.some((row) => row.accepted !== null || row.state === 'SUCCEEDED');
   }
 
   async countReconcileRound(
@@ -1487,6 +1554,7 @@ export class DrizzleOperationRepository implements OperationRepository {
     leaseUntil: Date,
     maxReads: number,
     tx: TransactionScope,
+    exclude?: OperationExclusions,
   ): Promise<OperationRecord | null> {
     const tenantId = requireTenantId(scope);
     /*
@@ -1499,6 +1567,12 @@ export class DrizzleOperationRepository implements OperationRepository {
       .from(provisioningOperations)
       .where(
         and(
+          exclude?.excludedPanels.length
+            ? notInArray(provisioningOperations.panelId, [...exclude.excludedPanels])
+            : undefined,
+          exclude?.excludedServices.length
+            ? notInArray(provisioningOperations.serviceId, [...exclude.excludedServices])
+            : undefined,
           eq(provisioningOperations.tenantId, tenantId),
           eq(provisioningOperations.state, 'UNKNOWN'),
           or(

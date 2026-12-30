@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import { sql } from 'drizzle-orm';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   EMPTY_PRODUCT_DISPLAY,
   money,
@@ -12,6 +12,7 @@ import {
   type PanelId,
   type ProductCategoryId,
   type ProductId,
+  type ProviderHttpRequest,
   type UserId,
 } from '@nexa/contracts';
 import { DrizzleProductRepository } from '../../apps/api/src/modules/commerce/catalog/infrastructure/drizzle-product.repository';
@@ -224,6 +225,121 @@ describe('WP15 provider safety: provenance, propagation and termination', () => 
     return foreign;
   }
 
+  function interceptPanel(
+    deps: ProvisionerDeps,
+    after: (request: ProviderHttpRequest) => Promise<void>,
+  ) {
+    const bind = deps.http.forBase.bind(deps.http);
+    return vi.spyOn(deps.http, 'forBase').mockImplementation((...args) => {
+      const client = bind(...args);
+      return {
+        async send(request: ProviderHttpRequest) {
+          const result = await client.send(request);
+          await after(request);
+          return result;
+        },
+      };
+    });
+  }
+
+  it('renews a slow exchange before read-back and fences the result on its new deadline', async () => {
+    const orderId = await paidOrder('slow-read-back');
+    const service = await serviceOf(orderId);
+    const deps = (ctx.container.provisioner as unknown as { deps: ProvisionerDeps }).deps;
+    const clock = vi.spyOn(deps.clock, 'now');
+    const deadline = async () =>
+      (await opsOf(service.id)).find((op) => op.type === 'PROVISION')?.leaseUntil?.getTime() ?? 0;
+    let first = 0;
+    let renewed = 0;
+    const slow = interceptPanel(deps, async (request) => {
+      if (request.method === 'POST' && request.path === 'api/user') {
+        first = await deadline();
+        clock.mockReturnValue(new Date(first - 5_000));
+      } else if (first > 0) {
+        renewed = await deadline();
+      }
+    });
+    try {
+      await ctx.container.provisioner.runOnce(tenantA);
+    } finally {
+      slow.mockRestore();
+      clock.mockRestore();
+    }
+    expect(first).toBeGreaterThan(0);
+    expect(renewed).toBeGreaterThan(first);
+    expect((await serviceOf(orderId)).state).toBe('ACTIVE');
+  });
+
+  it.each([409, 200])(
+    'fences a late create response (%i) after another worker reaps it',
+    async (status) => {
+      const orderId = await paidOrder('late-' + String(status));
+      const service = await serviceOf(orderId);
+      if (status === 409) seedForeignAccount(service.providerUsername);
+      const deps = (ctx.container.provisioner as unknown as { deps: ProvisionerDeps }).deps;
+      const pause = interceptPanel(deps, async (request) => {
+        if (request.method === 'POST' && request.path === 'api/user') {
+          await ctx.container.database.db.execute(sql`
+          UPDATE provisioning_operations SET lease_until = now() - interval '1 second'
+          WHERE order_id = ${orderId} AND state = 'IN_FLIGHT'`);
+          await ctx.container.provisioner.runOnce(tenantA);
+          // The other worker sees the account before the original acceptance is known.
+          await makeDue();
+          await ctx.container.provisioner.runOnce(tenantA);
+        }
+      });
+      try {
+        await ctx.container.provisioner.runOnce(tenantA);
+      } finally {
+        pause.mockRestore();
+      }
+      expect(await refundCount(orderId)).toBe(0);
+      expect((await serviceOf(orderId)).state).toBe('UNRECONCILED');
+      expect(
+        (await opsOf(service.id)).some((op) => op.type === 'RECONCILE' && op.state === 'FAILED'),
+      ).toBe(true);
+      await ctx.container.provisioner.runOnce(tenantA);
+      await makeDue();
+      await ctx.container.provisioner.runOnce(tenantA);
+      expect((await serviceOf(orderId)).state).toBe(status === 200 ? 'ACTIVE' : 'UNRECONCILED');
+      expect(panel.createCalls()).toBe(1);
+      expect(await refundCount(orderId)).toBe(0);
+    },
+  );
+
+  it('records a panel acceptance without delivering when the order closed during create', async () => {
+    const orderId = await paidOrder('mid-create-refund');
+    const deps = (ctx.container.provisioner as unknown as { deps: ProvisionerDeps }).deps;
+    const pause = interceptPanel(deps, async (request) => {
+      if (request.method === 'POST' && request.path === 'api/user') {
+        await ctx.container.database.db.execute(
+          sql`UPDATE orders SET state = 'REFUNDED', refunded_at = now() WHERE id = ${orderId}`,
+        );
+      }
+    });
+    try {
+      expect(await ctx.container.provisioner.runOnce(tenantA)).toMatchObject({
+        outcome: 'ABANDONED',
+      });
+    } finally {
+      pause.mockRestore();
+    }
+    const service = await serviceOf(orderId);
+    expect(service.state).not.toBe('ACTIVE');
+    expect(service.subscriptionUrl).toBeNull();
+    expect(await stalledReason(service.id)).toBe('ORDER_CLOSED_DURING_CREATE');
+  });
+
+  it('does not send a re-planned create for a refunded order', async () => {
+    const orderId = await paidOrder('closed-create');
+    await ctx.container.database.db.execute(
+      sql`UPDATE orders SET state = 'REFUNDED', refunded_at = now() WHERE id = ${orderId}`,
+    );
+    await ctx.container.provisioner.runOnce(tenantA);
+    expect(panel.createCalls()).toBe(0);
+    expect((await serviceOf(orderId)).state).not.toBe('ACTIVE');
+  });
+
   // =========================================================================
   // G3 — propagation
   // =========================================================================
@@ -260,6 +376,35 @@ describe('WP15 provider safety: provenance, propagation and termination', () => 
   // =========================================================================
   // G7 — provenance
   // =========================================================================
+
+  it('G7: acceptance cannot authorize delivery or adoption of a different account', async () => {
+    panel.userReadExtras['username'] = 'another-account';
+    panel.userReadExtras['subscription_url'] = '/sub/another-account/token';
+    const orderId = await paidOrder('g7-wrong-account');
+    await ctx.container.provisionerLoop.tick();
+    const service = await serviceOf(orderId);
+    const create = (await opsOf(service.id)).find((one) => one.type === 'PROVISION');
+    expect(create?.state).toBe('UNKNOWN');
+    expect(create?.createAcceptedAt).not.toBeNull();
+    expect(service).toMatchObject({ state: 'UNRECONCILED', subscriptionUrl: null });
+
+    await makeDue();
+    await ctx.container.provisionerLoop.tick();
+    expect(await services.findById(tenantA, service.id)).toMatchObject({
+      state: 'UNRECONCILED',
+      subscriptionUrl: null,
+    });
+
+    delete panel.userReadExtras['username'];
+    delete panel.userReadExtras['subscription_url'];
+    await makeDue();
+    await ctx.container.provisionerLoop.tick();
+    const after = await services.findById(tenantA, service.id);
+    expect(after?.state).toBe('ACTIVE');
+    expect(after?.subscriptionUrl).toContain(`/sub/${service.providerUsername}/`);
+    expect(panel.createCalls()).toBe(1);
+    expect(await refundCount(orderId)).toBe(0);
+  });
 
   it('G7: an accepted create whose read-back was lost is adopted later, from durable state', async () => {
     panel.droppedReads = 1;
@@ -298,22 +443,20 @@ describe('WP15 provider safety: provenance, propagation and termination', () => 
       username: 'owner-held-fixture',
       roleKeys: ['owner'],
     });
-    // Tenant B's imported account lives on the SAME physical host as tenant A's panel.
-    const sharedB = await ctx.container.panels.create(tenantB, adminActorFor(adminB), {
-      name: 'Rick shared',
-      providerType: 'rickpanel',
-      baseUrl: panel.baseUrl,
-      credentials: { username: panel.username, password: panel.password },
-      activation: {},
-      idempotencyKey: 'panel-wp15-shared-b',
-    });
+    // Historical binding only. The hosted tenant may neither configure nor dial
+    // this loopback panel today. Seed the imported identity without any credentials.
+    const sharedB = randomUUID();
+    await db.execute(sql`
+      INSERT INTO panels (id, tenant_id, name, provider_type, base_url)
+      SELECT ${sharedB}, ${tenantB.tenantId}, 'Rick shared', provider_type, base_url
+      FROM panels WHERE id = ${panelId} AND tenant_id = ${tenantA.tenantId}`);
     await db.execute(sql`
       INSERT INTO legacy_nxpkg_imports
         (id, tenant_id, status, file_name, file_path, file_sha256, file_bytes, package_import_id,
          requested_by_admin_id, adopt_report, finished_at, created_at, updated_at, panel_bindings)
       VALUES (${randomUUID()}, ${tenantB.tenantId}, 'ADOPT_DONE', 'synthetic.nxpkg',
         '/nonexistent/fixture', ${hash}, 1, 'held-fixture', ${adminB.id}, '{}'::jsonb, now(), now(), now(),
-        ${JSON.stringify([{ codePanel: 'rp1', panelId: sharedB.view.panel.id }])}::jsonb)`);
+        ${JSON.stringify([{ codePanel: 'rp1', panelId: sharedB }])}::jsonb)`);
     await db.execute(sql`
       INSERT INTO legacy_invoice_archive_runs (id, tenant_id, state, read_set_version,
         read_set_fingerprint, source_fingerprint, source_schema_hash, source_engine, synthetic,

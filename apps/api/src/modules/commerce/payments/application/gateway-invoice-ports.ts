@@ -9,8 +9,6 @@ import type {
   GatewayCardSource,
   GatewayConversionPolicy,
   GatewayReceiptCaptureCloseReason,
-  GatewayReceiptSubmissionState,
-  GatewayInvoiceCreationState,
   GatewayInvoiceOutcome,
   GatewayProviderNeedKind,
   GatewayProviderRequestKind,
@@ -27,10 +25,21 @@ import type {
 } from '@nexa/contracts';
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 import type {
+  GatewayCardChangeFacts,
+  GatewayInvoiceFacts,
+  GatewayProviderFacts,
+  GatewayProviderRequestFacts,
+  GatewayRateLimitedOutcome,
+  GatewayReceiptOutcome,
+  GatewayReceiptSubmissionFacts,
+} from '../domain/gateway-evidence.js';
+import type {
   TonPaysV2InvoiceIdentity,
   TonPaysV2InvoiceObservation,
   TonPaysV2Verification,
 } from '../domain/tonpays-v2.js';
+
+export type { GatewayProviderFacts, GatewayRateLimitedOutcome, GatewayReceiptOutcome };
 
 /** The provider mode and approved origin are frozen with the attempt. */
 export type TonPaysV2PaymentMode =
@@ -278,18 +287,6 @@ export interface GatewayCardChangePolicy {
  * readable refusal, the provider's own rate limit, an invoice it does not know, or no
  * readable answer — after which the current card is no longer shown.
  */
-/**
- * Round 11 A8: a write the provider refused for its rate limit (it did nothing), or one the
- * adapter's own limiter held (`notSent`: nothing left the process). `retryAfterMs` is how long
- * every call on that credential now waits — the provider's `Retry-After` or the back-off.
- */
-export interface GatewayRateLimitedOutcome {
-  readonly kind: 'RATE_LIMITED';
-  readonly code: string;
-  readonly retryAfterMs?: number;
-  readonly notSent?: true;
-}
-
 export type GatewayCardChangeOutcome =
   | {
       readonly kind: 'CHANGED';
@@ -299,30 +296,6 @@ export type GatewayCardChangeOutcome =
       readonly finalAmount?: bigint | null;
     }
   | { readonly kind: 'REFUSED'; readonly code: string; readonly configuration: boolean }
-  | GatewayRateLimitedOutcome
-  | { readonly kind: 'NOT_FOUND'; readonly code: string }
-  | { readonly kind: 'UNKNOWN'; readonly code: string };
-
-/**
- * A receipt upload (audit §5.2). `ACCEPTED` carries what the answer said as METADATA:
- * `status` bounded, `paid` and `receiptReceived` as the raw JSON values, judged only by
- * `receiptAcknowledged` (which accepts the boolean `true` and the exact string
- * `processing`). Nothing here ever reaches settlement.
- */
-export type GatewayReceiptOutcome =
-  | {
-      readonly kind: 'ACCEPTED';
-      readonly status: string | null;
-      readonly paid: unknown;
-      readonly receiptReceived: unknown;
-    }
-  | {
-      readonly kind: 'REFUSED';
-      readonly code: string;
-      readonly configuration: boolean;
-      /** The provider refused the IMAGE (type, size): the customer may send another. */
-      readonly receiptRefused: boolean;
-    }
   | GatewayRateLimitedOutcome
   | { readonly kind: 'NOT_FOUND'; readonly code: string }
   | { readonly kind: 'UNKNOWN'; readonly code: string };
@@ -361,29 +334,6 @@ export type GatewayRefundOutcome =
   | GatewayRateLimitedOutcome
   | { readonly kind: 'NOT_FOUND'; readonly code: string }
   | { readonly kind: 'UNKNOWN'; readonly code: string };
-
-/**
- * What an inquiry told Nexa the customer owes next (Round 6): read defensively from the
- * answer's `action_required_less` / `action_required_more` fields and `reject_reasons`. A field
- * of an unexpected shape is `null` — no information, never an approval. All amounts are the
- * provider's own metadata, in Toman: shown to the customer as the provider's instruction and
- * never used to settle, credit or refund anything.
- */
-export interface GatewayProviderFacts {
-  readonly need: GatewayProviderNeedKind | null;
-  readonly remainingAmount: bigint | null;
-  readonly remainingCardNumber: string | null;
-  readonly remainingCardHolder: string | null;
-  /** Path-safe (`isSafeInvoiceId`), or null. The invoice a remainder's receipt is sent to. */
-  readonly remainingInvoiceId: string | null;
-  readonly remainingReceiptReceived: boolean | null;
-  /** First persisted observation of this remainder identity and amount. */
-  readonly remainingStageStartedAt?: Date;
-  readonly refundAmount: bigint | null;
-  readonly refundPending: boolean | null;
-  /** Sanitised (`parseRejectReasons`); empty when the provider named none. */
-  readonly rejectReasons: readonly string[];
-}
 
 /** The receipt image, held only for the length of one upload and never logged. */
 export interface GatewayReceiptFile {
@@ -653,13 +603,10 @@ export interface ExternalGatewayAdapter {
 // ---------------------------------------------------------------------------------------
 
 /** One `gateway_invoices` row, as the application reads it. Links included; see the view. */
-export interface GatewayInvoiceRecord {
+export interface GatewayInvoiceRecord extends GatewayInvoiceFacts {
   readonly paymentId: PaymentId;
-  readonly provider: PaymentGatewayProvider;
   readonly providerOrderId: string;
-  readonly providerInvoiceId: string | null;
   readonly hintedInvoiceId: string | null;
-  readonly creationState: GatewayInvoiceCreationState;
   readonly creationAttempts: number;
   readonly creationSentAt: Date | null;
   readonly creationRetryAt: Date | null;
@@ -705,7 +652,6 @@ export interface GatewayInvoiceRecord {
   /** The provider's page for a transfer it is giving back instead of accepting. */
   readonly tonPaysV2RefundUrl?: string;
   readonly tonPaysV2PaidAmount?: bigint;
-  readonly tonPaysV2RemainingAmount?: bigint;
   readonly tonPaysV2PayerFee?: bigint;
   readonly tonPaysV2MerchantFee?: bigint;
   readonly tetraPay?: TetraPayEvidence | null;
@@ -716,8 +662,6 @@ export interface GatewayInvoiceRecord {
     readonly feeMinor: string;
   } | null;
   readonly creditAmount: bigint | null;
-  readonly providerStatus: string | null;
-  readonly providerPaid: boolean | null;
   readonly lastSuccessfulInquiryAt?: Date | null;
   readonly lastInquiryAt: Date | null;
   readonly lastInquiryErrorCode: string | null;
@@ -743,11 +687,6 @@ export interface GatewayInvoiceRecord {
   readonly cardNumber: string | null;
   readonly cardName: string | null;
   readonly cardSeq: number | null;
-  readonly cardReceivedAt: Date | null;
-  /** What the provider last said about changing the card. Null: it did not say. */
-  readonly cardChangeShown: boolean | null;
-  readonly cardChangeCooldownUntil: Date | null;
-  readonly cardChangeExhausted: boolean | null;
   /** An operator asked the provider again on an UNKNOWN payment; cleared by that inquiry. */
   readonly reconcileInquiryRequestedAt: Date | null;
   /** The provider payment id a verified webhook (or a listing inquiry) last named. A hint. */
@@ -790,6 +729,11 @@ export interface ClaimedGatewayInvoice {
 }
 
 export interface GatewayInvoiceRepository {
+  hasTonPaysV2ReceiptEvidence(
+    scope: TenantContext,
+    paymentId: PaymentId,
+    tx: unknown,
+  ): Promise<boolean>;
   recordTetraPayWalletApplication?(
     scope: TenantContext,
     paymentId: PaymentId,
@@ -958,7 +902,15 @@ export interface GatewayInvoiceRepository {
     excludeProvider?: PaymentGatewayProvider,
   ): Promise<readonly ClaimedGatewayInvoice[]>;
 
-  /** Stamps `creation_sent_at` BEFORE the call, conditional on it being unset. */
+  /** Check ownership under lock in the transaction requesting an automatic sibling cancel. */
+  lockCreationForCancel(
+    scope: TenantContext,
+    paymentId: PaymentId,
+    claimedUntil: Date,
+    tx: unknown,
+  ): Promise<boolean>;
+
+  /** Stamp before dispatch. Only a queued same-order V2 retry may consume an existing stamp and must preserve its time. */
   markCreationSent(
     scope: TenantContext,
     paymentId: PaymentId,
@@ -984,7 +936,8 @@ export interface GatewayInvoiceRepository {
       readonly finalAmount: bigint | null;
       readonly tetraPay?: TetraPayEvidence | null;
       readonly tonPaysV2?: TonPaysV2InvoiceObservation;
-      readonly recoverTonPaysV2?: true;
+      /** A POST must still own its extended claim. Recovery is an independently fenced GET. */
+      readonly source: { readonly holdUntil: Date } | 'V2_INQUIRY';
       readonly botPaymentUrl?: string | null;
       readonly buyerChatIdSent: boolean;
       readonly callbackUrlSent: boolean;
@@ -1022,10 +975,11 @@ export interface GatewayInvoiceRepository {
     tx: unknown,
   ): Promise<boolean>;
 
-  /** `CREATING → CREATE_FAILED | CREATE_UNKNOWN`, conditional on CREATING. */
+  /** `CREATING → CREATE_FAILED | CREATE_UNKNOWN`, conditional on CREATING and the caller's claim. */
   recordCreationEnded(
     scope: TenantContext,
     paymentId: PaymentId,
+    claimedUntil: Date,
     to: 'CREATE_FAILED' | 'CREATE_UNKNOWN',
     errorCode: string,
     now: Date,
@@ -1033,13 +987,14 @@ export interface GatewayInvoiceRepository {
   ): Promise<boolean>;
 
   /**
-   * A rate-limited create: stays CREATING, send stamp cleared, retried later. `notSent`
+   * A rate-limited create stays CREATING and retains any prior unresolved V2 send. `notSent`
    * (Round 11 A8): the request never left the process (the adapter's limiter held it), so the
    * send this pass stamped is given back — it does not count toward the create's retries.
    */
   deferCreation(
     scope: TenantContext,
     paymentId: PaymentId,
+    claimedUntil: Date,
     errorCode: string,
     retryAt: Date,
     now: Date,
@@ -1183,6 +1138,8 @@ export interface GatewayInvoiceRepository {
        * post-deadline allowance and does not answer an operator's "ask again".
        */
       readonly rateLimited?: boolean;
+      /** A V2 expiry probe consumes its slot and any manual request even on a 429. */
+      readonly expiryProbe?: boolean;
       /**
        * FIX10 R1: the claim's lease this answer was asked under. When given, the answer is
        * recorded only while `inquiry_claimed_until` still carries it — a replica whose lease
@@ -1401,7 +1358,11 @@ export interface GatewayCredentialStore {
   /** When the key was last replaced, or null. Never the key. */
   setAt(scope: TenantContext, provider: PaymentGatewayProvider, tx?: unknown): Promise<Date | null>;
   /** The key, decrypted, or null. For the adapter call only; never logged or returned. */
-  read(scope: TenantContext, provider: PaymentGatewayProvider): Promise<string | null>;
+  read(
+    scope: TenantContext,
+    provider: PaymentGatewayProvider,
+    expectedEndpoint?: string | null,
+  ): Promise<string | null>;
   /** Replaces the key. Returns the new set-at time. */
   replace(
     scope: TenantContext,
@@ -1501,15 +1462,12 @@ export interface GatewayCardRecord {
 // UPDATE naming its `from` states; every row is tenant-scoped.
 // ---------------------------------------------------------------------------------------
 
-export interface GatewayCardChangeRecord {
+export interface GatewayCardChangeRecord extends GatewayCardChangeFacts {
   readonly id: string;
   readonly paymentId: PaymentId;
   readonly botInstanceId: string;
   readonly customerId: string;
-  readonly state: GatewayCardChangeState;
-  readonly requestedAt: Date;
   readonly sentAt: Date | null;
-  readonly decidedAt: Date | null;
   readonly errorCode: string | null;
 }
 
@@ -1523,17 +1481,15 @@ export interface GatewayReceiptCaptureRecord {
   readonly expiresAt: Date;
 }
 
-export interface GatewayReceiptSubmissionRecord {
+export interface GatewayReceiptSubmissionRecord extends GatewayReceiptSubmissionFacts {
   readonly id: string;
   readonly paymentId: PaymentId;
-  readonly providerInvoiceId: string;
   readonly botInstanceId: string;
   readonly customerId: string;
   readonly captureId: string;
   readonly telegramFileId: string;
   readonly telegramFileUniqueId: string;
   readonly declaredSize: bigint | null;
-  readonly state: GatewayReceiptSubmissionState;
   readonly attempts: number;
   readonly sentAt: Date | null;
   readonly retryAt: Date | null;
@@ -1542,11 +1498,9 @@ export interface GatewayReceiptSubmissionRecord {
   readonly providerStatus: string | null;
   readonly receiptReceived: boolean | null;
   readonly openedReview: boolean;
-  readonly inquiryResolvedAt: Date | null;
   readonly byteLength: number | null;
   /** FIX10 (audit P1-b on #268): consecutive thrown claims, as on an invoice. */
   readonly rowFailures: number;
-  readonly createdAt: Date;
 }
 
 /** A claimed row with the payment facts the worker re-reads beside it. */
@@ -1785,19 +1739,15 @@ export interface GatewayCardTransferRepository {
 // ---------------------------------------------------------------------------------------
 
 /** A cancel or a refund the customer asked for. Never carries a card, sealed or not. */
-export interface GatewayProviderRequestRecord {
+export interface GatewayProviderRequestRecord extends GatewayProviderRequestFacts {
   readonly id: string;
   readonly paymentId: PaymentId;
   readonly botInstanceId: string;
   readonly customerId: string;
   readonly kind: GatewayProviderRequestKind;
-  readonly state: GatewayProviderRequestState;
-  readonly requestedAt: Date;
   readonly sentAt: Date | null;
-  readonly decidedAt: Date | null;
   /** An answered rate limit can delay a new explicitly confirmed request. */
   readonly retryNotBefore?: Date | null;
-  readonly errorCode: string | null;
   /** A refund's card as shown to anyone (`603799******1234`); null for a cancel. */
   readonly refundCardMasked: string | null;
   /**

@@ -130,6 +130,32 @@ describe('isolated shop image decoder', () => {
   afterAll(async () => {
     await guard?.dispose();
   });
+  it('bounds decoded area and admits only one catalogue or support worker at once', async () => {
+    const raster = (width: number, height: number) =>
+      encodeRgbPng({ width, height, rgb: Buffer.alloc(width * height * 3) });
+    const maximum = raster(2048, 2048);
+    const first = normalizeSupportJpeg(maximum, guard.path, true);
+    for (const catalog of [true, false]) {
+      await expect(normalizeSupportJpeg(maximum, guard.path, catalog)).resolves.toEqual({
+        outcome: 'SKIPPED',
+        reason: 'OVER_LIMIT',
+      });
+    }
+    const result = await first;
+    if (result.outcome !== 'NORMALIZED') throw new Error(result.reason);
+    expect(result.bytes.readUInt32BE(16)).toBe(448);
+    expect(result.bytes.readUInt32BE(20)).toBe(448);
+    for (const bytes of [raster(2049, 2), raster(2, 4096), Buffer.alloc(192 * 1024 + 1)]) {
+      await expect(normalizeSupportJpeg(bytes, guard.path, true)).resolves.toEqual({
+        outcome: 'SKIPPED',
+        reason: 'TOO_LARGE',
+      });
+    }
+    await expect(normalizeSupportJpeg(maximum, guard.path + '-missing', true)).resolves.toEqual({
+      outcome: 'SKIPPED',
+      reason: 'OVER_LIMIT',
+    });
+  }, 15000);
   it('resizes proportionally and refuses truncated raster data', async () => {
     const png = encodeRgbPng({ width: 200, height: 800, rgb: Buffer.alloc(200 * 800 * 3) });
     const result = await normalizeSupportJpeg(png, guard.path, true);

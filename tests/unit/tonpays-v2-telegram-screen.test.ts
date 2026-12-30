@@ -109,6 +109,19 @@ function render(...args: Parameters<typeof attemptFixture>) {
 }
 
 describe('TonPays V2 Telegram payment presentation', () => {
+  it.each(['PENDING', 'EXPIRED'] as const)(
+    'offers a check instead of a second payment for a %s lost create',
+    (state) => {
+      const reply = render(
+        { creationState: 'CREATE_UNKNOWN', providerInvoiceId: null, providerStatus: null },
+        { state },
+      );
+      expect(reply.key).toBe('bot.payment.tonpays_v2_waiting_for_evidence');
+      expect(reply.buttons).toContainEqual(expect.objectContaining({ data: `gc:${PAYMENT_ID}` }));
+      expect(reply.buttons.some((button) => 'copyText' in button || 'url' in button)).toBe(false);
+    },
+  );
+
   it('shows both hosted options without exposing card fields, at the exact payable rial amount', () => {
     const reply = render({
       tonPaysV2: {

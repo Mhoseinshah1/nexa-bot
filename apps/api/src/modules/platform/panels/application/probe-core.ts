@@ -176,7 +176,7 @@ export async function attemptProbe(
     };
   }
 
-  const stored = await deps.credentials.read(tenant, panelId);
+  const stored = await deps.credentials.read(tenant, panelId, before.panel.baseUrl);
   const target = toProviderCredentials(stored, provider.descriptor.credentialShape);
   if (target === null) return { probed: false, refusal: { kind: 'CREDENTIALS_MISSING' } };
 
@@ -190,7 +190,7 @@ export async function attemptProbe(
   // was judged at create and at update, but the policy can have changed
   // underneath a stored panel — an installation's data subnet, say — and a
   // refusal that costs nothing is the right answer to that.
-  const verdict = checkUrl(before.panel.baseUrl, deps.urlPolicy);
+  const verdict = checkUrl(before.panel.baseUrl, deps.urlPolicy, tenant.tenantId);
   if (!verdict.allowed) {
     return { probed: false, refusal: { kind: 'TARGET_BLOCKED', refusal: verdict.refusal } };
   }
@@ -252,7 +252,7 @@ export async function attemptProbe(
       credentials: target,
       ...(options.freshAuthentication === true ? {} : panelAuthenticationScope(tenant, before)),
     },
-    panelClient(deps.http, before.panel),
+    panelClient(deps.http, before.panel, tenant.tenantId),
   );
   const finishedAt = deps.clock.now();
 

@@ -375,5 +375,151 @@ describe('digital catalogue HTTP on the isolated tenant database', () => {
     expect(skuAudit.rows[0]?.['after']).not.toHaveProperty('cost');
     expect(JSON.stringify(skuAudit.rows)).not.toContain(candidate.draft.policy.termsFa);
     expect(JSON.stringify(skuAudit.rows)).not.toContain('نمونه آزمایشی');
+
+    // Only legacy rows can retain a nonzero fixed placeholder alongside a rule.
+    // The viewer must never mistake it for the computed price or receive the rule.
+    const pricing = {
+      amount: null,
+      conversion: null,
+      markupBps: '100',
+      fixedMinor: '0',
+      feesMinor: '0',
+      minimumMinor: '0',
+      roundToMinor: '1',
+    };
+    const ambiguous = await mutate(owner, {
+      ...candidate,
+      idempotencyKey: world.key(),
+      draft: { ...candidate.draft, policy: { ...candidate.draft.policy, pricing } },
+    });
+    expect(ambiguous.statusCode).toBe(400);
+    const calculated = await save(owner, {
+      ...candidate,
+      idempotencyKey: world.key(),
+      draft: {
+        ...candidate.draft,
+        titleFa: 'گونهٔ محاسباتی',
+        price: { ...candidate.draft.price, amountMinor: '0' },
+        policy: { ...candidate.draft.policy, pricing },
+      },
+    });
+    await container.database.db.execute(
+      sql`update dp_variants set price_amount=1000 where tenant_id=${owner.tenantId} and id=${calculated.id}`,
+    );
+    const readVariant = async (actor: typeof viewer) =>
+      (await container.digitalCatalog.page(owner.scope, actor, 'variants', {})).items.find(
+        (v) => v.id === calculated.id,
+      );
+    const visible = await readVariant(viewer);
+    expect(visible).toMatchObject({ cost: null, price: { amountMinor: '0', currency: 'IRT' } });
+    expect(visible).not.toHaveProperty('policy.pricing');
+    expect(await readVariant(editor)).toMatchObject({
+      policy: { pricing },
+      cost: candidate.draft.cost,
+    });
+    const query = { entityType: 'DigitalCatalog', entityId: calculated.id };
+    const history = await container.auditLog.list(owner.scope, owner.ownerActor, query, {});
+    expect(history.entries[0]?.after).toMatchObject({
+      procurementBasis: candidate.draft.cost,
+      policy: { pricing },
+    });
+    await container.adminManagement.createRole(owner.scope, owner.ownerActor, {
+      key: 'digital_auditor',
+      name: 'Digital auditor',
+      permissions: ['audit.view', 'audit.export'],
+      reason: 'Synthetic audit projection',
+    });
+    const auditor = adminActorFor(
+      await createAdmin(container, owner.scope, {
+        username: 'digital-auditor',
+        roleKeys: ['digital_auditor'],
+      }),
+    );
+    const restricted = await container.auditLog.list(owner.scope, auditor, query, {});
+    expect(restricted.entries[0]?.after).not.toHaveProperty('procurementBasis');
+    expect(restricted.entries[0]?.after).not.toHaveProperty('policy.pricing');
+    expect(
+      Buffer.from((await container.auditLog.export(owner.scope, auditor, query)).bytes).toString(),
+    ).not.toContain('procurementBasis');
+
+    const productPricing = { price: { amountMinor: '0', currency: 'IRT' as const }, pricing };
+    const changeProduct = {
+      action: 'UPDATE_PRODUCT' as const,
+      id: product.id,
+      idempotencyKey: world.key(),
+      draft: { ...newProduct.draft, mediaFileIds: [newMedia], productPricing },
+    };
+    await save(owner, changeProduct);
+    const publicProduct = await container.digitalCatalog.page(owner.scope, viewer, 'products', {});
+    expect(publicProduct.items[0]).not.toHaveProperty('productPricing');
+    const inherited = {
+      ...candidate.draft,
+      price: productPricing.price,
+      policy: { ...candidate.draft.policy, followProduct: true, pricing },
+    };
+    const follower = await save(owner, {
+      ...candidate,
+      idempotencyKey: world.key(),
+      draft: inherited,
+    });
+    const activation = {
+      action: 'SET_VARIANT_STATUS' as const,
+      id: follower.id,
+      expectedRevision: 1,
+      expectedStatus: 'DRAFT' as const,
+      status: 'PUBLISHED' as const,
+      idempotencyKey: world.key(),
+    };
+    await save(owner, activation);
+    const fixed = { price: { amountMinor: '2550', currency: 'IRT' as const }, pricing: null };
+    const reprice = {
+      ...changeProduct,
+      idempotencyKey: world.key(),
+      expectedProductPricing: productPricing,
+      draft: { ...changeProduct.draft, productPricing: fixed },
+    };
+    expect((await mutate(owner, reprice)).statusCode).toBe(409);
+    await save(owner, {
+      ...activation,
+      idempotencyKey: world.key(),
+      expectedStatus: 'PUBLISHED',
+      status: 'UNPUBLISHED',
+    });
+    await save(owner, { ...reprice, idempotencyKey: world.key() });
+    expect(
+      (
+        await mutate(owner, {
+          ...activation,
+          idempotencyKey: world.key(),
+          expectedStatus: 'UNPUBLISHED',
+        })
+      ).statusCode,
+    ).toBe(409);
+    const revised = await save(owner, {
+      action: 'UPDATE_VARIANT',
+      id: follower.id,
+      expectedRevision: 1,
+      idempotencyKey: world.key(),
+      draft: { ...inherited, price: fixed.price, policy: { ...inherited.policy, pricing: null } },
+    });
+    expect(revised).toMatchObject({
+      revision: 2,
+      price: fixed.price,
+      policy: { followProduct: true },
+    });
+    await save(owner, {
+      ...activation,
+      idempotencyKey: world.key(),
+      expectedStatus: 'UNPUBLISHED',
+      expectedRevision: 2,
+    });
+    const independent = (
+      await container.digitalCatalog.page(owner.scope, editor, 'variants', {})
+    ).items.find((v) => v.id === sku.id);
+    expect(independent).toMatchObject({
+      revision: 1,
+      price: candidate.draft.price,
+      status: 'PUBLISHED',
+    });
   }, 20_000);
 });

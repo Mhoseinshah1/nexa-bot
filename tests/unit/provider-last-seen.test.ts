@@ -1,10 +1,15 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type {
   CreateProviderUserInput,
+  ProviderHttpClient,
   ProviderServiceTarget,
   ProviderUserRef,
   SanaeiActivation,
 } from '@nexa/contracts';
+import {
+  outcomeFor,
+  reconcileCall,
+} from '../../apps/api/src/modules/commerce/provisioning/application/provision-executor';
 import { SafeHttpClient } from '../../apps/api/src/infrastructure/net/safe-http';
 import { MarzbanAdapter } from '../../apps/api/src/modules/platform/providers/infrastructure/marzban.adapter';
 import { RickpanelAdapter } from '../../apps/api/src/modules/platform/providers/infrastructure/rickpanel.adapter';
@@ -212,6 +217,40 @@ describe('the Marzban adapter reports the panel’s own last connection', () => 
   afterEach(() => panel.reset());
   afterAll(async () => panel.close());
 
+  it.each(['other', null, undefined])(
+    'rejects a UserResponse with username %s',
+    async (username) => {
+      const transport = client(panel.baseUrl);
+      const http: ProviderHttpClient = {
+        async send(request) {
+          const response = await transport.send(request);
+          if (!response.ok || !request.path.startsWith('api/user')) return response;
+          const body = JSON.parse(response.bodyText) as Record<string, unknown>;
+          return {
+            ...response,
+            bodyText: JSON.stringify({ ...body, username, subscription_url: '/sub/other' }),
+          };
+        },
+      };
+      const input = createInput('nx_owner');
+      const created = await adapter.createUser(target(), http, input);
+      expect
+        .soft(created)
+        .toEqual({ ok: false, accepted: true, failure: 'MALFORMED_RESPONSE', status: 200 });
+      expect.soft(!created.ok && outcomeFor(created.failure, 'PROVISION')).toBe('UNKNOWN');
+      expect.soft(await reconcileCall(adapter, target(), http, input)).toMatchObject({
+        kind: 'UNDECIDED',
+        failure: 'MALFORMED_RESPONSE',
+      });
+      expect(await reconcileCall(adapter, target(), transport, input)).toMatchObject({
+        kind: 'ADOPT',
+      });
+      expect(
+        panel.requests.filter((r) => r.method === 'POST' && r.path === '/api/user'),
+      ).toHaveLength(1);
+    },
+  );
+
   it('a fresh account has never connected: NEVER, from the create and from a read', async () => {
     const created = await adapter.createUser(
       target(),
@@ -294,6 +333,49 @@ describe('the RickPanel adapter reads optional `online_at` on existing account r
     for (const key of Object.keys(panel.userReadExtras)) delete panel.userReadExtras[key];
   });
   afterAll(async () => panel.close());
+
+  it('never delivers, adopts or rotates from another account’s record', async () => {
+    const input = createInput('nxrpowner');
+    const http = client(panel.baseUrl);
+    const creates = panel.createCalls();
+    const rotations = panel.revokeCalls();
+    panel.userReadExtras['username'] = 'another-account';
+    panel.userReadExtras['subscription_url'] = '/sub/another-account/token';
+    const created = await adapter.createUser(target(), http, input);
+    expect
+      .soft(created)
+      .toEqual({ ok: false, accepted: true, failure: 'MALFORMED_RESPONSE', status: 200 });
+    expect.soft(!created.ok && outcomeFor(created.failure, 'PROVISION')).toBe('UNKNOWN');
+    expect.soft(await reconcileCall(adapter, target(), http, input)).toMatchObject({
+      kind: 'UNDECIDED',
+      failure: 'MALFORMED_RESPONSE',
+    });
+    expect(await adapter.rotateSubscription(target(), http, input, null)).toMatchObject({
+      ok: false,
+      failure: 'MALFORMED_RESPONSE',
+    });
+    delete panel.userReadExtras['username'];
+    delete panel.userReadExtras['subscription_url'];
+    expect(await reconcileCall(adapter, target(), http, input)).toMatchObject({ kind: 'ADOPT' });
+    expect(panel.createCalls() - creates).toBe(1);
+    expect(panel.revokeCalls() - rotations).toBe(1);
+  });
+
+  it('allows an omitted RickPanel echo only on the ordinary addressed read', async () => {
+    const http = client(panel.baseUrl);
+    const input = createInput('nxrpnoecho');
+    panel.userReadExtras['username'] = undefined;
+    expect((await adapter.createUser(target(), http, input)).ok).toBe(true);
+    expect(await reconcileCall(adapter, target(), http, input)).toMatchObject({ kind: 'ADOPT' });
+    expect(await adapter.lookupExistingUser(target(), http, input.username)).toMatchObject({
+      ok: false,
+      failure: 'MALFORMED_RESPONSE',
+    });
+    panel.userReadExtras['username'] = null;
+    expect(await reconcileCall(adapter, target(), http, input)).toMatchObject({
+      kind: 'UNDECIDED',
+    });
+  });
 
   it('distinguishes explicit null, a naive UTC time, and an omitted key', async () => {
     panel.seedUser('nxrplc1');

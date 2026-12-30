@@ -3,8 +3,15 @@ import process from 'node:process';
 import sharp from 'sharp';
 
 const catalog = process.argv[2] === 'catalog';
-const maxBytes = 5 * 1024 * 1024;
-const maxSide = 2048;
+// The parent can tighten, but never raise, the sandbox's hard ceilings.
+/** @param {string | number | undefined} value @param {number} ceiling */
+function boundedLimit(value, ceiling) {
+  const limit = Number(value);
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > ceiling) process.exit(1);
+  return limit;
+}
+const maxBytes = boundedLimit(catalog ? process.argv[4] : 5 * 1024 * 1024, 5 * 1024 * 1024);
+const maxSide = boundedLimit(catalog ? process.argv[3] : 2048, 2048);
 const maxPixels = maxSide * maxSide;
 
 // This entry point receives bytes over stdin, holds no credentials and emits only a fresh raster.

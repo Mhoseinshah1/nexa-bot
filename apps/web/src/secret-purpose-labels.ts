@@ -24,6 +24,7 @@ export const SECRET_PURPOSE_LABELS: Readonly<Record<SecretPurpose, WebKey>> = {
   'hosting.reseller_bot_token': 'web.secret_purpose_reseller_bot_token',
   'hosting.reseller_activation_link': 'web.secret_purpose_reseller_activation_link',
   'reseller_web.totp_secret': 'web.secret_purpose_reseller_web_totp',
+  'digital_inventory.digest_key': 'web.secret_purpose_digital_inventory_digest_key',
   'digital_inventory.code': 'web.secret_purpose_digital_inventory_code',
   'digital_order.input': 'web.secret_purpose_digital_order_input',
   'digital_order.delivery': 'web.secret_purpose_digital_order_delivery',
