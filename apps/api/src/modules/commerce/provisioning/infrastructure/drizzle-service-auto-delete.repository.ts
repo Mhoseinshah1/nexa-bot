@@ -56,7 +56,7 @@ function daysOf(cause: SQL, days: AutoDeleteDays): SQL {
  * operator's terminate), an uncertain mutation, or an active refund request. Only the reads (`SYNC_USAGE`, `RECONCILE`)
  * do not keep it: a background usage read must not hold a deletion off for ever.
  */
-function notBlocked(exceptOperationId: string | null): SQL {
+export function notBlocked(exceptOperationId: string | null): SQL {
   return sql`NOT EXISTS (
     SELECT 1 FROM provisioning_operations op
      WHERE op.tenant_id = s.tenant_id AND op.service_id = s.id
@@ -375,9 +375,12 @@ export class DrizzleServiceAutoDeleteRepository implements AutoDeleteRepository 
     const tenantId = requireTenantId(scope);
     const rows = await this.rows(
       tx,
-      sql`SELECT count(*)::int AS n FROM service_auto_delete_runs
+      sql`SELECT (SELECT count(*) FROM service_auto_delete_runs
            WHERE tenant_id = ${tenantId} AND panel_id = ${panelId}
-             AND state = 'PLANNED' AND planned_at > ${since}`,
+             AND state = 'PLANNED' AND planned_at > ${since}) +
+            (SELECT count(*) FROM audit_logs a WHERE a.tenant_id=${tenantId}
+             AND a.occurred_at > ${since} AND a.action='service.historical_cleanup.authorized'
+             AND a.after ->> 'panelId'=${panelId} AND a.result='SUCCESS') AS n`,
     );
     return Number(rows[0]?.['n'] ?? 0);
   }
