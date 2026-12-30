@@ -253,6 +253,59 @@ export class DrizzlePaymentRepository implements PaymentRepository {
     return row === undefined ? null : toRecord(row);
   }
 
+  async caseReviewFacts(scope: TenantContext, ids: readonly PaymentId[], tx?: unknown) {
+    if (!ids.length) return [];
+    // Qualify outer references explicitly. Drizzle shortens top-level column
+    // interpolations in single-table projections, which can bind to an inner id.
+    // One scoped page query. Only metadata contributes to the opaque revision.
+    // In particular, never select notes, card numbers, receipt files or URLs.
+    return this.exec(tx)
+      .select({
+        id: payments.id,
+        latest: sql<{
+          sequence: number;
+          basis: string;
+          at: string;
+          reviewed: boolean;
+        } | null>`(
+          SELECT jsonb_build_object(
+            'sequence', (a.after->>'reviewSequence')::integer,
+            'basis', a.after->>'reviewBasis',
+            'at', a.after->>'reviewAt',
+            'reviewed', a.action='payment.operations.mark_reviewed')
+          FROM audit_logs a
+          WHERE a.tenant_id=payments.tenant_id AND a.entity_type='Payment'
+            AND a.entity_id=payments.id::text AND a.acted_in_tenant_id IS NULL
+            AND a.action IN ('payment.operations.mark_reviewed','payment.operations.reopen_review')
+            AND a.result='SUCCESS'
+          ORDER BY (a.after->>'reviewSequence')::integer DESC LIMIT 1
+        )`,
+        evidence: sql<unknown>`jsonb_build_array(
+          ${payments.state}, extract(epoch FROM ${payments.updatedAt}), ${payments.evidenceKind},
+          (SELECT jsonb_build_array(gi.creation_state, gi.provider_status, gi.provider_paid,
+              gi.inquiry_attempts, gi.last_inquiry_error_code, gi.webhook_count, gi.outcome,
+              gi.tonpays_v2_paid_amount::text, extract(epoch FROM gi.updated_at),
+              (SELECT count(*) FROM tonpays_v2_callback_inbox c
+                WHERE c.tenant_id=gi.tenant_id AND c.provider_account_id=gi.tonpays_v2_account_id
+                AND (gi.provider_invoice_id IS NULL OR c.invoice_id=gi.provider_invoice_id)
+                AND c.order_id=gi.provider_order_id))
+            FROM gateway_invoices gi WHERE gi.tenant_id=payments.tenant_id AND gi.payment_id=payments.id),
+          (SELECT count(*) FROM payment_receipts p
+            WHERE p.tenant_id=payments.tenant_id AND p.payment_id=payments.id),
+          (SELECT jsonb_agg(jsonb_build_array(s.id,s.state,extract(epoch FROM s.updated_at)) ORDER BY s.id)
+            FROM gateway_receipt_submissions s WHERE s.tenant_id=payments.tenant_id AND s.payment_id=payments.id),
+          (SELECT jsonb_agg(jsonb_build_array(r.id,r.state,extract(epoch FROM r.updated_at)) ORDER BY r.id)
+            FROM refunds r WHERE r.tenant_id=payments.tenant_id AND r.payment_id=payments.id),
+          (SELECT jsonb_build_array(r.status,r.needs_review,r.uncertainty)
+            FROM tonpays_v2_refund_reconciliations r WHERE r.tenant_id=payments.tenant_id AND r.payment_id=payments.id),
+          (SELECT o.state FROM orders o WHERE o.tenant_id=payments.tenant_id AND o.id=payments.order_id),
+          ${matchingLateCredit(false)}
+        )`,
+      })
+      .from(payments)
+      .where(and(laneScope(this.lane, requireTenantId(scope)), inArray(payments.id, [...ids])));
+  }
+
   async operationFacts(scope: TenantContext, ids: readonly PaymentId[], tx?: unknown) {
     if (!ids.length) return [];
     return this.exec(tx)

@@ -450,3 +450,81 @@ it('previews a mixed selection and submits only the eligible row', async () => {
   await screen.findByText(t('web.payment_manage_done'), { exact: false });
   expect(api.calls.filter((call) => call.method === 'POST')).toHaveLength(1);
 });
+
+it('previews reviews independently of financial state and binds a note and current evidence to each eligible row', async () => {
+  const revision = 'a'.repeat(64);
+  const api = stubApi([
+    ...routes([
+      gatewayRow({
+        operations: ['NOTE'],
+        caseReview: {
+          status: 'CHANGED',
+          at: '2026-10-03T08:12:00.000Z',
+          action: 'MARK_REVIEWED',
+          revision,
+        },
+      }),
+      gatewayRow({
+        id: '019240ab-cdef-7012-8345-6789abcdef02',
+        reference: 'np-ref-0002',
+        operations: ['NOTE'],
+        caseReview: {
+          status: 'REVIEWED',
+          at: '2026-10-03T08:12:00.000Z',
+          action: 'REOPEN_REVIEW',
+          revision: 'b'.repeat(64),
+        },
+      }),
+    ]),
+    { url: `/payments/${ROW_ID}/operations`, body: { requested: true } },
+  ]);
+  renderPage(<PaymentsPage route={routeOf()} denied={false} mayReconcile />);
+  await screen.findByText('np-ref-0002');
+  expect(screen.getByText(t('web.payment_case_changed'), { exact: false })).toBeInTheDocument();
+  for (const box of screen.getAllByRole('checkbox', { name: t('web.export_select_row') }))
+    fireEvent.click(box);
+  const bulk = within(screen.getByRole('group', { name: t('web.payment_selected_actions') }));
+  expect(bulk.getByRole('button', { name: t('web.payment_case_reopen') })).toBeInTheDocument();
+  fireEvent.click(bulk.getByRole('button', { name: t('web.payment_case_mark') }));
+  expect(
+    screen.getByText(t('web.payment_case_already_reviewed'), { exact: false }),
+  ).toBeInTheDocument();
+  expect(screen.getByText(t('web.payment_case_hint'))).toBeInTheDocument();
+  const submit = screen.getByRole('button', { name: t('web.payment_manage_confirm') });
+  expect(submit).toBeDisabled();
+  fireEvent.change(screen.getByLabelText(t('web.payment_manage_privacy')), {
+    target: { value: 'reviewed today' },
+  });
+  expect(api.calls.some((call) => call.method === 'POST')).toBe(false);
+  fireEvent.click(submit);
+  await screen.findByText(t('web.payment_manage_done'), { exact: false });
+  const sent = api.calls.filter((call) => call.method === 'POST');
+  expect(sent).toHaveLength(1);
+  expect(sent[0]?.body).toMatchObject({
+    operation: 'MARK_REVIEWED',
+    note: 'reviewed today',
+    reviewRevision: revision,
+    confirmed: true,
+  });
+});
+
+it('does not expose review actions or status to a view-only operator even with cached data', async () => {
+  stubApi(
+    routes([
+      gatewayRow({
+        operations: ['NOTE'],
+        caseReview: {
+          status: 'REVIEWED',
+          at: '2026-10-03T08:12:00.000Z',
+          action: 'REOPEN_REVIEW',
+          revision: 'b'.repeat(64),
+        },
+      }),
+    ]),
+  );
+  renderPage(<PaymentsPage route={routeOf()} denied={false} />);
+  await screen.findByText('np-ref-0001');
+  fireEvent.click(screen.getByText(t('web.payment_actions')));
+  expect(screen.queryByText(t('web.payment_case_reviewed'), { exact: false })).toBeNull();
+  expect(screen.queryByText(t('web.payment_case_reopen'))).toBeNull();
+});

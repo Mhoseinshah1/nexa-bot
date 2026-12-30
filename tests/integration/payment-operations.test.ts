@@ -1115,6 +1115,180 @@ describe('the Payment Operations Center', () => {
     expect(await list('archived')).toEqual([]);
   });
 
+  it('records an administrative review without resolving an UNKNOWN, then reopens it without losing history', async () => {
+    const id = await payment({ provider: 'CUSTOM', state: 'UNKNOWN' });
+    await invoice(id, 'CUSTOM', { provider_status: 'UNDERPAID', provider_paid: false });
+    const service = ctx.container.payments;
+    const before = await service.get(tenantA, owner, id);
+    const current = async () => (await service.caseReviews(tenantA, owner, [before])).get(id)!;
+    const initial = await current();
+    expect(initial).toMatchObject({ status: 'OPEN', at: null, action: 'MARK_REVIEWED' });
+    const command = {
+      operation: initial.action,
+      confirmed: true,
+      reviewRevision: initial.revision,
+      note: 'await provider response',
+      idempotencyKey: 'review-ops-once',
+    } as const;
+    const run = () => service.operate(tenantA, owner, id, command);
+    expect(await Promise.all([run(), run()])).toEqual([true, true]);
+    const reviewed = await current();
+    expect(reviewed).toMatchObject({
+      status: 'REVIEWED',
+      action: 'REOPEN_REVIEW',
+      at: expect.any(String),
+    });
+    expect(reviewed.revision).not.toBe(initial.revision);
+    expect(JSON.stringify(reviewed)).not.toContain(command.note);
+    await expect(
+      service.operate(tenantA, owner, id, { ...command, note: 'other' }),
+    ).rejects.toThrow();
+    await expect(
+      service.operate(tenantA, owner, id, { ...command, idempotencyKey: 'new-key-bad' }),
+    ).rejects.toMatchObject({ code: 'commerce.payment_state_invalid' });
+    expect(await listed('UNKNOWN')).toContain(id);
+    expect(await listed('PARTIAL')).toContain(id);
+    expect((await service.operationOptions(tenantA, owner, [before])).get(id)).not.toContain(
+      'ARCHIVE',
+    );
+    const reopen = {
+      ...command,
+      operation: reviewed.action,
+      reviewRevision: reviewed.revision,
+      note: 'investigate further',
+      idempotencyKey: 'review-ops-reopen',
+    };
+    expect(await service.operate(tenantA, owner, id, reopen)).toBe(true);
+    expect(await current()).toMatchObject({ status: 'REOPENED', action: 'MARK_REVIEWED' });
+    await expect(
+      service.operate(tenantA, owner, id, { ...command, idempotencyKey: 'stale-aba' }),
+    ).rejects.toMatchObject({ code: 'commerce.payment_state_invalid' });
+    expect(await run()).toBe(true);
+    expect((await current()).status).toBe('REOPENED');
+    expect(await service.get(tenantA, owner, id)).toEqual(before);
+    const events = (
+      await ctx.container.paymentTimeline.timeline(tenantA, owner, id)
+    ).entries.filter((entry) => entry.kind === 'AUDIT_RECORDED');
+    expect(events).toHaveLength(2);
+    expect(events).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          action: 'payment.operations.mark_reviewed',
+          internalNote: command.note,
+        }),
+        expect.objectContaining({
+          action: 'payment.operations.reopen_review',
+          internalNote: reopen.note,
+        }),
+      ]),
+    );
+    expect((await exec(sql`SELECT id FROM wallet_entries WHERE payment_id=${id}`)).rows).toEqual(
+      [],
+    );
+    expect(
+      (await exec(sql`SELECT id FROM customer_notifications WHERE subject_id=${id}`)).rows,
+    ).toEqual([]);
+  });
+
+  it('invalidates an administrative review on new evidence and serializes competing reviewers', async () => {
+    const id = await payment({ state: 'UNKNOWN' });
+    await invoice(id, 'TONPAYS');
+    const service = ctx.container.payments;
+    const row = await service.get(tenantA, owner, id);
+    const current = async () => (await service.caseReviews(tenantA, owner, [row])).get(id)!;
+    const review = await current();
+    const command = {
+      operation: review.action,
+      confirmed: true,
+      note: 'awaiting proof',
+      reviewRevision: review.revision,
+      idempotencyKey: 'admin-review-a',
+    } as const;
+    const results = await Promise.allSettled([
+      service.operate(tenantA, owner, id, command),
+      service.operate(tenantA, owner, id, { ...command, idempotencyKey: 'admin-review-b' }),
+    ]);
+    expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+    expect(results.filter((result) => result.status === 'rejected')).toMatchObject([
+      { reason: { code: 'commerce.payment_state_invalid' } },
+    ]);
+    const previous = await current();
+    await exec(
+      sql`UPDATE gateway_invoices SET webhook_count=webhook_count+1, last_webhook_at=now() WHERE payment_id=${id}`,
+    );
+    const changed = await current();
+    expect(changed).toMatchObject({ status: 'CHANGED', action: 'MARK_REVIEWED' });
+    await expect(
+      service.operate(tenantA, owner, id, {
+        ...command,
+        operation: previous.action,
+        reviewRevision: previous.revision,
+        idempotencyKey: 'obsolete-preview',
+      }),
+    ).rejects.toMatchObject({ code: 'commerce.payment_state_invalid' });
+    expect(
+      await service.operate(tenantA, owner, id, {
+        ...command,
+        reviewRevision: changed.revision,
+        idempotencyKey: 'updated-preview',
+      }),
+    ).toBe(true);
+    expect((await current()).status).toBe('REVIEWED');
+    expect(await listed('UNKNOWN')).toContain(id);
+  });
+
+  it('scopes administrative reviews to local authorized users and refuses a missing note', async () => {
+    const service = ctx.container.payments;
+    const id = await payment({ state: 'UNKNOWN' });
+    const foreign = await payment({ scope: tenantB, state: 'UNKNOWN' });
+    const row = await service.get(tenantA, owner, id);
+    const observer = adminActorFor(
+      await createAdmin(ctx.container, tenantA, {
+        username: 'ops-review-reader',
+        roleKeys: ['observer'],
+      }),
+    );
+    const review = (await service.caseReviews(tenantA, owner, [row])).get(id)!;
+    const command = {
+      operation: review.action,
+      reviewRevision: review.revision,
+      confirmed: true,
+      note: 'private review https://example.test/receipt',
+      idempotencyKey: 'review-private-key',
+    } as const;
+    expect((await service.caseReviews(tenantA, observer, [row])).size).toBe(0);
+    expect((await service.caseReviews(tenantA, owner, [{ ...row, id: foreign }])).size).toBe(0);
+    await expect(service.operate(tenantA, observer, id, command)).rejects.toMatchObject({
+      kind: 'PERMISSION_DENIED',
+    });
+    await expect(service.operate(tenantA, owner, foreign, command)).rejects.toMatchObject({
+      code: 'commerce.payment_not_found',
+    });
+    await expect(
+      service.operate(tenantA, owner, id, { ...command, note: '   ' }),
+    ).rejects.toThrow();
+    expect(await service.operate(tenantA, owner, id, command)).toBe(true);
+    const readTimeline = async (actor: ActorContext) =>
+      JSON.stringify((await ctx.container.paymentTimeline.timeline(tenantA, actor, id)).entries);
+    const authorized = await readTimeline(owner);
+    expect(authorized).toContain('private review');
+    expect(authorized).not.toContain('example.test');
+    const withoutAudit = adminActorFor(
+      await createAdmin(ctx.container, tenantA, {
+        username: 'ops-no-audit',
+        roleKeys: ['receipt_reviewer'],
+      }),
+    );
+    expect(await readTimeline(withoutAudit)).not.toContain('private review');
+    expect(
+      (
+        await exec(
+          sql`SELECT result FROM audit_logs WHERE entity_type='Payment' AND entity_id=${id} AND action='payment.operations.mark_reviewed' ORDER BY result`,
+        )
+      ).rows,
+    ).toEqual([{ result: 'DENIED' }, { result: 'SUCCESS' }]);
+  });
+
   it('cancels only untouched transfers and records a note independently', async () => {
     const id = await payment({ provider: 'MANUAL_TRANSFER' });
     const gateway = await payment({ provider: 'TONPAYS' });

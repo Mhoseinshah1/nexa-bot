@@ -27,6 +27,8 @@ import {
   paymentSituationOf,
   REFUND_REFUSAL_UNDECIDED,
   type PaymentOperation,
+  type PaymentCaseReview,
+  paymentOperationRequestSchema,
   type PaymentOperationRequest,
   type RefundRefusalReason,
   type PaymentOpsQueue,
@@ -99,6 +101,7 @@ import type {
   TonPaysV2Attempt,
 } from './gateway-invoice-ports.js';
 import type { ReceiptCreditRepository } from './receipt-credit-ports.js';
+import { redactOperatorText } from '../../../../infrastructure/redaction.js';
 import { hashRequest } from '../../../platform/idempotency/infrastructure/drizzle-idempotency-store.js';
 import type { SessionRepository } from '../../../platform/identity/application/ports.js';
 import type { ScopeActivityReader } from '../../../platform/system/application/record-ping.service.js';
@@ -668,6 +671,8 @@ export const RECONCILE_INQUIRY_ACTION = 'gateway_invoice.reconcile_inquiry_reque
 
 /** What reconciling an UNKNOWN gateway payment acts under (OQ-TPTG-19). */
 export const PAYMENT_RECONCILE_PERMISSION: PermissionKey = 'payments.reconcile';
+
+type ListPaymentOperation = Exclude<PaymentOperation, PaymentCaseReview['action']>;
 
 /** An operator's "ask the provider again" is spaced at least this far apart. */
 const RECONCILE_INQUIRY_SPACING_MS = 60_000;
@@ -5813,6 +5818,68 @@ export class PaymentService {
     );
   }
 
+  // Review lives in the tenant's append-only audit log. Neither the payment
+  // nor any queue predicate reads it to decide settlement or archival.
+  async caseReviews(scope: TenantContext, actor: ActorContext, rows: readonly PaymentRecord[]) {
+    await this.deps.guard.check(scope, actor, PAYMENT_VIEW_PERMISSION);
+    const reviews = new Map<string, PaymentCaseReview>();
+    if (
+      actor.type !== 'WEB_ADMIN' ||
+      actor.impersonation !== undefined ||
+      !(await this.deps.guard.permissionsOf(scope, actor)).has(PAYMENT_RECONCILE_PERMISSION)
+    )
+      return reviews;
+    const plans = await this.caseReviewPlans(scope, rows);
+    for (const [id, plan] of plans) reviews.set(id, plan.view);
+    return reviews;
+  }
+
+  private async caseReviewPlans(
+    scope: TenantContext,
+    rows: readonly PaymentRecord[],
+    tx?: TransactionScope,
+  ) {
+    const facts = await this.deps.repository.caseReviewFacts(
+      scope,
+      rows.map((row) => row.id),
+      tx,
+    );
+    const plans = new Map<string, { view: PaymentCaseReview; basis: string; sequence: number }>();
+    for (const row of rows) {
+      const current = facts.find((item) => item.id === row.id);
+      if (!current) continue;
+      const { latest, evidence } = current;
+      const basis = hashRequest({
+        paymentId: row.id,
+        state: row.state,
+        updatedAt: row.updatedAt.toISOString(),
+        evidence,
+      });
+      // Sequence is assigned under the payment lock, so tied clocks and
+      // review → reopen → review cycles cannot revive an earlier preview.
+      const sequence = latest?.sequence ?? 0;
+      const status =
+        latest === null
+          ? 'OPEN'
+          : latest.basis !== basis
+            ? 'CHANGED'
+            : latest.reviewed
+              ? 'REVIEWED'
+              : 'REOPENED';
+      plans.set(row.id, {
+        basis,
+        sequence,
+        view: {
+          status,
+          at: latest?.at ?? null,
+          action: status === 'REVIEWED' ? 'REOPEN_REVIEW' : 'MARK_REVIEWED',
+          revision: hashRequest({ basis, sequence }),
+        },
+      });
+    }
+    return plans;
+  }
+
   async operationOptions(
     scope: TenantContext,
     actor: ActorContext,
@@ -5821,7 +5888,7 @@ export class PaymentService {
   ) {
     await this.deps.guard.check(scope, actor, PAYMENT_VIEW_PERMISSION, tx);
     if (!(await this.deps.guard.permissionsOf(scope, actor, tx)).has(PAYMENT_RECONCILE_PERMISSION))
-      return new Map<string, PaymentOperation[]>();
+      return new Map<string, ListPaymentOperation[]>();
     const facts = await this.deps.repository.operationFacts(
       scope,
       rows.map((row) => row.id),
@@ -5829,12 +5896,12 @@ export class PaymentService {
     );
     const owner =
       facts.some((row) => row.canConfirmAbsence) && (await this.deps.isOwner?.(scope, actor, tx));
-    const result = new Map<string, PaymentOperation[]>();
+    const result = new Map<string, ListPaymentOperation[]>();
     const now = this.deps.clock.now();
     for (const payment of rows) {
       const row = facts.find((item) => item.id === payment.id);
       if (!row) continue;
-      const actions: PaymentOperation[] = ['NOTE'];
+      const actions: ListPaymentOperation[] = ['NOTE'];
       if (row.archived) actions.push('RESTORE');
       else if (row.canArchive) actions.push('ARCHIVE');
       if (
@@ -5897,9 +5964,12 @@ export class PaymentService {
     input: PaymentOperationRequest,
   ): Promise<boolean> {
     const paymentId = this.paymentId(id);
-    const { operation, note, idempotencyKey } = input;
+    const { operation, idempotencyKey } = input;
+    const isReview = operation === 'MARK_REVIEWED' || operation === 'REOPEN_REVIEW';
+    const note = isReview ? paymentOperationRequestSchema.parse(input).note : input.note;
     const denial = {
       action: 'payment.operations.' + operation.toLowerCase(),
+      relatedPermissions: [PAYMENT_VIEW_PERMISSION] as const,
       entityType: 'Payment',
       entityId: paymentId,
     };
@@ -5908,6 +5978,7 @@ export class PaymentService {
       paymentId,
       operation,
       ...(input.absence === undefined ? {} : { absence: input.absence }),
+      ...(isReview ? { reviewRevision: input.reviewRevision } : {}),
       note: note ?? null,
       admin: adminIdOf(actor),
     });
@@ -5920,7 +5991,7 @@ export class PaymentService {
         requestHash,
         tx,
       );
-    const prior = await replay();
+    const prior = isReview ? null : await replay();
     if (prior !== null) return prior.result.requested;
     return runAuthorizedMutation(
       this.mutationDeps(),
@@ -5929,17 +6000,20 @@ export class PaymentService {
       PAYMENT_RECONCILE_PERMISSION,
       denial,
       async (tx) => {
+        if (isReview) await this.deps.guard.check(scope, actor, PAYMENT_VIEW_PERMISSION, tx);
         await this.assertScopeActive(scope, tx);
         const payment = await this.deps.repository.findByIdForUpdate(scope, paymentId, tx);
         if (!payment)
           throw errors.notFound(COMMERCE_ERROR_CODES.PAYMENT_NOT_FOUND, 'Unknown payment.');
-        const repeated = await replay(tx);
-        if (repeated !== null) return repeated.result.requested;
         const invalid = () =>
           errors.conflict(
             COMMERCE_ERROR_CODES.PAYMENT_STATE_INVALID,
             'Payment operation is no longer available.',
           );
+        if (isReview && (actor.type !== 'WEB_ADMIN' || actor.impersonation !== undefined))
+          throw invalid();
+        const repeated = await replay(tx);
+        if (repeated !== null) return repeated.result.requested;
         // Freeze both the credential epoch and the invoice before rechecking the
         // operational predicates. A queued inquiry, provider hint or payout vetoes release.
         if (operation === 'CONFIRM_ABSENCE') {
@@ -5961,10 +6035,15 @@ export class PaymentService {
             throw invalid();
         }
         const options = await this.operationOptions(scope, actor, [payment], tx);
+        const plan = isReview
+          ? (await this.caseReviewPlans(scope, [payment], tx)).get(paymentId)
+          : undefined;
         if (
           actor.type !== 'WEB_ADMIN' ||
           input.confirmed !== true ||
-          !options.get(paymentId)?.includes(operation)
+          (isReview
+            ? plan?.view.action !== operation || plan.view.revision !== input.reviewRevision
+            : !options.get(paymentId)?.includes(operation))
         )
           throw invalid();
         const now = this.deps.clock.now();
@@ -6061,6 +6140,8 @@ export class PaymentService {
               tx,
             );
             break;
+          case 'MARK_REVIEWED':
+          case 'REOPEN_REVIEW':
           case 'NOTE':
             break;
         }
@@ -6071,6 +6152,7 @@ export class PaymentService {
             ...denial,
             before: {
               state: payment.state,
+              ...(plan ? { reviewStatus: plan.view.status } : {}),
               archived: options.get(paymentId)?.includes('RESTORE') === true,
             },
             after: {
@@ -6087,7 +6169,17 @@ export class PaymentService {
                     confirmedAt: now.toISOString(),
                   }
                 : {}),
-              ...(note === undefined ? {} : { internalNote: note }),
+              ...(plan
+                ? {
+                    reviewStatus: operation === 'MARK_REVIEWED' ? 'REVIEWED' : 'REOPENED',
+                    reviewSequence: plan.sequence + 1,
+                    reviewBasis: plan.basis,
+                    reviewAt: now.toISOString(),
+                  }
+                : {}),
+              ...(note === undefined
+                ? {}
+                : { internalNote: isReview ? redactOperatorText(note).slice(0, 500) : note }),
             },
             result: 'SUCCESS',
           },

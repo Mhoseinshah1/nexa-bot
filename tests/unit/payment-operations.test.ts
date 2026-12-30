@@ -438,3 +438,26 @@ it('requires a separate support attestation for missing TonPays invoices and exc
   expect(valid({ ...request, operation: 'REFRESH', absence })).toBe(false);
   expect(valid({ ...request, absence })).toBe(true);
 });
+
+it.each(['MARK_REVIEWED', 'REOPEN_REVIEW'])(
+  'requires the current review revision and a note exclusively for %s',
+  (operation) => {
+    const command = {
+      operation,
+      confirmed: true,
+      idempotencyKey: 'review-once',
+      note: 'reviewed',
+      reviewRevision: 'a'.repeat(64),
+    };
+    const valid = (input: unknown) => paymentOperationRequestSchema.safeParse(input).success;
+    expect(valid(command)).toBe(true);
+    expect(valid({ ...command, note: '  ' })).toBe(false);
+    expect(valid({ ...command, note: undefined })).toBe(false);
+    expect(valid({ ...command, reviewRevision: undefined })).toBe(false);
+    expect(valid({ ...command, reviewRevision: 'stale' })).toBe(false);
+    expect(valid({ ...command, state: 'CONFIRMED' })).toBe(false);
+    expect(valid({ ...command, confirmed: false })).toBe(false);
+    expect(valid({ ...command, operation: 'NOTE' })).toBe(false);
+    expect(valid({ ...command, operation: 'NOTE', reviewRevision: undefined })).toBe(true);
+  },
+);
