@@ -1342,11 +1342,40 @@ export class ProvisionerService {
           await this.refuse(scope, operation, service, 'CAPABILITY_UNSUPPORTED', now);
           return this.refused(operation, 'CAPABILITY_UNSUPPORTED');
         }
+        const removal = await terminateCall(adapter, target, http, ref, {
+          operationId: operation.id,
+        });
+        // RickPanel hides accounts outside the credential's visibility with a 404.
+        // On automated paths only a positive acknowledgement proves remote success.
+        const ambiguous =
+          automaticDelete &&
+          adapter.descriptor.key === 'rickpanel' &&
+          removal.ok &&
+          !removal.wasPresent;
+        if (automaticDelete && removal.ok && removal.wasPresent) {
+          // A separate commit survives a failure to transition the service locally. Recovery
+          // still requires the original dispatch, unchanged cycle and a read showing no account.
+          await this.deps.uow.run(scope, (tx) =>
+            this.deps.audit.record(
+              scope,
+              this.actor(),
+              {
+                action: 'service.auto_delete.acknowledged',
+                entityType: 'Service',
+                entityId: service.id,
+                before: null,
+                after: { operationId: operation.id, attempt: operation.attempts },
+                result: 'SUCCESS',
+              },
+              tx,
+            ),
+          );
+        }
         return this.finishTerminate(
           scope,
           operation,
           service,
-          await terminateCall(adapter, target, http, ref, { operationId: operation.id }),
+          ambiguous ? { ok: false, failure: 'PROVIDER_ERROR', status: 404 } : removal,
           automaticDelete,
         );
       }
@@ -3700,7 +3729,15 @@ export class ProvisionerService {
       // Presence is only a snapshot. The timed-out DELETE can still reach or complete on the panel.
       if (looked.found) return again('the account is present; deletion remains uncertain');
       // RickPanel also returns 404 for accounts outside the credential's ownership.
-      if (operable.providerType === 'rickpanel') {
+      if (
+        operable.providerType === 'rickpanel' &&
+        !(await this.deps.uow.run(
+          scope,
+          (tx) =>
+            this.deps.autoDeleteGuard.hasRemovalReceipt?.(scope, operation, tx) ??
+            Promise.resolve(false),
+        ))
+      ) {
         return this.rescheduleVerification(
           scope,
           operation,
