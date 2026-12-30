@@ -1014,6 +1014,17 @@ describe('RickPanel user retrieval and lifecycle', () => {
     expect(users.has('nxuhdjwuc3m5')).toBe(true);
   });
 
+  it.each([201, 202, 204])(
+    'preserves manual success but flags DELETE %i as unconfirmed',
+    async (status) => {
+      users.set('nxuhdjwuc3m5', userRecord('nxuhdjwuc3m5'));
+      deleteStatus = status;
+      const removed = await adapter().terminateUser(target(), http(), ref('nxuhdjwuc3m5'));
+      expect(removed).toEqual({ ok: true, wasPresent: true, unconfirmedStatus: status });
+      expect(users.has('nxuhdjwuc3m5')).toBe(true);
+    },
+  );
+
   it('treats a delete of something already gone as done', async () => {
     const removed = await adapter().terminateUser(target(), http(), ref('nxgonealready'));
     expect(removed.ok).toBe(true);
