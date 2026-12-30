@@ -76,7 +76,11 @@ export function verifyHistoricalAccount(
   const u = account.usage;
   if (account.providerUsername !== f.providerUsername) return 'ACCOUNT_MISMATCH';
   if (!u || u.disabled || u.omittedAllowanceFields?.length) return 'UNVERIFIED_USAGE';
-  if ((u.totalBytes ?? 0n) !== f.limit || (u.expiresAt?.getTime() ?? null) !== f.expiresAt)
+  const seconds = (value: number | null) => (value === null ? null : Math.floor(value / 1000));
+  if (
+    (u.totalBytes ?? 0n) !== f.limit ||
+    seconds(u.expiresAt?.getTime() ?? null) !== seconds(f.expiresAt)
+  )
     return 'TERMS_CHANGED';
   const exhausted = f.limit > 0n && u.usedBytes >= f.limit;
   if (exhausted !== (f.limit > 0n && f.used >= f.limit) || u.usedBytes < f.used)

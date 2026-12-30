@@ -4360,6 +4360,8 @@ export class ProvisionerService {
         now,
         tx,
       );
+      if (!moved && automaticDelete)
+        throw new Error('Automatic deletion lost its service transition');
       if (!moved) return true;
       await this.deps.audit.record(
         scope,

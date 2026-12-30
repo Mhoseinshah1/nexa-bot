@@ -7143,7 +7143,7 @@ export function createContainer(
    */
   const serviceAutoDeleteService = new ServiceAutoDeleteService({
     repository: new DrizzleServiceAutoDeleteRepository(database.db),
-    historical: new DrizzleHistoricalCleanupRepository(database.db),
+    historical: new DrizzleHistoricalCleanupRepository(database.db, guard),
     services: serviceRepository,
     provisioning: provisioningService,
     features: featureFlagResolver,

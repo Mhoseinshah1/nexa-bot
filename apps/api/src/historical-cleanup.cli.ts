@@ -2,7 +2,7 @@ import { parseArgs } from 'node:util';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { z } from 'zod';
 import { uuidV7Schema, asId, type ActorContext, type TenantContext } from '@nexa/contracts';
-import { createContainer, preparePanelCommand, type Container } from './container.js';
+import type { Container } from './container.js';
 import { loadConfig } from './infrastructure/config/load-config.js';
 import { sha256Hex } from './infrastructure/crypto/operation-id.js';
 import { newCorrelationId } from './infrastructure/logging/logger.js';
@@ -22,7 +22,10 @@ import {
   DrizzleHistoricalCleanupRepository,
   historicalKey,
 } from './modules/commerce/provisioning/infrastructure/drizzle-historical-cleanup.repository.js';
-import { scanHistoricalInventory } from './modules/commerce/provisioning/infrastructure/historical-inventory.js';
+import {
+  INVENTORY_BUDGET_MS,
+  scanHistoricalInventory,
+} from './modules/commerce/provisioning/infrastructure/historical-inventory.js';
 
 const digest = z.string().regex(/^[a-f0-9]{64}$/u);
 const plan = z.object({
@@ -109,10 +112,11 @@ export async function runHistoricalCleanup(
   options: ReturnType<typeof cleanupArgs>,
   sessionToken: string,
   rawPlan: string,
+  waitForWorker: () => Promise<void> = () => sleep(1000),
 ) {
   const { tenant, panel: panelId, approved } = options;
   const scope: TenantContext = { tenantId: asId<'TenantId'>(tenant), botInstanceId: null };
-  const repo = new DrizzleHistoricalCleanupRepository(c.database.db);
+  const repo = new DrizzleHistoricalCleanupRepository(c.database.db,c.guard);
   const session = await c.sessions.findByTokenHash(hashSessionToken(sessionToken));
   if (
     !session ||
@@ -136,13 +140,15 @@ export async function runHistoricalCleanup(
   )
     throw new Error('Maintenance disabled');
   const batch = approved ? approvedCandidates(options, rawPlan, c.clock.now().getTime()) : null;
+  const signal = AbortSignal.timeout(INVENTORY_BUDGET_MS);
   const scan = await scanHistoricalInventory(
     scope,
     panelId,
     c.rickpanelInventorySource({
-      inventorySignal: AbortSignal.timeout(600_000),
+      inventorySignal: signal,
       inventoryPageSize: c.config.RICKPANEL_INVENTORY_PAGE_SIZE,
     }),
+    signal,
   );
   if (!scan.ok) return { mode: 'STOPPED' as const, diagnostics: scan.diagnostics };
   const now = c.clock.now();
@@ -155,6 +161,9 @@ export async function runHistoricalCleanup(
     configuration.days,
     now.getTime(),
   );
+  const missing=new Set(report.missingRemotely);
+  const review=(await repo.unresolved(scope,panelId)).map(row=>({...row, finding:missing.has(row.serviceId)
+    ? 'UNSEEN_BOTH_WALKS_OWNERSHIP_UNCERTAIN' : 'PRESENT_OR_MAPPING_CHANGED',retry:false}));
   if (!approved || !batch)
     return {
       mode: 'DRY_RUN' as const,
@@ -162,9 +171,10 @@ export async function runHistoricalCleanup(
       panelId,
       createdAt: now.getTime(),
       diagnostics: scan.diagnostics,
-      ...report,
+      ...report,review,
     };
 
+  if(review.length) return {mode:'APPLY' as const, diagnostics:scan.diagnostics,results:review.map(r=>({...r,state:'UNKNOWN'})),stopped:true};
   const services = new DrizzleServiceRepository(c.database.db);
   const rate = new DrizzleServiceAutoDeleteRepository(c.database.db);
   const results: { serviceId: string; state: string; reason?: string }[] = [];
@@ -282,7 +292,7 @@ export async function runHistoricalCleanup(
       // Only one outstanding operation per batch. A timeout is a stop, never a new write.
       let state = queued.state;
       for (let polls = 0; polls < 60 && ['PLANNED', 'IN_FLIGHT'].includes(state); polls++) {
-        await sleep(1000);
+        await waitForWorker();
         state = (await repo.outcome(scope, panelId, serviceId, approved))?.state ?? 'UNVERIFIED';
       }
       const reason = 'reason' in queued ? queued.reason : undefined;
@@ -322,6 +332,7 @@ async function main() {
   }
   const boundary = input.indexOf('\n');
   if (boundary !== 43) throw new Error('Session required');
+  const {createContainer,preparePanelCommand}=await import('./container.js');
   const c = createContainer(loadConfig(), 'worker', { logTo: 'stderr' });
   try {
     await preparePanelCommand(c);

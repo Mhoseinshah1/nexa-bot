@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { OWNER_ROLE_KEY, type TenantContext } from '@nexa/contracts';
+import { OWNER_ROLE_KEY, type CorrelationId, type TenantContext } from '@nexa/contracts';
 import { sha256Hex, operationIdFor } from '../../../../infrastructure/crypto/operation-id.js';
 import type { Database } from '../../../../infrastructure/persistence/database.js';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
@@ -14,6 +14,8 @@ import {
 } from '../application/historical-cleanup.js';
 import type { OperationRecord } from '../application/ports.js';
 import type { AutoDeleteDays } from '../application/service-auto-delete.ports.js';
+import type { PermissionGuard } from '../../../platform/access/application/permission-guard.js';
+import { archivable } from '../../payments/infrastructure/payment-ops-queue-sql.js';
 import { notBlocked } from './drizzle-service-auto-delete.repository.js';
 
 type Row = Record<string, unknown>;
@@ -26,7 +28,7 @@ export function historicalKey(planDigest: string) {
 
 @ScopeBound()
 export class DrizzleHistoricalCleanupRepository {
-  constructor(private readonly db: Database) {}
+  constructor(private readonly db: Database, private readonly guard:Pick<PermissionGuard,'has'>) {}
 
   async owner(
     scope: TenantContext,
@@ -90,9 +92,9 @@ export class DrizzleHistoricalCleanupRepository {
         SELECT max(greatest(o.confirmed_at,o.settled_at)) AS last_paid,
           bool_or(o.state='DRAFT') AS draft,
           bool_or(o.state='AWAITING_PAYMENT' OR EXISTS (
-             SELECT 1 FROM (SELECT * FROM payments WHERE business_domain='VPN') pay
-             WHERE pay.tenant_id=o.tenant_id AND pay.order_id=o.id
-               AND (pay.state IN ('PENDING','UNKNOWN') OR (pay.state='CONFIRMED' AND o.state NOT IN ('PAID','REFUNDED')))
+             SELECT 1 FROM (SELECT * FROM payments WHERE business_domain='VPN') payments
+             WHERE payments.tenant_id=o.tenant_id AND payments.order_id=o.id
+               AND ((${archivable()}) IS NOT TRUE OR (payments.state='CONFIRMED' AND o.state NOT IN ('PAID','REFUNDED')))
           )) AS payment,
           bool_or(o.state='PAID' AND (o.settled_at IS NULL OR (o.id<>s.order_id AND NOT EXISTS (
             SELECT 1 FROM provisioning_operations done WHERE done.tenant_id=s.tenant_id AND done.service_id=s.id
@@ -164,7 +166,7 @@ export class DrizzleHistoricalCleanupRepository {
             'credential_revision',
             'observed',
             'last_change',
-          ].map((k) => r[k]),
+          ].map((k) => typeof r[k] === 'bigint' ? String(r[k]) : r[k]),
         ]),
       );
       return {
@@ -183,6 +185,15 @@ export class DrizzleHistoricalCleanupRepository {
         binding,
       };
     });
+  }
+
+  async unresolved(scope:TenantContext,panelId:string) {
+    const rows=await this.db.execute(sql`SELECT op.id,op.service_id FROM provisioning_operations op
+      WHERE op.tenant_id=${requireTenantId(scope)} AND op.panel_id=${panelId} AND op.state='UNKNOWN'
+        AND op.type='TERMINATE' AND EXISTS (SELECT 1 FROM audit_logs a WHERE a.tenant_id=op.tenant_id
+          AND a.entity_type='Service' AND a.entity_id=op.service_id::text AND a.action='service.historical_cleanup.authorized'
+          AND a.after->>'operationId'=op.id::text AND a.result='SUCCESS')`);
+    return rows.rows.map(row=>({serviceId:String(row['service_id']),operationId:String(row['id'])}));
   }
 
   async silence(scope: TenantContext, serviceId: string, now: Date, tx: TransactionScope) {
@@ -263,7 +274,8 @@ export class DrizzleHistoricalCleanupRepository {
       record['due'] === decision.deadline?.due &&
       age >= 0 &&
       age < PLAN_LIFETIME_MS &&
-      (await this.owner(scope, String(a['actor_id']), String(record['approval']), now, tx))
+      (await this.owner(scope, String(a['actor_id']), String(record['approval']), now, tx)) &&
+      await this.guard.has(scope,{type:'WEB_ADMIN',id:String(a['actor_id']),label:'historical-cleanup',surface:'WORKER',sessionId:String(record['approval']),correlationId:operation.id as CorrelationId},'services.terminate',tx)
     );
   }
 }
