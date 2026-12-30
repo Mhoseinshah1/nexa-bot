@@ -162,9 +162,14 @@ export class ProvisionerLoop {
     { tenantId: string; panelId: string; at: number; blocked: boolean }
   >();
 
+  // A tick can wake an idle slot without starting a second drain, resetting its
+  // outbound budget or allowing a second operation on the busy panel/service.
+  private readonly idleSlots = new Set<() => void>();
+
   private async drain(scope: TenantContext): Promise<number> {
     const active = new Set<Promise<void>>();
     const busy = new Map<string, string>();
+    let wakeIdle: (() => void) | undefined;
     let stopped = false;
     let failure: unknown;
     let deliveries = DRAIN_LIMIT;
@@ -198,7 +203,8 @@ export class ProvisionerLoop {
             claimed();
           },
         });
-        this.touch();
+        // Rechecking an empty lane must not mask a hung request from the watchdog.
+        if (result.kind !== 'IDLE' || !hadBusyPanel || panel !== undefined) this.touch();
         if (result.kind === 'IDLE') {
           // A verification also claims a slot, but has no announcement of its own.
           idle = panel === undefined;
@@ -250,6 +256,7 @@ export class ProvisionerLoop {
         .finally(() => {
           if (panel !== undefined) busy.delete(panel);
           active.delete(job);
+          wakeIdle?.();
         });
       active.add(job);
       await Promise.race([reserved, job]);
@@ -257,7 +264,17 @@ export class ProvisionerLoop {
         if (!hadBusyPanel) break;
         // The other panel might have completed during this query. An empty
         // filtered query costs no attempt and must not cut the drain in half.
-        if (active.size > 0) await Promise.race(active);
+        if (active.size > 0) {
+          await new Promise<void>((resolve) => {
+            const wake = () => {
+              this.idleSlots.delete(wake);
+              wakeIdle = undefined;
+              resolve();
+            };
+            wakeIdle = wake;
+            this.idleSlots.add(wake);
+          });
+        }
         n -= 1;
       }
     }
@@ -283,7 +300,10 @@ export class ProvisionerLoop {
    * test that passes on a slow machine for the wrong reason.
    */
   async tick(): Promise<void> {
-    if (this.running) return;
+    if (this.running) {
+      for (const wake of this.idleSlots) wake();
+      return;
+    }
     this.running = true;
     this.startedAt ??= this.options.now();
     this.tickActivityAt = this.options.now();

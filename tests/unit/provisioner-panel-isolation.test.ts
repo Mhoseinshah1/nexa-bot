@@ -104,6 +104,35 @@ describe('provisioner panel isolation', () => {
     expect(f.started).toEqual(['slow', 'fast', 'slow', 'moved']);
   });
 
+  it('rechecks an idle lane on the next tick while the first panel is still hanging', async () => {
+    let release!: () => void;
+    const hanging = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const queue = ['slow'];
+    const f = fixture(queue, async (panel) => {
+      if (panel === 'slow') await hanging;
+      return null;
+    });
+    const tick = f.loop.tick();
+    try {
+      await new Promise((resolve) => setImmediate(resolve));
+      f.advance();
+      await f.loop.tick();
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(f.loop.isWorking(60_000)).toBe(false);
+      queue.push('slow', 'moved', 'fast');
+      await f.loop.tick();
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(f.started).toEqual(['slow', 'fast']);
+      expect(f.announced).toEqual(['fast']);
+      expect(f.delivered()).toBeGreaterThan(0);
+    } finally {
+      release();
+      await tick;
+    }
+  });
+
   it('serves a hosted tenant while the installation tenant is blocked', async () => {
     const tenants = new TenantFanOut({
       installationTenantId: () => 'owner' as TenantId,
