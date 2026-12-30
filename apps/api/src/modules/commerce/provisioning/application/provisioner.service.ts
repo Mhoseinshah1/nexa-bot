@@ -877,7 +877,7 @@ export class ProvisionerService {
      * a stored panel — an installation's data subnet, say — and a refusal that costs
      * nothing is the right answer to that. The same reasoning `attemptProbe` gives.
      */
-    if (!checkUrl(operable.baseUrl, this.deps.urlPolicy).allowed) {
+    if (!checkUrl(operable.baseUrl, this.deps.urlPolicy, scope.tenantId).allowed) {
       /*
        * The stored address is no longer one this installation will dial.
        *
@@ -946,7 +946,7 @@ export class ProvisionerService {
       activation: operable.activation,
       ...panelAuthenticationScope(scope, view),
     };
-    const transport = panelClient(this.deps.http, operable);
+    const transport = panelClient(this.deps.http, operable, scope.tenantId);
     const preparedRevision = target.authenticationScope?.credentialRevision;
     const stampAtWrite =
       automaticDelete ||
@@ -3581,7 +3581,7 @@ export class ProvisionerService {
         view !== null && this.deps.implementedProviderTypes.includes(view.panel.providerType),
     });
     if (!operable.ok) return again(`the panel cannot be read: ${operable.reason}`);
-    if (!checkUrl(operable.baseUrl, this.deps.urlPolicy).allowed) {
+    if (!checkUrl(operable.baseUrl, this.deps.urlPolicy, scope.tenantId).allowed) {
       return again('the panel address is refused by policy');
     }
     const adapter = this.deps.adapters(operable.providerType as ProviderType);
@@ -3600,7 +3600,7 @@ export class ProvisionerService {
       activation: operable.activation,
       ...panelAuthenticationScope(scope, view),
     };
-    const http = panelClient(this.deps.http, operable);
+    const http = panelClient(this.deps.http, operable, scope.tenantId);
     if (verifyingDeletion) {
       const revision = providerTarget.authenticationScope?.credentialRevision;
       if (

@@ -27,8 +27,14 @@ export function panelRequestTimeoutMs(activation: unknown): number | undefined {
 export function panelClient(
   http: Pick<SafeHttpClient, 'forBase'>,
   panel: { readonly baseUrl: string; readonly activation: unknown },
+  tenantId?: string,
 ): ProviderHttpClient {
   const timeoutMs = panelRequestTimeoutMs(panel.activation);
+  if (tenantId !== undefined)
+    return http.forBase(panel.baseUrl, {
+      tenantId,
+      ...(timeoutMs === undefined ? {} : { timeoutMs }),
+    });
   return timeoutMs === undefined
     ? http.forBase(panel.baseUrl)
     : http.forBase(panel.baseUrl, { timeoutMs });

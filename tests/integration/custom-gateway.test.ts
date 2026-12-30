@@ -723,6 +723,9 @@ describe('the custom gateway, through the one settlement path', () => {
       await setStatus('DISABLED');
       await setEndpoint('https://new-bridge.example/v2');
       expect((await route())?.endpointBaseUrl).toBe('https://new-bridge.example/v2');
+      expect(
+        (await ctx.container.paymentGateways.factsFor(tenantA, 'CUSTOM')).credentialSetAt,
+      ).toBeNull();
     });
 
     it('an open attempt keeps asking the bridge that created it after the route’s URL changes', async () => {

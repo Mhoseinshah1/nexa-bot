@@ -366,10 +366,14 @@ export class ServiceRefreshService {
       const read = await usageSyncCall(
         prepared.adapter,
         prepared.target,
-        panelClient(this.deps.http, {
-          baseUrl: prepared.baseUrl,
-          activation: prepared.target.activation,
-        }),
+        panelClient(
+          this.deps.http,
+          {
+            baseUrl: prepared.baseUrl,
+            activation: prepared.target.activation,
+          },
+          scope.tenantId,
+        ),
         providerRefFor(service),
       );
       if (!read.ok) return { outcome: 'FAILED' };
@@ -475,10 +479,14 @@ export class ServiceRefreshService {
     if (admission === 'HELD') return { outcome: 'STALE', reason: 'IN_FLIGHT' };
 
     const timeoutMs = this.deps.liveCheckTimeoutMs ?? SERVICE_LIVE_CHECK_TIMEOUT_MS;
-    const client = panelClient(http, {
-      baseUrl: prepared.baseUrl,
-      activation: prepared.target.activation,
-    });
+    const client = panelClient(
+      http,
+      {
+        baseUrl: prepared.baseUrl,
+        activation: prepared.target.activation,
+      },
+      scope.tenantId,
+    );
     const ref = providerRefFor(service);
     const lookup = async (): Promise<ProviderLookupOutcome | typeof DEADLINE_PASSED> => {
       // Decided BEFORE the request exists (Codex on #291): a first read that spent the
@@ -551,10 +559,14 @@ export class ServiceRefreshService {
       return this.deps.panels.takeProbeBudget(scope, this.deps.probeBudget, now, tx, 0);
     });
     if (budget?.permitted !== true) return { outcome: 'UNAVAILABLE' };
-    const http = panelClient(this.deps.liveHttp ?? this.deps.http, {
-      baseUrl: prepared.baseUrl,
-      activation: prepared.target.activation,
-    });
+    const http = panelClient(
+      this.deps.liveHttp ?? this.deps.http,
+      {
+        baseUrl: prepared.baseUrl,
+        activation: prepared.target.activation,
+      },
+      scope.tenantId,
+    );
     const call = prepared.adapter.lookupExistingUser?.(prepared.target, http, username, options);
     if (call === undefined) return { outcome: 'UNSUPPORTED' };
     const lookup = await withinDeadline(
@@ -621,7 +633,7 @@ export class ServiceRefreshService {
       serviceAdapterExists: implemented,
     });
     if (!operable.ok) return { refused: 'PANEL_UNAVAILABLE' };
-    if (!checkUrl(operable.baseUrl, this.deps.urlPolicy).allowed) {
+    if (!checkUrl(operable.baseUrl, this.deps.urlPolicy, scope.tenantId).allowed) {
       return { refused: 'PANEL_UNAVAILABLE' };
     }
     const adapter = this.deps.adapters(operable.providerType as ProviderType);
