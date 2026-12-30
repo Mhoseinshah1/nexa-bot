@@ -108,6 +108,34 @@ describe('the gift cards page', () => {
     expect(screen.queryByRole('button', { name: t('web.gift_cards_new') })).toBeNull();
   });
 
+  it('links each redemption to its customer without printing internal IDs', async () => {
+    const entry = {
+      id: '0190a5b2-7c3d-7e4f-8a1b-2c3d4e5f6a7c',
+      customerId: '0190a5b2-7c3d-7e4f-8a1b-2c3d4e5f6a7d',
+      redeemedAt: '2026-10-27T09:00:00.000Z',
+    };
+    stubApi([
+      { url: LIST_URL, body: list() },
+      { url: GIFT_CARD_ROUTES.history(BATCH.id), body: { entries: [entry], next: null } },
+    ]);
+    renderPage(
+      <GiftCardsPage
+        denied={false}
+        mayCreate={false}
+        mayExport={false}
+        mayDisable={false}
+        mayAudience
+      />,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: t('web.gift_history') }));
+    const history = await screen.findByRole('dialog');
+    expect(
+      await within(history).findByRole('link', { name: t('web.record_open') }),
+    ).toHaveAttribute('href', `/users/${entry.customerId}`);
+    expect(history).not.toHaveTextContent(entry.customerId);
+    expect(history).not.toHaveTextContent(entry.id);
+  });
+
   it('hides the download once the export window has closed', async () => {
     stubApi([
       {
@@ -128,6 +156,27 @@ describe('the gift cards page', () => {
     expect(screen.getByRole('button', { name: t('web.gift_cards_new') })).toBeDisabled();
   });
 
+  it('withholds purchase presets and conditions from a gift issuer lacking order access', async () => {
+    stubApi([{ url: LIST_URL, body: list(), method: 'GET' }]);
+    renderPage(<GiftCardsPage denied={false} mayCreate mayAudience mayExport mayDisable />);
+    await screen.findByText('نوروز');
+    fireEvent.click(screen.getByRole('button', { name: t('web.gift_cards_new') }));
+    const dialog = within(await screen.findByRole('dialog'));
+    fireEvent.click(dialog.getByLabelText(t('web.gift_qualified')));
+    expect(dialog.getByText(t('web.aq_preset_all'))).toBeInTheDocument();
+    expect(dialog.queryByText(t('web.aq_preset_never'))).toBeNull();
+    expect(dialog.queryByText(t('web.aq_preset_lapsed'))).toBeNull();
+    fireEvent.click(dialog.getByRole('button', { name: t('web.aq_add') }));
+    for (const key of [
+      'web.aud_purchase',
+      'web.aq_last_purchase',
+      'web.aq_lapse',
+      'web.users_purchase_filter',
+    ] as const) {
+      expect(screen.queryByText(t(key))).toBeNull();
+    }
+  });
+
   it('mints a batch with the face total and the count typed back, then offers the download', async () => {
     const created: GiftCardBatchWire = {
       ...BATCH,
@@ -142,7 +191,9 @@ describe('the gift cards page', () => {
       { url: LIST_URL, body: list(), method: 'GET' },
       { url: LIST_URL, body: { batch: created }, method: 'POST' },
     ]);
-    renderPage(<GiftCardsPage denied={false} mayCreate mayExport mayDisable />);
+    renderPage(
+      <GiftCardsPage denied={false} mayCreate mayAudience mayPurchases mayExport mayDisable />,
+    );
     // Enabled once the list has said the feature is on and which currency the wallet keeps.
     await screen.findByText('نوروز');
     fireEvent.click(screen.getByRole('button', { name: t('web.gift_cards_new') }));
@@ -161,6 +212,9 @@ describe('the gift cards page', () => {
     fireEvent.change(byId(dialog, 'gc-reason'), {
       target: { value: 'کمپین یلدا' },
     });
+    fireEvent.click(within(dialog).getByLabelText(t('web.gift_qualified')));
+    fireEvent.change(byId(dialog, 'gc-period'), { target: { value: '7' } });
+    fireEvent.change(byId(dialog, 'gc-products'), { target: { value: BATCH.id } });
     // The face total is shown before anything is confirmed.
     expect(within(dialog).getByText(t('web.gift_cards_total_title'))).toBeInTheDocument();
     expect(submit).toBeDisabled();
@@ -171,8 +225,9 @@ describe('the gift cards page', () => {
     expect(submit).toBeEnabled();
     fireEvent.click(submit);
     await screen.findByText(t('web.gift_cards_created_hint'));
-    const write = api.calls.find((call) => call.method === 'POST');
+    const write = api.calls.find((call) => call.method === 'POST' && call.url === LIST_URL);
     expect(write?.body).toMatchObject({
+      audience: { qualifyingSales: { period: '7', productIds: [BATCH.id], categoryIds: [] } },
       label: 'یلدا',
       amountMinor: '20000',
       currency: 'IRT',

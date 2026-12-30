@@ -2929,6 +2929,12 @@ export const TEMPLATES = [
     placeholders: [],
   },
   {
+    key: 'bot.wallet.gift_card_ineligible',
+    description: 'Customer outside the batch audience. No individual criterion is revealed.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
     key: 'bot.wallet.gift_card_invalid',
     description: 'Malformed input, before looking up any code.',
     format: 'PLAIN_TEXT',

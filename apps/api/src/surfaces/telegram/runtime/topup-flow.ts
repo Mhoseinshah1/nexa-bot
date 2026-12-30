@@ -561,9 +561,11 @@ export async function giftCardText(
       ? 'bot.wallet.gift_card_own'
       : result.rejection === 'LIMIT_REACHED'
         ? 'bot.wallet.gift_card_limit'
-        : result.rejection === 'MALFORMED'
-          ? 'bot.wallet.gift_card_invalid'
-          : 'bot.wallet.gift_card_rejected',
+        : result.rejection === 'INELIGIBLE'
+          ? 'bot.wallet.gift_card_ineligible'
+          : result.rejection === 'MALFORMED'
+            ? 'bot.wallet.gift_card_invalid'
+            : 'bot.wallet.gift_card_rejected',
     values: {},
     buttons: [
       { ...inlineLabel('wallet.gift_card'), data: GIFT_CARD_CALLBACK_DATA },

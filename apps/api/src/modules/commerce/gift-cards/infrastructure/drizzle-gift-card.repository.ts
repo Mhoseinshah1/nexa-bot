@@ -1,6 +1,8 @@
 import { and, count, desc, eq, gte, isNotNull, isNull, lt, lte, sql, type SQL } from 'drizzle-orm';
 import {
   money,
+  canonicalAudienceDefinition,
+  type AudienceDefinition,
   type CurrencyCode,
   type GiftCardBatchState,
   type GiftCardCodeState,
@@ -28,6 +30,7 @@ import type {
   NewGiftCardBatch,
   NewGiftCardCode,
 } from '../application/ports.js';
+import { audienceCustomerPredicate } from '../../audience/infrastructure/audience-sql.js';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
 
 /** Rows per INSERT: 1000 codes × 5 columns stays far below PostgreSQL's parameter ceiling. */
@@ -44,6 +47,7 @@ function toBatch(row: typeof giftCardBatches.$inferSelect): GiftCardBatchRecord 
     amount: money(row.amountMinor, row.currency as CurrencyCode),
     codeCount: row.codeCount,
     perCustomerLimit: row.perCustomerLimit,
+    ...(row.audience == null ? {} : { audience: canonicalAudienceDefinition(row.audience) }),
     expiresAt: row.expiresAt,
     state: row.state as GiftCardBatchState,
     reason: row.reason,
@@ -84,6 +88,48 @@ const COUNT_COLUMNS = {
 export class DrizzleGiftCardRepository implements GiftCardRepository, GiftCardSweepRepository {
   constructor(private readonly db: Database) {}
 
+  async eligible(
+    scope: TenantContext,
+    definition: AudienceDefinition,
+    customerId: UserId,
+    asOf: Date,
+    tx: unknown,
+  ) {
+    const tenantId = requireTenantId(scope);
+    const predicate = audienceCustomerPredicate({ tenantId, definition, asOf });
+    const result = await exec(this.db, tx).execute(
+      sql`SELECT 1 FROM customers c WHERE c.tenant_id=${tenantId} AND c.id=${customerId} AND (${predicate})`,
+    );
+    return result.rows.length === 1;
+  }
+  async history(scope: TenantContext, batchId: string, before?: string) {
+    const codes = giftCardCodes;
+    const page = await this.db
+      .select({
+        id: codes.id,
+        customerId: codes.redeemedByCustomerId,
+        redeemedAt: codes.redeemedAt,
+      })
+      .from(codes)
+      .where(
+        and(
+          eq(codes.tenantId, requireTenantId(scope)),
+          eq(codes.batchId, batchId),
+          isNotNull(codes.redeemedAt),
+          before ? lt(codes.id, before) : undefined,
+        ),
+      )
+      .orderBy(desc(codes.id))
+      .limit(26);
+    return {
+      entries: page.slice(0, 25).map((r) => ({
+        id: r.id,
+        customerId: r.customerId!,
+        redeemedAt: r.redeemedAt!.toISOString(),
+      })),
+      next: page.length > 25 ? page[24]!.id : null,
+    };
+  }
   async insertBatch(
     scope: TenantContext,
     batch: NewGiftCardBatch,
@@ -100,6 +146,7 @@ export class DrizzleGiftCardRepository implements GiftCardRepository, GiftCardSw
       currency: batch.amount.currency,
       codeCount: batch.codeCount,
       perCustomerLimit: batch.perCustomerLimit,
+      audience: batch.audience ?? null,
       expiresAt: batch.expiresAt,
       state: 'ACTIVE',
       reason: batch.reason,

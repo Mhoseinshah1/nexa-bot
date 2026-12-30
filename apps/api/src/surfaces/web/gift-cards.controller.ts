@@ -1,8 +1,20 @@
-import { Body, Controller, Get, Inject, Param, Post, Query, Req, Res } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Header,
+  Get,
+  Inject,
+  Param,
+  Post,
+  Query,
+  Req,
+  Res,
+} from '@nestjs/common';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import {
   API_PREFIX,
   giftCardBatchCreateRequestSchema,
+  giftCardHistoryQuerySchema,
   giftCardBatchListQuerySchema,
   giftCardReactivateRequestSchema,
   giftCardDisableRequestSchema,
@@ -70,11 +82,24 @@ export class GiftCardsController {
       count: input.count,
       expiresAt: new Date(input.expiresAt),
       perCustomerLimit: input.perCustomerLimit,
+      ...(input.audience ? { audience: input.audience } : {}),
       reason: input.reason,
       expectedTotalMinor: BigInt(input.expectedTotalMinor),
       typedCount: input.typedCount,
     });
     return { batch: toWire(view) };
+  }
+
+  @Get('gift-card-batches/:id/redemptions')
+  @Header('Cache-Control', 'private, no-store')
+  async history(@Req() request: FastifyRequest, @Param('id') id: string, @Query() query: unknown) {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    return this.container.giftCards.history(
+      scope,
+      actor,
+      id,
+      giftCardHistoryQuerySchema.parse(query).before,
+    );
   }
 
   @Get('gift-card-batches/:id')
@@ -178,6 +203,7 @@ function toWire(view: GiftCardBatchView): GiftCardBatchWire {
     amount: { amountMinor: amount.amountMinor.toString(), currency: amount.currency },
     count: batch.codeCount,
     perCustomerLimit: batch.perCustomerLimit,
+    ...(batch.audience ? { restricted: true as const } : {}),
     expiresAt: batch.expiresAt.toISOString(),
     state: batch.state,
     createdAt: batch.createdAt.toISOString(),

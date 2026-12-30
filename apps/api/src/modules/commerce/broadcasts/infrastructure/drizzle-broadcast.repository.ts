@@ -27,6 +27,7 @@ import { BROADCAST_LEASE_MS } from '@nexa/contracts';
 import {
   audienceCustomersQuery,
   fingerprintOf,
+  withoutPurchaseCriteria,
   type AudienceEvaluation,
 } from '../../audience/infrastructure/audience-sql.js';
 import type {
@@ -880,7 +881,7 @@ export class DrizzleBroadcastRepository implements BroadcastRepository {
              ${
                hidePurchaseAudiences
                  ? sql`AND EXISTS (SELECT 1 FROM broadcasts b WHERE b.tenant_id = ${tenantId}::uuid
-                     AND b.id = broadcast_recipients.broadcast_id AND NOT (b.audience_definition ? 'purchaseFilter'))`
+                     AND b.id = broadcast_recipients.broadcast_id AND ${withoutPurchaseCriteria(sql`b.audience_definition`)})`
                  : sql``
              }
            GROUP BY broadcast_id, state`,
@@ -913,7 +914,7 @@ export class DrizzleBroadcastRepository implements BroadcastRepository {
       FROM broadcasts
       WHERE tenant_id = ${requireTenantId(scope)} AND state = 'DRAFT'
         AND id > ${after ?? '00000000-0000-0000-0000-000000000000'}::uuid
-        ${hidePurchaseAudiences ? sql`AND NOT (audience_definition ? 'purchaseFilter')` : sql``}
+        ${hidePurchaseAudiences ? sql`AND ${withoutPurchaseCriteria(sql`audience_definition`)}` : sql``}
       ORDER BY id LIMIT ${limit}
     `);
   }
@@ -932,7 +933,7 @@ export class DrizzleBroadcastRepository implements BroadcastRepository {
     const rows = await this.rows<BroadcastRow>(
       this.selectBroadcast(
         sql`b.tenant_id = ${tenantId}::uuid AND ${after}
-          ${hidePurchaseAudiences ? sql`AND NOT (b.audience_definition ? 'purchaseFilter')` : sql``}`,
+          ${hidePurchaseAudiences ? sql`AND ${withoutPurchaseCriteria(sql`b.audience_definition`)}` : sql``}`,
         sql`ORDER BY b.created_at DESC, b.id DESC LIMIT ${limit}`,
       ),
     );

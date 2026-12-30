@@ -1,6 +1,10 @@
+import { assertAudiencePurchaseAccess } from '../../audience/application/audience.service.js';
 import type { OwnerExportAlerts } from '../../../platform/owner-alerts/application/ports.js';
 import {
+  AUDIENCE_ERROR_CODES,
   COMMERCE_ERROR_CODES,
+  canonicalAudienceDefinition,
+  type AudienceDefinitionInput,
   GIFT_CARD_EXPIRY_MAX_LEAD_MS,
   GIFT_CARD_EXPIRY_MIN_LEAD_MS,
   GIFT_CARD_EXPORT_TTL_MS,
@@ -92,6 +96,7 @@ export interface GiftCardBatchCreateCommand {
   readonly count: number;
   readonly expiresAt: Date;
   readonly perCustomerLimit: number | null;
+  readonly audience?: AudienceDefinitionInput;
   readonly reason: string;
   /** The face total the operator was shown: amount × count. */
   readonly expectedTotalMinor: bigint;
@@ -163,6 +168,12 @@ export class GiftCardAdminService {
     };
   }
 
+  async history(scope: TenantContext, actor: ActorContext, batchId: string, before?: string) {
+    await this.deps.guard.check(scope, actor, 'users.view');
+    await this.get(scope, actor, batchId);
+    return this.deps.repository.history(scope, batchId, before);
+  }
+
   async get(
     scope: TenantContext,
     actor: ActorContext,
@@ -186,7 +197,24 @@ export class GiftCardAdminService {
     };
     // Before anything is generated; a refusal is audited DENIED like the transaction's own.
     await this.authorize(scope, actor, GIFT_CARDS_CREATE_PERMISSION, denial);
+    const audience = command.audience ? canonicalAudienceDefinition(command.audience) : undefined;
+    // Gift eligibility always covers both shops. The unscoped audience engine
+    // deliberately preserves the VPN-only history of legacy campaigns.
+    if (
+      audience &&
+      !audience.qualifyingSales &&
+      (audience.purchase !== 'ANY' ||
+        audience.purchaseFilter != null ||
+        audience.lastPurchaseFrom !== null ||
+        audience.lastPurchaseBefore !== null ||
+        audience.noPurchaseForDays !== null)
+    )
+      throw errors.validation(
+        AUDIENCE_ERROR_CODES.DEFINITION_INVALID,
+        'Purchase filters must specify qualifying sales.',
+      );
     const requestHash = hashRequest({
+      ...(audience ? { audience } : {}),
       label: command.label,
       amountMinor: command.amountMinor.toString(),
       currency: command.currency,
@@ -254,6 +282,10 @@ export class GiftCardAdminService {
       denial,
       async (tx) => {
         await this.assertScopeActive(scope, tx);
+        if (audience) {
+          await this.deps.guard.check(scope, actor, 'users.view', tx);
+          await assertAudiencePurchaseAccess(this.deps.guard, scope, actor, audience, tx);
+        }
         if (!(await this.deps.features.isEnabled(scope, 'gift_cards', tx))) {
           throw errors.preconditionFailed(
             COMMERCE_ERROR_CODES.GIFT_CARDS_DISABLED,
@@ -277,6 +309,7 @@ export class GiftCardAdminService {
             label: command.label,
             amount: money(command.amountMinor, command.currency),
             codeCount: command.count,
+            ...(audience ? { audience } : {}),
             perCustomerLimit: command.perCustomerLimit,
             expiresAt: command.expiresAt,
             reason: command.reason,
@@ -304,6 +337,7 @@ export class GiftCardAdminService {
               currency: command.currency,
               count: command.count,
               faceTotalMinor,
+              ...(audience ? { audienceFingerprint: hashRequest(audience) } : {}),
               perCustomerLimit: command.perCustomerLimit,
               expiresAt: command.expiresAt.toISOString(),
               reason: command.reason,

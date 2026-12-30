@@ -53,7 +53,7 @@ export async function assertAudiencePurchaseAccess(
   definition: AudienceDefinition,
   tx?: TransactionScope,
 ): Promise<void> {
-  if (definition.purchaseFilter == null) return;
+  if (definition.purchaseFilter == null && definition.qualifyingSales == null) return;
   for (const permission of AUDIENCE_PURCHASE_FILTER_PERMISSIONS) {
     await guard.check(scope, actor, permission, tx);
   }
