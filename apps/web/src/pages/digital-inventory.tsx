@@ -4,7 +4,7 @@ import { useConfirmedClose } from '../ui/unsaved';
 import { formatNumber } from '../format';
 import { latinDigits } from '../ui/jalali';
 import { StockTable, type StockItem } from './digital-parts';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   DIGITAL_STOCK_MAX_ROWS,
@@ -13,6 +13,7 @@ import {
   type DigitalInventoryPreview,
 } from '@nexa/contracts';
 import {
+  ApiError,
   confirmDigitalInventory,
   fetchDigitalInventory,
   previewDigitalInventory,
@@ -104,6 +105,14 @@ function StockView({
   );
 }
 
+function isIndexProgress(error: unknown) {
+  return (
+    error instanceof ApiError &&
+    error.status === 409 &&
+    error.details?.['reason'] === 'INVENTORY_INDEX_PROGRESS'
+  );
+}
+
 function IntakeForm({
   variants,
   start,
@@ -120,6 +129,9 @@ function IntakeForm({
   const [preview, setPreview] = useState<DigitalInventoryPreview | null>(null);
   const [typedCount, setTypedCount] = useState('');
   const [busy, setBusy] = useState(false);
+  const [indexing, setIndexing] = useState(false);
+  const activeCheck = useRef<AbortController | null>(null);
+  useEffect(() => () => activeCheck.current?.abort(), []);
   const [failure, setFailure] = useState<
     { kind: 'INPUT' } | { kind: 'API'; error: unknown } | null
   >(null);
@@ -153,12 +165,29 @@ function IntakeForm({
       setFailure({ kind: 'INPUT' });
       return;
     }
+    const controller = new AbortController();
+    activeCheck.current = controller;
     setBusy(true);
     try {
-      setPreview(await previewDigitalInventory(input.data));
-    } catch (error) {
-      setFailure({ kind: 'API', error });
+      // The server commits one page at a time. Bound automatic retries, even for
+      // an exceptionally large inventory or a repeatedly stale server response.
+      for (let page = 1; page <= 10 && !controller.signal.aborted; page++) {
+        try {
+          const result = await previewDigitalInventory(input.data, controller.signal);
+          if (!controller.signal.aborted) setPreview(result);
+          break;
+        } catch (error) {
+          if (controller.signal.aborted) break;
+          if (page === 10 || !isIndexProgress(error)) {
+            setFailure({ kind: 'API', error });
+            break;
+          }
+          setIndexing(true);
+        }
+      }
     } finally {
+      activeCheck.current = null;
+      setIndexing(false);
       setBusy(false);
     }
   }
@@ -199,12 +228,22 @@ function IntakeForm({
           </b>
         </div>
       )}
+      {indexing && (
+        <div role="status">
+          {t('web.digital_inventory_indexing_progress')}{' '}
+          <Button type="button" onClick={() => activeCheck.current?.abort()}>
+            {t('web.digital_inventory_indexing_cancel')}
+          </Button>
+        </div>
+      )}
       {failure?.kind === 'INPUT' ? (
         <Banner tone="danger">{t('web.digital_inventory_invalid')}</Banner>
       ) : null}
       {failure?.kind === 'API' ? (
         <Banner tone="danger">
-          {errorText(failure.error)}
+          {isIndexProgress(failure.error)
+            ? t('web.digital_inventory_indexing')
+            : errorText(failure.error)}
           <ErrorRef error={failure.error} />
         </Banner>
       ) : null}

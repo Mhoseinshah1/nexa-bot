@@ -122,6 +122,7 @@ export const SECRET_PURPOSES = [
   'hosting.reseller_activation_link',
   'reseller_web.totp_secret',
   'digital_inventory.code',
+  'digital_inventory.digest_key',
   'digital_order.input',
   'digital_order.delivery',
   'digital_gateway.api_key',
@@ -135,6 +136,7 @@ export type SecretPurpose = (typeof SECRET_PURPOSES)[number];
 export const UNCLEARABLE_SECRET_PURPOSES: readonly SecretPurpose[] = [
   'payment_gateway.refund_card',
   'digital_inventory.code',
+  'digital_inventory.digest_key',
   'digital_order.input',
   'digital_order.delivery',
 ];

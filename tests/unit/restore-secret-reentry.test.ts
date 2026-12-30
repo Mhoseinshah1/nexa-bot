@@ -80,6 +80,7 @@ const trial = (unreadable: number): SecretTrialReport => ({
 
 describe('unreadable digital records', () => {
   it.each([
+    ['digital_inventory.digest_key', 'dp_inventory_digest_keys', 'digest_ciphertext'],
     ['digital_inventory.code', 'dp_inventory_items', 'code_ciphertext'],
     ['digital_order.input', 'dp_order_lines', 'inputs_ciphertext'],
   ] as const)(

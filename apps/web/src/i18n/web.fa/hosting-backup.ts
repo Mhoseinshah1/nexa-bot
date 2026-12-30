@@ -104,5 +104,10 @@ export const WEB_FA_HOSTING_BACKUP = {
     'بکاپ‌گیری، رمز بکاپ و بازیابی این ربات با میزبان شماست. برای دریافت یا بازیابی بکاپ با میزبان تماس بگیرید.',
   'web.hosted_own_backup_last': 'آخرین بکاپ',
   'web.hosted_own_backup_none': 'هنوز بکاپی گرفته نشده',
+  'web.hosted_own_backup_waiting':
+    'تا زمانی که میزبان رمز بکاپ را تنظیم نکند، هیچ بکاپی از ربات گرفته نمی‌شود.',
+  'web.hosted_own_backup_failed': 'آخرین تلاش برای تهیهٔ بکاپ ناموفق بود. با میزبان تماس بگیرید.',
+  'web.hosted_own_backup_overdue':
+    'بیش از دو روز است که بکاپ تازه‌ای تأیید نشده است. با میزبان تماس بگیرید.',
   'web.hosted_own_backup_off': 'خاموش',
 } as const;

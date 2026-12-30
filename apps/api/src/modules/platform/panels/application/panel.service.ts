@@ -666,8 +666,8 @@ export class PanelService {
     }
   }
 
-  private validateUrl(raw: string): string {
-    const verdict = checkUrl(raw, this.deps.urlPolicy);
+  private validateUrl(raw: string, tenantId: string): string {
+    const verdict = checkUrl(raw, this.deps.urlPolicy, tenantId);
     if (!verdict.allowed) {
       // Both address refusals are PANEL_TARGET_BLOCKED: "this installation will
       // not call there" is the same answer to the operator whether the reason
@@ -861,7 +861,7 @@ export class PanelService {
     // resolved before the row is written and again before it is used.
     const providerType: ProviderType = command.providerType;
     this.deps.adapters(providerType);
-    const baseUrl = this.validateUrl(command.baseUrl);
+    const baseUrl = this.validateUrl(command.baseUrl, tenant.tenantId);
     this.assertProviderTransport(providerType, baseUrl);
     // Validated against THIS provider, before the transaction opens. See the method.
     const usernamePolicy =
@@ -1125,7 +1125,10 @@ export class PanelService {
       entityId: panelId,
     });
     const command: UpdatePanelCommand = parseCommand(updatePanelRequestSchema, input);
-    const baseUrl = command.baseUrl === undefined ? undefined : this.validateUrl(command.baseUrl);
+    const baseUrl =
+      command.baseUrl === undefined
+        ? undefined
+        : this.validateUrl(command.baseUrl, tenant.tenantId);
     /*
      * In the hash, because it is part of what the request asks for.
      *
@@ -1195,6 +1198,19 @@ export class PanelService {
         // R10 C2: an address change keeps an HTTPS-only provider on HTTPS. The panel's
         // own type decides, so it is checked against the row just read.
         if (baseUrl !== undefined) this.assertProviderTransport(before.panel.providerType, baseUrl);
+        const originChanged =
+          baseUrl !== undefined && new URL(baseUrl).origin !== new URL(before.panel.baseUrl).origin;
+        if (originChanged) {
+          // The same row lock serializes setCredentials. An entered session never holds rotate.
+          await this.deps.guard.check(scope, actor, PANELS_CREDENTIALS_ROTATE, tx);
+          await this.deps.credentials.write(
+            tenant,
+            panelId,
+            { username: null, password: null, apiToken: null },
+            now,
+            tx,
+          );
+        }
         if (
           command.name !== undefined &&
           (await this.deps.repository.nameTaken(tenant, command.name, panelId, tx))
@@ -1449,6 +1465,7 @@ export class PanelService {
             after: {
               name: updated.name,
               baseUrl: updated.baseUrl,
+              ...(originChanged ? { originChanged: true, credentialsCleared: true } : {}),
               activation: activationKeys(updated.activation),
               maxServices: updated.maxServices,
               usernamePolicy: updated.usernamePolicy,

@@ -209,7 +209,11 @@ export interface PaymentGatewayRepository {
   setEndpoint(
     scope: TenantContext,
     provider: PaymentGatewayProvider,
-    input: { readonly baseUrl: string; readonly ipAllowlist: readonly string[] },
+    input: {
+      readonly baseUrl: string;
+      readonly ipAllowlist: readonly string[];
+      readonly originChanged: boolean;
+    },
     now: Date,
     tx: unknown,
   ): Promise<PaymentGatewayRecord | null>;

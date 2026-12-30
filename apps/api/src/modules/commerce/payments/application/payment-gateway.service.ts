@@ -159,6 +159,7 @@ export interface PaymentGatewayServiceDeps {
    */
   readonly adapters: (
     provider: PaymentGatewayProvider,
+    scope?: TenantContext,
   ) => Pick<ExternalGatewayAdapter, 'providerAmountOf' | 'checkCredential'> | null;
   /**
    * The active bot's `https://t.me/<username>` link, from the stored username (no Telegram
@@ -190,7 +191,7 @@ export interface PaymentGatewayServiceDeps {
    * once; `SafeHttpClient` still decides every call after resolving the name. Absent: only the
    * contract's shape rule applies here.
    */
-  readonly endpointRefusal?: (baseUrl: string) => string | null;
+  readonly endpointRefusal?: (baseUrl: string, tenantId: string) => string | null;
 }
 
 /**
@@ -655,7 +656,7 @@ export class PaymentGatewayService {
       entityId: provider,
     };
     await this.authorize(scope, actor, denial);
-    const adapter = this.deps.adapters(provider);
+    const adapter = this.deps.adapters(provider, scope);
     if (adapter === null || adapter.checkCredential === undefined) {
       throw errors.validation(
         COMMERCE_ERROR_CODES.COMMERCE_REQUEST_INVALID,
@@ -671,6 +672,11 @@ export class PaymentGatewayService {
         'This installation has stopped accepting work.',
       );
     }
+    // Resolve the destination before loading its key so a concurrent move cannot
+    // pair an old key with the new origin.
+    const endpoint = PAYMENT_GATEWAY_DESCRIPTORS[provider].operatorEndpoint
+      ? ((await this.deps.repository.find(scope, provider))?.endpointBaseUrl ?? null)
+      : null;
     const apiKey = await this.deps.credentials.read(scope, provider);
     if (apiKey === null) {
       throw errors.conflict(
@@ -685,7 +691,7 @@ export class PaymentGatewayService {
      */
     const check = PAYMENT_GATEWAY_DESCRIPTORS[provider].operatorEndpoint
       ? await adapter.checkCredential(apiKey, {
-          endpoint: (await this.deps.repository.find(scope, provider))?.endpointBaseUrl ?? null,
+          endpoint,
         })
       : await adapter.checkCredential(apiKey);
     const result = check.kind === 'OK' ? 'ok' : `${check.kind.toLowerCase()}:${check.code}`;
@@ -755,7 +761,7 @@ export class PaymentGatewayService {
         { field: 'baseUrl', reason: 'ENDPOINT_URL_INVALID' },
       );
     }
-    const policyRefusal = this.deps.endpointRefusal?.(baseUrl) ?? null;
+    const policyRefusal = this.deps.endpointRefusal?.(baseUrl, scope.tenantId) ?? null;
     if (policyRefusal !== null) {
       throw errors.validation(
         COMMERCE_ERROR_CODES.COMMERCE_REQUEST_INVALID,
@@ -796,7 +802,15 @@ export class PaymentGatewayService {
       async (tx) => {
         // In the transaction (CLAUDE.md): a stop that committed after the request arrived wins.
         await this.assertScopeActive(scope, tx);
+        await this.deps.repository.lockForUpdate(scope, provider, tx);
         const before = await this.require(scope, provider, tx);
+        const originChanged =
+          before.endpointBaseUrl == null
+            ? (await this.deps.credentials.setAt(scope, provider, tx)) !== null
+            : new URL(before.endpointBaseUrl).origin !== new URL(baseUrl).origin;
+        if (originChanged || before.endpointBaseUrl == null) {
+          refuseImpersonatedSecretWrite(actor, 'payment_gateway.api_key');
+        }
         if (before.status !== 'DISABLED') {
           throw errors.conflict(
             COMMERCE_ERROR_CODES.PAYMENT_GATEWAY_UNAVAILABLE,
@@ -807,7 +821,7 @@ export class PaymentGatewayService {
         const after = await this.deps.repository.setEndpoint(
           scope,
           provider,
-          { baseUrl, ipAllowlist },
+          { baseUrl, ipAllowlist, originChanged },
           now,
           tx,
         );
@@ -848,7 +862,10 @@ export class PaymentGatewayService {
           action: 'payment_gateway.set_endpoint',
           entityId: provider,
           before: endpointAuditView(before),
-          after: endpointAuditView(after),
+          after: {
+            ...endpointAuditView(after),
+            ...(originChanged ? { originChanged: true, credentialsCleared: true } : {}),
+          },
         });
         await this.remember(scope, input.idempotencyKey, requestHash, provider, tx);
         return after;
@@ -940,7 +957,7 @@ export class PaymentGatewayService {
       denial,
       async (tx) => {
         await this.assertScopeActive(scope, tx);
-        if (provider === 'TONPAYS_V2') {
+        if (provider === 'TONPAYS_V2' || provider === 'CUSTOM') {
           await this.deps.repository.lockForUpdate(scope, provider, tx);
         }
         const gateway = await this.require(scope, provider, tx);

@@ -29,10 +29,11 @@ export function panelUrlPolicy(
     | 'DATABASE_URL'
     | 'REDIS_URL'
   > &
-    Partial<Pick<AppConfig, 'NEXA_EDGE_SUBNET'>>,
+    Partial<Pick<AppConfig, 'NEXA_EDGE_SUBNET' | 'HOSTED_PRIVATE_TARGETS'>>,
   allowList?: { current(): readonly string[] },
+  installationId?: () => string | null,
 ): UrlPolicyOptions {
-  return {
+  const installation: UrlPolicyOptions = {
     allowLoopback: config.PANEL_HTTP_ALLOW_LOOPBACK,
     deniedSubnets: [
       ...(config.NEXA_DATA_SUBNET === undefined ? [] : [config.NEXA_DATA_SUBNET]),
@@ -46,6 +47,33 @@ export function panelUrlPolicy(
       ...DOCKER_DEFAULT_BRIDGE_SUBNETS,
     ],
     ...(allowList === undefined ? {} : { allowedPrivateTargets: () => allowList.current() }),
+  };
+  // Standalone deployment smoke checks evaluate the installation itself.
+  if (!installationId) return installation;
+  const restricted = {
+    ...installation,
+    allowLoopback: false,
+    dockerSubnets: [
+      ...(installation.dockerSubnets ?? []),
+      '10.0.0.0/8',
+      '172.16.0.0/12',
+      '192.168.0.0/16',
+      '100.64.0.0/10',
+      'fc00::/7',
+    ],
+    allowedPrivateTargets: () => [] as string[],
+  };
+  return {
+    ...restricted,
+    forTenant: (tenantId) => {
+      const owner = installationId();
+      if (owner === null) return restricted;
+      if (tenantId === owner) return installation;
+      const grants = (config.HOSTED_PRIVATE_TARGETS ?? []).flatMap(([id, cidr]) =>
+        id === tenantId && cidr !== undefined ? [cidr] : [],
+      );
+      return { ...restricted, allowedPrivateTargets: () => grants };
+    },
   };
 }
 

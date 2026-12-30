@@ -4488,7 +4488,11 @@ export function createContainer(
    * same CA bundle as the panel calls, the protocol's 15 s budget and 64 KiB cap, and no retry
    * (a create is never re-sent; an inquiry is re-asked by the lane's own schedule).
    */
-  const customGatewayUrlPolicy = panelUrlPolicy(config, outboundAllowList);
+  const customGatewayUrlPolicy = panelUrlPolicy(
+    config,
+    outboundAllowList,
+    () => installationTenantId,
+  );
   const customGatewayHttp = new SafeHttpClient({
     ...customGatewayUrlPolicy,
     ...(config.PANEL_HTTP_CA_FILE === undefined
@@ -4498,7 +4502,7 @@ export function createContainer(
     maxResponseBytes: CUSTOM_GATEWAY_MAX_RESPONSE_BYTES,
     maxRetries: 0,
   });
-  const customGatewayAdapter = new CustomGatewayAdapter({ http: customGatewayHttp });
+
   /*
    * Package A — Telegram Stars. The invoice is sent with the ATTEMPT's bot token through
    * the one Telegram call module, bounded by the same send timeout every customer message
@@ -4530,7 +4534,10 @@ export function createContainer(
       case 'RIALIT':
         return rialitAdapter;
       case 'CUSTOM':
-        return customGatewayAdapter;
+        return new CustomGatewayAdapter({
+          http:
+            scope === undefined ? customGatewayHttp : customGatewayHttp.forTenant(scope.tenantId),
+        });
       case 'MANUAL_TRANSFER':
         return null;
       default:
@@ -4770,8 +4777,8 @@ export function createContainer(
     callbackUrlFor: digitalCallbackUrlFor,
     shopUrl: (scope, tx) => publicOrigins.shopUrlFor(scope, tx),
     centralRateOn: (scope) => featureFlagResolver.isEnabled(scope, 'central_fx'),
-    endpointRefusal: (baseUrl) => {
-      const verdict = checkUrl(baseUrl, customGatewayUrlPolicy);
+    endpointRefusal: (baseUrl, tenantId) => {
+      const verdict = checkUrl(baseUrl, customGatewayUrlPolicy, tenantId);
       return verdict.allowed ? null : verdict.refusal;
     },
     stored: digitalStoredRoute,
@@ -5008,8 +5015,8 @@ export function createContainer(
     // Spec §8: a route priced only by the central rate cannot be enabled while it is off.
     features: featureFlagResolver,
     // Round 10 C1: a bridge URL the installation's URL policy refuses is refused when SET.
-    endpointRefusal: (baseUrl) => {
-      const verdict = checkUrl(baseUrl, customGatewayUrlPolicy);
+    endpointRefusal: (baseUrl, tenantId) => {
+      const verdict = checkUrl(baseUrl, customGatewayUrlPolicy, tenantId);
       return verdict.allowed ? null : verdict.refusal;
     },
   });
@@ -6266,7 +6273,7 @@ export function createContainer(
   // extra networks the operator listed — see `panelUrlPolicy`, which the
   // deployment smoke test runs inside the real container against the real
   // environment.
-  const urlPolicy = panelUrlPolicy(config, outboundAllowList);
+  const urlPolicy = panelUrlPolicy(config, outboundAllowList, () => installationTenantId);
 
   const panelCredentials = new DrizzlePanelCredentialStore(database.db, credentialCipher);
 
@@ -6393,13 +6400,17 @@ export function createContainer(
   });
   const fxService = new FxService({
     repository: new DrizzleFxQuoteRepository(database.db),
-    sources: new Map<FxSource, FxSourceAdapter>([
-      ['NOBITEX', new NobitexFxSource(fxHttp.forBase(config.FX_NOBITEX_BASE_URL))],
-      ['WALLEX', new WallexFxSource(wallexHttp.forBase(config.FX_WALLEX_BASE_URL))],
-      ['TABDEAL', new TabdealFxSource(fxHttp.forBase(config.FX_TABDEAL_BASE_URL))],
-      ['BITPIN', new BitpinFxSource(bitpinHttp.forBase(config.FX_BITPIN_BASE_URL))],
-      ['RAMZINEX', new RamzinexFxSource(fxHttp.forBase(config.FX_RAMZINEX_BASE_URL))],
-    ]),
+    sources: (tenantId) =>
+      new Map<FxSource, FxSourceAdapter>([
+        ['NOBITEX', new NobitexFxSource(fxHttp.forBase(config.FX_NOBITEX_BASE_URL, { tenantId }))],
+        ['WALLEX', new WallexFxSource(wallexHttp.forBase(config.FX_WALLEX_BASE_URL, { tenantId }))],
+        ['TABDEAL', new TabdealFxSource(fxHttp.forBase(config.FX_TABDEAL_BASE_URL, { tenantId }))],
+        ['BITPIN', new BitpinFxSource(bitpinHttp.forBase(config.FX_BITPIN_BASE_URL, { tenantId }))],
+        [
+          'RAMZINEX',
+          new RamzinexFxSource(fxHttp.forBase(config.FX_RAMZINEX_BASE_URL, { tenantId })),
+        ],
+      ]),
     settings: settingsResolver,
     features: featureFlagResolver,
     gateways: paymentGatewayRepository,
@@ -11355,6 +11366,7 @@ export function createContainer(
     tenantRestoreRequests,
     tenantRestoreAdmin,
   } = buildHostedBackups({
+    opsLog,
     database,
     scratch: backupTools,
     sevenZip: {
@@ -11911,7 +11923,7 @@ export function createContainer(
               };
         },
         credentials: (scope, panelId) => panelCredentials.read(scope, panelId),
-        http: (baseUrl) => inventoryHttp.forBase(baseUrl),
+        http: (baseUrl, tenantId) => inventoryHttp.forBase(baseUrl, { tenantId }),
       },
       {
         ...(options.inventoryPageSize === undefined ? {} : { pageSize: options.inventoryPageSize }),

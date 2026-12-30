@@ -8,7 +8,7 @@ import { isIP } from 'node:net';
  * private address — is WRONG for Nexa and would break its main use case: a
  * self-hosted panel on the operator's own VPS, LAN or private network is the
  * normal deployment, not the exception. So private space is deliberately
- * ALLOWED, and this file is about the destinations that remain forbidden and
+ * ALLOWED for the installation tenant. Hosted tenants need explicit grants. This file is about the destinations that remain forbidden and
  * about the ones that are only reachable by lying about where they are.
  *
  * The policy, stated once:
@@ -22,7 +22,7 @@ import { isIP } from 'node:net';
  *     loopback address is the LAN case and is allowed; `http://` to a routable
  *     address puts the panel password on the open internet in clear text, and
  *     no legitimate deployment needs that.
- *   - **Link-local, including every cloud metadata service**: refused.
+ *   - **Link-local, plus known metadata addresses outside link-local**: refused.
  *     `169.254.0.0/16` and `fe80::/10` are how an SSRF becomes credentials for
  *     the hosting account.
  *   - **Loopback**: refused unless explicitly permitted. The API runs in a
@@ -55,6 +55,8 @@ export const URL_POLICY_REFUSALS = [
 export type UrlPolicyRefusal = (typeof URL_POLICY_REFUSALS)[number];
 
 export interface UrlPolicyOptions {
+  /** Process policies bind each request to a server-resolved tenant. */
+  readonly forTenant?: (tenantId: string) => UrlPolicyOptions;
   /**
    * Whether loopback may be contacted.
    *
@@ -324,7 +326,16 @@ export function addressAllowed(address: string, options: UrlPolicyOptions): Addr
   // own data network. This is also the check the resolution path and the DNS
   // pin both run, which is what makes a hostname resolving into the subnet
   // refused rather than only a literal.
-  if (withinDeniedSubnet(address, options)) return { allowed: false };
+  // Canonicalise expanded/mapped DNS answers just like URL literals.
+  if (isIP(address) === 6) {
+    if (address.includes('%')) return { allowed: false };
+    address = new URL('https://[' + address + ']').hostname.slice(1, -1);
+  }
+  if (
+    withinAnySubnet(address, ['100.100.100.200', '192.0.0.192', 'fd00:ec2::254']) ||
+    withinDeniedSubnet(address, options)
+  )
+    return { allowed: false };
   const family = isIP(address);
   if (family === 4) return { allowed: ipv4Allowed(address, options) };
   if (family === 6) return { allowed: ipv6Allowed(address, options) };
@@ -377,7 +388,12 @@ function isPublicAddress(address: string): boolean {
  * is reachable at this stage only when the host is a literal IP; a hostname is
  * judged after resolution.
  */
-export function checkUrl(raw: string, options: UrlPolicyOptions): UrlPolicyVerdict {
+export function checkUrl(
+  raw: string,
+  options: UrlPolicyOptions,
+  tenantId?: string,
+): UrlPolicyVerdict {
+  if (tenantId !== undefined && options.forTenant) options = options.forTenant(tenantId);
   let url: URL;
   try {
     url = new URL(raw);

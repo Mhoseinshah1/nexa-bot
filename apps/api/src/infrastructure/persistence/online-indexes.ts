@@ -43,6 +43,16 @@ export interface OnlineIndex {
 
 export const ONLINE_INDEXES: readonly OnlineIndex[] = [
   {
+    name: 'dp_inventory_items_digest_idx',
+    unique: true,
+    definition: 'ON "dp_inventory_items" USING btree ("tenant_id","variant_id","code_digest")',
+  },
+  {
+    name: 'dp_inventory_items_unindexed_idx',
+    definition:
+      'ON "dp_inventory_items" USING btree ("tenant_id","variant_id","id") WHERE code_digest IS NULL',
+  },
+  {
     // The delivery log's status switch: its totals, and one status paged newest first.
     name: 'notifications_tenant_status_page_idx',
     definition: 'ON "notifications" USING btree ("tenant_id","status","created_at","id")',

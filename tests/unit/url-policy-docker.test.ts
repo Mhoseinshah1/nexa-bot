@@ -1,3 +1,4 @@
+import { SafeHttpClient } from '../../apps/api/src/infrastructure/net/safe-http';
 import { describe, expect, it } from 'vitest';
 import {
   settingDefinition,
@@ -147,5 +148,71 @@ describe('the owner allow-list setting', () => {
     await list.refreshQuietly();
     expect(list.current()).toEqual(['172.17.0.1']);
     expect(warnings).toHaveLength(1);
+  });
+});
+
+describe('tenant-scoped outbound requests', () => {
+  let owner: string | null = 'owner';
+  const options = panelUrlPolicy(
+    {
+      PANEL_HTTP_ALLOW_LOOPBACK: true,
+      NEXA_DATA_SUBNET: DATA,
+      PANEL_HTTP_DENIED_SUBNETS: [],
+      DATABASE_URL: 'postgres://postgres/db',
+      REDIS_URL: 'redis://redis',
+      HOSTED_PRIVATE_TARGETS: [
+        ['hosted', '10.5.0.0/16'],
+        ['hosted', DATA],
+      ],
+    },
+    { current: () => ['172.17.0.1'] },
+    () => owner,
+  );
+  const target = (address: string, tenant: string) =>
+    checkUrl('https://' + address, options, tenant).allowed;
+  it.each([
+    '10.0.0.2',
+    '192.168.10.2',
+    '172.31.0.1',
+    '100.64.1.1',
+    '[fd00::1]',
+    '[::ffff:10.0.0.2]',
+    '127.0.0.1',
+    '172.17.0.1',
+  ])('limits %s to the installation', (address) => {
+    expect(target(address, 'owner')).toBe(true);
+    expect(target(address, 'hosted')).toBe(false);
+  });
+  it('scopes grants and keeps hard denials even when granted', () => {
+    expect(target('10.5.1.1', 'hosted')).toBe(true);
+    expect(target('10.5.1.1', 'other')).toBe(false);
+    expect(target('172.29.1.5', 'hosted')).toBe(false);
+    owner = null;
+    try {
+      expect(target('10.5.1.1', 'hosted')).toBe(false);
+      expect(target('10.5.1.1', 'owner')).toBe(false);
+    } finally {
+      owner = 'owner';
+    }
+  });
+  it.each([
+    '10.0.0.1',
+    '100.100.100.200',
+    '192.0.0.192',
+    'fd00:ec2::254',
+    '::ffff:100.100.100.200',
+    '::ffff:192.0.0.192',
+  ])('blocks DNS answers for %s before the socket opens', async (address) => {
+    const http = new SafeHttpClient({
+      ...options,
+      totalTimeoutMs: 500,
+      maxResponseBytes: 1024,
+      maxRetries: 0,
+      resolve: async () => [{ address, family: address.includes(':') ? 6 : 4 }],
+    });
+    const result = await http
+      .forBase('https://service.example.test', { tenantId: 'hosted' })
+      .send({ method: 'GET', path: '/' });
+    expect(result).toMatchObject({ ok: false, failure: 'BLOCKED_TARGET' });
   });
 });

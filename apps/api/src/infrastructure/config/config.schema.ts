@@ -1154,6 +1154,29 @@ export const configSchema = z
      * own. Comma-separated CIDRs, empty by default: the installation subnet
      * is not configured here and cannot be removed here.
      */
+    HOSTED_PRIVATE_TARGETS: z
+      .string()
+      .default('')
+      .transform((value) =>
+        value
+          .split(',')
+          .map((entry) => entry.trim())
+          .filter(Boolean)
+          .map((entry) => entry.split('=')),
+      )
+      .refine(
+        (entries) =>
+          entries.every(
+            ([id, cidr, ...rest]) =>
+              id !== undefined &&
+              z.string().uuid().safeParse(id).success &&
+              cidr !== undefined &&
+              CIDR.test(cidr) &&
+              isIP(cidr.split('/')[0] ?? '') !== 0 &&
+              rest.length === 0,
+          ),
+        'Expected comma-separated tenant UUID=CIDR grants.',
+      ),
     PANEL_HTTP_DENIED_SUBNETS: z
       .string()
       .default('')

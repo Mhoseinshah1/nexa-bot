@@ -9,6 +9,7 @@ export interface NewStockItem {
   id: string;
   tenantId: string;
   variantId: string;
+  codeDigest: string;
   codeCiphertext: string;
   codeKeyId: string;
   expiresAt: Date | null;
@@ -39,10 +40,24 @@ export interface InventoryRepository {
     }[]
   >;
   hasVariant(tenantId: string, variantId: string, tx: TransactionScope): Promise<boolean>;
-  stockPage(
+  digestKey(tenantId: string, tx: TransactionScope): Promise<EncryptedSecret | undefined>;
+  createDigestKey(tenantId: string, sealed: EncryptedSecret, tx: TransactionScope): Promise<void>;
+  existing(
     tenantId: string,
     variantId: string,
-    after: string | undefined,
+    digests: string[],
+    tx: TransactionScope,
+  ): Promise<string[]>;
+  indexBatch(
+    tenantId: string,
+    variantId: string,
+    rows: { id: string; digest: string }[],
+    tx: TransactionScope,
+  ): Promise<void>;
+  unindexed(
+    tenantId: string,
+    variantId: string,
+    limit: number,
     tx: TransactionScope,
   ): Promise<StockCode[]>;
   insert(rows: NewStockItem[], tx: TransactionScope): Promise<void>;

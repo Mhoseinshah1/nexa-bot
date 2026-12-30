@@ -221,6 +221,28 @@ describe('the backup page of a hosted bot’s own Web Admin', () => {
     expect(api.calls.map((call) => call.url)).toEqual([url(HOSTED_BACKUP_ROUTES.own)]);
   });
 
+  it.each([
+    ['WAITING_FOR_PASSWORD', 'web.hosted_own_backup_waiting'],
+    ['FAILED', 'web.hosted_own_backup_failed'],
+    ['OVERDUE', 'web.hosted_own_backup_overdue'],
+  ] as const)('shows the hosted owner %s', async (state, key) => {
+    stubApi([
+      {
+        url: url(HOSTED_BACKUP_ROUTES.own),
+        body: {
+          managedByHost: true,
+          enabled: state !== 'WAITING_FOR_PASSWORD',
+          state,
+          lastBackupAt: null,
+        },
+      },
+    ]);
+    renderPage(
+      <BackupRoutePage route={{ path: '/recovery' } as never} permissions={['backup.view']} />,
+    );
+    expect(await screen.findByText(t(key))).toBeInTheDocument();
+  });
+
   it('an installation session never asks for the hosted view', () => {
     const api = stubApi([]);
     const permissions: PermissionKey[] = ['backup.view', 'backup.download'];

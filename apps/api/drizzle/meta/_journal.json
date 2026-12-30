@@ -3361,6 +3361,13 @@
       "when": 1798606483418,
       "tag": "0479_digital_product_pricing",
       "breakpoints": true
+    },
+    {
+      "idx": 480,
+      "version": "7",
+      "when": 1798655193508,
+      "tag": "0480_inventory_code_digest",
+      "breakpoints": true
     }
   ]
 }

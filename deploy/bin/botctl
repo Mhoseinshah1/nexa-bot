@@ -1454,14 +1454,6 @@ restore_into_target() {
 
 MOVE_APP_ROLES="api worker monitor provisioner assistant recovery"
 
-move_frozen_file() { printf '%s/move-frozen' "$NEXA_CONFIG_DIR"; }
-
-# Called by restart, update and rollback: a frozen server is not started by accident.
-move_refuse_if_frozen() {
-  [ ! -e "$(move_frozen_file)" ] && return 0
-  nexa_die "this server is FROZEN for a move (sudo botctl move export). Starting it would race the new server with the same bot tokens. Finish the move, or run 'sudo botctl move abort' to return to this server."
-}
-
 cmd_move() {
   local action="${1:-}"
   shift || true
@@ -1768,7 +1760,7 @@ cmd_move_abort() {
   if [ -n "$roles" ]; then
     nexa_step "starting ${roles} again"
     # shellcheck disable=SC2086
-    nexa_compose start $roles || nexa_die "starting ${roles} failed; the server stays marked frozen."
+    nexa_resume_frozen_roles $roles || nexa_die "starting ${roles} failed; the server stays marked frozen."
   fi
   rm -f -- "$frozen"
   nexa_ok "انتقال رها شد؛ این سرور دوباره کار می‌کند. اگر بسته‌ای روی سرور دیگری وارد شده، آن سرور را خاموش کنید."
@@ -2518,6 +2510,7 @@ cmd_restart() {
 NEXA_BACKGROUND_SERVICES="worker monitor provisioner"
 
 cmd_restart_background() {
+  move_refuse_if_frozen
   [ $# -eq 0 ] || nexa_die "usage: botctl restart background"
   require_installed
   nexa_acquire_lock 0
@@ -2712,6 +2705,7 @@ cmd_secrets_migrate_config_untraced() {
 # the running process has not loaded is an operator believing v1 is off while it
 # is on, which is the failure this whole command exists to prevent.
 cmd_secrets_disable_v1() {
+  move_refuse_if_frozen
   local file="${NEXA_CONFIG_DIR}/nexa.env"
   [ -r "$file" ] || nexa_die "cannot read ${file}."
 
@@ -2729,6 +2723,7 @@ cmd_secrets_disable_v1() {
   fi
 
   nexa_acquire_lock 0
+  move_refuse_if_frozen
   SECRETS_ACCEPT_V1=false
   nexa_env_rewrite "$file" "" SECRETS_ACCEPT_V1
   nexa_ok "SECRETS_ACCEPT_V1=false"
@@ -2930,11 +2925,12 @@ cmd_telegram() {
 
   case "$action" in
     register-hosted)
+      move_refuse_if_frozen
       if [ ! -t 0 ] || [ ! -t 1 ]; then
         nexa_die "register-hosted needs an interactive terminal for owner sign-in and confirmation."
       fi
-      move_refuse_if_frozen
       nexa_acquire_lock 0
+      move_refuse_if_frozen
       nexa_compose run --rm --no-deps --entrypoint node api dist/register-hosted-webhooks.cli.js
       ;;
     status)
@@ -3205,6 +3201,7 @@ cmd_roles() {
           nexa_die "\"${arg}\" cannot be ${action}d. Roles that can be: ${NEXA_DISABLABLE_ROLES// /, }. The api, worker, recovery, edge and data stores are never switchable: turning one off breaks the installation."
       done
       nexa_acquire_lock 0
+      if [ "$action" = enable ]; then move_refuse_if_frozen; fi
       local role next=""
       for role in $NEXA_DISABLABLE_ROLES; do
         if [ "$action" = disable ]; then

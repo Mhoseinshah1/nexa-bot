@@ -373,7 +373,8 @@ export async function createTestContext(
       // already pointed at a tenant, and a case asserting the unresolved STARTING
       // state failed depending on file order. Reset here rather than in the cases,
       // because a fixture a case has to remember to clean is one some case will not.
-      container.setInstallationTenant(null);
+      // Loopback fixtures run a private mock server for the primary tenant.
+      container.setInstallationTenant(config.PANEL_HTTP_ALLOW_LOOPBACK ? tenantA.tenantId : null);
       await resetDatabase(container.database.db);
       await seed(container.database.db, container.cipher);
     },
