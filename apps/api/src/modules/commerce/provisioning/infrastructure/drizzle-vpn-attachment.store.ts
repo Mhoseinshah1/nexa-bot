@@ -169,16 +169,18 @@ export class DrizzleVpnAttachmentStore implements VpnAttachmentStore {
     // DELIVERED: whoever uses the account already holds its link; PENDING would send it again.
     const s = input.service;
     await tx.tx.execute(sql`
+      -- A live panel account brought into NEXA can predate the rollout.
+      -- Only a fresh healthy observation can take it out of quarantine.
       INSERT INTO services
         (id, tenant_id, customer_id, order_id, panel_id, product_id, state, provider_username,
          subscription_ref, provider_client_id, subscription_url, expires_at,
-         traffic_limit_bytes, traffic_used_bytes, usage_synced_at, delivery_state,
+         traffic_limit_bytes, traffic_used_bytes, usage_synced_at, auto_delete_legacy, delivery_state,
          delivered_at, provisioned_at, created_at, updated_at, source, source_ref)
       VALUES
         (${input.serviceId}, ${tenantId}, ${input.customerId}, ${input.orderId},
          ${input.panelId}, ${input.productId}, ${s.state}, ${s.providerUsername},
          ${s.subscriptionRef}, ${s.providerClientId}::uuid, ${s.subscriptionUrl},
-         ${s.expiresAt}, ${s.trafficLimitBytes}, ${s.trafficUsedBytes}, ${s.usageSyncedAt},
+         ${s.expiresAt}, ${s.trafficLimitBytes}, ${s.trafficUsedBytes}, ${s.usageSyncedAt}, true,
          'DELIVERED', ${input.now}, ${input.now}, ${input.now}, ${input.now},
          ${legacy === null ? 'NEXA' : 'MIRZA'}, ${legacy === null ? null : `invoice:${legacy.invoiceKey}`})`);
     if (legacy !== null) {
