@@ -37,7 +37,7 @@ function toPolicy(row: Row): HostedBackupPolicyRow {
 /**
  * Phase 6B PR-2: `hosted_bot_backup_policies`, every row the INSTALLATION tenant's. Every
  * method but one is tenant-scoped through `requireTenantId` (row-level security binds the
- * same tenant). `enabledFor` is the hosted owner's own view, read from the HOSTED tenant's
+ * same tenant). `scheduleFor` is the hosted owner's own view, read from the HOSTED tenant's
  * request on the system path under a pinned literal reason, one row, named by its tenant.
  */
 @ScopeBound()
@@ -196,18 +196,21 @@ export class DrizzleHostedBackupPolicies implements HostedBackupPolicyStore {
   }
 
   /** The hosted owner's own view: whether the host left this bot's backups on (default on). */
-  async enabledFor(scope: ScopeContext): Promise<boolean | null> {
+  async scheduleFor(scope: ScopeContext) {
     const hostedTenantId = requireTenantId(scope);
     const rows = await acrossTenants(
       undefined,
       'hosting: hosted backup policy for the hosted owner view',
       () =>
         this.db
-          .select({ enabled: hostedBotBackupPolicies.enabled })
+          .select({
+            enabled: hostedBotBackupPolicies.enabled,
+            passwordSetAt: hostedBotBackupPolicies.passwordSetAt,
+          })
           .from(hostedBotBackupPolicies)
           .where(eq(hostedBotBackupPolicies.hostedTenantId, hostedTenantId))
           .limit(1),
     );
-    return rows[0]?.enabled ?? null;
+    return rows[0] ?? null;
   }
 }

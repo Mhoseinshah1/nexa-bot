@@ -40,11 +40,22 @@ export function BackupRoutePage({
         <Banner tone="info" title={t('web.hosted_own_backup_title')}>
           {t('web.hosted_own_backup_body')}
         </Banner>
+        {own.data?.state === 'WAITING_FOR_PASSWORD' ||
+        own.data?.state === 'FAILED' ||
+        own.data?.state === 'OVERDUE' ? (
+          <Banner tone="warn" title={t('web.hosted_own_backup_title')}>
+            {own.data.state === 'WAITING_FOR_PASSWORD'
+              ? t('web.hosted_own_backup_waiting')
+              : own.data.state === 'FAILED'
+                ? t('web.hosted_own_backup_failed')
+                : t('web.hosted_own_backup_overdue')}
+          </Banner>
+        ) : null}
         <KV
           items={[
             [
               t('web.hosted_own_backup_last'),
-              own.data?.enabled === false
+              own.data?.state === 'DISABLED'
                 ? t('web.hosted_own_backup_off')
                 : own.data?.lastBackupAt == null
                   ? t('web.hosted_own_backup_none')

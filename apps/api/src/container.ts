@@ -11360,6 +11360,7 @@ export function createContainer(
     tenantRestoreRequests,
     tenantRestoreAdmin,
   } = buildHostedBackups({
+    opsLog,
     database,
     scratch: backupTools,
     sevenZip: {

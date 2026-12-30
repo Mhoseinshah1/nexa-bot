@@ -64,7 +64,9 @@ export interface HostedBackupPolicyStore {
     input: { readonly id: string; readonly requestedAt: Date },
   ): Promise<void>;
   withPassword(scope: ScopeContext): Promise<readonly HostedBackupPolicyRow[]>;
-  enabledFor(scope: ScopeContext): Promise<boolean | null>;
+  scheduleFor(
+    scope: ScopeContext,
+  ): Promise<Pick<HostedBackupPolicyRow, 'enabled' | 'passwordSetAt'> | null>;
 }
 
 /** One hosted tenant's archive runs (`DrizzleHostedArchiveRuns`). */
