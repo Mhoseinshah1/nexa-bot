@@ -1,5 +1,8 @@
 import {
   AUTO_DELETE_PREVIEW_WINDOW_HOURS,
+  COMMERCE_ERROR_CODES,
+  PLATFORM_ERROR_CODES,
+  errors,
   SERVICE_AUTO_DELETE_FEATURE,
   SERVICE_AUTO_DELETE_SETTING_KEYS,
   SERVICE_TERMINATE_REASON_AUTO_DELETE,
@@ -155,6 +158,58 @@ export interface ServiceAutoDeleteDeps {
 export class ServiceAutoDeleteService implements AutoDeleteExecutionGuard {
   constructor(private readonly deps: ServiceAutoDeleteDeps) {}
 
+  /** A definitive refusal, or explicit administrative confirmation of non-delivery. */
+  async retryWarning(
+    scope: TenantContext,
+    actor: ActorContext,
+    runId: string,
+    evidence: 'FAILED' | 'CONFIRMED_NOT_SENT',
+  ): Promise<void> {
+    if (actor.type !== 'WEB_ADMIN' || actor.impersonation !== undefined) {
+      throw errors.permissionDenied(
+        PLATFORM_ERROR_CODES.PERMISSION_DENIED,
+        'Administrator required.',
+      );
+    }
+    await this.deps.guard.check(scope, actor, 'services.terminate');
+    await this.deps.uow.run(scope, async (tx) => {
+      await this.deps.guard.check(scope, actor, 'services.terminate', tx);
+      const expected = evidence === 'CONFIRMED_NOT_SENT' ? 'UNCONFIRMED' : 'FAILED';
+      const serviceId =
+        (await this.deps.scopeActivity.scopeIsActive(scope, tx)) &&
+        (await this.featureOn(scope, tx)) &&
+        (await this.deps.repository.retryWarning(
+          scope,
+          runId,
+          expected,
+          {
+            ...(await this.config(scope, tx)),
+            now: this.deps.clock.now(),
+          },
+          tx,
+        ));
+      if (!serviceId) {
+        throw errors.conflict(
+          COMMERCE_ERROR_CODES.SERVICE_ACTION_NOT_ALLOWED,
+          'This warning is no longer eligible for retry.',
+        );
+      }
+      await this.deps.audit.record(
+        scope,
+        actor,
+        {
+          action: 'service.auto_delete.warning_requeued',
+          entityType: 'Service',
+          entityId: serviceId,
+          before: { state: expected },
+          after: { runId, evidence, state: 'PENDING' },
+          result: 'SUCCESS',
+        },
+        tx,
+      );
+    });
+  }
+
   /** Revalidate a queued deletion using the operation's own service and current policy. */
   async judgeExecution(
     scope: TenantContext,
@@ -203,7 +258,10 @@ export class ServiceAutoDeleteService implements AutoDeleteExecutionGuard {
         (service.providerUsername !== preparedService.providerUsername ||
           service.providerClientId !== preparedService.providerClientId ||
           service.providerUserId !== preparedService.providerUserId ||
-          service.subscriptionRef !== preparedService.subscriptionRef))
+          service.subscriptionRef !== preparedService.subscriptionRef ||
+          service.trafficUsedBytes !== preparedService.trafficUsedBytes ||
+          service.trafficLimitBytes !== preparedService.trafficLimitBytes ||
+          service.expiresAt?.getTime() !== preparedService.expiresAt?.getTime()))
     ) {
       return {
         kind: 'HOLD',

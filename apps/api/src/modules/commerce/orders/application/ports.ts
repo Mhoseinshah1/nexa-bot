@@ -353,7 +353,7 @@ export interface OrderRepository {
     now: Date,
     limit: number,
     tx: unknown,
-  ): Promise<readonly OrderRecord[]>;
+  ): Promise<readonly (OrderRecord & { readonly expiredFrom?: 'DRAFT' | 'AWAITING_PAYMENT' })[]>;
 
   /**
    * R12 F3 item 9 (OQ-R11-A11-04): the payment that keeps this order open past its deadline —

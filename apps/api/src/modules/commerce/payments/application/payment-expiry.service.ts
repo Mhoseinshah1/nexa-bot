@@ -309,7 +309,7 @@ export class PaymentExpiryService {
             entityType: 'Order',
             entityId: order.id,
             before: {
-              state: 'AWAITING_PAYMENT',
+              state: order.expiredFrom ?? 'AWAITING_PAYMENT',
               expiresAt: order.expiresAt?.toISOString() ?? null,
             },
             after: { state: order.state },
@@ -317,6 +317,9 @@ export class PaymentExpiryService {
           },
           tx,
         );
+        // An unconfirmed quote has no payment screen to close. Historical drafts
+        // must not generate a backlog of customer notifications on upgrade.
+        if (order.expiredFrom === 'DRAFT') continue;
         await this.deps.notifier.notify(
           scope,
           order.customerId,
