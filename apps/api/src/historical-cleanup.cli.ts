@@ -42,6 +42,10 @@ const plan = z.object({
       eligible: z.boolean(),
       serviceId: uuidV7Schema.nullable(),
       binding: digest.optional(),
+      scannedUsedBytes: z
+        .string()
+        .regex(/^[0-9]+$/u)
+        .nullable(),
       observedExhaustion: z.number().nullable(),
       cause: z.enum(['TRAFFIC', 'TIME']).nullable(),
       due: z.number().nullable(),
@@ -101,7 +105,7 @@ export function approvedCandidates(
   const eligible = approved.rows.filter((r) => r.eligible);
   if (
     new Set(eligible.map((r) => r.serviceId)).size !== eligible.length ||
-    eligible.some((r) => !r.serviceId || !r.binding || !r.cause || !r.due)
+    eligible.some((r) => !r.serviceId || !r.binding || !r.cause || !r.due || !r.scannedUsedBytes)
   )
     throw new Error('Invalid candidates');
   return {
@@ -281,6 +285,9 @@ export async function runHistoricalCleanup(
         if ((await repo.unresolved(scope, panelId, tx)).length) return skip('PANEL_CLEANUP_BUSY');
         if (
           !fresh ||
+          candidate.scannedUsedBytes === null ||
+          fresh.scannedUsedBytes === null ||
+          BigInt(fresh.scannedUsedBytes) < BigInt(candidate.scannedUsedBytes) ||
           candidate.binding !== fresh.binding ||
           candidate.observedExhaustion !== fresh.observedExhaustion ||
           candidate.cause !== fresh.cause ||
@@ -341,6 +348,7 @@ export async function runHistoricalCleanup(
               ...audit,
               operationId: op.id,
               approval: session.id,
+              scannedUsedBytes: fresh.scannedUsedBytes,
               observedExhaustion: fresh.observedExhaustion,
             },
             result: 'SUCCESS',

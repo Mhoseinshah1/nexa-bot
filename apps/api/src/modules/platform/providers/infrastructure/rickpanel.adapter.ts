@@ -887,9 +887,12 @@ export class RickpanelAdapter implements ProviderAdapter {
      * The body is deliberately NOT parsed. Reading a confirmation sentence would
      * make a string load-bearing — a locale, a proxy that rewrites bodies, or an
      * upstream wording change would each turn a completed delete into a failure.
-     * The 2xx is the statement; the sentence is decoration.
+     * Preserve the manual 2xx outcome. Only the documented 200 is a completion
+     * receipt for automated callers. A 202 may merely have queued the request.
      */
-    return { ok: true, wasPresent: true };
+    return removed.status === 200
+      ? { ok: true, wasPresent: true }
+      : { ok: true, wasPresent: true, unconfirmedStatus: removed.status };
   }
 
   /**

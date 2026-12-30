@@ -116,11 +116,8 @@ export class DrizzleHistoricalCleanupRepository {
             FROM (
               SELECT taken_at AS at_time,used_bytes AS used,total_bytes AS total,expires_at AS expiry
                 FROM service_usage_snapshots WHERE tenant_id=s.tenant_id AND service_id=s.id
-              UNION ALL SELECT baseline_at,used_bytes,basis_traffic_limit_bytes,basis_expires_at
-                FROM service_reminder_baselines WHERE tenant_id=s.tenant_id AND service_id=s.id
-              UNION ALL SELECT raised_at,snapshot_used_bytes,basis_traffic_limit_bytes,basis_expires_at
-                FROM service_reminders WHERE tenant_id=s.tenant_id AND service_id=s.id
             ) events WHERE at_time>coalesce(mutation.last_change,'-infinity') AND at_time<=${now}
+              AND at_time>=coalesce(s.traffic_exhausted_observed_at,'-infinity')
             WINDOW w AS (ORDER BY at_time)
           ) ordered
         ) evidence WHERE reliable
@@ -237,6 +234,7 @@ export class DrizzleHistoricalCleanupRepository {
     now: Date,
     tx: TransactionScope,
     recovery = false,
+    verifiedUsedBytes?: bigint,
   ) {
     const [a] = (
       await tx.tx
@@ -269,6 +267,13 @@ export class DrizzleHistoricalCleanupRepository {
     // missing. Only local recovery may accept that observation, never dispatch. The
     // evidence window may also age out after dispatch, so it is checked separately.
     if (recovery) return f.blockers.every((hold) => hold === 'INCONSISTENT_PRESENCE');
+    const scanned = record['scannedUsedBytes'];
+    if (
+      typeof scanned !== 'string' ||
+      !/^[0-9]+$/u.test(scanned) ||
+      (verifiedUsedBytes !== undefined && verifiedUsedBytes < BigInt(scanned))
+    )
+      return false;
     if (f.observed !== record['observedExhaustion']) return false;
     const decision = historicalDecision(f, days, now.getTime());
     const age = now.getTime() - Number(record['createdAt']);
