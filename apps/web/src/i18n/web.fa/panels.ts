@@ -607,6 +607,9 @@ export const WEB_FA_PANELS = {
   'web.provcode_created': 'ساخته شد',
   'web.provcode_create_failed': 'ساخت ناموفق',
   'web.provcode_create_unknown': 'نتیجهٔ ساخت نامعلوم',
+  'web.provcode_v2_order_not_found':
+    'استعلام شناسهٔ سفارش فاکتوری پیدا نکرد. نتیجهٔ مالی هنوز نامعلوم است.',
+  'web.provcode_v2_retry_pending': 'نتیجهٔ ارسال اول نامعلوم است. تکرار با همان شناسه در صف است.',
   'web.provcode_creating': 'در حال ساخت',
   'web.provcode_gateway_invoice_reconcile_inquiry_requested': 'استعلام دوباره درخواست شد',
   'web.provcode_nexa_amount_out_of_range': 'مبلغ خارج از محدودهٔ درگاه است',

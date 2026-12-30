@@ -179,7 +179,7 @@ describe('the payment’s money on the Web Admin', () => {
           providerStatus: null,
           providerPaid: null,
           lastInquiryAt: '2026-10-07T09:05:00.000Z',
-          lastInquiryErrorCode: 'not_found',
+          lastInquiryErrorCode: 'nexa.tonpays_v2_order_not_found',
           webhookStatusHint: null,
           lastWebhookAt: null,
           webhookCount: 0,
@@ -199,6 +199,7 @@ describe('the payment’s money on the Web Admin', () => {
     renderPage(page());
     const warning = await screen.findByText(t('web.payment_absence_escalate'));
     expect(warning.textContent).toContain(orderId);
+    expect(document.body.textContent).toContain(t('web.provcode_v2_order_not_found'));
   });
 
   it('shows TonPays V2 figures in provider rials and keeps its overpayment refund separate', async () => {

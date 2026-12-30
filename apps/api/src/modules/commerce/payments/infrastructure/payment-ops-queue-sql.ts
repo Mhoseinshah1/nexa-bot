@@ -1,10 +1,11 @@
-import { sql, type SQL } from 'drizzle-orm';
+import { sql, type SQL, type SQLWrapper } from 'drizzle-orm';
 import type { PaymentGatewayProvider, PaymentOpsQueue, TimePeriod } from '@nexa/contracts';
 import { payments } from '../../../../infrastructure/persistence/schema.js';
 import {
   PARTIAL_PAYMENT_STATUSES,
   reconciliationVocabularies,
 } from '../domain/gateway-reconciliation.js';
+import { TONPAYS_V2_ORDER_NOT_FOUND } from '../domain/tonpays-v2.js';
 import { PAYMENT_LOSE_TRACK_ACTION } from '../application/gateway-payment.service.js';
 
 /**
@@ -381,7 +382,17 @@ export function canConfirmTonPaysAbsence(): SQL {
   return invoiceWhere(sql`gi.outcome IS NULL AND ${uncontestedMissingInvoice()}`);
 }
 
-// The retained CREATE_UNKNOWN and not_found are historical evidence. Only a
+// Older workers cleared the original send timestamp to schedule a same-order
+// retry. Recover the uncertainty from the original audit, never invent a timestamp.
+export function lostV2CreateAudit(tenant: SQLWrapper, payment: SQLWrapper, order: SQLWrapper): SQL {
+  return sql`EXISTS (SELECT 1 FROM audit_logs a WHERE a.tenant_id=${tenant}
+    AND a.entity_type='Payment' AND a.entity_id=${payment}::text
+    AND a.action='gateway_invoice.create_unknown' AND a.result='SUCCESS'
+    AND a.actor_type='SYSTEM_JOB' AND a.after->>'provider'='TONPAYS_V2'
+    AND a.after->>'providerOrderId'=${order})`;
+}
+
+// The retained CREATE_UNKNOWN and order-ID 404 are historical evidence. Only a
 // successful, order-bound owner declaration can qualify them for archival.
 function auditedAbsence(): SQL {
   return sql`EXISTS (SELECT 1 FROM audit_logs a WHERE a.tenant_id=gi.tenant_id
@@ -398,12 +409,14 @@ function auditedAbsence(): SQL {
 function uncontestedMissingInvoice(): SQL {
   return sql`gi.provider='TONPAYS_V2' AND gi.payment_lane='ORDINARY'
     AND gi.bot_instance_id IS NOT NULL AND gi.creation_state='CREATE_UNKNOWN'
-    AND gi.creation_sent_at IS NOT NULL AND gi.creation_claimed_until IS NULL
+    AND (gi.creation_sent_at IS NOT NULL OR (gi.creation_attempts > 0 AND
+      ${lostV2CreateAudit(sql`gi.tenant_id`, sql`gi.payment_id`, sql`gi.provider_order_id`)}))
+    AND gi.creation_claimed_until IS NULL
     AND gi.creation_error_code IS DISTINCT FROM 'order_id_already_used'
     AND gi.provider_invoice_id IS NULL AND gi.hinted_invoice_id IS NULL
     AND gi.provider_charge_id IS NULL
     AND gi.inquiry_claimed_until IS NULL AND gi.next_inquiry_at IS NULL
-    AND gi.last_inquiry_at >= ${payments.expiresAt} AND gi.last_inquiry_error_code='not_found'
+    AND gi.last_inquiry_at >= ${payments.expiresAt} AND gi.last_inquiry_error_code=${TONPAYS_V2_ORDER_NOT_FOUND}
     AND gi.last_successful_inquiry_at IS NULL AND gi.provider_status IS NULL
     AND gi.provider_paid IS NOT TRUE AND COALESCE(gi.tonpays_v2_paid_amount,0)=0
     AND gi.tonpays_v2_refund_url IS NULL AND COALESCE(gi.tonpays_v2_overpayment_amount,0)=0

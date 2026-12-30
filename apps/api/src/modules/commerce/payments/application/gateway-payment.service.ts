@@ -101,7 +101,9 @@ import type {
 import type { TonPaysV2RefundReconciliation } from './tonpays-v2-refund-reconciliation.js';
 import {
   TONPAYS_V2_CARD_CHANGE_COOLDOWN_SECONDS,
+  TONPAYS_V2_ORDER_NOT_FOUND,
   TONPAYS_V2_RECEIPT_SEEN,
+  TONPAYS_V2_RETRY_PENDING,
   tonPaysV2InvoiceVerdict,
   tonPaysV2ReceiptAvailable,
   tonPaysV2ReceiptDeadline,
@@ -1199,7 +1201,7 @@ export class GatewayPaymentService {
       });
       report.inquired += 1;
       if (result === 'SETTLED') report.settled += 1;
-      if (result === 'UNSUCCESSFUL') report.unsuccessful += 1;
+      if (result === 'UNSUCCESSFUL' || result === 'RECONCILED_FAILURE') report.unsuccessful += 1;
       if (result === 'LATE') report.lateCompletions += 1;
       if (result === 'CREDITED') report.lateCredits += 1;
       if (result === 'REVIEW') report.reviewsOpened += 1;
@@ -1223,6 +1225,7 @@ export class GatewayPaymentService {
       if (
         result === 'SETTLED' ||
         result === 'UNSUCCESSFUL' ||
+        result === 'RECONCILED_FAILURE' ||
         result === 'LATE' ||
         result === 'CREDITED' ||
         result === 'HELD'
@@ -1511,7 +1514,25 @@ export class GatewayPaymentService {
      * A row whose send was stamped and never answered: a worker died mid-call, or its
      * lease ran out. The provider may have made the invoice. UNKNOWN, never re-sent.
      */
-    if (invoice.creationSentAt !== null) {
+    const retryMissing =
+      invoice.provider === 'TONPAYS_V2' && invoice.creationErrorCode === TONPAYS_V2_RETRY_PENDING;
+    if (
+      retryMissing &&
+      (invoice.creationSentAt === null ||
+        invoice.tonPaysV2 === undefined ||
+        invoice.hintedInvoiceId !== null ||
+        invoice.providerInvoiceId !== null ||
+        invoice.creationAttempts >= TONPAYS_CREATE_MAX_ATTEMPTS ||
+        claimed.paymentState !== 'PENDING' ||
+        claimed.paymentExpiresAt === null ||
+        now >= claimed.paymentExpiresAt)
+    ) {
+      // A missed dispatch, a late worker and an exhausted retry cannot disprove
+      // the original send. Legacy rows without the stamp must first be read.
+      await this.endCreation(scope, actor, invoice, 'CREATE_UNKNOWN', 'nexa.send_interrupted');
+      return 'createUnknown';
+    }
+    if (invoice.creationSentAt !== null && !retryMissing) {
       await this.endCreation(scope, actor, invoice, 'CREATE_UNKNOWN', 'nexa.send_interrupted');
       await this.reportLinkFailure(
         scope,
@@ -1557,6 +1578,7 @@ export class GatewayPaymentService {
       invoice.tonPaysV2 !== undefined &&
       invoice.creationAttempts > 0 &&
       (v2Credential === null ||
+        v2Credential.id !== invoice.tonPaysV2.accountId ||
         v2Credential.setAt.toISOString() !== invoice.tonPaysV2.credentialSetAt)
     ) {
       await this.endCreation(
@@ -1612,7 +1634,7 @@ export class GatewayPaymentService {
         this.deps.invoices.deferCreation(
           scope,
           invoice.paymentId,
-          'nexa.budget',
+          retryMissing ? TONPAYS_V2_RETRY_PENDING : 'nexa.budget',
           new Date(this.deps.clock.now().getTime() + 5_000),
           this.deps.clock.now(),
           tx,
@@ -1627,7 +1649,7 @@ export class GatewayPaymentService {
         this.deps.invoices.deferCreation(
           scope,
           invoice.paymentId,
-          'nexa.budget',
+          retryMissing ? TONPAYS_V2_RETRY_PENDING : 'nexa.budget',
           new Date(now.getTime() + 5_000),
           now,
           tx,
@@ -1687,6 +1709,10 @@ export class GatewayPaymentService {
         ? await this.tetraPayCreateOptions(scope)
         : undefined;
     const stampAt = this.deps.clock.now();
+    if (retryMissing && claimed.paymentExpiresAt !== null && stampAt >= claimed.paymentExpiresAt) {
+      await this.endCreation(scope, actor, invoice, 'CREATE_UNKNOWN', 'nexa.send_interrupted');
+      return 'createUnknown';
+    }
     const stamped = await this.deps.uow.run(scope, async (tx) => {
       if (digital && (await this.deps.digitalStars?.maySend(scope, invoice, tx)) !== true)
         return false;
@@ -1704,7 +1730,7 @@ export class GatewayPaymentService {
     if (!stamped) return 'LOST';
 
     const calledAt = this.deps.clock.now();
-    const outcome = await adapter.createInvoice(apiKey, {
+    const response = await adapter.createInvoice(apiKey, {
       orderId: invoice.providerOrderId,
       amount: invoice.sentAmount,
       callbackUrl,
@@ -1727,6 +1753,14 @@ export class GatewayPaymentService {
         : {}),
     });
     const at = this.deps.clock.now();
+    // A definite refusal of the retry says nothing about the previous send.
+    // Keep the original order in the inquiry lane even on a configuration refusal.
+    if (retryMissing && response.kind === 'REFUSED' && response.configuration)
+      await this.misconfigured(scope, invoice, response.code);
+    const outcome =
+      retryMissing && response.kind === 'REFUSED'
+        ? { kind: 'UNKNOWN' as const, code: response.code }
+        : response;
     /*
      * F3 (round N): every create leaves one line saying what the provider's answer was and
      * how long it took — the machine code the adapter classified it by, never a body, a URL
@@ -1872,7 +1906,7 @@ export class GatewayPaymentService {
             this.deps.invoices.deferCreation(
               scope,
               invoice.paymentId,
-              outcome.code,
+              retryMissing ? TONPAYS_V2_RETRY_PENDING : outcome.code,
               new Date(
                 at.getTime() + Math.max(GATEWAY_HELD_RETRY_MIN_MS, outcome.retryAfterMs ?? 0),
               ),
@@ -1883,12 +1917,14 @@ export class GatewayPaymentService {
           );
           return 'createDeferred';
         }
-        if (invoice.creationAttempts + 1 < TONPAYS_CREATE_MAX_ATTEMPTS) {
+        // An exhausted same-order retry waits out Retry-After before resuming
+        // inquiry. Its next creation pass sees the exhausted count and sends nothing.
+        if (retryMissing || invoice.creationAttempts + 1 < TONPAYS_CREATE_MAX_ATTEMPTS) {
           await this.deps.uow.run(scope, (tx) =>
             this.deps.invoices.deferCreation(
               scope,
               invoice.paymentId,
-              outcome.code,
+              retryMissing ? TONPAYS_V2_RETRY_PENDING : outcome.code,
               // The provider's own `Retry-After` when it sent one (TetraPay), never sooner.
               new Date(at.getTime() + Math.max(TONPAYS_CREATE_RETRY_MS, outcome.retryAfterMs ?? 0)),
               at,
@@ -1990,6 +2026,8 @@ export class GatewayPaymentService {
     | 'ANNOUNCE'
     | 'SETTLED'
     | 'UNSUCCESSFUL'
+    /** Financial log only. Do not edit the customer's historical Telegram message. */
+    | 'RECONCILED_FAILURE'
     | 'LATE'
     | 'CREDITED'
     | 'ERROR'
@@ -2334,12 +2372,17 @@ export class GatewayPaymentService {
     if (outcome.kind !== 'OBSERVED') {
       const needsRotationReview =
         unanchoredTonPaysV2 || (rotatedTonPaysV2 && outcome.kind === 'NOT_FOUND');
-      if (
+      const orderNotFound =
         tonPaysV2 !== undefined &&
+        !needsRotationReview &&
         byOrderId &&
-        eligible &&
         outcome.kind === 'NOT_FOUND' &&
-        outcome.code === 'not_found' &&
+        outcome.code === 'not_found';
+      if (
+        orderNotFound &&
+        eligible &&
+        expiresAt !== null &&
+        at.getTime() + TONPAYS_CREATE_RETRY_MS < expiresAt.getTime() &&
         this.deps.invoices.retryMissingTonPaysV2Create !== undefined &&
         (await this.tonPaysV2MayRetryCreate(scope, invoice))
       ) {
@@ -2453,7 +2496,11 @@ export class GatewayPaymentService {
               ? 'nexa.tonpays_v2_rotation_review'
               : retryKnownApproval
                 ? TONPAYS_V2_APPROVAL_RECHECK
-                : outcome.code,
+                : orderNotFound
+                  ? TONPAYS_V2_ORDER_NOT_FOUND
+                  : outcome.code === TONPAYS_V2_ORDER_NOT_FOUND
+                    ? 'nexa.tonpays_v2_inquiry_failed'
+                    : outcome.code,
             adoptInvoiceId: null,
             nextInquiryAt,
             postDeadline,
@@ -3223,12 +3270,12 @@ export class GatewayPaymentService {
           {
             ...(other ? { tonPaysOtherReadAt: at } : {}),
             reasonCode: `${invoice.provider.toLowerCase()}:${outcome.status}`,
-            notifyCustomer: true,
+            notifyCustomer: eligible,
             // Round 6: the provider's own reasons go into the payment's audit with the failure.
             providerReasons: outcome.facts?.rejectReasons ?? [],
           },
         );
-        if (other) return failed ? 'UNSUCCESSFUL' : 'LOST';
+        if (other) return failed ? (eligible ? 'UNSUCCESSFUL' : 'RECONCILED_FAILURE') : 'LOST';
       }
       await this.deps.invoices.recordOutcome(scope, invoice.paymentId, 'UNSUCCESSFUL', at);
       return 'UNSUCCESSFUL';
