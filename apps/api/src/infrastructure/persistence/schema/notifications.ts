@@ -307,6 +307,7 @@ export const customerNotifications = pgTable(
      * Cleared by every recorded outcome, so a set value always means an unresolved send.
      */
     sendStartedAt: timestamptz('send_started_at'),
+    policySupersededAt: timestamptz('policy_superseded_at'),
     /**
      * When this row stopped being `PENDING`, whatever it became.
      *

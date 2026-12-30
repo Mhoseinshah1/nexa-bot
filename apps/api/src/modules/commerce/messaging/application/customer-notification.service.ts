@@ -73,6 +73,11 @@ import {
  * only agree.
  */
 export interface NotificationSubjectReader {
+  deletionWarningDisposition?(
+    scope: TenantContext,
+    subjectId: string,
+  ): Promise<'SEND' | 'DISABLED' | 'STALE'>;
+
   stillHolds(
     scope: TenantContext,
     kind: CustomerNotificationKind,
@@ -1549,7 +1554,11 @@ export class CustomerNotificationService {
         scope,
         row.id,
         'SUPERSEDED',
-        { resolvedAt: at, nextAttemptAt: null },
+        {
+          resolvedAt: at,
+          nextAttemptAt: null,
+          supersession: { lease: row.nextAttemptAt, policyDisabled: false },
+        },
         at,
         tx,
       ),
@@ -1611,12 +1620,19 @@ export class CustomerNotificationService {
        * was sent and nothing went wrong.
        */
       if (CUSTOMER_NOTIFICATION_PRECONDITIONS[row.kind]) {
-        const holds = await this.deps.subjects.stillHolds(
-          scope,
-          row.kind,
-          row.subjectId,
-          this.deps.clock.now(),
-        );
+        const decision =
+          row.kind === 'SERVICE_AUTO_DELETE_WARNING'
+            ? await this.deps.subjects.deletionWarningDisposition?.(scope, row.subjectId)
+            : undefined;
+        const holds =
+          decision !== undefined
+            ? decision === 'SEND'
+            : await this.deps.subjects.stillHolds(
+                scope,
+                row.kind,
+                row.subjectId,
+                this.deps.clock.now(),
+              );
         if (!holds) {
           const at = this.deps.clock.now();
           await this.deps.uow.run(scope, async (tx) =>
@@ -1624,7 +1640,11 @@ export class CustomerNotificationService {
               scope,
               row.id,
               'SUPERSEDED',
-              { resolvedAt: at, nextAttemptAt: null },
+              {
+                resolvedAt: at,
+                nextAttemptAt: null,
+                supersession: { lease: row.nextAttemptAt, policyDisabled: decision === 'DISABLED' },
+              },
               at,
               tx,
             ),
