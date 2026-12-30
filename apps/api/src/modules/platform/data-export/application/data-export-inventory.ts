@@ -292,6 +292,9 @@ export const DATA_EXPORT_DATASETS: readonly ExportDataset[] = [
       delivery_next_attempt_at: 'internal delivery bookkeeping',
       delivery_send_started_at: 'internal delivery bookkeeping',
       usage_refresh_started_at: 'internal usage-sync bookkeeping',
+      traffic_exhausted_observed_at:
+        'internal deletion grace clock based on first verified observation',
+      auto_delete_legacy: 'internal quarantine flag for historical cleanup review',
       absolute_usage_setting_updated_at: 'configuration epoch for internal reminder deduplication',
       absolute_usage_baseline_remaining_bytes:
         'internal threshold-crossing baseline, not a current usage measurement',

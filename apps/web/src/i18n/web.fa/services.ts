@@ -49,7 +49,7 @@ export const WEB_FA_SERVICES = {
   'web.ad_ordinal': 'ردیف گزارش',
   'web.ad_ambiguous': 'مالکیت مبهم',
   'web.ad_spelling': 'تفاوت نام یا مالکیت',
-  'web.ad_mirza': 'سابقهٔ میرزا بدون اتصال',
+  'web.ad_mirza': 'سابقهٔ واردشده بدون اتصال',
   'web.ad_manual': 'حساب دستی یا تغییر نام تأییدنشده',
   'web.ad_remote': 'سرویس پایان‌یافته روی پنل',
 
