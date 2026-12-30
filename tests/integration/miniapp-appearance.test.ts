@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import * as decoder from '../../apps/api/src/infrastructure/support-images/normalize-jpeg';
 import { sql } from 'drizzle-orm';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   API_PREFIX,
   AUTH_ROUTES,
@@ -107,6 +109,8 @@ describe('Mini App appearance over HTTP', () => {
       url,
       headers: { origin: ORIGIN, ...(cookie === undefined ? {} : { cookie }) },
     });
+  const conditional = (url: string, validator: string) =>
+    inject({ method: 'GET', url, headers: { 'if-none-match': validator } });
   const save = (payload: Record<string, unknown>, cookie = ownerCookie, url = designPath()) =>
     inject({ method: 'POST', url, headers: { origin: ORIGIN, cookie }, payload });
   const draft = (changes: Record<string, unknown> = {}) => ({
@@ -175,6 +179,14 @@ describe('Mini App appearance over HTTP', () => {
       expect(served.headers['content-type']).toBe('image/png');
       expect(served.headers['x-content-type-options']).toBe('nosniff');
       expect(served.rawPayload).toEqual(bytes);
+      const tag = `"${digest(bytes)}"`;
+      expect(served.headers.etag).toBe(tag);
+      expect(served.headers['cache-control']).toBe('private, no-cache, must-revalidate');
+      const current = await conditional(url, '"other", W/' + tag);
+      expect(current.statusCode).toBe(304);
+      expect(current.headers.etag).toBe(tag);
+      expect(current.body).toBe('');
+      expect((await conditional(url, '"stale"')).rawPayload).toEqual(bytes);
     }
     const adminImage =
       API_PREFIX +
@@ -196,6 +208,9 @@ describe('Mini App appearance over HTTP', () => {
       version: 2,
       images: { banner: { sha256: digest(refreshedBanner) }, digital: null },
     });
+    expect(
+      (await conditional(assetPath(SEED_IDS.botA1, 'banner', digest(banner)), '*')).statusCode,
+    ).toBe(404);
     expect((await get(assetPath(SEED_IDS.botA1, 'digital', digest(digital)))).statusCode).toBe(404);
     expect((await get(assetPath(SEED_IDS.botA1, 'banner', digest(banner)))).statusCode).toBe(404);
     expect((await get(assetPath(SEED_IDS.botA1, 'vpn', digest(vpn)))).rawPayload).toEqual(vpn);
@@ -292,6 +307,60 @@ describe('Mini App appearance over HTTP', () => {
       version: 0,
     });
     expect((await get(designPath(), ownerCookie)).json()).toMatchObject({ version: 0 });
+  });
+  it('rejects oversized edges before decode and distinguishes unreadable data from unavailable workers', async () => {
+    const path = designPath() + '/catalog-art/vpn';
+    const upload = (bytes: Buffer, mimeType = 'image/png') =>
+      save(
+        {
+          expectedVersion: 0,
+          idempotencyKey: key(),
+          change: {
+            kind: 'assign',
+            category: false,
+            replace: true,
+            ids: [SEED_IDS.botA1],
+            image: { mimeType, contentBase64: bytes.toString('base64') },
+          },
+        },
+        ownerCookie,
+        path,
+      );
+    const worker = vi.spyOn(decoder, 'normalizeSupportJpeg');
+    try {
+      const jpeg = await readFile(
+        new URL('../fixtures/support-images/synthetic-too-wide.jpg', import.meta.url),
+      );
+      for (const response of [
+        await upload(jpeg, 'image/jpeg'),
+        await upload(
+          Buffer.from(encodeRgbPng({ width: 1, height: 4096, rgb: Buffer.alloc(4096 * 3) })),
+        ),
+      ]) {
+        expect(response.statusCode).toBe(400);
+        expect(response.json().error.details).toMatchObject({
+          reason: 'IMAGE_DIMENSIONS_INVALID',
+          maxSide: 2048,
+        });
+      }
+      expect((await upload(Buffer.alloc(192 * 1024 + 1))).json().error.details.reason).toBe(
+        'TOO_LARGE',
+      );
+      expect((await upload(png(1).subarray(0, 20))).json().error.details.reason).toBe('UNREADABLE');
+      expect(worker).not.toHaveBeenCalled();
+      const edge = Buffer.from(
+        encodeRgbPng({ width: 2048, height: 1, rgb: Buffer.alloc(2048 * 3) }),
+      );
+      worker.mockResolvedValueOnce({ outcome: 'SKIPPED', reason: 'OVER_LIMIT' });
+      const busy = await upload(edge);
+      expect(busy.statusCode).toBe(502);
+      expect(busy.json().error.code).toBe('control.image_processor_unavailable');
+      worker.mockResolvedValueOnce({ outcome: 'SKIPPED', reason: 'UNSUPPORTED_TYPE' });
+      expect((await upload(edge)).json().error.details.reason).toBe('UNREADABLE');
+      expect((await get(path, ownerCookie)).json()).toMatchObject({ version: 0 });
+    } finally {
+      worker.mockRestore();
+    }
   });
   it('rejects unsafe banner links and images with the wrong type or above the size bound', async () => {
     const badLink = (url: string) =>

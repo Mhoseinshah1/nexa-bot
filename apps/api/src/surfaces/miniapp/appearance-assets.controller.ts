@@ -14,6 +14,28 @@ import {
 } from '@nexa/contracts';
 import { CONTAINER, type Container } from '../../container.js';
 
+function matchesValidator(reply: FastifyReply, digest: string): boolean {
+  const value = reply.request.headers['if-none-match'];
+  if (!value) return false;
+  const tag = `"${digest}"`;
+  return (
+    value.trim() === '*' ||
+    value.split(',').some((item) => {
+      const candidate = item.trim();
+      return candidate === tag || candidate === 'W/' + tag;
+    })
+  );
+}
+
+// Call only after checking the live bot, scope, visibility and current digest.
+function artworkHeaders(reply: FastifyReply, digest: string) {
+  reply
+    .header('Cache-Control', 'private, no-cache, must-revalidate')
+    .header('ETag', `"${digest}"`)
+    .header('X-Content-Type-Options', 'nosniff')
+    .header('Content-Security-Policy', "default-src 'none'; sandbox");
+}
+
 /** Published shop artwork is served by its live bot, purpose and content digest. */
 @Controller(MINIAPP_PATH)
 export class MiniAppAppearanceAssetsController {
@@ -37,15 +59,13 @@ export class MiniAppAppearanceAssetsController {
       bot.id,
       shop,
       miniAppImageDigestSchema.parse(digest),
+      matchesValidator(reply, digest),
     );
     if (!bytes)
       throw errors.notFound(MINIAPP_ERROR_CODES.MINIAPP_NOT_FOUND, 'Catalogue image not found.');
-    await reply
-      .header('Cache-Control', 'private, no-cache')
-      .header('X-Content-Type-Options', 'nosniff')
-      .header('Content-Security-Policy', "default-src 'none'; sandbox")
-      .type('image/png')
-      .send(bytes);
+    artworkHeaders(reply, digest);
+    if (bytes === 'NOT_MODIFIED') await reply.code(304).send();
+    else await reply.type('image/png').send(bytes);
   }
   @Get(MINIAPP_APPEARANCE_IMAGE_ROUTE)
   async image(
@@ -71,11 +91,8 @@ export class MiniAppAppearanceAssetsController {
     if (image === null || !MINIAPP_APPEARANCE_IMAGE_TYPES.includes(image.mimeType)) {
       throw errors.notFound(MINIAPP_ERROR_CODES.MINIAPP_NOT_FOUND, 'Mini App image not found.');
     }
-    await reply
-      .header('Cache-Control', 'public, max-age=60')
-      .header('X-Content-Type-Options', 'nosniff')
-      .header('Content-Security-Policy', "default-src 'none'; sandbox")
-      .type(image.mimeType)
-      .send(Buffer.from(image.bytes));
+    artworkHeaders(reply, digest);
+    if (matchesValidator(reply, digest)) await reply.code(304).send();
+    else await reply.type(image.mimeType).send(Buffer.from(image.bytes));
   }
 }

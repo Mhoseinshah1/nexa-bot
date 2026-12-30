@@ -49,8 +49,8 @@ export interface MiniAppAppearanceRepository {
     botId: BotInstanceId,
     shop: ArtShop,
     digest: string,
-    audience: 'ADMIN' | 'PUBLIC',
-  ): Promise<Buffer | null>;
+    audience: 'ADMIN' | 'PUBLIC' | 'REVALIDATE',
+  ): Promise<{ bytes: Buffer | null } | null>;
   setArt(
     scope: TenantContext,
     botId: BotInstanceId,

@@ -1,7 +1,10 @@
 import { Body, Controller, Get, Inject, Param, Post, Query, Req, Res } from '@nestjs/common';
+import type { ZodType } from 'zod';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import {
   API_PREFIX,
+  COMMERCE_ERROR_CODES,
+  MINIAPP_APPEARANCE_IMAGE_MAX_BYTES,
   CATALOG_ART_ROUTE,
   artShopSchema,
   miniAppImageDigestSchema,
@@ -16,6 +19,20 @@ import {
 } from '@nexa/contracts';
 import { CONTAINER, type Container } from '../../container.js';
 import { authenticateAdmin } from './authenticated-request.js';
+
+// The encoded-size cap is enforced before the service decodes any bytes.
+function parseUpload<T>(schema: ZodType<T>, body: unknown): T {
+  const result = schema.safeParse(body);
+  if (result.success) return result.data;
+  const issue = result.error.issues.find((item) => item.path.at(-1) === 'contentBase64');
+  if (issue) {
+    throw errors.validation(COMMERCE_ERROR_CODES.MEDIA_INVALID, 'Invalid image data.', {
+      reason: issue.code === 'too_big' ? 'TOO_LARGE' : 'UNREADABLE',
+      maxBytes: MINIAPP_APPEARANCE_IMAGE_MAX_BYTES,
+    });
+  }
+  throw result.error;
+}
 
 @Controller(API_PREFIX)
 export class AdminMiniAppAppearanceController {
@@ -76,7 +93,7 @@ export class AdminMiniAppAppearanceController {
       actor,
       botInstanceIdSchema.parse(id),
       artShopSchema.parse(shop),
-      saveCatalogArtSchema.parse(body),
+      parseUpload(saveCatalogArtSchema, body),
     );
   }
   @Get(MINIAPP_APPEARANCE_ROUTES.design)
@@ -96,7 +113,7 @@ export class AdminMiniAppAppearanceController {
       scope,
       actor,
       botInstanceIdSchema.parse(id),
-      saveMiniAppAppearanceSchema.parse(body),
+      parseUpload(saveMiniAppAppearanceSchema, body),
     );
   }
 

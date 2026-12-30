@@ -35,6 +35,8 @@ export const MINIAPP_APPEARANCE_IMAGE_TYPES = ['image/png', 'image/jpeg'] as con
 
 // At most three images in one atomic save. Their Base64 and the bounded settings fit the API body limit.
 export const MINIAPP_APPEARANCE_IMAGE_MAX_BYTES = 192 * 1024;
+// Catalogue images are decoded by the isolated, pixel-bounded JPEG/PNG worker.
+export const CATALOG_IMAGE_MAX_SIDE = 2048;
 
 export const MINIAPP_APPEARANCE_ROUTES = {
   design: '/miniapp-appearance/:botInstanceId',
