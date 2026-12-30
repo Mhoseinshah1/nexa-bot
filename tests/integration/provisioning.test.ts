@@ -378,6 +378,13 @@ describe('provisioning invariants', () => {
      * case proves is the ordinary two-worker outcome; the case below proves the
      * predicate, by making the interleaving.
      */
+    const skipped = await ctx.container.uow.run(tenantA, (tx) =>
+      operations.claimDue(tenantA, 'busy-panel', now, lease, tx, {
+        excludedPanels: [panelA],
+        excludedServices: [],
+      }),
+    );
+    expect(skipped, 'a paused panel costs no claim or attempt').toBeNull();
     const first = await claim('worker-1', now, lease);
     const second = await claim('worker-2', now, lease);
 
