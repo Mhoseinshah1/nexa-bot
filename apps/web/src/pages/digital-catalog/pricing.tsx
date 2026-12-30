@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import {
+  convertQuoteCurrency,
   digitalPricingRuleSchema,
   digitalPrice,
   digitalDiscountMinor,
@@ -68,6 +69,18 @@ function comparableCost(context: PricingContext, rule: DigitalPricingRule | null
   const { cost, currency, rate, retailConversion } = context;
   if (!cost || !nonnegative(cost.amountMinor)) return null;
   if (cost.currency === currency || cost.amountMinor === '0') return cost.amountMinor;
+  if (
+    (cost.currency === 'IRR' || cost.currency === 'IRT') &&
+    (currency === 'IRR' || currency === 'IRT')
+  ) {
+    const { mantissa, scale } = convertQuoteCurrency(
+      { mantissa: BigInt(cost.amountMinor), scale: 0 },
+      cost.currency,
+      currency,
+    );
+    const divisor = 10n ** BigInt(scale);
+    return ((mantissa + divisor - 1n) / divisor).toString();
+  }
   const conversion = rule?.conversion ?? retailConversion;
   if (!conversion || conversion.asset !== cost.currency) return null;
   const basis = digitalPricingRuleSchema.safeParse({

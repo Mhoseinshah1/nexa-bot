@@ -114,6 +114,41 @@ describe('digital catalog admin pages', () => {
     },
   );
 
+  it.each([false, true])('compares fixed rial and toman costs exactly, reseller=%s', (tier) => {
+    const warning = t(tier ? 'web.digital_reseller_below_cost' : 'web.dp_below_cost');
+    const fields = (
+      currency: 'IRT' | 'IRR',
+      amount: string,
+      unit: 'IRT' | 'IRR' | 'USD' | 'USDT',
+      amountMinor: string,
+    ) => (
+      <PriceFields
+        context={{ currency, cost: { amountMinor, currency: unit }, rate: null }}
+        input={{ pricing: null, discountBps: null }}
+        {...(tier ? { retail: '2000' } : {})}
+        amount={amount}
+        change={() => {}}
+      />
+    );
+    const view = renderPage(fields('IRT', '100', 'IRR', '1001'));
+    expect(screen.getByText(warning)).toBeVisible();
+    view.rerender(fields('IRT', '100', 'IRR', '1000'));
+    expect(screen.queryByText(warning)).toBeNull();
+    expect(screen.queryByText(t('web.dp_cost_unavailable'))).toBeNull();
+    view.rerender(fields('IRR', '999', 'IRT', '100'));
+    expect(screen.getByText(warning)).toBeVisible();
+    view.rerender(fields('IRR', '1000', 'IRT', '100'));
+    expect(screen.queryByText(warning)).toBeNull();
+    expect(screen.queryByText(t('web.dp_cost_unavailable'))).toBeNull();
+    view.rerender(fields('IRR', '999999999999999', 'IRT', '999999999999999'));
+    expect(screen.getByText(warning)).toBeVisible();
+    for (const asset of ['USD', 'USDT'] as const) {
+      view.rerender(fields('IRT', '100', asset, '1001'));
+      expect(screen.queryByText(warning)).toBeNull();
+      expect(screen.getByText(t('web.dp_cost_unavailable'))).toBeVisible();
+    }
+  });
+
   it('compares foreign procurement with the same exact rule, without applying its retail rounding to cost', () => {
     const fields = (cost: string, asset: 'USD' | 'USDT', step = '1') => (
       <PriceFields
