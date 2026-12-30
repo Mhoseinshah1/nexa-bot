@@ -235,6 +235,7 @@ export class ServiceAutoDeleteService implements AutoDeleteExecutionGuard {
             service.providerUserId === preparedService.providerUserId &&
             service.subscriptionRef === preparedService.subscriptionRef &&
             service.customerId === preparedService.customerId &&
+            service.trafficUsedBytes === preparedService.trafficUsedBytes &&
             service.trafficLimitBytes === preparedService.trafficLimitBytes &&
             service.expiresAt?.getTime() === preparedService.expiresAt?.getTime()));
       return historical &&
