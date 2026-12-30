@@ -1422,20 +1422,90 @@ describe('TonPays V2 custom checkout in the bot', () => {
     expect((await moneyMoved()).entries).toEqual([]);
   }, 90_000);
 
-  it('F-01 bounds automatic reads even if the provider remains pending', async () => {
-    clock.at(clock.now());
-    await choose();
-    for (let i = 1; i <= 85; i++) await minute();
-    expect(
-      await rows(
-        sql`SELECT provider_status, next_inquiry_at, post_deadline_inquiries FROM gateway_invoices`,
-      ),
-    ).toEqual([{ provider_status: 'pending', next_inquiry_at: null, post_deadline_inquiries: 3 }]);
-    const topup = await topupCallback();
-    await tapOn(updateSeq, topup);
-    expect(await rows(sql`SELECT id FROM payments WHERE method='GATEWAY'`)).toHaveLength(1);
-    expect(lastReply()).toContain('دوباره پرداخت نکنید');
-  }, 90_000);
+  it.each(['admin', 'customer and callback'])(
+    'F-01 keeps a post-expiry read after early %s checks of an open provider invoice',
+    async (source) => {
+      clock.at(clock.now());
+      provider.at = clock.now();
+      provider.lifetimeMs = 65 * 60_000;
+      const { paymentId, message } = await choose();
+      for (let i = 1; i <= 60; i++) await minute();
+      const spent = async () => {
+        const [row] = await rows<{ used: number }>(
+          sql`SELECT post_deadline_inquiries AS used FROM gateway_invoices`,
+        );
+        return row!.used;
+      };
+      const automatic = await spent();
+      for (let i = 61; i <= 63; i++) {
+        clock.at(new Date(provider.at.getTime() + i * 60_000));
+        const before = provider.calls.length;
+        if (source === 'admin') {
+          expect(
+            await ctx.container.payments.operate(tenantA, owner, paymentId, {
+              operation: 'REFRESH',
+              confirmed: true,
+              idempotencyKey: key(),
+            }),
+          ).toBe(true);
+        } else if (i === 63) {
+          provider.verification = 'verified';
+          expect(await deliver('invoice.verified')).toBe('STORED');
+        } else await tapOn(message, `gc:${paymentId}`);
+        await pass();
+        expect(provider.calls.length).toBe(before + 1);
+      }
+      expect.soft(await spent()).toBe(automatic);
+      const before = provider.calls.length;
+      await minute();
+      provider.status = 'expired';
+      await minute();
+      expect(provider.calls.length).toBe(before);
+      await minute();
+      expect(provider.calls.length).toBe(before + 1);
+      expect(
+        await rows(
+          sql`SELECT provider_status, next_inquiry_at, post_deadline_inquiries FROM gateway_invoices`,
+        ),
+      ).toEqual([
+        {
+          provider_status: 'expired',
+          next_inquiry_at: null,
+          post_deadline_inquiries: automatic + 1,
+        },
+      ]);
+      const topup = await topupCallback();
+      await tapOn(updateSeq, topup);
+      expect(await rows(sql`SELECT id FROM payments WHERE method='GATEWAY'`)).toHaveLength(2);
+      expect((await moneyMoved()).entries).toEqual([]);
+    },
+    90_000,
+  );
+
+  it.each(['fixed', 'moving'])(
+    'F-01 bounds automatic reads even if the provider remains pending with a %s expiry',
+    async (expiry) => {
+      clock.at(clock.now());
+      provider.at = clock.now();
+      await choose();
+      for (let i = 1; i <= 85; i++) {
+        if (expiry === 'moving' && i >= 60) provider.lifetimeMs = (i + 2) * 60_000;
+        await minute();
+      }
+      expect(
+        await rows(
+          sql`SELECT provider_status, next_inquiry_at, post_deadline_inquiries FROM gateway_invoices`,
+        ),
+      ).toEqual([
+        { provider_status: 'pending', next_inquiry_at: null, post_deadline_inquiries: 3 },
+      ]);
+      const topup = await topupCallback();
+      await tapOn(updateSeq, topup);
+      expect(await rows(sql`SELECT id FROM payments WHERE method='GATEWAY'`)).toHaveLength(1);
+      expect(lastReply()).toContain('دوباره پرداخت نکنید');
+    },
+    90_000,
+  );
 
   it('F-01 limits repeated post-expiry throttling without bypassing Retry-After', async () => {
     clock.at(clock.now());
