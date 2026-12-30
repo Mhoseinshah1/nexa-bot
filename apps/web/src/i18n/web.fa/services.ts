@@ -15,7 +15,6 @@ export const WEB_FA_SERVICES = {
   'web.ad_warning': 'هشدارهای معوق',
   'web.ad_history': 'سابقهٔ پاک‌سازی',
   'web.ad_blocked': 'توقف عملیات',
-  'web.ad_unknown': 'نیازمند بررسی',
   'web.ad_notice': 'وضعیت هشدار',
   'web.ad_held': 'حذف متوقف شد',
   'web.ad_deadline': 'پایان مهلت سیاست',
