@@ -607,6 +607,7 @@ export function resolve(
           mayViewCatalog={may('catalog.view')}
           mayMassStatus={may('services.mass.status') && may('services.edit')}
           mayMassGrant={may('services.mass.grant')}
+          mayResolveWarnings={!impersonated && may('services.terminate')}
         />
       ),
       crumbs: [{ label: t('web.services_title') }],

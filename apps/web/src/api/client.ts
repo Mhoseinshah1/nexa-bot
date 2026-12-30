@@ -1,4 +1,9 @@
 import {
+  SERVICE_LIFECYCLE_ROUTES,
+  serviceLifecyclePageSchema,
+  retryServiceWarningResultSchema,
+  type ServiceLifecycleQuery,
+  type RetryServiceWarning,
   broadcastEmojiUsageResponseSchema,
   appearanceDeliveryResponseSchema,
   type AppearanceDeliveryPreview,
@@ -1501,6 +1506,19 @@ export function saveSetting(
  */
 export function fetchAutoDeletePreview(): Promise<ServiceAutoDeletePreviewResponse> {
   return authedGet(SERVICE_AUTO_DELETE_PREVIEW_ROUTE, serviceAutoDeletePreviewResponseSchema);
+}
+
+export function fetchServiceLifecycle(input: ServiceLifecycleQuery) {
+  const params = new URLSearchParams({ filter: input.filter });
+  if (input.cursor) params.set('cursor', input.cursor);
+  return authedGet(
+    SERVICE_LIFECYCLE_ROUTES.list + '?' + params.toString(),
+    serviceLifecyclePageSchema,
+  );
+}
+
+export function retryServiceWarning(input: RetryServiceWarning) {
+  return post(SERVICE_LIFECYCLE_ROUTES.retry, input, retryServiceWarningResultSchema);
 }
 
 export function fetchFeatureFlags(): Promise<FeatureFlagListResponse> {
