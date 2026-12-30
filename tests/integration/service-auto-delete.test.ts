@@ -1493,14 +1493,14 @@ describe('PR-3 — automatic deletion of finished services', () => {
   it('protects generic refunds on paid original orders even after planning', async () => {
     const queued = await queuedAutoDelete('969851');
     await run(sql`INSERT INTO refunds(id,tenant_id,payment_id,customer_id,order_id,state,channel,amount,currency,reason,requested_by_admin_id)
-      SELECT ${ctx.container.ids.uuid()},p.tenant_id,p.id,p.customer_id,p.order_id,'REQUESTED','WALLET_CREDIT',
+      SELECT ${ctx.container.ids.uuid()},p.tenant_id,p.id,p.customer_id,p.order_id,'REQUESTED','EXTERNAL_MANUAL',
         p.amount,p.currency,'Refund requested',${a.owner.id} FROM payments p JOIN services s
         ON p.order_id=s.order_id AND p.tenant_id=s.tenant_id WHERE s.id=${queued.serviceId}
         AND p.business_domain='VPN' AND p.state='CONFIRMED'`);
     const page = () =>
       ctx.container.serviceAutoDelete.lifecycle(tenantA, a.owner, { filter: 'FINANCIAL' });
     expect((await page()).items).toMatchObject([{ serviceId: queued.serviceId, financial: true }]);
-    await run(sql`UPDATE refunds SET state='AWAITING_EXTERNAL',channel='EXTERNAL_MANUAL'
+    await run(sql`UPDATE refunds SET state='AWAITING_EXTERNAL'
       WHERE tenant_id=${tenantA.tenantId} AND order_id=(SELECT order_id FROM services WHERE id=${queued.serviceId})`);
     expect((await page()).items).toMatchObject([{ serviceId: queued.serviceId, financial: true }]);
     await ctx.container.provisionerLoop.tick();
