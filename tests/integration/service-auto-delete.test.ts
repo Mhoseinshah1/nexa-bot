@@ -515,7 +515,17 @@ describe('PR-3 — automatic deletion of finished services', () => {
     await age(id, 3);
     await run(sql`UPDATE services SET traffic_exhausted_observed_at = expires_at WHERE id = ${id}`);
     expect((await ctx.container.serviceAutoDelete.runOnce(tenantA)).warned).toBe(1);
+    const previous = String((await runsOf(id))[0]?.['id']);
     await setSetting(a, 'after_traffic_days', 0);
+    const reader = new DrizzleNotificationSubjectReader(ctx.container.database.db);
+    expect(
+      await reader.stillHolds(
+        tenantA,
+        'SERVICE_AUTO_DELETE_WARNING',
+        previous,
+        ctx.container.clock.now(),
+      ),
+    ).toBe(false);
     await setSetting(a, 'after_time_days', 2);
     expect((await ctx.container.serviceAutoDelete.runOnce(tenantA)).warned).toBe(1);
     expect(await runsOf(id)).toMatchObject([
@@ -523,6 +533,30 @@ describe('PR-3 — automatic deletion of finished services', () => {
       { cause: 'TIME', state: 'SCHEDULED' },
     ]);
     expect(await terminates(id)).toHaveLength(0);
+  });
+
+  it('distinguishes a legacy expiry from the first ordinary expiry after rollout', async () => {
+    await setSetting(a, 'after_time_days', 1);
+    const legacy = await activeService(a, '969808');
+    const future = await activeService(a, '969809');
+    await run(sql`UPDATE services SET auto_delete_legacy = true WHERE id IN (${legacy},${future})`);
+    await run(
+      sql`UPDATE services SET expires_at = now() - interval '100 days' WHERE id = ${legacy}`,
+    );
+    await run(sql`UPDATE services SET expires_at = clock_timestamp() WHERE id = ${future}`);
+    await ctx.container.provisionerLoop.tick();
+    expect(
+      await rows(sql`SELECT id,auto_delete_legacy FROM services WHERE id IN (${legacy},${future})
+      AND state='EXPIRED' ORDER BY id`),
+    ).toEqual([
+      { id: legacy, auto_delete_legacy: true },
+      { id: future, auto_delete_legacy: false },
+    ]);
+    await age(future, 2);
+    await ctx.container.serviceAutoDelete.runOnce(tenantA);
+    expect(await runsOf(legacy)).toHaveLength(0);
+    expect(await runsOf(future)).toMatchObject([{ cause: 'TIME', state: 'SCHEDULED' }]);
+    expect(await warnings()).toHaveLength(1);
   });
 
   it('stores the moment and the cause when a service expires: traffic used up → TRAFFIC, else TIME', async () => {
