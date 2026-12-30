@@ -4341,6 +4341,25 @@ export class ProvisionerService {
 
     const actor = this.actor();
     const recorded = await this.deps.uow.run(scope, async (tx) => {
+      if (automaticDelete) {
+        const current = await this.deps.services.lockForUpdate(scope, serviceId, tx);
+        await this.deps.services.lockLifecycle(scope, serviceId, tx);
+        // Keep a positive receipt, but never close a newer service cycle after a slow DELETE.
+        if (
+          current === null ||
+          current.panelId !== service.panelId ||
+          current.customerId !== service.customerId ||
+          current.providerUsername !== service.providerUsername ||
+          current.providerClientId !== service.providerClientId ||
+          current.providerUserId !== service.providerUserId ||
+          current.subscriptionRef !== service.subscriptionRef ||
+          current.expiresAt?.getTime() !== service.expiresAt?.getTime() ||
+          current.trafficLimitBytes !== service.trafficLimitBytes ||
+          !(await this.deps.autoDeleteGuard.identifiesCycle(scope, operation, tx))
+        ) {
+          throw new Error('Automatic deletion lost its service cycle after dispatch');
+        }
+      }
       const settled = await this.deps.operations.transition(
         scope,
         operation.id,
