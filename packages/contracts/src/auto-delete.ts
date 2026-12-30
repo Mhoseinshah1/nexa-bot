@@ -218,6 +218,7 @@ export const retryServiceWarningSchema = z
   .object({
     runId: z.string().uuid(),
     evidence: z.enum(['FAILED', 'CONFIRMED_NOT_SENT']),
+    idempotencyKey: z.string().min(8).max(255),
   })
   .strict();
 export type RetryServiceWarning = z.infer<typeof retryServiceWarningSchema>;
