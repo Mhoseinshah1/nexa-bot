@@ -305,6 +305,7 @@ export const SYSTEM_PATH_ALLOWLIST: readonly string[] = [
   // tenant, order, customer and confirmed payment; allocation delivery stays tenant-bound.
   'reason: digital order: persist confirmed terms',
   'reason: digital order: inventory custody',
+  'reason: digital inventory: index legacy item digests',
   'reason: digital fulfillment: record the paid order outcome',
   'reason: digital fulfillment: hand over the waiting codes',
   // The hand-made part: the operator's permission, the claim and the tenant are checked before

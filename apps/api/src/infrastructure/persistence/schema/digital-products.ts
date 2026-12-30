@@ -336,6 +336,17 @@ export const dpOrderLines = pgTable(
   ],
 ).enableRLS();
 
+// The random tenant key is sealed, archived and rewrapped independently of each code.
+export const dpInventoryDigestKeys = pgTable(
+  'dp_inventory_digest_keys',
+  {
+    tenantId: tenantId().primaryKey(),
+    digestCiphertext: text('digest_ciphertext').notNull(),
+    digestKeyId: text('digest_key_id').notNull(),
+  },
+  () => [...custodyPolicies(null), tenantPolicy()],
+).enableRLS();
+
 export const dpInventoryItems = pgTable(
   'dp_inventory_items',
   {
@@ -345,6 +356,7 @@ export const dpInventoryItems = pgTable(
     state: text('state', { enum: DIGITAL_INVENTORY_STATES }).notNull().default('AVAILABLE'),
     codeCiphertext: text('code_ciphertext').notNull(),
     codeKeyId: text('code_key_id').notNull(),
+    codeDigest: text('code_digest'),
     expiresAt: timestamptz('expires_at'),
     holdVersion: integer('hold_version').notNull().default(0),
     reservedUntil: timestamptz('reserved_until'),
@@ -353,6 +365,7 @@ export const dpInventoryItems = pgTable(
   },
   (table) => [
     primaryKey({ columns: [table.tenantId, table.id] }),
+    // The unique digest and pending backfill indexes are built in online-indexes.ts.
     uniqueIndex('dp_inventory_items_id_key').on(table.id),
     unique('dp_inventory_items_variant_key').on(table.tenantId, table.id, table.variantId),
     index('dp_inventory_items_intake_idx').on(table.tenantId, table.variantId, table.id),

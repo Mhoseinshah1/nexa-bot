@@ -1,6 +1,6 @@
 import { createHmac, randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   API_PREFIX,
   AUTH_ROUTES,
@@ -12,6 +12,7 @@ import {
   miniAppPath,
 } from '@nexa/contracts';
 import type { ApiApp } from '../../apps/api/src/bootstrap';
+import { DrizzleDigitalInventory } from '../../apps/api/src/modules/commerce/digital-inventory/infrastructure/drizzle-digital-inventory';
 import { seed } from '../../apps/api/src/infrastructure/persistence/seed';
 import {
   adminActorFor,
@@ -120,6 +121,80 @@ describe('digital inventory against application-role RLS', () => {
     expect(response.body).not.toContain(SAMPLE);
     return response.json() as { previewId: string; newCount: number; duplicateCount: number };
   }
+
+  it('commits at most one legacy page per request and resumes from pending rows', async () => {
+    const db = api.container.database.db;
+    const rows = Array.from({ length: 201 }, (_, i) => {
+      const id = randomUUID();
+      const sealed = api.container.cipher.encrypt('legacy-' + i, {
+        purpose: 'digital_inventory.code',
+        tenantId: tenantA.tenantId,
+        entityId: id,
+      });
+      return sql`(${tenantA.tenantId}, ${id}, ${variant}, 'ALLOCATED', ${sealed.ciphertext}, ${sealed.keyId}, now())`;
+    });
+    await db.execute(sql`INSERT INTO dp_inventory_items
+      (tenant_id, id, variant_id, state, code_ciphertext, code_key_id, created_at)
+      VALUES ${sql.join(rows, sql`,`)}`);
+    const first = await post('/preview', { variantId: variant, codes: [SAMPLE], expiresAt: null });
+    expect(first.statusCode, first.body).toBe(409);
+    expect(first.body).toContain('INVENTORY_INDEX_PROGRESS');
+    expect(first.body).not.toContain(SAMPLE);
+    const count = async () =>
+      (
+        await db.execute(
+          sql`SELECT count(code_digest)::int AS indexed FROM dp_inventory_items WHERE variant_id=${variant} AND state='ALLOCATED'`,
+        )
+      ).rows[0];
+    expect(await count()).toMatchObject({ indexed: 200 });
+    expect(await preview(['legacy-200', 'legacy-0', SAMPLE])).toMatchObject({
+      newCount: 1,
+      duplicateCount: 2,
+    });
+    expect(await count()).toMatchObject({ indexed: 201 });
+    // Each adapter method issues one query. Compare a populated and an empty variant.
+    const empty = await seedVariant(SEED_IDS.tenantA);
+    const pending = vi.spyOn(DrizzleDigitalInventory.prototype, 'unindexed');
+    const lookup = vi.spyOn(DrizzleDigitalInventory.prototype, 'existing');
+    try {
+      for (const variantId of [empty, variant]) {
+        const response = await post('/preview', { variantId, codes: [SAMPLE], expiresAt: null });
+        expect(response.statusCode, response.body).toBe(201);
+        expect(pending).toHaveBeenCalledTimes(2);
+        expect(lookup).toHaveBeenCalledTimes(1);
+        pending.mockClear();
+        lookup.mockClear();
+      }
+    } finally {
+      pending.mockRestore();
+      lookup.mockRestore();
+    }
+  });
+
+  it('indexes legacy sold stock once and looks up duplicates without opening stock again', async () => {
+    const db = api.container.database.db;
+    const id = randomUUID();
+    const sealed = api.container.cipher.encrypt(SAMPLE, {
+      purpose: 'digital_inventory.code',
+      tenantId: tenantA.tenantId,
+      entityId: id,
+    });
+    await db.execute(sql`INSERT INTO dp_inventory_items
+      (tenant_id, id, variant_id, state, code_ciphertext, code_key_id, created_at)
+      VALUES (${tenantA.tenantId}, ${id}, ${variant}, 'ALLOCATED', ${sealed.ciphertext}, ${sealed.keyId}, now())`);
+    expect(await preview([SAMPLE])).toMatchObject({ newCount: 0, duplicateCount: 1 });
+    const check = await db.execute(
+      sql`SELECT length(code_digest) AS size FROM dp_inventory_items WHERE id=${id}`,
+    );
+    expect(check.rows[0]).toMatchObject({ size: 64 });
+    await db.execute(
+      sql`UPDATE dp_inventory_items SET code_ciphertext='unreadable' WHERE id=${id}`,
+    );
+    expect(await preview([SAMPLE, 'new-code', 'new-code'])).toMatchObject({
+      newCount: 1,
+      duplicateCount: 2,
+    });
+  });
 
   it('previews counts only, rejects unauthorised or cross-tenant intake, and serializes confirmations', async () => {
     const otherVariant = await seedVariant(SEED_IDS.tenantB);

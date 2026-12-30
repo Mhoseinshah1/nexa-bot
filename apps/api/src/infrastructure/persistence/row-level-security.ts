@@ -107,6 +107,9 @@ BEGIN
   IF to_regclass('public.dp_inventory_deliveries') IS NOT NULL THEN
     GRANT INSERT (tenant_id, id, variant_id, code_ciphertext, code_key_id, expires_at, created_at)
       ON public.dp_inventory_items TO ${APP_ROLE};
+    IF to_regclass('public.dp_inventory_digest_keys') IS NOT NULL THEN
+      GRANT INSERT (code_digest) ON public.dp_inventory_items TO ${APP_ROLE};
+    END IF;
     GRANT INSERT ON public.dp_reveal_audits TO ${APP_ROLE};
   END IF;
   GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO ${APP_ROLE}, ${SYSTEM_ROLE};

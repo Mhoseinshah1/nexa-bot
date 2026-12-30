@@ -1,3 +1,4 @@
+import { createHmac, randomBytes } from 'node:crypto';
 import {
   COMMERCE_ERROR_CODES,
   DIGITAL_STOCK_MAX_UPLOAD_BYTES,
@@ -87,9 +88,18 @@ export class DigitalInventoryService {
     await this.assertIntakePermission(scope, actor, INTAKE_DENIAL);
     const parsed = digitalInventoryPreviewSchema.safeParse(command);
     if (!parsed.success) throw invalidIntake();
-    const input = parsed.data;
+    const input = { ...parsed.data, variantId: parsed.data.variantId.toLowerCase() };
     const actorId = adminId(actor);
     validateInput(input, this.deps.clock.now());
+    // Historical rows are indexed once, in independently committed, resumable pages.
+    // The confirmation path never decrypts stock or waits for a full-table scan.
+    if (await this.indexLegacyPage(scope, actor, input.variantId)) {
+      throw errors.conflict(
+        COMMERCE_ERROR_CODES.COMMERCE_REQUEST_INVALID,
+        'Previous stock is being indexed. Repeat the preview to continue.',
+        { reason: 'INVENTORY_INDEX_PROGRESS' },
+      );
+    }
     const fresh = await this.deps.uow.runSnapshot(scope, (tx) => this.unseen(tenantId, input, tx));
     const previewId = this.deps.ids.uuid();
     const sealed = this.deps.cipher.encrypt(
@@ -156,23 +166,21 @@ export class DigitalInventoryService {
         const draft = openPreview(this.deps.cipher, raw, tenantId, previewId);
         if (draft.actorId !== actorId || draft.expectedCount !== typedCount || typedCount < 1)
           throw intakeConflict();
-        await this.deps.repository.lock(
-          tx,
-          `digital-intake-variant:${tenantId}:${draft.variantId}`,
-        );
+        await this.deps.repository.lock(tx, variantLock(tenantId, draft.variantId));
         const fresh = await this.unseen(tenantId, draft, tx);
         const now = this.deps.clock.now();
         if (fresh.size !== typedCount || draft.expiresPreviewAt <= now.getTime())
           throw intakeConflict();
         validateInput(draft, now);
 
-        const rows = [...fresh].map((code) => {
+        const rows = [...fresh].map(([code, codeDigest]) => {
           const id = this.deps.ids.uuid();
           const sealed = this.deps.cipher.encrypt(code, cipherContext(tenantId, id));
           return {
             id,
             tenantId,
             variantId: draft.variantId,
+            codeDigest,
             codeCiphertext: sealed.ciphertext,
             codeKeyId: sealed.keyId,
             expiresAt: draft.expiresAt === null ? null : new Date(draft.expiresAt),
@@ -331,6 +339,7 @@ export class DigitalInventoryService {
     try {
       await this.deps.guard.check(scope, actor, 'digital.inventory.ingest');
       refuseImpersonatedSecretWrite(actor, 'digital_inventory.code');
+      refuseImpersonatedSecretWrite(actor, 'digital_inventory.digest_key');
     } catch (error) {
       await recordMutationDenial(
         this.deps,
@@ -344,25 +353,74 @@ export class DigitalInventoryService {
     }
   }
 
-  private async unseen(
-    tenantId: string,
-    input: PreviewInput,
-    tx: TransactionScope,
-  ): Promise<Set<string>> {
-    if (!(await this.deps.repository.hasVariant(tenantId, input.variantId, tx)))
-      throw intakeConflict();
-    const unseen = new Set(input.codes);
-    let cursor: string | undefined;
-    while (unseen.size > 0) {
-      const rows = await this.deps.repository.stockPage(tenantId, input.variantId, cursor, tx);
-      for (const row of rows) {
-        unseen.delete(this.deps.cipher.decrypt(row, cipherContext(tenantId, row.id)));
+  private async indexLegacyPage(scope: TenantContext, actor: ActorContext, variantId: string) {
+    const tenantId = requireTenantId(scope);
+    const repository = this.deps.repository;
+    const pageSize = 200;
+    return this.deps.uow.run(scope, async (tx) => {
+      await repository.lock(tx, variantLock(tenantId, variantId));
+      await this.deps.guard.check(scope, actor, 'digital.inventory.ingest', tx);
+      if (
+        !(await this.deps.scopeActivity.scopeIsActive(scope, tx)) ||
+        !(await repository.hasVariant(tenantId, variantId, tx))
+      )
+        throw intakeConflict();
+      const context = digestContext(tenantId);
+      if (!(await repository.digestKey(tenantId, tx))) {
+        const sealed = this.deps.cipher.encrypt(randomBytes(32).toString('base64'), context);
+        await repository.createDigestKey(tenantId, sealed, tx);
       }
-      cursor = rows.at(-1)?.id;
-      if (cursor === undefined) break;
-    }
-    return unseen;
+      const rows = await repository.unindexed(tenantId, variantId, pageSize, tx);
+      if (rows.length === 0) return false;
+      const digest = await this.digestFor(tenantId, variantId, tx);
+      await repository.indexBatch(
+        tenantId,
+        variantId,
+        rows.map((row) => ({
+          id: row.id,
+          digest: digest(this.deps.cipher.decrypt(row, cipherContext(tenantId, row.id))),
+        })),
+        tx,
+      );
+      return rows.length === pageSize;
+    });
   }
+
+  private async digestFor(tenantId: string, variantId: string, tx: TransactionScope) {
+    const sealed = await this.deps.repository.digestKey(tenantId, tx);
+    if (!sealed) throw intakeConflict();
+    const key = Buffer.from(this.deps.cipher.decrypt(sealed, digestContext(tenantId)), 'base64');
+    if (key.length !== 32) throw intakeConflict();
+    return (code: string) =>
+      createHmac('sha256', key)
+        .update(JSON.stringify([tenantId.toLowerCase(), variantId.toLowerCase(), code.trim()]))
+        .digest('hex');
+  }
+
+  private async unseen(tenantId: string, input: PreviewInput, tx: TransactionScope) {
+    const repo = this.deps.repository;
+    // A previous binary may have inserted unindexed codes after the preview.
+    if (
+      !(await repo.hasVariant(tenantId, input.variantId, tx)) ||
+      (await repo.unindexed(tenantId, input.variantId, 1, tx)).length > 0
+    )
+      throw intakeConflict();
+    const digest = await this.digestFor(tenantId, input.variantId, tx);
+    const candidates = new Map(input.codes.map((code) => [code, digest(code)] as const));
+    const existing = new Set(
+      await repo.existing(tenantId, input.variantId, [...candidates.values()], tx),
+    );
+    for (const [code, value] of candidates) if (existing.has(value)) candidates.delete(code);
+    return candidates;
+  }
+}
+
+function variantLock(tenantId: string, variantId: string) {
+  return `digital-intake-variant:${tenantId.toLowerCase()}:${variantId.toLowerCase()}`;
+}
+
+function digestContext(tenantId: string) {
+  return { purpose: 'digital_inventory.digest_key', tenantId, entityId: tenantId } as const;
 }
 
 function adminId(actor: ActorContext): string {

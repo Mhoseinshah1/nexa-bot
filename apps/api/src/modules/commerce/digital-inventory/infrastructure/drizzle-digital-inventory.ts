@@ -1,8 +1,11 @@
-import { and, asc, count, eq, gt, gte, isNull, lte, or, sql } from 'drizzle-orm';
+import type { EncryptedSecret } from '@nexa/contracts';
+import { withSystemScopeIn } from '../../../../infrastructure/persistence/database-scope.js';
+import { and, asc, inArray, count, eq, gt, gte, isNull, lte, or, sql } from 'drizzle-orm';
 import {
   dpAllocations,
   dpInventoryDeliveries,
   dpInventoryItems,
+  dpInventoryDigestKeys,
   dpOrderLines,
   dpProducts,
   dpRevealAudits,
@@ -12,8 +15,6 @@ import {
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 
 import type { InventoryRepository, NewStockItem, RevealReceipt } from '../application/ports.js';
-
-const STOCK_PAGE_SIZE = 200;
 
 export class DrizzleDigitalInventory implements InventoryRepository {
   async lock(tx: TransactionScope, key: string): Promise<void> {
@@ -56,12 +57,58 @@ export class DrizzleDigitalInventory implements InventoryRepository {
     return rows.length !== 0;
   }
 
-  async stockPage(
+  async digestKey(tenantId: string, tx: TransactionScope) {
+    const [row] = await tx.tx
+      .select({
+        ciphertext: dpInventoryDigestKeys.digestCiphertext,
+        keyId: dpInventoryDigestKeys.digestKeyId,
+      })
+      .from(dpInventoryDigestKeys)
+      .where(eq(dpInventoryDigestKeys.tenantId, tenantId));
+    return row;
+  }
+
+  async createDigestKey(tenantId: string, sealed: EncryptedSecret, tx: TransactionScope) {
+    await tx.tx
+      .insert(dpInventoryDigestKeys)
+      .values({ tenantId, digestCiphertext: sealed.ciphertext, digestKeyId: sealed.keyId })
+      .onConflictDoNothing();
+  }
+
+  async existing(tenantId: string, variantId: string, digests: string[], tx: TransactionScope) {
+    const rows = await tx.tx
+      .select({ digest: dpInventoryItems.codeDigest })
+      .from(dpInventoryItems)
+      .where(
+        and(
+          eq(dpInventoryItems.tenantId, tenantId),
+          eq(dpInventoryItems.variantId, variantId),
+          inArray(dpInventoryItems.codeDigest, digests),
+        ),
+      );
+    return rows.flatMap((row) => row.digest ?? []);
+  }
+
+  async indexBatch(
     tenantId: string,
     variantId: string,
-    after: string | undefined,
+    rows: { id: string; digest: string }[],
     tx: TransactionScope,
   ) {
+    if (!('tenantId' in tx.scope) || tx.scope.tenantId !== tenantId)
+      throw new Error('inventory scope mismatch');
+    await withSystemScopeIn(tx.tx, 'digital inventory: index legacy item digests', async () => {
+      await tx.tx.execute(sql`UPDATE dp_inventory_items AS item SET code_digest = mapped.digest
+        FROM (VALUES ${sql.join(
+          rows.map((row) => sql`(${row.id}::uuid,${row.digest}::text)`),
+          sql`,`,
+        )}) AS mapped(id,digest)
+        WHERE item.tenant_id=${tenantId} AND item.variant_id=${variantId}
+          AND item.id=mapped.id AND item.code_digest IS NULL`);
+    });
+  }
+
+  async unindexed(tenantId: string, variantId: string, limit: number, tx: TransactionScope) {
     return tx.tx
       .select({
         id: dpInventoryItems.id,
@@ -73,11 +120,11 @@ export class DrizzleDigitalInventory implements InventoryRepository {
         and(
           eq(dpInventoryItems.tenantId, tenantId),
           eq(dpInventoryItems.variantId, variantId),
-          after === undefined ? undefined : gt(dpInventoryItems.id, after),
+          isNull(dpInventoryItems.codeDigest),
         ),
       )
       .orderBy(asc(dpInventoryItems.id))
-      .limit(STOCK_PAGE_SIZE);
+      .limit(limit);
   }
 
   async insert(rows: NewStockItem[], tx: TransactionScope): Promise<void> {
@@ -85,11 +132,11 @@ export class DrizzleDigitalInventory implements InventoryRepository {
     // on those columns. Name only the intake columns so custody remains system-writable.
     await tx.tx.execute(sql`
       INSERT INTO dp_inventory_items
-        (tenant_id, id, variant_id, code_ciphertext, code_key_id, expires_at, created_at)
+        (tenant_id, id, variant_id, code_ciphertext, code_key_id, code_digest, expires_at, created_at)
       VALUES ${sql.join(
         rows.map(
           (row) => sql`(
-        ${row.tenantId}, ${row.id}, ${row.variantId}, ${row.codeCiphertext}, ${row.codeKeyId},
+        ${row.tenantId}, ${row.id}, ${row.variantId}, ${row.codeCiphertext}, ${row.codeKeyId}, ${row.codeDigest},
         ${row.expiresAt?.toISOString() ?? null}, ${row.createdAt.toISOString()}
       )`,
         ),
