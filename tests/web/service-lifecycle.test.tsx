@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { SERVICE_LIFECYCLE_ROUTES } from '@nexa/contracts';
 import { ServiceLifecycle, unmatchedRows } from '../../apps/web/src/pages/service-lifecycle';
@@ -72,6 +72,27 @@ describe('service lifecycle', () => {
     });
     await waitFor(() => expect(api.calls.at(-1)?.url).toContain('filter=HISTORICAL'));
     expect(screen.queryByText(t('web.ad_report'))).toBeNull();
+  });
+  it('keeps rows without retry or advance while turning and clears them for another filter', async () => {
+    const held: ((response: Response) => void)[] = [];
+    const read = vi.fn(() => new Promise<Response>((resolve) => held.push(resolve)));
+    read.mockResolvedValueOnce(Response.json({ ...body, next: serviceId }));
+    vi.stubGlobal('fetch', read);
+    renderPage(<ServiceLifecycle mayResolve />);
+    fireEvent.click(screen.getByText(t('web.ad_open')));
+    await screen.findByText('S-781');
+    fireEvent.click(screen.getByRole('button', { name: t('web.page_next') }));
+    await waitFor(() => expect(held).toHaveLength(1));
+    expect(screen.getByText('S-781')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: t('web.ad_retry') })).toBeDisabled();
+    expect(screen.getByRole('button', { name: t('web.page_next') })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText(t('web.ad_filter')), { target: { value: 'TIME' } });
+    await waitFor(() => expect(held).toHaveLength(2));
+    expect(screen.queryByText('S-781')).toBeNull();
+    held[0]!(Response.json(body));
+    held[1]!(Response.json({ ...body, items: [] }));
+    await screen.findByText(t('web.empty'));
+    expect(screen.queryByText('S-781')).toBeNull();
   });
   it('requires explicit non-delivery confirmation before sending an ambiguous warning again', async () => {
     const api = stubApi([
