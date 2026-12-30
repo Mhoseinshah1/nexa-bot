@@ -731,21 +731,12 @@ export class ResellerAdminService {
     },
   ): Promise<{ readonly items: readonly ResellerListing[]; readonly next: ResellerCursor | null }> {
     await this.deps.guard.check(scope, actor, RESELLERS_VIEW_PERMISSION);
+    const { limit: requestedLimit, cursor, ...filter } = query;
     const limit =
-      query.limit === undefined
+      requestedLimit === undefined
         ? RESELLER_PAGE_DEFAULT
-        : Math.min(Math.max(1, Math.trunc(query.limit)), RESELLER_PAGE_MAX);
-    return this.deps.resellers.list(
-      scope,
-      {
-        ...(query.status === undefined ? {} : { status: query.status }),
-        ...(query.tierId === undefined ? {} : { tierId: query.tierId }),
-        ...(query.source === undefined ? {} : { source: query.source }),
-        ...(query.search === undefined ? {} : { search: query.search }),
-      },
-      limit,
-      query.cursor ?? null,
-    );
+        : Math.min(Math.max(1, Math.trunc(requestedLimit)), RESELLER_PAGE_MAX);
+    return this.deps.resellers.list(scope, filter, limit, cursor ?? null);
   }
 
   /** One reseller, by CUSTOMER id. Another tenant's customer is not found, never empty. */

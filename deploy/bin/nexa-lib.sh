@@ -179,7 +179,28 @@ nexa_env_value() {
 # needs; the callers that must never hang set it for the one call (`NEXA_COMPOSE_TIMEOUT=20
 # nexa_compose ps`, which bash scopes to that call). `--kill-after` because a client that
 # ignores TERM would otherwise outlive the deadline it was given.
+move_frozen_file() { printf '%s/move-frozen' "$NEXA_CONFIG_DIR"; }
+
+# Every start passes through this guard, even when called by the installer.
+move_refuse_if_frozen() {
+  [ ! -e "$(move_frozen_file)" ] && return 0
+  nexa_die "this server is FROZEN for a move (sudo botctl move export). Starting it would race the new server with the same bot tokens. Finish the move, or run 'sudo botctl move abort' to return to this server."
+}
+
 nexa_compose() {
+  case "${1:-}" in
+    up | start | restart) move_refuse_if_frozen ;;
+  esac
+  nexa_compose_invoke "$@"
+}
+
+# The sole exception is move abort, under the deployment lock. The marker must
+# remain in place until Compose confirms all the previously running roles started.
+nexa_resume_frozen_roles() {
+  nexa_compose_invoke start "$@"
+}
+
+nexa_compose_invoke() {
   ${NEXA_COMPOSE_TIMEOUT:+timeout --kill-after=5 "$NEXA_COMPOSE_TIMEOUT"} docker compose \
     --env-file "${NEXA_CONFIG_DIR}/deploy.env" \
     -f "${NEXA_DEPLOY_DIR}/compose.yml" \
@@ -281,6 +302,7 @@ ${service}
 # `compose up -d --remove-orphans` for the whole stack, honouring NEXA_DISABLED_ROLES. For the
 # callers that do not need the edge handling of `nexa_bring_up_with_edge`.
 nexa_up_stack() {
+  move_refuse_if_frozen
   local enabled
   enabled="$(nexa_enabled_services)" || {
     nexa_warn "cannot work out which services to start (see NEXA_DISABLED_ROLES in nexa.env)."
@@ -917,6 +939,7 @@ nexa_edge_compose() {
 }
 
 nexa_bring_up_with_edge() {
+  move_refuse_if_frozen
   local image="$1" edge="$2"
   if [ -z "$edge" ]; then
     nexa_warn "refusing to start the stack without an edge configuration generation."
