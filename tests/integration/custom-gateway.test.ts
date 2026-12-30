@@ -202,12 +202,12 @@ describe('the custom gateway, through the one settlement path', () => {
       provider: 'CUSTOM',
       config: { ...OPEN_ROUTE, customerFeeBasisPoints: options.fee ?? 0 },
     });
+    await setEndpoint(BASE, options.allowlist ?? []);
     await ctx.container.paymentGateways.setCredential(tenantA, owner, {
       idempotencyKey: key(),
       provider: 'CUSTOM',
       apiKey: SECRET,
     });
-    await setEndpoint(BASE, options.allowlist ?? []);
     await setStatus('ACTIVE');
   }
 
@@ -354,6 +354,15 @@ describe('the custom gateway, through the one settlement path', () => {
       );
       expect(facts.endpointSet).toBe(false);
       await setEndpoint();
+      // A secret saved before the first address was never bound to that origin.
+      expect(
+        (await ctx.container.paymentGateways.factsFor(tenantA, 'CUSTOM')).credentialSetAt,
+      ).toBeNull();
+      await ctx.container.paymentGateways.setCredential(tenantA, owner, {
+        idempotencyKey: key(),
+        provider: 'CUSTOM',
+        apiKey: SECRET,
+      });
       expect((await setStatus('ACTIVE')).status).toBe('ACTIVE');
     });
 
@@ -442,12 +451,12 @@ describe('the custom gateway, through the one settlement path', () => {
     });
 
     it('the connection test pings the bridge with the stored secret and records the result', async () => {
+      await setEndpoint();
       await ctx.container.paymentGateways.setCredential(tenantA, owner, {
         idempotencyKey: key(),
         provider: 'CUSTOM',
         apiKey: SECRET,
       });
-      await setEndpoint();
       // The container's own adapter would dial out; the check is exercised against the lane's
       // adapter in the unit and TLS suites. Here: the route exposes the check.
       expect(ctx.container.paymentGateways.checkSupported('CUSTOM')).toBe(true);

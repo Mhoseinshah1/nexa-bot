@@ -805,8 +805,9 @@ export class PaymentGatewayService {
         await this.deps.repository.lockForUpdate(scope, provider, tx);
         const before = await this.require(scope, provider, tx);
         const originChanged =
-          before.endpointBaseUrl != null &&
-          new URL(before.endpointBaseUrl).origin !== new URL(baseUrl).origin;
+          before.endpointBaseUrl == null
+            ? (await this.deps.credentials.setAt(scope, provider, tx)) !== null
+            : new URL(before.endpointBaseUrl).origin !== new URL(baseUrl).origin;
         if (originChanged || before.endpointBaseUrl == null) {
           refuseImpersonatedSecretWrite(actor, 'payment_gateway.api_key');
         }
