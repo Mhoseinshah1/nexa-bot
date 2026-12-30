@@ -175,7 +175,7 @@ function LocalReport({ tenantId }: { tenantId: string }) {
                 {
                   key: 'detail',
                   header: t('web.detail'),
-                  render: (r) => r.labels.map(t).join('، '),
+                  render: (r) => r.labels.map(t).join(t('web.list_separator')),
                 },
               ]}
             />
@@ -255,7 +255,7 @@ function Queue({ mayResolve }: { mayResolve: boolean }) {
           r.blocked && t('web.ad_blocked'),
         ]
           .filter(Boolean)
-          .join('، ') || '—',
+          .join(t('web.list_separator')) || '—',
     },
     {
       key: 'deadline',
