@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   CURRENCY_CODES,
+  rateToDecimalText,
   DIGITAL_MANUAL_FULFILLMENT_STATES,
   supplierReportQuerySchema,
   type SupplierReport,
@@ -47,6 +48,13 @@ const money = {
   estimated: 'web.supplier_estimated',
   actual: 'web.supplier_actual',
   variance: 'web.sr_variance',
+  convertedActual: 'web.sr_converted',
+  fxDifference: 'web.sr_fx_delta',
+  supplierFee: 'web.sr_fee',
+  directCost: 'web.sr_direct_cost',
+  customerFee: 'web.sr_customer_fee',
+  rewards: 'web.sr_rewards',
+  net: 'web.sr_net',
   sales: 'web.sr_sales',
   refunds: 'web.profit_refunds',
   gatewayFee: 'web.profit_actual_fees',
@@ -72,6 +80,12 @@ const labels = {
   currency: 'web.supplier_currency',
   saleCurrency: 'web.sr_sale_currency',
   ...money,
+  actualFx: 'web.sr_actual_fx',
+  estimateFx: 'web.sr_estimate_fx',
+  supplierFeeBasis: 'web.sr_fee_basis',
+  directCostBasis: 'web.sr_cost_basis',
+  missingCost: 'web.sr_missing_cost',
+  missingReference: 'web.sr_missing_reference',
   reference: 'web.supplier_reference',
   reviewedAt: 'web.sr_review',
   orderId: 'web.digital_payment_order',
@@ -80,14 +94,41 @@ const labels = {
 function columns() {
   return (Object.keys(labels) as Array<keyof typeof labels>).map((key) => ({
     header: t(labels[key]),
-    value: (row: Row) =>
-      key === 'delivery'
-        ? t(delivery[row.delivery])
-        : key === 'status'
-          ? t(status[row.status])
-          : key === 'finding'
-            ? t(finding[row.finding])
-            : String(row[key] ?? '—'),
+    value: (row: Row) => {
+      if (key === 'delivery') return t(delivery[row.delivery]);
+      if (key === 'status') return t(status[row.status]);
+      if (key === 'finding') return t(finding[row.finding]);
+      if (key === 'missingCost' || key === 'missingReference') {
+        const missing =
+          row[key] ?? (key === 'missingCost' ? row.actual === null : !row.reference?.trim());
+        return t(missing ? 'web.sr_absent' : 'web.sr_present');
+      }
+      if (key === 'supplierFeeBasis' || key === 'directCostBasis') {
+        const basis = row[key];
+        if (!basis) return '—';
+        return t(
+          basis === 'ACTUAL'
+            ? 'web.cost_actual'
+            : basis === 'MIXED'
+              ? 'web.sr_mixed'
+              : 'web.cost_estimate',
+        );
+      }
+      if (key === 'actualFx' || key === 'estimateFx') {
+        const fx = row[key];
+        if (!fx || !/^\d+$/u.test(fx.mantissa)) return '—';
+        return [
+          fx.base + '/' + fx.quote,
+          rateToDecimalText({ mantissa: BigInt(fx.mantissa), scale: fx.scale }),
+          fx.source,
+          fx.fetchedAt,
+          fx.quoteId,
+        ]
+          .filter(Boolean)
+          .join(' · ');
+      }
+      return String(row[key] ?? '—');
+    },
   }));
 }
 function download(rows: Row[], format: 'csv' | 'xlsx') {
@@ -232,8 +273,16 @@ export function SupplierReportPanel({
           <p>{t('web.sr_warning')}</p>
           {report.data.totals.map((total) => (
             <Card
-              key={(total.supplierId ?? total.supplierName) + total.currency}
-              title={total.supplierName + ' · ' + total.currency}
+              key={JSON.stringify([
+                total.supplierId ?? total.supplierName,
+                total.currency,
+                total.saleCurrency,
+              ])}
+              title={[
+                total.supplierName,
+                t('web.supplier_currency') + ' ' + total.currency,
+                t('web.sr_sale_currency') + ' ' + (total.saleCurrency ?? '—'),
+              ].join(' · ')}
             >
               <p>
                 {t(status.EXECUTED)} {total.executed} · {t(status.NOT_EXECUTED)} {total.failed} ·{' '}

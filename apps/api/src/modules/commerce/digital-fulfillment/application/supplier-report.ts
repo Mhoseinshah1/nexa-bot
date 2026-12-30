@@ -1,7 +1,11 @@
 import type { SupplierEvidenceRow, SupplierReport } from '@nexa/contracts';
 
+import { costAtSnapshot, netOrderProfit } from '../../costs/domain/cost.js';
+
 type ReportRow = SupplierReport['rows'][number];
-function finding(row: SupplierEvidenceRow): ReportRow['finding'] {
+export function finding(
+  row: Pick<SupplierEvidenceRow, 'status' | 'actual' | 'estimated' | 'reference' | 'duplicate'>,
+): ReportRow['finding'] {
   if (row.status === 'UNCERTAIN') return 'UNCERTAIN';
   if (row.status === 'COMMITTED') return 'OPEN';
   if (!row.reference?.trim() || row.actual === null) return 'MISSING';
@@ -27,18 +31,53 @@ export function supplierReport(evidence: SupplierEvidenceRow[]): SupplierReport 
       complete && row.actual !== null
         ? (BigInt(row.actual) - BigInt(row.estimated)).toString()
         : null;
+    const principal = complete && row.actual !== null ? BigInt(row.actual) : null;
+    const converted =
+      principal === null
+        ? null
+        : costAtSnapshot(principal, row.currency, row.saleCurrency, row.actualFx);
+    const convertedActual =
+      converted !== null && converted.toString() === row.convertedActual
+        ? row.convertedActual
+        : null;
+    const atEstimate =
+      principal === null || row.currency === row.saleCurrency
+        ? null
+        : costAtSnapshot(principal, row.currency, row.saleCurrency, row.estimateFx);
+    const fxDifference =
+      convertedActual !== null && atEstimate !== null
+        ? (BigInt(convertedActual) - atEstimate).toString()
+        : null;
     const gross =
-      complete &&
       row.status === 'EXECUTED' &&
-      row.actual !== null &&
+      convertedActual !== null &&
+      row.directCost != null &&
       row.sales !== null &&
-      row.refunds !== null &&
-      row.currency === row.saleCurrency
-        ? (BigInt(row.sales) - BigInt(row.refunds) - BigInt(row.actual)).toString()
+      row.refunds !== null
+        ? (BigInt(row.sales) - BigInt(row.refunds) - BigInt(row.directCost)).toString()
+        : null;
+    const net =
+      gross !== null &&
+      row.gatewayFee !== null &&
+      row.compensation !== null &&
+      row.customerFee != null &&
+      row.rewards != null
+        ? netOrderProfit(
+            BigInt(gross),
+            BigInt(row.customerFee),
+            BigInt(row.gatewayFee),
+            BigInt(row.compensation),
+            BigInt(row.rewards),
+          ).toString()
         : null;
     return {
       ...row,
       finding: issue,
+      missingCost: row.actual === null,
+      missingReference: !row.reference?.trim(),
+      convertedActual,
+      fxDifference,
+      net,
       variance,
       gross,
       marginBps: margin(gross, row.sales, row.refunds),
@@ -52,6 +91,7 @@ export function supplierReport(evidence: SupplierEvidenceRow[]): SupplierReport 
       row.supplierId ?? null,
       row.supplierId ? null : row.supplierName,
       row.currency,
+      row.saleCurrency,
     ]);
     const existing = groups.get(key);
     if (existing) existing.push(row);
@@ -64,13 +104,32 @@ export function supplierReport(evidence: SupplierEvidenceRow[]): SupplierReport 
     const count = (status: ReportRow['status']) =>
       group.filter((row) => row.status === status).length;
     const sum = (
-      field: 'actual' | 'variance' | 'sales' | 'refunds' | 'gatewayFee' | 'compensation' | 'gross',
+      field:
+        | 'actual'
+        | 'variance'
+        | 'sales'
+        | 'refunds'
+        | 'gatewayFee'
+        | 'compensation'
+        | 'gross'
+        | 'net'
+        | 'customerFee'
+        | 'rewards'
+        | 'convertedActual'
+        | 'fxDifference'
+        | 'supplierFee'
+        | 'directCost',
     ) => {
       let total = 0n;
       for (const row of group) {
         const value = row[field];
-        if (value === null || (field === 'actual' && row.variance === null)) return null;
-        if (field !== 'actual' && field !== 'variance' && row.currency !== row.saleCurrency)
+        if (value == null || (field === 'actual' && row.variance === null)) return null;
+        if (
+          field !== 'actual' &&
+          field !== 'variance' &&
+          row.currency !== row.saleCurrency &&
+          row.convertedActual == null
+        )
           return null;
         total += BigInt(value);
       }
@@ -81,6 +140,14 @@ export function supplierReport(evidence: SupplierEvidenceRow[]): SupplierReport 
       refunds = sum('refunds');
     return {
       currency,
+      saleCurrency: first.saleCurrency,
+      customerFee: sum('customerFee'),
+      rewards: sum('rewards'),
+      convertedActual: sum('convertedActual'),
+      directCost: sum('directCost'),
+      supplierFee: sum('supplierFee'),
+      fxDifference: sum('fxDifference'),
+      net: sum('net'),
       supplierName,
       supplierId: first.supplierId ?? null,
       count: group.length,
