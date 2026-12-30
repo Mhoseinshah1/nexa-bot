@@ -97,6 +97,7 @@ export interface SafeHttpOptions extends UrlPolicyOptions {
  * What one panel's binding may narrow (R10 C2). Only a SHORTER deadline: see `forBase`.
  */
 export interface SafeHttpBinding {
+  readonly tenantId?: string;
   readonly timeoutMs?: number;
 }
 
@@ -268,7 +269,13 @@ export class SafeHttpClient {
    * change the base, and cannot address another host: `send` resolves the
    * adapter's PATH against the base and refuses anything absolute.
    */
+  forTenant(tenantId: string): SafeHttpClient {
+    if (!this.options.forTenant) return this;
+    return new SafeHttpClient({ ...this.options, ...this.options.forTenant(tenantId) });
+  }
+
   forBase(baseUrl: string, binding: SafeHttpBinding = {}): ProviderHttpClient {
+    const client = binding.tenantId === undefined ? this : this.forTenant(binding.tenantId);
     /*
      * The per-panel deadline may only be SHORTER than the installation's (R10 C2).
      *
@@ -283,7 +290,7 @@ export class SafeHttpClient {
         ? this.options.totalTimeoutMs
         : Math.min(binding.timeoutMs, this.options.totalTimeoutMs);
     return {
-      send: (request: ProviderHttpRequest) => this.send(baseUrl, request, totalTimeoutMs),
+      send: (request: ProviderHttpRequest) => client.send(baseUrl, request, totalTimeoutMs),
     };
   }
 

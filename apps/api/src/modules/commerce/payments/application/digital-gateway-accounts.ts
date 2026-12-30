@@ -44,7 +44,10 @@ export interface DigitalGatewayFacts {
 
 interface Deps {
   readonly credentials: GatewayCredentialStore;
-  readonly adapters: (provider: PaymentGatewayProvider) => ExternalGatewayAdapter | null;
+  readonly adapters: (
+    provider: PaymentGatewayProvider,
+    scope?: TenantContext,
+  ) => ExternalGatewayAdapter | null;
   readonly callbackUrlFor: (
     scope: TenantContext,
     provider: PaymentGatewayProvider,
@@ -55,7 +58,7 @@ interface Deps {
   /** Whether the installation publishes a market rate, for a provider priced only by it. */
   readonly centralRateOn: (scope: TenantContext) => Promise<boolean>;
   /** The installation's own network policy for an address an operator typed; null when allowed. */
-  readonly endpointRefusal: (url: string) => string | null;
+  readonly endpointRefusal: (url: string, tenantId: string) => string | null;
   readonly stored: (
     scope: TenantContext,
     provider: DigitalPaymentMethod,
@@ -176,11 +179,11 @@ export class DigitalGatewayAccounts {
     }
   }
 
-  assertConfig(config: DigitalGatewayConfig): void {
+  assertConfig(config: DigitalGatewayConfig, tenantId: string): void {
     const refusal =
       config.endpointBaseUrl === undefined
         ? null
-        : this.deps.endpointRefusal(config.endpointBaseUrl);
+        : this.deps.endpointRefusal(config.endpointBaseUrl, tenantId);
     if (refusal === null) return;
     throw errors.validation(
       COMMERCE_ERROR_CODES.COMMERCE_REQUEST_INVALID,
@@ -221,7 +224,7 @@ export class DigitalGatewayAccounts {
     provider: PaymentGatewayProvider,
     config: DigitalGatewayConfig,
   ): Promise<string> {
-    const adapter = this.deps.adapters(provider);
+    const adapter = this.deps.adapters(provider, scope);
     if (adapter?.checkCredential === undefined) {
       throw errors.validation(
         COMMERCE_ERROR_CODES.COMMERCE_REQUEST_INVALID,

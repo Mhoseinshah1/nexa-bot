@@ -252,7 +252,7 @@ export interface PanelReadAccess {
     panelId: string,
   ): Promise<{ username: string | null; password: string | null; apiToken: string | null } | null>;
   /** The installation's panel client (URL policy, timeouts, response cap) for an address. */
-  http(baseUrl: string): ProviderHttpClient;
+  http(baseUrl: string, tenantId: string): ProviderHttpClient;
 }
 
 /** The read-only rule, as a client wrapper. Exported for its own test. */
@@ -365,7 +365,7 @@ export class RickpanelInventorySource implements LegacyInventoryPort {
     try {
       const counters = emptyPanelReadCounters();
       const http = this.session(
-        this.access.http(panel.baseUrl),
+        this.access.http(panel.baseUrl, scope.tenantId),
         counters,
         () => lease.isLost(),
         target,
@@ -483,7 +483,7 @@ export class RickpanelInventorySource implements LegacyInventoryPort {
     try {
       const counters = emptyPanelReadCounters();
       const http = this.session(
-        wire(this.access.http(panel.baseUrl)),
+        wire(this.access.http(panel.baseUrl, scope.tenantId)),
         counters,
         () => lease.isLost(),
         target,

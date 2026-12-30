@@ -566,7 +566,7 @@ export class SubscriptionFileService {
         view !== null && this.deps.implementedProviderTypes.includes(view.panel.providerType),
     });
     if (!operable.ok) return { outcome: 'UNAVAILABLE', reason: operable.reason };
-    if (!checkUrl(operable.baseUrl, this.deps.urlPolicy).allowed) {
+    if (!checkUrl(operable.baseUrl, this.deps.urlPolicy, scope.tenantId).allowed) {
       return { outcome: 'UNAVAILABLE', reason: 'BLOCKED_TARGET' };
     }
     const adapter = this.deps.adapters(operable.providerType as ProviderType);
@@ -607,7 +607,7 @@ export class SubscriptionFileService {
           activation: operable.activation,
           ...panelAuthenticationScope(scope, view),
         },
-        panelClient(this.deps.http, operable),
+        panelClient(this.deps.http, operable, scope.tenantId),
         providerRefFor(service),
       );
       if (!fetched.ok) {

@@ -564,7 +564,7 @@ export class ServiceBlocksService {
         activation: view.panel.activation,
         ...auth,
       },
-      http: panelClient(this.deps.http, view.panel),
+      http: panelClient(this.deps.http, view.panel, scope.tenantId),
     };
   }
 
