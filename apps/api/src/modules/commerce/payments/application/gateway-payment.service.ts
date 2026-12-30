@@ -1502,6 +1502,25 @@ export class GatewayPaymentService {
       claimed.paymentBusinessDomain !== 'VPN'
     )
       return 'LOST';
+    const end = (
+      claimedUntil: Date,
+      to: 'CREATE_FAILED' | 'CREATE_UNKNOWN',
+      code: string,
+      providerInvoiceId: string | null = null,
+    ) => this.endCreation(scope, actor, invoice, claimedUntil, to, code, providerInvoiceId);
+    const defer = (claimedUntil: Date, code: string, retryAt: Date, at: Date, notSent = false) =>
+      this.deps.uow.run(scope, (tx) =>
+        this.deps.invoices.deferCreation(
+          scope,
+          invoice.paymentId,
+          claimedUntil,
+          code,
+          retryAt,
+          at,
+          tx,
+          { notSent },
+        ),
+      );
     const failPayment = async (input: { reasonCode: string; notifyCustomer: boolean }) => {
       if (digital) {
         await this.deps.digitalStars?.failUnsent(scope, invoice, actor);
@@ -1529,11 +1548,11 @@ export class GatewayPaymentService {
     ) {
       // A missed dispatch, a late worker and an exhausted retry cannot disprove
       // the original send. Legacy rows without the stamp must first be read.
-      await this.endCreation(scope, actor, invoice, 'CREATE_UNKNOWN', 'nexa.send_interrupted');
+      if (!(await end(leaseUntil, 'CREATE_UNKNOWN', 'nexa.send_interrupted'))) return 'LOST';
       return 'createUnknown';
     }
     if (invoice.creationSentAt !== null && !retryMissing) {
-      await this.endCreation(scope, actor, invoice, 'CREATE_UNKNOWN', 'nexa.send_interrupted');
+      if (!(await end(leaseUntil, 'CREATE_UNKNOWN', 'nexa.send_interrupted'))) return 'LOST';
       await this.reportLinkFailure(
         scope,
         claimed,
@@ -1552,19 +1571,13 @@ export class GatewayPaymentService {
       claimed.paymentExpiresAt === null ||
       now.getTime() >= claimed.paymentExpiresAt.getTime()
     ) {
-      await this.endCreation(scope, actor, invoice, 'CREATE_FAILED', 'nexa.attempt_closed');
+      if (!(await end(leaseUntil, 'CREATE_FAILED', 'nexa.attempt_closed'))) return 'LOST';
       if (digital) await this.deps.digitalStars?.failUnsent(scope, invoice, actor);
       return 'createFailed';
     }
 
     if (digital && (await this.deps.digitalStars?.maySend(scope, invoice)) !== true) {
-      await this.endCreation(
-        scope,
-        actor,
-        invoice,
-        'CREATE_FAILED',
-        'nexa.digital_checkout_closed',
-      );
+      if (!(await end(leaseUntil, 'CREATE_FAILED', 'nexa.digital_checkout_closed'))) return 'LOST';
       await this.deps.digitalStars?.failUnsent(scope, invoice, actor);
       return 'createFailed';
     }
@@ -1581,13 +1594,8 @@ export class GatewayPaymentService {
         v2Credential.id !== invoice.tonPaysV2.accountId ||
         v2Credential.setAt.toISOString() !== invoice.tonPaysV2.credentialSetAt)
     ) {
-      await this.endCreation(
-        scope,
-        actor,
-        invoice,
-        'CREATE_UNKNOWN',
-        'nexa.tonpays_v2_credential_changed',
-      );
+      if (!(await end(leaseUntil, 'CREATE_UNKNOWN', 'nexa.tonpays_v2_credential_changed')))
+        return 'LOST';
       return 'createUnknown';
     }
     const apiKey =
@@ -1599,7 +1607,7 @@ export class GatewayPaymentService {
             ? v2Credential.apiKey
             : null;
     if (adapter === null || apiKey === null) {
-      await this.endCreation(scope, actor, invoice, 'CREATE_FAILED', 'nexa.credential_missing');
+      if (!(await end(leaseUntil, 'CREATE_FAILED', 'nexa.credential_missing'))) return 'LOST';
       await failPayment({
         reasonCode: `${invoice.provider.toLowerCase()}:nexa.credential_missing`,
         notifyCustomer: false,
@@ -1622,40 +1630,39 @@ export class GatewayPaymentService {
      */
     if (
       this.providerRequestLane !== null &&
-      PAYMENT_GATEWAY_DESCRIPTORS[invoice.provider].invoiceForm === 'CARD_TRANSFER' &&
-      (await this.providerRequestLane.cancelSiblingsBeforeCreate(
+      PAYMENT_GATEWAY_DESCRIPTORS[invoice.provider].invoiceForm === 'CARD_TRANSFER'
+    ) {
+      const result = await this.providerRequestLane.cancelSiblingsBeforeCreate(
         scope,
         actor,
         invoice,
         claimed.customerId,
-      )) === 'DEFER'
-    ) {
-      await this.deps.uow.run(scope, (tx) =>
-        this.deps.invoices.deferCreation(
-          scope,
-          invoice.paymentId,
-          retryMissing ? TONPAYS_V2_RETRY_PENDING : 'nexa.budget',
-          new Date(this.deps.clock.now().getTime() + 5_000),
-          this.deps.clock.now(),
-          tx,
-        ),
+        leaseUntil,
       );
-      return 'createDeferred';
+      if (result === 'LOST') return 'LOST';
+      if (result === 'DEFER') {
+        const at = this.deps.clock.now();
+        return (await defer(
+          leaseUntil,
+          retryMissing ? TONPAYS_V2_RETRY_PENDING : 'nexa.budget',
+          new Date(at.getTime() + 5_000),
+          at,
+        ))
+          ? 'createDeferred'
+          : 'LOST';
+      }
     }
 
     if (!(await this.deps.budget.take(scope, invoice.provider, adapter.callBudgetPerMinute, now))) {
-      // Not a failure: the next pass tries again, and the attempt's deadline still runs.
-      await this.deps.uow.run(scope, (tx) =>
-        this.deps.invoices.deferCreation(
-          scope,
-          invoice.paymentId,
-          retryMissing ? TONPAYS_V2_RETRY_PENDING : 'nexa.budget',
-          new Date(now.getTime() + 5_000),
-          now,
-          tx,
-        ),
-      );
-      return 'BUDGET';
+      // Only a worker still owning the claim can defer this row and give back the batch.
+      return (await defer(
+        leaseUntil,
+        retryMissing ? TONPAYS_V2_RETRY_PENDING : 'nexa.budget',
+        new Date(now.getTime() + 5_000),
+        now,
+      ))
+        ? 'BUDGET'
+        : 'LOST';
     }
 
     const customer = await this.deps.customers.findById(scope, claimed.customerId as UserId);
@@ -1710,9 +1717,10 @@ export class GatewayPaymentService {
         : undefined;
     const stampAt = this.deps.clock.now();
     if (retryMissing && claimed.paymentExpiresAt !== null && stampAt >= claimed.paymentExpiresAt) {
-      await this.endCreation(scope, actor, invoice, 'CREATE_UNKNOWN', 'nexa.send_interrupted');
+      if (!(await end(leaseUntil, 'CREATE_UNKNOWN', 'nexa.send_interrupted'))) return 'LOST';
       return 'createUnknown';
     }
+    const holdUntil = new Date(stampAt.getTime() + this.rowBoundMs() + this.leaseMs());
     const stamped = await this.deps.uow.run(scope, async (tx) => {
       if (digital && (await this.deps.digitalStars?.maySend(scope, invoice, tx)) !== true)
         return false;
@@ -1722,7 +1730,7 @@ export class GatewayPaymentService {
         stampAt,
         {
           claimedUntil: leaseUntil,
-          holdUntil: new Date(stampAt.getTime() + this.rowBoundMs() + this.leaseMs()),
+          holdUntil,
         },
         tx,
       );
@@ -1755,8 +1763,6 @@ export class GatewayPaymentService {
     const at = this.deps.clock.now();
     // A definite refusal of the retry says nothing about the previous send.
     // Keep the original order in the inquiry lane even on a configuration refusal.
-    if (retryMissing && response.kind === 'REFUSED' && response.configuration)
-      await this.misconfigured(scope, invoice, response.code);
     const outcome =
       retryMissing && response.kind === 'REFUSED'
         ? { kind: 'UNKNOWN' as const, code: response.code }
@@ -1818,11 +1824,12 @@ export class GatewayPaymentService {
 
     switch (outcome.kind) {
       case 'CREATED': {
-        await this.deps.uow.run(scope, async (tx) => {
-          await this.deps.invoices.recordCreated(
+        const saved = await this.deps.uow.run(scope, async (tx) => {
+          const moved = await this.deps.invoices.recordCreated(
             scope,
             invoice.paymentId,
             {
+              source: { holdUntil },
               invoiceId: outcome.invoiceId,
               invoiceUrl: outcome.invoiceUrl,
               webInvoiceUrl: outcome.webInvoiceUrl,
@@ -1849,6 +1856,7 @@ export class GatewayPaymentService {
             at,
             tx,
           );
+          if (!moved) return false;
           if (!digital)
             await this.deps.paymentRecords.setExternalReference(
               scope,
@@ -1882,7 +1890,9 @@ export class GatewayPaymentService {
             },
             tx,
           );
+          return true;
         });
+        if (!saved) return 'LOST';
         await this.configured(scope, invoice.provider);
         if (unpayable) {
           await this.reportLinkFailure(scope, claimed, linkFailure, {
@@ -1901,39 +1911,26 @@ export class GatewayPaymentService {
          * customer's retries. The same order id is sent when it is. Bounded by the attempt's
          * deadline like every deferral.
          */
-        if (outcome.notSent === true) {
-          await this.deps.uow.run(scope, (tx) =>
-            this.deps.invoices.deferCreation(
-              scope,
-              invoice.paymentId,
-              retryMissing ? TONPAYS_V2_RETRY_PENDING : outcome.code,
-              new Date(
-                at.getTime() + Math.max(GATEWAY_HELD_RETRY_MIN_MS, outcome.retryAfterMs ?? 0),
-              ),
-              at,
-              tx,
-              { notSent: true },
-            ),
-          );
-          return 'createDeferred';
-        }
         // An exhausted same-order retry waits out Retry-After before resuming
         // inquiry. Its next creation pass sees the exhausted count and sends nothing.
-        if (retryMissing || invoice.creationAttempts + 1 < TONPAYS_CREATE_MAX_ATTEMPTS) {
-          await this.deps.uow.run(scope, (tx) =>
-            this.deps.invoices.deferCreation(
-              scope,
-              invoice.paymentId,
-              retryMissing ? TONPAYS_V2_RETRY_PENDING : outcome.code,
-              // The provider's own `Retry-After` when it sent one (TetraPay), never sooner.
-              new Date(at.getTime() + Math.max(TONPAYS_CREATE_RETRY_MS, outcome.retryAfterMs ?? 0)),
-              at,
-              tx,
-            ),
-          );
-          return 'createDeferred';
+        if (
+          outcome.notSent ||
+          retryMissing ||
+          invoice.creationAttempts + 1 < TONPAYS_CREATE_MAX_ATTEMPTS
+        ) {
+          const minimum = outcome.notSent ? GATEWAY_HELD_RETRY_MIN_MS : TONPAYS_CREATE_RETRY_MS;
+          const retryAt = new Date(at.getTime() + Math.max(minimum, outcome.retryAfterMs ?? 0));
+          return (await defer(
+            holdUntil,
+            retryMissing ? TONPAYS_V2_RETRY_PENDING : outcome.code,
+            retryAt,
+            at,
+            outcome.notSent,
+          ))
+            ? 'createDeferred'
+            : 'LOST';
         }
-        await this.endCreation(scope, actor, invoice, 'CREATE_FAILED', outcome.code);
+        if (!(await end(holdUntil, 'CREATE_FAILED', outcome.code))) return 'LOST';
         await failPayment({
           reasonCode: `${invoice.provider.toLowerCase()}:${outcome.code}`,
           // The provider's capacity, not the customer's payment.
@@ -1953,32 +1950,28 @@ export class GatewayPaymentService {
          */
         if (
           this.providerRequestLane !== null &&
-          buyerConflictRetryAllowed(outcome.code, invoice.creationErrorCode) &&
-          (await this.providerRequestLane.cancelOwnPendingForBuyerConflict(
+          buyerConflictRetryAllowed(outcome.code, invoice.creationErrorCode)
+        ) {
+          const result = await this.providerRequestLane.cancelOwnPendingForBuyerConflict(
             scope,
             actor,
             invoice,
             claimed.customerId,
-          )) === 'RETRY'
-        ) {
-          await this.deps.uow.run(scope, (tx) =>
-            this.deps.invoices.deferCreation(scope, invoice.paymentId, outcome.code, at, at, tx),
+            holdUntil,
           );
-          return 'createDeferred';
+          if (result === 'LOST') return 'LOST';
+          if (result === 'RETRY')
+            return (await defer(holdUntil, outcome.code, at, at)) ? 'createDeferred' : 'LOST';
         }
         /*
          * Round 9 C4: a refusal of a payment the provider DID make (Rialit: both sides would
          * charge a fee) keeps that payment's id on the audit row, so an operator can find it at
          * the provider. Its link is never shown, so nobody can pay it.
          */
-        await this.endCreation(
-          scope,
-          actor,
-          invoice,
-          'CREATE_FAILED',
-          outcome.code,
-          outcome.providerInvoiceId ?? null,
-        );
+        if (
+          !(await end(holdUntil, 'CREATE_FAILED', outcome.code, outcome.providerInvoiceId ?? null))
+        )
+          return 'LOST';
         await failPayment({
           reasonCode: `${invoice.provider.toLowerCase()}:${outcome.code}`,
           // A buyer who already holds an invoice is shown THAT invoice on the edited screen.
@@ -1996,7 +1989,9 @@ export class GatewayPaymentService {
       }
       case 'AMBIGUOUS':
       case 'UNKNOWN': {
-        await this.endCreation(scope, actor, invoice, 'CREATE_UNKNOWN', outcome.code);
+        if (!(await end(holdUntil, 'CREATE_UNKNOWN', outcome.code))) return 'LOST';
+        if (retryMissing && response.kind === 'REFUSED' && response.configuration)
+          await this.misconfigured(scope, invoice, response.code);
         // FIX-04: `GATEWAY_CREATE_UNKNOWN_CODE`, per payment as before, now with the facts an
         // operator needs — built by the one mapping every create failure goes through.
         await this.reportLinkFailure(scope, claimed, linkFailure, {
@@ -2754,7 +2749,7 @@ export class GatewayPaymentService {
             buyerChatIdSent: false,
             callbackUrlSent: true,
             firstInquiryAt: null,
-            recoverTonPaysV2: true,
+            source: 'V2_INQUIRY',
           },
           at,
           tx,
@@ -5663,22 +5658,24 @@ export class GatewayPaymentService {
     scope: TenantContext,
     actor: ActorContext,
     invoice: GatewayInvoiceRecord,
+    claimedUntil: Date,
     to: 'CREATE_FAILED' | 'CREATE_UNKNOWN',
     code: string,
     /** A payment the provider made and Nexa refused to present (Rialit's double fee), or null. */
     refusedProviderInvoiceId: string | null = null,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const now = this.deps.clock.now();
-    await this.deps.uow.run(scope, async (tx) => {
+    return this.deps.uow.run(scope, async (tx) => {
       const moved = await this.deps.invoices.recordCreationEnded(
         scope,
         invoice.paymentId,
+        claimedUntil,
         to,
         code,
         now,
         tx,
       );
-      if (!moved) return;
+      if (!moved) return false;
       await this.deps.audit.record(
         scope,
         actor,
@@ -5703,6 +5700,7 @@ export class GatewayPaymentService {
         },
         tx,
       );
+      return true;
     });
   }
 

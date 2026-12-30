@@ -679,6 +679,35 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
     return this.withPayments(scope, rows, tx);
   }
 
+  // The token is the original lease before dispatch and the extended hold
+  // afterwards. Merely seeing CREATING cannot distinguish successive workers.
+  private creatingUnder(claimedUntil: Date) {
+    return and(
+      eq(gatewayInvoices.creationState, 'CREATING'),
+      eq(gatewayInvoices.creationClaimedUntil, claimedUntil),
+    );
+  }
+
+  async lockCreationForCancel(
+    scope: TenantContext,
+    paymentId: PaymentId,
+    claimedUntil: Date,
+    tx: unknown,
+  ): Promise<boolean> {
+    const rows = await this.exec(tx)
+      .select({ paymentId: gatewayInvoices.paymentId })
+      .from(gatewayInvoices)
+      .where(
+        and(
+          this.mine(requireTenantId(scope)),
+          eq(gatewayInvoices.paymentId, paymentId),
+          this.creatingUnder(claimedUntil),
+        ),
+      )
+      .for('update');
+    return rows.length > 0;
+  }
+
   async markCreationSent(
     scope: TenantContext,
     paymentId: PaymentId,
@@ -704,7 +733,7 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
         and(
           this.mine(tenantId),
           eq(gatewayInvoices.paymentId, paymentId),
-          eq(gatewayInvoices.creationState, 'CREATING'),
+          this.creatingUnder(fence.claimedUntil),
           or(
             isNull(gatewayInvoices.creationSentAt),
             and(
@@ -715,7 +744,6 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
               isNull(gatewayInvoices.outcome),
             ),
           ),
-          eq(gatewayInvoices.creationClaimedUntil, fence.claimedUntil),
         ),
       )
       .returning({ paymentId: gatewayInvoices.paymentId });
@@ -734,7 +762,8 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
       readonly finalAmount: bigint | null;
       readonly tetraPay?: TetraPayEvidence | null;
       readonly tonPaysV2?: TonPaysV2InvoiceObservation;
-      readonly recoverTonPaysV2?: true;
+      /** A POST must still own its extended claim. Recovery is an independently fenced GET. */
+      readonly source: { readonly holdUntil: Date } | 'V2_INQUIRY';
       readonly botPaymentUrl?: string | null;
       readonly buyerChatIdSent: boolean;
       readonly callbackUrlSent: boolean;
@@ -788,12 +817,12 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
         and(
           this.mine(tenantId),
           eq(gatewayInvoices.paymentId, paymentId),
-          created.recoverTonPaysV2 === true
+          created.source === 'V2_INQUIRY'
             ? and(
                 eq(gatewayInvoices.provider, 'TONPAYS_V2'),
                 eq(gatewayInvoices.creationState, 'CREATE_UNKNOWN'),
               )
-            : eq(gatewayInvoices.creationState, 'CREATING'),
+            : this.creatingUnder(created.source.holdUntil),
         ),
       )
       .returning({ paymentId: gatewayInvoices.paymentId });
@@ -1075,6 +1104,7 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
   async recordCreationEnded(
     scope: TenantContext,
     paymentId: PaymentId,
+    claimedUntil: Date,
     to: 'CREATE_FAILED' | 'CREATE_UNKNOWN',
     errorCode: string,
     now: Date,
@@ -1104,7 +1134,7 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
         and(
           this.mine(tenantId),
           eq(gatewayInvoices.paymentId, paymentId),
-          eq(gatewayInvoices.creationState, 'CREATING'),
+          this.creatingUnder(claimedUntil),
         ),
       )
       .returning({ paymentId: gatewayInvoices.paymentId });
@@ -1114,6 +1144,7 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
   async deferCreation(
     scope: TenantContext,
     paymentId: PaymentId,
+    claimedUntil: Date,
     errorCode: string,
     retryAt: Date,
     now: Date,
@@ -1140,7 +1171,7 @@ export class DrizzleGatewayInvoiceRepository implements GatewayInvoiceRepository
         and(
           this.mine(tenantId),
           eq(gatewayInvoices.paymentId, paymentId),
-          eq(gatewayInvoices.creationState, 'CREATING'),
+          this.creatingUnder(claimedUntil),
         ),
       )
       .returning({ paymentId: gatewayInvoices.paymentId });
