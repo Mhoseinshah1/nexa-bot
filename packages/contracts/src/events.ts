@@ -268,6 +268,7 @@ export const EVENT_TYPES = [
   'DigitalInventoryIngested',
   'DigitalInventoryRevealed',
   'GiftCardRedeemed',
+  'GiftCardBatchReactivated',
   'GiftCardBatchDisabled',
   // Round 10, D1: a customer switched automatic renewal on or off for a service (or a
   // transfer cleared it), and one automatic-renewal period reached its outcome. Aggregate is
@@ -979,6 +980,10 @@ export const EVENT_PAYLOAD_SCHEMAS = {
     entryId: z.string(),
     amountMinor: z.string(),
     currency: z.string(),
+  }),
+  GiftCardBatchReactivated: z.object({
+    batchId: z.string(),
+    codesReactivated: z.number().int().positive(),
   }),
   /** Aggregate is the BATCH. `codesDisabled` counts the unredeemed codes it stopped. */
   GiftCardBatchDisabled: z.object({

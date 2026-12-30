@@ -187,9 +187,9 @@ describe('gift cards in the bot', () => {
     // The window closed with the read: the same text again is not a code any more.
     expect((await send(code)).replyKey).not.toBe('bot.wallet.gift_card_rejected');
 
-    // Asked again, the used code gets the one refusal and nothing moves.
+    // Asked again, the customer sees their own redemption and nothing moves.
     await tap(GIFT_CARD_CALLBACK_DATA);
-    expect((await send(code)).replyKey).toBe('bot.wallet.gift_card_rejected');
+    expect((await send(code)).replyKey).toBe('bot.wallet.gift_card_own');
     expect(
       (
         await ctx.container.database.db.execute(

@@ -91,7 +91,7 @@ export class MiniAppAccountController {
    * R10 D4: a gift card typed into the wallet screen — the bot's own redemption service, so
    * the two surfaces cannot disagree. Behind the mini app's per-customer request budget as a
    * courtesy; the failed-attempt limit that matters is the service's own, counted in the
-   * database. One answer for every refusal, so the endpoint is no oracle for which codes exist.
+   * database. Unknown and other customers’ spent codes share the same answer.
    */
   @Post(MINIAPP_ROUTES.walletGiftCard)
   async giftCard(
@@ -107,6 +107,11 @@ export class MiniAppAccountController {
     });
     if (result.outcome === 'REDEEMED') {
       return { outcome: 'REDEEMED', amount: wire(result.amount), balance: wire(result.balance) };
+    }
+    if (result.outcome === 'REJECTED') {
+      if (result.own) return { outcome: 'REJECTED', hint: 'own' };
+      if (result.rejection === 'LIMIT_REACHED') return { outcome: 'REJECTED', hint: 'limit' };
+      if (result.rejection === 'MALFORMED') return { outcome: 'REJECTED', hint: 'invalid' };
     }
     return { outcome: result.outcome };
   }

@@ -57,6 +57,38 @@ function byId(scope: HTMLElement, id: string): HTMLElement {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('the gift cards page', () => {
+  it('confirms the exact disabled count and disable timestamp before reactivation', async () => {
+    const disabledAt = '2026-10-28T08:00:00.000Z';
+    const batch = {
+      ...BATCH,
+      expiresAt: '2099-01-01T00:00:00.000Z',
+      state: 'DISABLED' as const,
+      disabledCount: 7,
+      disabledAt,
+      unredeemedCount: 0,
+    };
+    const api = stubApi([
+      { url: LIST_URL, body: list({ batches: [batch] }) },
+      { url: GIFT_CARD_ROUTES.reactivate(batch.id), method: 'POST', body: { batch: BATCH } },
+    ]);
+    renderPage(<GiftCardsPage denied={false} mayCreate mayExport mayDisable />);
+    fireEvent.click(await screen.findByText(t('web.gift_cards_reactivate')));
+    const dialog = await screen.findByRole('dialog');
+    const confirm = within(dialog).getByRole('button', { name: t('web.gift_cards_reactivate') });
+    fireEvent.change(byId(dialog, 'gc-resume-reason'), { target: { value: 'آغاز مجدد' } });
+    expect(confirm).toBeDisabled();
+    fireEvent.change(byId(dialog, 'gc-resume-count'), { target: { value: '۷' } });
+    fireEvent.click(confirm);
+    await waitFor(() =>
+      expect(api.calls.find((c) => c.method === 'POST')?.body).toMatchObject({
+        confirmed: true,
+        typedCount: 7,
+        expectedUnredeemed: 7,
+        disabledAt,
+      }),
+    );
+  });
+
   it('asks nothing of the server without gift_cards.view', () => {
     const api = stubApi([]);
     renderPage(<GiftCardsPage denied mayCreate mayExport mayDisable />);

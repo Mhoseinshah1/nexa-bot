@@ -1,3 +1,5 @@
+import { discountHint } from '@nexa/contracts';
+import { CATALOGUE_FA } from '@nexa/i18n';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import type { MiniAppListedPersonalDiscount, MoneyWire } from '@nexa/contracts';
 import { ApiError } from './api.js';
@@ -223,6 +225,10 @@ const ERROR_TEXT: Readonly<Record<string, MiniAppKey>> = {
 
 export function errorText(error: unknown): string {
   if (error instanceof ApiError) {
+    if (error.code === 'commerce.discount_code_rejected') {
+      const hint = discountHint(error.details['customerReason']);
+      if (hint !== 'bot.discount.rejected') return CATALOGUE_FA[hint];
+    }
     if (error.code === 'miniapp.receipt_refused') {
       const reason = String(error.details['reason'] ?? '');
       const key = `miniapp.card_receipt_refused_${reason}`;

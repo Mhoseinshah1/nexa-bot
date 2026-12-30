@@ -789,6 +789,9 @@ export const WEB_FA_MARKETING = {
   'web.gift_cards_state_active': 'فعال',
   'web.gift_cards_state_disabled': 'غیرفعال',
   'web.gift_cards_download': 'دریافت کدها (CSV)',
+  'web.gift_cards_reactivate': 'فعال‌سازی دوباره',
+  'web.gift_cards_reactivate_hint':
+    'فقط کارت‌های مصرف‌نشده فعال می‌شوند. سابقه و سقف استفادهٔ مشتریان حفظ می‌شود. تعداد کارت‌های قابل فعال‌سازی',
   'web.gift_cards_disable': 'غیرفعال کردن',
   'web.gift_cards_label': 'نام دسته',
   'web.gift_cards_amount': 'مبلغ هر کد',
