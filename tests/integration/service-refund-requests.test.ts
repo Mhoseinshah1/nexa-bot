@@ -1400,14 +1400,23 @@ describe('WP19 — a customer asks for their money back', () => {
     const sessionKeys = () => redis.keys('nexa:provider-session:v1:{*}');
     const previous = new Set(await sessionKeys());
     await refuseNextPanelGrant(label);
-    const sweep = vi
-      .spyOn(ctx.container.serviceRefundRequests, 'settleDue')
-      .mockResolvedValueOnce(0);
+    const refunds = ctx.container.serviceRefundRequests;
+    const settle = refunds.settleDue.bind(refunds);
+    let interrupted = false;
+    const sweep = vi.spyOn(refunds, 'settleDue').mockImplementation(async (scope, limit) => {
+      // Tenants now drain concurrently. Only the affected tenant misses one sweep.
+      if (scope.tenantId === tenantA.tenantId && !interrupted) {
+        interrupted = true;
+        return 0;
+      }
+      return settle(scope, limit);
+    });
     try {
       await ctx.container.provisionerLoop.tick();
     } finally {
       sweep.mockRestore();
     }
+    expect(interrupted).toBe(true);
     panel.behaviour = 'healthy';
     expect((await terminateOf(service.id))[0]?.state).toBe('FAILED');
     expect((await requestRow(filed.request.id))?.request.state).toBe('EXECUTING');
