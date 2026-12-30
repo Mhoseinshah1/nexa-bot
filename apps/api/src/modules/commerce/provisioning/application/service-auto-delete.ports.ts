@@ -137,6 +137,11 @@ export interface AutoDeleteExecutionGuard {
     preparedService?: ServiceRecord,
   ): Promise<AutoDeleteExecutionVerdict>;
   /** The stamped DELETE used this exact provider target. */
+  hasRemovalReceipt?(
+    scope: TenantContext,
+    operation: OperationRecord,
+    tx: TransactionScope,
+  ): Promise<boolean>;
   hasDispatchTarget(
     scope: TenantContext,
     operation: OperationRecord,
@@ -254,6 +259,11 @@ export interface AutoDeleteRepository {
   ): Promise<boolean>;
 
   /** Check durable, tenant-bound evidence for the stamped DELETE target. */
+  hasRemovalReceipt?(
+    scope: TenantContext,
+    operation: OperationRecord,
+    tx: TransactionScope,
+  ): Promise<boolean>;
   hasDispatchTarget(
     scope: TenantContext,
     operation: OperationRecord,
