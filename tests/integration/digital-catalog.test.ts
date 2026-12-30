@@ -375,5 +375,37 @@ describe('digital catalogue HTTP on the isolated tenant database', () => {
     expect(skuAudit.rows[0]?.['after']).not.toHaveProperty('cost');
     expect(JSON.stringify(skuAudit.rows)).not.toContain(candidate.draft.policy.termsFa);
     expect(JSON.stringify(skuAudit.rows)).not.toContain('نمونه آزمایشی');
+
+    // A direct API client can supply a nonzero fixed placeholder alongside a rule.
+    // The viewer must never mistake it for the computed price or receive the rule.
+    const pricing = {
+      amount: null,
+      conversion: null,
+      markupBps: '100',
+      fixedMinor: '0',
+      feesMinor: '0',
+      minimumMinor: '0',
+      roundToMinor: '1',
+    };
+    const calculated = await save(owner, {
+      ...candidate,
+      idempotencyKey: world.key(),
+      draft: {
+        ...candidate.draft,
+        titleFa: 'گونهٔ محاسباتی',
+        policy: { ...candidate.draft.policy, pricing },
+      },
+    });
+    const readVariant = async (actor: typeof viewer) =>
+      (await container.digitalCatalog.page(owner.scope, actor, 'variants', {})).items.find(
+        (v) => v.id === calculated.id,
+      );
+    const visible = await readVariant(viewer);
+    expect(visible).toMatchObject({ cost: null, price: { amountMinor: '0', currency: 'IRT' } });
+    expect(visible).not.toHaveProperty('policy.pricing');
+    expect(await readVariant(editor)).toMatchObject({
+      policy: { pricing },
+      cost: candidate.draft.cost,
+    });
   }, 20_000);
 });

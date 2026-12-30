@@ -6,6 +6,7 @@ import {
   type ActorContext,
   type AuditWriter,
   type Clock,
+  type FxQuote,
   type DigitalShopCatalog,
   type DigitalShopOrder,
   type DigitalShopOrderList,
@@ -23,7 +24,10 @@ import {
   type TransactionScope,
 } from '../../../../infrastructure/persistence/unit-of-work.js';
 import { digitalTermsTextHash } from '../../digital-orders/application/digital-order-confirm.service.js';
-import { digitalSaleTerms } from '../../digital-orders/domain/digital-sale-terms.js';
+import {
+  digitalSaleTerms,
+  needsDigitalRate,
+} from '../../digital-orders/domain/digital-sale-terms.js';
 import {
   digitalCheckoutPlan,
   planUsesStock,
@@ -115,6 +119,7 @@ export class DigitalShopService {
   constructor(
     private readonly deps: {
       readonly repository: DigitalShopRepository;
+      readonly digitalRate?: (scope: TenantContext, when: Date) => Promise<FxQuote | null>;
       readonly resellerTier: (scope: TenantContext, customerId: string) => Promise<string | null>;
       readonly enabled: (scope: TenantContext, customerId: string) => Promise<boolean>;
       readonly cipher: SecretCipher;
@@ -123,6 +128,24 @@ export class DigitalShopService {
       readonly clock: Clock;
     },
   ) {}
+
+  private async rateFor(
+    scope: TenantContext,
+    rows: readonly ShopVariantRow[],
+    now: Date,
+    tierId: string | null,
+    compare = false,
+  ) {
+    if (
+      !this.deps.digitalRate ||
+      !rows.some((row) => {
+        const parsed = digitalVariantSchema.safeParse(row.variant);
+        return parsed.success && needsDigitalRate(parsed.data, tierId, compare);
+      })
+    )
+      return null;
+    return this.deps.digitalRate(scope, now);
+  }
 
   /** Whether the shop takes orders now. */
   isOpen(scope: TenantContext, customerId: string): Promise<boolean> {
@@ -151,10 +174,11 @@ export class DigitalShopService {
       page.map(({ id }) => id),
       now,
     );
+    const rate = await this.rateFor(scope, rows, now, resellerTierId);
     const products = page.flatMap(({ id, title, categoryId }) => {
       const sold = rows
         .filter(({ productId }) => productId === id)
-        .flatMap((row) => sellable(row, channel, now, resellerTierId));
+        .flatMap((row) => sellable(row, channel, now, resellerTierId, rate));
       const first = sold.toSorted((a, b) => cheaper(a.price, b.price))[0];
       return first === undefined
         ? []
@@ -182,6 +206,7 @@ export class DigitalShopService {
     channel: SalesChannel,
     id: string,
     customerId: string,
+    compare = false,
   ): Promise<DigitalShopProduct> {
     if (!(await this.isOpen(scope, customerId))) throw notFound();
     const now = this.deps.clock.now();
@@ -191,7 +216,8 @@ export class DigitalShopService {
       this.deps.repository.variants(scope, [id], now),
       this.deps.resellerTier(scope, customerId),
     ]);
-    const variants = rows.flatMap((row) => sellable(row, channel, now, tierId));
+    const rate = await this.rateFor(scope, rows, now, tierId, compare);
+    const variants = rows.flatMap((row) => sellable(row, channel, now, tierId, rate, compare));
     if (variants.length === 0) throw notFound();
     return { ...product, variants };
   }
@@ -279,12 +305,14 @@ function sellable(
   channel: SalesChannel,
   now: Date,
   tierId: string | null,
+  rate: FxQuote | null,
+  compare = false,
 ): DigitalShopVariant[] {
   const parsed = digitalVariantSchema.safeParse(row.variant);
   if (!parsed.success) return [];
   const variant = parsed.data;
   const plan = digitalCheckoutPlan(variant.fulfillmentPlan);
-  const sale = digitalSaleTerms(variant, tierId);
+  const sale = digitalSaleTerms(variant, tierId, now, rate);
   if (plan === null || sale === null) return [];
   const price: DigitalShopPrice | null =
     channel === 'EXTERNAL_WEB'
@@ -319,12 +347,16 @@ function sellable(
       denomination: variant.denomination,
       durationDays: variant.durationDays,
       price,
-      minQuantity: variant.minQuantity,
+      ...(compare && channel === 'EXTERNAL_WEB' && sale.comparison
+        ? { retailComparison: sale.comparison }
+        : {}),
+      minQuantity: sale.minQuantity ?? variant.minQuantity,
       maxQuantity,
-      available: maxQuantity >= variant.minQuantity,
+      available: maxQuantity >= (sale.minQuantity ?? variant.minQuantity),
       instant: plan.strategy === 'INVENTORY',
       terms: variant.policy.termsFa,
       termsTextHash: digitalTermsTextHash(variant.policy.termsFa, sale),
+      ...(channel === 'TELEGRAM_BOT' && sale.pricing ? { priceBound: true as const } : {}),
       ...(sale.tierId === null ? {} : { resellerOffer: true as const }),
       warrantyDays: variant.policy.warrantyDays,
       form,

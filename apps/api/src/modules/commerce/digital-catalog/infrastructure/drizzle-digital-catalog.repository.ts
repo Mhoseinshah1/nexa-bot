@@ -1,6 +1,7 @@
 import {
   COMMERCE_ERROR_CODES,
   digitalFormFieldsSchema,
+  digitalCatalogCommandSchema,
   digitalVariantSchema,
   errors,
   type DigitalCatalogCommand,
@@ -55,8 +56,10 @@ function form(row: typeof dpInputSchemas.$inferSelect) {
  * Whether a revision can be sold as it stands. The contract has checked the rest — terms, a plan
  * with its steps, a form that exists; a price is what a draft may still be missing.
  */
-function readyToSell(row: Pick<typeof dpVariants.$inferSelect, 'priceAmount'>): boolean {
-  return row.priceAmount > 0n;
+function readyToSell(row: Pick<typeof dpVariants.$inferSelect, 'priceAmount' | 'policy'>): boolean {
+  return (
+    row.priceAmount > 0n || digitalVariantSchema.shape.policy.parse(row.policy).pricing != null
+  );
 }
 
 function variant(row: typeof dpVariants.$inferSelect) {
@@ -377,16 +380,24 @@ export class DrizzleDigitalCatalogRepository implements DigitalCatalogRepository
           ) {
             conflict('Confirm the reseller prices explicitly when changing the sale currency.');
           }
-          const draft =
-            command.draft.policy.resellerOffers === undefined &&
-            before.policy.resellerOffers !== undefined
-              ? {
-                  ...command.draft,
-                  policy: { ...command.draft.policy, resellerOffers: before.policy.resellerOffers },
-                }
-              : command.draft;
+          // An old editor must never silently discard pricing or open a restricted variant.
+          if (before.policy.pricing && command.draft.policy.pricing === undefined)
+            conflict('Confirm the pricing rule explicitly.');
+          if (
+            command.draft.policy.resellerOffers !== undefined &&
+            command.pricingVersion !== 1 &&
+            before.policy.resellerOffers?.some(
+              (offer) =>
+                offer.pricing || offer.minQuantity || offer.discountBps || offer.compareRetail,
+            )
+          )
+            conflict('Reload the tier pricing editor before replacing these offers.');
+          const draft = { ...command.draft, policy: { ...before.policy, ...command.draft.policy } };
+          if (draft.policy.pricing === null) delete draft.policy.pricing;
+          if (draft.policy.resellerOnly === false) delete draft.policy.resellerOnly;
+          digitalCatalogCommandSchema.parse({ ...command, draft });
           requireChange(before, draft);
-          const values = await variantValues(tx, tenantId, command);
+          const values = await variantValues(tx, tenantId, { ...command, draft });
           const rows = await tx
             .update(dpVariants)
             .set({ ...values, policy: draft.policy, revision: before.revision + 1 })

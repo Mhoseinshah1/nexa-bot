@@ -4875,7 +4875,13 @@ export function createContainer(
     },
   });
   const digitalOrderRepository = new DrizzleDigitalOrderConfirmRepository();
+  const digitalRate = async (scope: TenantContext, when: Date, tx?: unknown) => {
+    const answer = await fxService.quoteFor(scope, 'USDT', when, tx);
+    return answer.kind === 'QUOTE' ? answer.quote : null;
+  };
   const digitalOrderConfirm = new DigitalOrderConfirmService({
+    digitalRate,
+    recordStaleUse: (scope, quote, tx) => fxService.recordStaleUse(scope, quote, tx),
     repository: digitalOrderRepository,
     resellerTier: async (scope, customerId, tx) => {
       const tier = (await resellerService.standing(scope, customerId, tx))?.tier;
@@ -12182,6 +12188,7 @@ export function createContainer(
     }),
   };
   const digitalShop = new DigitalShopService({
+    digitalRate,
     repository: new DrizzleDigitalShopRepository(database.db),
     resellerTier: async (scope, customerId) =>
       (await resellerService.standing(scope, customerId, undefined))?.tier.id ?? null,
