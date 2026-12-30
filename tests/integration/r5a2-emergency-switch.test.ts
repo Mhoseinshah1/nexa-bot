@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   CUSTOMER_NOTICES_PAUSE_SETTING_KEY,
   CUSTOMER_NOTIFICATION_AUTOMATED,
@@ -320,6 +320,34 @@ describe('the emergency switch for automated customer messages (R5A-2 item 5)', 
     expect(report.claimed).toBe(1);
     expect(sends.map((one) => one.templateKey)).toHaveLength(1);
   });
+
+  it.each([true, false])(
+    'counts a rejected pre-send CAS as lost when paused=%s',
+    async (paused) => {
+      await expiringService();
+      await ctx.container.serviceReminderSweep.runOnce(tenantA);
+      if (paused) await setSwitch(true);
+      const precondition = vi
+        .spyOn(DrizzleNotificationSubjectReader.prototype, 'stillHolds')
+        .mockResolvedValue(false);
+      const record = vi
+        .spyOn(DrizzleCustomerNotificationRepository.prototype, 'record')
+        .mockResolvedValue(false);
+      try {
+        expect(await lane().deliverDue(tenantA, 50)).toMatchObject({
+          claimed: 1,
+          lost: 1,
+          superseded: 0,
+        });
+        expect(record).toHaveBeenCalledOnce();
+        expect(precondition).toHaveBeenCalledTimes(paused ? 0 : 1);
+        expect(sends).toHaveLength(0);
+      } finally {
+        precondition.mockRestore();
+        record.mockRestore();
+      }
+    },
+  );
 
   it('holds nothing while the switch is off', async () => {
     await expiringService();
