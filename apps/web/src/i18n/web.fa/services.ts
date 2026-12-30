@@ -4,6 +4,55 @@
  * One slice of `WEB_FA`; `../web.fa.ts` merges every slice and is what pages import.
  */
 export const WEB_FA_SERVICES = {
+  'web.ad_open': 'چرخه و حذف خودکار',
+  'web.ad_filter': 'نمایش سرویس‌ها',
+  'web.ad_traffic': 'حجم تمام‌شده',
+  'web.ad_time': 'زمان تمام‌شده',
+  'web.ad_grace': 'در مهلت نگهداری',
+  'web.ad_historical': 'سوابق پیش از ارتقا',
+  'web.ad_financial': 'در انتظار تعیین تکلیف مالی یا تمدید',
+  'web.ad_draft': 'پیش‌نویس باز',
+  'web.ad_warning': 'هشدارهای معوق',
+  'web.ad_history': 'سابقهٔ پاک‌سازی',
+  'web.ad_blocked': 'توقف عملیات',
+  'web.ad_unknown': 'نیازمند بررسی',
+  'web.ad_notice': 'وضعیت هشدار',
+  'web.ad_held': 'حذف متوقف شد',
+  'web.ad_deadline': 'پایان مهلت سیاست',
+  'web.ad_disabled': 'حذف خودکار در این مجموعه غیرفعال است.',
+  'web.ad_guide':
+    'پایان مهلت به معنی اجازهٔ حذف نیست. وضعیت پرداخت، تمدید، هشدار و پنل پیش از اجرا دوباره بررسی می‌شود.',
+  'web.ad_legacy_hint':
+    'این سوابق فقط برای بررسی‌اند. برای تشخیص موارد قابل پاک‌سازی باید گزارش تازهٔ پنل تهیه شود.',
+  'web.ad_pending': 'در صف ارسال',
+  'web.ad_unconfirmed': 'ارسال نامشخص',
+  'web.ad_failed': 'ناموفق',
+  'web.ad_superseded': 'لغوشده',
+  'web.ad_missing': 'هشدار ثبت نشده',
+  'web.ad_delivered': 'پذیرفته‌شده در تلگرام',
+  'web.ad_retry': 'ارسال دوبارهٔ هشدار',
+  'web.ad_retry_ask': 'هشدار حذف این سرویس دوباره در صف قرار بگیرد؟',
+  'web.ad_ensure': 'بررسی کردم و مطمئنم هشدار قبلی ارسال نشده است.',
+  'web.ad_limit':
+    'پس از رفع مشکل ارسال، فقط یک بار امکان تلاش دوباره وجود دارد. مهلت کامل پس از پذیرش تلگرام محاسبه می‌شود.',
+  'web.ad_done': 'هشدار در صف قرار گرفت.',
+  'web.ad_error': 'عملیات انجام نشد. وضعیت تازهٔ سرویس را بررسی کنید.',
+  'web.ad_authorized': 'مجوز پاک‌سازی ثبت شد',
+  'web.ad_skipped': 'کنار گذاشته شد',
+  'web.ad_dispatch': 'درخواست حذف',
+  'web.ad_accepted': 'تأیید پنل',
+  'web.ad_event': 'رویداد و زمان',
+  'web.ad_report': 'حساب‌های نامنطبق در گزارش محلی',
+  'web.ad_report_hint':
+    'گزارش کامل پیش‌نمایش همین مجموعه را انتخاب کنید. فایل فقط در مرورگر بررسی می‌شود. هیچ حسابی از این صفحه حذف نمی‌شود.',
+  'web.ad_report_error': 'فایل معتبر نیست، بیش از ۱۶ مگابایت است یا به این مجموعه تعلق ندارد.',
+  'web.ad_ordinal': 'ردیف گزارش',
+  'web.ad_ambiguous': 'مالکیت مبهم',
+  'web.ad_spelling': 'تفاوت نام یا مالکیت',
+  'web.ad_mirza': 'سابقهٔ میرزا بدون اتصال',
+  'web.ad_manual': 'حساب دستی یا تغییر نام تأییدنشده',
+  'web.ad_remote': 'سرویس پایان‌یافته روی پنل',
+
   'web.reminders_wallet_threshold_invalid': 'مبلغ را فقط با رقم بنویسید؛ بدون ممیز و علامت.',
   /*
    * WP19 — customers' service refund requests. The Web Admin is the durable fallback for

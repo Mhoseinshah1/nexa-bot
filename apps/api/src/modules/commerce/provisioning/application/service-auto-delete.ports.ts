@@ -1,3 +1,4 @@
+import type { ServiceLifecyclePage, ServiceLifecycleQuery } from '@nexa/contracts';
 import type { AutoDeleteCause, AutoDeleteRunState, TenantContext, UserId } from '@nexa/contracts';
 import type { OperationRecord, ServiceRecord } from './ports.js';
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
@@ -168,6 +169,13 @@ export interface AutoDeleteDispatchLock {
 }
 
 export interface AutoDeleteRepository {
+  lifecycle(
+    scope: TenantContext,
+    query: ServiceLifecycleQuery,
+    options: { now: Date; days: AutoDeleteDays; enabled: boolean },
+    tx: TransactionScope,
+  ): Promise<ServiceLifecyclePage>;
+
   retryWarning(
     scope: TenantContext,
     runId: string,
