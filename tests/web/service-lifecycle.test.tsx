@@ -90,7 +90,7 @@ describe('service lifecycle', () => {
     fireEvent.click(confirm);
     await waitFor(() =>
       expect(api.calls.filter((c) => c.method === 'POST').map((c) => c.body)).toEqual([
-        { runId, evidence: 'CONFIRMED_NOT_SENT' },
+        { runId, evidence: 'CONFIRMED_NOT_SENT', idempotencyKey: expect.any(String) },
       ]),
     );
   });
