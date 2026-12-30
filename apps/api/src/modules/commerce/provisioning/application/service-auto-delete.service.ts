@@ -106,6 +106,7 @@ export interface ServiceAutoDeleteDeps {
       now: Date,
       tx: TransactionScope,
       recovery?: boolean,
+      verifiedUsedBytes?: bigint,
     ): Promise<boolean | null>;
   };
   readonly services: Pick<ServiceRepository, 'lockForUpdate' | 'lockLifecycle'>;
@@ -269,6 +270,7 @@ export class ServiceAutoDeleteService implements AutoDeleteExecutionGuard {
     operation: OperationRecord,
     tx: TransactionScope,
     preparedService?: ServiceRecord,
+    verifiedUsedBytes?: bigint,
   ): Promise<AutoDeleteExecutionVerdict> {
     if (!(await this.deps.repository.hasAutomaticOrigin(scope, operation, tx))) {
       return { kind: 'NOT_AUTO_DELETE' };
@@ -277,13 +279,22 @@ export class ServiceAutoDeleteService implements AutoDeleteExecutionGuard {
     await this.deps.services.lockLifecycle(scope, operation.serviceId, tx);
     const { days, warnHours } = await this.config(scope, tx);
     const now = this.deps.clock.now();
-    const historical = await this.deps.historical?.authorized(scope, operation, days, now, tx);
+    const historical = await this.deps.historical?.authorized(
+      scope,
+      operation,
+      days,
+      now,
+      tx,
+      false,
+      verifiedUsedBytes,
+    );
     if (historical != null) {
       const current =
         service !== null &&
         service.panelId === operation.panelId &&
         (preparedService === undefined ||
-          (service.providerUsername === preparedService.providerUsername &&
+          (verifiedUsedBytes !== undefined &&
+            service.providerUsername === preparedService.providerUsername &&
             service.providerClientId === preparedService.providerClientId &&
             service.providerUserId === preparedService.providerUserId &&
             service.subscriptionRef === preparedService.subscriptionRef &&

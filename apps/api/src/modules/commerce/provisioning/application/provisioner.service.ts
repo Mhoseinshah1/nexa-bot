@@ -1016,6 +1016,7 @@ export class ProvisionerService {
      * the crash rolled it back, which is precisely the case it records — so it gets one
      * of its own, which is also what puts it inside ADR-0028's quiesce gate.
      */
+    let verifiedUsedBytes: bigint | undefined;
     const stamp = async (): Promise<void> => {
       const refusal = await this.deps.uow.run(
         scope,
@@ -1036,7 +1037,14 @@ export class ProvisionerService {
            * licenses the DELETE, under the service's locks — so nothing the earlier check saw can
            * change between it and the panel call.
            */
-          const held = await this.holdAutoDeleteWithin(scope, operation, tx, service);
+          const held = await this.holdAutoDeleteWithin(
+            scope,
+            operation,
+            tx,
+            service,
+            false,
+            verifiedUsedBytes,
+          );
           if (held === 'AUTO_DELETE_HELD') return held;
           if (
             held === 'LEASE_LOST' ||
@@ -1151,6 +1159,7 @@ export class ProvisionerService {
             ? await adapter.lookupUser(target, http, providerRefFor(service))
             : await adapter.lookupExistingUser(target, http, service.providerUsername);
         const usage = evidence.ok && evidence.found ? evidence.usage : null;
+        verifiedUsedBytes = usage?.usedBytes;
         const finite = service.trafficLimitBytes > 0n;
         const exhausted = finite && service.trafficUsedBytes >= service.trafficLimitBytes;
         const expired = service.expiresAt !== null && service.expiresAt <= now;
@@ -1172,6 +1181,7 @@ export class ProvisionerService {
           usage !== null &&
           (usage.omittedAllowanceFields?.length ?? 0) === 0 &&
           usage.totalBytes === (finite ? service.trafficLimitBytes : null) &&
+          usage.usedBytes >= service.trafficUsedBytes &&
           (finite && usage.usedBytes >= service.trafficLimitBytes) === exhausted &&
           (service.expiresAt === null
             ? usage.expiresAt === null
@@ -1393,8 +1403,8 @@ export class ProvisionerService {
           automaticDelete &&
           adapter.descriptor.key === 'rickpanel' &&
           removal.ok &&
-          !removal.wasPresent;
-        if (automaticDelete && removal.ok && removal.wasPresent) {
+          (!removal.wasPresent || removal.unconfirmedStatus !== undefined);
+        if (automaticDelete && removal.ok && removal.wasPresent && !ambiguous) {
           // A separate commit survives a failure to transition the service locally. Recovery
           // still requires the original dispatch, unchanged cycle and a read showing no account.
           await this.deps.uow.run(scope, (tx) =>
@@ -1417,7 +1427,9 @@ export class ProvisionerService {
           scope,
           operation,
           service,
-          ambiguous ? { ok: false, failure: 'PROVIDER_ERROR', status: 404 } : removal,
+          ambiguous
+            ? { ok: false, failure: 'PROVIDER_ERROR', status: removal.unconfirmedStatus ?? 404 }
+            : removal,
           automaticDelete,
         );
       }
@@ -1736,6 +1748,7 @@ export class ProvisionerService {
     tx: TransactionScope,
     preparedService?: ServiceRecord,
     providerMismatch = false,
+    verifiedUsedBytes?: bigint,
   ): Promise<
     'AUTOMATIC_DELETE' | 'AUTO_DELETE_HELD' | 'AUTO_DELETE_UNCERTAIN' | 'LEASE_LOST' | null
   > {
@@ -1745,6 +1758,7 @@ export class ProvisionerService {
       operation,
       tx,
       preparedService,
+      verifiedUsedBytes,
     );
     const verdict =
       providerMismatch && checked.kind === 'PROCEED'

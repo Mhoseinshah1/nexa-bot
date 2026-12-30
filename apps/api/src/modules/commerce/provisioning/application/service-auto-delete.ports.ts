@@ -137,6 +137,7 @@ export interface AutoDeleteExecutionGuard {
     operation: OperationRecord,
     tx: TransactionScope,
     preparedService?: ServiceRecord,
+    verifiedUsedBytes?: bigint,
   ): Promise<AutoDeleteExecutionVerdict>;
   /** The stamped DELETE used this exact provider target. */
   hasRemovalReceipt?(

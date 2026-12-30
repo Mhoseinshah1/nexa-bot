@@ -132,6 +132,7 @@ export function historicalReport(
       providerVerified: !!f && !providerHold && matches.length === 1 && remote.get(key) === 1,
       serviceId: f?.serviceId ?? null,
       origin: f?.origin ?? null,
+      scannedUsedBytes: reasons.length === 0 && a.usage ? a.usage.usedBytes.toString() : null,
       observedExhaustion: f?.observed ?? null,
       expiry: f?.expiresAt ?? null,
       lastMutation: f?.lastMutation ?? null,
