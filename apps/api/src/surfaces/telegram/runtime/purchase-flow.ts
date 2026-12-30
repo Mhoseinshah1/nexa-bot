@@ -719,8 +719,7 @@ export async function typedDiscountCode(
       },
     };
   } catch (error) {
-    // `DISCOUNT_CODE_REJECTED` through the shared table: one sentence for every reason,
-    // and the window left open by the rolled-back transaction — on ITS order's wizard.
+    // The safe hint or generic fallback leaves the rolled-back order's window open.
     const refused = refusal(error);
     const orderId =
       (await rt.deps.answerWindowOrder?.(scope, botInstanceId, customer.id, 'DISCOUNT')) ?? null;

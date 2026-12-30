@@ -564,7 +564,7 @@ export class DrizzlePaymentTimelineReader implements PaymentTimelineReader {
         at: auditLogs.occurredAt,
         internalNote: sql<
           string | null
-        >`CASE WHEN ${auditLogs.action} = 'payment.operations.note' AND ${auditLogs.result} = 'SUCCESS' THEN ${auditLogs.after}->>'internalNote' END`,
+        >`CASE WHEN ${auditLogs.action} IN ('payment.operations.note','payment.operations.mark_reviewed','payment.operations.reopen_review') AND ${auditLogs.result} = 'SUCCESS' THEN ${auditLogs.after}->>'internalNote' END`,
         action: auditLogs.action,
         actorType: auditLogs.actorType,
         actorId: auditLogs.actorId,

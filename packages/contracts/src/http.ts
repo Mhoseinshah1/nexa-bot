@@ -5013,24 +5013,65 @@ export const paymentGatewaySignalSchema = z.object({
 });
 export type PaymentGatewaySignal = z.infer<typeof paymentGatewaySignalSchema>;
 
-export const paymentOperationSchema = z.enum([
+const paymentListOperationSchema = z.enum([
   'ARCHIVE',
   'RESTORE',
   'CANCEL',
   'EXPIRE',
   'REFRESH',
+  'CONFIRM_ABSENCE',
   'NOTE',
 ]);
+// Administrative review records an observation, never a settlement. Keep it
+// separate from the operations array understood by earlier Web Admin builds.
+const reviewAction = z.enum(['MARK_REVIEWED', 'REOPEN_REVIEW']);
+const reviewRevision = z.string().regex(/^[a-f0-9]{64}$/u);
+const paymentCaseReviewSchema = z.object({
+  status: z.enum(['OPEN', 'REVIEWED', 'REOPENED', 'CHANGED']),
+  at: z.iso.datetime().nullable(),
+  action: reviewAction,
+  revision: reviewRevision,
+});
+export type PaymentCaseReview = z.infer<typeof paymentCaseReviewSchema>;
+export const paymentOperationSchema = z.enum([
+  ...paymentListOperationSchema.options,
+  ...reviewAction.options,
+]);
 export type PaymentOperation = z.infer<typeof paymentOperationSchema>;
+// A merchant-scoped 404 alone cannot attest that a missing TonPays invoice never existed.
+export const paymentAbsenceSchema = z
+  .object({
+    orderId: z
+      .string()
+      .trim()
+      .regex(/^NX[a-f0-9]{18}$/u),
+    supportReference: z
+      .string()
+      .trim()
+      .regex(/^[A-Za-z0-9][A-Za-z0-9._/-]{3,79}$/u),
+    noObligation: z.literal(true),
+  })
+  .strict();
 export const paymentOperationRequestSchema = z
   .object({
     operation: paymentOperationSchema,
+    reviewRevision: reviewRevision.optional(),
+    absence: paymentAbsenceSchema.optional(),
     confirmed: z.literal(true),
     idempotencyKey: z.string().min(8).max(255),
     note: z.string().trim().min(1).max(500).optional(),
   })
   .strict()
-  .refine((input) => (input.operation === 'NOTE') === (input.note !== undefined));
+  .refine(
+    (input) =>
+      reviewAction.safeParse(input.operation).success === (input.reviewRevision !== undefined),
+  )
+  .refine(
+    (input) =>
+      (input.operation === 'NOTE' || input.reviewRevision !== undefined) ===
+      (input.note !== undefined),
+  )
+  .refine((input) => (input.operation === 'CONFIRM_ABSENCE') === (input.absence !== undefined));
 export type PaymentOperationRequest = z.infer<typeof paymentOperationRequestSchema>;
 
 /**
@@ -5142,7 +5183,8 @@ export const paymentSummarySchema = z.object({
    */
   providerReviewStartedAt: z.iso.datetime().nullable().default(null),
   providerReviewUntil: z.iso.datetime().nullable().default(null),
-  operations: z.array(paymentOperationSchema).optional(),
+  operations: z.array(paymentListOperationSchema).optional(),
+  caseReview: paymentCaseReviewSchema.optional(),
   /**
    * What the gateway side last recorded, for the Payment Operations Center's queue rows
    * (program §10): the creation state, the inquiry's last word and error, the outcome and a

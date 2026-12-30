@@ -4773,7 +4773,7 @@ export function catalogArtImageUrl(bot: string, shop: ArtShop, digest: string) {
   return API_PREFIX + catalogArtPath(bot, shop) + '/' + encodeURIComponent(digest);
 }
 export function fetchCatalogArt(bot: string, shop: ArtShop) {
-  return authedGet(catalogArtPath(bot, shop), catalogArtSchema);
+  return authedGet(catalogArtPath(bot, shop) + '?preview=1', catalogArtSchema);
 }
 export function saveCatalogArt(bot: string, shop: ArtShop, input: SaveCatalogArt) {
   return post(catalogArtPath(bot, shop), input, catalogArtResultSchema);
@@ -6617,6 +6617,7 @@ export function savePanelSetting(
 import {
   GIFT_CARD_ROUTES,
   giftCardBatchListResponseSchema,
+  giftCardHistorySchema,
   giftCardBatchResponseSchema,
   giftCardDisablePreviewResponseSchema,
   giftCardDisableResponseSchema,
@@ -6624,11 +6625,18 @@ import {
   type GiftCardBatchListResponse,
   type GiftCardBatchResponse,
   type GiftCardDisablePreviewResponse,
+  type GiftCardReactivateRequest,
   type GiftCardDisableRequest,
   type GiftCardDisableResponse,
 } from '@nexa/contracts';
 
 /** One page of batches, newest first, with the wallet currency and the feature's state. */
+export function fetchGiftCardHistory(id: string, before?: string) {
+  return authedGet(
+    GIFT_CARD_ROUTES.history(id) + (before ? '?before=' + encodeURIComponent(before) : ''),
+    giftCardHistorySchema,
+  );
+}
 export function fetchGiftCardBatches(cursor?: string): Promise<GiftCardBatchListResponse> {
   const path =
     cursor === undefined
@@ -6664,6 +6672,10 @@ export function fetchGiftCardDisablePreview(
   batchId: string,
 ): Promise<GiftCardDisablePreviewResponse> {
   return authedGet(GIFT_CARD_ROUTES.disablePreview(batchId), giftCardDisablePreviewResponseSchema);
+}
+
+export function reactivateGiftCardBatch(batchId: string, body: GiftCardReactivateRequest) {
+  return post(GIFT_CARD_ROUTES.reactivate(batchId), body, giftCardBatchResponseSchema);
 }
 
 export function disableGiftCardBatch(
@@ -7653,13 +7665,27 @@ export function fetchCustomerPurchasesReport(
 }
 
 import {
+  SUPPLIER_REHEARSAL_ROUTE,
+  supplierRehearsalPageSchema,
+  type SupplierRehearsalCommand,
   DIGITAL_SUPPLIER_ROUTES,
+  supplierReportSchema,
+  type SupplierReportQuery,
+  type SupplierCostReview,
   digitalSupplierCatalogSchema,
+  type DigitalSupplierSimulation,
   digitalSupplierOptionsSchema,
   digitalSupplierPurchasePageSchema,
   type DigitalSupplierCommand,
 } from '@nexa/contracts';
 
+export const fetchSupplierRehearsals = (cursor?: string) =>
+  authedGet(
+    SUPPLIER_REHEARSAL_ROUTE + (cursor ? '?cursor=' + encodeURIComponent(cursor) : ''),
+    supplierRehearsalPageSchema,
+  );
+export const saveSupplierRehearsal = (command: SupplierRehearsalCommand) =>
+  post(SUPPLIER_REHEARSAL_ROUTE, command, expenseRecordedSchema);
 export const fetchDigitalSuppliers = () =>
   authedGet(DIGITAL_SUPPLIER_ROUTES.catalog, digitalSupplierCatalogSchema);
 export const saveDigitalSupplier = (command: DigitalSupplierCommand) =>
@@ -7679,6 +7705,14 @@ export function fetchSupplierPurchases(status: string | null, cursor: string | n
     digitalSupplierPurchasePageSchema,
   );
 }
+export function reviewSupplierCost(intentId: string, input: SupplierCostReview) {
+  return post(
+    DIGITAL_SUPPLIER_ROUTES.review.replace(':intentId', encodeURIComponent(intentId)),
+    input,
+    expenseRecordedSchema,
+  );
+}
+
 export function reconcileSupplierPurchase(
   intentId: string,
   input: { actualTotalMinor: string; reference: string; idempotencyKey: string },
@@ -7688,4 +7722,18 @@ export function reconcileSupplierPurchase(
     input,
     expenseRecordedSchema,
   );
+}
+
+export function simulateSupplierPurchase(intentId: string, input: DigitalSupplierSimulation) {
+  return post(
+    DIGITAL_SUPPLIER_ROUTES.simulate.replace(':intentId', encodeURIComponent(intentId)),
+    input,
+    expenseRecordedSchema,
+  );
+}
+
+export function fetchSupplierReport(input: SupplierReportQuery) {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(input)) if (value) params.set(key, value);
+  return authedGet(`${DIGITAL_SUPPLIER_ROUTES.report}?${params.toString()}`, supplierReportSchema);
 }

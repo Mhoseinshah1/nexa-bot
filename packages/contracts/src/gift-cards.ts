@@ -1,3 +1,4 @@
+import { audienceDefinitionSchema } from './audience.js';
 import { z } from 'zod';
 import { currencyCodeSchema, moneySchema } from './money.js';
 import { PUBLIC_CODE_ALPHABET } from './public-code.js';
@@ -79,8 +80,8 @@ export const GIFT_CARD_FAILED_WINDOW_MS = 60 * 60 * 1000;
 
 /**
  * Why a redemption was refused, recorded per attempt for the limiter and the operator. The
- * CUSTOMER is told one sentence for all of them (`bot.wallet.gift_card_rejected`): naming
- * which one would turn the redeem endpoint into an oracle for which codes exist.
+ * customer may see their own use, a personal limit, eligibility or a malformed input hint. Never
+ * reveal whether an unknown, disabled, expired or other customer's spent code exists.
  */
 export const GIFT_CARD_REJECTIONS = [
   /** Not 20 symbols of the alphabet after normalising. */
@@ -95,6 +96,7 @@ export const GIFT_CARD_REJECTIONS = [
   'DISABLED',
   /** The customer has redeemed the batch's per-customer limit already. */
   'LIMIT_REACHED',
+  'INELIGIBLE',
   /** The batch's currency is not the wallet's: refused, never converted. */
   'CURRENCY_MISMATCH',
 ] as const;
@@ -109,8 +111,10 @@ export type GiftCardRedeemOutcome = (typeof GIFT_CARD_REDEEM_OUTCOMES)[number];
 export const GIFT_CARD_ROUTES = {
   batches: '/gift-card-batches',
   batch: (id: string) => `/gift-card-batches/${encodeURIComponent(id)}`,
+  history: (id: string) => `/gift-card-batches/${encodeURIComponent(id)}/redemptions`,
   exportCsv: (id: string) => `/gift-card-batches/${encodeURIComponent(id)}/export`,
   disablePreview: (id: string) => `/gift-card-batches/${encodeURIComponent(id)}/disable-preview`,
+  reactivate: (id: string) => `/gift-card-batches/${encodeURIComponent(id)}/reactivate`,
   disable: (id: string) => `/gift-card-batches/${encodeURIComponent(id)}/disable`,
 } as const;
 
@@ -125,6 +129,7 @@ export const giftCardBatchCreateRequestSchema = z
   .object({
     idempotencyKey: z.string().min(8).max(255),
     label: z.string().trim().min(1).max(GIFT_CARD_LABEL_MAX_LENGTH),
+    audience: audienceDefinitionSchema.optional(),
     amountMinor: minorAmount,
     currency: currencyCodeSchema,
     count: z.number().int().min(1).max(GIFT_CARD_BATCH_MAX_CODES),
@@ -156,6 +161,7 @@ export const giftCardBatchSchema = z.object({
   disabledAt: z.iso.datetime().nullable(),
   /** Server counts, never computed by a client. */
   redeemedCount: z.number().int().nonnegative(),
+  restricted: z.literal(true).optional(),
   disabledCount: z.number().int().nonnegative(),
   unredeemedCount: z.number().int().nonnegative(),
   /** The face value of every redeemed code: what the batch has credited so far. */
@@ -178,6 +184,13 @@ export const giftCardBatchListResponseSchema = z.object({
 });
 export type GiftCardBatchListResponse = z.infer<typeof giftCardBatchListResponseSchema>;
 
+export const giftCardHistoryQuerySchema = z.strictObject({ before: z.uuid().optional() });
+export const giftCardHistorySchema = z.strictObject({
+  entries: z.array(
+    z.strictObject({ id: z.uuid(), customerId: z.uuid(), redeemedAt: z.iso.datetime() }),
+  ),
+  next: z.uuid().nullable(),
+});
 export const giftCardBatchResponseSchema = z.object({ batch: giftCardBatchSchema });
 export type GiftCardBatchResponse = z.infer<typeof giftCardBatchResponseSchema>;
 
@@ -199,6 +212,12 @@ export const giftCardDisableRequestSchema = z
   })
   .strict();
 export type GiftCardDisableRequest = z.input<typeof giftCardDisableRequestSchema>;
+
+export const giftCardReactivateRequestSchema = giftCardDisableRequestSchema.extend({
+  disabledAt: z.iso.datetime(),
+  typedCount: z.number().int().positive(),
+});
+export type GiftCardReactivateRequest = z.input<typeof giftCardReactivateRequestSchema>;
 
 export const giftCardDisableResponseSchema = z.object({
   batch: giftCardBatchSchema,

@@ -1,3 +1,4 @@
+import { CATALOGUE_FA } from '@nexa/i18n';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { DEFAULT_MINIAPP_DESIGN, MINIAPP_ROUTES } from '@nexa/contracts';
@@ -227,6 +228,14 @@ describe('wallet', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: text('miniapp.wallet_gift_submit') }));
     await screen.findByText(text('miniapp.wallet_gift_rejected'));
+    for (const hint of ['limit', 'own', 'invalid'] as const) {
+      answer = { outcome: 'REJECTED', hint };
+      fireEvent.change(screen.getByLabelText(text('miniapp.wallet_gift_label')), {
+        target: { value: '2222-3333-4444-5555-6666' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: text('miniapp.wallet_gift_submit') }));
+      await screen.findByText(CATALOGUE_FA[`bot.wallet.gift_card_${hint}`]);
+    }
   });
 
   it('lists the payments, a pending top-up included, and opens one in the payment screen', async () => {

@@ -1,5 +1,9 @@
 import type {
+  CurrencyCode,
+  SupplierEvidenceRow,
+  SupplierReportQuery,
   DigitalSupplierCommand,
+  DigitalSupplierSimulation,
   DigitalSupplierPurchasePage,
   DigitalSupplierStart,
   TenantContext,
@@ -41,12 +45,32 @@ export interface SupplierRepository {
     input: DigitalSupplierStart,
     at: Date,
     tx: TransactionScope,
-  ): Promise<boolean>;
+  ): Promise<string | null>;
+  simulate(
+    scope: TenantContext,
+    intentId: string,
+    operatorId: string,
+    command: DigitalSupplierSimulation,
+    at: Date,
+    tx: TransactionScope,
+  ): Promise<SupplierConfigurationChange | null>;
+  report(
+    scope: TenantContext,
+    query: SupplierReportQuery,
+    tx: TransactionScope,
+  ): Promise<SupplierEvidenceRow[]>;
   purchases(
     scope: TenantContext,
     query: { status?: Purchase['status'] | undefined; cursor?: string | undefined; limit: number },
     tx: TransactionScope,
   ): Promise<Purchase[]>;
+  lockPurchase(scope: TenantContext, intentId: string, tx: TransactionScope): Promise<void>;
+  canReview(
+    scope: TenantContext,
+    intentId: string,
+    observationId: string,
+    tx: TransactionScope,
+  ): Promise<boolean>;
   reconcile(
     scope: TenantContext,
     intentId: string,
@@ -55,5 +79,5 @@ export interface SupplierRepository {
     reference: string,
     at: Date,
     tx: TransactionScope,
-  ): Promise<boolean>;
+  ): Promise<{ orderId: string; currency: CurrencyCode; supplierName: string } | null>;
 }

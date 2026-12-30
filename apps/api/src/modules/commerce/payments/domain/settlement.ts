@@ -1,5 +1,19 @@
-import type { OrderRecord } from '../../orders/application/ports.js';
-import type { PaymentRecord } from '../application/ports.js';
+import type { Money, OrderId, OrderState, PaymentState, UserId } from '@nexa/contracts';
+import type { OrderTotalsRecord } from '../../orders/domain/order-totals.js';
+
+interface SettlementOrder {
+  readonly id: OrderId;
+  readonly customerId: UserId;
+  readonly state: OrderState;
+  readonly totals: OrderTotalsRecord;
+}
+
+interface SettlementPayment {
+  readonly orderId: OrderId | null;
+  readonly customerId: UserId;
+  readonly state: PaymentState;
+  readonly amount: Money;
+}
 
 /**
  * Why a settlement was refused, or `null` when it was not.
@@ -46,8 +60,8 @@ export type SettlementRefusal =
  * has none.
  */
 export function settlementRefusal(
-  order: OrderRecord,
-  payment: PaymentRecord,
+  order: SettlementOrder,
+  payment: SettlementPayment,
 ): SettlementRefusal | null {
   if (payment.state !== 'CONFIRMED') return 'PAYMENT_NOT_CONFIRMED';
   if (payment.orderId === null) return 'PAYMENT_NAMES_NO_ORDER';
@@ -81,7 +95,7 @@ export function settlementRefusal(
 }
 
 /** The guard itself, for a reader looking for the name the machine uses. */
-export function settlementIsFunded(order: OrderRecord, payment: PaymentRecord): boolean {
+export function settlementIsFunded(order: SettlementOrder, payment: SettlementPayment): boolean {
   return settlementRefusal(order, payment) === null;
 }
 
@@ -96,8 +110,9 @@ export function settlementIsFunded(order: OrderRecord, payment: PaymentRecord): 
  * lookup, the Telegram screen) agree. Only the review CHECK makes `providerReviewUntil`
  * non-null, and only on a route whose descriptor says `providerReview`.
  */
-export function gatewaySettlementDeadline(
-  payment: Pick<PaymentRecord, 'expiresAt' | 'providerReviewUntil'>,
-): Date | null {
+export function gatewaySettlementDeadline(payment: {
+  readonly expiresAt: Date | null;
+  readonly providerReviewUntil: Date | null;
+}): Date | null {
   return payment.providerReviewUntil ?? payment.expiresAt;
 }

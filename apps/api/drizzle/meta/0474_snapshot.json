@@ -1,5 +1,5 @@
 {
-  "id": "3f37ff97-354c-4e8e-adf3-8b12a797ce61",
+  "id": "b4f1a190-e489-4a5e-bfb4-bae9ac5a5119",
   "prevId": "c392aba3-7a1b-4eee-b55d-b08facd856f7",
   "version": "7",
   "dialect": "postgresql",
@@ -25455,6 +25455,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "audience": {
+          "name": "audience",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
         "expires_at": {
           "name": "expires_at",
           "type": "timestamp with time zone",
@@ -25937,7 +25943,7 @@
       "checkConstraints": {
         "gift_card_redemption_attempts_outcome_check": {
           "name": "gift_card_redemption_attempts_outcome_check",
-          "value": "outcome IN ('MALFORMED', 'UNKNOWN', 'USED', 'EXPIRED', 'DISABLED', 'LIMIT_REACHED', 'CURRENCY_MISMATCH')"
+          "value": "outcome IN ('MALFORMED', 'UNKNOWN', 'USED', 'EXPIRED', 'DISABLED', 'LIMIT_REACHED', 'INELIGIBLE', 'CURRENCY_MISMATCH')"
         }
       },
       "isRLSEnabled": false
@@ -35700,179 +35706,6 @@
       },
       "isRLSEnabled": true
     },
-    "public.digital_recovery_selections": {
-      "name": "digital_recovery_selections",
-      "schema": "",
-      "columns": {
-        "tenant_id": {
-          "name": "tenant_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "customer_id": {
-          "name": "customer_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "bot_instance_id": {
-          "name": "bot_instance_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "variant_id": {
-          "name": "variant_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "revision": {
-          "name": "revision",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "selected_at": {
-          "name": "selected_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "expires_at": {
-          "name": "expires_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {
-        "digital_recovery_selections_id": {
-          "name": "digital_recovery_selections_id",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "digital_recovery_selections_expiry": {
-          "name": "digital_recovery_selections_expiry",
-          "columns": [
-            {
-              "expression": "tenant_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "expires_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "digital_recovery_selections_tenant_id_tenants_id_fk": {
-          "name": "digital_recovery_selections_tenant_id_tenants_id_fk",
-          "tableFrom": "digital_recovery_selections",
-          "tableTo": "tenants",
-          "columnsFrom": [
-            "tenant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "digital_recovery_selections_customer_fk": {
-          "name": "digital_recovery_selections_customer_fk",
-          "tableFrom": "digital_recovery_selections",
-          "tableTo": "customers",
-          "columnsFrom": [
-            "tenant_id",
-            "customer_id"
-          ],
-          "columnsTo": [
-            "tenant_id",
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "digital_recovery_selections_bot_fk": {
-          "name": "digital_recovery_selections_bot_fk",
-          "tableFrom": "digital_recovery_selections",
-          "tableTo": "bot_instances",
-          "columnsFrom": [
-            "tenant_id",
-            "bot_instance_id"
-          ],
-          "columnsTo": [
-            "tenant_id",
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "digital_recovery_selections_tenant_id_customer_id_pk": {
-          "name": "digital_recovery_selections_tenant_id_customer_id_pk",
-          "columns": [
-            "tenant_id",
-            "customer_id"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {
-        "nexa_tenant_isolation": {
-          "name": "nexa_tenant_isolation",
-          "as": "PERMISSIVE",
-          "for": "ALL",
-          "to": [
-            "public"
-          ],
-          "using": "(SELECT nexa_rls_system_path()) OR tenant_id = (SELECT nexa_current_tenant_id())",
-          "withCheck": "(SELECT nexa_rls_system_path()) OR tenant_id = (SELECT nexa_current_tenant_id())"
-        }
-      },
-      "checkConstraints": {
-        "digital_recovery_selections_window_check": {
-          "name": "digital_recovery_selections_window_check",
-          "value": "selected_at < expires_at AND revision > 0"
-        }
-      },
-      "isRLSEnabled": true
-    },
     "public.funnel_observations": {
       "name": "funnel_observations",
       "schema": "",
@@ -36266,27 +36099,6 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
-        },
-        "digital_bot": {
-          "name": "digital_bot",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
-        "digital_mini_app": {
-          "name": "digital_mini_app",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
-        "digital_web": {
-          "name": "digital_web",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
         },
         "enabled": {
           "name": "enabled",

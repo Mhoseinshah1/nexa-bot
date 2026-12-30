@@ -59,7 +59,7 @@ import { gatewayInvoiceHasCardTransfer, tonPaysV2HasPaymentNeed } from './gatewa
 import type { PaymentRecord, PaymentRepository } from './ports.js';
 import { PAYMENT_PLACE_PERMISSION } from './payment.service.js';
 import type { InboundReceiptFile } from './receipt-ports.js';
-import { readCardSwitchLimits } from './card-switch-limits.js';
+import { readGatewaySwitchLimits } from './card-switch-limits.js';
 import {
   tonPaysV2RefundMayRequest,
   tonPaysV2VerifiedOverpayment,
@@ -146,7 +146,7 @@ export class GatewayReceiptCaptureService {
       /** Round 6: seals a refund card between the customer's turn and the worker's send. */
       readonly refundCards?: RefundCardSealer;
       /** R8 A2: the owner's R5C-1 card-switch limits, which bound a TonPays card change too. */
-      readonly settings: Pick<SettingsResolver, 'valueOf'>;
+      readonly settings: Pick<SettingsResolver, 'valueOf' | 'resolve'>;
     },
   ) {}
 
@@ -182,7 +182,7 @@ export class GatewayReceiptCaptureService {
       const latest = await this.deps.cardTransfer.latestCardChange(scope, open.payment.id, tx);
       // R8 A2: the owner's limits are read under the payment's lock, with what it has used.
       const allowance: CardChangeAllowance = {
-        limits: await readCardSwitchLimits(this.deps.settings, scope, tx),
+        limits: await readGatewaySwitchLimits(this.deps.settings, scope, open.invoice.provider, tx),
         ...(await this.deps.cardTransfer.cardChangeUsage(scope, open.payment.id, tx)),
       };
       if (!cardChangeAvailable(open.invoice, latest, now, allowance)) return false;
@@ -929,7 +929,7 @@ export class GatewayReceiptCaptureService {
     if (!(await this.canChangeV2Card(scope, invoice))) return { kind: 'UNAVAILABLE' } as const;
     const latest = await this.deps.cardTransfer.latestCardChange(scope, invoice.paymentId);
     return decideCardChange(invoice, latest, this.deps.clock.now(), {
-      limits: await readCardSwitchLimits(this.deps.settings, scope),
+      limits: await readGatewaySwitchLimits(this.deps.settings, scope, invoice.provider),
       ...(await this.deps.cardTransfer.cardChangeUsage(scope, invoice.paymentId)),
     });
   }

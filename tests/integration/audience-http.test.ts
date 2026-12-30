@@ -6,10 +6,14 @@ import {
   AUDIENCE_ROUTES,
   AUTH_ROUTES,
   BROADCAST_ROUTES,
+  BULK_OPERATION_ROUTES,
+  CAMPAIGN_ROUTES,
   SESSION_COOKIE_NAME,
   audienceOptionsResponseSchema,
   audiencePreviewResponseSchema,
   broadcastResponseSchema,
+  bulkOperationResponseSchema,
+  bulkPreviewResponseSchema,
   errorResponseSchema,
 } from '@nexa/contracts';
 import type { ApiApp } from '../../apps/api/src/bootstrap';
@@ -22,6 +26,8 @@ import {
   tenantA,
   testConfig,
 } from './harness';
+import { DrizzleBroadcastRepository } from '../../apps/api/src/modules/commerce/broadcasts/infrastructure/drizzle-broadcast.repository';
+import { DrizzleBulkOperationRepository } from '../../apps/api/src/modules/commerce/bulk-operations/infrastructure/drizzle-bulk-operation.repository';
 import { AudienceFixtures } from './audience-fixtures';
 
 /**
@@ -271,6 +277,116 @@ describe('audience HTTP surface', () => {
       { entity_id: null, permission: 'digital.orders.view' },
       { entity_id: legacy.id, permission: 'digital.orders.view' },
     ]);
+  });
+
+  it('protects standalone qualifying sales on lists, draft scans and separate counts', async () => {
+    const cookie = await customCookie('lists_one_domain', [
+      'users.view',
+      'orders.view',
+      'broadcasts.view',
+      'bulk_operations.view',
+      'campaigns.view',
+    ]);
+    const get = (path: string, session: string) =>
+      inject({
+        method: 'GET',
+        url: `${API_PREFIX}${path}`,
+        headers: { origin: ORIGIN, cookie: session },
+      });
+    const fixtures = new AudienceFixtures(
+      { container: api.container } as never,
+      tenantA.tenantId as string,
+    );
+    const customerId = await fixtures.customer({
+      telegramUserId: '7228',
+      botInstanceId: SEED_IDS.botA1,
+    });
+    await fixtures.order({ customerId, panelId: await fixtures.panel() });
+    const definition = {
+      version: 1,
+      qualifyingSales: { period: '7', productIds: [], categoryIds: [] },
+    };
+    expect((await post(AUDIENCE_ROUTES.preview, cookie, { definition })).statusCode).toBe(403);
+    const draft = broadcastResponseSchema.parse(
+      (
+        await post(BROADCAST_ROUTES.create, ownerCookie, {
+          idempotencyKey: 'scoped-broadcast',
+          title: 'Scoped',
+          contentKind: 'TEXT',
+          body: 'آزمایش',
+          buttons: [],
+          audience: definition,
+        })
+      ).json(),
+    ).broadcast;
+    const db = api.container.database.db;
+    const broadcasts = new DrizzleBroadcastRepository(db);
+    expect(await broadcasts.draftEmojiPage(tenantA, null, 10)).toHaveLength(1);
+    expect.soft(await broadcasts.draftEmojiPage(tenantA, null, 10, true)).toEqual([]);
+    const preview = audiencePreviewResponseSchema.parse(
+      (await post(BROADCAST_ROUTES.preview(draft.id), ownerCookie, {})).json(),
+    ).preview;
+    expect(preview.customers).toBe(1);
+    const launched = await post(BROADCAST_ROUTES.launch(draft.id), ownerCookie, {
+      idempotencyKey: 'scoped-launch',
+      mode: 'NOW',
+      scheduledAt: null,
+      expectedVersion: draft.version,
+      expectedDefinitionHash: preview.definitionHash,
+      expectedRecipients: preview.customers,
+      expectedFingerprint: preview.fingerprint,
+      confirmed: true,
+      typedCount: null,
+    });
+    expect(launched.statusCode, launched.body).toBe(201);
+    expect((await broadcasts.counts(tenantA, [draft.id])).get(draft.id)?.total).toBe(1);
+    expect.soft((await broadcasts.counts(tenantA, [draft.id], true)).get(draft.id)?.total).toBe(0);
+    const grant = { kind: 'WALLET_CREDIT', amountMinor: '1000', currency: 'IRT' };
+    const bulk = bulkPreviewResponseSchema.parse(
+      (await post(BULK_OPERATION_ROUTES.preview, ownerCookie, { grant, definition })).json(),
+    ).preview;
+    expect(bulk.count).toBe(1);
+    const created = await post(BULK_OPERATION_ROUTES.create, ownerCookie, {
+      idempotencyKey: 'scoped-bulk',
+      stepUp: { password: 'the-owner-password' },
+      grant,
+      definition,
+      notify: false,
+      note: 'gift',
+      expectedDefinitionHash: bulk.definitionHash,
+      expectedCount: bulk.count,
+      expectedFingerprint: bulk.fingerprint,
+      expectedTotalMinor: bulk.totalLiability?.amountMinor ?? null,
+      confirmed: true,
+      typedCount: bulk.count,
+      notBefore: null,
+    });
+    expect(created.statusCode, created.body).toBe(201);
+    const { operation } = bulkOperationResponseSchema.parse(created.json());
+    const operations = new DrizzleBulkOperationRepository(db);
+    expect((await operations.counts(tenantA, [operation.id])).get(operation.id)?.total).toBe(1);
+    expect
+      .soft((await operations.counts(tenantA, [operation.id], true)).get(operation.id)?.total)
+      .toBe(0);
+    // Reuse the canonical persisted definition and its hash for a campaign draft.
+    const campaignId = api.container.ids.uuid();
+    await db.execute(sql`
+      INSERT INTO campaigns (id, tenant_id, name, starts_at, ends_at, audience, audience_hash)
+      SELECT ${campaignId}, tenant_id, 'Scoped', now(), now()+interval '1 day', audience_definition, audience_hash
+      FROM broadcasts WHERE tenant_id=${tenantA.tenantId} AND id=${draft.id}`);
+    for (const [path, id] of [
+      [BROADCAST_ROUTES.list, draft.id],
+      [BULK_OPERATION_ROUTES.list, operation.id],
+      [CAMPAIGN_ROUTES.list, campaignId],
+    ] as const) {
+      expect((await get(`${path}/${id}`, cookie)).statusCode, path).toBe(403);
+      const full = await get(path, ownerCookie);
+      expect(full.statusCode, path).toBe(200);
+      expect(full.body, path).toContain(id);
+      const restricted = await get(path, cookie);
+      expect(restricted.statusCode, path).toBe(200);
+      expect.soft(restricted.body, path).not.toContain(id);
+    }
   });
 
   // Codex R1 on PR #117: the options are the vocabulary of every consumer's form, so a role

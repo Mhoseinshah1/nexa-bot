@@ -19,6 +19,9 @@ import {
   type LegacyPanelPolicy,
   type PanelInventoryIndex,
 } from '../../legacy-import/application/legacy-service-matching.js';
+import { legacyCodePanel } from '../domain/legacy-invoice.js';
+
+export { legacyCodePanel };
 
 /**
  * Migration P7 — every per-row decision the importer makes, pure
@@ -282,12 +285,6 @@ export interface ServiceDecisionContext {
    * tallies), never a reason to hold an attachment back (owner rule 2026-10-18).
    */
   readonly tariffOf: (shapeKey: string) => ShapeTariffKnowledge;
-}
-
-export function legacyCodePanel(raw: string | null): string | null {
-  if (raw === null) return null;
-  const trimmed = raw.trim();
-  return trimmed === '' ? null : trimmed;
 }
 
 /**

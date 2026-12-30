@@ -59,6 +59,10 @@ import {
 } from '../../../../infrastructure/persistence/schema.js';
 import {
   canCloseV2Failure,
+  canConfirmTonPaysAbsence,
+  receiptInFlight,
+  matchingLateCredit,
+  historicalV2Rejection,
   archivable,
   operationallyArchived,
   pendingPayout,
@@ -249,13 +253,69 @@ export class DrizzlePaymentRepository implements PaymentRepository {
     return row === undefined ? null : toRecord(row);
   }
 
+  async caseReviewFacts(scope: TenantContext, ids: readonly PaymentId[], tx?: unknown) {
+    if (!ids.length) return [];
+    // Qualify outer references explicitly. Drizzle shortens top-level column
+    // interpolations in single-table projections, which can bind to an inner id.
+    // One scoped page query. Only metadata contributes to the opaque revision.
+    // In particular, never select notes, card numbers, receipt files or URLs.
+    return this.exec(tx)
+      .select({
+        id: payments.id,
+        latest: sql<{
+          sequence: number;
+          basis: string;
+          at: string;
+          reviewed: boolean;
+        } | null>`(
+          SELECT jsonb_build_object(
+            'sequence', (a.after->>'reviewSequence')::integer,
+            'basis', a.after->>'reviewBasis',
+            'at', a.after->>'reviewAt',
+            'reviewed', a.action='payment.operations.mark_reviewed')
+          FROM audit_logs a
+          WHERE a.tenant_id=payments.tenant_id AND a.entity_type='Payment'
+            AND a.entity_id=payments.id::text AND a.acted_in_tenant_id IS NULL
+            AND a.action IN ('payment.operations.mark_reviewed','payment.operations.reopen_review')
+            AND a.result='SUCCESS'
+          ORDER BY (a.after->>'reviewSequence')::integer DESC LIMIT 1
+        )`,
+        evidence: sql<unknown>`jsonb_build_array(
+          ${payments.state}, extract(epoch FROM ${payments.updatedAt}), ${payments.evidenceKind},
+          (SELECT jsonb_build_array(gi.creation_state, gi.provider_status, gi.provider_paid,
+              gi.inquiry_attempts, gi.last_inquiry_error_code, gi.webhook_count, gi.outcome,
+              gi.tonpays_v2_paid_amount::text, extract(epoch FROM gi.updated_at),
+              (SELECT count(*) FROM tonpays_v2_callback_inbox c
+                WHERE c.tenant_id=gi.tenant_id AND c.provider_account_id=gi.tonpays_v2_account_id
+                AND (gi.provider_invoice_id IS NULL OR c.invoice_id=gi.provider_invoice_id)
+                AND c.order_id=gi.provider_order_id))
+            FROM gateway_invoices gi WHERE gi.tenant_id=payments.tenant_id AND gi.payment_id=payments.id),
+          (SELECT count(*) FROM payment_receipts p
+            WHERE p.tenant_id=payments.tenant_id AND p.payment_id=payments.id),
+          (SELECT jsonb_agg(jsonb_build_array(s.id,s.state,extract(epoch FROM s.updated_at)) ORDER BY s.id)
+            FROM gateway_receipt_submissions s WHERE s.tenant_id=payments.tenant_id AND s.payment_id=payments.id),
+          (SELECT jsonb_agg(jsonb_build_array(r.id,r.state,extract(epoch FROM r.updated_at)) ORDER BY r.id)
+            FROM refunds r WHERE r.tenant_id=payments.tenant_id AND r.payment_id=payments.id),
+          (SELECT jsonb_build_array(r.status,r.needs_review,r.uncertainty)
+            FROM tonpays_v2_refund_reconciliations r WHERE r.tenant_id=payments.tenant_id AND r.payment_id=payments.id),
+          (SELECT o.state FROM orders o WHERE o.tenant_id=payments.tenant_id AND o.id=payments.order_id),
+          ${matchingLateCredit(false)}
+        )`,
+      })
+      .from(payments)
+      .where(and(laneScope(this.lane, requireTenantId(scope)), inArray(payments.id, [...ids])));
+  }
+
   async operationFacts(scope: TenantContext, ids: readonly PaymentId[], tx?: unknown) {
     if (!ids.length) return [];
     return this.exec(tx)
       .select({
         id: payments.id,
         archived: sql<boolean>`${payments.archivedAt} IS NOT NULL`,
-        canCloseV2: sql<boolean>`${canCloseV2Failure()} AND NOT ${receiptInFlight()} AND NOT ${pendingPayout()}`,
+        canConfirmAbsence: sql<boolean>`${payments.state}='EXPIRED' AND ${canConfirmTonPaysAbsence()}`,
+        canCloseV2: sql<boolean>`${canCloseV2Failure()}`,
+        hasLateCredit: sql<boolean>`${payments.state}='UNKNOWN' AND ${matchingLateCredit(false)}`,
+        historicalV2: sql<boolean>`${payments.state}='UNKNOWN' AND ${historicalV2Rejection()}`,
         canArchive: sql<boolean>`${archivable()}`,
         untouched: sql<boolean>`NOT ${receiptFiledCondition()} AND NOT ${receiptInFlight()} AND NOT ${pendingPayout()}`,
         canCancelV2: sql<boolean>`EXISTS (SELECT 1 FROM gateway_invoices gi WHERE gi.tenant_id=${payments.tenantId}
@@ -270,7 +330,7 @@ export class DrizzlePaymentRepository implements PaymentRepository {
          ((gi.outcome='UNSUCCESSFUL' AND gi.provider_status='rejected' AND ${payments.state}='FAILED') OR
           (gi.outcome IN ('SETTLED','ALREADY_SETTLED') AND gi.provider_status='approved' AND ${payments.state}='CONFIRMED'))))
        AND gi.creation_state IN ('CREATED','CREATE_UNKNOWN')
-       AND (gi.provider_invoice_id IS NOT NULL OR gi.hinted_invoice_id IS NOT NULL OR gi.provider IN ('CUSTOM','TONPAYS_V2')))`,
+       AND (gi.provider_invoice_id IS NOT NULL OR gi.hinted_invoice_id IS NOT NULL OR (gi.creation_state='CREATE_UNKNOWN' AND gi.provider IN ('CUSTOM','TONPAYS_V2'))))`,
       })
       .from(payments)
       .where(and(laneScope(this.lane, requireTenantId(scope)), inArray(payments.id, [...ids])));
@@ -1474,22 +1534,7 @@ function notHeldAt(now: Date) {
   return or(isNull(payments.checkoutHeldUntil), lte(payments.checkoutHeldUntil, now));
 }
 
-/**
- * A provider receipt the customer has SENT for this payment that the provider has not yet
- * answered, or whose answer is still being decided (`docs/tonpays-telegram-gateway-audit.md`
- * §9.6.3 f; independent review F3): queued, on the wire, accepted, or lost and not yet
- * resolved by an inquiry. Money the customer has very probably moved — the manual-transfer
- * precedent is `customer_signalled_at`. Raw SQL over the submissions table, correlated on
- * the payment row, so the predicate composes into any payments query.
- */
-export function receiptInFlight(): SQL {
-  return sql`EXISTS (
-    SELECT 1 FROM gateway_receipt_submissions s
-     WHERE s.tenant_id = ${payments.tenantId}
-       AND s.payment_id = ${payments.id}
-       AND (s.state IN ('QUEUED', 'SENDING', 'ACCEPTED')
-            OR (s.state = 'UNKNOWN' AND s.inquiry_resolved_at IS NULL)))`;
-}
+export { receiptInFlight };
 
 /**
  * The payment list's one search box (spec §10), as a predicate every arm of which an index

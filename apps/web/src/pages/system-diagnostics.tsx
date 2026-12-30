@@ -152,6 +152,7 @@ export const OUTBOX_EVENT_LABELS: Readonly<Record<EventType, WebKey>> = {
   GiftCardBatchCreated: 'web.outbox_event_gift_card_batch_created',
   GiftCardRedeemed: 'web.outbox_event_gift_card_redeemed',
   GiftCardBatchDisabled: 'web.outbox_event_gift_card_batch_disabled',
+  GiftCardBatchReactivated: 'web.outbox_event_gift_card_batch_reactivated',
   ServiceAutoRenewChanged: 'web.outbox_event_service_auto_renew_changed',
   ServiceAutoRenewRunSettled: 'web.outbox_event_service_auto_renew_run_settled',
   ServiceAutoDeleteScheduled: 'web.outbox_event_service_auto_delete_scheduled',

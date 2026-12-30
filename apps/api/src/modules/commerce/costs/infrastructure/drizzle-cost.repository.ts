@@ -1,6 +1,5 @@
-import { and, asc, desc, eq, inArray, lt, lte, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, lt, lte, or, sql } from 'drizzle-orm';
 import {
-  AUTOMATIC_REFUND_REASON,
   HISTORICAL_COST_BATCH,
   historicalCostHistorySchema,
   type HistoricalCostKind,
@@ -26,13 +25,14 @@ import {
   panels,
   payments,
   products,
-  refunds,
   trafficGiftCosts,
   trafficGiftEstimates,
   auditLogs,
   walletEntries,
 } from '../../../../infrastructure/persistence/schema.js';
+import { deliveredTrial, supplyEstimateEligible } from './estimate-eligibility.js';
 import { tonPaysMerchantFee } from './provider-fee.js';
+import { incompleteSupplierCosts, procurementReferenceAvailable } from './supplier-cost.js';
 import {
   requireTenantId,
   type TransactionScope,
@@ -168,18 +168,7 @@ export class DrizzleCostRepository implements CostRepository {
             eq(orders.origin, 'STANDARD'),
             eq(orders.businessDomain, 'VPN'),
             inArray(orders.state, ['PAID', 'REFUNDED']),
-            // Failed zero-price add-ons move to REFUNDED without a monetary refund row.
-            sql`NOT (${orders.state}='REFUNDED' AND ${orders.totalAmount}=0
-              AND ${orders.purpose} IN ('ADD_TRAFFIC','ADD_TIME'))`,
-            // Match the automatic refund lane. An operator can enter the same free-text reason.
-            sql`NOT EXISTS (
-              SELECT 1 FROM refunds r
-                JOIN payments paid ON paid.tenant_id=r.tenant_id AND paid.id=r.payment_id
-                  AND paid.order_id=r.order_id AND paid.state='CONFIRMED'
-               WHERE r.tenant_id=${orders.tenantId} AND r.order_id=${orders.id}
-                 AND r.state='COMPLETED' AND r.channel='WALLET_CREDIT'
-                 AND r.requested_by_admin_id IS NULL AND r.reason=${AUTOMATIC_REFUND_REASON}
-            )`,
+            supplyEstimateEligible,
             inArray(orders.currency, ['IRT', 'IRR']),
             kind === 'TIME'
               ? and(
@@ -188,14 +177,7 @@ export class DrizzleCostRepository implements CostRepository {
                   sql`${orders.lineDurationDays}>0`,
                 )
               : kind === 'TRIAL'
-                ? and(
-                    eq(orders.purpose, 'TRIAL'),
-                    eq(orders.totalAmount, 0n),
-                    sql`EXISTS (
-              SELECT 1 FROM services s JOIN provisioning_operations p ON p.tenant_id=s.tenant_id AND p.service_id=s.id
-              WHERE s.tenant_id=${orders.tenantId} AND s.order_id=${orders.id} AND s.source='NEXA'
-                AND p.type='PROVISION' AND p.state='SUCCEEDED')`,
-                  )
+                ? deliveredTrial(sql`orders`)
                 : inArray(orders.purpose, [
                     'NEW_SERVICE',
                     'CUSTOM_SERVICE',
@@ -408,6 +390,10 @@ export class DrizzleCostRepository implements CostRepository {
       .select({
         id: orders.id,
         purpose: orders.purpose,
+        incompleteSupplierCosts:
+          capture === undefined
+            ? incompleteSupplierCosts(sql`orders.tenant_id`, sql`orders.id`)
+            : sql<boolean>`false`,
         currency: orders.currency,
         settledAt: orders.settledAt,
         productId: orders.productId,
@@ -429,7 +415,10 @@ export class DrizzleCostRepository implements CostRepository {
                 eq(orders.businessDomain, 'VPN'),
                 eq(orders.totalAmount, 0n),
               )
-            : inArray(orders.purpose, [...SOLD_PURPOSES]),
+            : or(
+                inArray(orders.purpose, [...SOLD_PURPOSES]),
+                capture === undefined ? deliveredTrial(sql`orders`) : undefined,
+              ),
           eq(orders.source, 'NEXA'),
           capture === undefined ? undefined : eq(orders.state, 'PAID'),
           inArray(orders.origin, [...SALE_ORDER_ORIGINS]),
@@ -601,6 +590,34 @@ export class DrizzleCostRepository implements CostRepository {
     }));
   }
 
+  async supplierCurrencies(scope: TenantContext, orderId: string, tx?: TransactionScope) {
+    const tenantId = requireTenantId(scope);
+    // Follow the immutable purchase intent, never a note, a supplier name or the live mapping.
+    // Include old revisions so an idempotent retry is subject to the same authority.
+    const { rows } = await this.exec(tx).execute<{ id: string; currency: CurrencyCode }>(sql`
+      WITH RECURSIVE linked AS (
+        SELECT o.id,p.currency FROM order_cost_observations o
+        JOIN dp_supplier_purchases p ON p.tenant_id=o.tenant_id AND p.intent_id=o.id
+        WHERE o.tenant_id=${tenantId} AND o.order_id=${orderId}
+          AND o.component='PROCUREMENT' AND o.supersedes_id IS NULL
+        UNION ALL
+        SELECT n.id,l.currency FROM linked l JOIN order_cost_observations n
+          ON n.tenant_id=${tenantId} AND n.order_id=${orderId} AND n.supersedes_id=l.id
+          AND n.component='PROCUREMENT'
+      ) SELECT id,currency FROM linked`);
+    return new Map(rows.map(({ id, currency }) => [id, currency]));
+  }
+
+  referenceAvailable(
+    scope: TenantContext,
+    orderId: string,
+    rootId: string,
+    reference: string,
+    { tx }: TransactionScope,
+  ) {
+    return procurementReferenceAvailable(tx, requireTenantId(scope), orderId, rootId, reference);
+  }
+
   async insertObservation(
     scope: TenantContext,
     { converted, ...row }: CostObservationRecord,
@@ -630,15 +647,13 @@ export class DrizzleCostRepository implements CostRepository {
       .from(walletEntries)
       .where(and(eq(walletEntries.tenantId, tenantId), eq(walletEntries.orderId, orderId)));
     const [returned] = await this.db
-      .select({ total: sql<string>`coalesce(sum(${refunds.amount}), 0)::text` })
-      .from(refunds)
-      .where(
-        and(
-          eq(refunds.tenantId, tenantId),
-          eq(refunds.orderId, orderId),
-          eq(refunds.state, 'COMPLETED'),
-        ),
-      );
+      .select({
+        supplyEstimateEligible,
+        total: sql<string>`(SELECT coalesce(sum(r.amount), 0)::text FROM refunds r
+          WHERE r.tenant_id = orders.tenant_id AND r.order_id = orders.id AND r.state = 'COMPLETED')`,
+      })
+      .from(orders)
+      .where(and(eq(orders.tenantId, tenantId), eq(orders.id, orderId)));
     const [fee] = await this.db
       .select({ total: sql<string>`coalesce(sum(${payments.customerFeeAmount}), 0)::text` })
       .from(payments)
@@ -650,6 +665,7 @@ export class DrizzleCostRepository implements CostRepository {
         ),
       );
     return {
+      supplyEstimateEligible: returned?.supplyEstimateEligible ?? false,
       refunded: BigInt(returned?.total ?? '0'),
       cashback: BigInt(ledger?.cashback ?? '0'),
       commission: BigInt(ledger?.commission ?? '0'),

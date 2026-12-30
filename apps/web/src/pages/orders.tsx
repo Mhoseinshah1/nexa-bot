@@ -520,11 +520,6 @@ function stateFromQuery(raw: string | null): OrderState | null {
 // Detail
 // ---------------------------------------------------------------------------
 
-/** A trial and a prize were never sold, so they have no cost of sale. */
-function isSale({ purpose }: { readonly purpose: CommercialOrderPurpose }): boolean {
-  return purpose !== 'TRIAL' && purpose !== 'WHEEL_PRIZE';
-}
-
 export function OrderDetailPage({
   id,
   denied,
@@ -856,7 +851,8 @@ export function OrderDetailPage({
                           <OrderService orderId={row.id} mayView={mayViewServices} />
                         </>
                       )}
-                      {mayViewCosts && row.settledAt !== null && isSale(row) && (
+                      {/* The cost API decides whether a settled trial was delivered. */}
+                      {mayViewCosts && row.settledAt !== null && row.purpose !== 'WHEEL_PRIZE' && (
                         <OrderCostCard orderId={row.id} mayEdit={mayEditCosts} />
                       )}
                     </div>

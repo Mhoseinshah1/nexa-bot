@@ -75,9 +75,9 @@ export type GiftCardRedeemResult =
     }
   /**
    * Refused. `rejection` is for the attempt row, the tests and the operator; a surface shows
-   * ONE sentence whatever it says, so the endpoint is no oracle for which codes exist.
+   * only a safe hint. A spent code alone discloses nothing about its redeemer.
    */
-  | { readonly outcome: 'REJECTED'; readonly rejection: GiftCardRejection }
+  | { readonly outcome: 'REJECTED'; readonly rejection: GiftCardRejection; readonly own?: true }
   /** Too many refusals in the window: the code was not read. */
   | { readonly outcome: 'RATE_LIMITED' };
 
@@ -92,7 +92,7 @@ type ReplayRecord =
       readonly codeId: string;
       readonly entryId: string;
     }
-  | { readonly outcome: 'REJECTED'; readonly rejection: GiftCardRejection }
+  | { readonly outcome: 'REJECTED'; readonly rejection: GiftCardRejection; readonly own?: true }
   | { readonly outcome: 'RATE_LIMITED' };
 
 /**
@@ -238,6 +238,7 @@ export class GiftCardRedemptionService {
           return this.finish(scope, namespace, input.idempotencyKey, requestHash, tx, {
             outcome: 'REJECTED',
             rejection: decided.rejection,
+            ...(decided.own ? { own: true as const } : {}),
           });
         }
         return this.finish(scope, namespace, input.idempotencyKey, requestHash, tx, decided.result);
@@ -258,6 +259,7 @@ export class GiftCardRedemptionService {
         readonly outcome: 'REJECTED';
         readonly rejection: GiftCardRejection;
         readonly codeId: string | null;
+        readonly own?: true;
       }
     | { readonly outcome: 'REDEEMED'; readonly result: ReplayRecord }
   > {
@@ -270,6 +272,9 @@ export class GiftCardRedemptionService {
     // 3. The batch, FOR SHARE.
     const batch = await this.deps.repository.findBatch(scope, code.batchId, { lock: 'share' }, tx);
     if (batch === null) return reject('UNKNOWN');
+    // A repeat of the customer's own spent code takes precedence over a batch limit.
+    if (code.redeemedByCustomerId === customerId) return { ...reject('USED'), own: true };
+    if (code.redeemedAt !== null) return reject('USED');
     if (batch.state !== 'ACTIVE') return reject('DISABLED');
     // Half-open: redeemable while now < expires_at, and not at the instant itself.
     if (now.getTime() >= batch.expiresAt.getTime()) return reject('EXPIRED');
@@ -282,6 +287,12 @@ export class GiftCardRedemptionService {
       const used = await this.deps.repository.countRedeemedBy(scope, batch.id, customerId, tx);
       if (used >= batch.perCustomerLimit) return reject('LIMIT_REACHED');
     }
+
+    if (
+      batch.audience &&
+      !(await this.deps.repository.eligible(scope, batch.audience, customerId, now, tx))
+    )
+      return reject('INELIGIBLE');
 
     // 4. The conditional UPDATE decides that the code is spent.
     const entryId = this.deps.ids.uuid();

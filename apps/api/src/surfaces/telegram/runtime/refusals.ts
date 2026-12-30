@@ -1,6 +1,7 @@
 // Refusal codes the runtime answers and the reply each one renders.
 // Moved verbatim out of bot-runtime.ts, which still re-exports every name it exported.
 import {
+  discountHint,
   COMMERCE_ERROR_CODES,
   PAYMENT_RECEIPT_MAX_PER_PAYMENT,
   PLATFORM_ERROR_CODES,
@@ -37,9 +38,7 @@ export const REFUSAL_REPLIES: Readonly<Record<string, TemplateKey>> = {
   [COMMERCE_ERROR_CODES.SERVICE_USERNAME_INVALID]: 'bot.username.invalid',
   [COMMERCE_ERROR_CODES.SERVICE_USERNAME_TAKEN]: 'bot.username.taken',
   /*
-   * WP8. ONE sentence for every reason a code is refused — unknown, exhausted, out of
-   * window, not for this plan — because a bot that told them apart would be an oracle
-   * for guessing codes. The window stays open, so the customer can type another.
+   * Default for unknown codes. Only the safe customer hint may override this fallback.
    */
   [COMMERCE_ERROR_CODES.DISCOUNT_CODE_REJECTED]: 'bot.discount.rejected',
   /*
@@ -403,6 +402,14 @@ export function isExpectedRefreshRefusal(error: unknown): boolean {
 }
 
 export function refusal(error: unknown): PendingReply {
+  if (isNexaError(error) && error.code === COMMERCE_ERROR_CODES.DISCOUNT_CODE_REJECTED) {
+    return {
+      key: discountHint(error.details['customerReason']),
+      values: {},
+      buttons: [],
+      orderId: null,
+    };
+  }
   const key = isNexaError(error) ? REFUSAL_REPLIES[error.code] : undefined;
   if (key === undefined) throw error;
   // NEXA v095 PR-4 C: the contact keyboard, and the tap remembered (`phoneHold`).
