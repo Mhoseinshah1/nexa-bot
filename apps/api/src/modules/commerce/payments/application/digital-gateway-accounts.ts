@@ -232,7 +232,11 @@ export class DigitalGatewayAccounts {
         { reason: 'CHECK_NOT_OFFERED' },
       );
     }
-    const apiKey = await this.deps.credentials.read(scope, provider, config.endpointBaseUrl ?? null);
+    const apiKey = await this.deps.credentials.read(
+      scope,
+      provider,
+      config.endpointBaseUrl ?? null,
+    );
     if (apiKey === null) {
       throw errors.conflict(
         COMMERCE_ERROR_CODES.PAYMENT_GATEWAY_UNAVAILABLE,
