@@ -390,6 +390,12 @@ export class DrizzleNotificationSubjectReader implements NotificationSubjectRead
        WHERE r.tenant_id = ${tenantId}
          AND r.id = ${subjectId}
          AND r.state = 'SCHEDULED'
+         AND EXISTS (SELECT 1 FROM setting_values v
+           WHERE v.tenant_id=r.tenant_id AND v.setting_key=CASE r.cause
+             WHEN 'TRAFFIC' THEN 'service.auto_delete.after_traffic_days'
+             WHEN 'TIME' THEN 'service.auto_delete.after_time_days'
+             ELSE 'service.auto_delete.after_suspend_days' END
+           AND jsonb_typeof(v.value)='number' AND v.value>'0'::jsonb)
          AND COALESCE((SELECT f.enabled FROM feature_flag_states f
                         WHERE f.tenant_id = r.tenant_id AND f.flag_key = 'service_auto_delete'),
                       ${featureFlagDefinition('service_auto_delete').defaultEnabled})

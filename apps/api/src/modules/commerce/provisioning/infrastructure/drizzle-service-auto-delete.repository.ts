@@ -1,7 +1,8 @@
-import type { ServiceLifecyclePage, ServiceLifecycleQuery } from '@nexa/contracts';
-import { serviceLifecyclePageSchema } from '@nexa/contracts';
 import { sql, type SQL } from 'drizzle-orm';
 import {
+  serviceLifecyclePageSchema,
+  type ServiceLifecyclePage,
+  type ServiceLifecycleQuery,
   type AutoDeleteCause,
   type AutoDeleteRunState,
   type TenantContext,
@@ -54,36 +55,51 @@ function daysOf(cause: SQL, days: AutoDeleteDays): SQL {
                             ELSE ${days.suspended}::int END)`;
 }
 
+/** Wallet settlement and confirmed supplier work stay protected until fulfillment.
+ * Include the originating order as well as subsequent service purchases. */
+const FINANCIAL_HOLD = sql`(EXISTS (
+    SELECT 1 FROM (
+      SELECT s.order_id AS order_id
+      UNION ALL SELECT a.order_id FROM service_commercial_actions a
+        WHERE a.tenant_id=s.tenant_id AND a.service_id=s.id
+    ) related
+    JOIN (SELECT * FROM orders WHERE business_domain = 'VPN') o
+      ON o.tenant_id=s.tenant_id AND o.id=related.order_id
+    WHERE o.state='AWAITING_PAYMENT'
+       OR (o.state='PAID' AND o.id<>s.order_id AND NOT EXISTS (
+         SELECT 1 FROM provisioning_operations done WHERE done.tenant_id=s.tenant_id
+           AND done.service_id=s.id AND done.order_id=o.id
+           AND done.state='SUCCEEDED' AND done.type=o.purpose))
+       OR EXISTS (SELECT 1 FROM (SELECT * FROM payments WHERE business_domain = 'VPN') p
+          WHERE p.tenant_id=o.tenant_id AND p.order_id=o.id
+            AND (p.state IN ('UNKNOWN','PENDING')
+                 OR (p.state='CONFIRMED' AND o.state NOT IN ('PAID','REFUNDED')))))
+  OR EXISTS (SELECT 1 FROM service_refund_requests q WHERE q.tenant_id=s.tenant_id
+           AND q.service_id=s.id AND q.state IN ('OPEN','EXECUTING'))
+  OR EXISTS (SELECT 1 FROM provisioning_operations paid WHERE paid.tenant_id=s.tenant_id AND paid.service_id=s.id
+          AND paid.order_id IS NOT NULL AND paid.state IN ('PLANNED','IN_FLIGHT','UNKNOWN')
+          AND paid.type IN ('RENEW','ADD_TIME','ADD_TRAFFIC','ADD_TRAFFIC_TIME','ADD_DEVICES','CHANGE_LOCATION')))`;
+
+const DRAFT_HOLD = sql`EXISTS (SELECT 1 FROM service_commercial_actions a
+        JOIN (SELECT * FROM orders WHERE business_domain = 'VPN') o
+          ON o.tenant_id=a.tenant_id AND o.id=a.order_id
+        WHERE a.tenant_id=s.tenant_id AND a.service_id=s.id AND o.state='DRAFT')`;
+
 /**
  * What keeps a service, over `services s` (spec §3): an open order for it (a draft or one
  * awaiting payment), a payment of such an order not yet decided — PENDING covers a receipt under
  * review — or UNKNOWN, an operation still open on it (a paid renewal waiting, a resume, an
- * operator's terminate), an uncertain mutation, or an active refund request. Only the reads (`SYNC_USAGE`, `RECONCILE`)
- * do not keep it: a background usage read must not hold a deletion off for ever.
+ * operator's terminate), an uncertain mutation, or an active refund request. A queued read alone cannot hold it
+ * indefinitely, but a read already in flight must settle before destructive work.
  */
 export function notBlocked(exceptOperationId: string | null): SQL {
   return sql`NOT EXISTS (
     SELECT 1 FROM provisioning_operations op
      WHERE op.tenant_id = s.tenant_id AND op.service_id = s.id
        AND op.state IN ('PLANNED', 'IN_FLIGHT', 'UNKNOWN')
-       AND op.type NOT IN ('SYNC_USAGE', 'RECONCILE')
+       AND (op.type NOT IN ('SYNC_USAGE', 'RECONCILE') OR op.state = 'IN_FLIGHT')
        ${exceptOperationId === null ? sql`` : sql`AND op.id <> ${exceptOperationId}`})
-  AND NOT EXISTS (
-    SELECT 1 FROM service_commercial_actions a
-      JOIN (SELECT * FROM orders WHERE business_domain = 'VPN') o ON o.tenant_id = a.tenant_id AND o.id = a.order_id
-     WHERE a.tenant_id = s.tenant_id AND a.service_id = s.id
-       AND (o.state IN ('DRAFT', 'AWAITING_PAYMENT')
-            OR (o.state = 'PAID' AND NOT EXISTS (
-                 SELECT 1 FROM provisioning_operations done
-                  WHERE done.tenant_id = a.tenant_id AND done.service_id = a.service_id
-                    AND done.order_id = o.id AND done.state = 'SUCCEEDED'
-                    AND done.type = a.kind))
-            OR EXISTS (SELECT 1 FROM (SELECT * FROM payments WHERE business_domain = 'VPN') p
-                        WHERE p.tenant_id = o.tenant_id AND p.order_id = o.id
-                          AND p.state IN ('PENDING', 'UNKNOWN'))))
-  AND NOT EXISTS (
-    SELECT 1 FROM service_refund_requests q
-     WHERE q.tenant_id = s.tenant_id AND q.service_id = s.id AND q.state IN ('OPEN', 'EXECUTING'))`;
+  AND NOT (${DRAFT_HOLD}) AND NOT ${FINANCIAL_HOLD}`;
 }
 
 /**
@@ -208,24 +224,8 @@ export class DrizzleServiceAutoDeleteRepository implements AutoDeleteRepository 
     const tenantId = requireTenantId(scope);
     const traffic = sql`(s.traffic_limit_bytes > 0 AND s.usage_synced_at IS NOT NULL AND s.traffic_used_bytes >= s.traffic_limit_bytes)`;
     const time = sql`(s.expires_at IS NOT NULL AND s.expires_at <= ${options.now})`;
-    const draft = sql`EXISTS (SELECT 1 FROM service_commercial_actions a
-        JOIN (SELECT * FROM orders WHERE business_domain = 'VPN') o
-          ON o.tenant_id=a.tenant_id AND o.id=a.order_id
-        WHERE a.tenant_id=s.tenant_id AND a.service_id=s.id AND o.state='DRAFT')`;
-    const financial = sql`(EXISTS (SELECT 1 FROM service_commercial_actions a
-        JOIN (SELECT * FROM orders WHERE business_domain = 'VPN') o
-          ON o.tenant_id=a.tenant_id AND o.id=a.order_id
-        WHERE a.tenant_id=s.tenant_id AND a.service_id=s.id AND (
-          o.state='AWAITING_PAYMENT' OR (o.state='PAID' AND NOT EXISTS (
-            SELECT 1 FROM provisioning_operations done WHERE done.tenant_id=s.tenant_id
-            AND done.service_id=s.id AND done.order_id=o.id AND done.state='SUCCEEDED' AND done.type=a.kind))
-          OR EXISTS (SELECT 1 FROM (SELECT * FROM payments WHERE business_domain = 'VPN') p
-            WHERE p.tenant_id=o.tenant_id AND p.order_id=o.id AND p.state IN ('UNKNOWN','PENDING'))))
-      OR EXISTS (SELECT 1 FROM service_refund_requests q WHERE q.tenant_id=s.tenant_id
-           AND q.service_id=s.id AND q.state IN ('OPEN','EXECUTING'))
-      OR EXISTS (SELECT 1 FROM provisioning_operations paid WHERE paid.tenant_id=s.tenant_id AND paid.service_id=s.id
-          AND paid.order_id IS NOT NULL AND paid.state IN ('PLANNED','IN_FLIGHT','UNKNOWN')
-          AND paid.type IN ('RENEW','ADD_TIME','ADD_TRAFFIC','ADD_TRAFFIC_TIME','ADD_DEVICES','CHANGE_LOCATION')))`;
+    const draft = DRAFT_HOLD;
+    const financial = FINANCIAL_HOLD;
     const active = sql`s.state IN ('ACTIVE','EXPIRED','SUSPENDED')`;
     const history = query.filter === 'HISTORY';
     const cursor = history ? sql`h.id` : sql`s.id`;
@@ -779,7 +779,7 @@ export class DrizzleServiceAutoDeleteRepository implements AutoDeleteRepository 
             LEFT JOIN service_auto_delete_runs r
               ON r.tenant_id = s.tenant_id AND r.service_id = s.id
              AND r.cycle_since = d.started AND r.state <> 'CANCELLED'
-                                AND (r.cause = d.cause OR r.state = 'PLANNED')
+             AND (r.cause = d.cause OR r.state = 'PLANNED')
            WHERE s.tenant_id = ${tenantId} AND (NOT s.auto_delete_legacy OR s.state = 'SUSPENDED')
              AND s.state IN ('ACTIVE', 'EXPIRED', 'SUSPENDED')
              AND (r.id IS NULL OR r.state = 'SCHEDULED')
