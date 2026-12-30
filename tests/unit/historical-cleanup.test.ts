@@ -1,5 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import { cleanupArgs, approvedCandidates, decorateReviewHints } from '../../apps/api/src/historical-cleanup.cli';
+import {
+  cleanupArgs,
+  approvedCandidates,
+  decorateReviewHints,
+} from '../../apps/api/src/historical-cleanup.cli';
 import { sha256Hex } from '../../apps/api/src/infrastructure/crypto/operation-id';
 import {
   historicalReport,
@@ -84,12 +88,12 @@ describe('historical cleanup reporting', () => {
       ...account,
       providerUsername,
     }));
-    const excluded=dry([facts],remote);
-    decorateReviewHints(excluded.rows,new Set([2]));
+    const excluded = dry([facts], remote);
+    decorateReviewHints(excluded.rows, new Set([2]));
     expect(excluded.eligible).toBe(0);
-    const approved=dry();
-    const before=JSON.stringify(approved);
-    decorateReviewHints(approved.rows,new Set([1]));
+    const approved = dry();
+    const before = JSON.stringify(approved);
+    decorateReviewHints(approved.rows, new Set([1]));
     expect(JSON.stringify(approved)).toBe(before);
     expect(excluded.rows.map((r) => r.reasons)).toEqual([
       ['SPELLING_OR_OWNERSHIP_MISMATCH'],

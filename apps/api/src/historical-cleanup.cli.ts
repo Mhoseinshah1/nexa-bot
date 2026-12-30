@@ -110,10 +110,15 @@ export function approvedCandidates(
   };
 }
 
-export function decorateReviewHints(rows:ReturnType<typeof historicalReport>['rows'],hints:ReadonlySet<number>){
-  for(const row of rows){
-    if(row.eligible || row.serviceId!==null || !hints.has(row.ordinal))continue;
-    row.reasons=row.reasons.map(reason=>reason==='MANUAL_OR_RENAMED_UNVERIFIED'?'MIRZA_ARCHIVE_UNMAPPED':reason);
+export function decorateReviewHints(
+  rows: ReturnType<typeof historicalReport>['rows'],
+  hints: ReadonlySet<number>,
+) {
+  for (const row of rows) {
+    if (row.eligible || row.serviceId !== null || !hints.has(row.ordinal)) continue;
+    row.reasons = row.reasons.map((reason) =>
+      reason === 'MANUAL_OR_RENAMED_UNVERIFIED' ? 'MIRZA_ARCHIVE_UNMAPPED' : reason,
+    );
   }
 }
 
@@ -181,12 +186,7 @@ export async function runHistoricalCleanup(
   if (!(await c.serviceAutoDelete.featureOn(scope))) {
     for (const f of facts) f.blockers.push('FEATURE_OFF');
   }
-  const report = historicalReport(
-    scan.accounts,
-    facts,
-    configuration.days,
-    now.getTime(),
-  );
+  const report = historicalReport(scan.accounts, facts, configuration.days, now.getTime());
   const missing = new Set(report.missingRemotely);
   const review = (await repo.unresolved(scope, panelId)).map((row) => ({
     ...row,
@@ -198,13 +198,18 @@ export async function runHistoricalCleanup(
   if (!approved || !batch) {
     // Import hints decorate excluded rows only, after all eligibility decisions. The
     // worker and APPLY never read the invoice archive and receive no archived fields.
-    const unmapped=report.rows.flatMap((row,index)=>{
-      const account=scan.accounts[index];
+    const unmapped = report.rows.flatMap((row, index) => {
+      const account = scan.accounts[index];
       return !row.eligible && row.reasons.includes('MANUAL_OR_RENAMED_UNVERIFIED') && account
-        ? [{ordinal:row.ordinal,name:account.providerUsername}] : [];
+        ? [{ ordinal: row.ordinal, name: account.providerUsername }]
+        : [];
     });
-    const hints=await new DrizzleInvoiceReviewHints(c.database.db,c.guard).matchingPositions(scope,actor,unmapped);
-    decorateReviewHints(report.rows,hints);
+    const hints = await new DrizzleInvoiceReviewHints(c.database.db, c.guard).matchingPositions(
+      scope,
+      actor,
+      unmapped,
+    );
+    decorateReviewHints(report.rows, hints);
     return {
       mode: 'DRY_RUN' as const,
       tenantId: tenant,
