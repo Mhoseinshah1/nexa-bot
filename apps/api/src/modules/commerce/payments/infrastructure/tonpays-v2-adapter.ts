@@ -296,14 +296,7 @@ export class TonPaysV2Adapter implements CardTransferGatewayAdapter {
       const before = await client.getInvoice(invoiceId, source);
       if (!matchesWrite(context, invoiceId, invoiceObservation(before))) return writeMismatch;
       if (tonPaysV2Unverified(verificationOf(before))) return verificationRequired;
-      if (
-        before.status !== 'pending' ||
-        before.paid_amount !== 0 ||
-        before.receipts.length !== 0 ||
-        before.can_change_card !== true
-      ) {
-        return writeUnavailable;
-      }
+      if (invoiceCardPolicy(before).showChangeCard !== true) return writeUnavailable;
       if (before.card_change_available_at != null) {
         const retryAfterMs = Date.parse(before.card_change_available_at) - Date.now();
         if (retryAfterMs > 0) {
@@ -584,14 +577,18 @@ function invoiceCardPolicy(
   invoice: TonPaysV2Invoice,
   minimumCooldownSeconds = 0,
 ): GatewayCardChangePolicy {
+  const now = Date.now();
   const allowed =
-    invoice.receipts.length === 0 && invoice.paid_amount === 0
+    invoice.status === 'pending' &&
+    (invoice.expires_at == null || Date.parse(invoice.expires_at) > now) &&
+    invoice.receipts.length === 0 &&
+    invoice.paid_amount === 0
       ? (invoice.can_change_card ?? null)
       : false;
   const providerSeconds =
     invoice.card_change_available_at == null
       ? 0
-      : Math.ceil((Date.parse(invoice.card_change_available_at) - Date.now()) / 1000);
+      : Math.ceil((Date.parse(invoice.card_change_available_at) - now) / 1000);
   return {
     showChangeCard: allowed,
     cooldownSeconds: Math.max(minimumCooldownSeconds, providerSeconds),

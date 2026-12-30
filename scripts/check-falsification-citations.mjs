@@ -20,6 +20,7 @@
  * their header, and requires every data row in one to yield a name. A row it
  * cannot parse is a failure, not a skip.
  */
+import { Buffer } from 'node:buffer';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import ts from 'typescript';
 import { basename, join } from 'node:path';
@@ -361,10 +362,12 @@ const COMPUTED = '\u0000computed';
  * safe only because it runs on text whose string bodies are already gone.
  */
 export function maskLiterals(text, fileName = 'source.tsx') {
-  const out = text.split('');
+  // TypeScript offsets count UTF-16 code units. Use one mutable buffer across
+  // both passes so scanning the whole test tree needs no character arrays.
+  const out = Buffer.from(text, 'utf16le');
   const blank = (from, to) => {
     for (let i = from; i < to && i < text.length; i += 1) {
-      if (text[i] !== '\n') out[i] = ' ';
+      if (text[i] !== '\n') out.writeUInt16LE(0x20, i * 2);
     }
   };
   /*
@@ -414,27 +417,20 @@ export function maskLiterals(text, fileName = 'source.tsx') {
   source.forEachChild(visit);
 
   // Comments, on the literal-blanked text. No string can hide a `//` now.
-  const stripped = out.join('');
-  const withoutComments = out.slice();
-  let i = 0;
-  while (i < stripped.length) {
-    if (stripped[i] === '/' && stripped[i + 1] === '/') {
-      const newline = stripped.indexOf('\n', i);
-      const stop = newline === -1 ? stripped.length : newline;
-      for (let k = i; k < stop; k += 1) withoutComments[k] = ' ';
-      i = stop;
-    } else if (stripped[i] === '/' && stripped[i + 1] === '*') {
-      const close = stripped.indexOf('*/', i + 2);
-      const stop = close === -1 ? stripped.length : close + 2;
-      for (let k = i; k < stop; k += 1) {
-        if (stripped[k] !== '\n') withoutComments[k] = ' ';
-      }
-      i = stop;
-    } else {
-      i += 1;
+  const stripped = out.toString('utf16le');
+  let i = stripped.indexOf('/');
+  while (i !== -1) {
+    const next = stripped[i + 1];
+    if (next !== '/' && next !== '*') {
+      i = stripped.indexOf('/', i + 1);
+      continue;
     }
+    const end = stripped.indexOf(next === '/' ? '\n' : '*/', i + 2);
+    const stop = end === -1 ? stripped.length : end + (next === '*' ? 2 : 0);
+    blank(i, stop);
+    i = stripped.indexOf('/', stop);
   }
-  return withoutComments.join('');
+  return out.toString('utf16le');
 }
 
 /**

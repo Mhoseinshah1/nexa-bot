@@ -193,12 +193,12 @@ export function reviewInquiryNextAt(
  */
 export interface CardChangeAllowance {
   readonly limits: {
-    /** Most changes one payment may have. Zero: the button is never offered. */
-    readonly maxSwitches: number;
+    /** Most changes per payment. Zero disables switching. Null leaves the count to V2. */
+    readonly maxSwitches: number | null;
     /** Seconds to wait after the last change. Zero: none. */
     readonly cooldownSeconds: number;
-    /** Most DISTINCT cards one payment may show, the first included. */
-    readonly maxDistinctCards: number;
+    /** Most DISTINCT cards, including the first. Null leaves the count to V2. */
+    readonly maxDistinctCards: number | null;
   };
   /** Changes that may have changed the card: requested, sent, applied, or lost (UNKNOWN). */
   readonly switches: number;
@@ -267,8 +267,13 @@ export function decideCardChange(
     return unavailable;
   }
   if (allowance !== null) {
-    if (allowance.switches >= allowance.limits.maxSwitches) return unavailable;
-    if (allowance.distinctCards >= allowance.limits.maxDistinctCards) return unavailable;
+    if (allowance.limits.maxSwitches !== null && allowance.switches >= allowance.limits.maxSwitches)
+      return unavailable;
+    if (
+      allowance.limits.maxDistinctCards !== null &&
+      allowance.distinctCards >= allowance.limits.maxDistinctCards
+    )
+      return unavailable;
   }
   const readyAt: number[] = [];
   if (invoice.cardChangeCooldownUntil !== null) {

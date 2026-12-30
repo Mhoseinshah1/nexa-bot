@@ -192,6 +192,35 @@ describe('TonPays V2 payment status in the Mini App', () => {
     expect(posts).toEqual([]);
   });
 
+  it('restores a successive switch only after the server authorizes it again', async () => {
+    const invoice = {
+      ...custom,
+      actions: { ...custom.actions, canChangeCard: false },
+      cardChangeAvailableAt: new Date(Date.now() + 2000).toISOString(),
+    };
+    vi.useFakeTimers();
+    try {
+      const { posts } = mount(invoice);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(screen.getByText(/تا امکان تعویض دوباره/u)).toBeTruthy();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5000);
+      });
+      expect(screen.queryByText(fa('miniapp.tonpays_change_card'))).toBeNull();
+      invoice.actions.canChangeCard = true;
+      Object.assign(invoice, { cardChangeAvailableAt: null });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5000);
+      });
+      expect(screen.getByText(fa('miniapp.tonpays_change_card'))).toBeTruthy();
+      expect(posts).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('copies only the unpaid rial remainder and uploads the receipt to the scoped V2 endpoint', async () => {
     const { posts, clipboard } = mount({
       ...custom,
