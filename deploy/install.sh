@@ -993,11 +993,16 @@ load_deploy_defaults() {
   local file="${NEXA_CONFIG_DIR}/deploy.env" proxy
   DOMAIN="${DOMAIN:-$(nexa_env_value "$file" NEXA_DOMAIN || true)}"
   ACME_EMAIL="${ACME_EMAIL:-$(nexa_env_value "$file" NEXA_ACME_EMAIL || true)}"
-  NEXA_EDGE_SUBNET="${NEXA_EDGE_SUBNET:-$(nexa_env_value "$file" NEXA_EDGE_SUBNET || true)}"
-  NEXA_DATA_SUBNET="${NEXA_DATA_SUBNET:-$(nexa_env_value "$file" NEXA_DATA_SUBNET || true)}"
+  if [ -z "${NEXA_EDGE_SUBNET:-}" ]; then
+    NEXA_EDGE_SUBNET="$(nexa_env_value "$file" NEXA_EDGE_SUBNET || true)"
+  fi
+  NEXA_EDGE_SUBNET="${NEXA_EDGE_SUBNET:-172.29.0.0/24}"
+  if [ -z "${NEXA_DATA_SUBNET:-}" ]; then
+    NEXA_DATA_SUBNET="$(nexa_env_value "$file" NEXA_DATA_SUBNET || true)"
+  fi
   if [ -f "${NEXA_CONFIG_DIR}/nexa.env" ]; then
     proxy="$(nexa_env_value "${NEXA_CONFIG_DIR}/nexa.env" TRUSTED_PROXY_IPS || true)"
-    [ "$proxy" = "${NEXA_EDGE_SUBNET:-172.29.0.0/24}" ] ||
+    [ "$proxy" = "$NEXA_EDGE_SUBNET" ] ||
       nexa_die "TRUSTED_PROXY_IPS in nexa.env must match NEXA_EDGE_SUBNET in deploy.env before reinstalling."
   fi
 }
@@ -1041,7 +1046,7 @@ write_deploy_env() {
     printf 'NEXA_ACME_EMAIL=%s\n' "$ACME_EMAIL"
     printf 'NEXA_CONFIG_DIR=%s\n' "$NEXA_CONFIG_DIR"
     printf 'NEXA_DEPLOY_DIR=%s\n' "$NEXA_DEPLOY_DIR"
-    printf 'NEXA_EDGE_SUBNET=%s\n' "${NEXA_EDGE_SUBNET:-172.29.0.0/24}"
+    printf 'NEXA_EDGE_SUBNET=%s\n' "$NEXA_EDGE_SUBNET"
     printf 'NEXA_DATA_SUBNET=%s\n' "${NEXA_DATA_SUBNET:-172.29.1.0/24}"
     # The generation of the edge configuration this installation starts with.
     # `install_assets` has already put the Caddy files on the host, so this is a
