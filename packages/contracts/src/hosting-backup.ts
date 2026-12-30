@@ -121,6 +121,7 @@ export interface HostedBackupResponse {
 /** The hosted bot's own backup page: no list, no password, no download, no restore. */
 export interface HostedOwnBackupResponse {
   readonly managedByHost: true;
+  readonly state: 'WAITING_FOR_PASSWORD' | 'DISABLED' | 'SCHEDULED' | 'FAILED' | 'OVERDUE';
   readonly enabled: boolean;
   readonly lastBackupAt: string | null;
 }
