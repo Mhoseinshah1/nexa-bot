@@ -282,7 +282,8 @@ export class DrizzleServiceAutoDeleteRepository implements AutoDeleteRepository 
              AND d.due_at <= ${input.horizon}
              AND NOT EXISTS (SELECT 1 FROM service_auto_delete_runs r
                               WHERE r.tenant_id = s.tenant_id AND r.service_id = s.id
-                                AND r.cycle_since = d.started AND r.state <> 'CANCELLED')
+                                AND r.cycle_since = d.started AND r.state <> 'CANCELLED'
+                                AND (r.cause = d.cause OR r.state = 'PLANNED'))
              AND ${NOT_BLOCKED}
            ORDER BY d.due_at, s.id
            LIMIT ${limit}`,
@@ -313,6 +314,26 @@ export class DrizzleServiceAutoDeleteRepository implements AutoDeleteRepository 
   ): Promise<AutoDeleteRun | null> {
     const tenantId = requireTenantId(scope);
     const c = input.candidate;
+    // The historical unique key is (tenant, service, instant). If both clocks
+    // coincide and the selected policy changes, a still-unplanned run for the
+    // other cause must yield its slot. Never reuse its warning as proof.
+    const locked = await this.rows(
+      tx,
+      sql`SELECT 1 FROM services s
+      WHERE s.tenant_id = ${tenantId} AND s.id = ${c.serviceId}
+        AND s.customer_id = ${c.customerId} AND s.panel_id = ${c.panelId}
+        AND s.provider_username = ${c.serviceLabel}
+        AND nexa_deletion_clock(s, ${c.cause}) = ${c.cycleSince}::timestamptz
+        AND ${NOT_BLOCKED} FOR UPDATE SKIP LOCKED`,
+    );
+    if (locked.length === 0) return null;
+    await this.rows(
+      tx,
+      sql`UPDATE service_auto_delete_runs SET state = 'CANCELLED', updated_at = ${input.now}
+      WHERE tenant_id = ${tenantId} AND service_id = ${c.serviceId}
+        AND cycle_since = ${c.cycleSince}::timestamptz AND state = 'SCHEDULED'
+        AND cause <> ${c.cause}`,
+    );
     // `cycle_since` is copied in SQL from the row, so the cycle's identity is exact.
     const rows = await this.rows(
       tx,
@@ -632,6 +653,7 @@ export class DrizzleServiceAutoDeleteRepository implements AutoDeleteRepository 
             LEFT JOIN service_auto_delete_runs r
               ON r.tenant_id = s.tenant_id AND r.service_id = s.id
              AND r.cycle_since = d.started AND r.state <> 'CANCELLED'
+                                AND (r.cause = d.cause OR r.state = 'PLANNED')
            WHERE s.tenant_id = ${tenantId} AND (NOT s.auto_delete_legacy OR s.state = 'SUSPENDED')
              AND s.state IN ('ACTIVE', 'EXPIRED', 'SUSPENDED')
              AND (r.id IS NULL OR r.state = 'SCHEDULED')

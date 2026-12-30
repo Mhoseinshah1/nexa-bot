@@ -263,7 +263,7 @@ describe('PR-3 — automatic deletion of finished services', () => {
   async function expire(serviceId: string, opts: { trafficUsedUp: boolean }): Promise<void> {
     if (opts.trafficUsedUp) {
       await run(sql`UPDATE services SET traffic_used_bytes = traffic_limit_bytes,
-                                        usage_synced_at = ${ago(HOUR)}
+                                        usage_synced_at = clock_timestamp() + interval '1 second'
                      WHERE id = ${serviceId}`);
     }
     await run(sql`UPDATE services SET expires_at = ${ago(HOUR)} WHERE id = ${serviceId}`);
@@ -506,6 +506,23 @@ describe('PR-3 — automatic deletion of finished services', () => {
     remote.status = 'active';
     await ctx.container.provisionerLoop.tick();
     await expectHeld(queued, 'PROVIDER_MISMATCH', 'EXPIRED');
+  });
+
+  it('never lets a disabled cause monopolize an identical cycle timestamp', async () => {
+    await setSetting(a, 'after_traffic_days', 1);
+    const id = await activeService(a, '969807');
+    await expire(id, { trafficUsedUp: true });
+    await age(id, 3);
+    await run(sql`UPDATE services SET traffic_exhausted_observed_at = expires_at WHERE id = ${id}`);
+    expect((await ctx.container.serviceAutoDelete.runOnce(tenantA)).warned).toBe(1);
+    await setSetting(a, 'after_traffic_days', 0);
+    await setSetting(a, 'after_time_days', 2);
+    expect((await ctx.container.serviceAutoDelete.runOnce(tenantA)).warned).toBe(1);
+    expect(await runsOf(id)).toMatchObject([
+      { cause: 'TRAFFIC', state: 'CANCELLED' },
+      { cause: 'TIME', state: 'SCHEDULED' },
+    ]);
+    expect(await terminates(id)).toHaveLength(0);
   });
 
   it('stores the moment and the cause when a service expires: traffic used up → TRAFFIC, else TIME', async () => {

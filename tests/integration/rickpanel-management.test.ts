@@ -221,6 +221,44 @@ describe('RickPanel service management through the application layer', () => {
     return service;
   }
 
+  it('re-reads exact RickPanel identity and limited allowance before an ACTIVE deletion', async () => {
+    const service = await deliveredService('ad-verified');
+    const remote = panel.users.get(service.providerUsername);
+    if (!remote || !service.expiresAt) throw new Error('Missing fixture user');
+    expect(service.providerUserId).toBeNull();
+    remote.status = 'limited';
+    remote.usedTraffic = remote.dataLimit;
+    const flags = await ctx.container.featureFlags.list(tenantA, owner);
+    await ctx.container.featureFlags.set(tenantA, owner, {
+      key: 'service_auto_delete',
+      enabled: true,
+      expectedVersion: flags.find((flag) => flag.key === 'service_auto_delete')?.version ?? null,
+      idempotencyKey: 'ad-verified-flag',
+      confirmKey: 'service_auto_delete',
+      reason: 'Verified fixture',
+    });
+    for (const [name, value] of [
+      ['after_traffic_days', 2],
+      ['warn_hours', 0],
+    ] as const) {
+      await ctx.container.settingsService.set(tenantA, owner, {
+        key: `service.auto_delete.${name}`,
+        value,
+        expectedVersion: null,
+        idempotencyKey: `ad-verified-${name}`,
+      });
+    }
+    await ctx.container.database.db
+      .execute(sql`UPDATE services SET traffic_used_bytes = traffic_limit_bytes,
+      usage_synced_at = clock_timestamp() + interval '1 second' WHERE id = ${service.id}`);
+    await ctx.container.database.db.execute(sql`UPDATE services SET traffic_exhausted_observed_at =
+      now() - interval '3 days' WHERE id = ${service.id} AND traffic_exhausted_observed_at IS NOT NULL`);
+    expect((await ctx.container.serviceAutoDelete.runOnce(tenantA)).planned).toBe(1);
+    await ctx.container.provisionerLoop.tick();
+    expect((await reload(service.id)).state).toBe('TERMINATED');
+    expect(panel.users.has(service.providerUsername)).toBe(false);
+  });
+
   const reload = async (id: string): Promise<ServiceRecord> => {
     const found = await services.findById(tenantA, id as never);
     if (found === null) throw new Error('service vanished');
