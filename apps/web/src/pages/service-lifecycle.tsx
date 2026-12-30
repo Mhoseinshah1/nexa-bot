@@ -20,6 +20,7 @@ import {
   Select,
   type Column,
 } from '../ui/kit';
+import { useSubmissionKey } from '../submission-key';
 import { FilePicker } from '../ui/file-picker';
 import { RecordLink, recordHref } from '../ui/record-ref';
 
@@ -209,6 +210,7 @@ function Queue({ mayResolve }: { mayResolve: boolean }) {
   const [filter, setFilter] = useState<Filter>('TRAFFIC');
   const [pages, setPages] = useState<string[]>([]);
   const cursor = pages.at(-1);
+  const submission = useSubmissionKey();
   const [command, setCommand] = useState<RetryServiceWarning | null>(null);
   const [confirmed, setConfirmed] = useState(false);
   const client = useQueryClient();
@@ -218,6 +220,8 @@ function Queue({ mayResolve }: { mayResolve: boolean }) {
   });
   const retry = useMutation({
     mutationFn: retryServiceWarning,
+    onSuccess: () => submission.settle(),
+    onError: (error) => submission.settleOn(error),
     onSettled: () => client.invalidateQueries({ queryKey: ['service-lifecycle'] }),
   });
   const columns: Column<Row>[] = [
@@ -292,10 +296,9 @@ function Queue({ mayResolve }: { mayResolve: boolean }) {
             onClick={() => {
               if (!r.runId) return;
               setConfirmed(false);
-              setCommand({
-                runId: r.runId,
-                evidence: r.warning === 'UNCONFIRMED' ? 'CONFIRMED_NOT_SENT' : 'FAILED',
-              });
+              const evidence = r.warning === 'UNCONFIRMED' ? 'CONFIRMED_NOT_SENT' : 'FAILED';
+              const idempotencyKey = submission.current({ runId: r.runId, evidence });
+              setCommand({ runId: r.runId, evidence, idempotencyKey });
             }}
           >
             {t('web.ad_retry')}

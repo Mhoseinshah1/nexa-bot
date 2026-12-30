@@ -357,7 +357,7 @@ describe('service HTTP surface', () => {
       method: 'POST',
       url: API_PREFIX + SERVICE_LIFECYCLE_ROUTES.retry,
       headers: { cookie: reviewerCookie, origin: ORIGIN },
-      payload: { runId: serviceId, evidence: 'FAILED' },
+      payload: { runId: serviceId, evidence: 'FAILED', idempotencyKey: 'warning-review-denied' },
     });
     expect(denied.statusCode).toBe(403);
   });

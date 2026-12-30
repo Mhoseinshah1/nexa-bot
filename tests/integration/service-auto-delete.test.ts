@@ -8,6 +8,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import {
   AUTO_DELETE_WARN_HOURS_MAX,
   EMPTY_PRODUCT_DISPLAY,
+  PLATFORM_ERROR_CODES,
   money,
   type ActorContext,
   type BotInstanceId,
@@ -478,19 +479,37 @@ describe('PR-3 — automatic deletion of finished services', () => {
 
   it('requires explicit non-delivery evidence for an ambiguous warning, then grants the full lead', async () => {
     const { runId, serviceId } = await warnedPastDeadline('969805');
-    const retry = (evidence: 'FAILED' | 'CONFIRMED_NOT_SENT') =>
-      ctx.container.serviceAutoDelete.retryWarning(tenantA, a.owner, runId, evidence);
+    const attemptKey = key('requeue');
+    const retry = (evidence: 'FAILED' | 'CONFIRMED_NOT_SENT', idempotencyKey = attemptKey) =>
+      ctx.container.serviceAutoDelete.retryWarning(
+        tenantA,
+        a.owner,
+        runId,
+        evidence,
+        idempotencyKey,
+      );
     await expect(retry('FAILED')).rejects.toThrow();
     await settleWarnings('UNCONFIRMED', HOUR, runId);
     await expect(retry('FAILED')).rejects.toThrow();
-    await retry('CONFIRMED_NOT_SENT');
+    expect(await Promise.all([retry('CONFIRMED_NOT_SENT'), retry('CONFIRMED_NOT_SENT')])).toEqual([
+      { requeued: true },
+      { requeued: true },
+    ]);
+    await expect(retry('CONFIRMED_NOT_SENT')).resolves.toEqual({ requeued: true });
+    await expect(retry('FAILED')).rejects.toMatchObject({
+      code: PLATFORM_ERROR_CODES.IDEMPOTENCY_PAYLOAD_MISMATCH,
+    });
     expect(
       await rows(
         sql`SELECT state, resolved_at FROM customer_notifications WHERE subject_id = ${runId}`,
       ),
     ).toEqual([{ state: 'PENDING', resolved_at: null }]);
     await settleWarnings('FAILED', HOUR, runId);
-    await expect(retry('FAILED')).rejects.toThrow();
+    await expect(retry('FAILED', key('new-requeue'))).rejects.toThrow();
+    await expect(retry('CONFIRMED_NOT_SENT')).resolves.toEqual({ requeued: true });
+    expect(
+      await rows(sql`SELECT state FROM customer_notifications WHERE subject_id=${runId}`),
+    ).toEqual([{ state: 'FAILED' }]);
     expect(
       await rows(sql`SELECT 1 FROM audit_logs WHERE entity_id = ${serviceId}
       AND action = 'service.auto_delete.warning_requeued'`),

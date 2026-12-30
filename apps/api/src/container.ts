@@ -7142,6 +7142,7 @@ export function createContainer(
    * SYSTEM_JOB, and the provisioner carries it out with its own claim and backoff.
    */
   const serviceAutoDeleteService = new ServiceAutoDeleteService({
+    idempotency,
     repository: new DrizzleServiceAutoDeleteRepository(database.db),
     historical: new DrizzleHistoricalCleanupRepository(database.db),
     services: serviceRepository,

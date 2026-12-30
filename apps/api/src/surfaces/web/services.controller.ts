@@ -216,13 +216,13 @@ export class ServicesController {
   async retryWarning(@Req() request: FastifyRequest, @Body() body: unknown) {
     const { scope, actor } = await authenticateAdmin(this.container, request);
     const command = retryServiceWarningSchema.parse(body);
-    await this.container.serviceAutoDelete.retryWarning(
+    return this.container.serviceAutoDelete.retryWarning(
       scope,
       actor,
       command.runId,
       command.evidence,
+      command.idempotencyKey,
     );
-    return { requeued: true };
   }
 
   @Get('services/:id')

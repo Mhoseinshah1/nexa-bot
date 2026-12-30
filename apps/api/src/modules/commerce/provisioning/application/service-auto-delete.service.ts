@@ -13,6 +13,7 @@ import {
   type CorrelationId,
   type FeatureFlagKey,
   type IdGenerator,
+  type IdempotencyStore,
   type PermissionKey,
   type ScopeContext,
   type ServiceAutoDeletePreviewQuery,
@@ -22,6 +23,7 @@ import {
   type UnitOfWork,
 } from '@nexa/contracts';
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
+import { hashRequest } from '../../../platform/idempotency/infrastructure/drizzle-idempotency-store.js';
 import type { PermissionGuard } from '../../../platform/access/application/permission-guard.js';
 import type { ScopeActivityReader } from '../../../platform/system/application/record-ping.service.js';
 import type { OutboxWriter } from '../../../platform/eventing/infrastructure/outbox-writer.js';
@@ -94,6 +96,7 @@ export interface AutoDeleteReport {
 const EMPTY: AutoDeleteReport = { stamped: 0, scheduled: 0, warned: 0, planned: 0, deferred: 0 };
 
 export interface ServiceAutoDeleteDeps {
+  readonly idempotency: IdempotencyStore;
   readonly repository: AutoDeleteRepository;
   readonly historical?: {
     authorized(
@@ -185,7 +188,8 @@ export class ServiceAutoDeleteService implements AutoDeleteExecutionGuard {
     actor: ActorContext,
     runId: string,
     evidence: 'FAILED' | 'CONFIRMED_NOT_SENT',
-  ): Promise<void> {
+    idempotencyKey: string,
+  ): Promise<{ readonly requeued: true }> {
     if (actor.type !== 'WEB_ADMIN' || actor.impersonation !== undefined) {
       throw errors.permissionDenied(
         PLATFORM_ERROR_CODES.PERMISSION_DENIED,
@@ -193,8 +197,35 @@ export class ServiceAutoDeleteService implements AutoDeleteExecutionGuard {
       );
     }
     await this.deps.guard.check(scope, actor, 'services.terminate');
-    await this.deps.uow.run(scope, async (tx) => {
+    return this.deps.uow.run(scope, async (tx) => {
       await this.deps.guard.check(scope, actor, 'services.terminate', tx);
+      const key = 'service.warning.retry:' + hashRequest({ idempotencyKey });
+      const hash = hashRequest({ actorId: actor.id, runId, evidence });
+      const result = { requeued: true } as const;
+      // The command and its result commit together. A concurrent duplicate waits
+      // on this unique insert before reading the winner's result and payload hash.
+      const claimed = await this.deps.idempotency.remember(
+        scope,
+        actor.surface,
+        key,
+        hash,
+        result,
+        tx,
+      );
+      if (!claimed) {
+        const previous = await this.deps.idempotency.find<typeof result>(
+          scope,
+          actor.surface,
+          key,
+          hash,
+          tx,
+        );
+        if (previous) return previous.result;
+        throw errors.conflict(
+          PLATFORM_ERROR_CODES.IDEMPOTENCY_IN_FLIGHT,
+          'Retry this warning request.',
+        );
+      }
       const expected = evidence === 'CONFIRMED_NOT_SENT' ? 'UNCONFIRMED' : 'FAILED';
       const serviceId =
         (await this.deps.scopeActivity.scopeIsActive(scope, tx)) &&
@@ -228,6 +259,7 @@ export class ServiceAutoDeleteService implements AutoDeleteExecutionGuard {
         },
         tx,
       );
+      return result;
     });
   }
 
