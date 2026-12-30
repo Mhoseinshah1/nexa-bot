@@ -22,7 +22,6 @@ the operation remains open for operator review. RickPanel also returns 404 for a
 outside the credential’s ownership, so its 404 remains open for operator review. No held
 warning or ambiguous provider write is replayed automatically.
 
-
 ## Independent deadlines and upgrading existing installations
 
 The effective deadline is the earliest enabled deadline. Each day setting under
