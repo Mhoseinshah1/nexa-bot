@@ -807,7 +807,9 @@ export class PaymentGatewayService {
         const originChanged =
           before.endpointBaseUrl != null &&
           new URL(before.endpointBaseUrl).origin !== new URL(baseUrl).origin;
-        if (originChanged) refuseImpersonatedSecretWrite(actor, 'payment_gateway.api_key');
+        if (originChanged || before.endpointBaseUrl == null) {
+          refuseImpersonatedSecretWrite(actor, 'payment_gateway.api_key');
+        }
         if (before.status !== 'DISABLED') {
           throw errors.conflict(
             COMMERCE_ERROR_CODES.PAYMENT_GATEWAY_UNAVAILABLE,
