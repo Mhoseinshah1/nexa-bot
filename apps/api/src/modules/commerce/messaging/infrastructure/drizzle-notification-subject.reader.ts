@@ -168,7 +168,7 @@ export class DrizzleNotificationSubjectReader implements NotificationSubjectRead
       return this.autoRenewNoticeHolds(tenantId, kind, subjectId, now);
     }
     if (kind === 'SERVICE_AUTO_DELETE_WARNING')
-      return this.autoDeleteWarningHolds(tenantId, subjectId);
+      return (await this.deletionWarningDisposition(scope, subjectId)) === 'SEND';
     /*
      * Phase E3: a notice holds while its incident is still SCHEDULED or ACTIVE and the
      * notice is younger than `INCIDENT_NOTICE_STALE_AFTER_MS` by the dispatcher's clock.
@@ -378,29 +378,37 @@ export class DrizzleNotificationSubjectReader implements NotificationSubjectRead
    * terminated), still owned by the customer it was scheduled under (not transferred), and the
    * feature is on.
    */
-  private async autoDeleteWarningHolds(tenantId: string, subjectId: string): Promise<boolean> {
+  async deletionWarningDisposition(
+    scope: TenantContext,
+    subjectId: string,
+  ): Promise<'SEND' | 'DISABLED' | 'STALE'> {
+    const tenantId = requireTenantId(scope);
+    // One snapshot distinguishes a valid cycle with its cause explicitly disabled
+    // from a stale subject or emergency pause. Never infer the cause after dispatch.
     const result = await this.db.execute(sql`
-      SELECT 1
+      SELECT v.value='0'::jsonb AS disabled
         FROM service_auto_delete_runs r
         JOIN services s
           ON s.tenant_id = r.tenant_id AND s.id = r.service_id
          AND nexa_deletion_clock(s, r.cause) = r.cycle_since
          AND s.panel_id = r.panel_id AND s.provider_username = r.service_label
          AND s.customer_id = r.customer_id
-       WHERE r.tenant_id = ${tenantId}
-         AND r.id = ${subjectId}
-         AND r.state = 'SCHEDULED'
-         AND EXISTS (SELECT 1 FROM setting_values v
-           WHERE v.tenant_id=r.tenant_id AND v.setting_key=CASE r.cause
+        JOIN setting_values v ON v.tenant_id=r.tenant_id AND v.setting_key=CASE r.cause
              WHEN 'TRAFFIC' THEN 'service.auto_delete.after_traffic_days'
              WHEN 'TIME' THEN 'service.auto_delete.after_time_days'
              ELSE 'service.auto_delete.after_suspend_days' END
-           AND jsonb_typeof(v.value)='number' AND v.value>'0'::jsonb)
+         AND jsonb_typeof(v.value)='number' AND v.value>='0'::jsonb
+       WHERE r.tenant_id = ${tenantId}
+         AND r.id = ${subjectId}
+         AND r.state = 'SCHEDULED'
+         AND NOT EXISTS (SELECT 1 FROM setting_values pause WHERE pause.tenant_id=r.tenant_id
+           AND pause.setting_key='customer_notices.pause_automated' AND pause.value='true'::jsonb)
          AND COALESCE((SELECT f.enabled FROM feature_flag_states f
                         WHERE f.tenant_id = r.tenant_id AND f.flag_key = 'service_auto_delete'),
                       ${featureFlagDefinition('service_auto_delete').defaultEnabled})
        LIMIT 1`);
-    return result.rows.length > 0;
+    const row = result.rows[0];
+    return !row ? 'STALE' : row['disabled'] === true ? 'DISABLED' : 'SEND';
   }
 
   private async autoRenewNoticeHolds(

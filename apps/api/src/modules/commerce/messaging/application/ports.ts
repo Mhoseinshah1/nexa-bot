@@ -825,6 +825,8 @@ export interface CustomerNotificationRepository {
        * row and its words commit together and no other state ever carries any.
        */
       readonly renderedText?: string | null;
+      /** Required for pre-send supersession. The lease belongs to the dispatcher. */
+      readonly supersession?: { readonly lease: Date | null; readonly policyDisabled: boolean };
     },
     now: Date,
     tx: TransactionScope,

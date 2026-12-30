@@ -7,6 +7,7 @@ import { Client } from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   AUTO_DELETE_WARN_HOURS_MAX,
+  CUSTOMER_NOTICES_PAUSE_SETTING_KEY,
   EMPTY_PRODUCT_DISPLAY,
   PLATFORM_ERROR_CODES,
   money,
@@ -547,6 +548,82 @@ describe('PR-3 — automatic deletion of finished services', () => {
     await expectHeld(queued, 'PROVIDER_MISMATCH', 'EXPIRED');
   });
 
+  it.each([true, false])(
+    'does not rearm emergency-paused warnings even when policy is off, dispatched=%s',
+    async (dispatch) => {
+      const { serviceId, runId } = await warnedPastDeadline(dispatch ? '969876' : '969877');
+      const pause = async (value: boolean) => {
+        const current = await ctx.container.settingsService.get(
+          tenantA,
+          a.owner,
+          CUSTOMER_NOTICES_PAUSE_SETTING_KEY,
+        );
+        await ctx.container.settingsService.set(tenantA, a.owner, {
+          key: CUSTOMER_NOTICES_PAUSE_SETTING_KEY,
+          value,
+          expectedVersion: current.version,
+          idempotencyKey: key('switch'),
+        });
+      };
+      await pause(true);
+      await setSetting(a, 'after_time_days', 0);
+      if (dispatch) await ctx.container.customerNotificationLoop.tick();
+      await setSetting(a, 'after_time_days', 2);
+      expect((await ctx.container.serviceAutoDelete.runOnce(tenantA)).warned).toBe(0);
+      await pause(false);
+      expect(
+        await rows(
+          sql`SELECT state,policy_superseded_at FROM customer_notifications WHERE subject_id=${runId}`,
+        ),
+      ).toEqual([{ state: 'SUPERSEDED', policy_superseded_at: null }]);
+      expect(await ctx.container.serviceAutoDelete.runOnce(tenantA)).toMatchObject({
+        warned: 0,
+        planned: 0,
+      });
+      expect(await runsOf(serviceId)).toHaveLength(1);
+      expect(await warnings()).toHaveLength(1);
+    },
+  );
+
+  it('rejects stale lease and stamped send before marking policy supersession', async () => {
+    const { runId } = await warnedPastDeadline('969878');
+    const repo = ctx.container.customerNotifications;
+    const now = ctx.container.clock.now();
+    const at = (ms: number) => new Date(now.getTime() + ms);
+    const claim = async (from: number, until: number) =>
+      (await repo.claimDue(tenantA, at(from), at(until), 100)).find(
+        (row) => row.subjectId === runId,
+      )!;
+    const first = await claim(0, 100);
+    const second = await claim(101, 1000);
+    await ctx.container.uow.run(tenantA, async (tx) => {
+      const supersede = (lease: Date | null) =>
+        repo.record(
+          tenantA,
+          first.id,
+          'SUPERSEDED',
+          {
+            resolvedAt: at(104),
+            nextAttemptAt: null,
+            supersession: { lease, policyDisabled: true },
+          },
+          at(104),
+          tx,
+        );
+      expect(await supersede(first.nextAttemptAt)).toBe(false);
+      expect(
+        await repo.markSendStarted(tenantA, second.id, at(103), tx, second.nextAttemptAt),
+      ).toBe(true);
+      expect(await supersede(first.nextAttemptAt)).toBe(false);
+      expect(await supersede(second.nextAttemptAt)).toBe(false);
+    });
+    expect(
+      await rows(
+        sql`SELECT state,send_started_at IS NOT NULL AS stamped,policy_superseded_at FROM customer_notifications WHERE subject_id=${runId}`,
+      ),
+    ).toEqual([{ state: 'PENDING', stamped: true, policy_superseded_at: null }]);
+  });
+
   it('restarts superseded warnings after policy reactivation with full grace', async () => {
     const { serviceId, runId } = await warnedPastDeadline('969856');
     await setSetting(a, 'after_time_days', 0);
@@ -559,8 +636,12 @@ describe('PR-3 — automatic deletion of finished services', () => {
         ctx.container.clock.now(),
       ),
     ).toBe(false);
-    await run(sql`UPDATE customer_notifications SET state='SUPERSEDED',resolved_at=now(),next_attempt_at=NULL
-      WHERE subject_id=${runId} AND state='PENDING' AND send_started_at IS NULL`);
+    await ctx.container.customerNotificationLoop.tick();
+    expect(
+      await rows(
+        sql`SELECT state, policy_superseded_at=resolved_at AS marked FROM customer_notifications WHERE subject_id=${runId}`,
+      ),
+    ).toEqual([{ state: 'SUPERSEDED', marked: true }]);
     expect((await ctx.container.serviceAutoDelete.runOnce(tenantA)).warned).toBe(0);
     await setSetting(a, 'after_time_days', 2);
     await setSetting(a, 'warn_hours', 12);

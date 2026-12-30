@@ -86,7 +86,7 @@ const FINANCIAL_HOLD = sql`(EXISTS (
 const UNSENT_WARNING = sql`(r.state='SCHEDULED' AND r.warned_at IS NOT NULL AND EXISTS (
   SELECT 1 FROM customer_notifications n WHERE n.tenant_id=r.tenant_id AND n.subject_id=r.id
     AND n.customer_id=r.customer_id AND n.kind='SERVICE_AUTO_DELETE_WARNING'
-    AND n.state='SUPERSEDED' AND n.send_started_at IS NULL AND n.resolved_at IS NOT NULL))`;
+    AND n.state='SUPERSEDED' AND n.send_started_at IS NULL AND n.policy_superseded_at=n.resolved_at))`;
 
 const DRAFT_HOLD = sql`EXISTS (SELECT 1 FROM service_commercial_actions a
         JOIN (SELECT * FROM orders WHERE business_domain = 'VPN') o

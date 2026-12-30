@@ -76,7 +76,10 @@ that Telegram delivered a message.
 
 When disabling a cause supersedes a pending warning before dispatch, re-enabling
 that cause with a positive warning period schedules a new warning. The old record
-remains SUPERSEDED. The new warning retains at least the original lead and must
+remains SUPERSEDED. Migration 0482 adds a nullable timestamp on the notification,
+set only when the dispatcher still owns the lease, no send has begun and the
+deletion policy explicitly disabled that cause. Existing rows, emergency pauses
+and stale subjects have no marker and cannot rearm. The new warning retains at least the original lead and must
 pass the full delivery gate. An ambiguous send cannot use this path.
 
 Pending refunds, including unresolved TonPays V2 payouts, hold deletion for both
