@@ -314,6 +314,14 @@ describe('a reseller’s dedicated bot (reseller-phase PR-6)', () => {
     botToken = telegram.createBot({ id: 7_200_000_001, username: 'reseller_one_bot' });
   });
 
+  it.each(['DIRECT', 'OWN_BOT'] as const)('lists only %s resellers', async (kind) => {
+    await subscribed();
+    const { items } = await api.container.resellersAdmin.list(tenantA, ownerActor, { kind });
+    expect(items.map((item) => item.customerId)).toEqual([
+      kind === 'DIRECT' ? otherReseller : reseller,
+    ]);
+  });
+
   it('pages through the authenticated owner HTTP endpoint and approves/creates from a later page', async () => {
     const filed = await submit(reseller);
     offsetMs += 1_000;
