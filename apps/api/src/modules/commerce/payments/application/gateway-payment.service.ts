@@ -2143,6 +2143,10 @@ export class GatewayPaymentService {
       invoiceId === null &&
       invoice.creationState === 'CREATE_UNKNOWN' &&
       PAYMENT_GATEWAY_DESCRIPTORS[invoice.provider].inquiresByOrderId;
+    const freshV2Callback =
+      tonPaysV2 !== undefined &&
+      invoice.lastWebhookAt !== null &&
+      (invoice.lastInquiryAt === null || invoice.lastWebhookAt > invoice.lastInquiryAt);
     if (
       (invoiceId === null && !byOrderId) ||
       adapter === null ||
@@ -2151,11 +2155,7 @@ export class GatewayPaymentService {
         invoice.postDeadlineInquiries >= postDeadlineBound &&
         !operatorAsked &&
         !signedApprovalRecheck &&
-        !(
-          invoice.tonPaysV2 !== undefined &&
-          invoice.lastWebhookAt !== null &&
-          (invoice.lastInquiryAt === null || invoice.lastWebhookAt > invoice.lastInquiryAt)
-        ) &&
+        !freshV2Callback &&
         !lateWindowOpen)
     ) {
       // Nothing that could be asked, or nothing more to ask. Stop scheduling.
@@ -2351,17 +2351,26 @@ export class GatewayPaymentService {
       (outcome.kind === 'OBSERVED'
         ? outcome.tonPaysV2?.status === 'pending'
         : invoice.providerStatus === 'pending' || byOrderId);
+    const providerExpiry =
+      outcome.kind === 'OBSERVED' ? (outcome.tonPaysV2?.expiresAt?.getTime() ?? 0) : 0;
+    // A customer, admin or fresh callback can bring the scheduled read forward.
+    // Preserve its slot only when the provider confirms the invoice is still open
+    // before its own deadline. Automatic reads still count even if that date moves.
+    const earlyV2Check =
+      checkExpiry &&
+      (operatorAsked || freshV2Callback) &&
+      !lateWindowOpen &&
+      !approvalUndecided &&
+      !signedApprovalRecheck &&
+      outcome.kind === 'OBSERVED' &&
+      outcome.verdict === 'OPEN' &&
+      providerExpiry > at.getTime();
+    const countPostDeadline = postDeadline && !earlyV2Check;
     const expiryCheck =
       checkExpiry &&
       expiresAt !== null &&
-      invoice.postDeadlineInquiries + Number(postDeadline) < POST_DEADLINE_INQUIRY_MAX
-        ? new Date(
-            Math.max(
-              at.getTime(),
-              expiresAt.getTime(),
-              outcome.kind === 'OBSERVED' ? (outcome.tonPaysV2?.expiresAt?.getTime() ?? 0) : 0,
-            ) + 60_000,
-          )
+      invoice.postDeadlineInquiries + Number(countPostDeadline) < POST_DEADLINE_INQUIRY_MAX
+        ? new Date(Math.max(at.getTime(), expiresAt.getTime(), providerExpiry) + 60_000)
         : null;
 
     if (outcome.kind !== 'OBSERVED') {
@@ -2927,7 +2936,7 @@ export class GatewayPaymentService {
            * attempt with no settlement, no LATE_COMPLETION, no audit and no alert.
            */
           nextInquiryAt,
-          postDeadline,
+          postDeadline: verdict === 'OPEN' ? countPostDeadline : postDeadline,
           // The payment this identity-checked answer described (NOWPayments): followed next.
           hintedPaymentId: outcome.providerPaymentId ?? null,
           crypto: outcome.crypto ?? null,
