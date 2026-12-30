@@ -106,6 +106,7 @@ export const AUTO_DELETE_HOLD_REASONS = [
   'FEATURE_OFF',
   'SCOPE_STOPPED',
   'INVALID_PROVENANCE',
+  'PROVIDER_MISMATCH',
   'RETENTION_NOT_ELAPSED',
   'RUN_NOT_PLANNED',
   'OWNER_CHANGED',
@@ -162,6 +163,14 @@ export interface AutoDeleteDispatchLock {
 }
 
 export interface AutoDeleteRepository {
+  retryWarning(
+    scope: TenantContext,
+    runId: string,
+    expected: 'FAILED' | 'UNCONFIRMED',
+    input: { readonly now: Date; readonly days: AutoDeleteDays; readonly warnHours: number },
+    tx: TransactionScope,
+  ): Promise<string | null>;
+
   /**
    * Gives an EXPIRED or SUSPENDED service with no known clock (`state_since` NULL: a row from
    * before the column, or one an import wrote) the moment it is first seen, `now`. Never a

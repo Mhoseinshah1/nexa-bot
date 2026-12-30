@@ -384,7 +384,8 @@ export class DrizzleNotificationSubjectReader implements NotificationSubjectRead
         FROM service_auto_delete_runs r
         JOIN services s
           ON s.tenant_id = r.tenant_id AND s.id = r.service_id
-         AND s.state = r.cycle_state AND s.state_since = r.cycle_since
+         AND nexa_deletion_clock(s, r.cause) = r.cycle_since
+         AND s.panel_id = r.panel_id AND s.provider_username = r.service_label
          AND s.customer_id = r.customer_id
        WHERE r.tenant_id = ${tenantId}
          AND r.id = ${subjectId}

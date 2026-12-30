@@ -1,6 +1,5 @@
 import { sql, type SQL } from 'drizzle-orm';
 import {
-  UNLIMITED_TRAFFIC_BYTES,
   type AutoDeleteCause,
   type AutoDeleteRunState,
   type TenantContext,
@@ -30,17 +29,21 @@ function dateOf(value: unknown): Date {
   return value instanceof Date ? value : new Date(String(value));
 }
 
-/**
- * The cycle's cause, over `services s`. SUSPENDED is its own; an EXPIRED service's is the one
- * stored when it expired, or — for a row expired before the column — the same rule derived
- * from the same columns (`SERVICE_EXPIRY_CAUSE_SQL`): a read usage at a FINITE limit is TRAFFIC.
- */
-const CAUSE = sql.raw(`CASE WHEN s.state = 'SUSPENDED' THEN 'SUSPENDED'
-  ELSE COALESCE(s.expiry_cause,
-    CASE WHEN s.usage_synced_at IS NOT NULL
-          AND s.traffic_limit_bytes <> ${String(UNLIMITED_TRAFFIC_BYTES)}
-          AND s.traffic_used_bytes >= s.traffic_limit_bytes
-         THEN 'TRAFFIC' ELSE 'TIME' END) END`);
+/** Both independent clocks remain intact; only the earliest enabled deadline needs a warning. */
+function firstDeadline(days: AutoDeleteDays): SQL {
+  return sql`CROSS JOIN LATERAL (
+     SELECT c.cause, c.days, x.started, x.started + make_interval(days => c.days) AS due_at
+       FROM (VALUES ('TRAFFIC', ${days.traffic}::int), ('TIME', ${days.time}::int),
+                    ('SUSPENDED', ${days.suspended}::int)) c(cause,days)
+       CROSS JOIN LATERAL (SELECT nexa_deletion_clock(s, c.cause) AS started) x
+      WHERE c.days > 0 AND x.started IS NOT NULL
+      ORDER BY due_at, c.cause LIMIT 1
+  ) d`;
+}
+
+const SAME_CYCLE = sql`nexa_deletion_clock(s, r.cause) = r.cycle_since
+  AND r.cycle_state = CASE WHEN r.cause = 'SUSPENDED' THEN 'SUSPENDED' ELSE 'EXPIRED' END
+  AND s.provider_username = r.service_label`;
 
 /** The configured day count of a cause expression; `0` is off. */
 function daysOf(cause: SQL, days: AutoDeleteDays): SQL {
@@ -56,7 +59,7 @@ function daysOf(cause: SQL, days: AutoDeleteDays): SQL {
  * operator's terminate), an uncertain mutation, or an active refund request. Only the reads (`SYNC_USAGE`, `RECONCILE`)
  * do not keep it: a background usage read must not hold a deletion off for ever.
  */
-function notBlocked(exceptOperationId: string | null): SQL {
+export function notBlocked(exceptOperationId: string | null): SQL {
   return sql`NOT EXISTS (
     SELECT 1 FROM provisioning_operations op
      WHERE op.tenant_id = s.tenant_id AND op.service_id = s.id
@@ -68,6 +71,11 @@ function notBlocked(exceptOperationId: string | null): SQL {
       JOIN (SELECT * FROM orders WHERE business_domain = 'VPN') o ON o.tenant_id = a.tenant_id AND o.id = a.order_id
      WHERE a.tenant_id = s.tenant_id AND a.service_id = s.id
        AND (o.state IN ('DRAFT', 'AWAITING_PAYMENT')
+            OR (o.state = 'PAID' AND NOT EXISTS (
+                 SELECT 1 FROM provisioning_operations done
+                  WHERE done.tenant_id = a.tenant_id AND done.service_id = a.service_id
+                    AND done.order_id = o.id AND done.state = 'SUCCEEDED'
+                    AND done.type = a.kind))
             OR EXISTS (SELECT 1 FROM (SELECT * FROM payments WHERE business_domain = 'VPN') p
                         WHERE p.tenant_id = o.tenant_id AND p.order_id = o.id
                           AND p.state IN ('PENDING', 'UNKNOWN'))))
@@ -188,6 +196,50 @@ export class DrizzleServiceAutoDeleteRepository implements AutoDeleteRepository 
     return result.rows as Row[];
   }
 
+  async retryWarning(
+    scope: TenantContext,
+    runId: string,
+    expected: 'FAILED' | 'UNCONFIRMED',
+    input: { readonly now: Date; readonly days: AutoDeleteDays; readonly warnHours: number },
+    tx: TransactionScope,
+  ): Promise<string | null> {
+    const tenantId = requireTenantId(scope);
+    // Keep the original warning lead as a floor. A resend is never delivery evidence.
+    const rows = await this.rows(
+      tx,
+      sql`
+      WITH eligible AS (
+        SELECT r.id, r.service_id, r.customer_id, r.tenant_id,
+               GREATEST(r.delete_after - r.warned_at, make_interval(hours => ${input.warnHours}::int)) AS lead
+        FROM service_auto_delete_runs r
+        JOIN services s ON s.tenant_id = r.tenant_id AND s.id = r.service_id
+          AND s.customer_id = r.customer_id AND s.panel_id = r.panel_id
+        WHERE r.tenant_id = ${tenantId} AND r.id = ${runId} AND r.state = 'SCHEDULED'
+          AND r.warned_at IS NOT NULL AND ${SAME_CYCLE} AND ${NOT_BLOCKED}
+          AND ${daysOf(sql.raw('r.cause'), input.days)} > 0
+          AND NOT EXISTS (SELECT 1 FROM audit_logs a WHERE a.tenant_id = r.tenant_id
+            AND a.entity_type = 'Service' AND a.entity_id = r.service_id::text
+            AND a.action = 'service.auto_delete.warning_requeued'
+            AND a.after ->> 'runId' = r.id::text AND a.result = 'SUCCESS')
+        FOR UPDATE OF s, r
+      ), requeued AS (
+        UPDATE customer_notifications n
+          SET state = 'PENDING', attempts = 0, resolved_at = NULL, next_attempt_at = ${input.now},
+              updated_at = ${input.now}
+        FROM eligible e WHERE n.tenant_id = e.tenant_id AND n.subject_id = e.id
+          AND n.customer_id = e.customer_id AND n.kind = 'SERVICE_AUTO_DELETE_WARNING'
+          AND n.state = ${expected} AND n.send_started_at IS NULL
+        RETURNING e.id, e.lead
+      )
+      UPDATE service_auto_delete_runs r
+         SET warned_at = ${input.now}, delete_after = ${input.now}::timestamptz + q.lead,
+             updated_at = ${input.now}
+       FROM requeued q WHERE r.tenant_id = ${tenantId} AND r.id = q.id
+       RETURNING r.service_id`,
+    );
+    return rows.length === 1 ? String(rows[0]?.['service_id']) : null;
+  }
+
   async stampUnknownClocks(
     scope: TenantContext,
     now: Date,
@@ -199,11 +251,11 @@ export class DrizzleServiceAutoDeleteRepository implements AutoDeleteRepository 
       tx,
       sql`UPDATE services SET state_since = ${now}
            WHERE tenant_id = ${tenantId}
-             AND state IN ('EXPIRED', 'SUSPENDED')
+             AND (NOT auto_delete_legacy OR state = 'SUSPENDED') AND state IN ('EXPIRED', 'SUSPENDED')
              AND state_since IS NULL
              AND id IN (SELECT id FROM services
                          WHERE tenant_id = ${tenantId}
-                           AND state IN ('EXPIRED', 'SUSPENDED')
+                           AND (NOT auto_delete_legacy OR state = 'SUSPENDED') AND state IN ('EXPIRED', 'SUSPENDED')
                            AND state_since IS NULL
                          ORDER BY id LIMIT ${limit})
          RETURNING id`,
@@ -220,22 +272,19 @@ export class DrizzleServiceAutoDeleteRepository implements AutoDeleteRepository 
     const tenantId = requireTenantId(scope);
     const rows = await this.rows(
       tx,
-      sql`SELECT s.id, s.customer_id, s.panel_id, s.state, s.provider_username, c.cause, d.days,
-                 s.state_since::text AS cycle_since,
-                 s.state_since + make_interval(days => d.days) AS due_at
+      sql`SELECT s.id, s.customer_id, s.panel_id, CASE WHEN d.cause = 'SUSPENDED'
+                 THEN 'SUSPENDED' ELSE 'EXPIRED' END AS state,
+                 s.provider_username, d.cause, d.days, d.started::text AS cycle_since, d.due_at
             FROM services s
-            CROSS JOIN LATERAL (SELECT ${CAUSE} AS cause) c
-            CROSS JOIN LATERAL (SELECT ${daysOf(sql.raw('c.cause'), input.days)} AS days) d
-           WHERE s.tenant_id = ${tenantId}
-             AND s.state IN ('EXPIRED', 'SUSPENDED')
-             AND s.state_since IS NOT NULL
-             AND d.days > 0
-             AND s.state_since + make_interval(days => d.days) <= ${input.horizon}
+            ${firstDeadline(input.days)}
+           WHERE s.tenant_id = ${tenantId} AND (NOT s.auto_delete_legacy OR s.state = 'SUSPENDED')
+             AND s.state IN ('ACTIVE', 'EXPIRED', 'SUSPENDED')
+             AND d.due_at <= ${input.horizon}
              AND NOT EXISTS (SELECT 1 FROM service_auto_delete_runs r
                               WHERE r.tenant_id = s.tenant_id AND r.service_id = s.id
-                                AND r.cycle_since = s.state_since AND r.state <> 'CANCELLED')
+                                AND r.cycle_since = d.started AND r.state <> 'CANCELLED')
              AND ${NOT_BLOCKED}
-           ORDER BY s.state_since, s.id
+           ORDER BY d.due_at, s.id
            LIMIT ${limit}`,
     );
     return rows.map((row) => ({
@@ -270,14 +319,14 @@ export class DrizzleServiceAutoDeleteRepository implements AutoDeleteRepository 
       sql`INSERT INTO service_auto_delete_runs AS r
             (id, tenant_id, service_id, customer_id, panel_id, cycle_state, cycle_since, cause,
              days, service_label, delete_after, warned_at, state, created_at, updated_at)
-          SELECT ${input.id}, s.tenant_id, s.id, s.customer_id, s.panel_id, s.state,
-                 s.state_since, ${c.cause}, ${c.days}, s.provider_username, ${input.deleteAfter},
+          SELECT ${input.id}, s.tenant_id, s.id, s.customer_id, s.panel_id, ${c.cycleState},
+                 nexa_deletion_clock(s, ${c.cause}), ${c.cause}, ${c.days}, s.provider_username, ${input.deleteAfter},
                  ${input.warnedAt}, 'SCHEDULED', ${input.now}, ${input.now}
             FROM services s
            WHERE s.tenant_id = ${tenantId} AND s.id = ${c.serviceId}
-             AND s.state = ${c.cycleState} AND s.state_since = ${c.cycleSince}::timestamptz
+             AND nexa_deletion_clock(s, ${c.cause}) = ${c.cycleSince}::timestamptz
              AND s.customer_id = ${c.customerId} AND s.panel_id = ${c.panelId}
-             AND ${CAUSE} = ${c.cause} AND ${NOT_BLOCKED}
+             AND s.provider_username = ${c.serviceLabel} AND ${NOT_BLOCKED}
           ON CONFLICT (tenant_id, service_id, cycle_since) WHERE state <> 'CANCELLED' DO NOTHING
           RETURNING ${RUN_COLUMNS}`,
     );
@@ -293,7 +342,7 @@ export class DrizzleServiceAutoDeleteRepository implements AutoDeleteRepository 
     return sql`FROM service_auto_delete_runs r
             JOIN services s
               ON s.tenant_id = r.tenant_id AND s.id = r.service_id
-             AND s.state = r.cycle_state AND s.state_since = r.cycle_since
+             AND ${SAME_CYCLE}
              AND s.customer_id = r.customer_id AND s.panel_id = r.panel_id
             CROSS JOIN LATERAL (SELECT ${daysOf(sql.raw('r.cause'), input.days)} AS days) d
            WHERE r.tenant_id = ${tenantId}
@@ -434,7 +483,7 @@ export class DrizzleServiceAutoDeleteRepository implements AutoDeleteRepository 
       sql`SELECT r.id AS run_id, r.state AS run_state, r.customer_id AS run_customer_id,
                  r.service_id, s.customer_id AS service_customer_id,
                  (s.panel_id = r.panel_id AND r.panel_id = ${operation.panelId}) AS same_panel,
-                 (s.state = r.cycle_state AND s.state_since = r.cycle_since) AS same_cycle,
+                 (${SAME_CYCLE}) AS same_cycle,
                  (d.days > 0 AND r.delete_after <= ${input.now}
                    AND r.cycle_since + make_interval(days => d.days) <= ${input.now}) AS due,
                  (${notBlocked(operation.id)}) AS unblocked,
@@ -555,25 +604,22 @@ export class DrizzleServiceAutoDeleteRepository implements AutoDeleteRepository 
     )))`;
     const rows = await this.rows(
       undefined,
-      sql`SELECT c.cause, count(*) FILTER (WHERE ${eligible})::int AS n,
+      sql`SELECT d.cause, count(*) FILTER (WHERE ${eligible})::int AS n,
                  count(*) FILTER (WHERE r.id IS NOT NULL AND NOT ${eligible})::int AS held
             FROM services s
-            CROSS JOIN LATERAL (SELECT ${CAUSE} AS cause) c
+            ${firstDeadline(input.days)}
             LEFT JOIN service_auto_delete_runs r
               ON r.tenant_id = s.tenant_id AND r.service_id = s.id
-             AND r.cycle_since = s.state_since AND r.state <> 'CANCELLED'
-            CROSS JOIN LATERAL (SELECT ${daysOf(sql.raw('COALESCE(r.cause, c.cause)'), input.days)} AS days) d
-           WHERE s.tenant_id = ${tenantId}
-             AND s.state IN ('EXPIRED', 'SUSPENDED')
-             AND s.state_since IS NOT NULL
-             AND d.days > 0
+             AND r.cycle_since = d.started AND r.state <> 'CANCELLED'
+           WHERE s.tenant_id = ${tenantId} AND (NOT s.auto_delete_legacy OR s.state = 'SUSPENDED')
+             AND s.state IN ('ACTIVE', 'EXPIRED', 'SUSPENDED')
              AND (r.id IS NULL OR r.state = 'SCHEDULED')
              AND GREATEST(
-                   s.state_since + make_interval(days => d.days),
+                   d.due_at,
                    COALESCE(r.delete_after, ${input.now}::timestamptz
                                             + make_interval(hours => ${input.warnHours}::int))
                  ) <= ${input.windowEnd}
-           GROUP BY c.cause`,
+           GROUP BY d.cause`,
     );
     const count = (cause: AutoDeleteCause): number =>
       Number(rows.find((row) => row['cause'] === cause)?.['n'] ?? 0);

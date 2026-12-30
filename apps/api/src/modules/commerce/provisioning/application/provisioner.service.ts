@@ -1143,6 +1143,48 @@ export class ProvisionerService {
 
     try {
       if (!stampAtWrite) await stamp();
+      if (automaticDelete) {
+        // Exact-name reads on RickPanel and Marzban reject a response for a different
+        // account and expose status. Other adapters must verify their stored user ref.
+        const evidence =
+          adapter.lookupExistingUser === undefined
+            ? await adapter.lookupUser(target, http, providerRefFor(service))
+            : await adapter.lookupExistingUser(target, http, service.providerUsername);
+        const usage = evidence.ok && evidence.found ? evidence.usage : null;
+        const finite = service.trafficLimitBytes > 0n;
+        const exhausted = finite && service.trafficUsedBytes >= service.trafficLimitBytes;
+        const expired = service.expiresAt !== null && service.expiresAt <= now;
+        const status = evidence.ok && evidence.found ? evidence.accountStatus : undefined;
+        const matchesStatus =
+          service.state === 'SUSPENDED'
+            ? status === 'DISABLED' || usage?.disabled === true
+            : (status === 'LIMITED' && exhausted) ||
+              (status === 'EXPIRED' && expired) ||
+              (status === undefined &&
+                adapter.lookupExistingUser === undefined &&
+                usage?.disabled !== true &&
+                (expired || exhausted));
+        const matches =
+          evidence.ok &&
+          evidence.found &&
+          evidence.providerUserId === service.providerUserId &&
+          matchesStatus &&
+          usage !== null &&
+          (usage.omittedAllowanceFields?.length ?? 0) === 0 &&
+          usage.totalBytes === (finite ? service.trafficLimitBytes : null) &&
+          (finite && usage.usedBytes >= service.trafficLimitBytes) === exhausted &&
+          (service.expiresAt === null
+            ? usage.expiresAt === null
+            : usage.expiresAt !== null &&
+              Math.floor(usage.expiresAt.getTime() / 1000) ===
+                Math.floor(service.expiresAt.getTime() / 1000));
+        if (!matches) {
+          const held = await this.deps.uow.run(scope, (tx) =>
+            this.holdAutoDeleteWithin(scope, operation, tx, service, true),
+          );
+          return this.refused(operation, held === 'AUTO_DELETE_HELD' ? held : 'LEASE_LOST');
+        }
+      }
       return await this.executeClaimed(
         scope,
         operation,
@@ -1664,16 +1706,27 @@ export class ProvisionerService {
     operation: OperationRecord,
     tx: TransactionScope,
     preparedService?: ServiceRecord,
+    providerMismatch = false,
   ): Promise<
     'AUTOMATIC_DELETE' | 'AUTO_DELETE_HELD' | 'AUTO_DELETE_UNCERTAIN' | 'LEASE_LOST' | null
   > {
     if (operation.type !== 'TERMINATE') return null;
-    const verdict = await this.deps.autoDeleteGuard.judgeExecution(
+    const checked = await this.deps.autoDeleteGuard.judgeExecution(
       scope,
       operation,
       tx,
       preparedService,
     );
+    const verdict =
+      providerMismatch && checked.kind === 'PROCEED'
+        ? {
+            kind: 'HOLD' as const,
+            reason: 'PROVIDER_MISMATCH' as const,
+            serviceId: operation.serviceId,
+            runId: checked.runId,
+            warningState: null,
+          }
+        : checked;
     if (verdict.kind === 'NOT_AUTO_DELETE') return null;
     const now = this.deps.clock.now();
     // Legacy retry/recovery cleared the original dispatch stamp. A later claim cannot prove
