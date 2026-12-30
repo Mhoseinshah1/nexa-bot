@@ -303,7 +303,7 @@ describe('the panel connection-test throttle', () => {
     expect(probes).toBe(2);
   });
 
-  it('probes again immediately when the panel’s address changed', async () => {
+  it('probes again immediately when the panel path changes on the same origin', async () => {
     // The cooldown answers "did we just ask this question". A different address
     // is a different question, and an operator who has just fixed one needs the
     // answer now — never the previous answer replayed as if it still applied.
@@ -316,7 +316,7 @@ describe('the panel connection-test throttle', () => {
     // through is the address having changed.
     clock.advance(1_000);
     await service().update(tenantA, adminActorFor(owner), panelId, {
-      baseUrl: 'https://moved.example.test',
+      baseUrl: 'https://panel.example.test/new-path',
       idempotencyKey: key(),
     });
 
@@ -327,6 +327,27 @@ describe('the panel connection-test throttle', () => {
     // answer the cooldown could have replayed.
     expect(second.view.health?.state).toBe('UNREACHABLE');
     expect(second.view.health?.checkedAt).not.toEqual(first.view.health?.checkedAt);
+  });
+
+  it('refuses to probe a new origin until its own credentials are saved', async () => {
+    const panelId = await panelFor(owner, tenantA, 'New origin');
+    await test(owner, tenantA, panelId);
+    expect(probes).toBe(1);
+    clock.advance(1_000);
+    await service().update(tenantA, adminActorFor(owner), panelId, {
+      baseUrl: 'https://moved.example.test',
+      idempotencyKey: key(),
+    });
+    await expect(test(owner, tenantA, panelId)).rejects.toMatchObject({
+      code: 'panel.credentials_missing',
+    });
+    expect(probes).toBe(1);
+    await service().setCredentials(tenantA, adminActorFor(owner), panelId, {
+      credentials: { username: USERNAME, password: 'a-new-origin-password' },
+      idempotencyKey: key(),
+    });
+    expect((await test(owner, tenantA, panelId)).probed).toBe(true);
+    expect(probes).toBe(2);
   });
 
   it('probes again immediately when a credential was replaced', async () => {
