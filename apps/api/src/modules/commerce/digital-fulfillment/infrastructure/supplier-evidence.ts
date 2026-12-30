@@ -1,5 +1,10 @@
 import { sql, type SQL } from 'drizzle-orm';
-import type { SupplierEvidenceRow, SupplierReportQuery } from '@nexa/contracts';
+import {
+  costFxSchema,
+  ledgerReasonsIn,
+  type SupplierEvidenceRow,
+  type SupplierReportQuery,
+} from '@nexa/contracts';
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 import {
   currentSupplierCost,
@@ -19,18 +24,8 @@ export function latestSupplierEvidence(tenant: SQL, order: SQL, intent: SQL) {
  ) AS review_ref FROM (${currentSupplierCost(tenant, order, intent)}) r`;
 }
 
-export async function readSupplierEvidence(
-  tenantId: string,
-  filters: SupplierReportQuery,
-  { tx }: TransactionScope,
-): Promise<SupplierEvidenceRow[]> {
-  const match = (field: SQL, value: string | undefined) =>
-    value === undefined ? sql`TRUE` : sql`strpos(lower(${field}),lower(${value})) > 0`;
-  const tier = sql`COALESCE(dl.buyer_reseller_tier->>'name', dl.reseller_tier_id::text)`;
-  // Detect duplicated references and non-unique order attribution BEFORE
-  // narrowing by day, SKU or status. A filter cannot erase a second claim.
-  const result = await tx.execute(sql`
-    WITH purchases AS MATERIALIZED (
+export function supplierHistory(tenantId: string) {
+  return sql`purchases AS MATERIALIZED (
       SELECT b.*, ${supplierAtPurchase(sql`b.tenant_id`, sql`b.intent_id`)} AS supplier_id
       FROM dp_supplier_purchases b WHERE b.tenant_id=${tenantId}
     ), history AS (
@@ -47,7 +42,28 @@ export async function readSupplierEvidence(
       JOIN dp_manual_steps s ON s.tenant_id=i.tenant_id AND s.id=i.step_id
       LEFT JOIN dp_supplier_reconciliations r ON r.tenant_id=b.tenant_id AND r.intent_id=b.intent_id
       WHERE b.tenant_id=${tenantId}
-    ), selected AS MATERIALIZED (
+    )`;
+}
+
+const rewards = [
+  ...ledgerReasonsIn('CASHBACK'),
+  ...ledgerReasonsIn('CASHBACK_REVERSAL'),
+  ...ledgerReasonsIn('REFERRAL_COMMISSION'),
+  ...ledgerReasonsIn('REFERRAL_COMMISSION_REVERSAL'),
+];
+
+export async function readSupplierEvidence(
+  tenantId: string,
+  filters: SupplierReportQuery,
+  { tx }: TransactionScope,
+): Promise<SupplierEvidenceRow[]> {
+  const match = (field: SQL, value: string | undefined) =>
+    value === undefined ? sql`TRUE` : sql`strpos(lower(${field}),lower(${value})) > 0`;
+  const tier = sql`COALESCE(dl.buyer_reseller_tier->>'name', dl.reseller_tier_id::text)`;
+  // Detect duplicated references and non-unique order attribution BEFORE
+  // narrowing by day, SKU or status. A filter cannot erase a second claim.
+  const result = await tx.execute(sql`
+    WITH ${supplierHistory(tenantId)}, selected AS MATERIALIZED (
       SELECT h.*, dl.product_title, dl.variant_title, dc.title_fa AS category,
         ${tier} AS tier, o.currency AS sale_currency, o.total_amount,
         NOT EXISTS (
@@ -83,6 +99,25 @@ export async function readSupplierEvidence(
       h.status,h.delivery,h.currency,h.sale_currency AS "saleCurrency",
       h.estimated_total_minor::text AS estimated,CASE WHEN c.id IS NULL THEN h.actual_total_minor::text
             WHEN c.currency=h.currency THEN c.amount::text END AS actual,
+      CASE WHEN c.currency=h.currency THEN c.converted_amount::text END AS "convertedActual",
+      CASE WHEN c.currency=h.currency THEN c.fx END AS "actualFx",
+      CASE WHEN h.attributable THEN (
+        SELECT CASE WHEN count(*)=1 AND count(l.converted_amount)=1
+          THEN (jsonb_agg(l.fx)->0) END FROM order_cost_lines l
+        WHERE l.tenant_id=h.tenant_id AND l.order_id=h.order_id AND l.component='PROCUREMENT'
+          AND l.currency=h.currency
+      ) END AS "estimateFx",
+      CASE WHEN h.attributable AND c.amount IS NOT NULL AND NOT k.unknown THEN k.total::text END AS "directCost",
+      CASE WHEN h.attributable AND c.amount IS NOT NULL AND NOT k.unknown
+        THEN CASE WHEN k.actual THEN 'ACTUAL' ELSE 'MIXED' END END AS "directCostBasis",
+      CASE WHEN h.attributable THEN sf.amount::text END AS "supplierFee",
+      CASE WHEN h.attributable AND sf.actual IS NOT NULL THEN CASE WHEN sf.actual THEN 'ACTUAL' ELSE 'ESTIMATE' END END AS "supplierFeeBasis",
+      CASE WHEN h.attributable THEN p.customer_fee END AS "customerFee",
+      CASE WHEN h.attributable THEN (
+        SELECT CASE WHEN NOT coalesce(bool_or(w.currency<>h.sale_currency),false)
+          THEN coalesce(sum(CASE WHEN w.direction='CREDIT' THEN w.amount ELSE -w.amount END),0)::text END
+        FROM wallet_entries w WHERE w.tenant_id=h.tenant_id AND w.order_id=h.order_id AND w.reason IN ${rewards}
+      ) END AS rewards,
       c.id AS "observationId", c.review_ref AS "reviewReference",
       coalesce(c.reference,h.reference) AS reference,h.duplicate,h.created_at::text AS "createdAt",
       coalesce(c.recorded_at,h.reviewed_at)::text AS "reviewedAt",
@@ -96,9 +131,11 @@ export async function readSupplierEvidence(
     FROM selected h
     JOIN orders o ON o.tenant_id=h.tenant_id AND o.id=h.order_id
     LEFT JOIN cost k ON k.order_id=h.order_id
+    LEFT JOIN effective sf ON sf.order_id=h.order_id AND sf.component='SUPPLIER'
     LEFT JOIN LATERAL (${latestSupplierEvidence(sql`h.tenant_id`, sql`h.order_id`, sql`h.intent_id`)}) c ON true
     LEFT JOIN LATERAL (
       SELECT CASE WHEN count(*)=1 THEN min(p.id::text) END AS payment_id,
+        CASE WHEN count(*)=1 THEN coalesce(sum(p.customer_fee_amount),0)::text END AS customer_fee,
         CASE WHEN count(*)=1 THEN sum(${tonPaysMerchantFee(sql`g.tonpays_v2_merchant_fee`, sql`p.currency`)}) END AS fee
       FROM payments p LEFT JOIN gateway_invoices g ON g.tenant_id=p.tenant_id AND g.payment_id=p.id
         AND g.provider='TONPAYS_V2' AND g.provider_paid
@@ -115,6 +152,8 @@ export async function readSupplierEvidence(
     (row) =>
       ({
         ...row,
+        actualFx: costFxSchema.safeParse(row['actualFx']).data ?? null,
+        estimateFx: costFxSchema.safeParse(row['estimateFx']).data ?? null,
         createdAt: new Date(String(row['createdAt'])).toISOString(),
         reviewedAt:
           row['reviewedAt'] === null ? null : new Date(String(row['reviewedAt'])).toISOString(),

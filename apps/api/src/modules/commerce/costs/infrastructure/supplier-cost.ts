@@ -57,11 +57,11 @@ export async function procurementReferenceAvailable(
 export function currentSupplierCost(tenant: SQL, order: SQL, intent: SQL) {
   return sql`
  WITH RECURSIVE revisions AS (
-   SELECT id,amount,currency,reference,recorded_at FROM order_cost_observations
+   SELECT id,amount,currency,reference,recorded_at,converted_amount,fx FROM order_cost_observations
    WHERE tenant_id=${tenant} AND order_id=${order} AND id=${intent}
      AND component='PROCUREMENT' AND supersedes_id IS NULL
    UNION ALL
-   SELECT n.id,n.amount,n.currency,n.reference,n.recorded_at FROM revisions r
+   SELECT n.id,n.amount,n.currency,n.reference,n.recorded_at,n.converted_amount,n.fx FROM revisions r
    JOIN order_cost_observations n ON n.tenant_id=${tenant} AND n.order_id=${order}
      AND n.supersedes_id=r.id AND n.component='PROCUREMENT'
  )

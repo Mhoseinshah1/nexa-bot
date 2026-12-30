@@ -1,5 +1,6 @@
 import type {
   SupplierReportQuery,
+  SupplierEvidenceRow,
   DigitalSupplierCommand,
   DigitalSupplierSimulation,
   DigitalSupplierPurchasePage,
@@ -27,7 +28,12 @@ import {
 } from '../../../../infrastructure/persistence/unit-of-work.js';
 import type { SupplierRepository } from '../application/supplier-purchases.ports.js';
 
-import { latestSupplierEvidence, readSupplierEvidence } from './supplier-evidence.js';
+import { finding } from '../application/supplier-report.js';
+import {
+  latestSupplierEvidence,
+  readSupplierEvidence,
+  supplierHistory,
+} from './supplier-evidence.js';
 import { simulatePurchase } from '../application/supplier-simulation.js';
 
 const option = {
@@ -526,14 +532,18 @@ export class DrizzleSupplierPurchases implements SupplierRepository {
       JOIN dp_manual_steps s ON s.tenant_id=o.tenant_id AND s.order_id=o.id
       JOIN dp_execution_intents i ON i.tenant_id=s.tenant_id AND i.step_id=s.id
       WHERE i.tenant_id=${tenantId} AND i.id=${intentId} FOR UPDATE OF o`);
-    const result = await tx.execute(sql`
-      SELECT 1 FROM dp_supplier_reconciliations r
-      JOIN dp_execution_intents i ON i.tenant_id=r.tenant_id AND i.id=r.intent_id
-      JOIN dp_manual_steps s ON s.tenant_id=i.tenant_id AND s.id=i.step_id
-      JOIN LATERAL (${latestSupplierEvidence(sql`s.tenant_id`, sql`s.order_id`, sql`i.id`)}) c ON true
-      WHERE r.tenant_id=${tenantId} AND r.intent_id=${intentId} AND c.id=${observationId} AND c.review_ref IS NULL
+    const result = await tx.execute<
+      Pick<SupplierEvidenceRow, 'status' | 'actual' | 'estimated' | 'reference' | 'duplicate'>
+    >(sql`
+      WITH ${supplierHistory(tenantId)}
+      SELECT h.status,h.estimated_total_minor::text AS estimated,h.duplicate,c.reference,
+        CASE WHEN c.currency=h.currency THEN c.amount::text END AS actual
+      FROM history h
+      JOIN LATERAL (${latestSupplierEvidence(sql`h.tenant_id`, sql`h.order_id`, sql`h.intent_id`)}) c ON true
+      WHERE h.tenant_id=${tenantId} AND h.intent_id=${intentId} AND c.id=${observationId} AND c.review_ref IS NULL
     `);
-    return result.rows.length === 1;
+    const row = result.rows[0];
+    return row !== undefined && finding(row) !== 'MATCH';
   }
 
   async reconcile(

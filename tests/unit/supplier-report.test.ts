@@ -19,6 +19,8 @@ const base: SupplierEvidenceRow = {
   saleCurrency: 'IRT',
   estimated: '60',
   actual: '65',
+  convertedActual: '65',
+  directCost: '65',
   reference: 'one',
   duplicate: false,
   sales: '100',
@@ -97,4 +99,69 @@ it('tracks stable identities across renames and retains failed paid attempts wit
     { supplierId: 'one', count: 2, failed: 1, actual: '130', gross: null, sales: null },
     { supplierId: 'two', count: 1, actual: '65' },
   ]);
+});
+
+it('uses the entire effective order cost and preserves missing evidence', () => {
+  const row = {
+    ...base,
+    directCost: '75',
+    supplierFee: '10',
+    gatewayFee: '3',
+    compensation: '2',
+    customerFee: '1',
+    rewards: '4',
+  };
+  const report = supplierReport([row]);
+  for (const list of [report.rows, report.totals])
+    expect(list).toMatchObject([{ gross: '25', supplierFee: '10', net: '17' }]);
+  expect(supplierReport([{ ...row, directCost: null }]).rows[0]?.gross).toBeNull();
+  expect(supplierReport([{ ...row, compensation: null }]).rows[0]?.net).toBeNull();
+  expect(
+    supplierReport([
+      { ...row, reference: null },
+      { ...row, actual: null },
+    ]).rows,
+  ).toMatchObject([
+    { missingReference: true, missingCost: false },
+    { missingReference: false, missingCost: true },
+  ]);
+});
+
+it('replays both rate snapshots on the actual principal and separates sale currencies', () => {
+  const actualFx = {
+    base: 'USDT',
+    quote: 'IRT',
+    source: 'WALLEX',
+    fetchedAt: '2026-01-02T00:00:00Z',
+    quoteId: 'q2',
+    mantissa: '120',
+    scale: 0,
+  } as const;
+  const estimateFx = { ...actualFx, quoteId: 'q1', mantissa: '100' };
+  const row = {
+    ...base,
+    currency: 'USDT' as const,
+    estimated: '800000',
+    actual: '500000',
+    convertedActual: '60',
+    directCost: '60',
+    actualFx,
+    estimateFx,
+  };
+  const { rows, totals } = supplierReport([row, { ...row, saleCurrency: 'IRR' }]);
+  expect(rows).toMatchObject([
+    { gross: '40', fxDifference: '10' },
+    { gross: null, fxDifference: null },
+  ]);
+  expect(totals).toMatchObject([
+    { saleCurrency: 'IRT', sales: '100', fxDifference: '10' },
+    { saleCurrency: 'IRR', sales: null },
+  ]);
+  for (const patch of [
+    { estimateFx: null },
+    { estimateFx: { ...estimateFx, quoteId: null } },
+    { convertedActual: '59' },
+    { actualFx: null },
+  ])
+    expect(supplierReport([{ ...row, ...patch }]).rows[0]?.fxDifference).toBeNull();
 });

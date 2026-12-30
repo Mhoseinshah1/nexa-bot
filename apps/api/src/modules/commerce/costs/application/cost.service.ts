@@ -32,7 +32,7 @@ import { hashRequest } from '../../../platform/idempotency/infrastructure/drizzl
 import type { ScopeActivityReader } from '../../../platform/system/application/record-ping.service.js';
 import type { FxService } from '../../fx/application/fx.service.js';
 import type { ReportAccess } from '../../reporting/application/report-access.js';
-import { amountFor, convert, effectiveCosts } from '../domain/cost.js';
+import { amountFor, convert, effectiveCosts, netOrderProfit } from '../domain/cost.js';
 import { costQuote } from './cost-capture.service.js';
 import type { CostObservationRecord, CostRepository, CostRuleRow } from './ports.js';
 
@@ -268,12 +268,13 @@ export class CostService {
       compensation?.converted === null ||
       (payment?.requiresEvidence === true && fee === undefined)
         ? null
-        : gross +
-          movements.customerFee -
-          (fee?.converted ?? 0n) -
-          (compensation?.converted ?? 0n) -
-          movements.cashback -
-          movements.commission;
+        : netOrderProfit(
+            gross,
+            movements.customerFee,
+            fee?.converted ?? 0n,
+            compensation?.converted ?? 0n,
+            movements.cashback + movements.commission,
+          );
     return {
       orderId,
       status: snapshot?.status ?? 'NOT_CAPTURED',

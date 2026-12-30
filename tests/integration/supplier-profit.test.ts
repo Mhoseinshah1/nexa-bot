@@ -91,8 +91,9 @@ describe('supplier evidence in order costs and profit', () => {
     const reconcile = (intentId: string, body: object) =>
       supplierPurchases.reconcile(tenantA, owner, intentId, body);
     const cost = () => costs.order(tenantA, owner, orderId);
-    const report = () =>
+    const report = (format?: 'csv' | 'xlsx') =>
       supplierPurchases.report(tenantA, owner, {
+        export: format,
         from: new Date(world.ctx.container.clock.now().getTime() - 86400000).toISOString(),
         to: new Date(world.ctx.container.clock.now().getTime() + 86400000).toISOString(),
       });
@@ -135,7 +136,7 @@ describe('supplier evidence in order costs and profit', () => {
     };
   }
   it('replaces only the procurement estimate and records evidence, audit and event exactly once', async () => {
-    const { attempt, reconcile, cost, orderId, token } = await purchase();
+    const { attempt, reconcile, cost, orderId, token, report } = await purchase();
     const id = await attempt(1, true);
     const proof = evidence('350');
     expect((await profit()).totals.directCost).toBe('400');
@@ -174,6 +175,9 @@ describe('supplier evidence in order costs and profit', () => {
       effective: [{ basis: 'ACTUAL', convertedMinor: '350' }],
     });
     await world.refund(token, orderId);
+    expect((await report()).rows).toMatchObject([
+      { refunds: '1000', gross: '-350', marginBps: null },
+    ]);
     expect((await profit()).totals).toMatchObject({
       netRevenue: '0',
       directCost: '350',
@@ -235,6 +239,53 @@ describe('supplier evidence in order costs and profit', () => {
       ).toEqual([{ n: 4 }]);
     },
   );
+
+  it('matches order profit including supplier charges and leaves missing conversions unknown', async () => {
+    const { attempt, reconcile, orderId, report, cost } = await purchase();
+    const id = await attempt(1, true);
+    await reconcile(id, evidence('350'));
+    const charge = (component: string, amountMinor: string, currency = 'IRT') =>
+      world.ctx.container.costs.observe(tenantA, world.owner, orderId, {
+        component,
+        amountMinor,
+        currency,
+        evidence: 'INVOICE',
+        observedAt: world.ctx.container.clock.now().toISOString(),
+        reference: component + '-' + currency,
+        idempotencyKey: randomUUID(),
+      });
+    await charge('SUPPLIER', '50');
+    expect((await profit()).totals).toMatchObject({ directCost: '400', grossProfit: '600' });
+    expect((await report()).rows).toMatchObject([
+      { actual: '350', supplierFee: '50', directCost: '400', gross: '600', net: null },
+    ]);
+    await charge('PAYMENT_FEE', '10');
+    await charge('COMPENSATION', '20');
+    expect((await cost()).profit).toMatchObject({ grossMinor: '600', netMinor: '570' });
+    expect((await report()).totals).toMatchObject([
+      { supplierFee: '50', gross: '600', net: '570' },
+    ]);
+    await charge('SUPPLIER', '50', 'EUR');
+    expect((await profit()).quality.missing).toBe(1);
+    expect((await report()).rows).toMatchObject([
+      { supplierFee: null, directCost: null, gross: null, net: null },
+    ]);
+  });
+
+  it('exports the same financial evidence only with permission and records both requests', async () => {
+    const { attempt, reconcile, report } = await purchase();
+    const id = await attempt(1, true);
+    await reconcile(id, evidence('350'));
+    const expected = await report();
+    expect(await report('csv')).toEqual(expected);
+    expect(await report('xlsx')).toEqual(expected);
+    await revoke('reports.export');
+    await expect(report('csv')).rejects.toMatchObject({ kind: 'PERMISSION_DENIED' });
+    expect(
+      await world.rows(sql`SELECT count(*)::int AS n FROM audit_logs
+      WHERE tenant_id=${tenantA.tenantId} AND action='digital.supplier.report.export' AND result='SUCCESS'`),
+    ).toEqual([{ n: 2 }]);
+  });
 
   it('keeps the original purchase currency on every statement revision', async () => {
     const { attempt, reconcile, orderId, adjust, cost, report } = await purchase();
@@ -298,7 +349,7 @@ describe('supplier evidence in order costs and profit', () => {
   });
 
   it('retains a failed partial charge alongside a later purchase without counting a duplicate reference', async () => {
-    const { attempt, reconcile, cost } = await purchase();
+    const { attempt, reconcile, cost, report } = await purchase();
     const first = await attempt(1, false);
     await reconcile(first, evidence('20'));
     const second = await attempt(2, true);
@@ -309,6 +360,9 @@ describe('supplier evidence in order costs and profit', () => {
     });
     await reconcile(second, evidence('300', 'other'));
     expect((await profit()).totals.directCost).toBe('320');
+    expect((await report()).totals).toMatchObject([
+      { actual: '320', sales: null, directCost: null, gross: null, net: null },
+    ]);
     expect((await cost()).observations).toHaveLength(2);
   });
   it('serializes competing references even across two orders, a supplier rename and a correction', async () => {
@@ -415,6 +469,13 @@ describe('supplier evidence in order costs and profit', () => {
     expect((await report()).rows).toMatchObject([
       { actual: '450', finding: 'MATCH', reviewReference: null, observationId: next.id },
     ]);
+    await expect(
+      supplierPurchases.review(tenantA, world.owner, id, {
+        observationId: next.id,
+        reference: 'matched',
+        idempotencyKey: randomUUID(),
+      }),
+    ).rejects.toMatchObject({ kind: 'CONFLICT' });
     expect((await profit()).totals.directCost).toBe('450');
     const withdrawal = await adjust(next.id, null, 'retraction');
     expect((await cost()).observations).toHaveLength(3);
@@ -433,11 +494,18 @@ describe('supplier evidence in order costs and profit', () => {
   ])(
     'uses the frozen %s currency and preserves unknown conversion',
     async (currency, converted) => {
-      const { attempt, reconcile, cost } = await purchase(currency!);
+      const { attempt, reconcile, cost, report } = await purchase(currency!);
       const id = await attempt(1, true);
       await reconcile(id, evidence('350'));
       expect((await cost()).effective).toMatchObject([
         { basis: 'ACTUAL', convertedMinor: converted },
+      ]);
+      expect((await report()).rows).toMatchObject([
+        {
+          convertedActual: converted,
+          gross: converted === null ? null : '965',
+          fxDifference: null,
+        },
       ]);
       expect((await profit()).quality).toMatchObject({
         actual: converted === null ? 0 : 1,
