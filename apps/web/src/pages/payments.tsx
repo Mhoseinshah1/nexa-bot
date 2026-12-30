@@ -105,6 +105,7 @@ import {
   PageHead,
   StateSwitch,
   useToast,
+  useConfirmedClose,
   useUnsavedChanges,
   type Column,
   type Tone,
@@ -1047,17 +1048,20 @@ function OperationDialog({
         void queries.invalidateQueries({ queryKey });
     },
   });
-  useUnsavedChanges(needsNote && note.trim() !== '' && !submit.data);
-  return (
+  const dirty = needsNote && note.trim() !== '' && !submit.data;
+  useUnsavedChanges(dirty);
+  const { requestClose, dialog } = useConfirmedClose(dirty, close);
+  const dismiss = () => {
+    if (!submit.isPending) requestClose();
+  };
+  const modal = (
     <Modal
       open
-      onClose={() => {
-        if (!submit.isPending) close();
-      }}
+      onClose={dismiss}
       title={t(operationLabels[operation])}
       foot={
         <>
-          <Button disabled={submit.isPending} onClick={close}>
+          <Button disabled={submit.isPending} onClick={dismiss}>
             {t('web.money_cancel')}
           </Button>
           {!submit.data && (
@@ -1140,6 +1144,12 @@ function OperationDialog({
         ))}
       </ul>
     </Modal>
+  );
+  return (
+    <>
+      {modal}
+      {dialog}
+    </>
   );
 }
 

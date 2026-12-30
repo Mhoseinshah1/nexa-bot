@@ -451,6 +451,51 @@ it('previews a mixed selection and submits only the eligible row', async () => {
   expect(api.calls.filter((call) => call.method === 'POST')).toHaveLength(1);
 });
 
+it('asks before losing a review note by Escape, backdrop, close or Cancel', async () => {
+  const api = stubApi(
+    routes([
+      gatewayRow({
+        operations: ['NOTE'],
+        caseReview: {
+          status: 'OPEN',
+          at: null,
+          action: 'MARK_REVIEWED',
+          revision: 'a'.repeat(64),
+        },
+      }),
+    ]),
+  );
+  renderPage(<PaymentsPage route={routeOf()} denied={false} mayReconcile />);
+  fireEvent.click(await screen.findByRole('checkbox', { name: t('web.export_select_row') }));
+  const bulk = within(screen.getByRole('group', { name: t('web.payment_selected_actions') }));
+  const open = bulk.getByRole('button', { name: t('web.payment_case_mark') });
+  fireEvent.click(open);
+  const review = screen.getByRole('dialog', { name: t('web.payment_case_mark') });
+  const note = within(review).getByLabelText(t('web.payment_manage_privacy'));
+  fireEvent.change(note, { target: { value: 'pending review' } });
+  for (const dismiss of [
+    () => fireEvent.keyDown(note, { key: 'Escape' }),
+    () => fireEvent.mouseDown(review.parentElement!),
+    () => fireEvent.click(within(review).getByRole('button', { name: t('web.close') })),
+    () => fireEvent.click(within(review).getByRole('button', { name: t('web.money_cancel') })),
+  ]) {
+    dismiss();
+    const ask = screen.getByRole('alertdialog', { name: t('web.unsaved_title') });
+    fireEvent.click(within(ask).getByRole('button', { name: t('web.unsaved_stay') }));
+    expect(note).toBeInTheDocument();
+    expect(note).toHaveValue('pending review');
+  }
+  fireEvent.keyDown(note, { key: 'Escape' });
+  fireEvent.click(screen.getByRole('button', { name: t('web.discard') }));
+  expect(review).not.toBeInTheDocument();
+  fireEvent.click(open);
+  expect(screen.getByLabelText(t('web.payment_manage_privacy'))).toHaveValue('');
+  fireEvent.click(screen.getByRole('button', { name: t('web.money_cancel') }));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.queryByRole('alertdialog')).toBeNull();
+  expect(api.calls.some((call) => call.method === 'POST')).toBe(false);
+});
+
 it('previews reviews independently of financial state and binds a note and current evidence to each eligible row', async () => {
   const revision = 'a'.repeat(64);
   const api = stubApi([
@@ -498,6 +543,9 @@ it('previews reviews independently of financial state and binds a note and curre
   expect(api.calls.some((call) => call.method === 'POST')).toBe(false);
   fireEvent.click(submit);
   await screen.findByText(t('web.payment_manage_done'), { exact: false });
+  fireEvent.click(screen.getByRole('button', { name: t('web.money_cancel') }));
+  expect(screen.queryByRole('alertdialog')).toBeNull();
+  expect(screen.queryByRole('dialog')).toBeNull();
   const sent = api.calls.filter((call) => call.method === 'POST');
   expect(sent).toHaveLength(1);
   expect(sent[0]?.body).toMatchObject({
