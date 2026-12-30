@@ -2,6 +2,8 @@ import {
   COMMERCE_ERROR_CODES,
   PLATFORM_ERROR_CODES,
   digitalSupplierCommandSchema,
+  digitalSupplierSimulationSchema,
+  type DigitalSupplierSimulation,
   digitalSupplierPurchaseQuerySchema,
   digitalSupplierReconciliationSchema,
   errors,
@@ -122,6 +124,36 @@ export class SupplierPurchasesService {
     }
   }
 
+  async simulate(
+    scope: TenantContext,
+    actor: ActorContext,
+    input: unknown,
+    body: unknown,
+  ): Promise<Recorded> {
+    const intentId = z.uuid().parse(input);
+    const command = digitalSupplierSimulationSchema.parse(body);
+    return this.write(
+      scope,
+      actor,
+      RECONCILE,
+      'digital.supplier.simulate',
+      intentId,
+      command,
+      async (tx) => {
+        const change = await this.deps.repository.simulate(
+          scope,
+          intentId,
+          z.uuid().parse(actor.id),
+          command,
+          this.deps.clock.now(),
+          tx,
+        );
+        if (!change) throw conflict('This simulation is unavailable or the transition is unsafe.');
+        return { id: intentId, ...change };
+      },
+    );
+  }
+
   async purchases(
     scope: TenantContext,
     actor: ActorContext,
@@ -197,13 +229,16 @@ export class SupplierPurchasesService {
     permission: typeof CONFIGURE | typeof RECONCILE,
     action: string,
     entityId: string,
-    input: DigitalSupplierCommand | z.infer<typeof digitalSupplierReconciliationSchema>,
+    input:
+      | DigitalSupplierCommand
+      | DigitalSupplierSimulation
+      | z.infer<typeof digitalSupplierReconciliationSchema>,
     mutate: (tx: TransactionScope) => Promise<AuditedWrite>,
   ) {
     const { idempotencyKey, ...request } = input;
     const key = `${action}:${actor.id}:${idempotencyKey}`;
     const requestHash = hashRequest(
-      'id' in request || action === 'digital.supplier.reconcile' ? { request, entityId } : request,
+      'id' in request || action !== 'digital.supplier.configure' ? { request, entityId } : request,
     );
     const audit = {
       action,
@@ -213,6 +248,8 @@ export class SupplierPurchasesService {
     };
     return runAuthorizedMutation(this.deps, scope, actor, permission, audit, async (tx) => {
       await this.deps.guard.check(scope, actor, 'reports.view', tx);
+      if (action === 'digital.supplier.simulate')
+        await this.deps.guard.check(scope, actor, MANAGE, tx);
       await this.deps.access.requireOwner(scope, actor, 'reports.view', tx);
       if (!(await this.deps.scopeActivity.scopeIsActive(scope, tx))) {
         throw errors.notFound(

@@ -50,6 +50,8 @@ const constraints = [
   ['refund_provider_attempts', 'refund_provider_attempts_evidence_check'],
   ['refund_provider_attempts', 'refund_provider_attempts_execution_check'],
   ['gift_card_redemption_attempts', 'gift_card_redemption_attempts_outcome_check'],
+  ['dp_supplier_mappings', 'dp_supplier_mappings_priority_check'],
+  ['dp_supplier_purchases', 'dp_supplier_purchases_simulation_check'],
 ] as const;
 
 /** Validate after the migration commits and releases its stronger DDL locks. */

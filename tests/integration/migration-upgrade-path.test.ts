@@ -205,20 +205,31 @@ describe('migration upgrade paths from released schemas', () => {
             lockTimeoutMs: 2000,
             idleInTransactionTimeoutMs: 15000,
           });
-          const validated = async () =>
-            (
-              await client.query(
-                `SELECT convalidated FROM pg_catalog.pg_constraint
-             WHERE conrelid = 'gift_card_redemption_attempts'::regclass
-               AND conname = 'gift_card_redemption_attempts_outcome_check'`,
+          const expectValidation = async (convalidated: boolean) => {
+            const result = await client.query(`
+              SELECT conname, convalidated FROM pg_catalog.pg_constraint
+              WHERE (conrelid, conname) IN (
+                ('gift_card_redemption_attempts'::regclass, 'gift_card_redemption_attempts_outcome_check'),
+                ('dp_supplier_mappings'::regclass, 'dp_supplier_mappings_priority_check'),
+                ('dp_supplier_purchases'::regclass, 'dp_supplier_purchases_simulation_check')
               )
-            ).rows;
+              ORDER BY conname
+            `);
+            expect(result.rows).toEqual([
+              { conname: 'dp_supplier_mappings_priority_check', convalidated },
+              { conname: 'dp_supplier_purchases_simulation_check', convalidated },
+              { conname: 'gift_card_redemption_attempts_outcome_check', convalidated },
+            ]);
+          };
           try {
-            expect(await validated()).toEqual([{ convalidated: false }]);
+            await expectValidation(false);
             await client.query('BEGIN');
-            await client.query('LOCK TABLE gift_card_redemption_attempts IN ROW EXCLUSIVE MODE');
+            await client.query(`
+              LOCK TABLE gift_card_redemption_attempts, dp_supplier_mappings, dp_supplier_purchases
+              IN ROW EXCLUSIVE MODE
+            `);
             await validateOnlineConstraints(validation);
-            expect(await validated()).toEqual([{ convalidated: true }]);
+            await expectValidation(true);
           } catch (error) {
             await client.end();
             throw error;

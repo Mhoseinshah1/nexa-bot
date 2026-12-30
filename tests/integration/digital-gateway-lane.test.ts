@@ -1181,6 +1181,39 @@ describe('the digital shop’s own payment accounts', () => {
       kind: 'CONFLICT',
     });
 
+    const simulation = {
+      action: 'START',
+      scenario: 'TIMEOUT',
+      manualFallback: true,
+      idempotencyKey: randomUUID(),
+    };
+    const simulate = (body: object) => supplierPurchases.simulate(tenantA, owner, intentId, body);
+    await expect(
+      supplierPurchases.simulate(tenantA, owner, randomUUID(), simulation),
+    ).rejects.toMatchObject({ kind: 'CONFLICT' });
+    const starts = await Promise.allSettled([
+      simulate(simulation),
+      simulate({ ...simulation, idempotencyKey: randomUUID() }),
+    ]);
+    expect(starts.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+    const check = async (state: string) => {
+      expect(await supplierPurchases.purchases(tenantA, owner, {})).toMatchObject({
+        items: [{ intentId, simulation: state, status: 'COMMITTED', reconciliation: null }],
+      });
+    };
+    await check('UNKNOWN');
+    await expect(simulate({ ...simulation, idempotencyKey: randomUUID() })).rejects.toMatchObject({
+      kind: 'CONFLICT',
+    });
+    await expect(
+      simulate({ action: 'CANCEL', idempotencyKey: randomUUID() }),
+    ).rejects.toMatchObject({ kind: 'CONFLICT' });
+    const inquiry = { action: 'INQUIRE', idempotencyKey: randomUUID() };
+    expect(await simulate(inquiry)).toEqual({ id: intentId });
+    expect(await simulate(inquiry)).toEqual({ id: intentId });
+    await check('DELIVERED');
+    await simulate({ action: 'REFUND', idempotencyKey: randomUUID() });
+    await check('REFUNDED');
     const evidence = {
       actualTotalMinor: '91000',
       reference: 'SYNTHETIC-REF',

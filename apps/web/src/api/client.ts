@@ -7667,6 +7667,7 @@ export function fetchCustomerPurchasesReport(
 import {
   DIGITAL_SUPPLIER_ROUTES,
   digitalSupplierCatalogSchema,
+  type DigitalSupplierSimulation,
   digitalSupplierOptionsSchema,
   digitalSupplierPurchasePageSchema,
   type DigitalSupplierCommand,
@@ -7697,6 +7698,14 @@ export function reconcileSupplierPurchase(
 ) {
   return post(
     DIGITAL_SUPPLIER_ROUTES.reconcile.replace(':intentId', encodeURIComponent(intentId)),
+    input,
+    expenseRecordedSchema,
+  );
+}
+
+export function simulateSupplierPurchase(intentId: string, input: DigitalSupplierSimulation) {
+  return post(
+    DIGITAL_SUPPLIER_ROUTES.simulate.replace(':intentId', encodeURIComponent(intentId)),
     input,
     expenseRecordedSchema,
   );

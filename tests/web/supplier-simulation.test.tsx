@@ -1,0 +1,63 @@
+import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+import { DIGITAL_SUPPLIER_ROUTES } from '@nexa/contracts';
+import { DigitalSuppliersPage } from '../../apps/web/src/pages/digital-suppliers';
+import { t } from '../../apps/web/src/i18n/web.fa';
+import { renderPage, stubApi } from './harness';
+
+const intentId = 'e3785b6b-1c89-4d24-8c22-5d26a773749f';
+const purchase = {
+  intentId,
+  orderId: 'c952d624-f107-4888-beab-4259c86808c3',
+  supplierName: 'نمونه',
+  sku: 'TEST',
+  quantity: 1,
+  currency: 'IRT',
+  estimatedTotalMinor: '500',
+  createdAt: '2026-12-19T10:00:00.000Z',
+  status: 'COMMITTED',
+  reconciliation: null,
+};
+function open(simulation: 'UNKNOWN' | null, mayManage = true) {
+  const api = stubApi([
+    { url: DIGITAL_SUPPLIER_ROUTES.catalog, method: 'GET', body: { suppliers: [], mappings: [] } },
+    {
+      url: DIGITAL_SUPPLIER_ROUTES.purchases,
+      method: 'GET',
+      body: { items: [{ ...purchase, simulation }], nextCursor: null },
+    },
+    {
+      url: DIGITAL_SUPPLIER_ROUTES.simulate.replace(':intentId', intentId),
+      method: 'POST',
+      body: { id: intentId },
+    },
+  ]);
+  renderPage(
+    <DigitalSuppliersPage
+      denied={false}
+      mayEdit={false}
+      mayReconcile
+      mayManage={mayManage}
+      mayViewCatalog={false}
+      mayViewOrders={false}
+    />,
+  );
+  return api;
+}
+
+describe('supplier simulation controls', () => {
+  it('only offers inquiry after a timeout', async () => {
+    const api = open('UNKNOWN');
+    fireEvent.click(await screen.findByText(new RegExp(t('web.supplier_mock_unknown'))));
+    expect(screen.queryByRole('button', { name: t('web.supplier_mock') })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: t('web.supplier_mock_check') }));
+    await waitFor(() =>
+      expect(api.calls.find((c) => c.method === 'POST')?.body).toMatchObject({ action: 'INQUIRE' }),
+    );
+  });
+  it('hides the controls without fulfillment permission', async () => {
+    open(null, false);
+    await screen.findByText(/TEST/u);
+    expect(screen.queryByText(t('web.supplier_mock_note'))).toBeNull();
+  });
+});
