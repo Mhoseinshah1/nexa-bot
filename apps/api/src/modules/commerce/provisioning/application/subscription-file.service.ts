@@ -584,7 +584,7 @@ export class SubscriptionFileService {
     ) {
       return { outcome: 'UNAVAILABLE', reason: 'FILES_ACTION_DISABLED' };
     }
-    const stored = await this.deps.credentials.read(scope, service.panelId);
+    const stored = await this.deps.credentials.read(scope, service.panelId, operable.baseUrl);
     const credentials = toProviderCredentials(stored, adapter.descriptor.credentialShape);
     if (credentials === null) return { outcome: 'UNAVAILABLE', reason: 'CREDENTIALS_MISSING' };
 

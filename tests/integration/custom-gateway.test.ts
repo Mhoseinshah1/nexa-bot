@@ -425,6 +425,24 @@ describe('the custom gateway, through the one settlement path', () => {
       expect(audits[0]?.after).toMatchObject({ endpointBaseUrl: BASE });
     });
 
+    it('does not check an earlier destination with the new bridge key', async () => {
+      await setEndpoint();
+      const moved = 'https://other-bridge.example/new';
+      await setEndpoint(moved);
+      await ctx.container.paymentGateways.setCredential(tenantA, owner, {
+        idempotencyKey: key(),
+        provider: 'CUSTOM',
+        apiKey: SECRET,
+      });
+      const store = new DrizzleGatewayCredentialStore(
+        ctx.container.database.db,
+        ctx.container.cipher,
+        () => ctx.container.ids.uuid(),
+      );
+      expect(await store.read(tenantA, 'CUSTOM', BASE)).toBeNull();
+      expect(await store.read(tenantA, 'CUSTOM', moved)).toBe(SECRET);
+    });
+
     it('refuses to change the bridge address while the route is ACTIVE', async () => {
       await enableCustom();
       const refused = await setEndpoint('https://other-bridge.example').catch(

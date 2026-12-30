@@ -940,6 +940,17 @@ describe('panels', () => {
       passwordSetAt: null,
       apiTokenSetAt: null,
     });
+    // A worker loaded the old panel before the move, but reads its credential
+    // only after the owner has saved the replacement for the new destination.
+    await ctx.container.panels.setCredentials(tenantA, adminActorFor(owner), view.panel.id, {
+      credentials: { username: USERNAME, password: 'replacement-password' },
+      idempotencyKey: key(),
+    });
+    const store = new DrizzlePanelCredentialStore(ctx.container.database.db, ctx.container.cipher);
+    expect(await store.read(tenantA, view.panel.id, same.panel.baseUrl)).toBeNull();
+    expect((await store.read(tenantA, view.panel.id, moved.panel.baseUrl))?.password).toBe(
+      'replacement-password',
+    );
   });
 
   it('accepts a private-network panel, which is the ordinary self-hosted case', async () => {

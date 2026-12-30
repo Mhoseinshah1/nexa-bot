@@ -1,7 +1,7 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, exists } from 'drizzle-orm';
 import type { SecretCipher, SecretPurpose, TenantContext } from '@nexa/contracts';
 import type { Database } from '../../../../infrastructure/persistence/database.js';
-import { panelCredentials } from '../../../../infrastructure/persistence/schema.js';
+import { panelCredentials, panels } from '../../../../infrastructure/persistence/schema.js';
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 import type {
   CredentialWrite,
@@ -43,6 +43,7 @@ export class DrizzlePanelCredentialStore implements PanelCredentialStore {
   async read(
     scope: TenantContext,
     panelId: string,
+    expectedBaseUrl?: string,
   ): Promise<{ username: string | null; password: string | null; apiToken: string | null } | null> {
     const [row] = await this.db
       .select()
@@ -51,7 +52,26 @@ export class DrizzlePanelCredentialStore implements PanelCredentialStore {
       // panel id alone would be the single worst place in the codebase to
       // omit a tenant predicate.
       .where(
-        and(eq(panelCredentials.panelId, panelId), eq(panelCredentials.tenantId, scope.tenantId)),
+        and(
+          eq(panelCredentials.panelId, panelId),
+          eq(panelCredentials.tenantId, scope.tenantId),
+          // A move and rekey can commit after the caller reads the panel. Match the
+          // expected address in the very statement that selects the sealed secret.
+          expectedBaseUrl === undefined
+            ? undefined
+            : exists(
+                this.db
+                  .select({ id: panels.id })
+                  .from(panels)
+                  .where(
+                    and(
+                      eq(panels.id, panelId),
+                      eq(panels.tenantId, scope.tenantId),
+                      eq(panels.baseUrl, expectedBaseUrl),
+                    ),
+                  ),
+              ),
+        ),
       )
       .limit(1);
     if (row === undefined) return null;

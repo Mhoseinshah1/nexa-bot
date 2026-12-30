@@ -11916,7 +11916,8 @@ export function createContainer(
                 ...panelAuthenticationScope(scope, view),
               };
         },
-        credentials: (scope, panelId) => panelCredentials.read(scope, panelId),
+        credentials: (scope, panelId, expectedBaseUrl) =>
+          panelCredentials.read(scope, panelId, expectedBaseUrl),
         http: (baseUrl, tenantId) => inventoryHttp.forBase(baseUrl, { tenantId }),
       },
       {
