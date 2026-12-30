@@ -36,6 +36,7 @@ import {
 } from '../ui/kit';
 import { useConfirmedClose, useUnsavedChanges } from '../ui/unsaved';
 import { messageFor } from './settings';
+import { SupplierReportPanel } from './supplier-report';
 import { DigLink } from './digital-parts';
 
 type Catalog = Awaited<ReturnType<typeof fetchDigitalSuppliers>>;
@@ -59,6 +60,7 @@ function Failure({ error }: { readonly error: unknown }) {
 export function DigitalSuppliersPage({
   denied,
   mayEdit,
+  mayExport,
   mayReconcile,
   mayManage,
   mayViewCatalog,
@@ -66,6 +68,7 @@ export function DigitalSuppliersPage({
 }: {
   readonly denied: boolean;
   readonly mayEdit: boolean;
+  readonly mayExport?: boolean;
   readonly mayReconcile: boolean;
   readonly mayManage: boolean;
   readonly mayViewCatalog: boolean;
@@ -155,6 +158,7 @@ export function DigitalSuppliersPage({
           </>
         )}
       </StateSwitch>
+      <SupplierReportPanel mayExport={mayExport === true} mayViewOrders={mayViewOrders} />
       <Card title={t('web.supplier_purchases')}>
         <Field label={t('web.status')} htmlFor="supplier-status">
           <Select

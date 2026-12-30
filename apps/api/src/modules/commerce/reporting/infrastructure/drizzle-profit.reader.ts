@@ -80,7 +80,7 @@ const TIER_JOINS = sql`
  * it. A component charged for real is its charges; another is what settlement stated. `unknown`
  * says that a component has no amount in the order's currency.
  */
-const COST_CTES = sql`
+export const COST_CTES = sql`
   charged AS (
     SELECT ob.order_id, ob.component,
            CASE WHEN bool_or(ob.converted_amount IS NULL) THEN NULL

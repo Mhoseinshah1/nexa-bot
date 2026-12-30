@@ -72,6 +72,13 @@ export class ManualFulfillmentController {
     return this.container.supplierPurchases.options(scope, actor, stepId);
   }
 
+  @Get(DIGITAL_SUPPLIER_ROUTES.report)
+  @Header('Cache-Control', 'no-store')
+  async supplierReport(@Req() request: FastifyRequest, @Query() query: Record<string, unknown>) {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    return this.container.supplierPurchases.report(scope, actor, singleValued(query));
+  }
+
   @Get(DIGITAL_SUPPLIER_ROUTES.purchases)
   @Header('Cache-Control', 'no-store')
   async supplierPurchases(@Req() request: FastifyRequest, @Query() query: Record<string, unknown>) {

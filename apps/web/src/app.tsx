@@ -1162,6 +1162,7 @@ export function resolve(
     return {
       element: (
         <DigitalSuppliersPage
+          mayExport={may('reports.export')}
           mayManage={may('digital.fulfillment.manage')}
           denied={!superAdmin || !may('reports.view')}
           mayEdit={superAdmin && may('reports.view') && may('digital.catalog.edit')}

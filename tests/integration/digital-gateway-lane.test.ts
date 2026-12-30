@@ -1214,6 +1214,15 @@ describe('the digital shop’s own payment accounts', () => {
     await check('DELIVERED');
     await simulate({ action: 'REFUND', idempotencyKey: randomUUID() });
     await check('REFUNDED');
+    const range = {
+      from: new Date(ctx.container.clock.now().getTime() - 86400000).toISOString(),
+      to: new Date(ctx.container.clock.now().getTime() + 86400000).toISOString(),
+      currency: 'IRT',
+    };
+    expect(await supplierPurchases.report(tenantA, owner, range)).toMatchObject({
+      rows: [{ intentId, finding: 'OPEN', actual: null, gross: null }],
+      totals: [{ pending: 1, actual: null }],
+    });
     const evidence = {
       actualTotalMinor: '91000',
       reference: 'SYNTHETIC-REF',
@@ -1241,6 +1250,24 @@ describe('the digital shop’s own payment accounts', () => {
         idempotencyKey: randomUUID(),
       }),
     ).rejects.toMatchObject({ kind: 'CONFLICT' });
+    expect(
+      await supplierPurchases.report(tenantA, owner, { ...range, export: 'xlsx' }),
+    ).toMatchObject({
+      rows: [
+        {
+          intentId,
+          finding: 'VARIANCE',
+          variance: '1000',
+          actual: '91000',
+          estimated: '90000',
+          reference: evidence.reference,
+        },
+      ],
+      totals: [{ count: 1, executed: 1, actual: '91000', variance: '1000' }],
+    });
+    expect(
+      await supplierPurchases.report(tenantA, owner, { ...range, supplier: 'ABSENT' }),
+    ).toEqual({ rows: [], totals: [] });
     expect(await supplierPurchases.purchases(tenantA, owner, { status: 'EXECUTED' })).toMatchObject(
       {
         items: [
