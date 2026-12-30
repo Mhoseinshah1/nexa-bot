@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useState } from 'react';
 import {
   MINIAPP_API_PREFIX,
   MINIAPP_ROUTES,
@@ -17,6 +17,24 @@ export function BrowserDownload({ ticket }: { ticket: string }) {
   const [url, setUrl] = useState('');
   const [partial, setPartial] = useState('');
   const [retryAfter, setRetryAfter] = useState<number | null>(null);
+  // The standalone download page has no Telegram SDK or Mini App preferences.
+  useLayoutEffect(() => {
+    if (typeof window.matchMedia !== 'function') return;
+    const root = document.documentElement;
+    const previous = root.dataset['theme'];
+    const light = window.matchMedia('(prefers-color-scheme: light)');
+    const apply = () => {
+      root.dataset['theme'] = light.matches ? 'light' : 'dark';
+    };
+    apply();
+    light.addEventListener?.('change', apply);
+    return () => {
+      light.removeEventListener?.('change', apply);
+      if (previous === undefined) delete root.dataset['theme'];
+      else root.dataset['theme'] = previous;
+    };
+  }, []);
+
   useEffect(() => {
     if (!url) return;
     const timer = window.setTimeout(() => {

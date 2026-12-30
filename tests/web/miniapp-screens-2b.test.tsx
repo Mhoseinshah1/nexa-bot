@@ -627,6 +627,49 @@ describe('files-only service detail', () => {
     },
   );
 
+  const defaultMatchMedia = window.matchMedia;
+  afterEach(() => {
+    window.matchMedia = defaultMatchMedia;
+  });
+
+  it('follows the external browser theme without reading Telegram or retaining a listener', () => {
+    const root = document.documentElement;
+    root.dataset['theme'] = 'dark';
+    const media = Object.assign(new EventTarget(), { matches: true });
+    const match = vi.fn(() => media);
+    Object.defineProperty(window, 'matchMedia', { value: match });
+    const sdk = vi.fn();
+    vi.stubGlobal('Telegram', {
+      get WebApp() {
+        return sdk();
+      },
+    });
+    const { unmount } = render(<BrowserDownload ticket={'a'.repeat(43)} />);
+    expect(match).toHaveBeenCalledWith('(prefers-color-scheme: light)');
+    expect(root.dataset['theme']).toBe('light');
+    media.matches = false;
+    media.dispatchEvent(new Event('change'));
+    expect(root.dataset['theme']).toBe('dark');
+    media.matches = true;
+    media.dispatchEvent(new Event('change'));
+    expect(root.dataset['theme']).toBe('light');
+    unmount();
+    expect(root.dataset['theme']).toBe('dark');
+    media.dispatchEvent(new Event('change'));
+    expect(root.dataset['theme']).toBe('dark');
+    expect(sdk).not.toHaveBeenCalled();
+    expect(calls).toHaveLength(0);
+  });
+
+  it('retains the default theme and PIN form in a browser without media queries', () => {
+    Object.defineProperty(window, 'matchMedia', { value: undefined });
+    document.documentElement.dataset['theme'] = 'dark';
+    render(<BrowserDownload ticket={'a'.repeat(43)} />);
+    expect(document.documentElement.dataset['theme']).toBe('dark');
+    expect(screen.getByLabelText(fa('miniapp.files_pin_prompt'))).toBeEnabled();
+    expect(calls).toHaveLength(0);
+  });
+
   it('redeems a PIN without sending session credentials and never displays an error as a file', async () => {
     const post = vi.fn(async () => new Response('error', { status: 404 }));
     vi.stubGlobal('fetch', post);
