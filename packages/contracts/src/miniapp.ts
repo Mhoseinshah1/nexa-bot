@@ -160,6 +160,8 @@ export const MINIAPP_ROUTES = {
   serviceQrKind: '/services/:serviceId/qr/:kind',
   serviceFiles: '/services/:serviceId/connection-files',
   serviceFilesSend: '/services/:serviceId/connection-files/send',
+  serviceFilesGrant: '/services/:serviceId/connection-files/grant',
+  serviceFilesRedeem: '/connection-files/redeem',
   serviceFilesZip: '/services/:serviceId/connection-files.zip',
   serviceOffer: '/services/:serviceId/offers/:kind',
   serviceQuote: '/services/:serviceId/quotes',
@@ -961,6 +963,12 @@ export const miniAppLocationRemainingSchema = z.object({
 export type MiniAppLocationRemaining = z.infer<typeof miniAppLocationRemainingSchema>;
 
 export const MINIAPP_FILE_RESULT_HEADER = 'x-nexa-file-result';
+// The link alone never grants access. A separate PIN stays inside Telegram.
+export const miniAppFileGrantSchema = z.strictObject({
+  token: z.string().regex(/^[A-Za-z0-9_-]{43}$/u),
+  secret: z.string().regex(/^[0-9]{6}$/u),
+});
+
 export const miniAppFilesSentSchema = z.strictObject({
   issue: z.enum(['PARTIAL', 'UNAVAILABLE']).optional(),
   delivered: z.boolean(),
@@ -1150,15 +1158,17 @@ export const miniAppTopupResponseSchema = z.discriminatedUnion('kind', [
 
 /**
  * R10 D4: a gift card typed into the wallet screen. The code is bounded before anything reads
- * it; the answer is one of three, and `REJECTED` is the same for an unknown, used, expired or
- * disabled code, a reached limit and a currency mismatch, so the endpoint is no oracle.
+ * it. Rejection hints name only malformed input or this customer's own history.
  */
 export const miniAppGiftCardRequestSchema = z.object({
   code: z.string().min(1).max(GIFT_CARD_CODE_INPUT_MAX_LENGTH),
 });
 export const miniAppGiftCardResponseSchema = z.discriminatedUnion('outcome', [
   z.object({ outcome: z.literal('REDEEMED'), amount: moneySchema, balance: moneySchema }),
-  z.object({ outcome: z.literal('REJECTED') }),
+  z.object({
+    outcome: z.literal('REJECTED'),
+    hint: z.enum(['limit', 'own', 'invalid', 'ineligible']).optional(),
+  }),
   z.object({ outcome: z.literal('RATE_LIMITED') }),
 ]);
 export type MiniAppGiftCardResponse = z.infer<typeof miniAppGiftCardResponseSchema>;

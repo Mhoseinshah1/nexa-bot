@@ -282,6 +282,17 @@ export interface PaymentSituationFactsRecord {
 }
 
 export interface PaymentRepository {
+  caseReviewFacts(
+    scope: TenantContext,
+    ids: readonly PaymentId[],
+    tx?: unknown,
+  ): Promise<
+    readonly {
+      id: string;
+      latest: { sequence: number; basis: string; at: string; reviewed: boolean } | null;
+      evidence: unknown;
+    }[]
+  >;
   operationFacts(
     scope: TenantContext,
     ids: readonly PaymentId[],
@@ -292,6 +303,9 @@ export interface PaymentRepository {
       archived: boolean;
       canArchive: boolean;
       canCloseV2: boolean;
+      canConfirmAbsence: boolean;
+      hasLateCredit: boolean;
+      historicalV2: boolean;
       untouched: boolean;
       canCancelV2: boolean;
       canInquire: boolean;

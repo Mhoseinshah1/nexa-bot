@@ -1,5 +1,6 @@
 import {
   CURRENCY_EXPONENT,
+  FX_RATE_MAX_SCALE,
   type CommercialOrderPurpose,
   type CostBasis,
   type CostComponent,
@@ -89,6 +90,47 @@ export function amountFor(basis: CostBasis, unit: bigint, sold: SoldQuantity): b
   }
 }
 
+export function netOrderProfit(
+  gross: bigint,
+  customerFee: bigint,
+  fee: bigint,
+  compensation: bigint,
+  rewards: bigint,
+) {
+  return gross + customerFee - fee - compensation - rewards;
+}
+
+function quotedCost(amount: bigint, from: CurrencyCode, mantissa: bigint, scale: number) {
+  return divideUp(amount * mantissa, 10n ** BigInt(CURRENCY_EXPONENT[from] + scale));
+}
+
+/** Replay a saved basis on a single principal, without consulting today's rate. */
+export function costAtSnapshot(
+  amount: bigint,
+  from: CurrencyCode,
+  to: CurrencyCode,
+  fx: CostFx | null | undefined,
+) {
+  if (from === to) return amount;
+  if (!fx || fx.base !== from || fx.quote !== to) return null;
+  if (fx.source === 'UNIT') {
+    const unit = convert(amount, from, to, null);
+    return unit.fx?.mantissa === fx.mantissa && unit.fx.scale === fx.scale ? unit.amount : null;
+  }
+  if (
+    from !== 'USDT' ||
+    (to !== 'IRR' && to !== 'IRT') ||
+    !fx.quoteId?.trim() ||
+    !fx.fetchedAt ||
+    !Number.isInteger(fx.scale) ||
+    fx.scale < 0 ||
+    fx.scale > FX_RATE_MAX_SCALE ||
+    !/^[1-9]\d{0,29}$/u.test(fx.mantissa)
+  )
+    return null;
+  return quotedCost(amount, from, BigInt(fx.mantissa), fx.scale);
+}
+
 export interface Converted {
   readonly amount: bigint | null;
   /** The rate it was converted by, kept as evidence. Null for the same currency, or none known. */
@@ -124,7 +166,7 @@ export function convert(
   if (quote?.baseAsset !== from || quote.quoteCurrency !== to) return { amount: null, fx: null };
   const { mantissa, scale } = quote.rate;
   return {
-    amount: divideUp(amount * mantissa, 10n ** BigInt(CURRENCY_EXPONENT[from] + scale)),
+    amount: quotedCost(amount, from, mantissa, scale),
     fx: {
       base: from,
       quote: to,

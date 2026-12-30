@@ -1,11 +1,12 @@
 import globe from '../assets/vpn-globe.webp';
 import { DesignImage } from './design-image.js';
-import { ApiError } from '../api.js';
+import { ApiError, newKey } from '../api.js';
 import { useLayoutEffect, useEffect, useRef, useState } from 'react';
 import {
   MINIAPP_ROUTES,
   SERVICE_NOTE_MAX_LENGTH,
   miniAppFilesSentSchema,
+  miniAppFileGrantSchema,
   miniAppAutoRenewSchema,
   miniAppOrderSchema,
   miniAppServiceDetailSchema,
@@ -24,7 +25,7 @@ import {
 import { useApp } from '../app.js';
 import { t } from '../i18n/t.js';
 import { dateTime, money, relativePast, traffic } from '../format.js';
-import { openTelegram } from '../telegram.js';
+import { openTelegram, openExternal, webApp } from '../telegram.js';
 import {
   Button,
   Card,
@@ -117,6 +118,17 @@ function Detail({
   };
   const [sheet, setSheet] = useState<'qr' | 'location' | null>(null);
   const [action, setAction] = useState<MiniAppServiceAction | null>(null);
+  const [grant, setGrant] = useState<{ secret: string; token: string } | null>(null);
+  const external =
+    webApp() !== null ||
+    /iPhone|iPad|iPod|Android/iu.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  useEffect(() => {
+    if (!grant) return;
+    const timer = window.setTimeout(() => setGrant(null), 90_000);
+    return () => window.clearTimeout(timer);
+  }, [grant]);
+  const sendKey = useRef<string | null>(null);
   const [downloading, setDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState<string | null>(null);
   const [delivery, setDelivery] = useState<
@@ -158,6 +170,7 @@ function Detail({
     return errorText(failure);
   };
   const sendFiles = async () => {
+    sendKey.current ??= newKey();
     setDelivery('sending');
     setDownloadError(null);
     try {
@@ -165,10 +178,13 @@ function Detail({
         MINIAPP_ROUTES.serviceFilesSend,
         { serviceId: service.id },
         miniAppFilesSentSchema,
+        {},
+        sendKey.current,
       );
       setDelivery(result.delivered ? 'sent' : (result.issue ?? 'uncertain'));
     } catch (failure) {
       if (failure instanceof ApiError && failure.code === 'miniapp.rate_limited') {
+        sendKey.current = null;
         setDelivery('idle');
         setDownloadError(fileError(failure));
         return;
@@ -199,6 +215,7 @@ function Detail({
         return;
       }
       if (
+        external ||
         typeof URL.createObjectURL !== 'function' ||
         !('download' in document.createElement('a'))
       ) {
@@ -226,6 +243,17 @@ function Detail({
     setDownloading(true);
     setDownloadError(null);
     try {
+      if (external) {
+        setGrant(null);
+        setGrant(
+          await api.post(
+            MINIAPP_ROUTES.serviceFilesGrant,
+            { serviceId: service.id },
+            miniAppFileGrantSchema,
+          ),
+        );
+        return;
+      }
       if (
         !('download' in document.createElement('a')) ||
         typeof URL.createObjectURL !== 'function'
@@ -296,6 +324,27 @@ function Detail({
                 {t('miniapp.service_files_download')}
               </Button>
             )}
+            {grant && (
+              <>
+                <p role="status">{t('miniapp.files_pin', { pin: grant.secret })}</p>
+                <Button
+                  onClick={() => {
+                    try {
+                      openExternal(
+                        new URL(
+                          '/miniapp/connection-download#' + grant.token,
+                          window.location.origin,
+                        ).href,
+                      );
+                    } catch {
+                      setDownloadError(t('miniapp.service_files_unsupported'));
+                    }
+                  }}
+                >
+                  {t('miniapp.files_browser')}
+                </Button>
+              </>
+            )}
             {service.connectionFilesDownload === true && (
               <Button disabled={blocked} onClick={() => void loadFiles()}>
                 {t(files.length ? 'miniapp.files_refresh' : 'miniapp.service_files_single')}
@@ -307,9 +356,17 @@ function Detail({
                   <Ltr>{file.name}</Ltr>
                 </Button>
               ))}
-            {service.connectionFilesDownload === true && delivery !== 'sent' && (
-              <Button disabled={blocked} onClick={() => void sendFiles()}>
-                {t('miniapp.service_files_send')}
+            {service.connectionFilesDownload === true &&
+              delivery !== 'sent' &&
+              delivery !== 'PARTIAL' &&
+              delivery !== 'UNAVAILABLE' && (
+                <Button disabled={blocked} onClick={() => void sendFiles()}>
+                  {t('miniapp.service_files_send')}
+                </Button>
+              )}
+            {['uncertain', 'PARTIAL'].includes(delivery) && botLink !== null && (
+              <Button onClick={() => openTelegram(botLink)}>
+                {t('miniapp.service_files_open_bot')}
               </Button>
             )}
             {delivery === 'sent' && botLink !== null && (
@@ -323,6 +380,9 @@ function Detail({
               </Button>
             )}
           </div>
+          {(downloading || delivery === 'sending') && (
+            <p role="status">{t('miniapp.files_loading')}</p>
+          )}
           {delivery === 'sent' && <p role="status">{t('miniapp.service_files_sent')}</p>}
           {delivery === 'PARTIAL' && <p role="alert">{t('miniapp.files_send_partial')}</p>}
           {delivery === 'UNAVAILABLE' && (

@@ -111,7 +111,8 @@ export const MINIAPP_FA = {
     'دریافت موفق {count} فایل، ناموفق {failed} فایل. برای تلاش دوباره فایل‌ها را تازه کنید.',
   'miniapp.files_refresh': 'تازه‌سازی فایل‌ها',
   'miniapp.service_files_single': 'انتخاب فایل اتصال',
-  'miniapp.service_files_wait': 'برای دریافت دوبارهٔ فایل‌ها {seconds} ثانیه صبر کنید.',
+  'miniapp.service_files_wait':
+    'دریافت فایل از سرور موقتاً محدود است. {seconds} ثانیه دیگر تلاش کنید.',
   'miniapp.service_files_send': 'ارسال فایل‌ها به ربات',
   'miniapp.service_files_sent': 'همهٔ فایل‌ها به گفت‌وگوی خصوصی شما با ربات ارسال شدند.',
   'miniapp.service_files_bot': 'ورود به ربات',
@@ -120,7 +121,18 @@ export const MINIAPP_FA = {
   'miniapp.service_files_check_bot':
     'ارسال همهٔ فایل‌ها تأیید نشد. پیش از تلاش دوباره، گفت‌وگو با ربات را بررسی کنید.',
   'miniapp.service_files_unsupported':
-    'این محیط از دانلود مستقیم پشتیبانی نمی‌کند. ارسال به ربات را انتخاب کنید.',
+    'نتیجهٔ ذخیره مشخص نیست. فایل‌های ذخیره‌شده را بررسی کنید یا از مرورگر و ربات کمک بگیرید.',
+  'miniapp.files_pin':
+    'رمز یک‌بارمصرف {pin} را در مرورگر وارد کنید. مهلت از زمان صدور ۹۰ ثانیه است.',
+  'miniapp.files_expired': 'مهلت ذخیرهٔ این بسته تمام شد. برای دریافت دوباره به مینی‌اپ برگردید.',
+  'miniapp.files_browser': 'باز کردن مرورگر برای دانلود ZIP',
+  'miniapp.files_pin_prompt': 'رمز ۶ رقمی نمایش‌داده‌شده در مینی‌اپ',
+  'miniapp.files_save': 'ذخیرهٔ بستهٔ ZIP',
+  'miniapp.files_loading': 'در حال آماده‌سازی فایل‌ها…',
+  'miniapp.files_browser_wait':
+    'دریافت فایل موقتاً محدود است. {seconds} ثانیه صبر کنید، سپس در مینی‌اپ رمز تازه بگیرید و دوباره مرورگر را باز کنید.',
+  'miniapp.files_failed':
+    'دریافت فایل انجام نشد. از مینی‌اپ رمز تازه بگیرید یا ارسال به ربات را انتخاب کنید.',
   'miniapp.service_files_download': 'دانلود فایل‌های اتصال',
   'miniapp.service_files_download_hint':
     'فایل‌ها با قالب اصلی در یک بستهٔ ZIP دریافت می‌شوند. اگر دانلود شروع نشد، ارسال به ربات را انتخاب کنید.',

@@ -1,11 +1,11 @@
 import { readZip } from '../support/zip-reader';
-import { createHmac } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { sql } from 'drizzle-orm';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   EMPTY_PRODUCT_DISPLAY,
   MINIAPP_API_PREFIX,
@@ -22,6 +22,9 @@ import {
   type ProductId,
   type UserId,
 } from '@nexa/contracts';
+import { REDACTED } from '../../apps/api/src/infrastructure/redaction';
+import { withDatabaseScope } from '../../apps/api/src/infrastructure/persistence/database-scope';
+import { miniAppDownloadGrants } from '../../apps/api/src/infrastructure/persistence/schema';
 import type { ApiApp } from '../../apps/api/src/bootstrap';
 import { DrizzleProductRepository } from '../../apps/api/src/modules/commerce/catalog/infrastructure/drizzle-product.repository';
 import { startFakeMarzban, type FakeMarzban } from '../support/fake-marzban';
@@ -33,6 +36,7 @@ import {
   createTestContext,
   SEED_IDS,
   tenantA,
+  tenantB,
   testConfig,
   validatePanelConnection,
   type TestContext,
@@ -68,6 +72,7 @@ function initDataFor(user: { id: number; first_name: string }): string {
 describe('the mini app on a files-only panel', () => {
   let ctx: TestContext;
   let api: ApiApp;
+  let env: Record<string, string>;
   let documents = 0;
   let telegram: Server;
   let panel: FakeMarzban | FakeRickpanel | undefined;
@@ -101,7 +106,7 @@ describe('the mini app on a files-only panel', () => {
     if (address === null || typeof address === 'string') throw new Error('no address');
     mkdirSync(join(distDir, 'assets'));
     writeFileSync(join(distDir, 'index.html'), '<!doctype html><title>mini</title>');
-    const env = {
+    env = {
       MINIAPP_DIST_DIR: distDir,
       PANEL_HTTP_ALLOW_LOOPBACK: 'true',
       TELEGRAM_API_BASE_URL: `http://127.0.0.1:${String(address.port)}`,
@@ -267,6 +272,178 @@ describe('the mini app on a files-only panel', () => {
 
     const list = await call(token, MINIAPP_ROUTES.services);
     expect(list.body).not.toContain(url);
+  }, 60_000);
+
+  it('honours a grant after an API restart and spends it across replicas', async () => {
+    const { token, serviceId, panelId } = await deliveredService('rickpanel');
+    await ctx.container.panels.update(tenantA, owner, panelId, {
+      filesOnlyDelivery: true,
+      idempotencyKey: key(),
+    });
+    const rickpanel = panel as FakeRickpanel;
+    // The automatic delivery read the files already. Begin a fresh provider window.
+    expect(rickpanel.filesCalls()).toBeGreaterThan(0);
+    rickpanel.forgetFileReads();
+    const issue = async () => {
+      const result = await call(token, MINIAPP_ROUTES.serviceFilesGrant, { serviceId }, {});
+      expect(result.headers['cache-control']).toContain('no-store');
+      return JSON.parse(result.body) as { token: string; secret: string };
+    };
+    const redeem = (payload: unknown, instance = api) =>
+      instance.app
+        .getHttpAdapter()
+        .getInstance()
+        .inject({
+          method: 'POST',
+          url: MINIAPP_API_PREFIX + MINIAPP_ROUTES.serviceFilesRedeem,
+          payload,
+        } as never);
+    const issued = await issue();
+    expect(rickpanel.filesCalls()).toBe(0);
+    const db = ctx.applicationDatabase.db;
+    const visible = () => db.select().from(miniAppDownloadGrants);
+    expect(await withDatabaseScope(tenantB, visible)).toEqual([]);
+    expect(
+      await withDatabaseScope(tenantB, () => db.delete(miniAppDownloadGrants).returning()),
+    ).toEqual([]);
+    const stored = await withDatabaseScope(tenantA, visible);
+    expect(stored).toEqual([
+      {
+        tenantId: tenantA.tenantId,
+        serviceId,
+        sessionId: expect.any(String),
+        expiresAt: expect.any(Date),
+        proof: expect.stringMatching(/^[a-f0-9]{64}$/),
+        ticketHash: createHash('sha256').update(issued.token).digest('hex'),
+      },
+    ]);
+    await api.close();
+    api = await createApiApp(testConfig(env));
+    api.container.setInstallationTenant(tenantA.tenantId);
+    expect((await redeem(issued)).statusCode).toBe(200);
+    const audit = await ctx.container.database.db.execute(sql`
+      SELECT action, "before", "after" FROM audit_logs
+      WHERE tenant_id = ${tenantA.tenantId} AND entity_id = ${serviceId}
+        AND action LIKE 'miniapp.download.%' ORDER BY action`);
+    expect(audit.rows).toEqual([
+      {
+        action: 'miniapp.download.issue',
+        before: null,
+        after: { sessionId: REDACTED, expiresAt: stored[0]?.expiresAt.toISOString() },
+      },
+      { action: 'miniapp.download.spend', before: { sessionId: REDACTED }, after: null },
+    ]);
+    const limited = await issue();
+    expect(rickpanel.filesCalls()).toBe(1);
+    const refusal = await redeem(limited);
+    expect(refusal.statusCode).toBe(429);
+    expect(JSON.parse(refusal.body)).toMatchObject({
+      error: { code: 'miniapp.rate_limited', details: { retryAfterSeconds: expect.any(Number) } },
+    });
+    expect((await redeem(limited)).statusCode).toBe(404);
+    rickpanel.forgetFileReads();
+    const second = await createApiApp(testConfig(env));
+    try {
+      second.container.setInstallationTenant(tenantA.tenantId);
+      const before = rickpanel.filesCalls();
+      const wrong = await issue();
+      expect((await redeem({ ...wrong, secret: '000000' }, second)).statusCode).toBe(404);
+      expect((await redeem(wrong)).statusCode).toBe(404);
+      const valid = await issue();
+      const results = await Promise.all([redeem(valid), redeem(valid, second)]);
+      expect(results.map((r) => r.statusCode).sort()).toEqual([200, 404]);
+      expect(rickpanel.filesCalls() - before).toBe(1);
+    } finally {
+      await second.close();
+    }
+  }, 90_000);
+
+  it('spends a browser grant once, with a separate PIN and current ownership', async () => {
+    const { token, serviceId, panelId, customerId } = await deliveredService('rickpanel');
+    await ctx.container.panels.update(tenantA, owner, panelId, {
+      filesOnlyDelivery: true,
+      idempotencyKey: key(),
+    });
+    const grant = async () => {
+      const result = await call(token, MINIAPP_ROUTES.serviceFilesGrant, { serviceId }, {});
+      expect(result.headers['cache-control']).toContain('no-store');
+      return JSON.parse(result.body) as { token: string; secret: string };
+    };
+    const redeem = (payload: unknown) =>
+      inject({
+        method: 'POST',
+        url: MINIAPP_API_PREFIX + MINIAPP_ROUTES.serviceFilesRedeem,
+        payload,
+      });
+    const denied = await call(
+      await sessionFor(700902),
+      MINIAPP_ROUTES.serviceFilesGrant,
+      { serviceId },
+      {},
+    );
+    expect(denied.statusCode).toBe(404);
+    const altered = await grant();
+    await ctx.container.database.db.execute(sql`
+      UPDATE miniapp_download_grants SET expires_at = expires_at + interval '1 minute'
+      WHERE tenant_id = ${tenantA.tenantId}`);
+    expect((await redeem(altered)).statusCode).toBe(404);
+    const wrong = await grant();
+    expect((await redeem({ ...wrong, secret: '000000' })).statusCode).toBe(404);
+    expect((await redeem(wrong)).statusCode).toBe(404);
+    const now = new Date();
+    const clock = vi.spyOn(api.container.clock, 'now').mockReturnValue(now);
+    try {
+      const expired = await grant();
+      clock.mockReturnValue(new Date(now.getTime() + 90_000));
+      expect((await redeem(expired)).statusCode).toBe(404);
+    } finally {
+      clock.mockRestore();
+    }
+    (panel as FakeRickpanel).forgetFileReads();
+    const stale = await grant();
+    const valid = await grant();
+    expect((await redeem(stale)).statusCode).toBe(404);
+    const results = await Promise.all([redeem(valid), redeem(valid)]);
+    expect(results.map((r) => r.statusCode).sort()).toEqual([200, 404]);
+    expect(results.find((r) => r.statusCode === 200)?.headers['content-type']).toBe(
+      'application/zip',
+    );
+    const changed = await grant();
+    await ctx.container.customers.block(tenantA, owner, {
+      customerId,
+      reason: 'fixture',
+      idempotencyKey: key(),
+    });
+    expect((await redeem(changed)).statusCode).toBe(403);
+  }, 60_000);
+
+  it('refuses an already issued grant after service ownership changes', async () => {
+    const { token, serviceId, panelId, customerId } = await deliveredService('rickpanel');
+    await ctx.container.panels.update(tenantA, owner, panelId, {
+      filesOnlyDelivery: true,
+      idempotencyKey: key(),
+    });
+    const issued = await call(token, MINIAPP_ROUTES.serviceFilesGrant, { serviceId }, {});
+    expect(issued.headers['cache-control']).toContain('no-store');
+    await sessionFor(700902);
+    await ctx.container.database.db.transaction(async (tx) => {
+      const recipients = await tx.execute<{ id: string }>(sql`
+        SELECT id FROM customers WHERE tenant_id = ${tenantA.tenantId} AND telegram_user_id = '700902'`);
+      const recipient = recipients.rows[0]?.id;
+      await tx.execute(sql`
+        INSERT INTO service_ownership_transfers
+          (id, tenant_id, service_id, from_customer_id, to_customer_id, bot_instance_id,
+           idempotency_key, actor_type, correlation_id)
+        VALUES (${ctx.container.ids.uuid()}, ${tenantA.tenantId}, ${serviceId}, ${customerId},
+          ${recipient}, ${BOT_A1}, ${key()}, 'CUSTOMER', 'test-zip-transfer')`);
+      await tx.execute(sql`UPDATE services SET customer_id = ${recipient} WHERE id = ${serviceId}`);
+    });
+    const response = await inject({
+      method: 'POST',
+      url: MINIAPP_API_PREFIX + MINIAPP_ROUTES.serviceFilesRedeem,
+      payload: JSON.parse(issued.body),
+    });
+    expect(response.statusCode).toBe(404);
   }, 60_000);
 
   it('offers the bot action after expiry even without a stored link', async () => {

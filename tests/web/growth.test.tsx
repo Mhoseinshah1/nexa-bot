@@ -34,6 +34,11 @@ describe('the growth tab', () => {
     for (const key of ['retention_days', 'window_hours', 'cap_messages', 'cap_days'] as const) {
       expect((screen.getByLabelText(t(`web.growth_${key}`)) as HTMLInputElement).value).toBe('');
     }
+    const digital = screen.getAllByLabelText(t('web.growth_digital_bot'));
+    expect(digital).toHaveLength(4);
+    for (const toggle of digital) expect((toggle as HTMLInputElement).checked).toBe(false);
+    expect(screen.getAllByLabelText(t('web.growth_digital_web'))).toHaveLength(3);
+    expect(screen.getAllByLabelText(t('web.growth_digital_mini'))).toHaveLength(3);
     fireEvent.click(screen.getByLabelText(t('web.growth_attribution_enable')));
     expect((save as HTMLButtonElement).disabled).toBe(true);
     screen.getByText(t('web.growth_problem_retention'));

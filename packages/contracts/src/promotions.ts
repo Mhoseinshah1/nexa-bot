@@ -166,14 +166,10 @@ export const DISCOUNT_PRIORITY_MIN = 0;
 export const DISCOUNT_PRIORITY_MAX = 1000;
 
 /**
- * Why a rule did not apply, for the operator and the audit trail — NEVER for the
- * customer.
+ * Internal refusal reason. Never expose a raw reason to the customer.
  *
- * `bot.discount.rejected` is one message for every one of these, and its frozen
- * description says why: telling a customer that a code exists but is exhausted is an
- * oracle for guessing codes. So the customer-facing error is one code,
- * `DISCOUNT_CODE_REJECTED`, and this reason travels in its details, into the audit row
- * and to the operator's preview.
+ * Only an already assigned or personally used code may receive specific feedback.
+ * Otherwise the response must reveal nothing about the existence of the code.
  *
  * `UNKNOWN_CODE` is the entered code matching no rule. `NOT_COMBINABLE` is a rule that
  * is eligible on its own and was skipped by the stacking rule (P4 step 3).
@@ -195,6 +191,31 @@ export const DISCOUNT_REFUSAL_REASONS = [
   'NOT_COMBINABLE',
 ] as const;
 export type DiscountRefusalReason = (typeof DISCOUNT_REFUSAL_REASONS)[number];
+export function discountHint(reason: unknown) {
+  switch (reason) {
+    case 'CUSTOMER_LIMIT':
+      return 'bot.discount.limit';
+    case 'TOTAL_LIMIT':
+      return 'bot.discount.total';
+    case 'ENDED':
+      return 'bot.discount.expired';
+    case 'INACTIVE':
+    case 'NOT_STARTED':
+      return 'bot.discount.inactive';
+    case 'MINIMUM_SUBTOTAL':
+      return 'bot.discount.minimum';
+    case 'CUSTOMER':
+    case 'FIRST_PURCHASE':
+      return 'bot.discount.ineligible';
+    case 'PRODUCT':
+    case 'CATEGORY':
+      return 'bot.discount.product';
+    case 'PURPOSE':
+      return 'bot.discount.purpose';
+    default:
+      return 'bot.discount.rejected';
+  }
+}
 export const discountRefusalReasonSchema = z.enum(DISCOUNT_REFUSAL_REASONS);
 
 /**

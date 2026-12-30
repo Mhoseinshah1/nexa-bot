@@ -45,6 +45,7 @@ import type {
   DiscountOutcome,
   StateTally,
 } from '../application/ports.js';
+import { withoutPurchaseCriteria } from '../../audience/infrastructure/audience-sql.js';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
 
 /**
@@ -225,7 +226,7 @@ export class DrizzleCampaignRepository implements CampaignRepository {
     const conditions: SQL[] = [eq(campaigns.tenantId, tenantId)];
     if (search.state !== undefined) conditions.push(eq(campaigns.state, search.state));
     if (search.hidePurchaseAudiences === true) {
-      conditions.push(sql`NOT (${campaigns.audience} ? 'purchaseFilter')`);
+      conditions.push(withoutPurchaseCriteria(campaigns.audience));
     }
     if (cursor !== null) {
       // Newest first: strictly before the cursor in (created_at, id) descending. The

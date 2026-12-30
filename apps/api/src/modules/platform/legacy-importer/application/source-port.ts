@@ -111,14 +111,7 @@ function deepFreeze<T>(value: T): DeepReadonly<T> {
   return value as DeepReadonly<T>;
 }
 
-/** The invoice statuses the program calls live (Q1, Q6, Q7). Compared exactly. */
-export const LEGACY_LIVE_STATUSES = [
-  'active',
-  'disabled',
-  'disabledn',
-  'disablebyadmin',
-  'end_of_volume',
-] as const;
+export { LEGACY_LIVE_STATUSES } from '../domain/legacy-invoice.js';
 
 /**
  * The invoice statuses that were never a service: an unpaid order and a failed one (Mirza's

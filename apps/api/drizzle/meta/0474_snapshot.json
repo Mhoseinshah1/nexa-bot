@@ -1,5 +1,5 @@
 {
-  "id": "8c44ac93-6abc-409a-bd86-cf587403e2d1",
+  "id": "b4f1a190-e489-4a5e-bfb4-bae9ac5a5119",
   "prevId": "c392aba3-7a1b-4eee-b55d-b08facd856f7",
   "version": "7",
   "dialect": "postgresql",
@@ -18314,12 +18314,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "product_pricing": {
-          "name": "product_pricing",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
         "media_file_ids": {
           "name": "media_file_ids",
           "type": "text[]",
@@ -25461,6 +25455,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "audience": {
+          "name": "audience",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
         "expires_at": {
           "name": "expires_at",
           "type": "timestamp with time zone",
@@ -25943,7 +25943,7 @@
       "checkConstraints": {
         "gift_card_redemption_attempts_outcome_check": {
           "name": "gift_card_redemption_attempts_outcome_check",
-          "value": "outcome IN ('MALFORMED', 'UNKNOWN', 'USED', 'EXPIRED', 'DISABLED', 'LIMIT_REACHED', 'CURRENCY_MISMATCH')"
+          "value": "outcome IN ('MALFORMED', 'UNKNOWN', 'USED', 'EXPIRED', 'DISABLED', 'LIMIT_REACHED', 'INELIGIBLE', 'CURRENCY_MISMATCH')"
         }
       },
       "isRLSEnabled": false

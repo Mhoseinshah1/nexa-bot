@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   CURRENCY_CODES,
+  SUPPLIER_SIMULATION_SCENARIOS,
+  type DigitalSupplierSimulation,
   digitalVariantSchema,
   type DigitalSupplierCommand,
   type DigitalSupplierPurchasePage,
@@ -12,6 +14,7 @@ import {
   fetchSupplierPurchases,
   reconcileSupplierPurchase,
   saveDigitalSupplier,
+  simulateSupplierPurchase,
 } from '../api/client';
 import { currencyLabel, formatMoneyText, formatTimestamp } from '../format';
 import { t } from '../i18n/web.fa';
@@ -22,6 +25,7 @@ import {
   Button,
   Card,
   Checkbox,
+  Disclosure,
   ErrorRef,
   Field,
   Input,
@@ -32,6 +36,9 @@ import {
 } from '../ui/kit';
 import { useConfirmedClose, useUnsavedChanges } from '../ui/unsaved';
 import { messageFor } from './settings';
+import { SupplierReportPanel } from './supplier-report';
+import { SupplierRehearsals } from './supplier-rehearsals';
+import { scenarioLabels, resultLabels } from './supplier-labels';
 import { DigLink } from './digital-parts';
 
 type Catalog = Awaited<ReturnType<typeof fetchDigitalSuppliers>>;
@@ -55,13 +62,19 @@ function Failure({ error }: { readonly error: unknown }) {
 export function DigitalSuppliersPage({
   denied,
   mayEdit,
+  mayExport,
+  mayEditCosts = false,
   mayReconcile,
+  mayManage,
   mayViewCatalog,
   mayViewOrders,
 }: {
   readonly denied: boolean;
   readonly mayEdit: boolean;
+  readonly mayExport?: boolean;
+  readonly mayEditCosts?: boolean;
   readonly mayReconcile: boolean;
+  readonly mayManage: boolean;
   readonly mayViewCatalog: boolean;
   readonly mayViewOrders: boolean;
 }) {
@@ -146,9 +159,15 @@ export function DigitalSuppliersPage({
                 />
               )}
             </Card>
+            {mayEdit && mayManage && mayReconcile && <SupplierRehearsals catalog={catalog.data} />}
           </>
         )}
       </StateSwitch>
+      <SupplierReportPanel
+        mayReview={mayReconcile}
+        mayExport={mayExport === true}
+        mayViewOrders={mayViewOrders}
+      />
       <Card title={t('web.supplier_purchases')}>
         <Field label={t('web.status')} htmlFor="supplier-status">
           <Select
@@ -175,6 +194,8 @@ export function DigitalSuppliersPage({
                   key={row.intentId}
                   row={row}
                   mayReconcile={mayReconcile}
+                  mayEditCosts={mayEditCosts}
+                  mayManage={mayManage}
                   mayViewOrders={mayViewOrders}
                 />
               ))}
@@ -304,6 +325,8 @@ function MappingForm({
     value === 'new' ? 'IRT' : value.currency,
   );
   const [quantity, setQuantity] = useState(value === 'new' ? '1' : String(value.maxQuantity));
+  const [available, setAvailable] = useState(value === 'new' || value.available !== false);
+  const [priority, setPriority] = useState(value === 'new' ? '100' : String(value.priority ?? 100));
   const [cap, setCap] = useState(value === 'new' ? '' : (value.maxTotalMinor ?? ''));
   const [enabled, setEnabled] = useState(value === 'new' || value.enabled);
   const [dirty, setDirty] = useState(false);
@@ -325,6 +348,8 @@ function MappingForm({
     sku: sku.trim(),
     currency,
     maxQuantity: Number(quantity),
+    priority: Number(priority),
+    available,
     maxTotalMinor: cap === '' ? null : cap,
     enabled,
   };
@@ -334,6 +359,7 @@ function MappingForm({
     sku.trim() !== '' &&
     /^[1-9][0-9]*$/u.test(quantity) &&
     Number(quantity) <= 100000 &&
+    /^[1-9][0-9]{0,3}$/u.test(priority) &&
     (cap === '' || minor.test(cap));
   return (
     <>
@@ -435,6 +461,23 @@ function MappingForm({
             onChange={(e) => setQuantity(latinDigits(e.target.value))}
           />
         </Field>
+        <Field label={t('web.supplier_priority')} htmlFor="mapping-priority">
+          <Input
+            id="mapping-priority"
+            dir="ltr"
+            inputMode="numeric"
+            value={priority}
+            onChange={(e) => setPriority(latinDigits(e.target.value))}
+          />
+        </Field>
+        <Checkbox
+          label={t('web.supplier_available')}
+          checked={available}
+          onChange={(v) => {
+            setAvailable(v);
+            setDirty(true);
+          }}
+        />
         <Field label={t('web.supplier_cap_minor')} htmlFor="mapping-cap">
           <Input
             id="mapping-cap"
@@ -463,12 +506,16 @@ function MappingForm({
   );
 }
 function PurchaseRow({
+  mayEditCosts,
   row,
   mayReconcile,
+  mayManage,
   mayViewOrders,
 }: {
+  readonly mayEditCosts: boolean;
   readonly row: Purchase;
   readonly mayReconcile: boolean;
+  readonly mayManage: boolean;
   readonly mayViewOrders: boolean;
 }) {
   const [amount, setAmount] = useState('');
@@ -488,7 +535,15 @@ function PurchaseRow({
     onSuccess: async () => {
       key.settle();
       setDirty(false);
-      await client.invalidateQueries({ queryKey: ['supplier-purchases'] });
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ['supplier-report'] }),
+        client.invalidateQueries({ queryKey: ['reports'] }),
+        client.invalidateQueries({
+          queryKey: row.orderId === null ? ['costs', 'order'] : ['costs', 'order', row.orderId],
+          refetchType: row.orderId === null ? 'none' : 'active',
+        }),
+        client.invalidateQueries({ queryKey: ['supplier-purchases'] }),
+      ]);
     },
     onError: (error) => key.settleOn(error),
   });
@@ -498,7 +553,7 @@ function PurchaseRow({
         {row.supplierName} · {row.sku} · {t(STATUS[row.status])}
       </p>
       <p>
-        {mayViewOrders && (
+        {mayViewOrders && row.orderId !== null && (
           <>
             <DigLink to={`orders/${row.orderId}`}>{t('web.order_detail')}</DigLink> ·{' '}
           </>
@@ -509,9 +564,12 @@ function PurchaseRow({
         {t('web.supplier_estimated')}:{' '}
         {formatMoneyText({ amountMinor: row.estimatedTotalMinor, currency: row.currency })}
       </p>
+      {mayReconcile && mayManage && (row.status === 'COMMITTED' || row.simulation != null) && (
+        <Simulation row={row} />
+      )}
       {row.reconciliation !== null ? (
         <p>
-          {t('web.supplier_actual')}:{' '}
+          {t('web.supplier_original_cost')}:{' '}
           {formatMoneyText({
             amountMinor: row.reconciliation.actualTotalMinor,
             currency: row.currency,
@@ -520,6 +578,7 @@ function PurchaseRow({
         </p>
       ) : (
         mayReconcile &&
+        mayEditCosts &&
         (row.status === 'EXECUTED' || row.status === 'NOT_EXECUTED') && (
           <form
             onSubmit={(e) => {
@@ -527,6 +586,7 @@ function PurchaseRow({
               if (minor.test(amount) && reference.trim()) save.mutate();
             }}
           >
+            <p>{t('web.supplier_cost_notice')}</p>
             <Field
               label={`${t('web.supplier_actual_minor')} (${row.currency})`}
               htmlFor={`actual-${row.intentId}`}
@@ -564,5 +624,84 @@ function PurchaseRow({
         )
       )}
     </Card>
+  );
+}
+
+function Simulation({ row }: { readonly row: Purchase }) {
+  type Scenario = (typeof SUPPLIER_SIMULATION_SCENARIOS)[number];
+  const [scenario, setScenario] = useState<Scenario>('SUCCESS');
+  const [manualFallback, setManualFallback] = useState(false);
+  const client = useQueryClient();
+  const key = useSubmissionKey();
+  const run = useMutation({
+    mutationFn: (action: DigitalSupplierSimulation['action']) => {
+      const body =
+        action === 'START'
+          ? ({ action, scenario, manualFallback } as const)
+          : ({ action } as const);
+      return simulateSupplierPurchase(row.intentId, {
+        ...body,
+        idempotencyKey: key.current({ intentId: row.intentId, ...body }),
+      });
+    },
+    onSuccess: async () => {
+      key.settle();
+      await client.invalidateQueries({ queryKey: ['supplier-purchases'] });
+    },
+    onError: (error) => key.settleOn(error),
+  });
+  const state = row.simulation;
+  return (
+    <Disclosure
+      summary={
+        <>
+          {t('web.supplier_mock')}
+          {state && <> · {t(resultLabels[state])}</>}
+        </>
+      }
+    >
+      <p>{t('web.supplier_mock_note')}</p>
+      {state == null && (
+        <>
+          <Field label={t('web.supplier_mock')} htmlFor={'mock-' + row.intentId}>
+            <Select
+              id={'mock-' + row.intentId}
+              value={scenario}
+              onChange={(e) => setScenario(e.target.value as Scenario)}
+            >
+              {SUPPLIER_SIMULATION_SCENARIOS.map((item) => (
+                <option key={item} value={item}>
+                  {t(scenarioLabels[item])}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Checkbox
+            label={t('web.supplier_mock_fallback')}
+            checked={manualFallback}
+            onChange={setManualFallback}
+          />
+          <Button disabled={run.isPending} onClick={() => run.mutate('START')}>
+            {t('web.supplier_mock')}
+          </Button>
+        </>
+      )}
+      {(state === 'UNKNOWN' || state === 'DELIVERY_PENDING') && (
+        <Button disabled={run.isPending} onClick={() => run.mutate('INQUIRE')}>
+          {t('web.supplier_mock_check')}
+        </Button>
+      )}
+      {state === 'DELIVERY_PENDING' && (
+        <Button disabled={run.isPending} onClick={() => run.mutate('CANCEL')}>
+          {t('web.supplier_mock_cancel')}
+        </Button>
+      )}
+      {state === 'DELIVERED' && (
+        <Button disabled={run.isPending} onClick={() => run.mutate('REFUND')}>
+          {t('web.supplier_mock_refund')}
+        </Button>
+      )}
+      {run.isError && <Failure error={run.error} />}
+    </Disclosure>
   );
 }

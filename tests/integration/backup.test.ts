@@ -234,6 +234,26 @@ describe('backup against a real database', () => {
         (tenant_id, subject_kind, subject, failed_count, window_started_at, updated_at)
       VALUES (${SEED_IDS.tenantA}::uuid, 'USERNAME', 'someone', 3, now(), now())
     `);
+    // A snapshot taken before redemption must not reissue the ticket on restore.
+    // Keep the session itself for Telegram launch replay protection.
+    const sessionId = context.container.ids.uuid();
+    const customerId = context.container.ids.uuid();
+    await context.container.database.db.execute(sql`
+      INSERT INTO customers (id, tenant_id, telegram_user_id, first_name, status)
+      VALUES (${customerId}, ${SEED_IDS.tenantA}, '700901', 'Backup', 'ACTIVE')
+    `);
+    await context.container.database.db.execute(sql`
+      INSERT INTO miniapp_sessions
+        (id, tenant_id, bot_instance_id, customer_id, telegram_user_id, init_data_hash,
+         token_hash, auth_date, created_at, expires_at)
+      VALUES (${sessionId}, ${SEED_IDS.tenantA}, ${SEED_IDS.botA1}, ${customerId}, '700901',
+              repeat('a',64), repeat('b',64), now(), now(), now() + interval '1 hour')
+    `);
+    await context.container.database.db.execute(sql`
+      INSERT INTO miniapp_download_grants (tenant_id, session_id, service_id, ticket_hash, proof, expires_at)
+      VALUES (${SEED_IDS.tenantA}, ${sessionId}, ${context.container.ids.uuid()},
+              repeat('c',64), repeat('d',64), now() + interval '90 seconds')
+    `);
     const dedupeId = '01900000-0000-7000-8000-0000000b0001';
     await context.container.database.db.execute(sql`
       INSERT INTO processed_messages (consumer, message_id, processed_at)
@@ -324,6 +344,10 @@ describe('backup against a real database', () => {
           const rows = await restored.query(`SELECT count(*)::int AS n FROM ${entry.table}`);
           expect(rows.rows[0], `${entry.table} restored with data`).toEqual({ n: 0 });
         }
+        const session = await restored.query('SELECT 1 FROM miniapp_sessions WHERE id = $1', [
+          sessionId,
+        ]);
+        expect(session.rowCount).toBe(1);
         // The dedupe ledger is never on the list.
         const ledger = await restored.query(
           'SELECT 1 FROM processed_messages WHERE message_id = $1',

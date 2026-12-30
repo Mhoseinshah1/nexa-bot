@@ -994,6 +994,7 @@ export const WEB_FA_SYSTEM = {
   'web.outbox_event_gift_card_batch_created': 'ساخت دستهٔ کارت هدیه',
   'web.outbox_event_gift_card_redeemed': 'استفاده از کارت هدیه',
   'web.outbox_event_gift_card_batch_disabled': 'غیرفعال شدن دستهٔ کارت هدیه',
+  'web.outbox_event_gift_card_batch_reactivated': 'فعال‌سازی دوبارهٔ دستهٔ کارت هدیه',
   'web.outbox_event_service_auto_renew_changed': 'تغییر تمدید خودکار سرویس',
   'web.outbox_event_service_auto_renew_run_settled': 'نتیجهٔ یک تمدید خودکار',
   'web.outbox_event_service_auto_delete_scheduled': 'زمان‌بندی حذف خودکار یک سرویس',

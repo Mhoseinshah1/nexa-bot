@@ -68,6 +68,7 @@ export * from './digital-pricing.js';
 export * from './digital-payment-routing.js';
 export * from './digital-manual-fulfillment.js';
 export * from './digital-suppliers.js';
+export * from './supplier-rehearsal.js';
 export * from './digital-refund-requests.js';
 export * from './digital-shop.js';
 export * from './digital-subscriptions.js';

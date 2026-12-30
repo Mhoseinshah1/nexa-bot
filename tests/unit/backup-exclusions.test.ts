@@ -34,6 +34,7 @@ describe('the backup table-data exclusions', () => {
       'support_ai_image_notes',
       'support_ai_image_reviews',
       'support_ai_ticket_image_notes',
+      'miniapp_download_grants',
     ]);
     for (const entry of BACKUP_TABLE_DATA_EXCLUSIONS) {
       expect(entry.reason.length, entry.table).toBeGreaterThan(40);
@@ -81,6 +82,7 @@ describe('the backup table-data exclusions', () => {
       '--exclude-table-data=public.support_ai_image_notes',
       '--exclude-table-data=public.support_ai_image_reviews',
       '--exclude-table-data=public.support_ai_ticket_image_notes',
+      '--exclude-table-data=public.miniapp_download_grants',
     ]);
     expect(manifestExclusions().map((entry) => entry.object)).toEqual([
       'table data: public.admin_login_throttle',
@@ -88,6 +90,7 @@ describe('the backup table-data exclusions', () => {
       'table data: public.support_ai_image_notes',
       'table data: public.support_ai_image_reviews',
       'table data: public.support_ai_ticket_image_notes',
+      'table data: public.miniapp_download_grants',
     ]);
   });
 });

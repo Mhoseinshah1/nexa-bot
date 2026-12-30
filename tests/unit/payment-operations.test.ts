@@ -3,6 +3,7 @@ import {
   PAYMENT_OPS_QUEUES,
   paymentAttentionQuerySchema,
   paymentListQuerySchema,
+  paymentOperationRequestSchema,
   paymentTimelineResponseSchema,
   type ActorContext,
   type CorrelationId,
@@ -421,3 +422,42 @@ describe('PaymentOperationsService', () => {
     expect(resolved).toEqual([]);
   });
 });
+
+it('requires a separate support attestation for missing TonPays invoices and excludes it from routine actions', () => {
+  const request = { operation: 'CONFIRM_ABSENCE', confirmed: true, idempotencyKey: 'absent-one' };
+  const absence = {
+    orderId: 'NX123456789012345678',
+    supportReference: 'TP-15600',
+    noObligation: true,
+  };
+  const valid = (input: unknown) => paymentOperationRequestSchema.safeParse(input).success;
+  expect(valid(request)).toBe(false);
+  expect(valid({ ...request, note: '404' })).toBe(false);
+  expect(valid({ ...request, absence: { ...absence, supportReference: '404' } })).toBe(false);
+  expect(valid({ ...request, absence: { ...absence, noObligation: false } })).toBe(false);
+  expect(valid({ ...request, operation: 'REFRESH', absence })).toBe(false);
+  expect(valid({ ...request, absence })).toBe(true);
+});
+
+it.each(['MARK_REVIEWED', 'REOPEN_REVIEW'])(
+  'requires the current review revision and a note exclusively for %s',
+  (operation) => {
+    const command = {
+      operation,
+      confirmed: true,
+      idempotencyKey: 'review-once',
+      note: 'reviewed',
+      reviewRevision: 'a'.repeat(64),
+    };
+    const valid = (input: unknown) => paymentOperationRequestSchema.safeParse(input).success;
+    expect(valid(command)).toBe(true);
+    expect(valid({ ...command, note: '  ' })).toBe(false);
+    expect(valid({ ...command, note: undefined })).toBe(false);
+    expect(valid({ ...command, reviewRevision: undefined })).toBe(false);
+    expect(valid({ ...command, reviewRevision: 'stale' })).toBe(false);
+    expect(valid({ ...command, state: 'CONFIRMED' })).toBe(false);
+    expect(valid({ ...command, confirmed: false })).toBe(false);
+    expect(valid({ ...command, operation: 'NOTE' })).toBe(false);
+    expect(valid({ ...command, operation: 'NOTE', reviewRevision: undefined })).toBe(true);
+  },
+);

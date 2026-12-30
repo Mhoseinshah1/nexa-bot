@@ -437,6 +437,7 @@ describe('discounts reach the order, and confirmation keeps its word', () => {
       const refusal = await refusalOf(applyCode(customerA, order, code));
       expect(refusal.code, code).toBe('commerce.discount_code_rejected');
       expect(refusal.details?.['reason'], code).toBe(reason);
+      expect(refusal.details?.['customerReason']).toBeUndefined();
     }
     // The draft kept the quote it had.
     const [row] = (
@@ -726,6 +727,7 @@ describe('discounts reach the order, and confirmation keeps its word', () => {
 
     const again = await refusalOf(applyCode(customerA, await draft(customerA, productId), 'MINE'));
     expect(again.details?.['reason']).toBe('CUSTOMER_LIMIT');
+    expect(again.details?.['customerReason']).toBe('CUSTOMER_LIMIT');
     const other = await applyCode(customerA2, await draft(customerA2, productId), 'MINE');
     expect(other.totals.total.amountMinor).toBe(80_000n);
   });

@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   PAYMENT_OPS_QUEUES,
   classifyListSearch,
@@ -249,7 +249,7 @@ describe('the Payment Operations Center', () => {
 
   // -----------------------------------------------------------------------------------
 
-  it('NEEDS_RECONCILIATION in SQL gives exactly the answer reconcileGatewayPayment’s evidence rules give, over every provider, status, paid and reference', async () => {
+  async function createV2Account() {
     await exec(sql`INSERT INTO payment_gateways (tenant_id, provider, status)
       VALUES (${tenantA.tenantId}, 'TONPAYS_V2', 'DISABLED') ON CONFLICT DO NOTHING`);
     await ctx.container.paymentGateways.setCredential(tenantA, owner, {
@@ -262,6 +262,300 @@ describe('the Payment Operations Center', () => {
         WHERE tenant_id = ${tenantA.tenantId} AND provider = 'TONPAYS_V2'`)
     ).rows;
     if (v2Account === undefined) throw new Error('Expected the synthetic TonPays V2 account.');
+
+    return v2Account;
+  }
+
+  it('requires bound terminal evidence for historical V2 amounts and rejects stale or partial claims', async () => {
+    const account = await createV2Account();
+    const at = new Date();
+    for (const reason of [
+      'other',
+      'underpaid',
+      'stale',
+      'missing',
+      'partial',
+      'overpaid',
+      'refund',
+    ]) {
+      const id = await payment({ provider: 'TONPAYS_V2', state: 'UNKNOWN' });
+      await invoice(id, 'TONPAYS_V2', {
+        tonpays_v2_account_id: account.id,
+        provider_status: reason === 'partial' ? 'need_action_less' : 'rejected',
+        provider_paid: false,
+        last_inquiry_at: at,
+        last_successful_inquiry_at: at,
+        outcome: 'UNSUCCESSFUL',
+        outcome_at: at,
+        tonpays_v2_paid_amount: 55156,
+        tonpays_v2_overpayment_amount: reason === 'overpaid' ? 100 : null,
+        tonpays_v2_refund_url: reason === 'refund' ? 'https://pay.tonpays.org/synthetic' : null,
+        last_webhook_at: reason === 'stale' ? new Date(+at + 5000) : null,
+      });
+      if (reason !== 'missing')
+        await insertRow('gateway_invoice_provider_facts', {
+          tenant_id: tenantA.tenantId,
+          payment_id: id,
+          observed_at: at,
+          reject_reasons: JSON.stringify([reason === 'underpaid' ? reason : 'other']),
+        });
+      const service = ctx.container.payments;
+      const options = await service.operationOptions(tenantA, owner, [
+        await service.get(tenantA, owner, id),
+      ]);
+      expect(options.get(id)).not.toContain('REFRESH');
+      expect((await listed('NEEDS_RECONCILIATION')).includes(id)).toBe(reason === 'other');
+      await expect(
+        service.reinquireGatewayPayment(tenantA, owner, id, {
+          idempotencyKey: 'ops-ask-' + reason,
+        }),
+      ).rejects.toThrow();
+      const resolve = () =>
+        service.reconcileGatewayPayment(tenantA, owner, id, {
+          to: 'FAILED',
+          note: null,
+          idempotencyKey: 'ops-v2-' + reason,
+        });
+      if (reason === 'other') {
+        expect((await resolve()).state).toBe('FAILED');
+        expect(
+          (await exec(sql`SELECT kind FROM customer_notifications WHERE subject_id=${id}`)).rows,
+        ).toEqual([]);
+        expect(
+          (await exec(sql`SELECT reason FROM wallet_entries WHERE payment_id=${id}`)).rows,
+        ).toEqual([]);
+        await service.operate(tenantA, owner, id, {
+          operation: 'ARCHIVE',
+          confirmed: true,
+          idempotencyKey: 'archive-other',
+        });
+        const archived = async () =>
+          (await ops().list(tenantA, owner, { search: { workspace: 'archived' } }, {})).items;
+        expect(await archived()).toHaveLength(1);
+        await exec(sql`
+          INSERT INTO tonpays_v2_callback_inbox
+            (tenant_id, provider_account_id, delivery_id, event, invoice_id, order_id, payer,
+             currency, request_amount, final_amount, paid_amount, payer_fee_amount, merchant_fee_amount,
+             provider_created_at, provider_updated_at, evidence_digest, received_at, next_attempt_at)
+          SELECT tenant_id, tonpays_v2_account_id, 'approval-after-archive', 'invoice.approved',
+            provider_invoice_id, provider_order_id, provider_user_id, 'IRR', sent_amount, sent_amount,
+            sent_amount, 0, 0, now(), now(), ${'a'.repeat(64)}, now(), now()
+          FROM gateway_invoices WHERE payment_id=${id}`);
+        expect(await archived()).toEqual([]);
+      } else {
+        await expect(resolve()).rejects.toThrow();
+        expect((await service.get(tenantA, owner, id)).state).toBe('UNKNOWN');
+      }
+    }
+  });
+
+  it('F-01 archives a lost create recovered by an authenticated, terminal unpaid inquiry', async () => {
+    const account = await createV2Account();
+    const id = await payment({ provider: 'TONPAYS_V2', state: 'FAILED' });
+    const at = new Date();
+    // A prior worker adopted the ID by inquiry but retained the original creation state.
+    await invoice(id, 'TONPAYS_V2', {
+      creation_state: 'CREATE_UNKNOWN',
+      creation_sent_at: new Date(+at - 60_000),
+      created_invoice_at: null,
+      tonpays_v2_account_id: account.id,
+      provider_status: 'cancelled',
+      provider_paid: false,
+      last_inquiry_at: at,
+      last_successful_inquiry_at: at,
+      outcome: 'UNSUCCESSFUL',
+      outcome_at: at,
+      tonpays_v2_paid_amount: 0,
+    });
+    expect(
+      await ctx.container.payments.operate(tenantA, owner, id, {
+        operation: 'ARCHIVE',
+        confirmed: true,
+        idempotencyKey: 'ops-archive-recovered',
+      }),
+    ).toBe(true);
+    const archived = await ops().list(tenantA, owner, { search: { workspace: 'archived' } }, {});
+    expect(archived.items.map((row) => row.id)).toEqual([id]);
+  });
+
+  it('F-01 rejects historical failure when a concurrent signed approval is committing', async () => {
+    const account = await createV2Account();
+    const id = await payment({ provider: 'TONPAYS_V2', state: 'UNKNOWN' });
+    const at = new Date();
+    await invoice(id, 'TONPAYS_V2', {
+      tonpays_v2_account_id: account.id,
+      provider_status: 'rejected',
+      provider_paid: false,
+      last_inquiry_at: at,
+      last_successful_inquiry_at: at,
+      outcome: 'UNSUCCESSFUL',
+      outcome_at: at,
+      tonpays_v2_paid_amount: 0,
+    });
+    expect(await listed('NEEDS_RECONCILIATION')).toEqual([id]);
+    const decision = await ctx.container.database.withClient(async (holder) => {
+      await holder.query('BEGIN');
+      try {
+        // The inbox FK holds a key-share lock until COMMIT. The operator must wait
+        // for its verdict before reading the evidence that could authorize FAILED.
+        await holder.query(
+          `INSERT INTO tonpays_v2_callback_inbox
+            (tenant_id, provider_account_id, delivery_id, event, invoice_id, order_id, payer,
+             currency, request_amount, final_amount, paid_amount, payer_fee_amount, merchant_fee_amount,
+             provider_created_at, provider_updated_at, evidence_digest, received_at, next_attempt_at)
+          SELECT tenant_id, tonpays_v2_account_id, 'approval-during-close', 'invoice.approved',
+            provider_invoice_id, provider_order_id, provider_user_id, 'IRR', sent_amount, sent_amount,
+            sent_amount, 0, 0, now(), now(), repeat('a',64), now(), now()
+          FROM gateway_invoices WHERE payment_id=$1`,
+          [id],
+        );
+        let finished = false;
+        const outcome = ctx.container.payments
+          .reconcileGatewayPayment(tenantA, owner, id, {
+            to: 'FAILED',
+            note: null,
+            idempotencyKey: 'ops-concurrent-signed-approval',
+          })
+          .then(
+            (result) => result.state,
+            (error: unknown) => (isNexaError(error) ? error.code : 'unexpected'),
+          )
+          .finally(() => {
+            finished = true;
+          });
+        await vi.waitFor(
+          async () => {
+            const waiters = await holder.query(
+              `SELECT pid FROM pg_stat_activity WHERE datname=current_database()
+             AND pg_backend_pid()=ANY(pg_blocking_pids(pid))`,
+            );
+            expect(finished || waiters.rows.length > 0).toBe(true);
+          },
+          { timeout: 5000 },
+        );
+        await holder.query('COMMIT');
+        return outcome;
+      } catch (error) {
+        await holder.query('ROLLBACK');
+        throw error;
+      }
+    });
+    expect(decision).toBe('commerce.payment_state_invalid');
+    expect((await ctx.container.payments.get(tenantA, owner, id)).state).toBe('UNKNOWN');
+    expect(await listed('NEEDS_RECONCILIATION')).toEqual([]);
+    expect((await exec(sql`SELECT id FROM wallet_entries WHERE payment_id=${id}`)).rows).toEqual(
+      [],
+    );
+  });
+
+  it('refuses closure and archive when an invoice marker has no matching late credit', async () => {
+    for (const state of ['FAILED', 'UNKNOWN'] as const) {
+      const id = await payment({ state });
+      await invoice(id, 'TONPAYS', {
+        outcome: 'LATE_CREDITED',
+        outcome_at: new Date(),
+        provider_status: 'completed',
+        provider_paid: true,
+      });
+      const service = ctx.container.payments;
+      if (state === 'UNKNOWN') {
+        for (const to of ['CONFIRMED', 'FAILED'] as const)
+          await expect(
+            service.reconcileGatewayPayment(tenantA, owner, id, {
+              to,
+              note: null,
+              idempotencyKey: 'missing-credit-' + to,
+            }),
+          ).rejects.toThrow();
+      }
+      await expect(
+        service.operate(tenantA, owner, id, {
+          operation: 'ARCHIVE',
+          confirmed: true,
+          idempotencyKey: 'no-credit-' + state,
+        }),
+      ).rejects.toThrow();
+    }
+  });
+
+  it('refuses closure and archive when a late credit has been reversed', async () => {
+    const service = ctx.container.payments;
+    for (const state of ['FAILED', 'UNKNOWN'] as const) {
+      const id = await payment({ state });
+      await invoice(id, 'TONPAYS', {
+        outcome: 'LATE_CREDITED',
+        outcome_at: new Date(),
+        provider_status: 'completed',
+        provider_paid: true,
+      });
+      const creditId = ctx.container.ids.uuid();
+      const entry = {
+        tenant_id: tenantA.tenantId,
+        customer_id: customerA,
+        amount: 250000,
+        currency: 'IRT',
+        payment_id: id,
+      };
+      await insertRow('wallet_entries', {
+        ...entry,
+        id: creditId,
+        direction: 'CREDIT',
+        reason: 'GATEWAY_LATE_CREDIT',
+        reference: id + ':late-credit',
+      });
+      await insertRow('wallet_entries', {
+        ...entry,
+        id: ctx.container.ids.uuid(),
+        direction: 'DEBIT',
+        reason: 'CORRECTION',
+        reference: id + ':reversal',
+        reverses_entry_id: creditId,
+      });
+      expect(await listed('NEEDS_RECONCILIATION')).not.toContain(id);
+      if (state === 'UNKNOWN')
+        await expect(
+          service.reconcileGatewayPayment(tenantA, owner, id, {
+            to: 'FAILED',
+            note: null,
+            idempotencyKey: 'reversed-credit',
+          }),
+        ).rejects.toThrow();
+      await expect(
+        service.operate(tenantA, owner, id, {
+          operation: 'ARCHIVE',
+          confirmed: true,
+          idempotencyKey: 'reversed-credit-' + state,
+        }),
+      ).rejects.toThrow();
+    }
+  });
+
+  it('does not re-settle or fail an UNKNOWN whose invoice records settlement', async () => {
+    for (const outcome of ['SETTLED', 'ALREADY_SETTLED']) {
+      const id = await payment({ state: 'UNKNOWN' });
+      await invoice(id, 'TONPAYS', {
+        outcome,
+        outcome_at: new Date(),
+        provider_status: 'completed',
+        provider_paid: true,
+      });
+      expect(await listed('NEEDS_RECONCILIATION')).not.toContain(id);
+      for (const to of ['CONFIRMED', 'FAILED'] as const)
+        await expect(
+          ctx.container.payments.reconcileGatewayPayment(tenantA, owner, id, {
+            to,
+            note: null,
+            idempotencyKey: 'settled-' + outcome + '-' + to,
+          }),
+        ).rejects.toThrow();
+      expect(
+        (await exec(sql`SELECT reason FROM wallet_entries WHERE payment_id=${id}`)).rows,
+      ).toEqual([]);
+    }
+  });
+
+  it('NEEDS_RECONCILIATION in SQL gives exactly the answer reconcileGatewayPayment’s evidence rules give, over every provider, status, paid and reference', async () => {
+    const v2Account = await createV2Account();
 
     const statuses = [
       ...new Set(reconciliationVocabularies().flatMap((v) => [...v.confirmed, ...v.failed])),
@@ -819,6 +1113,180 @@ describe('the Payment Operations Center', () => {
     });
     expect(await list('active')).toContain(id);
     expect(await list('archived')).toEqual([]);
+  });
+
+  it('records an administrative review without resolving an UNKNOWN, then reopens it without losing history', async () => {
+    const id = await payment({ provider: 'CUSTOM', state: 'UNKNOWN' });
+    await invoice(id, 'CUSTOM', { provider_status: 'UNDERPAID', provider_paid: false });
+    const service = ctx.container.payments;
+    const before = await service.get(tenantA, owner, id);
+    const current = async () => (await service.caseReviews(tenantA, owner, [before])).get(id)!;
+    const initial = await current();
+    expect(initial).toMatchObject({ status: 'OPEN', at: null, action: 'MARK_REVIEWED' });
+    const command = {
+      operation: initial.action,
+      confirmed: true,
+      reviewRevision: initial.revision,
+      note: 'await provider response',
+      idempotencyKey: 'review-ops-once',
+    } as const;
+    const run = () => service.operate(tenantA, owner, id, command);
+    expect(await Promise.all([run(), run()])).toEqual([true, true]);
+    const reviewed = await current();
+    expect(reviewed).toMatchObject({
+      status: 'REVIEWED',
+      action: 'REOPEN_REVIEW',
+      at: expect.any(String),
+    });
+    expect(reviewed.revision).not.toBe(initial.revision);
+    expect(JSON.stringify(reviewed)).not.toContain(command.note);
+    await expect(
+      service.operate(tenantA, owner, id, { ...command, note: 'other' }),
+    ).rejects.toThrow();
+    await expect(
+      service.operate(tenantA, owner, id, { ...command, idempotencyKey: 'new-key-bad' }),
+    ).rejects.toMatchObject({ code: 'commerce.payment_state_invalid' });
+    expect(await listed('UNKNOWN')).toContain(id);
+    expect(await listed('PARTIAL')).toContain(id);
+    expect((await service.operationOptions(tenantA, owner, [before])).get(id)).not.toContain(
+      'ARCHIVE',
+    );
+    const reopen = {
+      ...command,
+      operation: reviewed.action,
+      reviewRevision: reviewed.revision,
+      note: 'investigate further',
+      idempotencyKey: 'review-ops-reopen',
+    };
+    expect(await service.operate(tenantA, owner, id, reopen)).toBe(true);
+    expect(await current()).toMatchObject({ status: 'REOPENED', action: 'MARK_REVIEWED' });
+    await expect(
+      service.operate(tenantA, owner, id, { ...command, idempotencyKey: 'stale-aba' }),
+    ).rejects.toMatchObject({ code: 'commerce.payment_state_invalid' });
+    expect(await run()).toBe(true);
+    expect((await current()).status).toBe('REOPENED');
+    expect(await service.get(tenantA, owner, id)).toEqual(before);
+    const events = (
+      await ctx.container.paymentTimeline.timeline(tenantA, owner, id)
+    ).entries.filter((entry) => entry.kind === 'AUDIT_RECORDED');
+    expect(events).toHaveLength(2);
+    expect(events).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          action: 'payment.operations.mark_reviewed',
+          internalNote: command.note,
+        }),
+        expect.objectContaining({
+          action: 'payment.operations.reopen_review',
+          internalNote: reopen.note,
+        }),
+      ]),
+    );
+    expect((await exec(sql`SELECT id FROM wallet_entries WHERE payment_id=${id}`)).rows).toEqual(
+      [],
+    );
+    expect(
+      (await exec(sql`SELECT id FROM customer_notifications WHERE subject_id=${id}`)).rows,
+    ).toEqual([]);
+  });
+
+  it('invalidates an administrative review on new evidence and serializes competing reviewers', async () => {
+    const id = await payment({ state: 'UNKNOWN' });
+    await invoice(id, 'TONPAYS');
+    const service = ctx.container.payments;
+    const row = await service.get(tenantA, owner, id);
+    const current = async () => (await service.caseReviews(tenantA, owner, [row])).get(id)!;
+    const review = await current();
+    const command = {
+      operation: review.action,
+      confirmed: true,
+      note: 'awaiting proof',
+      reviewRevision: review.revision,
+      idempotencyKey: 'admin-review-a',
+    } as const;
+    const results = await Promise.allSettled([
+      service.operate(tenantA, owner, id, command),
+      service.operate(tenantA, owner, id, { ...command, idempotencyKey: 'admin-review-b' }),
+    ]);
+    expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+    expect(results.filter((result) => result.status === 'rejected')).toMatchObject([
+      { reason: { code: 'commerce.payment_state_invalid' } },
+    ]);
+    const previous = await current();
+    await exec(
+      sql`UPDATE gateway_invoices SET webhook_count=webhook_count+1, last_webhook_at=now() WHERE payment_id=${id}`,
+    );
+    const changed = await current();
+    expect(changed).toMatchObject({ status: 'CHANGED', action: 'MARK_REVIEWED' });
+    await expect(
+      service.operate(tenantA, owner, id, {
+        ...command,
+        operation: previous.action,
+        reviewRevision: previous.revision,
+        idempotencyKey: 'obsolete-preview',
+      }),
+    ).rejects.toMatchObject({ code: 'commerce.payment_state_invalid' });
+    expect(
+      await service.operate(tenantA, owner, id, {
+        ...command,
+        reviewRevision: changed.revision,
+        idempotencyKey: 'updated-preview',
+      }),
+    ).toBe(true);
+    expect((await current()).status).toBe('REVIEWED');
+    expect(await listed('UNKNOWN')).toContain(id);
+  });
+
+  it('scopes administrative reviews to local authorized users and refuses a missing note', async () => {
+    const service = ctx.container.payments;
+    const id = await payment({ state: 'UNKNOWN' });
+    const foreign = await payment({ scope: tenantB, state: 'UNKNOWN' });
+    const row = await service.get(tenantA, owner, id);
+    const observer = adminActorFor(
+      await createAdmin(ctx.container, tenantA, {
+        username: 'ops-review-reader',
+        roleKeys: ['observer'],
+      }),
+    );
+    const review = (await service.caseReviews(tenantA, owner, [row])).get(id)!;
+    const command = {
+      operation: review.action,
+      reviewRevision: review.revision,
+      confirmed: true,
+      note: 'private review https://example.test/receipt',
+      idempotencyKey: 'review-private-key',
+    } as const;
+    expect((await service.caseReviews(tenantA, observer, [row])).size).toBe(0);
+    expect((await service.caseReviews(tenantA, owner, [{ ...row, id: foreign }])).size).toBe(0);
+    await expect(service.operate(tenantA, observer, id, command)).rejects.toMatchObject({
+      kind: 'PERMISSION_DENIED',
+    });
+    await expect(service.operate(tenantA, owner, foreign, command)).rejects.toMatchObject({
+      code: 'commerce.payment_not_found',
+    });
+    await expect(
+      service.operate(tenantA, owner, id, { ...command, note: '   ' }),
+    ).rejects.toThrow();
+    expect(await service.operate(tenantA, owner, id, command)).toBe(true);
+    const readTimeline = async (actor: ActorContext) =>
+      JSON.stringify((await ctx.container.paymentTimeline.timeline(tenantA, actor, id)).entries);
+    const authorized = await readTimeline(owner);
+    expect(authorized).toContain('private review');
+    expect(authorized).not.toContain('example.test');
+    const withoutAudit = adminActorFor(
+      await createAdmin(ctx.container, tenantA, {
+        username: 'ops-no-audit',
+        roleKeys: ['receipt_reviewer'],
+      }),
+    );
+    expect(await readTimeline(withoutAudit)).not.toContain('private review');
+    expect(
+      (
+        await exec(
+          sql`SELECT result FROM audit_logs WHERE entity_type='Payment' AND entity_id=${id} AND action='payment.operations.mark_reviewed' ORDER BY result`,
+        )
+      ).rows,
+    ).toEqual([{ result: 'DENIED' }, { result: 'SUCCESS' }]);
   });
 
   it('cancels only untouched transfers and records a note independently', async () => {

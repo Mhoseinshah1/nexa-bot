@@ -1,6 +1,6 @@
 import { CURRENCY_EXPONENT, MAX_MONEY_AMOUNT_MINOR, money } from '@nexa/contracts';
 import type { CurrencyCode, Money } from '@nexa/contracts';
-import { toLatinDigits } from '../application/typed-amount.js';
+import { toLatinDigits } from './amount-digits.js';
 
 /**
  * The top-up amount a CUSTOMER typed, or a refusal (customer UX completion §F).

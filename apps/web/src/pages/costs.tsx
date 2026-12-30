@@ -110,8 +110,10 @@ function Pick<Value extends string>({
   value,
   options,
   onChange,
+  disabled = false,
 }: {
   label: string;
+  disabled?: boolean;
   value: Value;
   options: readonly (readonly [Value, string])[];
   onChange: (value: Value) => void;
@@ -121,6 +123,7 @@ function Pick<Value extends string>({
     <Field label={label} htmlFor={id}>
       <Select
         id={id}
+        disabled={disabled}
         value={value}
         onChange={(event) => {
           const chosen = options.find(([one]) => one === event.target.value);
@@ -565,7 +568,7 @@ function observationColumns(
       render: (row) =>
         !row.current ? (
           t('web.cost_replaced')
-        ) : onCorrect === null || row.amountMinor === null ? (
+        ) : onCorrect === null || row.supplier?.mayCorrect === false ? (
           t('web.cost_in_force')
         ) : (
           <Button size="sm" onClick={() => onCorrect(row)}>
@@ -591,7 +594,8 @@ function ObservationForm({
   const observation = useRef<{ idempotencyKey: string; observedAt: string } | null>(null);
   const [component, setComponent] = useState<CostComponent>(correcting?.component ?? 'PROCUREMENT');
   const [evidence, setEvidence] = useState<CostEvidenceKind>(correcting?.evidence ?? 'INVOICE');
-  const [currency, setCurrency] = useState<CurrencyCode>(correcting?.currency ?? 'IRT');
+  const [selectedCurrency, setCurrency] = useState<CurrencyCode>(correcting?.currency ?? 'IRT');
+  const currency = correcting?.supplier?.currency ?? selectedCurrency;
   const [amount, setAmount] = useState('');
   const [reference, setReference] = useState(correcting?.reference ?? '');
   const [withdraw, setWithdraw] = useState(false);
@@ -620,6 +624,8 @@ function ObservationForm({
       notify({ tone: 'ok', message: t('web.cost_saved') });
       onDone();
       void queries.invalidateQueries({ queryKey: ['costs', 'order', orderId] });
+      void queries.invalidateQueries({ queryKey: ['supplier-report'] });
+      void queries.invalidateQueries({ queryKey: ['reports'] });
     },
     onError: (error) => {
       key.settleOn(error);
@@ -657,6 +663,7 @@ function ObservationForm({
       />
       <Pick
         label={t('web.cost_currency')}
+        disabled={correcting?.supplier !== undefined}
         value={currency}
         options={CURRENCIES}
         onChange={setCurrency}
@@ -668,7 +675,7 @@ function ObservationForm({
         onChange={setEvidence}
       />
       <Text label={t('web.cost_reference')} value={reference} onChange={setReference} />
-      {correcting !== null && (
+      {correcting !== null && correcting.amountMinor !== null && (
         <Checkbox label={t('web.cost_withdraw_charge')} checked={withdraw} onChange={setWithdraw} />
       )}
       <div className="full">

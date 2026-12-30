@@ -509,8 +509,7 @@ export async function giftCardBegin(
 
 /**
  * R10 D4: the code the window read. The redemption service decides everything; the reply is
- * one of three sentences — the credit and the balance after it, ONE refusal for every reason
- * (so the bot is no oracle for which codes exist), or «too many tries». A refused code offers
+ * specific only for malformed input or the customer’s own history. A refused code offers
  * the button again; no customer message is sent beyond this reply.
  */
 export async function giftCardText(
@@ -558,7 +557,15 @@ export async function giftCardText(
     };
   }
   return {
-    key: 'bot.wallet.gift_card_rejected',
+    key: result.own
+      ? 'bot.wallet.gift_card_own'
+      : result.rejection === 'LIMIT_REACHED'
+        ? 'bot.wallet.gift_card_limit'
+        : result.rejection === 'INELIGIBLE'
+          ? 'bot.wallet.gift_card_ineligible'
+          : result.rejection === 'MALFORMED'
+            ? 'bot.wallet.gift_card_invalid'
+            : 'bot.wallet.gift_card_rejected',
     values: {},
     buttons: [
       { ...inlineLabel('wallet.gift_card'), data: GIFT_CARD_CALLBACK_DATA },

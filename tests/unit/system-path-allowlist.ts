@@ -172,6 +172,9 @@ export const SYSTEM_PATH_ALLOWLIST: readonly string[] = [
   'DrizzleLoginChallengeRepository.purgeExpiredBefore',
   'DrizzleLoginThrottleRepository.purgeExpired',
   'DrizzleMiniAppSessionRepository.findById',
+  // Before authentication only the browser ticket is known. Its unique digest locates
+  // a session id. Consumption matches tenant, session and digest inside tenant scope.
+  'DrizzleMiniAppSessionRepository.findDownloadSession',
   'DrizzleNotificationRepository.activeTenants',
   'DrizzleNotificationRepository.claimDue',
   'DrizzleNotificationRepository.failExhausted',

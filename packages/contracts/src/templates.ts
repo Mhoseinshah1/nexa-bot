@@ -2917,11 +2917,33 @@ export const TEMPLATES = [
     ],
   },
   {
+    key: 'bot.wallet.gift_card_limit',
+    description: 'Gift batch customer limit reached.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.wallet.gift_card_own',
+    description: 'Already redeemed by this customer.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.wallet.gift_card_ineligible',
+    description: 'Customer outside the batch audience. No individual criterion is revealed.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.wallet.gift_card_invalid',
+    description: 'Malformed input, before looking up any code.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
     key: 'bot.wallet.gift_card_rejected',
     description:
-      'The code was not accepted. One sentence for every reason — mistyped, unknown, already ' +
-      'used, expired, disabled, the per-customer limit reached — so it reveals nothing about ' +
-      'which codes exist.',
+      'Fallback for a gift card refusal when a more specific hint could disclose a code.',
     format: 'PLAIN_TEXT',
     placeholders: [],
   },
@@ -8164,6 +8186,57 @@ export const TEMPLATES = [
     placeholders: [],
   },
   {
+    key: 'bot.digital_recovery.selection',
+    description:
+      'Digital shop marketing. Sent once for a plan the customer chose and did not confirm, while it is still sold.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'title',
+        type: 'STRING',
+        description: 'What the order was for, as it was named when it was made.',
+        required: false,
+        repeatable: true,
+      },
+    ],
+  },
+  {
+    key: 'bot.digital_recovery.checkout',
+    description: 'Digital shop marketing. Sent once for an order that is still waiting to be paid.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'title',
+        type: 'STRING',
+        description: 'What the order was for, as it was named when it was made.',
+        required: false,
+        repeatable: true,
+      },
+    ],
+  },
+  {
+    key: 'bot.digital_recovery.expired',
+    description:
+      'Digital shop marketing. Sent once for an unpaid order that expired, while its plan is still sold.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'title',
+        type: 'STRING',
+        description: 'What the order was for, as it was named when it was made.',
+        required: false,
+        repeatable: true,
+      },
+    ],
+  },
+  {
+    key: 'bot.digital_recovery.inactive',
+    description:
+      'Digital shop marketing. Sent once to a customer who has not bought anything since their last paid order.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
     key: 'bot.order.pending_reminder',
     description:
       'Sent once, reminders.payment_pending_minutes before an unpaid order\u2019s own ' +
@@ -9320,11 +9393,56 @@ export const TEMPLATES = [
     ],
   },
   {
+    key: 'bot.discount.limit',
+    description: 'Customer usage limit reached.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.discount.total',
+    description: 'Total usage limit reached.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.discount.expired',
+    description: 'Discount expired.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.discount.inactive',
+    description: 'Campaign inactive.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.discount.minimum',
+    description: 'Minimum subtotal required.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.discount.ineligible',
+    description: 'Customer ineligible.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.discount.product',
+    description: 'Product or category outside scope.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.discount.purpose',
+    description: 'Order purpose outside scope.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
     key: 'bot.discount.rejected',
-    description:
-      'Shown when a code cannot be applied. One message for every reason: telling a ' +
-      'customer whether a code exists but is exhausted is an oracle for guessing ' +
-      'codes.',
+    description: 'Fallback when a discount was not previously used or assigned to this customer.',
     format: 'PLAIN_TEXT',
     placeholders: [],
   },
@@ -17830,6 +17948,10 @@ const CUSTOMER_DIRECT_EMOJI_TEMPLATES = new Set<TemplateKey>([
   'bot.recovery.checkout',
   'bot.recovery.expired',
   'bot.recovery.inactive',
+  'bot.digital_recovery.selection',
+  'bot.digital_recovery.checkout',
+  'bot.digital_recovery.expired',
+  'bot.digital_recovery.inactive',
   'bot.wallet.balance',
   'bot.wallet.summary',
   'bot.wallet.history',

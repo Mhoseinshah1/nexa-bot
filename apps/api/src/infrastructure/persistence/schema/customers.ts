@@ -952,3 +952,29 @@ export const miniAppSessions = pgTable(
     check('miniapp_sessions_window_check', sql`expires_at > created_at`),
   ],
 );
+
+/** One replaceable browser handoff per session. Neither the ticket nor the PIN is stored. */
+export const miniAppDownloadGrants = pgTable(
+  'miniapp_download_grants',
+  {
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => tenants.id),
+    sessionId: uuid('session_id')
+      .notNull()
+      .references(() => miniAppSessions.id, { onDelete: 'cascade' }),
+    serviceId: uuid('service_id').notNull(),
+    ticketHash: text('ticket_hash').notNull(),
+    proof: text('proof').notNull(),
+    expiresAt: timestamptz('expires_at').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.tenantId, table.sessionId] }),
+    uniqueIndex('miniapp_download_grants_ticket_key').on(table.ticketHash),
+    index('miniapp_download_grants_expiry_idx').on(table.tenantId, table.expiresAt),
+    check(
+      'miniapp_download_grants_hash_check',
+      sql`ticket_hash ~ '^[0-9a-f]{64}$' AND proof ~ '^[0-9a-f]{64}$'`,
+    ),
+  ],
+);

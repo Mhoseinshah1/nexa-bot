@@ -86,10 +86,21 @@ export function notificationButtons(
     readonly reorder?: OrderReorderTarget;
     /** R12 F3 item 1: the order a pending-order reminder is about. */
     readonly orderId?: string;
+    readonly digitalRecovery?: boolean;
     /** R12 F3 item 1: the payment a notice is about and its order (null: a wallet top-up). */
     readonly payment?: { readonly orderId: string | null; readonly paymentId?: string };
   },
 ): readonly CustomerButton[] {
+  if (subject.digitalRecovery) {
+    if (kind === 'RECOVERY_CHECKOUT' && subject.orderId)
+      return [
+        {
+          ...inlineLabel('shop.orders'),
+          data: shopCallbackData({ action: 'ORDER', orderId: subject.orderId }),
+        },
+      ];
+    return [{ ...inlineLabel('shop.home'), data: shopCallbackData({ action: 'HOME' }) }];
+  }
   // R11 A11: an ended order's screen — re-order and the main menu, nothing that pays.
   if ((kind === 'ORDER_EXPIRED' || kind === 'ORDER_CANCELLED') && subject.reorder !== undefined) {
     return orderEndButtons(subject.reorder);

@@ -73,6 +73,7 @@ const CHANNEL = 'TELEGRAM_BOT';
 const CATEGORIES_SHOWN = 40;
 
 interface Turn {
+  readonly growth: BotRuntime['deps']['growth'];
   readonly shop: BotDigitalShop;
   readonly scope: TenantContext;
   readonly actor: ActorContext;
@@ -111,6 +112,7 @@ export async function digitalShopTurn(
   const shop = rt.deps.digitalShop;
   if (shop === undefined) return screen('bot.shop.closed', {}, [mainMenuButton()]);
   const turn: Turn = {
+    growth: rt.deps.growth,
     shop,
     scope: { ...scope, botInstanceId },
     // The turn's own actor names the job; where the sale happens decides how it is priced.
@@ -301,6 +303,7 @@ async function summary(
     tap(key, { action: 'VARIANT', variantId: variant.id, quantity: quantity + by }, undefined, 0);
   const buttons: CustomerButton[] = [];
   if (variant.available && variant.form === null) {
+    await turn.growth?.digitalSelection?.(scope, turn.customerId, variant.id, variant.revision);
     if (quantity > variant.minQuantity) buttons.push(step('shop.fewer', -1));
     if (quantity < variant.maxQuantity) buttons.push(step('shop.add', 1));
     buttons.push(

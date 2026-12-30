@@ -1,6 +1,10 @@
+import { assertAudiencePurchaseAccess } from '../../audience/application/audience.service.js';
 import type { OwnerExportAlerts } from '../../../platform/owner-alerts/application/ports.js';
 import {
+  AUDIENCE_ERROR_CODES,
   COMMERCE_ERROR_CODES,
+  canonicalAudienceDefinition,
+  type AudienceDefinitionInput,
   GIFT_CARD_EXPIRY_MAX_LEAD_MS,
   GIFT_CARD_EXPIRY_MIN_LEAD_MS,
   GIFT_CARD_EXPORT_TTL_MS,
@@ -11,6 +15,7 @@ import {
   type AuditWriter,
   type Clock,
   type CurrencyCode,
+  type GiftCardReactivateRequest,
   type IdGenerator,
   type IdempotencyStore,
   type Money,
@@ -91,6 +96,7 @@ export interface GiftCardBatchCreateCommand {
   readonly count: number;
   readonly expiresAt: Date;
   readonly perCustomerLimit: number | null;
+  readonly audience?: AudienceDefinitionInput;
   readonly reason: string;
   /** The face total the operator was shown: amount × count. */
   readonly expectedTotalMinor: bigint;
@@ -162,6 +168,12 @@ export class GiftCardAdminService {
     };
   }
 
+  async history(scope: TenantContext, actor: ActorContext, batchId: string, before?: string) {
+    await this.deps.guard.check(scope, actor, 'users.view');
+    await this.get(scope, actor, batchId);
+    return this.deps.repository.history(scope, batchId, before);
+  }
+
   async get(
     scope: TenantContext,
     actor: ActorContext,
@@ -185,7 +197,24 @@ export class GiftCardAdminService {
     };
     // Before anything is generated; a refusal is audited DENIED like the transaction's own.
     await this.authorize(scope, actor, GIFT_CARDS_CREATE_PERMISSION, denial);
+    const audience = command.audience ? canonicalAudienceDefinition(command.audience) : undefined;
+    // Gift eligibility always covers both shops. The unscoped audience engine
+    // deliberately preserves the VPN-only history of legacy campaigns.
+    if (
+      audience &&
+      !audience.qualifyingSales &&
+      (audience.purchase !== 'ANY' ||
+        audience.purchaseFilter != null ||
+        audience.lastPurchaseFrom !== null ||
+        audience.lastPurchaseBefore !== null ||
+        audience.noPurchaseForDays !== null)
+    )
+      throw errors.validation(
+        AUDIENCE_ERROR_CODES.DEFINITION_INVALID,
+        'Purchase filters must specify qualifying sales.',
+      );
     const requestHash = hashRequest({
+      ...(audience ? { audience } : {}),
       label: command.label,
       amountMinor: command.amountMinor.toString(),
       currency: command.currency,
@@ -253,6 +282,10 @@ export class GiftCardAdminService {
       denial,
       async (tx) => {
         await this.assertScopeActive(scope, tx);
+        if (audience) {
+          await this.deps.guard.check(scope, actor, 'users.view', tx);
+          await assertAudiencePurchaseAccess(this.deps.guard, scope, actor, audience, tx);
+        }
         if (!(await this.deps.features.isEnabled(scope, 'gift_cards', tx))) {
           throw errors.preconditionFailed(
             COMMERCE_ERROR_CODES.GIFT_CARDS_DISABLED,
@@ -276,6 +309,7 @@ export class GiftCardAdminService {
             label: command.label,
             amount: money(command.amountMinor, command.currency),
             codeCount: command.count,
+            ...(audience ? { audience } : {}),
             perCustomerLimit: command.perCustomerLimit,
             expiresAt: command.expiresAt,
             reason: command.reason,
@@ -303,6 +337,7 @@ export class GiftCardAdminService {
               currency: command.currency,
               count: command.count,
               faceTotalMinor,
+              ...(audience ? { audienceFingerprint: hashRequest(audience) } : {}),
               perCustomerLimit: command.perCustomerLimit,
               expiresAt: command.expiresAt.toISOString(),
               reason: command.reason,
@@ -525,6 +560,107 @@ export class GiftCardAdminService {
       },
     );
     return { view: await this.readView(scope, batchId), ...outcome };
+  }
+
+  async reactivate(
+    scope: TenantContext,
+    actor: ActorContext,
+    batchId: string,
+    command: GiftCardReactivateRequest,
+  ) {
+    refuseImpersonatedSecretWrite(actor, 'gift_card.batch_export');
+    const denial = {
+      action: 'gift_card.batch.reactivate',
+      entityType: 'GiftCardBatch',
+      entityId: batchId,
+      relatedPermissions: [GIFT_CARDS_DISABLE_PERMISSION],
+    };
+    const { idempotencyKey, ...input } = command;
+    const hash = hashRequest({ action: denial.action, batchId, ...input });
+    await runAuthorizedMutation(
+      this.mutationDeps(),
+      scope,
+      actor,
+      GIFT_CARDS_CREATE_PERMISSION,
+      denial,
+      async (tx) => {
+        await this.deps.guard.check(scope, actor, GIFT_CARDS_DISABLE_PERMISSION, tx);
+        await this.assertScopeActive(scope, tx);
+        const batch = await this.deps.repository.findBatch(scope, batchId, { lock: 'update' }, tx);
+        if (!batch) throw notFound();
+        if (await this.deps.idempotency.find(scope, WEB_NAMESPACE, idempotencyKey, hash, tx))
+          return;
+        if (!(await this.deps.features.isEnabled(scope, 'gift_cards', tx)))
+          throw errors.preconditionFailed(
+            COMMERCE_ERROR_CODES.GIFT_CARDS_DISABLED,
+            'Gift cards are switched off.',
+          );
+        const counts = await this.deps.repository.counts(scope, batchId, tx);
+        const mismatch = () =>
+          errors.conflict(
+            COMMERCE_ERROR_CODES.GIFT_CARD_CONFIRMATION_MISMATCH,
+            'Reload the batch and confirm again.',
+          );
+        if (
+          batch.state !== 'DISABLED' ||
+          !batch.disabledAt ||
+          batch.disabledAt.toISOString() !== command.disabledAt ||
+          !command.confirmed ||
+          counts.disabled < 1 ||
+          counts.disabled !== command.expectedUnredeemed ||
+          counts.disabled !== command.typedCount
+        )
+          throw mismatch();
+        if (
+          batch.amount.currency !== (await readWalletCurrency(this.deps.settings, scope, tx)) ||
+          batch.expiresAt.getTime() <= this.deps.clock.now().getTime()
+        )
+          throw errors.validation(
+            COMMERCE_ERROR_CODES.GIFT_CARD_BATCH_INVALID,
+            'The batch is expired or has a different currency.',
+          );
+        const codesReactivated = await this.deps.repository.reactivateBatch(
+          scope,
+          batchId,
+          batch.disabledAt,
+          tx,
+        );
+        if (codesReactivated !== counts.disabled) throw mismatch();
+        await this.deps.audit.record(
+          scope,
+          actor,
+          {
+            action: denial.action,
+            entityType: denial.entityType,
+            entityId: batchId,
+            before: {
+              state: 'DISABLED',
+              disabledAt: command.disabledAt,
+              disabledByAdminId: batch.disabledByAdminId,
+            },
+            after: { state: 'ACTIVE', codesReactivated, reason: command.reason },
+            result: 'SUCCESS',
+          },
+          tx,
+        );
+        await this.deps.outbox.write(tx, actor, {
+          eventType: 'GiftCardBatchReactivated',
+          aggregateType: 'GiftCardBatch',
+          aggregateId: batchId,
+          payload: { batchId, codesReactivated },
+        });
+        await rememberOnce(
+          this.deps.idempotency,
+          scope,
+          WEB_NAMESPACE,
+          idempotencyKey,
+          hash,
+          { batchId, codesReactivated },
+          tx,
+        );
+      },
+    );
+    return this.readView(scope, batchId);
   }
 
   private async readView(scope: TenantContext, batchId: string): Promise<GiftCardBatchView> {

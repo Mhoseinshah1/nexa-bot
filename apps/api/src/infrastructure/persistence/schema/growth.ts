@@ -80,6 +80,9 @@ export const purchaseRecoveryRules = pgTable(
   {
     tenantId: tenantId(),
     kind: text('kind').$type<RecoveryKind>().notNull(),
+    digitalBot: boolean('digital_bot').notNull().default(false),
+    digitalMiniApp: boolean('digital_mini_app').notNull().default(false),
+    digitalWeb: boolean('digital_web').notNull().default(false),
     enabled: boolean('enabled').notNull(),
     delayMinutes: integer('delay_minutes').notNull(),
     windowMinutes: integer('window_minutes').notNull(),
@@ -119,6 +122,42 @@ export const funnelObservations = pgTable(
     index('funnel_observations_time_idx').on(table.tenantId, table.observedAt),
     check('funnel_observations_stage_check', enumCheck('stage', OBSERVED_FUNNEL_STAGES)),
     check('funnel_observations_surface_check', enumCheck('surface', GROWTH_SURFACES)),
+    tenantPolicy(),
+  ],
+).enableRLS();
+
+// No digital draft order exists before confirmation. Retain one short-lived
+// eligible bot selection per customer without inventing an order or a sale.
+export const digitalRecoverySelections = pgTable(
+  'digital_recovery_selections',
+  {
+    tenantId: tenantId(),
+    customerId: uuid('customer_id').notNull(),
+    id: uuid('id').defaultRandom().notNull(),
+    botInstanceId: uuid('bot_instance_id').notNull(),
+    variantId: uuid('variant_id').notNull(),
+    revision: integer('revision').notNull(),
+    selectedAt: timestamptz('selected_at').notNull(),
+    expiresAt: timestamptz('expires_at').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.tenantId, table.customerId] }),
+    uniqueIndex('digital_recovery_selections_id').on(table.tenantId, table.id),
+    index('digital_recovery_selections_expiry').on(table.tenantId, table.expiresAt),
+    foreignKey({
+      name: 'digital_recovery_selections_customer_fk',
+      columns: [table.tenantId, table.customerId],
+      foreignColumns: [customers.tenantId, customers.id],
+    }),
+    foreignKey({
+      name: 'digital_recovery_selections_bot_fk',
+      columns: [table.tenantId, table.botInstanceId],
+      foreignColumns: [botInstances.tenantId, botInstances.id],
+    }),
+    check(
+      'digital_recovery_selections_window_check',
+      sql`selected_at < expires_at AND revision > 0`,
+    ),
     tenantPolicy(),
   ],
 ).enableRLS();

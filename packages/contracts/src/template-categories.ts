@@ -122,6 +122,7 @@ export const TEMPLATE_CATEGORY_PREFIXES: Readonly<Record<TemplateCategory, reado
     'bot.order.pending_reminder',
     // W10: the owner's purchase-recovery messages.
     'bot.recovery.',
+    'bot.digital_recovery.',
     'bot.reseller.',
     // PR-2: the reseller request's screens and the operator's messages to the applicant.
     'bot.reseller_request.',

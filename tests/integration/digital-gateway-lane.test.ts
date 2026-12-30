@@ -3,6 +3,7 @@ import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   DIGITAL_PAYMENT_METHODS,
+  DIGITAL_STORE_ACCESS_MODE_SETTING,
   VIRTUAL_SERVICES_FLAG,
   digitalMethodPermittedOn,
   money,
@@ -17,6 +18,7 @@ import {
   type UserId,
 } from '@nexa/contracts';
 import { digitalTermsTextHash } from '../../apps/api/src/modules/commerce/digital-orders/application/digital-order-confirm.service';
+import { DrizzleCustomerReminderFactsReader } from '../../apps/api/src/modules/commerce/messaging/infrastructure/drizzle-customer-reminder-facts.reader';
 import { timestampedSignatureOf } from '../../apps/api/src/modules/commerce/payments/infrastructure/timestamped-webhook-signature';
 import { SafeHttpClient } from '../../apps/api/src/infrastructure/net/safe-http';
 import { MockCustomBridge } from '../support/mock-custom-bridge';
@@ -27,6 +29,7 @@ import {
   createTestContext,
   SEED_IDS,
   tenantA,
+  tenantB,
   type TestContext,
 } from './harness';
 
@@ -1078,6 +1081,265 @@ describe('the digital shop’s own payment accounts', () => {
     ]);
   });
 
+  const saveRecovery = async (version: number, on: boolean) =>
+    ctx.container.growth.saveSettings(tenantA, owner, {
+      version,
+      idempotencyKey: randomUUID(),
+      retentionDays: null,
+      funnelEnabled: false,
+      attributionEnabled: false,
+      attributionWindowHours: null,
+      recoveryEnabled: true,
+      recoveryMaxMessages: 2,
+      recoveryPerDays: 7,
+      rules: [
+        { kind: 'SELECTION', enabled: false, digitalBot: on, delayMinutes: 1, windowMinutes: 60 },
+        { kind: 'INACTIVE', enabled: false, digitalWeb: on, delayMinutes: 1, windowMinutes: 60 },
+        { kind: 'EXPIRED', enabled: false, digitalWeb: on, delayMinutes: 1, windowMinutes: 60 },
+        { kind: 'CHECKOUT', enabled: true, digitalWeb: on, delayMinutes: 1, windowMinutes: 60 },
+      ],
+    });
+
+  it('rechecks the original shop channel and current tier before inviting another purchase', async () => {
+    await configure('WALLET');
+    const variantId = await product('INVENTORY', 3);
+    const { growthRecorder, purchaseRecovery, clock, digitalShop } = ctx.container;
+    await rows(sql`UPDATE customers SET first_bot_instance_id=${BOT} WHERE id=${buyer}`);
+    await saveRecovery(0, true);
+    const tierId = randomUUID();
+    await rows(sql`INSERT INTO reseller_tiers (id, tenant_id, name, pricing_mode, credit_limit_currency)
+      VALUES (${tierId}, ${tenantA.tenantId}, 'Digital recovery tier', 'LIST_PRICE', 'IRT')`);
+    // Only this tier has a Stars price. A retail shopper can still buy on the web.
+    await rows(
+      sql`UPDATE dp_variants SET policy = ${JSON.stringify({
+        termsFa: TERMS,
+        warrantyDays: null,
+        resellerOffers: [{ tierId, amountMinor: PRICE.toString(), fixedStars: '42' }],
+      })}::jsonb WHERE id=${variantId}`,
+    );
+    const resellerId = randomUUID();
+    await rows(sql`INSERT INTO resellers (id, tenant_id, customer_id, tier_id, status, credit_limit_amount)
+      VALUES (${resellerId}, ${tenantA.tenantId}, ${buyer}, ${tierId}, 'ACTIVE', NULL)`);
+    await growthRecorder.digitalSelection(SCOPE, buyer, variantId, 1);
+    const [selection] = await rows(
+      sql`SELECT id FROM digital_recovery_selections WHERE customer_id=${buyer}`,
+    );
+    const later = () => new Date(clock.now().getTime() + 120000);
+    const selected = () =>
+      purchaseRecovery.holds(tenantA, 'RECOVERY_SELECTION', String(selection?.['id']), later());
+    expect(await selected()).toBe(true);
+    await rows(sql`UPDATE resellers SET status='SUSPENDED' WHERE id=${resellerId}`);
+    expect(await selected()).toBe(false);
+
+    const { orderId } = await order(variantId);
+    const lookup = vi.spyOn(digitalShop, 'variant');
+    try {
+      expect(await purchaseRecovery.holds(tenantA, 'RECOVERY_CHECKOUT', orderId, later())).toBe(
+        true,
+      );
+      expect(lookup).not.toHaveBeenCalled();
+      await rows(
+        sql`UPDATE orders SET expires_at = now() - interval '1 minute' WHERE id = ${orderId}`,
+      );
+      await ctx.container.digitalWebCheckout.sweep(tenantA, 50);
+      const expired = () => purchaseRecovery.holds(tenantA, 'RECOVERY_EXPIRED', orderId, later());
+      expect(await expired()).toBe(true);
+      expect(lookup).toHaveBeenLastCalledWith(
+        expect.objectContaining(SCOPE),
+        'EXTERNAL_WEB',
+        variantId,
+        buyer,
+      );
+      const offer = await digitalShop.variant(SCOPE, 'EXTERNAL_WEB', variantId, buyer);
+      lookup.mockResolvedValueOnce({ ...offer, variant: { ...offer.variant, available: false } });
+      expect(await expired()).toBe(false);
+      lookup.mockRejectedValueOnce(new Error('Shop unavailable'));
+      expect(await expired()).toBe(false);
+      // A retail web offer disappears for a reseller in an unlisted tier.
+      const unlisted = randomUUID();
+      await rows(sql`INSERT INTO reseller_tiers (id, tenant_id, name, pricing_mode, credit_limit_currency)
+        VALUES (${unlisted}, ${tenantA.tenantId}, 'Unlisted tier', 'LIST_PRICE', 'IRT')`);
+      await rows(
+        sql`UPDATE resellers SET status='ACTIVE',tier_id=${unlisted} WHERE id=${resellerId}`,
+      );
+      expect(await expired()).toBe(false);
+    } finally {
+      lookup.mockRestore();
+    }
+  });
+
+  it('suppresses a selection if a previously open order settles after it', async () => {
+    await configure('WALLET');
+    const variantId = await product('INVENTORY', 3);
+    const { growthRecorder, purchaseRecovery, wallet, clock } = ctx.container;
+    await rows(sql`UPDATE customers SET first_bot_instance_id=${BOT} WHERE id=${buyer}`);
+    await saveRecovery(0, true);
+    await rows(sql`UPDATE dp_variants SET fixed_stars=42 WHERE id=${variantId}`);
+    const { orderId } = await order(variantId);
+    await growthRecorder.digitalSelection(SCOPE, buyer, variantId, 1);
+    const [selection] = await rows(
+      sql`SELECT id FROM digital_recovery_selections WHERE customer_id=${buyer}`,
+    );
+    const later = new Date(clock.now().getTime() + 120000);
+    const eligible = () =>
+      purchaseRecovery.holds(tenantA, 'RECOVERY_SELECTION', String(selection?.['id']), later);
+    expect(await eligible()).toBe(true);
+    await wallet.adjust(tenantA, owner, buyer, {
+      direction: 'CREDIT',
+      amountMinor: PRICE,
+      currency: 'IRT',
+      note: 'آزمایش',
+      idempotencyKey: randomUUID(),
+    });
+    await pay(orderId, 'WALLET');
+    expect(await eligible()).toBe(false);
+    const ahead = vi.spyOn(clock, 'now').mockReturnValue(later);
+    try {
+      await purchaseRecovery.runOnce(tenantA);
+      expect(
+        await rows(sql`SELECT 1 FROM customer_notifications WHERE kind='RECOVERY_SELECTION'`),
+      ).toEqual([]);
+    } finally {
+      ahead.mockRestore();
+    }
+  });
+
+  it('keeps an eligible pilot in the sweep behind a full page of inaccessible selections', async () => {
+    const variantId = await product('MANUAL', 0);
+    const { purchaseRecovery, settingsService } = ctx.container;
+    await saveRecovery(0, true);
+    await createAdmin(ctx.container, tenantA, {
+      username: 'digital-pilot',
+      roleKeys: ['owner'],
+      telegramUserId: TELEGRAM_ID,
+    });
+    await rows(sql`UPDATE customers SET first_bot_instance_id=${BOT} WHERE id=${buyer}`);
+    await rows(sql`INSERT INTO customers (id,tenant_id,telegram_user_id,first_name,first_bot_instance_id)
+      SELECT gen_random_uuid(), ${tenantA.tenantId}, n::text,'Visitor',${BOT}
+      FROM generate_series(920001,920100) n`);
+    await rows(sql`INSERT INTO digital_recovery_selections
+      (tenant_id,customer_id,bot_instance_id,variant_id,revision,selected_at,expires_at)
+      SELECT tenant_id,id,first_bot_instance_id,${variantId},1,
+        now()-CASE WHEN id=${buyer} THEN interval '2 minutes' ELSE interval '3 minutes' END,
+        now()+interval '30 minutes'
+      FROM customers WHERE tenant_id=${tenantA.tenantId} AND first_bot_instance_id=${BOT}`);
+    await settingsService.set(tenantA, owner, {
+      key: DIGITAL_STORE_ACCESS_MODE_SETTING,
+      value: 'AUTHORIZED_ADMINS',
+      expectedVersion: null,
+      idempotencyKey: randomUUID(),
+    });
+    expect(await purchaseRecovery.runOnce(tenantA)).toBe(1);
+    expect(
+      await rows(
+        sql`SELECT customer_id FROM customer_notifications WHERE kind='RECOVERY_SELECTION'`,
+      ),
+    ).toEqual([{ customer_id: buyer }]);
+    expect(await purchaseRecovery.runOnce(tenantA)).toBe(0);
+  });
+
+  it('isolates digital selection and checkout facts by tenant, subject kind and variant revision', async () => {
+    await configure('WALLET');
+    const variantId = await product('INVENTORY', 3);
+    await rows(sql`UPDATE customers SET first_bot_instance_id=${BOT} WHERE id=${buyer}`);
+    await saveRecovery(0, true);
+    await ctx.container.growthRecorder.digitalSelection(SCOPE, buyer, variantId, 1);
+    const [selected] = await rows(
+      sql`SELECT id FROM digital_recovery_selections WHERE customer_id=${buyer}`,
+    );
+    const selectionId = String(selected?.['id']);
+    const facts = new DrizzleCustomerReminderFactsReader(ctx.container.database.db);
+    const now = ctx.container.clock.now();
+    expect(await facts.digitalRecovery(tenantA, selectionId)).toBe(true);
+    expect(await facts.digitalRecovery(tenantB, selectionId)).toBe(false);
+    expect(await facts.valuesFor(tenantA, 'RECOVERY_SELECTION', selectionId, now)).toEqual({
+      title: 'گونه',
+    });
+    expect(await facts.valuesFor(tenantB, 'RECOVERY_SELECTION', selectionId, now)).toBeNull();
+    expect(await facts.valuesFor(tenantA, 'RECOVERY_CHECKOUT', selectionId, now)).toBeNull();
+    await rows(
+      sql`UPDATE digital_recovery_selections SET revision=revision+1 WHERE id=${selectionId}`,
+    );
+    expect(await facts.valuesFor(tenantA, 'RECOVERY_SELECTION', selectionId, now)).toBeNull();
+
+    const { orderId } = await order(variantId);
+    expect(await facts.digitalRecovery(tenantA, orderId)).toBe(true);
+    expect(await facts.digitalRecovery(tenantB, orderId)).toBe(false);
+    expect(await facts.valuesFor(tenantA, 'RECOVERY_CHECKOUT', orderId, now)).toEqual({
+      title: 'گونه',
+    });
+    expect(await facts.valuesFor(tenantB, 'RECOVERY_CHECKOUT', orderId, now)).toBeNull();
+    expect(await facts.valuesFor(tenantA, 'ORDER_PENDING_REMINDER', orderId, now)).toBeNull();
+    expect(await facts.valuesFor(tenantA, 'RECOVERY_SELECTION', orderId, now)).toBeNull();
+  });
+
+  it('requires explicit digital recovery consent, rechecks payment and supersedes bot selections', async () => {
+    await configure('WALLET');
+    const variantId = await product('INVENTORY', 3);
+    const { growthRecorder, purchaseRecovery, wallet, clock } = ctx.container;
+    await rows(sql`UPDATE customers SET first_bot_instance_id=${BOT} WHERE id=${buyer}`);
+    const later = () => new Date(clock.now().getTime() + 120000);
+    const selections = () =>
+      rows(sql`SELECT id FROM digital_recovery_selections WHERE customer_id=${buyer}`);
+    await rows(sql`UPDATE dp_variants SET fixed_stars=42 WHERE id=${variantId}`);
+    const select = () => growthRecorder.digitalSelection(SCOPE, buyer, variantId, 1);
+    await saveRecovery(0, false);
+    await select();
+    expect(await selections()).toHaveLength(0);
+    await saveRecovery(1, true);
+    // A recorder failure is isolated from the customer's purchase.
+    await expect(
+      growthRecorder.digitalSelection(SCOPE, buyer, 'invalid-uuid', 1),
+    ).resolves.toBeUndefined();
+    expect(await selections()).toHaveLength(0);
+    await select();
+    const [selected] = await selections();
+    const selectionId = String(selected?.['id']);
+    expect(await purchaseRecovery.holds(tenantA, 'RECOVERY_SELECTION', selectionId, later())).toBe(
+      true,
+    );
+    const { orderId } = await order(variantId);
+    expect(await purchaseRecovery.holds(tenantA, 'RECOVERY_SELECTION', selectionId, later())).toBe(
+      false,
+    );
+    const allowed = () => purchaseRecovery.holds(tenantA, 'RECOVERY_CHECKOUT', orderId, later());
+    expect(await allowed()).toBe(true);
+    await rows(sql`UPDATE customers SET marketing_opt_out_at=now() WHERE id=${buyer}`);
+    expect(await allowed()).toBe(false);
+    await rows(sql`UPDATE customers SET marketing_opt_out_at=NULL WHERE id=${buyer}`);
+    await saveRecovery(2, false);
+    expect(await allowed()).toBe(false);
+    await saveRecovery(3, true);
+    await wallet.adjust(tenantA, owner, buyer, {
+      direction: 'CREDIT',
+      amountMinor: PRICE,
+      currency: 'IRT',
+      note: 'آزمایش',
+      idempotencyKey: randomUUID(),
+    });
+    await pay(orderId, 'WALLET');
+    expect(await allowed()).toBe(false);
+
+    const inactive = () => purchaseRecovery.holds(tenantA, 'RECOVERY_INACTIVE', orderId, later());
+    expect(await inactive()).toBe(true);
+    const expired = await order(variantId);
+    expect(await inactive()).toBe(false);
+    await rows(
+      sql`UPDATE orders SET expires_at = now() - interval '1 minute' WHERE id = ${expired.orderId}`,
+    );
+    await ctx.container.digitalWebCheckout.sweep(tenantA, 50);
+    expect(
+      await purchaseRecovery.holds(tenantA, 'RECOVERY_EXPIRED', expired.orderId, later()),
+    ).toBe(true);
+    await configure('MANUAL_TRANSFER', TRANSFER);
+    const pending = await order(variantId);
+    const eligible = () =>
+      purchaseRecovery.holds(tenantA, 'RECOVERY_CHECKOUT', pending.orderId, later());
+    expect(await eligible()).toBe(true);
+    await pay(pending.orderId, 'MANUAL_TRANSFER');
+    expect(await eligible()).toBe(false);
+  });
+
   it('records a capped supplier purchase only through a paid execution intent and reconciles it once', async () => {
     await configure('WALLET');
     const variantId = await product('MANUAL', 0);
@@ -1181,6 +1443,49 @@ describe('the digital shop’s own payment accounts', () => {
       kind: 'CONFLICT',
     });
 
+    const simulation = {
+      action: 'START',
+      scenario: 'TIMEOUT',
+      manualFallback: true,
+      idempotencyKey: randomUUID(),
+    };
+    const simulate = (body: object) => supplierPurchases.simulate(tenantA, owner, intentId, body);
+    await expect(
+      supplierPurchases.simulate(tenantA, owner, randomUUID(), simulation),
+    ).rejects.toMatchObject({ kind: 'CONFLICT' });
+    const starts = await Promise.allSettled([
+      simulate(simulation),
+      simulate({ ...simulation, idempotencyKey: randomUUID() }),
+    ]);
+    expect(starts.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+    const check = async (state: string) => {
+      expect(await supplierPurchases.purchases(tenantA, owner, {})).toMatchObject({
+        items: [{ intentId, simulation: state, status: 'COMMITTED', reconciliation: null }],
+      });
+    };
+    await check('UNKNOWN');
+    await expect(simulate({ ...simulation, idempotencyKey: randomUUID() })).rejects.toMatchObject({
+      kind: 'CONFLICT',
+    });
+    await expect(
+      simulate({ action: 'CANCEL', idempotencyKey: randomUUID() }),
+    ).rejects.toMatchObject({ kind: 'CONFLICT' });
+    const inquiry = { action: 'INQUIRE', idempotencyKey: randomUUID() };
+    expect(await simulate(inquiry)).toEqual({ id: intentId });
+    expect(await simulate(inquiry)).toEqual({ id: intentId });
+    await check('DELIVERED');
+    await simulate({ action: 'REFUND', idempotencyKey: randomUUID() });
+    await check('REFUNDED');
+    expect((await ctx.container.costs.order(tenantA, owner, orderId)).observations).toEqual([]);
+    const range = {
+      from: new Date(ctx.container.clock.now().getTime() - 86400000).toISOString(),
+      to: new Date(ctx.container.clock.now().getTime() + 86400000).toISOString(),
+      currency: 'IRT',
+    };
+    expect(await supplierPurchases.report(tenantA, owner, range)).toMatchObject({
+      rows: [{ intentId, finding: 'OPEN', actual: null, gross: null }],
+      totals: [{ pending: 1, actual: null }],
+    });
     const evidence = {
       actualTotalMinor: '91000',
       reference: 'SYNTHETIC-REF',
@@ -1208,6 +1513,24 @@ describe('the digital shop’s own payment accounts', () => {
         idempotencyKey: randomUUID(),
       }),
     ).rejects.toMatchObject({ kind: 'CONFLICT' });
+    expect(
+      await supplierPurchases.report(tenantA, owner, { ...range, export: 'xlsx' }),
+    ).toMatchObject({
+      rows: [
+        {
+          intentId,
+          finding: 'VARIANCE',
+          variance: '1000',
+          actual: '91000',
+          estimated: '90000',
+          reference: evidence.reference,
+        },
+      ],
+      totals: [{ count: 1, executed: 1, actual: '91000', variance: '1000' }],
+    });
+    expect(
+      await supplierPurchases.report(tenantA, owner, { ...range, supplier: 'ABSENT' }),
+    ).toEqual({ rows: [], totals: [] });
     expect(await supplierPurchases.purchases(tenantA, owner, { status: 'EXECUTED' })).toMatchObject(
       {
         items: [

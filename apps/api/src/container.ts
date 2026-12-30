@@ -496,6 +496,7 @@ import {
   SERVICE_REMINDER_DEFAULTS,
   TERMS_ENFORCEMENT_FLAG,
   isNexaError,
+  MINIAPP_ERROR_CODES,
 } from '@nexa/contracts';
 import { DrizzleFeatureFlagRepository } from './modules/control/features/infrastructure/drizzle-feature-flags.repository.js';
 import {
@@ -843,6 +844,15 @@ import { DigitalRefundAttemptExecution } from './modules/commerce/payments/appli
 import { DigitalRefundOperatorService } from './modules/commerce/payments/application/digital-refund-operator.service.js';
 import { ManualFulfillmentService } from './modules/commerce/digital-fulfillment/application/manual-fulfillment.service.js';
 import { DrizzleManualFulfillmentRepository } from './modules/commerce/digital-fulfillment/infrastructure/drizzle-manual-fulfillment.repository.js';
+import {
+  SupplierRehearsalService,
+  SUPPLIER_JOB,
+} from './modules/commerce/digital-fulfillment/application/supplier-rehearsal.service.js';
+import {
+  SupplierRehearsalLoop,
+  REHEARSAL_INTERVAL_MS,
+} from './modules/commerce/digital-fulfillment/application/supplier-rehearsal-loop.js';
+import { DrizzleSupplierRehearsal } from './modules/commerce/digital-fulfillment/infrastructure/drizzle-supplier-rehearsal.js';
 import { SupplierPurchasesService } from './modules/commerce/digital-fulfillment/application/supplier-purchases.service.js';
 import { DrizzleSupplierPurchases } from './modules/commerce/digital-fulfillment/infrastructure/drizzle-supplier-purchases.js';
 import {
@@ -1572,6 +1582,8 @@ export interface Container {
   readonly digitalWebCheckout: DigitalWebCheckoutService;
   readonly digitalRefundOperator: DigitalRefundOperatorService;
   readonly manualFulfillment: ManualFulfillmentService;
+  readonly supplierRehearsal: SupplierRehearsalService;
+  readonly supplierRehearsalLoop: SupplierRehearsalLoop;
   readonly supplierPurchases: SupplierPurchasesService;
   readonly digitalRefundReconciliationLoop: DigitalRefundReconciliationLoop;
   /** Package FX: the central exchange rate, and the worker's lane that keeps it fresh. */
@@ -4687,20 +4699,24 @@ export function createContainer(
     return admin?.permissions.has(permission) === true;
   };
 
-  const canShopDigitally = async (
-    scope: TenantContext,
-    customerId: string,
-    tx?: TransactionScope,
-  ): Promise<boolean> => {
-    if (!(await featureFlagResolver.isEnabled(scope, VIRTUAL_SERVICES_FLAG.key, tx))) return false;
+  const digitalShopMode = async (scope: TenantContext, tx?: TransactionScope) => {
+    if (!(await featureFlagResolver.isEnabled(scope, VIRTUAL_SERVICES_FLAG.key, tx)))
+      return 'DISABLED';
     const setting = await settingsResolver.resolve(
       scope,
       DIGITAL_STORE_ACCESS_MODE_SETTING,
       tx,
       tx !== undefined,
     );
-    if (setting.storedValueInvalid) return false;
-    const mode = setting.value;
+    return setting.storedValueInvalid ? 'DISABLED' : setting.value;
+  };
+
+  const canShopDigitally = async (
+    scope: TenantContext,
+    customerId: string,
+    tx?: TransactionScope,
+  ): Promise<boolean> => {
+    const mode = await digitalShopMode(scope, tx);
     return (
       mode === 'PUBLIC' ||
       (mode === 'AUTHORIZED_ADMINS' &&
@@ -5193,6 +5209,7 @@ export function createContainer(
     sessions,
     clock,
   });
+  const manualRepository = new DrizzleManualFulfillmentRepository();
   const manualFulfillment = new ManualFulfillmentService({
     cipher: credentialCipher,
     suppliers: { plan: (...args) => supplierPurchases.plan(...args) },
@@ -5208,7 +5225,7 @@ export function createContainer(
     clock,
     scopeActivity: tenants,
     ids,
-    repository: new DrizzleManualFulfillmentRepository(),
+    repository: manualRepository,
     idempotency,
   });
   const digitalRefundReconciliationLoop = new DigitalRefundReconciliationLoop(
@@ -5624,6 +5641,11 @@ export function createContainer(
     ids,
   });
   const paymentServiceDeps: PaymentServiceDeps = {
+    isOwner: async (scope, actor, tx) =>
+      actor.type === 'WEB_ADMIN' &&
+      actor.id !== null &&
+      actor.impersonation === undefined &&
+      (await admins.roleKeysFor(scope, actor.id as AdminId, tx)).includes(OWNER_ROLE_KEY),
     operatorCancels: gatewayProviderRequestRepository,
     resellers: resellerService,
     resellerTiers: resellerTierProgression,
@@ -7137,6 +7159,33 @@ export function createContainer(
     ids,
   });
   const purchaseRecovery = new PurchaseRecoveryService({
+    digitalAllowed: canShopDigitally,
+    digitalOfferAvailable: async (scope, channel, variantId, customerId) => {
+      try {
+        const { variant } = await digitalShop.variant(scope, channel, variantId, customerId);
+        return variant.available;
+      } catch (error) {
+        if (!isNexaError(error) || error.code !== MINIAPP_ERROR_CODES.MINIAPP_NOT_FOUND) {
+          logger.warn({ tenantId: scope.tenantId }, 'Could not verify a digital recovery offer');
+        }
+        return false;
+      }
+    },
+    digitalAudience: async (scope, tx) => {
+      const mode = await digitalShopMode(scope, tx);
+      if (mode === 'PUBLIC') return 'PUBLIC' as const;
+      if (mode !== 'AUTHORIZED_ADMINS') return [];
+      // Bound the permission lookups by the Telegram admin roster, not the customer base.
+      const pilots = await telegramAdmins.reviewers(
+        scope,
+        'digital.catalog.edit',
+        newCorrelationId(ids.uuid()),
+        tx,
+      );
+      return pilots.flatMap(({ admin }) =>
+        admin.telegramUserId === null ? [] : [admin.telegramUserId],
+      );
+    },
     repository: growthRepository,
     notifier: customerNotifier,
     scopeActivity: tenants,
@@ -7309,8 +7358,30 @@ export function createContainer(
   });
 
   const reportAccess = new ReportAccess(guard, admins, opsLog);
+  const supplierRehearsal = new SupplierRehearsalService({
+    repository: new DrizzleSupplierRehearsal(manualRepository, clock),
+    shopEnabled: (scope, tx) => featureFlagResolver.isEnabled(scope, VIRTUAL_SERVICES_FLAG.key, tx),
+    access: reportAccess,
+    admins,
+    scopeActivity: tenants,
+    idempotency,
+    ids,
+    uow,
+    guard,
+    audit,
+    opsLog: opsLogWriter,
+    sessions,
+    clock,
+  });
+  const supplierRehearsalLoop = new SupplierRehearsalLoop(supplierRehearsal, {
+    scope: tenantFanOut.pass(SUPPLIER_JOB, { budgetMs: REHEARSAL_INTERVAL_MS }),
+    clock,
+    correlationId: () => newCorrelationId(ids.uuid()),
+    logger,
+  });
   const supplierPurchases = new SupplierPurchasesService({
     repository: new DrizzleSupplierPurchases(),
+    costs: { recordSupplierCharge: (...args) => costService.recordSupplierCharge(...args) },
     access: reportAccess,
     scopeActivity: tenants,
     idempotency,
@@ -12362,6 +12433,8 @@ export function createContainer(
     digitalRefundOperator,
     manualFulfillment,
     supplierPurchases,
+    supplierRehearsal,
+    supplierRehearsalLoop,
     digitalRefundReconciliationLoop,
     fx: fxService,
     fxRefreshLoop,
@@ -13144,6 +13217,7 @@ export function createContainer(
       await gatewayPaymentLoop.stop();
       await digitalGatewayPaymentLoop.stop();
       await digitalRefundReconciliationLoop.stop();
+      await supplierRehearsalLoop.stop();
       await serviceReminderLoop.stop();
       await nightlyReportLoop.stop();
       await supportSessionOutcomeLoop.stop();

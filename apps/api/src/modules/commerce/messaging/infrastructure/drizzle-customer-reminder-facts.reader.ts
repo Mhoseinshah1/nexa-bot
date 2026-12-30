@@ -1,3 +1,7 @@
+import {
+  digitalRecoveryValues,
+  isDigitalRecovery,
+} from '../../growth/infrastructure/digital-recovery-facts.js';
 import { recoveryKindOf } from '../../growth/application/ports.js';
 import { sql } from 'drizzle-orm';
 import {
@@ -31,6 +35,10 @@ import { ScopeBound } from '../../../../infrastructure/persistence/database-scop
 export class DrizzleCustomerReminderFactsReader {
   constructor(private readonly db: Database) {}
 
+  async digitalRecovery(scope: TenantContext, subjectId: string): Promise<boolean> {
+    return isDigitalRecovery(this.db, scope, subjectId);
+  }
+
   async valuesFor(
     scope: TenantContext,
     kind: CustomerNotificationKind,
@@ -58,18 +66,20 @@ export class DrizzleCustomerReminderFactsReader {
     }
     // W10: what the order was for and what it came to, as they were quoted.
     if (kind === 'RECOVERY_INACTIVE') return {};
-    if (recoveryKindOf(kind) !== null) {
+    const recovery = recoveryKindOf(kind);
+    if (recovery !== null) {
       const result = await this.db.execute(sql`
         SELECT line_title, total_amount, currency
         FROM (SELECT * FROM orders WHERE business_domain = 'VPN') orders
-        WHERE tenant_id = ${tenantId} AND id = ${subjectId} LIMIT 1`);
+        WHERE tenant_id = ${tenantId} AND id = ${subjectId}
+        LIMIT 1`);
       const row = result.rows[0] as
-        { line_title: string; total_amount: string; currency: string } | undefined;
-      if (row === undefined) return null;
+        { line_title: string; total_amount: string; currency: CurrencyCode } | undefined;
+      if (row === undefined) return digitalRecoveryValues(this.db, scope, recovery, subjectId);
       return {
         title: row.line_title,
-        ...(kind === 'RECOVERY_CHECKOUT'
-          ? { total: money(BigInt(row.total_amount), row.currency as CurrencyCode) }
+        ...(recovery === 'CHECKOUT'
+          ? { total: money(BigInt(row.total_amount), row.currency) }
           : {}),
       };
     }

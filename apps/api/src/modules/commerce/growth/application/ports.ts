@@ -1,4 +1,6 @@
 import type {
+  BotInstanceId,
+  SalesChannel,
   CustomerNotificationKind,
   FunnelStage,
   GrowthSettings,
@@ -43,6 +45,12 @@ export interface CampaignFigures {
   readonly refundedOrders: number;
 }
 
+/** A sweep limits digital candidates before sharing the queue with VPN.
+ * A send checks its one recipient through the live shop policy instead. */
+export type RecoveryLookup =
+  | { readonly orderId: string; readonly tx?: TransactionScope }
+  | { readonly digitalAudience: 'PUBLIC' | readonly string[]; readonly tx: TransactionScope };
+
 export interface GrowthRepository {
   settings(scope: TenantContext, tx?: TransactionScope): Promise<GrowthSettings>;
   /** False when the row is not at `expected` any more. */
@@ -68,6 +76,13 @@ export interface GrowthRepository {
   ): Promise<void>;
   botExists(scope: TenantContext, id: string, tx: TransactionScope): Promise<boolean>;
 
+  selectDigital(
+    scope: TenantContext,
+    customerId: UserId,
+    variantId: string,
+    revision: number,
+    at: Date,
+  ): Promise<void>;
   /** Written only while the owner collects it; once per customer, stage, surface and day. */
   observe(
     scope: TenantContext,
@@ -113,8 +128,19 @@ export interface GrowthRepository {
     kind: RecoveryKind,
     now: Date,
     limit: number,
-    options?: { readonly orderId?: string; readonly tx?: TransactionScope },
-  ): Promise<readonly { readonly orderId: string; readonly customerId: UserId }[]>;
+    options: RecoveryLookup,
+  ): Promise<
+    readonly {
+      readonly orderId: string;
+      readonly customerId: UserId;
+      readonly digital?: boolean;
+      readonly offer?: {
+        readonly botInstanceId: BotInstanceId;
+        readonly channel: SalesChannel;
+        readonly variantId: string;
+      };
+    }[]
+  >;
 
   /** Removes what is older than the owner keeps it. */
   purge(scope: TenantContext, now: Date, limit: number, tx: TransactionScope): Promise<number>;

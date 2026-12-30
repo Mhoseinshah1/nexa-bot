@@ -61,6 +61,11 @@ export const BACKUP_TABLE_DATA_EXCLUSIONS: readonly BackupTableDataExclusion[] =
       'Short-lived descriptions of reviewed Ticket photos. A restore keeps the conversations ' +
       'and starts without the previously derived descriptions.',
   },
+  {
+    table: 'miniapp_download_grants',
+    reason:
+      'One-use browser download grants. Restoring even a recent snapshot could revive a spent grant.',
+  },
 ] as const;
 
 /** The `pg_dump` arguments for the list: one `--exclude-table-data` per table, schema-qualified. */

@@ -80,6 +80,26 @@ export class MiniAppStaticController {
     this.files = loadMiniAppBuild(container.config.MINIAPP_DIST_DIR);
   }
 
+  // The ticket is a URL fragment. Never run Telegram or other third-party scripts here.
+  @Get('connection-download')
+  async download(@Res() reply: FastifyReply) {
+    const index = this.files.get('index.html');
+    if (!index) throw this.missing();
+    await reply
+      .header(
+        'Content-Security-Policy',
+        "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+      )
+      .header('Cache-Control', 'no-store')
+      .header('Referrer-Policy', 'no-referrer')
+      .header('Content-Type', index.type)
+      .send(
+        index.bytes
+          .toString()
+          .replace('<script src="https://telegram.org/js/telegram-web-app.js"></script>', ''),
+      );
+  }
+
   /** Hashed names: cached for a year, like the Web Admin's assets. */
   @Get('assets/:name')
   async asset(@Param('name') name: string, @Res() reply: FastifyReply): Promise<void> {

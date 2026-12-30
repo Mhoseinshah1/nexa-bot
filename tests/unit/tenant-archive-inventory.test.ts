@@ -99,6 +99,11 @@ describe('the tenant archive inventory', () => {
     expect(tenantArchiveClassOf('support_ai_future_table')).toBeNull();
   });
 
+  it('never restores live browser download grants while preserving session replay protection', () => {
+    expect(tenantArchiveClassOf('miniapp_download_grants')).toBe('NEVER');
+    expect(tenantArchiveClassOf('miniapp_sessions')).toBe('TENANT');
+  });
+
   it('names no table the schema does not have, and none twice', () => {
     const real = new Set(tables.map((table) => table.name));
     const named = [

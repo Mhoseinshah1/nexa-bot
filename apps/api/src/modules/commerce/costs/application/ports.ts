@@ -72,6 +72,7 @@ export interface CostObservationRecord {
 
 /** One settled sale, as far as its cost is concerned. */
 export interface CostedOrder {
+  readonly incompleteSupplierCosts?: boolean;
   readonly id: string;
   readonly purpose: CommercialOrderPurpose;
   readonly currency: CurrencyCode;
@@ -91,6 +92,7 @@ export interface CostedOrder {
 }
 
 export interface OrderMoneyMovements {
+  readonly supplyEstimateEligible: boolean;
   readonly refunded: bigint;
   readonly cashback: bigint;
   readonly commission: bigint;
@@ -196,6 +198,19 @@ export interface CostRepository {
     orderId: string,
     tx?: TransactionScope,
   ): Promise<CostObservationRecord[]>;
+  /** Original purchase currency by observation id, including superseded revisions. */
+  supplierCurrencies(
+    scope: TenantContext,
+    orderId: string,
+    tx?: TransactionScope,
+  ): Promise<ReadonlyMap<string, CurrencyCode>>;
+  referenceAvailable(
+    scope: TenantContext,
+    orderId: string,
+    rootId: string,
+    reference: string,
+    tx: TransactionScope,
+  ): Promise<boolean>;
   insertObservation(
     scope: TenantContext,
     observation: CostObservationRecord,

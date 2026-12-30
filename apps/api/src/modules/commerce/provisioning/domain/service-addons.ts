@@ -7,7 +7,14 @@ import {
   type ServiceExpiryCause,
   type ServiceState,
 } from '@nexa/contracts';
-import type { ServiceRecord } from '../application/ports.js';
+
+interface AddonService {
+  readonly missingOnPanelAt: Date | null;
+  readonly trafficLimitBytes: bigint;
+  readonly expiresAt: Date | null;
+  readonly trafficUsedBytes: bigint;
+  readonly state: ServiceState;
+}
 
 type ServiceAddon = 'ADD_TRAFFIC' | 'ADD_TIME' | 'ADD_TRAFFIC_TIME';
 
@@ -16,7 +23,7 @@ export function isIndependentAddon(kind: string): kind is ServiceAddon {
 }
 
 export function addonDeliveryProblem(
-  service: Pick<ServiceRecord, 'missingOnPanelAt' | 'trafficLimitBytes' | 'expiresAt'>,
+  service: Pick<AddonService, 'missingOnPanelAt' | 'trafficLimitBytes' | 'expiresAt'>,
   kind: ServiceAddon,
   purchasedTrafficBytes = 0n,
 ): 'SERVICE_MISSING' | 'UNLIMITED' | 'LIMIT_EXCEEDED' | null {
@@ -32,7 +39,7 @@ export function addonDeliveryProblem(
 
 /** An add-on changes what it bought; anything it did not can still keep the account expired. */
 export function completedAddon(
-  service: ServiceRecord,
+  service: AddonService,
   target: OperationTarget,
   observed: { readonly usedBytes: bigint | undefined; readonly disabled: boolean },
   now: Date,

@@ -9,6 +9,7 @@ import { applyTheme, type TelegramWebApp } from '../../apps/miniapp/src/telegram
 import { Support } from '../../apps/miniapp/src/screens/support';
 import { NewTicket, Ticket } from '../../apps/miniapp/src/screens/ticket';
 import { Apps } from '../../apps/miniapp/src/screens/apps';
+import { BrowserDownload } from '../../apps/miniapp/src/screens/browser-download';
 import { ServiceDetail } from '../../apps/miniapp/src/screens/service-detail';
 import { PayStatus } from '../../apps/miniapp/src/screens/pay-status';
 import { Gate } from '../../apps/miniapp/src/screens/gate';
@@ -592,6 +593,178 @@ it('opens the purchased service after the server reports delivery', async () => 
 describe('files-only service detail', () => {
   const serviceId = '01900000-0000-7000-8000-000000000001';
   const botLink = 'https://t.me/nexa_test_bot';
+
+  it.each(['ios', 'android', 'tdesktop'])(
+    'uses only external handoff in Telegram %s',
+    async (platform) => {
+      const openLink = vi.fn();
+      vi.stubGlobal('Telegram', { WebApp: { initData: 'test', platform, openLink } });
+      const token = 'x'.repeat(43);
+      routes[`GET /services/${serviceId}`] = () => ({
+        body: service({
+          id: serviceId,
+          connectionFiles: 'TELEGRAM',
+          connectionFilesDownload: true,
+        }),
+      });
+      routes[`POST /services/${serviceId}/connection-files/grant`] = () => ({
+        body: { token, secret: '123456' },
+      });
+      const anchor = vi
+        .spyOn(HTMLAnchorElement.prototype, 'click')
+        .mockImplementation(() => undefined);
+      render(<ServiceDetail serviceId={serviceId} />);
+      fireEvent.click(await screen.findByText(fa('miniapp.service_files_download')));
+      const open = await screen.findByText(fa('miniapp.files_browser'));
+      expect(screen.getByText(/123456/u)).toBeTruthy();
+      expect(openLink).not.toHaveBeenCalled();
+      fireEvent.click(open);
+      expect(openLink).toHaveBeenCalledWith(
+        window.location.origin + '/miniapp/connection-download#' + token,
+      );
+      expect(anchor).not.toHaveBeenCalled();
+      expect(calls).toHaveLength(2);
+    },
+  );
+
+  const defaultMatchMedia = window.matchMedia;
+  afterEach(() => {
+    window.matchMedia = defaultMatchMedia;
+  });
+
+  it('follows the external browser theme without reading Telegram or retaining a listener', () => {
+    const root = document.documentElement;
+    root.dataset['theme'] = 'dark';
+    const media = Object.assign(new EventTarget(), { matches: true });
+    const match = vi.fn(() => media);
+    Object.defineProperty(window, 'matchMedia', { value: match });
+    const sdk = vi.fn();
+    vi.stubGlobal('Telegram', {
+      get WebApp() {
+        return sdk();
+      },
+    });
+    const { unmount } = render(<BrowserDownload ticket={'a'.repeat(43)} />);
+    expect(match).toHaveBeenCalledWith('(prefers-color-scheme: light)');
+    expect(root.dataset['theme']).toBe('light');
+    media.matches = false;
+    media.dispatchEvent(new Event('change'));
+    expect(root.dataset['theme']).toBe('dark');
+    media.matches = true;
+    media.dispatchEvent(new Event('change'));
+    expect(root.dataset['theme']).toBe('light');
+    unmount();
+    expect(root.dataset['theme']).toBe('dark');
+    media.dispatchEvent(new Event('change'));
+    expect(root.dataset['theme']).toBe('dark');
+    expect(sdk).not.toHaveBeenCalled();
+    expect(calls).toHaveLength(0);
+  });
+
+  it('retains the default theme and PIN form in a browser without media queries', () => {
+    Object.defineProperty(window, 'matchMedia', { value: undefined });
+    document.documentElement.dataset['theme'] = 'dark';
+    render(<BrowserDownload ticket={'a'.repeat(43)} />);
+    expect(document.documentElement.dataset['theme']).toBe('dark');
+    expect(screen.getByLabelText(fa('miniapp.files_pin_prompt'))).toBeEnabled();
+    expect(calls).toHaveLength(0);
+  });
+
+  it('redeems a PIN without sending session credentials and never displays an error as a file', async () => {
+    const post = vi.fn(async () => new Response('error', { status: 404 }));
+    vi.stubGlobal('fetch', post);
+    render(<BrowserDownload ticket={'a'.repeat(43)} />);
+    fireEvent.change(screen.getByLabelText(fa('miniapp.files_pin_prompt')), {
+      target: { value: '۱۲۳۴۵۶' },
+    });
+    fireEvent.click(screen.getByText(fa('miniapp.service_files_download')));
+    await screen.findByText(fa('miniapp.files_failed'));
+    expect(post).toHaveBeenCalledWith(
+      '/miniapp/api/v1/connection-files/redeem',
+      expect.objectContaining({
+        credentials: 'omit',
+        cache: 'no-store',
+        body: JSON.stringify({ token: 'a'.repeat(43), secret: '123456' }),
+      }),
+    );
+    expect(screen.queryByRole('link')).toBeNull();
+    expect(screen.queryByText(fa('miniapp.files_save'))).toBeNull();
+  });
+
+  it('shows the provider cooldown and requires a fresh PIN after a limited browser download', async () => {
+    const error = {
+      kind: 'RATE_LIMITED',
+      code: 'miniapp.rate_limited',
+      details: { retryAfterSeconds: 17 },
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify({ error }), { status: 429 })),
+    );
+    render(<BrowserDownload ticket={'a'.repeat(43)} />);
+    fireEvent.change(screen.getByLabelText(fa('miniapp.files_pin_prompt')), {
+      target: { value: '۱۲۳۴۵۶' },
+    });
+    fireEvent.click(screen.getByText(fa('miniapp.service_files_download')));
+    await screen.findByText(fa('miniapp.files_browser_wait').replace('{seconds}', '17'));
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(screen.queryByText(fa('miniapp.files_save'))).toBeNull();
+  });
+
+  it('saves only the validated ZIP on an explicit browser click, then revokes it', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(new Uint8Array([80, 75, 3, 4]), {
+            headers: { 'Content-Type': 'application/zip' },
+          }),
+      ),
+    );
+    class BrowserURL extends URL {
+      static override createObjectURL = vi.fn(() => 'blob:archive');
+      static override revokeObjectURL = vi.fn();
+    }
+    vi.stubGlobal('URL', BrowserURL);
+    const saves: string[][] = [];
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      saves.push([this.href, this.download]);
+    });
+    const { unmount } = render(<BrowserDownload ticket={'a'.repeat(43)} />);
+    fireEvent.change(screen.getByLabelText(fa('miniapp.files_pin_prompt')), {
+      target: { value: '١۲3٤۵6' },
+    });
+    fireEvent.click(screen.getByText(fa('miniapp.service_files_download')));
+    const save = await screen.findByRole('button', { name: fa('miniapp.files_save') });
+    expect(saves).toHaveLength(0);
+    expect(screen.queryByRole('link')).toBeNull();
+    fireEvent.click(save);
+    expect(saves).toEqual([['blob:archive', 'nexa-connection-files.zip']]);
+    expect(document.querySelector('a[download]')).toBeNull();
+    unmount();
+    expect(BrowserURL.revokeObjectURL).toHaveBeenCalledWith('blob:archive');
+  });
+
+  it('reuses the claim after an unanswered send', async () => {
+    mountApi({ botLink });
+    routes[`GET /services/${serviceId}`] = () => ({
+      body: service({ id: serviceId, connectionFiles: 'TELEGRAM', connectionFilesDownload: true }),
+    });
+    routes[`POST /services/${serviceId}/connection-files/send`] = () => ({ status: 503 });
+    render(<ServiceDetail serviceId={serviceId} />);
+    for (let i = 0; i < 2; i++) {
+      fireEvent.click(await screen.findByText(fa('miniapp.service_files_send')));
+      await screen.findByText(fa('miniapp.service_files_check_bot'));
+    }
+    const keys = calls
+      .filter((c) => c.key.startsWith('POST'))
+      .map((c) => c.headers['idempotency-key']);
+    expect(keys).toHaveLength(2);
+    expect(keys[0]).toBeTruthy();
+    expect(keys[1]).toBe(keys[0]);
+  });
 
   it('distinguishes partial bot delivery and never opens chat as confirmation', async () => {
     mountApi({ botLink });

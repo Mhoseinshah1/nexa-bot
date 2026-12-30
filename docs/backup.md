@@ -19,14 +19,21 @@ delivering it.
 
 The dump is the whole database's SCHEMA, and its data except a closed list (v0.9.7):
 `backup-exclusions.ts` names each table whose ROWS are left out with the reason losing them on a
-restore is harmless — `admin_login_throttle` (login rate-limit counters) and `panel_probe_claims`
-(when a panel test last started) — and the manifest's `exclusions` carries every entry, so a
+restore is harmless, including `admin_login_throttle` (login rate-limit counters) and `panel_probe_claims`
+(when a panel test last started). The manifest's `exclusions` carries every entry, so a
 restorer reads what is missing and why. Nothing is excluded by prefix or because a table looks
 transient. `pg_dump` cannot filter rows, so the short-lived tables whose rows are partly work
 or re-run safety — `outbox_messages` (unpublished messages), `request_idempotency` (job and
 importer keys), the notification attempts and released claims (the dispatcher's invariant),
 `processed_messages` (the dedupe ledger) — stay in, and are bounded at the source instead: the
 retention jobs below keep only their window.
+
+The installation dump and the tenant archive both omit `miniapp_download_grants` data.
+A browser download ticket lasts at most 90 seconds and can be spent once across API replicas.
+After a restore the customer must request a new ticket. Restoring `miniapp_sessions` preserves
+launch replay protection without reviving consumed tickets. During a rollback, run backups
+and restores only with a version that knows this exclusion. An older tenant archiver refuses
+an unclassified table and an older installation dump could include its rows.
 
 ## The archive: 7-Zip with the owner's password, in ≤ 45 MiB parts (Round 4 PR-E)
 

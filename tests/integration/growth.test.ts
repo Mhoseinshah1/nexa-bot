@@ -16,6 +16,7 @@ import {
   type UserId,
 } from '@nexa/contracts';
 import { DrizzleProductRepository } from '../../apps/api/src/modules/commerce/catalog/infrastructure/drizzle-product.repository';
+import { DrizzleCustomerReminderFactsReader } from '../../apps/api/src/modules/commerce/messaging/infrastructure/drizzle-customer-reminder-facts.reader';
 import { PurchaseRecoveryService } from '../../apps/api/src/modules/commerce/growth/application/purchase-recovery.service';
 import { startFakeMarzban, type FakeMarzban } from '../support/fake-marzban';
 import {
@@ -481,6 +482,20 @@ describe('funnel, campaign links and purchase recovery (W09, W10, W11)', () => {
         sql`ALTER TABLE order_attributions_gone RENAME TO order_attributions`,
       );
     }
+  });
+
+  it('keeps the original VPN checkout amount outside the digital reminder lane', async () => {
+    const buyer = await customer('701111');
+    const { id } = await draft(buyer);
+    await confirm(buyer, id);
+    const facts = new DrizzleCustomerReminderFactsReader(ctx.container.database.db);
+    const now = ctx.container.clock.now();
+    expect(await facts.digitalRecovery(tenantA, id)).toBe(false);
+    expect(await facts.valuesFor(tenantA, 'RECOVERY_CHECKOUT', id, now)).toEqual({
+      title: 'پلن پایه',
+      total: money(250_000n, 'IRT'),
+    });
+    expect(await facts.valuesFor(tenantB, 'RECOVERY_CHECKOUT', id, now)).toBeNull();
   });
 
   it('writes once about each unfinished purchase, at the right time, with the right offer', async () => {
