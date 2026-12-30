@@ -1,16 +1,5 @@
-import {
-  and,
-  asc,
-  eq,
-  exists,
-  inArray,
-  isNotNull,
-  isNull,
-  lte,
-  notExists,
-  or,
-  sql,
-} from 'drizzle-orm';
+import { digitalMoneyInFlight } from '../../digital-orders/infrastructure/digital-money-in-flight.js';
+import { and, asc, eq, exists, isNotNull, isNull, lte, notExists, or, sql } from 'drizzle-orm';
 import { money, type CurrencyCode, type TenantContext } from '@nexa/contracts';
 import type { Database } from '../../../../infrastructure/persistence/database.js';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
@@ -86,14 +75,7 @@ export class DrizzleDigitalWebOrders implements DigitalWebOrders {
     const livePayment = tx
       .select({ one: sql`1` })
       .from(payments)
-      .where(
-        and(
-          eq(payments.tenantId, orders.tenantId),
-          eq(payments.orderId, orders.id),
-          eq(payments.businessDomain, 'DIGITAL'),
-          inArray(payments.state, ['PENDING', 'UNKNOWN']),
-        ),
-      );
+      .where(digitalMoneyInFlight(orders.tenantId, orders.id));
     const holdEnds = tx
       .select({ one: sql`1` })
       .from(dpInventoryItems)
@@ -159,14 +141,7 @@ export class DrizzleDigitalWebOrders implements DigitalWebOrders {
         )}`,
       })
       .from(payments)
-      .where(
-        and(
-          eq(payments.tenantId, requireTenantId(scope)),
-          eq(payments.orderId, orderId),
-          eq(payments.businessDomain, 'DIGITAL'),
-          inArray(payments.state, ['PENDING', 'UNKNOWN']),
-        ),
-      );
+      .where(digitalMoneyInFlight(requireTenantId(scope), orderId));
     return rows.length === 0 ? 'NONE' : rows.some(({ claimed }) => claimed) ? 'CLAIMED' : 'OPEN';
   }
 

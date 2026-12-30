@@ -43,6 +43,7 @@ import type {
   TetraPayProductionAttempt,
   TetraPayRepository,
 } from './tetrapay-ports.js';
+import { TETRAPAY_CLAIM_MS as CLAIM_MS } from './tetrapay-ports.js';
 import { GATEWAY_WEBHOOK_PATH_PREFIX } from './gateway-payment.service.js';
 import {
   PAYMENT_GATEWAY_EDIT_PERMISSION,
@@ -52,7 +53,6 @@ import {
 const PERMISSION = PAYMENT_GATEWAY_EDIT_PERMISSION;
 const RECONCILE = 'payments.reconcile';
 const WORKER_PERMISSION = 'maintenance.run';
-const CLAIM_MS = 30_000;
 const POLL_MS = 60_000;
 const TETRAPAY = 'TETRAPAY';
 const PRODUCTION = 'PRODUCTION';
@@ -191,7 +191,12 @@ export class TetraPayService {
                 evidence: attempt.evidence,
                 canAccept: productionCanAccept(attempt, now),
                 decision: attempt.partialRequest?.decision ?? null,
-                responseCode: attempt.partialRequest?.responseCode ?? null,
+                responseCode:
+                  attempt.partialRequest?.responseCode === 'UNKNOWN' &&
+                  attempt.partialRequest.retryAt !== undefined &&
+                  Date.parse(attempt.partialRequest.retryAt) <= now.getTime()
+                    ? 'RETRY_ALLOWED'
+                    : (attempt.partialRequest?.responseCode ?? null),
               },
             ],
       ),
@@ -516,7 +521,13 @@ export class TetraPayService {
           underpaid == null ||
           Date.parse(underpaid.decideBy) <= now.getTime() ||
           (prior !== null &&
-            (prior.retryAt === undefined || Date.parse(prior.retryAt) > now.getTime()))
+            (prior.retryAt === undefined ||
+              Date.parse(prior.retryAt) > now.getTime() ||
+              (prior.responseCode === 'UNKNOWN' &&
+                (prior.decision !== decision ||
+                  row.evidence?.status !== 'pending' ||
+                  (prior.receivedRial !== undefined &&
+                    prior.receivedRial !== underpaid.receivedRial)))))
         )
           throw unavailable('TETRAPAY_NOT_UNDERPAID');
         if (decision === 'accept' && !productionCanAccept(row, now))
@@ -526,6 +537,7 @@ export class TetraPayService {
           id: this.deps.ids.uuid(),
           decision,
           sentAt: now.toISOString(),
+          receivedRial: underpaid.receivedRial,
           responseCode: null,
         };
         await this.deps.repository.setProductionDecision(scope, id, request, tx);
@@ -574,7 +586,10 @@ export class TetraPayService {
         id,
         {
           ...reserved.request,
-          responseCode,
+          // A failed exchange says nothing about whether the decision took effect.
+          // Only a subsequent authenticated invoice read can permit another send.
+          responseCode: answer.kind === 'FAILED' ? 'UNKNOWN' : responseCode,
+          ...(answer.kind === 'FAILED' ? { unknownAt: now.toISOString() } : {}),
           ...(rejected ? { rejectedAt: now.toISOString() } : {}),
           ...(answer.kind === 'RATE_LIMITED'
             ? { retryAt: new Date(now.getTime() + (answer.retryAfterMs ?? POLL_MS)).toISOString() }

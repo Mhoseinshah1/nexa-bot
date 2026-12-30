@@ -988,6 +988,37 @@ describe('the digital shop’s own payment accounts', () => {
     expect(await stateOf(orderId)).toMatchObject({ paid: 0 });
   });
 
+  it.each(['receipt', 'gateway', 'unknown Stars'] as const)(
+    'keeps an expired order at the customer limit while money is in flight (%s)',
+    async (kind) => {
+      if (kind === 'receipt') await configure('MANUAL_TRANSFER', TRANSFER);
+      else await configure('TONPAYS', { secrets: { API_KEY: 'tp_digital_fixture_key_0001' } });
+      const variant = await product('INVENTORY', 2);
+      await rows(
+        sql`UPDATE dp_variants SET purchase_limits = '{"perCustomer":1}'::jsonb WHERE id = ${variant}`,
+      );
+      const { orderId } = await order(variant);
+      if (kind === 'receipt') {
+        const { paymentId } = await pay(orderId, 'MANUAL_TRANSFER');
+        await rows(sql`INSERT INTO payment_receipts (id, tenant_id, payment_id, customer_id, kind,
+          file_id, file_unique_id, bot_instance_id, created_at)
+          VALUES (${randomUUID()}, ${tenantA.tenantId}, ${paymentId}, ${buyer}, 'PHOTO', 'f', 'u', ${BOT}, now())`);
+      } else if (kind === 'unknown Stars') {
+        await rows(sql`INSERT INTO payments (id, tenant_id, customer_id, order_id, business_domain,
+          method, gateway_provider, state, amount, currency, reference, created_at, updated_at)
+          VALUES (${randomUUID()}, ${tenantA.tenantId}, ${buyer}, ${orderId}, 'DIGITAL', 'GATEWAY',
+            'TELEGRAM_STARS', 'UNKNOWN', ${PRICE}, 'IRT', ${randomUUID()}, now(), now())`);
+      } else {
+        await pay(orderId, 'TONPAYS');
+      }
+      await expect(order(variant)).rejects.toMatchObject({ kind: 'CONFLICT' });
+      await rows(
+        sql`UPDATE orders SET expires_at = now() - interval '1 minute' WHERE id = ${orderId}`,
+      );
+      await expect(order(variant)).rejects.toMatchObject({ kind: 'CONFLICT' });
+    },
+  );
+
   it('keeps digital stock reserved through an open gateway payment', async () => {
     await configure('TONPAYS', { secrets: { API_KEY: 'tp_digital_fixture_key_0001' } });
     const { orderId, lineId } = await order(await product('INVENTORY'));
