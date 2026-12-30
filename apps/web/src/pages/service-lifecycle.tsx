@@ -20,6 +20,7 @@ import {
   Select,
   type Column,
 } from '../ui/kit';
+import { keepPageWhileTurning } from '../ui/paging';
 import { useSubmissionKey } from '../submission-key';
 import { FilePicker } from '../ui/file-picker';
 import { RecordLink, recordHref } from '../ui/record-ref';
@@ -214,10 +215,12 @@ function Queue({ mayResolve }: { mayResolve: boolean }) {
   const [command, setCommand] = useState<RetryServiceWarning | null>(null);
   const [confirmed, setConfirmed] = useState(false);
   const client = useQueryClient();
-  const queue = useQuery({
-    queryKey: ['service-lifecycle', filter, cursor],
-    queryFn: () => fetchServiceLifecycle({ filter, ...(cursor ? { cursor } : {}) }),
-  });
+  const queue = useQuery(
+    keepPageWhileTurning({
+      queryKey: ['service-lifecycle', filter, cursor],
+      queryFn: () => fetchServiceLifecycle({ filter, ...(cursor ? { cursor } : {}) }),
+    }),
+  );
   const retry = useMutation({
     mutationFn: retryServiceWarning,
     onSuccess: () => submission.settle(),
@@ -292,7 +295,7 @@ function Queue({ mayResolve }: { mayResolve: boolean }) {
         r.retryAvailable && r.runId && (r.warning === 'FAILED' || r.warning === 'UNCONFIRMED') ? (
           <Button
             size="sm"
-            disabled={retry.isPending}
+            disabled={retry.isPending || queue.isPlaceholderData}
             onClick={() => {
               if (!r.runId) return;
               setConfirmed(false);
@@ -346,10 +349,10 @@ function Queue({ mayResolve }: { mayResolve: boolean }) {
             order="newest-first"
             shown={page.items.length}
             hasPrevious={pages.length > 0}
-            hasNext={page.next !== null}
+            hasNext={page.next !== null && !queue.isPlaceholderData}
             onPrevious={() => setPages(pages.slice(0, -1))}
             onNext={() => {
-              if (page.next) setPages([...pages, page.next]);
+              if (!queue.isPlaceholderData && page.next) setPages([...pages, page.next]);
             }}
           />
           {mayResolve && filter === 'HISTORICAL' && (
