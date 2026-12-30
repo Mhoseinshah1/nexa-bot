@@ -794,7 +794,7 @@ describe('the CI workflow', () => {
     expect(hits).toEqual([]);
   });
 
-  it('selects every job for every repository path its code reads', () => {
+  describe('selects every job for every repository path its code reads', () => {
     // The scope rules are sound only while no job is left out for a file it
     // reads. This scans what each skippable job runs for a line that names a
     // repository path and reads, imports, runs or copies it, and asks the
@@ -837,9 +837,8 @@ describe('the CI workflow', () => {
         return [source];
       }
     };
-    const missing: string[] = [];
+    const references = new Map<string, { output: string; description: string }[]>();
     let checked = 0;
-    const asked = new Map<string, Record<string, string>>();
     for (const [output, sources] of Object.entries(readers)) {
       for (const file of sources.flatMap(files)) {
         if (!/\.(m?ts|tsx|m?js|sh|ya?ml|caddy)$|\/bin\/[\w-]+$|Caddyfile/u.test(file)) continue;
@@ -858,21 +857,35 @@ describe('the CI workflow', () => {
             const probe = /\.\w+$|^Dockerfile|^\.dockerignore/u.test(named.split('/').pop()!)
               ? named
               : `${named}/__probe__`;
-            let decided = asked.get(probe);
-            if (decided === undefined) {
-              decided = scope('pull_request', probe);
-              asked.set(probe, decided);
-            }
+            const uses = references.get(probe) ?? [];
+            uses.push({ output, description: `${output}: ${file}:${i + 1} reads ${named}` });
+            references.set(probe, uses);
             checked += 1;
-            if (decided.full !== 'true' && decided[output] !== 'true') {
-              missing.push(`${output}: ${file}:${i + 1} reads ${named}`);
-            }
           }
         });
       }
     }
-    expect(checked, 'the scan found nothing: its patterns are wrong').toBeGreaterThan(100);
-    expect(missing).toEqual([]);
+    it('finds repository reads', () => {
+      expect(checked, 'the scan found nothing: its patterns are wrong').toBeGreaterThan(100);
+    });
+
+    // Keep every real single-path shell invocation, with a bounded number per test.
+    const probes = [...references.keys()].sort();
+    const batchSize = 80;
+    const batches = Array.from({ length: Math.ceil(probes.length / batchSize) }, (_, index) => ({
+      batch: index + 1,
+      paths: probes.slice(index * batchSize, (index + 1) * batchSize),
+    }));
+    it.each(batches)('checks path batch $batch', ({ paths }) => {
+      const missing: string[] = [];
+      for (const probe of paths) {
+        const decided = scope('pull_request', probe);
+        for (const { output, description } of references.get(probe)!) {
+          if (decided.full !== 'true' && decided[output] !== 'true') missing.push(description);
+        }
+      }
+      expect(missing).toEqual([]);
+    });
   });
 
   it('runs the update smoke beside the other two, never after them', () => {
