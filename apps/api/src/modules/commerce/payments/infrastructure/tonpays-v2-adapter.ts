@@ -252,6 +252,8 @@ export class TonPaysV2Adapter implements CardTransferGatewayAdapter {
           : {
               tonPaysV2: {
                 ...observed,
+                ...(invoice.receipts.length === 0 ? {} : { hasReceipts: true as const }),
+                ...(invoice.expires_at == null ? {} : { expiresAt: new Date(invoice.expires_at) }),
                 // An omitted field or failed lookup cannot revoke a previously observed page.
                 ...(refundUrl === undefined ? {} : { refundUrl }),
                 merchantFeeAmount:

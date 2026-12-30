@@ -101,6 +101,7 @@ import type {
 import type { TonPaysV2RefundReconciliation } from './tonpays-v2-refund-reconciliation.js';
 import {
   TONPAYS_V2_CARD_CHANGE_COOLDOWN_SECONDS,
+  TONPAYS_V2_RECEIPT_SEEN,
   tonPaysV2InvoiceVerdict,
   tonPaysV2ReceiptAvailable,
   tonPaysV2ReceiptDeadline,
@@ -2303,6 +2304,33 @@ export class GatewayPaymentService {
         ? null
         : lateNext;
 
+    // The usual cadence stops just BEFORE Nexa's deadline. A missed expiry
+    // webhook must not strand an invoice whose last read still said pending.
+    // Wait a full minute after both clocks, sharing the existing durable budget.
+    // A failed read of a pending invoice can also consume a slot. A 404 for
+    // a lost create remains uncertain even after the last automatic read.
+    const checkExpiry =
+      tonPaysV2 !== undefined &&
+      invoice.outcome === null &&
+      (paymentState === 'PENDING' || paymentState === 'EXPIRED') &&
+      reviewUntil === null &&
+      signedApproval === null &&
+      (outcome.kind === 'OBSERVED'
+        ? outcome.tonPaysV2?.status === 'pending'
+        : invoice.providerStatus === 'pending' || byOrderId);
+    const expiryCheck =
+      checkExpiry &&
+      expiresAt !== null &&
+      invoice.postDeadlineInquiries + Number(postDeadline) < POST_DEADLINE_INQUIRY_MAX
+        ? new Date(
+            Math.max(
+              at.getTime(),
+              expiresAt.getTime(),
+              outcome.kind === 'OBSERVED' ? (outcome.tonPaysV2?.expiresAt?.getTime() ?? 0) : 0,
+            ) + 60_000,
+          )
+        : null;
+
     if (outcome.kind !== 'OBSERVED') {
       const needsRotationReview =
         unanchoredTonPaysV2 || (rotatedTonPaysV2 && outcome.kind === 'NOT_FOUND');
@@ -2335,8 +2363,8 @@ export class GatewayPaymentService {
       }
       /*
        * Round 11 A8: a rate limit only DELAYS. It never changes the attempt: no state, no
-       * deadline moved, no post-deadline allowance spent and an operator's request left
-       * standing (`rateLimited` below).
+       * deadline moved. V2 expiry probes consume a bounded read even on a 429.
+       * Other lanes keep their allowance and the operator's request standing.
        *
        * - Provider 429: not before the later of 60 s and what the limiter now pauses the key for
        *   (the provider's `Retry-After`, else the back-off, which grows with each consecutive
@@ -2378,17 +2406,29 @@ export class GatewayPaymentService {
        * post-deadline one, and the bound above stops the row at
        * `POST_DEADLINE_INQUIRY_MAX + GATEWAY_DECISION_RETRY_MAX`.
        */
+      // A manual V2 expiry check can pass the automatic cap once. It must not
+      // turn a persistent 429 into a perpetual operator request. Signed approvals,
+      // recorded decisions and the configured late-credit window keep their lanes.
+      const expiryProbe =
+        checkExpiry &&
+        postDeadline &&
+        !lateWindowOpen &&
+        !approvalUndecided &&
+        !signedApprovalRecheck;
       const ordinaryNextInquiryAt =
         scheduled !== null
           ? scheduled
           : // Round 11 A8: an operator's "ask again" that met a rate limit is asked once allowed.
-            operatorAsked && notBefore !== null
+            operatorAsked && !expiryProbe && notBefore !== null
             ? notBefore
             : approvalUndecided
               ? new Date(
                   Math.max(at.getTime() + RECORDED_OUTCOME_RETRY_MS, notBefore?.getTime() ?? 0),
                 )
-              : lateNextAllowed;
+              : (lateNextAllowed ??
+                (expiryCheck !== null && notBefore !== null && notBefore > expiryCheck
+                  ? notBefore
+                  : expiryCheck));
       // One fresh authenticated read if a signed approval's ordinary inquiry lane would stop.
       // Its marker is consumed by that read, including when a replica takes it after a restart.
       const retryKnownApproval =
@@ -2422,6 +2462,7 @@ export class GatewayPaymentService {
             // so does Nexa's own back-off when the provider sent none.
             ...(notBefore === null ? {} : { notBefore }),
             rateLimited: outcome.kind === 'RATE_LIMITED',
+            ...(expiryProbe ? { expiryProbe: true as const } : {}),
             claimedUntil: leaseUntil,
             ...(tonPaysV2 === undefined
               ? {}
@@ -2748,9 +2789,43 @@ export class GatewayPaymentService {
         (verdict === 'APPROVED' ||
         (verdict === 'MISMATCH' && !eligible && paymentState !== 'UNKNOWN')
           ? new Date(at.getTime() + RECORDED_OUTCOME_RETRY_MS)
-          : lateNextAllowed);
+          : (lateNextAllowed ?? (verdict === 'OPEN' ? expiryCheck : null)));
       const retryKnownApproval =
         verdict === 'OPEN' && ordinaryNextInquiryAt === null && mayScheduleSignedApprovalRecheck;
+      // Under the existing invoice lock, record receipt presence only once.
+      // An omitted receipt or a transient error must not erase the observation.
+      const observed = verdict === 'MISMATCH' ? undefined : outcome.tonPaysV2;
+      const receiptSeen =
+        observed !== undefined &&
+        (observed.hasReceipts === true || observed.status === 'expired') &&
+        (await this.deps.invoices.hasTonPaysV2ReceiptEvidence(scope, invoice.paymentId, tx));
+      if (observed?.hasReceipts === true && !receiptSeen) {
+        await this.deps.audit.record(
+          scope,
+          actor,
+          {
+            action: TONPAYS_V2_RECEIPT_SEEN,
+            entityType: 'Payment',
+            entityId: invoice.paymentId,
+            before: null,
+            after: { receiptObserved: true },
+            result: 'SUCCESS',
+          },
+          tx,
+        );
+      }
+      // Only a terminal decision can reverse an earlier transfer. Keep the
+      // previous figures and the customer's remainder/refund actions intact.
+      const amountDropped =
+        verdict === 'OPEN' &&
+        observed !== undefined &&
+        (invoice.tonPaysV2PaidAmount ?? 0n) > observed.paidAmount;
+      const disputedExpiry =
+        observed?.status === 'expired' &&
+        (observed.hasReceipts === true ||
+          receiptSeen ||
+          amountDropped ||
+          invoice.providerPaid === true);
       const nextInquiryAt = retryKnownApproval
         ? new Date(at.getTime() + RECORDED_OUTCOME_RETRY_MS)
         : ordinaryNextInquiryAt;
@@ -2758,7 +2833,10 @@ export class GatewayPaymentService {
         scope,
         invoice.paymentId,
         {
-          status: tonPaysV2 !== undefined && verdict === 'MISMATCH' ? null : outcome.status,
+          status:
+            (tonPaysV2 !== undefined && verdict === 'MISMATCH') || amountDropped
+              ? null
+              : outcome.status,
           // A bound recovered invoice with both witnesses is paid for review; the first
           // recovery pass still cannot settle or credit it.
           paid:
@@ -2771,7 +2849,13 @@ export class GatewayPaymentService {
                   : false,
           requestAmount: outcome.requestAmount,
           finalAmount: outcome.finalAmount,
-          errorCode: retryKnownApproval ? TONPAYS_V2_APPROVAL_RECHECK : null,
+          errorCode: retryKnownApproval
+            ? TONPAYS_V2_APPROVAL_RECHECK
+            : disputedExpiry
+              ? 'nexa.tonpays_v2_expiry_review'
+              : amountDropped
+                ? 'nexa.tonpays_v2_amount_review'
+                : null,
           // A webhook's hinted id for a lost create, now VERIFIED by the provider's own
           // order id: adopted. Nothing else is ever adopted.
           // Round 10 C1: asked by order id, the reference the signed answer named is adopted.
@@ -2814,7 +2898,7 @@ export class GatewayPaymentService {
                   expiresAt: outcome.tetraPay.expiresAt ?? invoice.tetraPay?.expiresAt ?? null,
                 },
               }),
-          ...(outcome.tonPaysV2 === undefined || verdict === 'MISMATCH'
+          ...(outcome.tonPaysV2 === undefined || verdict === 'MISMATCH' || amountDropped
             ? {}
             : {
                 tonPaysV2: {
@@ -2906,6 +2990,7 @@ export class GatewayPaymentService {
         eligible &&
         verdict === 'OPEN' &&
         outcome.status === 'pending' &&
+        !amountDropped &&
         outcome.tonPaysV2?.paidAmount === 0n &&
         observedCard != null &&
         this.deps.cardTransfer !== undefined
@@ -2993,6 +3078,7 @@ export class GatewayPaymentService {
       if (
         this.deps.providerRequests !== undefined &&
         outcome.facts !== undefined &&
+        !amountDropped &&
         (tonPaysV2 === undefined || verdict !== 'MISMATCH')
       ) {
         const recorded = await this.deps.providerRequests.recordFacts(
@@ -5332,13 +5418,15 @@ export class GatewayPaymentService {
     // The atomic scheduling fence preserves both the spacing and provider Retry-After.
     if (
       view.invoice.provider === 'TONPAYS_V2' &&
-      view.invoice.creationState === 'CREATED' &&
+      (view.invoice.creationState === 'CREATED' ||
+        view.invoice.creationState === 'CREATE_UNKNOWN') &&
       (view.invoice.botInstanceId === null || view.invoice.botInstanceId === scope.botInstanceId) &&
       ((view.invoice.outcome === null &&
         (view.payment.state === 'UNKNOWN' ||
           view.payment.state === 'EXPIRED' ||
           (view.payment.state === 'PENDING' &&
-            (gatewaySettlementDeadline(view.payment)?.getTime() ?? 0) <= now.getTime()))) ||
+            (view.invoice.creationState === 'CREATE_UNKNOWN' ||
+              (gatewaySettlementDeadline(view.payment)?.getTime() ?? 0) <= now.getTime())))) ||
         (view.payment.state === 'FAILED' &&
           view.invoice.outcome === 'UNSUCCESSFUL' &&
           view.invoice.providerStatus === 'rejected') ||

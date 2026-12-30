@@ -23,6 +23,7 @@ import {
   nextState,
   orderIdSchema,
   paymentIdSchema,
+  paymentAbsenceSchema,
   paymentSituationOf,
   REFUND_REFUSAL_UNDECIDED,
   type PaymentOperation,
@@ -375,6 +376,11 @@ export interface PaymentServiceDeps {
    */
   readonly commercialActions: Pick<CommercialActionRepository, 'findByOrderId'>;
   readonly guard: PermissionGuard;
+  readonly isOwner?: (
+    scope: TenantContext,
+    actor: ActorContext,
+    tx?: TransactionScope,
+  ) => Promise<boolean>;
   /**
    * Reads `sales.payment_window_minutes`, and nothing else.
    *
@@ -445,6 +451,8 @@ export interface PaymentServiceDeps {
     | 'requestReconcileInquiry'
     | 'requestInquiry'
     | 'markLateCredited'
+    | 'lockByProviderOrderId'
+    | 'recordOutcome'
     | 'closeTonPaysV2Rejection'
     | 'recordTetraPayWalletApplication'
     | 'providerOrderIdTaken'
@@ -5520,7 +5528,28 @@ export class PaymentService {
             { state: payment.state },
           );
         }
-        const invoice = await this.deps.gatewayInvoices.findByPayment(scope, paymentId, tx);
+        let invoice = await this.deps.gatewayInvoices.findByPayment(scope, paymentId, tx);
+        if (input.to === 'FAILED' && invoice?.provider === 'TONPAYS_V2') {
+          // The inbox FK takes a key-share lock on the account. Wait for any
+          // incoming approval, then freeze the invoice before reading operationFacts.
+          // Keep the payment → account → invoice order used by CONFIRM_ABSENCE.
+          const account = await this.deps.gatewayCredentials.lockTonPaysV2Account?.(scope, tx);
+          invoice = await this.deps.gatewayInvoices.lockByProviderOrderId(
+            scope,
+            'TONPAYS_V2',
+            invoice.providerOrderId,
+            tx,
+          );
+          if (
+            account == null ||
+            invoice?.paymentId !== paymentId ||
+            invoice.tonPaysV2?.accountId !== account.id
+          )
+            throw errors.conflict(
+              COMMERCE_ERROR_CODES.PAYMENT_STATE_INVALID,
+              'The TonPays account or payment evidence has changed.',
+            );
+        }
         const status = invoice?.providerStatus ?? null;
         /*
          * R5A item 4: a late approval already credited this payment's amount to the wallet
@@ -5798,6 +5827,8 @@ export class PaymentService {
       rows.map((row) => row.id),
       tx,
     );
+    const owner =
+      facts.some((row) => row.canConfirmAbsence) && (await this.deps.isOwner?.(scope, actor, tx));
     const result = new Map<string, PaymentOperation[]>();
     const now = this.deps.clock.now();
     for (const payment of rows) {
@@ -5840,6 +5871,20 @@ export class PaymentService {
             ['FAILED', 'CONFIRMED'].includes(payment.state)))
       )
         actions.push('REFRESH');
+      if (
+        owner &&
+        row.canConfirmAbsence &&
+        row.untouched &&
+        payment.method === 'GATEWAY' &&
+        payment.gatewayProvider === 'TONPAYS_V2' &&
+        payment.state === 'EXPIRED' &&
+        payment.expiresAt !== null &&
+        payment.expiresAt <= now &&
+        payment.customerSignalledAt === null &&
+        payment.providerReviewUntil === null &&
+        payment.evidenceKind === null
+      )
+        actions.push('CONFIRM_ABSENCE');
       result.set(payment.id, actions);
     }
     return result;
@@ -5862,6 +5907,7 @@ export class PaymentService {
     const requestHash = hashRequest({
       paymentId,
       operation,
+      ...(input.absence === undefined ? {} : { absence: input.absence }),
       note: note ?? null,
       admin: adminIdOf(actor),
     });
@@ -5889,12 +5935,32 @@ export class PaymentService {
           throw errors.notFound(COMMERCE_ERROR_CODES.PAYMENT_NOT_FOUND, 'Unknown payment.');
         const repeated = await replay(tx);
         if (repeated !== null) return repeated.result.requested;
-        const options = await this.operationOptions(scope, actor, [payment], tx);
         const invalid = () =>
           errors.conflict(
             COMMERCE_ERROR_CODES.PAYMENT_STATE_INVALID,
             'Payment operation is no longer available.',
           );
+        // Freeze both the credential epoch and the invoice before rechecking the
+        // operational predicates. A queued inquiry, provider hint or payout vetoes release.
+        if (operation === 'CONFIRM_ABSENCE') {
+          const proof = paymentAbsenceSchema.safeParse(input.absence);
+          if (!proof.success || note !== undefined) throw invalid();
+          const account = await this.deps.gatewayCredentials.lockTonPaysV2Account?.(scope, tx);
+          const invoice = await this.deps.gatewayInvoices.lockByProviderOrderId(
+            scope,
+            'TONPAYS_V2',
+            proof.data.orderId,
+            tx,
+          );
+          if (
+            account == null ||
+            invoice?.paymentId !== paymentId ||
+            invoice.tonPaysV2?.accountId !== account.id ||
+            invoice.tonPaysV2.credentialSetAt !== account.setAt.toISOString()
+          )
+            throw invalid();
+        }
+        const options = await this.operationOptions(scope, actor, [payment], tx);
         if (
           actor.type !== 'WEB_ADMIN' ||
           input.confirmed !== true ||
@@ -5972,6 +6038,20 @@ export class PaymentService {
             )
               throw invalid();
             break;
+          case 'CONFIRM_ABSENCE':
+            // Administrative closure only. The expired payment, order and ledger
+            // stay intact. Retain the lost-create identity for late callback review.
+            if (
+              !(await this.deps.gatewayInvoices.recordOutcome(
+                scope,
+                paymentId,
+                'UNSUCCESSFUL',
+                now,
+                tx,
+              ))
+            )
+              throw invalid();
+            break;
           case 'REFRESH':
             requested = await this.deps.gatewayInvoices.requestReconcileInquiry(
               scope,
@@ -5998,6 +6078,14 @@ export class PaymentService {
               requested,
               ...(operation === 'ARCHIVE' || operation === 'RESTORE'
                 ? { archived: operation === 'ARCHIVE' }
+                : {}),
+              ...(operation === 'CONFIRM_ABSENCE' && input.absence !== undefined
+                ? {
+                    providerOrderId: input.absence.orderId,
+                    supportReference: input.absence.supportReference,
+                    noObligation: true,
+                    confirmedAt: now.toISOString(),
+                  }
                 : {}),
               ...(note === undefined ? {} : { internalNote: note }),
             },

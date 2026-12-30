@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   PAYMENT_OPS_QUEUES,
   classifyListSearch,
@@ -347,6 +347,105 @@ describe('the Payment Operations Center', () => {
         expect((await service.get(tenantA, owner, id)).state).toBe('UNKNOWN');
       }
     }
+  });
+
+  it('F-01 archives a lost create recovered by an authenticated, terminal unpaid inquiry', async () => {
+    const account = await createV2Account();
+    const id = await payment({ provider: 'TONPAYS_V2', state: 'FAILED' });
+    const at = new Date();
+    // A prior worker adopted the ID by inquiry but retained the original creation state.
+    await invoice(id, 'TONPAYS_V2', {
+      creation_state: 'CREATE_UNKNOWN',
+      creation_sent_at: new Date(+at - 60_000),
+      created_invoice_at: null,
+      tonpays_v2_account_id: account.id,
+      provider_status: 'cancelled',
+      provider_paid: false,
+      last_inquiry_at: at,
+      last_successful_inquiry_at: at,
+      outcome: 'UNSUCCESSFUL',
+      outcome_at: at,
+      tonpays_v2_paid_amount: 0,
+    });
+    expect(
+      await ctx.container.payments.operate(tenantA, owner, id, {
+        operation: 'ARCHIVE',
+        confirmed: true,
+        idempotencyKey: 'ops-archive-recovered',
+      }),
+    ).toBe(true);
+    const archived = await ops().list(tenantA, owner, { search: { workspace: 'archived' } }, {});
+    expect(archived.items.map((row) => row.id)).toEqual([id]);
+  });
+
+  it('F-01 rejects historical failure when a concurrent signed approval is committing', async () => {
+    const account = await createV2Account();
+    const id = await payment({ provider: 'TONPAYS_V2', state: 'UNKNOWN' });
+    const at = new Date();
+    await invoice(id, 'TONPAYS_V2', {
+      tonpays_v2_account_id: account.id,
+      provider_status: 'rejected',
+      provider_paid: false,
+      last_inquiry_at: at,
+      last_successful_inquiry_at: at,
+      outcome: 'UNSUCCESSFUL',
+      outcome_at: at,
+      tonpays_v2_paid_amount: 0,
+    });
+    expect(await listed('NEEDS_RECONCILIATION')).toEqual([id]);
+    const decision = await ctx.container.database.withClient(async (holder) => {
+      await holder.query('BEGIN');
+      try {
+        // The inbox FK holds a key-share lock until COMMIT. The operator must wait
+        // for its verdict before reading the evidence that could authorize FAILED.
+        await holder.query(
+          `INSERT INTO tonpays_v2_callback_inbox
+            (tenant_id, provider_account_id, delivery_id, event, invoice_id, order_id, payer,
+             currency, request_amount, final_amount, paid_amount, payer_fee_amount, merchant_fee_amount,
+             provider_created_at, provider_updated_at, evidence_digest, received_at, next_attempt_at)
+          SELECT tenant_id, tonpays_v2_account_id, 'approval-during-close', 'invoice.approved',
+            provider_invoice_id, provider_order_id, provider_user_id, 'IRR', sent_amount, sent_amount,
+            sent_amount, 0, 0, now(), now(), repeat('a',64), now(), now()
+          FROM gateway_invoices WHERE payment_id=$1`,
+          [id],
+        );
+        let finished = false;
+        const outcome = ctx.container.payments
+          .reconcileGatewayPayment(tenantA, owner, id, {
+            to: 'FAILED',
+            note: null,
+            idempotencyKey: 'ops-concurrent-signed-approval',
+          })
+          .then(
+            (result) => result.state,
+            (error: unknown) => (isNexaError(error) ? error.code : 'unexpected'),
+          )
+          .finally(() => {
+            finished = true;
+          });
+        await vi.waitFor(
+          async () => {
+            const waiters = await holder.query(
+              `SELECT pid FROM pg_stat_activity WHERE datname=current_database()
+             AND pg_backend_pid()=ANY(pg_blocking_pids(pid))`,
+            );
+            expect(finished || waiters.rows.length > 0).toBe(true);
+          },
+          { timeout: 5000 },
+        );
+        await holder.query('COMMIT');
+        return outcome;
+      } catch (error) {
+        await holder.query('ROLLBACK');
+        throw error;
+      }
+    });
+    expect(decision).toBe('commerce.payment_state_invalid');
+    expect((await ctx.container.payments.get(tenantA, owner, id)).state).toBe('UNKNOWN');
+    expect(await listed('NEEDS_RECONCILIATION')).toEqual([]);
+    expect((await exec(sql`SELECT id FROM wallet_entries WHERE payment_id=${id}`)).rows).toEqual(
+      [],
+    );
   });
 
   it('refuses closure and archive when an invoice marker has no matching late credit', async () => {
