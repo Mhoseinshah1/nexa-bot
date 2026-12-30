@@ -11,6 +11,8 @@ import {
   COMMERCE_ERROR_CODES,
   PLATFORM_ERROR_CODES,
   SERVICE_ROUTES,
+  SERVICE_LIFECYCLE_ROUTES,
+  serviceLifecyclePageSchema,
   SESSION_COOKIE_NAME,
   money,
   serviceListResponseSchema,
@@ -323,6 +325,42 @@ describe('service HTTP surface', () => {
   // -------------------------------------------------------------------------
   // The projection
   // -------------------------------------------------------------------------
+
+  it('scopes the lifecycle queue to the tenant and protects the warning command', async () => {
+    const { serviceId } = await serviceFor('lifecycle-http');
+    const foreign = await foreignService('lifecycle-other');
+    await api.container.database.db.execute(sql`
+      UPDATE services SET state='ACTIVE',provisioned_at=now(), traffic_used_bytes=traffic_limit_bytes,
+        usage_synced_at=now(),auto_delete_legacy=true WHERE id IN (${serviceId},${foreign})`);
+    const url = SERVICE_LIFECYCLE_ROUTES.list + '?filter=TRAFFIC';
+    expect((await get(url, reviewerCookie)).statusCode).toBe(403);
+    const response = await get(url, viewerCookie);
+    expect(response.statusCode).toBe(200);
+    expect(serviceLifecyclePageSchema.parse(JSON.parse(response.body))).toMatchObject({
+      tenantId: tenantA.tenantId,
+      items: [{ serviceId, traffic: true, legacy: true }],
+      next: null,
+    });
+    for (const secret of [
+      'subscriptionUrl',
+      'subscriptionRef',
+      'providerClientId',
+      'providerUsername',
+      foreign,
+    ])
+      expect(response.body).not.toContain(secret);
+    expect(
+      (await get(SERVICE_LIFECYCLE_ROUTES.list + '?filter=HISTORY', viewerCookie)).statusCode,
+    ).toBe(200);
+    expect((await get(url + '&filter=DRAFT', viewerCookie)).statusCode).toBe(400);
+    const denied = await inject({
+      method: 'POST',
+      url: API_PREFIX + SERVICE_LIFECYCLE_ROUTES.retry,
+      headers: { cookie: reviewerCookie, origin: ORIGIN },
+      payload: { runId: serviceId, evidence: 'FAILED' },
+    });
+    expect(denied.statusCode).toBe(403);
+  });
 
   it('lists a service without any of the three credentials', async () => {
     /*

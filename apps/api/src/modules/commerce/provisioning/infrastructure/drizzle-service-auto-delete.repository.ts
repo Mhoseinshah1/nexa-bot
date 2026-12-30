@@ -1,3 +1,5 @@
+import type { ServiceLifecyclePage, ServiceLifecycleQuery } from '@nexa/contracts';
+import { serviceLifecyclePageSchema } from '@nexa/contracts';
 import { sql, type SQL } from 'drizzle-orm';
 import {
   type AutoDeleteCause,
@@ -30,15 +32,15 @@ function dateOf(value: unknown): Date {
 }
 
 /** Both independent clocks remain intact; only the earliest enabled deadline needs a warning. */
-function firstDeadline(days: AutoDeleteDays): SQL {
-  return sql`CROSS JOIN LATERAL (
+function firstDeadline(days: AutoDeleteDays, optional = false): SQL {
+  return sql`${optional ? sql`LEFT` : sql`CROSS`} JOIN LATERAL (
      SELECT c.cause, c.days, x.started, x.started + make_interval(days => c.days) AS due_at
        FROM (VALUES ('TRAFFIC', ${days.traffic}::int), ('TIME', ${days.time}::int),
                     ('SUSPENDED', ${days.suspended}::int)) c(cause,days)
        CROSS JOIN LATERAL (SELECT nexa_deletion_clock(s, c.cause) AS started) x
       WHERE c.days > 0 AND x.started IS NOT NULL
       ORDER BY due_at, c.cause LIMIT 1
-  ) d`;
+  ) d${optional ? sql` ON true` : sql``}`;
 }
 
 const SAME_CYCLE = sql`nexa_deletion_clock(s, r.cause) = r.cycle_since
@@ -194,6 +196,130 @@ export class DrizzleServiceAutoDeleteRepository implements AutoDeleteRepository 
   private async rows(tx: unknown, query: SQL): Promise<Row[]> {
     const result = await this.exec(tx).execute(query);
     return result.rows as Row[];
+  }
+
+  /** Keyset queue. Audit payloads, panel credentials and provider identities stay private. */
+  async lifecycle(
+    scope: TenantContext,
+    query: ServiceLifecycleQuery,
+    options: { now: Date; days: AutoDeleteDays; enabled: boolean },
+    tx: TransactionScope,
+  ): Promise<ServiceLifecyclePage> {
+    const tenantId = requireTenantId(scope);
+    const traffic = sql`(s.traffic_limit_bytes > 0 AND s.usage_synced_at IS NOT NULL AND s.traffic_used_bytes >= s.traffic_limit_bytes)`;
+    const time = sql`(s.expires_at IS NOT NULL AND s.expires_at <= ${options.now})`;
+    const draft = sql`EXISTS (SELECT 1 FROM service_commercial_actions a
+        JOIN (SELECT * FROM orders WHERE business_domain = 'VPN') o
+          ON o.tenant_id=a.tenant_id AND o.id=a.order_id
+        WHERE a.tenant_id=s.tenant_id AND a.service_id=s.id AND o.state='DRAFT')`;
+    const financial = sql`(EXISTS (SELECT 1 FROM service_commercial_actions a
+        JOIN (SELECT * FROM orders WHERE business_domain = 'VPN') o
+          ON o.tenant_id=a.tenant_id AND o.id=a.order_id
+        WHERE a.tenant_id=s.tenant_id AND a.service_id=s.id AND (
+          o.state='AWAITING_PAYMENT' OR (o.state='PAID' AND NOT EXISTS (
+            SELECT 1 FROM provisioning_operations done WHERE done.tenant_id=s.tenant_id
+            AND done.service_id=s.id AND done.order_id=o.id AND done.state='SUCCEEDED' AND done.type=a.kind))
+          OR EXISTS (SELECT 1 FROM (SELECT * FROM payments WHERE business_domain = 'VPN') p
+            WHERE p.tenant_id=o.tenant_id AND p.order_id=o.id AND p.state IN ('UNKNOWN','PENDING'))))
+      OR EXISTS (SELECT 1 FROM service_refund_requests q WHERE q.tenant_id=s.tenant_id
+           AND q.service_id=s.id AND q.state IN ('OPEN','EXECUTING'))
+      OR EXISTS (SELECT 1 FROM provisioning_operations paid WHERE paid.tenant_id=s.tenant_id AND paid.service_id=s.id
+          AND paid.order_id IS NOT NULL AND paid.state IN ('PLANNED','IN_FLIGHT','UNKNOWN')
+          AND paid.type IN ('RENEW','ADD_TIME','ADD_TRAFFIC','ADD_TRAFFIC_TIME','ADD_DEVICES','CHANGE_LOCATION')))`;
+    const active = sql`s.state IN ('ACTIVE','EXPIRED','SUSPENDED')`;
+    const history = query.filter === 'HISTORY';
+    const cursor = history ? sql`h.id` : sql`s.id`;
+    const filter: Record<ServiceLifecycleQuery['filter'], SQL> = {
+      TRAFFIC: sql`${active} AND ${traffic}`,
+      TIME: sql`${active} AND ${time}`,
+      GRACE: sql`${active} AND (d.due_at > ${options.now} OR r.delete_after > ${options.now})`,
+      HISTORICAL: sql`s.auto_delete_legacy AND s.state IN ('ACTIVE','EXPIRED') AND (${traffic} OR ${time})`,
+      DRAFT: sql`${active} AND ${draft}`,
+      FINANCIAL: sql`${active} AND ${financial}`,
+      WARNING: sql`${active} AND r.warned_at IS NOT NULL AND w.state IS DISTINCT FROM 'DELIVERED'`,
+      TERMINATED: sql`s.state = 'TERMINATED'`,
+      HISTORY: sql`h.id IS NOT NULL`,
+    };
+    const rows = await this.rows(
+      tx,
+      sql`
+      SELECT ${cursor} AS cursor,s.id,s.code,s.state='TERMINATED' AS terminated,
+        s.auto_delete_legacy AND s.state IN ('ACTIVE','EXPIRED') AS legacy,
+        ${traffic} AS traffic,${time} AS expired,${draft} AS draft,${financial} AS financial,
+        NOT (${NOT_BLOCKED}) AS blocked,d.cause,
+        GREATEST(d.due_at,r.delete_after) AS deadline,r.id AS run_id,
+        CASE WHEN r.warned_at IS NOT NULL THEN COALESCE(w.state,'MISSING') END AS warning,
+        (w.state IN ('FAILED','UNCONFIRMED') AND w.send_started_at IS NULL
+          AND ${SAME_CYCLE} AND ${daysOf(sql.raw('r.cause'), options.days)} > 0
+          AND NOT EXISTS (SELECT 1 FROM audit_logs a WHERE a.tenant_id=s.tenant_id
+             AND a.entity_type='Service' AND a.entity_id=s.id::text
+             AND a.action='service.auto_delete.warning_requeued'
+             AND a.after ->> 'runId'=r.id::text AND a.result='SUCCESS')) AS retry,
+        op.state AS operation,
+        ${
+          history
+            ? sql`CASE h.action
+          WHEN 'service.historical_cleanup.authorized' THEN 'AUTHORIZED'
+          WHEN 'service.historical_cleanup.skipped' THEN 'SKIPPED'
+          WHEN 'service.historical_cleanup.failed' THEN 'FAILED'
+          WHEN 'service.auto_delete.dispatch' THEN 'DISPATCH'
+          WHEN 'service.auto_delete.acknowledged' THEN 'ACKNOWLEDGED'
+          WHEN 'service.auto_delete_held' THEN 'HELD'
+          WHEN 'service.auto_delete.warning_requeued' THEN 'REQUEUED'
+        END AS event,h.occurred_at AS event_at`
+            : sql`NULL AS event,NULL AS event_at`
+        }
+      FROM services s
+      ${
+        history
+          ? sql`JOIN audit_logs h ON h.tenant_id=s.tenant_id AND h.entity_type='Service'
+        AND h.entity_id=s.id::text AND h.action IN ('service.historical_cleanup.authorized',
+        'service.historical_cleanup.skipped','service.historical_cleanup.failed','service.auto_delete.dispatch',
+        'service.auto_delete.acknowledged','service.auto_delete_held','service.auto_delete.warning_requeued')`
+          : sql``
+      }
+      ${firstDeadline(options.days, true)}
+      LEFT JOIN LATERAL (
+        SELECT x.* FROM service_auto_delete_runs x WHERE x.tenant_id=s.tenant_id
+          AND x.service_id=s.id AND x.customer_id=s.customer_id AND x.panel_id=s.panel_id
+          AND x.state='SCHEDULED' AND (s.auto_delete_legacy OR nexa_deletion_clock(s,x.cause)=x.cycle_since)
+        ORDER BY x.warned_at NULLS LAST,x.id LIMIT 1
+      ) r ON true
+      LEFT JOIN customer_notifications w ON w.tenant_id=r.tenant_id AND w.subject_id=r.id
+        AND w.customer_id=r.customer_id AND w.kind='SERVICE_AUTO_DELETE_WARNING'
+      LEFT JOIN LATERAL (
+        SELECT o.state FROM provisioning_operations o WHERE o.tenant_id=s.tenant_id
+          AND o.service_id=s.id AND o.type='TERMINATE'
+        ORDER BY o.id DESC LIMIT 1
+      ) op ON true
+      WHERE s.tenant_id=${tenantId} AND ${filter[query.filter]}
+        ${query.cursor ? sql`AND ${cursor}<${query.cursor}::uuid` : sql``}
+      ORDER BY ${cursor} DESC LIMIT 11`,
+    );
+    return serviceLifecyclePageSchema.parse({
+      tenantId,
+      enabled: options.enabled,
+      next: rows.length > 10 ? rows[9]?.['cursor'] : null,
+      items: rows.slice(0, 10).map((row) => ({
+        serviceId: row['id'],
+        code: row['code'],
+        terminated: row['terminated'],
+        legacy: row['legacy'],
+        traffic: row['traffic'],
+        time: row['expired'],
+        draft: row['draft'],
+        financial: row['financial'],
+        blocked: row['blocked'],
+        cause: row['cause'],
+        deadline: row['deadline'] === null ? null : dateOf(row['deadline']).toISOString(),
+        runId: row['run_id'],
+        warning: row['warning'],
+        retryAvailable: options.enabled && row['retry'] === true && !row['blocked'],
+        operation: row['operation'],
+        event: row['event'],
+        eventAt: row['event_at'] === null ? null : dateOf(row['event_at']).toISOString(),
+      })),
+    });
   }
 
   async retryWarning(

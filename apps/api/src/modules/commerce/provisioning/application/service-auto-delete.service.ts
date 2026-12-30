@@ -1,3 +1,4 @@
+import type { ServiceLifecyclePage, ServiceLifecycleQuery } from '@nexa/contracts';
 import {
   AUTO_DELETE_PREVIEW_WINDOW_HOURS,
   COMMERCE_ERROR_CODES,
@@ -157,6 +158,26 @@ export interface ServiceAutoDeleteDeps {
  */
 export class ServiceAutoDeleteService implements AutoDeleteExecutionGuard {
   constructor(private readonly deps: ServiceAutoDeleteDeps) {}
+
+  async lifecycle(
+    scope: TenantContext,
+    actor: ActorContext,
+    query: ServiceLifecycleQuery,
+  ): Promise<ServiceLifecyclePage> {
+    await this.deps.guard.check(scope, actor, 'services.view');
+    return this.deps.uow.run(scope, async (tx) => {
+      const { days } = await this.config(scope, tx);
+      const enabled =
+        (await this.featureOn(scope, tx)) &&
+        (await this.deps.scopeActivity.scopeIsActive(scope, tx));
+      return this.deps.repository.lifecycle(
+        scope,
+        query,
+        { days, enabled, now: this.deps.clock.now() },
+        tx,
+      );
+    });
+  }
 
   /** A definitive refusal, or explicit administrative confirmation of non-delivery. */
   async retryWarning(
