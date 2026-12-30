@@ -1876,11 +1876,16 @@ export class ProvisionerService {
          */
         const round = unknown.verificationAttempts + 1;
         const key = `${unknown.serviceId}:RECONCILE:${unknown.operationId}`;
+        // The pre-acceptance round may already exist and be terminal. A late
+        // acknowledgement grants one new read with its own stable idempotency key.
+        const evidence = unknown.createAcceptedAt === null ? '' : ':accepted';
         await this.deps.operations.plan(
           scope,
           {
             id: this.deps.ids.uuid(),
-            operationId: this.deps.operationId(round === 1 ? key : `${key}:round${round}`),
+            operationId: this.deps.operationId(
+              round === 1 ? key : `${key}:round${round}${evidence}`,
+            ),
             serviceId: unknown.serviceId,
             orderId: unknown.orderId,
             /* This installation asking a panel what it did. Nobody requested it. */
