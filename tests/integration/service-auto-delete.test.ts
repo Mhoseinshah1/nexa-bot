@@ -547,6 +547,39 @@ describe('PR-3 — automatic deletion of finished services', () => {
     await expectHeld(queued, 'PROVIDER_MISMATCH', 'EXPIRED');
   });
 
+  it('restarts superseded warnings after policy reactivation with full grace', async () => {
+    const { serviceId, runId } = await warnedPastDeadline('969856');
+    await setSetting(a, 'after_time_days', 0);
+    const reader = new DrizzleNotificationSubjectReader(ctx.container.database.db);
+    expect(
+      await reader.stillHolds(
+        tenantA,
+        'SERVICE_AUTO_DELETE_WARNING',
+        runId,
+        ctx.container.clock.now(),
+      ),
+    ).toBe(false);
+    await run(sql`UPDATE customer_notifications SET state='SUPERSEDED',resolved_at=now(),next_attempt_at=NULL
+      WHERE subject_id=${runId} AND state='PENDING' AND send_started_at IS NULL`);
+    expect((await ctx.container.serviceAutoDelete.runOnce(tenantA)).warned).toBe(0);
+    await setSetting(a, 'after_time_days', 2);
+    await setSetting(a, 'warn_hours', 12);
+    expect(await ctx.container.serviceAutoDelete.runOnce(tenantA)).toMatchObject({
+      warned: 1,
+      planned: 0,
+    });
+    const cycles = await runsOf(serviceId);
+    expect(cycles).toMatchObject([{ state: 'CANCELLED' }, { state: 'SCHEDULED' }]);
+    expect(await warnings()).toHaveLength(2);
+    expect((await ctx.container.serviceAutoDelete.runOnce(tenantA)).warned).toBe(0);
+    await deadlinePassed();
+    await settleWarnings('DELIVERED', 23 * HOUR);
+    expect((await ctx.container.serviceAutoDelete.runOnce(tenantA)).planned).toBe(0);
+    expect(
+      await rows(sql`SELECT state FROM customer_notifications WHERE subject_id=${runId}`),
+    ).toEqual([{ state: 'SUPERSEDED' }]);
+  });
+
   it('never lets a disabled cause monopolize an identical cycle timestamp', async () => {
     await setSetting(a, 'after_traffic_days', 1);
     const id = await activeService(a, '969807');
@@ -1456,6 +1489,47 @@ describe('PR-3 — automatic deletion of finished services', () => {
                         AND state IN ('PLANNED', 'IN_FLIGHT', 'UNKNOWN')`),
     ).toEqual([]);
   }
+
+  it('protects generic refunds on paid original orders even after planning', async () => {
+    const queued = await queuedAutoDelete('969851');
+    await run(sql`INSERT INTO refunds(id,tenant_id,payment_id,customer_id,order_id,state,channel,amount,currency,reason,requested_by_admin_id)
+      SELECT ${ctx.container.ids.uuid()},p.tenant_id,p.id,p.customer_id,p.order_id,'REQUESTED','WALLET_CREDIT',
+        p.amount,p.currency,'Refund requested',${a.owner.id} FROM payments p JOIN services s
+        ON p.order_id=s.order_id AND p.tenant_id=s.tenant_id WHERE s.id=${queued.serviceId}
+        AND p.business_domain='VPN' AND p.state='CONFIRMED'`);
+    const page = () =>
+      ctx.container.serviceAutoDelete.lifecycle(tenantA, a.owner, { filter: 'FINANCIAL' });
+    expect((await page()).items).toMatchObject([{ serviceId: queued.serviceId, financial: true }]);
+    await run(sql`UPDATE refunds SET state='AWAITING_EXTERNAL',channel='EXTERNAL_MANUAL'
+      WHERE tenant_id=${tenantA.tenantId} AND order_id=(SELECT order_id FROM services WHERE id=${queued.serviceId})`);
+    expect((await page()).items).toMatchObject([{ serviceId: queued.serviceId, financial: true }]);
+    await ctx.container.provisionerLoop.tick();
+    await expectHeld(queued, 'BLOCKED', 'EXPIRED');
+  });
+
+  it('links history only to the termination recorded by each event', async () => {
+    const queued = await queuedAutoDelete('969852');
+    for (const [action, after] of [
+      ['service.auto_delete.dispatch', { operationId: queued.operationId }],
+      ['service.auto_delete_held', { operationId: ctx.container.ids.uuid() }],
+      ['service.historical_cleanup.skipped', {}],
+    ] as const) {
+      await run(sql`INSERT INTO audit_logs(id, tenant_id, occurred_at, actor_type, action,
+          entity_type, entity_id, after, correlation_id, source_surface, result)
+        VALUES (${ctx.container.ids.uuid()}, ${tenantA.tenantId}, now(),'WEB_ADMIN',${action},'Service',
+          ${queued.serviceId},${JSON.stringify(after)},'lifecycle-history','WEB','SUCCESS')`);
+    }
+    const history = await ctx.container.serviceAutoDelete.lifecycle(tenantA, a.owner, {
+      filter: 'HISTORY',
+    });
+    expect(history.items.map(({ event, operation }) => ({ event, operation }))).toEqual(
+      expect.arrayContaining([
+        { event: 'DISPATCH', operation: 'PLANNED' },
+        { event: 'HELD', operation: null },
+        { event: 'SKIPPED', operation: null },
+      ]),
+    );
+  });
 
   it('a queued automatic TERMINATE whose warning failed after planning is held before the panel (P0b)', async () => {
     const queued = await queuedAutoDelete('960301');

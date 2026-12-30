@@ -15,6 +15,7 @@ import {
 } from '../../../../infrastructure/persistence/unit-of-work.js';
 import { operationIdFor } from '../../../../infrastructure/crypto/operation-id.js';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
+import { pendingPayout } from '../../payments/infrastructure/payment-ops-queue-sql.js';
 import type { OperationRecord } from '../application/ports.js';
 import type {
   AutoDeleteCandidate,
@@ -70,15 +71,22 @@ const FINANCIAL_HOLD = sql`(EXISTS (
          SELECT 1 FROM provisioning_operations done WHERE done.tenant_id=s.tenant_id
            AND done.service_id=s.id AND done.order_id=o.id
            AND done.state='SUCCEEDED' AND done.type=o.purpose))
-       OR EXISTS (SELECT 1 FROM (SELECT * FROM payments WHERE business_domain = 'VPN') p
-          WHERE p.tenant_id=o.tenant_id AND p.order_id=o.id
-            AND (p.state IN ('UNKNOWN','PENDING')
-                 OR (p.state='CONFIRMED' AND o.state NOT IN ('PAID','REFUNDED')))))
+       OR EXISTS (SELECT 1 FROM (SELECT * FROM payments WHERE business_domain = 'VPN') payments
+          WHERE payments.tenant_id=o.tenant_id AND payments.order_id=o.id
+            AND (payments.state IN ('UNKNOWN','PENDING') OR ${pendingPayout()}
+                 OR (payments.state='CONFIRMED' AND o.state NOT IN ('PAID','REFUNDED')))))
   OR EXISTS (SELECT 1 FROM service_refund_requests q WHERE q.tenant_id=s.tenant_id
            AND q.service_id=s.id AND q.state IN ('OPEN','EXECUTING'))
   OR EXISTS (SELECT 1 FROM provisioning_operations paid WHERE paid.tenant_id=s.tenant_id AND paid.service_id=s.id
           AND paid.order_id IS NOT NULL AND paid.state IN ('PLANNED','IN_FLIGHT','UNKNOWN')
           AND paid.type IN ('RENEW','ADD_TIME','ADD_TRAFFIC','ADD_TRAFFIC_TIME','ADD_DEVICES','CHANGE_LOCATION')))`;
+
+// A notification superseded before dispatch cannot be used as evidence of
+// delivery. Re-arm only with a fresh warning, never for an uncertain send.
+const UNSENT_WARNING = sql`(r.state='SCHEDULED' AND r.warned_at IS NOT NULL AND EXISTS (
+  SELECT 1 FROM customer_notifications n WHERE n.tenant_id=r.tenant_id AND n.subject_id=r.id
+    AND n.customer_id=r.customer_id AND n.kind='SERVICE_AUTO_DELETE_WARNING'
+    AND n.state='SUPERSEDED' AND n.send_started_at IS NULL AND n.resolved_at IS NOT NULL))`;
 
 const DRAFT_HOLD = sql`EXISTS (SELECT 1 FROM service_commercial_actions a
         JOIN (SELECT * FROM orders WHERE business_domain = 'VPN') o
@@ -290,6 +298,7 @@ export class DrizzleServiceAutoDeleteRepository implements AutoDeleteRepository 
       LEFT JOIN LATERAL (
         SELECT o.state FROM provisioning_operations o WHERE o.tenant_id=s.tenant_id
           AND o.service_id=s.id AND o.type='TERMINATE'
+          ${history ? sql`AND o.id::text = h.after->>'operationId'` : sql``}
         ORDER BY o.id DESC LIMIT 1
       ) op ON true
       WHERE s.tenant_id=${tenantId} AND ${filter[query.filter]}
@@ -391,7 +400,7 @@ export class DrizzleServiceAutoDeleteRepository implements AutoDeleteRepository 
 
   async listToSchedule(
     scope: TenantContext,
-    input: { readonly horizon: Date; readonly days: AutoDeleteDays },
+    input: { readonly horizon: Date; readonly days: AutoDeleteDays; readonly warn: boolean },
     limit: number,
     tx: TransactionScope,
   ): Promise<readonly AutoDeleteCandidate[]> {
@@ -409,7 +418,8 @@ export class DrizzleServiceAutoDeleteRepository implements AutoDeleteRepository 
              AND NOT EXISTS (SELECT 1 FROM service_auto_delete_runs r
                               WHERE r.tenant_id = s.tenant_id AND r.service_id = s.id
                                 AND r.cycle_since = d.started AND r.state <> 'CANCELLED'
-                                AND (r.cause = d.cause OR r.state = 'PLANNED'))
+                                AND (r.cause = d.cause OR r.state = 'PLANNED')
+                                AND NOT (${input.warn} AND ${UNSENT_WARNING}))
              AND ${NOT_BLOCKED}
            ORDER BY d.due_at, s.id
            LIMIT ${limit}`,
@@ -453,12 +463,13 @@ export class DrizzleServiceAutoDeleteRepository implements AutoDeleteRepository 
         AND ${NOT_BLOCKED} FOR UPDATE SKIP LOCKED`,
     );
     if (locked.length === 0) return null;
-    await this.rows(
+    const retired = await this.rows(
       tx,
-      sql`UPDATE service_auto_delete_runs SET state = 'CANCELLED', updated_at = ${input.now}
+      sql`UPDATE service_auto_delete_runs r SET state = 'CANCELLED', updated_at = ${input.now}
       WHERE tenant_id = ${tenantId} AND service_id = ${c.serviceId}
         AND cycle_since = ${c.cycleSince}::timestamptz AND state = 'SCHEDULED'
-        AND cause <> ${c.cause}`,
+        AND (cause <> ${c.cause} OR (${input.warnedAt !== null} AND ${UNSENT_WARNING}))
+      RETURNING CASE WHEN cause=${c.cause} THEN extract(epoch FROM delete_after-warned_at) ELSE 0 END AS lead`,
     );
     // `cycle_since` is copied in SQL from the row, so the cycle's identity is exact.
     const rows = await this.rows(
@@ -467,7 +478,9 @@ export class DrizzleServiceAutoDeleteRepository implements AutoDeleteRepository 
             (id, tenant_id, service_id, customer_id, panel_id, cycle_state, cycle_since, cause,
              days, service_label, delete_after, warned_at, state, created_at, updated_at)
           SELECT ${input.id}, s.tenant_id, s.id, s.customer_id, s.panel_id, ${c.cycleState},
-                 nexa_deletion_clock(s, ${c.cause}), ${c.cause}, ${c.days}, s.provider_username, ${input.deleteAfter},
+                 nexa_deletion_clock(s, ${c.cause}), ${c.cause}, ${c.days}, s.provider_username,
+                 greatest(${input.deleteAfter}::timestamptz, ${input.now}::timestamptz +
+                   make_interval(secs => ${Number(retired[0]?.['lead'] ?? 0)}::double precision)),
                  ${input.warnedAt}, 'SCHEDULED', ${input.now}, ${input.now}
             FROM services s
            WHERE s.tenant_id = ${tenantId} AND s.id = ${c.serviceId}
