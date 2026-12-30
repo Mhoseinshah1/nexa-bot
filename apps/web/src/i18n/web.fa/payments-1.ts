@@ -600,7 +600,7 @@ export const WEB_FA_PAYMENTS_1 = {
   'web.payment_gateway_custom_secret_too_short': 'رمز مشترک پل باید دست‌کم 32 نویسه باشد.',
   'web.payment_gateway_custom_endpoint_title': 'نشانی پل درگاه',
   'web.payment_gateway_custom_endpoint_hint':
-    'نشانی پایهٔ پل، فقط با https و بدون پارامتر؛ مثلاً https://pay.example.com/nexa. هر پرداخت به همان پلی پرسیده می‌شود که با آن ساخته شده است.',
+    'ابتدا نشانی پایهٔ پل را با https و بدون پارامتر ذخیره کنید، مانند https://pay.example.com/nexa. ثبت نخستین نشانی یا تغییر میزبان یا پورت، رمز قبلی را پاک می‌کند. سپس رمز مشترک پل را وارد کنید.',
   'web.payment_gateway_custom_base_url': 'نشانی پایهٔ پل (https)',
   'web.payment_gateway_custom_allowlist': 'نشانی‌های مجاز اعلان پل (اختیاری)',
   'web.payment_gateway_custom_allowlist_hint':

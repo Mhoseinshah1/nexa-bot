@@ -643,6 +643,13 @@ describe('the digital shop’s own payment accounts', () => {
         allowWalletTopup: true,
       },
     });
+    if (method === 'CUSTOM') {
+      await paymentGateways.setEndpoint(tenantA, owner, {
+        ...next(),
+        baseUrl: BRIDGE_URL,
+        ipAllowlist: [],
+      });
+    }
     await paymentGateways.setCredential(tenantA, owner, {
       ...next(),
       apiKey: secrets.API_KEY ?? '',
@@ -657,13 +664,6 @@ describe('the digital shop’s own payment accounts', () => {
       await paymentGateways.setVerifyKey(tenantA, owner, {
         ...next(),
         verifyKey: secrets.VERIFY_KEY,
-      });
-    }
-    if (method === 'CUSTOM') {
-      await paymentGateways.setEndpoint(tenantA, owner, {
-        ...next(),
-        baseUrl: BRIDGE_URL,
-        ipAllowlist: [],
       });
     }
     const switchTo = (status: 'ACTIVE' | 'DISABLED') =>
