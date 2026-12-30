@@ -1230,7 +1230,13 @@ export type ProviderStateChangeOutcome =
  * answered, authenticated, that it does not have the account may set it.
  */
 export type ProviderRemovalOutcome =
-  { readonly ok: true; readonly wasPresent: boolean } | ProviderFailureResult;
+  | {
+      readonly ok: true;
+      readonly wasPresent: boolean;
+      /** Accepted by the endpoint but outside the documented completion contract. */
+      readonly unconfirmedStatus?: number;
+    }
+  | ProviderFailureResult;
 
 /**
  * The full provider surface: the connection half plus the service operations.
