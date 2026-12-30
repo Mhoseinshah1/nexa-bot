@@ -41,6 +41,7 @@ const plan = z.object({
       eligible: z.boolean(),
       serviceId: uuidV7Schema.nullable(),
       binding: digest.optional(),
+      observedExhaustion: z.number().nullable(),
       cause: z.enum(['TRAFFIC', 'TIME']).nullable(),
       due: z.number().nullable(),
     }),
@@ -259,6 +260,7 @@ export async function runHistoricalCleanup(
         if (
           !fresh ||
           candidate.binding !== fresh.binding ||
+          candidate.observedExhaustion !== fresh.observedExhaustion ||
           candidate.cause !== fresh.cause ||
           candidate.due !== fresh.due
         )
@@ -266,7 +268,12 @@ export async function runHistoricalCleanup(
             report.rows.find((r) => r.serviceId === serviceId)?.reasons[0] ?? 'PLAN_CHANGED',
           );
         const [current] = await repo.facts(scope, panelId, at, tx, serviceId);
-        if (!current || current.binding !== candidate.binding) return skip('SERVICE_CHANGED');
+        if (
+          !current ||
+          current.binding !== candidate.binding ||
+          current.observed !== candidate.observedExhaustion
+        )
+          return skip('SERVICE_CHANGED');
         const config = await c.serviceAutoDelete.config(scope, tx);
         const decision = historicalDecision(current, config.days, at.getTime());
         if (

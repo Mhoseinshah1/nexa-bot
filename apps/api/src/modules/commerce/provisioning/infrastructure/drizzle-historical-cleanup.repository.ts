@@ -168,7 +168,6 @@ export class DrizzleHistoricalCleanupRepository {
             'base_url',
             'panel_revision',
             'credential_revision',
-            'observed',
             'last_change',
           ].map((k) => (typeof r[k] === 'bigint' ? String(r[k]) : r[k])),
         ]),
@@ -272,8 +271,12 @@ export class DrizzleHistoricalCleanupRepository {
       operation.serviceId,
       operation.id,
     );
-    if (!f || !f.legacy || f.binding !== record['binding'] || f.blockers.length) return false;
-    if (recovery) return true;
+    if (!f || !f.legacy || f.binding !== record['binding']) return false;
+    // A verified, acknowledged removal can itself make a later sync mark the account
+    // missing. Only local recovery may accept that observation, never dispatch. The
+    // evidence window may also age out after dispatch, so it is checked separately.
+    if (recovery) return f.blockers.every((hold) => hold === 'INCONSISTENT_PRESENCE');
+    if (f.observed !== record['observedExhaustion']) return false;
     const decision = historicalDecision(f, days, now.getTime());
     const age = now.getTime() - Number(record['createdAt']);
     return (
