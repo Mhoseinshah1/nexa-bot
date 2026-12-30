@@ -118,6 +118,22 @@ run_botctl rollback --allow-foreground </dev/null
 assert_fails "a frozen server rolled back" test "$BOTCTL_STATUS" -eq 0
 assert_contains "rollback was not refused for the freeze" "$BOTCTL_OUTPUT" "FROZEN"
 
+test_case "all supported starts refuse while frozen"
+for request in "restart background" "roles enable monitor" "secrets disable-v1" "telegram register-hosted"; do
+  reset_docker_log
+  read -r -a args <<<"$request"
+  run_botctl "${args[@]}"
+  assert_fails "$request succeeded while frozen" test "$BOTCTL_STATUS" -eq 0
+  assert_contains "$request missed the freeze" "$BOTCTL_OUTPUT" "FROZEN"
+  for verb in up start restart; do
+    assert_not_contains "$request ran compose $verb" "$(docker_log)" " $verb "
+  done
+done
+reset_docker_log
+output="$(bash "${REPO}/deploy/install.sh" 2>&1)"
+assert_contains "installer missed the freeze" "$output" "FROZEN"
+assert_equals "installer touched Docker" "" "$(docker_log)"
+
 test_case "move abort starts exactly what the freeze stopped and lifts the marker"
 reset_docker_log
 run_botctl move abort
@@ -264,4 +280,42 @@ assert_fails "a bare move succeeded" test "$BOTCTL_STATUS" -eq 0
 assert_contains "the usage does not name export" "$BOTCTL_OUTPUT" "export --out FILE"
 teardown_root
 
+fresh
+test_case "installer reruns preserve operator keys and reject a stale proxy subnet"
+cat >>"${NEXA_CONFIG_DIR}/deploy.env" <<'ENV'
+NEXA_COMPATIBILITY_DOMAINS=old.example.test
+NEXA_ACME_EMAIL=ops@example.test
+NEXA_EDGE_SUBNET=10.4.0.0/24
+NEXA_DATA_SUBNET=10.5.0.0/24
+NEXA_HOST_MEMORY_MB=6144
+NEXA_OVERRIDE_MEM_PROVISIONER=600m
+NEXA_OVERRIDE_MEM_ASSISTANT=700m
+NEXA_OVERRIDE_BACKUP_VERIFY_MEMORY=800m
+NEXA_PILOT_ASSISTANT_MEMORY=900m
+ENV
+printf '\nTRUSTED_PROXY_IPS=10.4.0.0/24\n' >>"${NEXA_CONFIG_DIR}/nexa.env"
+cp "${NEXA_CONFIG_DIR}/deploy.env" "${NEXA_ROOT}/before"
+rerun_settings() {
+  bash -c '
+    f="$1"; shift; . "$f"
+    nexa_edge_config_fingerprint() { echo test; }
+    nexa_record_pg_tuning() { :; }
+    nexa_record_backup_verify_limits() { :; }
+    nexa_record_container_memory_limits() { :; }
+    load_deploy_defaults
+    preflight_operator_inputs
+    write_deploy_env updated
+  ' _ "${REPO}/deploy/install.sh" </dev/null
+}
+rerun_settings || fail_test "could not re-record settings"
+while IFS= read -r entry; do
+  case "$entry" in NEXA_IMAGE=*) continue ;; esac
+  assert_contains "lost ${entry%%=*}" "$(cat "${NEXA_CONFIG_DIR}/deploy.env")" "$entry"
+done <"${NEXA_ROOT}/before"
+before="$(cat "${NEXA_CONFIG_DIR}/deploy.env")"
+printf 'TRUSTED_PROXY_IPS=10.9.0.0/24\n' >>"${NEXA_CONFIG_DIR}/nexa.env"
+assert_fails "accepted a stale proxy" rerun_settings
+assert_equals "overwrote deployment settings" "$before" "$(cat "${NEXA_CONFIG_DIR}/deploy.env")"
+
+teardown_root
 report
