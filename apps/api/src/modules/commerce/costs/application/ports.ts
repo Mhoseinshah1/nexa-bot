@@ -197,6 +197,12 @@ export interface CostRepository {
     orderId: string,
     tx?: TransactionScope,
   ): Promise<CostObservationRecord[]>;
+  /** Original purchase currency by observation id, including superseded revisions. */
+  supplierCurrencies(
+    scope: TenantContext,
+    orderId: string,
+    tx?: TransactionScope,
+  ): Promise<ReadonlyMap<string, CurrencyCode>>;
   referenceAvailable(
     scope: TenantContext,
     orderId: string,

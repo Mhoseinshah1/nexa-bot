@@ -6,6 +6,7 @@ import { adminActorFor, createAdmin, tenantA, tenantB } from './harness';
 
 describe('supplier evidence in order costs and profit', () => {
   let world: DigitalWorld;
+  let buyerSession: string;
   beforeAll(async () => {
     world = await DigitalWorld.start();
   }, 120_000);
@@ -15,6 +16,9 @@ describe('supplier evidence in order costs and profit', () => {
   beforeEach(async () => {
     await world.ctx.reset();
     await world.open();
+    // Telegram signs the login to the second. Reusing the same signed login
+    // for rapid purchases is a replay. One buyer uses one session per test.
+    buyerSession = await world.session(9009);
   });
   const profit = () =>
     world.ctx.container.reports.profit(
@@ -30,7 +34,7 @@ describe('supplier evidence in order costs and profit', () => {
   });
   async function purchase(currency = 'IRT', existing?: string) {
     const { supplierPurchases, manualFulfillment, costs } = world.ctx.container;
-    const token = await world.session(9009);
+    const token = buyerSession;
     const variant = await world.variant('آزمون', { strategy: 'MANUAL', cost: 400 });
     const owner = world.owner;
     const { id: supplierId } = existing
@@ -176,6 +180,123 @@ describe('supplier evidence in order costs and profit', () => {
       grossProfit: '-350',
     });
   });
+  async function revoke(permission: string) {
+    // Simulate an owner role without one grant, as on a partially seeded install.
+    const rows = await world.rows(sql`DELETE FROM role_permissions p USING roles r
+      WHERE p.tenant_id=${tenantA.tenantId} AND r.tenant_id=p.tenant_id AND r.id=p.role_id
+      AND r.key='owner' AND p.permission_key=${permission} RETURNING p.role_id`);
+    expect(rows).toHaveLength(1);
+  }
+
+  it.each(['digital.reconcile', 'reports.view'])(
+    'requires %s for supplier corrections, withdrawal, restoration and replay',
+    async (permission) => {
+      const { attempt, reconcile, orderId, adjust } = await purchase();
+      const id = await attempt(1, true);
+      await reconcile(id, evidence('350'));
+      const request = {
+        component: 'PROCUREMENT',
+        amountMinor: '300',
+        currency: 'IRT',
+        evidence: 'STATEMENT',
+        observedAt: world.ctx.container.clock.now().toISOString(),
+        reference: 's-1',
+        supersedesId: id,
+        idempotencyKey: randomUUID(),
+      };
+      const replay = () =>
+        world.ctx.container.costs.observe(tenantA, world.owner, orderId, request);
+      const next = await replay();
+      const withdrawal = await adjust(next.id, null, 'w-1');
+      const before = await world.rows(
+        sql`SELECT id FROM order_cost_observations WHERE order_id=${orderId} ORDER BY id`,
+      );
+      await revoke(permission);
+      const denied = { kind: 'PERMISSION_DENIED', details: { permission } };
+      if (permission === 'digital.reconcile') {
+        const current = await world.ctx.container.costs.order(tenantA, world.owner, orderId);
+        expect(current.observations.find((row) => row.id === withdrawal.id)).toMatchObject({
+          supplier: { currency: 'IRT', mayCorrect: false },
+        });
+      }
+      await expect(adjust(withdrawal.id, '320', 'restate')).rejects.toMatchObject(denied);
+      await expect(adjust(next.id, null, 'w-2')).rejects.toMatchObject(denied);
+      await expect(adjust(id, '330', 'correct')).rejects.toMatchObject(denied);
+      await expect(replay()).rejects.toMatchObject(denied);
+      expect(
+        await world.rows(
+          sql`SELECT id FROM order_cost_observations WHERE order_id=${orderId} ORDER BY id`,
+        ),
+      ).toEqual(before);
+      expect(
+        await world.rows(
+          sql`SELECT count(*)::int AS n FROM audit_logs WHERE entity_id=${orderId} AND action='cost.observation' AND result='DENIED' AND after->>'deniedPermission'=${permission}`,
+        ),
+      ).toEqual([{ n: 4 }]);
+    },
+  );
+
+  it('keeps the original purchase currency on every statement revision', async () => {
+    const { attempt, reconcile, orderId, adjust, cost, report } = await purchase();
+    const id = await attempt(1, true);
+    await reconcile(id, evidence('350'));
+    const next = await adjust(id, '350', 's-1');
+    const change = (supersedesId: string, amountMinor: string | null) =>
+      world.ctx.container.costs.observe(tenantA, world.owner, orderId, {
+        component: 'PROCUREMENT',
+        amountMinor,
+        currency: 'IRR',
+        evidence: 'STATEMENT',
+        observedAt: world.ctx.container.clock.now().toISOString(),
+        reference: 's-1',
+        supersedesId,
+        idempotencyKey: randomUUID(),
+      });
+    const mismatch = { details: { reason: 'SUPPLIER_CURRENCY' } };
+    await expect(change(next.id, '3000')).rejects.toMatchObject(mismatch);
+    await expect(change(next.id, null)).rejects.toMatchObject(mismatch);
+    expect((await profit()).totals.directCost).toBe('350');
+    expect((await report()).rows).toMatchObject([{ actual: '350', currency: 'IRT' }]);
+    const withdrawn = await adjust(next.id, null, 'w-1');
+    await expect(change(withdrawn.id, '3000')).rejects.toMatchObject(mismatch);
+    expect((await cost()).observations.find((row) => row.id === withdrawn.id)).toMatchObject({
+      supplier: { currency: 'IRT', mayCorrect: true },
+    });
+    await adjust(withdrawn.id, '300', 's-1');
+    expect((await profit()).totals.directCost).toBe('300');
+  });
+
+  it('preserves ordinary charge corrections independently of supplier authorization', async () => {
+    const { orderId, cost } = await purchase();
+    const charge = (patch: object) =>
+      world.ctx.container.costs.observe(tenantA, world.owner, orderId, {
+        component: 'PROCUREMENT',
+        amountMinor: '350',
+        currency: 'IRT',
+        evidence: 'INVOICE',
+        observedAt: world.ctx.container.clock.now().toISOString(),
+        reference: 'independent',
+        idempotencyKey: randomUUID(),
+        ...patch,
+      });
+    const first = await charge({});
+    await revoke('digital.reconcile');
+    await charge({ supersedesId: first.id, currency: 'IRR', amountMinor: '3000' });
+    const current = (await cost()).observations.find((row) => row.current);
+    expect(current).toMatchObject({ currency: 'IRR', convertedMinor: '300' });
+    expect(current).not.toHaveProperty('supplier');
+  });
+
+  it('redacts purchase order identifiers with the same permission as the report', async () => {
+    const { attempt, orderId, report } = await purchase();
+    const intentId = await attempt(1, true);
+    const page = () => world.ctx.container.supplierPurchases.purchases(tenantA, world.owner, {});
+    expect((await page()).items).toMatchObject([{ intentId, orderId }]);
+    await revoke('digital.orders.view');
+    expect((await page()).items).toMatchObject([{ intentId, orderId: null }]);
+    expect((await report()).rows).toMatchObject([{ intentId, orderId: null }]);
+  });
+
   it('retains a failed partial charge alongside a later purchase without counting a duplicate reference', async () => {
     const { attempt, reconcile, cost } = await purchase();
     const first = await attempt(1, false);

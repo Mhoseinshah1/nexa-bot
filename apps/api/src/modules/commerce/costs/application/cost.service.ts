@@ -220,6 +220,17 @@ export class CostService {
       repository.movements(scope, orderId),
       repository.feePayment(scope, orderId),
     ]);
+    const supplierCurrencies =
+      order.purpose === 'DIGITAL_PRODUCT' && observations.length > 0
+        ? await repository.supplierCurrencies(scope, orderId)
+        : undefined;
+    const permissions = supplierCurrencies?.size
+      ? await this.deps.guard.permissionsOf(scope, actor)
+      : undefined;
+    const mayCorrect =
+      permissions?.has('settings.edit') === true &&
+      permissions.has('digital.reconcile') &&
+      permissions.has('reports.view');
     const replaced = new Set(observations.map(({ supersedesId }) => supersedesId));
     const lines = snapshot?.lines ?? [];
     const active = observations.filter(({ id }) => !replaced.has(id));
@@ -271,7 +282,11 @@ export class CostService {
         amountMinor: amount?.toString() ?? null,
         convertedMinor: converted?.toString() ?? null,
       })),
-      observations: observations.map((row) => observationView(row, !replaced.has(row.id))),
+      observations: observations.map((row) => {
+        const currency = supplierCurrencies?.get(row.id);
+        const view = observationView(row, !replaced.has(row.id));
+        return currency === undefined ? view : { ...view, supplier: { currency, mayCorrect } };
+      }),
       effective: effective.map(({ converted, ...row }) => ({
         ...row,
         convertedMinor: converted?.toString() ?? null,
@@ -306,6 +321,23 @@ export class CostService {
       idempotencyKey,
       request,
       {
+        beforeReplay: async (tx) => {
+          const { repository, guard } = this.deps;
+          // Serialize with the original charge before resolving the revision's authority.
+          await repository.lockOrder(scope, orderId, tx);
+          if (input.supersedesId === undefined || input.component !== 'PROCUREMENT') return;
+          const currency = (await repository.supplierCurrencies(scope, orderId, tx)).get(
+            input.supersedesId,
+          );
+          if (currency === undefined) return;
+          await guard.check(scope, actor, 'reports.view', tx);
+          await guard.check(scope, actor, 'digital.reconcile', tx);
+          if (input.currency !== currency)
+            throw invalid(
+              'A supplier adjustment must retain the purchase currency.',
+              'SUPPLIER_CURRENCY',
+            );
+        },
         write: (id, adminId, now, tx) =>
           this.recordObservation(scope, actor, orderId, input, id, adminId, now, tx),
       },
@@ -330,6 +362,7 @@ export class CostService {
     await this.deps.guard.check(scope, actor, 'settings.edit', tx);
     await this.deps.access.requireOwner(scope, actor, 'settings.edit', tx);
     if (actor.id === null) throw noSale();
+    await this.deps.repository.lockOrder(scope, purchase.orderId, tx);
     const after = await this.recordObservation(
       scope,
       actor,
@@ -376,7 +409,6 @@ export class CostService {
     supplier = false,
   ) {
     const { repository } = this.deps;
-    await repository.lockOrder(scope, orderId, tx);
     const order = await repository.soldOrder(scope, orderId, tx);
     if (order?.settledAt == null || (supplier && order.purpose !== 'DIGITAL_PRODUCT'))
       throw noSale();
@@ -467,7 +499,9 @@ export class CostService {
     request: object,
     {
       write,
+      beforeReplay,
     }: {
+      beforeReplay?: (tx: TransactionScope) => Promise<void>;
       write: (id: string, adminId: string, now: Date, tx: TransactionScope) => Promise<object>;
     },
   ): Promise<{ id: string }> {
@@ -479,7 +513,7 @@ export class CostService {
       scope,
       actor,
       'settings.edit',
-      { action, entityType, entityId },
+      { action, entityType, entityId, relatedPermissions: ['reports.view', 'digital.reconcile'] },
       async (tx) => {
         await this.deps.access.requireOwner(scope, actor, 'settings.edit', tx);
         if (actor.id === null || !(await this.deps.scopeActivity.scopeIsActive(scope, tx))) {
@@ -488,6 +522,7 @@ export class CostService {
             'This scope is not accepting work.',
           );
         }
+        await beforeReplay?.(tx);
         const replay = await idempotency.find<{ id: string }>(scope, 'WEB', key, hash, tx);
         if (replay !== null) return replay.result;
         const id = ids.uuid();

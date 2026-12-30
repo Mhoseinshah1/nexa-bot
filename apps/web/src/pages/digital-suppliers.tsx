@@ -538,7 +538,10 @@ function PurchaseRow({
       await Promise.all([
         client.invalidateQueries({ queryKey: ['supplier-report'] }),
         client.invalidateQueries({ queryKey: ['reports'] }),
-        client.invalidateQueries({ queryKey: ['costs', 'order', row.orderId] }),
+        client.invalidateQueries({
+          queryKey: row.orderId === null ? ['costs', 'order'] : ['costs', 'order', row.orderId],
+          refetchType: row.orderId === null ? 'none' : 'active',
+        }),
         client.invalidateQueries({ queryKey: ['supplier-purchases'] }),
       ]);
     },
@@ -550,7 +553,7 @@ function PurchaseRow({
         {row.supplierName} · {row.sku} · {t(STATUS[row.status])}
       </p>
       <p>
-        {mayViewOrders && (
+        {mayViewOrders && row.orderId !== null && (
           <>
             <DigLink to={`orders/${row.orderId}`}>{t('web.order_detail')}</DigLink> ·{' '}
           </>

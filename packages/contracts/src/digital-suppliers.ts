@@ -115,7 +115,8 @@ export const digitalSupplierPurchasePageSchema = z.strictObject({
   items: z.array(
     z.strictObject({
       intentId: id,
-      orderId: id,
+      /** Redacted without digital.orders.view, as in the financial report. */
+      orderId: id.nullable(),
       supplierName: label,
       sku: label,
       quantity: z.number().int().positive(),
