@@ -42,7 +42,6 @@ import {
   Disclosure,
   Badge,
   Banner,
-  Ltr,
   Num,
   PageHead,
   StateSwitch,
@@ -394,8 +393,8 @@ export function RemindersPage({
       summary: (
         // Read right to left like the page: the start on the right, the end after the arrow.
         <span className="rem-window">
-          <Ltr>{time('reminders.quiet_hours_start')}</Ltr> ←{' '}
-          <Ltr>{time('reminders.quiet_hours_end')}</Ltr>
+          <bdi dir="ltr">{persianDigits(time('reminders.quiet_hours_start'))}</bdi> ←{' '}
+          <bdi dir="ltr">{persianDigits(time('reminders.quiet_hours_end'))}</bdi>
         </span>
       ),
       body: (

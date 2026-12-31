@@ -134,7 +134,7 @@ export function DigitalAdminOrdersPage({
       >
         {items === undefined ? null : (
           <Card className="dg-card" tight>
-            <OrderList items={items} />
+            <OrderList items={items} full />
           </Card>
         )}
       </StateSwitch>

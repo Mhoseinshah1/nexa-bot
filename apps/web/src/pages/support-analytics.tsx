@@ -1,3 +1,4 @@
+import { persianDigits } from '../digits';
 import { Disclosure } from '../ui/kit';
 import { useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -195,7 +196,7 @@ function TenantBudgetCard({ budget }: { budget: NonNullable<SupportAnalyticsResp
       header: t('web.sa_budget_period'),
       render: ({ cadence, startsOn }) => (
         <>
-          {t(labels[cadence])} · <bdi>{startsOn}</bdi>
+          {t(labels[cadence])} · <bdi>{persianDigits(startsOn)}</bdi>
         </>
       ),
     },

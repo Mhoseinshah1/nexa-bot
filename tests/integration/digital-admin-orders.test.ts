@@ -282,6 +282,35 @@ describe('digital administration order reads', () => {
     expect(narrow.body).not.toContain('amountMinor');
   });
 
+  it('names the product, the amount and the customer on the digital list by the same keys', async () => {
+    const rows = async (cookie?: string) => {
+      const response = await get(route, cookie);
+      expect(response.statusCode).toBe(200);
+      return {
+        body: response.body,
+        of: (id: string) =>
+          digitalAdminOrderPageSchema.parse(response.json()).items.find((one) => one.id === id),
+      };
+    };
+    const owner = await rows();
+    expect(owner.of(paid)).toMatchObject({
+      lineTitle: 'Frozen synthetic title · Frozen variant',
+      total: { amountMinor: '100', currency: 'IRT' },
+      customer: { telegramUserId: '66601' },
+      restricted: [],
+    });
+    expect(owner.of(pending)).toMatchObject({ lineTitle: null, restricted: [] });
+    expect(owner.of(foreign)).toBeUndefined();
+
+    const narrow = await rows(ordersOnlyCookie);
+    expect(narrow.of(paid)).toMatchObject({
+      lineTitle: 'Frozen synthetic title · Frozen variant',
+      restricted: ['TOTAL', 'CUSTOMER'],
+    });
+    expect(narrow.body).not.toContain('66601');
+    expect(narrow.body).not.toContain('amountMinor');
+  });
+
   it('does not grant legacy VPN readers or unauthenticated callers digital order access', async () => {
     expect((await get(route, observerCookie)).statusCode).toBe(403);
     expect((await get(`${route}/${paid}`, observerCookie)).statusCode).toBe(403);

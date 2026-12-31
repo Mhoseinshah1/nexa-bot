@@ -1,3 +1,4 @@
+import { Withheld } from './digital-parts';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ORDER_STATES, type OrderState, type UnifiedOrderListResponse } from '@nexa/contracts';
@@ -57,29 +58,6 @@ export function OrdersLandingPage({
         )
       }
     </RoutedTabs>
-  );
-}
-
-type DigitalOrder = Extract<Row, { businessDomain: 'DIGITAL' }>['order'];
-
-/** Why a digital row has no figure here: withheld for want of a permission, or not recorded. */
-function Withheld({ order, field }: { order: DigitalOrder; field: 'TOTAL' | 'CUSTOMER' }) {
-  const restricted = order.restricted?.includes(field) === true;
-  return (
-    <span
-      className="muted small"
-      title={t(
-        restricted ? 'web.orders_digital_restricted_hint' : 'web.orders_digital_missing_hint',
-      )}
-    >
-      {t(
-        restricted
-          ? 'web.orders_digital_restricted'
-          : field === 'TOTAL'
-            ? 'web.orders_digital_no_total'
-            : 'web.orders_digital_no_customer',
-      )}
-    </span>
   );
 }
 

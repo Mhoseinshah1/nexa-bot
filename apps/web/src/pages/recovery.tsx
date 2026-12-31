@@ -1,3 +1,4 @@
+import { persianDigits } from '../digits';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { keepPageWhileTurning } from '../ui/paging';
@@ -508,7 +509,7 @@ function BackupStatus({
           icon="clock"
           value={
             status.dailyTime ? (
-              <bdi dir="ltr">{status.dailyTime}</bdi>
+              <bdi dir="ltr">{persianDigits(status.dailyTime)}</bdi>
             ) : (
               <Duration ms={status.intervalMs} />
             )

@@ -121,6 +121,46 @@ describe('digital admin orders', () => {
     expect(api.calls.map((call) => call.method)).toEqual(['GET', 'GET']);
   });
 
+  it('draws what was sold, to whom and for how much, and says what was withheld', async () => {
+    const sold = {
+      ...ORDER,
+      lineTitle: 'اشتراک نمونه · 30 روزه',
+      total: { amountMinor: '900000', currency: 'IRT' },
+      customer: { id: 'c-1', telegramUserId: '66601', username: 'sara' },
+      restricted: [],
+    };
+    const withheld = {
+      ...ORDER,
+      id: '01900000-0000-7000-8000-000000000003',
+      code: '45EFGH89',
+      lineTitle: null,
+      restricted: ['TOTAL', 'CUSTOMER'],
+    };
+    stubApi([
+      {
+        url: URL,
+        body: {
+          businessDomain: 'DIGITAL',
+          items: [sold, withheld],
+          nextCursor: null,
+          totals: TOTALS,
+        },
+      },
+    ]);
+    renderRoute(PATH);
+    const first = (await screen.findByRole('link', { name: ORDER.code })).closest('tr');
+    const row = within(first as HTMLElement);
+    expect(row.getByRole('link', { name: 'اشتراک نمونه · ۳۰ روزه' })).toHaveAttribute(
+      'href',
+      `${PATH}/${ORDER.id}`,
+    );
+    expect(first).toHaveTextContent('۹۰۰٬۰۰۰');
+    expect(first?.querySelector('a[href="/users/c-1"]')).not.toBeNull();
+    const second = screen.getByRole('link', { name: '45EFGH89' }).closest('tr') as HTMLElement;
+    expect(within(second).getAllByText(t('web.orders_digital_restricted'))).toHaveLength(2);
+    expect(second).toHaveTextContent(t('web.purpose_digital_product'));
+  });
+
   it('applies scoped filters on the first page, clears them, and hides the customer field without permission', async () => {
     const page = { businessDomain: 'DIGITAL', items: [ORDER], nextCursor: null, totals: TOTALS };
     const api = stubApi([

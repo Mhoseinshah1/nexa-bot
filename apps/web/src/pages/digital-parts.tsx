@@ -2,7 +2,8 @@ import { titleText } from '../digits';
 import { useState, type ReactNode } from 'react';
 import { useLinkHandler } from '../router';
 import { formatTimestamp } from '../format';
-import { Badge, Button, DataTable, Num, Progress, type Column } from '../ui/kit';
+import { Badge, Button, DataTable, Money, Num, Progress, type Column } from '../ui/kit';
+import { CustomerIdentityLink } from '../ui/customer-identity';
 import { RecordLink } from '../ui/record-ref';
 import { Icon, type IconName } from '../ui/icons';
 import { t } from '../i18n/web.fa';
@@ -11,7 +12,7 @@ import { matchesText } from '../ui/search-text';
 import { SearchField } from '../ui/search-field';
 import { STATE_LABELS } from './orders';
 import { fulfillmentLabel } from './digital-admin-orders';
-import type { DigitalAdminOrderRow } from '@nexa/contracts';
+import type { DigitalAdminOrderListRow, DigitalAdminOrderRow } from '@nexa/contracts';
 
 export const digitalBase = '/virtual-services/';
 export function Mark({ name }: { name: IconName }) {
@@ -39,9 +40,84 @@ export function Clear({ reset }: { reset: () => void }) {
     </div>
   );
 }
-/** Recent digital orders. The rows carry what the endpoint returns: no product and no amount. */
-export function OrderList({ items }: { items: readonly DigitalAdminOrderRow[] }) {
-  const columns: readonly Column<DigitalAdminOrderRow>[] = [
+/** Why a digital row has no figure here: withheld for want of a permission, or not recorded. */
+export function Withheld({
+  order,
+  field,
+}: {
+  order: Pick<DigitalAdminOrderListRow, 'restricted'>;
+  field: 'TOTAL' | 'CUSTOMER';
+}) {
+  const restricted = order.restricted?.includes(field) === true;
+  return (
+    <span
+      className="muted small"
+      title={t(
+        restricted ? 'web.orders_digital_restricted_hint' : 'web.orders_digital_missing_hint',
+      )}
+    >
+      {t(
+        restricted
+          ? 'web.orders_digital_restricted'
+          : field === 'TOTAL'
+            ? 'web.orders_digital_no_total'
+            : 'web.orders_digital_no_customer',
+      )}
+    </span>
+  );
+}
+
+/**
+ * Digital orders. `full` adds what was sold, to whom and for how much: the server sends each under
+ * its own permission, and says which it withheld.
+ */
+export function OrderList({
+  items,
+  full = false,
+}: {
+  items: readonly DigitalAdminOrderListRow[];
+  full?: boolean;
+}) {
+  const follow = useLinkHandler();
+  const sold: readonly Column<DigitalAdminOrderListRow>[] = [
+    {
+      key: 'product',
+      header: t('web.digital_inventory_product'),
+      render: (order) => (
+        <a href={`${digitalBase}orders/${encodeURIComponent(order.id)}`} onClick={follow}>
+          {order.lineTitle == null ? t('web.purpose_digital_product') : titleText(order.lineTitle)}
+        </a>
+      ),
+    },
+    {
+      key: 'customer',
+      header: t('web.order_customer'),
+      render: (order) =>
+        order.customer === undefined ? (
+          <Withheld order={order} field="CUSTOMER" />
+        ) : (
+          <span className="order-user">
+            <CustomerIdentityLink
+              customerId={order.customer.id}
+              telegramUserId={order.customer.telegramUserId}
+              username={order.customer.username}
+              onLink={follow}
+            />
+          </span>
+        ),
+    },
+    {
+      key: 'total',
+      header: t('web.order_total'),
+      render: (order) =>
+        order.total === undefined ? (
+          <Withheld order={order} field="TOTAL" />
+        ) : (
+          <Money value={order.total} />
+        ),
+    },
+  ];
+  const columns: readonly Column<DigitalAdminOrderListRow>[] = [
     {
       key: 'order',
       header: t('web.digital_order_reference'),
@@ -54,6 +130,7 @@ export function OrderList({ items }: { items: readonly DigitalAdminOrderRow[] })
         />
       ),
     },
+    ...(full ? sold : []),
     {
       key: 'state',
       header: t('web.status'),

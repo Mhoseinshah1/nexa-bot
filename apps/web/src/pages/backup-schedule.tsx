@@ -1,3 +1,4 @@
+import { persianDigits } from '../digits';
 import { formatNumber } from '../format';
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -237,7 +238,8 @@ export function BackupScheduleCard({
           </Badge>{' '}
           {status.dailyTime !== null ? (
             <>
-              {t('web.backup_schedule_daily_at')} <Ltr>{status.dailyTime}</Ltr>
+              {t('web.backup_schedule_daily_at')}{' '}
+              <bdi dir="ltr">{persianDigits(status.dailyTime)}</bdi>
             </>
           ) : (
             <>
@@ -266,7 +268,11 @@ export function BackupScheduleCard({
         [
           t('web.backup_schedule_daily'),
           <span key="daily">
-            {status.dailyTime === null ? t('web.word_unset') : <Ltr>{status.dailyTime}</Ltr>}{' '}
+            {status.dailyTime === null ? (
+              t('web.word_unset')
+            ) : (
+              <bdi dir="ltr">{persianDigits(status.dailyTime)}</bdi>
+            )}{' '}
             <Badge tone={status.scheduleSource.dailyTime === 'SETTING' ? 'info' : 'neutral'}>
               {t(SOURCE_LABEL[status.scheduleSource.dailyTime])}
             </Badge>
