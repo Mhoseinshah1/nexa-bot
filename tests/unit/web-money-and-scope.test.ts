@@ -34,9 +34,9 @@ const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
  */
 describe('money', () => {
   it('never abbreviates, whatever the magnitude', () => {
-    expect(formatMoney({ amountMinor: '13125012', currency: 'IRT' }).amount).toBe('13,125,012');
+    expect(formatMoney({ amountMinor: '13125012', currency: 'IRT' }).amount).toBe('۱۳٬۱۲۵٬۰۱۲');
     expect(formatMoney({ amountMinor: '13000000000', currency: 'IRT' }).amount).toBe(
-      '13,000,000,000',
+      '۱۳٬۰۰۰٬۰۰۰٬۰۰۰',
     );
     // The words the preview used. None of them may appear.
     const rendered = formatMoneyText({ amountMinor: '13000000', currency: 'IRT' });
@@ -57,10 +57,10 @@ describe('money', () => {
   });
 
   it('groups thousands', () => {
-    expect(formatMoney({ amountMinor: '1', currency: 'IRT' }).amount).toBe('1');
-    expect(formatMoney({ amountMinor: '999', currency: 'IRT' }).amount).toBe('999');
-    expect(formatMoney({ amountMinor: '1000', currency: 'IRT' }).amount).toBe('1,000');
-    expect(formatNumber(1234567)).toBe('1,234,567');
+    expect(formatMoney({ amountMinor: '1', currency: 'IRT' }).amount).toBe('۱');
+    expect(formatMoney({ amountMinor: '999', currency: 'IRT' }).amount).toBe('۹۹۹');
+    expect(formatMoney({ amountMinor: '1000', currency: 'IRT' }).amount).toBe('۱٬۰۰۰');
+    expect(formatNumber(1234567)).toBe('۱٬۲۳۴٬۵۶۷');
   });
 
   /**
@@ -72,19 +72,19 @@ describe('money', () => {
     const huge = '9007199254740993';
     expect(Number(huge).toString()).not.toBe(huge); // the hazard is real
     expect(formatMoney({ amountMinor: huge, currency: 'IRT' }).amount).toBe(
-      '9,007,199,254,740,993',
+      '۹٬۰۰۷٬۱۹۹٬۲۵۴٬۷۴۰٬۹۹۳',
     );
   });
 
   it('scales by the currency exponent rather than assuming whole units', () => {
     // IRT and IRR are exponent 0; USD is 2. A formatter that assumed one would
     // render $12.34 as twelve hundred and thirty-four dollars.
-    expect(formatMoney({ amountMinor: '1234', currency: 'USD' }).amount).toBe('12.34');
-    expect(formatMoney({ amountMinor: '1234', currency: 'IRT' }).amount).toBe('1,234');
+    expect(formatMoney({ amountMinor: '1234', currency: 'USD' }).amount).toBe('۱۲٫۳۴');
+    expect(formatMoney({ amountMinor: '1234', currency: 'IRT' }).amount).toBe('۱٬۲۳۴');
   });
 
   it('renders a negative amount with a real minus sign', () => {
-    expect(formatMoney({ amountMinor: '-5000', currency: 'IRT' }).amount).toBe('−5,000');
+    expect(formatMoney({ amountMinor: '-5000', currency: 'IRT' }).amount).toBe('−۵٬۰۰۰');
   });
 
   it('has a label for every currency the contract declares', () => {

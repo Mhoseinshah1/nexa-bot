@@ -12,12 +12,13 @@ const SRC = join(__dirname, '..', '..', 'apps', 'web', 'src');
 
 /** The Web Admin sign-in, an admin changing their own password, a hosted-bot owner creating theirs. */
 const REAL_LOGIN_FILES: readonly string[] = [
-  'app.tsx',
+  'sign-in.tsx',
   'pages/account.tsx',
   'pages/hosted-activate.tsx',
 ];
 
-const PASSWORD_TYPE = /\btype\s*[=:]\s*\{?\s*['"]password['"]/u;
+/** `type="password"`, `type={'password'}`, and a type chosen on the spot (`shown ? 'text' : 'password'`). */
+const PASSWORD_TYPE = /\btype\s*(?:=\s*\{[^}]*|[=:]\s*)['"]password['"]/u;
 
 function sources(dir: string, out: string[] = []): string[] {
   for (const entry of readdirSync(dir)) {
@@ -49,7 +50,7 @@ describe('raw type="password" inputs in apps/web/src', () => {
     for (const file of REAL_LOGIN_FILES) {
       const text = code(readFileSync(join(SRC, file), 'utf8'));
       const tags: string[] = [];
-      for (const hit of text.matchAll(/type="password"/gu)) {
+      for (const hit of text.matchAll(/type=(?:"password"|\{[^}]*'password'\s*\})/gu)) {
         const start = text.lastIndexOf('<input', hit.index);
         tags.push(text.slice(start, text.indexOf('/>', hit.index)));
       }

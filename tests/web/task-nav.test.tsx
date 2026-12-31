@@ -19,7 +19,6 @@ function sidebar(menu: MenuLayout, currentPath = '/', counters: NavCounters = {}
       entries={entries}
       currentPath={currentPath}
       collapsed={false}
-      version={null}
       onToggle={() => undefined}
       theme="system"
       onTheme={() => undefined}

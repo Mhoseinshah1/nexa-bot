@@ -223,7 +223,7 @@ describe('the Trials page’s per-panel overview (R1)', () => {
     expect(within(rick).getByText('۷۲')).toBeInTheDocument();
     expect(within(rick).getByText(t('web.trials_panel_offered'))).toBeInTheDocument();
     const full = screen.getByText('Full').closest('tr') as HTMLElement;
-    expect(within(full).getByText('1 گیگابایت')).toBeInTheDocument();
+    expect(within(full).getByText('۱ گیگابایت')).toBeInTheDocument();
     expect(within(full).getByText(t('web.trials_panel_not_offered'))).toBeInTheDocument();
     const off = screen.getByText('Off').closest('tr') as HTMLElement;
     expect(within(off).getByText(t('web.trials_panel_disabled'))).toBeInTheDocument();
