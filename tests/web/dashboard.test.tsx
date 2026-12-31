@@ -508,8 +508,8 @@ describe('the owner dashboard', () => {
     await screen.findByText(t('web.db_30'));
     fireEvent.click(screen.getByRole('button', { name: t('web.period_custom') }));
     const dialog = within(await screen.findByRole('dialog', { name: t('web.db_pick') }));
-    fireEvent.click(dialog.getByRole('button', { name: '1405-06-11' }));
-    fireEvent.click(dialog.getByRole('button', { name: '1405-06-03' }));
+    fireEvent.click(dialog.getByRole('button', { name: '۱۴۰۵-۰۶-۱۱' }));
+    fireEvent.click(dialog.getByRole('button', { name: '۱۴۰۵-۰۶-۰۳' }));
     expect(dialog.getByLabelText(t('web.db_start'))).toHaveValue('1405-06-03');
     expect(dialog.getByLabelText(t('web.db_end'))).toHaveValue('1405-06-11');
     fireEvent.click(dialog.getByRole('button', { name: t('web.db_custom_cancel') }));

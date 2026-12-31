@@ -181,7 +181,7 @@ export function DashboardRangeDialog({
               <button
                 type="button"
                 key={date}
-                aria-label={date}
+                aria-label={persianDigits(date)}
                 aria-pressed={start === n || end === n}
                 aria-current={date === today ? 'date' : undefined}
                 data-in={start !== null && end !== null && start < n && end > n}

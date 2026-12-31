@@ -40,7 +40,8 @@ administrator. Nothing in them reaches the server or widens what a session may o
 - **Excel is the server's CSV rewritten as a workbook in the browser**, so it holds the same codes
   under the same permission. It asks for the export again, so an Excel download is a second audited
   export. Every cell is text, never a formula.
-- **Numbers and dates use Latin digits** (owner decision R11).
+- **Numbers and dates use Persian digits when drawn** (owner decision, Web Admin R11, 2026-12-31;
+  it reverses the earlier Latin-digit choice). Ids, codes, versions and exports stay Latin.
 - **Paging always reads «قبلی / بعدی».** The former «newer / older» wording is gone.
 - **Page introductions are gone.** Kept, in fewer words or behind a fold: what each late-payment
   policy does, what a missed reseller minimum costs, that a rejected suggestion is final, that no
