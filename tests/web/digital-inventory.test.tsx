@@ -24,7 +24,7 @@ describe('digital inventory admin', () => {
 
     stubApi([{ url: URL, method: 'GET', body: list(12) }]);
     renderPage(<DigitalInventoryPage denied={false} mayIngest={false} />);
-    expect(await screen.findByText('12')).toBeInTheDocument();
+    expect(await screen.findByText('۱۲')).toBeInTheDocument();
     expect(screen.queryByLabelText(t('web.digital_inventory_codes'))).toBeNull();
   });
 

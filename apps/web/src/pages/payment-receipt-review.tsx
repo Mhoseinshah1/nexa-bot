@@ -93,6 +93,7 @@ export function ReceiptReviewCard({
       'payments',
       'payment-timeline',
       'payment-receipts',
+      'payment-attention',
       'nav-counters',
     ]) {
       void queries.invalidateQueries({ queryKey: [key] });

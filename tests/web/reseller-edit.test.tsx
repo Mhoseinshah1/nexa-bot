@@ -224,7 +224,7 @@ describe('the reseller edit view: tabs', () => {
     render();
     await openStanding();
     const drawer = await screen.findByRole('dialog');
-    expect(await within(drawer).findByText('250,000')).toBeInTheDocument();
+    expect(await within(drawer).findByText('۲۵۰٬۰۰۰')).toBeInTheDocument();
     for (const label of [
       t('web.reseller_pricing'),
       t('web.rs_summary_expiry'),
@@ -300,7 +300,7 @@ describe('the reseller edit view: tabs', () => {
     stubApi(routes());
     render();
     await openStanding();
-    await screen.findAllByText(`1 ${t('web.progress_of')} 5`);
+    await screen.findAllByText(`۱ ${t('web.progress_of')} ۵`);
     for (const tab of Object.keys(RESELLER_TABS) as (keyof typeof RESELLER_TABS)[]) {
       await openResellerTab(tab);
       const drawer = screen.getByRole('dialog');

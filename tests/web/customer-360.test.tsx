@@ -316,7 +316,7 @@ describe('Customer 360 — the customer page', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'تعیین درصد' }));
     const confirm = screen.getByRole('button', { name: 'تأیید' });
     fireEvent.change(screen.getByLabelText('دلیل (اجباری)'), { target: { value: 'وفادار' } });
-    const percent = screen.getByLabelText('درصد تخفیف شخصی (0 تا 100)');
+    const percent = screen.getByLabelText('درصد تخفیف شخصی (۰ تا ۱۰۰)');
     // Out of range: the Persian sentence, and nothing can be sent.
     fireEvent.change(percent, { target: { value: '۱۵۰' } });
     expect(screen.getByText('درصد باید یک عدد صحیح از 0 تا 100 باشد.')).toBeTruthy();

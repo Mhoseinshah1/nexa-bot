@@ -150,7 +150,7 @@ describe('digital admin orders', () => {
     const group = within(screen.getByRole('group', { name: t('web.digital_order_fulfillment') }));
     // Not the one row of the page: every order the other filters hold.
     expect(group.getByRole('button', { name: new RegExp(`^${t('web.all')}`) })).toHaveTextContent(
-      '256',
+      '۲۵۶',
     );
     const delivered = group.getByRole('button', {
       name: new RegExp(`^${t('web.digital_order_delivered')}`),

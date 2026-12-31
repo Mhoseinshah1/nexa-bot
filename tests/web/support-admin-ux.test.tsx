@@ -92,7 +92,7 @@ describe('readiness card', () => {
     expect(card.textContent).toContain('@other');
     expect(card.textContent).toContain('sudo botctl roles enable assistant');
     // A count is quoted from the server.
-    expect(card.textContent).toContain('12 مقالهٔ تأییدشده');
+    expect(card.textContent).toContain('۱۲ مقالهٔ تأییدشده');
     expect(card.textContent).toContain('4 موضوع');
     // The untested capability line offers the test; a passing one does not.
     expect(within(card).getAllByRole('button', { name: t('web.sair_run_test') })).toHaveLength(1);
@@ -534,7 +534,7 @@ describe('analytics', () => {
     ]);
     renderPage(<SupportAnalyticsPage route={route} denied={false} mayReadText />);
     await screen.findByText(t('web.sa_resolution_rate'));
-    expect(document.body.textContent).toContain('75');
+    expect(document.body.textContent).toContain('۷۵');
     const reason = (await screen.findByText(t('web.bchat_handoff_topic_not_allowed'))).closest(
       'li',
     )!;

@@ -156,7 +156,7 @@ describe('the product display editors', () => {
     ]);
 
     // The editors hold the same values in the same order.
-    expect((screen.getByLabelText('لوکیشن 1') as HTMLInputElement).value).toBe('🇫🇮 Finland');
+    expect((screen.getByLabelText('لوکیشن ۱') as HTMLInputElement).value).toBe('🇫🇮 Finland');
     expect((screen.getByLabelText('لوکیشن 2') as HTMLInputElement).value).toBe('🇩🇪 Germany');
     expect((screen.getByLabelText('ویژگی 1') as HTMLInputElement).value).toBe('• No logs');
     const label = screen.getByLabelText('برچسب لوکیشن سرویس') as HTMLInputElement;

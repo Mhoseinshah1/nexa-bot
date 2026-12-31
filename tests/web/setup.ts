@@ -58,34 +58,40 @@ if (typeof window !== 'undefined' && typeof window.matchMedia !== 'function') {
 }
 
 /**
- * Latin digits everywhere (owner decision, R11): after EVERY web test, the document the test
- * rendered must hold no Persian digit (U+06F0-U+06F9), in text or in an attribute (`title`,
- * `aria-label`, `placeholder`...). This is the rule's guard: a formatter, a catalogue string or
- * a stylesheet-free page that reintroduces one fails the test that rendered it. A test that
- * renders typed Persian digits on purpose (to prove they are normalised) opts out for itself
- * with `globalThis.__NEXA_ALLOW_PERSIAN_DIGITS__ = true`; the flag resets after each test.
+ * Quantities are drawn with Persian digits (owner decision, Web Admin R11, 2026-12-31; it
+ * reverses "Latin digits everywhere"). After EVERY web test, the document the test rendered must
+ * hold no grouped figure (`1,250,000`) and no Jalali date (`1405/07/14`) in Latin digits: those
+ * two shapes are quantities and nothing else, so a formatter or a page that bypasses the display
+ * boundary fails the test that rendered it. Ids, codes, versions, hosts and typed values keep
+ * Latin digits and match neither shape. A test that renders one on purpose (a record's raw
+ * value) opts out for itself with `globalThis.__NEXA_ALLOW_LATIN_FIGURES__ = true`; the flag
+ * resets after each test.
  */
-const PERSIAN_DIGIT = /[\u06f0-\u06f9]/u;
+const LATIN_FIGURE =
+  /(?<![\w.,#/-])\d{1,3}(?:,\d{3})+(?![\w,])|(?<!\d)1[34]\d{2}\/\d{2}\/\d{2}(?!\d)/u;
 afterEach(() => {
-  const flags = globalThis as { __NEXA_ALLOW_PERSIAN_DIGITS__?: boolean };
-  const allowed = flags.__NEXA_ALLOW_PERSIAN_DIGITS__ === true;
-  flags.__NEXA_ALLOW_PERSIAN_DIGITS__ = false;
+  const flags = globalThis as { __NEXA_ALLOW_LATIN_FIGURES__?: boolean };
+  const allowed = flags.__NEXA_ALLOW_LATIN_FIGURES__ === true;
+  flags.__NEXA_ALLOW_LATIN_FIGURES__ = false;
   if (allowed || typeof document === 'undefined') return;
   const found: string[] = [];
-  if (PERSIAN_DIGIT.test(document.body.textContent ?? '')) found.push('text');
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+    const inTechnical = node.parentElement?.closest('code, pre, textarea, .mono') != null;
+    if (!inTechnical && LATIN_FIGURE.test(node.textContent ?? ''))
+      found.push(node.textContent ?? '');
+  }
   for (const element of Array.from(document.body.querySelectorAll('*'))) {
-    for (const attribute of Array.from(element.attributes)) {
-      // A typed `value` is the operator's own input, normalised on the way out, not drawn text.
-      if (attribute.name !== 'value' && PERSIAN_DIGIT.test(attribute.value)) {
-        found.push(`${element.tagName.toLowerCase()}[${attribute.name}]`);
-      }
+    for (const name of ['title', 'aria-label', 'aria-valuetext']) {
+      const value = element.getAttribute(name);
+      if (value !== null && LATIN_FIGURE.test(value)) found.push(`[${name}] ${value}`);
     }
   }
   if (found.length > 0) {
     cleanup();
     throw new Error(
-      `Persian digits (U+06F0-U+06F9) were rendered into the DOM (${found.slice(0, 5).join(', ')}); ` +
-        'the admin draws Latin digits everywhere.',
+      `Quantities were drawn with Latin digits (${found.slice(0, 5).join(' | ')}); ` +
+        'the admin draws them through `format.ts` or `digits.ts`.',
     );
   }
 });

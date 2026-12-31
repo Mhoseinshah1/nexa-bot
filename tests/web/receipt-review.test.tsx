@@ -57,7 +57,7 @@ describe('the receipt review card', () => {
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByText(t('web.receipt_approve_body'))).toBeTruthy();
     // The amount that will be settled is on the dialog.
-    expect(dialog.textContent).toContain('250');
+    expect(dialog.textContent).toContain('۲۵۰');
     const confirm = within(dialog).getByRole('button', { name: t('web.receipt_approve_confirm') });
     expect((confirm as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(confirm);
@@ -87,7 +87,7 @@ describe('the receipt review card', () => {
       dt.nextElementSibling?.textContent ?? '',
     ]);
     const payable = rows.find(([label]) => label === t('web.payment_transfer_payable'));
-    expect(payable?.[1]).toContain('275,000');
+    expect(payable?.[1]).toContain('۲۷۵٬۰۰۰');
     const principal = rows.find(([label]) => label === t('web.payment_amounts_principal'));
     expect(principal?.[1]).toContain('250,000');
   });

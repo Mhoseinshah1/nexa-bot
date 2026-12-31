@@ -503,7 +503,7 @@ describe('«دکمه‌های ربات»', () => {
     await waitFor(() => expect(screen.getAllByRole('tab').length).toBe(6));
     openTab(t('web.bot_buttons_commands_title'));
     const status = await screen.findByTestId('bot-menu-sync');
-    expect(within(status).getByText('4')).toBeInTheDocument();
+    expect(within(status).getByText('۴')).toBeInTheDocument();
     expect(within(status).getByText('telegram.unreachable')).toBeInTheDocument();
     expect(within(status).getByText(t('web.bot_buttons_error_unreachable'))).toBeInTheDocument();
     expect(syncCard().getByText(t('web.bot_menu_state_failing'))).toBeInTheDocument();

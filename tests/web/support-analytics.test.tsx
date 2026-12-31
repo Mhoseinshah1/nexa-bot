@@ -205,7 +205,7 @@ describe('the support analytics page', () => {
       expect(screen.getByText(t('web.sa_ticket_cost_confirmed_tickets'))).toBeTruthy();
       if (priced) {
         expect(screen.getByText('$0.000030')).toBeTruthy();
-        expect(screen.getByTitle('$0.000030 / 3').textContent).toBe('$0.000010');
+        expect(screen.getByTitle('$۰٫۰۰۰۰۳۰ / ۳').textContent).toBe('$۰٫۰۰۰۰۱۰');
         expect(screen.getByTitle('$0.000030 / 2').textContent).toBe('$0.000015');
       } else {
         expect(screen.queryByText('$0.000030')).toBeNull();

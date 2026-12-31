@@ -133,7 +133,7 @@ export const WEB_FA_PAYMENTS_1 = {
   'web.payment_disposition_rejected': 'رد شد',
   'web.payment_disposition_credited': 'واریز به کیف پول',
   'web.payment_receipt_credit_hint':
-    'این رسید در تلگرام به‌جای تأیید یا رد، با مبلغی که مدیر وارد کرد به کیف پول مشتری واریز شد. این واریز پرداخت سفارش حساب نمی‌شود.',
+    'این رسید به‌جای تأیید یا رد، با مبلغی که مدیر وارد کرد به کیف پول مشتری واریز شد. این واریز پرداخت سفارش حساب نمی‌شود.',
   'web.payment_receipt_credit_amount': 'مبلغ واریزشده',
   'web.payment_receipt_credit_admin': 'مدیر تصمیم‌گیرنده',
   'web.payment_receipt_credit_at': 'زمان واریز',
@@ -265,7 +265,7 @@ export const WEB_FA_PAYMENTS_1 = {
   'web.payment_situation_safe_customer_signalled':
     'کاری لازم نیست تا رسید برسد؛ اگر نرسد، پرداخت در پایان مهلت خودش بسته می‌شود.',
   'web.payment_situation_safe_receipt_under_review':
-    'پیش از تأیید، واریز را در صورت‌حساب بانک ببینید. تأیید، رد یا واریز به کیف پول فقط در تلگرام انجام می‌شود.',
+    'پیش از تأیید، واریز را در صورت‌حساب بانک ببینید. تأیید، رد یا واریز به کیف پول از همین صفحه یا از تلگرام انجام می‌شود.',
   'web.payment_situation_safe_provider_review':
     'تا پایان مهلت بررسی درگاه منتظر بمانید و پرداخت را دستی تأیید یا رد نکنید.',
   'web.payment_situation_safe_outcome_unknown':
@@ -308,7 +308,7 @@ export const WEB_FA_PAYMENTS_1 = {
   'web.payment_customer_guidance_may_pay_again': 'در صورت تمایل دوباره پرداخت کند',
   'web.payment_customer_guidance_nothing': 'کاری لازم نیست',
   'web.payment_operator_action_review_receipt_in_telegram':
-    'بررسی رسید (تأیید، رد یا واریز به کیف پول) — فقط در تلگرام',
+    'بررسی رسید (تأیید، رد یا واریز به کیف پول) — از همین صفحه یا تلگرام',
   'web.payment_operator_action_ask_provider_again': 'پرسش دوباره از درگاه — کارت تطبیق',
   'web.payment_operator_action_reconcile': 'تطبیق از روی پاسخ ثبت‌شدهٔ درگاه — کارت تطبیق',
   'web.payment_operator_action_verify_at_provider': 'بررسی در پنل خود درگاه',

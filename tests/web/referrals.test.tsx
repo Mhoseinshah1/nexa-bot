@@ -160,7 +160,7 @@ describe('the commission ledger', () => {
     render();
     const table = await waitFor(commissionTable);
     const row = within(table).getByText('Sara Referrer').closest('tr') as HTMLElement;
-    expect(row.textContent).toContain('1,250,000');
+    expect(row.textContent).toContain('۱٬۲۵۰٬۰۰۰');
     expect(row.textContent).toContain('125,000');
     expect(row.textContent).toContain('10');
     expect(row.textContent).toContain('درصد');
@@ -236,7 +236,7 @@ describe('the commission ledger', () => {
     fireEvent.click(
       within(commissionTable()).getByRole('button', { name: t('web.referral_row_detail') }),
     );
-    expect(commissionTable().textContent).toContain('40,000');
+    expect(commissionTable().textContent).toContain('۴۰٬۰۰۰');
     expect(screen.getByText(/هرگز از معرف مطالبه نمی‌شود/)).toBeInTheDocument();
   });
 
@@ -363,7 +363,7 @@ describe("the customer's referral card", () => {
     ) as HTMLElement;
     await within(card).findByText('Sara Referrer');
     expect(within(card).getByText('فقط نخستین سفارش پرداخت‌شده')).toBeInTheDocument();
-    expect(within(card).getByText('تعداد معرفی‌ها').parentElement?.textContent).toContain('3');
+    expect(within(card).getByText('تعداد معرفی‌ها').parentElement?.textContent).toContain('۳');
     const totals = within(card).getByRole('table');
     expect(totals.textContent).toContain('50,000');
     expect(totals.textContent).toContain('125,000');

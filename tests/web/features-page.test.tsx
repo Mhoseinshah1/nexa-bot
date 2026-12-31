@@ -207,7 +207,7 @@ describe('a feature’s related settings read as words, never as JSON', () => {
     ]);
     const view = renderPage(<FeaturesPage mayEdit denied={false} />);
     fireEvent.click(await screen.findByRole('button', { name: /نمایش بقیهٔ قابلیت‌ها/u }));
-    await waitFor(() => expect(view.container.textContent).toContain('20,000'));
+    await waitFor(() => expect(view.container.textContent).toContain('۲۰٬۰۰۰'));
     const text = view.container.textContent ?? '';
     expect(text).toContain('20,000 تومان');
     expect(text).toContain(`60 ${t('web.unit_percent')}`);
@@ -233,7 +233,7 @@ describe('a feature’s related settings read as words, never as JSON', () => {
     expect(within(dialog).getByText(t('web.feature_service_auto_delete_on_question'))).toBeTruthy();
     await waitFor(() => expect(dialog.textContent).toContain(t('web.auto_delete_preview_tail')));
     // N is the server's count (the total in bold), and each cause's.
-    expect(within(dialog).getByText('6').tagName).toBe('STRONG');
+    expect(within(dialog).getByText('۶').tagName).toBe('STRONG');
     expect(dialog.textContent).toContain(`${t('web.auto_delete_preview_traffic')} 3`);
     expect(dialog.textContent).toContain(`${t('web.auto_delete_preview_suspended')} 1`);
     // Nothing is switched on behind the open question.

@@ -1619,7 +1619,7 @@ describe('the payment diagnostics (§21)', () => {
   it('shows the gift a top-up promised, and no gift card for an order payment', async () => {
     const topup = renderDetail({ orderId: null, topupCashbackPercent: 10 });
     await screen.findByText('هدیهٔ شارژ این پرداخت');
-    expect(topup.container.textContent).toContain('10%');
+    expect(topup.container.textContent).toContain('۱۰٪');
     topup.unmount();
 
     const order = renderDetail({ topupCashbackPercent: null });
@@ -1647,7 +1647,7 @@ describe('the payment diagnostics (§21)', () => {
       amounts: amounts(525, '10500', '210500'),
     });
     await screen.findByText('نرخ کارمزد مشتری');
-    expect(gateway.container.textContent).toContain('5.25%');
+    expect(gateway.container.textContent).toContain('۵٫۲۵٪');
     expect(gateway.container.textContent).toContain('مبلغ قابل پرداخت');
     expect(gateway.container.textContent).toContain('قابل بازگشت نیست');
     // ONE card shows the fee (review of PR #247): the rate, the fee and the payable once each.
@@ -1668,7 +1668,7 @@ describe('the payment diagnostics (§21)', () => {
       customerFee: { basisPoints: 1000, fee: '20000', payable: '220000' },
     });
     await screen.findByText(t('web.payment_transfer_payable'));
-    expect(withFee.container.textContent).toContain('220,000');
+    expect(withFee.container.textContent).toContain('۲۲۰٬۰۰۰');
     withFee.unmount();
     const none = renderDetail({ method: 'MANUAL_TRANSFER', customerFee: null });
     await screen.findAllByText('a1b2c3d4e5f60718');

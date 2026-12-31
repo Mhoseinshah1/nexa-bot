@@ -29,7 +29,7 @@ describe('formatTimestampNumeric — the demo list cell «1405/07/14 19:30»', (
   it('draws the Jalali date in numbers and the 24-hour time, in Latin digits, left to right', () => {
     const text = formatTimestampNumeric('2026-10-06T16:00:00.000Z');
     // Isolated left to right, so the date stays before the time inside a Persian cell.
-    expect(text).toMatch(/^\u20661405\/07\/14 16:00\u2069$/);
+    expect(text).toMatch(/^\u20661405\/۰۷\/۱۴ ۱۶:۰۰\u2069$/);
     expect(text.startsWith('\u20661405/07/')).toBe(true);
     expect(text).not.toMatch(/[\u06f0-\u06f9]/u);
   });
@@ -168,7 +168,7 @@ describe('services detail, as the demo draws it', () => {
     const bar = await screen.findByRole('progressbar', { name: t('web.service_traffic_used') });
     expect(bar).toHaveAttribute('aria-valuenow', '71');
     expect(bar).toHaveClass('neutral');
-    expect(bar.closest('.svc-usage-meter')?.textContent).toContain(`71${t('web.percent_sign')}`);
+    expect(bar.closest('.svc-usage-meter')?.textContent).toContain(`۷۱${t('web.percent_sign')}`);
   });
 
   it('draws the expiry as the smaller date line, not a 24px figure', async () => {

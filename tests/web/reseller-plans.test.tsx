@@ -221,7 +221,7 @@ describe('the reseller plans page', () => {
     expect(
       within(tableRow as HTMLElement).getAllByRole('button', { name: t('web.word_all') }),
     ).toHaveLength(1);
-    expect(text).toContain('1,000,000');
+    expect(text).toContain('۱٬۰۰۰٬۰۰۰');
     // No raw enum reaches the operator.
     expect(text).not.toContain('PERCENTAGE_DISCOUNT');
     expect(text).not.toContain('PRODUCT');
@@ -247,7 +247,7 @@ describe('the reseller plans page', () => {
     render();
     const name = await screen.findByText('Reza Reseller');
     const text = name.closest('tr')?.textContent ?? '';
-    expect(text).toContain('600,000');
+    expect(text).toContain('۶۰۰٬۰۰۰');
     expect(text).toContain('400,000');
     expect(text).toContain('60');
     expect(text).toContain('هنوز نرسیده');

@@ -97,7 +97,7 @@ describe('the Payment Operations Center', () => {
     const unknown = await within(group).findByRole('button', {
       name: new RegExp(t('web.payment_ops_queue_unknown')),
     });
-    await waitFor(() => expect(unknown.textContent).toContain('4'));
+    await waitFor(() => expect(unknown.textContent).toContain('۴'));
 
     expect(queueCountsFor(ATTENTION, 'NOWPAYMENTS')).toMatchObject({ UNKNOWN: 3, PENDING: 0 });
     // A route the server returned no row for has nothing in any queue — not "unknown".
@@ -328,7 +328,7 @@ describe('the payment history’s operations entries', () => {
     await screen.findByText(t('web.payment_timeline_outcome_unknown'));
     expect(container.textContent).toContain('PROVIDER_AMOUNT_MISMATCH');
     expect(container.textContent).toContain(t('web.payment_timeline_webhook'));
-    expect(container.textContent).toContain('3');
+    expect(container.textContent).toContain('۳');
     expect(container.textContent).toContain(t('web.payment_timeline_withheld_order'));
     expect(container.textContent).toContain(t('web.payment_timeline_withheld_audit'));
     const link = container.querySelector(`a[href="/orders/${ORDER_ID}"]`);

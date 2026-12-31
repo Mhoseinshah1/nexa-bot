@@ -88,7 +88,7 @@ describe('gateway health', () => {
     const ops = [...container.querySelectorAll('a')].find(
       (a) => a.getAttribute('href') === opsLinkFor('NOWPAYMENTS', 'LAST_7_DAYS', 'UNKNOWN'),
     );
-    expect(ops?.textContent).toContain('2');
+    expect(ops?.textContent).toContain('۲');
     // The route's own view (UX Batch 01, item 8), not the top of the list.
     expect(container.querySelector('a[href="/payment-gateways/nowpayments"]')).not.toBeNull();
   });
@@ -164,7 +164,7 @@ describe('gateway health', () => {
     const label = await screen.findByText(
       t('web.gateway_health_tonpays_v2_authenticated_callbacks'),
     );
-    expect(label.parentElement).toHaveTextContent('42');
+    expect(label.parentElement).toHaveTextContent('۴۲');
     expect(
       screen.getByText(t('web.gateway_health_tonpays_v2_callbacks_waiting')).parentElement,
     ).toHaveTextContent('8');
@@ -214,7 +214,7 @@ describe('gateway health', () => {
     const duplicate = screen.getByText(t('web.gateway_health_tonpays_v2_traffic_duplicate'));
     expect(
       screen.getByText(t('web.gateway_health_tonpays_v2_invoice_counts')).parentElement,
-    ).toHaveTextContent('8');
+    ).toHaveTextContent('۸');
     expect(
       screen.getByText(t('web.gateway_health_tonpays_v2_payout_counts')).parentElement,
     ).toHaveTextContent('9');

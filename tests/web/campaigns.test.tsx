@@ -192,7 +192,7 @@ describe('the campaigns list', () => {
     expect(within(row).getByText('زمان‌بندی‌شده')).toBeInTheDocument();
     expect(row.textContent).toContain('تخفیف');
     expect(row.textContent).toContain('هدیهٔ کیف پول');
-    expect(row.textContent).toContain('1405/07/10 14:00');
+    expect(row.textContent).toContain('۱۴۰۵/۰۷/۱۰ ۱۴:۰۰');
     expect(row.textContent).toContain('1,200');
     expect(row.textContent).not.toContain('WALLET_GIFT');
     expect(row.textContent).not.toContain('SCHEDULED');
@@ -332,7 +332,7 @@ describe('one campaign', () => {
 
     // The exact liability is on screen before anything can be confirmed.
     await screen.findByText('تعهد مالی کل هدیهٔ کیف پول');
-    expect(screen.getByText('150,000')).toBeInTheDocument();
+    expect(screen.getByText('۱۵۰٬۰۰۰')).toBeInTheDocument();
     const confirm = screen.getByRole('button', { name: 'تأیید و زمان‌بندی' });
     expect(confirm).toBeDisabled();
 
@@ -501,7 +501,7 @@ describe('one campaign', () => {
       },
     };
     fireEvent.click(screen.getByRole('button', { name: 'تأیید و زمان‌بندی' }));
-    await screen.findByText('200,000');
+    await screen.findByText('۲۰۰٬۰۰۰');
     // The tick and the typed count were for the old figures: both start over.
     expect(reviewedBox().checked).toBe(false);
     expect(typedBox().value).toBe('');
@@ -591,7 +591,7 @@ describe('one campaign', () => {
     const card = (await screen.findByText('نتایج')).closest('section') as HTMLElement;
     await waitFor(() => expect(card.textContent).toContain('سفارش‌های دارای تخفیف کمپین'));
     expect(card.textContent).toContain('پرداخت‌شده');
-    expect(card.textContent).toContain('40,000');
+    expect(card.textContent).toContain('۴۰٬۰۰۰');
     expect(card.textContent).toContain('مبلغ واریزشده');
     expect(card.textContent).not.toMatch(/درآمد کمپین|نرخ تبدیل/);
     // Cashback in two currencies is two lines, never one added-up figure.
@@ -824,7 +824,7 @@ describe('roadmap C3/C4 on the campaign page', () => {
     renderPage(<CampaignDetailPage id={CAMPAIGN_ID} denied={false} mayManage={false} may={ALL} />);
     const card = (await screen.findByText('نتایج')).closest('section') as HTMLElement;
     await waitFor(() => expect(card.textContent).toContain(t('web.campaign_attr_title')));
-    expect(card.textContent).toContain(`${t('web.campaign_attr_audience')} 130`);
+    expect(card.textContent).toContain(`${t('web.campaign_attr_audience')} ۱۳۰`);
     expect(card.textContent).toContain(`${t('web.campaign_attr_told')} 120`);
     // Review m1: the opted-out and blocked are counted apart, never as told.
     expect(card.textContent).toContain(`${t('web.campaign_attr_skipped')} 6`);

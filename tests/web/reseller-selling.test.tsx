@@ -171,7 +171,7 @@ describe('«خرید سرویس»', () => {
     const tabs = await screen.findAllByRole('tab');
     expect(tabs.map((tab) => tab.textContent)).toEqual(['ماهانه', 'دوماهه']);
     expect(await screen.findByRole('radio', { name: /پلن الف/u })).toBeInTheDocument();
-    expect(screen.getByText('120,000 تومان')).toHaveClass('rp-struck');
+    expect(screen.getByText('۱۲۰٬۰۰۰ تومان')).toHaveClass('rp-struck');
     expect(screen.getByText('96,000 تومان')).toBeInTheDocument();
     // A plan with no list price shows no struck figure; «سرویس دلخواه» is not offered.
     expect(screen.queryByRole('tab', { name: t('web.rp_buy_custom_tab') })).toBeNull();
@@ -261,7 +261,7 @@ describe('«خرید سرویس»', () => {
     );
     fireEvent.click(await screen.findByRole('tab', { name: t('web.rp_buy_custom_tab') }));
     expect(await screen.findByLabelText(t('web.rp_buy_custom_volume'))).toBeInTheDocument();
-    expect(screen.getByText('بین 10 و 500')).toBeInTheDocument();
+    expect(screen.getByText('بین ۱۰ و ۵۰۰')).toBeInTheDocument();
   });
 
   it('calls the quote only at the review step, with the batch key, and shows the quote', async () => {
@@ -272,7 +272,7 @@ describe('«خرید سرویس»', () => {
     fireEvent.click(await screen.findByRole('radio', { name: /پلن الف/u }));
     fireEvent.click(screen.getByRole('button', { name: t('web.rp_buy_qty_inc') }));
     // The summary is the card's price × quantity — no quote yet (it creates drafts).
-    expect(screen.getByText('192,000 تومان')).toBeInTheDocument();
+    expect(screen.getByText('۱۹۲٬۰۰۰ تومان')).toBeInTheDocument();
     expect(api.calls.some((call) => call.url.includes('/purchases/quote'))).toBe(false);
 
     press(t('web.rp_buy_review'));
@@ -384,7 +384,7 @@ describe('«خرید سرویس»', () => {
     expect(
       within(screen.getByRole('main')).queryByRole('button', { name: t('web.rp_buy_charge') }),
     ).toBeNull();
-    press(t('web.rp_buy_confirm').replace('{n}', '2'));
+    press(t('web.rp_buy_confirm').replace('{n}', '۲'));
 
     expect(await screen.findByText(t('web.rp_buy_result_title'))).toBeInTheDocument();
     expect(
@@ -423,7 +423,7 @@ describe('«خرید سرویس»', () => {
     fireEvent.click(await screen.findByRole('radio', { name: /پلن الف/u }));
     press(t('web.rp_buy_review'));
     await screen.findByText(t('web.rp_buy_review_title'));
-    press(t('web.rp_buy_confirm').replace('{n}', '2'));
+    press(t('web.rp_buy_confirm').replace('{n}', '۲'));
     await screen.findByText(t('web.rp_buy_result_title'));
 
     press(t('web.rp_buy_send'));
@@ -460,7 +460,7 @@ describe('«خرید سرویس»', () => {
     await screen.findByText(t('web.rp_buy_review_title'));
     expect(screen.queryByRole('button', { name: /خرید و ساخت/u })).toBeNull();
     expect(
-      screen.getByText(t('web.rp_buy_short').replace('{amount}', '50,000 تومان')),
+      screen.getByText(t('web.rp_buy_short').replace('{amount}', '۵۰٬۰۰۰ تومان')),
     ).toBeInTheDocument();
     // The sidebar's own «شارژ کیف پول» is not the review's: the main area has exactly one.
     fireEvent.click(
@@ -532,7 +532,7 @@ describe('«مشتری‌ها»', () => {
   it('lists the clients and the first one’s services with auto-renew switches', async () => {
     mount('/r/clients', routes());
     expect((await screen.findAllByText('رضا احمدی')).length).toBeGreaterThan(0);
-    expect(screen.getByText(t('web.rp_cl_expiring').replace('{n}', '1'))).toBeInTheDocument();
+    expect(screen.getByText(t('web.rp_cl_expiring').replace('{n}', '۱'))).toBeInTheDocument();
     expect(screen.getByText(t('web.rp_cl_all_ok'))).toBeInTheDocument();
     expect(await screen.findByText('rz_1')).toBeInTheDocument();
     expect(
@@ -631,7 +631,7 @@ describe('«مشتری‌ها»', () => {
     press(t('web.rp_cl_renew_all'));
     const dialog = await screen.findByRole('dialog');
     expect(await within(dialog).findByText(t('web.rp_cl_renew_skipped_plan'))).toBeInTheDocument();
-    expect(within(dialog).getByText('96,000 تومان')).toBeInTheDocument();
+    expect(within(dialog).getByText('۹۶٬۰۰۰ تومان')).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole('button', { name: /^تمدید 1 سرویس$/u }));
     expect(await within(dialog).findByText(t('web.rp_cl_renew_renewed'))).toBeInTheDocument();
     expect(api.calls.filter((call) => call.method === 'POST')).toHaveLength(1);
@@ -666,7 +666,7 @@ describe('«مشتری‌ها»', () => {
     await screen.findByText('rz_1');
     press(t('web.rp_cl_renew_all'));
     const dialog = await screen.findByRole('dialog');
-    fireEvent.click(await within(dialog).findByRole('button', { name: /^تمدید 1 سرویس$/u }));
+    fireEvent.click(await within(dialog).findByRole('button', { name: /^تمدید ۱ سرویس$/u }));
     expect(
       await within(dialog).findByText(t('web.error_reseller_terms_changed')),
     ).toBeInTheDocument();
@@ -701,7 +701,7 @@ describe('«مشتری‌ها»', () => {
     await screen.findByText('rz_1');
     press(t('web.rp_cl_renew_all'));
     const dialog = await screen.findByRole('dialog');
-    expect(await within(dialog).findByText(/191,000/u)).toBeInTheDocument();
+    expect(await within(dialog).findByText(/۱۹۱٬۰۰۰/u)).toBeInTheDocument();
     expect(
       within(dialog).getByRole('button', { name: t('web.rp_buy_charge') }),
     ).toBeInTheDocument();
@@ -821,7 +821,7 @@ describe('«سرویس‌های من» with clients and auto-renew', () => {
     });
     fireEvent.click(toggle);
     expect(
-      await screen.findByText(t('web.rp_ar_price_changed').replace('{price}', '120,000 تومان')),
+      await screen.findByText(t('web.rp_ar_price_changed').replace('{price}', '۱۲۰٬۰۰۰ تومان')),
     ).toBeInTheDocument();
     expect(screen.queryByText(t('web.rp_ar_on'))).toBeNull();
     expect(toggle).not.toBeChecked();
@@ -914,7 +914,7 @@ describe('the dashboard’s trial and tier-progress cards', () => {
     ]);
     expect(
       await screen.findByText(
-        t('web.rp_trial_today').replace('{used}', '1').replace('{quota}', '3'),
+        t('web.rp_trial_today').replace('{used}', '۱').replace('{quota}', '۳'),
       ),
     ).toBeInTheDocument();
     press(t('web.rp_trial_make'));
@@ -963,7 +963,7 @@ describe('the dashboard’s trial and tier-progress cards', () => {
     ]);
     expect(
       await screen.findByText(
-        t('web.rp_progress_count').replace('{count}', '38').replace('{target}', '50'),
+        t('web.rp_progress_count').replace('{count}', '۳۸').replace('{target}', '۵۰'),
       ),
     ).toBeInTheDocument();
     expect(screen.getByRole('progressbar', { name: t('web.rp_progress_bar') })).toHaveAttribute(

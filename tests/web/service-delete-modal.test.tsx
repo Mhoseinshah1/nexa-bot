@@ -159,7 +159,7 @@ describe('the delete modal', () => {
     expect(within(dialog).getByText(t('web.service_delete_amount_paid'))).toBeInTheDocument();
     expect(within(dialog).getByText('—')).toBeInTheDocument();
     // The bound the server did state is still shown; nothing reads as a paid zero.
-    expect(within(dialog).getByText('200,000')).toBeInTheDocument();
+    expect(within(dialog).getByText('۲۰۰٬۰۰۰')).toBeInTheDocument();
     expect(within(dialog).queryByText(/^0$/)).toBeNull();
   });
 

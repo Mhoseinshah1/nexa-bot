@@ -103,7 +103,7 @@ describe('lucky wheel administration', () => {
     ]);
     renderPage(<LuckyWheelPage denied={false} mayEdit mayViewProducts={false} />);
     const table = await screen.findByRole('table', { name: t('web.lucky_wheel_draft') });
-    expect(within(table).getByText('25.00%')).toBeInTheDocument();
+    expect(within(table).getByText('۲۵٫۰۰٪')).toBeInTheDocument();
     expect(within(table).getByText('75.00%')).toBeInTheDocument();
     fireEvent.click(screen.getByText(t('web.lucky_wheel_disabled_kinds')));
     fireEvent.click(screen.getByRole('checkbox', { name: t('web.lucky_wheel_wallet') }));
@@ -143,7 +143,7 @@ describe('lucky wheel administration', () => {
       target: { value: '12.35' },
     });
     fireEvent.click(within(editor).getByRole('button', { name: t('web.lucky_wheel_apply_row') }));
-    expect(within(table).getByText('12.35%')).toBeInTheDocument();
+    expect(within(table).getByText('۱۲٫۳۵٪')).toBeInTheDocument();
     fireEvent.click(getAction(t('web.lucky_wheel_stop')));
     await waitFor(() => {
       expect(api.calls.find((call) => call.method === 'PUT')?.body).toMatchObject({
@@ -418,7 +418,7 @@ describe('lucky wheel administration', () => {
         screen.getByText(`دور قبلی: ${t('web.lucky_wheel_paused_daily_quota')}`),
       ).toBeInTheDocument();
       expect(
-        screen.getByText(t('web.lucky_wheel_unvalued').replace('{count}', '2')),
+        screen.getByText(t('web.lucky_wheel_unvalued').replace('{count}', '۲')),
       ).toBeInTheDocument();
     });
 

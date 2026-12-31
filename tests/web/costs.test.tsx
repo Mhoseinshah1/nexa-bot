@@ -295,7 +295,7 @@ describe('trial cost access after a trial leaves the missing-cost list', () => {
     const api = show();
     const table = within(await screen.findByRole('table', { name: t('web.cost_observations') }));
     expect(table.getByText(/TR-1/u)).toBeVisible();
-    expect(table.getByText(/^0$/u)).toBeVisible();
+    expect(table.getByText(/^۰$/u)).toBeVisible();
     fireEvent.click(table.getByRole('button', { name: t('web.cost_correct') }));
     const form = within(screen.getByRole('form', { name: t('web.cost_correct') }));
     fireEvent.change(form.getByLabelText(t('web.cost_amount')), { target: { value: '۳۵۰' } });

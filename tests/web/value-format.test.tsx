@@ -17,19 +17,19 @@ describe('the Persian value formatter', () => {
   });
 
   it('a money object is the money format, never its JSON', () => {
-    expect(formatValueText({ amountMinor: '20000', currency: 'IRT' })).toBe('20,000 تومان');
+    expect(formatValueText({ amountMinor: '۲۰۰۰۰', currency: 'IRT' })).toBe('۲۰٬۰۰۰ تومان');
     expect(formatValueText({ amountMinor: '0', currency: 'IRT' })).toBe('0 تومان');
     expect(formatValueText({ amountMinor: '0', currency: 'IRT' })).not.toContain('amountMinor');
   });
 
   it('a duration reads as a figure with its unit', () => {
-    expect(formatValueText({ days: 3 })).toBe('3 روز');
+    expect(formatValueText({ days: 3 })).toBe('۳ روز');
     expect(formatValueText({ hours: 2 })).toBe('2 ساعت');
     expect(formatValueText({ minutes: 15 })).toBe('15 دقیقه');
   });
 
   it('a number takes the unit it is given, and is grouped', () => {
-    expect(formatValueText(1500)).toBe('1,500');
+    expect(formatValueText(1500)).toBe('۱٬۵۰۰');
     expect(formatValueText(60, { unit: 'web.unit_percent' })).toBe(`60 ${t('web.unit_percent')}`);
   });
 
@@ -37,10 +37,10 @@ describe('the Persian value formatter', () => {
     expect(formatValueText(['@a', '@b'])).toBe(`@a${t('web.list_separator')}@b`);
     expect(
       formatValueText([
-        { amountMinor: '1000', currency: 'IRT' },
-        { amountMinor: '2000', currency: 'IRT' },
+        { amountMinor: '۱۰۰۰', currency: 'IRT' },
+        { amountMinor: '۲۰۰۰', currency: 'IRT' },
       ]),
-    ).toBe(`1,000 تومان${t('web.list_separator')}2,000 تومان`);
+    ).toBe(`۱٬۰۰۰ تومان${t('web.list_separator')}۲٬۰۰۰ تومان`);
   });
 
   it('a known object is labelled lines', () => {
@@ -55,7 +55,7 @@ describe('the Persian value formatter', () => {
     const nested = { a: { b: [1, true, null] }, money: { amountMinor: '5', currency: 'IRT' } };
     const text = formatValueText(nested);
     expect(text).not.toMatch(/[{}"]/u);
-    expect(text).toContain('5 تومان');
+    expect(text).toContain('۵ تومان');
   });
 
   it('the Value component draws a string left-to-right and a money object as words', () => {
@@ -65,7 +65,7 @@ describe('the Persian value formatter', () => {
         <Value value={{ amountMinor: '20000', currency: 'IRT' }} />
       </>,
     );
-    expect(view.container.textContent).toBe('https://x.test20,000 تومان');
+    expect(view.container.textContent).toBe('https://x.test20,۰۰۰ تومان');
     expect(view.container.querySelector('.ltr')).not.toBeNull();
   });
 });

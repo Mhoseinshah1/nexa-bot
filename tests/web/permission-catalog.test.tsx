@@ -190,7 +190,7 @@ describe('edit mode', () => {
   it('counts held over total and the critical ones on each card', () => {
     render(<Editor locked={new Set()} onToggle={() => undefined} onMany={() => undefined} />);
     const head = screen.getByRole('button', { expanded: true });
-    expect(head).toHaveTextContent(`1/${USERS.length}`);
+    expect(head).toHaveTextContent(`۱/${USERS.length}`);
   });
 });
 

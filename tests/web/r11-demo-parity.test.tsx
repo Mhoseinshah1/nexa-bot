@@ -61,7 +61,7 @@ describe('«متن‌ها» is paged ten at a time (S8)', () => {
     stubApi([{ url: '/templates', body: { templates: keys.map(view), total: 23 } }]);
     renderPage(<ContentPage mayEdit denied={false} />);
     const info = await screen.findByTestId('counted-pager-info');
-    expect(info.textContent).toContain('1–10');
+    expect(info.textContent).toContain('۱–۱۰');
     expect(info.textContent).toContain('23');
     const shownOnFirst = keys.filter((key) => !itemHidden(key));
     expect(shownOnFirst).toHaveLength(10);
@@ -191,7 +191,7 @@ describe('the small rules', () => {
       { key: 'b', label: 'کیف پول', value: 1 },
     ];
     const { container, rerender } = renderPage(<Donut caption="c" slices={slices} />);
-    expect(container.textContent).toContain('75');
+    expect(container.textContent).toContain('۷۵');
     rerender(<Donut caption="c" slices={slices} shares={false} />);
     expect(container.querySelector('.donut-legend')?.textContent).not.toContain(
       t('web.percent_sign'),
@@ -215,7 +215,7 @@ describe('the small rules', () => {
   });
 
   it('groups a decimal rate like every other figure (the FX card drew 98450 and 1640.83)', () => {
-    expect(formatDecimalText('98450')).toBe('98,450');
+    expect(formatDecimalText('۹۸۴۵۰')).toBe('۹۸٬۴۵۰');
     expect(formatDecimalText('1640.83')).toBe('1,640.83');
   });
 

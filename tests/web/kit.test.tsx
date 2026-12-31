@@ -744,7 +744,7 @@ describe('quantities and identifiers', () => {
     const [count, figure, signed] = [...container.querySelectorAll('span')];
     expect(count?.className).toBe('num');
     expect(count?.textContent).toBe(formatNumber(1250));
-    expect(figure?.textContent).toBe('12.5');
+    expect(figure?.textContent).toBe('۱۲٫۵');
     expect(signed?.className.split(' ')).toEqual(['num', 'signed']);
     const group = [...container.querySelectorAll('span.num.signed')].at(-1);
     expect(group?.className).toBe('num signed');

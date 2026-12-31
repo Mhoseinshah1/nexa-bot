@@ -287,7 +287,7 @@ describe('the reseller list', () => {
     // No display name: the Telegram id IS the link.
     const second = within(table).getByText('5559876543').closest('tr') as HTMLElement;
     expect(second.textContent).toContain('معلق');
-    expect(second.textContent).toContain('15');
+    expect(second.textContent).toContain('۱۵');
     expect(second.textContent).toContain('تخفیف');
     expect(second.textContent).not.toContain('1,000,000');
     expect(second.textContent).not.toContain('اختصاصی این نماینده');
@@ -932,7 +932,7 @@ describe('the tiers page', () => {
     expect(within(row).getByText(t('web.reseller_tier_no_grants'))).toBeInTheDocument();
     // A stored (legacy) limit is not drawn: reseller credit was removed.
     expect(row.textContent).not.toContain('500,000');
-    expect(row.textContent).toContain('10');
+    expect(row.textContent).toContain('۱۰');
   });
 
   it("saves 'all' as a null subject and ticked subjects by id, and nothing for 'none'", async () => {
@@ -1212,7 +1212,7 @@ describe("the customer's reseller card", () => {
     await within(card).findByText('Gold');
     expect(card.textContent).toContain('معلق');
     expect(card.textContent).toContain('درصد اختصاصی کمتر از قیمت فهرست');
-    expect(card.textContent).toContain('20');
+    expect(card.textContent).toContain('۲۰');
     // A limit stored before the owner removed reseller credit is not drawn.
     expect(card.textContent).not.toContain('900,000');
     expect(card.textContent).not.toContain('سقف اعتبار');
@@ -1266,7 +1266,7 @@ describe("the customer's reseller card", () => {
       'section',
     ) as HTMLElement;
     await within(card).findByText('بدهکار');
-    expect(card.textContent).toContain('−150,000');
+    expect(card.textContent).toContain('−۱۵۰٬۰۰۰');
     // A legacy debt: reseller credit was removed, so no limit is named (PR #132 finding 5).
     expect(card.textContent).toContain('پیش از حذف خرید اعتباری');
     expect(card.textContent).not.toContain('سقف اعتبار');

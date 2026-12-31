@@ -313,7 +313,7 @@ describe('the Bots page', () => {
     expect(within(result).getByText('@required_channel')).toBeInTheDocument();
     expect(within(result).getByText(t('web.bot_channel_check_not_admin'))).toBeInTheDocument();
     expect(result.textContent).toContain('تلگرام پیام‌ها را به نشانی دیگری می‌فرستد');
-    expect(result.textContent).toContain('12');
+    expect(result.textContent).toContain('۱۲');
   });
 
   it('falls back to the recorded comparison when the installation has no expected URL', async () => {
@@ -605,7 +605,7 @@ describe('the Bots page', () => {
     renderPage(page({}));
     await screen.findByText('@acme_store_bot');
     const summary = screen.getByTestId('bots-summary');
-    expect(summary).toHaveTextContent(/2\s*ربات/u);
+    expect(summary).toHaveTextContent(/۲\s*ربات/u);
     expect(summary).toHaveTextContent(/1\s*فعال/u);
     expect(summary).toHaveTextContent(/1\s*نیازمند توجه/u);
     // The internal id is not on the card; it is one click away, in the sheet.

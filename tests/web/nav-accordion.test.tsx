@@ -3,10 +3,10 @@ import { act, fireEvent, screen, within } from '@testing-library/react';
 import { PERMISSION_KEYS, type PermissionKey } from '@nexa/contracts';
 import { App, GROUP_ORDER, NAV, ROUTE_PATTERNS, navPermitted } from '../../apps/web/src/app';
 import { NAV_STANDALONE_GROUP, navGroupOf } from '../../apps/web/src/nav';
-import { Sidebar, sumCounters } from '../../apps/web/src/shell';
+import { Sidebar } from '../../apps/web/src/shell';
 import { t } from '../../apps/web/src/i18n/web.fa';
 import { navigate } from '../../apps/web/src/router';
-import type { NavCounters } from '../../apps/web/src/nav-counters';
+import { sumCounters, type NavCounters } from '../../apps/web/src/nav-counters';
 import { navGroupHeader, renderPage, stubApi } from './harness';
 
 /**
@@ -650,7 +650,7 @@ describe('the single-open accordion', () => {
     const customers = head('web.navgroup_customers');
     const support = head('web.navgroup_support_ai');
     // V5: seen as the number itself, a capped sum as a floor.
-    expect(support.querySelector('.ws-count')?.textContent).toBe('3');
+    expect(support.querySelector('.ws-count')?.textContent).toBe('۳');
     expect(customers.querySelector('.ws-count')?.textContent).toBe('2+');
     // Heard: the header's name carries the sum, a capped one as a floor.
     expect(customers).toHaveAccessibleName(

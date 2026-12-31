@@ -146,7 +146,7 @@ describe('the gateway form’s top-up gift', () => {
       <PaymentGatewaysPage provider="MANUAL_TRANSFER" denied={false} mayEdit />,
     );
     // The table shows the route's gift before anything is opened.
-    expect(await screen.findByText('5%')).toBeInTheDocument();
+    expect(await screen.findByText('۵٪')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'ویرایش' }));
     return {
       api,
@@ -307,7 +307,7 @@ describe('the gateway form’s purpose switches', () => {
         { url: `/payment-gateways/${provider}`, body: { gateway } },
       ]);
       renderPage(<PaymentGatewaysPage provider={provider as never} denied={false} mayEdit />);
-      expect(await screen.findByText('5%')).toBeInTheDocument();
+      expect(await screen.findByText('۵٪')).toBeInTheDocument();
       fireEvent.click(screen.getByRole('button', { name: 'ویرایش' }));
       await screen.findByLabelText('هدیهٔ شارژ (درصد)');
       return api;
@@ -1189,7 +1189,7 @@ describe('the custom gateway page', () => {
     expect(invalid('ENDPOINT_ADDRESS_REFUSED')).toContain('نشانی');
     expect(invalid('ENDPOINT_URL_INVALID')).toContain('https://');
     expect(invalid('ALLOWLIST_INVALID')).toContain('CIDR');
-    expect(invalid('SECRET_TOO_SHORT')).toContain('32');
+    expect(invalid('SECRET_TOO_SHORT')).toContain('۳۲');
     expect(invalid('SOMETHING_ELSE')).toBeUndefined();
   });
 });
@@ -1254,7 +1254,7 @@ describe('the customer gateway fee', () => {
     for (const bad of ['5.123', '100.01', '-1', '1e2']) {
       fireEvent.change(input, { target: { value: bad } });
       expect(
-        await screen.findByText('کارمزد مشتری باید عددی از 0 تا 100 با حداکثر دو رقم اعشار باشد.'),
+        await screen.findByText('کارمزد مشتری باید عددی از ۰ تا ۱۰۰ با حداکثر دو رقم اعشار باشد.'),
       ).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'ذخیره' })).toBeDisabled();
     }

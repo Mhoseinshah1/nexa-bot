@@ -311,7 +311,7 @@ describe('the count and the quick start', () => {
     const api = stubApi([OPTIONS, preview(1234, 1200)]);
     renderPage(<Harness />);
     await waitFor(
-      () => expect(screen.getByTestId('audience-customers')).toHaveTextContent('1,234'),
+      () => expect(screen.getByTestId('audience-customers')).toHaveTextContent('۱٬۲۳۴'),
       {
         timeout: 3000,
       },
@@ -400,7 +400,7 @@ describe('the count and the quick start', () => {
       'aria-pressed',
       'true',
     );
-    expect(screen.getByText(t('web.aq_lapse_summary').replace('{n}', '60'))).toBeInTheDocument();
+    expect(screen.getByText(t('web.aq_lapse_summary').replace('{n}', '۶۰'))).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: t('web.aq_clear_all') }));
     expect(last).toEqual(EMPTY_AUDIENCE);
   });

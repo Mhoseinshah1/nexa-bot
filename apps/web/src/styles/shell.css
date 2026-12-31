@@ -959,6 +959,8 @@
   /* Nothing at a page's end hides behind the capsule. */
   .content {
     padding-bottom: calc(var(--bottom-nav-clear) + 16px);
+    /* Focus moved by the keyboard stops above the floating bar, never behind it (R11). */
+    scroll-padding-block: 12px calc(var(--bottom-nav-clear) + 16px);
   }
 }
 

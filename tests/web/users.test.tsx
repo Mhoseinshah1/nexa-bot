@@ -243,7 +243,7 @@ describe('the customer list', () => {
     ]);
     const exact = renderPage(<UsersPage route={LIST_ROUTE} maySearch denied={false} />);
     await waitFor(() =>
-      expect(exact.container.querySelector('.page-head .count-chip')?.textContent).toBe('7'),
+      expect(exact.container.querySelector('.page-head .count-chip')?.textContent).toBe('۷'),
     );
     exact.unmount();
 
@@ -278,7 +278,7 @@ describe('the customer list', () => {
     expect(within(bar).queryByRole('button', { name: 'لغو انتخاب' })).toBeNull();
 
     fireEvent.click(screen.getByRole('checkbox', { name: t('web.export_select_row') }));
-    expect(within(bar).getByText('انتخاب‌شده: 1')).toBeInTheDocument();
+    expect(within(bar).getByText('انتخاب‌شده: ۱')).toBeInTheDocument();
     fireEvent.click(within(bar).getByRole('button', { name: 'لغو انتخاب' }));
     expect(within(bar).queryByRole('button', { name: 'لغو انتخاب' })).toBeNull();
   });
@@ -1112,7 +1112,7 @@ describe('the wallet card', () => {
     ) as HTMLElement;
     // The formatted amount, not the raw minor units — in the wallet card itself.
     expect(await within(card).findByText(/۷۵۰٬۰۰۰|750,000/u)).toBeTruthy();
-    expect(within(card).getByText('3')).toBeTruthy();
+    expect(within(card).getByText('۳')).toBeTruthy();
     // The head's summary strip reads the SAME derived balance (the same query), so the
     // two can never disagree.
     const strip = document.querySelector('.kpi-row') as HTMLElement;

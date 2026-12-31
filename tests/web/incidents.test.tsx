@@ -385,7 +385,7 @@ describe('the incident detail', () => {
     ]);
     renderPage(<IncidentDetailPage id={ID} denied={false} mayManage={false} mayNotify />);
     fireEvent.click(await findAction(t('web.inc_notice')));
-    expect(await screen.findByText('7')).toBeInTheDocument();
+    expect(await screen.findByText('۷')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: t('web.inc_notice_confirm') }));
     await waitFor(() =>
       expect(api.calls.some((c) => c.method === 'POST' && c.url.endsWith('/notice'))).toBe(true),

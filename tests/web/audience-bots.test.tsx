@@ -121,7 +121,7 @@ describe('the audience builder by bot', () => {
 
   it('describes a stored bot criterion in the report’s sentences', () => {
     expect(describeAudience({ version: 1, botInstanceIds: [BOT_1, BOT_2] })).toContain(
-      `${t('web.aud_bots')}: 2`,
+      `${t('web.aud_bots')}: ۲`,
     );
     expect(
       describeAudience({ version: 1 }).some((line) => line.startsWith(t('web.aud_bots'))),

@@ -139,7 +139,7 @@ describe('the price rules table', () => {
 
     const volume = rowOf('Bulk volume');
     // The bounds as typed, the whole part grouped, and the unit is GB.
-    expect(within(volume).getByText('10.25')).toBeInTheDocument();
+    expect(within(volume).getByText('۱۰٫۲۵')).toBeInTheDocument();
     expect(within(volume).getByText('1,000.5')).toBeInTheDocument();
     expect(volume.textContent).toContain('گیگابایت');
     expect(volume.textContent).toContain('2,000');
@@ -519,7 +519,7 @@ describe("a custom order's terms", () => {
 
     const text = card.textContent ?? '';
     expect(text).toContain('🇩🇪 آلمان');
-    expect(text).toContain('10.25');
+    expect(text).toContain('۱۰٫۲۵');
     expect(text).toContain('گیگابایت');
     expect(text).toContain('30');
     for (const figure of ['2,000', '500', '20,500', '15,000', '35,500']) {

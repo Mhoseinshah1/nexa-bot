@@ -86,7 +86,7 @@ describe('digital administration overview', () => {
       },
     ]);
     overview(['digital.inventory.view']);
-    expect(await screen.findByText('9')).toBeInTheDocument();
+    expect(await screen.findByText('۹')).toBeInTheDocument();
     expect(screen.getByText('3')).toBeInTheDocument();
     // None left is said in words, never left out.
     expect(screen.getAllByText(t('web.digital_stock_out'))[0]).toBeInTheDocument();

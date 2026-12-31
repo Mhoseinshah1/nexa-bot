@@ -53,7 +53,7 @@ describe('RickPanel administrator-wide restrictions', () => {
     const save = screen.getByRole('button', { name: new RegExp(restrictionCopyFa.save) });
     expect(save).toBeDisabled();
     fireEvent.click(first);
-    expect(save).toHaveTextContent('(1)');
+    expect(save).toHaveTextContent('(۱)');
     fireEvent.click(screen.getByRole('button', { name: new RegExp(restrictionCopyFa.cancel) }));
     expect(first).toHaveAttribute('aria-pressed', 'false');
     expect(save).toBeDisabled();
@@ -160,7 +160,7 @@ it('shows a fresh service cooldown and keeps the draft when the whole save is re
   expect(instagram).toBeDisabled();
   expect(instagram).toHaveTextContent('🟢 آزاد');
   expect(save).toBeDisabled();
-  expect(save).toHaveTextContent('(2)');
+  expect(save).toHaveTextContent('(۲)');
   expect(screen.queryByText(restrictionCopyFa.changed)).not.toBeInTheDocument();
   expect(api.calls.filter(({ method }) => method === 'POST')).toHaveLength(1);
   fireEvent.click(screen.getByRole('button', { name: restrictionCopyFa.discardLocked }));

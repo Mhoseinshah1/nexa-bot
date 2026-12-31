@@ -41,7 +41,7 @@ describe('future native traffic costs', () => {
     fireEvent.change(rate, { target: { value: '۴۵۰۰' } });
     save();
     const dialog = within(await screen.findByRole('alertdialog'));
-    expect(dialog.getByText(/4,500/u)).toBeInTheDocument();
+    expect(dialog.getByText(/۴٬۵۰۰/u)).toBeInTheDocument();
     fireEvent.click(dialog.getByText(t('web.feature_confirm_cancel')));
     expect(posts()).toHaveLength(0);
     save();

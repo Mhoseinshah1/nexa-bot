@@ -157,7 +157,7 @@ describe('«ربات اختصاصی»', () => {
     const api = stubApi(routes);
     renderPage(<PanelShell />);
     const token = await screen.findByLabelText(t('web.rp_bot_token_label'));
-    expect(screen.getByText('500,000 تومان')).toBeInTheDocument();
+    expect(screen.getByText('۵۰۰٬۰۰۰ تومان')).toBeInTheDocument();
     expect(screen.getByText(t('web.rp_bot_grace_value').replace('{n}', '3'))).toBeInTheDocument();
     const submit = screen.getByRole('button', { name: t('web.rp_bot_submit') });
     expect(submit).toBeDisabled();

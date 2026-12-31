@@ -182,7 +182,7 @@ describe('the CSV export row (A5)', () => {
   it('exports only the ticked rows once some are ticked', async () => {
     render(<Harness />);
     fireEvent.click(screen.getByRole('checkbox', { name: 'tick مریم' }));
-    expect(screen.getByText('انتخاب‌شده: 1')).toBeInTheDocument();
+    expect(screen.getByText('انتخاب‌شده: ۱')).toBeInTheDocument();
     const { text } = await exported();
     expect(text).toBe('نام\r\nمریم\r\n');
     fireEvent.click(screen.getByRole('button', { name: t('web.kit_selection_clear') }));

@@ -115,7 +115,7 @@ describe('«کیف پول»', () => {
         },
       },
     ]);
-    fireEvent.click(await screen.findByRole('button', { name: '500,000 تومان' }));
+    fireEvent.click(await screen.findByRole('button', { name: '۵۰۰٬۰۰۰ تومان' }));
     fireEvent.click(screen.getByRole('button', { name: t('web.rp_topup_continue') }));
     const card = await screen.findByRole('radio', { name: /کارت به کارت/u });
     expect(card).toHaveTextContent(t('web.rp_topup_gift').replace('{n}', '5'));
@@ -139,7 +139,7 @@ describe('«کیف پول»', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: t('web.rp_topup_continue') }));
     expect(
-      await screen.findByText(t('web.rp_topup_below_min').replace('{amount}', '100,000 تومان')),
+      await screen.findByText(t('web.rp_topup_below_min').replace('{amount}', '۱۰۰٬۰۰۰ تومان')),
     ).toBeInTheDocument();
     expect(screen.queryByRole('radiogroup')).toBeNull();
   });
@@ -191,7 +191,7 @@ describe('«کیف پول»', () => {
       { url: `${API}/payments/pay-gw`, method: 'GET', body: status(false) },
     ];
     const api = mount('/r/wallet', routes);
-    fireEvent.click(await screen.findByRole('button', { name: '500,000 تومان' }));
+    fireEvent.click(await screen.findByRole('button', { name: '۵۰۰٬۰۰۰ تومان' }));
     fireEvent.click(screen.getByRole('button', { name: t('web.rp_topup_continue') }));
     fireEvent.click(await screen.findByRole('radio', { name: /درگاه/u }));
     fireEvent.click(screen.getByRole('button', { name: t('web.rp_topup_pay') }));
@@ -261,7 +261,7 @@ describe('«کیف پول»', () => {
         },
       },
     ]);
-    fireEvent.click(await screen.findByRole('button', { name: '500,000 تومان' }));
+    fireEvent.click(await screen.findByRole('button', { name: '۵۰۰٬۰۰۰ تومان' }));
     fireEvent.click(screen.getByRole('button', { name: t('web.rp_topup_continue') }));
     fireEvent.click(await screen.findByRole('radio', { name: /درگاه/u }));
     fireEvent.click(screen.getByRole('button', { name: t('web.rp_topup_pay') }));
@@ -317,7 +317,7 @@ describe('«کیف پول»', () => {
         body: { receiptWindowMinutes: 30, reference: 'REF-123' },
       },
     ]);
-    fireEvent.click(await screen.findByRole('button', { name: '500,000 تومان' }));
+    fireEvent.click(await screen.findByRole('button', { name: '۵۰۰٬۰۰۰ تومان' }));
     fireEvent.click(screen.getByRole('button', { name: t('web.rp_topup_continue') }));
     fireEvent.click(await screen.findByRole('radio', { name: /کارت به کارت/u }));
     fireEvent.click(screen.getByRole('button', { name: t('web.rp_topup_pay') }));
@@ -345,7 +345,7 @@ describe('«لیست قیمت»', () => {
     mount('/r/prices', [{ url: `${API}/prices`, body: prices }]);
     const headings = await screen.findAllByRole('heading', { level: 3 });
     expect(headings.map((h) => h.textContent)).toEqual(['ماهانه', 'دوماهه']);
-    expect(screen.getByText('96,000 تومان')).toBeInTheDocument();
+    expect(screen.getByText('۹۶٬۰۰۰ تومان')).toBeInTheDocument();
     expect(screen.getAllByText('120,000 تومان').length).toBeGreaterThan(0);
   });
 
@@ -357,7 +357,7 @@ describe('«لیست قیمت»', () => {
     fireEvent.click(screen.getByRole('button', { name: t('web.rp_prices_copy') }));
     await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
     const copied = (writeText.mock.calls[0] as unknown as [string])[0];
-    expect(copied).toContain('120,000 تومان');
+    expect(copied).toContain('۱۲۰٬۰۰۰ تومان');
     expect(copied).toContain('230,000 تومان');
     // The reseller's own prices and the discount never leave the panel.
     expect(copied).not.toContain('96,000');
@@ -386,7 +386,7 @@ describe('«لیست قیمت»', () => {
         },
       ],
     });
-    expect(text).toContain('320,000 تومان');
+    expect(text).toContain('۳۲۰٬۰۰۰ تومان');
     expect(text).not.toContain('250,000');
     expect(text).toContain(t('web.rp_prices_other'));
     expect(text).toContain(t('web.rp_unlimited'));

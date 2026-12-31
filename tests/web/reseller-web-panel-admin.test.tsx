@@ -23,7 +23,7 @@ describe('the reseller drawer’s «پنل وب» card', () => {
     ]);
     renderPage(<ResellerWebPanelCard customerId="cust-1" mayEdit />);
     expect(await screen.findByText(/آخرین ورود:/u)).toBeInTheDocument();
-    expect(screen.getByText('2')).toBeInTheDocument();
+    expect(screen.getByText('۲')).toBeInTheDocument();
     expect(screen.getByText(t('web.rp_2fa_on'))).toBeInTheDocument();
   });
 
@@ -138,9 +138,9 @@ describe('«بازنشانی ورود دومرحله‌ای»', () => {
     expect(
       await screen.findByText(
         t('web.rp_admin_trials_value')
-          .replace('{today}', '1')
-          .replace('{quota}', '3')
-          .replace('{total}', '9'),
+          .replace('{today}', '۱')
+          .replace('{quota}', '۳')
+          .replace('{total}', '۹'),
       ),
     ).toBeInTheDocument();
   });

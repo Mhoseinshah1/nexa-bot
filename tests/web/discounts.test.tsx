@@ -145,7 +145,7 @@ describe('the discount rules list', () => {
 
     const first = within(table).getByText('Summer launch').closest('tr') as HTMLElement;
     // 37 LIVE redemptions of 100, and one per customer.
-    expect(first.textContent).toContain('37');
+    expect(first.textContent).toContain('۳۷');
     expect(first.textContent).toContain('100');
     expect(first.textContent).toContain('25');
     expect(first.textContent).toContain('درصد');
@@ -378,7 +378,7 @@ describe('cashback rules', () => {
     render();
     expect(await screen.findByText('Loyalty five')).toBeInTheDocument();
     const row = within(cashbackTable()).getByText('Loyalty five').closest('tr') as HTMLElement;
-    expect(row.textContent).toContain('5');
+    expect(row.textContent).toContain('۵');
     expect(row.textContent).toContain('همیشه');
 
     fireEvent.click(within(row).getByRole('button', { name: 'غیرفعال کردن' }));
@@ -656,7 +656,7 @@ describe('the price preview', () => {
     expect(outcome('Welcome back')).toContain('وابسته به مشتری');
 
     const text = container.textContent ?? '';
-    expect(text).toContain('250,000');
+    expect(text).toContain('۲۵۰٬۰۰۰');
     expect(text).toContain('62,500');
     expect(text).toContain('187,500');
     // The cashback the quote promised, by rule, percent and amount.
@@ -714,7 +714,7 @@ describe('the price preview', () => {
     fireEvent.click(screen.getByRole('button', { name: 'محاسبه' }));
     expect(await screen.findByText('تخفیف شخصی مشتری')).toBeInTheDocument();
     expect(screen.getByText('اعمال نشد (قیمت معمول کمتر یا برابر است)')).toBeInTheDocument();
-    expect(container.textContent ?? '').toContain('200,000');
+    expect(container.textContent ?? '').toContain('۲۰۰٬۰۰۰');
   });
 
   it('prices an add-on purchase from an add-on id, never a product id', async () => {
@@ -786,7 +786,7 @@ describe("an order's pricing", () => {
     });
     const adjustments = await screen.findByRole('table', { name: 'تعدیل‌های تخفیف' });
     const step = within(adjustments).getByText('Summer launch').closest('tr') as HTMLElement;
-    expect(step.textContent).toContain('250,000');
+    expect(step.textContent).toContain('۲۵۰٬۰۰۰');
     expect(step.textContent).toContain('187,500');
 
     const redemptions = screen.getByRole('table', { name: 'استفاده‌های ثبت‌شده' });

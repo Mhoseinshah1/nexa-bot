@@ -39,7 +39,7 @@ describe('the settings screen', () => {
     await screen.findByRole('heading', { name: t('web.setting_support_accounts') });
     // One label per row, distinguished by its position: three identically
     // labelled fields are indistinguishable to a screen reader.
-    expect((screen.getByLabelText('شناسهٔ پشتیبانی 1') as HTMLInputElement).value).toBe(
+    expect((screen.getByLabelText('شناسهٔ پشتیبانی ۱') as HTMLInputElement).value).toBe(
       '@Support1',
     );
     expect((screen.getByLabelText('شناسهٔ پشتیبانی 2') as HTMLInputElement).value).toBe(
@@ -91,7 +91,7 @@ describe('the settings screen', () => {
 
     // The SECOND row's "move up", named by its position rather than found by
     // index into an ambiguous list.
-    fireEvent.click(screen.getByRole('button', { name: 'انتقال به بالا — 2' }));
+    fireEvent.click(screen.getByRole('button', { name: 'انتقال به بالا — ۲' }));
     fireEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
 
     await waitFor(() => {
@@ -119,7 +119,7 @@ describe('the settings screen', () => {
     renderPage(<SettingsPage mayEdit denied={false} />);
 
     await screen.findByRole('heading', { name: t('web.setting_telegram_channels') });
-    expect((screen.getByLabelText('شناسهٔ کانال 1') as HTMLInputElement).value).toBe('@Channel1');
+    expect((screen.getByLabelText('شناسهٔ کانال ۱') as HTMLInputElement).value).toBe('@Channel1');
     const flag = screen.getByRole('switch', { name: 'عضویت اجباری 1' });
     expect(flag).toHaveAttribute('aria-checked', 'true');
   });

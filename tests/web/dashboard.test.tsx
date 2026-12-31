@@ -289,7 +289,7 @@ describe('the owner dashboard', () => {
     ]);
     ownerPage();
     expect(await screen.findByText(t('web.digital_sales_metrics'))).toBeInTheDocument();
-    await waitFor(() => expect(document.body.textContent).toContain('250,000'));
+    await waitFor(() => expect(document.body.textContent).toContain('۲۵۰٬۰۰۰'));
     expect(document.querySelector('.dash-empty-period')).toBeNull();
   });
 
@@ -298,7 +298,7 @@ describe('the owner dashboard', () => {
     const { container } = ownerPage();
     await screen.findByText(t('web.db_30'));
 
-    expect(card(t('web.db_30')).textContent).toContain('20,000,000');
+    expect(card(t('web.db_30')).textContent).toContain('۲۰٬۰۰۰٬۰۰۰');
     expect(card(t('web.db_new_sub')).textContent).toContain('30');
     expect(card(t('web.dashboard_period_sales')).textContent).toContain('40');
     expect(card(t('web.dashboard_active_services')).textContent).toContain('412');
@@ -355,7 +355,7 @@ describe('the owner dashboard', () => {
     await screen.findByText(t('web.db_30'));
 
     expect(deltaOf(t('web.db_30'))?.className).toContain('good');
-    expect(deltaOf(t('web.db_30'))?.textContent).toContain('+25%');
+    expect(deltaOf(t('web.db_30'))?.textContent).toContain('+۲۵٪');
     expect(deltaOf(t('web.dashboard_new_customers'))?.className).toContain('bad');
     expect(deltaOf(t('web.dashboard_new_customers'))?.textContent).toContain('−25%');
     expect(deltaOf(t('web.dashboard_failed_payments'))?.className).toContain('bad');
@@ -451,7 +451,7 @@ describe('the owner dashboard', () => {
       'aria-pressed',
       'true',
     );
-    expect(card(t('web.dashboard_today_sales'))).toHaveTextContent('13,125,012');
+    expect(card(t('web.dashboard_today_sales'))).toHaveTextContent('۱۳٬۱۲۵٬۰۱۲');
     expect(deltaOf(t('web.dashboard_today_sales'))).toHaveTextContent('+9.3%');
     expect(card(t('web.dashboard_period_sales'))).toHaveTextContent('12');
     fireEvent.click(screen.getByRole('button', { name: t('web.period_yesterday') }));
@@ -531,7 +531,7 @@ describe('the owner dashboard', () => {
     const dialog = within(await screen.findByRole('dialog', { name: t('web.db_pick') }));
     expect(dialog.getByText(t('web.db_pick_start'))).toBeInTheDocument();
     expect(window.location.search).toBe('?range=LAST_30_DAYS');
-    expect(card(t('web.db_30')).textContent).toContain('20,000,000');
+    expect(card(t('web.db_30')).textContent).toContain('۲۰٬۰۰۰٬۰۰۰');
     expect(summaryCalls(api.calls)).toHaveLength(before);
 
     fireEvent.change(dialog.getByLabelText(t('web.db_start')), {
@@ -608,7 +608,7 @@ describe('the owner dashboard', () => {
     const other = (await screen.findByText(t('web.dashboard_active_customers'))).closest(
       'section',
     ) as HTMLElement;
-    expect(other.textContent).toContain('318');
+    expect(other.textContent).toContain('۳۱۸');
     expect(other.textContent).toContain('600,000');
   });
 
@@ -729,7 +729,7 @@ describe('the dashboard for an operator who is not the owner', () => {
     const api = stubApi(OWNER_ROUTES);
     renderPage(<DashboardPage permissions={OPERATOR} />);
     expect(await screen.findByText(t('web.dashboard_active_panels'))).toBeInTheDocument();
-    expect(card(t('web.dashboard_queue')).textContent).toContain('4');
+    expect(card(t('web.dashboard_queue')).textContent).toContain('۴');
     expect(screen.getByText(new RegExp(t('web.dashboard_expiring'), 'u'))).toBeInTheDocument();
     expect(screen.queryByText(t('web.db_30'))).toBeNull();
     expect(screen.queryByRole('button', { name: t('web.period_7d') })).toBeNull();
@@ -796,7 +796,7 @@ describe('the dashboard for an operator who is not the owner', () => {
     const text = container.textContent ?? '';
     expect(text.match(/ ms/g) ?? []).toHaveLength(1);
     expect(text).not.toMatch(/(undefined|NaN|null)/);
-    expect(screen.getByText('postgres · 3 ms')).toBeInTheDocument();
+    expect(screen.getByText('postgres · ۳ ms')).toBeInTheDocument();
     expect(screen.getByText('migrations')).toHaveClass('foot');
   });
 });
@@ -828,7 +828,7 @@ describe('the dashboard fleet', () => {
     );
     const { container } = renderPage(<DashboardPage permissions={OPERATOR} />);
     await screen.findByText(t('web.dashboard_active_panels'));
-    expect(card(t('web.dashboard_active_panels')).textContent).toContain('260');
+    expect(card(t('web.dashboard_active_panels')).textContent).toContain('۲۶۰');
     expect(container.textContent ?? '').not.toMatch(/۲۰۰|200/u);
   });
 
@@ -961,7 +961,7 @@ describe('dashboard presentation rules', () => {
 
   it('words and colours a delta by the reports rule and the figure sense', () => {
     expect(kpiDelta(12n, 10n, 'up-good')).toMatchObject({
-      text: '+20%',
+      text: '+۲۰٪',
       direction: 'good',
       trend: 'up',
     });
@@ -983,7 +983,7 @@ describe('dashboard presentation rules', () => {
 
   it('writes an axis tick as a grouped amount, never in exponent notation', () => {
     // String(1e21) is "1e+21"; an amount is digits.
-    expect(chartMoneyText(1e21, 'IRT')).toBe('1,000,000,000,000,000,000,000');
+    expect(chartMoneyText(1e21, 'IRT')).toBe('۱٬۰۰۰٬۰۰۰٬۰۰۰٬۰۰۰٬۰۰۰٬۰۰۰٬۰۰۰');
     expect(chartMoneyText(2500, 'USD')).toBe('2,500.00');
     expect(chartMoneyTexts(['9007199254740993', null], 'IRT')).toEqual([
       '9,007,199,254,740,993',
@@ -992,7 +992,7 @@ describe('dashboard presentation rules', () => {
   });
 
   it('drops only the year from a date on a chart axis', () => {
-    expect(axisLabel('1405/06/15')).toBe('06/15');
+    expect(axisLabel('۱۴۰۵/۰۶/۱۵')).toBe('۰۶/۱۵');
     expect(axisLabel('1405/06/01–1405/06/07')).toBe('06/01–06/07');
     expect(axisLabel('08:00')).toBe('08:00');
   });

@@ -127,7 +127,7 @@ describe('bidi isolation', () => {
       <Money value={{ amountMinor: '13125012', currency: 'IRT' }} />,
     );
     expect(container.querySelector('.money')).not.toBeNull();
-    expect(container.textContent).toContain('13,125,012');
+    expect(container.textContent).toContain('۱۳٬۱۲۵٬۰۱۲');
     expect(container.textContent).toContain('تومان');
   });
 

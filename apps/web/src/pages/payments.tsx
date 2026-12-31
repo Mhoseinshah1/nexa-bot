@@ -255,14 +255,6 @@ function digitsOf(value: string): string {
   return /^[0-9]{1,19}$/u.test(trimmed) ? trimmed.replace(/^0+(?=[0-9])/u, '') : '0';
 }
 
-function StateBadge({ value }: { value: PaymentState }) {
-  return (
-    <Badge tone={STATE_TONES[value]} dot>
-      {t(STATE_LABELS[value])}
-    </Badge>
-  );
-}
-
 /**
  * How a card-to-card receipt left review (WP10 follow-up §5), derived by the server.
  *
@@ -287,6 +279,30 @@ function DispositionBadge({ value }: { value: ReceiptDisposition | null }) {
   return (
     <Badge tone={DISPOSITION_TONES[value]} outline>
       {t(DISPOSITION_LABELS[value])}
+    </Badge>
+  );
+}
+
+/**
+ * How the payment ENDED, in one label (R11). A receipt that was credited to the wallet, or
+ * rejected, leaves the payment FAILED by state; the state label would then say the opposite of what
+ * happened, so the reviewer's decision is the summary and the state is it otherwise.
+ */
+function outcomeOf(row: Pick<PaymentSummaryResponse, 'state' | 'receiptDisposition'>): {
+  label: WebKey;
+  tone: Tone;
+} {
+  const decided = row.receiptDisposition;
+  return decided === 'CREDITED_TO_WALLET' || decided === 'REJECTED'
+    ? { label: DISPOSITION_LABELS[decided], tone: DISPOSITION_TONES[decided] }
+    : { label: STATE_LABELS[row.state], tone: STATE_TONES[row.state] };
+}
+
+function OutcomeBadge({ row }: { row: Pick<PaymentSummaryResponse, 'state' | 'receiptDisposition'> }) {
+  const outcome = outcomeOf(row);
+  return (
+    <Badge tone={outcome.tone} dot>
+      {t(outcome.label)}
     </Badge>
   );
 }
@@ -1294,7 +1310,7 @@ export function PaymentsPage({
   const selection = useRowSelection(paymentRows, paymentKey);
   const exportColumns: readonly ExportColumn<PaymentSummaryResponse>[] = [
     { header: t('web.payment_reference'), value: (row) => paymentTrackingCode(row) },
-    { header: t('web.payment_state'), value: (row) => t(STATE_LABELS[row.state]) },
+    { header: t('web.payment_state'), value: (row) => t(outcomeOf(row).label) },
     {
       header: t('web.payment_ops_situation'),
       value: (row) => (row.situation === null ? '' : t(SITUATION_LABELS[row.situation.situation])),
@@ -1344,7 +1360,7 @@ export function PaymentsPage({
       wrap: true,
       render: (row) => (
         <span className="pay-state-cell">
-          <StateBadge value={row.state} />
+          <OutcomeBadge row={row} />
           {mayReconcile && row.caseReview && <CaseReviewBadge review={row.caseReview} />}
           {inProviderReview(row) && (
             <Badge tone="info">{t('web.payment_provider_review_badge')}</Badge>
@@ -1571,7 +1587,7 @@ export function PaymentsPage({
         }
       />
 
-      <Card className="ca-list">
+      <Card className="ca-list pay-list">
         <div hidden={toolbarHidden}>
           <ListFilterBar
             first="search"
@@ -1733,6 +1749,15 @@ export function PaymentsPage({
                 })}
                 rows={payments.data.payments}
                 rowKey={(row) => row.id}
+                // On a phone these facts sit behind the row's toggle, and an empty one is left out.
+                rowClassName={(row) =>
+                  [
+                    row.gatewayProvider === null ? 'pay-no-gateway' : '',
+                    row.receiptDisposition === null ? 'pay-no-disposition' : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' ') || undefined
+                }
                 dense
                 sticky
                 toolbar={
@@ -2619,7 +2644,7 @@ export function PaymentDetailPage({
           // Demo parity: the state is part of the title, as the demo draws it.
           badge={
             <span className="ca-badges">
-              <StateBadge value={row.state} />
+              <OutcomeBadge row={row} />
               {inProviderReview(row) && (
                 <Badge tone="info">{t('web.payment_provider_review_badge')}</Badge>
               )}

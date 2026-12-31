@@ -11,7 +11,7 @@ import { compactAxis, tightCeiling } from '../../apps/web/src/ui/charts';
  */
 describe('chart axes', () => {
   it('writes ticks compactly, in Latin digits', () => {
-    expect(compactAxis(0)).toBe('0');
+    expect(compactAxis(0)).toBe('۰');
     expect(compactAxis(72)).toBe('72');
     expect(compactAxis(5_300_000)).toBe('5.3M');
     expect(compactAxis(21_000_000)).toBe('21M');
@@ -47,7 +47,7 @@ describe('chart axes', () => {
     const axis = [...container.querySelectorAll('svg.chart > g > g > text')].map(
       (node) => node.textContent,
     );
-    expect(axis).toEqual(['0', '18', '36', '54', '72']);
+    expect(axis).toEqual(['۰', '۱۸', '۳۶', '۵۴', '۷۲']);
   });
 
   it('keeps the round ceiling when tight is not asked for', () => {
@@ -63,7 +63,7 @@ describe('chart axes', () => {
     const axis = [...container.querySelectorAll('svg.chart > g > g > text')].map(
       (node) => node.textContent,
     );
-    expect(axis).toEqual(['0', '50', '100']);
+    expect(axis).toEqual(['۰', '۵۰', '۱۰۰']);
   });
 
   it('abbreviates only the axis of a line chart; the hidden table keeps the exact figure', () => {
@@ -79,7 +79,7 @@ describe('chart axes', () => {
     const axis = [...container.querySelectorAll('svg.chart > g > g > text')].map(
       (node) => node.textContent,
     );
-    expect(axis).toEqual(['0', '5.3M', '10.6M', '15.9M', '21.2M']);
+    expect(axis).toEqual(['۰', '۵٫۳M', '۱۰٫۶M', '۱۵٫۹M', '۲۱٫۲M']);
     expect(container.textContent).toContain('20,400,000');
   });
 });

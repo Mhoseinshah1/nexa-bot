@@ -226,7 +226,7 @@ describe('profit and loss', () => {
     fireEvent.click(await screen.findByText(t('web.estimate_history')));
     const dialog = within(await screen.findByRole('dialog'));
     expect(await dialog.findByText(t('web.estimate_gift'))).toBeVisible();
-    expect(dialog.getByText('3,500')).toBeInTheDocument();
+    expect(dialog.getByText('۳٬۵۰۰')).toBeInTheDocument();
     expect(api.calls.some((c) => c.method === 'POST')).toBe(false);
   });
 
@@ -322,7 +322,7 @@ describe('profit and loss', () => {
     show(true);
     await screen.findByText(t('web.profit_missing_title'));
     const result = document.querySelector('.pl-result') as HTMLElement;
-    expect(result.textContent).toContain('99,000');
+    expect(result.textContent).toContain('۹۹٬۰۰۰');
     expect(result.textContent).toMatch(/[-−]\s*99,000|99,000\s*[-−]/u);
     // The day that has not begun is not drawn as a day of nothing.
     const chart = figuresOf(t('web.profit_trend'));
@@ -461,7 +461,7 @@ describe('customer purchases', () => {
       `/orders/${vpnOrder}`,
     );
     const figures = document.querySelector('.kpi-row')?.textContent ?? '';
-    for (const text of ['900,000', '300,000', '600,000', '450,000'])
+    for (const text of ['۹۰۰٬۰۰۰', '۳۰۰٬۰۰۰', '۶۰۰٬۰۰۰', '۴۵۰٬۰۰۰'])
       expect(figures).toContain(text);
     expect(screen.getByText(t('web.cp_subscriptions'))).toBeTruthy();
   });
@@ -551,7 +551,7 @@ describe('customer purchases', () => {
     renderPage(<CustomerPurchasesOverview route={route('view=purchases')} />);
     await screen.findByRole('link', { name: '@mina' });
     expect(document.querySelector('.cp-charts .bar')).toBeNull();
-    expect(figuresOf(t('web.cp_trend')).textContent).toMatch(/[-−]\s*500,000|500,000\s*[-−]/u);
+    expect(figuresOf(t('web.cp_trend')).textContent).toMatch(/[-−]\s*۵۰۰٬۰۰۰|۵۰۰٬۰۰۰\s*[-−]/u);
   });
 
   it('shows digital net sales by native currency from the existing purchases report', async () => {
@@ -594,7 +594,7 @@ describe('customer purchases', () => {
 
     expect(await screen.findByText(t('web.digital_sales_metrics'))).toBeTruthy();
     expect(await screen.findByRole('table', { name: t('web.digital_sales_metrics') })).toBeTruthy();
-    expect(document.body.textContent).toContain('400,000');
+    expect(document.body.textContent).toContain('۴۰۰٬۰۰۰');
     expect(document.body.textContent).toContain('100.00');
     expect(document.body.textContent).toContain('500,000');
     expect(document.body.textContent).toContain('100,000');

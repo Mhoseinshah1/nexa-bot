@@ -216,7 +216,7 @@ describe('«پس‌زمینهٔ QR اشتراک»', () => {
     fireEvent.change(input('qrt-quiet'), { target: { value: '0' } });
     await waitFor(() => expect(screen.queryByTestId('qrt-field-error')).toBeNull());
     expect(screen.getByTestId('qrt-quiet-warning').textContent).toBe(
-      t('web.qrt_quiet_low').replace('{recommended}', '4'),
+      t('web.qrt_quiet_low').replace('{recommended}', '۴'),
     );
     expect(save().disabled).toBe(false);
 

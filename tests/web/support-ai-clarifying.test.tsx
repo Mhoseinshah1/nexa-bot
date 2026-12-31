@@ -63,7 +63,7 @@ describe('the clarifying-question limit on /support-ai', () => {
     );
     expect((await field()).value).toBe('3');
     expect(document.body.textContent).toContain(t('web.sai_max_consecutive_clarifying_hint'));
-    expect(document.body.textContent).toContain(`${t('web.sai_range')} 1 – 10`);
+    expect(document.body.textContent).toContain(`${t('web.sai_range')} ۱ – ۱۰`);
   });
 
   it('sends the changed value, and reloads what the server then has', async () => {

@@ -116,7 +116,7 @@ describe('the filter line', () => {
     const panel = openFilterPanel();
     fireEvent.click(within(panel).getByRole('button', { name: 'BLOCKED' }));
     fireEvent.click(
-      screen.getByRole('button', { name: t('web.filters_show_with_count').replace('{n}', '1') }),
+      screen.getByRole('button', { name: t('web.filters_show_with_count').replace('{n}', '۱') }),
     );
     expect(screen.getByText('مسدود')).toBeInTheDocument();
     expect(toggle()).toHaveTextContent('1');

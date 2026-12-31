@@ -173,7 +173,7 @@ describe('the knowledge page', () => {
     const report = await screen.findByRole('table', { name: t('web.sk_effectiveness') });
     const coverage = within(report).getByText(t('web.sk_effectiveness_coverage')).closest('tr');
     expect(coverage).toBeTruthy();
-    expect(coverage?.textContent).toContain('3 / 7');
+    expect(coverage?.textContent).toContain('۳ / ۷');
     expect(within(report).getByText(t('web.sk_effectiveness_citations'))).toBeVisible();
   });
 

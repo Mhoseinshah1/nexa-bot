@@ -94,7 +94,7 @@ describe('«متن‌ها» by category', () => {
     );
     expect(chips).toEqual(['all', ...TEMPLATE_CATEGORIES]);
     expect(chip('all').getAttribute('aria-pressed')).toBe('true');
-    expect(countOf('all')).toBe('5');
+    expect(countOf('all')).toBe('۵');
     expect(countOf('services')).toBe('1');
     expect(countOf('service_changes')).toBe('1');
     expect(countOf('referral')).toBe('0');
@@ -128,7 +128,7 @@ describe('«متن‌ها» by category', () => {
     // Not in this category: nothing listed, and the way to widen the search is offered.
     expect(hidden(BALANCE)).toBe(true);
     expect(hidden(RECEIPT)).toBe(true);
-    expect(countOf('payment')).toBe('1');
+    expect(countOf('payment')).toBe('۱');
     expect(countOf('wallet')).toBe('0');
     const hint = screen.getByTestId('templates-elsewhere');
     fireEvent.click(within(hint).getByRole('button', { name: t('web.templates_search_all') }));
@@ -144,7 +144,7 @@ describe('«متن‌ها» by category', () => {
     expect(hidden(RENEW)).toBe(false);
     expect(hidden(CARD)).toBe(false);
     expect(hidden(BALANCE)).toBe(true);
-    expect(countOf('all')).toBe('2');
+    expect(countOf('all')).toBe('۲');
   });
 
   it('offers only the sections of the chosen category, and clearing resets the category', async () => {

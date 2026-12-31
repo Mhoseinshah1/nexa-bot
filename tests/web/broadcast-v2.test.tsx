@@ -261,7 +261,7 @@ describe('the broadcast page, Broadcast V2', () => {
     // Retrying is offered for the refusals, with how many; nothing offers to resend an
     // unconfirmed one.
     expect(
-      screen.getByRole('button', { name: 'ارسال دوباره به ناموفق‌ها (2)' }),
+      screen.getByRole('button', { name: 'ارسال دوباره به ناموفق‌ها (۲)' }),
     ).toBeInTheDocument();
   });
 
@@ -287,7 +287,7 @@ describe('the broadcast page, Broadcast V2', () => {
     await screen.findByRole('table', { name: 'علت‌های نرسیدن' });
     const asked = () => api.calls.filter((c) => c.url.includes('/failures')).length;
     const before = asked();
-    fireEvent.click(screen.getByRole('button', { name: 'ارسال دوباره به ناموفق‌ها (2)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'ارسال دوباره به ناموفق‌ها (۲)' }));
     // Roadmap C2: a re-queue is asked first, saying what is and is never re-sent.
     fireEvent.click(await screen.findByRole('button', { name: 'بله، دوباره در صف بگذار' }));
     await waitFor(() => expect(asked()).toBeGreaterThan(before));

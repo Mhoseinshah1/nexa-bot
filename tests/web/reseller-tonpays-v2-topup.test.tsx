@@ -106,7 +106,7 @@ describe('reseller wallet Hosted TonPays V2', () => {
       'href',
       telegramUrl,
     );
-    expect(screen.getByText('2,509,251 ریال')).toBeInTheDocument();
+    expect(screen.getByText('۲٬۵۰۹٬۲۵۱ ریال')).toBeInTheDocument();
     expect(api.calls.some((item) => item.url === paymentUrl && item.method === 'GET')).toBe(true);
     expect(screen.queryByText(t('web.rp_topup_v2_confirmed'))).not.toBeInTheDocument();
   });
