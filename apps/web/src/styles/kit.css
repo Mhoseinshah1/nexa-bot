@@ -381,7 +381,7 @@
   height: 18px;
   padding-inline: 6px;
   border-radius: 4px;
-  font-size: 11px;
+  font-size: 12px;
   background: var(--bg-4);
   color: var(--fg-2);
   border: 1px solid var(--line);
@@ -399,7 +399,7 @@
   height: 20px;
   padding-inline: 7px;
   border-radius: var(--radius-sm);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   white-space: nowrap;
   border: 1px solid transparent;
@@ -744,7 +744,7 @@
   margin: 0;
   font-weight: 600;
   font-size: 14.5px;
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: proportional-nums;
 }
 
 /* --- Stats / KPI cards ------------------------------------------------------- */
@@ -769,7 +769,7 @@
 .stat .val {
   font-size: 20px;
   font-weight: 650;
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: proportional-nums;
   letter-spacing: -0.01em;
   line-height: 1.2;
 }
@@ -874,7 +874,7 @@
 }
 .meter .lbl,
 .traffic .lbl {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--fg-3);
   display: flex;
   justify-content: space-between;
@@ -1037,7 +1037,7 @@
   z-index: 1;
 }
 .tbl td {
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: proportional-nums;
 }
 /* Demo parity X9: no table scrolls sideways inside its card at 1440 (see `.tbl th`). */
 .tbl td.wrap,
@@ -1309,7 +1309,7 @@
 }
 .toolbar .field .hint,
 .toolbar .field > .muted.small {
-  font-size: 11px;
+  font-size: 12px;
 }
 .filter-row {
   display: flex;
@@ -1369,7 +1369,7 @@
   opacity: 0.7;
 }
 .chip .cnt {
-  font-size: 11px;
+  font-size: 12px;
   color: inherit;
   opacity: 0.8;
 }
@@ -1749,7 +1749,7 @@ textarea.input,
 }
 .toggle-row .txt span {
   color: var(--fg-3);
-  font-size: 11.75px;
+  font-size: 12px;
 }
 
 .check,
@@ -1796,7 +1796,7 @@ textarea.input,
   border-radius: var(--radius-ctl);
   padding: 8px 10px;
   font-family: var(--font-mono);
-  font-size: 11.75px;
+  font-size: 12px;
   direction: ltr;
   unicode-bidi: isolate;
   text-align: left;
@@ -1876,7 +1876,7 @@ textarea.input,
     var(--shadow-sm);
 }
 .tabs button .cnt {
-  font-size: 11px;
+  font-size: 12px;
   background: var(--glass);
   border-radius: var(--radius-pill);
   padding: 0 6px;
@@ -2231,14 +2231,14 @@ textarea.input,
 /* --- Money, numbers, copy ---------------------------------------------------- */
 
 .money {
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: proportional-nums;
   unicode-bidi: isolate;
   white-space: nowrap;
 }
 .money .unit {
   color: var(--fg-2);
   margin-inline-start: 4px;
-  font-size: 0.9em;
+  font-size: max(12px, 0.9em);
 }
 .copyable {
   display: inline-flex;
@@ -2332,7 +2332,7 @@ textarea.input,
 }
 .list-editor-row .ord {
   color: var(--fg-3);
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: proportional-nums;
   width: 1.5rem;
   text-align: center;
   flex: none;
@@ -2386,7 +2386,7 @@ textarea.input,
   border-color: var(--accent);
 }
 .timeline .t {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--fg-3);
 }
 .timeline .d {
@@ -2673,7 +2673,7 @@ textarea.input,
 }
 .menu .head {
   padding: 6px 10px 4px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--fg-3);
 }
 
@@ -2973,7 +2973,7 @@ textarea.input,
   display: flex;
   gap: 14px;
   flex-wrap: wrap;
-  font-size: 11.75px;
+  font-size: 12px;
   color: var(--fg-2);
   margin: 0;
   padding: 0;
@@ -3142,7 +3142,7 @@ textarea.input,
   list-style: none;
 }
 .palette .list .head {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--fg-3);
   padding: 8px 10px 4px;
 }
@@ -3568,7 +3568,7 @@ textarea.input,
   padding: 0;
   color: var(--accent);
   font: inherit;
-  font-size: 0.92em;
+  font-size: max(12px, 0.92em);
   font-weight: 600;
   cursor: pointer;
 }

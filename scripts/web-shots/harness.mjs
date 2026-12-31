@@ -51,6 +51,7 @@ const MIME = {
   '.woff2': 'font/woff2',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
+  '.webp': 'image/webp',
   '.txt': 'text/plain; charset=utf-8',
 };
 
@@ -299,6 +300,9 @@ export async function openPage(cdp, page) {
   await send('Page.addScriptToEvaluateOnNewDocument', {
     source: `(() => {
       try {
+        // R11: a look stored by an earlier page would win over the theme asked for here.
+        for (const key of Object.keys(localStorage))
+          if (key.startsWith('nexa.appearance.')) localStorage.removeItem(key);
         localStorage.setItem('nexa.theme', ${JSON.stringify(page.theme)});
         localStorage.setItem('nexa.sidebar', ${JSON.stringify(page.collapsed ? 'collapsed' : 'expanded')});
       } catch {}

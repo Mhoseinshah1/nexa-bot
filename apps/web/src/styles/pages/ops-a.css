@@ -754,7 +754,7 @@
   border: 1px solid var(--line-2);
   border-radius: var(--radius-ctl);
   background: var(--bg-3);
-  font-size: 0.85em;
+  font-size: max(12px, 0.85em);
 }
 .ib-style {
   display: flex;

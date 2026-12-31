@@ -12,6 +12,10 @@
  *   styles/workspace.css        the glass shell: pinned pages, menu search, page sections
  *   styles/list-controls.css    the lists' search, quick filters and table display
  *   styles/glass-*.css          the glass look of lists and pages, over the kit
+ *   styles/palettes.css         the Web Admin's palettes, sidebar artwork and status colours (R11)
+ *   styles/numerals.css         natural or equal figure widths (R11)
+ *   styles/task-nav.css         the task-based menu (R11)
+ *   styles/signin.css           the sign-in screen (R11)
  *
  * The ORDER below is the cascade order, and it is part of the contract: a
  * page file may refine a kit class inside its own scope, never the reverse.
@@ -69,6 +73,12 @@
 @import './styles/pages/r3-base.css';
 @import './styles/pages/r3-products.css';
 @import './styles/pages/r3-operations.css';
+@import './styles/palettes.css';
+@import './styles/numerals.css';
+@import './styles/task-nav.css';
+@import './styles/signin.css';
+@import './styles/pages/admin-themes.css';
+@import './styles/pages/payments-mobile.css';
 @import './styles/print.css';
 
 /*

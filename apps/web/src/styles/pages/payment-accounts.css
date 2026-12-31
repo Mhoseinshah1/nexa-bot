@@ -91,7 +91,7 @@
   flex-wrap: nowrap;
 }
 .pac-number {
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: proportional-nums;
   letter-spacing: 0.075em;
   white-space: nowrap;
   word-spacing: 0.16em;
@@ -104,11 +104,11 @@
 }
 .pac-meta bdi {
   margin-inline-start: 4px;
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: proportional-nums;
 }
 .pac-meta time {
   gap: 5px;
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: proportional-nums;
 }
 .pac-meta time svg,
 .pac-identity bdi svg {
@@ -189,7 +189,7 @@
 .pac-editor .field .input.ltr {
   direction: ltr;
   text-align: end;
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: proportional-nums;
   letter-spacing: 0.035em;
 }
 .pac-editor .field label {

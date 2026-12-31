@@ -84,7 +84,7 @@
 /* --- Money ------------------------------------------------------------------- */
 
 .ca-amount {
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: proportional-nums;
   white-space: nowrap;
 }
 .ca-amount.credit {
@@ -214,7 +214,7 @@
 }
 .ca-totals dd {
   margin: 0;
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: proportional-nums;
 }
 .ca-totals > .total {
   background: var(--panel-row);

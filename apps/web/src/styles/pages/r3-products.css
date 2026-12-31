@@ -60,7 +60,7 @@
   margin-block: 0;
 }
 .r3-cat :is(.num, .nowrap) {
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: proportional-nums;
 }
 .r3-cat [data-field='remaining'] .badge {
   justify-content: center;

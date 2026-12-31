@@ -45,13 +45,13 @@
 }
 .glass-ui main .tbl .money,
 .glass-ui main .tbl .num {
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: proportional-nums;
 }
 @media (min-width: 821px) {
   .glass-ui main .tbl:is(.tbl) :is(td, th)[data-center='1'] {
     text-align: center;
     vertical-align: middle;
-    font-variant-numeric: tabular-nums;
+    font-variant-numeric: proportional-nums;
   }
   .glass-ui main .tbl :is(td, th)[data-center='1'] :is(.money-line, .rgoal-answers) {
     justify-content: center;

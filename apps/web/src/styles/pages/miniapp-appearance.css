@@ -229,7 +229,7 @@
   padding: 0.45rem 0.25rem;
   background: color-mix(in srgb, var(--preview-accent) 15%, white);
   text-align: center;
-  font-size: 0.68rem;
+  font-size: 12px;
 }
 .miniapp-design-preview footer > span {
   display: grid;

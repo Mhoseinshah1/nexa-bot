@@ -444,7 +444,7 @@
   font-size: clamp(15px, 1.4cqi, 19px);
   font-weight: 700;
   line-height: 1.55;
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: proportional-nums;
   margin: 0;
 }
 .bk-summary .stat:has(.status-dot .ok) .val,
@@ -512,7 +512,7 @@
 }
 .bk-row > span:first-child {
   justify-content: flex-start;
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: proportional-nums;
 }
 .bk-row.bk-th {
   background: color-mix(in srgb, var(--fg) 4%, transparent);
@@ -700,7 +700,7 @@
   }
   .bk-page .bk-nav button {
     flex-direction: column;
-    font-size: clamp(10px, 2.95cqi, 13px);
+    font-size: clamp(12px, 2.95cqi, 13px);
     padding: 7px 0;
     gap: 5px;
   }
@@ -780,7 +780,7 @@
     padding: 10px;
   }
   .bk-summary .stat-grid .stat .lbl {
-    font-size: 11px;
+    font-size: 12px;
     gap: 4px;
   }
   .bk-summary .stat-grid .stat .lbl svg {

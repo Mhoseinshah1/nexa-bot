@@ -107,7 +107,7 @@
 .nt-entry-meta {
   font-size: var(--fs-xs);
   color: var(--fg-2);
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: proportional-nums;
   gap: 11px;
   flex-wrap: wrap;
 }

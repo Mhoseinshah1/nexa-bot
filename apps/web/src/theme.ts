@@ -26,7 +26,7 @@ function isChoice(value: unknown): value is ThemeChoice {
  * unguarded read takes the whole admin down at boot rather than falling back
  * to the system theme.
  */
-function readStored(): ThemeChoice {
+export function readStoredTheme(): ThemeChoice {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     return isChoice(raw) ? raw : 'system';
@@ -54,24 +54,28 @@ export function resolveTheme(choice: ThemeChoice, prefersLight: boolean): 'dark'
   return choice;
 }
 
-function apply(choice: ThemeChoice): void {
+/** Writes `data-theme`. The Web Admin's own choice lives in `appearance/store.ts`. */
+export function applyTheme(choice: ThemeChoice): void {
   document.documentElement.setAttribute('data-theme', resolveTheme(choice, systemPrefersLight()));
 }
 
-/** Set before React mounts, so the first paint is not the wrong theme. */
+/**
+ * Set before React mounts, so the first paint is not the wrong theme: the reseller panel's
+ * start. The Web Admin starts with `openDeviceAppearance`, which sets the palette as well.
+ */
 export function initTheme(): void {
-  apply(readStored());
+  applyTheme(readStoredTheme());
 }
 
 export function useTheme(): { choice: ThemeChoice; setChoice: (next: ThemeChoice) => void } {
-  const [choice, setChoiceState] = useState<ThemeChoice>(readStored);
+  const [choice, setChoiceState] = useState<ThemeChoice>(readStoredTheme);
 
   // While the choice is `system`, the OS may change under us. Without this the
   // admin keeps the theme it booted with until a reload.
   useEffect(() => {
     if (choice !== 'system') return undefined;
     const query = window.matchMedia('(prefers-color-scheme: light)');
-    const onChange = () => apply('system');
+    const onChange = () => applyTheme('system');
     query.addEventListener('change', onChange);
     return () => query.removeEventListener('change', onChange);
   }, [choice]);
@@ -79,7 +83,7 @@ export function useTheme(): { choice: ThemeChoice; setChoice: (next: ThemeChoice
   const setChoice = useCallback((next: ThemeChoice) => {
     setChoiceState(next);
     writeStored(next);
-    apply(next);
+    applyTheme(next);
   }, []);
 
   return { choice, setChoice };

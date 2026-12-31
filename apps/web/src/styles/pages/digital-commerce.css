@@ -128,7 +128,7 @@
 }
 .dg-pr > small,
 .dg-time {
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: proportional-nums;
 }
 .dg-time,
 .dg-end,
@@ -345,7 +345,7 @@
   font-size: var(--fs-ui);
 }
 .dg-tools .dg-total {
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: proportional-nums;
 }
 .dg-editor .field > input,
 .dg-editor .field > select,

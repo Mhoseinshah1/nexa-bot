@@ -92,7 +92,7 @@
 :is(.r3-tickets, .r3-chat) .tbl [data-field='last'],
 .r3-tickets .tbl [data-field='created'] {
   font-size: var(--fs-sm);
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: proportional-nums;
   color: var(--fg-2);
 }
 @media (min-width: 821px) {
@@ -270,7 +270,7 @@
   margin: 0;
   margin-inline-start: auto;
   line-height: 1.8;
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: proportional-nums;
 }
 .sa-body > .stat-grid {
   display: grid;

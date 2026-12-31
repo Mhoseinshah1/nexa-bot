@@ -1,0 +1,453 @@
+/*
+ * The Web Admin's palettes (R11). `appearance/store.ts` writes `data-palette`, `data-artwork` and
+ * `data-hue-family` on the root; this file is the only place an accent is defined. Status colours
+ * are the same in every palette. The continuous values below are defaults: a chosen intensity or
+ * custom colour replaces them through a constructed stylesheet (`appearance/runtime-vars.ts`).
+ */
+:root[data-palette] {
+  --ap-day: #265bd6;
+  --ap-night: #90b7ff;
+  --ap-art: var(--ap-day);
+  --ap-wash: 10.5%;
+  --ap-glow: 7.5%;
+  --ap-hot: 13%;
+  --ap-field: 4.38%;
+  --ap-hero: 10.5%;
+  --ap-veil: 13.5%;
+  --ap-depth: 0.8;
+  --ap-core: #3666c9;
+  --ap-sundial: linear-gradient(146deg, var(--ap-day), color-mix(in srgb, var(--ap-art) 40%, #fff));
+  --ap-moonrise: linear-gradient(
+    146deg,
+    var(--ap-night),
+    color-mix(in srgb, var(--ap-art) 25%, #101622) 88%
+  );
+}
+:root[data-palette='azure'],
+[data-tone='azure'] {
+  --ap-sundial: url('../appearance/art/azure-day.webp');
+  --ap-moonrise: url('../appearance/art/azure-night.webp');
+}
+:root[data-palette='jade'] {
+  --ap-day: #007674;
+  --ap-night: #58d4cf;
+}
+:root[data-palette='jade'],
+[data-tone='jade'] {
+  --ap-sundial: url('../appearance/art/jade-day.webp');
+  --ap-moonrise: url('../appearance/art/jade-night.webp');
+}
+:root[data-palette='violet'] {
+  --ap-day: #7442c1;
+  --ap-night: #c6a7ff;
+}
+:root[data-palette='violet'],
+[data-tone='violet'] {
+  --ap-sundial: url('../appearance/art/violet-day.webp');
+  --ap-moonrise: url('../appearance/art/violet-night.webp');
+}
+:root[data-palette='rose'] {
+  --ap-day: #bb326e;
+  --ap-night: #ff89d8;
+}
+:root[data-palette='rose'],
+[data-tone='rose'] {
+  --ap-sundial: url('../appearance/art/rose-day.webp');
+  --ap-moonrise: url('../appearance/art/rose-night.webp');
+}
+:root[data-palette='dune'] {
+  --ap-day: #ab540f;
+  --ap-night: #ffb475;
+}
+:root[data-palette='dune'],
+[data-tone='dune'] {
+  --ap-sundial: url('../appearance/art/dune-day.webp');
+  --ap-moonrise: url('../appearance/art/dune-night.webp');
+}
+:root[data-palette='graphite'] {
+  --ap-day: #18181b;
+  --ap-night: #f4f4f5;
+}
+:root[data-palette='graphite'],
+[data-tone='graphite'] {
+  --ap-sundial: url('../appearance/art/graphite-day.webp');
+  --ap-moonrise: url('../appearance/art/graphite-night.webp');
+}
+[data-tone='azure'] {
+  --dot: #265bd6;
+}
+[data-tone='jade'] {
+  --dot: #007674;
+}
+[data-tone='violet'] {
+  --dot: #7442c1;
+}
+[data-tone='rose'] {
+  --dot: #bb326e;
+}
+[data-tone='dune'] {
+  --dot: #ab540f;
+}
+[data-tone='graphite'] {
+  --dot: #18181b;
+}
+[data-tone='custom'] {
+  --dot: var(--ap-core);
+}
+:root[data-palette] {
+  --ap-ink: var(--ap-day);
+  --ap-paint: var(--ap-day);
+  --ap-on: #fff;
+  --ap-card: #fff;
+  --ap-rgb: 31, 45, 77;
+  --ap-picture: var(--ap-sundial);
+  --ap-ambient: #7bc9fc;
+  --ap-heading: #132449;
+  --ap-ground: #f3f6fb;
+  --ap-shadow: color-mix(in srgb, var(--ap-day) 24%, #1b243a);
+  --ap-third: #8e5bd4;
+  --ap-second: #05856c;
+  --ap-slate: #141e30;
+  --ap-stroke: color-mix(in srgb, var(--ap-ink) 16%, var(--line));
+  --ap-picked: color-mix(in srgb, var(--ap-ink) var(--ap-hot), var(--bg-1));
+  --ap-stain: color-mix(in srgb, var(--ap-ink) var(--ap-glow), transparent);
+}
+:root[data-palette='jade'] {
+  --ap-ambient: #65e8c9;
+  --ap-ground: #f3f8f7;
+  --ap-second: #4168d0;
+  --ap-third: #b1611e;
+  --ap-slate: #101f20;
+}
+:root[data-palette='violet'] {
+  --ap-ambient: #baa4fd;
+  --ap-ground: #f7f6fb;
+  --ap-second: #008273;
+  --ap-third: #3974c6;
+  --ap-slate: #1c192c;
+}
+:root[data-palette='rose'] {
+  --ap-ambient: #ffa0b2;
+  --ap-ground: #faf6f8;
+  --ap-second: #416ab9;
+  --ap-third: #067b70;
+  --ap-slate: #251920;
+}
+:root[data-palette='dune'] {
+  --ap-ambient: #ffbd63;
+  --ap-ground: #f9f7f4;
+  --ap-second: #037e72;
+  --ap-third: #5254ad;
+  --ap-slate: #241d18;
+}
+:root[data-palette='graphite'] {
+  --ap-ambient: #9ca6bc;
+  --ap-ground: #f5f5f7;
+  --ap-slate: #161618;
+}
+:root[data-palette='custom'] {
+  --ap-ambient: color-mix(in srgb, var(--ap-art) 80%, white);
+}
+:root[data-palette][data-theme='dark'] {
+  --ap-ink: var(--ap-night);
+  --ap-on: #0c111c;
+  --ap-card: #1d2027;
+  --ap-rgb: 0, 0, 0;
+  --ap-picture: var(--ap-moonrise);
+  --ap-second: #52d3a9;
+  --ap-third: #daa6ff;
+  --ap-shadow: #000;
+}
+:root[data-theme='dark'][data-palette='jade'] {
+  --ap-second: #88adff;
+  --ap-third: #ffc183;
+}
+:root[data-theme='dark']:is([data-palette='violet'], [data-palette='rose']) {
+  --ap-third: #8ac8ff;
+}
+:root[data-theme='dark'][data-palette='dune'] {
+  --ap-second: #5fcdcb;
+  --ap-third: #b1a2fc;
+}
+:root[data-palette]:not([data-palette='graphite']) {
+  --accent: var(--ap-ink);
+  --accent-strong: color-mix(in srgb, var(--ap-ink) 87%, var(--fg));
+  --accent-fg: var(--ap-on);
+  --accent-soft: color-mix(in srgb, var(--ap-ink) var(--ap-hot), transparent);
+  --brand-from: var(--ap-ink);
+  --brand-to: var(--accent-strong);
+  --brand-ink: var(--ap-on);
+  --option-hover-bg: var(--ap-ink);
+  --option-hover-fg: var(--ap-on);
+  --chart-1: var(--ap-ink);
+  --chart-2: var(--ap-second);
+  --chart-3: var(--ap-third);
+  --mesh:
+    radial-gradient(
+      76% 74% at 81% -23%,
+      color-mix(in srgb, var(--ap-ink) var(--ap-wash), transparent),
+      transparent 91%
+    ),
+    radial-gradient(
+      52% 72% at 7% 109%,
+      color-mix(in srgb, var(--ap-ambient) var(--ap-wash), transparent),
+      transparent 87%
+    ),
+    var(--bg-0);
+}
+:root[data-theme='light'][data-palette]:not([data-palette='graphite']) {
+  --bg-0: var(--ap-ground);
+  --fg: #131827;
+  --fg-2: #394253;
+  --fg-3: #545e70;
+  --gshadow: 0 12px 30px -18px rgba(37, 52, 87, 0.21), 0 2px 6px -4px rgba(30, 46, 74, 0.07);
+}
+:root[data-theme='dark'][data-palette]:not([data-palette='graphite']) {
+  --bg-0: color-mix(in srgb, var(--ap-slate) 35%, #0d0f14);
+  --panel: color-mix(in srgb, var(--ap-slate) 42%, rgba(24, 27, 34, 0.91));
+  --bg-1: color-mix(in srgb, var(--ap-slate) 48%, #171a22);
+  --bg-2: #20242f;
+  --bg-3: #252a35;
+  --bg-4: #2e3340;
+  --fg: #f0f2f7;
+  --fg-2: #ced4df;
+  --fg-3: #acb6c7;
+}
+/* a single themed illustration, confined to the brand strip */
+:root[data-palette] .sidebar .brand {
+  position: relative;
+  isolation: isolate;
+}
+:root[data-palette] .sidebar .brand:before {
+  content: '';
+  position: absolute;
+  inset-block: 0 0;
+  inset-inline: auto 0;
+  width: 88%;
+  border-radius: 0 0 0 3px;
+  z-index: -1;
+  background: var(--ap-picture) center 52% / cover;
+  mask-image: linear-gradient(90deg, black 6%, #000b 43%, transparent 80%);
+  pointer-events: none;
+  opacity: 0;
+}
+:root[data-artwork='on'] .app:not(.collapsed) .sidebar .brand:before {
+  opacity: var(--ap-depth);
+}
+:root[data-palette]:not([data-palette='graphite']) .sidebar .brand-mark {
+  background: linear-gradient(141deg, var(--accent), var(--accent-strong));
+  color: var(--accent-fg);
+  box-shadow: 0 4px 14px -6px var(--accent);
+}
+:root[data-palette]:not([data-palette='graphite']) .user-trigger .avatar {
+  background: var(--ap-picked);
+  color: var(--accent-strong);
+}
+:root.glass-ui[data-palette] :is(.nav a, .bottom-nav a)[aria-current='page'],
+:root.glass-ui[data-palette] .sidebar .nav .nav-group-items a[aria-current='page'],
+:root.glass-ui[data-palette] .ws-pin-links button[data-current='true'] {
+  background: var(--ap-picked);
+  color: var(--accent-strong);
+  box-shadow:
+    inset 0 0 0 1px var(--ap-stroke),
+    inset 0 1px var(--spec);
+  font-weight: 720;
+}
+:root.glass-ui[data-palette] :is(.nav a, .bottom-nav a)[aria-current='page'] .ico {
+  color: inherit;
+}
+:root.glass-ui[data-palette] .sidebar .nav .nav-group-items a[aria-current='page']:before {
+  background: var(--ap-ink);
+}
+:root.glass-ui[data-palette]
+  :is(
+    .btn-group .btn:not(.danger, .primary):is(.on, [aria-pressed='true']),
+    .tabs button.on,
+    .tabs button[aria-selected='true'],
+    .lc-seg button[aria-pressed='true'],
+    .dash-ctrls .chip:is(.on, [aria-pressed='true'])
+  ) {
+  background: var(--ap-picked);
+  box-shadow:
+    inset 0 0 0 1px var(--ap-stroke),
+    0 2px 5px -3px rgba(var(--ap-rgb), 0.2);
+  color: var(--accent-strong);
+}
+:root.glass-ui[data-palette]
+  :is(
+    .rt-presets button[aria-pressed='true'],
+    .rt-other[data-chosen='true'],
+    .rt-cal[data-chosen='true'],
+    .sr-layout .tabs.vertical.boxed button.on
+  ) {
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+:root.glass-ui[data-palette]
+  :is(.switch:not(.danger)[aria-checked='true'], .dash-toggle.on .dash-toggle-track) {
+  background-color: var(--accent);
+}
+:root.glass-ui[data-palette] .switch:not(.danger)[aria-checked='true']:after,
+:root.glass-ui[data-palette] .dash-toggle.on .dash-toggle-track > span {
+  background: var(--accent-fg);
+}
+:root.glass-ui[data-palette]
+  :is(
+    .sidebar :is(button, a):focus-visible,
+    .lc-input:focus-within,
+    .lc-ticket-search:focus-within,
+    .lc-find:focus-within,
+    .ws-nav-find:focus-within
+  ) {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+:root.glass-ui[data-palette] .lc-main-table thead input,
+:root.glass-ui[data-palette] :is(input[type='checkbox'], input[type='radio']) {
+  accent-color: var(--accent);
+}
+:root.glass-ui[data-palette] .tbl tbody tr.selected {
+  background: var(--ap-picked);
+}
+:root.glass-ui[data-palette]
+  :is(
+    .pager .btn:not(:disabled, [aria-disabled='true']):hover,
+    .pager-info b,
+    .dash-kgrid .card.kpi-hero .dash-kpi-lbl svg
+  ) {
+  color: var(--accent);
+}
+:root.glass-ui[data-palette] .dash-kgrid > .card.kpi-hero {
+  background: linear-gradient(
+    150deg,
+    color-mix(in srgb, var(--ap-ink) var(--ap-hero), var(--panel)),
+    var(--panel) 90%
+  );
+  border-color: var(--ap-stroke);
+}
+:root.glass-ui[data-palette] .dash-kgrid > .card.kpi-hero .dash-kpi-chart {
+  color: var(--accent);
+}
+:root.glass-ui[data-palette] .tbl tbody tr:not(.selected):hover {
+  background-color: color-mix(in srgb, var(--ap-ink) var(--ap-field), transparent);
+}
+:root.glass-ui[data-palette] .btn.primary:not(.danger):not(:disabled) {
+  box-shadow:
+    inset 0 1px 0 var(--spec),
+    0 5px 13px -4px color-mix(in srgb, var(--accent) 32%, transparent);
+}
+:root[data-palette] ::selection {
+  background: color-mix(in srgb, var(--ap-ink) 21%, transparent);
+}
+.topbar .btn.ap-go {
+  color: var(--accent);
+}
+.topbar .btn.ap-go[aria-current='page'] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+/* R9 • Restrict color correction to small labels on busy backgrounds. */
+:root[data-palette] {
+  --ap-focus: #1449a6;
+  --ap-text: #384356;
+  --ap-soft: #e9edf4;
+  --ap-figure: #192438;
+  --ap-red: #7b1116;
+  --ap-red-bg: #ffedf1;
+  --ap-yellow: #574400;
+  --ap-yellow-bg: #fff2d6;
+  --ap-green: #085524;
+  --ap-green-bg: #e2f6ec;
+  --danger: var(--ap-red);
+  --warn: var(--ap-yellow);
+  --ok: var(--ap-green);
+}
+:root[data-palette][data-theme='dark'] {
+  --ap-focus: #aacbff;
+  --ap-text: #cdd5e3;
+  --ap-soft: #333b48;
+  --ap-figure: #f7f9ff;
+  --ap-red: #ff8983;
+  --ap-red-bg: #4a2632;
+  --ap-yellow: #ffea77;
+  --ap-yellow-bg: #46351c;
+  --ap-green: #a4efa1;
+  --ap-green-bg: #12382d;
+  --danger: var(--ap-red);
+  --warn: var(--ap-yellow);
+  --ok: var(--ap-green);
+}
+:root.glass-ui .topbar .search-trigger,
+:root.glass-ui .topbar .search-trigger :is(span, kbd),
+:root.glass-ui .ws-nav-find input::placeholder,
+:root.glass-ui .ws-setting-box input::placeholder,
+:root.glass-ui .topbar input::placeholder {
+  color: var(--ap-text) !important;
+  opacity: 1 !important;
+}
+:root.glass-ui .topbar .search-trigger kbd {
+  background: var(--ap-soft);
+  border-color: transparent;
+}
+:root[data-palette] .ws-setting-find:focus-within {
+  outline: 3px solid var(--ap-focus) !important;
+  outline-offset: 2px !important;
+  border-color: transparent;
+}
+:root.glass-ui .settings-categories .tabs button .cnt,
+:root.glass-ui .sr-layout .tabs.vertical.boxed button.on .cnt,
+:root.glass-ui .sr-layout .tabs.vertical.boxed button[aria-selected='true'] .cnt {
+  background: var(--ap-soft) !important;
+  color: var(--ap-figure) !important;
+  font-size: 12px;
+  opacity: 1;
+}
+:root.glass-ui :is(.settings-categories, .sr-layout) .tabs button.on .cnt {
+  background: var(--ap-card) !important;
+  color: var(--ap-figure) !important;
+}
+:root[data-palette] :is(.tn-count, .sidebar .cnt, .ws-count, .bottom-nav .cnt) {
+  opacity: 1 !important;
+  color: var(--ap-figure);
+  background: var(--ap-soft);
+  font-variant-numeric: proportional-nums;
+}
+:root[data-palette]
+  :is(.tn-count, .ws-count, .sidebar .cnt, .bottom-nav .cnt, .badge):is(
+    .warn,
+    .ap-warn
+  ) {
+  background: var(--ap-yellow-bg) !important;
+  color: var(--ap-yellow) !important;
+}
+:root[data-palette]
+  :is(.tn-count, .ws-count, .sidebar .cnt, .bottom-nav .cnt, .badge):is(
+    .danger,
+    .ap-danger
+  ) {
+  background: var(--ap-red-bg) !important;
+  color: var(--ap-red) !important;
+}
+:root[data-palette] .badge.ok {
+  background: var(--ap-green-bg) !important;
+  color: var(--ap-green) !important;
+}
+:root .dash-kpi-meta + .dash-delta:before {
+  content: none !important;
+}
+:root .dash-delta {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+:root .dash-kpi .dash-kpi-sub {
+  gap: 6px;
+}
+:root .order-user {
+  font-size: var(--fs-ui);
+  font-variant-numeric: proportional-nums;
+}
+:root .badge .badge-mark {
+  display: inline-flex;
+  flex-shrink: 0;
+  vertical-align: middle;
+}

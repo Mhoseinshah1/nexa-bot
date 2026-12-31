@@ -1,6 +1,9 @@
 import { useQuery } from '@tanstack/react-query';
 import { COUNTER_CAP, NAV_COUNTERS_REFRESH_MS, type NavCountersResponse } from '@nexa/contracts';
 import { fetchNavCounters } from './api/client';
+import { formatNumber } from './format';
+import { t } from './i18n/web.fa';
+import type { NavEntry } from './nav';
 import { pollUnlessFinal } from './polling';
 
 /**
@@ -25,11 +28,39 @@ export interface NavCounter {
    * "this many or more". The sidebar draws it with a plus and says "or more".
    */
   readonly atLeast?: true;
+  /** What the figure is made of, in words: `3 receipts waiting and 1 payment unknown`. */
+  readonly detail?: string;
 }
 
 export type NavCounters = Readonly<Partial<Record<string, NavCounter>>>;
 
 const NONE: NavCounters = {};
+
+/**
+ * What a CLOSED group's header shows: its children's counters, summed, so a waiting ticket or
+ * a payment to review is not hidden by folding the group away. The most severe tone wins, and
+ * a sum including a capped count is itself a floor.
+ */
+export function sumCounters(
+  members: readonly NavEntry[],
+  counters: NavCounters,
+): NavCounter | undefined {
+  const present = members
+    .map((entry) => counters[entry.id])
+    .filter((counter): counter is NavCounter => counter !== undefined && counter.count > 0);
+  if (present.length === 0) return undefined;
+  const tones = present.map((counter) => counter.tone);
+  const tone = tones.includes('danger') ? 'danger' : tones.includes('warn') ? 'warn' : undefined;
+  return {
+    count: present.reduce((sum, counter) => sum + counter.count, 0),
+    ...(tone === undefined ? {} : { tone }),
+    ...(present.some((counter) => counter.atLeast === true) ? { atLeast: true as const } : {}),
+    // One waiting page keeps its own words; a sum over several pages has no single name.
+    ...(present.length === 1 && present[0]?.detail !== undefined
+      ? { detail: present[0].detail }
+      : {}),
+  };
+}
 
 /**
  * Which server counter sits beside which link, and how loud it is.
@@ -49,12 +80,14 @@ export function navCountersFrom(response: NavCountersResponse): NavCounters {
     count: number | null,
     tone: 'warn' | 'danger' | undefined,
     atLeast: boolean,
+    detail?: string,
   ) => {
     if (count === null || count <= 0) return;
     out[id] = {
       count,
       ...(tone === undefined ? {} : { tone }),
       ...(atLeast ? { atLeast: true as const } : {}),
+      ...(detail === undefined ? {} : { detail }),
     };
   };
   const one = (id: string, count: number | null, tone?: 'warn' | 'danger') =>
@@ -71,6 +104,7 @@ export function navCountersFrom(response: NavCountersResponse): NavCounters {
       (c.paymentsUnknown ?? 0) + (c.receiptsAwaitingReview ?? 0),
       'warn',
       capped(c.paymentsUnknown) || capped(c.receiptsAwaitingReview),
+      paymentsDetail(c.receiptsAwaitingReview ?? 0, c.paymentsUnknown ?? 0),
     );
   }
   // Roadmap B6: support handoffs — a person must answer, the AI has stood down.
@@ -86,6 +120,25 @@ export function navCountersFrom(response: NavCountersResponse): NavCounters {
     );
   }
   return out;
+}
+
+/**
+ * The two queues behind the payments badge, by name. They are disjoint on the server (a receipt
+ * waits on a payment that is still open; an UNKNOWN payment has left that state), so the sum
+ * counts nothing twice.
+ */
+function paymentsDetail(receipts: number, unknown: number): string {
+  const key =
+    receipts > 0 && unknown > 0
+      ? 'web.count_payments_both'
+      : receipts > 0
+        ? 'web.count_payments_receipts'
+        : 'web.count_payments_unknown';
+  const figure = (count: number) =>
+    capped(count)
+      ? t('web.nav_counter_at_least_spoken').replace('{count}', formatNumber(count))
+      : formatNumber(count);
+  return t(key).replace('{receipts}', figure(receipts)).replace('{unknown}', figure(unknown));
 }
 
 /** A server counter at its cap: "this many or more". */

@@ -90,7 +90,7 @@
 .glass-ui main .ph-card .kv dd {
   text-align: end;
   font-weight: 550;
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: proportional-nums;
 }
 .glass-ui main .ph-card .kv dd .ph-services {
   line-height: 1.85;
@@ -223,7 +223,7 @@
   flex: 1;
 }
 .glass-ui main .ops-group-work .nt-log .tbl [data-field='attempts'] {
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: proportional-nums;
 }
 .glass-ui main .ops-group-work .nt-log .tbl a {
   font-weight: 550;

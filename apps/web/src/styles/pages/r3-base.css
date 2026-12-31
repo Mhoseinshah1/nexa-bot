@@ -83,7 +83,7 @@
   height: 20px;
   border-radius: 6px;
   background: color-mix(in srgb, currentColor 7%, transparent);
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: proportional-nums;
 }
 .glass-ui #main .ws-actions button[aria-expanded='true'] {
   box-shadow: var(--shadow-sm);
@@ -102,7 +102,7 @@
     padding-inline-end: 20px;
   }
   .glass-ui main .pgw-comps .tbl td {
-    font-variant-numeric: tabular-nums;
+    font-variant-numeric: proportional-nums;
   }
 }
 

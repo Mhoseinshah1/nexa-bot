@@ -1,0 +1,264 @@
+/* The payment list on a phone (R11): each payment is a card, its less-used fields behind the row's own toggle. */
+@media (max-width: 820px) {
+  .glass-ui .pay-list .lc-filters[data-list='/payments'] .lc-line {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    align-items: center;
+  }
+  .glass-ui .pay-list .lc-line > :is(.lc-search, .lc-actions, .lc-quick) {
+    grid-column: 1/-1;
+    min-width: 0;
+    width: 100%;
+  }
+  .glass-ui .pay-list .lc-line > .lc-search {
+    grid-row: 1;
+  }
+  .glass-ui .pay-list .lc-line > .lc-quick {
+    grid-row: 2;
+  }
+  .glass-ui .pay-list .lc-line > .lc-actions {
+    grid-row: 3;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .glass-ui .pay-list .lc-line .lc-seg {
+    width: 100%;
+    max-width: 100%;
+  }
+  .glass-ui .pay-list .lc-line .lc-seg button {
+    font-size: 12px;
+    padding-inline: 4px;
+    line-height: 1.55;
+    flex: auto;
+    min-width: 0;
+    white-space: normal;
+  }
+  .glass-ui .pay-list .lc-line .lc-term {
+    display: none;
+  }
+  .glass-ui .pay-list .lc-line .lc-input {
+    display: flex;
+    gap: 0;
+    min-width: 0;
+    width: 100%;
+    height: 42px;
+  }
+  .glass-ui .pay-list .lc-line .lc-input :is(.lc-go, .lc-query-x) {
+    width: 32px;
+    height: 40px;
+    flex: 0 0 32px;
+    padding: 4px;
+  }
+  .glass-ui .pay-list .lc-line #payments-search {
+    min-width: 0;
+    width: 100%;
+    padding-inline: 0 2px;
+    flex: 1 1 auto;
+  }
+  .glass-ui .pay-list .lc-input:focus-within {
+    outline: 2px solid var(--ap-ink);
+    outline-offset: 2px;
+  }
+  .glass-ui .pay-list .lc-line .lc-actions .lc-advanced {
+    width: auto;
+    padding-inline: 10px;
+    gap: 6px;
+  }
+  .glass-ui .pay-list .lc-line .lc-actions .lc-advanced span {
+    display: inline;
+  }
+  .glass-ui .pay-list .lc-line .lc-actions .lc-advanced b {
+    position: static;
+  }
+  .glass-ui .pay-list .lc-actions > :has(.lc-export) {
+    margin-inline-start: auto;
+  }
+  .glass-ui .pay-list .ca-list-note {
+    font-size: 12px;
+    line-height: 1.65;
+    margin: 6px 0 8px;
+  }
+  .glass-ui .pay-list .lc-pay.stack .tbl tbody tr:not(.tbl-detail) {
+    display: grid;
+    position: relative;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: center;
+    gap: 5px 8px;
+    padding: 8px 12px 12px;
+    background: var(--glass);
+    border-block-start: 1px solid var(--line);
+    border-block-end: none;
+  }
+  .glass-ui .pay-list .lc-pay.stack .tbl tbody tr:not(.tbl-detail) > td {
+    padding: 0 !important;
+    overflow: visible;
+    min-width: 0;
+    width: auto;
+    max-width: 100%;
+    text-align: start;
+  }
+  .glass-ui .pay-list .lc-pay.stack .tbl tbody td[data-field]::before {
+    content: none;
+  }
+  .glass-ui .pay-list .lc-pay.stack .tbl tbody tr > td[data-field='reference']:first-child {
+    grid-column: 1/-1;
+    min-height: 38px;
+    display: flex;
+    align-items: center;
+    padding-inline: 0 84px !important;
+  }
+  .glass-ui .pay-list .lc-pay.stack .tbl tbody td[data-field='reference'] .record-ref {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    white-space: normal;
+    flex-wrap: wrap;
+  }
+  .glass-ui .pay-list .lc-pay.stack .tbl tbody td[data-field='reference'] a {
+    color: var(--ap-ink);
+    font-weight: 750;
+    display: inline-flex;
+    align-items: center;
+    min-height: 36px;
+  }
+  .glass-ui .pay-list .lc-pay.stack .tbl tbody td[data-field='amount'] {
+    grid-row: 2;
+    grid-column: 1;
+    font-size: 15px;
+    font-weight: 750;
+  }
+  .glass-ui .pay-list .lc-pay.stack .tbl tbody td[data-field='state'] {
+    grid-row: 2;
+    grid-column: 2;
+    justify-self: end;
+  }
+  .glass-ui .pay-list .lc-pay.stack .tbl tbody td[data-field='method'] {
+    grid-row: 3;
+    grid-column: 1;
+    color: var(--fg-2);
+    font-size: 13px;
+  }
+  .glass-ui .pay-list .lc-pay.stack .tbl tbody td[data-field='situation'] {
+    grid-row: 3;
+    grid-column: 2;
+    justify-self: end;
+  }
+  .glass-ui .pay-list .lc-pay.stack .tbl tbody .badge {
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: normal;
+    line-height: 1.55;
+  }
+  .glass-ui .pay-list .lc-pay.stack .tbl tbody td[data-field='select'] {
+    position: absolute;
+    inset-block-start: 8px;
+    inset-inline-end: 48px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 38px;
+    min-width: 32px !important;
+  }
+  .glass-ui .pay-list .lc-pay.stack .tbl tbody td.tbl-toggle {
+    position: absolute;
+    inset-block-start: 8px;
+    inset-inline-end: 8px;
+  }
+  .glass-ui .pay-list .lc-pay.stack .tbl tbody td.tbl-toggle .btn {
+    width: 38px;
+    height: 38px;
+    min-height: 38px;
+  }
+  .glass-ui
+    .pay-list
+    .lc-pay.stack
+    .tbl
+    tbody
+    td:is([data-field='gateway'], [data-field='signal'], [data-field='disposition']) {
+    grid-column: 1/-1;
+    display: none;
+  }
+  .glass-ui
+    .pay-list
+    .lc-pay.stack
+    .tbl
+    tbody
+    tr.expanded:not(.pay-no-signal)
+    > td[data-field='signal'],
+  .glass-ui
+    .pay-list
+    .lc-pay.stack
+    .tbl
+    tbody
+    tr.expanded:not(.pay-no-gateway)
+    > td[data-field='gateway'],
+  .glass-ui
+    .pay-list
+    .lc-pay.stack
+    .tbl
+    tbody
+    tr.expanded:not(.pay-no-disposition)
+    > td[data-field='disposition'] {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .glass-ui
+    .pay-list
+    .lc-pay.stack
+    .tbl
+    tbody
+    tr.expanded
+    > td:is([data-field='gateway'], [data-field='signal'], [data-field='disposition'])::before {
+    content: attr(data-label);
+    font-size: 12px;
+    color: var(--fg-2);
+  }
+  .glass-ui .pay-list .lc-pay.stack .tbl tbody tr.tbl-detail {
+    padding-block-start: 6px;
+  }
+}
+@media (max-width: 360px) {
+  .glass-ui .pay-list .lc-filters {
+    margin-inline: -5px;
+  }
+  .glass-ui .pay-list .lc-line .lc-input :is(.lc-go, .lc-query-x) {
+    width: 28px;
+    flex-basis: 28px;
+  }
+  .glass-ui .pay-list .lc-line .lc-input {
+    padding-inline: 0;
+  }
+  .glass-ui .pay-list .lc-pay.stack .tbl tbody tr:not(.tbl-detail) {
+    padding-inline: 9px;
+  }
+}
+@media (max-width: 389px) {
+  :root.glass-ui .pay-list .lc-filters[data-list='/payments'] {
+    padding-inline: 0;
+  }
+  :root.glass-ui .pay-list .lc-search .lc-input {
+    gap: 0;
+    padding-inline: 0;
+    flex-wrap: nowrap;
+  }
+  :root.glass-ui .pay-list .lc-search .lc-input :is(.lc-go, .lc-query-x) {
+    height: 36px;
+    width: 30px;
+    flex: 0 0 30px;
+    padding: 0;
+    justify-content: center;
+  }
+  :root.glass-ui .pay-list .lc-search input[type='search'] {
+    padding-inline: 1px;
+    min-width: 0;
+  }
+  :root.glass-ui .pay-list .lc-search .lc-input .lc-term {
+    display: none;
+  }
+  :root.glass-ui .pay-list .lc-search input[type='search']::-webkit-search-cancel-button {
+    appearance: none;
+  }
+}
