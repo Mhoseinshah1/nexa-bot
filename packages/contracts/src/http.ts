@@ -53,6 +53,7 @@ import {
   topupCashbackPercentSchema,
   customerFeeBasisPointsSchema,
 } from './payment-gateways.js';
+import { digitalOrderSummaryShape } from './digital-admin-orders.js';
 import { PAYMENT_RECEIPT_KINDS, RECEIPT_DISPOSITIONS } from './payment-receipts.js';
 import {
   GATEWAY_INVOICE_CREATION_STATES,
@@ -4526,19 +4527,7 @@ export const orderListResponseSchema = z.object({
 });
 export type OrderListResponse = z.infer<typeof orderListResponseSchema>;
 
-/**
- * What the unified list says about a digital order, each part under the key that already
- * discloses it elsewhere:
- *
- *   - `lineTitle`: the ORDER-TIME name from `dp_order_lines`, which the digital order's own page
- *     shows under `digital.orders.view`. Null when the order has no recorded line.
- *   - `total`: `digital.payments.view`, the key the digital payment list charges for amounts.
- *   - `customer`: `users.view`, as the customer filter and search on this list already require.
- *
- * `restricted` names what was withheld for want of a permission, so a page can say "restricted"
- * instead of "missing". Every field is optional: a console built before them reads the row as is.
- */
-export const DIGITAL_ORDER_RESTRICTED_FIELDS = ['TOTAL', 'CUSTOMER'] as const;
+/** A digital row carries what `digitalOrderSummaryShape` says, each part under its own key. */
 export const unifiedOrderRowSchema = z.discriminatedUnion('businessDomain', [
   z.object({ businessDomain: z.literal('VPN'), order: orderSummarySchema }),
   z.object({
@@ -4548,16 +4537,7 @@ export const unifiedOrderRowSchema = z.discriminatedUnion('businessDomain', [
       code: z.string().nullable(),
       state: z.enum(ORDER_STATES),
       createdAt: z.iso.datetime(),
-      lineTitle: z.string().nullable().optional(),
-      total: z.object({ amountMinor: z.string(), currency: z.enum(CURRENCY_CODES) }).optional(),
-      customer: z
-        .object({
-          id: z.string(),
-          telegramUserId: z.string().nullable(),
-          username: z.string().nullable(),
-        })
-        .optional(),
-      restricted: z.array(z.enum(DIGITAL_ORDER_RESTRICTED_FIELDS)).optional(),
+      ...digitalOrderSummaryShape,
     }),
   }),
 ]);
