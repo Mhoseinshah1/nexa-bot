@@ -775,7 +775,7 @@ function TopProducts({ selection }: { selection: ReportRangeSelection }) {
       header: t('web.report_col_product'),
       render: (r) => (
         <span dir="auto">
-          {r.categoryEmoji ?? ''} {r.title}
+          {r.categoryEmoji ?? ''} {titleText(r.title)}
           {r.categoryName !== null && <span className="faint small"> · {r.categoryName}</span>}
         </span>
       ),
@@ -1112,7 +1112,7 @@ function OrdersDrilldown({ selection }: { selection: ReportRangeSelection }) {
       // The row opens from its main name: the product title is the link to the order.
       render: (r) => (
         <a href={`/orders/${r.orderId}`} onClick={onLink} dir="auto">
-          {r.title}
+          {titleText(r.title)}
         </a>
       ),
     },

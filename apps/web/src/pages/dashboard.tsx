@@ -254,9 +254,7 @@ export function DashboardPage({
                       onClick={() => setPicking(true)}
                     >
                       {complete ? (
-                        <bdi dir="ltr">
-                          {selection.from} – {selection.to}
-                        </bdi>
+                        <bdi dir="ltr">{persianDigits(`${selection.from} – ${selection.to}`)}</bdi>
                       ) : (
                         t('web.db_choose')
                       )}

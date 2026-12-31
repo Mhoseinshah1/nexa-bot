@@ -931,7 +931,7 @@ export function KV({
         // in a fixed, statically written list; the term can be an element.
         <div key={index}>
           <dt>{term}</dt>
-          <dd>{value}</dd>
+          <dd>{typeof value === 'number' ? formatNumber(value) : value}</dd>
         </div>
       ))}
     </dl>

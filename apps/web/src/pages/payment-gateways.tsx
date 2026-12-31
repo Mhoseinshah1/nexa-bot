@@ -1,4 +1,3 @@
-import { persianDigits } from '../digits';
 import { Icon, type IconName } from '../ui/icons';
 import { ChipGroup } from './commerce-parts';
 import { TetraPayConsolePanel } from './tetrapay-console';

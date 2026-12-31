@@ -1,3 +1,4 @@
+import { persianDigits } from '../digits';
 import { useState, type FormEvent } from 'react';
 import { REPORT_CUSTOM_RANGE_MAX_DAYS, type DashboardSummaryResponse } from '@nexa/contracts';
 import { t } from '../i18n/web.fa';
@@ -82,7 +83,9 @@ export function DashboardRangeDialog({
   const length = solar
     ? jalaliMonthLength(year, month)
     : new Date(Date.UTC(year, month, 0)).getUTCDate();
-  const title = solar ? t(JALALI_MONTH_KEYS[month - 1]!) + ' ' + year : year + ' / ' + digit(month);
+  const title = persianDigits(
+    solar ? `${t(JALALI_MONTH_KEYS[month - 1]!)} ${year}` : `${year} / ${digit(month)}`,
+  );
   function type(which: 'from' | 'to', raw: string) {
     setDraft({ ...draft, [which]: raw });
     warn('');
@@ -130,7 +133,7 @@ export function DashboardRangeDialog({
               <input
                 autoComplete="off"
                 dir="ltr"
-                value={draft[which]}
+                value={persianDigits(draft[which])}
                 placeholder={t('web.db_place')}
                 maxLength={14}
                 onFocus={() => {

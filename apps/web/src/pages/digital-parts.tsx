@@ -172,7 +172,7 @@ export function StockTable({
     {
       key: 'variant',
       header: t('web.digital_inventory_variant'),
-      render: (item) => item.title,
+      render: (item) => titleText(item.title),
     },
     {
       key: 'count',

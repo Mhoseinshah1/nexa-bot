@@ -1,4 +1,4 @@
-import { typedFigure } from '../digits';
+import { typedFigure, persianDigits } from '../digits';
 import { useLoadedSearch } from '../ui/loaded-search';
 import { useState } from 'react';
 import { ListFreshness } from '../ui/list-search';
@@ -153,7 +153,7 @@ function PanelTrialsCard({
       render: (row) => {
         if (row.trial.trafficBytes === null) return '—';
         const traffic = trafficInputOf(BigInt(row.trial.trafficBytes));
-        return `${traffic.amount} ${t(traffic.unit === 'GB' ? 'web.panel_trial_unit_gb' : 'web.panel_trial_unit_mb')}`;
+        return `${persianDigits(String(traffic.amount))} ${t(traffic.unit === 'GB' ? 'web.panel_trial_unit_gb' : 'web.panel_trial_unit_mb')}`;
       },
     },
     {

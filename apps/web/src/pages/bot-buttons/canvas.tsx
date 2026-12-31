@@ -1,3 +1,4 @@
+import { formatNumber } from '../../format';
 import {
   APPEARANCE_SLOT_FALLBACKS,
   mainMenuButton,
@@ -31,9 +32,11 @@ export function labelOf(
 }
 
 /** `{n}`-style substitution for the builder's sentences. */
+/** A count is drawn as one; a revision number is passed as text and stays as it is. */
 export function fill(text: string, values: Readonly<Record<string, string | number>>): string {
   return Object.entries(values).reduce(
-    (out, [name, value]) => out.split(`{${name}}`).join(String(value)),
+    (out, [name, value]) =>
+      out.split(`{${name}}`).join(typeof value === 'number' ? formatNumber(value) : value),
     text,
   );
 }

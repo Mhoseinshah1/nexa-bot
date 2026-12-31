@@ -451,3 +451,9 @@
   flex-shrink: 0;
   vertical-align: middle;
 }
+
+/* The bar floats over whatever the page scrolls beneath it, a light wheel in the dark theme
+   included: opaque enough for its labels to stay readable over any of it. */
+:root[data-palette] .bottom-nav {
+  background: color-mix(in srgb, var(--bg-1) 90%, transparent);
+}

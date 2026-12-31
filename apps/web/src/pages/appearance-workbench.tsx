@@ -596,7 +596,9 @@ function ScopedAppearanceWorkbench({
           <div className="r3-bulk-count">
             <span role="status">
               {t('web.appearance_bulk_selected')}{' '}
-              <bdi dir="ltr">{formatNumber(targets.length)} / 60</bdi>
+              <bdi dir="ltr">
+                {formatNumber(targets.length)} / {formatNumber(60)}
+              </bdi>
             </span>
             {targets.length > 0 && (
               <Button

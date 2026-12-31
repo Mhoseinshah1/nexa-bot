@@ -334,7 +334,7 @@ export function splitBytes(bytes: bigint): { value: string; unit: WebKey } {
   return { value, unit: BYTE_UNIT_KEYS[unit] };
 }
 
-/** A percentage as a page draws it (`۹۱٫۲٪`). */
+/** A percentage as a page draws it (`91.2%`, in Persian digits). */
 export function formatPercent(value: number | string): string {
   return persianDigits(`${value}%`);
 }

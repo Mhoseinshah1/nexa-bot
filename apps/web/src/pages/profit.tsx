@@ -1,4 +1,4 @@
-import { persianDigits } from '../digits';
+import { persianDigits, titleText } from '../digits';
 import { useId, useState, type ReactNode } from 'react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -512,7 +512,7 @@ function Products({ data, money }: { data: ProfitReport; money: MoneyOf }) {
       header: t(labels[by]),
       render: (row) => (
         <>
-          <b>{row.title ?? t('web.profit_no_category')}</b>
+          <b>{row.title === null ? t('web.profit_no_category') : titleText(row.title)}</b>
           {data.section === 'ALL' && (
             <span className="muted small"> {t(`web.profit_section_${row.section}`)}</span>
           )}
@@ -663,7 +663,7 @@ function MissingCosts({
       render: (row) =>
         row.purpose === 'TRIAL' ? (
           <>
-            {row.title} <Badge tone="neutral">{t('web.report_purpose_trial')}</Badge>
+            {titleText(row.title)} <Badge tone="neutral">{t('web.report_purpose_trial')}</Badge>
           </>
         ) : (
           row.title
@@ -1102,7 +1102,7 @@ export function ExpensesTab({
       header: t('web.expense_name'),
       render: (row) => (
         <>
-          <b>{row.title}</b>
+          <b>{titleText(row.title)}</b>
           <span className="muted small"> {t(`web.expense_cat_${row.category}`)}</span>
         </>
       ),

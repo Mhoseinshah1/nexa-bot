@@ -378,3 +378,8 @@ form:not([class]) > * + * {
   > * {
   margin-top: 0;
 }
+
+/* The browser's own `smaller`, with the panel's 12px floor (R11). */
+small {
+  font-size: max(12px, 0.8333em);
+}

@@ -222,7 +222,7 @@
 }
 @media (max-width: 360px) {
   .glass-ui .pay-list .lc-filters {
-    margin-inline: -5px;
+    margin-inline: -12px;
   }
   .glass-ui .pay-list .lc-line .lc-input :is(.lc-go, .lc-query-x) {
     width: 28px;
@@ -260,5 +260,13 @@
   }
   :root.glass-ui .pay-list .lc-search input[type='search']::-webkit-search-cancel-button {
     appearance: none;
+  }
+}
+/* 200 px of the field stay for the text at 320, with both of its buttons drawn. */
+@media (max-width: 360px) {
+  :root.glass-ui .pay-list .lc-search .lc-input :is(.lc-go, .lc-query-x) {
+    flex: 0 0 43px;
+    width: 43px;
+    min-width: 43px;
   }
 }

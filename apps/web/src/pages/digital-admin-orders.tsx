@@ -1,3 +1,4 @@
+import { titleText } from '../digits';
 import { DigitalOrderState, OrderList } from './digital-parts';
 import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -360,12 +361,12 @@ export function DigitalAdminOrderDetailPage({
                     {
                       key: 'product',
                       header: t('web.digital_inventory_product'),
-                      render: (line) => line.productTitle,
+                      render: (line) => titleText(line.productTitle),
                     },
                     {
                       key: 'variant',
                       header: t('web.digital_inventory_variant'),
-                      render: (line) => line.variantTitle,
+                      render: (line) => titleText(line.variantTitle),
                     },
                     {
                       key: 'quantity',

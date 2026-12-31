@@ -1,3 +1,4 @@
+import { titleText } from '../digits';
 import { useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -1191,7 +1192,7 @@ export function ManualOrderModal({
                   <option value="">{t('web.c360_manual_order_pick')}</option>
                   {products.data.products.map((product) => (
                     <option key={product.id} value={product.id}>
-                      {product.title}
+                      {titleText(product.title)}
                     </option>
                   ))}
                 </Select>
