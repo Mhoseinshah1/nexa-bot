@@ -407,6 +407,7 @@ export class OrderService {
       domains,
       held.has('users.view'),
       productIds,
+      held.has('digital.payments.view'),
     );
   }
 

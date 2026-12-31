@@ -40,7 +40,7 @@ import {
   requireTenantId,
   type TransactionScope,
 } from '../../../../infrastructure/persistence/unit-of-work.js';
-import { orders, products } from '../../../../infrastructure/persistence/schema.js';
+import { dpOrderLines, orders, products } from '../../../../infrastructure/persistence/schema.js';
 import {
   customerIdsWithTelegramId,
   customerIdsWithUsernamePrefix,
@@ -254,6 +254,7 @@ export class DrizzleOrderRepository implements OrderRepository {
     domains: readonly ('VPN' | 'DIGITAL')[],
     mayViewUsers: boolean,
     productIds: readonly string[],
+    mayViewDigitalAmounts: boolean,
   ): Promise<UnifiedOrderPage> {
     const opts = { domains, mayViewUsers };
     const rows = (
@@ -271,6 +272,24 @@ export class DrizzleOrderRepository implements OrderRepository {
       });
     const page = rows.slice(0, limit);
     const last = page.at(-1);
+    // One read each for the whole page, never one per row, and only what the actor may see.
+    const digital = page.filter((row) => row.businessDomain === 'DIGITAL');
+    const [titles, identities] = await Promise.all([
+      this.digitalLineTitles(
+        scope,
+        digital.map((row) => row.id),
+      ),
+      mayViewUsers && digital.length > 0
+        ? this.customerIdentities(
+            scope,
+            digital.map((row) => row.customerId as UserId),
+          )
+        : new Map<UserId, OrderCustomerIdentity>(),
+    ]);
+    const restricted: ('TOTAL' | 'CUSTOMER')[] = [
+      ...(mayViewDigitalAmounts ? [] : (['TOTAL'] as const)),
+      ...(mayViewUsers ? [] : (['CUSTOMER'] as const)),
+    ];
     return {
       items: page.map((row) =>
         row.businessDomain === 'VPN'
@@ -285,6 +304,26 @@ export class DrizzleOrderRepository implements OrderRepository {
                 code: row.code,
                 state: row.state as OrderState,
                 createdAt: row.createdAt.toISOString(),
+                lineTitle: titles.get(row.id) ?? null,
+                ...(mayViewDigitalAmounts
+                  ? {
+                      total: {
+                        amountMinor: row.totalAmount.toString(),
+                        currency: row.currency as CurrencyCode,
+                      },
+                    }
+                  : {}),
+                ...(mayViewUsers
+                  ? {
+                      customer: {
+                        id: row.customerId,
+                        telegramUserId:
+                          identities.get(row.customerId as UserId)?.telegramUserId ?? null,
+                        username: identities.get(row.customerId as UserId)?.username ?? null,
+                      },
+                    }
+                  : {}),
+                restricted,
               },
             },
       ),
@@ -293,6 +332,41 @@ export class DrizzleOrderRepository implements OrderRepository {
           ? { createdAt: last.createdAtText, id: last.id as OrderId }
           : null,
     };
+  }
+
+  /**
+   * The name each digital order was sold under, from `dp_order_lines`: the snapshot the order's
+   * own page shows. `orders.line_title` is not used, so nothing is disclosed here that
+   * `digital.orders.view` does not already read there. The first line names the order.
+   */
+  private async digitalLineTitles(
+    scope: TenantContext,
+    orderIds: readonly string[],
+  ): Promise<ReadonlyMap<string, string>> {
+    if (orderIds.length === 0) return new Map();
+    const rows = await this.exec()
+      .select({
+        orderId: dpOrderLines.orderId,
+        product: dpOrderLines.productTitle,
+        variant: dpOrderLines.variantTitle,
+      })
+      .from(dpOrderLines)
+      .where(
+        and(
+          eq(dpOrderLines.tenantId, requireTenantId(scope)),
+          inArray(dpOrderLines.orderId, [...orderIds]),
+        ),
+      )
+      .orderBy(asc(dpOrderLines.id));
+    const titles = new Map<string, string>();
+    for (const row of rows) {
+      if (titles.has(row.orderId)) continue;
+      titles.set(
+        row.orderId,
+        row.product === row.variant ? row.product : `${row.product} · ${row.variant}`,
+      );
+    }
+    return titles;
   }
 
   /**
