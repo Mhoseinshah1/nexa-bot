@@ -43,7 +43,7 @@ export const WEB_FA_ACCESS = {
   'web.admin_username_hint': 'برای ورود به پنل وب. کوچک نوشته می‌شود و یکتاست.',
   'web.admin_display_name_label': 'نام نمایشی',
   'web.admin_password_label': 'گذرواژهٔ اولیه',
-  'web.admin_password_hint': 'دست‌کم 12 کاراکتر.',
+  'web.admin_password_hint': 'دست‌کم ۱۲ کاراکتر.',
   'web.admin_roles_label': 'نقش‌ها',
   'web.admin_roles_hint':
     'دست‌کم یک نقش لازم است. نمی‌توانید نقشی بدهید که اختیارات آن را خودتان ندارید.',

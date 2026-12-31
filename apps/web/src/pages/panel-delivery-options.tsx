@@ -36,6 +36,7 @@ import {
 import { ErrorRef } from '../ui/technical-details';
 import { advancedKey } from './panel-advanced';
 import { messageFor } from './settings';
+import { formatNumber } from '../format';
 
 const NAME_MODE_LABELS: Readonly<Record<SingboxNameMode, WebKey>> = {
   DEFAULT: 'web.singbox_name_default',
@@ -211,8 +212,8 @@ function Options({
               <Field
                 label={t('web.singbox_interval_label')}
                 hint={t('web.singbox_interval_hint')
-                  .replace('{min}', String(SINGBOX_INTERVAL_MIN_MINUTES))
-                  .replace('{max}', String(SINGBOX_INTERVAL_MAX_MINUTES))}
+                  .replace('{min}', formatNumber(SINGBOX_INTERVAL_MIN_MINUTES))
+                  .replace('{max}', formatNumber(SINGBOX_INTERVAL_MAX_MINUTES))}
                 htmlFor="panel-singbox-interval"
                 {...(invalid ? { error: t('web.singbox_interval_invalid') } : {})}
               >
@@ -251,14 +252,14 @@ function Options({
                 label={t('web.singbox_name_custom_label')}
                 hint={t('web.singbox_name_custom_hint').replace(
                   '{max}',
-                  String(SINGBOX_NAME_CUSTOM_MAX),
+                  formatNumber(SINGBOX_NAME_CUSTOM_MAX),
                 )}
                 htmlFor="panel-singbox-name-custom"
                 {...(nameInvalid
                   ? {
                       error: t('web.singbox_name_invalid').replace(
                         '{max}',
-                        String(SINGBOX_NAME_CUSTOM_MAX),
+                        formatNumber(SINGBOX_NAME_CUSTOM_MAX),
                       ),
                     }
                   : {})}

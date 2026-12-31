@@ -1,3 +1,4 @@
+import { titleText } from '../digits';
 import { useEffect, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { keepPageWhileTurning } from '../ui/paging';
@@ -29,7 +30,7 @@ import {
   setTrialOverride,
   unblockCustomer,
 } from '../api/client';
-import { formatTimestamp, formatTimestampNumeric } from '../format';
+import { formatTimestamp, formatTimestampNumeric, formatNumber } from '../format';
 import { useSubmissionKey } from '../submission-key';
 import { t, type WebKey } from '../i18n/web.fa';
 import { navigate, useLinkHandler } from '../router';
@@ -1196,7 +1197,7 @@ function CustomerOrdersCard({ customerId, mayView }: { customerId: string; mayVi
       render: (row) => (
         <a href={`/orders/${encodeURIComponent(row.id)}`} onClick={onLink} className="strong">
           {/* The SNAPSHOT title, not a lookup. What the customer bought. */}
-          {row.lineTitle}
+          {titleText(row.lineTitle)}
         </a>
       ),
     },
@@ -1672,7 +1673,7 @@ function WalletCard({
                       )}
                     </span>,
                   ],
-                  [t('web.wallet_entry_count'), String(balance.entryCount)],
+                  [t('web.wallet_entry_count'), formatNumber(balance.entryCount)],
                 ]}
               />
             </div>
@@ -2037,14 +2038,16 @@ function TrialCard({ customerId, mayEdit }: { customerId: string; mayEdit: boole
             {!row.featureEnabled && <Banner tone="info">{t('web.trial_feature_off')}</Banner>}
             <KV
               items={[
-                [t('web.trial_global_limit'), String(row.globalLimit)],
+                [t('web.trial_global_limit'), formatNumber(row.globalLimit)],
                 [
                   t('web.trial_override'),
-                  row.override === null ? t('web.trial_override_none') : String(row.override.limit),
+                  row.override === null
+                    ? t('web.trial_override_none')
+                    : formatNumber(row.override.limit),
                 ],
-                [t('web.trial_effective_limit'), String(row.effectiveLimit)],
-                [t('web.trial_used'), String(row.used)],
-                [t('web.trial_remaining'), String(row.remaining)],
+                [t('web.trial_effective_limit'), formatNumber(row.effectiveLimit)],
+                [t('web.trial_used'), formatNumber(row.used)],
+                [t('web.trial_remaining'), formatNumber(row.remaining)],
               ]}
             />
             {mayEdit ? (

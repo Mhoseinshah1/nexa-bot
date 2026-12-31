@@ -91,13 +91,13 @@ export const WEB_FA_RESELLERS = {
   'web.tier_prices_saved_cleared': 'برداشته‌شده:',
   'web.tier_prices_problem_amount': 'هر قیمت باید عددی صحیح و بزرگ‌تر از صفر باشد.',
   'web.tier_prices_problem_unpriced': 'محصولی که قیمت عادی ندارد قیمت سطح هم نمی‌گیرد.',
-  'web.tier_prices_problem_too_many': 'در هر ذخیره حداکثر 500 قیمت را می‌توان تغییر داد.',
+  'web.tier_prices_problem_too_many': 'در هر ذخیره حداکثر ۵۰۰ قیمت را می‌توان تغییر داد.',
   'web.reseller_override_tier': 'مطابق سطح',
   'web.reseller_override_list': 'قیمت فهرست (بی‌توجه به نرخ سطح)',
   'web.reseller_override_percentage': 'درصد اختصاصی کمتر از قیمت فهرست',
   'web.reseller_tier_pricing_now': 'نرخ کنونی این سطح:',
   'web.reseller_percent': 'درصد',
-  'web.reseller_percent_hint': 'عددی صحیح از 1 تا 100؛ از قیمت فهرست کم می‌شود.',
+  'web.reseller_percent_hint': 'عددی صحیح از ۱ تا ۱۰۰؛ از قیمت فهرست کم می‌شود.',
   'web.reseller_credit_limit': 'سقف اعتبار',
   'web.reseller_register_title': 'ثبت نماینده',
   'web.reseller_register_hint':
@@ -110,7 +110,7 @@ export const WEB_FA_RESELLERS = {
     'هنوز سطح نمایندگی‌ای ساخته نشده است؛ هر نماینده باید دقیقاً یک سطح داشته باشد.',
   'web.reseller_problem_customer': 'مشتری را با جست‌وجو پیدا و انتخاب کنید.',
   'web.reseller_problem_tier': 'یک سطح انتخاب کنید.',
-  'web.reseller_problem_percent': 'درصد باید عددی صحیح از 1 تا 100 باشد.',
+  'web.reseller_problem_percent': 'درصد باید عددی صحیح از ۱ تا ۱۰۰ باشد.',
 
   'web.reseller_tiers_title': 'سطوح نمایندگی',
   'web.reseller_tiers_list_title': 'سطوح',
@@ -155,7 +155,7 @@ export const WEB_FA_RESELLERS = {
   'web.reseller_purchase_promotion': 'تخفیف',
   'web.reseller_purchase_sale': 'مبلغ پرداختی',
   'web.history_title': 'تاریخچهٔ تغییرات',
-  'web.history_hint': 'تا 50 تغییر آخر، از گزارش ممیزی. تلاش‌های ردشده هم ثبت شده‌اند.',
+  'web.history_hint': 'تا ۵۰ تغییر آخر، از گزارش ممیزی. تلاش‌های ردشده هم ثبت شده‌اند.',
   'web.history_denied': 'برای دیدن تاریخچه دسترسی audit.view لازم است.',
   'web.history_empty': 'تغییری ثبت نشده است.',
   'web.history_open': 'تاریخچه',
@@ -252,9 +252,9 @@ export const WEB_FA_RESELLERS = {
     'حداقل سطح رتبه‌دار، آستانهٔ ارتقا و حفظ سطح است. حداقل اختصاصی نماینده همچنان معیار گزارش و یادآوری اوست.',
   'web.reseller_tier_progression_rank': 'رتبهٔ سطح',
   'web.reseller_tier_progression_hint':
-    'رتبهٔ بزرگ‌تر یعنی سطح بالاتر. رتبه را خالی بگذارید تا این سطح وارد جابه‌جایی خودکار نشود. پیشنهاد سطح‌های 1، 2 و 3 به‌ترتیب 1، 5 و 10 میلیون تومان است.',
+    'رتبهٔ بزرگ‌تر یعنی سطح بالاتر. رتبه را خالی بگذارید تا این سطح وارد جابه‌جایی خودکار نشود. پیشنهاد سطح‌های ۱، ۲ و ۳ به‌ترتیب ۱، ۵ و ۱۰ میلیون تومان است.',
   'web.reseller_tier_progression_problem':
-    'سطح رتبه‌دار به رتبهٔ یکتا از 1 تا 100 و مبلغی بزرگ‌تر از صفر نیاز دارد.',
+    'سطح رتبه‌دار به رتبهٔ یکتا از ۱ تا ۱۰۰ و مبلغی بزرگ‌تر از صفر نیاز دارد.',
   'web.reseller_tier_progression_suggested': 'استفاده از آستانهٔ پیشنهادی',
   'web.reseller_promotion_title': 'وضعیت ارتقای سطح',
   'web.reseller_promotion_hint':
@@ -414,8 +414,8 @@ export const WEB_FA_RESELLERS = {
   'web.rs_effect_tier':
     'سطح نماینده عوض می‌شود؛ از خریدهای بعدی قیمت و دسترسی‌ها طبق سطح جدید است؛ سفارش‌های تأییدشده و کیف پول دست نمی‌خورند.',
   'web.rs_reason_label': 'دلیل (اجباری)',
-  'web.rs_reason_hint': 'بین 3 تا 500 نویسه. در تاریخچهٔ تغییرات ثبت می‌شود.',
-  'web.rs_reason_invalid': 'دلیل باید بین 3 تا 500 نویسه باشد.',
+  'web.rs_reason_hint': 'بین ۳ تا ۵۰۰ نویسه. در تاریخچهٔ تغییرات ثبت می‌شود.',
+  'web.rs_reason_invalid': 'دلیل باید بین ۳ تا ۵۰۰ نویسه باشد.',
   'web.history_reason': 'دلیل',
   'web.rs_danger_readonly': 'برای تغییر وضعیت یا سطح، ابتدا ویرایش را شروع کنید.',
   'web.reseller_policy_can_sell': 'خرید سرویس تازه',

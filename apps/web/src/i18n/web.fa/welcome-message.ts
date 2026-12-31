@@ -6,7 +6,7 @@ export const WEB_FA_WELCOME = {
   'web.welcome_image_switch': 'نمایش تصویر در پیام خوش‌آمد',
   'web.welcome_image_none': 'تصویری ثبت نشده است؛ پیام خوش‌آمد فقط متن است.',
   'web.welcome_image_file': 'تصویر',
-  'web.welcome_image_file_hint': 'PNG یا JPEG، حداکثر 1 مگابایت.',
+  'web.welcome_image_file_hint': 'PNG یا JPEG، حداکثر ۱ مگابایت.',
   'web.welcome_image_upload': 'ذخیره تصویر',
   'web.welcome_image_replace': 'جایگزین کردن تصویر',
   'web.welcome_image_remove': 'حذف تصویر',
@@ -20,7 +20,7 @@ export const WEB_FA_WELCOME = {
   'web.welcome_preview_menu': 'منوی ربات زیر همین پیام نمایش داده می‌شود.',
   'web.welcome_kind_first': 'مشتری تازه',
   'web.welcome_kind_back': 'مشتری قبلی',
-  'web.welcome_length': '{n} از 1024 نویسه',
+  'web.welcome_length': '{n} از ۱۰۲۴ نویسه',
   'web.welcome_too_long':
     'این متن برای زیر تصویر بلند است. تا کوتاه نشود، فقط متن فرستاده می‌شود و تصویر همراه آن نمی‌رود.',
   'web.welcome_test': 'فرستادن آزمایشی برای خودم',

@@ -1,3 +1,4 @@
+import { titleText } from '../digits';
 import { useId, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -108,7 +109,7 @@ export function LuckyWheelAttention({ mayAct }: { mayAct: boolean }) {
     {
       key: 'prize',
       header: t('web.lucky_wheel_row_title'),
-      render: (item) => item.prize.title,
+      render: (item) => titleText(item.prize.title),
       wrap: true,
     },
     {
@@ -228,7 +229,7 @@ function Settle({
   const ready = note.trim().length >= NOTE_MIN && (!item.outcomeUnknown || panelChecked);
   return (
     <ConfirmDialog
-      title={item.prize.title}
+      title={titleText(item.prize.title)}
       question={t('web.lucky_wheel_attention_question')}
       detail={reasonText(item.reason)}
       extra={

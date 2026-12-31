@@ -1,3 +1,4 @@
+import { typedFigure } from '../digits';
 import { latinDigits } from '../ui/jalali';
 import { useLoadedSearch } from '../ui/loaded-search';
 import { Icon } from '../ui/icons';
@@ -410,7 +411,7 @@ function CreateDialog({
     expiresAt !== null &&
     limitValid &&
     reason.trim() !== '' &&
-    typed.trim() === String(countValue);
+    typedFigure(typed) === String(countValue);
 
   const create = useMutation({
     mutationFn: () => {
@@ -684,7 +685,11 @@ function ReactivateDialog({ batch, onClose }: { batch: GiftCardBatchWire; onClos
       foot={
         <div className="btn-group">
           <Button
-            disabled={restore.isPending || typed !== String(batch.disabledCount) || !reason.trim()}
+            disabled={
+              restore.isPending ||
+              typedFigure(typed) !== String(batch.disabledCount) ||
+              !reason.trim()
+            }
             onClick={() => restore.mutate()}
           >
             {t('web.gift_cards_reactivate')}

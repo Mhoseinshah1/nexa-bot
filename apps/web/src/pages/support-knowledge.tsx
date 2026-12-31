@@ -1183,7 +1183,7 @@ export function LearningCandidatesPage({
           {t(KNOWLEDGE_CATEGORY_LABELS[row.category])}
           <br />
           <span className="muted">
-            {`${t('web.sk_cand_confidence')}: ${t(CONFIDENCE_LABELS[row.confidence])} · ${t('web.sk_cand_sources')}: ${String(row.sourceCount)}`}
+            {`${t('web.sk_cand_confidence')}: ${t(CONFIDENCE_LABELS[row.confidence])} · ${t('web.sk_cand_sources')}: ${formatNumber(row.sourceCount)}`}
           </span>
           {/* Phase 4 PR-2: a replacement of an approved answer, and an AI-drafted source. */}
           {row.replacesArticleId !== null && (

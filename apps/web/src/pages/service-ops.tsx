@@ -1,3 +1,4 @@
+import { typedFigure } from '../digits';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -464,7 +465,7 @@ export function ServiceMassActionCard({
   const typedOk =
     preview === null ||
     preview.count < BULK_LARGE_OPERATION ||
-    typed.trim() === String(preview.count);
+    typedFigure(typed) === String(preview.count);
   const ready = preview !== null && !stale && preview.count > 0 && note.trim() !== '' && typedOk;
 
   const body = (

@@ -21,7 +21,7 @@ import {
   uploadRecoveryArchive,
   verifyRecovery,
 } from '../api/client';
-import { formatTimestamp, splitBytes } from '../format';
+import { formatTimestamp, splitBytes, formatNumber } from '../format';
 import { t, type WebKey } from '../i18n/web.fa';
 import { CopyIdButton } from '../ui/record-ref';
 import { pollUnlessFinal } from '../polling';
@@ -851,7 +851,7 @@ function RecoveryOperations({
         {parts === 'INVALID' && <Banner tone="danger">{t('web.recovery_parts_invalid')}</Banner>}
         {typeof parts === 'number' && parts > 1 && file !== null && (
           <p className="muted small">
-            {t('web.recovery_parts_joined').replace('{n}', String(parts))}
+            {t('web.recovery_parts_joined').replace('{n}', formatNumber(parts))}
           </p>
         )}
         {refusal !== null && <Banner tone="danger">{refusal}</Banner>}

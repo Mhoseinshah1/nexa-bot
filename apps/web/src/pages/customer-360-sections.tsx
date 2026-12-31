@@ -35,7 +35,7 @@ import {
   toggleCustomerServices,
   transferCustomer,
 } from '../api/client';
-import { formatTimestamp } from '../format';
+import { formatTimestamp, formatNumber } from '../format';
 import { useSubmissionKey } from '../submission-key';
 import { t, type WebKey } from '../i18n/web.fa';
 import { useLinkHandler } from '../router';
@@ -428,10 +428,10 @@ export function CustomerControlsCard({
       : [
           location.cooldownHours === null
             ? t('web.c360_location_no_cooldown')
-            : `${t('web.c360_location_cooldown')}: ${String(location.cooldownHours)}`,
+            : `${t('web.c360_location_cooldown')}: ${formatNumber(location.cooldownHours)}`,
           location.maxChanges === null || location.periodDays === null
             ? t('web.c360_location_no_limit')
-            : `${t('web.c360_location_limit')}: ${String(location.maxChanges)} / ${String(location.periodDays)}`,
+            : `${t('web.c360_location_limit')}: ${formatNumber(location.maxChanges)} / ${formatNumber(location.periodDays)}`,
         ].join(' — ');
 
   const phoneNotAccepted = overview?.phoneNotAccepted ?? null;
@@ -595,7 +595,7 @@ export function CustomerControlsCard({
                   t('web.c360_personal_discount_none')
                 ) : (
                   <span>
-                    <Num value={String(personal.percent)} />
+                    <Num value={formatNumber(personal.percent)} />
                     {t('web.c360_personal_discount_unit')}{' '}
                     {!personal.enabled && (
                       <Badge tone="warn">{t('web.c360_personal_discount_feature_off')}</Badge>
@@ -736,7 +736,8 @@ function PerCurrency({
     <span className="c360-per-currency">
       {rows.map((row) => (
         <span key={row.currency}>
-          {money(row.amount, row.currency)} <span className="faint">({row.count})</span>
+          {money(row.amount, row.currency)}{' '}
+          <span className="faint">({formatNumber(row.count)})</span>
         </span>
       ))}
     </span>
@@ -856,7 +857,7 @@ export function ServiceCountsStrip({ customerId }: { customerId: string }) {
     <div className="c360-chips" aria-label={t('web.c360_service_counts')}>
       {services.byState.map((row) => (
         <Badge key={row.state} tone={row.state === 'ACTIVE' ? 'ok' : 'neutral'}>
-          {t(SERVICE_STATE_LABELS[row.state as ServiceState])}: {String(row.count)}
+          {t(SERVICE_STATE_LABELS[row.state as ServiceState])}: {formatNumber(row.count)}
         </Badge>
       ))}
     </div>
@@ -983,7 +984,7 @@ export function TimelineCard({ customerId, mayView }: { customerId: string; mayV
                 ))}
               </div>
               <small aria-live="polite">
-                {items.length} {t('web.db_events')}
+                {formatNumber(items.length)} {t('web.db_events')}
               </small>
             </div>
             {items.length === 0 ? (
@@ -1038,7 +1039,7 @@ export function TimelineCard({ customerId, mayView }: { customerId: string; mayV
                   {t('web.page_previous')}
                 </button>
                 <bdi dir="ltr" aria-live="polite">
-                  {active + 1} / {pages}
+                  {formatNumber(active + 1)} / {formatNumber(pages)}
                 </bdi>
                 <button
                   type="button"
@@ -1503,7 +1504,7 @@ function TransferModal({ customerId, onClose }: { customerId: string; onClose: (
     >
       {run.isSuccess ? (
         <Banner tone="ok" title={t('web.c360_transfer_done')}>
-          {t('web.c360_transfer_moved_services')}: {String(run.data.transfer.servicesMoved)} —{' '}
+          {t('web.c360_transfer_moved_services')}: {formatNumber(run.data.transfer.servicesMoved)} —{' '}
           {t('web.c360_transfer_moved_wallet')}:{' '}
           {money(run.data.transfer.walletMovedAmount, run.data.transfer.currency)}
         </Banner>

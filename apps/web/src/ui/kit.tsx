@@ -1,6 +1,7 @@
 import { useWorkspace, TableTools, canHide } from '../workspace';
 import { fitsItsWidth, isFigureColumn, tuckedColumns } from './column-fit';
 import {
+  Children,
   Fragment,
   createContext,
   useCallback,
@@ -24,6 +25,7 @@ import { useSelectedTabInStrip } from './tab-strip';
 import { errorCopy, queryState, retryOf, staleAfterError, type QueryView } from '../view-state';
 import { t, type WebKey } from '../i18n/web.fa';
 import { formatMoney, formatMoneyText, formatNumber, splitDuration } from '../format';
+import { persianDigits, quantityText } from '../digits';
 import { navigate, useLinkHandler, type Route, useRoute } from '../router';
 import { errorReference } from '../error-text';
 import { isEmptyValue, valueLines, type ValueHint } from './value-format';
@@ -176,14 +178,14 @@ export function Money({ value }: { value: MoneyWire }) {
  * keeps Latin digits for ids, hosts, hashes and usernames).
  *
  * `value` is a number to group, or a figure a formatter already wrote (a
- * traffic amount, a rate, `12.5%`). `signed` isolates it left to right, so a
+ * traffic amount, a rate, `۱۲٫۵٪`). `signed` isolates it left to right, so a
  * leading `+`/`−` stays in front of its digits inside a Persian sentence (and
  * a figure written as an equation, `2,150 تومان = ⭐ 1`, keeps its order).
  */
 export function Num({ value, signed = false }: { value: number | string; signed?: boolean }) {
   return (
     <span className={signed ? 'num signed' : 'num'}>
-      {typeof value === 'number' ? formatNumber(value) : value}
+      {typeof value === 'number' ? formatNumber(value) : quantityText(value)}
     </span>
   );
 }
@@ -194,7 +196,13 @@ export function Num({ value, signed = false }: { value: number | string; signed?
  * Not `Ltr`, which would turn every digit in it Latin.
  */
 export function Quantity({ children }: { children: ReactNode }) {
-  return <span className="num signed">{children}</span>;
+  return <span className="num signed">{Children.map(children, drawnQuantity)}</span>;
+}
+
+/** Only the figures and text written directly inside; an element draws its own. */
+function drawnQuantity(child: ReactNode): ReactNode {
+  if (typeof child === 'number') return formatNumber(child);
+  return typeof child === 'string' ? persianDigits(child) : child;
 }
 
 /**
@@ -364,9 +372,38 @@ export function Badge({
       className={cx('badge', tone, outline && 'outline', pulse && 'pulse')}
       {...(title === undefined ? {} : { title })}
     >
-      {dot && <i className="dot" aria-hidden="true" />}
+      {dot && <BadgeMark tone={tone} />}
       {children}
     </span>
+  );
+}
+
+/** R11: ok, warning and danger are told apart by shape as well as by colour; the rest by a dot. */
+const BADGE_MARKS: Partial<Record<Tone, string>> = {
+  ok: 'M5 10l3 3 6-7',
+  warn: 'M10 5.7V10m0 3v.4',
+  danger: 'M7 7l6 6m0-6-6 6',
+};
+
+function BadgeMark({ tone }: { tone: Tone }) {
+  const mark = BADGE_MARKS[tone];
+  if (mark === undefined) return <i className="dot" aria-hidden="true" />;
+  return (
+    <svg
+      className="badge-mark"
+      viewBox="0 0 20 20"
+      width={14}
+      height={14}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.8}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <circle cx={10} cy={10} r={8.4} />
+      <path d={mark} />
+    </svg>
   );
 }
 
@@ -2681,7 +2718,7 @@ export function ListEditor<T>({
           <button
             type="button"
             className="btn ghost icon sm"
-            aria-label={`${t('web.move_up')} — ${index + 1}`}
+            aria-label={`${t('web.move_up')} — ${formatNumber(index + 1)}`}
             disabled={disabled === true || index === 0}
             onClick={() => move(index, -1)}
           >
@@ -2698,7 +2735,7 @@ export function ListEditor<T>({
           <button
             type="button"
             className="btn ghost icon sm"
-            aria-label={`${t('web.move_down')} — ${index + 1}`}
+            aria-label={`${t('web.move_down')} — ${formatNumber(index + 1)}`}
             disabled={disabled === true || index === items.length - 1}
             onClick={() => move(index, 1)}
           >
@@ -2707,7 +2744,7 @@ export function ListEditor<T>({
           <button
             type="button"
             className="btn ghost icon sm danger"
-            aria-label={`${t('web.remove')} — ${index + 1}`}
+            aria-label={`${t('web.remove')} — ${formatNumber(index + 1)}`}
             disabled={disabled === true}
             onClick={() => onChange(items.filter((_, at) => at !== index))}
           >

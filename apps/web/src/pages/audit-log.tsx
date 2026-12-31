@@ -11,7 +11,7 @@ import {
   type AuditSecurityFilter,
 } from '@nexa/contracts';
 import { auditLogExportUrl, fetchAuditLog, type AuditLogFilters } from '../api/client';
-import { formatTimestamp } from '../format';
+import { formatTimestamp, formatNumber } from '../format';
 import { formatValueText } from '../ui/value-format';
 import { t, type WebKey } from '../i18n/web.fa';
 import { setQueries, setQuery, useLinkHandler, type Route } from '../router';
@@ -895,7 +895,7 @@ function ChangesCell({ row }: { row: AuditLogEntry }) {
   return (
     <Disclosure
       size="sm"
-      summary={t('web.audit_changes_fields').replace('{n}', String(fields.length))}
+      summary={t('web.audit_changes_fields').replace('{n}', formatNumber(fields.length))}
     >
       <table className="tbl dense audit-diff">
         <caption className="visually-hidden">{t('web.audit_changes_recorded')}</caption>

@@ -73,10 +73,10 @@ export const WEB_FA_PAYMENTS_2 = {
   'web.payment_gateway_amount_hint': 'مبلغ‌ها به ریال. عدد صفر یعنی بدون محدودیت.',
   'web.payment_gateway_sort': 'ترتیب نمایش',
   'web.payment_gateway_topup_gift': 'هدیهٔ شارژ (درصد)',
-  'web.payment_gateway_topup_invalid': 'درصد هدیهٔ شارژ باید عددی صحیح از 0 تا 100 باشد.',
+  'web.payment_gateway_topup_invalid': 'درصد هدیهٔ شارژ باید عددی صحیح از ۰ تا ۱۰۰ باشد.',
   'web.payment_gateway_customer_fee': 'کارمزد مشتری (%)',
   'web.payment_gateway_customer_fee_invalid':
-    'کارمزد مشتری باید عددی از 0 تا 100 با حداکثر دو رقم اعشار باشد.',
+    'کارمزد مشتری باید عددی از ۰ تا ۱۰۰ با حداکثر دو رقم اعشار باشد.',
   'web.payment_gateway_unbounded': 'بدون محدودیت',
   'web.payment_gateway_instructions': 'راهنمای مشتری',
   'web.payment_gateway_eligibility': 'شرط نمایش به مشتری',
@@ -394,7 +394,7 @@ export const WEB_FA_PAYMENTS_2 = {
   'web.bal_group_title': 'گروه توزیع این پنل',
   'web.bal_group_explain':
     'پنل‌های یک گروه برای سرویس جدید جایگزین یکدیگر محسوب می‌شوند (فقط با ارائه‌دهندهٔ یکسان). وقتی توزیع خودکار روشن است، سفارش جدیدِ محصولِ هر پنلِ این گروه روی بهترین پنل واجد شرایط گروه ساخته می‌شود. خالی بگذارید تا پنل از گروه خارج شود.',
-  'web.bal_group_hint': 'حروف کوچک لاتین، عدد، خط تیره یا زیرخط؛ حداکثر 40 نویسه.',
+  'web.bal_group_hint': 'حروف کوچک لاتین، عدد، خط تیره یا زیرخط؛ حداکثر ۴۰ نویسه.',
   'web.bal_group_save': 'ذخیره',
   'web.bal_group_done': 'گروه توزیع ذخیره شد.',
   'web.bal_placement_title': 'انتخاب پنل',
@@ -423,7 +423,7 @@ export const WEB_FA_PAYMENTS_2 = {
   'web.finance_hint':
     'هر رویداد یک بار و در زمان خودش ثبت می‌شود؛ رقم‌های یک دورهٔ بسته‌شده بعداً تغییر نمی‌کنند.',
   'web.finance_daily': 'روزانه',
-  'web.finance_weekly': 'هفتگی (بلوک‌های 7 روزه از شروع دوره)',
+  'web.finance_weekly': 'هفتگی (بلوک‌های ۷ روزه از شروع دوره)',
   'web.finance_monthly': 'ماهانه',
   'web.finance_def_sales':
     'فروش: سفارش‌هایی که پولشان در این دوره گرفته شد (به زمان تسویه). بازپرداخت سطر جداگانه است و در روزی ثبت می‌شود که انجام شد؛ فروش دوره‌های قبل را بازنویسی نمی‌کند.',
@@ -481,7 +481,7 @@ export const WEB_FA_PAYMENTS_2 = {
   'web.rrq_text_problem': 'متن سؤال خالی یا خیلی بلند است.',
   'web.rrq_required': 'اجباری',
   'web.rrq_max': 'حداکثر طول پاسخ',
-  'web.rrq_max_problem': 'عددی بین 1 و 2000 بنویسید.',
+  'web.rrq_max_problem': 'عددی بین ۱ و ۲۰۰۰ بنویسید.',
   'web.rrq_delete': 'حذف',
   'web.rrq_add': 'افزودن سؤال',
   'web.rrq_saved': 'سؤال‌ها ذخیره شد.',
@@ -635,7 +635,7 @@ export const WEB_FA_PAYMENTS_2 = {
   'web.pay_provider_rejected': 'ردشده',
   'web.pay_provider_expired': 'منقضی',
   'web.pay_provider_canceled': 'لغوشده',
-  'web.payment_tonpays_v2_provider_facts': 'جزئیات ثبت‌شدهٔ تون‌پیز نسخهٔ 2',
+  'web.payment_tonpays_v2_provider_facts': 'جزئیات ثبت‌شدهٔ تون‌پیز نسخهٔ ۲',
   'web.payment_tonpays_v2_request': 'مبلغ درخواست‌شده از درگاه',
   'web.payment_tonpays_v2_final': 'مبلغ نهایی فاکتور درگاه',
   'web.payment_tonpays_v2_paid': 'مبلغ واریزشده طبق پاسخ درگاه',

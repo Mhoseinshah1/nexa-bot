@@ -30,7 +30,7 @@ import {
   saveSetting,
   uploadTenantMedia,
 } from '../api/client';
-import { formatTimestamp, splitBytes } from '../format';
+import { formatTimestamp, splitBytes, formatNumber } from '../format';
 import { FilePicker } from '../ui/file-picker';
 import { t, type WebKey } from '../i18n/web.fa';
 import { useSubmissionKey } from '../submission-key';
@@ -422,8 +422,8 @@ export function QrTemplateSection({ mayEdit }: { mayEdit: boolean }) {
               <Field
                 label={t('web.qrt_file')}
                 hint={t('web.qrt_file_hint')
-                  .replace('{min}', String(QR_BACKGROUND_MIN_SIDE))
-                  .replace('{max}', String(QR_BACKGROUND_MAX_SIDE))}
+                  .replace('{min}', formatNumber(QR_BACKGROUND_MIN_SIDE))
+                  .replace('{max}', formatNumber(QR_BACKGROUND_MAX_SIDE))}
                 htmlFor="qrt-file"
                 {...(picked.kind === 'INVALID' ? { error: picked.message } : {})}
               >
@@ -491,7 +491,7 @@ export function QrTemplateSection({ mayEdit }: { mayEdit: boolean }) {
             </Field>
             <Field
               label={t('web.qrt_size')}
-              hint={t('web.qrt_size_hint').replace('{min}', String(QR_TEMPLATE_REGION_MIN))}
+              hint={t('web.qrt_size_hint').replace('{min}', formatNumber(QR_TEMPLATE_REGION_MIN))}
               htmlFor="qrt-size"
             >
               <input
@@ -506,9 +506,9 @@ export function QrTemplateSection({ mayEdit }: { mayEdit: boolean }) {
             <Field
               label={t('web.qrt_quiet')}
               hint={t('web.qrt_quiet_hint')
-                .replace('{min}', String(QR_TEMPLATE_QUIET_ZONE_MIN))
-                .replace('{max}', String(QR_TEMPLATE_QUIET_ZONE_MAX))
-                .replace('{recommended}', String(QR_TEMPLATE_QUIET_ZONE_DEFAULT))}
+                .replace('{min}', formatNumber(QR_TEMPLATE_QUIET_ZONE_MIN))
+                .replace('{max}', formatNumber(QR_TEMPLATE_QUIET_ZONE_MAX))
+                .replace('{recommended}', formatNumber(QR_TEMPLATE_QUIET_ZONE_DEFAULT))}
               htmlFor="qrt-quiet"
             >
               <input
@@ -525,7 +525,7 @@ export function QrTemplateSection({ mayEdit }: { mayEdit: boolean }) {
             <p className="muted small" data-testid="qrt-quiet-warning">
               {t('web.qrt_quiet_low').replace(
                 '{recommended}',
-                String(QR_TEMPLATE_QUIET_ZONE_DEFAULT),
+                formatNumber(QR_TEMPLATE_QUIET_ZONE_DEFAULT),
               )}
             </p>
           )}
@@ -627,7 +627,7 @@ export function QrTemplateSection({ mayEdit }: { mayEdit: boolean }) {
                 {shownPreview.templated
                   ? t('web.qrt_preview_templated').replace(
                       '{scale}',
-                      String(shownPreview.moduleScale),
+                      formatNumber(shownPreview.moduleScale),
                     )
                   : t(FALLBACK_LABEL[shownPreview.fallback ?? 'NO_TEMPLATE'])}
                 {shownPreview.templated &&

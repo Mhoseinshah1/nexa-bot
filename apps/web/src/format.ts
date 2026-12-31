@@ -7,6 +7,7 @@ import {
   type MoneyWire,
 } from '@nexa/contracts';
 import { groupTrafficFigure } from '@nexa/i18n';
+import { persianDigits } from './digits';
 import { t, type WebKey } from './i18n/web.fa';
 
 /**
@@ -30,7 +31,7 @@ import { t, type WebKey } from './i18n/web.fa';
 
 /**
  * An ISO timestamp as a Jalali date and time in the viewer's own zone, in the approved
- * demo's numeric shape — `1405/07/14 19:30` (`formatTimestampNumeric`). The demo draws every
+ * demo's numeric shape — `۱۴۰۵/۰۷/۱۴ ۱۹:۳۰` (`formatTimestampNumeric`). The demo draws every
  * date-time this way on every page (measured on 35 routes: no month name anywhere), so this
  * is the ONE place the shape is decided; a page never picks its own.
  *
@@ -44,7 +45,7 @@ export function formatTimestamp(iso: string): string {
 }
 
 /**
- * «5 روز پیش»: how long before `nowMs` an ISO timestamp was, in Latin digits — the demo's
+ * «۵ روز پیش»: how long before `nowMs` an ISO timestamp was — the demo's
  * relative cells. Past a month, or for a time in the future or an unparseable string, the
  * absolute `formatTimestamp` is returned instead; callers keep that as the cell's title.
  * `nowMs` is the clock the caller already reads (`Date.now()`, frozen in the shots).
@@ -72,12 +73,15 @@ const DATE_TIME_NUMERIC = new Intl.DateTimeFormat('fa-IR-u-nu-latn', {
 });
 
 /**
- * An ISO timestamp as the approved demo's list cells draw one — `1405/07/14 19:30`: the Jalali
- * date in numbers, then the 24-hour time, in Latin digits (the owner's R11 decision, matching
- * the approved demo). `formatTimestamp` is this shape too; the name stays for the callers that
+ * An ISO timestamp as the approved demo's list cells draw one — `۱۴۰۵/۰۷/۱۴ ۱۹:۳۰`: the Jalali
+ * date in numbers, then the 24-hour time (digits: `digits.ts`). `formatTimestamp` is this shape too; the name stays for the callers that
  * ask for the numeric form explicitly.
  */
 export function formatTimestampNumeric(iso: string): string {
+  return Number.isNaN(Date.parse(iso)) ? iso : persianDigits(numericTimestamp(iso));
+}
+
+function numericTimestamp(iso: string): string {
   const at = new Date(iso);
   if (Number.isNaN(at.getTime())) return iso;
   const parts = new Map(
@@ -89,6 +93,11 @@ export function formatTimestampNumeric(iso: string): string {
   return `\u2066${part('year')}/${part('month')}/${part('day')} ${part('hour')}:${part('minute')}\u2069`;
 }
 
+/** `formatTimestamp` as DATA — an export's cell or a copied value: the same text, Latin digits. */
+export function timestampForExport(iso: string): string {
+  return numericTimestamp(iso);
+}
+
 const DATE_ONLY_NUMERIC = new Intl.DateTimeFormat('fa-IR-u-nu-latn', {
   year: 'numeric',
   month: '2-digit',
@@ -97,7 +106,7 @@ const DATE_ONLY_NUMERIC = new Intl.DateTimeFormat('fa-IR-u-nu-latn', {
 
 /**
  * An ISO timestamp as a Jalali DATE alone, in the viewer's own zone and the demo's numeric
- * shape (`1405/06/28`) — for a fact that is a day rather than an instant, such as the
+ * shape (`۱۴۰۵/۰۶/۲۸`) — for a fact that is a day rather than an instant, such as the
  * original purchase of an imported service. The same unparseable-string rule as
  * `formatTimestamp`.
  */
@@ -108,7 +117,7 @@ export function formatDate(iso: string): string {
     DATE_ONLY_NUMERIC.formatToParts(at).map((one) => [one.type, one.value] as const),
   );
   const part = (type: Intl.DateTimeFormatPartTypes) => parts.get(type) ?? '';
-  return `\u2066${part('year')}/${part('month')}/${part('day')}\u2069`;
+  return persianDigits(`\u2066${part('year')}/${part('month')}/${part('day')}\u2069`);
 }
 
 const TIME_ONLY = new Intl.DateTimeFormat('fa-IR-u-nu-latn', {
@@ -117,11 +126,11 @@ const TIME_ONLY = new Intl.DateTimeFormat('fa-IR-u-nu-latn', {
   hourCycle: 'h23',
 });
 
-/** An ISO timestamp as the 24-hour time alone (`19:30`), Latin digits, in the viewer's zone. */
+/** An ISO timestamp as the 24-hour time alone (`19:30`, in Persian digits), in the viewer's zone. */
 export function formatTimeOfDay(iso: string): string {
   const at = new Date(iso);
   if (Number.isNaN(at.getTime())) return iso;
-  return TIME_ONLY.format(at);
+  return persianDigits(TIME_ONLY.format(at));
 }
 
 // ---------------------------------------------------------------------------
@@ -131,23 +140,17 @@ export function formatTimeOfDay(iso: string): string {
 /**
  * Digits and grouping for every number this admin renders.
  *
- * `en-US` rather than `fa-IR`, and it is a decision rather than a default. The
- * owner's revision specifies the rendering twice by example — `13,125,012 ت`
- * and `20,000 تومان` — and both are Latin digits with a comma group separator.
- * `fa-IR` would produce `۱۳٬۱۲۵٬۰۱۲`, which is not what was asked for.
- *
- * ONE formatter, because the failure this prevents is two of them: the legacy
- * system renders the same figure differently on two screens, and a
- * reconciliation that has to guess which surface is lying is a reconciliation
- * nobody does. Dates use the Jalali calendar (`fa-IR-u-nu-latn`): the calendar is what an
- * operator reads, the digits are Latin everywhere (owner decision, R11 — it reverses the
- * earlier "dates in Persian digits" choice, so one screen never mixes the two).
+ * ONE formatter, because the failure this prevents is two of them: the legacy system renders
+ * the same figure differently on two screens, and a reconciliation that has to guess which
+ * surface is lying is a reconciliation nobody does. The grouping is computed here and the
+ * digit SHAPES are `persianDigits`'s (owner decision, Web Admin R11), so a count, an amount and
+ * a date on one screen always agree.
  */
 const GROUPED = new Intl.NumberFormat('en-US', { useGrouping: true });
 
 /** An integer with thousands separators. Never abbreviated. */
 export function formatNumber(value: number): string {
-  return GROUPED.format(value);
+  return persianDigits(GROUPED.format(value));
 }
 
 /**
@@ -161,7 +164,7 @@ export function formatDecimalText(text: string): string {
   if (match === null) return text;
   const whole = GROUPED.format(BigInt(match[1] as string));
   const fraction = (match[2] ?? '').replace(/0+$/u, '');
-  return fraction === '' ? whole : `${whole}.${fraction}`;
+  return persianDigits(fraction === '' ? whole : `${whole}.${fraction}`);
 }
 
 /**
@@ -234,7 +237,9 @@ export function formatMoney(value: MoneyWire): FormattedMoney {
   const fraction = exponent === 0 ? '' : padded.slice(padded.length - exponent);
 
   const groupedWhole = groupDigits(whole);
-  const amount = `${negative ? '−' : ''}${groupedWhole}${fraction ? `.${fraction}` : ''}`;
+  const amount = persianDigits(
+    `${negative ? '−' : ''}${groupedWhole}${fraction ? `.${fraction}` : ''}`,
+  );
 
   return { amount, unit: currencyLabel(value.currency) };
 }
@@ -302,7 +307,7 @@ const BYTE_UNIT_KEYS: Readonly<Record<ByteUnit, WebKey>> = {
  * Every traffic amount goes through here. `splitBytes` below is for file sizes only.
  */
 export function formatTrafficGbText(bytes: bigint): string {
-  return groupTrafficFigure(formatTrafficGb(bytes));
+  return persianDigits(groupTrafficFigure(formatTrafficGb(bytes)));
 }
 
 /**
@@ -325,6 +330,6 @@ export function splitBytes(bytes: bigint): { value: string; unit: WebKey } {
   const value =
     tenths === 0n
       ? formatNumber(Number(whole))
-      : `${formatNumber(Number(whole))}.${tenths.toString()}`;
+      : persianDigits(`${GROUPED.format(whole)}.${tenths.toString()}`);
   return { value, unit: BYTE_UNIT_KEYS[unit] };
 }

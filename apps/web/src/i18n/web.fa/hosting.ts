@@ -75,7 +75,7 @@ export const WEB_FA_HOSTING = {
   'web.hosting_not_connected': 'متصل نشده',
   'web.hosting_resources': 'مصرف و سقف‌ها',
   'web.hosting_resources_summary': 'سقف‌های سفارشی',
-  'web.hosting_pressure_summary': 'هشدار فشار در 24 ساعت',
+  'web.hosting_pressure_summary': 'هشدار فشار در ۲۴ ساعت',
   'web.hosting_action_suspend': 'تعلیق',
   'web.hosting_action_activate': 'فعال‌سازی',
   'web.hosting_action_delete': 'حذف',
@@ -86,7 +86,7 @@ export const WEB_FA_HOSTING = {
   // Phase 6B «ورود به پنل».
   'web.hosting_enter_title': 'ورود به پنل',
   'web.hosting_enter_hint':
-    'پنل مدیریت این ربات در زبانهٔ تازه، روی دامنهٔ خود ربات باز می‌شود. پیوند ورود یک‌بار مصرف است و تا 15 دقیقه کار می‌کند. کارهای شما آنجا فقط در گزارش فعالیت خودتان ثبت می‌شود، و مدیران، رمزها، کد دومرحله‌ای و کلیدهای آن ربات را نمی‌توانید تغییر دهید.',
+    'پنل مدیریت این ربات در زبانهٔ تازه، روی دامنهٔ خود ربات باز می‌شود. پیوند ورود یک‌بار مصرف است و تا ۱۵ دقیقه کار می‌کند. کارهای شما آنجا فقط در گزارش فعالیت خودتان ثبت می‌شود، و مدیران، رمزها، کد دومرحله‌ای و کلیدهای آن ربات را نمی‌توانید تغییر دهید.',
   'web.hosting_enter_submit': 'باز کردن پنل',
   'web.hosting_enter_opened': 'پنل در زبانهٔ تازه باز شد.',
   'web.hosting_enter_blocked':
@@ -137,7 +137,7 @@ export const WEB_FA_HOSTING = {
   'web.hosting_act_link_make': 'ساخت لینک فعال‌سازی',
   'web.hosting_act_link_remake': 'ساخت لینک تازه',
   'web.hosting_act_link_hint':
-    'لینک 24 ساعت اعتبار دارد و فقط یک بار کار می‌کند. لینک تازه، لینک‌های قبلیِ استفاده‌نشده را باطل می‌کند.',
+    'لینک ۲۴ ساعت اعتبار دارد و فقط یک بار کار می‌کند. لینک تازه، لینک‌های قبلیِ استفاده‌نشده را باطل می‌کند.',
   'web.hosting_act_link_once_title': 'این لینک فقط همین یک بار نشان داده می‌شود',
   'web.hosting_act_link_once_body':
     'همین حالا آن را برای صاحب ربات بفرستید. بعد از بستن این پنجره، لینک دیگر دیده نمی‌شود و فقط می‌شود لینک تازه ساخت.',
@@ -152,14 +152,14 @@ export const WEB_FA_HOSTING = {
   'web.activate_intro':
     'نام کاربری و گذرواژهٔ ورود به پنل مدیریت ربات خود را انتخاب کنید. این لینک یک‌بار مصرف است.',
   'web.activate_username': 'نام کاربری',
-  'web.activate_username_hint': 'حروف کوچک انگلیسی، رقم، نقطه، خط تیره و زیرخط؛ دست‌کم 3 نویسه.',
+  'web.activate_username_hint': 'حروف کوچک انگلیسی، رقم، نقطه، خط تیره و زیرخط؛ دست‌کم ۳ نویسه.',
   'web.activate_display_name': 'نام نمایشی (اختیاری)',
   'web.activate_password': 'گذرواژه',
-  'web.activate_password_hint': 'دست‌کم 12 نویسه.',
+  'web.activate_password_hint': 'دست‌کم ۱۲ نویسه.',
   'web.activate_password_confirm': 'تکرار گذرواژه',
   'web.activate_mismatch': 'گذرواژه و تکرارش یکی نیستند.',
   'web.activate_username_invalid': 'نام کاربری معتبر نیست.',
-  'web.activate_password_short': 'گذرواژه باید دست‌کم 12 نویسه باشد.',
+  'web.activate_password_short': 'گذرواژه باید دست‌کم ۱۲ نویسه باشد.',
   'web.activate_submit': 'فعال‌سازی',
   'web.activate_submitting': 'در حال فعال‌سازی…',
   'web.activate_no_token': 'این لینک ناقص است. لینک کامل فعال‌سازی را از مدیر سرور بگیرید.',
@@ -176,7 +176,7 @@ export const WEB_FA_HOSTING = {
     'نخستین مدیر پنل وب این ربات را بسازید و مشخصاتش را به صاحب ربات بدهید. رمز عبور هرگز دوباره نمایش داده نمی‌شود.',
   'web.hosting_field_slug': 'شناسهٔ ربات',
   'web.hosting_field_slug_hint':
-    'حروف کوچک انگلیسی، رقم و خط تیره، حداقل 3 نویسه. بعداً قابل تغییر نیست.',
+    'حروف کوچک انگلیسی، رقم و خط تیره، حداقل ۳ نویسه. بعداً قابل تغییر نیست.',
   'web.hosting_field_display_name': 'نام ربات',
   'web.hosting_field_admin_username': 'نام کاربری مدیر',
   'web.hosting_field_admin_display_name': 'نام نمایشی مدیر',
@@ -224,7 +224,7 @@ export const WEB_FA_HOSTING = {
   'web.hosting_limit_source_stored': 'سفارشی',
   'web.hosting_limit_source_default': 'پیش‌فرض',
   'web.hosting_limit_planned': 'هنوز اعمال نمی‌شود',
-  'web.hosting_limit_pressure': 'هشدار فشار در 24 ساعت',
+  'web.hosting_limit_pressure': 'هشدار فشار در ۲۴ ساعت',
   'web.hosting_limit_set_title': 'ذخیرهٔ سقف',
   'web.hosting_limit_reset_title': 'بازگشت سقف به پیش‌فرض',
   'web.hosting_limit_set_hint': 'این سقف برای ربات انتخاب‌شده عوض می‌شود:',
@@ -232,7 +232,7 @@ export const WEB_FA_HOSTING = {
   'web.hosting_res_db_connections': 'اتصال هم‌زمان به پایگاه داده',
   'web.hosting_res_job_turn_weight': 'سهم در نوبت کارهای پس‌زمینه',
   'web.hosting_res_broadcast_per_second': 'ارسال همگانی در ثانیه (پیام)',
-  'web.hosting_res_heavy_job_priority': 'جای صف کارهای سنگین (1 = جلوتر)',
+  'web.hosting_res_heavy_job_priority': 'جای صف کارهای سنگین (۱ = جلوتر)',
   'web.hosting_res_new_customers_per_minute': 'مشتری تازه در دقیقه',
   'web.hosting_res_support_ai_monthly_requests': 'درخواست هوش مصنوعی پشتیبان در ماه',
   'web.hosting_res_storage_mb': 'فضای رسانه (مگابایت)',
@@ -244,7 +244,7 @@ export const WEB_FA_HOSTING = {
   'web.hosting_server_title': 'ظرفیت سرور',
   'web.hosting_server_measured': 'اندازه‌گیری در',
   'web.hosting_server_cpu': 'پردازنده',
-  'web.hosting_server_cpu_detail': 'هسته؛ بار 1 دقیقه',
+  'web.hosting_server_cpu_detail': 'هسته؛ بار ۱ دقیقه',
   'web.hosting_server_memory': 'حافظهٔ آزاد',
   'web.hosting_server_memory_unknown': 'اندازه‌گیری نشد',
   'web.hosting_server_disk': 'دیسک',
@@ -257,7 +257,7 @@ export const WEB_FA_HOSTING = {
   'web.hosting_server_blocked_memory':
     'حافظهٔ آزاد سرور کمتر از کف هشدار است؛ تا بهتر شدنش جایی برای ربات تازه حساب نمی‌شود.',
   'web.hosting_server_blocked_disk':
-    'دیسکی 90 درصد یا بیشتر پر است؛ تا خالی شدنش جایی برای ربات تازه حساب نمی‌شود.',
+    'دیسکی ۹۰ درصد یا بیشتر پر است؛ تا خالی شدنش جایی برای ربات تازه حساب نمی‌شود.',
   'web.hosting_server_formula': 'نحوهٔ محاسبه',
   'web.hosting_server_budget': 'گنجایش هم‌زمان مشتری',
   'web.hosting_server_owner': 'سهم ربات مالک',
@@ -291,7 +291,7 @@ export const WEB_FA_HOSTING = {
   'web.rbot_hosted_state': 'وضعیت ربات میزبانی‌شده',
   'web.rbot_reject_reason': 'دلیل رد',
   'web.rbot_reject_reason_hint':
-    'بین 3 تا 500 نویسه؛ به نماینده نشان داده می‌شود. چیزی کسر نمی‌شود.',
+    'بین ۳ تا ۵۰۰ نویسه؛ به نماینده نشان داده می‌شود. چیزی کسر نمی‌شود.',
   'web.rbot_approve': 'تأیید و کسر ماه اول',
   'web.rbot_approve_title': 'تأیید درخواست ربات اختصاصی',
   'web.rbot_approve_hint':

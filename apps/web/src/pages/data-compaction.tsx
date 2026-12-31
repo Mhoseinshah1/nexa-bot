@@ -11,7 +11,7 @@ import {
 import { fetchDataCompactionPreview } from '../api/client';
 import { t, type WebKey } from '../i18n/web.fa';
 import { Banner, Button, KV, Ltr, StateSwitch } from '../ui/kit';
-import { formatTimestamp } from '../format';
+import { formatTimestamp, formatNumber } from '../format';
 
 /**
  * «فشرده‌سازی داده‌های قدیمی» — Round 9 C3: the data compaction's DRY RUN, for the owner.
@@ -72,12 +72,12 @@ function Counts({ preview }: { preview: DataCompactionPreview }) {
           DATA_COMPACTION_CLASS_TABLES[entry.class].map((table) => (
             <tr key={`${entry.class}:${table}`}>
               <td>{t(CLASS_LABEL[entry.class])}</td>
-              <td>{t('web.dcp_days').replace('{n}', String(entry.retentionDays))}</td>
+              <td>{t('web.dcp_days').replace('{n}', formatNumber(entry.retentionDays))}</td>
               <td>{formatTimestamp(entry.cutoff)}</td>
               <td>
                 <Ltr>{table}</Ltr>
               </td>
-              <td>{String(entry.counts[table] ?? 0)}</td>
+              <td>{formatNumber(entry.counts[table] ?? 0)}</td>
             </tr>
           )),
         )}
@@ -104,7 +104,7 @@ function Preview({ preview }: { preview: DataCompactionPreview }) {
             ...(last.stopReason === null
               ? []
               : [[t('web.dcp_last_reason'), t(REASON_LABEL[last.stopReason])] as [string, string]]),
-            [t('web.dcp_last_total'), String(total(last.counts))],
+            [t('web.dcp_last_total'), formatNumber(total(last.counts))],
           ]}
         />
       )}

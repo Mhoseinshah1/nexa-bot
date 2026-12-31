@@ -1,3 +1,4 @@
+import { titleText } from '../digits';
 import { useId, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import {
@@ -76,7 +77,7 @@ export function LuckyWheelTry({
             <option value="">{t('web.lucky_wheel_try_random')}</option>
             {prizes.map(({ id, title }) => (
               <option key={id} value={id}>
-                {title}
+                {titleText(title)}
               </option>
             ))}
           </Select>
@@ -109,7 +110,7 @@ export function LuckyWheelTry({
         <Banner title={t('web.lucky_wheel_try_result')}>
           <KV
             items={[
-              [t('web.lucky_wheel_row_title'), result.prize.title],
+              [t('web.lucky_wheel_row_title'), titleText(result.prize.title)],
               [
                 t('web.lucky_wheel_try_state'),
                 t(result.status === null ? 'web.lucky_wheel_try_paused' : STATUSES[result.status]),

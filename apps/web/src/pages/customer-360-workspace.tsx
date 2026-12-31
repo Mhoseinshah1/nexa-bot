@@ -1,3 +1,4 @@
+import { titleText } from '../digits';
 import { useQuery } from '@tanstack/react-query';
 import {
   type CustomerWorkspaceOrder,
@@ -122,7 +123,7 @@ export function CustomerLatestCard({ customerId }: { customerId: string }) {
           onClick={onLink}
           className="strong"
         >
-          {row.lineTitle}
+          {titleText(row.lineTitle)}
         </a>
       ),
     },

@@ -1,3 +1,4 @@
+import { persianDigits } from './digits';
 import {
   OWNER_ROLE_KEY,
   REPORT_RANGES,
@@ -113,8 +114,8 @@ export function formatBasisPoints(basisPoints: bigint): string {
   const whole = abs / 100n;
   const tenth = (abs % 100n) / 10n;
   const text = tenth === 0n ? `${whole}` : `${whole}.${tenth}`;
-  if (abs === 0n) return '0%';
-  return `${negative ? '−' : '+'}${text}%`;
+  if (abs === 0n) return persianDigits('0%');
+  return persianDigits(`${negative ? '−' : '+'}${text}%`);
 }
 
 /** A rate on the wire (basis points or null) as text; null is "—", never 0%. */
@@ -122,7 +123,7 @@ export function formatRate(basisPoints: number | null): string {
   if (basisPoints === null) return '—';
   const whole = Math.floor(basisPoints / 100);
   const tenth = Math.floor((basisPoints % 100) / 10);
-  return tenth === 0 ? `${whole}%` : `${whole}.${tenth}%`;
+  return persianDigits(tenth === 0 ? `${whole}%` : `${whole}.${tenth}%`);
 }
 
 /** The series values a chart plots, `null` for a bucket that has not begun. */

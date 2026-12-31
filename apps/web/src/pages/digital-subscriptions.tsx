@@ -1,3 +1,4 @@
+import { titleText } from '../digits';
 import { useId, useState } from 'react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -205,7 +206,7 @@ export function SubscriptionList({
       header: t('web.dsub_product'),
       render: (one) => (
         <button type="button" className="link strong" onClick={() => setChosen(one.orderId)}>
-          {one.productTitle}
+          {titleText(one.productTitle)}
         </button>
       ),
     },
@@ -359,7 +360,7 @@ function SubscriptionDrawer({
             <KV
               items={[
                 [t('web.dsub_customer'), one.customer?.name ?? '—'],
-                [t('web.dsub_product'), `${one.productTitle} · ${one.variantTitle}`],
+                [t('web.dsub_product'), titleText(`${one.productTitle} · ${one.variantTitle}`)],
                 [t('web.order_quantity'), formatNumber(one.quantity)],
                 [t('web.dsub_duration'), daysText(one.durationDays)],
                 [t('web.dsub_rule'), t(`web.dsub_rule_${one.periodStart}`)],

@@ -42,6 +42,7 @@ import {
   reportExportUrl,
   type ReportRangeSelection,
 } from '../api/client';
+import { persianDigits, titleText } from '../digits';
 import { formatMoney, formatTrafficGbText } from '../format';
 import { LEDGER_REASON_LABELS } from './mirza-labels';
 import { t, type WebKey } from '../i18n/web.fa';
@@ -339,8 +340,8 @@ function PeriodNote({
   const compare = useContext(Compare);
   const span = (side: { startLocal: string; endLocalInclusive: string }) =>
     side.startLocal === side.endLocalInclusive
-      ? side.startLocal
-      : `${side.startLocal} – ${side.endLocalInclusive}`;
+      ? persianDigits(side.startLocal)
+      : persianDigits(`${side.startLocal} – ${side.endLocalInclusive}`);
   return (
     <p className="faint small">
       {t('web.report_period_current')} <Quantity>{span(period.current)}</Quantity> ·{' '}
@@ -366,8 +367,8 @@ const CALENDAR_LOCALE: Readonly<Record<Calendar, string>> = {
 };
 
 /**
- * An instant in the TENANT's zone and calendar, Latin digits: `1405/07/03 14:05` for a
- * Jalali tenant, `2026/09/25 14:05` for a Gregorian one — the calendar the period and the
+ * An instant in the TENANT's zone and calendar: `۱۴۰۵/۰۷/۰۳ ۱۴:۰۵` for a
+ * Jalali tenant, `۲۰۲۶/۰۹/۲۵ ۱۴:۰۵` for a Gregorian one — the calendar the period and the
  * exports use, never the browser's.
  */
 export function formatInstantIn(iso: string, timezone: string, calendar: Calendar): string {
@@ -381,7 +382,9 @@ export function formatInstantIn(iso: string, timezone: string, calendar: Calenda
     hourCycle: 'h23',
   }).formatToParts(new Date(iso));
   const get = (type: string) => parts.find((p) => p.type === type)?.value ?? '';
-  return `${get('year')}/${get('month')}/${get('day')} ${get('hour')}:${get('minute')}`;
+  return persianDigits(
+    `${get('year')}/${get('month')}/${get('day')} ${get('hour')}:${get('minute')}`,
+  );
 }
 
 function RefreshButton() {
@@ -2256,7 +2259,7 @@ function ProductTable({ data }: { data: ReportFinancialResponse }) {
             key: 'title',
             header: t('web.report_col_product'),
             wrap: true,
-            render: (r) => <bdi>{r.title}</bdi>,
+            render: (r) => <bdi>{titleText(r.title)}</bdi>,
           },
           {
             key: 'orders',

@@ -1,3 +1,4 @@
+import { persianDigits } from '../digits';
 import { PageMoreMenu } from '../ui/page-more-menu';
 import {
   useCallback,
@@ -195,11 +196,13 @@ export function RemindersPage({
         <>
           {/* Read right to left, as the demo reads the day sequence. */}
           <bdi dir="rtl">
-            {[
-              days('reminders.expiry_early_days'),
-              days('reminders.expiry_first_days'),
-              days('reminders.expiry_second_days'),
-            ].join(' · ')}
+            {persianDigits(
+              [
+                days('reminders.expiry_early_days'),
+                days('reminders.expiry_first_days'),
+                days('reminders.expiry_second_days'),
+              ].join(' · '),
+            )}
           </bdi>{' '}
           {t('web.reminders_unit_days')}
         </>
@@ -263,7 +266,7 @@ export function RemindersPage({
       summary:
         absoluteThresholds.length > 0 ? (
           <>
-            {absoluteThresholds.join(' · ')} {t('web.reminders_absolute_gb_unit')}
+            {persianDigits(absoluteThresholds.join(' · '))} {t('web.reminders_absolute_gb_unit')}
           </>
         ) : (
           <>
@@ -313,7 +316,9 @@ export function RemindersPage({
       templates: DIGITAL_TEMPLATES,
       summary: (
         <>
-          <bdi dir="rtl">{digitalDays.length === 0 ? '—' : digitalDays.join(' · ')}</bdi>{' '}
+          <bdi dir="rtl">
+            {digitalDays.length === 0 ? '—' : persianDigits(digitalDays.join(' · '))}
+          </bdi>{' '}
           {t('web.reminders_unit_days')}
         </>
       ),

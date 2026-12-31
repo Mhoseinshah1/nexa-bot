@@ -377,7 +377,7 @@ export const WEB_FA_BOT_2 = {
   'web.bot_buttons_error_rejected_token':
     'تلگرام توکن ذخیره‌شده را رد کرد؛ توکن را در صفحهٔ «ربات‌ها» جایگزین کنید.',
   'web.bot_buttons_error_rejected_list':
-    'تلگرام فهرست دستورها را نپذیرفت؛ توضیح دستورها را بررسی کنید (نباید خالی یا بلندتر از 256 نویسه باشد).',
+    'تلگرام فهرست دستورها را نپذیرفت؛ توضیح دستورها را بررسی کنید (نباید خالی یا بلندتر از ۲۵۶ نویسه باشد).',
   'web.bot_buttons_error_other': 'خطای غیرمنتظره؛ جزئیات در گزارش عملیاتی ثبت شده است.',
   'web.bot_buttons_no_bots': 'رباتی برای همگام‌سازی نیست.',
   'web.bot_buttons_sync_stopped_hint':
@@ -429,7 +429,7 @@ export const WEB_FA_BOT_2 = {
   'web.appearance_col_enabled': 'روشن',
   'web.appearance_col_preview': 'پیش‌نمایش',
   'web.appearance_custom_id_hint': 'شناسهٔ عددی؛ خالی یعنی فقط ایموجی پیش‌فرض.',
-  'web.appearance_custom_id_invalid': 'شناسهٔ ایموجی سفارشی فقط رقم است (حداکثر 32 رقم).',
+  'web.appearance_custom_id_invalid': 'شناسهٔ ایموجی سفارشی فقط رقم است (حداکثر ۳۲ رقم).',
   'web.appearance_preview_custom': 'با ایموجی سفارشی',
   'web.appearance_preview_fallback': 'ایموجی پیش‌فرض',
   'web.appearance_reset': 'بازنشانی',

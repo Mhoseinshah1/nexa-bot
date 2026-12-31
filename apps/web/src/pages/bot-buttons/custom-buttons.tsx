@@ -1,3 +1,4 @@
+import { formatNumber } from '../../format';
 import { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -390,7 +391,7 @@ function CustomButtonModal({
       <div className="stack">
         <Field
           label={t('web.cmb_label_label')}
-          hint={`${t('web.cmb_label_hint')} (${String(labelLength)}/${String(CUSTOM_MENU_LABEL_MAX)})`}
+          hint={`${t('web.cmb_label_hint')} (${formatNumber(labelLength)}/${formatNumber(CUSTOM_MENU_LABEL_MAX)})`}
           htmlFor="cmb-label"
           {...(labelError === undefined ? {} : { error: labelError })}
         >
@@ -440,7 +441,7 @@ function CustomButtonModal({
                 ? 'web.cmb_note_label'
                 : 'web.cmb_caption_label',
           )}
-          hint={`${String(bodyLength)}/${String(bodyMax)}`}
+          hint={`${formatNumber(bodyLength)}/${formatNumber(bodyMax)}`}
           htmlFor="cmb-body"
           {...(bodyError === undefined ? {} : { error: bodyError })}
         >

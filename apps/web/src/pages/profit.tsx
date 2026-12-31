@@ -1,3 +1,4 @@
+import { persianDigits } from '../digits';
 import { useId, useState, type ReactNode } from 'react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -877,8 +878,8 @@ function EstimateCosts({
       <div className="stack">
         <p>
           {fill(t('web.estimate_range'), {
-            start: period.startLocal,
-            end: period.endLocalInclusive,
+            start: persianDigits(period.startLocal),
+            end: persianDigits(period.endLocalInclusive),
           })}
         </p>
         <p className="muted small">{t('web.estimate_note')}</p>

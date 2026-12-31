@@ -230,7 +230,7 @@ export function NotificationBell() {
   const unread = summary.data?.unread ?? 0;
   const label =
     unread > 0
-      ? `${t('web.nc_bell')}: ${String(unread)}${summary.data?.atLeast === true ? '+' : ''} ${t('web.nc_bell_unread')}`
+      ? `${t('web.nc_bell')}: ${formatNumber(unread)}${summary.data?.atLeast === true ? '+' : ''} ${t('web.nc_bell_unread')}`
       : t('web.nc_bell');
   const tone =
     summary.data?.highestUnread === 'ERROR' || summary.data?.highestUnread === 'CRITICAL'
@@ -250,7 +250,7 @@ export function NotificationBell() {
         <Icon name="bell" />
         {unread > 0 && (
           <span className={`nc-bell-count ${tone}`} aria-hidden="true">
-            {unread > 99 ? '99+' : String(unread)}
+            {unread > 99 ? `${formatNumber(99)}+` : formatNumber(unread)}
             {summary.data?.atLeast === true && unread <= 99 ? '+' : ''}
           </span>
         )}

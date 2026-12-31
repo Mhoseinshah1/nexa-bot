@@ -1,3 +1,6 @@
+import { latinDigits } from '../ui/jalali';
+import { persianDigits } from '../digits';
+import { formatNumber } from '../format';
 import { useLoadedSearch } from '../ui/loaded-search';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -185,11 +188,7 @@ function KindTags({ kinds }: { kinds: readonly CampaignActionKind[] }) {
 }
 
 function Moment({ value }: { value: { date: string; time: string } }) {
-  return (
-    <Ltr>
-      {value.date.replaceAll('-', '/')} {value.time}
-    </Ltr>
-  );
+  return <Ltr>{persianDigits(`${value.date.replaceAll('-', '/')} ${value.time}`)}</Ltr>;
 }
 
 function kindsText(kinds: readonly CampaignActionKind[]): string {
@@ -1110,7 +1109,7 @@ function CampaignForm({
                     dir="ltr"
                     placeholder="1405-07-10"
                     value={state.startDate}
-                    onChange={(event) => set('startDate', event.target.value.trim())}
+                    onChange={(event) => set('startDate', latinDigits(event.target.value.trim()))}
                   />
                   <TimeField24
                     label={`${t('web.campaign_start')} — ${t('web.cb_time')}`}
@@ -1130,7 +1129,7 @@ function CampaignForm({
                     dir="ltr"
                     placeholder="1405-07-20"
                     value={state.endDate}
-                    onChange={(event) => set('endDate', event.target.value.trim())}
+                    onChange={(event) => set('endDate', latinDigits(event.target.value.trim()))}
                   />
                   <TimeField24
                     label={`${t('web.campaign_end')} — ${t('web.cb_time')}`}
@@ -2121,7 +2120,7 @@ function ConfirmCard({
     <Field
       htmlFor={`campaign-typed-${key}`}
       label={t('web.campaign_type_count')}
-      hint={`${t('web.campaign_type_count_hint')} ${String(count)}`}
+      hint={`${t('web.campaign_type_count_hint')} ${formatNumber(count)}`}
     >
       <input
         id={`campaign-typed-${key}`}

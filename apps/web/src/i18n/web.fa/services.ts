@@ -44,7 +44,7 @@ export const WEB_FA_SERVICES = {
   'web.ad_report': 'حساب‌های نامنطبق در گزارش محلی',
   'web.ad_report_hint':
     'گزارش کامل پیش‌نمایش همین مجموعه را انتخاب کنید. فایل فقط در مرورگر بررسی می‌شود. هیچ حسابی از این صفحه حذف نمی‌شود.',
-  'web.ad_report_error': 'فایل معتبر نیست، بیش از 16 مگابایت است یا به این مجموعه تعلق ندارد.',
+  'web.ad_report_error': 'فایل معتبر نیست، بیش از ۱۶ مگابایت است یا به این مجموعه تعلق ندارد.',
   'web.ad_ordinal': 'ردیف گزارش',
   'web.ad_ambiguous': 'مالکیت مبهم',
   'web.ad_spelling': 'تفاوت نام یا مالکیت',
@@ -413,9 +413,9 @@ export const WEB_FA_SERVICES = {
   'web.soc_filter_location': 'لوکیشن',
   'web.soc_filter_expiring': 'انقضا',
   'web.soc_expiring_all': 'همه',
-  'web.soc_expiring_24h': '24 ساعت آینده',
-  'web.soc_expiring_3d': '3 روز آینده',
-  'web.soc_expiring_7d': '7 روز آینده',
+  'web.soc_expiring_24h': '۲۴ ساعت آینده',
+  'web.soc_expiring_3d': '۳ روز آینده',
+  'web.soc_expiring_7d': '۷ روز آینده',
   'web.soc_mass_title': 'عملیات گروهی روی سرویس‌های فیلترشده',
   'web.soc_mass_hint':
     'روی همان سرویس‌هایی که فیلترهای بالا انتخاب می‌کنند؛ ابتدا پیش‌نمایش، سپس تأیید. هر سرویس جداگانه پردازش و نتیجه‌اش ثبت می‌شود.',
@@ -529,7 +529,7 @@ export const WEB_FA_SERVICES = {
   'web.reminders_first_days': 'یادآور اول',
   'web.reminders_second_days': 'یادآور دوم',
   'web.reminders_days_hint':
-    'چند روز پیش از انقضا، از 1 تا 30. یادآور اول باید زودتر از یادآور دوم باشد.',
+    'چند روز پیش از انقضا، از ۱ تا ۳۰. یادآور اول باید زودتر از یادآور دوم باشد.',
   'web.reminders_unit_days': 'روز پیش از انقضا',
   'web.reminders_usage_title': 'کاهش حجم',
   'web.reminders_usage_hint':
@@ -539,7 +539,7 @@ export const WEB_FA_SERVICES = {
   'web.reminders_usage_second': 'هشدار دوم',
   'web.reminders_usage_final': 'هشدار پایانی',
   'web.reminders_usage_values_hint':
-    'درصد حجم باقی‌مانده، از 0 تا 99. هر هشدار باید با حجم باقی‌ماندهٔ کمتری از هشدار قبلی باشد.',
+    'درصد حجم باقی‌مانده، از ۰ تا ۹۹. هر هشدار باید با حجم باقی‌ماندهٔ کمتری از هشدار قبلی باشد.',
   'web.reminders_unit_percent': 'درصد باقی‌مانده',
   'web.reminders_wallet_title': 'کمبود موجودی کیف پول',
   'web.reminders_wallet_hint':
@@ -556,7 +556,7 @@ export const WEB_FA_SERVICES = {
   'web.reminders_flag_pending': 'یادآور پرداخت در انتظار',
   'web.reminders_pending_minutes': 'زمان یادآوری',
   'web.reminders_pending_minutes_hint':
-    'چند دقیقه پیش از پایان مهلت، از 5 تا 30. پرداختی که کمتر از 5 دقیقه از ایجادش گذشته یا کمتر از 3 دقیقه به پایان مهلتش مانده یادآوری نمی‌شود.',
+    'چند دقیقه پیش از پایان مهلت، از ۵ تا ۳۰. پرداختی که کمتر از ۵ دقیقه از ایجادش گذشته یا کمتر از ۳ دقیقه به پایان مهلتش مانده یادآوری نمی‌شود.',
   // HF-A9: the quiet-hours card.
   'web.reminders_quiet_title': 'ساعات سکوت',
   'web.reminders_quiet_hint':
@@ -564,7 +564,7 @@ export const WEB_FA_SERVICES = {
   'web.reminders_flag_quiet': 'فعال بودن ساعات سکوت',
   'web.reminders_quiet_start': 'ساعت شروع',
   'web.reminders_quiet_end': 'ساعت پایان',
-  'web.reminders_quiet_time_hint': 'ساعت و دقیقه، 24ساعته.',
+  'web.reminders_quiet_time_hint': 'ساعت و دقیقه، ۲۴ساعته.',
   'web.reminders_quiet_overnight':
     'ساعت پایان پیش از ساعت شروع است، پس بازه از نیمه‌شب می‌گذرد و تا ساعت پایانِ روز بعد ادامه دارد.',
   'web.reminders_quiet_same':
@@ -598,7 +598,7 @@ export const WEB_FA_SERVICES = {
     'قالب توضیح حداکثر {max} نویسه است؛ این قالب {count} نویسه دارد.',
   'web.connection_files_length': '{count} از {max} نویسه',
   'web.connection_files_length_warning':
-    'تلگرام توضیح فایل را حداکثر 1024 نویسه می‌پذیرد. اگر متن نهایی با مقدارهای واقعی بلندتر شود، هنگام ارسال کوتاه می‌شود و «…» در پایانش می‌آید.',
+    'تلگرام توضیح فایل را حداکثر ۱۰۲۴ نویسه می‌پذیرد. اگر متن نهایی با مقدارهای واقعی بلندتر شود، هنگام ارسال کوتاه می‌شود و «…» در پایانش می‌آید.',
   'web.connection_files_placement': 'محل توضیح',
   'web.connection_files_placement_last': 'فقط زیر آخرین فایل',
   'web.connection_files_placement_every': 'زیر همهٔ فایل‌ها',
@@ -647,7 +647,7 @@ export const WEB_FA_SERVICES = {
     'هر نشانگر روی ربات‌هایی که ایموجی پرمیوم را پشتیبانی می‌کنند به ایموجی سفارشیِ تنظیم‌شده در «ظاهر ربات» و در غیر این صورت به ایموجی معمولی آن تبدیل می‌شود.',
   'web.delivery_tutorial_length': '{count} از {max} نویسه',
   'web.delivery_tutorial_caption_fallback':
-    'این متن در توضیح ویدیو (حداکثر 1024 نویسه) جا نمی‌شود؛ ویدیو جداگانه و متن کامل در پیام بعدی فرستاده می‌شود و هیچ بخشی بریده نمی‌شود.',
+    'این متن در توضیح ویدیو (حداکثر ۱۰۲۴ نویسه) جا نمی‌شود؛ ویدیو جداگانه و متن کامل در پیام بعدی فرستاده می‌شود و هیچ بخشی بریده نمی‌شود.',
   'web.delivery_tutorial_video': 'ویدیوی آموزش',
   'web.delivery_tutorial_video_optional': 'ویدیوی آموزش (اختیاری در این حالت)',
   'web.delivery_tutorial_video_hint':
@@ -743,7 +743,7 @@ export const WEB_FA_SERVICES = {
   'web.service_locations_max_changes': 'حداکثر تعداد تغییر',
   'web.service_locations_period_days': 'در بازهٔ چند روز',
   'web.service_locations_limit_hint':
-    'اختیاری و همراه هم؛ مثلاً 2 تغییر در 30 روز. خالی یعنی بدون سقف.',
+    'اختیاری و همراه هم؛ مثلاً ۲ تغییر در ۳۰ روز. خالی یعنی بدون سقف.',
   'web.service_locations_limit_pair': 'حداکثر تعداد تغییر و بازهٔ روز را با هم وارد کنید.',
   'web.service_locations_limits': 'محدودیت‌ها',
   'web.service_locations_no_limits': 'بدون محدودیت',
@@ -776,8 +776,8 @@ export const WEB_FA_SERVICES = {
   'web.service_locations_error_currency': 'قیمت باید با واحد پول فروش این نصب باشد.',
   'web.service_locations_error_product_panel': 'این محصول روی پنل انتخاب‌شده فروخته نمی‌شود.',
   'web.service_locations_error_panel_full':
-    'این پنل به حداکثر تعداد لوکیشن رسیده است (20 ردیف، همراه با ردیف‌های مخصوص محصول).',
-  'web.service_locations_error_count': 'به حداکثر تعداد لوکیشن‌های این نصب (500) رسیده‌اید.',
+    'این پنل به حداکثر تعداد لوکیشن رسیده است (۲۰ ردیف، همراه با ردیف‌های مخصوص محصول).',
+  'web.service_locations_error_count': 'به حداکثر تعداد لوکیشن‌های این نصب (۵۰۰) رسیده‌اید.',
 
   'web.order_pricing_title': 'قیمت‌گذاری این سفارش',
   'web.order_pricing_hint':
@@ -831,12 +831,17 @@ export const WEB_FA_SERVICES = {
   'web.order_custom_service_hint':
     'همان‌طور که هنگام ثبت سفارش ثبت شد؛ ویرایش یا حذف قاعده‌ها این ارقام را تغییر نمی‌دهد.',
   'web.order_custom_service_none': 'برای این سفارش شرایط سرویس دلخواهی ثبت نشده است.',
-  'web.services_view_expiring_3d': 'تمام می‌شوند تا 3 روز',
-  'web.services_view_expiring_24h': 'تمام می‌شوند تا 24 ساعت',
+  'web.services_view_expiring_3d': 'تمام می‌شوند تا ۳ روز',
+  'web.services_view_expiring_24h': 'تمام می‌شوند تا ۲۴ ساعت',
   'web.services_view_unreconciled': 'نامشخص روی پنل',
   'web.services_view_delivery_failed': 'لینک به مشتری نرسید',
   'web.services_view_suspended': 'موقتاً قطع',
   'web.orders_tab_all': 'همه سفارش‌ها',
+  'web.orders_digital_restricted': 'دسترسی محدود',
+  'web.orders_digital_restricted_hint': 'نقش شما اجازهٔ دیدن این بخش از سفارش دیجیتال را ندارد.',
+  'web.orders_digital_missing_hint': 'این بخش برای سفارش ثبت نشده است.',
+  'web.orders_digital_no_total': 'مبلغ ثبت نشده',
+  'web.orders_digital_no_customer': 'مشتری ثبت نشده',
   'web.orders_tab_vpn': 'سفارش‌های VPN',
   'web.orders_view_awaiting': 'منتظر پرداخت',
   'web.orders_view_refunded': 'برگشت‌خورده',
@@ -877,7 +882,7 @@ export const WEB_FA_SERVICES = {
   'web.reminders_quiet_note': 'یادآورهای معتبر بعد از پایان ساعت سکوت ارسال می‌شوند.',
   'web.service_refunds_count_error': 'خطا در خواندن',
   'web.services_scope_live': 'جاری',
-  'web.services_scope_expiring': 'انقضا تا 3 روز',
+  'web.services_scope_expiring': 'انقضا تا ۳ روز',
   'web.service_refunds_checking': 'در حال بررسی',
   'web.service_refunds_word': 'درخواست',
 } as const;

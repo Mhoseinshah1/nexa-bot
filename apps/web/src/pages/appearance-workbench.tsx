@@ -1,3 +1,4 @@
+import { formatNumber } from '../format';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -594,7 +595,8 @@ function ScopedAppearanceWorkbench({
           )}
           <div className="r3-bulk-count">
             <span role="status">
-              {t('web.appearance_bulk_selected')} <bdi dir="ltr">{targets.length} / 60</bdi>
+              {t('web.appearance_bulk_selected')}{' '}
+              <bdi dir="ltr">{formatNumber(targets.length)} / 60</bdi>
             </span>
             {targets.length > 0 && (
               <Button
@@ -806,7 +808,7 @@ function ScopedAppearanceWorkbench({
               });
             }}
           >
-            {t('web.appearance_workbench_review')} ({targets.length})
+            {t('web.appearance_workbench_review')} ({formatNumber(targets.length)})
           </Button>
         </div>
       )}
@@ -881,7 +883,10 @@ function ScopedAppearanceWorkbench({
             </Disclosure>
           ))}
           {unchanged.length > 0 && (
-            <Disclosure variant="boxed" summary={`${t(ISSUES.unchanged)} (${unchanged.length})`}>
+            <Disclosure
+              variant="boxed"
+              summary={`${t(ISSUES.unchanged)} (${formatNumber(unchanged.length)})`}
+            >
               <ul className="r3-unchanged">
                 {unchanged.map((change) => (
                   <li key={change.id}>
@@ -930,7 +935,7 @@ function ScopedAppearanceWorkbench({
           )}
           <p className="muted small">{t('web.appearance_workbench_main_note')}</p>
           <Button type="button" disabled={busy || !canApply} onClick={() => setConfirmed(true)}>
-            {t('web.appearance_workbench_apply')} ({chosen.length})
+            {t('web.appearance_workbench_apply')} ({formatNumber(chosen.length)})
           </Button>
           {confirmed && (
             <ConfirmDialog

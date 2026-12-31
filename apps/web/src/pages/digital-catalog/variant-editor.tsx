@@ -33,6 +33,7 @@ import {
   type ProductRow,
   type VariantRow,
 } from './editor';
+import { formatNumber } from '../../format';
 
 type Plan = VariantRow['fulfillmentPlan'];
 type Status = VariantRow['status'];
@@ -214,7 +215,7 @@ export function formTitle(form: FormRow): string {
 }
 
 function versionTitle(version: number): string {
-  return t('web.digital_version').replace('{version}', String(version));
+  return t('web.digital_version').replace('{version}', formatNumber(version));
 }
 
 function formRef(key: string) {

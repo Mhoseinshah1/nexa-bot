@@ -1,3 +1,4 @@
+import { persianDigits } from '../digits';
 import { DashboardRangeDialog } from './dashboard-range';
 import { DashRail } from '../workspace';
 import { DigitalSalesCard, useDigitalSalesMetrics } from './digital-sales-metrics';
@@ -584,11 +585,12 @@ function BusinessKpis({
           )}
           meta={
             <span className="db-period">
-              <bdi dir="ltr">{current.startLocal}</bdi>
+              <bdi dir="ltr">{persianDigits(current.startLocal)}</bdi>
               {current.startLocal !== current.endLocalInclusive && (
                 <>
                   {' '}
-                  {t('web.report_range_to')} <bdi dir="ltr">{current.endLocalInclusive}</bdi>
+                  {t('web.report_range_to')}{' '}
+                  <bdi dir="ltr">{persianDigits(current.endLocalInclusive)}</bdi>
                 </>
               )}
             </span>
@@ -756,6 +758,8 @@ function OperationsKpis({
   const troubled = (fleet?.health ?? []).filter(
     (row) => row.count > 0 && TROUBLED_HEALTH.includes(row.state),
   );
+  const healthy = fleet?.health.find((row) => row.state === 'HEALTHY')?.count ?? 0;
+  const unchecked = fleet?.health.find((row) => row.state === 'UNCHECKED')?.count ?? 0;
   const down = troubled.some((row) => row.state !== 'DEGRADED');
   const needsReview =
     provisioning === null ? 0 : provisioning.unknown + provisioning.unreconciledServices;
@@ -776,19 +780,23 @@ function OperationsKpis({
           size="card"
           label={t('web.dashboard_active_panels')}
           icon="panels"
-          value={formatNumber(fleet.active)}
-          unit={`/ ${formatNumber(fleet.total)}`}
+          // Healthy, not merely enabled: a panel can be active and unreachable, or never probed.
+          value={formatNumber(healthy)}
+          unit={t('web.dashboard_panels_healthy_of').replace('{n}', formatNumber(fleet.active))}
           {...(down
             ? { tone: 'alert' as const }
             : troubled.length > 0
               ? { tone: 'warn' as const }
               : {})}
           meta={
-            troubled.length === 0 ? (
+            troubled.length === 0 && unchecked === 0 ? (
               t('web.dashboard_panels_ok')
             ) : (
               <span>
-                {troubled.map((row, index) => (
+                {[
+                  ...troubled,
+                  ...(unchecked > 0 ? [{ state: 'UNCHECKED' as const, count: unchecked }] : []),
+                ].map((row, index) => (
                   <span key={row.state}>
                     {index > 0 && ' · '}
                     <Num value={row.count} />{' '}

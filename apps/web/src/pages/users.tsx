@@ -12,7 +12,7 @@ import {
   type CustomerSummaryResponse,
 } from '@nexa/contracts';
 import { fetchCustomers } from '../api/client';
-import { formatTimestamp } from '../format';
+import { formatTimestamp, timestampForExport } from '../format';
 import { mayRequest, queryState } from '../view-state';
 import { t } from '../i18n/web.fa';
 import { setQueries, setQuery, useLinkHandler, type Route } from '../router';
@@ -274,8 +274,8 @@ export function UsersPage({
       value: (row) =>
         t(row.status === 'ACTIVE' ? 'web.user_status_active' : 'web.user_status_blocked'),
     },
-    { header: t('web.user_first_seen'), value: (row) => formatTimestamp(row.firstSeenAt) },
-    { header: t('web.user_last_seen'), value: (row) => formatTimestamp(row.lastSeenAt) },
+    { header: t('web.user_first_seen'), value: (row) => timestampForExport(row.firstSeenAt) },
+    { header: t('web.user_last_seen'), value: (row) => timestampForExport(row.lastSeenAt) },
   ];
 
   const columns: readonly Column<CustomerSummaryResponse>[] = [

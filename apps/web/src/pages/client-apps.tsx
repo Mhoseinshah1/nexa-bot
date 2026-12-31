@@ -682,7 +682,11 @@ export function ClientAppsPage({ denied, mayEdit }: { denied: boolean; mayEdit: 
         <span className="strong ca-name">{row.name}</span>
       ),
     },
-    { key: 'order', header: t('web.client_apps_order'), render: (row) => String(row.sortOrder) },
+    {
+      key: 'order',
+      header: t('web.client_apps_order'),
+      render: (row) => formatNumber(row.sortOrder),
+    },
     {
       key: 'status',
       header: t('web.client_apps_status'),
@@ -795,12 +799,12 @@ export function ClientAppsPage({ denied, mayEdit }: { denied: boolean; mayEdit: 
               {CLIENT_APP_PLATFORMS.map((platform) => (
                 <option key={platform} value={platform}>
                   {t(PLATFORM_LABELS[platform])} (
-                  {rows.filter((row) => row.platform === platform).length})
+                  {formatNumber(rows.filter((row) => row.platform === platform).length)})
                 </option>
               ))}
             </select>
             <span className="muted small" role="status">
-              {matches.length} {t('web.client_apps_matches')}
+              {formatNumber(matches.length)} {t('web.client_apps_matches')}
             </span>
           </div>
           {matches.length === 0 ? (

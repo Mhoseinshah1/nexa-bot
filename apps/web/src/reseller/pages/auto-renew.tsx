@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { MoneyWire, ResellerAutoRenew } from '@nexa/contracts';
 import { errorText } from '../../error-text';
-import { formatMoneyText } from '../../format';
+import { formatMoneyText, formatNumber } from '../../format';
 import { t } from '../../i18n/web.fa';
 import { useSubmissionKey } from '../../submission-key';
 import { Banner, Button, Field, Select, Switch, useToast } from '../../ui/kit';
@@ -161,7 +161,7 @@ export function AutoRenewSwitch({
         <div className="rp-stack">
           <Banner tone="info">{t('web.rp_ar_pick_hint')}</Banner>
           <span className="muted small">
-            {t('web.rp_ar_note').replace('{n}', String(state.leadHours))}
+            {t('web.rp_ar_note').replace('{n}', formatNumber(state.leadHours))}
           </span>
           <Field label={t('web.rp_ar_plan')} htmlFor={`rp-ar-plan-${serviceId}`}>
             <Select

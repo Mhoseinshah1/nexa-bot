@@ -1,4 +1,5 @@
 import type { SupportAiTopic } from '@nexa/contracts';
+import { formatNumber } from '../format';
 import { t } from '../i18n/web.fa';
 import { ASSIST_TOPIC_LABELS } from './support-assist';
 
@@ -36,7 +37,7 @@ export function HandoffContextView({
       )}
       {stepsTried != null && (
         <li>
-          {t('web.bchat_handoff_context_steps')} {stepsTried.toLocaleString('fa-IR-u-nu-latn')}
+          {t('web.bchat_handoff_context_steps')} {formatNumber(stepsTried)}
         </li>
       )}
     </ul>

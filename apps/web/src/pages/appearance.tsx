@@ -20,7 +20,7 @@ import {
   saveAppearanceSlot,
   testAppearance,
 } from '../api/client';
-import { formatTimestamp } from '../format';
+import { formatTimestamp, formatNumber } from '../format';
 import { useSubmissionKey, type SubmissionKey } from '../submission-key';
 import { t, type WebKey } from '../i18n/web.fa';
 import { APPEARANCE_SLOT_LABEL as SLOT_LABEL } from '../appearance-labels';
@@ -321,16 +321,17 @@ export function AppearancePage({
                       onChange={(event) => setSlotFilter(event.target.value)}
                     >
                       <option value="all">
-                        {t('web.bx_display_all')} ({slots.length})
+                        {t('web.bx_display_all')} ({formatNumber(slots.length)})
                       </option>
                       <option value="custom">
-                        {t('web.appearance_preview_custom')} ({custom})
+                        {t('web.appearance_preview_custom')} ({formatNumber(custom)})
                       </option>
                       <option value="default">
-                        {t('web.appearance_preview_fallback')} ({slots.length - custom})
+                        {t('web.appearance_preview_fallback')} (
+                        {formatNumber(slots.length - custom)})
                       </option>
                       <option value="disabled">
-                        {t('web.appearance_slot_disabled')} ({stored - custom})
+                        {t('web.appearance_slot_disabled')} ({formatNumber(stored - custom)})
                       </option>
                     </select>
                   </div>
@@ -724,7 +725,7 @@ function TestCard({
       const outcome = result.bot.customEmojiTest?.outcome ?? 'UNREACHABLE';
       notify({
         tone: OUTCOME_TONE[outcome],
-        message: `${t(TOAST_LABEL[outcome])} ${t('web.appearance_decorated_slots')} ${String(result.decoratedSlots)}`,
+        message: `${t(TOAST_LABEL[outcome])} ${t('web.appearance_decorated_slots')} ${formatNumber(result.decoratedSlots)}`,
       });
       await client.invalidateQueries({ queryKey: ['appearance'] });
     },

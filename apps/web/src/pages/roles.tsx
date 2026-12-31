@@ -26,7 +26,7 @@ import {
   fetchManagedRoles,
   updateRole,
 } from '../api/client';
-import { formatTimestamp } from '../format';
+import { formatTimestamp, formatNumber } from '../format';
 import { t, type WebKey } from '../i18n/web.fa';
 import { PERMISSION_LABELS, roleLabel } from '../rbac-labels';
 import { useSubmissionKey } from '../submission-key';
@@ -235,12 +235,12 @@ function RoleRow({
         )}
       </div>
       <div className="muted small">
-        {t('web.rbac_permission_count').replace('{count}', String(role.permissions.length))}
+        {t('web.rbac_permission_count').replace('{count}', formatNumber(role.permissions.length))}
         {critical > 0 && (
           <>
             {' · '}
             <span className="danger">
-              {t('web.rbac_critical_count').replace('{count}', String(critical))}
+              {t('web.rbac_critical_count').replace('{count}', formatNumber(critical))}
             </span>
           </>
         )}
@@ -721,7 +721,7 @@ function EffectiveList({
         {data.roles.map((role) => roleLabel(role.key, role.name)).join(t('web.list_separator')) ||
           '—'}
         {' · '}
-        {t('web.rbac_permission_count').replace('{count}', String(data.effective.length))}
+        {t('web.rbac_permission_count').replace('{count}', formatNumber(data.effective.length))}
       </div>
       <PermissionCatalog
         keys={data.effective}

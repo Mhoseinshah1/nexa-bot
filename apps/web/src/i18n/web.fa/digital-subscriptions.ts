@@ -67,12 +67,12 @@ export const WEB_FA_DIGITAL_SUBSCRIPTIONS = {
   'web.dsub_editor_reminder_shop': 'مثل تنظیم کلی فروشگاه',
   'web.dsub_editor_reminder_own': 'روزهای دلخواه این محصول',
   'web.dsub_editor_days': 'چند روز مانده به پایان',
-  'web.dsub_editor_days_hint': 'با ویرگول جدا کنید؛ تا 5 عدد، هر کدام کمتر از مدت محصول.',
+  'web.dsub_editor_days_hint': 'با ویرگول جدا کنید؛ تا ۵ عدد، هر کدام کمتر از مدت محصول.',
   'web.reminders_digital_title': 'پایان اشتراک خدمات مجازی',
   'web.reminders_digital_note': 'پیش از پایان محصولات مدت‌دار به مشتری خبر می‌دهد.',
   'web.reminders_digital_hint':
     'هر نوبت برای هر سفارش یک بار فرستاده می‌شود. هر محصول می‌تواند روزهای خودش را داشته باشد.',
   'web.reminders_digital_days': 'چند روز مانده به پایان',
-  'web.reminders_digital_days_hint': 'با ویرگول جدا کنید؛ تا 5 نوبت و از بزرگ به کوچک.',
-  'web.reminders_digital_days_invalid': 'حداکثر 5 عدد متفاوت بین 1 تا 90، از بزرگ به کوچک بنویسید.',
+  'web.reminders_digital_days_hint': 'با ویرگول جدا کنید؛ تا ۵ نوبت و از بزرگ به کوچک.',
+  'web.reminders_digital_days_invalid': 'حداکثر ۵ عدد متفاوت بین ۱ تا ۹۰، از بزرگ به کوچک بنویسید.',
 } as const;

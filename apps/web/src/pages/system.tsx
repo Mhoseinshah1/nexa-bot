@@ -1267,7 +1267,7 @@ function AdminControls({ row, mayEdit }: { row: AdminSummary; mayEdit: boolean }
         tone: 'ok',
         message: t('web.admin_password_reset_done').replace(
           '{count}',
-          String(result.sessionsRevoked),
+          formatNumber(result.sessionsRevoked),
         ),
       });
       void queries.invalidateQueries({ queryKey: ['admin-sessions', row.id] });
@@ -1288,7 +1288,10 @@ function AdminControls({ row, mayEdit }: { row: AdminSummary; mayEdit: boolean }
       setProblem(null);
       notify({
         tone: 'ok',
-        message: t('web.admin_sessions_revoked_done').replace('{count}', String(result.revoked)),
+        message: t('web.admin_sessions_revoked_done').replace(
+          '{count}',
+          formatNumber(result.revoked),
+        ),
       });
       void queries.invalidateQueries({ queryKey: ['admin-sessions', row.id] });
     },
@@ -1324,7 +1327,7 @@ function AdminControls({ row, mayEdit }: { row: AdminSummary; mayEdit: boolean }
         message: (result.hadSecondFactor
           ? t('web.admin_second_factor_reset_done')
           : t('web.admin_second_factor_reset_none')
-        ).replace('{count}', String(result.sessionsRevoked)),
+        ).replace('{count}', formatNumber(result.sessionsRevoked)),
       });
       void queries.invalidateQueries({ queryKey: ['admin-sessions', row.id] });
     },

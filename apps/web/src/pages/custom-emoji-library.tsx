@@ -622,8 +622,8 @@ export function CustomEmojiLibrary({
             {review !== null && (
               <>
                 <p className="small">
-                  {t('web.appearance_emoji_import_preview')} · {review.value.length} ·{' '}
-                  {t('web.appearance_skipped')}: {review.duplicates}
+                  {t('web.appearance_emoji_import_preview')} · {formatNumber(review.value.length)} ·{' '}
+                  {t('web.appearance_skipped')}: {formatNumber(review.duplicates)}
                 </p>
                 <ul>
                   {review.value.map(({ id: emojiId, fallback, name }) => (

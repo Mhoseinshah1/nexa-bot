@@ -20,7 +20,7 @@ export const WEB_FA_DATA_EXPORT = {
   'web.data_export_list_title': 'خروجی‌های شما',
   'web.data_export_empty_title': 'هنوز خروجی نگرفته‌اید',
   'web.data_export_empty_hint':
-    'با «درخواست خروجی داده» فایل را بسازید؛ پس از آماده شدن 24 ساعت قابل دانلود است.',
+    'با «درخواست خروجی داده» فایل را بسازید؛ پس از آماده شدن ۲۴ ساعت قابل دانلود است.',
   'web.data_export_state_requested': 'در صف',
   'web.data_export_state_running': 'در حال ساخت',
   'web.data_export_state_ready': 'آماده',
@@ -31,7 +31,7 @@ export const WEB_FA_DATA_EXPORT = {
   'web.data_export_size': 'حجم فایل',
   'web.data_export_by_host': 'درخواست‌شده توسط میزبان',
   'web.data_export_download': 'دانلود ZIP',
-  'web.data_export_expired_hint': 'مهلت 24 ساعتهٔ دانلود تمام شد؛ خروجی تازه‌ای درخواست کنید.',
+  'web.data_export_expired_hint': 'مهلت ۲۴ ساعتهٔ دانلود تمام شد؛ خروجی تازه‌ای درخواست کنید.',
   'web.data_export_failed_hint': 'ساخت فایل ناموفق بود؛ دوباره درخواست دهید.',
   'web.data_export_failed_too_large_hint':
     'حجم داده از حد یک فایل ZIP بیشتر است؛ با مدیر سرور تماس بگیرید.',

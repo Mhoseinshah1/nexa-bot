@@ -23,7 +23,7 @@ import {
   fetchTenantMedia,
   uploadTenantMedia,
 } from '../api/client';
-import { formatTimestamp, splitBytes } from '../format';
+import { formatTimestamp, splitBytes, formatNumber } from '../format';
 import { useSubmissionKey } from '../submission-key';
 import { mayRequest } from '../view-state';
 import { useTenantMediaPicker, type PickedFile, type ReadyFile } from '../tenant-media-file';
@@ -379,7 +379,7 @@ function Commissions({ denied, referrerId }: { denied: boolean; referrerId: stri
       render: (row) => (
         <div className="g3-pair">
           <strong className="nowrap" title={t('web.referral_percent')}>
-            <Num value={String(row.percent)} /> {t('web.discount_percent_unit')}
+            <Num value={formatNumber(row.percent)} /> {t('web.discount_percent_unit')}
           </strong>
           <span className="small muted">{t(COMMISSION_SCOPE_LABELS[row.scope])}</span>
         </div>

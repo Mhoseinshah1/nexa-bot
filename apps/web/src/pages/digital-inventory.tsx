@@ -1,3 +1,4 @@
+import { titleText, typedFigure } from '../digits';
 import { useRoute, setQueries } from '../router';
 import { Drawer } from '../ui/overlays';
 import { useConfirmedClose } from '../ui/unsaved';
@@ -194,7 +195,11 @@ function IntakeForm({
 
   async function commit(event: FormEvent) {
     event.preventDefault();
-    if (preview === null || String(preview.newCount) !== typedCount || preview.newCount === 0)
+    if (
+      preview === null ||
+      String(preview.newCount) !== typedFigure(typedCount) ||
+      preview.newCount === 0
+    )
       return;
     setBusy(true);
     setFailure(null);
@@ -267,7 +272,7 @@ function IntakeForm({
             <option value="">{t('web.digital_inventory_choose')}</option>
             {variants.map((variant) => (
               <option key={variant.id} value={variant.id}>
-                {variant.productTitle} / {variant.title}
+                {titleText(variant.productTitle)} / {titleText(variant.title)}
               </option>
             ))}
           </Select>
@@ -354,7 +359,7 @@ function IntakeForm({
               <Button
                 type="submit"
                 variant="primary"
-                disabled={busy || typedCount !== String(preview.newCount)}
+                disabled={busy || typedFigure(typedCount) !== String(preview.newCount)}
               >
                 {t('web.digital_inventory_commit')}
               </Button>

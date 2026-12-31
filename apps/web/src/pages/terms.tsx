@@ -1,3 +1,4 @@
+import { persianDigits } from '../digits';
 import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -17,7 +18,7 @@ import {
   saveFeatureFlag,
   updateTermsDraft,
 } from '../api/client';
-import { formatRelative, formatTimestamp } from '../format';
+import { formatRelative, formatTimestamp, formatNumber } from '../format';
 import { useSubmissionKey } from '../submission-key';
 import { queryState } from '../view-state';
 import { t, type WebKey } from '../i18n/web.fa';
@@ -401,10 +402,13 @@ export function TermsPage({
                   max={data.statistics.customers}
                 />
                 <bdi dir="ltr">
-                  {Math.round(
-                    (data.statistics.acceptedCurrent * 1000) / data.statistics.customers,
-                  ) / 10}
-                  %
+                  {persianDigits(
+                    `${
+                      Math.round(
+                        (data.statistics.acceptedCurrent * 1000) / data.statistics.customers,
+                      ) / 10
+                    }%`,
+                  )}
                 </bdi>
               </div>
             )}
@@ -534,7 +538,7 @@ export function TermsPage({
           <Field
             label={t('web.terms_body_field')}
             htmlFor="terms-body"
-            hint={`${String(form.body.length)} / ${String(TERMS_BODY_MAX_LENGTH)}`}
+            hint={`${formatNumber(form.body.length)} / ${formatNumber(TERMS_BODY_MAX_LENGTH)}`}
           >
             <textarea
               id="terms-body"

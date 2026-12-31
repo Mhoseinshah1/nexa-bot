@@ -14,6 +14,7 @@ import {
   parseIsoDay,
 } from '../ui/jalali';
 import { type Route, setQueries } from '../router';
+import { formatNumber } from '../format';
 
 function normal(raw: string) {
   const value = latinDigits(raw.trim()).replace(/[./]/g, '-');
@@ -109,7 +110,7 @@ export function DashboardRangeDialog({
       return;
     }
     if (end - start + 1 > REPORT_CUSTOM_RANGE_MAX_DAYS) {
-      warn(t('web.db_range_limit').replace('{n}', String(REPORT_CUSTOM_RANGE_MAX_DAYS)));
+      warn(t('web.db_range_limit').replace('{n}', formatNumber(REPORT_CUSTOM_RANGE_MAX_DAYS)));
       return;
     }
     setQueries(route, [
@@ -183,7 +184,7 @@ export function DashboardRangeDialog({
                 data-in={start !== null && end !== null && start < n && end > n}
                 onClick={() => pick(date)}
               >
-                {i + 1}
+                {formatNumber(i + 1)}
               </button>
             );
           })}
@@ -191,7 +192,7 @@ export function DashboardRangeDialog({
         <div className="db-span">
           <span aria-live="polite">
             {start !== null && end !== null && end >= start
-              ? String(end - start + 1) + ' ' + t('web.db_selected_days')
+              ? formatNumber(end - start + 1) + ' ' + t('web.db_selected_days')
               : t(start === null ? 'web.db_pick_start' : 'web.db_pick_end')}
           </span>
           <button type="button" className="btn ghost sm" onClick={() => setView(monthValue(today))}>

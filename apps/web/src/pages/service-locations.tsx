@@ -23,7 +23,7 @@ import {
   fetchServiceLocations,
   updateServiceLocation,
 } from '../api/client';
-import { formatTimestampNumeric } from '../format';
+import { formatTimestampNumeric, formatNumber } from '../format';
 import { useSubmissionKey } from '../submission-key';
 import { queryState } from '../view-state';
 import { t, type WebKey } from '../i18n/web.fa';
@@ -310,14 +310,17 @@ export function ServiceLocationsPage({
     const parts: string[] = [];
     if (row.cooldownHours !== null) {
       parts.push(
-        t('web.service_locations_cooldown_value').replace('{hours}', String(row.cooldownHours)),
+        t('web.service_locations_cooldown_value').replace(
+          '{hours}',
+          formatNumber(row.cooldownHours),
+        ),
       );
     }
     if (row.maxChanges !== null && row.periodDays !== null) {
       parts.push(
         t('web.service_locations_limit_value')
-          .replace('{max}', String(row.maxChanges))
-          .replace('{days}', String(row.periodDays)),
+          .replace('{max}', formatNumber(row.maxChanges))
+          .replace('{days}', formatNumber(row.periodDays)),
       );
     }
     return parts.length === 0 ? t('web.service_locations_no_limits') : parts.join(' · ');

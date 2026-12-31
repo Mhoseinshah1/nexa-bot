@@ -55,7 +55,7 @@ import {
   type CashbackRuleWriteInput,
   type DiscountWriteInput,
 } from '../api/client';
-import { formatTimestamp } from '../format';
+import { formatTimestamp, formatNumber } from '../format';
 import { useSubmissionKey, type SubmissionKey } from '../submission-key';
 import { mayRequest, queryState } from '../view-state';
 import { t, type WebKey } from '../i18n/web.fa';
@@ -1733,7 +1733,7 @@ function CashbackRules({
       render: (row) => (
         <Badge tone="teal">
           <span className="nowrap">
-            <Num value={String(row.percent)} /> {t('web.discount_percent_unit')}
+            <Num value={formatNumber(row.percent)} /> {t('web.discount_percent_unit')}
           </span>
         </Badge>
       ),
@@ -2402,7 +2402,7 @@ function PreviewResult({ result }: { result: PricePreviewResponse }) {
                 </span>
               ) : (
                 <span key="c">
-                  {cashback.ruleLabel} — <Num value={String(cashback.percent)} />{' '}
+                  {cashback.ruleLabel} — <Num value={formatNumber(cashback.percent)} />{' '}
                   {t('web.discount_percent_unit')} — <Money value={cashback.amount} />
                 </span>
               ),
@@ -2413,7 +2413,8 @@ function PreviewResult({ result }: { result: PricePreviewResponse }) {
                   [
                     t('web.preview_personal_discount'),
                     <span key="p">
-                      <Num value={String(personal.percent)} /> {t('web.discount_percent_unit')} —{' '}
+                      <Num value={formatNumber(personal.percent)} />{' '}
+                      {t('web.discount_percent_unit')} —{' '}
                       <Badge tone={personal.outcome === 'APPLIED' ? 'ok' : 'neutral'}>
                         {t(PERSONAL_OUTCOME_LABELS[personal.outcome])}
                       </Badge>{' '}

@@ -1,3 +1,4 @@
+import { typedFigure } from '../digits';
 import { Disclosure } from '../ui/kit';
 import type { ReactNode } from 'react';
 import { Modal } from '../ui/overlays';
@@ -457,7 +458,7 @@ export function BulkOperationNewPage({
     preview !== null &&
     preview.count > 0 &&
     confirmed &&
-    typed.trim() === String(preview.count) &&
+    typedFigure(typed) === String(preview.count) &&
     note.trim() !== '';
 
   if (!mayWallet && !mayGrant && !mayStatus) {
@@ -1141,7 +1142,7 @@ function BulkRetryAction({ operation }: { operation: BulkOperationResponseItem }
   const typedOk =
     counted === undefined ||
     counted.count < BULK_LARGE_OPERATION ||
-    typed.trim() === String(counted.count);
+    typedFigure(typed) === String(counted.count);
   return (
     <>
       <Button size="sm" icon="refresh" onClick={() => setOpen(true)}>

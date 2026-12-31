@@ -5,6 +5,7 @@ import { Button } from '../../ui/kit';
 import { CheckField } from '../editor-layout';
 import { ChoiceInput, optional, optionalChoice, Text, TitleFields } from './controls';
 import { Editor, type EditorBase, type FormRow } from './editor';
+import { formatNumber } from '../../format';
 
 const kinds = {
   SHORT_TEXT: 'web.digital_kind_short',
@@ -206,7 +207,9 @@ function OptionsEditor({
         // The input state follows this ordered option after a deletion.
         return (
           <fieldset key={index}>
-            <legend>{t('web.digital_option').replace('{position}', String(index + 1))}</legend>
+            <legend>
+              {t('web.digital_option').replace('{position}', formatNumber(index + 1))}
+            </legend>
             <Text
               label={t('web.digital_value')}
               value={option.value}
@@ -250,7 +253,7 @@ export function FormEditor({ row, ...editor }: EditorBase & { row: FormRow | nul
     >
       {fields.map((field, index) => (
         <fieldset key={index} className="digital-editor-group">
-          <legend>{t('web.digital_field').replace('{position}', String(index + 1))}</legend>
+          <legend>{t('web.digital_field').replace('{position}', formatNumber(index + 1))}</legend>
           <div className="grid c2">
             <FieldEditor
               field={field}

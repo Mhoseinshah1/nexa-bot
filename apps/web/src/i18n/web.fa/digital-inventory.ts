@@ -110,7 +110,7 @@ export const WEB_FA_DIGITAL_INVENTORY = {
   'web.digital_inventory_no_variants': 'هنوز هیچ گونه‌ای تعریف نشده است.',
   'web.digital_inventory_choose': 'گونه را انتخاب کنید',
   'web.digital_inventory_codes': 'کدهای موجودی',
-  'web.digital_inventory_codes_hint': 'در هر سطر یک کد وارد کنید. حداکثر 100 کد.',
+  'web.digital_inventory_codes_hint': 'در هر سطر یک کد وارد کنید. حداکثر ۱۰۰ کد.',
   'web.digital_inventory_expiry': 'زمان انقضا',
   'web.digital_inventory_indexing_progress': 'در حال بررسی کدهای قبلی… هنوز کدی اضافه نشده است.',
   'web.digital_inventory_indexing_cancel': 'توقف بررسی',

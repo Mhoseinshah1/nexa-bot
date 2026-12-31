@@ -1009,7 +1009,7 @@ function NoticeModal({ incident, onClose }: { incident: IncidentItem; onClose: (
       submission.settle();
       toast({
         tone: 'ok',
-        message: t('web.inc_notice_queued').replace('{count}', String(result.queued)),
+        message: t('web.inc_notice_queued').replace('{count}', formatNumber(result.queued)),
       });
       await refresh(queries, incident.id);
       onClose();

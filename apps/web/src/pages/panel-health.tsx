@@ -9,7 +9,7 @@ import {
   type PanelSummaryResponse,
 } from '@nexa/contracts';
 import { fetchPanelHealth, setPanelDrain, testPanel, updatePanel } from '../api/client';
-import { formatTimestamp } from '../format';
+import { formatTimestamp, formatNumber } from '../format';
 import { useSubmissionKey } from '../submission-key';
 import { t } from '../i18n/web.fa';
 import { useLinkHandler } from '../router';
@@ -407,7 +407,7 @@ function PanelHealthCard({
           [
             windowHours === null
               ? t('web.ph_failed_ops')
-              : `${t('web.ph_failed_ops')} (${windowHours} ${t('web.ph_hours')})`,
+              : `${t('web.ph_failed_ops')} (${formatNumber(windowHours)} ${t('web.ph_hours')})`,
             <span key="p">
               <Num value={row.provisioning.failedInWindow} />
               {row.provisioning.lastFailureAt !== null && (

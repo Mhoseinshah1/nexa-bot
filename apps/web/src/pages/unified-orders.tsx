@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ORDER_STATES, type OrderState, type UnifiedOrderListResponse } from '@nexa/contracts';
 import { fetchUnifiedOrders } from '../api/client';
+import { titleText } from '../digits';
 import { formatTimestampNumeric } from '../format';
 import { t } from '../i18n/web.fa';
 import { setQuery, useLinkHandler, type Route } from '../router';
@@ -21,6 +22,7 @@ import {
   StateSwitch,
   type Column,
 } from '../ui/kit';
+import { CustomerIdentityLink } from '../ui/customer-identity';
 import { RecordLink } from '../ui/record-ref';
 import { OrdersPage, STATE_LABELS, STATE_TONES } from './orders';
 
@@ -58,7 +60,30 @@ export function OrdersLandingPage({
   );
 }
 
-/** One cursor over both authorized order domains; digital rows disclose only their existing list fields. */
+type DigitalOrder = Extract<Row, { businessDomain: 'DIGITAL' }>['order'];
+
+/** Why a digital row has no figure here: withheld for want of a permission, or not recorded. */
+function Withheld({ order, field }: { order: DigitalOrder; field: 'TOTAL' | 'CUSTOMER' }) {
+  const restricted = order.restricted?.includes(field) === true;
+  return (
+    <span
+      className="muted small"
+      title={t(
+        restricted ? 'web.orders_digital_restricted_hint' : 'web.orders_digital_missing_hint',
+      )}
+    >
+      {t(
+        restricted
+          ? 'web.orders_digital_restricted'
+          : field === 'TOTAL'
+            ? 'web.orders_digital_no_total'
+            : 'web.orders_digital_no_customer',
+      )}
+    </span>
+  );
+}
+
+/** One cursor over both authorized order domains. The server decides what a digital row carries. */
 export function UnifiedOrdersPage({ route }: { route: Route }) {
   const onLink = useLinkHandler();
   const rawState = route.query.get('state');
@@ -94,11 +119,14 @@ export function UnifiedOrdersPage({ route }: { route: Route }) {
       render: (row) =>
         row.businessDomain === 'VPN' ? (
           <a href={`/orders/${encodeURIComponent(row.order.id)}`} onClick={onLink}>
-            {row.order.lineTitle}
+            {titleText(row.order.lineTitle)}
           </a>
         ) : (
           <a href={`/virtual-services/orders/${encodeURIComponent(row.order.id)}`} onClick={onLink}>
-            {t('web.purpose_digital_product')}
+            {/* The order-time name. An order with no recorded line is still a digital product. */}
+            {row.order.lineTitle == null
+              ? t('web.purpose_digital_product')
+              : titleText(row.order.lineTitle)}
           </a>
         ),
     },
@@ -133,15 +161,37 @@ export function UnifiedOrdersPage({ route }: { route: Route }) {
       render: (row) =>
         row.businessDomain === 'VPN' ? (
           <Money value={{ amountMinor: row.order.totalAmount, currency: row.order.currency }} />
+        ) : row.order.total === undefined ? (
+          <Withheld order={row.order} field="TOTAL" />
         ) : (
-          '—'
+          <Money value={row.order.total} />
         ),
     },
     {
       key: 'customer',
       header: t('web.order_customer'),
       render: (row) =>
-        row.businessDomain === 'VPN' ? (row.order.customerTelegramUserId ?? '—') : '—',
+        row.businessDomain === 'VPN' ? (
+          <span className="order-user">
+            <CustomerIdentityLink
+              customerId={row.order.customerId}
+              telegramUserId={row.order.customerTelegramUserId}
+              username={row.order.customerUsername}
+              onLink={onLink}
+            />
+          </span>
+        ) : row.order.customer === undefined ? (
+          <Withheld order={row.order} field="CUSTOMER" />
+        ) : (
+          <span className="order-user">
+            <CustomerIdentityLink
+              customerId={row.order.customer.id}
+              telegramUserId={row.order.customer.telegramUserId}
+              username={row.order.customer.username}
+              onLink={onLink}
+            />
+          </span>
+        ),
     },
     {
       key: 'created',

@@ -10,7 +10,7 @@ import {
   type DirectMessageResponseItem,
 } from '@nexa/contracts';
 import { ApiError, fetchDirectMessages, sendDirectMessage } from '../api/client';
-import { formatTimestamp } from '../format';
+import { formatTimestamp, formatNumber } from '../format';
 import { useSubmissionKey } from '../submission-key';
 import { t, type WebKey } from '../i18n/web.fa';
 import { messageFor } from './settings';
@@ -262,7 +262,7 @@ export function DirectMessageComposeModal({
           <div className="stack">
             <Field
               label={hasFile ? t('web.dm_caption_label') : t('web.dm_text_label')}
-              hint={`${t('web.dm_text_hint')} (${String(length)}/${String(max)} ${t('web.dm_counter')})`}
+              hint={`${t('web.dm_text_hint')} (${formatNumber(length)}/${formatNumber(max)} ${t('web.dm_counter')})`}
               htmlFor="dm-text"
               {...(textError === undefined ? {} : { error: textError })}
             >
@@ -424,7 +424,7 @@ function itemOf(message: DirectMessageResponseItem) {
         {message.attempts > 0 && message.delivery === 'QUEUED' && (
           <span className="muted small">
             {' '}
-            ({t('web.dm_attempts')}: {String(message.attempts)})
+            ({t('web.dm_attempts')}: {formatNumber(message.attempts)})
           </span>
         )}
       </span>

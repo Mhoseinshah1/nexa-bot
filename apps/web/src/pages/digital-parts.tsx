@@ -1,3 +1,4 @@
+import { titleText } from '../digits';
 import { useState, type ReactNode } from 'react';
 import { useLinkHandler } from '../router';
 import { formatTimestamp } from '../format';
@@ -118,8 +119,8 @@ export function StockPreview({ items }: { items: readonly StockItem[] }) {
           onClick={follow}
         >
           <div>
-            <b>{item.productTitle}</b>
-            <small>{item.title}</small>
+            <b>{titleText(item.productTitle)}</b>
+            <small>{titleText(item.title)}</small>
           </div>
           <div className="dg-stock-meter">
             {item.availableCount === 0 ? (
@@ -133,7 +134,7 @@ export function StockPreview({ items }: { items: readonly StockItem[] }) {
                   tone="ok"
                   value={item.availableCount}
                   max={max}
-                  label={`${item.productTitle} ${item.title}`}
+                  label={titleText(`${item.productTitle} ${item.title}`)}
                 />
               </>
             )}
@@ -166,7 +167,7 @@ export function StockTable({
     {
       key: 'product',
       header: t('web.digital_inventory_product'),
-      render: (item) => <b>{item.productTitle}</b>,
+      render: (item) => <b>{titleText(item.productTitle)}</b>,
     },
     {
       key: 'variant',

@@ -45,7 +45,7 @@ export const WEB_FA_RESELLER_PANEL = {
   'web.rp_login_sub': 'ورود به پنل فروش',
   'web.rp_login_title': 'ورود با لینک یک‌بارمصرف',
   'web.rp_login_step1': 'در ربات، «پنل نمایندگی» و بعد «ورود به پنل وب» را بزنید.',
-  'web.rp_login_step2': 'ربات یک لینک یک‌بارمصرف می‌فرستد که 10 دقیقه اعتبار دارد.',
+  'web.rp_login_step2': 'ربات یک لینک یک‌بارمصرف می‌فرستد که ۱۰ دقیقه اعتبار دارد.',
   'web.rp_login_step3': 'لینک را در همین مرورگر باز کنید؛ بدون نام کاربری و رمز وارد می‌شوید.',
   'web.rp_login_note':
     'لینک فقط یک بار کار می‌کند و به حساب تلگرام شما گره خورده است. اگر کسی دیگر آن را باز کند، وارد نمی‌شود.',
@@ -54,7 +54,7 @@ export const WEB_FA_RESELLER_PANEL = {
     'این لینک قبلاً باز شده است. برای ورود دوباره، از ربات یک لینک تازه بگیرید.',
   'web.rp_login_link_invalid': 'این لینک ناقص یا نادرست است. لینک کامل را از ربات بگیرید.',
   'web.rp_2fa_title': 'کد ورود دومرحله‌ای',
-  'web.rp_2fa_hint': 'کد 6 رقمی برنامهٔ احراز هویت را وارد کنید.',
+  'web.rp_2fa_hint': 'کد ۶ رقمی برنامهٔ احراز هویت را وارد کنید.',
   'web.rp_2fa_label': 'کد',
   'web.rp_2fa_submit': 'تأیید و ورود',
 
@@ -65,7 +65,7 @@ export const WEB_FA_RESELLER_PANEL = {
   'web.rp_stat_sales': 'فروش این ماه',
   'web.rp_stat_sales_count': '{n} سرویس در این ماه',
   'web.rp_stat_expiring': 'رو به اتمام',
-  'web.rp_stat_expiring_note': 'کمتر از 7 روز یا 10٪ حجم',
+  'web.rp_stat_expiring_note': 'کمتر از ۷ روز یا ۱۰٪ حجم',
   'web.rp_expiring_title': 'سرویس‌های رو به اتمام',
   'web.rp_expiring_hint': 'قبل از قطع شدن، برای مشتری تمدید کنید.',
   'web.rp_expiring_empty': 'سرویسی رو به اتمام نیست.',
@@ -221,7 +221,7 @@ export const WEB_FA_RESELLER_PANEL = {
   'web.rp_card_receipt_label': 'عکس رسید',
   'web.rp_card_receipt_send': 'ارسال رسید',
   'web.rp_card_receipt_done': 'رسید ثبت شد؛ مدیر آن را بررسی می‌کند.',
-  'web.rp_card_receipt_big': 'حجم عکس بیشتر از 5 مگابایت است.',
+  'web.rp_card_receipt_big': 'حجم عکس بیشتر از ۵ مگابایت است.',
   'web.rp_history_title': 'تاریخچهٔ کیف پول',
   'web.rp_history_hint': 'همهٔ واریزها و برداشت‌ها',
   'web.rp_history_all': 'همه',
@@ -303,7 +303,7 @@ export const WEB_FA_RESELLER_PANEL = {
   'web.rp_2fa_on': 'فعال',
   'web.rp_2fa_off': 'خاموش',
   'web.rp_2fa_enrol_hint':
-    'کد QR را با برنامهٔ احراز هویت بخوانید (یا کلید را دستی وارد کنید) و کد 6 رقمی را بنویسید.',
+    'کد QR را با برنامهٔ احراز هویت بخوانید (یا کلید را دستی وارد کنید) و کد ۶ رقمی را بنویسید.',
   'web.rp_2fa_secret': 'کلید',
   'web.rp_2fa_confirm': 'تأیید و فعال‌سازی',
   'web.rp_2fa_cancel': 'انصراف',
@@ -312,7 +312,7 @@ export const WEB_FA_RESELLER_PANEL = {
   'web.rp_2fa_enabled': 'ورود دومرحله‌ای فعال شد. دستگاه‌های دیگر خارج شدند.',
   'web.rp_2fa_disabled': 'ورود دومرحله‌ای خاموش شد.',
   'web.rp_2fa_fresh':
-    'برای تغییر این بخش باید کمتر از 15 دقیقه از ورودتان گذشته باشد. با یک لینک تازهٔ ربات وارد شوید.',
+    'برای تغییر این بخش باید کمتر از ۱۵ دقیقه از ورودتان گذشته باشد. با یک لینک تازهٔ ربات وارد شوید.',
   'web.rp_activity_title': 'کارهای اخیر روی حساب',
   'web.rp_activity_empty': 'هنوز کاری ثبت نشده است.',
   'web.rp_activity_more': 'نمایش بیشتر',
@@ -445,10 +445,10 @@ export const WEB_FA_RESELLER_PANEL = {
   'web.rp_admin_force_done': 'نماینده از همهٔ دستگاه‌ها خارج شد.',
   'web.rp_admin_force_none': 'ورود فعالی نبود.',
   // --- Buying (PR-5) -------------------------------------------------------------------------
-  'web.rp_buy_server_title': '1. سرور',
+  'web.rp_buy_server_title': '۱. سرور',
   'web.rp_buy_server_hint': 'همان سرورهایی که در ربات موقع خرید نشان داده می‌شوند.',
   'web.rp_buy_server_first': 'اول سرور را انتخاب کنید.',
-  'web.rp_buy_plan_title': '2. دسته‌بندی و پلن',
+  'web.rp_buy_plan_title': '۲. دسته‌بندی و پلن',
   'web.rp_buy_plan_hint':
     'دسته‌بندی‌ها و پلن‌ها همان‌هایی‌اند که در ربات تعریف شده. قیمت خط‌خورده قیمت عادی است؛ قیمت پررنگ، قیمت شما.',
   'web.rp_buy_categories_label': 'دسته‌بندی‌ها',
@@ -462,8 +462,8 @@ export const WEB_FA_RESELLER_PANEL = {
   'web.rp_buy_custom_days': 'مدت (روز)',
   'web.rp_buy_custom_range': 'بین {min} و {max}',
   'web.rp_buy_custom_note': 'قیمت سرویس دلخواه در مرحلهٔ مرور محاسبه می‌شود.',
-  'web.rp_buy_details_title': '3. تعداد و مشخصات',
-  'web.rp_buy_details_hint': 'برای چند مشتری با هم می‌توانید یک‌جا بخرید (تا 50 سرویس).',
+  'web.rp_buy_details_title': '۳. تعداد و مشخصات',
+  'web.rp_buy_details_hint': 'برای چند مشتری با هم می‌توانید یک‌جا بخرید (تا ۵۰ سرویس).',
   'web.rp_buy_quantity': 'تعداد',
   'web.rp_buy_qty_dec': 'کم کردن تعداد',
   'web.rp_buy_qty_inc': 'زیاد کردن تعداد',
@@ -630,8 +630,8 @@ export const WEB_FA_RESELLER_PANEL = {
   'web.rp_trial_settings_hint':
     'هر نمایندهٔ فعال می‌تواند از پنل وب روزانه چند سرویس تست رایگان بسازد. تست فروش حساب نمی‌شود و اعتبار فروش، ارجاع یا بازگشت پول ندارد.',
   'web.rp_trial_settings_quota': 'سهمیهٔ روزانه برای هر نماینده',
-  'web.rp_trial_settings_quota_hint': 'عددی از 0 تا 20؛ صفر یعنی خاموش.',
-  'web.rp_trial_settings_quota_invalid': 'عددی از 0 تا 20 وارد کنید.',
+  'web.rp_trial_settings_quota_hint': 'عددی از ۰ تا ۲۰؛ صفر یعنی خاموش.',
+  'web.rp_trial_settings_quota_invalid': 'عددی از ۰ تا ۲۰ وارد کنید.',
   'web.rp_trial_settings_product': 'تست این پنل ساخته شود',
   'web.rp_trial_settings_product_hint':
     'تنظیمات تست همین پنل (فعال بودن، حجم، مدت) برای سرویس تست نماینده به کار می‌رود.',

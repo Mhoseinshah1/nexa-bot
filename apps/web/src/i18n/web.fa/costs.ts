@@ -25,7 +25,7 @@ export const WEB_FA_COSTS = {
   'web.cost_basis_gb': 'برای هر گیگابایت',
   'web.cost_basis_day': 'برای هر روز',
   'web.cost_amount': 'مبلغ',
-  'web.cost_amount_help': 'اگر هزینه‌ای ندارد 0 وارد کنید. نامشخص با صفر فرق دارد.',
+  'web.cost_amount_help': 'اگر هزینه‌ای ندارد ۰ وارد کنید. نامشخص با صفر فرق دارد.',
   'web.cost_currency': 'ارز',
   'web.cost_note': 'توضیح (اختیاری)',
   'web.cost_withdraw': 'از این به بعد نامشخص است',

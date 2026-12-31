@@ -1,3 +1,4 @@
+import { formatNumber } from '../format';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
   SupportAiConfigResponse,
@@ -183,7 +184,7 @@ function ReadinessLines({
               <p className="small">
                 {t(READINESS_SENTENCES[line.detail]).replace(
                   '{n}',
-                  line.count === null ? '—' : String(line.count),
+                  line.count === null ? '—' : formatNumber(line.count),
                 )}{' '}
                 {line.handles.length > 0 && <Ltr>{line.handles.join(', ')}</Ltr>}
               </p>

@@ -56,7 +56,13 @@ import {
   reinquirePayment,
   requestRefund,
 } from '../api/client';
-import { formatNumber, formatDecimalText, formatTimestamp, splitBytes } from '../format';
+import {
+  formatNumber,
+  formatDecimalText,
+  formatTimestamp,
+  splitBytes,
+  timestampForExport,
+} from '../format';
 import { useSubmissionKey } from '../submission-key';
 import { mayRequest, queryState, staleAfterError } from '../view-state';
 import { t, type WebKey } from '../i18n/web.fa';
@@ -1305,7 +1311,7 @@ export function PaymentsPage({
     },
     { header: t('web.payment_amount'), value: (row) => row.amount },
     { header: t('web.payment_currency'), value: (row) => row.currency },
-    { header: t('web.order_created_at'), value: (row) => formatTimestamp(row.createdAt) },
+    { header: t('web.order_created_at'), value: (row) => timestampForExport(row.createdAt) },
   ];
 
   const columns: readonly Column<PaymentSummaryResponse>[] = [
@@ -2830,7 +2836,7 @@ export function PaymentDetailPage({
                   row.topupCashbackPercent !== null && (
                     <Card title={t('web.payment_topup_gift')}>
                       <p className="strong">
-                        <Num value={`${String(row.topupCashbackPercent)}%`} />
+                        <Num value={`${formatNumber(row.topupCashbackPercent)}%`} />
                       </p>
                       <p className="muted small">{t('web.payment_topup_gift_hint')}</p>
                     </Card>
@@ -3140,7 +3146,7 @@ export function PaymentDetailPage({
                               t('web.payment_gateway_invoice_webhook'),
                               <span key="wh">
                                 <Ltr>{row.gatewayInvoice.webhookStatusHint ?? '—'}</Ltr>
-                                {` · ${String(row.gatewayInvoice.webhookCount)}`}
+                                {` · ${formatNumber(row.gatewayInvoice.webhookCount)}`}
                               </span>,
                             ],
                             [

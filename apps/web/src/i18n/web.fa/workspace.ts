@@ -11,7 +11,7 @@ export const WEB_FA_WORKSPACE = {
   'web.wheel_preview_on_all': 'فعال برای همه',
   'web.wheel_preview_on_admins': 'فعال برای مدیران',
   'web.wheel_preview_title': 'پیش‌نمایش حرکت گردونه',
-  'web.wheel_preview_invalid': 'جمع شانس‌ها باید 100٪ و شانس هر جایزه بیشتر از صفر باشد.',
+  'web.wheel_preview_invalid': 'جمع شانس‌ها باید ۱۰۰٪ و شانس هر جایزه بیشتر از صفر باشد.',
   'web.wheel_preview_turning': 'در حال چرخش…',
   'web.wheel_preview_stopped_on': 'توقف نمایشی روی',
   'web.wheel_preview_note': 'این فقط نمایش حرکت گردونه است. جایزهٔ واقعی را سرور تعیین می‌کند.',

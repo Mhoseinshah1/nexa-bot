@@ -1,3 +1,4 @@
+import { typedFigure } from '../digits';
 import { useLoadedSearch } from '../ui/loaded-search';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -1576,7 +1577,7 @@ function LaunchCard({
     preview !== null &&
     preview.customers > 0 &&
     confirmed &&
-    (!large || typed.trim() === String(preview.customers)) &&
+    (!large || typedFigure(typed) === String(preview.customers)) &&
     (mode === 'NOW' || scheduledAt !== '') &&
     (!isSourcedBroadcastKind(record.contentKind) || record.sourceVerifiedAt !== null);
   const sourced = isSourcedBroadcastKind(record.contentKind);
@@ -2289,7 +2290,7 @@ function RecipientsCard({ id, broadcastState }: { id: string; broadcastState: Br
                 {
                   key: 'attempts',
                   header: t('web.bc_attempts'),
-                  render: (row) => String(row.attempts),
+                  render: (row) => formatNumber(row.attempts),
                 },
                 {
                   key: 'error',

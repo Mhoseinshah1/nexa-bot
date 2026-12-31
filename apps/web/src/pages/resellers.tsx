@@ -61,7 +61,7 @@ import {
   type Tone,
   Num,
 } from '../ui/kit';
-import { formatTimestamp } from '../format';
+import { formatTimestamp, formatNumber } from '../format';
 import { Icon } from '../ui/icons';
 import { ListFreshness, listRouteKey, useDebouncedApply } from '../ui/list-search';
 import { SaveBar } from './editor-layout';
@@ -172,7 +172,7 @@ export function PricingText({ label, percent }: { label: WebKey; percent: number
       {percent !== null && (
         <>
           {' '}
-          <Num value={String(percent)} /> {t('web.discount_percent_unit')}
+          <Num value={formatNumber(percent)} /> {t('web.discount_percent_unit')}
         </>
       )}
     </span>
@@ -550,7 +550,7 @@ export function ResellersPage({
         <span className="rgoal-pricing">
           {r.pricingMode === 'PERCENTAGE_DISCOUNT'
             ? `${t('web.reseller_own_discount')} ` +
-              String(r.discountPercentage) +
+              formatNumber(r.discountPercentage ?? 0) +
               t('web.percent_sign')
             : t(OVERRIDE_LABELS[r.pricingMode])}
         </span>

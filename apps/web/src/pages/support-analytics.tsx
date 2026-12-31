@@ -15,7 +15,7 @@ import {
   fetchSupportHandoffQuestions,
   fetchSupportKnowledgeGaps,
 } from '../api/client';
-import { formatTimestamp } from '../format';
+import { formatTimestamp, formatNumber } from '../format';
 import { t, type WebKey } from '../i18n/web.fa';
 import { REPORT_RANGE_LABELS, rangeFromRoute, rangeIsComplete } from '../report-view';
 import { setQuery, useLinkHandler, type Route } from '../router';
@@ -188,8 +188,7 @@ function TenantBudgetCard({ budget }: { budget: NonNullable<SupportAnalyticsResp
     MONTH: 'web.sa_budget_month',
     TECHNICAL: 'web.sa_budget_technical_day',
   } as const;
-  const formatMicros = (value: string) =>
-    new Intl.NumberFormat('fa-IR-u-nu-latn').format(BigInt(value));
+  const formatMicros = (value: string) => new Intl.NumberFormat('fa-IR').format(BigInt(value));
   const columns: Column<Period>[] = [
     {
       key: 'period',
@@ -556,7 +555,9 @@ function SessionRecordedCost({
   const business = channel === 'BUSINESS';
   const total = recorded.totalEstimatedUsdMicros;
   const ratio = (count: number) =>
-    total === null || count === 0 ? undefined : `${supportUsageEstimate(total)} / ${count}`;
+    total === null || count === 0
+      ? undefined
+      : `${supportUsageEstimate(total)} / ${formatNumber(count)}`;
   const estimate = (divisor: number) =>
     total === null || divisor === 0
       ? t('web.sa_ticket_cost_unknown')
