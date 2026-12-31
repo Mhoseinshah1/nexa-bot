@@ -1041,7 +1041,7 @@ export class PaymentService {
   async receiptDispositions(
     scope: TenantContext,
     actor: ActorContext,
-    payments: readonly PaymentRecord[],
+    payments: readonly Pick<PaymentRecord, 'id'>[],
   ): Promise<ReadonlyMap<PaymentId, ReceiptDisposition>> {
     await this.deps.guard.check(scope, actor, PAYMENT_VIEW_PERMISSION);
     return this.deps.repository.receiptDispositions(

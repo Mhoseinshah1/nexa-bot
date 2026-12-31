@@ -14,6 +14,7 @@ import {
   type PaymentMethod,
   type PaymentReceiptKind,
   type PaymentState,
+  type ReceiptDisposition,
   type TonPaysV2RefundStatus,
 } from '@nexa/contracts';
 import type { WebKey } from './i18n/web.fa';
@@ -281,4 +282,31 @@ export function codeNameKey(
   value: string,
 ): WebKey | null {
   return Object.prototype.hasOwnProperty.call(labels, value) ? (labels[value] ?? null) : null;
+}
+
+export const DISPOSITION_LABELS: Readonly<Record<ReceiptDisposition, WebKey>> = {
+  APPROVED: 'web.payment_disposition_approved',
+  REJECTED: 'web.payment_disposition_rejected',
+  CREDITED_TO_WALLET: 'web.payment_disposition_credited',
+};
+
+export const DISPOSITION_TONES: Readonly<Record<ReceiptDisposition, Tone>> = {
+  APPROVED: 'ok',
+  REJECTED: 'danger',
+  CREDITED_TO_WALLET: 'ok',
+};
+
+/**
+ * How a payment ENDED, in one label (R11). A receipt that was credited to the wallet, or
+ * rejected, leaves the payment FAILED by state; the state's own label would then say the opposite
+ * of what happened, so the reviewer's decision is the summary and the state is it otherwise.
+ */
+export function paymentOutcome(row: {
+  readonly state: PaymentState;
+  readonly receiptDisposition?: ReceiptDisposition | null | undefined;
+}): { label: WebKey; tone: Tone } {
+  const decided = row.receiptDisposition;
+  return decided === 'CREDITED_TO_WALLET' || decided === 'REJECTED'
+    ? { label: DISPOSITION_LABELS[decided], tone: DISPOSITION_TONES[decided] }
+    : { label: PAYMENT_STATE_LABELS[row.state], tone: PAYMENT_STATE_TONES[row.state] };
 }

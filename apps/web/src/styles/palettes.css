@@ -413,18 +413,12 @@
   font-variant-numeric: proportional-nums;
 }
 :root[data-palette]
-  :is(.tn-count, .ws-count, .sidebar .cnt, .bottom-nav .cnt, .badge):is(
-    .warn,
-    .ap-warn
-  ) {
+  :is(.tn-count, .ws-count, .sidebar .cnt, .bottom-nav .cnt, .badge):is(.warn, .ap-warn) {
   background: var(--ap-yellow-bg) !important;
   color: var(--ap-yellow) !important;
 }
 :root[data-palette]
-  :is(.tn-count, .ws-count, .sidebar .cnt, .bottom-nav .cnt, .badge):is(
-    .danger,
-    .ap-danger
-  ) {
+  :is(.tn-count, .ws-count, .sidebar .cnt, .bottom-nav .cnt, .badge):is(.danger, .ap-danger) {
   background: var(--ap-red-bg) !important;
   color: var(--ap-red) !important;
 }

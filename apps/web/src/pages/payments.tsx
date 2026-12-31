@@ -128,8 +128,11 @@ import {
   GATEWAY_RECEIPT_SUBMISSION_STATE_LABELS,
   providerPaidKey,
   PAYMENT_METHOD_LABELS as METHOD_LABELS,
-  PAYMENT_STATE_LABELS as STATE_LABELS,
+  DISPOSITION_LABELS,
+  DISPOSITION_TONES,
+  paymentOutcome,
   PAYMENT_STATE_TONES as STATE_TONES,
+  PAYMENT_STATE_LABELS as STATE_LABELS,
   TONPAYS_V2_REFUND_LABELS,
 } from '../payment-labels';
 import { ErrorCodeLabel, ErrorRef } from '../ui/technical-details';
@@ -263,18 +266,6 @@ function digitsOf(value: string): string {
  * state badge alone reads exactly like a rejection. `ok` for the credit because money DID
  * reach the customer; the state badge beside it still says the order was not paid by it.
  */
-const DISPOSITION_LABELS: Readonly<Record<ReceiptDisposition, WebKey>> = {
-  APPROVED: 'web.payment_disposition_approved',
-  REJECTED: 'web.payment_disposition_rejected',
-  CREDITED_TO_WALLET: 'web.payment_disposition_credited',
-};
-
-const DISPOSITION_TONES: Readonly<Record<ReceiptDisposition, Tone>> = {
-  APPROVED: 'ok',
-  REJECTED: 'danger',
-  CREDITED_TO_WALLET: 'ok',
-};
-
 function DispositionBadge({ value }: { value: ReceiptDisposition | null }) {
   if (value === null) return <Dash />;
   return (
@@ -284,27 +275,12 @@ function DispositionBadge({ value }: { value: ReceiptDisposition | null }) {
   );
 }
 
-/**
- * How the payment ENDED, in one label (R11). A receipt that was credited to the wallet, or
- * rejected, leaves the payment FAILED by state; the state label would then say the opposite of what
- * happened, so the reviewer's decision is the summary and the state is it otherwise.
- */
-function outcomeOf(row: Pick<PaymentSummaryResponse, 'state' | 'receiptDisposition'>): {
-  label: WebKey;
-  tone: Tone;
-} {
-  const decided = row.receiptDisposition;
-  return decided === 'CREDITED_TO_WALLET' || decided === 'REJECTED'
-    ? { label: DISPOSITION_LABELS[decided], tone: DISPOSITION_TONES[decided] }
-    : { label: STATE_LABELS[row.state], tone: STATE_TONES[row.state] };
-}
-
 function OutcomeBadge({
   row,
 }: {
   row: Pick<PaymentSummaryResponse, 'state' | 'receiptDisposition'>;
 }) {
-  const outcome = outcomeOf(row);
+  const outcome = paymentOutcome(row);
   return (
     <Badge tone={outcome.tone} dot>
       {t(outcome.label)}
@@ -1315,7 +1291,7 @@ export function PaymentsPage({
   const selection = useRowSelection(paymentRows, paymentKey);
   const exportColumns: readonly ExportColumn<PaymentSummaryResponse>[] = [
     { header: t('web.payment_reference'), value: (row) => paymentTrackingCode(row) },
-    { header: t('web.payment_state'), value: (row) => t(outcomeOf(row).label) },
+    { header: t('web.payment_state'), value: (row) => t(paymentOutcome(row).label) },
     {
       header: t('web.payment_ops_situation'),
       value: (row) => (row.situation === null ? '' : t(SITUATION_LABELS[row.situation.situation])),

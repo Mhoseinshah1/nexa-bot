@@ -20,6 +20,9 @@ function sidebar(menu: MenuLayout, currentPath = '/', counters: NavCounters = {}
       currentPath={currentPath}
       collapsed={false}
       version={null}
+      onToggle={() => undefined}
+      theme="system"
+      onTheme={() => undefined}
       counters={counters}
       menu={menu}
     />,
@@ -85,6 +88,17 @@ describe('a group', () => {
     expect(container.contains(panel)).toBe(false);
     expect(paths(panel)).toEqual(['/hosting', '/panel-health', '/panels', '/providers']);
     fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('region', { name: t('web.tn_infra') })).toBeNull();
+    expect(document.activeElement).toBe(other);
+  });
+
+  it('keeps a keyboard’s place when one of its pages is chosen', () => {
+    sidebar('tasks', '/users');
+    const other = screen.getByRole('button', { name: t('web.tn_infra') });
+    fireEvent.click(other);
+    const panel = screen.getByRole('region', { name: t('web.tn_infra') });
+    // Enter on a link is a click with no pointer behind it.
+    fireEvent.click(within(panel).getAllByRole('link')[0] as HTMLElement, { detail: 0 });
     expect(screen.queryByRole('region', { name: t('web.tn_infra') })).toBeNull();
     expect(document.activeElement).toBe(other);
   });

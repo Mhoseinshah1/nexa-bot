@@ -1,5 +1,5 @@
 import { latinDigits } from '../ui/jalali';
-import { persianDigits } from '../digits';
+import { persianDigits, typedFigure } from '../digits';
 import { formatNumber } from '../format';
 import { useLoadedSearch } from '../ui/loaded-search';
 import { useState, type FormEvent, type ReactNode } from 'react';
@@ -2070,7 +2070,7 @@ function ConfirmCard({
 
   const confirm = useMutation({
     mutationFn: (p: CampaignPreviewResponse) => {
-      const typedOf = (raw: string) => (raw.trim() === '' ? null : Number(raw.trim()));
+      const typedOf = (raw: string) => (raw.trim() === '' ? null : Number(typedFigure(raw)));
       const binding = (gift: CampaignPreviewResponse['walletGift'], typedRaw: string) =>
         gift === null
           ? null

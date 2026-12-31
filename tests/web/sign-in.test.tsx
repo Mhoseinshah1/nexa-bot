@@ -120,6 +120,26 @@ describe('the second step', () => {
     expect(code).toHaveValue('');
   });
 
+  it('is not ended by a lock another tab was given', async () => {
+    stubApi([
+      {
+        url: '/auth/login',
+        body: { secondFactorRequired: true, expiresAt: '2030-01-01T00:00:00Z' },
+      },
+    ]);
+    mount();
+    fill();
+    send();
+    const code = await screen.findByLabelText(t('web.second_factor_code_label'));
+    fireEvent.change(code, { target: { value: '123' } });
+    const newValue = JSON.stringify({ until: Date.now() + 30_000, seconds: 30 });
+    act(() => {
+      window.dispatchEvent(new StorageEvent('storage', { key: KEY, newValue }));
+    });
+    expect(screen.getByLabelText(t('web.second_factor_code_label'))).toHaveValue('123');
+    expect(screen.queryByText(t('web.si_wait_title'))).toBeNull();
+  });
+
   it('takes a backup code instead', async () => {
     const fetched = stubApi([
       {
@@ -178,6 +198,15 @@ describe('the wait after too many attempts', () => {
     expect(secondsLeft(first, at - 3_600_000)).toBe(30);
     expect(currentSignInWait(at + 30_000)).toBeNull();
     expect(localStorage.getItem(KEY)).toBeNull();
+  });
+
+  it('starts again from the server’s figure when the clock is set back', () => {
+    const at = Date.now();
+    startSignInWait(30, at);
+    const back = at - 3_600_000;
+    expect(secondsLeft(currentSignInWait(back)!, back)).toBe(30);
+    expect(secondsLeft(currentSignInWait(back + 10_000)!, back + 10_000)).toBe(20);
+    expect(currentSignInWait(back + 30_000)).toBeNull();
   });
 
   it('ignores a damaged record', () => {

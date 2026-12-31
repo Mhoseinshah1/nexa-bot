@@ -152,7 +152,7 @@ describe('the global trial reset', () => {
     expect(execute).toBeDisabled();
 
     fireEvent.change(screen.getByLabelText('برای تأیید، همان عدد بالا را وارد کنید'), {
-      target: { value: '7' },
+      target: { value: '۷' },
     });
     expect(execute).toBeEnabled();
     fireEvent.click(execute);
@@ -219,7 +219,7 @@ describe('the Trials page’s per-panel overview (R1)', () => {
     ]);
     renderPage(<TrialsPage mayViewOverrides mayReset={false} mayViewHistory mayViewPanels />);
     const rick = (await screen.findByText('Rick')).closest('tr') as HTMLElement;
-    expect(within(rick).getByText('100 مگابایت')).toBeInTheDocument();
+    expect(within(rick).getByText('۱۰۰ مگابایت')).toBeInTheDocument();
     expect(within(rick).getByText('۷۲')).toBeInTheDocument();
     expect(within(rick).getByText(t('web.trials_panel_offered'))).toBeInTheDocument();
     const full = screen.getByText('Full').closest('tr') as HTMLElement;

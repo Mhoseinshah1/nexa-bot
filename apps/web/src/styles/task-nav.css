@@ -337,7 +337,7 @@
     border-inline-start: 1px solid var(--ap-stroke);
   }
   .tn-mobileitems .tn-links a {
-    min-height: 43px !important;
+    min-height: 44px !important;
   }
   .tn-navitem .tn-chev {
     transform: none;
@@ -371,4 +371,21 @@
 :root .tn-sidebar :is(.tn-navitem, .tn-links a):focus-visible {
   outline: 2px solid var(--ap-focus);
   outline-offset: -2px;
+}
+/* A finger's 44px target (`pnpm web:responsive`); a mouse keeps the rail dense. */
+@media (pointer: coarse) and (hover: none) {
+  .collapsed .tn-sidebar .tn-navitem {
+    min-height: 44px;
+    margin-inline: -2px;
+    width: calc(100% + 4px);
+  }
+  .tn-sidebar .nav .tn-links a,
+  .tn-sidebar .nav .tn-mainlinks .tn-links a,
+  .tn-flyout a {
+    min-height: 44px;
+  }
+  .tn-flyhead .btn {
+    width: 44px;
+    min-height: 44px;
+  }
 }

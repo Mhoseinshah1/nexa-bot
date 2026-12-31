@@ -1,3 +1,4 @@
+import { paymentOutcome } from '../payment-labels';
 import { titleText } from '../digits';
 import { useCallback, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -12,7 +13,6 @@ import {
   type CommercialOrderPurpose,
   type OrderState,
   type OrderSummaryResponse,
-  type PaymentState,
   type ServiceOperationResponse,
   paymentTrackingCode,
 } from '@nexa/contracts';
@@ -1143,7 +1143,7 @@ function OrderPayments({ orderId, mayView }: { orderId: string; mayView: boolean
                 <a href={`/payments/${encodeURIComponent(one.id)}`} onClick={onLink}>
                   <Ltr>{paymentTrackingCode(one)}</Ltr>
                 </a>
-                <Badge tone="neutral">{t(PAYMENT_STATE_LABELS[one.state])}</Badge>
+                <Badge tone="neutral">{t(paymentOutcome(one).label)}</Badge>
                 <Money value={{ amountMinor: one.amount, currency: one.currency }} />
               </li>
             ))}
@@ -1163,22 +1163,6 @@ function OrderPayments({ orderId, mayView }: { orderId: string; mayView: boolean
     </Card>
   );
 }
-
-/**
- * The payment states, labelled HERE as well as on the payments page.
- *
- * A second map rather than an import, because importing a page into a page is how two
- * surfaces come to share a rendering decision neither owns. Both read the same FROZEN
- * `PAYMENT_STATES`, so a state added to the contract is a compile error in both.
- */
-const PAYMENT_STATE_LABELS: Readonly<Record<PaymentState, WebKey>> = {
-  PENDING: 'web.payment_state_pending',
-  CONFIRMED: 'web.payment_state_confirmed',
-  FAILED: 'web.payment_state_failed',
-  CANCELLED: 'web.payment_state_cancelled',
-  EXPIRED: 'web.payment_state_expired',
-  UNKNOWN: 'web.payment_state_unknown',
-};
 
 // ---------------------------------------------------------------------------
 // Pricing (WP8)

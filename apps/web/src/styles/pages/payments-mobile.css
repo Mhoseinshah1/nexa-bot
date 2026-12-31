@@ -270,3 +270,20 @@
     min-width: 43px;
   }
 }
+/* The row's own targets are a finger's 44px (`pnpm web:responsive`). */
+@media (max-width: 820px) and (pointer: coarse) and (hover: none) {
+  .glass-ui .pay-list .lc-pay.stack .tbl tbody td[data-field='reference'] a,
+  .glass-ui .pay-list .lc-pay.stack .tbl tbody td.tbl-toggle .btn {
+    min-height: 44px;
+  }
+  .glass-ui .pay-list .lc-pay.stack .tbl tbody td.tbl-toggle {
+    inset-block-start: 5px;
+  }
+  .glass-ui .pay-list .lc-pay.stack .tbl tbody td.tbl-toggle .btn {
+    width: 44px;
+    height: 44px;
+  }
+  .glass-ui .pay-list .lc-pay.stack .tbl tbody td[data-field='select'] {
+    inset-inline-end: 56px;
+  }
+}

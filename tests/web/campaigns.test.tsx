@@ -337,7 +337,7 @@ describe('one campaign', () => {
     expect(confirm).toBeDisabled();
 
     fireEvent.change(screen.getByLabelText('برای تأیید، تعداد را تایپ کنید'), {
-      target: { value: '3' },
+      target: { value: '۳' },
     });
     fireEvent.click(screen.getByLabelText(/پیش‌نمایش را بررسی کردم/));
     fireEvent.click(confirm);

@@ -58,6 +58,8 @@ export function SignIn({ ended = null }: { ended?: SessionEnd }) {
   const codeField = useRef<HTMLInputElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
   const moved = useRef(false);
+  const current = useRef(step);
+  current.current = step;
 
   const go = (next: Step, say: string | null = null) => {
     moved.current = true;
@@ -79,6 +81,8 @@ export function SignIn({ ended = null }: { ended?: SessionEnd }) {
   useEffect(() => {
     const onStorage = (event: StorageEvent) => {
       if (event.key !== signInWaitKey(window.location.host) || event.newValue === null) return;
+      // The wait may be another account's: it never takes a code step away from this one.
+      if (current.current !== 'password' && current.current !== 'wait') return;
       const running = currentSignInWait();
       if (running === null) return;
       setWait(running);

@@ -221,7 +221,7 @@ describe('the gift cards page', () => {
     const typed = byId(dialog, 'gc-typed');
     fireEvent.change(typed, { target: { value: '4' } });
     expect(submit).toBeDisabled();
-    fireEvent.change(typed, { target: { value: '3' } });
+    fireEvent.change(typed, { target: { value: '۳' } });
     expect(submit).toBeEnabled();
     fireEvent.click(submit);
     await screen.findByText(t('web.gift_cards_created_hint'));

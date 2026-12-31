@@ -353,7 +353,7 @@ function ResetButton({ mayReset }: { mayReset: boolean }) {
       // The fingerprint binds the confirmation to the SET the preview showed, not only
       // to its size (Codex, PR #65). It is the server's, carried back unchanged.
       const body = {
-        expectedGrants: Number(typed.trim()),
+        expectedGrants: Number(typedFigure(typed)),
         expectedFingerprint: preview?.fingerprint ?? '',
         reason: reason.trim(),
       };

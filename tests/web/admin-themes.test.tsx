@@ -175,6 +175,23 @@ describe('the transfer code', () => {
 });
 
 describe('undo', () => {
+  it('takes back a whole walk of the slider by arrow keys', () => {
+    stubApi([]);
+    renderPage(
+      <>
+        <UndoNotice place="dock" />
+        <AdminThemesPage />
+      </>,
+    );
+    const slider = screen.getByRole('slider', { name: t('web.ap_strength') });
+    const start = currentAppearance().strength;
+    for (const step of [5, 10, 15])
+      fireEvent.change(slider, { target: { value: String(start - step) } });
+    expect(currentAppearance().strength).toBe(start - 15);
+    fireEvent.click(screen.getByRole('button', { name: t('web.ap_undo') }));
+    expect(currentAppearance().strength).toBe(start);
+  });
+
   it('returns from the page and from the quick panel, reset included', () => {
     stubApi([]);
     renderPage(

@@ -1,6 +1,7 @@
 import { Body, Controller, Get, Header, Inject, Param, Post, Query, Req } from '@nestjs/common';
 import type { FastifyRequest } from 'fastify';
 import {
+  type PaymentId,
   maskPhoneNumber,
   API_PREFIX,
   customerChannelExemptionRequestSchema,
@@ -297,6 +298,12 @@ export class Customer360Controller {
   ): Promise<{ workspace: CustomerWorkspaceResponse }> {
     const { scope, actor } = await authenticateAdmin(this.container, request);
     const found = await this.container.customerInsights.workspace(scope, actor, id);
+    // One read for the few payments listed, under the permission that listed them.
+    const latest = (found.payments?.latest ?? []).map((row) => ({ id: row.id as PaymentId }));
+    const dispositions =
+      latest.length === 0
+        ? null
+        : await this.container.payments.receiptDispositions(scope, actor, latest);
     return {
       workspace: {
         generatedAt: this.container.clock.now().toISOString(),
@@ -314,6 +321,7 @@ export class Customer360Controller {
                   reference: row.reference,
                   method: row.method,
                   state: row.state,
+                  receiptDisposition: dispositions?.get(row.id as PaymentId) ?? null,
                   amount: row.amount.toString(),
                   currency: row.currency as CurrencyCode,
                   createdAt: row.createdAt.toISOString(),

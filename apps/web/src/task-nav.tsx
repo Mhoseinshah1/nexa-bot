@@ -116,8 +116,9 @@ export function TaskNav({
       currentPath={currentPath}
       collapsed={collapsed}
       onIntent={onIntent}
-      onVisit={() => {
-        close(false);
+      onVisit={(keyboard) => {
+        // The panel goes with its links: a keyboard keeps its place on the group's own button.
+        close(keyboard && !drawer);
         onVisit();
       }}
     />
@@ -256,7 +257,8 @@ function TaskLinks({
   currentPath: string;
   collapsed: boolean;
   onIntent?: ((path: string) => void) | undefined;
-  onVisit: () => void;
+  /** `keyboard`: the page was chosen with Enter rather than a pointer. */
+  onVisit: (keyboard: boolean) => void;
 }) {
   const onLink = useLinkHandler();
   const describedBy = useId();
@@ -278,7 +280,7 @@ function TaskLinks({
                 onClick={(event) => {
                   const plain = !(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey);
                   onLink(event);
-                  if (plain) onVisit();
+                  if (plain) onVisit(event.detail === 0);
                 }}
                 onPointerEnter={() => onIntent?.(entry.path)}
                 onFocus={() => onIntent?.(entry.path)}

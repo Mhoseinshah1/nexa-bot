@@ -426,7 +426,7 @@ function CreateDialog({
         perCustomerLimit: limitValue,
         reason: reason.trim(),
         expectedTotalMinor: total.toString(),
-        typedCount: Number(typed.trim()),
+        typedCount: Number(typedFigure(typed)),
       };
       return createGiftCardBatch({ ...body, idempotencyKey: submission.current(body) });
     },
@@ -658,7 +658,7 @@ function ReactivateDialog({ batch, onClose }: { batch: GiftCardBatchWire; onClos
         reason: reason.trim(),
         disabledAt: batch.disabledAt,
         expectedUnredeemed: batch.disabledCount,
-        typedCount: Number(typed),
+        typedCount: Number(typedFigure(typed)),
         confirmed: true as const,
       };
       return reactivateGiftCardBatch(batch.id, {

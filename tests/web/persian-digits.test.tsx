@@ -1,8 +1,15 @@
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
-import { persianDigits, quantityText, titleText, typedFigure } from '../../apps/web/src/digits';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import {
+  digitShapes,
+  latinFigures,
+  persianDigits,
+  quantityText,
+  titleText,
+  typedFigure,
+} from '../../apps/web/src/digits';
 import {
   formatDate,
   formatNumber,
@@ -65,6 +72,25 @@ describe('what is typed or taken out', () => {
     for (const typed of ['1250', '1,250', '۱۲۵۰', '۱٬۲۵۰', ' ١٢٥٠ '])
       expect(typedFigure(typed)).toBe('1250');
     expect(latinDigits('۱۴۰۵')).toBe('1405');
+  });
+
+  it('sends a typed count as the number it was read as, in every confirmation', () => {
+    for (const typed of ['1250', '1,250', '۱۲۵۰', '۱٬۲۵۰', ' ۱٬۲۵۰ '])
+      expect(Number(typedFigure(typed))).toBe(1250);
+    // A drawn figure goes through `typedFigure` in the payload as it does in the gate: `Number`
+    // alone reads it as NaN, which JSON sends as null.
+    const pages = resolve('apps/web/src/pages');
+    for (const file of readdirSync(pages, { recursive: true, encoding: 'utf8' })) {
+      if (!file.endsWith('.tsx')) continue;
+      expect(readFileSync(join(pages, file), 'utf8'), file).not.toMatch(
+        /Number\(typed(?:\.trim\(\))?\)/u,
+      );
+    }
+  });
+
+  it('keeps the marks of a typed date, and gives a copied line back in Latin digits', () => {
+    expect(digitShapes('1405.06.11')).toBe('۱۴۰۵.۰۶.۱۱');
+    expect(latinFigures('۱٬۲۵۰٫۵ تومان، ۳۰٪')).toBe('1,250.5 تومان، 30%');
   });
 
   it('writes exports in Latin digits', () => {

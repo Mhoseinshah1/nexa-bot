@@ -61,10 +61,22 @@ const SCENARIOS = [
       const r = s.getBoundingClientRect(); return r.width > 0 && r.right <= innerWidth + 1 && r.left >= -1; })()`,
   },
   {
-    name: 'phone navigation accordion opens another group',
+    name: 'phone task menu opens another group',
     device: 'phone',
     route: '/users',
-    clicks: ['.menu-toggle', '#app-sidebar .nav-group-head[aria-expanded="false"]'],
+    clicks: ['.menu-toggle', '#app-sidebar .tn-navitem[aria-expanded="false"]'],
+    expect: `document.querySelectorAll('#app-sidebar .tn-navitem[aria-expanded="true"]').length === 1`,
+  },
+  {
+    // The earlier menu, chosen on the appearance page as an operator would.
+    name: 'phone navigation accordion opens another group',
+    device: 'phone',
+    route: '/admin-themes',
+    clicks: [
+      '.ml-options button[aria-pressed="false"]',
+      '.menu-toggle',
+      '#app-sidebar .nav-group-head[aria-expanded="false"]',
+    ],
     expect: `document.querySelectorAll('#app-sidebar .nav-group-head[aria-expanded="true"]').length === 1`,
   },
   {

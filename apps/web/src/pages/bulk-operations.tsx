@@ -442,7 +442,7 @@ export function BulkOperationNewPage({
         expectedCount: preview.count,
         expectedFingerprint: preview.fingerprint,
         expectedTotalMinor: preview.totalLiability?.amountMinor ?? null,
-        typedCount: Number(typed),
+        typedCount: Number(typedFigure(typed)),
         notBefore: null,
       };
       return createBulkOperation({ ...input, idempotencyKey: submission.current(input) });
@@ -1129,7 +1129,7 @@ function BulkRetryAction({ operation }: { operation: BulkOperationResponseItem }
         note: note.trim(),
         expectedCount: counted.count,
         expectedFingerprint: counted.fingerprint,
-        typedCount: counted.count >= BULK_LARGE_OPERATION ? Number(typed) : null,
+        typedCount: counted.count >= BULK_LARGE_OPERATION ? Number(typedFigure(typed)) : null,
       };
       return retryBulkOperation(operation.id, {
         ...input,

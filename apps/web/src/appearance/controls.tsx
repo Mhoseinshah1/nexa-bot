@@ -58,6 +58,8 @@ export function Intensity() {
   const { strength } = useAppearance();
   const [value, setValue] = useState(strength);
   const dragging = useRef(false);
+  /** Arrow keys since the slider took the focus: one change, undone in one step. */
+  const keys = useRef(false);
   const latest = useRef(strength);
   const id = useId();
   useEffect(() => {
@@ -70,7 +72,7 @@ export function Intensity() {
   const commit = (control: HTMLElement) => {
     dragging.current = false;
     if (latest.current !== strength)
-      applyWithUndo({ strength: latest.current }, t('web.ap_done_strength'), control);
+      applyWithUndo({ strength: latest.current }, t('web.ap_done_strength'), control, keys.current);
   };
   return (
     <div className="ap-row ap-intensity">
@@ -91,18 +93,24 @@ export function Intensity() {
           value={value}
           aria-valuetext={t('web.ap_percent').replace('{n}', formatNumber(value))}
           onPointerDown={(event) => {
+            keys.current = false;
             dragging.current = true;
             event.currentTarget.setPointerCapture?.(event.pointerId);
           }}
           onPointerUp={(event) => commit(event.currentTarget)}
           onPointerCancel={(event) => commit(event.currentTarget)}
-          onBlur={(event) => commit(event.currentTarget)}
+          onBlur={(event) => {
+            commit(event.currentTarget);
+            keys.current = false;
+          }}
           onChange={(event) => {
             const next = Number(event.currentTarget.value);
             latest.current = next;
             setValue(next);
             previewStrength(next);
-            if (!dragging.current) commit(event.currentTarget);
+            if (dragging.current) return;
+            commit(event.currentTarget);
+            keys.current = true;
           }}
         />
       </div>

@@ -454,7 +454,10 @@ function WheelSettings({
           {config.publishedVersion !== null && (
             <KV
               items={[
-                [t('web.lucky_wheel_published_version'), <Num value={config.publishedVersion} />],
+                [
+                  t('web.lucky_wheel_published_version'),
+                  <Ltr mono={false}>{config.publishedVersion}</Ltr>,
+                ],
               ]}
             />
           )}

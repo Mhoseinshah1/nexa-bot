@@ -1,4 +1,4 @@
-import { persianDigits } from '../digits';
+import { digitShapes, persianDigits } from '../digits';
 import { useState, type FormEvent } from 'react';
 import { REPORT_CUSTOM_RANGE_MAX_DAYS, type DashboardSummaryResponse } from '@nexa/contracts';
 import { t } from '../i18n/web.fa';
@@ -133,7 +133,7 @@ export function DashboardRangeDialog({
               <input
                 autoComplete="off"
                 dir="ltr"
-                value={persianDigits(draft[which])}
+                value={digitShapes(draft[which])}
                 placeholder={t('web.db_place')}
                 maxLength={14}
                 onFocus={() => {

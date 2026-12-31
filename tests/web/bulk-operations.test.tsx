@@ -120,7 +120,7 @@ describe('mass operations in the Web Admin', () => {
     expect(execute).toBeDisabled();
     fireEvent.change(screen.getByLabelText('دلیل (الزامی)'), { target: { value: 'Nowruz' } });
     fireEvent.change(screen.getByLabelText(/تعداد موارد را دقیقاً وارد کنید/u), {
-      target: { value: '3' },
+      target: { value: '۳' },
     });
     expect(execute).toBeDisabled();
     fireEvent.click(screen.getByLabelText(/این عملیات را تأیید می‌کنم/u));

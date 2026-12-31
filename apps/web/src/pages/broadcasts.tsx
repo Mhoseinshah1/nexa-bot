@@ -1555,7 +1555,7 @@ function LaunchCard({
         expectedDefinitionHash: preview.definitionHash,
         expectedRecipients: preview.customers,
         expectedFingerprint: preview.fingerprint,
-        typedCount: large ? Number(typed) : null,
+        typedCount: large ? Number(typedFigure(typed)) : null,
       };
       return launchBroadcast(record.id, { ...input, idempotencyKey: submission.current(input) });
     },

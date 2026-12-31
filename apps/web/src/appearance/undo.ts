@@ -27,13 +27,18 @@ export function dismissUndo(): void {
   set(null);
 }
 
-/** Makes a change that can be undone. `control` is what the operator pressed. */
+/**
+ * Makes a change that can be undone. `control` is what the operator pressed. `continues` joins it
+ * to the step the same control just made: a slider walked by arrow keys is one change.
+ */
 export function applyWithUndo(
   patch: Partial<Appearance>,
   label: string,
   control: HTMLElement | null = focused(),
+  continues = false,
 ): void {
-  const before = currentAppearance();
+  const joined = continues && step?.control === control && step?.label === label;
+  const before = joined && step !== null ? step.before : currentAppearance();
   changeAppearance(patch);
   set({ before, label, control });
 }

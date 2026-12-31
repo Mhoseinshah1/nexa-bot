@@ -2095,3 +2095,17 @@
     grid-column: 1/-1;
   }
 }
+@media (pointer: coarse) and (hover: none) {
+  .ap-studio :is(.ap-comparebtn, .ap-switch),
+  .ap-studio .ap-mode .ap-mode-options label,
+  .ap-studio .page-head .ap-actions .btn {
+    min-height: 44px;
+  }
+  .ap-studio .ap-level input.ap-strength {
+    height: 44px;
+    min-height: 44px;
+  }
+  .ap-notice .btn.icon {
+    min-width: 44px;
+  }
+}

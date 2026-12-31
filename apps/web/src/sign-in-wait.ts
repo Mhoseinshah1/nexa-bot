@@ -7,8 +7,8 @@
  * no password.
  *
  * Measured on the device's clock from the moment of the answer, so an open page, a sleeping
- * laptop and a throttled timer all read the right figure; a clock set back can never show more
- * than the server asked for.
+ * laptop and a throttled timer all read the right figure; a clock set back starts the server's
+ * own figure again and never shows more.
  */
 export interface SignInWait {
   /** When the next attempt may be made, in ms of the device's clock. */
@@ -52,6 +52,11 @@ export function currentSignInWait(now: number = Date.now()): SignInWait | null {
   } catch {
     // Storage is off: the page's own copy is all there is.
   }
+  if (stored !== null && stored.until - now > stored.seconds * 1000) {
+    // The clock went back: the most that can be left is what the server asked for, from now.
+    stored = { until: now + stored.seconds * 1000, seconds: stored.seconds };
+    keep(stored);
+  }
   if (stored !== null && secondsLeft(stored, now) > 0) return stored;
   forgetSignInWait();
   return null;
@@ -67,13 +72,17 @@ export function startSignInWait(retryAfterSeconds: unknown, now: number = Date.n
   const running = currentSignInWait(now);
   const kept =
     running !== null && Math.abs(running.until - next.until) < SAME_DEADLINE_MS ? running : next;
-  inPage = kept;
+  keep(kept);
+  return kept;
+}
+
+function keep(wait: SignInWait): void {
+  inPage = wait;
   try {
-    window.localStorage.setItem(signInWaitKey(window.location.host), JSON.stringify(kept));
+    window.localStorage.setItem(signInWaitKey(window.location.host), JSON.stringify(wait));
   } catch {
     // The deadline then holds for this page only; the server still holds it for everyone.
   }
-  return kept;
 }
 
 export function forgetSignInWait(): void {

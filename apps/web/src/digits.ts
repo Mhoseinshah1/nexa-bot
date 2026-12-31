@@ -13,11 +13,24 @@ const ZERO = 0x06f0;
 
 /** A quantity a formatter already wrote (`1,250.5%`, `1405/07/14 19:30`) in Persian shapes. */
 export function persianDigits(text: string): string {
-  return text
-    .replace(/[0-9]/gu, (digit) => String.fromCharCode(ZERO + Number(digit)))
+  return digitShapes(text)
     .replace(/([\u06f0-\u06f9])\.(?=[\u06f0-\u06f9])/gu, '$1\u066b')
     .replace(/([\u06f0-\u06f9]),(?=[\u06f0-\u06f9])/gu, '$1\u066c')
     .replace(/%/gu, '\u066a');
+}
+
+/** Only the digit shapes, no separator touched: a typed date keeps the marks it was typed with. */
+export function digitShapes(text: string): string {
+  return text.replace(/[0-9]/gu, (digit) => String.fromCharCode(ZERO + Number(digit)));
+}
+
+/** A drawn figure back in Latin shapes, for text that leaves the page (a copy, an export). */
+export function latinFigures(text: string): string {
+  return text
+    .replace(/[\u06f0-\u06f9]/gu, (digit) => String(digit.charCodeAt(0) - ZERO))
+    .replace(/\u066c/gu, ',')
+    .replace(/\u066b/gu, '.')
+    .replace(/\u066a/gu, '%');
 }
 
 /**

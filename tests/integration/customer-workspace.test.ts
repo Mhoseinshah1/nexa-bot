@@ -357,6 +357,21 @@ describe('Customer 360 workspace', () => {
     expect(first?.reference).toMatch(/^WS-/);
   });
 
+  it('says how a reviewed receipt left review, and nothing for a payment without one', async () => {
+    const rejected = await payment(tenantA.tenantId, ids.y, 'PENDING', at(91));
+    await run(sql`INSERT INTO payment_receipts (id, tenant_id, bot_instance_id, customer_id, payment_id,
+        kind, file_id, file_unique_id)
+      VALUES (${uuid()}, ${tenantA.tenantId}, ${SEED_IDS.botA1}, ${ids.y}, ${rejected}, 'PHOTO', 'f', 'u')`);
+    await run(sql`UPDATE payments SET state = 'FAILED', resolved_at = now(),
+        resolved_by_admin_id = (SELECT id FROM admins WHERE username = 'finance')
+      WHERE id = ${rejected}`);
+    const plain = await payment(tenantA.tenantId, ids.y, 'PENDING', at(92));
+    const rows = (await workspaceAs('finance', ids.y)).payments?.latest ?? [];
+    const of = (id: string) => rows.find((row) => row.id === id)?.receiptDisposition;
+    expect(of(rejected)).toBe('REJECTED');
+    expect(of(plain)).toBeNull();
+  });
+
   it('withholds each section without its page’s permission, and records nothing', async () => {
     const before = await denials();
     for (const role of ['support', 'finance', 'sales'] as const) {

@@ -442,7 +442,8 @@ export function ServiceMassActionCard({
         expectedCount: preview.count,
         expectedFingerprint: preview.fingerprint,
         expectedTotalMinor: null,
-        typedCount: preview.count >= BULK_LARGE_OPERATION ? Number(typed) : preview.count,
+        typedCount:
+          preview.count >= BULK_LARGE_OPERATION ? Number(typedFigure(typed)) : preview.count,
         notBefore: null,
       };
       return createBulkOperation({ ...input, idempotencyKey: submission.current(input) });
