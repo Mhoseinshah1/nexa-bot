@@ -28,3 +28,10 @@
   font-variant-numeric: proportional-nums;
   letter-spacing: normal;
 }
+
+/* A list drawn as cards has no column of figures to line up. */
+@media (max-width: 820px) {
+  :root .tbl-wrap.stack .tbl :is(td, .num, .money, .val, .signed, bdi) {
+    font-variant-numeric: proportional-nums !important;
+  }
+}

@@ -151,7 +151,7 @@ describe('broadcast in the Web Admin', () => {
       `/broadcasts/${ID}`,
     );
     expect(within(table).getByText('در حال ارسال')).toBeInTheDocument();
-    expect(within(table).getByText(/40%|۴۰%/u)).toBeInTheDocument();
+    expect(within(table).getByText(/۴۰٪/u)).toBeInTheDocument();
   });
 
   it('renders the preview with the bot’s renderer and the placeholder catalogue', () => {

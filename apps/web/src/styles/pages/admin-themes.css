@@ -1784,9 +1784,6 @@
     font-size: 12px;
   }
 }
-:root.glass-ui .dash-attn-go {
-  font-size: 12px;
-}
 
 /* The notice takes its own row between the top bar and the scrollable body. */
 :root .main > .ap-notice:is(.ap-inline, .ap-dock) {
