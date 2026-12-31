@@ -281,7 +281,7 @@ describe('the reseller list', () => {
     expect(first.textContent).toContain('مطابق سطح');
     // Reseller credit was removed (owner decision, 2026-10-01): a limit stored before the
     // decision grants nothing, and the list does not draw it.
-    expect(first.textContent).not.toContain('500,000');
+    expect(first.textContent).not.toContain('۵۰۰٬۰۰۰');
     expect(first.textContent).not.toContain('از سطح');
 
     // No display name: the Telegram id IS the link.
@@ -289,7 +289,7 @@ describe('the reseller list', () => {
     expect(second.textContent).toContain('معلق');
     expect(second.textContent).toContain('۱۵');
     expect(second.textContent).toContain('تخفیف');
-    expect(second.textContent).not.toContain('1,000,000');
+    expect(second.textContent).not.toContain('۱٬۰۰۰٬۰۰۰');
     expect(second.textContent).not.toContain('اختصاصی این نماینده');
   });
 
@@ -311,7 +311,7 @@ describe('the reseller list', () => {
     expect(headers.some((h) => h.includes('سقف'))).toBe(false);
     expect(table.textContent).not.toContain('میرزا (اعمال');
     const row = within(table).getByText('Reza Reseller').closest('tr') as HTMLElement;
-    expect(row.textContent).not.toContain('5,000,000');
+    expect(row.textContent).not.toContain('۵٬۰۰۰٬۰۰۰');
   });
 
   it('filters on the server: the applied search, the status and the tier', async () => {
@@ -931,7 +931,7 @@ describe('the tiers page', () => {
     // The consequence is on the row; the kinds are in the tier's grants.
     expect(within(row).getByText(t('web.reseller_tier_no_grants'))).toBeInTheDocument();
     // A stored (legacy) limit is not drawn: reseller credit was removed.
-    expect(row.textContent).not.toContain('500,000');
+    expect(row.textContent).not.toContain('۵۰۰٬۰۰۰');
     expect(row.textContent).toContain('۱۰');
   });
 
@@ -1214,7 +1214,7 @@ describe("the customer's reseller card", () => {
     expect(card.textContent).toContain('درصد اختصاصی کمتر از قیمت فهرست');
     expect(card.textContent).toContain('۲۰');
     // A limit stored before the owner removed reseller credit is not drawn.
-    expect(card.textContent).not.toContain('900,000');
+    expect(card.textContent).not.toContain('۹۰۰٬۰۰۰');
     expect(card.textContent).not.toContain('سقف اعتبار');
     expect(card.textContent).toContain('با قیمت فهرست خرید می‌کند');
   });
@@ -1358,7 +1358,7 @@ describe("an order's reseller terms", () => {
     expect(text).toContain('Gold (then)');
     expect(text).toContain('نرخ سطح');
     expect(text).toContain('TIER_PRICE');
-    for (const figure of ['250,000', '225,000', '5,000', '220,000', '25,000']) {
+    for (const figure of ['۲۵۰٬۰۰۰', '۲۲۵٬۰۰۰', '۵٬۰۰۰', '۲۲۰٬۰۰۰', '۲۵٬۰۰۰']) {
       expect(text, figure).toContain(figure);
     }
     expect(text).toContain('حاشیهٔ نماینده');

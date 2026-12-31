@@ -161,8 +161,8 @@ describe('the commission ledger', () => {
     const table = await waitFor(commissionTable);
     const row = within(table).getByText('Sara Referrer').closest('tr') as HTMLElement;
     expect(row.textContent).toContain('۱٬۲۵۰٬۰۰۰');
-    expect(row.textContent).toContain('125,000');
-    expect(row.textContent).toContain('10');
+    expect(row.textContent).toContain('۱۲۵٬۰۰۰');
+    expect(row.textContent).toContain('۱۰');
     expect(row.textContent).toContain('درصد');
     expect(within(row).getByText('واریز شده')).toBeInTheDocument();
     // The scope the commission was promised under, frozen on the row.
@@ -365,11 +365,11 @@ describe("the customer's referral card", () => {
     expect(within(card).getByText('فقط نخستین سفارش پرداخت‌شده')).toBeInTheDocument();
     expect(within(card).getByText('تعداد معرفی‌ها').parentElement?.textContent).toContain('۳');
     const totals = within(card).getByRole('table');
-    expect(totals.textContent).toContain('50,000');
-    expect(totals.textContent).toContain('125,000');
-    expect(totals.textContent).toContain('25,000');
+    expect(totals.textContent).toContain('۵۰٬۰۰۰');
+    expect(totals.textContent).toContain('۱۲۵٬۰۰۰');
+    expect(totals.textContent).toContain('۲۵٬۰۰۰');
     expect(totals.textContent).toContain('وصول‌نشده');
-    expect(totals.textContent).toContain('7,000');
+    expect(totals.textContent).toContain('۷٬۰۰۰');
     expect(within(card).getByText('K7QX2M9PDA')).toBeInTheDocument();
     // The referees are one click away, on the page that can page them.
     expect(

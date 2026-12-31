@@ -606,8 +606,8 @@ describe('the Bots page', () => {
     await screen.findByText('@acme_store_bot');
     const summary = screen.getByTestId('bots-summary');
     expect(summary).toHaveTextContent(/۲\s*ربات/u);
-    expect(summary).toHaveTextContent(/1\s*فعال/u);
-    expect(summary).toHaveTextContent(/1\s*نیازمند توجه/u);
+    expect(summary).toHaveTextContent(/۱\s*فعال/u);
+    expect(summary).toHaveTextContent(/۱\s*نیازمند توجه/u);
     // The internal id is not on the card; it is one click away, in the sheet.
     expect(screen.queryByText(BOT_ID)).toBeNull();
     const card = screen.getByRole('region', { name: '@acme_store_bot' });

@@ -394,11 +394,11 @@ describe('failures and retries', () => {
     renderPage(<BroadcastDetailPage id={ID} denied={false} maySend />);
     const retried = () => api.calls.filter((call) => call.url.includes('/retry-failed')).length;
     fireEvent.click(await screen.findByRole('button', { name: 'ارسال دوباره به ناموفق‌ها (۳)' }));
-    expect(await screen.findByText(/3 گیرندهٔ ناموفق دوباره در صف/)).toBeInTheDocument();
+    expect(await screen.findByText(/۳ گیرندهٔ ناموفق دوباره در صف/)).toBeInTheDocument();
     expect(screen.getByText(/«نامشخص»ها \(شاید رسیده باشند\)/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'بازگشت' }));
     expect(retried()).toBe(0);
-    fireEvent.click(screen.getByRole('button', { name: 'ارسال دوباره به ناموفق‌ها (3)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'ارسال دوباره به ناموفق‌ها (۳)' }));
     fireEvent.click(await screen.findByRole('button', { name: 'بله، دوباره در صف بگذار' }));
     await waitFor(() => expect(retried()).toBe(1));
   });

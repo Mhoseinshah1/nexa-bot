@@ -118,7 +118,7 @@ describe('«کیف پول»', () => {
     fireEvent.click(await screen.findByRole('button', { name: '۵۰۰٬۰۰۰ تومان' }));
     fireEvent.click(screen.getByRole('button', { name: t('web.rp_topup_continue') }));
     const card = await screen.findByRole('radio', { name: /کارت به کارت/u });
-    expect(card).toHaveTextContent(t('web.rp_topup_gift').replace('{n}', '5'));
+    expect(card).toHaveTextContent(t('web.rp_topup_gift').replace('{n}', '۵'));
     expect(screen.getByRole('radio', { name: /استارز/u })).toBeDisabled();
     expect(api.calls.find((c) => c.url.endsWith('/wallet/topup/quote'))?.body).toEqual({
       amount: irt('500000'),
@@ -329,7 +329,7 @@ describe('«کیف پول»', () => {
     // The receipt is chosen through the Persian FilePicker, never the browser's bare control.
     expect(picker.closest('.file-picker')).not.toBeNull();
     expect(
-      screen.getByText(t('web.rp_card_receipt_window').replace('{n}', '30')),
+      screen.getByText(t('web.rp_card_receipt_window').replace('{n}', '۳۰')),
     ).toBeInTheDocument();
     expect(api.calls.find((c) => c.url.endsWith('/wallet/topup'))?.body).toEqual({
       amount: irt('500000'),
@@ -346,7 +346,7 @@ describe('«لیست قیمت»', () => {
     const headings = await screen.findAllByRole('heading', { level: 3 });
     expect(headings.map((h) => h.textContent)).toEqual(['ماهانه', 'دوماهه']);
     expect(screen.getByText('۹۶٬۰۰۰ تومان')).toBeInTheDocument();
-    expect(screen.getAllByText('120,000 تومان').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('۱۲۰٬۰۰۰ تومان').length).toBeGreaterThan(0);
   });
 
   it('«کپی لیست برای مشتری» copies the LIST prices only', async () => {
@@ -358,10 +358,10 @@ describe('«لیست قیمت»', () => {
     await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
     const copied = (writeText.mock.calls[0] as unknown as [string])[0];
     expect(copied).toContain('۱۲۰٬۰۰۰ تومان');
-    expect(copied).toContain('230,000 تومان');
+    expect(copied).toContain('۲۳۰٬۰۰۰ تومان');
     // The reseller's own prices and the discount never leave the panel.
-    expect(copied).not.toContain('96,000');
-    expect(copied).not.toContain('185,000');
+    expect(copied).not.toContain('۹۶٬۰۰۰');
+    expect(copied).not.toContain('۱۸۵٬۰۰۰');
     expect(copied).not.toContain('٪');
     expect(copied.indexOf('ماهانه')).toBeLessThan(copied.indexOf('دوماهه'));
   });
@@ -387,7 +387,7 @@ describe('«لیست قیمت»', () => {
       ],
     });
     expect(text).toContain('۳۲۰٬۰۰۰ تومان');
-    expect(text).not.toContain('250,000');
+    expect(text).not.toContain('۲۵۰٬۰۰۰');
     expect(text).toContain(t('web.rp_prices_other'));
     expect(text).toContain(t('web.rp_unlimited'));
   });

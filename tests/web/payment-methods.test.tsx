@@ -18,7 +18,7 @@ import {
 } from '../../apps/web/src/payment-method-routes';
 import { PaymentGatewaysPage } from '../../apps/web/src/pages/payment-gateways';
 import { navigate } from '../../apps/web/src/router';
-import { renderPage, setting, stubApi } from './harness';
+import { classicMenu, renderPage, setting, stubApi } from './harness';
 import { openWalletAppearance } from './ui-helpers';
 
 /**
@@ -315,6 +315,7 @@ describe('the list → a provider → back', () => {
   it('opens a provider’s view on click, keeps it on reload, and goes back to the list', async () => {
     api();
     go('/payment-gateways');
+    classicMenu();
     const first = renderPage(<App />);
     const open = await screen.findByRole('link', {
       name: `${t('web.word_manage')} ${t('web.payment_gateway_provider_nowpayments')}`,

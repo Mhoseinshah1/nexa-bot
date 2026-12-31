@@ -413,8 +413,10 @@ describe('timestamps — the demo’s numeric shape everywhere, decided in one p
   it('formats every date-time and date as numbers, never a month name', () => {
     const at = '2026-10-06T16:00:00.000Z';
     expect(formatTimestamp(at)).toBe(formatTimestampNumeric(at));
-    expect(formatTimestamp(at)).toMatch(/^\u2066\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}\u2069$/);
-    expect(formatDate(at)).toMatch(/^\u2066\d{4}\/\d{2}\/\d{2}\u2069$/);
+    expect(formatTimestamp(at)).toMatch(
+      /^\u2066[۰-۹]{4}\/[۰-۹]{2}\/[۰-۹]{2} [۰-۹]{2}:[۰-۹]{2}\u2069$/u,
+    );
+    expect(formatDate(at)).toMatch(/^\u2066[۰-۹]{4}\/[۰-۹]{2}\/[۰-۹]{2}\u2069$/u);
     expect(formatTimestamp('not a date')).toBe('not a date');
   });
 });

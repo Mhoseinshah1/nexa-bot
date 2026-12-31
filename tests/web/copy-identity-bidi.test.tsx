@@ -135,6 +135,6 @@ describe('bidi isolation', () => {
     const { container } = renderPage(
       <Money value={{ amountMinor: '13125012', currency: 'IRR' }} />,
     );
-    expect(container.querySelector('.money')?.getAttribute('title')).toBe('13,125,012 ریال');
+    expect(container.querySelector('.money')?.getAttribute('title')).toBe('۱۳٬۱۲۵٬۰۱۲ ریال');
   });
 });

@@ -89,7 +89,7 @@ describe('the receipt review card', () => {
     const payable = rows.find(([label]) => label === t('web.payment_transfer_payable'));
     expect(payable?.[1]).toContain('۲۷۵٬۰۰۰');
     const principal = rows.find(([label]) => label === t('web.payment_amounts_principal'));
-    expect(principal?.[1]).toContain('250,000');
+    expect(principal?.[1]).toContain('۲۵۰٬۰۰۰');
   });
 
   it('REJECT needs its reason — the customer is told it — and sends it', async () => {
@@ -188,17 +188,21 @@ describe('the sidebar badge for payments', () => {
 
   it('adds the receipts awaiting review to the unknown outcomes, and draws nothing for none', () => {
     expect(navCountersFrom(counters({ paymentsUnknown: 2, receiptsAwaitingReview: 3 }))).toEqual({
-      payments: { count: 5, tone: 'warn' },
+      payments: {
+        count: 5,
+        tone: 'warn',
+        detail: '۳ رسید در انتظار بررسی و ۲ پرداخت با نتیجهٔ نامعلوم',
+      },
     });
     expect(navCountersFrom(counters({ receiptsAwaitingReview: 4 }))).toEqual({
-      payments: { count: 4, tone: 'warn' },
+      payments: { count: 4, tone: 'warn', detail: '۴ رسید در انتظار بررسی' },
     });
     expect(navCountersFrom(counters({ paymentsUnknown: 0, receiptsAwaitingReview: 0 }))).toEqual(
       {},
     );
     // An old server that does not send the counter reads as "not counted".
     expect(navCountersFrom(counters({ paymentsUnknown: 1 }))).toEqual({
-      payments: { count: 1, tone: 'warn' },
+      payments: { count: 1, tone: 'warn', detail: '۱ پرداخت با نتیجهٔ نامعلوم' },
     });
   });
 

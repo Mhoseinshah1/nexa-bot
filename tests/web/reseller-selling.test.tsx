@@ -172,7 +172,7 @@ describe('«خرید سرویس»', () => {
     expect(tabs.map((tab) => tab.textContent)).toEqual(['ماهانه', 'دوماهه']);
     expect(await screen.findByRole('radio', { name: /پلن الف/u })).toBeInTheDocument();
     expect(screen.getByText('۱۲۰٬۰۰۰ تومان')).toHaveClass('rp-struck');
-    expect(screen.getByText('96,000 تومان')).toBeInTheDocument();
+    expect(screen.getByText('۹۶٬۰۰۰ تومان')).toBeInTheDocument();
     // A plan with no list price shows no struck figure; «سرویس دلخواه» is not offered.
     expect(screen.queryByRole('tab', { name: t('web.rp_buy_custom_tab') })).toBeNull();
     // The server step is hidden when the API says there is none.
@@ -286,8 +286,8 @@ describe('«خرید سرویس»', () => {
       clientId: null,
       note: null,
     });
-    expect(screen.getByText('2,258,000 تومان')).toBeInTheDocument();
-    expect(screen.getByText('48,000 تومان')).toBeInTheDocument();
+    expect(screen.getByText('۲٬۲۵۸٬۰۰۰ تومان')).toBeInTheDocument();
+    expect(screen.getByText('۴۸٬۰۰۰ تومان')).toBeInTheDocument();
     expect(screen.getByText(t('web.rp_buy_sum_saving'))).toBeInTheDocument();
   });
 
@@ -388,7 +388,7 @@ describe('«خرید سرویس»', () => {
 
     expect(await screen.findByText(t('web.rp_buy_result_title'))).toBeInTheDocument();
     expect(
-      screen.getByText(t('web.rp_buy_result_summary').replace('{ok}', '1').replace('{n}', '2')),
+      screen.getByText(t('web.rp_buy_result_summary').replace('{ok}', '۱').replace('{n}', '۲')),
     ).toBeInTheDocument();
     // Per item: the created one with its link, the failed one with its Persian reason.
     expect(screen.getByText('ar_0')).toBeInTheDocument();
@@ -632,7 +632,7 @@ describe('«مشتری‌ها»', () => {
     const dialog = await screen.findByRole('dialog');
     expect(await within(dialog).findByText(t('web.rp_cl_renew_skipped_plan'))).toBeInTheDocument();
     expect(within(dialog).getByText('۹۶٬۰۰۰ تومان')).toBeInTheDocument();
-    fireEvent.click(within(dialog).getByRole('button', { name: /^تمدید 1 سرویس$/u }));
+    fireEvent.click(within(dialog).getByRole('button', { name: /^تمدید ۱ سرویس$/u }));
     expect(await within(dialog).findByText(t('web.rp_cl_renew_renewed'))).toBeInTheDocument();
     expect(api.calls.filter((call) => call.method === 'POST')).toHaveLength(1);
     // The confirmation IS the quote shown: each renewed service at the price drawn, no other.
@@ -705,7 +705,7 @@ describe('«مشتری‌ها»', () => {
     expect(
       within(dialog).getByRole('button', { name: t('web.rp_buy_charge') }),
     ).toBeInTheDocument();
-    expect(within(dialog).queryByRole('button', { name: /^تمدید 2 سرویس$/u })).toBeNull();
+    expect(within(dialog).queryByRole('button', { name: /^تمدید ۲ سرویس$/u })).toBeNull();
   });
 });
 
@@ -920,7 +920,7 @@ describe('the dashboard’s trial and tier-progress cards', () => {
     press(t('web.rp_trial_make'));
     expect(
       await screen.findByText(
-        t('web.rp_trial_today').replace('{used}', '2').replace('{quota}', '3'),
+        t('web.rp_trial_today').replace('{used}', '۲').replace('{quota}', '۳'),
       ),
     ).toBeInTheDocument();
     expect(api.calls.filter((call) => call.method === 'POST')).toHaveLength(1);
@@ -970,7 +970,7 @@ describe('the dashboard’s trial and tier-progress cards', () => {
       'aria-valuenow',
       '76',
     );
-    expect(screen.getByText(/12 سرویس دیگر تا آخر آبان/u)).toBeInTheDocument();
+    expect(screen.getByText(/۱۲ سرویس دیگر تا آخر آبان/u)).toBeInTheDocument();
   });
 
   it('W03: draws the real promotion threshold apart from the month’s goal', async () => {

@@ -26,12 +26,12 @@ const KIT_CSS = readFileSync(
 );
 
 describe('formatTimestampNumeric — the demo list cell «1405/07/14 19:30»', () => {
-  it('draws the Jalali date in numbers and the 24-hour time, in Latin digits, left to right', () => {
+  it('draws the Jalali date in numbers and the 24-hour time, in Persian digits, left to right', () => {
     const text = formatTimestampNumeric('2026-10-06T16:00:00.000Z');
     // Isolated left to right, so the date stays before the time inside a Persian cell.
-    expect(text).toMatch(/^\u20661405\/۰۷\/۱۴ ۱۶:۰۰\u2069$/);
-    expect(text.startsWith('\u20661405/07/')).toBe(true);
-    expect(text).not.toMatch(/[\u06f0-\u06f9]/u);
+    expect(text).toMatch(/^\u2066۱۴۰۵\/۰۷\/۱۴ ۱۶:۰۰\u2069$/);
+    expect(text.startsWith('\u2066۱۴۰۵/۰۷/')).toBe(true);
+    expect(text).not.toMatch(/[0-9]/u);
   });
 
   it('returns an unparseable string unchanged, as formatTimestamp does', () => {

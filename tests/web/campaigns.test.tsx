@@ -193,7 +193,7 @@ describe('the campaigns list', () => {
     expect(row.textContent).toContain('تخفیف');
     expect(row.textContent).toContain('هدیهٔ کیف پول');
     expect(row.textContent).toContain('۱۴۰۵/۰۷/۱۰ ۱۴:۰۰');
-    expect(row.textContent).toContain('1,200');
+    expect(row.textContent).toContain('۱٬۲۰۰');
     expect(row.textContent).not.toContain('WALLET_GIFT');
     expect(row.textContent).not.toContain('SCHEDULED');
     // What a campaign does NOT do is said before anything else.
@@ -596,11 +596,11 @@ describe('one campaign', () => {
     expect(card.textContent).not.toMatch(/درآمد کمپین|نرخ تبدیل/);
     // Cashback in two currencies is two lines, never one added-up figure.
     expect(card.textContent).toContain('جمع کش‌بک به تفکیک ارز');
-    expect(card.textContent).toContain('8,000');
-    expect(card.textContent).not.toContain('9,200');
+    expect(card.textContent).toContain('۸٬۰۰۰');
+    expect(card.textContent).not.toContain('۹٬۲۰۰');
     // A gift's notice counts as told only once the lane DELIVERED it; the rest is queued.
-    expect(card.textContent).toContain('اطلاع‌رسانی تحویل‌شده 1');
-    expect(card.textContent).toContain('اطلاع‌رسانی در صف ارسال 2');
+    expect(card.textContent).toContain('اطلاع‌رسانی تحویل‌شده ۱');
+    expect(card.textContent).toContain('اطلاع‌رسانی در صف ارسال ۲');
     // Without campaigns.manage there is nothing to press.
     expect(screen.queryByRole('button', { name: 'لغو کمپین' })).toBeNull();
   });
@@ -825,11 +825,11 @@ describe('roadmap C3/C4 on the campaign page', () => {
     const card = (await screen.findByText('نتایج')).closest('section') as HTMLElement;
     await waitFor(() => expect(card.textContent).toContain(t('web.campaign_attr_title')));
     expect(card.textContent).toContain(`${t('web.campaign_attr_audience')} ۱۳۰`);
-    expect(card.textContent).toContain(`${t('web.campaign_attr_told')} 120`);
+    expect(card.textContent).toContain(`${t('web.campaign_attr_told')} ۱۲۰`);
     // Review m1: the opted-out and blocked are counted apart, never as told.
-    expect(card.textContent).toContain(`${t('web.campaign_attr_skipped')} 6`);
-    expect(card.textContent).toContain(`${t('web.campaign_attr_redeemers_delivered')} 11`);
-    expect(card.textContent).toContain(`${t('web.campaign_attr_redeemers_not_told')} 3`);
+    expect(card.textContent).toContain(`${t('web.campaign_attr_skipped')} ۶`);
+    expect(card.textContent).toContain(`${t('web.campaign_attr_redeemers_delivered')} ۱۱`);
+    expect(card.textContent).toContain(`${t('web.campaign_attr_redeemers_not_told')} ۳`);
     expect(card.textContent).toContain(t('web.campaign_attr_note'));
     expect(card.textContent).not.toMatch(/درآمد کمپین|نرخ تبدیل/);
   });

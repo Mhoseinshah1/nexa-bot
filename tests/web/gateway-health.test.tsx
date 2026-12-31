@@ -167,10 +167,10 @@ describe('gateway health', () => {
     expect(label.parentElement).toHaveTextContent('۴۲');
     expect(
       screen.getByText(t('web.gateway_health_tonpays_v2_callbacks_waiting')).parentElement,
-    ).toHaveTextContent('8');
+    ).toHaveTextContent('۸');
     expect(
       screen.getByText(t('web.gateway_health_tonpays_v2_callbacks_review')).parentElement,
-    ).toHaveTextContent('6');
+    ).toHaveTextContent('۶');
     expect(screen.getByText(t('web.gateway_health_tonpays_v2_callbacks_not_counted'))).toBeTruthy();
     expect(screen.getByText(t('web.gateway_health_tonpays_v2_no_response_samples'))).toBeTruthy();
   });
@@ -217,16 +217,16 @@ describe('gateway health', () => {
     ).toHaveTextContent('۸');
     expect(
       screen.getByText(t('web.gateway_health_tonpays_v2_payout_counts')).parentElement,
-    ).toHaveTextContent('9');
-    expect(screen.getByText(t('web.payment_tonpays_v2_refund_pending'))).toHaveTextContent('9');
+    ).toHaveTextContent('۹');
+    expect(screen.getByText(t('web.payment_tonpays_v2_refund_pending'))).toHaveTextContent('۹');
     expect(screen.getByText(t('web.gateway_health_latency')).parentElement).toHaveTextContent(
-      '120',
+      '۱۲۰',
     );
     expect(screen.getByText(t('web.gateway_health_latency')).parentElement).toHaveTextContent(
-      '200',
+      '۲۰۰',
     );
-    expect(invalid.parentElement).toHaveTextContent('3');
-    expect(duplicate.parentElement).toHaveTextContent('2');
+    expect(invalid.parentElement).toHaveTextContent('۳');
+    expect(duplicate.parentElement).toHaveTextContent('۲');
     expect(screen.queryByText(t('web.gateway_health_tonpays_v2_callbacks_not_counted'))).toBeNull();
   });
 

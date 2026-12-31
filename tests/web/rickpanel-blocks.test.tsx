@@ -59,7 +59,7 @@ describe('RickPanel administrator-wide restrictions', () => {
     expect(save).toBeDisabled();
     fireEvent.click(first);
     fireEvent.click(second);
-    expect(save).toHaveTextContent('(2)');
+    expect(save).toHaveTextContent('(۲)');
     expect(api.calls.filter(({ method }) => method === 'POST')).toHaveLength(0);
     fireEvent.click(save);
     const dialog = screen.getByRole('alertdialog');
@@ -165,7 +165,7 @@ it('shows a fresh service cooldown and keeps the draft when the whole save is re
   expect(api.calls.filter(({ method }) => method === 'POST')).toHaveLength(1);
   fireEvent.click(screen.getByRole('button', { name: restrictionCopyFa.discardLocked }));
   expect(save).toBeEnabled();
-  expect(save).toHaveTextContent('(1)');
+  expect(save).toHaveTextContent('(۱)');
   expect(instagram).toBeDisabled();
   expect(screen.getByRole('button', { name: /Other category/ })).toHaveAttribute(
     'aria-pressed',

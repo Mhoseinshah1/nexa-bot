@@ -108,8 +108,8 @@ describe('the digital subscriptions page', () => {
   it('shows what is left, the counts of every state and the reminders already sent', async () => {
     const { drawer } = await open(detail());
     expect(drawer.getByText('۳ روز')).toBeTruthy();
-    expect(drawer.getByText('یادآوری 3 روز مانده')).toBeTruthy();
-    expect(screen.getByRole('button', { name: /همه/u }).textContent).toContain('5');
+    expect(drawer.getByText('یادآوری ۳ روز مانده')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /همه/u }).textContent).toContain('۵');
   });
 
   it('extends an end against the one it was read with, and asks for a reason', async () => {

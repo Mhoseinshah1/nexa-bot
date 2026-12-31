@@ -261,7 +261,7 @@ describe('the customer list', () => {
     await waitFor(() => {
       const chip = estimated.container.querySelector('.page-head .count-chip');
       expect(chip?.textContent).toMatch(/^حدود /);
-      expect(chip?.textContent).toContain('201,000');
+      expect(chip?.textContent).toContain('۲۰۱٬۰۰۰');
     });
   });
 

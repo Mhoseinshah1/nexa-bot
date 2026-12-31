@@ -112,13 +112,13 @@ describe('the backup schedule card', () => {
     expect(text).toContain('پیش‌فرض نصب');
     expect(text).toContain('تاپیک «💾 بکاپ‌ها» در گروه گزارش‌های مدیریتی');
     // The owner's presets, by name.
-    for (const label of ['هر 1 ساعت', 'هر 3 ساعت', 'هر 6 ساعت', 'هر 12 ساعت', 'هر 24 ساعت']) {
+    for (const label of ['هر ۱ ساعت', 'هر ۳ ساعت', 'هر ۶ ساعت', 'هر ۱۲ ساعت', 'هر ۲۴ ساعت']) {
       expect(screen.getByRole('button', { name: label })).toBeInTheDocument();
     }
-    expect(text).not.toContain('86400000');
+    expect(text).not.toMatch(/86400000|۸۶۴۰۰۰۰۰/u);
     expect(text).not.toMatch(/\bms\b/);
     // The current interval is the 24-hour preset, already selected.
-    expect(screen.getByRole('button', { name: 'هر 24 ساعت' })).toHaveAttribute(
+    expect(screen.getByRole('button', { name: 'هر ۲۴ ساعت' })).toHaveAttribute(
       'aria-pressed',
       'true',
     );

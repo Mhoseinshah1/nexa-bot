@@ -1,3 +1,4 @@
+import { formatNumber } from '../../apps/web/src/format';
 import { describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import {
@@ -183,7 +184,7 @@ function openServed(
 }
 
 const olderButton = (n: number) =>
-  screen.getByRole('button', { name: t('web.bchat_thread_older').replace('{n}', String(n)) });
+  screen.getByRole('button', { name: t('web.bchat_thread_older').replace('{n}', formatNumber(n)) });
 
 const messageItems = () => items().filter((item) => item.getAttribute('data-origin') !== null);
 
@@ -472,7 +473,7 @@ describe('the thread on the page', () => {
     fireEvent.click(olderButton(50));
     expect(await screen.findByText('پیام شمارهٔ 31')).toBeTruthy();
     fireEvent.click(olderButton(50));
-    expect(await screen.findByText(t('web.bchat_thread_hits').replace('{n}', '180'))).toBeTruthy();
+    expect(await screen.findByText(t('web.bchat_thread_hits').replace('{n}', '۱۸۰'))).toBeTruthy();
     expect(items()).toHaveLength(180);
     expect(screen.queryByRole('button', { name: /پیام قدیمی‌تر/u })).toBeNull();
     expect(historyCalls(calls).map((call) => call.query.get('before'))).toEqual([

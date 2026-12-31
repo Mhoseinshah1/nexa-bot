@@ -45,7 +45,7 @@ import {
   setPaymentGatewayStatus,
   updatePaymentGateway,
 } from '../api/client';
-import { formatMoneyText, formatTimestamp, formatNumber } from '../format';
+import { formatMoneyText, formatTimestamp, formatNumber, formatPercent } from '../format';
 import { useSubmissionKey } from '../submission-key';
 import { queryState } from '../view-state';
 import { t } from '../i18n/web.fa';
@@ -1149,13 +1149,13 @@ export function PaymentGatewaysPage({
           row.topupCashbackPercent === 0 ? null : (
             <span key="gift">
               <span className="muted">{t('web.payment_gateway_topup_gift')}:</span>{' '}
-              <Num value={`${formatNumber(row.topupCashbackPercent)}%`} />
+              <Num value={formatPercent(row.topupCashbackPercent)} />
             </span>
           ),
           row.customerFeeBasisPoints === 0 ? null : (
             <span key="fee">
               <span className="muted">{t('web.payment_gateway_customer_fee')}:</span>{' '}
-              <Num value={`${formatBasisPointsPercent(row.customerFeeBasisPoints)}%`} />
+              <Num value={formatPercent(formatBasisPointsPercent(row.customerFeeBasisPoints))} />
             </span>
           ),
           !row.conversion.rateRequired ? null : (
@@ -2205,14 +2205,14 @@ function MethodSummary({
     [
       t('web.payment_gateway_customer_fee_label'),
       row.customerFeeBasisPoints
-        ? formatBasisPointsPercent(row.customerFeeBasisPoints) + '%'
+        ? formatPercent(formatBasisPointsPercent(row.customerFeeBasisPoints))
         : t('web.payment_gateway_no_fee'),
       'discounts',
     ],
     [
       t('web.payment_gateway_topup_gift_label'),
       row.topupCashbackPercent
-        ? persianDigits(`${row.topupCashbackPercent}%`)
+        ? formatPercent(row.topupCashbackPercent)
         : t('web.payment_gateway_no_gift'),
       'gift',
     ],

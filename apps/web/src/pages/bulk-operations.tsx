@@ -32,7 +32,12 @@ import {
   previewBulkRetry,
   retryBulkOperation,
 } from '../api/client';
-import { formatNumber, formatTimestampNumeric, formatTrafficGbText } from '../format';
+import {
+  formatNumber,
+  formatTimestampNumeric,
+  formatTrafficGbText,
+  formatPercent,
+} from '../format';
 import { t, type WebKey } from '../i18n/web.fa';
 import { RecordLink, recordHref } from '../ui/record-ref';
 import { navigate, setQuery, useLinkHandler, type Route } from '../router';
@@ -264,7 +269,7 @@ export function BulkOperationsPage({
             label={t('web.bulk_progress')}
             tone={row.state === 'COMPLETED' ? 'ok' : 'info'}
           />
-          <span className="num small">{`${formatNumber(row.progressPercent)}%`}</span>
+          <span className="num small">{formatPercent(row.progressPercent)}</span>
         </span>
       ),
     },
@@ -904,7 +909,7 @@ export function BulkOperationDetailPage({
                     tone={op.state === 'COMPLETED' ? 'ok' : 'info'}
                     size="lg"
                   />
-                  <span className="num">{`${formatNumber(op.progressPercent)}%`}</span>
+                  <span className="num">{formatPercent(op.progressPercent)}</span>
                 </div>
                 <KV
                   columns

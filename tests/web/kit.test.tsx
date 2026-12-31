@@ -748,7 +748,7 @@ describe('quantities and identifiers', () => {
     expect(signed?.className.split(' ')).toEqual(['num', 'signed']);
     const group = [...container.querySelectorAll('span.num.signed')].at(-1);
     expect(group?.className).toBe('num signed');
-    expect(group?.textContent).toBe('42 ms');
+    expect(group?.textContent).toBe('۴۲ ms');
     expect(container.querySelector('.ltr')).toBeNull();
   });
 

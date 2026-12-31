@@ -7,7 +7,7 @@ import { Sidebar } from '../../apps/web/src/shell';
 import { t } from '../../apps/web/src/i18n/web.fa';
 import { navigate } from '../../apps/web/src/router';
 import { sumCounters, type NavCounters } from '../../apps/web/src/nav-counters';
-import { navGroupHeader, renderPage, stubApi } from './harness';
+import { classicMenu, navGroupHeader, renderPage, stubApi } from './harness';
 
 /**
  * The sidebar's information architecture and its single-open accordion.
@@ -28,6 +28,8 @@ const BEFORE: readonly [
   PermissionKey | readonly PermissionKey[] | null,
   boolean,
 ][] = [
+  // R11: the look of this console on this device; every administrator has it.
+  ['admin-themes', '/admin-themes', 'web.nav_admin_themes', 'palette', null, false],
   ['appearance', '/appearance', 'web.nav_appearance', 'palette', 'settings.view', false],
   ['bot-buttons', '/bot-buttons', 'web.nav_bot_buttons', 'keyboard', 'settings.view', false],
   ['bots', '/bots', 'web.nav_bots', 'bots', 'settings.view', false],
@@ -410,6 +412,7 @@ const GROUPS: readonly [string, readonly string[]][] = [
     'web.navgroup_system',
     [
       'settings',
+      'admin-themes',
       'features',
       'ops-group',
       'inbox',
@@ -651,10 +654,10 @@ describe('the single-open accordion', () => {
     const support = head('web.navgroup_support_ai');
     // V5: seen as the number itself, a capped sum as a floor.
     expect(support.querySelector('.ws-count')?.textContent).toBe('۳');
-    expect(customers.querySelector('.ws-count')?.textContent).toBe('2+');
+    expect(customers.querySelector('.ws-count')?.textContent).toBe('۲+');
     // Heard: the header's name carries the sum, a capped one as a floor.
     expect(customers).toHaveAccessibleName(
-      `${LABELS['web.navgroup_customers']}${t('web.nav_counter_at_least_spoken').replace('{count}', '2')}`,
+      `${LABELS['web.navgroup_customers']}${t('web.nav_counter_at_least_spoken').replace('{count}', '۲')}`,
     );
     // A group with nothing waiting has no number.
     expect(head('web.navgroup_resellers').querySelector('.ws-count')).toBeNull();
@@ -664,7 +667,7 @@ describe('the single-open accordion', () => {
       within(nav())
         .getByRole('link', { name: new RegExp(t('web.nav_tickets')) })
         .querySelector('.cnt')?.textContent,
-    ).toBe('3');
+    ).toBe('۳');
   });
 
   it('sums counters with the most severe tone, and draws none for zero', () => {
@@ -765,6 +768,7 @@ describe('the accordion in the narrow-screen drawer', () => {
         },
       },
     ]);
+    classicMenu();
     const { container } = renderPage(<App />);
     fireEvent.click(await screen.findByRole('button', { name: t('web.open_menu') }));
     expect(container.querySelector('.app')?.classList.contains('collapsed')).toBe(false);

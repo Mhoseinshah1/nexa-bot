@@ -74,7 +74,7 @@ export const WEB_FA_PAYMENTS_2 = {
   'web.payment_gateway_sort': 'ترتیب نمایش',
   'web.payment_gateway_topup_gift': 'هدیهٔ شارژ (درصد)',
   'web.payment_gateway_topup_invalid': 'درصد هدیهٔ شارژ باید عددی صحیح از ۰ تا ۱۰۰ باشد.',
-  'web.payment_gateway_customer_fee': 'کارمزد مشتری (%)',
+  'web.payment_gateway_customer_fee': 'کارمزد مشتری (٪)',
   'web.payment_gateway_customer_fee_invalid':
     'کارمزد مشتری باید عددی از ۰ تا ۱۰۰ با حداکثر دو رقم اعشار باشد.',
   'web.payment_gateway_unbounded': 'بدون محدودیت',

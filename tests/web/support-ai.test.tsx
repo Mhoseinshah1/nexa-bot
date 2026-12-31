@@ -464,7 +464,7 @@ describe('the support AI settings page', () => {
       /۱\s*\/\s*۲/u,
     );
     expect(within(probe).getByText(new RegExp(t('web.sai_cost_unbilled'), 'u'))).toHaveTextContent(
-      '1',
+      '۱',
     );
   });
 

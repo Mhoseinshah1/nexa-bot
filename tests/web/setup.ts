@@ -98,6 +98,10 @@ afterEach(() => {
 
 afterEach(() => {
   cleanup();
+  // R11: a look one test chose is not the next test's.
+  if (typeof localStorage !== 'undefined')
+    for (const key of Object.keys(localStorage))
+      if (key.startsWith('nexa.appearance.')) localStorage.removeItem(key);
   /*
    * `restoreMocks` restores `vi.spyOn` and NOT `vi.stubGlobal`, and
    * `unstubGlobals` is not set — so a stubbed `fetch` survived into the next

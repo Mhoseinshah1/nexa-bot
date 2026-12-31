@@ -1,3 +1,4 @@
+import { formatNumber } from '../../apps/web/src/format';
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import {
@@ -95,7 +96,9 @@ describe('the export bar', () => {
     // Select the whole page: capped at CSV_EXPORT_MAX_ROWS of the 300 shown.
     fireEvent.click(screen.getByLabelText(t('web.export_select_all')));
     expect(
-      screen.getByText(t('web.kit_selected_count').replace('{n}', String(CSV_EXPORT_MAX_ROWS))),
+      screen.getByText(
+        t('web.kit_selected_count').replace('{n}', formatNumber(CSV_EXPORT_MAX_ROWS)),
+      ),
     ).toBeTruthy();
     const exportButton = screen.getByRole('button', { name: t('web.export_csv') });
     expect((exportButton as HTMLButtonElement).disabled).toBe(false);

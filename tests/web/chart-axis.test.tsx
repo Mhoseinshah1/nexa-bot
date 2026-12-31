@@ -12,13 +12,13 @@ import { compactAxis, tightCeiling } from '../../apps/web/src/ui/charts';
 describe('chart axes', () => {
   it('writes ticks compactly, in Latin digits', () => {
     expect(compactAxis(0)).toBe('۰');
-    expect(compactAxis(72)).toBe('72');
-    expect(compactAxis(5_300_000)).toBe('5.3M');
-    expect(compactAxis(21_000_000)).toBe('21M');
-    expect(compactAxis(16_000_000)).toBe('16M');
-    expect(compactAxis(85_000)).toBe('85K');
-    expect(compactAxis(2_500_000_000)).toBe('2.5B');
-    expect(compactAxis(1_250)).toBe('1,250');
+    expect(compactAxis(72)).toBe('۷۲');
+    expect(compactAxis(5_300_000)).toBe('۵٫۳M');
+    expect(compactAxis(21_000_000)).toBe('۲۱M');
+    expect(compactAxis(16_000_000)).toBe('۱۶M');
+    expect(compactAxis(85_000)).toBe('۸۵K');
+    expect(compactAxis(2_500_000_000)).toBe('۲٫۵B');
+    expect(compactAxis(1_250)).toBe('۱٬۲۵۰');
   });
 
   it('puts the ceiling just above the peak, never below it', () => {
@@ -80,6 +80,6 @@ describe('chart axes', () => {
       (node) => node.textContent,
     );
     expect(axis).toEqual(['۰', '۵٫۳M', '۱۰٫۶M', '۱۵٫۹M', '۲۱٫۲M']);
-    expect(container.textContent).toContain('20,400,000');
+    expect(container.textContent).toContain('۲۰٬۴۰۰٬۰۰۰');
   });
 });

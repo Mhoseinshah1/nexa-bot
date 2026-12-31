@@ -35,7 +35,7 @@ describe('the arrangement', () => {
   });
 
   it('shows exactly the permitted entries, and an unplaced one in the last group', () => {
-    const permitted = NAV.filter((entry) => navPermitted(entry, ['payments.view'], false));
+    const permitted = NAV.filter((entry) => navPermitted(entry, ['payments.view']));
     const shown = arrangeByTask(permitted).flatMap((b) => b.groups.flatMap((g) => g.entries));
     expect(ids(shown)).toEqual(ids(permitted));
     const added = { ...NAV[0]!, id: 'a-new-page', path: '/a-new-page' };
@@ -52,7 +52,7 @@ describe('search', () => {
     (query) => {
       const found = (menu: MenuLayout) => {
         const view = sidebar(menu);
-        fireEvent.change(within(view.container).getByRole('searchbox'), {
+        fireEvent.change(within(view.container).getByLabelText(t('web.nav_search')), {
           target: { value: query },
         });
         const list = paths(view.container.querySelector('.nav') as HTMLElement);

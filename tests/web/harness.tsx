@@ -8,7 +8,9 @@ import {
   type SessionResponse,
 } from '@nexa/contracts';
 import { ToastProvider } from '../../apps/web/src/ui/kit';
+import { DEFAULT_APPEARANCE, appearanceKey } from '../../apps/web/src/appearance/store';
 import { NAV } from '../../apps/web/src/nav';
+import { arrangeByTask, taskLabel } from '../../apps/web/src/task-nav-map';
 import { t } from '../../apps/web/src/i18n/web.fa';
 
 /**
@@ -439,6 +441,14 @@ export function navGroupHeader(group: string): HTMLButtonElement | null {
   );
 }
 
+/** The classic menu, chosen by this administrator before the test (R11: tasks is the default). */
+export function classicMenu(adminId = '01a05e35-c9ad-7e93-bef3-1ed9b55292c8'): void {
+  localStorage.setItem(
+    appearanceKey(`${window.location.host}:${adminId}`),
+    JSON.stringify({ ...DEFAULT_APPEARANCE, menu: 'classic' }),
+  );
+}
+
 /**
  * A sidebar link by its accessible name, as an operator reaches it: the sidebar is a
  * single-open accordion, so a link in a CLOSED group is first revealed by clicking that
@@ -449,6 +459,19 @@ export function sidebarLink(name: string): HTMLElement {
   const drawn = within(nav).queryByRole('link', { name });
   if (drawn !== null) return drawn;
   const entry = NAV.find((candidate) => t(candidate.label) === name);
+  // The task-based menu (R11, the default): the group's pages open in a panel beside the nav.
+  if (entry !== undefined && nav.querySelector('.tn-categories') !== null) {
+    const group = arrangeByTask(NAV)
+      .flatMap((band) => band.groups)
+      .find((one) => one.entries.includes(entry));
+    const title = group === undefined ? '' : t(group.title);
+    const link = { name: new RegExp(`^${taskLabel(entry)}`, 'u') };
+    const direct = within(nav).queryByRole('link', link);
+    if (direct !== null) return direct;
+    if (screen.queryByRole('region', { name: title }) === null)
+      fireEvent.click(within(nav).getByRole('button', { name: new RegExp(`^${title}`, 'u') }));
+    return within(screen.getByRole('region', { name: title })).getByRole('link', link);
+  }
   const header = entry === undefined ? null : navGroupHeader(entry.group);
   if (header !== null && header.getAttribute('aria-expanded') === 'false') fireEvent.click(header);
   return within(nav).getByRole('link', { name });

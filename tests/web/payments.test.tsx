@@ -156,7 +156,7 @@ describe('the payment list', () => {
     stubApi(list([payment({ amount: '9007199254740993' })]));
     const { container } = renderPage(<PaymentsPage route={LIST_ROUTE} denied={false} />);
     await screen.findByText('a1b2c3d4e5f60718');
-    expect(container.textContent).not.toContain('9007199254740992');
+    expect(container.textContent).not.toMatch(/9007199254740992|۹٬۰۰۷٬۱۹۹٬۲۵۴٬۷۴۰٬۹۹۲/u);
   });
 
   it('offers every FROZEN state and method as a filter', async () => {

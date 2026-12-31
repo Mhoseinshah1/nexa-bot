@@ -42,6 +42,7 @@ import {
   formatDate,
   formatMoneyText,
   formatNumber,
+  formatPercent,
 } from '../format';
 import { axisLabel } from '../dashboard-view';
 import { t, type WebKey } from '../i18n/web.fa';
@@ -97,7 +98,7 @@ const oneOf = <T extends string>(values: readonly T[], raw: string | null): T | 
 const negated = (minor: string) =>
   minor === '0' ? minor : minor.startsWith('-') ? minor.slice(1) : `-${minor}`;
 const ratio = (part: bigint, whole: bigint): string =>
-  whole <= 0n ? '—' : `${formatNumber(Math.round(Number((part * 10_000n) / whole) / 10) / 10)}%`;
+  whole <= 0n ? '—' : formatPercent(Math.round(Number((part * 10_000n) / whole) / 10) / 10);
 
 /** `/reports?tab=profit`. Every figure is the server's; the page draws and never adds. */
 export function ProfitTab({

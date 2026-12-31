@@ -24,7 +24,7 @@ import {
 } from './router';
 import type { ThemeChoice } from './theme';
 import { UndoNotice } from './appearance/controls';
-import { AppearanceQuick } from './appearance/quick-panel';
+import { AppearanceQuick, THEMES_PATH } from './appearance/quick-panel';
 import {
   changeAppearance,
   openAppearance,
@@ -2308,7 +2308,7 @@ function SignedIn({
             appearance={<AppearanceQuick path={route.path} />}
           />
           {/* R11: a row of its own above the scrolling page, so it covers no control. */}
-          <UndoNotice place={route.path === '/admin-themes' ? 'dock' : 'inline'} />
+          <UndoNotice place={route.path === THEMES_PATH ? 'dock' : 'inline'} />
 
           <main className="content" id="main">
             <div className="content-inner">

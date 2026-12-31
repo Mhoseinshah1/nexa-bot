@@ -8,7 +8,7 @@ import { navigate } from '../../apps/web/src/router';
 import { t } from '../../apps/web/src/i18n/web.fa';
 import { formatNumber } from '../../apps/web/src/format';
 import { COUNTER_CAP } from '@nexa/contracts';
-import { navGroupHeader, renderPage, stubApi } from './harness';
+import { classicMenu, navGroupHeader, renderPage, stubApi } from './harness';
 
 /**
  * The shell the owner's reference defines: sidebar, topbar, command search.
@@ -78,7 +78,8 @@ describe('the command search', () => {
 
     const input = within(dialog).getByRole('combobox');
     fireEvent.change(input, { target: { value: t('web.nav_orders') } });
-    expect(options()).toHaveLength(1);
+    // The page the text names is first; the rest are found by their group (R11).
+    expect(options()[0]).toBe(t('web.nav_orders'));
     fireEvent.keyDown(input, { key: 'Enter' });
     expect(window.location.pathname).toBe('/orders');
     expect(screen.queryByRole('dialog')).toBeNull();
@@ -273,6 +274,7 @@ describe('the sidebar', () => {
         },
       },
     ]);
+    classicMenu();
     const { container } = renderPage(<App />);
     // Both groups are folded: each shows its own sum, the links' badges are inside.
     await waitFor(() => expect(container.querySelectorAll('.ws-count')).toHaveLength(2));
@@ -291,8 +293,11 @@ describe('the sidebar', () => {
     );
     fireEvent.click(navGroupHeader('web.navgroup_finance') as HTMLElement);
     const payments = container.querySelector('.nav a[href="/payments"]') as HTMLElement;
-    expect(payments.querySelector('.cnt')?.textContent).toBe(formatNumber(7));
-    expect(payments).toHaveAccessibleDescription(formatNumber(7));
+    expect(payments.querySelector('.cnt [aria-hidden="true"]')?.textContent).toBe(formatNumber(7));
+    // R11: and says what the seven are.
+    expect(payments).toHaveAccessibleDescription(
+      t('web.count_payments_unknown').replace('{unknown}', formatNumber(7)),
+    );
   });
 
   it('draws any single counter at the cap as a floor, seen and heard', async () => {
@@ -314,6 +319,7 @@ describe('the sidebar', () => {
         },
       },
     ]);
+    classicMenu();
     const { container } = renderPage(<App />);
     await waitFor(() => expect(container.querySelector('.ws-count')).not.toBeNull());
     fireEvent.click(navGroupHeader('web.navgroup_system') as HTMLElement);

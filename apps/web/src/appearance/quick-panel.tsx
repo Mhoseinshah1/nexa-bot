@@ -7,6 +7,8 @@ import { PRESETS, type PaletteId } from './palettes';
 import { useAppearance } from './store';
 import { applyWithUndo } from './undo';
 
+export const THEMES_PATH = '/admin-themes';
+
 const CHOICES: readonly PaletteId[] = [...PRESETS.map((one) => one.id), 'custom'];
 
 /** The topbar's palette button and its panel. A region, not a dialog: the page stays usable. */
@@ -15,7 +17,7 @@ export function AppearanceQuick({ path }: { path: string }) {
   const { palette } = useAppearance();
   const box = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
-  const onPage = path === '/admin-themes';
+  const onPage = path === THEMES_PATH;
 
   useEffect(() => setOpen(false), [path]);
   useEffect(() => {
@@ -91,7 +93,7 @@ export function AppearanceQuick({ path }: { path: string }) {
             className="ap-manage"
             onClick={() => {
               if (onPage) close();
-              else navigate('/admin-themes');
+              else navigate(THEMES_PATH);
             }}
           >
             <Icon name="sliders" size={17} />

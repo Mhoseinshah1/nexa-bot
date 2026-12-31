@@ -67,7 +67,7 @@ import {
   updateBroadcast,
   uploadBroadcastMedia,
 } from '../api/client';
-import { formatNumber, formatTimestamp } from '../format';
+import { formatNumber, formatTimestamp, formatPercent } from '../format';
 import { ListFreshness } from '../ui/list-search';
 import { AttentionStrip, CardRows, KpiRow } from '../ui/redesign';
 import { ListFilterBar } from '../ui/filter-bar';
@@ -359,7 +359,7 @@ export function BroadcastsPage({
               label={t('web.bc_progress')}
               tone={row.state === 'COMPLETED' ? 'ok' : 'info'}
             />
-            <span className="num small">{`${formatNumber(row.progressPercent)}%`}</span>
+            <span className="num small">{formatPercent(row.progressPercent)}</span>
           </span>
         ),
     },
@@ -1828,7 +1828,7 @@ function ReportCard({ record, maySend }: { record: BroadcastResponseItem; maySen
           size="lg"
         />
         <span className="num">
-          {record.progressPercent === null ? '—' : `${formatNumber(record.progressPercent)}%`}
+          {record.progressPercent === null ? '—' : formatPercent(record.progressPercent)}
         </span>
       </div>
       <KV
@@ -2507,7 +2507,7 @@ export function BroadcastDetailPage({
                       <span className="num">
                         {record.progressPercent === null
                           ? '—'
-                          : `${formatNumber(record.progressPercent)}%`}
+                          : formatPercent(record.progressPercent)}
                       </span>
                     ),
                   },

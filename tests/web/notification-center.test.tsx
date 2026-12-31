@@ -49,7 +49,7 @@ describe('the bell', () => {
       // The summary is a request; under a loaded runner it can take longer than the default.
       { timeout: 5000 },
     );
-    expect(bell.querySelector('.nc-bell-count.danger')?.textContent).toBe('3');
+    expect(bell.querySelector('.nc-bell-count.danger')?.textContent).toBe('۳');
   });
 
   it('draws no count when nothing is unread', async () => {

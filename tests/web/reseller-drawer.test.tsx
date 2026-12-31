@@ -271,7 +271,7 @@ describe('renewal and extra traffic', () => {
     fireEvent.click(await screen.findByRole('tab', { name: t('web.rp_tab_traffic') }));
     const option = await screen.findByRole('radio', { name: /10 گیگ/u });
     expect(option).toHaveTextContent('۴۵٬۰۰۰ تومان');
-    expect(option).toHaveTextContent(t('web.rp_offer_personal').replace('{n}', '10'));
+    expect(option).toHaveTextContent(t('web.rp_offer_personal').replace('{n}', '۱۰'));
   });
 
   it('names the shortfall and offers «شارژ کیف پول» when the wallet is short', async () => {

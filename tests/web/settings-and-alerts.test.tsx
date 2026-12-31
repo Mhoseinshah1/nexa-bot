@@ -42,7 +42,7 @@ describe('the settings screen', () => {
     expect((screen.getByLabelText('شناسهٔ پشتیبانی ۱') as HTMLInputElement).value).toBe(
       '@Support1',
     );
-    expect((screen.getByLabelText('شناسهٔ پشتیبانی 2') as HTMLInputElement).value).toBe(
+    expect((screen.getByLabelText('شناسهٔ پشتیبانی ۲') as HTMLInputElement).value).toBe(
       '@Support2',
     );
     expect(screen.getByRole('button', { name: 'افزودن حساب پشتیبانی' })).toBeInTheDocument();
@@ -57,7 +57,7 @@ describe('the settings screen', () => {
     const names = screen
       .getAllByRole('button')
       .map((button) => button.getAttribute('aria-label') ?? button.textContent ?? '');
-    expect(names).toEqual(expect.arrayContaining(['انتقال به پایین — 1', 'انتقال به بالا — 2']));
+    expect(names).toEqual(expect.arrayContaining(['انتقال به پایین — ۱', 'انتقال به بالا — ۲']));
     const rowControls = names.filter((name) =>
       /^(انتقال به بالا|انتقال به پایین|حذف) — /.test(name),
     );
@@ -120,7 +120,7 @@ describe('the settings screen', () => {
 
     await screen.findByRole('heading', { name: t('web.setting_telegram_channels') });
     expect((screen.getByLabelText('شناسهٔ کانال ۱') as HTMLInputElement).value).toBe('@Channel1');
-    const flag = screen.getByRole('switch', { name: 'عضویت اجباری 1' });
+    const flag = screen.getByRole('switch', { name: 'عضویت اجباری ۱' });
     expect(flag).toHaveAttribute('aria-checked', 'true');
   });
 

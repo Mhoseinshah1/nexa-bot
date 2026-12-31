@@ -104,11 +104,11 @@ describe('lucky wheel administration', () => {
     renderPage(<LuckyWheelPage denied={false} mayEdit mayViewProducts={false} />);
     const table = await screen.findByRole('table', { name: t('web.lucky_wheel_draft') });
     expect(within(table).getByText('۲۵٫۰۰٪')).toBeInTheDocument();
-    expect(within(table).getByText('75.00%')).toBeInTheDocument();
+    expect(within(table).getByText('۷۵٫۰۰٪')).toBeInTheDocument();
     fireEvent.click(screen.getByText(t('web.lucky_wheel_disabled_kinds')));
     fireEvent.click(screen.getByRole('checkbox', { name: t('web.lucky_wheel_wallet') }));
     expect(screen.getByRole('button', { name: t('web.lucky_wheel_publish') })).toBeDisabled();
-    expect(screen.getByText('−100.00%')).toBeInTheDocument();
+    expect(screen.getByText('−۱۰۰٫۰۰٪')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: t('web.lucky_wheel_pane_published') }));
     expect(
       within(screen.getByRole('table', { name: t('web.lucky_wheel_published') })).getByText(

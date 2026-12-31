@@ -62,6 +62,7 @@ import {
   formatTimestamp,
   splitBytes,
   timestampForExport,
+  formatPercent,
 } from '../format';
 import { useSubmissionKey } from '../submission-key';
 import { mayRequest, queryState, staleAfterError } from '../view-state';
@@ -298,7 +299,11 @@ function outcomeOf(row: Pick<PaymentSummaryResponse, 'state' | 'receiptDispositi
     : { label: STATE_LABELS[row.state], tone: STATE_TONES[row.state] };
 }
 
-function OutcomeBadge({ row }: { row: Pick<PaymentSummaryResponse, 'state' | 'receiptDisposition'> }) {
+function OutcomeBadge({
+  row,
+}: {
+  row: Pick<PaymentSummaryResponse, 'state' | 'receiptDisposition'>;
+}) {
   const outcome = outcomeOf(row);
   return (
     <Badge tone={outcome.tone} dot>
@@ -676,7 +681,7 @@ export function AmountsCard({
                   t('web.payment_customer_fee_rate'),
                   <Num
                     key="b"
-                    value={`${formatBasisPointsPercent(value.customerFeeBasisPoints)}%`}
+                    value={formatPercent(formatBasisPointsPercent(value.customerFeeBasisPoints))}
                   />,
                 ],
               ] as [ReactNode, ReactNode][])),
@@ -2861,7 +2866,7 @@ export function PaymentDetailPage({
                   row.topupCashbackPercent !== null && (
                     <Card title={t('web.payment_topup_gift')}>
                       <p className="strong">
-                        <Num value={`${formatNumber(row.topupCashbackPercent)}%`} />
+                        <Num value={formatPercent(row.topupCashbackPercent)} />
                       </p>
                       <p className="muted small">{t('web.payment_topup_gift_hint')}</p>
                     </Card>

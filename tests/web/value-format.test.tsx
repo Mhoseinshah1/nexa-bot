@@ -17,28 +17,28 @@ describe('the Persian value formatter', () => {
   });
 
   it('a money object is the money format, never its JSON', () => {
-    expect(formatValueText({ amountMinor: '۲۰۰۰۰', currency: 'IRT' })).toBe('۲۰٬۰۰۰ تومان');
-    expect(formatValueText({ amountMinor: '0', currency: 'IRT' })).toBe('0 تومان');
+    expect(formatValueText({ amountMinor: '20000', currency: 'IRT' })).toBe('۲۰٬۰۰۰ تومان');
+    expect(formatValueText({ amountMinor: '0', currency: 'IRT' })).toBe('۰ تومان');
     expect(formatValueText({ amountMinor: '0', currency: 'IRT' })).not.toContain('amountMinor');
   });
 
   it('a duration reads as a figure with its unit', () => {
     expect(formatValueText({ days: 3 })).toBe('۳ روز');
-    expect(formatValueText({ hours: 2 })).toBe('2 ساعت');
-    expect(formatValueText({ minutes: 15 })).toBe('15 دقیقه');
+    expect(formatValueText({ hours: 2 })).toBe('۲ ساعت');
+    expect(formatValueText({ minutes: 15 })).toBe('۱۵ دقیقه');
   });
 
   it('a number takes the unit it is given, and is grouped', () => {
     expect(formatValueText(1500)).toBe('۱٬۵۰۰');
-    expect(formatValueText(60, { unit: 'web.unit_percent' })).toBe(`60 ${t('web.unit_percent')}`);
+    expect(formatValueText(60, { unit: 'web.unit_percent' })).toBe(`۶۰ ${t('web.unit_percent')}`);
   });
 
   it('an array is a readable list, each item formatted', () => {
     expect(formatValueText(['@a', '@b'])).toBe(`@a${t('web.list_separator')}@b`);
     expect(
       formatValueText([
-        { amountMinor: '۱۰۰۰', currency: 'IRT' },
-        { amountMinor: '۲۰۰۰', currency: 'IRT' },
+        { amountMinor: '1000', currency: 'IRT' },
+        { amountMinor: '2000', currency: 'IRT' },
       ]),
     ).toBe(`۱٬۰۰۰ تومان${t('web.list_separator')}۲٬۰۰۰ تومان`);
   });
@@ -65,7 +65,7 @@ describe('the Persian value formatter', () => {
         <Value value={{ amountMinor: '20000', currency: 'IRT' }} />
       </>,
     );
-    expect(view.container.textContent).toBe('https://x.test20,۰۰۰ تومان');
+    expect(view.container.textContent).toBe('https://x.test۲۰٬۰۰۰ تومان');
     expect(view.container.querySelector('.ltr')).not.toBeNull();
   });
 });

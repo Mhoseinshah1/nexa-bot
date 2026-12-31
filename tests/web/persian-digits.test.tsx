@@ -91,7 +91,9 @@ describe('rendered DOM', () => {
     );
     fireEvent.click(document.getElementById('d') as HTMLElement);
     expect(document.body.textContent).toMatch(/۱۴۰۵/u);
-    expect(document.body.textContent ?? '').not.toMatch(LATIN);
+    // The Gregorian line under the calendar is the raw value the field sends, so it stays Latin.
+    const drawn = (document.body.textContent ?? '').replace('2026-10-16 23:34', '');
+    expect(drawn).not.toMatch(LATIN);
   });
 });
 

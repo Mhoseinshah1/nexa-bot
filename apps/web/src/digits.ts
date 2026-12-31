@@ -32,7 +32,7 @@ export function typedFigure(text: string): string {
     .replace(/[,\u066c\s]/gu, '');
 }
 
-const QUANTITY = /^[\s\u2066-\u2069\d.,%\u066a-\u066c+\-−–:/×x·]+$/u;
+const QUANTITY = /^[\s\u2066-\u2069\d\u06f0-\u06f9.,%\u066a-\u066c+\-−–:/×x·]+$/u;
 
 /**
  * A string that MAY be a quantity: converted only when it is nothing but a figure. An address

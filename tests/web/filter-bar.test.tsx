@@ -119,7 +119,7 @@ describe('the filter line', () => {
       screen.getByRole('button', { name: t('web.filters_show_with_count').replace('{n}', '۱') }),
     );
     expect(screen.getByText('مسدود')).toBeInTheDocument();
-    expect(toggle()).toHaveTextContent('1');
+    expect(toggle()).toHaveTextContent('۱');
     expect(screen.queryByText(t('web.filters_clear_all'))).toBeNull();
     fireEvent.click(
       screen.getByRole('button', {
@@ -134,7 +134,7 @@ describe('the filter line', () => {
       target: { value: 'x' },
     });
     fireEvent.click(
-      screen.getByRole('button', { name: t('web.filters_show_with_count').replace('{n}', '2') }),
+      screen.getByRole('button', { name: t('web.filters_show_with_count').replace('{n}', '۲') }),
     );
     fireEvent.click(screen.getByRole('button', { name: t('web.filters_clear_all') }));
     expect(screen.getByTestId('state')).toHaveTextContent('ALL/');

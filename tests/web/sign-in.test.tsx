@@ -132,7 +132,7 @@ describe('the second step', () => {
     fill();
     send();
     fireEvent.click(await screen.findByRole('button', { name: t('web.second_factor_use_backup') }));
-    const field = screen.getByLabelText(t('web.second_factor_backup_label'));
+    const field = screen.getByRole('textbox', { name: t('web.second_factor_backup_label') });
     fireEvent.change(field, { target: { value: 'ABCD-EFGH-۱۲' } });
     fireEvent.submit(field.closest('form') as HTMLFormElement);
     await waitFor(() => expect(fetched.calls.at(-1)?.body).toEqual({ backupCode: 'ABCD-EFGH-12' }));
@@ -199,8 +199,18 @@ describe('how a session ended', () => {
     const session = {
       url: '/auth/session',
       body: {
-        admin: { id: 'a1', username: 'owner', roleKey: 'OWNER', roleName: null, isOwner: true },
+        admin: {
+          id: '01a05e35-c9ad-7e93-bef3-1ed9b55292c8',
+          username: 'sara',
+          displayName: 'سارا احمدی',
+          status: 'ACTIVE',
+          telegramUserId: null,
+          roleKeys: ['operator'],
+          createdAt: '2026-01-01T00:00:00.000Z',
+          lastLoginAt: null,
+        },
         permissions: [],
+        expiresAt: '2030-01-01T00:00:00.000Z',
       },
     };
     const fetched = stubApi([session]);
@@ -211,7 +221,7 @@ describe('how a session ended', () => {
         <App />
       </QueryClientProvider>,
     );
-    await screen.findByRole('main');
+    await screen.findByRole('navigation', { name: t('web.nav_label') });
     const asked = () => fetched.calls.filter((call) => call.url.includes('/auth/session')).length;
     const before = asked();
     act(() => {

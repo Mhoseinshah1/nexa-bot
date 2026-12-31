@@ -21,7 +21,7 @@ import { Menu, confirmDialogOpen, useFocusTrap } from './ui/kit';
 import { formatNumber } from './format';
 import { GROUP_ORDER, NAV_STANDALONE_GROUP, isCurrent, navGroupOf, type NavEntry } from './nav';
 import { sumCounters, type NavCounters } from './nav-counters';
-import { TaskNav } from './task-nav';
+import { CounterFigure, TaskNav } from './task-nav';
 import { navMatches } from './task-nav-map';
 import type { MenuLayout } from './appearance/store';
 import { roleLabel } from './rbac-labels';
@@ -184,25 +184,7 @@ export function Sidebar({
             id={countId}
             title={counter.detail}
           >
-            {counter.atLeast === true ? (
-              /*
-                At the server's cap the number is a floor: drawn with a
-                plus, and described as "or more" rather than as a total.
-              */
-              <>
-                <span aria-hidden="true">
-                  {t('web.nav_counter_at_least').replace('{count}', formatNumber(counter.count))}
-                </span>
-                <span className="visually-hidden">
-                  {t('web.nav_counter_at_least_spoken').replace(
-                    '{count}',
-                    formatNumber(counter.count),
-                  )}
-                </span>
-              </>
-            ) : (
-              formatNumber(counter.count)
-            )}
+            <CounterFigure counter={counter} />
           </span>
         )}
       </a>
@@ -463,24 +445,7 @@ export function BottomNav({
                   className={`cnt${shown.tone === undefined ? '' : ` ${shown.tone}`}`}
                   id={countId}
                 >
-                  {shown.atLeast === true ? (
-                    <>
-                      <span aria-hidden="true">
-                        {t('web.nav_counter_at_least').replace(
-                          '{count}',
-                          formatNumber(shown.count),
-                        )}
-                      </span>
-                      <span className="visually-hidden">
-                        {t('web.nav_counter_at_least_spoken').replace(
-                          '{count}',
-                          formatNumber(shown.count),
-                        )}
-                      </span>
-                    </>
-                  ) : (
-                    formatNumber(shown.count)
-                  )}
+                  <CounterFigure counter={shown} />
                 </span>
               )}
             </span>
@@ -717,6 +682,9 @@ export function codeSearchEntries(query: string, entries: readonly NavEntry[]): 
   ];
 }
 
+const named = (entry: NavEntry, needle: string): boolean =>
+  foldText(t(entry.label)).includes(needle);
+
 /**
  * Ctrl+K: the top-bar search. It does two things for one string.
  *
@@ -743,13 +711,16 @@ export function CommandSearch({
   useFocusTrap(ref, true, onClose, input);
 
   const results = useMemo(() => {
-    const needle = query.trim().toLowerCase();
+    const needle = foldText(query.trim());
     if (needle === '') return entries;
     return [
       // PR-C: a short public code goes straight to the lists it can name.
       ...codeSearchEntries(query, entries),
       // The menus' own search, so a page is found here by exactly what finds it there.
-      ...entries.filter((entry) => navMatches(entry, query)),
+      // A page NAMED by the text comes before one found by its group or another word for it.
+      ...entries
+        .filter((entry) => navMatches(entry, query))
+        .sort((a, b) => Number(named(b, needle)) - Number(named(a, needle))),
     ];
   }, [entries, query]);
 

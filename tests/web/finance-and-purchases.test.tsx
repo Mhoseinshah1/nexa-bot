@@ -1,3 +1,4 @@
+import { persianDigits } from '../../apps/web/src/digits';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -314,7 +315,7 @@ describe('profit and loss', () => {
         name: t('web.profit_quality_estimated'),
       });
       expect(bar).toHaveAttribute('aria-valuenow', progress);
-      expect(bar.parentElement).toHaveTextContent(ratio);
+      expect(bar.parentElement).toHaveTextContent(persianDigits(ratio));
     },
   );
 
@@ -323,11 +324,11 @@ describe('profit and loss', () => {
     await screen.findByText(t('web.profit_missing_title'));
     const result = document.querySelector('.pl-result') as HTMLElement;
     expect(result.textContent).toContain('۹۹٬۰۰۰');
-    expect(result.textContent).toMatch(/[-−]\s*99,000|99,000\s*[-−]/u);
+    expect(result.textContent).toMatch(/[-−]\s*۹۹٬۰۰۰|۹۹٬۰۰۰\s*[-−]/u);
     // The day that has not begun is not drawn as a day of nothing.
     const chart = figuresOf(t('web.profit_trend'));
-    expect(within(chart).queryByText('07/03')).toBeNull();
-    expect(within(chart).getByText('07/02')).toBeTruthy();
+    expect(within(chart).queryByText('۰۷/۰۳')).toBeNull();
+    expect(within(chart).getByText('۰۷/۰۲')).toBeTruthy();
   });
 
   it('lets only the owner of the settings state a missing cost', async () => {
@@ -595,12 +596,12 @@ describe('customer purchases', () => {
     expect(await screen.findByText(t('web.digital_sales_metrics'))).toBeTruthy();
     expect(await screen.findByRole('table', { name: t('web.digital_sales_metrics') })).toBeTruthy();
     expect(document.body.textContent).toContain('۴۰۰٬۰۰۰');
-    expect(document.body.textContent).toContain('100.00');
-    expect(document.body.textContent).toContain('500,000');
-    expect(document.body.textContent).toContain('100,000');
+    expect(document.body.textContent).toContain('۱۰۰٫۰۰');
+    expect(document.body.textContent).toContain('۵۰۰٬۰۰۰');
+    expect(document.body.textContent).toContain('۱۰۰٬۰۰۰');
     expect(document.body.textContent).toContain(currencyLabel('IRT'));
     expect(document.body.textContent).toContain('USD');
-    expect(document.body.textContent).toContain('2');
+    expect(document.body.textContent).toContain('۲');
     expect(
       api.calls.filter((call) => call.url.includes(CUSTOMER_PURCHASE_ROUTES.report)).length,
     ).toBe(1);

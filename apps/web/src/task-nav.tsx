@@ -304,14 +304,27 @@ export function counterText(counter: NavCounter): string {
     : count;
 }
 
-function CountBadge({ counter, id }: { counter: NavCounter; id?: string }) {
+/**
+ * The figure as it is seen, and as it is heard when that says more: a count at the server's cap
+ * is a floor ("1,000 or more"), and the payments count names the two queues behind it.
+ */
+export function CounterFigure({ counter }: { counter: NavCounter }) {
   const count = formatNumber(counter.count);
+  if (counter.atLeast !== true && counter.detail === undefined) return count;
   return (
-    <span className={`tn-count ${counter.tone ?? ''}`} title={counter.detail} id={id}>
+    <>
       <span aria-hidden="true">
         {counter.atLeast === true ? t('web.nav_counter_at_least').replace('{count}', count) : count}
       </span>
       <span className="visually-hidden">{counterText(counter)}</span>
+    </>
+  );
+}
+
+function CountBadge({ counter, id }: { counter: NavCounter; id?: string }) {
+  return (
+    <span className={`tn-count ${counter.tone ?? ''}`} title={counter.detail} id={id}>
+      <CounterFigure counter={counter} />
     </span>
   );
 }

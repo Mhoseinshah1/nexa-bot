@@ -155,7 +155,7 @@ describe('digital admin orders', () => {
     const delivered = group.getByRole('button', {
       name: new RegExp(`^${t('web.digital_order_delivered')}`),
     });
-    expect(delivered).toHaveTextContent('250');
+    expect(delivered).toHaveTextContent('۲۵۰');
     fireEvent.change(screen.getByLabelText(t('web.status')), { target: { value: 'PAID' } });
     fireEvent.click(screen.getByRole('button', { name: t('web.filters_show_result') }));
     fireEvent.click(delivered);

@@ -222,7 +222,7 @@ describe('the product list', () => {
     renderPage(<ProductsPage route={PRODUCTS_ROUTE} mayEdit denied={false} />);
 
     expect(await screen.findByText('۱۰٫۲۵')).toBeInTheDocument();
-    expect(screen.getByText('1,024')).toBeInTheDocument();
+    expect(screen.getByText('۱٬۰۲۴')).toBeInTheDocument();
     expect(screen.queryByText('ترابایت')).toBeNull();
     expect(screen.getAllByText('گیگابایت')).toHaveLength(2);
   });

@@ -185,7 +185,7 @@ describe('undo', () => {
       </>,
     );
     fireEvent.click(screen.getByRole('radio', { name: t('web.ap_palette_violet') }));
-    expect(screen.getByRole('status', { name: '' })).toBeTruthy();
+    expect(screen.getByText(named('web.ap_palette_violet'))).toBeInTheDocument();
     expect(currentAppearance().palette).toBe('violet');
     fireEvent.click(screen.getByRole('button', { name: t('web.ap_reset') }));
     expect(currentAppearance().palette).toBe('azure');

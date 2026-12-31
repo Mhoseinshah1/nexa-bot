@@ -50,7 +50,7 @@ describe('Mini App appearance', () => {
   it.each([
     ['control.image_processor_unavailable', null, /کمی بعد همین تصویر/u],
     ['commerce.media_invalid', 'TOO_LARGE', /حجم تصویر بیش از حد مجاز/u],
-    ['commerce.media_invalid', 'IMAGE_DIMENSIONS_INVALID', /حداکثر 2048 پیکسل باشند/u],
+    ['commerce.media_invalid', 'IMAGE_DIMENSIONS_INVALID', /حداکثر ۲۰۴۸ پیکسل باشند/u],
     ['commerce.media_invalid', 'UNREADABLE', /تصویر خوانده نشد/u],
   ] as const)('shows a Persian catalogue remedy for %s %s', async (code, reason, message) => {
     const url = '/miniapp-appearance/' + BOT + '/catalog-art/digital';

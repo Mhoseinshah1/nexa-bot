@@ -1,3 +1,4 @@
+import { persianDigits } from '../digits';
 import { useRoute } from '../router';
 import { Icon } from './icons';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
@@ -392,7 +393,10 @@ export function ListFreshness({
     <span className="list-freshness">
       <span className="muted small" aria-live="polite" data-testid="list-read-at">
         {shown
-          ? t('web.list_read_at').replace('{time}', READ_AT.format(new Date(query.dataUpdatedAt)))
+          ? t('web.list_read_at').replace(
+              '{time}',
+              persianDigits(READ_AT.format(new Date(query.dataUpdatedAt))),
+            )
           : ''}
       </span>
       {shown &&

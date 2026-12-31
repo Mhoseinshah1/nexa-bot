@@ -204,11 +204,11 @@ describe('the support analytics page', () => {
       expect(screen.getByText(t('web.sa_ticket_cost_linked_tickets'))).toBeTruthy();
       expect(screen.getByText(t('web.sa_ticket_cost_confirmed_tickets'))).toBeTruthy();
       if (priced) {
-        expect(screen.getByText('$0.000030')).toBeTruthy();
+        expect(screen.getByText('$۰٫۰۰۰۰۳۰')).toBeTruthy();
         expect(screen.getByTitle('$۰٫۰۰۰۰۳۰ / ۳').textContent).toBe('$۰٫۰۰۰۰۱۰');
-        expect(screen.getByTitle('$0.000030 / 2').textContent).toBe('$0.000015');
+        expect(screen.getByTitle('$۰٫۰۰۰۰۳۰ / ۲').textContent).toBe('$۰٫۰۰۰۰۱۵');
       } else {
-        expect(screen.queryByText('$0.000030')).toBeNull();
+        expect(screen.queryByText('$۰٫۰۰۰۰۳۰')).toBeNull();
         expect(screen.getAllByText(t('web.sa_ticket_cost_unknown')).length).toBeGreaterThanOrEqual(
           3,
         );

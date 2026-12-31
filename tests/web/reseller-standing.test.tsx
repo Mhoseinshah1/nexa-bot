@@ -163,7 +163,7 @@ describe('the reseller standing cards', () => {
 
     const purchases = await screen.findByRole('table', { name: 'خریدهای نماینده' });
     expect(within(purchases).getByText('پرداخت‌شده')).toBeInTheDocument();
-    expect(purchases.textContent).toContain('80,000');
+    expect(purchases.textContent).toContain('۸۰٬۰۰۰');
     expect(purchases.textContent).not.toContain('margin');
 
     await openResellerTab('expiry');

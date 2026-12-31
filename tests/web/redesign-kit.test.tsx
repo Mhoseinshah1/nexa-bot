@@ -1,3 +1,4 @@
+import { persianDigits } from '../../apps/web/src/digits';
 import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, within } from '@testing-library/react';
@@ -14,12 +15,7 @@ import {
   SettingsSection,
   StickySaveBar,
 } from '../../apps/web/src/ui/redesign';
-import {
-  TimeField24,
-  dayPartKey,
-  parseTime24,
-  persianDigits,
-} from '../../apps/web/src/ui/time-field24';
+import { TimeField24, dayPartKey, parseTime24 } from '../../apps/web/src/ui/time-field24';
 import {
   LayoutDnd,
   keyboardMove,
@@ -295,7 +291,7 @@ describe('TimeField24', () => {
     expect(parseTime24('23:55')).toEqual({ hour: 23, minute: 55 });
     expect(parseTime24('24:00')).toBeNull();
     expect(parseTime24('9:00')).toBeNull();
-    expect(persianDigits('۰۹:۳۰')).toBe('۰۹:۳۰');
+    expect(persianDigits('09:30')).toBe('۰۹:۳۰');
     expect(dayPartKey(2)).toBe('web.kit_daypart_dawn');
     expect(dayPartKey(9)).toBe('web.kit_daypart_morning');
     expect(dayPartKey(14)).toBe('web.kit_daypart_afternoon');

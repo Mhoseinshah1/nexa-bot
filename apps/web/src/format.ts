@@ -333,3 +333,8 @@ export function splitBytes(bytes: bigint): { value: string; unit: WebKey } {
       : persianDigits(`${GROUPED.format(whole)}.${tenths.toString()}`);
   return { value, unit: BYTE_UNIT_KEYS[unit] };
 }
+
+/** A percentage as a page draws it (`۹۱٫۲٪`). */
+export function formatPercent(value: number | string): string {
+  return persianDigits(`${value}%`);
+}

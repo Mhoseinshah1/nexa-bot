@@ -32,7 +32,7 @@ import {
   setAdminStatus,
   setAdminTelegramBinding,
 } from '../api/client';
-import { formatTimestamp } from '../format';
+import { formatTimestamp, formatPercent } from '../format';
 import { t, type WebKey } from '../i18n/web.fa';
 import { setQuery, useLinkHandler, type Route } from '../router';
 import {
@@ -566,7 +566,7 @@ function CapacityView({ profile }: { profile: MonitorProfile }) {
           [
             t('web.monitor_reserve'),
             <Quantity key="r">
-              <Num value={profile.budgetReservePercent} />%
+              <Num value={formatPercent(profile.budgetReservePercent)} />
             </Quantity>,
           ],
           [t('web.monitor_batch'), <Num key="ba" value={profile.batchSize} />],

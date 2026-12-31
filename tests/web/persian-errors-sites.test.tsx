@@ -212,7 +212,7 @@ describe('a setting refused before it is sent', () => {
     ]);
     renderPage(<SettingsPage mayEdit denied={false} />);
     await screen.findByRole('heading', { name: t('web.setting_support_accounts') });
-    fireEvent.change(screen.getByLabelText('شناسهٔ پشتیبانی 1'), { target: { value: 'nope' } });
+    fireEvent.change(screen.getByLabelText('شناسهٔ پشتیبانی ۱'), { target: { value: 'nope' } });
     fireEvent.click(screen.getByRole('button', { name: 'ذخیره' }));
     expect(await screen.findByText(t('web.err_setting_handle'))).toBeInTheDocument();
     expect(api.calls.some((call) => call.method !== 'GET')).toBe(false);

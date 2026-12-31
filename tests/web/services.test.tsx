@@ -475,7 +475,7 @@ describe('the service detail', () => {
 
     expect(await screen.findByText('۱۰٫۲۵')).toBeInTheDocument();
     // Half a GB used reads 0.5 GB, where the old rule read 512 MB.
-    expect(screen.getByText('0.5')).toBeInTheDocument();
+    expect(screen.getByText('۰٫۵')).toBeInTheDocument();
     expect(screen.queryByText('مگابایت')).toBeNull();
   });
 

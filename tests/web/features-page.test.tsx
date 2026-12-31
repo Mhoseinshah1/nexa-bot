@@ -209,8 +209,8 @@ describe('a feature’s related settings read as words, never as JSON', () => {
     fireEvent.click(await screen.findByRole('button', { name: /نمایش بقیهٔ قابلیت‌ها/u }));
     await waitFor(() => expect(view.container.textContent).toContain('۲۰٬۰۰۰'));
     const text = view.container.textContent ?? '';
-    expect(text).toContain('20,000 تومان');
-    expect(text).toContain(`60 ${t('web.unit_percent')}`);
+    expect(text).toContain('۲۰٬۰۰۰ تومان');
+    expect(text).toContain(`۶۰ ${t('web.unit_percent')}`);
     expect(text).toContain(t('web.feature_setting_unset'));
     expect(text).not.toContain('amountMinor');
     expect(text).not.toContain('{"');
@@ -234,8 +234,8 @@ describe('a feature’s related settings read as words, never as JSON', () => {
     await waitFor(() => expect(dialog.textContent).toContain(t('web.auto_delete_preview_tail')));
     // N is the server's count (the total in bold), and each cause's.
     expect(within(dialog).getByText('۶').tagName).toBe('STRONG');
-    expect(dialog.textContent).toContain(`${t('web.auto_delete_preview_traffic')} 3`);
-    expect(dialog.textContent).toContain(`${t('web.auto_delete_preview_suspended')} 1`);
+    expect(dialog.textContent).toContain(`${t('web.auto_delete_preview_traffic')} ۳`);
+    expect(dialog.textContent).toContain(`${t('web.auto_delete_preview_suspended')} ۱`);
     // Nothing is switched on behind the open question.
     expect(api.calls.some((call) => call.method === 'POST')).toBe(false);
   });

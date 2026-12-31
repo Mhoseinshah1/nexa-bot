@@ -191,7 +191,7 @@ describe('the gateway form’s top-up gift', () => {
     fireEvent.change(input, { target: { value: '150' } });
 
     expect(
-      await screen.findByText('درصد هدیهٔ شارژ باید عددی صحیح از 0 تا 100 باشد.'),
+      await screen.findByText('درصد هدیهٔ شارژ باید عددی صحیح از ۰ تا ۱۰۰ باشد.'),
     ).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'ذخیره' })).toBeDisabled();
     expect(api.calls.some((call) => call.method === 'POST')).toBe(false);

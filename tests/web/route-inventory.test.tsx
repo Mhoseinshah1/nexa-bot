@@ -16,7 +16,7 @@ import {
 import { t } from '../../apps/web/src/i18n/web.fa';
 import { paymentMethodPath } from '../../apps/web/src/payment-method-routes';
 import { navigate } from '../../apps/web/src/router';
-import { navGroupHeader, renderPage, sidebarLink, stubApi } from './harness';
+import { classicMenu, navGroupHeader, renderPage, sidebarLink, stubApi } from './harness';
 
 /**
  * The route inventory (brief §18): every route the Web Admin serves resolves
@@ -169,6 +169,7 @@ describe('the navigation groups', () => {
       },
     ]);
     act(() => navigate('/', { replace: true, force: true }));
+    classicMenu();
     renderPage(<App />);
     const nav = await screen.findByRole('navigation', { name: t('web.nav_label') });
     // The sidebar is a single-open accordion: open each group in turn and collect what it
@@ -231,6 +232,7 @@ describe('the navigation groups', () => {
       },
     ]);
     act(() => navigate('/', { replace: true, force: true }));
+    classicMenu();
     renderPage(<App />);
     const nav = await screen.findByRole('navigation', { name: t('web.nav_label') });
     for (const entry of NAV) {

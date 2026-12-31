@@ -18,6 +18,7 @@ import { t, type WebKey } from '../i18n/web.fa';
 import { RecordLink, recordHref } from '../ui/record-ref';
 import {
   Badge,
+  Num,
   Banner,
   Button,
   Card,
@@ -327,7 +328,7 @@ function detail(entry: PaymentTimelineEntry): ReactNode {
       return (
         <>
           <CodeName value={entry.statusHint} labels={PROVIDER_STATUS_LABELS} /> ·{' '}
-          {t('web.payment_timeline_webhook_count')} <Ltr>{formatNumber(entry.webhookCount)}</Ltr>
+          {t('web.payment_timeline_webhook_count')} <Num value={entry.webhookCount} />
           {/* R9 C1: the provider's credit_amount — shown, flagged when it differs, never credited. */}
           {entry.creditAmount === null ? null : (
             <>

@@ -15,7 +15,7 @@ import {
   fetchSupportHandoffQuestions,
   fetchSupportKnowledgeGaps,
 } from '../api/client';
-import { formatTimestamp, formatNumber } from '../format';
+import { formatTimestamp, formatNumber, formatPercent } from '../format';
 import { t, type WebKey } from '../i18n/web.fa';
 import { REPORT_RANGE_LABELS, rangeFromRoute, rangeIsComplete } from '../report-view';
 import { setQuery, useLinkHandler, type Route } from '../router';
@@ -344,7 +344,7 @@ function AnalyticsBody({
               '—'
             ) : (
               <>
-                <Num value={resolution} />%
+                <Num value={formatPercent(resolution)} />
               </>
             )
           }

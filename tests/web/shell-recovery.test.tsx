@@ -235,6 +235,8 @@ describe('a session that expires under an open tab', () => {
     ]);
 
     await vi.advanceTimersByTimeAsync(65_000);
+    // R11: a session that ends by itself says so before it asks for the password again.
+    fireEvent.click(await screen.findByRole('button', { name: 'ورود دوباره' }));
     expect(await screen.findByLabelText('نام کاربری')).toBeInTheDocument();
     expect(screen.queryByText('مدیر اصلی')).toBeNull();
   });
@@ -280,6 +282,7 @@ describe('a session that expires under an open tab', () => {
       },
     ]);
     await vi.advanceTimersByTimeAsync(65_000);
+    fireEvent.click(await screen.findByRole('button', { name: 'ورود دوباره' }));
     const passwordInput = await screen.findByLabelText('گذرواژه');
     const usernameInput = screen.getByLabelText('نام کاربری');
     // Still cached at this point, which is the premise: nothing has cleared it.
@@ -853,6 +856,7 @@ describe('the shell in the states a pure function cannot see', () => {
       get: () => 'visible',
     });
     window.dispatchEvent(new Event('visibilitychange'));
+    fireEvent.click(await screen.findByRole('button', { name: 'ورود دوباره' }));
     expect(await screen.findByLabelText('نام کاربری')).toBeInTheDocument();
     expect(
       returned.calls.filter((call) => call.url.includes('/auth/session')).length,

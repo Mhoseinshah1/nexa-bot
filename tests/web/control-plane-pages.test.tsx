@@ -1004,7 +1004,7 @@ describe('the notifications page', () => {
     ]);
     fireEvent.click(group.getByRole('button', { name: new RegExp(t('web.word_failed')) }));
     await waitFor(() => expect(api.calls.at(-1)?.url).toContain('status=FAILED'));
-    expect(group.getByText('1,204')).toBeInTheDocument();
+    expect(group.getByText('۱٬۲۰۴')).toBeInTheDocument();
   });
 
   /**

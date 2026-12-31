@@ -317,7 +317,7 @@ describe('the count and the quick start', () => {
       },
     );
     expect(screen.getByTestId('audience-reachable')).toHaveTextContent(
-      t('web.aq_reachable').replace('{n}', '1,200'),
+      t('web.aq_reachable').replace('{n}', '۱٬۲۰۰'),
     );
     // Three quick changes are one request, after the wait.
     const before = api.calls.filter((call) => call.url.includes('/audience/preview')).length;

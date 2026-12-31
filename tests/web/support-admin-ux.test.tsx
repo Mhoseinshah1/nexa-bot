@@ -93,7 +93,7 @@ describe('readiness card', () => {
     expect(card.textContent).toContain('sudo botctl roles enable assistant');
     // A count is quoted from the server.
     expect(card.textContent).toContain('۱۲ مقالهٔ تأییدشده');
-    expect(card.textContent).toContain('4 موضوع');
+    expect(card.textContent).toContain('۴ موضوع');
     // The untested capability line offers the test; a passing one does not.
     expect(within(card).getAllByRole('button', { name: t('web.sair_run_test') })).toHaveLength(1);
   });

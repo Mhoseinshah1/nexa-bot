@@ -248,11 +248,11 @@ describe('the reseller plans page', () => {
     const name = await screen.findByText('Reza Reseller');
     const text = name.closest('tr')?.textContent ?? '';
     expect(text).toContain('۶۰۰٬۰۰۰');
-    expect(text).toContain('400,000');
-    expect(text).toContain('60');
+    expect(text).toContain('۴۰۰٬۰۰۰');
+    expect(text).toContain('۶۰');
     expect(text).toContain('هنوز نرسیده');
-    expect(screen.getByText('1405/07/01')).toBeInTheDocument();
-    expect(screen.getByText('1405/07/30')).toBeInTheDocument();
+    expect(screen.getByText('۱۴۰۵/۰۷/۰۱')).toBeInTheDocument();
+    expect(screen.getByText('۱۴۰۵/۰۷/۳۰')).toBeInTheDocument();
     expect(
       screen.getByText((content) => content.includes('هیچ بدهی، کارمزد، کسر از کیف پول')),
     ).toBeInTheDocument();

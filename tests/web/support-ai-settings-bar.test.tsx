@@ -1,3 +1,4 @@
+import { formatNumber } from '../../apps/web/src/format';
 import { describe, expect, it } from 'vitest';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { SUPPORT_AI_DEFAULT_CONFIG } from '@nexa/contracts';
@@ -47,7 +48,7 @@ const tone = async () => (await screen.findByLabelText(t('web.sai_tone'))) as HT
 const settle = async () =>
   (await screen.findByLabelText(t('web.sai_settle_delay_seconds'))) as HTMLInputElement;
 const bar = () => screen.queryByRole('region', { name: t('web.kit_settings_save') });
-const unsaved = (n: number) => t('web.kit_settings_unsaved').replace('{n}', String(n));
+const unsaved = (n: number) => t('web.kit_settings_unsaved').replace('{n}', formatNumber(n));
 
 describe('the support AI settings bar', () => {
   it('counts one change per field that differs, and drops it when the value returns', async () => {
