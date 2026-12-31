@@ -1,3 +1,4 @@
+import { titleText } from '../digits';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -310,7 +311,7 @@ function PackageSection({
       key: 'title',
       header: t('web.extra_devices_rate_title'),
       // Demo parity: the title is text; «ویرایش» is the row's own button.
-      render: (row) => <span className="strong">{row.title}</span>,
+      render: (row) => <span className="strong">{titleText(row.title)}</span>,
     },
     {
       key: 'amount',

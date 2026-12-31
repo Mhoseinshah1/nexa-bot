@@ -1,3 +1,4 @@
+import { titleText } from '../digits';
 import { useState } from 'react';
 import { providerDisplayName } from '../provider-labels';
 import { Drawer } from '../ui/overlays';
@@ -293,7 +294,7 @@ export function ExtraDevicesPage({
     {
       key: 'title',
       header: t('web.extra_devices_rate_title'),
-      render: (row) => <span className="strong">{row.title}</span>,
+      render: (row) => <span className="strong">{titleText(row.title)}</span>,
     },
     {
       key: 'price',
