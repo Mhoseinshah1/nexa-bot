@@ -1,4 +1,5 @@
 import type {
+  CurrencyCode,
   ListSearchTerm,
   ListTotal,
   Money,

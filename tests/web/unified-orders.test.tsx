@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { screen } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
 import { OrdersLandingPage, UnifiedOrdersPage } from '../../apps/web/src/pages/unified-orders';
 import { renderPage, stubApi } from './harness';
 
@@ -41,5 +41,51 @@ describe('unified orders', () => {
     const link = await screen.findByRole('link', { name: 'محصول دیجیتال' });
     expect(link).toHaveAttribute('href', `/virtual-services/orders/${id}`);
     expect(api.container.textContent).not.toContain('NEXA1234 تومان');
+  });
+
+  it('names a digital order, links its customer, and tells restricted from missing', async () => {
+    const id = (n: number) => `019210ab-cdef-7012-8345-6789abcdef0${n}`;
+    const row = (n: number, more: object) => ({
+      businessDomain: 'DIGITAL',
+      order: {
+        id: id(n),
+        code: `NEXA000${n}`,
+        state: 'PAID',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        ...more,
+      },
+    });
+    const api = stubApi([
+      {
+        url: '/orders/unified',
+        body: {
+          orders: [
+            row(1, {
+              lineTitle: 'گیفت 25 واحدی',
+              total: { amountMinor: '1250000', currency: 'IRT' },
+              customer: { id: id(9), telegramUserId: '5551234567', username: null },
+              restricted: [],
+            }),
+            row(2, { lineTitle: 'Office 365', restricted: ['TOTAL', 'CUSTOMER'] }),
+            row(3, { lineTitle: null, restricted: [] }),
+          ],
+          nextCursor: null,
+        },
+      },
+    ]);
+    renderPage(<UnifiedOrdersPage route={route} />);
+    const full = (await screen.findByRole('link', { name: 'گیفت ۲۵ واحدی' })).closest('tr')!;
+    expect(full).toHaveTextContent('۱٬۲۵۰٬۰۰۰');
+    expect(within(full).getByRole('link', { name: /5551234567/u })).toHaveAttribute(
+      'href',
+      `/users/${id(9)}`,
+    );
+    const restricted = screen.getByRole('link', { name: 'Office 365' }).closest('tr')!;
+    expect(within(restricted).getAllByText('دسترسی محدود')).toHaveLength(2);
+    const missing = screen.getByRole('link', { name: 'محصول دیجیتال' }).closest('tr')!;
+    expect(missing).toHaveTextContent('مبلغ ثبت نشده');
+    expect(missing).toHaveTextContent('مشتری ثبت نشده');
+    // One request for the list, none per row.
+    expect(api.calls).toHaveLength(1);
   });
 });

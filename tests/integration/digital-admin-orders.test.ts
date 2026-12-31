@@ -9,6 +9,8 @@ import {
   SESSION_COOKIE_NAME,
   digitalAdminOrderDetailSchema,
   digitalAdminOrderPageSchema,
+  ORDER_ROUTES,
+  unifiedOrderListResponseSchema,
 } from '@nexa/contracts';
 import type { ApiApp } from '../../apps/api/src/bootstrap';
 import { seed } from '../../apps/api/src/infrastructure/persistence/seed';
@@ -225,6 +227,59 @@ describe('digital administration order reads', () => {
     expect(response.body).not.toContain('synthetic-form-envelope');
     expect(response.body).not.toContain('synthetic-private-reference');
     expect(response.body).not.toContain(sourcePayment);
+  });
+
+  it('names a digital order in the unified list, and says what each role is not shown', async () => {
+    const unified = `${API_PREFIX}${ORDER_ROUTES.unified}`;
+    const digital = async (cookie: string) => {
+      const response = await get(unified, cookie);
+      expect(response.statusCode).toBe(200);
+      const rows = unifiedOrderListResponseSchema.parse(response.json()).orders;
+      return {
+        body: response.body,
+        find: (id: string) => {
+          const row = rows.find((one) => one.order.id === id);
+          if (row?.businessDomain !== 'DIGITAL') throw new Error('expected a digital row');
+          return row.order;
+        },
+      };
+    };
+
+    // Every digital permission: the order-time name, the amount with its currency, the customer.
+    // Not the owner: this fixture's VPN row is a bare row the VPN list was never meant to read.
+    const role = randomUUID();
+    await db.query(
+      "INSERT INTO roles (id, tenant_id, key, name, is_system) VALUES ($1, $2, 'digital_desk', 'Synthetic digital desk', false)",
+      [role, tenantA.tenantId],
+    );
+    await db.query(
+      `INSERT INTO role_permissions (tenant_id, role_id, permission_key)
+       SELECT $1, $2, unnest(ARRAY['digital.orders.view', 'digital.payments.view', 'users.view'])`,
+      [tenantA.tenantId, role],
+    );
+    const desk = await digital(await login('digitaldesk', 'digital_desk'));
+    expect(desk.find(paid)).toMatchObject({
+      lineTitle: 'Frozen synthetic title · Frozen variant',
+      total: { amountMinor: '100', currency: 'IRT' },
+      customer: { telegramUserId: '66601' },
+      restricted: [],
+    });
+    // An order with no recorded line is unnamed, not restricted.
+    expect(desk.find(pending)).toMatchObject({ lineTitle: null, restricted: [] });
+    expect(desk.body).not.toContain(foreign);
+
+    // Digital orders alone: the name its own page already shows, and neither of the others.
+    const narrow = await digital(ordersOnlyCookie);
+    expect(narrow.find(paid)).toEqual({
+      id: paid,
+      code: expect.any(String),
+      state: 'PAID',
+      createdAt: expect.any(String),
+      lineTitle: 'Frozen synthetic title · Frozen variant',
+      restricted: ['TOTAL', 'CUSTOMER'],
+    });
+    expect(narrow.body).not.toContain('66601');
+    expect(narrow.body).not.toContain('amountMinor');
   });
 
   it('does not grant legacy VPN readers or unauthenticated callers digital order access', async () => {
