@@ -219,7 +219,16 @@ const ICONS: Readonly<Record<string, IconName>> = {
   'lucky-wheel': 'target',
 };
 
+/** The name this menu alone gives an entry; undefined where it keeps the entry's own. */
+export const taskOwnLabel = (entry: NavEntry): WebKey | undefined => LABELS[entry.id];
 export const taskLabel = (entry: NavEntry): string => t(LABELS[entry.id] ?? entry.label);
+/** The group an entry is drawn in, the last one for an entry nobody placed. */
+export function taskGroupTitle(entry: NavEntry): WebKey {
+  const groups = TASK_BANDS.flatMap((band) => band.groups);
+  const holds = (group: TaskGroup) => group.sections.some((one) => one.ids.includes(entry.id));
+  const group = groups.find(holds) ?? groups.find((one) => one.key === LAST_GROUP);
+  return group?.title ?? entry.group;
+}
 export const taskIcon = (entry: NavEntry): IconName => ICONS[entry.id] ?? entry.icon;
 
 export interface PlacedSection {

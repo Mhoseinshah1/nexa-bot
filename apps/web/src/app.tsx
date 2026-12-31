@@ -2206,7 +2206,7 @@ function SignedIn({
 
   const resolved = resolve(route, permissions, admin.roleKeys, impersonation !== null);
   // Rebuilt with the page on every render of the shell, which re-creates the page element anyway.
-  const trail = pageTrail(route.path, resolved.crumbs);
+  const trail = pageTrail(route.path, resolved.crumbs, NAV, look.menu);
   useDocumentTitle(`${resolved.title} — ${t('web.title')}`);
 
   const leave = useMutation({
