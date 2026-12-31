@@ -493,13 +493,30 @@ describe('the owner dashboard', () => {
     navigate('/?range=CUSTOM', { replace: true, force: true });
     renderPage(<Routed permissions={OWNER} superAdmin />);
     const dialog = within(await screen.findByRole('dialog', { name: t('web.db_pick') }));
-    expect(dialog.getByRole('button', { name: '2026-09-06' })).toBeInTheDocument();
+    expect(dialog.getByRole('button', { name: '۲۰۲۶-۰۹-۰۶' })).toBeInTheDocument();
     expect(summaryCalls(api.calls).map((call) => rangeOf(call.url))).toEqual(['TODAY']);
     expect(screen.queryByText(t('web.db_30'))).toBeNull();
-    fireEvent.click(dialog.getByRole('button', { name: '2026-09-02' }));
-    fireEvent.click(dialog.getByRole('button', { name: '2026-09-06' }));
+    fireEvent.click(dialog.getByRole('button', { name: '۲۰۲۶-۰۹-۰۲' }));
+    fireEvent.click(dialog.getByRole('button', { name: '۲۰۲۶-۰۹-۰۶' }));
     fireEvent.click(dialog.getByRole('button', { name: t('web.db_custom_apply') }));
     await waitFor(() => expect(summaryCalls(api.calls).at(-1)?.url).toContain('from=2026-09-02'));
+  });
+
+  it('reads a typed date with its own marks, and leaves the text alone while it is typed', async () => {
+    const api = stubApi(OWNER_ROUTES);
+    ownerPage();
+    await screen.findByText(t('web.db_30'));
+    fireEvent.click(screen.getByRole('button', { name: t('web.period_custom') }));
+    const dialog = within(await screen.findByRole('dialog', { name: t('web.db_pick') }));
+    const start = dialog.getByLabelText(t('web.db_start'));
+    fireEvent.change(start, { target: { value: '1405.06.03' } });
+    expect(start).toHaveValue('1405.06.03');
+    fireEvent.blur(start);
+    expect(start).toHaveValue('۱۴۰۵.۰۶.۰۳');
+    fireEvent.change(dialog.getByLabelText(t('web.db_end')), { target: { value: '۱۴۰۵/۰۶/۱۱' } });
+    fireEvent.click(dialog.getByRole('button', { name: t('web.db_custom_apply') }));
+    await waitFor(() => expect(summaryCalls(api.calls).at(-1)?.url).toContain('from=1405-06-03'));
+    expect(summaryCalls(api.calls).at(-1)?.url).toContain('to=1405-06-11');
   });
 
   it('keeps the previous period after cancelling a draft calendar selection', async () => {
@@ -510,8 +527,8 @@ describe('the owner dashboard', () => {
     const dialog = within(await screen.findByRole('dialog', { name: t('web.db_pick') }));
     fireEvent.click(dialog.getByRole('button', { name: '۱۴۰۵-۰۶-۱۱' }));
     fireEvent.click(dialog.getByRole('button', { name: '۱۴۰۵-۰۶-۰۳' }));
-    expect(dialog.getByLabelText(t('web.db_start'))).toHaveValue('1405-06-03');
-    expect(dialog.getByLabelText(t('web.db_end'))).toHaveValue('1405-06-11');
+    expect(dialog.getByLabelText(t('web.db_start'))).toHaveValue('۱۴۰۵-۰۶-۰۳');
+    expect(dialog.getByLabelText(t('web.db_end'))).toHaveValue('۱۴۰۵-۰۶-۱۱');
     fireEvent.click(dialog.getByRole('button', { name: t('web.db_custom_cancel') }));
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.getByRole('button', { name: t('web.period_30d') })).toHaveAttribute(

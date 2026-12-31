@@ -68,7 +68,7 @@ export function DashboardRangeDialog({
   )
     .format(new Date(now))
     .replaceAll('/', '-');
-  const [draft, setDraft] = useState({ from, to });
+  const [draft, setDraft] = useState({ from: digitShapes(from), to: digitShapes(to) });
   const [active, target] = useState<'from' | 'to'>('from');
   const [view, setView] = useState(() =>
     monthValue(numberOf(from, solar) !== null ? normal(from) : today),
@@ -94,11 +94,12 @@ export function DashboardRangeDialog({
   function pick(value: string) {
     warn('');
     if (active === 'from' || start === null) {
-      setDraft({ from: value, to: '' });
+      setDraft({ from: digitShapes(value), to: '' });
       target('to');
     } else {
       const a = normal(draft.from);
-      setDraft(value < a ? { from: value, to: a } : { from: a, to: value });
+      const [low, high] = value < a ? [value, a] : [a, value];
+      setDraft({ from: digitShapes(low), to: digitShapes(high) });
       target('from');
     }
   }
@@ -133,7 +134,7 @@ export function DashboardRangeDialog({
               <input
                 autoComplete="off"
                 dir="ltr"
-                value={digitShapes(draft[which])}
+                value={draft[which]}
                 placeholder={t('web.db_place')}
                 maxLength={14}
                 onFocus={() => {
@@ -142,6 +143,8 @@ export function DashboardRangeDialog({
                     setView(monthValue(normal(draft[which])));
                 }}
                 onChange={(event) => type(which, event.target.value)}
+                // Redrawn only on the way out: a value rewritten under the caret moves it.
+                onBlur={() => setDraft((now) => ({ ...now, [which]: digitShapes(now[which]) }))}
               />
             </label>
           ))}

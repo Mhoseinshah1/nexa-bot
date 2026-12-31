@@ -357,11 +357,11 @@ describe('«لیست قیمت»', () => {
     fireEvent.click(screen.getByRole('button', { name: t('web.rp_prices_copy') }));
     await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
     const copied = (writeText.mock.calls[0] as unknown as [string])[0];
-    expect(copied).toContain('۱۲۰٬۰۰۰ تومان');
-    expect(copied).toContain('۲۳۰٬۰۰۰ تومان');
+    expect(copied).toContain('120,000 تومان');
+    expect(copied).toContain('230,000 تومان');
     // The reseller's own prices and the discount never leave the panel.
-    expect(copied).not.toContain('۹۶٬۰۰۰');
-    expect(copied).not.toContain('۱۸۵٬۰۰۰');
+    expect(copied).not.toContain('96,000');
+    expect(copied).not.toContain('185,000');
     expect(copied).not.toContain('٪');
     expect(copied.indexOf('ماهانه')).toBeLessThan(copied.indexOf('دوماهه'));
   });
@@ -386,8 +386,8 @@ describe('«لیست قیمت»', () => {
         },
       ],
     });
-    expect(text).toContain('۳۲۰٬۰۰۰ تومان');
-    expect(text).not.toContain('۲۵۰٬۰۰۰');
+    expect(text).toContain('320,000 تومان');
+    expect(text).not.toContain('250,000');
     expect(text).toContain(t('web.rp_prices_other'));
     expect(text).toContain(t('web.rp_unlimited'));
   });
