@@ -981,7 +981,11 @@ export function ReportsPage({
                 ))}
               </select>
             </label>
-            <ReportRefresh key={route.query.toString()} tab={tab} />
+            <ReportRefresh
+              key={route.query.toString()}
+              tab={tab}
+              disabled={tab !== 'costs' && !rangeIsComplete(selection)}
+            />
           </>
         }
       />

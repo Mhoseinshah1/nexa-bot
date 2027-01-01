@@ -1,5 +1,7 @@
 import { describe, expect, it, vi, afterEach } from 'vitest';
 import type { ReactElement } from 'react';
+import { onlineManager, useQuery } from '@tanstack/react-query';
+import { ReportRefresh } from '../../apps/web/src/pages/report-tools';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import {
   OWNER_ROLE_KEY,
@@ -192,6 +194,53 @@ describe('who sees business reports', () => {
  */
 
 describe('the report range and cadence', () => {
+  it('does not announce success when the refresh is paused offline', async () => {
+    const fetch = vi.fn(async () => 1);
+    function ActiveReport() {
+      useQuery({ queryKey: ['reports', 'profit'], queryFn: fetch });
+      return <ReportRefresh tab="profit" />;
+    }
+    const view = renderPage(<ActiveReport />);
+    const refresh = await screen.findByRole('button', { name: t('web.report_refresh') });
+    try {
+      onlineManager.setOnline(false);
+      fireEvent.click(refresh);
+      await screen.findByRole('button', { name: t('web.word_retry') });
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(screen.queryByText(t('web.report_refreshed'))).toBeNull();
+    } finally {
+      view.unmount();
+      onlineManager.setOnline(true);
+    }
+  });
+
+  it('joins a pending report read and allows only one manual refresh at a time', async () => {
+    let finish!: () => void;
+    const fetch = vi.fn(
+      () =>
+        new Promise<number>((resolve) => {
+          finish = () => resolve(1);
+        }),
+    );
+    function ActiveReport() {
+      useQuery({ queryKey: ['reports', 'profit'], queryFn: fetch });
+      return <ReportRefresh tab="profit" />;
+    }
+    const view = renderPage(<ActiveReport />);
+    const busy = () => screen.getByRole('button', { name: t('web.report_refreshing') });
+    await waitFor(() => expect(busy()).toBeDisabled());
+    fireEvent.click(busy());
+    expect(fetch).toHaveBeenCalledTimes(1);
+    finish();
+    fireEvent.click(await screen.findByRole('button', { name: t('web.report_refresh') }));
+    expect(busy()).toBeDisabled();
+    fireEvent.click(busy());
+    expect(fetch).toHaveBeenCalledTimes(2);
+    finish();
+    await screen.findByRole('button', { name: t('web.report_refreshed') });
+    view.unmount();
+  });
+
   it('reads a range from the URL, and falls back on anything unknown', () => {
     expect(rangeFromRoute(route('range=LAST_7_DAYS'), 'TODAY')).toEqual({ range: 'LAST_7_DAYS' });
     expect(rangeFromRoute(route('range=nonsense'), 'TODAY')).toEqual({ range: 'TODAY' });

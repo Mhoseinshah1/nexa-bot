@@ -170,7 +170,7 @@ describe('the financial statement tab', () => {
     await screen.findByText(t('web.finance_def_topup'));
     const call = api.calls.find((c) => c.url.includes('/reports/financial?'));
     expect(new URL(call!.url, 'http://x').searchParams.get('granularity')).toBe('WEEK');
-    const csv = screen.getByRole('link', { name: 'خروجی CSV' });
+    const csv = await screen.findByRole('link', { name: 'خروجی CSV' });
     const params = new URL(csv.getAttribute('href')!, 'http://x').searchParams;
     expect(params.get('report')).toBe('FINANCIAL');
     expect(params.get('granularity')).toBe('WEEK');
@@ -182,11 +182,8 @@ describe('the financial statement tab', () => {
     renderPage(
       <ReportsPage route={route('tab=finance&range=THIS_MONTH')} denied={false} mayExport />,
     );
-    // Before the answer: no granularity, so the server resolves it by the page's own rule.
-    const before = screen.getByRole('link', { name: 'خروجی CSV' });
-    expect(new URL(before.getAttribute('href')!, 'http://x').searchParams.has('granularity')).toBe(
-      false,
-    );
+    // No export until a successful read resolves the effective buckets.
+    expect(screen.queryByRole('link', { name: 'خروجی CSV' })).toBeNull();
     // After it: the bucket size the server chose and the page shows.
     await screen.findByText(t('web.finance_def_topup'));
     await waitFor(() => {

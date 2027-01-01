@@ -118,11 +118,19 @@ export function ProfitTab({
   const section = oneOf(PROFIT_SECTIONS, route.query.get('section')) ?? 'ALL';
   const granularity = oneOf(FINANCIAL_GRANULARITIES, route.query.get('granularity'));
   const currency = oneOf(CURRENCY_CODES, route.query.get('currency'));
-  const position = useScrollHold('main', route.query.toString());
+  const scope = JSON.stringify([selection, section, currency]);
+  const view = JSON.stringify([scope, granularity]);
+  const position = useScrollHold('main', granularity, scope);
   const [history, setHistory] = useState(false);
   const [estimate, setEstimate] = useState<ProfitReport['period']['current'] | null>(null);
   const [missing, setMissing] = useState(false);
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState<CurrencyCode | null>(null);
+  const [previousView, setPreviousView] = useState(view);
+  if (previousView !== view) {
+    setPreviousView(view);
+    setMissing(false);
+    setEstimate(null);
+  }
   const query = useQuery({
     queryKey: [KEY, 'profit', selection, section, granularity ?? 'AUTO', currency ?? 'SALES'],
     queryFn: ({ signal }) => fetchProfit(selection, { section, granularity, currency }, signal),
@@ -184,12 +192,26 @@ export function ProfitTab({
           )}
           {mayEdit && history && <EstimateHistory close={() => setHistory(false)} />}
           {mayEdit && estimate && (
-            <EstimateCosts period={estimate} close={() => setEstimate(null)} />
+            <EstimateCosts
+              period={estimate}
+              close={() => setEstimate(null)}
+              current={
+                query.isSuccess &&
+                !query.isFetching &&
+                data?.period.current.start === estimate.start &&
+                data.period.current.end === estimate.end
+              }
+            />
           )}
           {query.isFetching && <span role="status">{t('web.list_updating')}</span>}
           {data && query.isSuccess && !query.isFetching && exports(data.granularity)}
-          {mayEdit && (
-            <Button size="sm" variant="primary" icon="plus" onClick={() => setAdding(true)}>
+          {mayEdit && data && query.isSuccess && !query.isFetching && (
+            <Button
+              size="sm"
+              variant="primary"
+              icon="plus"
+              onClick={() => setAdding(data.currency)}
+            >
               {t('web.expense_add')}
             </Button>
           )}
@@ -225,13 +247,11 @@ export function ProfitTab({
           selection={selection}
           section={section}
           currency={data.currency}
-          mayEdit={mayEdit}
+          mayEdit={mayEdit && query.isSuccess}
           onClose={() => setMissing(false)}
         />
       )}
-      {adding && (
-        <ExpenseForm currency={data?.currency ?? 'IRT'} onClose={() => setAdding(false)} />
-      )}
+      {adding !== null && <ExpenseForm currency={adding} onClose={() => setAdding(null)} />}
     </div>
   );
 }
@@ -715,7 +735,11 @@ function MissingCosts({
             key: 'actions',
             header: t('web.rule_actions'),
             render: (row: MissingOrder) => (
-              <Button size="sm" onClick={() => setChosen(row)}>
+              <Button
+                disabled={!page.isSuccess || page.isFetching}
+                size="sm"
+                onClick={() => setChosen(row)}
+              >
                 {t('web.profit_state_cost')}
               </Button>
             ),
@@ -746,7 +770,9 @@ function MissingCosts({
           </Button>
         )}
       </div>
-      {chosen !== null && <StateCost order={chosen} onClose={() => setChosen(null)} />}
+      {mayEdit && chosen !== null && page.isSuccess && (
+        <StateCost order={chosen} onClose={() => setChosen(null)} />
+      )}
     </Drawer>
   );
 }
@@ -837,8 +863,10 @@ function EstimateHistory({ close }: { close: () => void }) {
 
 function EstimateCosts({
   period,
+  current,
   close,
 }: {
+  current: boolean;
   period: ProfitReport['period']['current'];
   close: () => void;
 }) {
@@ -873,7 +901,7 @@ function EstimateCosts({
   });
   const result = preview.data;
   const apply = () => {
-    if (!result || !preview.variables) return;
+    if (!current || !result || !preview.variables) return;
     const command = {
       ...preview.variables,
       confirmed: true as const,
@@ -891,12 +919,12 @@ function EstimateCosts({
       }}
       foot={
         result && result.count > 0 ? (
-          <Button variant="primary" disabled={busy} onClick={apply}>
+          <Button variant="primary" disabled={!current || busy} onClick={apply}>
             {t('web.estimate_apply')}
           </Button>
         ) : (
           <Button
-            disabled={busy || !historicalCostInputSchema.safeParse(input).success}
+            disabled={!current || busy || !historicalCostInputSchema.safeParse(input).success}
             onClick={() => {
               save.reset();
               preview.mutate(input);
@@ -1190,7 +1218,7 @@ export function ExpensesTab({
         actions={
           <>
             {page.isSuccess && !page.isFetching && rangeIsComplete(selection) && exports}
-            {mayEdit && (
+            {mayEdit && page.isSuccess && !page.isFetching && rangeIsComplete(selection) && (
               <Button size="sm" variant="primary" icon="plus" onClick={() => setAdding(true)}>
                 {t('web.expense_add')}
               </Button>

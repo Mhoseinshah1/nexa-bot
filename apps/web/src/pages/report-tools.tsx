@@ -6,6 +6,7 @@ import { setQueries, type Route } from '../router';
 import { latinDigits } from '../ui/jalali';
 import { Icon } from '../ui/icons';
 import { t } from '../i18n/web.fa';
+import { finalAnswer } from '../polling';
 import { REPORT_RANGE_LABELS } from '../report-view';
 
 const quick = [
@@ -234,7 +235,7 @@ export function ReportTools({
   );
 }
 
-export function ReportRefresh({ tab }: { tab: string }) {
+export function ReportRefresh({ tab, disabled = false }: { tab: string; disabled?: boolean }) {
   const client = useQueryClient();
   const [state, set] = useState('idle');
   const queryKey = [tab === 'growth' || tab === 'costs' ? tab : 'reports'];
@@ -248,12 +249,27 @@ export function ReportRefresh({ tab }: { tab: string }) {
   const refresh = async () => {
     set('busy');
     try {
-      await client.invalidateQueries({ queryKey }, { throwOnError: true, cancelRefetch: false });
-      set('done');
+      // A paused or disabled read can resolve without receiving any data.
+      const active = client.getQueryCache().findAll({ queryKey, type: 'active' });
+      const counts = new Map(
+        active.filter((q) => !finalAnswer(q.state.error)).map((q) => [q, q.state.dataUpdateCount]),
+      );
+      await client.refetchQueries(
+        { queryKey, type: 'active', predicate: (q) => counts.has(q) },
+        { throwOnError: true, cancelRefetch: false },
+      );
+      const fresh =
+        active.length > 0 &&
+        active.every(
+          (q) =>
+            q.isActive() &&
+            q.state.status === 'success' &&
+            q.state.dataUpdateCount > (counts.get(q) ?? Infinity),
+        );
+      set(fresh ? 'done' : 'error');
     } catch {
       set('error');
     }
-    timer.current = window.setTimeout(() => set('idle'), 1800);
   };
   return (
     <button
@@ -261,7 +277,7 @@ export function ReportRefresh({ tab }: { tab: string }) {
       className="btn sm rt-refresh"
       aria-live="polite"
       onClick={() => void refresh()}
-      disabled={busy}
+      disabled={disabled || busy}
     >
       <Icon name={!busy && state === 'done' ? 'check' : 'refresh'} size={15} />
       {busy

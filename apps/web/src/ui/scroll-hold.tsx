@@ -29,6 +29,7 @@ export function holdFor(bottomLine: number, naturalHeight: number): number {
 export function useScrollHold(
   scrollerId: string,
   changed: unknown,
+  scope?: string,
 ): {
   readonly hold: () => void;
   readonly release: () => void;
@@ -50,10 +51,12 @@ export function useScrollHold(
 
   useLayoutEffect(() => {
     const el = scroller();
+    if (heightRef.current > 0) setHeight(0);
     return () => {
       if (target.current) el?.classList.remove('no-scroll-anchor');
+      target.current = null;
     };
-  }, [scrollerId]);
+  }, [scrollerId, scope]);
 
   // The swap rendered: keep the missing height before the browser paints the clamp.
   useLayoutEffect(() => {
