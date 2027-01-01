@@ -2105,7 +2105,9 @@
     height: 44px;
     min-height: 44px;
   }
-  .ap-notice .btn.icon {
+  .ap-notice .btn.icon,
+  :root .main > .ap-notice:is(.ap-inline, .ap-dock) .btn.icon {
     min-width: 44px;
+    min-height: 44px;
   }
 }
