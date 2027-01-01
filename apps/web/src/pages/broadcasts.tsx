@@ -939,12 +939,12 @@ function Composer({
                       requestAnimationFrame(() => {
                         if (document.activeElement !== field) return;
                         const bar = document.querySelector('.bottom-nav')?.getBoundingClientRect();
-                        if (
-                          bar &&
-                          bar.height > 0 &&
-                          field.getBoundingClientRect().bottom > bar.top - 4
-                        )
-                          field.scrollIntoView({ block: 'center', inline: 'nearest' });
+                        const content = field.closest<HTMLElement>('#main.content');
+                        if (!bar || bar.height <= 0 || !content) return;
+                        // Reveal only the obscured lines within the content pane. Never
+                        // recenter the editor or move the window, sidebar or top bar.
+                        const overlap = field.getBoundingClientRect().bottom + 4 - bar.top;
+                        if (overlap > 0) content.scrollTop += Math.ceil(overlap);
                       });
                     }}
                     rows={7}

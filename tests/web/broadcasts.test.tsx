@@ -245,25 +245,36 @@ describe('broadcast in the Web Admin', () => {
     });
   });
 
-  it('keeps the focused message above a fixed bottom navigation bar', async () => {
+  it.each([
+    [640, 52],
+    [640.4, 53],
+    [460, 0],
+  ])('reveals only the covered part of a focused message at y=%i', async (top, delta) => {
     stubApi([OPTIONS, { url: `/broadcasts/${ID}`, body: { broadcast: broadcast() } }]);
-    renderPage(<BroadcastDetailPage id={ID} denied={false} maySend />);
+    renderPage(
+      <main id="main" className="content">
+        <BroadcastDetailPage id={ID} denied={false} maySend />
+        <nav className="bottom-nav" />
+      </main>,
+    );
     await screen.findByRole('button', { name: 'شمارش دقیق گیرندگان' });
     const field = document.getElementById('bc-body')!;
-    const bar = document.createElement('nav');
-    bar.className = 'bottom-nav';
-    document.body.append(bar);
-    try {
-      bar.getBoundingClientRect = () => new DOMRect(0, 772, 390, 62);
-      field.getBoundingClientRect = () => new DOMRect(0, 640, 300, 180);
-      field.scrollIntoView = vi.fn();
-      field.focus();
-      await waitFor(() =>
-        expect(field.scrollIntoView).toHaveBeenCalledWith({ block: 'center', inline: 'nearest' }),
-      );
-    } finally {
-      bar.remove();
-    }
+    const content = document.getElementById('main')!;
+    const bar = document.querySelector('.bottom-nav')!;
+    const initial = 95;
+    content.scrollTop = initial;
+    bar.getBoundingClientRect = () => new DOMRect(0, 772, 390, 62);
+    field.getBoundingClientRect = () => new DOMRect(0, top + initial - content.scrollTop, 300, 180);
+    field.scrollIntoView = vi.fn();
+    field.focus();
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    expect(field).toHaveFocus();
+    expect(field.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+      bar.getBoundingClientRect().top - 4,
+    );
+    expect(content.scrollTop).toBe(initial + delta);
+    expect(field.scrollIntoView).not.toHaveBeenCalled();
+    expect(window.scrollY).toBe(0);
   });
 
   it('launches only after the count is taken and confirmed, binding to what was previewed', async () => {
