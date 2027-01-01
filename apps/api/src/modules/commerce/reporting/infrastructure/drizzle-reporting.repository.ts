@@ -182,8 +182,8 @@ export class DrizzleReportingRepository implements ReportingRepository {
              count(*) FILTER (WHERE ${within(sql`f.first_sale`, previous)})::int AS previous
         FROM (
           SELECT o.customer_id, min(o.settled_at) AS first_sale
-            FROM orders o
-           WHERE o.tenant_id = ${tenant(scope)} AND o.business_domain = 'VPN'
+            FROM (SELECT * FROM orders WHERE business_domain = 'VPN') o
+           WHERE o.tenant_id = ${tenant(scope)}
              AND o.state = 'PAID' AND o.settled_at < ${end}
              AND ${saleOrigin} AND o.purpose = ANY(${purposes(SALE_ORDER_PURPOSES)})
            GROUP BY o.customer_id
