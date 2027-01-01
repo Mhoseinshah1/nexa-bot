@@ -373,12 +373,23 @@ function isAsserted(clause: string, claims: readonly RegExp[]): boolean {
   });
 }
 
+// Public status is rendered by the server from the scoped incident. Neither
+// an article nor a previous turn authorizes the model to invent an update.
+const liveStatusClaims = [
+  /(?:اختلال|قطعی|مشکل (?:سراسری|سرور|شبکه|درگاه|اپراتور|اتصال)).{0,58}(?:رفع|برطرف|حل|گزارش|ثبت|تایید|اعلام) (?:شد|شده|گردید|می ?شود|شوند)/gu,
+  /(?:سرور|سرویس|درگاه|شبکه|اپراتور|ایرانسل|همراه اول|رایتل|اینترنت|اتصال).{0,52}(?:(?:دچار )?اختلال (?:شده|دارد|دارند|هست|است)|قطع(?:ه| (?:است|هست|شد|شده|می ?باشد))|وصل (?:شد|شده|هست|است)|به حالت عادی برگشت)/gu,
+  /(?:تا |ظرف |حتما |حداکثر |تضمین ).{0,44}(?:دقیقه|ساعت|امشب|فردا|لحظات|زودی|حتما).{0,36}(?:وصل|رفع|درست|حل|برطرف|برقرار)/gu,
+  /(?:قطعا|حتما|تضمین می ?کنیم).{0,20}(?:وصل|رفع|برطرف|درست|حل) می ?ش/gu,
+  /\b(?:outage|disruption|incident|network|servers?|gateway)\b.{0,45}\b(?:resolved|restored|down|recovered|offline|back online)\b/gu,
+];
+
 export function assertsNetworkHealth(text: string): boolean {
   const folded = foldCustomerText(text);
   for (const sentence of folded.match(/[^.!?؟؛;]+[.!?؟؛;]?/gu) ?? []) {
     const clause = sentence.trim();
     if (persianHealthQuestion.test(clause) || englishHealthQuestion.test(clause)) continue;
     if (
+      isAsserted(clause, liveStatusClaims) ||
       isAsserted(clause, [persianHealthClaim, ...persianBroadClaims]) ||
       isAsserted(clause, [englishHealthClaim, ...englishBroadClaims])
     ) {

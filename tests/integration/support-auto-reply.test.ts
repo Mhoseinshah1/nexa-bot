@@ -4364,8 +4364,6 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
     });
 
     it('A6: NO_ACTION on anything else still hands off as before', async () => {
-      // Phase 4 PR-1: on an allowlisted safe topic a NO_ACTION closes silently whatever the
-      // customer wrote — no handoff for a message the model judged needs no answer.
       next = closing();
       const quiet = (
         await record(
@@ -4373,8 +4371,11 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
         )
       ).conversationId;
       await tick();
-      expect(await conversation(quiet)).toMatchObject({ state: 'AI_ACTIVE', handoffReason: null });
-      expect((await autoJobs(quiet)).at(-1)).toMatchObject({ outcome: 'no_action' });
+      expect(await conversation(quiet)).toMatchObject({
+        state: 'HANDOFF_REQUIRED',
+        handoffReason: 'DECISION_NOT_REPLY',
+      });
+      expect((await autoJobs(quiet)).at(-1)).toMatchObject({ outcome: 'guard_decision' });
       const cases: { text: string; output: SupportAiOutcome; reason: string }[] = [
         // closing, but a topic off the allowlist
         { text: 'مرسی', output: closing({ topic: 'PLAN_INFO' }), reason: 'DECISION_NOT_REPLY' },

@@ -507,11 +507,17 @@ describe('A6: closing acknowledgements and the silent NO_ACTION', () => {
     ).toMatchObject({ reason: 'DECISION_NOT_REPLY' });
   });
 
-  it('Phase 4 PR-1: a NO_ACTION on an allowlisted safe topic closes silently whatever was said', () => {
-    expect(allowed({ customerTexts: ['مرسی', 'یه سؤال دیگه دارم'] })).toBe(true);
-    expect(allowed({ customerTexts: [null] })).toBe(true);
-    // With nothing the customer said, there is nothing to close.
-    expect(allowed({ customerTexts: [] })).toBe(false);
+  it('AI-07: refuses silence on unresolved questions, mixed batches and absent text', () => {
+    for (const customerTexts of [
+      ['چرا هنوز وصل نمیشه؟'],
+      ['مرسی ولی هنوز قطعه'],
+      ['مرسی', 'یه سؤال دیگه دارم'],
+      [null],
+      [],
+    ]) {
+      expect(allowed({ customerTexts })).toBe(false);
+    }
+    expect(allowed({ customerTexts: ['مرسی', 'حل شد'] })).toBe(true);
   });
 });
 

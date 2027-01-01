@@ -18,6 +18,7 @@ import {
   type SupportAiDecision,
 } from '@nexa/contracts';
 import { normalizeTitle, trigramSimilarity } from '../../support-knowledge/domain/dedupe.js';
+import { adviceKey } from './advice-key.js';
 import { paymentReferencesFrom } from './actions.js';
 import type { SupportTranscriptAuthor } from './transcript.js';
 
@@ -389,6 +390,22 @@ const PAID_NOT_RECEIVED_TERMS: readonly RegExp[] = [
   /\b(?:pardakhtam)\b/u,
 ];
 
+// Suppress only the explicit data-unit object, never a generic deduction
+// or a second monetary clause. Disputes and mixed payments still win.
+function moneyText(text: string): string {
+  const folded = foldCustomerText(text);
+  if (
+    /(?:پول|بانک|حساب|کارت|پرداخت|مبلغ|وجه|موجودی|تومن|تومان|ریال|کیف پول|واریز|تراکنش|price|paid|money)/u.test(
+      folded,
+    )
+  )
+    return folded;
+  return folded.replace(
+    /(?<!\p{L})(?:حجم|ترافیک|گیگ(?:ابایت)?|مگابایت)(?:م|ت|ش|مون|تون)?(?:\s+(?:مصرفی|بسته|سرویسم|سرویس|من|را|رو|از)){0,3}\s+کسر(?=\s*(?:شد|کرد))/gu,
+    ' ',
+  );
+}
+
 const MONEY_DISPUTE_TERMS: readonly RegExp[] = [
   ...MONEY_DISPUTE_ONLY_TERMS,
   ...PAID_NOT_RECEIVED_TERMS,
@@ -402,7 +419,7 @@ export { foldCustomerText } from '@nexa/contracts';
  */
 export function mentionsMoneyTopic(text: string | null): boolean {
   if (text === null) return false;
-  const folded = foldCustomerText(text);
+  const folded = moneyText(text);
   return MONEY_DISPUTE_TERMS.some((term) => term.test(folded));
 }
 
@@ -417,7 +434,7 @@ export function mentionsMoneyTopic(text: string | null): boolean {
  */
 export type MoneyMatter = 'NONE' | 'DISPUTE' | 'PAID_NOT_RECEIVED';
 export function moneyMatterOf(customerTexts: readonly (string | null)[]): MoneyMatter {
-  const folded = customerTexts.flatMap((text) => (text === null ? [] : [foldCustomerText(text)]));
+  const folded = customerTexts.flatMap((text) => (text === null ? [] : [moneyText(text)]));
   if (folded.some((text) => MONEY_DISPUTE_ONLY_TERMS.some((term) => term.test(text)))) {
     return 'DISPUTE';
   }
@@ -427,10 +444,13 @@ export function moneyMatterOf(customerTexts: readonly (string | null)[]): MoneyM
 }
 
 const HUMAN_REQUEST_TERMS: readonly RegExp[] = [
-  /(?<!\p{L})(?:می ?خوام|می ?خواهم|می ?شه|لطفا)\s+با\s+(?:پشتیبان انسانی|پشتیبان واقعی|اپراتور|کارشناس|ادمین|یک ادم)\s+(?:حرف\s+بزن(?:م|ید)|صحبت\s+کن(?:م|ید))(?!\p{L})/gu,
-  /(?<!\p{L})به\s+(?:پشتیبان انسانی|پشتیبان واقعی|اپراتور|کارشناس|ادمین|یک ادم)\s+وصل(?:م\s+کنید|\s*کنید|\s*کن)(?!\p{L})/gu,
-  /(?<!\p{L})(?:پشتیبان انسانی|پشتیبان واقعی|ادم واقعی|انسان واقعی|اپراتور|کارشناس)\s+می ?(?:خوام|خواهم)(?!\p{L})/gu,
-  /(?<!\p{L})با\s+(?:پشتیبان انسانی|پشتیبان واقعی|اپراتور|کارشناس|همکارتون|همکار شما)\s+(?:حرف\s+بزنم|صحبت\s+کنم)(?!\p{L})/gu,
+  /(?<!\p{L})(?:می ?خوام|می ?خواهم|می ?شه|لطفا)\s+با\s+(?:پشتیبان(?: انسانی| واقعی)?|اپراتور|کارشناس|ادمین|یک ادم)\s+(?:حرف\s+بزن(?:م|ید)|صحبت\s+کن(?:م|ید))(?!\p{L})/gu,
+  /(?<!\p{L})به\s+(?:پشتیبان(?: انسانی| واقعی)?|اپراتور|کارشناس|ادمین|یک ادم)\s+وصل(?:م)?\s*کن(?:ید|ین)?(?!\p{L})/gu,
+  /(?<!\p{L})(?:منو\s+|من را\s+)?وصل(?:م)?\s*کن(?:ید|ین)?\s+به\s+(?:پشتیبان(?: انسانی| واقعی)?|اپراتور|کارشناس|ادمین)(?!\p{L})/gu,
+  /(?<!\p{L})(?:پشتیبان(?: انسانی| واقعی)?|ادم واقعی|انسان واقعی|اپراتور|کارشناس|ادمین)\s+می ?(?:خوام|خواهم)(?!\p{L})/gu,
+  /(?<!\p{L})با\s+(?:پشتیبان(?: انسانی| واقعی)?|اپراتور|کارشناس|همکارتون|همکار شما|ادمین)\s+(?:حرف\s+بزنم|صحبت\s+کنم)(?!\p{L})/gu,
+  /^\s*گفت ?و ?گو با پشتیبان\s*$/gu,
+  /\b(?:poshtiban|admin|operator)\s+mi\s*kha(?:m|ham)\b/gu,
   /\bye\s+adam\s+vaghei\s+mi\s*kham\b/gu,
   /\b(?:let me|i want to|can i|please)\s+(?:speak|talk)\s+(?:to|with)\s+(?:an?\s+)?(?:real\s+person|human(?:\s+agent)?|operator|support\s+agent)\b/gu,
   /\bi\s+(?:want|need)\s+(?:an?\s+)?(?:real\s+person|human(?:\s+agent)?|operator|support\s+agent)\b/gu,
@@ -650,6 +670,9 @@ const PERSON_AUTHORS: ReadonlySet<SupportTranscriptAuthor> = new Set(['STAFF', '
  * and «نمي شه» are one form. Persian first, then Finglish and English.
  */
 const FAILURE_FEEDBACK: readonly RegExp[] = [
+  /(?<!\p{L})هنوزم?\s+وصل\s+نمی\s*شم(?!\p{L})/u,
+  /(?<!\p{L})(?:(?:هنوزم?|بازم|باز هم)\s+قطع(?:ه| است)?|مشکل\s+پابرجا(?:ست| است))(?!\p{L})/u,
+  /\b(?:bazam|hanuz|hanooz)\s+(?:ghat[e3]?|qat[e3]?)\b/u,
   // نشد / نشده — «درست نشد», «حل نشد», «وصل نشد», «هنوز نشده»
   /(?<!\p{L})نشد(?:ه|ش)?(?!\p{L})/u,
   // نمیشه / نمی شه / نمیشود / نمیره — «هنوز وصل نمیشه», «باز نمیشه»
@@ -789,9 +812,11 @@ function sameTokens(left: ReadonlySet<string>, right: ReadonlySet<string>): bool
 export function repeatsEarlierAdvice(reply: string, earlier: readonly string[]): boolean {
   const left = normalizeTitle(foldCustomerText(reply));
   if (left === '') return false;
+  const action = adviceKey(reply);
   const words = tokenSet(reply);
   return earlier.some((text) => {
     const right = normalizeTitle(foldCustomerText(text));
+    if (action.length >= 12 && action === adviceKey(text)) return true;
     return (
       right !== '' &&
       trigramSimilarity(left, right) >= SUPPORT_AI_REPEAT_SIMILARITY &&
@@ -998,8 +1023,7 @@ export function isClosingAcknowledgement(text: string | null): boolean {
 
 /**
  * A6 — why a `NO_ACTION` decision may NOT end the job silently, or PASS when it may: the
- * decision passes every guard a reply passes that can apply to silence (Phase 4 PR-1: on any
- * allowlisted safe topic, no longer only after a closing acknowledgement). The verdict is the handoff to make
+ * decision passes every applicable guard and every customer line closes the conversation. The verdict is the handoff to make
  * otherwise, with the most specific reason (review of PR #246, CX2: decided again in the job's
  * transaction on the facts of then).
  */
@@ -1024,10 +1048,8 @@ export function autoNoActionVerdict(input: {
     (flags.identityLinked ||
       (SUPPORT_AI_GENERAL_TOPICS as readonly string[]).includes(decision.topic)) &&
     CONFIDENCE_RANK[decision.confidence] >= CONFIDENCE_RANK[config.autoMinConfidence] &&
-    // Phase 4 PR-1: a NO_ACTION on an allowlisted safe topic closes silently whatever the
-    // customer wrote (was: only a thanks or «حل شد»). Nothing is sent either way; a handoff for
-    // it only queued a person behind a message the model judged needs no answer.
-    input.customerTexts.length > 0;
+    input.customerTexts.length > 0 &&
+    input.customerTexts.every(isClosingAcknowledgement);
   return closes ? PASS : fail('decision', 'DECISION_NOT_REPLY');
 }
 
