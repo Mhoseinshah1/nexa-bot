@@ -86,7 +86,11 @@ function serve(routes: Record<string, Handler>, me: unknown = baseMe()) {
           },
         );
       }
-      const reply = (await handler(url, init)) as { status?: number; body?: unknown; __reply?: true };
+      const reply = (await handler(url, init)) as {
+        status?: number;
+        body?: unknown;
+        __reply?: true;
+      };
       const status = reply?.__reply === true ? (reply.status ?? 200) : 200;
       const body = reply?.__reply === true ? reply.body : reply;
       return new Response(JSON.stringify(body), { status });
