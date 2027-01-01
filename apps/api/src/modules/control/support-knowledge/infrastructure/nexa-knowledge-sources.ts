@@ -27,7 +27,7 @@ import type {
   KnowledgeBuildCollection,
   KnowledgeBuildSources,
 } from '../application/support-knowledge-build.service.js';
-import type { BuildItem } from '../domain/build-diff.js';
+import { contentHash, type BuildItem } from '../domain/build-diff.js';
 import { builtArticleTags } from '../../../commerce/support-context/domain/persian-text.js';
 
 /**
@@ -142,6 +142,17 @@ function item(
     },
     truncated: t !== rawTitle || b !== rawBody,
   };
+}
+
+// Exactly the source projection approved by the last build or KEEP_CURRENT.
+// The hash covers the source, not a reviewer's manually edited answer.
+export function faqSourceHash(row: {
+  id: string;
+  question: string;
+  answer: string;
+}): string | null {
+  const draft = item('FAQ', row.id, 'GENERAL', row.question, row.answer);
+  return draft === null ? null : contentHash(draft.item.content);
 }
 
 function read(

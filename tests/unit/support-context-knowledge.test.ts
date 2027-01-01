@@ -429,6 +429,23 @@ describe('D2 — the builder over realistic sizes', () => {
     expect(built.payload.knowledge.some((k) => k.question === 'راهنمای App 1')).toBe(true);
   });
 
+  it('AI-10: omits incompatible regions and clients and shows the matching passage beyond 2400', async () => {
+    const articles = [
+      article('اتصال به آلمان با v2rayNG', 100),
+      article('اتصال به هلند با هیدیفای', 100),
+      article('اتصال به هلند با v2rayNG روی آیفون', 100),
+      article('اتصال به هلند با v2rayNG', 100, {
+        body: 'الف '.repeat(850) + 'برای خطای unknownca گواهی برنامه را بررسی کنید.',
+      }),
+    ];
+    const built = await new SupportContextBuilder(deps({ articles })).build(scope, null, {
+      query: 'اتصال به هلند با v2rayNG اندروید خطای unknownca',
+    });
+    expect(built.payload.knowledge.map((k) => k.question)).toEqual([articles[3]!.title]);
+    expect(built.payload.knowledge[0]?.answer).toContain('unknownca');
+    expect(built.payload.knowledge[0]!.answer.length).toBeLessThanOrEqual(2400);
+  });
+
   it('a built FAQ article is read once, and the live FAQ joins the ranking', async () => {
     const built = await new SupportContextBuilder(
       deps({

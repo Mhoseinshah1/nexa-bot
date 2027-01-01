@@ -51,6 +51,8 @@ import {
 } from '../domain/support-context-payload.js';
 import {
   selectRelevantKnowledge,
+  knowledgeAudience,
+  evidenceExcerpt,
   knowledgePlatformCompatible,
   prepareKnowledgeSnapshot,
   safeKnowledgePrefilterTerms,
@@ -402,7 +404,7 @@ export class SupportContextBuilder {
       const row = fresh.get(knowledgeVersionKey(version));
       return row === undefined ? [] : [row];
     });
-    return knowledgeSelection(hydrated, snapshot.entries.length);
+    return knowledgeSelection(hydrated, snapshot.entries.length, query);
   }
 
   /** Learning needs the scoped redaction inputs without loading knowledge or pricing. */
@@ -616,7 +618,11 @@ export function selectKnowledge(
 ) {
   const candidates = knowledgeCandidates(articles, faqRows, reviewAt);
   const matched = selectRelevantKnowledge(candidates, query, SUPPORT_CONTEXT_LIMITS.knowledge);
-  return knowledgeSelection(withRelatedKnowledge(candidates, matched, query), candidates.length);
+  return knowledgeSelection(
+    withRelatedKnowledge(candidates, matched, query),
+    candidates.length,
+    query,
+  );
 }
 
 function knowledgeCandidates(
@@ -626,6 +632,7 @@ function knowledgeCandidates(
 ) {
   return [
     ...articles.map((row) => ({
+      audience: knowledgeAudience(row),
       title: row.title,
       body: row.body,
       tags: row.tags,
@@ -656,6 +663,7 @@ function knowledgeCandidates(
           !articles.some((article) => article.sourceType === 'FAQ' && article.sourceKey === row.id),
       )
       .map((row) => ({
+        audience: knowledgeAudience({ title: row.question }),
         title: row.question,
         body: row.answer,
         tags: [] as readonly string[],
@@ -678,7 +686,7 @@ function knowledgeCandidates(
 type KnowledgeCandidate = ReturnType<typeof knowledgeCandidates>[number];
 type KnowledgeCandidateMetadata = Pick<
   KnowledgeCandidate,
-  'appId' | 'reference' | 'portableMetadata' | 'version'
+  'audience' | 'appId' | 'reference' | 'portableMetadata' | 'version'
 >;
 
 function prepareContextKnowledge(
@@ -698,7 +706,8 @@ function prepareContextKnowledge(
     return null;
   const prepared = prepareKnowledgeSnapshot(
     candidates,
-    ({ appId, reference, portableMetadata, version }): KnowledgeCandidateMetadata => ({
+    ({ audience, appId, reference, portableMetadata, version }): KnowledgeCandidateMetadata => ({
+      audience,
       appId,
       reference,
       portableMetadata,
@@ -750,9 +759,20 @@ function withRelatedKnowledge<T extends KnowledgeCandidateMetadata>(
   return withRelated;
 }
 
-function knowledgeSelection(candidates: readonly KnowledgeCandidate[], available: number) {
+function knowledgeSelection(
+  candidates: readonly KnowledgeCandidate[],
+  available: number,
+  query: KnowledgeQuery,
+) {
   return {
-    entries: candidates.map((candidate) => candidate.entry),
+    entries: candidates.map(({ entry, body }) =>
+      body.length <= SUPPORT_CONTEXT_KNOWLEDGE_ANSWER_CHARS
+        ? entry
+        : {
+            ...entry,
+            answer: evidenceExcerpt(body, query, SUPPORT_CONTEXT_KNOWLEDGE_ANSWER_CHARS),
+          },
+    ),
     versions: candidates.map((candidate) => candidate.version),
     builtAppIds: new Set(
       candidates.flatMap((candidate) => (candidate.appId === null ? [] : [candidate.appId])),

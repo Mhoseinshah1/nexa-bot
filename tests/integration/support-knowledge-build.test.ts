@@ -204,6 +204,35 @@ describe('the knowledge build (TB9)', () => {
     ]);
   });
 
+  it('AI-11: a changed or retired FAQ invalidates its built article before the next refresh', async () => {
+    await applyAll((await build()).build.id);
+    const question = 'چطور وصل شوم؟';
+    const read = () => ctx.container.supportContext.build(tenantA, null, { query: question });
+    const old = await read();
+    expect(
+      old.payload.knowledge.some((k) => k.source === 'KNOWLEDGE' && k.question === question),
+    ).toBe(true);
+    await ctx.container.supportFaqs.update(tenantA, owner, {
+      idempotencyKey: key('faq-fresh'),
+      id: faqId,
+      expectedVersion: 1,
+      question,
+      answer: 'پاسخ جدید و تاییدشده',
+      sortOrder: 0,
+    });
+    expect(await old.knowledgeStillCurrent?.()).toBe(false);
+    expect((await read()).payload.knowledge.filter((k) => k.question === question)).toMatchObject([
+      { source: 'FAQ', answer: 'پاسخ جدید و تاییدشده' },
+    ]);
+    await ctx.container.supportFaqs.setStatus(tenantA, owner, {
+      idempotencyKey: key('faq-retire'),
+      id: faqId,
+      expectedVersion: 2,
+      status: 'INACTIVE',
+    });
+    expect((await read()).payload.knowledge.some((k) => k.question === question)).toBe(false);
+  });
+
   it('a changed source is an UPDATE and a new revision', async () => {
     await applyAll((await build()).build.id);
     await ctx.container.supportFaqs.update(tenantA, owner, {

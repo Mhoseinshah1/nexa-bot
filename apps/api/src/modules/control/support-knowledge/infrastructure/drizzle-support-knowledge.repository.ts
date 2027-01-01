@@ -35,6 +35,7 @@ import {
   supportLearningCandidates,
   supportLearningJobs,
   supportKnowledgeGenerations,
+  supportFaqs,
 } from '../../../../infrastructure/persistence/schema.js';
 import {
   requireTenantId,
@@ -43,6 +44,7 @@ import {
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
 import { escapeLike } from '../../../../infrastructure/persistence/list-search.js';
 import { recordedTroubleshootingStepResult } from '../../support-ai/domain/troubleshooting.js';
+import { faqSourceHash } from './nexa-knowledge-sources.js';
 import { portableKnowledgeAllowsAutomaticReply } from '../domain/portable-knowledge.js';
 
 /** `pg_advisory_xact_lock` class of the learning enqueue ('LJ'), keyed by the tenant. */
@@ -345,7 +347,12 @@ export class DrizzleSupportKnowledgeRepository {
       )
       .orderBy(desc(supportKnowledgeArticles.updatedAt), asc(supportKnowledgeArticles.id))
       .limit(limit);
-    return rows.filter((row) => permitsContext(row, includeOverdue)).map(article);
+    return (
+      await this.currentSources(
+        scope,
+        rows.filter((row) => permitsContext(row, includeOverdue)),
+      )
+    ).map(article);
   }
 
   activeForContextIds(
@@ -387,10 +394,43 @@ export class DrizzleSupportKnowledgeRepository {
       )
       .orderBy(asc(supportKnowledgeArticles.id));
     const rows = tx === undefined ? await query : await query.for('share');
-    return new Map(
-      rows
-        .filter((row) => permitsContext(row, includeOverdue))
-        .map(({ id, version }) => [id, version]),
+    const current = await this.currentSources(
+      scope,
+      rows.filter((row) => permitsContext(row, includeOverdue)),
+      tx,
+    );
+    return new Map(current.map(({ id, version }) => [id, version]));
+  }
+
+  /** Recheck a bounded set together. The FAQ generation trigger also invalidates the search index. */
+  private async currentSources(scope: ScopeContext, rows: readonly ArticleRow[], tx?: unknown) {
+    const ids = rows.flatMap((row) =>
+      row.sourceType === 'FAQ' &&
+      row.sourceKey &&
+      /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/iu.test(row.sourceKey)
+        ? [row.sourceKey]
+        : [],
+    );
+    if (!ids.length) return rows.filter((row) => row.sourceType !== 'FAQ');
+    const query = exec(this.db, tx)
+      .select({ id: supportFaqs.id, question: supportFaqs.question, answer: supportFaqs.answer })
+      .from(supportFaqs)
+      .where(
+        and(
+          eq(supportFaqs.tenantId, requireTenantId(scope)),
+          eq(supportFaqs.status, 'ACTIVE'),
+          inArray(supportFaqs.id, ids),
+        ),
+      )
+      .orderBy(asc(supportFaqs.id));
+    const sources = tx === undefined ? await query : await query.for('share');
+    const hashes = new Map(sources.map((row) => [row.id, faqSourceHash(row)]));
+    return rows.filter(
+      (row) =>
+        row.sourceType !== 'FAQ' ||
+        (row.sourceKey !== null &&
+          row.builtHash !== null &&
+          row.builtHash === hashes.get(row.sourceKey)),
     );
   }
 
