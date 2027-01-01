@@ -18,6 +18,7 @@ import type {
   CustomerNotificationRecord,
   CustomerNotificationRepository,
 } from '../application/ports.js';
+import { REMINDER_RATE_HOUR_MS, REMINDER_RATE_MINUTE_MS } from '../application/reminder-rate.js';
 import { ScopeBound } from '../../../../infrastructure/persistence/database-scope.js';
 
 type Row = typeof customerNotifications.$inferSelect;
@@ -100,6 +101,39 @@ export class DrizzleCustomerNotificationRepository implements CustomerNotificati
     return rows.length > 0;
   }
 
+  async sweepState(
+    scope: TenantContext,
+    rateAt: Date | null,
+  ): Promise<'PENDING' | 'RATE' | 'IDLE'> {
+    const tenantId = requireTenantId(scope);
+    // Skip only an initialized, current window with no alarm, no raises
+    // and no fresh count that a changed threshold could turn into an alarm.
+    const needsRate =
+      rateAt === null
+        ? sql`false`
+        : sql`NOT EXISTS (
+      SELECT 1 FROM customer_notification_rate_windows w
+      LEFT JOIN customer_reminder_raise_counters c ON c.tenant_id = w.tenant_id
+      WHERE w.tenant_id = ${tenantId} AND NOT w.burst_open AND w.hour_fresh = 0
+        AND w.raised_seen >= coalesce(c.raised_total, 0)
+        AND w.minute_started_at > ${new Date(rateAt.getTime() - REMINDER_RATE_MINUTE_MS)}
+        AND w.hour_started_at > ${new Date(rateAt.getTime() - REMINDER_RATE_HOUR_MS)}
+    )`;
+    // Include leased sends and quiet holds. Either can need maintenance
+    // even when nothing appears immediately deliverable.
+    const [row] = (
+      await this.exec().execute(sql`
+      SELECT CASE
+        WHEN EXISTS (SELECT 1 FROM customer_notifications
+                      WHERE tenant_id = ${tenantId} AND state = 'PENDING') THEN 'PENDING'
+        WHEN ${needsRate} THEN 'RATE'
+        ELSE 'IDLE'
+      END AS state`)
+    ).rows;
+    if (row?.state === 'IDLE' || row?.state === 'RATE') return row.state;
+    return 'PENDING';
+  }
+
   /**
    * Claims the due rows for this pass, oldest first, and leases them.
    *
@@ -113,23 +147,6 @@ export class DrizzleCustomerNotificationRepository implements CustomerNotificati
    * `record`, so an attempt always means an outcome somebody saw — a pass that died
    * holding a lease would otherwise spend one on a message never submitted.
    */
-  // Include leased sends and quiet holds. Either can need maintenance
-  // even when nothing appears immediately deliverable.
-  async hasPending(scope: TenantContext): Promise<boolean> {
-    const tenantId = requireTenantId(scope);
-    const rows = await this.exec()
-      .select({ id: customerNotifications.id })
-      .from(customerNotifications)
-      .where(
-        and(
-          eq(customerNotifications.tenantId, tenantId),
-          eq(customerNotifications.state, 'PENDING'),
-        ),
-      )
-      .limit(1);
-    return rows.length > 0;
-  }
-
   async claimDue(
     scope: TenantContext,
     now: Date,

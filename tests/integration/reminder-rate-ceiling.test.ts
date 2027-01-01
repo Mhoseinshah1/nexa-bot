@@ -491,6 +491,23 @@ describe('Round 4 PR-H: the reminder ceiling and the burst alarm', () => {
     expect(await pending()).toBeGreaterThan(0);
   }, 900_000);
 
+  it('rechecks a changed burst threshold even after the last reminder has left', async () => {
+    limits = { perMinute: 50, burstPerHour: 10 };
+    await deliver(-1_000);
+    await raiseReminders(4);
+    await deliver();
+    expect(await pending()).toBe(0);
+    expect(await events(REMINDER_BURST_CODE)).toEqual([]);
+
+    limits = { perMinute: 50, burstPerHour: 3 };
+    expect(await deliver(1_000)).toMatchObject({ claimed: 0 });
+    expect(await events(REMINDER_BURST_CODE)).toHaveLength(1);
+    limits = { perMinute: 50, burstPerHour: 0 };
+    expect(await deliver(2_000)).toMatchObject({ claimed: 0 });
+    expect(await events(REMINDER_BURST_CLEARED_CODE)).toHaveLength(1);
+    expect(sends).toHaveLength(4);
+  });
+
   it('closes a stale burst after a gap: a whole quiet hour has passed with no pass at all', async () => {
     // Codex review of PR #296: a worker down for over two hours must not judge the alarm on
     // the burst hour's count when it comes back.

@@ -751,7 +751,8 @@ export interface CustomerNotificationEnqueue {
 }
 
 export interface CustomerNotificationRepository {
-  hasPending?(scope: TenantContext): Promise<boolean>;
+  /** An empty delivery queue may still need reminder accounting and alarm recovery. */
+  sweepState?(scope: TenantContext, rateAt: Date | null): Promise<'PENDING' | 'RATE' | 'IDLE'>;
   /**
    * Queues one notification, inside the caller's transaction, and says whether it is new.
    *

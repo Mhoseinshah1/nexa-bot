@@ -803,10 +803,19 @@ export class CustomerNotificationService {
       errored: 0,
       lost: 0,
     };
-    if ((await this.deps.notifications.hasPending?.(scope)) === false) return empty;
-    if (!(await this.deps.scopeIsActive(scope))) return empty;
+    const rate = this.deps.reminderRate;
+    const state = await this.deps.notifications.sweepState?.(
+      scope,
+      rate === undefined ? null : this.deps.clock.now(),
+    );
+    if (state === 'IDLE' || !(await this.deps.scopeIsActive(scope))) return empty;
 
     const now = this.deps.clock.now();
+    if (state === 'RATE' && rate !== undefined) {
+      // No leases. Keep the same locked window and event transaction even when idle.
+      await this.claimWithinReminderCeiling(scope, rate, now, now, 0);
+      return empty;
+    }
 
     /*
      * Stranded sends first, and in their own transaction.
@@ -894,7 +903,6 @@ export class CustomerNotificationService {
         counts[outcome] = (counts[outcome] ?? 0) + 1;
       }
     };
-    const rate = this.deps.reminderRate;
     if (rate === undefined) {
       const quiet = await prepareReminders();
       const leaseUntil = new Date(now.getTime() + NOTIFICATION_LEASE_MS);
@@ -1020,15 +1028,17 @@ export class CustomerNotificationService {
        * transaction, one after another (one client, one transaction).
        */
       const held: CustomerNotificationKind[] = [];
-      const flags = new Map<FeatureFlagKey, boolean>();
-      for (const [kind, flag] of Object.entries(REMINDER_KIND_FLAGS) as [
-        CustomerNotificationKind,
-        FeatureFlagKey,
-      ][]) {
-        if (!flags.has(flag)) flags.set(flag, await rate.isEnabled(scope, flag, tx));
-        if (flags.get(flag) === false) held.push(kind);
-      }
       const allowance = reminderAllowance(window, limits.perMinute, limit);
+      if (allowance > 0) {
+        const flags = new Map<FeatureFlagKey, boolean>();
+        for (const [kind, flag] of Object.entries(REMINDER_KIND_FLAGS) as [
+          CustomerNotificationKind,
+          FeatureFlagKey,
+        ][]) {
+          if (!flags.has(flag)) flags.set(flag, await rate.isEnabled(scope, flag, tx));
+          if (flags.get(flag) === false) held.push(kind);
+        }
+      }
       const reminders =
         allowance === 0
           ? []
