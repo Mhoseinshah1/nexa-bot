@@ -477,6 +477,10 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
    * Nexa's own behaviour rather than a reproduction of a runtime nobody observed.
    */
   'bot.menu.admin': '👨‍💼 پنل مدیریت',
+  'bot.admin.assistant':
+    'گفت‌وگو با دستیار هوشمند · {title}\n\n{message}\n\nبرای ادامه، پیام خود را بعد از /assistant بنویسید.',
+  'bot.admin.assistant_button': 'گفت‌وگو با دستیار هوشمند',
+  'bot.admin.assistant_confirm': 'تأیید و ثبت تغییر',
   'bot.admin.panel': 'پنل مدیریت. بخش مورد نظر را انتخاب کنید:',
   'bot.admin.receipts_button': '💵 رسید های تایید نشده',
   'bot.admin.section_button': '👨‍🔧 بخش ادمین',
@@ -1493,7 +1497,7 @@ export const CATALOGUE_FA: Readonly<Record<TemplateKey, string>> = {
   'bot.support.ai_feedback_handoff': 'پیام شما به همکاران پشتیبانی ارجاع شد.',
   'bot.support.ai_human_requested': 'گفتگو به پشتیبان انسانی سپرده شد.',
   'bot.support.ai_callback_stale': 'این دکمه دیگر فعال نیست.',
-  'bot.support.ai_button_human': '{icon:user} پشتیبان انسانی',
+  'bot.support.ai_button_human': '{icon:user} گفت‌وگو با پشتیبان',
   'bot.support.ai_button_yes': '👍',
   'bot.support.ai_button_no': '👎',
   'bot.support.ai_button_buy': '{icon:purchase} خرید سرویس در ربات',

@@ -3141,6 +3141,40 @@ export const TEMPLATES = [
     placeholders: [],
   },
   {
+    key: 'bot.admin.assistant',
+    description:
+      'Private management assistant. Server builds the complete preview before explicit confirmation.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'title',
+        type: 'STRING',
+        description: 'The selected store.',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'message',
+        type: 'STRING',
+        description: 'The decision, question or incident preview.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.admin.assistant_button',
+    description: 'Opens the private incident assistant.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.admin.assistant_confirm',
+    description: 'Confirms the displayed proposal.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
     key: 'bot.admin.panel',
     description:
       'The management panel\u2019s own screen. Says what is inside it and nothing about the ' +
