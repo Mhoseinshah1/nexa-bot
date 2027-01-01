@@ -3,7 +3,12 @@ import { join } from 'node:path';
 import type { ReactElement } from 'react';
 import { describe, expect, it } from 'vitest';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { PAYMENT_GATEWAY_PROVIDERS, PERMISSION_KEYS, type PermissionKey } from '@nexa/contracts';
+import {
+  PAYMENT_GATEWAY_PROVIDERS,
+  PERMISSION_KEYS,
+  sessionResponseSchema,
+  type PermissionKey,
+} from '@nexa/contracts';
 import {
   App,
   GROUP_ORDER,
@@ -26,9 +31,28 @@ import { classicMenu, navGroupHeader, renderPage, sidebarLink, stubApi } from '.
 const REPO_ROOT = join(import.meta.dirname, '../..');
 const SAMPLE_ID = '01a05e35-c9ad-7e93-bef3-1ed9b55292c8';
 
-// The task menu can appear first while the signed-in administrator's saved
-// appearance loads. Both menus have the same accessible name.
-async function classicNavigation() {
+async function renderClassicOwner() {
+  // Start with an authenticated owner, including during the initial session refetch.
+  // This inventory tests the menu itself, independently of login/network timing.
+  const owner = sessionResponseSchema.parse({
+    admin: {
+      id: SAMPLE_ID,
+      username: 'owner',
+      displayName: 'مدیر اصلی',
+      status: 'ACTIVE',
+      telegramUserId: null,
+      roleKeys: OWNER,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      lastLoginAt: '2026-09-06T08:00:00.000Z',
+    },
+    permissions: ALL,
+    expiresAt: '2026-09-07T08:00:00.000Z',
+  });
+  stubApi([{ url: '/auth/session', body: owner }]);
+  act(() => navigate('/', { replace: true, force: true }));
+  classicMenu(owner.admin.id);
+  renderPage(<App />, owner);
+  // Both menus have the same accessible name. Wait for the owner's classic layout.
   return waitFor(() => {
     const nav = screen.getByRole('navigation', { name: t('web.nav_label') });
     expect(nav.querySelector('.nav-group-head')).not.toBeNull();
@@ -160,29 +184,7 @@ describe('the navigation groups', () => {
   });
 
   it('draws each entry once, inside the group it declares, in the rendered shell', async () => {
-    stubApi([
-      {
-        url: '/auth/session',
-        body: {
-          admin: {
-            id: SAMPLE_ID,
-            username: 'owner',
-            displayName: 'مدیر اصلی',
-            status: 'ACTIVE',
-            telegramUserId: null,
-            roleKeys: OWNER,
-            createdAt: '2026-01-01T00:00:00.000Z',
-            lastLoginAt: '2026-09-06T08:00:00.000Z',
-          },
-          permissions: ALL,
-          expiresAt: '2026-09-07T08:00:00.000Z',
-        },
-      },
-    ]);
-    act(() => navigate('/', { replace: true, force: true }));
-    classicMenu();
-    renderPage(<App />);
-    const nav = await classicNavigation();
+    const nav = await renderClassicOwner();
     // The sidebar is a single-open accordion: open each group in turn and collect what it
     // draws. Every entry must turn up exactly once, inside the group it declares.
     const seen = new Map<string, number>();
@@ -223,29 +225,7 @@ describe('the navigation groups', () => {
   });
 
   it('lands on each page when its sidebar link is followed', async () => {
-    stubApi([
-      {
-        url: '/auth/session',
-        body: {
-          admin: {
-            id: SAMPLE_ID,
-            username: 'owner',
-            displayName: 'مدیر اصلی',
-            status: 'ACTIVE',
-            telegramUserId: null,
-            roleKeys: OWNER,
-            createdAt: '2026-01-01T00:00:00.000Z',
-            lastLoginAt: '2026-09-06T08:00:00.000Z',
-          },
-          permissions: ALL,
-          expiresAt: '2026-09-07T08:00:00.000Z',
-        },
-      },
-    ]);
-    act(() => navigate('/', { replace: true, force: true }));
-    classicMenu();
-    renderPage(<App />);
-    const nav = await classicNavigation();
+    const nav = await renderClassicOwner();
     for (const entry of NAV) {
       const link = sidebarLink(t(entry.label));
       expect(nav.contains(link), entry.path).toBe(true);
