@@ -3,6 +3,7 @@ import { ReportRefresh, ReportTools } from './report-tools';
 import { createContext, useContext, useState, type FormEvent, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { keepPageWhileTurning } from '../ui/paging';
+import { useScrollHold } from '../ui/scroll-hold';
 import {
   FINANCIAL_GRANULARITIES,
   REPORT_PRODUCT_RANKINGS,
@@ -1055,6 +1056,9 @@ export function ReportsPage({
 
 function OrdersDrilldown({ selection }: { selection: ReportRangeSelection }) {
   const [purpose, setPurpose] = useState<OrderPurpose | 'ALL'>('ALL');
+  // At the bottom of a phone screen the skeleton is shorter than the stacked
+  // orders. Reserve only the height needed to keep the pressed chip in place.
+  const position = useScrollHold('main', purpose, JSON.stringify(selection));
   const [cursors, setCursors] = usePerRange<readonly string[]>(selection, []);
   const cursor = cursors.at(-1);
   const orders = useReport(
@@ -1155,6 +1159,7 @@ function OrdersDrilldown({ selection }: { selection: ReportRangeSelection }) {
             key={item.id}
             pressed={purpose === item.id}
             onClick={() => {
+              if (purpose !== item.id) position.hold();
               setPurpose(item.id);
               setCursors([]);
             }}
@@ -1189,6 +1194,7 @@ function OrdersDrilldown({ selection }: { selection: ReportRangeSelection }) {
           </>
         )}
       </StateSwitch>
+      {position.spacer}
     </Card>
   );
 }

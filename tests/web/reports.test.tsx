@@ -501,6 +501,33 @@ describe('report exports and paging (WP12 review)', () => {
     ).toHaveAttribute('aria-pressed', 'true');
   });
 
+  it('keeps the active purpose chip in place while replacing tall order rows on mobile', async () => {
+    stubApi([...BUSINESS_ROUTES, ORDERS_ROUTE]);
+    const sales = (range: string) => (
+      <main id="main">
+        <ReportsPage route={reportsRoute(range)} denied={false} />
+      </main>
+    );
+    const page = renderPage(sales('range=TODAY'));
+    await screen.findByRole('link', { name: 'Plan A' });
+    const main = screen.getByRole('main');
+    const chips = screen.getByRole('group', { name: t('web.report_col_purpose') });
+    const chip = within(chips).getByRole('button', { name: t('web.report_purpose_trial') });
+    // The loading state would clamp scrollTop to 1501, moving this chip by 98px.
+    main.scrollTop = 1599;
+    Object.defineProperties(main, {
+      clientHeight: { value: 800 },
+      scrollHeight: { value: 2301 },
+    });
+    fireEvent.click(chip);
+    expect(chip).toHaveAttribute('aria-pressed', 'true');
+    expect(main.querySelector('.scroll-hold')).toHaveAttribute('height', '98');
+    expect(screen.queryByRole('link', { name: 'Plan A' })).toBeNull();
+    page.rerender(sales('range=YESTERDAY'));
+    expect(main.querySelector('.scroll-hold')).toBeNull();
+    expect(main).not.toHaveClass('no-scroll-anchor');
+  });
+
   it('starts the orders drill-down over when the range changes, never paging the new range with an old cursor', async () => {
     const api = stubApi([...BUSINESS_ROUTES, ORDERS_ROUTE]);
     const page = renderPage(
