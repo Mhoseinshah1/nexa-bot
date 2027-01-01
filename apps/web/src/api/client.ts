@@ -981,8 +981,8 @@ export function fetchMonitorProfile(): Promise<MonitorProfileResponse> {
 }
 
 /** Readiness with dependency detail. Requires a session. */
-export function fetchReadiness(): Promise<SystemReadinessResponse> {
-  return authedGet(CONTROL_ROUTES.systemReadiness, systemReadinessResponseSchema);
+export function fetchReadiness(signal?: AbortSignal): Promise<SystemReadinessResponse> {
+  return authedGet(CONTROL_ROUTES.systemReadiness, systemReadinessResponseSchema, { signal });
 }
 
 /** WP16: outbox backlog and stuck provisioning operations. `opslog.view`. */
@@ -1624,40 +1624,43 @@ export function previewTemplate(
   return post(CONTROL_ROUTES.templatePreview(key), { body, values }, previewTemplateResponseSchema);
 }
 
-export function fetchOpsLog(query: {
-  severity?: string;
-  open?: boolean;
-  /**
-   * The `firstSeenAt` of the oldest row already shown; returns older ones.
-   *
-   * NOT `lastSeenAt`: every repeat occurrence rewrites that, so a row below
-   * the cursor that recurs would jump above it and appear on no later page.
-   */
-  before?: string;
-  /** Its id, which breaks ties when several rows share that timestamp. */
-  beforeId?: string;
-  /**
-   * `MANAGEMENT` narrows to the codes that want a person's attention.
-   *
-   * Sent to the server rather than applied to the answer: filtering a page of
-   * fifty rows down to two here would leave the cursor having already walked
-   * past the other forty-eight, so paging would drop rows silently.
-   */
-  scope?: OperationalScope;
-  /**
-   * Sent EXPLICITLY, even when it matches the server default.
-   *
-   * `GET /ops-log` now answers with a `nextCursor`, which is what actually
-   * decides whether an "older" page exists — the pager reads that, not the row
-   * count. This is still sent explicitly because the server's default and the
-   * page size the caller renders must be the SAME number: two spellings of
-   * "50" would make the pager offer a page that is not there, or hide one that
-   * is. The comment that used to sit here described the pre-cursor server and
-   * told the next reader to compare lengths, which is the bug the cursor
-   * replaced.
-   */
-  limit?: number;
-}): Promise<OperationalEventListResponse> {
+export function fetchOpsLog(
+  query: {
+    severity?: string;
+    open?: boolean;
+    /**
+     * The `firstSeenAt` of the oldest row already shown; returns older ones.
+     *
+     * NOT `lastSeenAt`: every repeat occurrence rewrites that, so a row below
+     * the cursor that recurs would jump above it and appear on no later page.
+     */
+    before?: string;
+    /** Its id, which breaks ties when several rows share that timestamp. */
+    beforeId?: string;
+    /**
+     * `MANAGEMENT` narrows to the codes that want a person's attention.
+     *
+     * Sent to the server rather than applied to the answer: filtering a page of
+     * fifty rows down to two here would leave the cursor having already walked
+     * past the other forty-eight, so paging would drop rows silently.
+     */
+    scope?: OperationalScope;
+    /**
+     * Sent EXPLICITLY, even when it matches the server default.
+     *
+     * `GET /ops-log` now answers with a `nextCursor`, which is what actually
+     * decides whether an "older" page exists — the pager reads that, not the row
+     * count. This is still sent explicitly because the server's default and the
+     * page size the caller renders must be the SAME number: two spellings of
+     * "50" would make the pager offer a page that is not there, or hide one that
+     * is. The comment that used to sit here described the pre-cursor server and
+     * told the next reader to compare lengths, which is the bug the cursor
+     * replaced.
+     */
+    limit?: number;
+  },
+  signal?: AbortSignal,
+): Promise<OperationalEventListResponse> {
   const params = new URLSearchParams();
   if (query.limit !== undefined) params.set('limit', String(query.limit));
   if (query.severity) params.set('severity', query.severity);
@@ -1669,6 +1672,7 @@ export function fetchOpsLog(query: {
   return authedGet(
     suffix ? `${CONTROL_ROUTES.opsLog}?${suffix}` : CONTROL_ROUTES.opsLog,
     operationalEventListResponseSchema,
+    { signal },
   );
 }
 
@@ -4822,8 +4826,10 @@ export function fetchDashboardSummary(
 }
 
 /** Fleet, provisioning lane and expiring services, NOW. A withheld section is `null`. */
-export function fetchDashboardOperations(): Promise<DashboardOperationsResponse> {
-  return authedGet(DASHBOARD_ROUTES.operations, dashboardOperationsResponseSchema);
+export function fetchDashboardOperations(
+  signal?: AbortSignal,
+): Promise<DashboardOperationsResponse> {
+  return authedGet(DASHBOARD_ROUTES.operations, dashboardOperationsResponseSchema, { signal });
 }
 
 /** The sidebar's counts, one request for all of them. A withheld counter is `null`. */

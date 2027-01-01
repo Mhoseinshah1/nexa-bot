@@ -65,6 +65,7 @@ import {
   Num,
   PageHead,
   Pills,
+  Skeleton,
   StateSwitch,
   type Column,
   type DistributionSlice,
@@ -145,7 +146,7 @@ export function DashboardPage({
 
   const readiness = useQuery({
     queryKey: ['readiness'],
-    queryFn: fetchReadiness,
+    queryFn: ({ signal }) => fetchReadiness(signal),
     refetchInterval: pollUnlessFinal(LIVE_REFRESH_MS),
   });
 
@@ -163,7 +164,7 @@ export function DashboardPage({
    */
   const operations = useQuery({
     queryKey: ['dashboard', 'operations'],
-    queryFn: fetchDashboardOperations,
+    queryFn: ({ signal }) => fetchDashboardOperations(signal),
     enabled: mayViewPanels || mayViewServices,
     refetchInterval: pollUnlessFinal(DASHBOARD_OPERATIONS_REFRESH_MS),
   });
@@ -178,7 +179,7 @@ export function DashboardPage({
    */
   const alerts = useQuery({
     queryKey: ['ops-log', 'management-conditions', 'open'],
-    queryFn: () => fetchOpsLog({ scope: 'MANAGEMENT_CONDITIONS', open: true }),
+    queryFn: ({ signal }) => fetchOpsLog({ scope: 'MANAGEMENT_CONDITIONS', open: true }, signal),
     enabled: mayViewOps,
     refetchInterval: pollUnlessFinal(LIVE_REFRESH_MS),
   });
@@ -756,6 +757,14 @@ function OperationsKpis({
   asked: boolean;
   summary: DashboardSummaryResponse | undefined;
 }) {
+  if (asked && data === undefined && queryState(query) === 'loading') {
+    // Match the height of the live cards instead of reserving six table rows.
+    return (
+      <div key="pending" className="card dash-pending-ops" aria-hidden="true">
+        <Skeleton rows={2} />
+      </div>
+    );
+  }
   if (asked && data === undefined) {
     return (
       <Card title={t('web.dashboard_operations')}>

@@ -226,7 +226,7 @@ function StatusSection() {
   const asset = loadedAsset();
   const readiness = useQuery({
     queryKey: ['readiness'],
-    queryFn: fetchReadiness,
+    queryFn: ({ signal }) => fetchReadiness(signal),
     refetchInterval: pollUnlessFinal(15_000),
   });
   const info = useQuery({ queryKey: ['info'], queryFn: fetchInfo });

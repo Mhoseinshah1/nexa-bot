@@ -117,15 +117,6 @@ const REPORT_CARDS: readonly ShotFixture[] = [
       ],
     },
   }),
-  fixture('/reports/summary/dashboard', dashboardExtrasSchema, {
-    period: PERIOD,
-    newBuyers: count(6, 5),
-    newServices: count(9, 7),
-    newTrialServices: count(4, 6),
-    walletTopupCount: count(3, 2),
-    walletTopup: irt('600000', '450000'),
-    activeCustomers: 318,
-  }),
   fixture('/reports/summary', reportSummaryResponseSchema, {
     period: PERIOD,
     sales: count(14, 11),
@@ -455,6 +446,15 @@ const SUMMARY_30_DAYS = {
 
 export const DASHBOARD: readonly ShotFixture[] = [
   ...REPORT_CARDS,
+  fixture('/reports/summary/dashboard', dashboardExtrasSchema, {
+    period: SUMMARY_30_DAYS.period,
+    newBuyers: count(6, 5),
+    newServices: count(9, 7),
+    newTrialServices: count(4, 6),
+    walletTopupCount: count(3, 2),
+    walletTopup: irt('600000', '450000'),
+    activeCustomers: 318,
+  }),
   fixture('/dashboard/summary', dashboardSummaryResponseSchema, SUMMARY_30_DAYS),
   fixture('/dashboard/operations', dashboardOperationsResponseSchema, {
     generatedAt: SHOT_NOW,
