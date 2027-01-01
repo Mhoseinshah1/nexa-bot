@@ -63,7 +63,7 @@ describe('the customer notification loop', () => {
     });
     const started: string[] = [];
     const releases: (() => void)[] = [];
-    const deliverDue = async (shop: TenantContext) => {
+    const deliverDue: CustomerNotificationService['deliverDue'] = async (shop) => {
       started.push(shop.tenantId);
       await new Promise<void>((resolve) => releases.push(resolve));
       return nothing;
