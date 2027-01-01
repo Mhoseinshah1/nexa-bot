@@ -124,14 +124,18 @@ export function SettingsPage({
       !(SETTINGS_RETIRED as readonly string[]).includes(setting.key),
   );
   const sections = grouped(rows);
-  // Demo parity: the category strip shows ONE group at a time. Every group stays mounted
-  // (the others `hidden`), so a draft typed in one survives a switch to another.
+  // Mount on first visit, then keep the group's row state and save handles
+  // through tab changes. The read-only preview has no draft to retain.
+  const [visited, setVisited] = useState<ReadonlySet<string>>(() => new Set());
   const [category, setCategory] = useState<string | null>(null);
   const activeGroup =
     category !== null && sections.some((one) => one.group === category)
       ? category
       : (sections[0]?.group ?? null);
 
+  if (activeGroup !== null && !visited.has(activeGroup)) {
+    setVisited(new Set(visited).add(activeGroup));
+  }
   // Every row keeps its own draft and writes one registry row at the version it was read at;
   // the page adds the sum of them, ONE leave guard and ONE sticky save bar. The bar's «ذخیره»
   // runs each unsaved row's own save (same validation, confirm, request, version and
@@ -226,47 +230,51 @@ export function SettingsPage({
                     }))}
                   />
                 </div>
-                {sections.map(({ group, title, members }) => (
-                  <div
-                    key={group}
-                    id={group === activeGroup ? 'settings-panel' : `settings-${group}`}
-                    role="tabpanel"
-                    aria-labelledby={`settings-panel-tab-${group}`}
-                    hidden={group !== activeGroup}
-                    className="settings-group"
-                  >
-                    <SettingsSection
-                      title={t(title)}
-                      collapsible={false}
-                      changed={members.filter((member) => dirty.has(member.key)).length}
+                {sections
+                  .filter(({ group }) => visited.has(group))
+                  .map(({ group, title, members }) => (
+                    <div
+                      key={group}
+                      id={group === activeGroup ? 'settings-panel' : `settings-${group}`}
+                      role="tabpanel"
+                      aria-labelledby={`settings-panel-tab-${group}`}
+                      hidden={group !== activeGroup}
+                      className="settings-group"
                     >
-                      {/* PR-3: the automatic deletion's preview sits above its own settings. */}
-                      {group === 'services' &&
-                        members.some((member) => member.key.startsWith('service.auto_delete.')) && (
-                          <AutoDeletePreview enabled={!denied} />
-                        )}
-                      <div className="settings-rows">
-                        {members.map((setting, index) => (
-                          <SettingFold
-                            key={setting.key}
-                            setting={setting}
-                            first={index === 0}
-                            unsaved={dirty.has(setting.key)}
-                          >
-                            <SettingRow
+                      <SettingsSection
+                        title={t(title)}
+                        collapsible={false}
+                        changed={members.filter((member) => dirty.has(member.key)).length}
+                      >
+                        {/* PR-3: the automatic deletion's preview sits above its own settings. */}
+                        {group === activeGroup &&
+                          group === 'services' &&
+                          members.some((member) =>
+                            member.key.startsWith('service.auto_delete.'),
+                          ) && <AutoDeletePreview enabled={!denied} />}
+                        <div className="settings-rows">
+                          {members.map((setting, index) => (
+                            <SettingFold
+                              key={setting.key}
                               setting={setting}
-                              mayEdit={
-                                mayEdit &&
-                                (setting.key !== FUTURE_COST_RULES_SETTING || mayEditOwnerSettings)
-                              }
-                              salesCurrency={salesCurrency}
-                            />
-                          </SettingFold>
-                        ))}
-                      </div>
-                    </SettingsSection>
-                  </div>
-                ))}
+                              first={index === 0}
+                              unsaved={dirty.has(setting.key)}
+                            >
+                              <SettingRow
+                                setting={setting}
+                                mayEdit={
+                                  mayEdit &&
+                                  (setting.key !== FUTURE_COST_RULES_SETTING ||
+                                    mayEditOwnerSettings)
+                                }
+                                salesCurrency={salesCurrency}
+                              />
+                            </SettingFold>
+                          ))}
+                        </div>
+                      </SettingsSection>
+                    </div>
+                  ))}
               </div>
             </MayReadGateways.Provider>
             {mayEdit && separateConfirmations && (

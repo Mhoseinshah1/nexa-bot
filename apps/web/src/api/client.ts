@@ -1524,8 +1524,12 @@ export function saveSetting(
  * NEXA-OWNER-BATCH-1 PR-3: how many services the automatic deletion would remove in the next
  * day, per cause, with the stored settings. A server count; the page never derives it.
  */
-export function fetchAutoDeletePreview(): Promise<ServiceAutoDeletePreviewResponse> {
-  return authedGet(SERVICE_AUTO_DELETE_PREVIEW_ROUTE, serviceAutoDeletePreviewResponseSchema);
+export function fetchAutoDeletePreview(
+  signal?: AbortSignal,
+): Promise<ServiceAutoDeletePreviewResponse> {
+  return authedGet(SERVICE_AUTO_DELETE_PREVIEW_ROUTE, serviceAutoDeletePreviewResponseSchema, {
+    signal,
+  });
 }
 
 export function fetchServiceLifecycle(input: ServiceLifecycleQuery) {
