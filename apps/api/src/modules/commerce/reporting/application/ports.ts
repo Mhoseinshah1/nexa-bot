@@ -309,7 +309,11 @@ export interface ReportingRepository {
 
   salesTotals(scope: TenantContext, window: Window): Promise<SalesTotals>;
   newCustomers(scope: TenantContext, window: Window): Promise<number>;
-  newBuyers(scope: TenantContext, window: Window): Promise<number>;
+  newBuyerCounts(
+    scope: TenantContext,
+    current: Window,
+    previous: Window,
+  ): Promise<{ current: number; previous: number }>;
   newServices(scope: TenantContext, window: Window): Promise<{ paid: number; trial: number }>;
   topups(scope: TenantContext, window: Window): Promise<readonly CountedAmount[]>;
   activeServices(scope: TenantContext): Promise<number>;

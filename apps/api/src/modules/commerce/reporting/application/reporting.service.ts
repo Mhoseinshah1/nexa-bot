@@ -79,7 +79,12 @@ import {
   type ProfitFacts,
   type ProfitProjection,
 } from './profit-statement.js';
-import { financialStatement, linesOnWire, type Statement } from './financial-statement.js';
+import {
+  financialStatement,
+  financialFigures,
+  linesOnWire,
+  type BucketInput,
+} from './financial-statement.js';
 import {
   REPORTS_EXPORT_PERMISSION,
   REPORTS_VIEW_PERMISSION,
@@ -199,8 +204,8 @@ export class ReportingService {
 
   private async extraFigures(scope: TenantContext, r: Resolved): Promise<DashboardExtras> {
     const repo = this.deps.repository;
+    const newBuyers = await repo.newBuyerCounts(scope, r.current, r.previous);
     const side = async (window: Window) => ({
-      newBuyers: await repo.newBuyers(scope, window),
       services: await repo.newServices(scope, window),
       topups: await repo.topups(scope, window),
     });
@@ -209,7 +214,7 @@ export class ReportingService {
     const now = r.period.now;
     return {
       period: r.wire,
-      newBuyers: pair(current.newBuyers, previous.newBuyers),
+      newBuyers,
       newServices: pair(current.services.paid, previous.services.paid),
       newTrialServices: pair(current.services.trial, previous.services.trial),
       walletTopupCount: pair(entriesOf(current.topups), entriesOf(previous.topups)),
@@ -812,8 +817,11 @@ export class ReportingService {
       granularity,
     );
     const repo = this.deps.repository;
-    const statement = await this.statementOf(scope, r);
     const side = r.period.current;
+    const statement = financialStatement({
+      ...(await this.statementInput(scope, r)),
+      opening: await repo.walletBalancesBefore(scope, side.start),
+    });
     const byProduct = await repo.financialByProduct(scope, r.current, REPORT_ENTITY_ROWS_MAX);
     return {
       period: r.wire,
@@ -1402,7 +1410,9 @@ export class ReportingService {
          * total row inside the data would be summed into it. The integration suite holds
          * the column sums to the displayed totals.
          */
-        const statement = await this.statementOf(scope, r);
+        // An export only consumes per-bucket cells. It needs no opening
+        // ledger scan, liability reconstruction or channel breakdown.
+        const statement = financialFigures(await this.statementInput(scope, r));
         const side = r.period.current;
         const out: Record<string, ExportCell>[] = [];
         for (const bucket of side.buckets) {
@@ -1589,21 +1599,19 @@ export class ReportingService {
 
   /**
    * The statement over the current period's begun buckets (`docs/financial-reports.md`).
-   * Four bucketed statements, one per kind of fact, and the opening balance; the filing is
-   * `financialStatement`, pure.
+   * Four bucketed statements, one per kind of fact, shared by the page and exports.
    */
-  private async statementOf(scope: TenantContext, r: Resolved): Promise<Statement> {
+  private async statementInput(scope: TenantContext, r: Resolved): Promise<BucketInput> {
     const repo = this.deps.repository;
     const side = r.period.current;
     const bounds = boundariesOf(side.buckets, side.effectiveEnd);
-    return financialStatement({
+    return {
       begunBuckets: side.buckets.filter((b) => begun(b, side)).map((b) => b.index),
       sales: await repo.financialSales(scope, bounds),
       refunds: await repo.financialRefunds(scope, bounds),
       cash: await repo.financialCash(scope, bounds),
       ledger: await repo.financialLedger(scope, bounds),
-      opening: await repo.walletBalancesBefore(scope, side.start),
-    });
+    };
   }
 
   private async prepare(

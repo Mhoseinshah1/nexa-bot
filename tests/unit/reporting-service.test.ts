@@ -125,7 +125,7 @@ describe('reporting service rules', () => {
         newCustomers: async () => 0,
         activeServices: async () => 0,
         newServices: async () => ({ paid: 3, trial: 1 }),
-        newBuyers: async () => 2,
+        newBuyerCounts: async () => ({ current: 2, previous: 1 }),
         topups: async () => [],
         activeCustomers: async () => 4,
         trend: async (_scope: unknown, metric: string, _currency: unknown, bounds: Date[]) => {
@@ -164,6 +164,7 @@ describe('reporting service rules', () => {
       expect(dashboard.selected.discount).toEqual(full.discount);
       expect(dashboard.selected.successfulOrders).toEqual(full.successfulOrders);
       expect(full).toMatchObject(extras);
+      expect(extras.newBuyers).toEqual({ current: 2, previous: 1 });
     }
   });
 
