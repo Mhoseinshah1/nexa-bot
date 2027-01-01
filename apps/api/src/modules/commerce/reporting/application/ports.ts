@@ -700,6 +700,7 @@ export interface ProfitReader {
     scope: TenantContext,
     boundaries: readonly Date[],
     projection?: ProfitProjection,
+    signal?: AbortSignal,
   ): Promise<ProfitFacts>;
   /** Newest first. */
   ordersWithoutCost(

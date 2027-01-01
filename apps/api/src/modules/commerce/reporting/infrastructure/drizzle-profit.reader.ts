@@ -22,6 +22,7 @@ import {
 import { tonPaysMerchantFee } from '../../costs/infrastructure/provider-fee.js';
 import { incompleteSupplierCosts } from '../../costs/infrastructure/supplier-cost.js';
 import type { ProfitFacts, ProfitItem, ProfitProjection } from '../application/profit-statement.js';
+import { profitReadBusy } from '../application/profit-read-queue.js';
 import type { ProfitReader, Window } from '../application/ports.js';
 
 const list = (values: readonly string[]) =>
@@ -160,6 +161,27 @@ const itemOf = (row: ItemRow, section: BusinessDomain): ProfitItem => ({
   tierName: row.tier_name,
 });
 
+// The sales join and ordered aggregates can spill and exceed statement_timeout
+// for a whole year. Pack complete buckets into roughly one month of work.
+// The extra day covers offset changes. Only the supplied calendar boundaries
+// can be cuts, so even partial months keep their latest label and original index.
+const SALES_WINDOW_MS = 32 * 86_400_000;
+
+function salesWindows(first: Date, boundaries: readonly Date[]): Window[] {
+  const windows: Window[] = [];
+  let start = first;
+  let end = start;
+  for (const next of boundaries.slice(1)) {
+    if (end > start && next.getTime() - start.getTime() > SALES_WINDOW_MS) {
+      windows.push({ from: start, to: end });
+      start = end;
+    }
+    end = next;
+  }
+  windows.push({ from: start, to: end });
+  return windows;
+}
+
 /** The facts of a profit and loss, each on its own date. It reads and never decides. */
 @ScopeBound()
 export class DrizzleProfitReader implements ProfitReader {
@@ -171,13 +193,27 @@ export class DrizzleProfitReader implements ProfitReader {
 
   // Compiling the correlated cost and trial checks can dwarf execution even
   // on a single day. Confine the setting to this checkout and this read.
-  private async costRows<T>(query: SQL): Promise<readonly T[]> {
+  private async costRows<T>(
+    queries: readonly SQL[],
+    checkActive?: () => void,
+  ): Promise<readonly T[]> {
     return this.db.transaction(
       async (tx) => {
         await tx.execute(sql`SET LOCAL jit = off`);
-        return (await tx.execute(query)).rows as unknown as readonly T[];
+        const rows: T[] = [];
+        for (const query of queries) {
+          checkActive?.();
+          const result = await tx.execute(query);
+          for (const row of result.rows) rows.push(row as T);
+        }
+        return rows;
       },
-      { accessMode: 'read only' },
+      // Sales stay on one checkout and see a single snapshot even if a
+      // settlement or a cost correction commits between two windows.
+      {
+        accessMode: 'read only',
+        ...(queries.length > 1 ? { isolationLevel: 'repeatable read' as const } : {}),
+      },
     );
   }
 
@@ -185,6 +221,7 @@ export class DrizzleProfitReader implements ProfitReader {
     scope: TenantContext,
     boundaries: readonly Date[],
     projection?: ProfitProjection,
+    signal?: AbortSignal,
   ): Promise<ProfitFacts> {
     const [from, to] = [boundaries[0], boundaries.at(-1)];
     if (from === undefined || to === undefined || boundaries.length < 2) {
@@ -194,7 +231,8 @@ export class DrizzleProfitReader implements ProfitReader {
     const window: Window = { from, to };
     const bounds = sql`${sql.param(boundaries.map((at) => at.toISOString()))}::timestamptz[]`;
     const bucket = (at: SQL) => sql`(width_bucket(${at}, ${bounds}) - 1)::int`;
-    const during = (at: SQL) => sql`${at} >= ${window.from} AND ${at} < ${window.to}`;
+    const during = (at: SQL, period = window) =>
+      sql`${at} >= ${period.from} AND ${at} < ${period.to}`;
     // Inline eligible so PostgreSQL keeps the currency and domain statistics.
     // Materializing it caused large VPN slices to be estimated as a single row.
     const timeline = projection === 'timeline';
@@ -227,6 +265,12 @@ export class DrizzleProfitReader implements ProfitReader {
       LEFT JOIN details d ON d.currency = c.currency`
         : sql`SELECT d.*, d.currency AS available FROM details d`;
     type Choice<T> = (T | { currency: null }) & { available: CurrencyCode };
+    // On failure drain all already submitted work, but do not start a later
+    // window or adjustment. A disconnect uses the same refusal as the queue.
+    let stopped = false;
+    const checkActive = () => {
+      if (stopped || signal?.aborted) throw profitReadBusy();
+    };
     // Keep the large sales and refund scans parallel, but let the smaller
     // adjustments share one lane so concurrent reports leave pool capacity.
     const adjustments = async () => {
@@ -250,6 +294,7 @@ export class DrizzleProfitReader implements ProfitReader {
                AND w.reason = ANY(${list([...COMMISSION, ...REWARD, ...UNCLASSIFIED])})
           ) e
          GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10`);
+      checkActive();
       const expenses = await this.rows<{
         bucket: number;
         currency: CurrencyCode;
@@ -262,6 +307,7 @@ export class DrizzleProfitReader implements ProfitReader {
           FROM operating_expenses x
          WHERE x.tenant_id = ${tenantId} AND x.voided_at IS NULL AND ${during(sql`x.incurred_at`)}
          GROUP BY 1, 2, 3, 4`);
+      checkActive();
       const gifts = await this.rows<ItemRow & { amount: string; unknown: number }>(sql`
         SELECT ${bucket(sql`p.completed_at`)} AS bucket,
                CASE WHEN g.amount IS NOT NULL THEN g.currency
@@ -308,12 +354,14 @@ export class DrizzleProfitReader implements ProfitReader {
             without_fee: number;
           }
         >
-      >(sql`
+      >(
+        salesWindows(from, boundaries).map(
+          (part) => sql`
         WITH eligible AS ${reuseEligible ? sql`MATERIALIZED` : sql`NOT MATERIALIZED`} (
           SELECT o.tenant_id, o.id, o.settled_at, o.currency, o.subtotal_amount, o.discount_amount,
                  o.product_id, o.line_title, ${COST_FIELDS}
             FROM orders o
-           WHERE o.tenant_id = ${tenantId} AND ${PROFIT_ORDER} AND ${during(sql`o.settled_at`)}
+           WHERE o.tenant_id = ${tenantId} AND ${PROFIT_ORDER} AND ${during(sql`o.settled_at`, part)}
         ), sold AS MATERIALIZED (
           SELECT o.tenant_id, o.id, ${bucket(sql`o.settled_at`)} AS bucket, o.currency,
                  o.purpose <> 'TRIAL' AS commercial, ${COST_FIELDS},
@@ -358,7 +406,10 @@ export class DrizzleProfitReader implements ProfitReader {
           LEFT JOIN paid p ON p.order_id = s.id
          GROUP BY 1, 2, 3, 4, 5, 6)
          ${withChoices(sql`SELECT DISTINCT currency FROM eligible`)}
-         ${timeline ? sql`` : sql`ORDER BY d.bucket, d.currency, d.section, d.item_key, d.category_key, d.tier_id`}`),
+         ${timeline ? sql`` : sql`ORDER BY d.bucket, d.currency, d.section, d.item_key, d.category_key, d.tier_id`}`,
+        ),
+        checkActive,
+      ),
       this.rows<
         Choice<ItemRow & { section: BusinessDomain; amount: string; without_cost: string }>
       >(sql`
@@ -388,6 +439,7 @@ export class DrizzleProfitReader implements ProfitReader {
     ] as const;
     const [sales, refunds, { credits, expenses, gifts }] = await Promise.all(reads).catch(
       async (error: unknown) => {
+        stopped = true;
         // Keep the admission slot until every checkout has been returned.
         await Promise.allSettled(reads);
         throw error;
@@ -463,7 +515,8 @@ export class DrizzleProfitReader implements ProfitReader {
       currency: CurrencyCode;
       total_amount: string;
       position: string;
-    }>(sql`
+    }>([
+      sql`
       WITH sold AS MATERIALIZED (
         SELECT o.tenant_id, o.id, o.code, o.settled_at, o.currency, ${COST_FIELDS}, ${ITEM}
           FROM orders o ${ITEM_JOINS}
@@ -482,7 +535,8 @@ export class DrizzleProfitReader implements ProfitReader {
                || '|' || s.id AS position
         FROM sold s LEFT JOIN cost k ON k.order_id = s.id
        WHERE ${MISSING}
-       ORDER BY s.settled_at DESC, s.id DESC LIMIT ${limit}`);
+       ORDER BY s.settled_at DESC, s.id DESC LIMIT ${limit}`,
+    ]);
     return rows.map((row) => ({
       orderId: row.id,
       code: row.code,

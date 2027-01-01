@@ -1,6 +1,6 @@
 import { CONTROL_ERROR_CODES, NexaError } from '@nexa/contracts';
 
-const busy = () =>
+export const profitReadBusy = () =>
   new NexaError({
     kind: 'RATE_LIMITED',
     code: CONTROL_ERROR_CODES.REPORT_BUSY,
@@ -32,13 +32,13 @@ export class ProfitReadQueue {
   }
 
   async run<T>(shop: string, signal: AbortSignal | undefined, read: () => Promise<T>): Promise<T> {
-    if (signal?.aborted) throw busy();
+    if (signal?.aborted) throw profitReadBusy();
     if (this.active < this.slots) this.active += 1;
     else await this.wait(shop, signal);
     try {
       // The socket might have closed in the same tick as admission. A query
       // already executing retains its slot until all its branches settle.
-      if (signal?.aborted) throw busy();
+      if (signal?.aborted) throw profitReadBusy();
       return await read();
     } finally {
       this.release();
@@ -47,7 +47,7 @@ export class ProfitReadQueue {
 
   private wait(shop: string, signal: AbortSignal | undefined): Promise<void> {
     const line = this.waiting.get(shop) ?? new Set<Waiter>();
-    if (line.size >= this.poolSize || this.queued >= 2 * this.poolSize) throw busy();
+    if (line.size >= this.poolSize || this.queued >= 2 * this.poolSize) throw profitReadBusy();
     return new Promise<void>((resolve, reject) => {
       const finish = (admitted: boolean) => {
         if (!line.delete(waiter)) return;
@@ -56,7 +56,7 @@ export class ProfitReadQueue {
         signal?.removeEventListener('abort', cancel);
         if (!line.size) this.waiting.delete(shop);
         if (admitted) resolve();
-        else reject(busy());
+        else reject(profitReadBusy());
       };
       const cancel = () => finish(false);
       const waiter = { shop, admit: () => finish(true) };

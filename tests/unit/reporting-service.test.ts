@@ -258,6 +258,7 @@ describe('reporting service rules', () => {
     expect((await first).bytes).toHaveLength(1);
     expect(authorize).toHaveBeenCalledTimes(2);
     expect(facts).toHaveBeenCalledTimes(1);
+    expect(facts).toHaveBeenCalledWith(scope, expect.any(Array), 'timeline', undefined);
     expect(dataExported).toHaveBeenCalledTimes(1);
   });
 

@@ -343,8 +343,8 @@ export class ReportsController {
   }
 }
 
-// Only a waiting profit read consumes this signal. Once admitted, the read
-// and any required export notification run to completion.
+// Stop queued reads and avoid starting another window for an abandoned report.
+// An admitted export and its notification always run to completion.
 async function withDisconnectSignal<T>(
   reply: FastifyReply,
   run: (signal: AbortSignal) => Promise<T>,

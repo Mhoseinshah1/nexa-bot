@@ -955,7 +955,13 @@ export class ReportingService {
   ): Promise<ProfitFacts> {
     const side = r.period.current;
     const read = () =>
-      this.deps.profit.facts(scope, boundariesOf(side.buckets, side.effectiveEnd), projection);
+      this.deps.profit.facts(
+        scope,
+        boundariesOf(side.buckets, side.effectiveEnd),
+        projection,
+        // Once admitted, finish the export and its required alert.
+        projection === 'timeline' ? undefined : signal,
+      );
     return this.profitQueue?.run(scope.tenantId, signal, read) ?? read();
   }
 
