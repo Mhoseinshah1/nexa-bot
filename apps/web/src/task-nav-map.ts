@@ -63,7 +63,7 @@ export const TASK_BANDS: readonly TaskBand[] = [
           section('web.tn_sec_care', 'tickets business-chats support support-analytics'),
           section(
             'web.tn_sec_assistant',
-            'support-ai support-knowledge learning-candidates knowledge-build',
+            'support-assistant support-ai support-knowledge learning-candidates knowledge-build',
           ),
         ],
       },

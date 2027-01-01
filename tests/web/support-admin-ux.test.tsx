@@ -183,6 +183,7 @@ describe('test console', () => {
       { url: '/support-ai/test-console', method: 'POST', body: response },
     ]);
     renderPage(<SupportAiPage denied={false} mayAutoReply={false} />);
+    fireEvent.click(await screen.findByLabelText(t('web.sim_paid')));
     fireEvent.change(await screen.findByLabelText(t('web.saic_question')), {
       target: { value: 'اینترنتم وصل نمیشه' },
     });
@@ -224,6 +225,7 @@ describe('test console', () => {
     ]);
     renderPage(<SupportAiPage denied={false} mayAutoReply={false} />);
     expect(await screen.findByText(t('web.saic_off'))).toBeTruthy();
+    fireEvent.click(screen.getByLabelText(t('web.sim_paid')));
     fireEvent.change(screen.getByLabelText(t('web.saic_question')), { target: { value: 'سلام' } });
     expect(
       (screen.getByRole('button', { name: t('web.saic_run') }) as HTMLButtonElement).disabled,

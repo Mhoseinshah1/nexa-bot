@@ -114,6 +114,7 @@ describe('the navigation groups', () => {
         : typeof entry.permission === 'string'
           ? [entry.permission]
           : entry.permission.slice(0, 1);
+    if (entry.id === 'support-assistant') first.push('incidents.view');
     return { permissions: first, roles: entry.ownerOnly === true ? OWNER : [] };
   };
 

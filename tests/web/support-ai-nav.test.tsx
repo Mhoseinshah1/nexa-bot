@@ -17,6 +17,7 @@ const AI_ENTRIES: readonly [id: string, path: string][] = [
   ['tickets', '/tickets'],
   ['business-chats', '/business-chats'],
   ['support', '/support'],
+  ['support-assistant', '/support-assistant'],
   ['support-ai', '/support-ai'],
   ['support-knowledge', '/support-knowledge'],
   ['learning-candidates', '/support-learning'],

@@ -94,6 +94,16 @@ export class DrizzleSupportAnalyticsReader {
          AND created_at >= ${start}::timestamptz AND created_at < ${end}::timestamptz
        GROUP BY kind, state, outcome, superseded`);
     const [businessLatency] = await rows<{
+      answers: number;
+      clarifications: number;
+      silent: number;
+      stale: number;
+      observed24: number;
+      observed72: number;
+      returned24: number;
+      returned72: number;
+      handoff_samples: number;
+      handoff_ms: number | null;
       queue_eligible: number;
       queue_measured: number;
       queue_p50: number | null;
@@ -108,6 +118,17 @@ export class DrizzleSupportAnalyticsReader {
     }>(sql`
       WITH samples AS (
         SELECT (j.kind = 'AUTO_DECISION') AS queue_eligible,
+               j.outcome, o.feedback_at,
+               (o.state='DELIVERED' AND o.telegram_message_id IS NOT NULL AND o.resolved_at<=transaction_timestamp()
+                AND o.control_epoch=j.control_epoch AND j.state='SENT') AS delivered,
+               (o.state='SUPERSEDED' AND o.failure_code='support_ai.incident_changed') AS incident_blocked,
+               CASE WHEN j.handoff_reason IS NOT NULL AND j.updated_at>=j.created_at
+                 THEN extract(epoch FROM j.updated_at-j.created_at)*1000 END AS handoff_ms,
+               CASE WHEN o.feedback='UP' AND o.feedback_at>=o.resolved_at THEN (
+                 SELECT min(m.sent_at)-o.feedback_at FROM business_messages m
+                 WHERE m.tenant_id=j.tenant_id AND m.conversation_id=j.conversation_id AND m.origin='INBOUND'
+                   AND m.deleted_at IS NULL AND m.sent_at>o.feedback_at AND m.sent_at<=o.feedback_at+interval '72 hours'
+               ) END AS returned_after,
                CASE WHEN j.kind = 'AUTO_DECISION' AND j.first_claimed_at >= j.due_at
                     THEN extract(epoch FROM j.first_claimed_at - j.due_at) * 1000 END AS queue_ms,
                (j.kind = 'AUTO_DECISION' AND j.sent_outbound_id IS NOT NULL) AS outbound_eligible,
@@ -133,7 +154,19 @@ export class DrizzleSupportAnalyticsReader {
          WHERE j.tenant_id = ${tenantId}::uuid
            AND j.created_at >= ${start}::timestamptz AND j.created_at < ${end}::timestamptz
       )
-      SELECT count(*) FILTER (WHERE queue_eligible)::int AS queue_eligible,
+      SELECT count(*) FILTER (WHERE delivered AND outcome IN ('sent','sent_payment_delivered'))::int AS answers,
+             count(*) FILTER (WHERE delivered AND outcome='sent_clarifying')::int AS clarifications,
+             count(*) FILTER (WHERE outcome='no_action')::int AS silent,
+             count(*) FILTER (WHERE incident_blocked)::int AS stale,
+             count(handoff_ms)::int AS handoff_samples,
+             percentile_cont(0.5) WITHIN GROUP (ORDER BY handoff_ms) AS handoff_ms,
+             count(*) FILTER (WHERE feedback_offered AND feedback='UP' AND feedback_at<=transaction_timestamp()-interval '24 hours')::int AS observed24,
+             count(*) FILTER (WHERE feedback_offered AND feedback='UP' AND feedback_at<=transaction_timestamp()-interval '72 hours')::int AS observed72,
+             count(*) FILTER (WHERE feedback_offered AND feedback='UP' AND feedback_at<=transaction_timestamp()-interval '24 hours'
+               AND returned_after<=interval '24 hours')::int AS returned24,
+             count(*) FILTER (WHERE feedback_offered AND feedback='UP' AND feedback_at<=transaction_timestamp()-interval '72 hours'
+               AND returned_after<=interval '72 hours')::int AS returned72,
+             count(*) FILTER (WHERE queue_eligible)::int AS queue_eligible,
              count(queue_ms)::int AS queue_measured,
              percentile_cont(0.5) WITHIN GROUP (ORDER BY queue_ms) AS queue_p50,
              percentile_cont(0.95) WITHIN GROUP (ORDER BY queue_ms) AS queue_p95,
@@ -241,6 +274,20 @@ export class DrizzleSupportAnalyticsReader {
       ...(businessLatency === undefined
         ? {}
         : {
+            quality: {
+              deliveredAnswers: businessLatency.answers,
+              clarifications: businessLatency.clarifications,
+              silent: businessLatency.silent,
+              staleBlocked: businessLatency.stale,
+              handoffSamples: businessLatency.handoff_samples,
+              handoffMedianMs: roundOptional(businessLatency.handoff_ms),
+              feedbackCorrect: businessLatency.positive,
+              feedbackRated: businessLatency.positive + businessLatency.negative,
+              observed24h: businessLatency.observed24,
+              observed72h: businessLatency.observed72,
+              returned24h: businessLatency.returned24,
+              returned72h: businessLatency.returned72,
+            },
             businessFeedback: {
               offered: businessLatency.offered,
               positive: businessLatency.positive,

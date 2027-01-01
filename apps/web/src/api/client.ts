@@ -1,5 +1,11 @@
 import { beginRead } from '../performance';
 import {
+  ASSISTANT_ROUTES,
+  assistantStoreSchema,
+  assistantReplySchema,
+  simulationResultsSchema,
+  type AssistantTurn,
+  type AssistantSimulation,
   SERVICE_LIFECYCLE_ROUTES,
   serviceLifecyclePageSchema,
   retryServiceWarningResultSchema,
@@ -5504,6 +5510,15 @@ const supportAiDraftListResponse = {
  * `setAt`, region, breaker and last test. Never a key, never a masked stand-in (ADR-0023).
  * `support_ai.configure`.
  */
+export function assistantStore(signal: AbortSignal) {
+  return authedGet(ASSISTANT_ROUTES.store, assistantStoreSchema, { signal, cache: 'no-store' });
+}
+export function askAssistant(tenantId: string, turn: AssistantTurn) {
+  return post(ASSISTANT_ROUTES.turn, { tenantId, turn }, assistantReplySchema);
+}
+export function simulateAssistant(input: AssistantSimulation) {
+  return post(ASSISTANT_ROUTES.simulate, input, simulationResultsSchema);
+}
 export function fetchSupportAiConfig(): Promise<SupportAiConfigResponse> {
   return authedGet(SUPPORT_AI_ROUTES.config, supportAiConfigResponseSchema);
 }

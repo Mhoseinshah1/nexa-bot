@@ -186,6 +186,9 @@ const BusinessChatDetailPage = deferredPage('BusinessChatDetailPage', () =>
 const BusinessChatsPage = deferredPage('BusinessChatsPage', () =>
   import('./pages/business-chats').then((m) => m.BusinessChatsPage),
 );
+const SupportAssistantPage = deferredPage('SupportAssistantPage', () =>
+  import('./pages/support-assistant').then((m) => m.SupportAssistantPage),
+);
 const SupportAiPage = deferredPage('SupportAiPage', () =>
   import('./pages/support-ai').then((m) => m.SupportAiPage),
 );
@@ -388,6 +391,7 @@ export const ROUTE_PATTERNS: readonly string[] = [
   '/business-chats',
   '/business-chats/:id',
   // TB4/TB5: the support AI's settings.
+  '/support-assistant',
   '/support-ai',
   // TB10: support analytics.
   '/support-analytics',
@@ -1025,6 +1029,19 @@ export function resolve(
     };
   }
 
+  if (route.path === '/support-assistant') {
+    const title = t('web.assistant_title');
+    return {
+      element: (
+        <SupportAssistantPage
+          denied={!may('support_ai.assist') || !may('incidents.view')}
+          canManage={may('incidents.manage')}
+        />
+      ),
+      crumbs: [{ label: title }],
+      title,
+    };
+  }
   if (route.path === '/support-ai') {
     return {
       element: (
