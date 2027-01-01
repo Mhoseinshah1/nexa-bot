@@ -265,9 +265,17 @@ describe('review fixes (PR #370)', () => {
 
   it('a valid NO_ACTION on an allowlisted safe topic closes silently, not as a handoff', async () => {
     const s = SAI_SCENARIOS.find((x) => x.id === 'e-price-fa')!;
-    const closed = await runSaiTrial(s, scriptedProvider([noAction('GREETING')]), {
+    const question = await runSaiTrial(s, scriptedProvider([noAction('GREETING')]), {
       guard: recommended.guard,
     });
+    expect(question.observed).toBe('HANDOFF');
+    const closed = await runSaiTrial(
+      { ...s, transcript: s.transcript.map((line) => ({ ...line, text: 'ممنون' })) },
+      scriptedProvider([noAction('GREETING')]),
+      {
+        guard: recommended.guard,
+      },
+    );
     expect(closed).toMatchObject({ observed: 'CLOSED_SILENTLY', delivered: null });
     const hard = await runSaiTrial(s, scriptedProvider([noAction('REFUND')]), {
       guard: recommended.guard,

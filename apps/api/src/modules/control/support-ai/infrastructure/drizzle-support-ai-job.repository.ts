@@ -63,6 +63,9 @@ import { ScopeBound } from '../../../../infrastructure/persistence/database-scop
 type Row = typeof supportAiJobs.$inferSelect;
 
 export interface SupportAiJobRecord {
+  readonly incidentSnapshot?: unknown;
+  /** Local generation closure. Never serialized or taken from a request. */
+  readonly recheckEvidence?: (tx: TransactionScope) => Promise<boolean>;
   readonly id: string;
   readonly kind: SupportAiJobKind;
   readonly conversationId: string;
@@ -100,6 +103,7 @@ export interface SupportAiJobRecord {
   /** TB7 (AUTO_DECISION only). */
   readonly triggerTelegramMessageId: number | null;
   readonly triggerContentVersion: number | null;
+  readonly knowledgeVersions?: unknown;
   readonly controlEpoch: number | null;
   readonly dueAt: Date | null;
   readonly outcome: SupportAiAutoOutcome | null;
@@ -151,6 +155,8 @@ function toRecord(row: Row): SupportAiJobRecord {
     unseenImageHandoff: row.unseenImageHandoff as SupportAiImageSkipReason | null,
     triggerTelegramMessageId: row.triggerTelegramMessageId,
     triggerContentVersion: row.triggerContentVersion,
+    incidentSnapshot: row.incidentSnapshot,
+    knowledgeVersions: row.knowledgeVersions,
     controlEpoch: row.controlEpoch,
     dueAt: row.dueAt,
     outcome: row.outcome as SupportAiAutoOutcome | null,
@@ -240,6 +246,65 @@ export class DrizzleSupportAiJobRepository {
       .onConflictDoNothing()
       .returning({ id: supportAiJobs.id });
     return inserted.length > 0;
+  }
+
+  /** Called with the conversation locked, before staff approval and the transport stamp. */
+  async draftTriggerCurrent(
+    scope: ScopeContext,
+    conversationId: string,
+    snapshot: unknown,
+    tx: unknown,
+  ) {
+    if (
+      !snapshot ||
+      typeof snapshot !== 'object' ||
+      !('sourceId' in snapshot) ||
+      !('sourceVersion' in snapshot)
+    )
+      return false;
+    const [last] = await exec(this.db, tx)
+      .select({
+        id: businessMessages.id,
+        version: businessMessages.contentVersion,
+        deleted: businessMessages.deletedAt,
+      })
+      .from(businessMessages)
+      .where(
+        and(
+          eq(businessMessages.tenantId, requireTenantId(scope)),
+          eq(businessMessages.conversationId, conversationId),
+          eq(businessMessages.origin, 'INBOUND'),
+        ),
+      )
+      .orderBy(desc(businessMessages.sentAt), desc(businessMessages.telegramMessageId))
+      .limit(1)
+      .for('share');
+    return (
+      last !== undefined &&
+      last.deleted === null &&
+      last.id === snapshot.sourceId &&
+      last.version === snapshot.sourceVersion
+    );
+  }
+
+  async sentDraft(scope: ScopeContext, outboundId: string, conversationId: string, tx: unknown) {
+    const [row] = await exec(this.db, tx)
+      .select({
+        incidentSnapshot: supportAiJobs.incidentSnapshot,
+        knowledgeVersions: supportAiJobs.knowledgeVersions,
+      })
+      .from(supportAiJobs)
+      .where(
+        and(
+          eq(supportAiJobs.tenantId, requireTenantId(scope)),
+          eq(supportAiJobs.conversationId, conversationId),
+          eq(supportAiJobs.kind, 'ASSIST_DRAFT'),
+          eq(supportAiJobs.state, 'SENT'),
+          eq(supportAiJobs.sentOutboundId, outboundId),
+        ),
+      )
+      .limit(1);
+    return row ?? null;
   }
 
   async findById(
@@ -681,6 +746,8 @@ export class DrizzleSupportAiJobRepository {
     readonly topic: string | null;
     readonly intent: string | null;
     readonly summary: string | null;
+    readonly incidentSnapshot?: unknown;
+    readonly provider?: string | null;
     readonly knowledgeVersions?: unknown;
     readonly imageSourceVersions?: unknown;
     readonly imageSourceVersionsSqlNull?: boolean;
@@ -698,6 +765,8 @@ export class DrizzleSupportAiJobRepository {
         topic: supportAiJobs.topic,
         intent: supportAiJobs.intent,
         summary: supportAiJobs.summary,
+        provider: supportAiJobs.provider,
+        incidentSnapshot: supportAiJobs.incidentSnapshot,
         knowledgeVersions: supportAiJobs.knowledgeVersions,
         imageSourceVersions: supportAiJobs.imageSourceVersions,
         imageSourceVersionsSqlNull: sql<boolean>`${supportAiJobs.imageSourceVersions} IS NULL`,
@@ -1205,6 +1274,7 @@ export class DrizzleSupportAiJobRepository {
       readonly budgetHandoffReason?: SupportAiBudgetHandoffReason | null;
       /** A8 review N2: the titles the decision cited (`resolveKnowledgeLabels`), as Assist records. */
       readonly knowledgeLabels?: readonly string[];
+      readonly incidentSnapshot?: unknown;
       readonly knowledgeVersions?: readonly SupportKnowledgeVersionRef[] | null;
       readonly knowledgeCited?: readonly SupportKnowledgeRevisionRef[] | null;
       readonly imageSourceVersions?: OutboundImageSourceVersions;
@@ -1245,6 +1315,7 @@ export class DrizzleSupportAiJobRepository {
         provider: result.provider ?? null,
         model: result.model?.slice(0, 128) ?? null,
         sentOutboundId: result.sentOutboundId ?? null,
+        incidentSnapshot: result.incidentSnapshot ?? null,
         knowledgeVersions: result.knowledgeVersions ?? null,
         knowledgeCited: result.knowledgeCited ?? null,
         imageSourceVersions: result.imageSourceVersions ?? null,
@@ -1460,6 +1531,9 @@ export class DrizzleSupportAiJobRepository {
       /** TB6: images the answering model was given, and images it did not see. */
       readonly imagesSeen: number;
       readonly imagesUnseen: number;
+      readonly incidentSnapshot?: unknown;
+      readonly controlEpoch?: number;
+      readonly knowledgeVersions?: unknown;
       readonly now: Date;
     },
     tx: unknown,
@@ -1469,6 +1543,9 @@ export class DrizzleSupportAiJobRepository {
       .update(supportAiJobs)
       .set({
         state: 'READY',
+        incidentSnapshot: { ...(result.incidentSnapshot ?? {}), draftEpoch: result.controlEpoch },
+        knowledgeVersions: result.knowledgeVersions ?? null,
+
         readyAt: result.now,
         claimedUntil: null,
         dispatchClaimToken: null,
@@ -1511,6 +1588,9 @@ export class DrizzleSupportAiJobRepository {
     input: {
       readonly reason: SupportAiImageSkipReason;
       readonly imagesUnseen: number;
+      readonly incidentSnapshot?: unknown;
+      readonly controlEpoch?: number;
+      readonly knowledgeVersions?: unknown;
       readonly now: Date;
     },
     tx: unknown,
@@ -1520,6 +1600,9 @@ export class DrizzleSupportAiJobRepository {
       .update(supportAiJobs)
       .set({
         state: 'READY',
+        incidentSnapshot: { ...(input.incidentSnapshot ?? {}), draftEpoch: input.controlEpoch },
+        knowledgeVersions: input.knowledgeVersions ?? null,
+
         readyAt: input.now,
         claimedUntil: null,
         dispatchClaimToken: null,

@@ -435,6 +435,8 @@ import {
   runArchivePath,
 } from './modules/platform/backup/infrastructure/workspace.js';
 import { OpsLogService } from './modules/platform/opslog/application/opslog.service.js';
+import { createIncidentMessages } from './modules/commerce/support-context/domain/incident-messages.js';
+import { IncidentAssistant } from './modules/platform/incidents/application/incident-assistant.js';
 import { IncidentService } from './modules/platform/incidents/application/incident.service.js';
 import { IncidentSchedulerLoop } from './modules/platform/incidents/application/incident-scheduler-loop.js';
 import { DrizzleIncidentRepository } from './modules/platform/incidents/infrastructure/drizzle-incident.repository.js';
@@ -2234,6 +2236,7 @@ export interface Container {
   /** Phase D1: the audit log browser and its export (`docs/audit-log.md`). */
   readonly auditLog: AuditLogService;
   /** Phase E3: incidents and maintenance windows. */
+  readonly incidentAssistant: IncidentAssistant;
   readonly incidents: IncidentService;
   /** Phase E3: starts scheduled maintenance windows. Started by the WORKER only. */
   readonly incidentSchedulerLoop: IncidentSchedulerLoop;
@@ -8514,8 +8517,9 @@ export function createContainer(
    * Phase E3 (`docs/incidents.md`): incidents and maintenance. The record is this module's;
    * every effect goes through its owning module's existing write path, as the operator.
    */
+  const incidentRepository = new DrizzleIncidentRepository(database.db);
   const incidentService = new IncidentService({
-    repository: new DrizzleIncidentRepository(database.db),
+    repository: incidentRepository,
     effects: new ModuleIncidentEffects({
       panels: {
         drainOf: async (scope, panelId) => {
@@ -8562,6 +8566,22 @@ export function createContainer(
     ids,
     logger,
     conditions: new DrizzleOperationalConditionReader(database.db),
+  });
+  const incidentMessages = createIncidentMessages(translator);
+  const incidentAssistant = new IncidentAssistant({
+    incidentMessages,
+    repository: incidentRepository,
+    incidents: incidentService,
+    guard,
+    uow,
+    audit,
+    opsLog,
+    sessions,
+    idempotency,
+    scopeActivity: tenants,
+    clock,
+    ids,
+    settings: settingsResolver,
   });
   const incidentSchedulerLoop = new IncidentSchedulerLoop(incidentService, {
     scope: tenantFanOut.pass('incident-scheduler', { budgetMs: INCIDENT_SCHEDULER_INTERVAL_MS }),
@@ -9511,6 +9531,7 @@ export function createContainer(
   /** Phase 4 PR-2: the bot's own formatters for the support context's figures. */
   const supportFactFormatter = new I18nSupportFactFormatter();
   const supportContext = new SupportContextBuilder({
+    incidentMessages,
     customers: customerRepository,
     services: provisioningService,
     reader: supportContextReader,
@@ -10212,6 +10233,8 @@ export function createContainer(
     resume: ticketAiResume,
     ids,
     clock,
+    queuedIncidentsStillCurrent: (scope, stored, customerId, tx) =>
+      supportContext.queuedIncidentsStillCurrent(scope, stored, customerId, tx),
     queuedKnowledgeStillCurrent: (scope, versions, tx) =>
       supportContext.queuedKnowledgeStillCurrent(scope, versions, tx),
     troubleshootingStillCurrent: (scope, ticketId, replyId, proof, tx) =>
@@ -10269,6 +10292,15 @@ export function createContainer(
     clock,
   });
   const supportAssist = new SupportAssistService({
+    draftSourcesCurrent: async (scope, draft, customerId, tx) =>
+      !isSystemContext(scope) &&
+      (await supportContext.queuedIncidentsStillCurrent(
+        scope,
+        draft.incidentSnapshot,
+        customerId,
+        tx,
+      )) &&
+      (await supportContext.queuedKnowledgeStillCurrent(scope, draft.knowledgeVersions, tx)),
     jobs: supportAiJobs,
     runs: supportAiRuns,
     configs: supportAiConfigs,
@@ -10363,7 +10395,44 @@ export function createContainer(
       control: businessConversations,
       transport: businessTransport,
       autoMode: supportAutoEnqueuer,
-      autoKnowledgeStillCurrent: async (scope, row, tx) => {
+      autoKnowledgeStillCurrent: async (scope, row, tx, customerId) => {
+        if (row.origin === 'ASSIST') {
+          if (
+            isSystemContext(scope) ||
+            !row.createdByAdminId ||
+            (await supportAiConfigs.get(scope, tx)).config.mode === 'OFF'
+          )
+            return false;
+          const actor = {
+            type: 'WEB_ADMIN',
+            id: row.createdByAdminId,
+            label: null,
+            surface: 'WEB',
+            correlationId: newCorrelationId(ids.uuid()),
+          } as const;
+          if (
+            !(await guard.has(scope, actor, 'support_ai.assist', tx)) ||
+            !(await guard.has(scope, actor, 'business_chats.reply', tx))
+          )
+            return false;
+          const draft = await supportAiJobs.sentDraft(scope, row.id, row.conversationId, tx);
+          return (
+            draft !== null &&
+            (await supportAiJobs.draftTriggerCurrent(
+              scope,
+              row.conversationId,
+              draft.incidentSnapshot,
+              tx,
+            )) &&
+            (await supportContext.queuedIncidentsStillCurrent(
+              scope,
+              draft.incidentSnapshot,
+              customerId,
+              tx,
+            )) &&
+            (await supportContext.queuedKnowledgeStillCurrent(scope, draft.knowledgeVersions, tx))
+          );
+        }
         const financeRejected = { financeRejected: true } as const;
         if (isSystemContext(scope)) return financeRejected;
         const jobId = row.idempotencyKey.match(
@@ -10373,6 +10442,16 @@ export function createContainer(
           return !row.idempotencyKey.toLowerCase().startsWith('support-ai:auto');
         const job = await supportAiJobs.autoJobOfOutbound(scope, row.id, tx, jobId);
         if (job === null) return financeRejected;
+        if (
+          (job.incidentSnapshot != null || job.provider != null) &&
+          !(await supportContext.queuedIncidentsStillCurrent(
+            scope,
+            job.incidentSnapshot,
+            customerId,
+            tx,
+          ))
+        )
+          return { incidentRejected: true } as const;
         if (
           job.imageSourceVersionsSqlNull === false &&
           !(await supportAutoReply.dispatchImageSourcesStillCurrent(
@@ -12864,6 +12943,7 @@ export function createContainer(
       receiptRejects: receiptRejectCaptureService,
       customerBlocks: customerBlockCaptureService,
       telegramAdmins,
+      incidentAssistant,
       // The customer UX completion's seams. Each re-reads its facts on the tap.
       captures: customerCaptureService,
       topup: walletTopupFlow,
@@ -13119,6 +13199,7 @@ export function createContainer(
     opsLogService,
     notificationCenter,
     auditLog: auditLogService,
+    incidentAssistant,
     incidents: incidentService,
     incidentSchedulerLoop,
     monitorProfileService,

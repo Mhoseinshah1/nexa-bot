@@ -66,6 +66,7 @@ export function navPermitted(
   roleKeys: readonly string[] = [],
 ): boolean {
   if (entry.ownerOnly === true && !isSuperAdmin(roleKeys, permissions)) return false;
+  if (entry.id === 'support-assistant' && !permissions.includes('incidents.view')) return false;
   if (entry.permission === null) return true;
   const needed = typeof entry.permission === 'string' ? [entry.permission] : entry.permission;
   return needed.some((permission) => permissions.includes(permission));
@@ -214,6 +215,14 @@ export const NAV: readonly NavEntry[] = [
      * support DESTINATION is a setting on that page.
      */
     permission: 'settings.view',
+    group: 'web.navgroup_support_ai',
+  },
+  {
+    id: 'support-assistant',
+    path: '/support-assistant',
+    label: 'web.assistant_title',
+    icon: 'zap',
+    permission: 'support_ai.assist',
     group: 'web.navgroup_support_ai',
   },
   {

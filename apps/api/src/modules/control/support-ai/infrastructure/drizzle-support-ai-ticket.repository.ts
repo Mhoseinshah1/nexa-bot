@@ -88,6 +88,9 @@ export function claimedTicketImageJobSql(identity: SQL, ticketId: string, epoch:
 }
 
 export interface SupportAiTicketJobRecord {
+  readonly incidentSnapshot?: unknown;
+  /** Local generation closure. Never serialized or taken from a request. */
+  readonly recheckEvidence?: (tx: TransactionScope) => Promise<boolean>;
   readonly id: string;
   readonly ticketId: string;
   readonly triggerMessageId: string;
@@ -144,6 +147,7 @@ export interface SupportAiTicketJobResult {
   readonly budgetHandoffReason?: SupportAiBudgetHandoffReason | null;
   readonly toolAction?: Exclude<SupportAiActionKind, 'NONE'> | null;
   readonly replyMessageId?: string | null;
+  readonly incidentSnapshot?: unknown;
   readonly knowledgeVersions?: readonly SupportKnowledgeVersionRef[] | null;
   readonly knowledgeCited?: readonly SupportKnowledgeRevisionRef[] | null;
   readonly paymentChoice?: PaymentChoice | null;
@@ -889,6 +893,7 @@ export class DrizzleSupportAiTicketRepository {
         failureClass: result.failureClass ?? null,
         toolAction: result.toolAction ?? null,
         replyMessageId: result.replyMessageId ?? null,
+        incidentSnapshot: result.incidentSnapshot ?? null,
         knowledgeVersions: result.knowledgeVersions ?? null,
         knowledgeCited: result.knowledgeCited ?? null,
         paymentChoice: result.paymentChoice ?? null,
@@ -973,6 +978,7 @@ export class DrizzleSupportAiTicketRepository {
         provider: supportAiTicketJobs.provider,
         toolAction: supportAiTicketJobs.toolAction,
         triggerMessageId: supportAiTicketJobs.triggerMessageId,
+        incidentSnapshot: supportAiTicketJobs.incidentSnapshot,
         knowledgeVersions: supportAiTicketJobs.knowledgeVersions,
         paymentChoice: supportAiTicketJobs.paymentChoice,
         paymentDispatchProof: supportAiTicketJobs.paymentDispatchProof,

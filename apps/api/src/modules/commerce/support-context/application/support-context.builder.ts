@@ -1,4 +1,18 @@
+import type { IncidentMessages } from '../domain/incident-messages.js';
+import type { SupportAiDecision } from '@nexa/contracts';
+import type { SupportIncidentFact } from './ports.js';
+import { hashRequest } from '../../../platform/idempotency/infrastructure/drizzle-idempotency-store.js';
 import {
+  incidentDecision,
+  incidentFilter,
+  isFilter,
+  unsafeIncidentText,
+  type IncidentFilter,
+  relevantIncidents,
+  type IncidentSnapshot,
+} from '../domain/incident-evidence.js';
+import {
+  userIdSchema,
   SUPPORT_AI_UNDER_REVIEW_WINDOW_DAYS,
   SUPPORT_CONTEXT_KNOWLEDGE_ANSWER_CHARS,
   neutralizeClientAppBareLinks,
@@ -51,6 +65,8 @@ import {
 } from '../domain/support-context-payload.js';
 import {
   selectRelevantKnowledge,
+  knowledgeAudience,
+  evidenceExcerpt,
   knowledgePlatformCompatible,
   prepareKnowledgeSnapshot,
   safeKnowledgePrefilterTerms,
@@ -68,6 +84,7 @@ import type {
 } from './ports.js';
 
 export interface SupportContextBuilderDeps {
+  readonly incidentMessages: IncidentMessages;
   readonly customers: Pick<CustomerRepository, 'findById'>;
   readonly services: Pick<ProvisioningService, 'supportServicesForCustomer'>;
   readonly reader: SupportContextReader;
@@ -117,6 +134,8 @@ export interface SupportContextBuild {
   /** Existing scoped records give the paid boundary exact values to remove from free text. */
   readonly protectedValues?: () => readonly string[];
   /** Recheck the knowledge actually sent, with locks when in the final reply transaction. */
+  readonly incidentSnapshot?: IncidentSnapshot;
+  readonly incidentReply?: SupportAiDecision;
   readonly knowledgeStillCurrent?: (tx?: unknown) => Promise<boolean>;
   readonly knowledgeVersions?: readonly KnowledgeVersion[];
   readonly knowledgeArticleRevisions?: readonly (SupportKnowledgeRevisionRef | null)[];
@@ -166,6 +185,10 @@ export class SupportContextBuilder {
     NonNullable<ReturnType<typeof prepareContextKnowledge>>
   >;
 
+  get incidentMessages() {
+    return this.deps.incidentMessages;
+  }
+
   constructor(private readonly deps: SupportContextBuilderDeps) {
     this.knowledgeCache = new SupportKnowledgeCache(deps.clock);
   }
@@ -180,6 +203,7 @@ export class SupportContextBuilder {
      */
     options: {
       readonly query?: KnowledgeQuery | null;
+      readonly question?: string;
       readonly previewArticles?: readonly KnowledgeArticleFact[];
       readonly assist?: boolean;
     } = {},
@@ -235,12 +259,19 @@ export class SupportContextBuilder {
         scope,
         selected.versions,
         options.assist === true,
+        [],
+        {
+          snapshot: {
+            customerId: null,
+            digest: hashRequest({ tenant: scope.tenantId, customerId: null }),
+          },
+        },
       );
     }
 
     // Phase 4 PR-1: the account-review flags look back SUPPORT_AI_UNDER_REVIEW_WINDOW_DAYS only.
     const reviewSince = new Date(now.getTime() - SUPPORT_AI_UNDER_REVIEW_WINDOW_DAYS * 86_400_000);
-    const [services, orders, payments, incidents, anyUnreconciled] = await Promise.all([
+    const [services, orders, payments, evidence, anyUnreconciled] = await Promise.all([
       this.deps.services.supportServicesForCustomer(
         scope,
         customer.id,
@@ -253,7 +284,13 @@ export class SupportContextBuilder {
         SUPPORT_CONTEXT_LIMITS.payments,
         reviewSince,
       ),
-      this.deps.reader.activeIncidentNotices(scope, customer.id, SUPPORT_CONTEXT_LIMITS.incidents),
+      this.readIncidents(
+        scope,
+        customer.id,
+        now,
+        options.question ??
+          (typeof options.query === 'string' ? options.query : (options.query?.[0]?.text ?? '')),
+      ),
       // L4: over ALL of the customer's services, not the page shown — the recent ones only.
       this.deps.reader.anyUnreconciledService(scope, customer.id, reviewSince),
     ]);
@@ -292,11 +329,14 @@ export class SupportContextBuilder {
           paymentEntry(payment, index, this.deps.format),
         ),
         clientApps: clientAppsFor(appRows, selected.builtAppIds),
-        incidents: incidents.slice(0, SUPPORT_CONTEXT_LIMITS.incidents).map((incident) => ({
-          customerMessage: clip(incident.customerMessage, 2000),
-          startedAt: incident.startedAt.toISOString(),
-          scheduledEndAt: incident.scheduledEndAt?.toISOString() ?? null,
-        })),
+        incidents: evidence.incidents
+          .slice(0, SUPPORT_CONTEXT_LIMITS.incidents)
+          .map((incident) => ({
+            customerMessage: clip(incident.customerMessage, 2000),
+            startedAt: incident.startedAt.toISOString(),
+            ...(incident.resolvedAt ? { resolvedAt: incident.resolvedAt.toISOString() } : {}),
+            scheduledEndAt: incident.scheduledEndAt?.toISOString() ?? null,
+          })),
         knowledge,
         ...catalogueEntries(catalogue, this.deps.format),
         supportAccounts,
@@ -320,6 +360,7 @@ export class SupportContextBuilder {
       selected.versions,
       options.assist === true,
       redactionValues(customer, services, payments.protectedValues?.()),
+      evidence,
     );
   }
 
@@ -402,7 +443,7 @@ export class SupportContextBuilder {
       const row = fresh.get(knowledgeVersionKey(version));
       return row === undefined ? [] : [row];
     });
-    return knowledgeSelection(hydrated, snapshot.entries.length);
+    return knowledgeSelection(hydrated, snapshot.entries.length, query);
   }
 
   /** Learning needs the scoped redaction inputs without loading knowledge or pricing. */
@@ -460,6 +501,7 @@ export class SupportContextBuilder {
     versions: readonly (SelectedKnowledgeVersion | null)[],
     assist: boolean,
     protectedValues: readonly string[] = [],
+    evidence?: { snapshot?: IncidentSnapshot; reply?: SupportAiDecision },
   ): SupportContextBuild {
     // Strict: a key outside the allowlist, or a value outside its bound, fails HERE.
     const parsed = supportContextPayloadSchema.parse(fitPayload(payload));
@@ -481,6 +523,8 @@ export class SupportContextBuilder {
     );
     return {
       payload: parsed,
+      ...(evidence?.snapshot ? { incidentSnapshot: evidence.snapshot } : {}),
+      ...(evidence?.reply ? { incidentReply: evidence.reply } : {}),
       knowledgeAvailable,
       ...(protectedValues.length === 0 ? {} : { protectedValues: () => protectedValues }),
       ...(verifiedVersions.success ? { knowledgeVersions: verifiedVersions.data } : {}),
@@ -495,6 +539,13 @@ export class SupportContextBuilder {
         : {}),
       knowledgeStillCurrent: async (tx) =>
         verifiedVersions.success &&
+        (!evidence?.snapshot ||
+          (await this.queuedIncidentsStillCurrent(
+            scope,
+            evidence.snapshot,
+            evidence.snapshot.customerId,
+            tx,
+          ))) &&
         this.knowledgeStillCurrent(scope, verifiedVersions.data, tx, assist),
       references: {
         services: survivingReferences('S', ids.services, parsed.services),
@@ -503,6 +554,124 @@ export class SupportContextBuilder {
         catalogue: survivingReferences('C', ids.catalogue, parsed.catalogue),
       },
     };
+  }
+
+  private async readIncidents(
+    scope: TenantContext,
+    customerId: UserId,
+    now: Date,
+    question: string,
+  ): Promise<{
+    incidents: readonly SupportIncidentFact[];
+    snapshot?: IncidentSnapshot;
+    reply?: SupportAiDecision;
+  }> {
+    if (!this.deps.reader.incidentEvidence)
+      return {
+        incidents: await this.deps.reader.activeIncidentNotices(
+          scope,
+          customerId,
+          SUPPORT_CONTEXT_LIMITS.incidents,
+        ),
+      };
+    const input = await this.deps.reader.incidentEvidence(scope, customerId, now);
+    const filter = incidentFilter(question, (name) =>
+      hashRequest({ tenantId: scope.tenantId, customerId, name }),
+    );
+    const selection = relevantIncidents(input, filter, now, SUPPORT_CONTEXT_LIMITS.incidents);
+    const reply = incidentDecision(this.incidentMessages, selection, question);
+    const safe =
+      reply &&
+      !detectSensitive(reply.replyText).length &&
+      (selection.facts[0]?.resolved != null || !unsafeIncidentText(reply.replyText));
+    return {
+      snapshot: this.snapshot(scope, customerId, filter, selection),
+      ...(safe ? { reply } : {}),
+      incidents: selection.facts
+        .filter(
+          (i) =>
+            i.resolved || (!unsafeIncidentText(i.message) && !detectSensitive(i.message).length),
+        )
+        .map((i) => ({
+          startedAt: new Date(i.start),
+          scheduledEndAt: i.end ? new Date(i.end) : null,
+          customerMessage: i.resolved
+            ? 'اختلال قبلی رفع شده است.'
+            : selection.isPayment
+              ? this.incidentMessages.GATEWAY_PUBLIC_NOTICE
+              : i.message,
+          ...(i.resolved ? { resolvedAt: new Date(i.resolved) } : {}),
+        })),
+    };
+  }
+
+  private snapshot(
+    scope: TenantContext,
+    customerId: UserId,
+    filter: IncidentFilter,
+    selection: ReturnType<typeof relevantIncidents>,
+  ): IncidentSnapshot {
+    return {
+      customerId,
+      filter,
+      digest: hashRequest({ tenant: scope.tenantId, customerId, filter, selection }),
+    };
+  }
+
+  async incidentSnapshotFor(scope: TenantContext, customerId: string | null, question: string) {
+    if (!customerId)
+      return {
+        customerId: null,
+        digest: hashRequest({ tenant: scope.tenantId, customerId: null }),
+      };
+    return (
+      await this.readIncidents(
+        scope,
+        userIdSchema.parse(customerId),
+        this.deps.clock.now(),
+        question,
+      )
+    ).snapshot;
+  }
+
+  async queuedIncidentsStillCurrent(
+    scope: TenantContext,
+    stored: unknown,
+    customerId: string | null,
+    tx?: unknown,
+  ): Promise<boolean> {
+    if (
+      !stored ||
+      typeof stored !== 'object' ||
+      !('customerId' in stored) ||
+      stored.customerId !== customerId ||
+      !('digest' in stored)
+    )
+      return false;
+    if (customerId === null)
+      return stored.digest === hashRequest({ tenant: scope.tenantId, customerId: null });
+    if (!this.deps.reader.incidentEvidence || !('filter' in stored) || !isFilter(stored.filter))
+      return false;
+    const input = await this.deps.reader.incidentEvidence(
+      scope,
+      customerId as UserId,
+      this.deps.clock.now(),
+      tx,
+    );
+    return (
+      stored.digest ===
+      this.snapshot(
+        scope,
+        customerId as UserId,
+        stored.filter,
+        relevantIncidents(
+          input,
+          stored.filter,
+          this.deps.clock.now(),
+          SUPPORT_CONTEXT_LIMITS.incidents,
+        ),
+      ).digest
+    );
   }
 
   async queuedKnowledgeStillCurrent(
@@ -616,7 +785,11 @@ export function selectKnowledge(
 ) {
   const candidates = knowledgeCandidates(articles, faqRows, reviewAt);
   const matched = selectRelevantKnowledge(candidates, query, SUPPORT_CONTEXT_LIMITS.knowledge);
-  return knowledgeSelection(withRelatedKnowledge(candidates, matched, query), candidates.length);
+  return knowledgeSelection(
+    withRelatedKnowledge(candidates, matched, query),
+    candidates.length,
+    query,
+  );
 }
 
 function knowledgeCandidates(
@@ -626,6 +799,7 @@ function knowledgeCandidates(
 ) {
   return [
     ...articles.map((row) => ({
+      audience: knowledgeAudience(row),
       title: row.title,
       body: row.body,
       tags: row.tags,
@@ -656,6 +830,7 @@ function knowledgeCandidates(
           !articles.some((article) => article.sourceType === 'FAQ' && article.sourceKey === row.id),
       )
       .map((row) => ({
+        audience: knowledgeAudience({ title: row.question }),
         title: row.question,
         body: row.answer,
         tags: [] as readonly string[],
@@ -678,7 +853,7 @@ function knowledgeCandidates(
 type KnowledgeCandidate = ReturnType<typeof knowledgeCandidates>[number];
 type KnowledgeCandidateMetadata = Pick<
   KnowledgeCandidate,
-  'appId' | 'reference' | 'portableMetadata' | 'version'
+  'audience' | 'appId' | 'reference' | 'portableMetadata' | 'version'
 >;
 
 function prepareContextKnowledge(
@@ -698,7 +873,8 @@ function prepareContextKnowledge(
     return null;
   const prepared = prepareKnowledgeSnapshot(
     candidates,
-    ({ appId, reference, portableMetadata, version }): KnowledgeCandidateMetadata => ({
+    ({ audience, appId, reference, portableMetadata, version }): KnowledgeCandidateMetadata => ({
+      audience,
       appId,
       reference,
       portableMetadata,
@@ -750,9 +926,20 @@ function withRelatedKnowledge<T extends KnowledgeCandidateMetadata>(
   return withRelated;
 }
 
-function knowledgeSelection(candidates: readonly KnowledgeCandidate[], available: number) {
+function knowledgeSelection(
+  candidates: readonly KnowledgeCandidate[],
+  available: number,
+  query: KnowledgeQuery,
+) {
   return {
-    entries: candidates.map((candidate) => candidate.entry),
+    entries: candidates.map(({ entry, body }) =>
+      body.length <= SUPPORT_CONTEXT_KNOWLEDGE_ANSWER_CHARS
+        ? entry
+        : {
+            ...entry,
+            answer: evidenceExcerpt(body, query, SUPPORT_CONTEXT_KNOWLEDGE_ANSWER_CHARS),
+          },
+    ),
     versions: candidates.map((candidate) => candidate.version),
     builtAppIds: new Set(
       candidates.flatMap((candidate) => (candidate.appId === null ? [] : [candidate.appId])),

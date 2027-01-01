@@ -64,6 +64,7 @@ export interface SupportAnalyticsFacts {
     readonly enabled: boolean;
     readonly count: number;
   }[];
+  readonly quality?: SupportAnalyticsResponse['quality'];
   readonly businessLatency?: SupportAnalyticsResponse['businessLatency'];
   readonly businessFeedback?: SupportAnalyticsResponse['businessFeedback'];
   readonly ticketOutcomes?: SupportAnalyticsResponse['ticketOutcomes'];
@@ -166,6 +167,7 @@ export function assembleSupportAnalytics(
         .sort(byCountThenKey((row) => row.outcome)),
     },
     assist,
+    ...(facts.quality === undefined ? {} : { quality: facts.quality }),
     ...(facts.businessLatency === undefined ? {} : { businessLatency: facts.businessLatency }),
     ...(facts.businessFeedback === undefined ? {} : { businessFeedback: facts.businessFeedback }),
     ...(facts.ticketOutcomes === undefined ? {} : { ticketOutcomes: facts.ticketOutcomes }),

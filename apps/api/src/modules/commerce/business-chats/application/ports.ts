@@ -617,6 +617,8 @@ export interface BusinessOutboundRepository {
     input: {
       readonly state: Exclude<BusinessOutboundState, 'PENDING'>;
       readonly fromStamped: boolean;
+      readonly lease?: Date | null;
+      readonly checkedAt?: Date;
       readonly telegramMessageId?: number | null;
       readonly failureCode?: string | null;
       readonly attempted: boolean;

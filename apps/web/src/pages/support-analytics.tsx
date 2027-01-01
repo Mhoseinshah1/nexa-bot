@@ -357,6 +357,7 @@ function AnalyticsBody({
         />
       </div>
 
+      {data.quality && <QualityCard quality={data.quality} />}
       <Disclosure className="r3-stat-help" summary={t('web.r3_stats_help')}>
         <dl>
           <div>
@@ -1103,6 +1104,42 @@ function KnowledgeGapsCard({ mayReadText }: { mayReadText: boolean }) {
           })}
         </ul>
       </StateSwitch>
+    </Card>
+  );
+}
+
+export function QualityCard({
+  quality: q,
+}: {
+  quality: NonNullable<SupportAnalyticsResponse['quality']>;
+}) {
+  const ratio = (n: number, d: number) =>
+    d === 0
+      ? '—'
+      : formatPercent(Math.round((n * 100) / d)) +
+        ' · ' +
+        formatNumber(n) +
+        ' / ' +
+        formatNumber(d);
+  return (
+    <Card title={t('web.quality_title')} hint={t('web.quality_explain')}>
+      <KV
+        items={[
+          [t('web.quality_answers'), formatNumber(q.deliveredAnswers)],
+          [t('web.quality_correct'), ratio(q.feedbackCorrect, q.feedbackRated)],
+          [t('web.quality_clarify'), formatNumber(q.clarifications)],
+          [t('web.quality_silent'), formatNumber(q.silent)],
+          [t('web.quality_stale'), formatNumber(q.staleBlocked)],
+          [
+            t('web.quality_handoff'),
+            q.handoffMedianMs === null
+              ? '—'
+              : formatNumber(q.handoffMedianMs) + ' · ' + formatNumber(q.handoffSamples),
+          ],
+          [t('web.quality_return24'), ratio(q.returned24h, q.observed24h)],
+          [t('web.quality_return72'), ratio(q.returned72h, q.observed72h)],
+        ]}
+      />
     </Card>
   );
 }

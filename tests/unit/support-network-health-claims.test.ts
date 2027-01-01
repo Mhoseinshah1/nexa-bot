@@ -12,6 +12,7 @@ import {
  * follow. The second list is as important: an answer that supposes, asks or declines to say must still be sent.
  */
 const INVENTED = [
+  'اختلال شبکه گزارش شده است.',
   'سرور مشکلی نداره.',
   'سلام سرور مشکلی نداره.',
   'سرویس شما سالم است.',
@@ -77,7 +78,6 @@ const ALLOWED = [
   'پنل کاربری را باز کنید.',
   'این سرویس در دسترس است و می‌توانید بخرید.',
   'مشکل از سمت اینترنت شما هم ممکن است باشد.',
-  'اختلال شبکه گزارش شده است.',
   'با سرور دیگر هم امتحان کنید و نتیجه را بگویید.',
   'I cannot confirm that the server is healthy.',
   "I can't say whether the network is fine.",

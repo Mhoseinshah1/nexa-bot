@@ -315,6 +315,22 @@ export const supportKnowledgeEffectivenessSchema = z.strictObject({
 export type SupportKnowledgeEffectiveness = z.infer<typeof supportKnowledgeEffectivenessSchema>;
 
 export const supportAnalyticsResponseSchema = z.object({
+  quality: z
+    .object({
+      deliveredAnswers: count,
+      clarifications: count,
+      silent: count,
+      staleBlocked: count,
+      handoffSamples: count,
+      handoffMedianMs: count.nullable(),
+      feedbackCorrect: count,
+      feedbackRated: count,
+      observed24h: count,
+      observed72h: count,
+      returned24h: count,
+      returned72h: count,
+    })
+    .optional(),
   period: z.object({
     range: z.enum(REPORT_RANGES),
     /** Inclusive. */

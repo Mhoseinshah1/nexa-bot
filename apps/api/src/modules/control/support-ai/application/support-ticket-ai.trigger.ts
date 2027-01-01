@@ -42,6 +42,12 @@ export interface SupportTicketAiTriggerDeps {
   readonly resume: Pick<AutoResumePolicy, 'resumeAfterMinutes'>;
   readonly ids: IdGenerator;
   readonly clock: { now(): Date };
+  readonly queuedIncidentsStillCurrent?: (
+    scope: TenantContext,
+    stored: unknown,
+    customerId: string,
+    tx: unknown,
+  ) => Promise<boolean>;
   readonly queuedKnowledgeStillCurrent?: (
     scope: TenantContext,
     versions: unknown,
@@ -171,6 +177,34 @@ export class SupportTicketAiTrigger implements TicketSupportAiHooks {
       hold?.state === 'HANDOFF_REQUIRED'
     )
       return false;
+    if (
+      (job.incidentSnapshot != null || job.provider !== null) &&
+      !(await this.deps.queuedIncidentsStillCurrent?.(
+        scope,
+        job.incidentSnapshot,
+        ticket.customerId,
+        tx,
+      ))
+    ) {
+      const activity = await this.deps.tickets.activity(scope, ticket.id, tx);
+      if (activity.newest?.id === message.id) {
+        const now = this.deps.clock.now();
+        await this.deps.tickets.writeHold(
+          scope,
+          {
+            ticketId: ticket.id,
+            state: 'HANDOFF_REQUIRED',
+            epoch: job.epoch + 1,
+            handoffKind: 'SOFT',
+            handoffReason: 'INSUFFICIENT_GROUNDING',
+            heldAt: now,
+          },
+          now,
+          tx,
+        );
+      }
+      return false;
+    }
     if (dispatch.kind === 'PRESENT' && dispatch.proof.kind === 'TROUBLESHOOTING') {
       return (
         key?.[1] === 'reply' &&

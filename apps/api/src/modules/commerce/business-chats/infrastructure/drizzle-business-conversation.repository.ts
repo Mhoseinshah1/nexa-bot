@@ -1095,9 +1095,11 @@ export class DrizzleBusinessOutboundRepository implements BusinessOutboundReposi
           eq(businessOutboundMessages.id, id),
           eq(businessOutboundMessages.state, 'PENDING'),
           isNull(businessOutboundMessages.sendStartedAt),
-          lease === null
-            ? isNull(businessOutboundMessages.nextAttemptAt)
-            : eq(businessOutboundMessages.nextAttemptAt, lease),
+          lease !== null && lease <= now
+            ? sql`false`
+            : lease === null
+              ? isNull(businessOutboundMessages.nextAttemptAt)
+              : eq(businessOutboundMessages.nextAttemptAt, lease),
         ),
       )
       .returning({ id: businessOutboundMessages.id });
@@ -1129,6 +1131,13 @@ export class DrizzleBusinessOutboundRepository implements BusinessOutboundReposi
           eq(businessOutboundMessages.tenantId, tenantId),
           eq(businessOutboundMessages.id, id),
           eq(businessOutboundMessages.state, 'PENDING'),
+          input.lease === undefined
+            ? undefined
+            : input.lease === null
+              ? isNull(businessOutboundMessages.nextAttemptAt)
+              : input.lease <= (input.checkedAt ?? input.now)
+                ? sql`false`
+                : eq(businessOutboundMessages.nextAttemptAt, input.lease),
           input.fromStamped
             ? isNotNull(businessOutboundMessages.sendStartedAt)
             : isNull(businessOutboundMessages.sendStartedAt),

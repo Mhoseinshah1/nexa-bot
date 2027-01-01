@@ -294,6 +294,14 @@ const BEFORE: readonly [
     false,
   ],
   [
+    'support-assistant',
+    '/support-assistant',
+    'web.assistant_title',
+    'zap',
+    'support_ai.assist',
+    false,
+  ],
+  [
     'support-knowledge',
     '/support-knowledge',
     'web.nav_support_knowledge',
@@ -350,6 +358,7 @@ const GROUPS: readonly [string, readonly string[]][] = [
       'tickets',
       'business-chats',
       'support',
+      'support-assistant',
       'support-ai',
       'support-knowledge',
       'learning-candidates',
@@ -518,6 +527,7 @@ describe('the navigation’s information architecture', () => {
   it('puts the support-AI pages under «پشتیبانی»', () => {
     for (const path of [
       '/business-chats',
+      '/support-assistant',
       '/support-ai',
       '/support-knowledge',
       '/support-learning',

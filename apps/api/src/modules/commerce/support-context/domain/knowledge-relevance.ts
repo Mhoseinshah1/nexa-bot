@@ -16,6 +16,7 @@
  */
 
 import type { PortableKnowledgeMetadata } from '@nexa/contracts';
+import { answerScope, compatibleScope } from './answer-scope.js';
 import { expandQueryText, normalizePersian, PROTECTED_WORDS } from './persian-text.js';
 
 /**
@@ -128,7 +129,29 @@ export interface KnowledgeRankInput {
   readonly portableMetadata?: PortableKnowledgeMetadata | undefined;
 }
 
-type KnowledgeRankMetadata = Pick<KnowledgeRankInput, 'portableMetadata'>;
+type KnowledgeRankMetadata = Pick<KnowledgeRankInput, 'portableMetadata'> & {
+  readonly audience?: ReturnType<typeof knowledgeAudience>;
+  readonly title?: string;
+  readonly tags?: readonly string[];
+};
+export function knowledgeAudience(entry: Omit<KnowledgeRankMetadata, 'audience'>) {
+  const text = [entry.title, ...(entry.tags ?? []), entry.portableMetadata?.app].join(' ');
+  return {
+    ...answerScope(text),
+    platform: entry.portableMetadata?.platform ?? knowledgePlatformInText(text),
+  };
+}
+function appropriateFor(text: string) {
+  const requested = answerScope(text);
+  const platform = knowledgePlatformInText(text);
+  return (entry: KnowledgeRankMetadata) => {
+    const article = entry.audience ?? knowledgeAudience(entry);
+    return (
+      compatibleScope(requested, article) &&
+      (!platform || !article.platform || article.platform === platform)
+    );
+  };
+}
 
 const PLATFORM_TERMS: Record<NonNullable<PortableKnowledgeMetadata['platform']>, RegExp> = {
   WINDOWS: /(?<!\p{L})(?:windows|ویندوز)(?!\p{L})/u,
@@ -152,12 +175,7 @@ export function knowledgePlatformCompatible(
   entry: KnowledgeRankMetadata,
   query: KnowledgeQuery,
 ): boolean {
-  const platform = knowledgePlatformInText(queryText(query));
-  return (
-    platform === undefined ||
-    entry.portableMetadata?.platform === undefined ||
-    platform === entry.portableMetadata.platform
-  );
+  return appropriateFor(queryText(query))(entry);
 }
 
 function foldedPhrase(text: string): string {
@@ -569,14 +587,7 @@ function rankKnowledge<T extends KnowledgeRankMetadata>(
 ): T[] {
   const text = foldedPhrase(queryText(query));
   const platform = knowledgePlatformInText(text);
-  const compatible =
-    platform === undefined
-      ? entries
-      : entries.filter(
-          (entry) =>
-            entry.portableMetadata?.platform === undefined ||
-            entry.portableMetadata.platform === platform,
-        );
+  const compatible = entries.filter(appropriateFor(text));
   const scores = score(compatible);
   const reviewAlias = uniqueExactAlias(entries, aliases, text, platform);
   return compatible
@@ -590,4 +601,31 @@ function rankKnowledge<T extends KnowledgeRankMetadata>(
     .sort((a, b) => b.exact - a.exact || b.score - a.score || a.index - b.index)
     .slice(0, Math.max(0, limit))
     .map(({ entry }) => entry);
+}
+
+/** Rank overlapping excerpts, after article selection, within the existing per-answer budget. */
+export function evidenceExcerpt(body: string, query: KnowledgeQuery, limit: number): string {
+  if (body.length <= limit) return body;
+  const terms = queryTerms(query);
+  if (!terms.size) return body.slice(0, limit);
+  const width = limit - 2;
+  let best = 0;
+  let high = -1;
+  for (let start = 0; start < body.length; start += Math.max(1, Math.floor(width / 2))) {
+    const words = matchTerms(body.slice(start, start + width));
+    let score = 0;
+    for (const [term, info] of terms)
+      if (info.body && termMatches(term, words)) score += info.weight;
+    if (score > high) {
+      best = start;
+      high = score;
+    }
+    if (start + width >= body.length) break;
+  }
+  // Avoid half a surrogate pair at a clipping boundary.
+  const offset = Math.min(best, Math.max(0, body.length - width));
+  const slice = body
+    .slice(offset, offset + width)
+    .replace(/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/gu, '');
+  return (offset ? '…' : '') + slice + (offset + width < body.length ? '…' : '');
 }

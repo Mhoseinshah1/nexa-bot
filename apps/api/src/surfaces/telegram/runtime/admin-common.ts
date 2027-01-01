@@ -183,6 +183,10 @@ const PANEL_SECTION_PERMISSIONS: readonly PermissionKey[] = [
   CLIENT_APP_VIEW_PERMISSION,
 ];
 
+export function mayUseIncidentAssistant(permissions: ReadonlySet<PermissionKey>) {
+  return permissions.has('support_ai.assist') && permissions.has('incidents.view');
+}
+
 /** Whether these permissions open any section of the panel. */
 export function hasAnyPanelSection(permissions: ReadonlySet<PermissionKey>): boolean {
   return PANEL_SECTION_PERMISSIONS.some((key) => permissions.has(key));

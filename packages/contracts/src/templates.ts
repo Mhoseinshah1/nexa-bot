@@ -3141,6 +3141,40 @@ export const TEMPLATES = [
     placeholders: [],
   },
   {
+    key: 'bot.admin.assistant',
+    description:
+      'Private management assistant. Server builds the complete preview before explicit confirmation.',
+    format: 'PLAIN_TEXT',
+    placeholders: [
+      {
+        token: 'title',
+        type: 'STRING',
+        description: 'The selected store.',
+        required: true,
+        repeatable: false,
+      },
+      {
+        token: 'message',
+        type: 'STRING',
+        description: 'The decision, question or incident preview.',
+        required: true,
+        repeatable: false,
+      },
+    ],
+  },
+  {
+    key: 'bot.admin.assistant_button',
+    description: 'Opens the private incident assistant.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.admin.assistant_confirm',
+    description: 'Confirms the displayed proposal.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
     key: 'bot.admin.panel',
     description:
       'The management panel\u2019s own screen. Says what is inside it and nothing about the ' +
@@ -10756,6 +10790,87 @@ export const TEMPLATES = [
   {
     key: 'bot.support.ai_human_requested',
     description: 'Phase 4 PR-3: the short notice a «👤 پشتیبان انسانی» tap gets.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.support.ai_incident_service',
+    description: 'Support incident response for service location.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.support.ai_incident_network',
+    description: 'Support incident response for access network.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.support.ai_incident_app',
+    description: 'Support incident response for client application.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.support.ai_incident_os',
+    description: 'Support incident response for device platform.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.support.ai_incident_gateway',
+    description: 'Support incident response for payment method.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.support.ai_incident_active',
+    description:
+      'Support incident response for default public notice for a matched connection incident.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.support.ai_incident_gateway_active',
+    description:
+      'Support incident response for matched gateway notice without a claim about payment.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.support.ai_incident_gateway_resolved',
+    description:
+      'Support incident response for gateway recovery without confirming account status.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.support.ai_incident_resolved_error',
+    description: 'Support incident response for personal error after recovery.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.support.ai_incident_resolved_os',
+    description: 'Support incident response for missing platform after recovery.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.support.ai_incident_resolved_app',
+    description: 'Support incident response for missing client after recovery.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.support.ai_incident_resolved_network',
+    description: 'Support incident response for missing network after recovery.',
+    format: 'PLAIN_TEXT',
+    placeholders: [],
+  },
+  {
+    key: 'bot.support.ai_incident_resolved_retry',
+    description: 'Support incident response for check another network after recovery.',
     format: 'PLAIN_TEXT',
     placeholders: [],
   },

@@ -568,6 +568,7 @@ export class DrizzleCustomerNotificationRepository implements CustomerNotificati
     subjectId: string,
     now: Date,
     tx: TransactionScope,
+    claim?: { id: string; lease: Date | null },
   ): Promise<boolean> {
     const tenantId = requireTenantId(scope);
     const rows = await this.exec(tx)
@@ -579,6 +580,17 @@ export class DrizzleCustomerNotificationRepository implements CustomerNotificati
           eq(customerNotifications.kind, kind),
           eq(customerNotifications.subjectId, subjectId),
           eq(customerNotifications.state, 'PENDING'),
+          claim === undefined
+            ? undefined
+            : and(
+                eq(customerNotifications.id, claim.id),
+                claim.lease === null
+                  ? isNull(customerNotifications.nextAttemptAt)
+                  : and(
+                      eq(customerNotifications.nextAttemptAt, claim.lease),
+                      gt(customerNotifications.nextAttemptAt, now),
+                    ),
+              ),
           isNull(customerNotifications.sendStartedAt),
         ),
       )

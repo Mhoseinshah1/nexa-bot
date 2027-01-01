@@ -1,3 +1,4 @@
+import type { IncidentInputs } from '../domain/incident-evidence.js';
 import type {
   CurrencyCode,
   OrderPurpose,
@@ -60,11 +61,13 @@ export interface SupportContextReader {
     since?: Date,
   ): Promise<boolean>;
 
-  /**
-   * ACTIVE incidents with a customer message that reach this customer under the notice
-   * audience's own rule (`IncidentRepository.audience`): a live service on the incident's
-   * scope, or any live service when the incident names no panel, location or product.
-   */
+  /** A bounded read of the current service and payment audience, never the broadcast audience. */
+  incidentEvidence?(
+    scope: TenantContext,
+    customerId: UserId,
+    now: Date,
+    tx?: unknown,
+  ): Promise<IncidentInputs>;
   activeIncidentNotices(
     scope: TenantContext,
     customerId: UserId,
@@ -108,6 +111,7 @@ export interface SupportPaymentFact {
 }
 
 export interface SupportIncidentFact {
+  readonly resolvedAt?: Date;
   readonly customerMessage: string;
   readonly startedAt: Date;
   readonly scheduledEndAt: Date | null;

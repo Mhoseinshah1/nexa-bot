@@ -1,3 +1,10 @@
+import { hashRequest } from '../../../platform/idempotency/infrastructure/drizzle-idempotency-store.js';
+import { PAYMENT_GATEWAY_DESCRIPTORS, PAYMENT_GATEWAY_PROVIDERS } from '@nexa/contracts';
+import {
+  RECENT_RESOLUTION_MS,
+  relevantIncidents,
+  type IncidentInputs,
+} from '../domain/incident-evidence.js';
 import { and, desc, eq, gte, ne, sql, type SQL } from 'drizzle-orm';
 import type {
   CurrencyCode,
@@ -268,73 +275,85 @@ export class DrizzleSupportContextReader implements SupportContextReader {
     };
   }
 
-  /**
-   * `DrizzleIncidentRepository.audience`'s matching rule, for ONE customer and every ACTIVE
-   * incident at once:
-   *
-   *  - the customer has a LIVE service (`ACTIVE`/`SUSPENDED`) on the incident's scope — a
-   *    panel it names, the panel of a location it names, or a product it names;
-   *  - an incident that names no panel, no RESOLVABLE location and no product (a gateway
-   *    outage, an installation-wide window) reaches every customer with a live service —
-   *    exactly as `audience` treats an empty `panels` list and an empty `products` list.
-   *
-   * Only the service match is mirrored. `audience` also asks whether a notice can be
-   * DELIVERED (customer ACTIVE, a reachable bot); that is the notice lane's question, not
-   * whether this customer is affected. An integration test pins the two answers equal for
-   * a deliverable customer. SCHEDULED incidents are not read (`OQ-TB-14`), and only
-   * `customer_message` leaves the row — never the title or the description.
-   */
   async activeIncidentNotices(
     scope: TenantContext,
     customerId: UserId,
     limit: number,
   ): Promise<readonly SupportIncidentFact[]> {
-    const tenantId = requireTenantId(scope);
-    const result = await this.db.execute(sql`
-      SELECT i.customer_message, i.started_at, i.scheduled_end_at
-        FROM incidents i
-       WHERE i.tenant_id = ${tenantId}
-         AND i.status = 'ACTIVE'
-         AND i.customer_message IS NOT NULL
-         AND EXISTS (
-           SELECT 1 FROM services s
-            WHERE s.tenant_id = i.tenant_id
-              AND s.customer_id = ${customerId}
-              AND s.state IN ('ACTIVE', 'SUSPENDED')
-              AND (
-                NOT EXISTS (
-                  SELECT 1 FROM incident_targets t
-                   WHERE t.tenant_id = i.tenant_id AND t.incident_id = i.id
-                     AND (t.kind IN ('PANEL', 'PRODUCT')
-                          OR (t.kind = 'LOCATION' AND EXISTS (
-                                SELECT 1 FROM service_locations l
-                                 WHERE l.tenant_id = t.tenant_id
-                                   AND l.id::text = lower(t.ref)))))
-                OR EXISTS (
-                  SELECT 1 FROM incident_targets t
-                   WHERE t.tenant_id = i.tenant_id AND t.incident_id = i.id
-                     AND ((t.kind = 'PANEL' AND lower(t.ref) = s.panel_id::text)
-                          OR (t.kind = 'PRODUCT' AND lower(t.ref) = s.product_id::text)
-                          OR (t.kind = 'LOCATION' AND EXISTS (
-                                SELECT 1 FROM service_locations l
-                                 WHERE l.tenant_id = t.tenant_id
-                                   AND l.id::text = lower(t.ref)
-                                   AND l.panel_id = s.panel_id))))
-              )
-         )
-       ORDER BY i.started_at DESC, i.id DESC
-       LIMIT ${Math.max(1, limit)}`);
-    return (
-      result.rows as {
-        customer_message: string;
-        started_at: Date | string;
-        scheduled_end_at: Date | string | null;
-      }[]
-    ).map((row) => ({
-      customerMessage: row.customer_message,
-      startedAt: new Date(row.started_at),
-      scheduledEndAt: row.scheduled_end_at === null ? null : new Date(row.scheduled_end_at),
+    const now = new Date();
+    const evidence = await this.incidentEvidence(scope, customerId, now);
+    const active = {
+      ...evidence,
+      incidents: evidence.incidents.filter((row) => row.resolved === null),
+    };
+    return relevantIncidents(active, '', now, limit).facts.map((row) => ({
+      customerMessage: row.message,
+      startedAt: new Date(row.start),
+      scheduledEndAt: row.end ? new Date(row.end) : null,
     }));
+  }
+
+  async incidentEvidence(
+    scope: TenantContext,
+    customerId: UserId,
+    now: Date,
+    tx?: unknown,
+  ): Promise<IncidentInputs> {
+    const tenantId = requireTenantId(scope);
+    const executor: Executor = (tx as TransactionScope | undefined)?.tx ?? this.db;
+    // A separate statement after this lock sees an incident that committed during the wait.
+    if (tx !== undefined)
+      await executor.execute(
+        sql`SELECT pg_advisory_xact_lock_shared(hashtextextended('incident:' || ${tenantId}::text,0))`,
+      );
+    const result = await executor.execute(sql`
+      WITH notices AS MATERIALIZED (
+        SELECT i.id,i.version,i.customer_message AS message,i.started_at AS start,
+               i.scheduled_end_at AS "end", i.resolved_at AS resolved,i.updated_at AS updated,
+               i.support_audience AS audience,
+               coalesce((SELECT jsonb_agg(jsonb_build_object('kind',t.kind,'ref',t.ref) ORDER BY t.kind,t.ref)
+                           FROM incident_targets t WHERE t.tenant_id=i.tenant_id AND t.incident_id=i.id),'[]') AS targets
+        FROM incidents i WHERE i.tenant_id=${tenantId} AND i.customer_message IS NOT NULL AND i.started_at IS NOT NULL
+          AND (i.status='ACTIVE' OR (i.status='RESOLVED' AND i.resolved_at>${new Date(now.getTime() - RECENT_RESOLUTION_MS)} AND i.resolved_at<=${now}))
+      )
+      SELECT (SELECT jsonb_agg(n ORDER BY (n.resolved IS NULL) DESC,coalesce(n.resolved,n.start) DESC,n.id) FROM notices n) AS incidents,
+      CASE WHEN EXISTS (SELECT 1 FROM notices) THEN (
+        SELECT jsonb_agg(jsonb_build_object('id',s.id,'panel',s.panel_id,'product',s.product_id,
+            'name',lower(s.provider_username),'location',loc.id,'label',coalesce(loc.label,s.location_label,p.service_location_label,''))
+            ORDER BY s.id)
+        FROM services s
+        LEFT JOIN products p ON p.tenant_id=s.tenant_id AND p.id=s.product_id
+        LEFT JOIN LATERAL (
+          SELECT l.id,l.label FROM service_locations l
+          WHERE l.tenant_id=s.tenant_id AND l.panel_id=s.panel_id
+            AND (l.product_id=s.product_id OR l.product_id IS NULL)
+            AND ((s.location_key IS NULL AND l.is_initial) OR l.location_key=s.location_key)
+          ORDER BY (l.product_id IS NOT NULL) DESC,l.id LIMIT 1
+        ) loc ON true
+        WHERE s.tenant_id=${tenantId} AND s.customer_id=${customerId} AND s.state IN ('ACTIVE','SUSPENDED')
+      ) END AS services,
+      CASE WHEN EXISTS (SELECT 1 FROM notices WHERE targets @> '[{"kind":"GATEWAY"}]') THEN (
+         SELECT jsonb_agg(jsonb_build_array(p.gateway_provider,p.method,p.code,o.code) ORDER BY p.id)
+         FROM payments p JOIN payment_gateways g ON g.tenant_id=p.tenant_id AND g.provider=p.gateway_provider
+         LEFT JOIN orders o ON o.tenant_id=p.tenant_id AND o.id=p.order_id AND o.customer_id=p.customer_id
+         WHERE p.tenant_id=${tenantId} AND p.customer_id=${customerId} AND p.business_domain='VPN'
+           AND p.archived_at IS NULL AND p.state IN ('PENDING','UNKNOWN')
+           AND (p.order_id IS NULL OR o.id IS NOT NULL)
+      ) END AS routes`);
+    const row = result.rows[0] as unknown as Omit<IncidentInputs, 'services'> & {
+      services: (IncidentInputs['services'][number] & { name: string | null })[] | null;
+      routes: [PaymentGatewayProvider, string, string, string | null][] | null;
+    };
+    const gateways = (row.routes ?? [])
+      .filter(
+        ([g, m]) =>
+          PAYMENT_GATEWAY_PROVIDERS.includes(g) && PAYMENT_GATEWAY_DESCRIPTORS[g].settlesVia === m,
+      )
+      .map(([provider, , code, order]) => ({ provider, code, order }));
+    const services = (row.services ?? []).map(({ name, ...s }) =>
+      name ? { ...s, selector: hashRequest({ tenantId, customerId, name }) } : s,
+    );
+    return { incidents: row.incidents ?? [], services, gateways };
   }
 
   async serviceCardFacts(

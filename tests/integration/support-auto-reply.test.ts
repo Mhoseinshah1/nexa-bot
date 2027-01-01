@@ -46,6 +46,7 @@ import {
   tenantB,
   type TestContext,
 } from './harness';
+import { AudienceFixtures } from './audience-fixtures';
 import { priceSyntheticOpenAi } from './support-dispatch-fixtures';
 
 /**
@@ -435,6 +436,11 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
             .join('\n');
           contextConversation = options?.conversationId;
           return {
+            incidentSnapshot: await c.supportContext.incidentSnapshotFor(
+              tenantA,
+              _customer,
+              contextQuery ?? '',
+            ),
             json: priced?.json ?? '{"services":[{"alias":"S1"}]}',
             ...(priced === null ? {} : { priceFamily: priced.priceFamily }),
             aliases: new Map([['S1', 'سرویس user123']]),
@@ -1555,6 +1561,47 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
       expect(stamp.rows).toEqual([{ state: 'SUPERSEDED', send_started_at: null }]);
     },
   );
+
+  it('AI-01: resolution after generation supersedes the queued Business answer at dispatch', async () => {
+    const c = ctx.container;
+    const id = c.ids.uuid();
+    await db()
+      .execute(sql`INSERT INTO incidents (id,tenant_id,kind,severity,status,title,customer_message,started_at,created_at,updated_at)
+      VALUES (${id},${tenantA.tenantId},'INCIDENT','MAJOR','ACTIVE','test','در حال بررسی',now(),now(),now())`);
+    const first = await record(message());
+    const fixtures = new AudienceFixtures(ctx, SEED_IDS.tenantA);
+    const [owner] = (
+      await db().execute(
+        sql`SELECT id FROM customers WHERE tenant_id=${tenantA.tenantId} AND telegram_user_id=${CUSTOMER}`,
+      )
+    ).rows as { id: string }[];
+    await fixtures.service({ customerId: owner!.id, panelId: await fixtures.panel() });
+    await tick();
+    const [queued] = await autoRows(first.conversationId);
+    expect(queued?.state).toBe('PENDING');
+    await db().execute(
+      sql`UPDATE incidents SET status='RESOLVED',resolved_at=now(),version=version+1 WHERE id=${id}`,
+    );
+    c.setInstallationTenant(tenantA.tenantId);
+    const send = vi
+      .spyOn(c.businessTransport, 'sendText')
+      .mockResolvedValue({ outcome: 'DELIVERED', messageId: 911, sentAt: null });
+    try {
+      await c.businessOutboundLoop.tick();
+      expect(send.mock.calls.map(([, , message]) => message.text)).not.toContain(
+        grounded.replyText,
+      );
+      expect(
+        (
+          await db().execute(
+            sql`SELECT state,send_started_at FROM business_outbound_messages WHERE id=${queued!.id}`,
+          )
+        ).rows,
+      ).toEqual([{ state: 'SUPERSEDED', send_started_at: null }]);
+    } finally {
+      send.mockRestore();
+    }
+  });
 
   it('supersedes a queued Business reply at the send stamp after a newer customer question', async () => {
     const c = ctx.container;
@@ -3353,6 +3400,42 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
       expect(await outcomes(id)).toEqual(['sent_clarifying', 'sent_clarifying']);
     });
 
+    it.each([false, true])(
+      'AI-01: an unlinked bot start URL reaches the real stamp only until the account links (%s)',
+      async (linked) => {
+        const c = ctx.container;
+        c.setInstallationTenant(tenantA.tenantId);
+        const stranger = '7000099';
+        flags = { ...flags, identityLinked: false };
+        next = askOut('کدام سرویس؟', { topic: 'SERVICE_INFO' });
+        const { conversationId: id } = await record(
+          message({ text: 'سرویسم کی تموم میشه؟', chatId: stranger, fromUserId: stranger }),
+        );
+        await tick();
+        expect((await autoJobs(id)).at(-1)?.outcome).toBe('sent_link');
+        if (linked) {
+          const customer = await new AudienceFixtures(ctx, SEED_IDS.tenantA).customer({
+            telegramUserId: stranger,
+          });
+          await db().execute(
+            sql`UPDATE business_conversations SET customer_id=${customer} WHERE id=${id}`,
+          );
+        }
+        const send = vi
+          .spyOn(c.businessTransport, 'sendText')
+          .mockResolvedValue({ outcome: 'DELIVERED', messageId: 177, sentAt: null });
+        try {
+          await c.businessOutboundLoop.tick();
+          expect((await autoRows(id)).at(-1)?.state).toBe(linked ? 'SUPERSEDED' : 'DELIVERED');
+          expect(send.mock.calls.some(([, , m]) => m.text.includes('?start=support'))).toBe(
+            !linked,
+          );
+        } finally {
+          send.mockRestore();
+        }
+      },
+    );
+
     it('item 16: an unlinked customer gets a general question; account topics stay behind identity', async () => {
       const STRANGER = '7000099';
       flags = { ...flags, identityLinked: false };
@@ -4364,8 +4447,6 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
     });
 
     it('A6: NO_ACTION on anything else still hands off as before', async () => {
-      // Phase 4 PR-1: on an allowlisted safe topic a NO_ACTION closes silently whatever the
-      // customer wrote — no handoff for a message the model judged needs no answer.
       next = closing();
       const quiet = (
         await record(
@@ -4373,8 +4454,11 @@ describe('AUTO_REPLY_SAFE, handoff and tickets (TB7)', () => {
         )
       ).conversationId;
       await tick();
-      expect(await conversation(quiet)).toMatchObject({ state: 'AI_ACTIVE', handoffReason: null });
-      expect((await autoJobs(quiet)).at(-1)).toMatchObject({ outcome: 'no_action' });
+      expect(await conversation(quiet)).toMatchObject({
+        state: 'HANDOFF_REQUIRED',
+        handoffReason: 'DECISION_NOT_REPLY',
+      });
+      expect((await autoJobs(quiet)).at(-1)).toMatchObject({ outcome: 'guard_decision' });
       const cases: { text: string; output: SupportAiOutcome; reason: string }[] = [
         // closing, but a topic off the allowlist
         { text: 'مرسی', output: closing({ topic: 'PLAN_INFO' }), reason: 'DECISION_NOT_REPLY' },

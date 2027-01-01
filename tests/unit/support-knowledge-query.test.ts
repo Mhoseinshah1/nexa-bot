@@ -1,3 +1,5 @@
+import { createTranslator } from '@nexa/i18n';
+import { createIncidentMessages } from '../../apps/api/src/modules/commerce/support-context/domain/incident-messages.js';
 import { describe, expect, it } from 'vitest';
 import type { SupportContextBuild } from '../../apps/api/src/modules/commerce/support-context/application/support-context.builder';
 import {
@@ -454,6 +456,7 @@ describe('A8 — the context source builds the query', () => {
     const read: unknown[] = [];
     const source = new TbSupportContextSource(
       {
+        incidentMessages: createIncidentMessages(createTranslator()),
         build: async (_scope, _customer, options) => {
           asked.push(options?.query);
           return build;
@@ -491,6 +494,7 @@ describe('A8 — the context source builds the query', () => {
     const asked: unknown[] = [];
     const source = new TbSupportContextSource(
       {
+        incidentMessages: createIncidentMessages(createTranslator()),
         build: async (_scope, _customer, options) => {
           asked.push(options?.query);
           return build;

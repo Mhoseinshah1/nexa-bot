@@ -55,10 +55,12 @@ export interface BusinessOutboundServiceDeps {
     scope: ScopeContext,
     row: BusinessOutboundRecord,
     tx: TransactionScope,
+    customerId: string | null,
   ) => Promise<
     | boolean
     | { readonly paymentReview: string; readonly jobId: string }
     | { readonly financeRejected: true }
+    | { readonly incidentRejected: true }
     | { readonly imageRejected: true }
   >;
   /**
@@ -293,8 +295,13 @@ export class BusinessOutboundService {
         return null;
       }
       const currentReply =
-        row.origin === 'AUTO'
-          ? ((await this.deps.autoKnowledgeStillCurrent?.(scope, row, tx)) ?? true)
+        row.origin === 'AUTO' || row.origin === 'ASSIST'
+          ? ((await this.deps.autoKnowledgeStillCurrent?.(
+              scope,
+              row,
+              tx,
+              conversation?.customerId ?? null,
+            )) ?? true)
           : true;
       if (currentReply !== true) {
         const paymentReview =
@@ -307,6 +314,8 @@ export class BusinessOutboundService {
           {
             state: 'SUPERSEDED',
             fromStamped: false,
+            lease: row.nextAttemptAt,
+            checkedAt: this.deps.clock.now(),
             failureCode:
               paymentReview !== null
                 ? 'support_ai.payment_review_required'
@@ -314,13 +323,15 @@ export class BusinessOutboundService {
                   ? 'support_ai.payment_proof_unverified'
                   : imageRejected
                     ? 'support_ai.image_source_changed'
-                    : 'support_ai.knowledge_changed',
+                    : currentReply !== false && 'incidentRejected' in currentReply
+                      ? 'support_ai.incident_changed'
+                      : 'support_ai.knowledge_changed',
             attempted: false,
             now,
           },
           tx,
         );
-        if (superseded && !financeRejected) {
+        if (superseded && !financeRejected && row.origin === 'AUTO') {
           if (imageRejected) {
             await this.deps.control.handOff(
               scope,
@@ -430,7 +441,7 @@ export class BusinessOutboundService {
         scope,
         row.id,
         row.nextAttemptAt,
-        now,
+        this.deps.clock.now(),
         tx,
       );
       return stamped ? { conversation, text } : null;

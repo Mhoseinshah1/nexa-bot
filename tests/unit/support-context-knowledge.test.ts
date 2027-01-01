@@ -1,3 +1,5 @@
+import { createTranslator } from '@nexa/i18n';
+import { createIncidentMessages } from '../../apps/api/src/modules/commerce/support-context/domain/incident-messages.js';
 import { I18nSupportFactFormatter } from '../../apps/api/src/modules/commerce/support-context/infrastructure/i18n-support-fact-formatter';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -119,6 +121,7 @@ function deps(over: {
   faqs?: { id: string; question: string; answer: string }[];
 }): SupportContextBuilderDeps {
   return {
+    incidentMessages: createIncidentMessages(createTranslator()),
     customers: { findById: async () => null as unknown as CustomerRecord },
     services: { supportServicesForCustomer: async () => [] },
     reader: {
@@ -427,6 +430,23 @@ describe('D2 — the builder over realistic sizes', () => {
     expect(byName.get('App 1')?.guide).toBe('');
     expect(byName.get('App 2')?.guide.length).toBeGreaterThan(0);
     expect(built.payload.knowledge.some((k) => k.question === 'راهنمای App 1')).toBe(true);
+  });
+
+  it('AI-10: omits incompatible regions and clients and shows the matching passage beyond 2400', async () => {
+    const articles = [
+      article('اتصال به آلمان با v2rayNG', 100),
+      article('اتصال به هلند با هیدیفای', 100),
+      article('اتصال به هلند با v2rayNG روی آیفون', 100),
+      article('اتصال به هلند با v2rayNG', 100, {
+        body: 'الف '.repeat(850) + 'برای خطای unknownca گواهی برنامه را بررسی کنید.',
+      }),
+    ];
+    const built = await new SupportContextBuilder(deps({ articles })).build(scope, null, {
+      query: 'اتصال به هلند با v2rayNG اندروید خطای unknownca',
+    });
+    expect(built.payload.knowledge.map((k) => k.question)).toEqual([articles[3]!.title]);
+    expect(built.payload.knowledge[0]?.answer).toContain('unknownca');
+    expect(built.payload.knowledge[0]!.answer.length).toBeLessThanOrEqual(2400);
   });
 
   it('a built FAQ article is read once, and the live FAQ joins the ranking', async () => {

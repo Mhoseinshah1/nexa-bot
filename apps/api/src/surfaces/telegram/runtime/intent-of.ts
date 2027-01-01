@@ -224,7 +224,7 @@ import {
   isUsernameToggleField,
   parseCatalogPage,
 } from './callbacks.js';
-import type { BotCommand, BotIntent } from './intents.js';
+import { ADMIN_ASSISTANT_CALLBACKS, type BotCommand, type BotIntent } from './intents.js';
 
 /** The four administrator callbacks, prefix to intent. Each carries one UUIDv7. */
 const ADMIN_REFUND_REQUEST_CALLBACKS: readonly (readonly [string, BotIntent])[] = [
@@ -1188,6 +1188,18 @@ export function intentOf(update: unknown, menu: MainMenuRoutes = NO_MENU): BotCo
      * rather than a 500 at a cast, and an id belonging to another tenant finds nothing
      * because every repository read is tenant-scoped.
      */
+    if (data === ADMIN_ASSISTANT_CALLBACKS.open)
+      return { intent: 'ADMIN_ASSISTANT', targetId: null, callbackQueryId: id };
+    if (
+      data.startsWith(ADMIN_ASSISTANT_CALLBACKS.confirm) ||
+      data.startsWith(ADMIN_ASSISTANT_CALLBACKS.choose)
+    ) {
+      const command = callbackCommand('ADMIN_ASSISTANT', data.slice(data.lastIndexOf(':') + 1), id);
+      return {
+        ...command,
+        args: [data.startsWith(ADMIN_ASSISTANT_CALLBACKS.choose) ? 'choose' : 'confirm'],
+      };
+    }
     if (data === ADMIN_PANEL_CALLBACK_PREFIX) {
       return { intent: 'ADMIN_PANEL', targetId: null, callbackQueryId: id };
     }
@@ -1585,6 +1597,13 @@ export function intentOf(update: unknown, menu: MainMenuRoutes = NO_MENU): BotCo
    * makes `123456789` a Telegram account and `owner` an administrator is a question for
    * the services that look them up.
    */
+  if (command === '/assistant' && trimmed.startsWith('/'))
+    return {
+      intent: 'ADMIN_ASSISTANT',
+      targetId: null,
+      callbackQueryId: null,
+      args: [trimmed.replace(/^\S+\s*/u, '')],
+    };
   if (command === `/${ADMIN_MENU_COMMAND}`) {
     return { intent: 'ADMIN_PANEL', targetId: null, callbackQueryId: null };
   }

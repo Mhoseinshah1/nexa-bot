@@ -37,9 +37,9 @@ describe('the arrangement', () => {
   });
 
   it.each(['tasks', 'classic'] as const)(
-    'respects the permission matrix for all 68 destinations in %s',
+    'respects the permission matrix for all 69 destinations in %s',
     (menu) => {
-      expect(NAV).toHaveLength(68);
+      expect(NAV).toHaveLength(69);
       for (const permissions of [PERMISSION_KEYS, ['payments.view'] as const, [] as const]) {
         const owner = permissions === PERMISSION_KEYS;
         const permitted = NAV.filter((entry) =>

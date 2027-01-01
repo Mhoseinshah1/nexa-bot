@@ -1,3 +1,4 @@
+import { SupportSimulation } from './support-simulation';
 import { useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import {
@@ -70,6 +71,7 @@ export function TestConsoleCard({
   mode: SupportAiMode;
   maySearchCustomers: boolean;
 }) {
+  const [paid, setPaid] = useState(false);
   const [question, setQuestion] = useState('');
   const [customer, setCustomer] = useState<CustomerSummaryResponse | null>(null);
   const submission = useSubmissionKey();
@@ -83,65 +85,75 @@ export function TestConsoleCard({
   });
   const result = run.data;
   return (
-    <Card title={t('web.saic_title')} hint={t('web.saic_hint')}>
-      <form
-        className="stack"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (question.trim() !== '')
-            run.mutate({ question: question.trim(), customerId: customer?.id ?? null });
-        }}
-      >
-        <Banner tone="info" slim>
-          {t('web.saic_sends_nothing')}
-        </Banner>
-        {mode === 'OFF' && <Banner tone="warn">{t('web.saic_off')}</Banner>}
-        <Field label={t('web.saic_question')} htmlFor="sai-console-question">
-          <textarea
-            id="sai-console-question"
-            className="input"
-            rows={3}
-            maxLength={SUPPORT_TEST_QUESTION_MAX}
-            value={question}
-            onChange={(event) => setQuestion(event.target.value)}
-          />
-        </Field>
-        {customer === null ? (
-          <CustomerPicker
-            inputId="sai-console-customer"
-            maySearch={maySearchCustomers}
-            onPick={setCustomer}
-          />
-        ) : (
-          <Field label={t('web.saic_customer')}>
-            <div className="customer-picker-chosen" role="group">
-              <CustomerIdentity customer={customer} />
-              <Button size="sm" variant="ghost" onClick={() => setCustomer(null)}>
-                {t('web.customer_picker_change')}
-              </Button>
-            </div>
-            <p className="muted small">{t('web.saic_customer_hint')}</p>
-          </Field>
-        )}
-        {customer === null && <p className="muted small">{t('web.saic_unlinked_hint')}</p>}
-        <div className="form-actions">
-          <button
-            type="submit"
-            className="btn primary"
-            disabled={mode === 'OFF' || question.trim() === '' || run.isPending}
+    <div className="stack">
+      <SupportSimulation />
+      <label className="row">
+        <input type="checkbox" checked={paid} onChange={(ev) => setPaid(ev.target.checked)} />
+        {t('web.sim_paid')}
+      </label>
+      {mode === 'OFF' && <Banner tone="warn">{t('web.saic_off')}</Banner>}
+      {paid && (
+        <Card title={t('web.saic_title')} hint={t('web.saic_hint')}>
+          <form
+            className="stack"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (paid && mode !== 'OFF' && !run.isPending && question.trim() !== '')
+                run.mutate({ question: question.trim(), customerId: customer?.id ?? null });
+            }}
           >
-            {t(run.isPending ? 'web.saic_running' : 'web.saic_run')}
-          </button>
-        </div>
-      </form>
-      {run.error !== null && (
-        <Banner tone="danger" role="alert">
-          {supportAiFault(run.error)}
-          <ErrorRef error={run.error} />
-        </Banner>
+            <Banner tone="info" slim>
+              {t('web.saic_sends_nothing')}
+            </Banner>
+
+            <Field label={t('web.saic_question')} htmlFor="sai-console-question">
+              <textarea
+                id="sai-console-question"
+                className="input"
+                rows={3}
+                maxLength={SUPPORT_TEST_QUESTION_MAX}
+                value={question}
+                onChange={(event) => setQuestion(event.target.value)}
+              />
+            </Field>
+            {customer === null ? (
+              <CustomerPicker
+                inputId="sai-console-customer"
+                maySearch={maySearchCustomers}
+                onPick={setCustomer}
+              />
+            ) : (
+              <Field label={t('web.saic_customer')}>
+                <div className="customer-picker-chosen" role="group">
+                  <CustomerIdentity customer={customer} />
+                  <Button size="sm" variant="ghost" onClick={() => setCustomer(null)}>
+                    {t('web.customer_picker_change')}
+                  </Button>
+                </div>
+                <p className="muted small">{t('web.saic_customer_hint')}</p>
+              </Field>
+            )}
+            {customer === null && <p className="muted small">{t('web.saic_unlinked_hint')}</p>}
+            <div className="form-actions">
+              <button
+                type="submit"
+                className="btn primary"
+                disabled={mode === 'OFF' || question.trim() === '' || run.isPending}
+              >
+                {t(run.isPending ? 'web.saic_running' : 'web.saic_run')}
+              </button>
+            </div>
+          </form>
+          {run.error !== null && (
+            <Banner tone="danger" role="alert">
+              {supportAiFault(run.error)}
+              <ErrorRef error={run.error} />
+            </Banner>
+          )}
+          {result !== undefined && <ConsoleResult result={result} />}
+        </Card>
       )}
-      {result !== undefined && <ConsoleResult result={result} />}
-    </Card>
+    </div>
   );
 }
 

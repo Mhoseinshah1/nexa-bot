@@ -196,11 +196,18 @@ describe('the page header (X1, X3, X4)', () => {
   });
 });
 
+async function renderUsersRoute() {
+  // Load the real module before starting the DOM query. Compiling this lazy route
+  // on a cold Vitest worker can otherwise consume the entire heading wait.
+  await import('../../apps/web/src/pages/users');
+  stubApi([session, { url: '/customers', body: { customers: [], nextCursor: null } }]);
+  act(() => navigate('/users', { replace: true, force: true }));
+  renderPage(<App />);
+}
+
 describe('the shell around it (A1, X11)', () => {
   it('puts the title in the page header and the breadcrumb under the top bar, not in it', async () => {
-    stubApi([session, { url: '/customers', body: { customers: [], nextCursor: null } }]);
-    act(() => navigate('/users', { replace: true, force: true }));
-    renderPage(<App />);
+    await renderUsersRoute();
     const heading = await screen.findByRole('heading', { level: 1, name: t('web.users_title') });
     const topbar = document.querySelector('.topbar') as HTMLElement;
     expect(topbar.contains(heading)).toBe(false);
@@ -270,9 +277,7 @@ describe('the shell around it (A1, X11)', () => {
 
 describe('a new page opens at its top', () => {
   it('resets the one scroller on a pathname change, never on a query change', async () => {
-    stubApi([session, { url: '/customers', body: { customers: [], nextCursor: null } }]);
-    act(() => navigate('/users', { replace: true, force: true }));
-    renderPage(<App />);
+    await renderUsersRoute();
     await screen.findByRole('heading', { level: 1, name: t('web.users_title') });
     const scroller = document.getElementById('main') as HTMLElement;
 

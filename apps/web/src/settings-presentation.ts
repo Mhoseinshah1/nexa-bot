@@ -759,6 +759,12 @@ export const SETTING_PRESENTATION: Readonly<Record<SettingKey, SettingPresentati
     group: 'support',
     control: { kind: 'boolean', on: 'web.backup_schedule_on', off: 'web.backup_schedule_off' },
   },
+  'support.ai.admin_chat_enabled': {
+    title: 'web.assistant_title',
+    description: 'web.assistant_setting',
+    group: 'support',
+    control: { kind: 'boolean', on: 'web.backup_schedule_on', off: 'web.backup_schedule_off' },
+  },
   'support.knowledge.cache_enabled': {
     title: 'web.setting_support_knowledge_cache',
     description: 'web.setting_support_knowledge_cache_desc',

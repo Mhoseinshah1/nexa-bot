@@ -1,3 +1,4 @@
+import { adviceKey } from './advice-key.js';
 import { UNLIMITED_TRAFFIC_BYTES, type SupportTroubleshootingEvidence } from '@nexa/contracts';
 import {
   knowledgePlatformInText,
@@ -215,22 +216,21 @@ export function recordedTroubleshootingStepResult(text: string): 'FAILED' | 'WOR
     .replace(/[.!]+$/u, '')
     .trim();
   if (
-    /^(?:نشد|درست نشد|وصل نشد|هنوز وصل نمیش(?:ه|ود)|باز(?:م| هم) قطع میش(?:ه|ود))$/u.test(response)
+    /^(?:نشد|درست نشد|وصل نشد|هنوز وصل نمی ?ش(?:ه|ود|م)|باز(?:م| هم) قطع میش(?:ه|ود)|(?:هنوزم?|بازم|باز هم) قطع(?:ه| است)?|مشکل پابرجا(?:ست| است)|(?:bazam|hanuz|hanooz) (?:ghat[e3]?|qat[e3]?))$/u.test(
+      response,
+    )
   )
     return 'FAILED';
-  return /^(?:شد|(?:الان )?درست شد|وصل شد|کار کرد)$/u.test(response) ? 'WORKED' : null;
+  return /^(?:شد|(?:الان |مال من )?(?:درست|حل) شد|وصل شد|کار کرد)$/u.test(response)
+    ? 'WORKED'
+    : null;
 }
 
 /** Match only sufficiently specific advice the records show the customer tried. */
 export function repeatsFailedAdvice(proposed: string, previous: string): boolean {
-  const format = (text: string) =>
-    normalizePersian(text)
-      .replace(/\s+/gu, ' ')
-      .replace(/[.!؟?]+$/u, '')
-      .trim();
   if (proposed.length > 1_500 || previous.length > 1_500) return false;
-  const prior = format(previous);
-  return prior.length >= 12 && format(proposed) === prior;
+  const prior = adviceKey(previous);
+  return prior.length >= 12 && adviceKey(proposed) === prior;
 }
 
 function uniqueMatch<Key extends string>(catalogue: Record<Key, RegExp>, text: string) {

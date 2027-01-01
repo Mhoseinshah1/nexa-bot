@@ -855,6 +855,10 @@ export class BusinessConversationService {
       readonly origin: Extract<BusinessOutboundOrigin, 'OPERATOR' | 'ASSIST'>;
     },
     within?: (row: BusinessOutboundRecord, tx: TransactionScope) => Promise<void>,
+    beforeTakeover?: (
+      conversation: BusinessConversationRecord,
+      tx: TransactionScope,
+    ) => Promise<void>,
   ): Promise<BusinessOutboundRecord> {
     if (actor.id === null) {
       throw errors.permissionDenied(
@@ -920,6 +924,7 @@ export class BusinessConversationService {
             'The Telegram Business connection for this conversation cannot send right now.',
           );
         }
+        await beforeTakeover?.(conversation, tx);
         const reason: BusinessTakeoverReason = 'OPERATOR_SEND';
         const held = (await this.humanSignal(scope, conversation, reason, now, tx)) ?? conversation;
         const row = await this.deps.outbound.insert(

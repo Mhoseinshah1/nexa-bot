@@ -8,6 +8,8 @@ import {
   type TenantContext,
 } from '@nexa/contracts';
 import { CATALOGUE_FA, PAYMENT_METHOD_NAMES_FA, formatMoney } from '@nexa/i18n';
+import { incidentQuestion, followIncident } from '../domain/incident-followup.js';
+
 import type { SupportContextBuilder } from '../../../commerce/support-context/application/support-context.builder.js';
 import type { KnowledgeArticleFact } from '../../../commerce/support-context/application/ports.js';
 import type { KnowledgeQuery } from '../../../commerce/support-context/domain/knowledge-relevance.js';
@@ -38,7 +40,7 @@ export interface PriorDecisionReader {
  */
 export class TbSupportContextSource implements SupportContextSource {
   constructor(
-    private readonly builder: Pick<SupportContextBuilder, 'build'>,
+    private readonly builder: Pick<SupportContextBuilder, 'build' | 'incidentMessages'>,
     /** A8: the earlier decisions the knowledge query reads. Without it, none are read. */
     private readonly prior: PriorDecisionReader | null = null,
   ) {}
@@ -54,16 +56,20 @@ export class TbSupportContextSource implements SupportContextSource {
       readonly transcript?: readonly SupportTranscriptLine[];
     } = {},
   ) {
+    const { incidentMessages } = this.builder;
     const {
       payload,
       knowledgeAvailable,
       references,
       protectedValues,
+      incidentSnapshot,
+      incidentReply,
       knowledgeStillCurrent,
       knowledgeVersions,
       knowledgeArticleRevisions,
     } = await this.builder.build(tenantOf(scope), customerId, {
       query: await this.queryFor(scope, options),
+      question: incidentQuestion(incidentMessages, options.transcript, options.query ?? ''),
       ...(options.assist === true ? { assist: true } : {}),
       ...(options.previewArticles === undefined
         ? {}
@@ -87,8 +93,16 @@ export class TbSupportContextSource implements SupportContextSource {
         return revision == null ? [] : [[alias, revision] as const];
       }),
     );
+    const notice = followIncident(incidentMessages, incidentReply, options.transcript);
     return {
       json: JSON.stringify(payload),
+      ...(incidentSnapshot ? { incidentSnapshot } : {}),
+      ...(notice
+        ? {
+            incidentReply: notice,
+            incidentTemplate: incidentMessages.incidentMessageKey(notice.replyText) ?? null,
+          }
+        : {}),
       ...(protectedValues === undefined ? {} : { protectedValues }),
       aliases,
       knowledgeAliases,

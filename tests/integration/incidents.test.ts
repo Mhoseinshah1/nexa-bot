@@ -1,3 +1,4 @@
+import { SupportToolPreparer } from '../../apps/api/src/modules/control/support-ai/application/support-tool-preparer';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -27,6 +28,8 @@ import {
   adminActorFor,
   createAdmin,
   createTestContext,
+  createTestContainer,
+  testConfig,
   makePanelSellable,
   SEED_IDS,
   tenantA,
@@ -133,6 +136,233 @@ describe('Phase E3 — incidents and maintenance', () => {
         roleKeys: ['operator'],
       }),
     );
+  });
+
+  async function enableAssistant() {
+    const c = ctx.container;
+    const setting = 'support.ai.admin_chat_enabled';
+    const current = await c.settingsService.get(tenantA, owner, setting);
+    await c.settingsService.set(tenantA, owner, {
+      key: setting,
+      value: true,
+      expectedVersion: current.version,
+      idempotencyKey: key(),
+    });
+    const p = await panel('Berlin');
+    await location(p, 'Germany');
+    return p;
+  }
+  it('AI-01: an owner previews in Web Admin, confirms exactly once, then resolves the persisted German outage through Telegram', async () => {
+    const c = ctx.container;
+    const ask = {
+      kind: 'ASK',
+      text: 'از الان بعضی سرویس‌های آلمان مشکل اتصال دارن، زمان رفع نداریم',
+    } as const;
+    await expect(c.incidentAssistant.turn(tenantA, owner, ask)).rejects.toThrow();
+    const p = await enableAssistant();
+    const draft = await c.incidentAssistant.turn(tenantA, owner, ask);
+    expect(draft.text).toContain('پیش‌نمایش');
+    expect((await c.incidents.list(tenantA, owner)).incidents).toHaveLength(0);
+    const confirm = { kind: 'CONFIRM', token: draft.proposal!.token } as const;
+    await expect(c.incidentAssistant.turn(tenantA, support, confirm)).rejects.toThrow();
+    await expect(c.incidentAssistant.turn(tenantB, owner, confirm)).rejects.toThrow();
+    await c.incidentAssistant.turn(tenantA, owner, confirm);
+    await c.incidentAssistant.turn(tenantA, owner, confirm);
+    const rows = (await c.incidents.list(tenantA, owner)).incidents;
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.incident).toMatchObject({
+      status: 'ACTIVE',
+      stopSales: false,
+      supportAudience: { countries: ['DE'] },
+    });
+    expect(await drainOf(p)).toBeNull();
+    // Two locations share the same panel. Only DE customers should hear the notice.
+    await location(p, 'Netherlands');
+    const de = await customerWithService('780001', p);
+    const nl = await customerWithService('780002', p);
+    const both = await customerWithService('780003', p);
+    await customerWithService('780003', p);
+    await c.database.db.execute(sql`
+      UPDATE services SET location_key='Germany', location_label='Germany' WHERE customer_id IN (${de},${both})`);
+    await c.database.db.execute(sql`
+      UPDATE services SET location_key='Netherlands', location_label='Netherlands' WHERE customer_id=${nl}
+        OR id=(SELECT id FROM services WHERE customer_id=${both} ORDER BY id LIMIT 1)`);
+    const askCustomer = (id: string, query = 'مشکل اتصال دارم') =>
+      c.supportContext.build(tenantA, id, { query });
+    const notice = await askCustomer(de);
+    expect(notice.incidentReply?.replyText).toContain('زمان قطعی رفع مشخص نیست');
+    const dispatch = new SupportToolPreparer({ templates: c.templateResolver, clock: c.clock });
+    expect(
+      await dispatch.prepareIncidentReply(
+        tenantA,
+        notice.incidentReply!,
+        c.supportContext.incidentMessages.incidentMessageKey(notice.incidentReply!.replyText),
+      ),
+    ).toEqual(notice.incidentReply);
+    expect((await askCustomer(nl)).incidentReply).toBeUndefined();
+    expect((await askCustomer(both)).incidentReply?.decision).toBe('ASK_CLARIFYING_QUESTION');
+    expect((await askCustomer(both, 'هلند وصل نیست')).incidentReply).toBeUndefined();
+    expect((await askCustomer(both, 'آلمان وصل نیست')).incidentReply?.replyText).toBe(
+      notice.incidentReply?.replyText,
+    );
+    await c.database.db.execute(
+      sql`UPDATE incidents SET started_at=now()-interval '1 hour',version=version+1 WHERE id=${rows[0]!.incident.id}`,
+    );
+    const telegram: ActorContext = { ...owner, type: 'TELEGRAM_ADMIN', surface: 'TELEGRAM' };
+    // A fresh worker has no local state from the web preview.
+    const fresh = createTestContainer(
+      testConfig({ TELEGRAM_API_BASE_URL: 'http://127.0.0.1:1' }),
+      'worker',
+    );
+    try {
+      fresh.setInstallationTenant(tenantA.tenantId);
+      const proposal = await fresh.incidentAssistant.turn(tenantA, telegram, {
+        kind: 'ASK',
+        text: 'همون مشکل یه ساعت پیش حل شد',
+      });
+      expect(proposal.text).toContain('ثبت رفع');
+      await fresh.incidentAssistant.turn(tenantA, telegram, {
+        kind: 'CONFIRM',
+        token: proposal.proposal!.token,
+      });
+    } finally {
+      await fresh.shutdown();
+    }
+    expect(await notice.knowledgeStillCurrent?.()).toBe(false);
+    const recovery = (await askCustomer(de, 'هنوز وصل نمی‌شم')).incidentReply;
+    expect(recovery?.replyText).toContain('رفع شده');
+    expect(
+      await dispatch.prepareIncidentReply(
+        tenantA,
+        recovery!,
+        c.supportContext.incidentMessages.incidentMessageKey(recovery!.replyText),
+      ),
+    ).toEqual(recovery);
+    expect((await askCustomer(nl, 'هنوز وصل نمی‌شم')).incidentReply).toBeUndefined();
+    expect((await c.incidents.get(tenantA, owner, rows[0]!.incident.id)).incident.status).toBe(
+      'RESOLVED',
+    );
+    expect(sent).toHaveLength(0);
+  });
+
+  it('assistant confirmation never changes targets after a stale choice or a private note', async () => {
+    const c = ctx.container;
+    await enableAssistant();
+    await location(await panel('Amsterdam'), 'Netherlands');
+    const ask = (text: string, selectedId?: string) =>
+      c.incidentAssistant.turn(tenantA, owner, { kind: 'ASK', text, selectedId });
+    const confirm = (token: string) =>
+      c.incidentAssistant.turn(tenantA, owner, { kind: 'CONFIRM', token });
+    const first = await ask('مشکل آلمان متن عمومی اختلال اتصال یادداشت  داخلی هلند فقط بین خودمان');
+    await confirm(first.proposal!.token);
+    const [saved] = (await c.incidents.list(tenantA, owner)).incidents;
+    expect(saved!.incident).toMatchObject({
+      customerMessage: 'اختلال اتصال',
+      description: 'هلند فقط بین خودمان',
+      supportAudience: { countries: ['DE'] },
+    });
+    await confirm((await ask('مشکل هلند')).proposal!.token);
+    const options = await ask('حل شد');
+    expect(options.choices).toHaveLength(2);
+    const id = options.choices![0]!.id;
+    await confirm((await ask('حل شد', id)).proposal!.token);
+    await expect(ask('حل شد', id)).rejects.toMatchObject({ code: 'support_ai.proposal_stale' });
+    await expect(ask('حل شد #bogus')).rejects.toMatchObject({ code: 'support_ai.proposal_stale' });
+    expect(
+      (await c.incidents.list(tenantA, owner)).incidents.filter(
+        (i) => i.incident.status === 'ACTIVE',
+      ),
+    ).toHaveLength(1);
+  });
+
+  it.each([
+    ['Hiddify', 'hiddify'],
+    ['وی تو ری ان جی', 'v2rayng'],
+  ] as const)(
+    'assistant confirmation changes only the requested audience and supports partial recovery and recurrence (%s)',
+    async (client, code) => {
+      const c = ctx.container;
+      await enableAssistant();
+      const apply = async (text: string) => {
+        const preview = await c.incidentAssistant.turn(tenantA, owner, { kind: 'ASK', text });
+        expect(preview.proposal, preview.text).toBeDefined();
+        return c.incidentAssistant.turn(tenantA, owner, {
+          kind: 'CONFIRM',
+          token: preview.proposal!.token,
+        });
+      };
+      await apply('مشکل آلمان اندروید ' + client + ' ایرانسل');
+      const [saved] = (await c.incidents.list(tenantA, owner)).incidents;
+      const id = saved!.incident.id;
+      const ref = '#' + id.slice(-8);
+      await apply('ویرایش ' + ref + ' برای همه اپراتورها');
+      const current = async () => (await c.incidents.get(tenantA, owner, id)).incident;
+      expect((await current()).supportAudience).toMatchObject({
+        platform: 'ANDROID',
+        apps: [code],
+        networks: [],
+      });
+      await apply('رفع جزئی ' + ref + ' فقط ایرانسل مونده');
+      expect((await current()).supportAudience).toMatchObject({
+        platform: 'ANDROID',
+        apps: [code],
+        networks: ['IRANCELL'],
+      });
+      await apply(ref + ' حل شد');
+      await apply('مشکل ' + ref + ' دوباره برگشت');
+      expect((await current()).status).toBe('RESOLVED');
+      expect(
+        (await c.incidents.list(tenantA, owner)).incidents.filter(
+          (i) => i.incident.status === 'ACTIVE',
+        ),
+      ).toHaveLength(1);
+    },
+  );
+
+  it('assistant confirmation cannot close a whole incident for a single recovered network', async () => {
+    const c = ctx.container;
+    await enableAssistant();
+    const ask = (text: string) => c.incidentAssistant.turn(tenantA, owner, { kind: 'ASK', text });
+    const apply = (token: string) =>
+      c.incidentAssistant.turn(tenantA, owner, { kind: 'CONFIRM', token });
+    await apply((await ask('مشکل آلمان ایرانسل و همراه اول')).proposal!.token);
+    const old = (await c.incidents.list(tenantA, owner)).incidents[0]!.incident;
+    const ref = '#' + old.id.slice(-8);
+    expect((await ask(ref + ' فقط ایرانسل حل شد')).proposal).toBeUndefined();
+    expect((await ask(ref + ' ایرانسل حل شد')).proposal).toBeUndefined();
+    expect((await ask(ref + ' رفع جزئی فقط رایتل مونده')).proposal).toBeUndefined();
+    const all = await ask(ref + ' حل شد');
+    expect(all.text).toContain('IRANCELL');
+    expect(all.text).toContain('MCI');
+    const remainder = await ask(ref + ' ایرانسل حل شد فقط همراه اول مونده');
+    await apply(remainder.proposal!.token);
+    expect((await c.incidents.get(tenantA, owner, old.id)).incident).toMatchObject({
+      status: 'ACTIVE',
+      supportAudience: { networks: ['MCI'] },
+    });
+  });
+
+  it('assistant confirmation rejects a different administrator and serializes duplicate creation across two administrators', async () => {
+    const c = ctx.container;
+    await enableAssistant();
+    const peer = adminActorFor(
+      await createAdmin(c, tenantA, { username: 'second-admin', roleKeys: ['owner'] }),
+    );
+    const ask = {
+      kind: 'ASK',
+      text: 'سرورهای آلمان فعلاً مشکل دارند و داریم بررسی می‌کنیم.',
+    } as const;
+    const [one, two] = await Promise.all(
+      [owner, peer].map((a) => c.incidentAssistant.turn(tenantA, a, ask)),
+    );
+    const confirm = { kind: 'CONFIRM', token: one!.proposal!.token } as const;
+    await expect(c.incidentAssistant.turn(tenantA, peer, confirm)).rejects.toThrow();
+    const results = await Promise.allSettled([
+      c.incidentAssistant.turn(tenantA, owner, confirm),
+      c.incidentAssistant.turn(tenantA, peer, { kind: 'CONFIRM', token: two!.proposal!.token }),
+    ]);
+    expect(results.filter((x) => x.status === 'fulfilled')).toHaveLength(1);
+    expect((await c.incidents.list(tenantA, owner)).incidents).toHaveLength(1);
   });
 
   // --- fixtures ----------------------------------------------------------------------------

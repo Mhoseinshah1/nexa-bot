@@ -105,7 +105,7 @@ import * as tutorialFlow from './runtime/tutorial-flow.js';
 import * as descriptionCaptureFlow from './runtime/admin-description-capture-flow.js';
 import * as adminFlow from './runtime/admin-flow.js';
 import * as adminReviewFlow from './runtime/admin-review-flow.js';
-import { hasAnyPanelSection } from './runtime/admin-common.js';
+import { hasAnyPanelSection, mayUseIncidentAssistant } from './runtime/admin-common.js';
 import * as purchaseFlow from './runtime/purchase-flow.js';
 import * as serverStepFlow from './runtime/server-step-flow.js';
 import * as checkoutFlow from './runtime/checkout-flow.js';
@@ -681,7 +681,7 @@ export class BotRuntime {
        * routes exactly as it did. A blocked customer who is an administrator is still one.
        */
       const descriptionCaptured =
-        repeatedReview || staleWizard
+        repeatedReview || staleWizard || command.intent === 'ADMIN_ASSISTANT'
           ? null
           : await descriptionCaptureFlow.descriptionCaptureTurn(this, scope, actor, command, input);
       answered =
@@ -1259,7 +1259,11 @@ export class BotRuntime {
      * It was two hand-kept copies, and they had already diverged over the reminders
      * section — see `PANEL_SECTION_PERMISSIONS` for what that cost.
      */
-    return hasAnyPanelSection(identity.permissions);
+    return (
+      hasAnyPanelSection(identity.permissions) ||
+      (mayUseIncidentAssistant(identity.permissions) &&
+        (await this.deps.incidentAssistant?.enabled(scope)) === true)
+    );
   }
 
   /**

@@ -583,7 +583,7 @@ describe('TB3 — support context', () => {
     expect(json).not.toContain(INCIDENT_DESCRIPTION);
   });
 
-  it('incident matching agrees with the notice audience, target shape by target shape', async () => {
+  it('AI-04: context is stricter than manual broadcast for gateway, unassigned and missing targets', async () => {
     const panel = await fx.panel();
     const otherPanel = await fx.panel();
     const me = await customer('900090');
@@ -626,8 +626,7 @@ describe('TB3 — support context', () => {
       expect(preview.recipients, shape).toBeLessThanOrEqual(1);
       verdicts[shape] = { audience: preview.recipients === 1, context: notices.length === 1 };
     }
-    for (const verdict of Object.values(verdicts)) expect(verdict.context).toBe(verdict.audience);
-    expect(Object.fromEntries(Object.entries(verdicts).map(([k, v]) => [k, v.context]))).toEqual({
+    expect(Object.fromEntries(Object.entries(verdicts).map(([k, v]) => [k, v.audience]))).toEqual({
       none: true,
       gateway: true,
       myPanel: true,
@@ -639,6 +638,182 @@ describe('TB3 — support context', () => {
       unknownLocation: true,
       otherPanelAndGateway: false,
     });
+    expect(Object.fromEntries(Object.entries(verdicts).map(([k, v]) => [k, v.context]))).toEqual({
+      none: true,
+      gateway: false,
+      myPanel: true,
+      otherPanel: false,
+      myProduct: true,
+      otherProduct: false,
+      myLocation: false,
+      otherLocation: false,
+      unknownLocation: false,
+      otherPanelAndGateway: false,
+    });
+  });
+
+  it('AI-01: an empty snapshot, a resolved incident and a foreign owner cannot authorize a queued message', async () => {
+    const me = await customer('900191');
+    const other = await customer('900192');
+    const panel = await fx.panel();
+    await liveService(me, panel);
+    const builder = ctx.container.supportContext;
+    const empty = await builder.build(tenantA, me, { query: 'وصل نمیشم' });
+    expect(await empty.knowledgeStillCurrent?.()).toBe(true);
+    await incident({
+      message: 'foreign panel',
+      targets: [{ kind: 'PANEL', ref: await fx.panel() }],
+    });
+    expect(await empty.knowledgeStillCurrent?.()).toBe(true);
+    const id = await incident({
+      message: 'در حال بررسی',
+      targets: [{ kind: 'PANEL', ref: panel }],
+    });
+    expect(await empty.knowledgeStillCurrent?.()).toBe(false);
+    const before = await builder.build(tenantA, me, { query: 'وصل نمیشم' });
+    expect(before.incidentReply?.replyText).toBe('در حال بررسی');
+    expect(await builder.queuedIncidentsStillCurrent(tenantA, before.incidentSnapshot, other)).toBe(
+      false,
+    );
+    await run(
+      sql`UPDATE incidents SET status='RESOLVED',resolved_at=now(),version=version+1 WHERE id=${id}`,
+    );
+    expect(await before.knowledgeStillCurrent?.()).toBe(false);
+  });
+
+  it.each(['تا ده دقیقه دیگر قطعی برطرف می‌شود', 'همهٔ سرورها وصل شدند'])(
+    'AI-02: an active notice cannot declare recovery or a deadline: %s',
+    async (message) => {
+      const me = await customer('900197');
+      await liveService(me, await fx.panel());
+      await incident({ message });
+      const context = await ctx.container.supportContext.build(tenantA, me, {
+        query: 'اتصال قطع شد',
+      });
+      expect(context.incidentReply).toBeUndefined();
+      expect(context.payload.incidents).toEqual([]);
+    },
+  );
+
+  it('AI-03: recent resolution replaces old public text only for a matching issue and expires', async () => {
+    const me = await customer('900193');
+    await liveService(me, await fx.panel());
+    const id = await incident({ message: 'obsolete text', status: 'RESOLVED' });
+    const ask = (query: string) => ctx.container.supportContext.build(tenantA, me, { query });
+    const result = await ask('هنوز وصل نمیشم');
+    expect(result.payload.incidents[0]?.resolvedAt).toBeTruthy();
+    expect(JSON.stringify(result.payload)).not.toContain('obsolete text');
+    expect(result.incidentReply?.replyText).toContain('رفع شده');
+    expect((await ask('هزینه اشتراک')).payload.incidents).toEqual([]);
+    await run(
+      sql`UPDATE incidents SET started_at=now()-interval '48h',resolved_at=now()-interval '25h',version=version+1 WHERE id=${id}`,
+    );
+    expect((await ask('هنوز وصل نمیشم')).payload.incidents).toEqual([]);
+  });
+
+  it('AI-01: an unresolved audience for a newer outage defeats a queued recovery', async () => {
+    const me = await customer('900198');
+    await liveService(me, await fx.panel());
+    await incident({ message: 'previous', status: 'RESOLVED' });
+    const ask = (query: string) => ctx.container.supportContext.build(tenantA, me, { query });
+    const old = await ask('هنوز وصل نمیشم');
+    expect(old.incidentReply?.replyText).toContain('رفع شده');
+    const id = await incident({ message: 'مشکل تازه' });
+    const audience = {
+      platform: null,
+      apps: [],
+      countries: [],
+      networks: ['IRANCELL'],
+      confirmedAt: new Date().toISOString(),
+      reviewAt: new Date(Date.now() + 600000).toISOString(),
+    };
+    await run(
+      sql`UPDATE incidents SET support_audience=${JSON.stringify(audience)}::jsonb WHERE id=${id}`,
+    );
+    expect(await old.knowledgeStillCurrent?.()).toBe(false);
+    const latest = await ask('هنوز وصل نمیشم');
+    expect(latest.incidentReply?.replyText).toContain('اپراتور');
+    expect(latest.payload.incidents).toEqual([]);
+    expect((await ask('روی ایرانسل وصل نیست')).incidentReply?.replyText).toBe('مشکل تازه');
+    expect((await ask('روی همراه اول وصل نیست')).incidentReply?.replyText).toContain('رفع شده');
+    const overdue = {
+      ...audience,
+      confirmedAt: new Date(Date.now() - 7200000).toISOString(),
+      reviewAt: new Date(Date.now() - 60000).toISOString(),
+    };
+    await run(
+      sql`UPDATE incidents SET support_audience=${JSON.stringify(overdue)}::jsonb WHERE id=${id}`,
+    );
+    expect((await ask('روی ایرانسل وصل نیست')).incidentReply).toBeUndefined();
+    expect((await ask('هنوز وصل نمیشم')).payload.incidents).toEqual([]);
+    expect((await ask('روی همراه اول وصل نیست')).incidentReply?.replyText).toContain('رفع شده');
+  });
+  it('AI-04: an explicit login matches only its own service and is never persisted as a selector in the clear', async () => {
+    const me = await customer('900197');
+    const mine = await liveService(me, await fx.panel());
+    const other = await liveService(await customer('900196'), await fx.panel());
+    await run(sql`UPDATE services SET provider_username='my123' WHERE id=${mine}`);
+    await run(sql`UPDATE services SET provider_username='other123' WHERE id=${other}`);
+    await incident({ message: 'مشکل اتصال' });
+    const ask = (query: string) => ctx.container.supportContext.build(tenantA, me, { query });
+    expect((await ask('سرویس other123 وصل نمیشه')).incidentReply).toBeUndefined();
+    const own = await ask('سرویس My123 وصل نمیشه');
+    expect(own.incidentReply?.replyText).toBe('مشکل اتصال');
+    expect(JSON.stringify([own.incidentSnapshot, own.payload.incidents])).not.toMatch(/my123/iu);
+    await run(sql`UPDATE services SET provider_username='changed123' WHERE id=${mine}`);
+    expect(await own.knowledgeStillCurrent?.()).toBe(false);
+  });
+
+  it('AI-04: two locations on a shared panel match before the three notice limit, with clarification for ambiguity', async () => {
+    const panel = await fx.panel();
+    const me = await customer('900194');
+    const de = ctx.container.ids.uuid(),
+      nl = ctx.container.ids.uuid();
+    await run(sql`INSERT INTO service_locations (id, tenant_id, panel_id, location_key,label,is_initial) VALUES
+      (${de},${tenantA.tenantId},${panel},'de','آلمان',true),(${nl},${tenantA.tenantId},${panel},'nl','هلند',false)`);
+    const service = await liveService(me, panel);
+    for (let i = 0; i < 5; i++)
+      await incident({ message: 'wrong country', targets: [{ kind: 'LOCATION', ref: nl }] });
+    await incident({ message: 'only Germany', targets: [{ kind: 'LOCATION', ref: de }] });
+    const ask = (query: string) => ctx.container.supportContext.build(tenantA, me, { query });
+    expect((await ask('مشکل اتصال')).incidentReply?.replyText).toBe('only Germany');
+    await run(sql`UPDATE services SET location_key='nl',location_label='هلند' WHERE id=${service}`);
+    await liveService(me, panel);
+    expect((await ask('وصل نیست')).incidentReply?.decision).toBe('ASK_CLARIFYING_QUESTION');
+    expect((await ask('هلند وصل نیست')).incidentReply?.replyText).toBe('wrong country');
+    expect((await ask('آلمان وصل نیست')).incidentReply?.replyText).toBe('only Germany');
+  });
+
+  it('AI-05: a gateway notice follows a pending payment owned by the buyer, even with no service', async () => {
+    const buyer = await customer('900195'),
+      peer = await customer('900196');
+    await liveService(peer, await fx.panel());
+    await payment(buyer, { state: 'PENDING', method: 'GATEWAY' });
+    await incident({ message: 'gateway problem', targets: [{ kind: 'GATEWAY', ref: 'TONPAYS' }] });
+    const ask = (id: string) =>
+      ctx.container.supportContext.build(tenantA, id, { query: 'درگاه پرداخت مشکل دارد' });
+    expect((await ask(peer)).payload.incidents).toEqual([]);
+    const original = await ask(buyer);
+    expect(original.incidentReply?.replyText).toContain('پرداخت را تکرار نکنید');
+    expect(original.payload.incidents[0]?.customerMessage).toBe(original.incidentReply?.replyText);
+    const askBy = (query: string) => ctx.container.supportContext.build(tenantA, buyer, { query });
+    for (const query of [
+      'درگاه NOWPAYMENTS مشکل دارد؟',
+      'درگاه فاکتور ABCD2345',
+      'درگاه پرداخت دستی کارت به کارت',
+    ]) {
+      expect((await askBy(query)).incidentReply).toBeUndefined();
+    }
+    await payment(buyer, { state: 'PENDING', method: 'GATEWAY', provider: 'NOWPAYMENTS' });
+    expect((await ask(buyer)).incidentReply?.decision).toBe('ASK_CLARIFYING_QUESTION');
+    expect((await askBy('درگاه TONPAYS')).incidentReply?.replyText).toBe(
+      original.incidentReply?.replyText,
+    );
+    expect(await original.knowledgeStillCurrent?.()).toBe(false);
+    expect(
+      (await ctx.container.supportContext.build(tenantB, buyer, { query: 'درگاه پرداخت' })).payload
+        .incidents,
+    ).toEqual([]);
   });
 
   it('references hold only the aliases that survived the byte budget', async () => {

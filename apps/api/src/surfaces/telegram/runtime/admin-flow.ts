@@ -34,8 +34,8 @@ import {
   type UsernameToggleField,
 } from './callbacks.js';
 import type { AdminRosterEntry } from './deps.js';
-import { updateIdOf } from './intent-of.js';
-import { type BotCommand, type BotIntent } from './intents.js';
+import { privateChatIdOf, updateIdOf } from './intent-of.js';
+import { ADMIN_ASSISTANT_CALLBACKS, type BotCommand, type BotIntent } from './intents.js';
 import { type PendingReply } from './replies.js';
 import type { BotRuntime } from '../bot-runtime.js';
 import {
@@ -91,6 +91,7 @@ import {
   SERVICES_VIEW_PERMISSION,
   SETTINGS_VIEW_PERMISSION,
   hasAnyPanelSection,
+  mayUseIncidentAssistant,
 } from './admin-common.js';
 
 /**
@@ -180,15 +181,84 @@ export async function adminTurn(
       input,
     );
   }
-  if (!hasAnyPanelSection(permissions) && !mayDecideRefundRequest) return null;
+  const assistantAllowed =
+    mayUseIncidentAssistant(permissions) && privateChatIdOf(input.update) === input.telegramUserId;
+  if (
+    !hasAnyPanelSection(permissions) &&
+    !mayDecideRefundRequest &&
+    !(
+      assistantAllowed &&
+      (command.intent === 'ADMIN_ASSISTANT' ||
+        (command.intent === 'ADMIN_PANEL' && (await rt.deps.incidentAssistant?.enabled(scope))))
+    )
+  )
+    return null;
 
   try {
     switch (command.intent) {
+      case 'ADMIN_ASSISTANT': {
+        if (!rt.deps.incidentAssistant || !assistantAllowed) return null;
+        const message = (input.update as { message?: Record<string, unknown> }).message;
+        if (
+          message &&
+          [
+            'forward_origin',
+            'forward_from',
+            'forward_date',
+            'sender_chat',
+            'via_bot',
+            'quote',
+            'reply_to_message',
+            'photo',
+            'document',
+            'caption',
+          ].some((key) => key in message)
+        )
+          return null;
+        const result = await rt.deps.incidentAssistant.telegram(scope, adminActor, {
+          token: command.targetId,
+          text: command.targetId ? '' : (command.args?.[0] ?? ''),
+          choose: command.args?.[0] === 'choose',
+        });
+        return {
+          key: 'bot.admin.assistant',
+          values: { title: result.store, message: result.text },
+          buttons: [
+            ...(result.choices ?? []).map((choice) => ({
+              label: { kind: 'TEXT' as const, text: choice.label },
+              data: ADMIN_ASSISTANT_CALLBACKS.choose + choice.id,
+            })),
+            ...(result.proposal
+              ? [
+                  {
+                    label: {
+                      kind: 'TEMPLATE' as const,
+                      key: 'bot.admin.assistant_confirm' as const,
+                    },
+                    data: ADMIN_ASSISTANT_CALLBACKS.confirm + result.proposal.token,
+                  },
+                ]
+              : []),
+          ],
+          orderId: null,
+        };
+      }
       case 'ADMIN_PANEL':
         return {
           key: 'bot.admin.panel',
           values: {},
           buttons: [
+            ...(assistantAllowed && (await rt.deps.incidentAssistant?.enabled(scope))
+              ? [
+                  {
+                    label: {
+                      kind: 'TEMPLATE' as const,
+                      key: 'bot.admin.assistant_button' as const,
+                    },
+                    data: ADMIN_ASSISTANT_CALLBACKS.open,
+                  },
+                ]
+              : []),
             ...(mayReview
               ? [
                   {

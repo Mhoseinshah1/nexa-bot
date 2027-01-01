@@ -1175,6 +1175,40 @@ describe('TB10 — support polish against the database', () => {
       await article(tenantId, 'DRAFT', true);
     }
 
+    it('AI-13: silence and a delivered clarification without a match count as neither an answer nor a positive rating', async () => {
+      const db = ctx.container.database.db;
+      const thread = await conversationIn(SEED_IDS.tenantA, SEED_IDS.botA1);
+      const outbound = randomUUID();
+      const at = inside.toISOString();
+      await db.execute(sql`
+        INSERT INTO business_outbound_messages
+          (id, tenant_id, conversation_id, origin, control_epoch, idempotency_key, request_hash,
+           state, body, telegram_message_id, resolved_at, created_at)
+        VALUES (${outbound}, ${tenantA.tenantId}, ${thread}, 'AUTO', 1, ${randomUUID()}, 'test',
+                'DELIVERED', 'کدام سرویس؟', 171, ${at}::timestamptz, ${at}::timestamptz)`);
+      await db.execute(sql`
+        INSERT INTO support_ai_jobs
+          (id, tenant_id, kind, conversation_id, idempotency_key, state, decision,
+           trigger_telegram_message_id, trigger_content_version, control_epoch, due_at, created_at,
+           sent_outbound_id, outcome)
+        VALUES (${randomUUID()}, ${tenantA.tenantId}, 'AUTO_DECISION', ${thread}, ${randomUUID()},
+                'DISCARDED', NULL, 1, 1, 1, ${at}::timestamptz, ${at}::timestamptz, NULL, 'no_action'),
+               (${randomUUID()}, ${tenantA.tenantId}, 'AUTO_DECISION', ${thread}, ${randomUUID()},
+                'SENT', 'ASK_CLARIFYING_QUESTION', 2, 1, 1, ${at}::timestamptz, ${at}::timestamptz,
+                ${outbound}, 'sent_clarifying')`);
+      const facts = await new DrizzleSupportAnalyticsReader(db).read(tenantA, { start, end });
+      expect(facts.quality).toMatchObject({
+        silent: 1,
+        clarifications: 1,
+        deliveredAnswers: 0,
+        feedbackCorrect: 0,
+        feedbackRated: 0,
+        observed24h: 0,
+        observed72h: 0,
+      });
+      expect(facts.businessFeedback).toEqual({ offered: 0, positive: 0, negative: 0 });
+    });
+
     it('counts only retained satisfaction prompts actually delivered by the exact owned Business job', async () => {
       const owned = await conversationIn(SEED_IDS.tenantA, SEED_IDS.botA1);
       const foreign = await conversationIn(SEED_IDS.tenantB, SEED_IDS.botB1);

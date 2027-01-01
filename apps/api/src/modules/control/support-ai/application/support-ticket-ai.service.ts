@@ -301,6 +301,11 @@ export class SupportTicketAiService {
     const transcript = linesOf(rows);
     const triggerText = newest.body;
     const context = await this.deps.context.build(scope, ticket.customerId, { transcript });
+    job = {
+      ...job,
+      incidentSnapshot: context.incidentSnapshot,
+      ...(context.knowledgeStillCurrent ? { recheckEvidence: context.knowledgeStillCurrent } : {}),
+    };
     const tools = await this.toolSettings(scope);
     // A native photo with an unambiguous technical caption may receive the deterministic
     // error-text question. All other unreadable attachments retain the existing handoff.
@@ -555,6 +560,27 @@ export class SupportTicketAiService {
         })) ?? null;
     }
 
+    if (context.incidentReply && !newest.hasAttachment && !asksPaymentStatus) {
+      const decision = await this.preparer.prepareIncidentReply(
+        scope,
+        context.incidentReply,
+        context.incidentTemplate,
+      );
+      if (!decision)
+        return this.handOff(scope, job, failVerdict('output_policy', 'OUTPUT_POLICY'), null, null);
+      return this.reply(
+        scope,
+        job,
+        ticket,
+        decision,
+        null,
+        { knownAliases: new Set(), knownKnowledgeAliases: new Set() },
+        since,
+        decision.replyText,
+        null,
+        [],
+      );
+    }
     if (followUp === 'INVITE') {
       const text = await this.preparer.render(scope, SUPPORT_AI_TEMPLATE_KEYS.followupInvite);
       if (text === null)
@@ -1344,7 +1370,7 @@ export class SupportTicketAiService {
           { toolAction: tool?.toolAction ?? null },
         );
       }
-      if (knowledgeStillCurrent !== undefined && !(await knowledgeStillCurrent(tx))) {
+      if ((await (knowledgeStillCurrent ?? job.recheckEvidence)?.(tx)) === false) {
         return this.handOffChecked(
           scope,
           job,
@@ -1527,6 +1553,7 @@ export class SupportTicketAiService {
           model: produced?.model ?? null,
           toolAction: tool?.toolAction ?? null,
           replyMessageId: posted.message.id,
+          incidentSnapshot: job.incidentSnapshot,
           knowledgeVersions:
             tool?.toolAction === 'PAYMENT_STATUS' ? null : (knowledgeVersions ?? null),
           knowledgeCited: knowledgeCited ?? null,
