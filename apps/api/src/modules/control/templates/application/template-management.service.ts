@@ -3,6 +3,10 @@ import {
   CONTROL_ERROR_CODES,
   errors,
   isTemplateKey,
+  INLINE_BUTTONS,
+  appearanceMarkersIn,
+  templateAllowsDirectCustomEmoji,
+  type TemplateListQuery,
   PLATFORM_ERROR_CODES,
   TEMPLATES,
   TEMPLATE_BODY_MAX_LENGTH,
@@ -194,6 +198,7 @@ export class TemplateManagementService {
     scope: ScopeContext,
     actor: ActorContext,
     locale: Locale = DEFAULT_TEMPLATE_LOCALE,
+    selection: TemplateListQuery = {},
   ): Promise<TemplateView[]> {
     await this.guard.check(scope, actor, TEMPLATES_VIEW);
     const overrides = new Map(
@@ -201,10 +206,33 @@ export class TemplateManagementService {
     );
     const applied = await this.overridesApplied(scope);
 
-    return TEMPLATES.map((definition) => {
-      const key = definition.key as TemplateKey;
-      return this.toView(key, locale, overrides.get(key) ?? null, applied);
-    });
+    const inline = new Set<string | null>(INLINE_BUTTONS.map((button) => button.label));
+    const selected = selection.keys && new Set(selection.keys);
+    const views: TemplateView[] = [];
+    for (const { key } of TEMPLATES) {
+      if (selected && !selected.has(key)) continue;
+      if (
+        selection.group === 'BUTTONS' &&
+        !inline.has(key) &&
+        !key.startsWith('bot.menu.') &&
+        !key.startsWith('bot.command.')
+      )
+        continue;
+      if (
+        selection.group === 'APPEARANCE' &&
+        !inline.has(key) &&
+        !templateAllowsDirectCustomEmoji(key)
+      )
+        continue;
+      const view = this.toView(key, locale, overrides.get(key) ?? null, applied);
+      if (
+        selection.group === 'MARKERS' &&
+        !appearanceMarkersIn(view.overrideBody ?? view.body).length
+      )
+        continue;
+      views.push(view);
+    }
+    return views;
   }
 
   async get(

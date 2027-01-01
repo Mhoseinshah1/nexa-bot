@@ -15,7 +15,7 @@ import {
   checkBotMenu,
   fetchBotMenu,
   fetchBotMenuBuilder,
-  fetchTemplates,
+  templatesQuery,
   syncBotMenu,
 } from '../api/client';
 import { formatTimestamp, formatNumber } from '../format';
@@ -123,8 +123,7 @@ export function BotButtonsPage({
       client.invalidateQueries({ queryKey: BUILDER_QUERY_KEY }),
     ]);
   const templates = useQuery({
-    queryKey: ['templates'],
-    queryFn: fetchTemplates,
+    ...templatesQuery({ group: 'BUTTONS' }),
     enabled: !denied && mayViewTemplates,
   });
   const menuTemplates = (templates.data?.templates ?? []).filter((one) =>

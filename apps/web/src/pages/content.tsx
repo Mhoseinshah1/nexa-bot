@@ -18,7 +18,7 @@ import {
   ApiError,
   fetchSettings,
   fetchTemplateRevisions,
-  fetchTemplates,
+  templatesQuery,
   previewTemplate,
   revertTemplate,
   saveTemplate,
@@ -168,8 +168,7 @@ export function ContentPage({
   initialTemplate?: string | null;
 }) {
   const templates = useQuery({
-    queryKey: ['templates'],
-    queryFn: fetchTemplates,
+    ...templatesQuery(),
     enabled: !denied,
   });
   const rows = useMemo(() => templates.data?.templates ?? [], [templates.data]);

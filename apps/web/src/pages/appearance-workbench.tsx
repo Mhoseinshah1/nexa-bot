@@ -21,7 +21,7 @@ import {
   fetchBotMenuBuilder,
   fetchProductCategories,
   fetchSettings,
-  fetchTemplates,
+  templatesQuery,
 } from '../api/client';
 import { APPEARANCE_SLOT_LABEL } from '../appearance-labels';
 import { t } from '../i18n/web.fa';
@@ -178,8 +178,7 @@ function ScopedAppearanceWorkbench({
     enabled: mayViewCategories,
   });
   const templates = useQuery({
-    queryKey: ['templates'],
-    queryFn: fetchTemplates,
+    ...templatesQuery({ group: 'APPEARANCE' }),
     enabled: mayViewTemplates,
   });
   const client = useQueryClient();

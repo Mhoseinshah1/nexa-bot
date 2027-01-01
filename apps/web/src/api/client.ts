@@ -440,6 +440,7 @@ import {
   previewTemplateResponseSchema,
   settingListResponseSchema,
   templateListResponseSchema,
+  type TemplateListQuery,
   templateRevisionListResponseSchema,
   templateWriteResponseSchema,
   type FeatureFlagListResponse,
@@ -1563,8 +1564,16 @@ export function saveFeatureFlag(input: {
   return post(CONTROL_ROUTES.feature(key), body, featureFlagWriteResponseSchema);
 }
 
-export function fetchTemplates(): Promise<TemplateListResponse> {
-  return authedGet(CONTROL_ROUTES.templates, templateListResponseSchema);
+export function templatesQuery(selection: TemplateListQuery = {}) {
+  const params = new URLSearchParams();
+  if (selection.keys) params.set('keys', selection.keys.join(','));
+  if (selection.group) params.set('group', selection.group);
+  const suffix = params.size === 0 ? '' : '?' + params.toString();
+  return {
+    queryKey: suffix ? (['templates', selection] as const) : (['templates'] as const),
+    queryFn: ({ signal }: { signal: AbortSignal }): Promise<TemplateListResponse> =>
+      authedGet(CONTROL_ROUTES.templates + suffix, templateListResponseSchema, { signal }),
+  };
 }
 
 export function fetchTemplateRevisions(key: string): Promise<TemplateRevisionListResponse> {

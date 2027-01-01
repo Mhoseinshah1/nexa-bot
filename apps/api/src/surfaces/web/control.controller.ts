@@ -16,6 +16,7 @@ import {
   type SettingListResponse,
   type SettingWriteResponse,
   type TemplateListResponse,
+  templateListQuerySchema,
   type TemplateRevisionListResponse,
   type TemplateViewResponse,
   type TemplateWriteResponse,
@@ -146,9 +147,17 @@ export class ControlController {
   // --- Templates -----------------------------------------------------------
 
   @Get('templates')
-  async templates(@Req() request: FastifyRequest): Promise<TemplateListResponse> {
+  async templates(
+    @Req() request: FastifyRequest,
+    @Query() query: unknown,
+  ): Promise<TemplateListResponse> {
     const { scope, actor } = await authenticateAdmin(this.container, request);
-    const templates = await this.container.templatesService.list(scope, actor);
+    const templates = await this.container.templatesService.list(
+      scope,
+      actor,
+      undefined,
+      templateListQuerySchema.parse(query),
+    );
     return { templates: templates.map(toTemplateResponse), total: templates.length };
   }
 
