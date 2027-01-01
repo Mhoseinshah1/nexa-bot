@@ -3,7 +3,7 @@ import { App } from './session-shell';
 import { HostedActivatePage, isActivationPath, readActivationToken } from './pages/hosted-activate';
 import { HostedEnterPage, isEnterPath } from './pages/hosted-enter';
 import { deferredPage } from './deferred-page';
-import { isResellerPath } from './reseller/route';
+import { isLoginPath, isResellerPath } from './reseller/route';
 
 const ResellerRoot = deferredPage('ResellerRoot', () =>
   import('./reseller/root').then((m) => m.ResellerRoot),
@@ -18,6 +18,8 @@ const ResellerRoot = deferredPage('ResellerRoot', () =>
  */
 export function Root() {
   // The reseller web panel (`/r/…`): its own layout and session, never the Web Admin's shell.
+  // Scrub a one-time link even if the deferred code cannot be loaded.
+  if (isLoginPath(window.location.pathname)) takeToken();
   if (isResellerPath(window.location.pathname)) return <ResellerRoot takeToken={takeToken} />;
   if (isActivationPath(window.location.pathname)) return <ActivationRoot />;
   // Phase 6B «ورود به پنل»: the owner's one-time entry, `/enter#token=…`, same fragment rule.

@@ -45,15 +45,26 @@ function sameSet(a: string[], b: string[]) {
 export function watchQueues(client: QueryClient, access: SessionResponse) {
   const cache = client.getQueryCache();
   const dirty = new Set<Family>();
+  const trailing = new WeakSet<Query>();
+  let disposed = false;
   let returning = false;
   let channel: BroadcastChannel | undefined;
   const current = () => {
     const now = client.getQueryData<SessionResponse | null>(['session']);
     return now && sameAccess(access, now);
   };
-  const reread = (select: (query: Query) => boolean) => {
+  const reread = (select: (query: Query) => boolean, afterChange = false) => {
     void client.refetchQueries(
-      { type: 'active', predicate: (q) => select(q) && !finalAnswer(q.state.error) },
+      {
+        type: 'active',
+        predicate: (q) => {
+          if (!select(q) || finalAnswer(q.state.error)) return false;
+          // A read already in flight can predate the change. Join it, then do
+          // one follow-up read however many hints arrived in the meantime.
+          if (afterChange && q.state.fetchStatus === 'fetching') trailing.add(q);
+          return true;
+        },
+      },
       { cancelRefetch: false },
     );
   };
@@ -84,9 +95,21 @@ export function watchQueues(client: QueryClient, access: SessionResponse) {
     const group = event.mutation.meta?.['queue'];
     if (!known(group) || !current()) return;
     channel?.postMessage(group);
-    if (group !== 'payments') reread(counter);
+    if (group !== 'payments') reread(counter, true);
   });
   const reads = cache.subscribe((event) => {
+    if (
+      event.type === 'updated' &&
+      event.query.state.fetchStatus === 'idle' &&
+      (event.action.type === 'success' || event.action.type === 'error') &&
+      trailing.delete(event.query)
+    ) {
+      const query = event.query;
+      queueMicrotask(() => {
+        if (!disposed && current() && document.visibilityState !== 'hidden')
+          reread((q) => q === query);
+      });
+    }
     if (
       event.type !== 'updated' ||
       event.action.type !== 'success' ||
@@ -104,7 +127,7 @@ export function watchQueues(client: QueryClient, access: SessionResponse) {
         if (!group && !counter(q)) return false;
         // A queue can replace a row without changing its count.
         return (focus && q.isStale()) || (group ? changed.has(group) : changed.size > 0);
-      });
+      }, changed.size > 0);
     } else if (counter(event.query) && !returning) {
       const updated = event.query.state.dataUpdatedAt;
       // Use the existing counter clock, even when the number stayed the same.
@@ -120,6 +143,7 @@ export function watchQueues(client: QueryClient, access: SessionResponse) {
     }
   });
   return () => {
+    disposed = true;
     reads();
     writes();
     channel?.close();

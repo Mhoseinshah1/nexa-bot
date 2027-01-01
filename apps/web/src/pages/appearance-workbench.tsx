@@ -1,3 +1,4 @@
+import { useSessionSnapshot } from '../session-snapshot';
 import { formatNumber } from '../format';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -19,7 +20,6 @@ import {
   fetchAppearance,
   fetchBotMenuBuilder,
   fetchProductCategories,
-  fetchSession,
   fetchSettings,
   fetchTemplates,
 } from '../api/client';
@@ -148,9 +148,9 @@ function appearanceSessionKey(session: SessionResponse | null | undefined): stri
 }
 
 export function AppearanceWorkbench(props: WorkbenchProps) {
-  const session = useQuery({ queryKey: ['session'], queryFn: fetchSession, enabled: false });
+  const session = useSessionSnapshot();
   const key = [
-    appearanceSessionKey(session.data),
+    appearanceSessionKey(session),
     props.mode,
     props.mayEdit,
     props.mayViewCategories,
