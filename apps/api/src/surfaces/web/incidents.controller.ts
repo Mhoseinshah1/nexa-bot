@@ -56,7 +56,10 @@ export class IncidentsController {
   async simulate(@Req() request: FastifyRequest, @Body() body: unknown) {
     const { scope, actor } = await authenticateAdmin(this.container, request);
     await this.container.guard.check(scope, actor, 'support_ai.configure');
-    return simulateTurns(simulationSchema.parse(body));
+    return simulateTurns(
+      this.container.supportContext.incidentMessages,
+      simulationSchema.parse(body),
+    );
   }
 
   @Post('support/assistant/turn')

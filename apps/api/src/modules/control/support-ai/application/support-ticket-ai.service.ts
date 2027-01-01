@@ -561,7 +561,11 @@ export class SupportTicketAiService {
     }
 
     if (context.incidentReply && !newest.hasAttachment && !asksPaymentStatus) {
-      const decision = await this.preparer.prepareIncidentReply(scope, context.incidentReply);
+      const decision = await this.preparer.prepareIncidentReply(
+        scope,
+        context.incidentReply,
+        context.incidentTemplate,
+      );
       if (!decision)
         return this.handOff(scope, job, failVerdict('output_policy', 'OUTPUT_POLICY'), null, null);
       return this.reply(

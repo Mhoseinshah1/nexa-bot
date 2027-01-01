@@ -851,7 +851,11 @@ export class SupportAutoReplyService {
         })) ?? null;
     }
     if (context.incidentReply && trigger?.kind === 'TEXT' && !asksPaymentStatus) {
-      const decision = await this.preparer.prepareIncidentReply(scope, context.incidentReply);
+      const decision = await this.preparer.prepareIncidentReply(
+        scope,
+        context.incidentReply,
+        context.incidentTemplate,
+      );
       if (!decision)
         return this.handOff(scope, job, failVerdict('output_policy', 'OUTPUT_POLICY'), null, null);
       const message = await this.composeMessage(scope, tools, {

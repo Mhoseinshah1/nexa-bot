@@ -1,8 +1,5 @@
 import { unsafeIncidentText } from '../../../commerce/support-context/domain/incident-evidence.js';
-import {
-  DEFAULT_INCIDENT_MESSAGE,
-  GATEWAY_PUBLIC_NOTICE,
-} from '../../../commerce/support-context/domain/incident-messages.js';
+import type { IncidentMessages } from '../../../commerce/support-context/domain/incident-messages.js';
 import {
   assistantTurnSchema,
   assistantAudienceSchema,
@@ -40,6 +37,7 @@ import {
 } from './incident.service.js';
 
 interface Dependencies extends AuthorizedMutationDeps {
+  readonly incidentMessages: IncidentMessages;
   readonly repository: Pick<
     DrizzleIncidentRepository,
     | 'assistantStore'
@@ -599,8 +597,10 @@ export class IncidentAssistant {
           ? 'بازگشت رخداد #' + reference(old!)
           : (old?.description ?? 'گزارش مدیر، در دست بررسی')),
       customerMessage: selectedTargets.some((t) => t.kind === 'GATEWAY')
-        ? GATEWAY_PUBLIC_NOTICE
-        : (custom ?? (action === 'EDIT' ? old?.customerMessage : null) ?? DEFAULT_INCIDENT_MESSAGE),
+        ? this.deps.incidentMessages.GATEWAY_PUBLIC_NOTICE
+        : (custom ??
+          (action === 'EDIT' ? old?.customerMessage : null) ??
+          this.deps.incidentMessages.DEFAULT_INCIDENT_MESSAGE),
       stopSales: false,
       adminBanner: old?.adminBanner ?? true,
       targets: selectedTargets,

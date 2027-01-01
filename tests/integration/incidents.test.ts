@@ -192,9 +192,13 @@ describe('Phase E3 — incidents and maintenance', () => {
     const notice = await askCustomer(de);
     expect(notice.incidentReply?.replyText).toContain('زمان قطعی رفع مشخص نیست');
     const dispatch = new SupportToolPreparer({ templates: c.templateResolver, clock: c.clock });
-    expect(await dispatch.prepareIncidentReply(tenantA, notice.incidentReply!)).toEqual(
-      notice.incidentReply,
-    );
+    expect(
+      await dispatch.prepareIncidentReply(
+        tenantA,
+        notice.incidentReply!,
+        c.supportContext.incidentMessages.incidentMessageKey(notice.incidentReply!.replyText),
+      ),
+    ).toEqual(notice.incidentReply);
     expect((await askCustomer(nl)).incidentReply).toBeUndefined();
     expect((await askCustomer(both)).incidentReply?.decision).toBe('ASK_CLARIFYING_QUESTION');
     expect((await askCustomer(both, 'هلند وصل نیست')).incidentReply).toBeUndefined();
@@ -227,7 +231,13 @@ describe('Phase E3 — incidents and maintenance', () => {
     expect(await notice.knowledgeStillCurrent?.()).toBe(false);
     const recovery = (await askCustomer(de, 'هنوز وصل نمی‌شم')).incidentReply;
     expect(recovery?.replyText).toContain('رفع شده');
-    expect(await dispatch.prepareIncidentReply(tenantA, recovery!)).toEqual(recovery);
+    expect(
+      await dispatch.prepareIncidentReply(
+        tenantA,
+        recovery!,
+        c.supportContext.incidentMessages.incidentMessageKey(recovery!.replyText),
+      ),
+    ).toEqual(recovery);
     expect((await askCustomer(nl, 'هنوز وصل نمی‌شم')).incidentReply).toBeUndefined();
     expect((await c.incidents.get(tenantA, owner, rows[0]!.incident.id)).incident.status).toBe(
       'RESOLVED',

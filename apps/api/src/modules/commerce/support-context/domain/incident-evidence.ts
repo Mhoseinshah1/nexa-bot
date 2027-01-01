@@ -1,9 +1,4 @@
-import {
-  INCIDENT_QUESTIONS,
-  RECOVERY_MESSAGES,
-  GATEWAY_PUBLIC_NOTICE,
-  GATEWAY_RECOVERY,
-} from './incident-messages.js';
+import type { IncidentMessages } from './incident-messages.js';
 import {
   assistantAudienceSchema,
   PAYMENT_GATEWAY_PROVIDERS,
@@ -148,9 +143,10 @@ export function unsafeIncidentText(text: string) {
 }
 // ask() assigns the clarification inside a closure. The public result must also
 // describe that branch when the initial null is narrowed by control-flow analysis.
+type Clarification = keyof IncidentMessages['INCIDENT_QUESTIONS'];
 interface IncidentSelection {
   readonly facts: readonly IncidentEvidence[];
-  readonly clarify: string | null;
+  readonly clarify: Clarification | null;
   readonly pending: readonly Pick<IncidentEvidence, 'id' | 'version'>[];
   readonly isPayment: boolean;
   readonly subjects: IncidentInputs['services'] | IncidentInputs['gateways'];
@@ -184,12 +180,12 @@ export function relevantIncidents(
       (!codes.length || (codes.length === 1 && (g.code === codes[0] || g.order === codes[0]))),
   );
   const routes = [...new Set(eligible.map((g) => g.provider))];
-  let clarify: string | null = null;
+  let clarify: Clarification | null = null;
   const facts: IncidentEvidence[] = [];
   const pending: Pick<IncidentEvidence, 'id' | 'version'>[] = [];
   // The reader orders active notices before resolutions. A pending question about a
   // current incident takes precedence over any older recovery for the same service.
-  const ask = (row: IncidentEvidence, question: string) => {
+  const ask = (row: IncidentEvidence, question: Clarification) => {
     if (!clarify) clarify = question;
     if (!row.resolved) pending.push({ id: row.id, version: row.version });
   };
@@ -215,13 +211,13 @@ export function relevantIncidents(
         (audience.platform && platform && platform !== audience.platform))
     )
       continue;
-    let clarification: string | null = null;
+    let clarification: Clarification | null = null;
     const hasGateway = row.targets.some((t) => t.kind === 'GATEWAY');
     if (isPayment) {
       if (!hasGateway || !row.targets.some((t) => t.kind === 'GATEWAY' && routes.includes(t.ref)))
         continue;
       if (routes.length !== 1 || requested.length > 1) {
-        clarification = INCIDENT_QUESTIONS.gateway;
+        clarification = 'gateway';
       }
     } else {
       if (!isConnection) continue;
@@ -232,7 +228,7 @@ export function relevantIncidents(
       );
       if (!matching.length) continue;
       if (serviceSet.length !== matching.length || scope.countries.length > 1) {
-        clarification = INCIDENT_QUESTIONS.service;
+        clarification = 'service';
       }
     }
     // An overdue active incident is still open. Neither its old claim nor the
@@ -247,15 +243,15 @@ export function relevantIncidents(
     }
     if (audience) {
       if (audience.networks.length && !scope.networks.length) {
-        ask(row, INCIDENT_QUESTIONS.network);
+        ask(row, 'network');
         continue;
       }
       if (audience.apps.length && !scope.apps.length) {
-        ask(row, INCIDENT_QUESTIONS.app);
+        ask(row, 'app');
         continue;
       }
       if (audience.platform && !platform) {
-        ask(row, INCIDENT_QUESTIONS.os);
+        ask(row, 'os');
         continue;
       }
     }
@@ -274,21 +270,22 @@ export function relevantIncidents(
 // Only server-selected text is eligible for a live notice. A resolution never asserts that
 // the individual account is working, or reuses the superseded outage wording.
 export function incidentDecision(
+  messages: IncidentMessages,
   selection: ReturnType<typeof relevantIncidents>,
   question: string,
 ): SupportAiDecision | undefined {
   const current = selection.facts[0];
   const resolved = current?.resolved != null;
   if (!question || (!current && !selection.clarify)) return undefined;
-  const text =
-    selection.clarify ??
-    (resolved
+  const text = selection.clarify
+    ? messages.INCIDENT_QUESTIONS[selection.clarify]
+    : resolved
       ? selection.isPayment
-        ? GATEWAY_RECOVERY
-        : RECOVERY_MESSAGES.error
+        ? messages.GATEWAY_RECOVERY
+        : messages.RECOVERY_MESSAGES.error
       : selection.isPayment
-        ? GATEWAY_PUBLIC_NOTICE
-        : current!.message);
+        ? messages.GATEWAY_PUBLIC_NOTICE
+        : current!.message;
   return {
     decision: selection.clarify ? 'ASK_CLARIFYING_QUESTION' : 'REPLY',
     replyText: text,

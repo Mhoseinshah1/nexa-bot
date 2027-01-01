@@ -1,4 +1,4 @@
-import { GATEWAY_PUBLIC_NOTICE } from '../domain/incident-messages.js';
+import type { IncidentMessages } from '../domain/incident-messages.js';
 import type { SupportAiDecision } from '@nexa/contracts';
 import type { SupportIncidentFact } from './ports.js';
 import { hashRequest } from '../../../platform/idempotency/infrastructure/drizzle-idempotency-store.js';
@@ -84,6 +84,7 @@ import type {
 } from './ports.js';
 
 export interface SupportContextBuilderDeps {
+  readonly incidentMessages: IncidentMessages;
   readonly customers: Pick<CustomerRepository, 'findById'>;
   readonly services: Pick<ProvisioningService, 'supportServicesForCustomer'>;
   readonly reader: SupportContextReader;
@@ -183,6 +184,10 @@ export class SupportContextBuilder {
   private readonly knowledgeCache: SupportKnowledgeCache<
     NonNullable<ReturnType<typeof prepareContextKnowledge>>
   >;
+
+  get incidentMessages() {
+    return this.deps.incidentMessages;
+  }
 
   constructor(private readonly deps: SupportContextBuilderDeps) {
     this.knowledgeCache = new SupportKnowledgeCache(deps.clock);
@@ -574,7 +579,7 @@ export class SupportContextBuilder {
       hashRequest({ tenantId: scope.tenantId, customerId, name }),
     );
     const selection = relevantIncidents(input, filter, now, SUPPORT_CONTEXT_LIMITS.incidents);
-    const reply = incidentDecision(selection, question);
+    const reply = incidentDecision(this.incidentMessages, selection, question);
     const safe =
       reply &&
       !detectSensitive(reply.replyText).length &&
@@ -593,7 +598,7 @@ export class SupportContextBuilder {
           customerMessage: i.resolved
             ? 'اختلال قبلی رفع شده است.'
             : selection.isPayment
-              ? GATEWAY_PUBLIC_NOTICE
+              ? this.incidentMessages.GATEWAY_PUBLIC_NOTICE
               : i.message,
           ...(i.resolved ? { resolvedAt: new Date(i.resolved) } : {}),
         })),

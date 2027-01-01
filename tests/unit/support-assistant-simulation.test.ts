@@ -1,9 +1,7 @@
+import { createTranslator } from '@nexa/i18n';
+import { createIncidentMessages } from '../../apps/api/src/modules/commerce/support-context/domain/incident-messages.js';
 import { tenantIdSchema } from '@nexa/contracts';
 import { answerScope } from '../../apps/api/src/modules/commerce/support-context/domain/answer-scope.js';
-import {
-  INCIDENT_QUESTIONS,
-  RECOVERY_MESSAGES,
-} from '../../apps/api/src/modules/commerce/support-context/domain/incident-messages.js';
 import { SupportToolPreparer } from '../../apps/api/src/modules/control/support-ai/application/support-tool-preparer.js';
 import {
   followIncident,
@@ -17,6 +15,8 @@ import {
 } from '../../apps/api/src/modules/commerce/support-context/domain/incident-evidence.js';
 import { describe, expect, it } from 'vitest';
 import { simulateTurns } from '../../apps/api/src/modules/control/support-ai/domain/assistant-simulation.js';
+const messages = createIncidentMessages(createTranslator());
+const { INCIDENT_QUESTIONS, RECOVERY_MESSAGES } = messages;
 describe('AI-12: synthetic console replays the conversation without real side effects', () => {
   it('AI-04: recognizes a five-word client alias and keeps unrelated audiences separate', () => {
     expect(answerScope('مشکل آلمان وی تو ری ان جی روی همراه اول')).toEqual({
@@ -52,8 +52,16 @@ describe('AI-12: synthetic console replays the conversation without real side ef
           },
         },
       });
-      const decision = incidentDecision({ ...selection, clarify: text }, 'مشکل اتصال')!;
-      return preparer.prepareIncidentReply(scope, decision);
+      const decision = incidentDecision(
+        messages,
+        { ...selection, clarify: 'service' },
+        'مشکل اتصال',
+      )!;
+      return preparer.prepareIncidentReply(
+        scope,
+        { ...decision, replyText: text },
+        messages.incidentMessageKey(text),
+      );
     };
     expect((await resolve(INCIDENT_QUESTIONS.service, INCIDENT_QUESTIONS.service))?.replyText).toBe(
       INCIDENT_QUESTIONS.service,
@@ -90,12 +98,12 @@ describe('AI-12: synthetic console replays the conversation without real side ef
       kind: 'TEXT' as const,
       sentAt: new Date(i * 1000),
     }));
-    expect(incidentQuestion(lines, '')).toBe('وصل نیست آلمان ایرانسل');
+    expect(incidentQuestion(messages, lines, '')).toBe('وصل نیست آلمان ایرانسل');
     for (const label of ['🤖 پاسخ هوش مصنوعی', 'همیار فروشگاه']) {
       const labeled = lines.map((l) =>
         l.author === 'AI_AUTO' ? { ...l, text: label + '\n\n' + l.text } : l,
       );
-      expect(incidentQuestion(labeled, '')).toBe('وصل نیست آلمان ایرانسل');
+      expect(incidentQuestion(messages, labeled, '')).toBe('وصل نیست آلمان ایرانسل');
     }
     const selection = relevantIncidents(
       { incidents: [], services: [], gateways: [] },
@@ -103,22 +111,22 @@ describe('AI-12: synthetic console replays the conversation without real side ef
       new Date(),
       3,
     );
-    const notice = incidentDecision(
-      { ...selection, clarify: INCIDENT_QUESTIONS.service },
-      'وصل شد',
-    )!;
+    const notice = incidentDecision(messages, { ...selection, clarify: 'service' }, 'وصل شد')!;
     expect(notice).toBeDefined();
-    expect(followIncident(notice, [{ ...lines[0]!, text: 'وصل شد' }])).toBeUndefined();
-    expect(followIncident(notice, [{ ...lines[0]!, text: 'چرا وصل نشد؟' }])).toEqual(notice);
+    expect(followIncident(messages, notice, [{ ...lines[0]!, text: 'وصل شد' }])).toBeUndefined();
+    expect(followIncident(messages, notice, [{ ...lines[0]!, text: 'چرا وصل نشد؟' }])).toEqual(
+      notice,
+    );
     expect(
       incidentQuestion(
+        messages,
         lines.map((l, i) => (i === 3 ? { ...l, author: 'STAFF' } : l)),
         '',
       ),
     ).toBe('ایرانسل');
   });
   it('AI-04: binds a terse clarification to the preceding question and continues past known symptoms', () => {
-    const result = simulateTurns({
+    const result = simulateTurns(messages, {
       customer: 'BOTH',
       turns: [
         { text: 'وصل نیست', incident: 'ACTIVE', decision: 'AUTO' },
@@ -138,7 +146,7 @@ describe('AI-12: synthetic console replays the conversation without real side ef
   });
 
   it('distinguishes location, recent resolution, handoff and a failed provider', () => {
-    const result = simulateTurns({
+    const result = simulateTurns(messages, {
       customer: 'DE',
       turns: [
         { text: 'آلمان وصل نیست', incident: 'ACTIVE', decision: 'AUTO' },
@@ -151,7 +159,7 @@ describe('AI-12: synthetic console replays the conversation without real side ef
     expect(result[0]?.answer).toContain('آلمان');
     expect(result[1]?.answer).toContain('رفع شده');
     expect(
-      simulateTurns({
+      simulateTurns(messages, {
         customer: 'NL',
         turns: [{ text: 'وصل نیست', incident: 'ACTIVE', decision: 'AUTO' }],
       })[0]?.answer,
@@ -159,7 +167,7 @@ describe('AI-12: synthetic console replays the conversation without real side ef
   });
   it('refuses fabricated status and false handoff success, preserves device information', () => {
     expect(
-      simulateTurns({
+      simulateTurns(messages, {
         customer: 'DE',
         turns: [
           { text: 'پشتیبان میخوام', incident: 'NONE', decision: 'HANDOFF_FAILED' },
@@ -168,6 +176,6 @@ describe('AI-12: synthetic console replays the conversation without real side ef
         ],
       }).map((r) => r.action),
     ).toEqual(['BLOCKED', 'ASK', 'HANDOFF']);
-    expect(() => simulateTurns({ customer: 'DE', turns: [] })).toThrow();
+    expect(() => simulateTurns(messages, { customer: 'DE', turns: [] })).toThrow();
   });
 });

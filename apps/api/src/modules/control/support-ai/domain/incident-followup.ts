@@ -1,7 +1,4 @@
-import {
-  INCIDENT_QUESTIONS,
-  RECOVERY_MESSAGES,
-} from '../../../commerce/support-context/domain/incident-messages.js';
+import type { IncidentMessages } from '../../../commerce/support-context/domain/incident-messages.js';
 import { isClosingAcknowledgement } from './auto-reply-guards.js';
 import type { SupportAiDecision } from '@nexa/contracts';
 import { answerScope } from '../../../commerce/support-context/domain/answer-scope.js';
@@ -12,6 +9,7 @@ import type { SupportTranscriptLine } from './transcript.js';
 // Read only the current, already-authorized transcript. This never grants access to another
 // ticket, and no raw text or information about another account is copied to the job.
 export function followIncident(
+  { RECOVERY_MESSAGES }: IncidentMessages,
   decision: SupportAiDecision | undefined,
   lines?: readonly SupportTranscriptLine[],
 ) {
@@ -52,6 +50,7 @@ export function followIncident(
 
 // A short answer can complete our own immediately preceding clarification, never a quote.
 export function incidentQuestion(
+  { INCIDENT_QUESTIONS }: IncidentMessages,
   lines: readonly SupportTranscriptLine[] | undefined,
   fallback: string,
 ) {

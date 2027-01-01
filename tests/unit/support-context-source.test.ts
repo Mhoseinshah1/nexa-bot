@@ -1,3 +1,5 @@
+import { createTranslator } from '@nexa/i18n';
+import { createIncidentMessages } from '../../apps/api/src/modules/commerce/support-context/domain/incident-messages.js';
 import { describe, expect, it } from 'vitest';
 import type { SupportContextBuild } from '../../apps/api/src/modules/commerce/support-context/application/support-context.builder';
 import {
@@ -38,7 +40,10 @@ describe('TbSupportContextSource', () => {
       payments: new Map([['P1', 'payment-row-id']]),
     },
   } as unknown as SupportContextBuild;
-  const source = new TbSupportContextSource({ build: async () => build });
+  const source = new TbSupportContextSource({
+    incidentMessages: createIncidentMessages(createTranslator()),
+    build: async () => build,
+  });
   const scope = { tenantId: 't', botInstanceId: null } as never;
 
   it('labels every alias the payload carries, and never with a row id', async () => {
@@ -64,6 +69,7 @@ describe('TbSupportContextSource', () => {
   it('D2: reports the knowledge sent and the candidates, and passes the query on', async () => {
     let asked: unknown = null;
     const counting = new TbSupportContextSource({
+      incidentMessages: createIncidentMessages(createTranslator()),
       build: async (_scope, _customer, options) => {
         asked = options;
         return build;

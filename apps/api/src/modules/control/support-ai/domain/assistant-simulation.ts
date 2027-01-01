@@ -1,3 +1,4 @@
+import type { IncidentMessages } from '../../../commerce/support-context/domain/incident-messages.js';
 import {
   simulationSchema,
   type SimulationDecision,
@@ -22,7 +23,10 @@ import type { SupportTranscriptLine } from './transcript.js';
 import { assertsNetworkHealth } from './output-policy.js';
 
 // Replay a short, synthetic transcript. No access to the DB, transport, provider or real identities.
-export function simulateTurns(raw: AssistantSimulation): SimulationDecision[] {
+export function simulateTurns(
+  messages: IncidentMessages,
+  raw: AssistantSimulation,
+): SimulationDecision[] {
   const { customer, turns } = simulationSchema.parse(raw);
   const known = customer !== 'UNKNOWN';
   const services = (
@@ -112,9 +116,9 @@ export function simulateTurns(raw: AssistantSimulation): SimulationDecision[] {
             ]
           : [],
     };
-    const question = incidentQuestion(lines, text);
+    const question = incidentQuestion(messages, lines, text);
     const selection = relevantIncidents(inputs, question, at, 3);
-    const notice = followIncident(incidentDecision(selection, question), lines);
+    const notice = followIncident(messages, incidentDecision(messages, selection, question), lines);
     if (incident === 'CHANGED_DURING_SEND') {
       sources.push('نسخهٔ رخداد تغییر کرد');
       return handoff('ارسال قدیمی پیش از تحویل متوقف شد.');

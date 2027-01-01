@@ -435,6 +435,7 @@ import {
   runArchivePath,
 } from './modules/platform/backup/infrastructure/workspace.js';
 import { OpsLogService } from './modules/platform/opslog/application/opslog.service.js';
+import { createIncidentMessages } from './modules/commerce/support-context/domain/incident-messages.js';
 import { IncidentAssistant } from './modules/platform/incidents/application/incident-assistant.js';
 import { IncidentService } from './modules/platform/incidents/application/incident.service.js';
 import { IncidentSchedulerLoop } from './modules/platform/incidents/application/incident-scheduler-loop.js';
@@ -8566,7 +8567,9 @@ export function createContainer(
     logger,
     conditions: new DrizzleOperationalConditionReader(database.db),
   });
+  const incidentMessages = createIncidentMessages(translator);
   const incidentAssistant = new IncidentAssistant({
+    incidentMessages,
     repository: incidentRepository,
     incidents: incidentService,
     guard,
@@ -9528,6 +9531,7 @@ export function createContainer(
   /** Phase 4 PR-2: the bot's own formatters for the support context's figures. */
   const supportFactFormatter = new I18nSupportFactFormatter();
   const supportContext = new SupportContextBuilder({
+    incidentMessages,
     customers: customerRepository,
     services: provisioningService,
     reader: supportContextReader,

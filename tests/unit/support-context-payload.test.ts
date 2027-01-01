@@ -1,3 +1,5 @@
+import { createTranslator } from '@nexa/i18n';
+import { createIncidentMessages } from '../../apps/api/src/modules/commerce/support-context/domain/incident-messages.js';
 import { I18nSupportFactFormatter } from '../../apps/api/src/modules/commerce/support-context/infrastructure/i18n-support-fact-formatter';
 import { describe, expect, it } from 'vitest';
 /** A zod schema seen structurally: the root test project does not resolve `zod` itself. */
@@ -503,6 +505,7 @@ describe('TB3 support context — the builder over fakes', () => {
       status: 'ENABLED',
     } as unknown as ClientAppRecord;
     return {
+      incidentMessages: createIncidentMessages(createTranslator()),
       customers: { findById: async (_s, id) => (id === customer.id ? customer : null) },
       services: {
         supportServicesForCustomer: async () => [

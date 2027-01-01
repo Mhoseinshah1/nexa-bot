@@ -1,3 +1,5 @@
+import { createTranslator } from '@nexa/i18n';
+import { createIncidentMessages } from '../../apps/api/src/modules/commerce/support-context/domain/incident-messages.js';
 import { I18nSupportFactFormatter } from '../../apps/api/src/modules/commerce/support-context/infrastructure/i18n-support-fact-formatter';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -119,6 +121,7 @@ function deps(over: {
   faqs?: { id: string; question: string; answer: string }[];
 }): SupportContextBuilderDeps {
   return {
+    incidentMessages: createIncidentMessages(createTranslator()),
     customers: { findById: async () => null as unknown as CustomerRecord },
     services: { supportServicesForCustomer: async () => [] },
     reader: {

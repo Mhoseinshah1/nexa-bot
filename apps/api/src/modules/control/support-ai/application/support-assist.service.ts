@@ -1,4 +1,4 @@
-import type { SupportAiDecision } from '@nexa/contracts';
+import type { SupportAiDecision, TemplateKey } from '@nexa/contracts';
 import {
   assistantDispatchCanWrite,
   assistantDispatchEnded,
@@ -129,6 +129,7 @@ export interface SupportContextSource {
     readonly knowledgeAliases?: ReadonlyMap<string, string>;
     readonly incidentSnapshot?: unknown;
     readonly incidentReply?: SupportAiDecision;
+    readonly incidentTemplate?: TemplateKey | null;
     readonly knowledgeStillCurrent?: (tx?: TransactionScope) => Promise<boolean>;
     readonly knowledgeVersions?: readonly SupportKnowledgeVersionRef[];
     readonly knowledgeArticleRevisions?: readonly SupportKnowledgeRevisionRef[];
