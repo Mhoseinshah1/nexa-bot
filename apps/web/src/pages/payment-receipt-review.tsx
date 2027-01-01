@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { MoneyWire } from '@nexa/contracts';
 import { approveReceipt, creditReceipt, rejectReceipt } from '../api/client';
@@ -56,6 +56,8 @@ export function ReceiptReviewCard({
   currency,
   mayView = false,
   mayReview,
+  resolved = false,
+  onDraft,
   mayCredit,
 }: {
   paymentId: string;
@@ -70,6 +72,8 @@ export function ReceiptReviewCard({
   currency: MoneyWire['currency'];
   /** `receipts.review`. */
   mayReview: boolean;
+  resolved?: boolean;
+  onDraft?: (paymentId: string | null) => void;
   mayView?: boolean;
   /** `users.wallet.credit` — the credit needs it as well as `receipts.review`. */
   mayCredit: boolean;
@@ -168,9 +172,11 @@ export function ReceiptReviewCard({
     },
   });
 
-  useUnsavedChanges(
-    mayReview && (note.trim() !== '' || reason.trim() !== '' || amount.trim() !== ''),
-  );
+  const dirty = note.trim() !== '' || reason.trim() !== '' || amount.trim() !== '';
+  useUnsavedChanges((mayReview || resolved) && dirty);
+  useEffect(() => {
+    onDraft?.(dirty ? paymentId : null);
+  }, [dirty, paymentId, onDraft]);
   const busy = approve.isPending || reject.isPending || creditMutation.isPending;
   const errorOf = (error: unknown) => (
     <Banner tone="danger">
@@ -179,6 +185,26 @@ export function ReceiptReviewCard({
     </Banner>
   );
 
+  if (resolved) {
+    if (!dirty) return null;
+    return (
+      <Card title={t('web.payment_confirm_title')}>
+        <Banner tone="warn">{t('web.receipt_review_closed')}</Banner>
+        <p className="wrap">{[note, reason, amount].filter(Boolean).join(' · ')}</p>
+        <Button
+          disabled={busy}
+          onClick={() => {
+            setNote('');
+            setReason('');
+            setAmount('');
+            close();
+          }}
+        >
+          {t('web.discard')}
+        </Button>
+      </Card>
+    );
+  }
   if (!mayReview) {
     return (
       <Card title={t('web.payment_confirm_title')}>

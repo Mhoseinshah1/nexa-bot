@@ -1,5 +1,6 @@
+import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { PaymentDetailPage, PaymentsPage } from '../../apps/web/src/pages/payments';
 import { resolve } from '../../apps/web/src/app';
@@ -2317,4 +2318,37 @@ it('reopens from the detail preview and gives a safe reason on stale evidence', 
     reviewRevision: revision,
     note: 'needs more proof',
   });
+});
+
+it('preserves a review draft as read-only when another operator resolves the receipt', async () => {
+  let queries!: QueryClient;
+  function Detail() {
+    queries = useQueryClient();
+    return (
+      <PaymentDetailPage
+        id={ROW_ID}
+        mayViewReceipts={false}
+        mayReviewReceipts
+        mayViewRefunds={false}
+        mayIssueRefunds={false}
+        denied={false}
+      />
+    );
+  }
+  stubApi(detail());
+  renderPage(<Detail />);
+  fireEvent.click(await screen.findByRole('button', { name: t('web.receipt_reject') }));
+  fireEvent.change(await screen.findByLabelText(t('web.receipt_reject_reason'), { exact: false }), {
+    target: { value: 'operator draft' },
+  });
+  const api = stubApi(detail({ state: 'CONFIRMED', evidenceKind: 'OPERATOR_REVIEW' }));
+  await act(async () => {
+    await queries.invalidateQueries({ queryKey: ['payment', ROW_ID] });
+  });
+  expect(await screen.findByText('operator draft')).toBeVisible();
+  expect(screen.queryByRole('button', { name: t('web.receipt_reject') })).toBeNull();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: t('web.discard') }));
+  expect(screen.queryByText('operator draft')).toBeNull();
+  expect(api.calls.some((c) => c.method === 'POST')).toBe(false);
 });
