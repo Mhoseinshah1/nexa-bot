@@ -59,3 +59,36 @@ export interface SimulationDecision {
   readonly sources: readonly string[];
   readonly tools: readonly string[];
 }
+
+export const assistantStoreSchema = z
+  .object({
+    tenantId: z.uuid(),
+    store: z.string(),
+    enabled: z.boolean(),
+    reviewDue: z.number().int().nonnegative(),
+  })
+  .strict();
+export const assistantReplySchema = z
+  .object({
+    store: z.string(),
+    text: z.string(),
+    choices: z.array(z.object({ id: z.string(), label: z.string() })).optional(),
+    proposal: z.object({ token: z.uuid(), expiresAt: z.iso.datetime() }).optional(),
+  })
+  .strict();
+export const simulationResultsSchema = z
+  .array(
+    z.object({
+      answer: z.string(),
+      action: z.enum(['ANSWER', 'ASK', 'HANDOFF', 'BLOCKED', 'SILENT', 'CLOSED']),
+      reason: z.string(),
+      sources: z.array(z.string()),
+      tools: z.array(z.string()),
+    }),
+  )
+  .max(20);
+export const ASSISTANT_ROUTES = {
+  store: '/support/assistant',
+  turn: '/support/assistant/turn',
+  simulate: '/support/assistant/simulate',
+} as const;
