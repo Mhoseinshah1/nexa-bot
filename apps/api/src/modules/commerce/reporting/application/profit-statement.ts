@@ -134,10 +134,18 @@ class Tally {
     this.trafficGiftsWithoutCost += row.unknown;
   }
 
+  private net(): bigint {
+    return this.listed - this.discounts - this.refunds;
+  }
+
+  gross(net = this.net()): bigint {
+    return net - this.withoutCost - this.cost;
+  }
+
   /** The one place the arithmetic of a profit is written. */
   lines(): ProfitLines {
-    const net = this.listed - this.discounts - this.refunds;
-    const gross = net - this.withoutCost - this.cost;
+    const net = this.net();
+    const gross = this.gross(net);
     const costsAfterGross =
       this.fees +
       this.commission +
@@ -198,10 +206,101 @@ interface ProfitGroup {
   readonly incompleteNet: boolean;
 }
 
-const byGross = (a: { readonly lines: ProfitLines }, b: { readonly lines: ProfitLines }) => {
-  const difference = BigInt(b.lines.grossProfit) - BigInt(a.lines.grossProfit);
-  return difference > 0n ? 1 : difference < 0n ? -1 : 0;
-};
+interface Series {
+  readonly total: Tally;
+  readonly buckets: Map<number, Tally>;
+}
+
+function series(): Series {
+  return { total: new Tally(), buckets: new Map() };
+}
+
+function bucketOf(series: Series, index: number): Tally {
+  let tally = series.buckets.get(index);
+  if (!tally) series.buckets.set(index, (tally = new Tally()));
+  return tally;
+}
+
+function linesAt(series: Series, index: number): ProfitLines {
+  return (series.buckets.get(index) ?? new Tally()).lines();
+}
+
+/**
+ * Each fact visits its own bucket once. Shared expenses and unattached credits
+ * belong only to ALL. For the page we need only one timeline and, on ALL,
+ * the two domain totals. Exports need every timeline but no entity breakdown.
+ */
+function indexFacts(
+  facts: ProfitFacts,
+  selection?: { currency: CurrencyCode; section: ProfitSection },
+) {
+  const currencies = new Set<CurrencyCode>();
+  const seriesByKey = new Map<string, Series>();
+  function of(currency: CurrencyCode, section: ProfitSection) {
+    const key = currency + ':' + section;
+    let value = seriesByKey.get(key);
+    if (!value) seriesByKey.set(key, (value = series()));
+    return value;
+  }
+  function collect<T extends { currency: CurrencyCode; bucket: number }>(
+    rows: readonly T[],
+    domain: (row: T) => BusinessDomain | null,
+    add: (tally: Tally, row: T) => void,
+  ) {
+    for (const row of rows) {
+      currencies.add(row.currency);
+      if (selection && selection.currency !== row.currency) continue;
+      const section = domain(row);
+      if (!selection) {
+        add(bucketOf(of(row.currency, 'ALL'), row.bucket), row);
+        if (section) add(bucketOf(of(row.currency, section), row.bucket), row);
+        continue;
+      }
+      if (selection.section !== 'ALL' && selection.section !== section) continue;
+      const selected = of(row.currency, selection.section);
+      add(selected.total, row);
+      add(bucketOf(selected, row.bucket), row);
+      if (selection.section === 'ALL' && section) add(of(row.currency, section).total, row);
+    }
+  }
+  collect(
+    facts.sales,
+    (row) => row.section,
+    (t, row) => t.sale(row),
+  );
+  collect(
+    facts.refunds,
+    (row) => row.section,
+    (t, row) => t.refund(row),
+  );
+  collect(
+    facts.credits,
+    (row) => row.item?.section ?? null,
+    (t, row) => t.credit(row),
+  );
+  collect(
+    facts.expenses,
+    (row) => (row.scope === 'SHARED' ? null : row.scope),
+    (t, row) => {
+      t.expenses += row.amount;
+    },
+  );
+  collect(
+    facts.gifts ?? [],
+    (row) => row.section,
+    (t, row) => t.gift(row),
+  );
+  return { currencies: [...currencies].sort(), of };
+}
+
+export function profitTimelines(facts: ProfitFacts) {
+  const index = indexFacts(facts);
+  return {
+    currencies: index.currencies,
+    lines: (currency: CurrencyCode, section: ProfitSection, bucket: number) =>
+      linesAt(index.of(currency, section), bucket),
+  };
+}
 
 /**
  * Files grouped facts into a profit and loss, for one currency and one section. Pure: the same
@@ -214,43 +313,17 @@ export function profitStatement(
   facts: ProfitFacts,
   currency: CurrencyCode,
   section: ProfitSection,
+  groupLimit = Infinity,
 ): ProfitStatement {
-  const currencies = [
-    ...new Set(
-      [
-        ...facts.sales,
-        ...facts.refunds,
-        ...facts.credits,
-        ...facts.expenses,
-        ...(facts.gifts ?? []),
-      ].map((row) => row.currency),
-    ),
-  ].sort();
-  const mine = <T extends { readonly currency: CurrencyCode }>(rows: readonly T[]) =>
-    rows.filter((row) => row.currency === currency);
-  const [sales, refunds, credits, expenses] = [
-    mine(facts.sales),
-    mine(facts.refunds),
-    mine(facts.credits),
-    mine(facts.expenses),
-  ];
-  const gifts = mine(facts.gifts ?? []);
-  const tally = (wanted: ProfitSection, bucket: number | null): Tally => {
-    const total = new Tally();
-    const within = (row: { readonly bucket: number }) => bucket === null || row.bucket === bucket;
-    const belongs = (of: BusinessDomain | null) => wanted === 'ALL' || of === wanted;
-    for (const row of sales) if (within(row) && belongs(row.section)) total.sale(row);
-    for (const row of refunds) if (within(row) && belongs(row.section)) total.refund(row);
-    for (const row of credits) {
-      if (within(row) && belongs(row.item?.section ?? null)) total.credit(row);
-    }
-    for (const row of expenses) {
-      if (within(row) && (wanted === 'ALL' || row.scope === wanted)) total.expenses += row.amount;
-    }
-    for (const row of gifts) if (within(row) && belongs(row.section)) total.gift(row);
-    return total;
-  };
-
+  const { currencies, of: seriesOf } = indexFacts(facts, { currency, section });
+  const selected = seriesOf(currency, section);
+  const belongs = (item: ProfitItem) =>
+    item.currency === currency && (section === 'ALL' || item.section === section);
+  // One stable newest-first order for all three dimensions, without mutating the facts.
+  const sales = facts.sales.filter(belongs).sort((a, b) => b.bucket - a.bucket);
+  const refunds = facts.refunds.filter(belongs);
+  const credits = facts.credits.filter((row) => row.currency === currency);
+  const gifts = (facts.gifts ?? []).filter(belongs);
   const grouped = (
     keyOf: (item: ProfitItem) => string,
     titleOf = (item: ProfitItem) => item.title,
@@ -262,29 +335,32 @@ export function profitStatement(
       if (group === undefined) groups.set(key, (group = { item, tally: new Tally() }));
       return group.tally;
     };
-    const belongs = (item: ProfitItem) => section === 'ALL' || item.section === section;
-    // The newest bucket names it: a product renamed inside the period shows its latest name.
-    for (const row of [...sales].sort((a, b) => b.bucket - a.bucket)) {
-      if (belongs(row)) of(row).sale(row);
-    }
-    for (const row of refunds) if (belongs(row)) of(row).refund(row);
+    for (const row of sales) of(row).sale(row);
+    for (const row of refunds) of(row).refund(row);
     for (const row of credits) {
-      if (row.item !== null && belongs(row.item)) of(row.item).credit(row);
+      if (row.item && (section === 'ALL' || row.item.section === section)) of(row.item).credit(row);
     }
-    for (const row of gifts) if (belongs(row)) of(row).gift(row);
-    return [...groups].map(([key, { item, tally: total }]) => ({
-      key,
-      section: item.section,
-      title: titleOf(item),
-      category: item.category,
-      lines: total.lines(),
-      missing: total.missing,
-      incompleteNet:
-        total.withoutFee > 0 || total.unknownCompensation > 0 || total.trafficGiftsWithoutCost > 0,
-    }));
+    for (const row of gifts) of(row).gift(row);
+    // Compare exact minor units. Only format the visible groups, preserving ties.
+    return [...groups]
+      .map(([key, group]) => ({ key, group, gross: group.tally.gross() }))
+      .sort((a, b) => (a.gross < b.gross ? 1 : a.gross > b.gross ? -1 : 0))
+      .slice(0, groupLimit)
+      .map(({ key, group: { item, tally: total } }) => ({
+        key,
+        section: item.section,
+        title: titleOf(item),
+        category: item.category,
+        lines: total.lines(),
+        missing: total.missing,
+        incompleteNet:
+          total.withoutFee > 0 ||
+          total.unknownCompensation > 0 ||
+          total.trafficGiftsWithoutCost > 0,
+      }));
   };
 
-  const all = tally(section, null);
+  const all = selected.total;
   const sum = (rows: readonly { readonly amount: bigint }[]) =>
     rows.reduce((total, row) => total + row.amount, 0n);
   return {
@@ -303,26 +379,28 @@ export function profitStatement(
       section === 'ALL'
         ? null
         : (
-            sum(expenses.filter((row) => row.scope === 'SHARED')) +
-            sum(credits.filter((row) => row.item === null && row.kind !== 'UNCLASSIFIED'))
+            sum(
+              facts.expenses.filter((row) => row.currency === currency && row.scope === 'SHARED'),
+            ) + sum(credits.filter((row) => row.item === null && row.kind !== 'UNCLASSIFIED'))
           ).toString(),
     unclassifiedCredit: sum(credits.filter((row) => row.kind === 'UNCLASSIFIED')).toString(),
-    lines: (bucket) => tally(section, bucket).lines(),
+    lines: (bucket) => linesAt(selected, bucket),
     sections:
       section === 'ALL'
         ? (['VPN', 'DIGITAL'] as const).map((one) => ({
             section: one,
-            lines: tally(one, null).lines(),
+            lines: seriesOf(currency, one).total.lines(),
           }))
         : [],
-    products: grouped((item) => item.itemKey).sort(byGross),
+    products: grouped((item) => item.itemKey),
     audiences: grouped(
       (item) => item.tierId ?? 'REGULAR',
       (item) =>
         item.tierId == null ? 'مشتریان عادی' : (item.tierName ?? `سطح نمایندگی (${item.tierId})`),
-    ).sort(byGross),
-    categories: grouped((item) => item.categoryKey ?? 'NONE')
-      .map(({ category, ...group }) => ({ ...group, title: category ?? '' }))
-      .sort(byGross),
+    ),
+    categories: grouped((item) => item.categoryKey ?? 'NONE').map(({ category, ...group }) => ({
+      ...group,
+      title: category ?? '',
+    })),
   };
 }

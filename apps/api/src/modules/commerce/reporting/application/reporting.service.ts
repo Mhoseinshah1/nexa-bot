@@ -73,7 +73,7 @@ import {
   type ProfitReport,
 } from '@nexa/contracts';
 import { creditAllowanceOf, creditFigures } from '../../resellers/domain/reseller-credit.js';
-import { profitStatement, type ProfitFacts } from './profit-statement.js';
+import { profitStatement, profitTimelines, type ProfitFacts } from './profit-statement.js';
 import { financialStatement, linesOnWire, type Statement } from './financial-statement.js';
 import {
   REPORTS_EXPORT_PERMISSION,
@@ -884,7 +884,12 @@ export class ReportingService {
     );
     const side = r.period.current;
     const currency = query.currency ?? (await this.deps.salesCurrency.salesCurrency(scope));
-    const statement = profitStatement(await this.profitFacts(scope, r), currency, query.section);
+    const statement = profitStatement(
+      await this.profitFacts(scope, r),
+      currency,
+      query.section,
+      REPORT_ENTITY_ROWS_MAX,
+    );
     return {
       period: r.wire,
       granularity: r.period.granularity as FinancialGranularity,
@@ -903,20 +908,21 @@ export class ReportingService {
         lines: begun(bucket, side) ? statement.lines(bucket.index) : null,
       })),
       sections: [...statement.sections],
-      products: statement.products.slice(0, REPORT_ENTITY_ROWS_MAX),
-      audiences: statement.audiences
-        .slice(0, REPORT_ENTITY_ROWS_MAX)
-        .map(({ key, section, title, lines, missing, incompleteNet }) => ({
+      products: [...statement.products],
+      audiences: statement.audiences.map(
+        ({ key, section, title, lines, missing, incompleteNet }) => ({
           key,
           section,
           title,
           lines,
           missing,
           incompleteNet,
-        })),
-      categories: statement.categories
-        .slice(0, REPORT_ENTITY_ROWS_MAX)
-        .map((row) => ({ ...row, title: row.title === '' ? null : row.title })),
+        }),
+      ),
+      categories: statement.categories.map((row) => ({
+        ...row,
+        title: row.title === '' ? null : row.title,
+      })),
     };
   }
 
@@ -1460,11 +1466,12 @@ export class ReportingService {
         const facts = await this.profitFacts(scope, r);
         const side = r.period.current;
         const out: Record<string, ExportCell>[] = [];
-        for (const currency of profitStatement(facts, 'IRT', 'ALL').currencies) {
+        const timelines = profitTimelines(facts);
+        const started = side.buckets.filter((one) => begun(one, side));
+        for (const currency of timelines.currencies) {
           for (const section of ['VPN', 'DIGITAL', 'ALL'] as const) {
-            const statement = profitStatement(facts, currency, section);
-            for (const bucket of side.buckets.filter((one) => begun(one, side))) {
-              const { orders, ...lines } = statement.lines(bucket.index);
+            for (const bucket of started) {
+              const { orders, ...lines } = timelines.lines(currency, section, bucket.index);
               out.push({
                 bucket: bucket.label,
                 bucketStartUtc: bucket.start.toISOString(),
