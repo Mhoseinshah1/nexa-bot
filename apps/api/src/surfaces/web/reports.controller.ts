@@ -109,10 +109,22 @@ export class ReportsController {
   /** Profit and loss (`packages/contracts/src/profit.ts`). */
   @Get(PROFIT_ROUTES.report)
   @Header('Cache-Control', 'no-store')
-  async profit(@Req() request: FastifyRequest, @Query() raw: Record<string, unknown>) {
+  async profit(
+    @Req() request: FastifyRequest,
+    @Query() raw: Record<string, unknown>,
+    @Res({ passthrough: true }) reply: FastifyReply,
+  ) {
     const { scope, actor } = await authenticateAdmin(this.container, request);
     const query = profitQuerySchema.parse(pick(raw, ['section', 'granularity', 'currency']));
-    return this.container.reports.profit(scope, actor, rangeOf(raw), query);
+    const pending = new AbortController();
+    const disconnect = () => pending.abort();
+    reply.raw.once('close', disconnect);
+    if (reply.raw.destroyed) disconnect();
+    try {
+      return await this.container.reports.profit(scope, actor, rangeOf(raw), query, pending.signal);
+    } finally {
+      reply.raw.off('close', disconnect);
+    }
   }
 
   /** Who bought, from which section and how much (`customer-purchases.ts`). */

@@ -7476,6 +7476,10 @@ export function createContainer(
     },
     writer: new DefaultReportExportWriter(),
     profit: new DrizzleProfitReader(database.db),
+    profitCapacity: {
+      poolSize: config.DATABASE_POOL_MAX,
+      waitMs: Math.min(POOL_CONNECTION_TIMEOUT_MS * 2, config.DATABASE_STATEMENT_TIMEOUT_MS),
+    },
     customerPurchases: customerPurchasesReader,
     expenses: expenseRepository,
     clock,

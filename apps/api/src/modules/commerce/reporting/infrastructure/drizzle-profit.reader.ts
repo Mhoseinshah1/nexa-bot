@@ -285,7 +285,7 @@ export class DrizzleProfitReader implements ProfitReader {
     // Reuse that scan. For a single domain, let Postgres push the predicate
     // into the sales scan and keep the independent, cross-domain picker.
     const reuseEligible = filter?.section === 'ALL';
-    const [sales, refunds, { credits, expenses, gifts }] = await Promise.all([
+    const reads = [
       this.costRows<
         Choice<
           ItemRow & {
@@ -385,7 +385,14 @@ export class DrizzleProfitReader implements ProfitReader {
               JOIN orders o ON o.tenant_id = b.tenant_id AND o.id = b.order_id
              WHERE ${PROFIT_SALE}`)}`),
       adjustments(),
-    ]);
+    ] as const;
+    const [sales, refunds, { credits, expenses, gifts }] = await Promise.all(reads).catch(
+      async (error: unknown) => {
+        // Keep the admission slot until every checkout has been returned.
+        await Promise.allSettled(reads);
+        throw error;
+      },
+    );
     return {
       otherCurrencies: [
         ...sales.filter((row) => row.currency === null).map((row) => row.available),

@@ -1,3 +1,4 @@
+import { ProfitReadQueue } from './profit-read-queue.js';
 import type { OwnerExportAlerts } from '../../../platform/owner-alerts/application/ports.js';
 import {
   CONTROL_ERROR_CODES,
@@ -136,6 +137,7 @@ export interface ReportingServiceDeps {
   readonly salesCurrency: SalesCurrencyReader;
   readonly writer: ReportExportWriter;
   readonly profit: ProfitReader;
+  readonly profitCapacity?: { readonly poolSize: number; readonly waitMs: number };
   readonly customerPurchases: Pick<CustomerPurchaseReader, 'period' | 'digitalSales'>;
   readonly expenses: Pick<ExpenseRepository, 'page' | 'totals'>;
   readonly clock: Clock;
@@ -165,7 +167,12 @@ interface Resolved {
  * numbers, not an aggregation the database should have done.
  */
 export class ReportingService {
-  constructor(private readonly deps: ReportingServiceDeps) {}
+  private readonly profitQueue: ProfitReadQueue | undefined;
+
+  constructor(private readonly deps: ReportingServiceDeps) {
+    const capacity = deps.profitCapacity;
+    if (capacity) this.profitQueue = new ProfitReadQueue(capacity.poolSize, capacity.waitMs);
+  }
 
   async summary(
     scope: TenantContext,
@@ -887,6 +894,7 @@ export class ReportingService {
     actor: ActorContext,
     request: ReportRangeRequest,
     query: ProfitQuery,
+    signal?: AbortSignal,
   ): Promise<ProfitReport> {
     const r = await this.prepareFinancial(
       scope,
@@ -898,7 +906,7 @@ export class ReportingService {
     const side = r.period.current;
     const currency = query.currency ?? (await this.deps.salesCurrency.salesCurrency(scope));
     const statement = profitStatement(
-      await this.profitFacts(scope, r, { currency, section: query.section }),
+      await this.profitFacts(scope, r, { currency, section: query.section }, signal),
       currency,
       query.section,
       REPORT_ENTITY_ROWS_MAX,
@@ -943,9 +951,12 @@ export class ReportingService {
     scope: TenantContext,
     r: Resolved,
     projection: ProfitProjection,
+    signal?: AbortSignal,
   ): Promise<ProfitFacts> {
     const side = r.period.current;
-    return this.deps.profit.facts(scope, boundariesOf(side.buckets, side.effectiveEnd), projection);
+    const read = () =>
+      this.deps.profit.facts(scope, boundariesOf(side.buckets, side.effectiveEnd), projection);
+    return this.profitQueue?.run(scope.tenantId, signal, read) ?? read();
   }
 
   async digitalSales(
