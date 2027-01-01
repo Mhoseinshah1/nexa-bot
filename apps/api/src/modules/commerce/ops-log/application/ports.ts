@@ -669,8 +669,12 @@ export interface NightlyReportWindow {
 }
 
 export interface NightlyReportReader {
-  /** Whether a notification under this dedupe key exists: the report was already queued. */
-  alreadyPosted(scope: TenantContext, dedupeKey: string, tx: TransactionScope): Promise<boolean>;
+  /** The requested reports that were already queued for this tenant. */
+  postedKeys(
+    scope: TenantContext,
+    dedupeKeys: readonly string[],
+    tx: TransactionScope,
+  ): Promise<ReadonlySet<string>>;
   read(
     scope: TenantContext,
     window: NightlyReportWindow,
