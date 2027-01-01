@@ -1,3 +1,4 @@
+import { incidentMessageKey } from '../../../commerce/support-context/domain/incident-messages.js';
 import {
   subscriptionReferenceDigest,
   subscriptionServiceProof,
@@ -99,6 +100,18 @@ export class SupportToolPreparer {
       readonly clock: Clock;
     },
   ) {}
+
+  async prepareIncidentReply(scope: ScopeContext, decision: SupportAiDecision) {
+    // A public message entered and confirmed on the incident is itself the source.
+    // Built-in notices, in contrast, must resolve through the tenant's catalogue.
+    const key = incidentMessageKey(decision.replyText);
+    if (!key) return decision;
+    const rendered = await this.render(scope, key);
+    // An override cannot replace approved evidence with an unreviewed live claim,
+    // a payment assertion, or an instruction to disclose private information.
+    if (rendered !== decision.replyText) return null;
+    return { ...decision, replyText: rendered };
+  }
 
   async prepareTroubleshootingReply(
     scope: ScopeContext,

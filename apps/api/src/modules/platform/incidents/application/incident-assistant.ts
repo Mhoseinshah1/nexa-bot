@@ -1,7 +1,8 @@
+import { unsafeIncidentText } from '../../../commerce/support-context/domain/incident-evidence.js';
 import {
-  unsafeIncidentText,
+  DEFAULT_INCIDENT_MESSAGE,
   GATEWAY_PUBLIC_NOTICE,
-} from '../../../commerce/support-context/domain/incident-evidence.js';
+} from '../../../commerce/support-context/domain/incident-messages.js';
 import {
   assistantTurnSchema,
   assistantAudienceSchema,
@@ -599,9 +600,7 @@ export class IncidentAssistant {
           : (old?.description ?? 'گزارش مدیر، در دست بررسی')),
       customerMessage: selectedTargets.some((t) => t.kind === 'GATEWAY')
         ? GATEWAY_PUBLIC_NOTICE
-        : (custom ??
-          (action === 'EDIT' ? old?.customerMessage : null) ??
-          'در اتصال برخی سرویس‌های این موقعیت اختلال گزارش شده است. در حال بررسی هستیم و زمان قطعی رفع مشخص نیست.'),
+        : (custom ?? (action === 'EDIT' ? old?.customerMessage : null) ?? DEFAULT_INCIDENT_MESSAGE),
       stopSales: false,
       adminBanner: old?.adminBanner ?? true,
       targets: selectedTargets,

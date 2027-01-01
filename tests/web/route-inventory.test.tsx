@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ReactElement } from 'react';
 import { describe, expect, it } from 'vitest';
-import { act, fireEvent, screen, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { PAYMENT_GATEWAY_PROVIDERS, PERMISSION_KEYS, type PermissionKey } from '@nexa/contracts';
 import {
   App,
@@ -25,6 +25,16 @@ import { classicMenu, navGroupHeader, renderPage, sidebarLink, stubApi } from '.
 
 const REPO_ROOT = join(import.meta.dirname, '../..');
 const SAMPLE_ID = '01a05e35-c9ad-7e93-bef3-1ed9b55292c8';
+
+// The task menu can appear first while the signed-in administrator's saved
+// appearance loads. Both menus have the same accessible name.
+async function classicNavigation() {
+  return waitFor(() => {
+    const nav = screen.getByRole('navigation', { name: t('web.nav_label') });
+    expect(nav.querySelector('.nav-group-head')).not.toBeNull();
+    return nav;
+  });
+}
 const ALL = [...PERMISSION_KEYS];
 const OWNER = ['owner'];
 
@@ -172,13 +182,13 @@ describe('the navigation groups', () => {
     act(() => navigate('/', { replace: true, force: true }));
     classicMenu();
     renderPage(<App />);
-    const nav = await screen.findByRole('navigation', { name: t('web.nav_label') });
+    const nav = await classicNavigation();
     // The sidebar is a single-open accordion: open each group in turn and collect what it
     // draws. Every entry must turn up exactly once, inside the group it declares.
     const seen = new Map<string, number>();
     for (const group of GROUP_ORDER) {
       const header = navGroupHeader(group);
-      if (header !== null) fireEvent.click(header);
+      if (header?.getAttribute('aria-expanded') === 'false') fireEvent.click(header);
       for (const link of within(nav).getAllByRole('link')) {
         const owner = link.closest('[role="group"]')?.getAttribute('aria-label');
         if (owner !== t(group)) continue;
@@ -235,7 +245,7 @@ describe('the navigation groups', () => {
     act(() => navigate('/', { replace: true, force: true }));
     classicMenu();
     renderPage(<App />);
-    const nav = await screen.findByRole('navigation', { name: t('web.nav_label') });
+    const nav = await classicNavigation();
     for (const entry of NAV) {
       const link = sidebarLink(t(entry.label));
       expect(nav.contains(link), entry.path).toBe(true);

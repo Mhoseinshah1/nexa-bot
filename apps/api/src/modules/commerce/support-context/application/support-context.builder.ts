@@ -1,9 +1,9 @@
+import { GATEWAY_PUBLIC_NOTICE } from '../domain/incident-messages.js';
 import type { SupportAiDecision } from '@nexa/contracts';
 import type { SupportIncidentFact } from './ports.js';
 import { hashRequest } from '../../../platform/idempotency/infrastructure/drizzle-idempotency-store.js';
 import {
   incidentDecision,
-  GATEWAY_PUBLIC_NOTICE,
   incidentFilter,
   isFilter,
   unsafeIncidentText,

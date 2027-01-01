@@ -1,3 +1,4 @@
+import { SupportToolPreparer } from '../../apps/api/src/modules/control/support-ai/application/support-tool-preparer';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -190,6 +191,10 @@ describe('Phase E3 — incidents and maintenance', () => {
       c.supportContext.build(tenantA, id, { query });
     const notice = await askCustomer(de);
     expect(notice.incidentReply?.replyText).toContain('زمان قطعی رفع مشخص نیست');
+    const dispatch = new SupportToolPreparer({ templates: c.templateResolver, clock: c.clock });
+    expect(await dispatch.prepareIncidentReply(tenantA, notice.incidentReply!)).toEqual(
+      notice.incidentReply,
+    );
     expect((await askCustomer(nl)).incidentReply).toBeUndefined();
     expect((await askCustomer(both)).incidentReply?.decision).toBe('ASK_CLARIFYING_QUESTION');
     expect((await askCustomer(both, 'هلند وصل نیست')).incidentReply).toBeUndefined();
@@ -220,9 +225,9 @@ describe('Phase E3 — incidents and maintenance', () => {
       await fresh.shutdown();
     }
     expect(await notice.knowledgeStillCurrent?.()).toBe(false);
-    expect((await askCustomer(de, 'هنوز وصل نمی‌شم')).incidentReply?.replyText).toContain(
-      'رفع شده',
-    );
+    const recovery = (await askCustomer(de, 'هنوز وصل نمی‌شم')).incidentReply;
+    expect(recovery?.replyText).toContain('رفع شده');
+    expect(await dispatch.prepareIncidentReply(tenantA, recovery!)).toEqual(recovery);
     expect((await askCustomer(nl, 'هنوز وصل نمی‌شم')).incidentReply).toBeUndefined();
     expect((await c.incidents.get(tenantA, owner, rows[0]!.incident.id)).incident.status).toBe(
       'RESOLVED',
@@ -260,43 +265,49 @@ describe('Phase E3 — incidents and maintenance', () => {
     ).toHaveLength(1);
   });
 
-  it('assistant confirmation changes only the requested audience and supports partial recovery and recurrence', async () => {
-    const c = ctx.container;
-    await enableAssistant();
-    const apply = async (text: string) => {
-      const preview = await c.incidentAssistant.turn(tenantA, owner, { kind: 'ASK', text });
-      expect(preview.proposal, preview.text).toBeDefined();
-      return c.incidentAssistant.turn(tenantA, owner, {
-        kind: 'CONFIRM',
-        token: preview.proposal!.token,
+  it.each([
+    ['Hiddify', 'hiddify'],
+    ['وی تو ری ان جی', 'v2rayng'],
+  ] as const)(
+    'assistant confirmation changes only the requested audience and supports partial recovery and recurrence (%s)',
+    async (client, code) => {
+      const c = ctx.container;
+      await enableAssistant();
+      const apply = async (text: string) => {
+        const preview = await c.incidentAssistant.turn(tenantA, owner, { kind: 'ASK', text });
+        expect(preview.proposal, preview.text).toBeDefined();
+        return c.incidentAssistant.turn(tenantA, owner, {
+          kind: 'CONFIRM',
+          token: preview.proposal!.token,
+        });
+      };
+      await apply('مشکل آلمان اندروید ' + client + ' ایرانسل');
+      const [saved] = (await c.incidents.list(tenantA, owner)).incidents;
+      const id = saved!.incident.id;
+      const ref = '#' + id.slice(-8);
+      await apply('ویرایش ' + ref + ' برای همه اپراتورها');
+      const current = async () => (await c.incidents.get(tenantA, owner, id)).incident;
+      expect((await current()).supportAudience).toMatchObject({
+        platform: 'ANDROID',
+        apps: [code],
+        networks: [],
       });
-    };
-    await apply('مشکل آلمان اندروید Hiddify ایرانسل');
-    const [saved] = (await c.incidents.list(tenantA, owner)).incidents;
-    const id = saved!.incident.id;
-    const ref = '#' + id.slice(-8);
-    await apply('ویرایش ' + ref + ' برای همه اپراتورها');
-    const current = async () => (await c.incidents.get(tenantA, owner, id)).incident;
-    expect((await current()).supportAudience).toMatchObject({
-      platform: 'ANDROID',
-      apps: ['hiddify'],
-      networks: [],
-    });
-    await apply('رفع جزئی ' + ref + ' فقط ایرانسل مونده');
-    expect((await current()).supportAudience).toMatchObject({
-      platform: 'ANDROID',
-      apps: ['hiddify'],
-      networks: ['IRANCELL'],
-    });
-    await apply(ref + ' حل شد');
-    await apply('مشکل ' + ref + ' دوباره برگشت');
-    expect((await current()).status).toBe('RESOLVED');
-    expect(
-      (await c.incidents.list(tenantA, owner)).incidents.filter(
-        (i) => i.incident.status === 'ACTIVE',
-      ),
-    ).toHaveLength(1);
-  });
+      await apply('رفع جزئی ' + ref + ' فقط ایرانسل مونده');
+      expect((await current()).supportAudience).toMatchObject({
+        platform: 'ANDROID',
+        apps: [code],
+        networks: ['IRANCELL'],
+      });
+      await apply(ref + ' حل شد');
+      await apply('مشکل ' + ref + ' دوباره برگشت');
+      expect((await current()).status).toBe('RESOLVED');
+      expect(
+        (await c.incidents.list(tenantA, owner)).incidents.filter(
+          (i) => i.incident.status === 'ACTIVE',
+        ),
+      ).toHaveLength(1);
+    },
+  );
 
   it('assistant confirmation cannot close a whole incident for a single recovered network', async () => {
     const c = ctx.container;

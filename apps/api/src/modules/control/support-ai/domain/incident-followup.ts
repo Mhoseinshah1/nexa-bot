@@ -1,4 +1,7 @@
-import { INCIDENT_QUESTIONS } from '../../../commerce/support-context/domain/incident-evidence.js';
+import {
+  INCIDENT_QUESTIONS,
+  RECOVERY_MESSAGES,
+} from '../../../commerce/support-context/domain/incident-messages.js';
 import { isClosingAcknowledgement } from './auto-reply-guards.js';
 import type { SupportAiDecision } from '@nexa/contracts';
 import { answerScope } from '../../../commerce/support-context/domain/answer-scope.js';
@@ -21,10 +24,10 @@ export function followIncident(
     .filter((l) => last.sentAt.getTime() - l.sentAt.getTime() <= 7200000);
   const ours = history.filter((l) => l.author === 'AI_AUTO' || l.author === 'AI_ASSIST');
   const alreadyTold = ours.some((l) => l.text?.includes(decision.replyText));
-  const prefix = 'اختلال گزارش‌شده برای این سرویس رفع شده است.';
-  if (!decision.replyText.startsWith(prefix)) return alreadyTold ? undefined : decision;
+  const recoveries = Object.values(RECOVERY_MESSAGES);
+  if (!recoveries.includes(decision.replyText)) return alreadyTold ? undefined : decision;
   // Repeat neither a past recovery announcement nor questions the customer has answered.
-  if (ours.some((l) => l.text?.includes(prefix))) return undefined;
+  if (ours.some((l) => recoveries.some((text) => l.text?.includes(text)))) return undefined;
   const customer = normalizePersian(
     history
       .filter((l) => l.origin === 'INBOUND')
@@ -33,18 +36,18 @@ export function followIncident(
   );
   const scope = answerScope(customer);
   const question = !/خطا|ارور|error|timeout|timed out|handshake|refused/u.test(customer)
-    ? 'لطفاً فقط متن خطای فعلی را بدون لینک یا اطلاعات خصوصی بفرستید.'
+    ? RECOVERY_MESSAGES.error
     : !knowledgePlatformInText(customer)
-      ? 'سیستم‌عامل دستگاهتان چیست؟'
+      ? RECOVERY_MESSAGES.os
       : !scope.apps.length
-        ? 'با کدام برنامه وصل می‌شوید؟'
+        ? RECOVERY_MESSAGES.app
         : !scope.networks.length
-          ? 'از اینترنت کدام اپراتور استفاده می‌کنید؟'
-          : 'آیا با اینترنت دیگری هم همین خطا را می‌بینید؟';
+          ? RECOVERY_MESSAGES.network
+          : RECOVERY_MESSAGES.retry;
   return {
     ...decision,
     decision: 'ASK_CLARIFYING_QUESTION' as const,
-    replyText: prefix + ' متأسفم که هنوز متصل نیستید. ' + question,
+    replyText: question,
   };
 }
 

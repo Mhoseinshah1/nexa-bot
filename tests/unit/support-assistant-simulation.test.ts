@@ -1,9 +1,15 @@
+import { tenantIdSchema } from '@nexa/contracts';
+import { answerScope } from '../../apps/api/src/modules/commerce/support-context/domain/answer-scope.js';
+import {
+  INCIDENT_QUESTIONS,
+  RECOVERY_MESSAGES,
+} from '../../apps/api/src/modules/commerce/support-context/domain/incident-messages.js';
+import { SupportToolPreparer } from '../../apps/api/src/modules/control/support-ai/application/support-tool-preparer.js';
 import {
   followIncident,
   incidentQuestion,
 } from '../../apps/api/src/modules/control/support-ai/domain/incident-followup.js';
 import {
-  INCIDENT_QUESTIONS,
   incidentDecision,
   relevantIncidents,
   unsafeIncidentText,
@@ -11,6 +17,53 @@ import {
 import { describe, expect, it } from 'vitest';
 import { simulateTurns } from '../../apps/api/src/modules/control/support-ai/domain/assistant-simulation.js';
 describe('AI-12: synthetic console replays the conversation without real side effects', () => {
+  it('AI-04: recognizes a five-word client alias and keeps unrelated audiences separate', () => {
+    expect(answerScope('مشکل آلمان وی تو ری ان جی روی همراه اول')).toEqual({
+      countries: ['DE'],
+      apps: ['v2rayng'],
+      networks: ['MCI'],
+    });
+    expect(answerScope('وی تو ری‌ان جی').apps).toEqual(['v2rayng']);
+    expect(answerScope('وی تو ری ان').apps).toEqual([]);
+  });
+  it('AI-02: resolves the reviewed tenant notice and refuses replacement claims and render errors', async () => {
+    const scope = {
+      tenantId: tenantIdSchema.parse('11111111-1111-7111-8111-111111111111'),
+      botInstanceId: null,
+    };
+    const seen: string[] = [];
+    const selection = relevantIncidents(
+      { incidents: [], services: [], gateways: [] },
+      'مشکل اتصال',
+      new Date(),
+      3,
+    );
+    const resolve = async (text: string, replacement: string | null) => {
+      const preparer = new SupportToolPreparer({
+        clock: { now: () => new Date() },
+        templates: {
+          render: async (owner, key) => {
+            expect(owner).toEqual(scope);
+            seen.push(key);
+            if (replacement === null) throw new Error('test template outage');
+            return replacement;
+          },
+        },
+      });
+      const decision = incidentDecision({ ...selection, clarify: text }, 'مشکل اتصال')!;
+      return preparer.prepareIncidentReply(scope, decision);
+    };
+    expect((await resolve(INCIDENT_QUESTIONS.service, INCIDENT_QUESTIONS.service))?.replyText).toBe(
+      INCIDENT_QUESTIONS.service,
+    );
+    expect(await resolve(RECOVERY_MESSAGES.error, 'پرداخت شما موفق بود')).toBeNull();
+    expect(await resolve(RECOVERY_MESSAGES.os, null)).toBeNull();
+    expect(seen).toEqual([
+      'bot.support.ai_incident_service',
+      'bot.support.ai_incident_resolved_error',
+      'bot.support.ai_incident_resolved_os',
+    ]);
+  });
   it('AI-05: a notice is never proof that a payment succeeded', () => {
     for (const text of [
       'پرداخت شما تأیید شد',

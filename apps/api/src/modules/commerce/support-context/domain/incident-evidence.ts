@@ -1,4 +1,10 @@
 import {
+  INCIDENT_QUESTIONS,
+  RECOVERY_MESSAGES,
+  GATEWAY_PUBLIC_NOTICE,
+  GATEWAY_RECOVERY,
+} from './incident-messages.js';
+import {
   assistantAudienceSchema,
   PAYMENT_GATEWAY_PROVIDERS,
   isPublicCode,
@@ -140,20 +146,22 @@ export function unsafeIncidentText(text: string) {
     normalizePersian(text),
   );
 }
-export const INCIDENT_QUESTIONS = {
-  gateway: 'در کدام روش پرداخت مشکل دارید؟',
-  service: 'اتصال کدام سرویس را بررسی کنیم؟ فقط نام موقعیت آن را بفرمایید.',
-  network: 'از اینترنت کدام اپراتور استفاده می‌کنید؟',
-  app: 'با کدام برنامه وصل می‌شوید؟',
-  os: 'سیستم‌عامل دستگاهتان چیست؟',
-} as const;
+// ask() assigns the clarification inside a closure. The public result must also
+// describe that branch when the initial null is narrowed by control-flow analysis.
+interface IncidentSelection {
+  readonly facts: readonly IncidentEvidence[];
+  readonly clarify: string | null;
+  readonly pending: readonly Pick<IncidentEvidence, 'id' | 'version'>[];
+  readonly isPayment: boolean;
+  readonly subjects: IncidentInputs['services'] | IncidentInputs['gateways'];
+}
 
 export function relevantIncidents(
   input: IncidentInputs,
   question: string | IncidentFilter,
   now: Date,
   limit: number,
-) {
+): IncidentSelection {
   const filter = typeof question === 'string' ? incidentFilter(question) : question;
   const {
     scope,
@@ -265,8 +273,6 @@ export function relevantIncidents(
 
 // Only server-selected text is eligible for a live notice. A resolution never asserts that
 // the individual account is working, or reuses the superseded outage wording.
-export const GATEWAY_PUBLIC_NOTICE =
-  'درگاه مربوط به این فاکتور با اختلال روبه‌رو است. لطفاً پرداخت را تکرار نکنید.';
 export function incidentDecision(
   selection: ReturnType<typeof relevantIncidents>,
   question: string,
@@ -278,8 +284,8 @@ export function incidentDecision(
     selection.clarify ??
     (resolved
       ? selection.isPayment
-        ? 'اختلال گزارش‌شدهٔ درگاه رفع شده است. این خبر تأیید پرداخت شما نیست. بدون پرداخت دوباره، وضعیت فاکتور را بررسی کنید.'
-        : 'اختلال گزارش‌شده برای این سرویس رفع شده است. متأسفم که هنوز متصل نیستید. لطفاً فقط متن خطای فعلی را بدون لینک یا اطلاعات خصوصی بفرستید.'
+        ? GATEWAY_RECOVERY
+        : RECOVERY_MESSAGES.error
       : selection.isPayment
         ? GATEWAY_PUBLIC_NOTICE
         : current!.message);
