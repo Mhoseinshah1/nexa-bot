@@ -110,6 +110,23 @@ describe('useScrollHold', () => {
     expect(main.classList.contains('no-scroll-anchor')).toBe(true);
   });
 
+  it('lets the reader scroll away before the replacement rows arrive', () => {
+    const { container, getByText } = render(<Page />);
+    const main = container.querySelector<HTMLElement>('#main')!;
+    const geometry = stubGeometry(main);
+    main.scrollTop = 1409;
+    fireEvent.click(getByText('jump'));
+    // A small scroll still needs the spacer. Removing it would clamp to 420.
+    main.scrollTop = 1370;
+    fireEvent.scroll(main);
+    expect(geometry.top()).toBe(1370);
+    main.scrollTop = 320;
+    fireEvent.scroll(main);
+    expect(main.querySelector('svg.scroll-hold')).toBeNull();
+    expect(main).not.toHaveClass('no-scroll-anchor');
+    expect(geometry.top()).toBe(320);
+  });
+
   it('drops the spacer, and anchoring comes back, on the next ordinary change', () => {
     const { container, getByText } = render(<Page />);
     const main = container.querySelector<HTMLElement>('#main')!;

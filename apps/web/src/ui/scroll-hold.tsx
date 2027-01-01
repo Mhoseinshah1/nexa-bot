@@ -52,7 +52,25 @@ export function useScrollHold(
   useLayoutEffect(() => {
     const el = scroller();
     if (heightRef.current > 0) setHeight(0);
+    // A slow answer can resize the panel after the reader has moved on.
+    // Follow that movement without re-rendering on each scroll. Until the
+    // natural content reaches the new offset, removing the spacer would
+    // itself cause a jump.
+    const followScroll = () => {
+      if (!el || !target.current || Math.abs(el.scrollTop - target.current.top) < 1) return;
+      const top = el.scrollTop;
+      const bottomLine = top + el.clientHeight;
+      if (bottomLine > el.scrollHeight - heightRef.current) {
+        target.current = { top, bottomLine };
+        return;
+      }
+      target.current = null;
+      el.classList.remove('no-scroll-anchor');
+      setHeight(0);
+    };
+    el?.addEventListener('scroll', followScroll, { passive: true });
     return () => {
+      el?.removeEventListener('scroll', followScroll);
       if (target.current) el?.classList.remove('no-scroll-anchor');
       target.current = null;
     };
