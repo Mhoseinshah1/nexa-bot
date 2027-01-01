@@ -4,6 +4,8 @@
  * One slice of `WEB_FA`; `../web.fa.ts` merges every slice and is what pages import.
  */
 export const WEB_FA_SUPPORT_AI = {
+  'web.sai_proposal_stale':
+    'این پیشنهاد دیگر معتبر نیست. دوباره درخواست کنید و پیش‌نمایش تازه را بررسی کنید.',
   'web.assistant_title': 'گفت‌وگو با دستیار هوشمند',
   'web.assistant_setting':
     'مدیران مجاز می‌توانند از پنل و گفت‌وگوی خصوصی ربات، رخدادهای همین فروشگاه را پس از تأیید ثبت و ویرایش کنند.',

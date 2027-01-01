@@ -228,6 +228,7 @@ describe('TB3 support context — the payload contract', () => {
         'clientApps[].officialUrl',
         'incidents',
         'incidents[].customerMessage',
+        'incidents[].resolvedAt',
         'incidents[].startedAt',
         'incidents[].scheduledEndAt',
         'knowledge',

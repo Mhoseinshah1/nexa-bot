@@ -1691,6 +1691,10 @@ describe('profile metadata, normalised before it is ever stored', () => {
       'bot.admin.apps_button',
       'bot.admin.apps_empty',
       'bot.admin.apps_section',
+      // Confirm and select are served only by the authenticated assistant callbacks.
+      'bot.admin.assistant',
+      'bot.admin.assistant_button',
+      'bot.admin.assistant_confirm',
       /*
        * WP10 follow-up's twelve, Block User from the receipt. Reviewed against the same rule:
        * every one names a step the runtime routes (`xa:`…`xd:` and the reason capture), and

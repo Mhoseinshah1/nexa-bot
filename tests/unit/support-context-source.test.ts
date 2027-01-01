@@ -71,7 +71,7 @@ describe('TbSupportContextSource', () => {
     });
     const result = await counting.build(scope, 'c', { query: 'وصل نمیشه' });
     expect(result.knowledge).toEqual({ sent: 1, available: 7 });
-    expect(asked).toEqual({ query: 'وصل نمیشه' });
+    expect(asked).toEqual({ query: 'وصل نمیشه', question: 'وصل نمیشه' });
   });
 
   it('L2: a payment reads in Persian, in major units, never as an enum and minor units', () => {

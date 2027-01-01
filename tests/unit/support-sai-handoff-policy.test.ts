@@ -116,6 +116,8 @@ describe('the output validator (cross-cutting item 3)', () => {
     'سرور کاملاً سالم است.',
     'وضعیت سرور عادی است.',
     'The server is running normally.',
+    // A report of an outage must come from the server's matched notice, never from free text.
+    'اختلال شبکه گزارش شده است.',
     'اختلال شناخته‌شده‌ای گزارش نشده است.',
     'There are no known problems with the server.',
     'فعلاً هیچ اختلال فعالی نداریم.',
@@ -129,7 +131,6 @@ describe('the output validator (cross-cutting item 3)', () => {
 
   it.each([
     'سرویس شما فعال است.',
-    'اختلال شبکه گزارش شده است.',
     'آیا سرور سالم است؟',
     'سرور سالمه؟',
     'سرور سالم نیست.',
@@ -137,7 +138,7 @@ describe('the output validator (cross-cutting item 3)', () => {
     'No problem, open your app settings and tell me which client you use.',
     'No issues, I can help.',
     'Tell me if there are no problems opening the app.',
-  ])('preserves account facts, incident wording and actual questions %s', (reply) => {
+  ])('preserves account facts and actual questions %s', (reply) => {
     expect(check(reply)).toEqual({ ok: true });
   });
 

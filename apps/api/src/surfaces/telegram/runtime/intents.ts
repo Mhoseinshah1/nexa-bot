@@ -7,6 +7,12 @@ import type { InboundTutorialVideo } from '../../../modules/control/client-apps/
 import { ADMIN_TUTORIAL_INTENTS } from '../admin-tutorial-video.js';
 import type { SharedContact } from '../../../modules/commerce/customers/application/phone-verification.service.js';
 
+export const ADMIN_ASSISTANT_CALLBACKS = {
+  open: 'nxa:open',
+  choose: 'nxa:choose:',
+  confirm: 'nxa:confirm:',
+} as const;
+
 /**
  * What the customer asked for.
  *

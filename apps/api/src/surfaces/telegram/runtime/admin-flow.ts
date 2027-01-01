@@ -35,7 +35,7 @@ import {
 } from './callbacks.js';
 import type { AdminRosterEntry } from './deps.js';
 import { privateChatIdOf, updateIdOf } from './intent-of.js';
-import { type BotCommand, type BotIntent } from './intents.js';
+import { ADMIN_ASSISTANT_CALLBACKS, type BotCommand, type BotIntent } from './intents.js';
 import { type PendingReply } from './replies.js';
 import type { BotRuntime } from '../bot-runtime.js';
 import {
@@ -226,7 +226,7 @@ export async function adminTurn(
           buttons: [
             ...(result.choices ?? []).map((choice) => ({
               label: { kind: 'TEXT' as const, text: choice.label },
-              data: 'nxa:choose:' + choice.id,
+              data: ADMIN_ASSISTANT_CALLBACKS.choose + choice.id,
             })),
             ...(result.proposal
               ? [
@@ -235,7 +235,7 @@ export async function adminTurn(
                       kind: 'TEMPLATE' as const,
                       key: 'bot.admin.assistant_confirm' as const,
                     },
-                    data: 'nxa:confirm:' + result.proposal.token,
+                    data: ADMIN_ASSISTANT_CALLBACKS.confirm + result.proposal.token,
                   },
                 ]
               : []),
@@ -255,7 +255,7 @@ export async function adminTurn(
                       kind: 'TEMPLATE' as const,
                       key: 'bot.admin.assistant_button' as const,
                     },
-                    data: 'nxa:open',
+                    data: ADMIN_ASSISTANT_CALLBACKS.open,
                   },
                 ]
               : []),
