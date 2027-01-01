@@ -887,6 +887,44 @@ describe('a customer looks after the services they bought', () => {
       expect(opened.replyKey).toBe('bot.service.search_prompt');
     });
 
+    it('answers once with the final toast while Telegram still holds the edit', async () => {
+      await activeService('overlap');
+      sent = [];
+      const respond = reply;
+      let release: (() => void) | undefined;
+      let acknowledged = false;
+      reply = (req, res) => {
+        if (req.url?.includes('/editMessageText') && !acknowledged) {
+          release = () => respond(req, res);
+          return;
+        }
+        if (req.url?.includes('/answerCallbackQuery')) {
+          acknowledged = true;
+          release?.();
+        }
+        respond(req, res);
+      };
+      // The stub will never finish a serialized edit before its answer.
+      const turn = handle(tap('ss:'));
+      let expired = false;
+      const timer = setTimeout(() => {
+        expired = true;
+        release?.();
+      }, 3000);
+      try {
+        const result = await turn;
+        expect(result.replyKey).toBe('bot.service.list');
+        expect(expired).toBe(false);
+        const answers = sent.filter((one) => one.url.includes('/answerCallbackQuery'));
+        expect(answers).toHaveLength(1);
+        expect(String(answers[0]?.body['text'])).toContain('این دکمه دیگر فعال نیست');
+        expect(sent.filter((one) => one.url.includes('/editMessageText'))).toHaveLength(1);
+      } finally {
+        clearTimeout(timer);
+        reply = respond;
+      }
+    });
+
     it('answers a stale tap with both off as no longer active, opens no capture, and redraws the list in place', async () => {
       const service = await activeService('row-stale');
       sent = [];
