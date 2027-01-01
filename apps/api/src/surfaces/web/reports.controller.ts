@@ -116,15 +116,9 @@ export class ReportsController {
   ) {
     const { scope, actor } = await authenticateAdmin(this.container, request);
     const query = profitQuerySchema.parse(pick(raw, ['section', 'granularity', 'currency']));
-    const pending = new AbortController();
-    const disconnect = () => pending.abort();
-    reply.raw.once('close', disconnect);
-    if (reply.raw.destroyed) disconnect();
-    try {
-      return await this.container.reports.profit(scope, actor, rangeOf(raw), query, pending.signal);
-    } finally {
-      reply.raw.off('close', disconnect);
-    }
+    return withDisconnectSignal(reply, (signal) =>
+      this.container.reports.profit(scope, actor, rangeOf(raw), query, signal),
+    );
   }
 
   /** Who bought, from which section and how much (`customer-purchases.ts`). */
@@ -327,14 +321,17 @@ export class ReportsController {
     const query = reportExportQuerySchema.parse(
       pick(raw, ['report', 'format', 'granularity', 'kind']),
     );
-    const file = await this.container.reports.export(
-      scope,
-      actor,
-      rangeOf(raw),
-      query.report,
-      query.format,
-      query.granularity,
-      query.kind,
+    const file = await withDisconnectSignal(reply, (signal) =>
+      this.container.reports.export(
+        scope,
+        actor,
+        rangeOf(raw),
+        query.report,
+        query.format,
+        query.granularity,
+        query.kind,
+        signal,
+      ),
     );
     await reply
       .header('content-type', file.contentType)
@@ -343,6 +340,23 @@ export class ReportsController {
       .header('content-length', String(file.bytes.byteLength))
       .header('cache-control', 'no-store')
       .send(Buffer.from(file.bytes));
+  }
+}
+
+// Only a waiting profit read consumes this signal. Once admitted, the read
+// and any required export notification run to completion.
+async function withDisconnectSignal<T>(
+  reply: FastifyReply,
+  run: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+  const pending = new AbortController();
+  const disconnect = () => pending.abort();
+  reply.raw.once('close', disconnect);
+  if (reply.raw.destroyed) disconnect();
+  try {
+    return await run(pending.signal);
+  } finally {
+    reply.raw.off('close', disconnect);
   }
 }
 

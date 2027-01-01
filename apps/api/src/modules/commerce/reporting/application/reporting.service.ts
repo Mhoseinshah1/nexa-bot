@@ -1109,6 +1109,7 @@ export class ReportingService {
     format: ReportExportFormat,
     granularity?: FinancialGranularity,
     kind?: ResellerKind,
+    signal?: AbortSignal,
   ): Promise<ReportExportFile> {
     // The financial file is bucketed as the page is, by the same resolution.
     const r =
@@ -1116,7 +1117,7 @@ export class ReportingService {
         ? await this.prepareFinancial(scope, actor, request, REPORTS_EXPORT_PERMISSION, granularity)
         : await this.prepare(scope, actor, request, REPORTS_EXPORT_PERMISSION);
     const presentation = { timezone: r.period.timezone, calendar: r.period.calendar };
-    const table = await this.exportTable(scope, r, report, presentation, kind);
+    const table = await this.exportTable(scope, r, report, presentation, kind, signal);
     if (table.rows.length > REPORT_EXPORT_ROW_MAX) {
       throw errors.validation(
         CONTROL_ERROR_CODES.INVALID_VALUE,
@@ -1146,6 +1147,7 @@ export class ReportingService {
     report: ReportExportKind,
     presentation: { timezone: string; calendar: ResolvedPeriod['calendar'] },
     kind?: ResellerKind,
+    signal?: AbortSignal,
   ): Promise<ExportTable> {
     const repo = this.deps.repository;
     const cap = REPORT_EXPORT_ROW_MAX + 1;
@@ -1493,7 +1495,7 @@ export class ReportingService {
       case 'PROFIT': {
         // As FINANCIAL: a row per begun bucket and currency and no total row, so a column's sum
         // is the figure the page shows.
-        const facts = await this.profitFacts(scope, r, 'timeline');
+        const facts = await this.profitFacts(scope, r, 'timeline', signal);
         const side = r.period.current;
         const out: Record<string, ExportCell>[] = [];
         const timelines = profitTimelines(facts);

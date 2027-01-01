@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { ActorContext, OperationalEventInput, TenantContext } from '@nexa/contracts';
 import { ReportAccess } from '../../apps/api/src/modules/commerce/reporting/application/report-access';
 import {
@@ -205,6 +205,60 @@ describe('reporting service rules', () => {
     expect(values.slice(11)).toEqual(Array(13).fill(null));
     // And the current side stops at now exactly as before.
     expect(body.current.map((bucket) => bucket.value).slice(11)).toEqual(Array(13).fill(null));
+  });
+
+  it('drops a disconnected profit export in line and completes the admitted export and alert', async () => {
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const facts = vi.fn(async () => {
+      await pending;
+      return { sales: [], refunds: [], credits: [], expenses: [], gifts: [] };
+    });
+    const dataExported = vi.fn(async () => undefined);
+    const authorize = vi.fn(async () => undefined);
+    const service = new ReportingService({
+      access: { authorize } as never,
+      repository: {} as never,
+      periods: new IntlReportPeriodResolver(),
+      presentation: {
+        presentationFor: async () => ({ timezone: 'Asia/Tehran', calendar: 'jalali' }),
+      },
+      salesCurrency: { salesCurrency: async () => 'IRT' },
+      writer: { csv: () => new Uint8Array(1) } as never,
+      profit: { facts } as never,
+      profitCapacity: { poolSize: 3, waitMs: 5000 },
+      ownerAlerts: { dataExported } as never,
+      customerPurchases: undefined as never,
+      expenses: undefined as never,
+      clock: { now: () => new Date('2026-09-25T07:00:00Z') },
+    });
+    const download = (signal: AbortSignal) =>
+      service.export(
+        scope,
+        actor,
+        { range: 'TODAY' },
+        'PROFIT',
+        'csv',
+        undefined,
+        undefined,
+        signal,
+      );
+    const active = new AbortController();
+    const waiting = new AbortController();
+    const first = download(active.signal);
+    await vi.waitFor(() => expect(facts).toHaveBeenCalledTimes(1));
+    const second = download(waiting.signal);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    active.abort();
+    waiting.abort();
+    await expect(second).rejects.toMatchObject({ code: 'control.report_busy' });
+    finish();
+    expect((await first).bytes).toHaveLength(1);
+    expect(authorize).toHaveBeenCalledTimes(2);
+    expect(facts).toHaveBeenCalledTimes(1);
+    expect(dataExported).toHaveBeenCalledTimes(1);
   });
 
   it('names export files by the tenant-calendar range, with no identifier', () => {
