@@ -64,6 +64,7 @@ import { formatNumber } from '../format';
 import { pollUnlessFinal } from '../polling';
 import { errorCopy, queryState, retryOf } from '../view-state';
 import { useSubmissionKey } from '../submission-key';
+import { PerformanceSection } from './performance-section';
 import { DiagnosticsSection } from './system-diagnostics';
 import { AuditLogPage } from './audit-log';
 import { ListFreshness } from '../ui/list-search';
@@ -87,7 +88,15 @@ import { ProviderText } from '../ui/technical-details';
  * and what the background monitor is configured to do.
  */
 
-const SECTIONS = ['status', 'diagnostics', 'monitor', 'admins', 'roles', 'audit'] as const;
+const SECTIONS = [
+  'status',
+  'diagnostics',
+  'performance',
+  'monitor',
+  'admins',
+  'roles',
+  'audit',
+] as const;
 type Section = (typeof SECTIONS)[number];
 
 function isSection(value: string | null): value is Section {
@@ -140,6 +149,9 @@ export function SystemPage({
         items={[
           { id: 'status', label: t('web.system_tab_status') },
           { id: 'diagnostics', label: t('web.system_tab_diagnostics') },
+          ...(permissions.includes('opslog.view')
+            ? [{ id: 'performance' as const, label: t('web.perf_title') }]
+            : []),
           { id: 'monitor', label: t('web.system_tab_monitor') },
           { id: 'admins', label: t('web.system_tab_admins') },
           // Phase D3: roles, the permission matrix and the effective-permission preview.
@@ -153,6 +165,9 @@ export function SystemPage({
         {section === 'status' && <StatusSection />}
         {section === 'diagnostics' && (
           <DiagnosticsSection denied={!permissions.includes('opslog.view')} />
+        )}
+        {section === 'performance' && (
+          <PerformanceSection denied={!permissions.includes('opslog.view')} />
         )}
         {section === 'monitor' && <MonitorSection denied={!permissions.includes('panels.view')} />}
         {section === 'admins' && (

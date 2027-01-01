@@ -1,6 +1,7 @@
 import { useEffect, useState, type ComponentType } from 'react';
 import { t } from './i18n/web.fa';
 import { allowPrefetch } from './nav-prefetch';
+import { prepareCode, usedCode } from './performance';
 import { leaveGuarded } from './router';
 
 function LoadFailure() {
@@ -33,6 +34,7 @@ export function deferredPage<P extends object>(
   function DeferredPage(props: P) {
     const [Page, setPage] = useState(() => loaded);
     useEffect(() => {
+      usedCode(DeferredPage);
       if (Page) return undefined;
       let active = true;
       void start().then(
@@ -56,10 +58,13 @@ export function deferredPage<P extends object>(
   }
   DeferredPage.displayName = name;
   DeferredPage.preload = () => {
-    if (!pending && allowPrefetch())
-      void start().catch(() => {
+    if (!pending && allowPrefetch()) {
+      const finish = prepareCode(DeferredPage);
+      void start().then(finish, () => {
         pending = undefined;
+        finish?.();
       });
+    }
   };
   return DeferredPage;
 }

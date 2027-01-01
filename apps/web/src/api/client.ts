@@ -1,3 +1,4 @@
+import { beginRead } from '../performance';
 import {
   SERVICE_LIFECYCLE_ROUTES,
   serviceLifecyclePageSchema,
@@ -1445,16 +1446,26 @@ async function authedGet<T>(
     headers?: Record<string, string>;
   } = {},
 ): Promise<T> {
-  const response = await fetch(options.absolute === true ? path : `${API_PREFIX}${path}`, {
-    ...(options.cache === undefined ? {} : { cache: options.cache }),
-    ...(options.signal === undefined ? {} : { signal: options.signal }),
-    credentials: 'same-origin',
-    headers: { accept: 'application/json', ...options.headers },
-  });
-  const payload: unknown = await response.json().catch(() => null);
-  options.signal?.throwIfAborted();
-  if (!response.ok) throw toApiError(response.status, payload);
-  return schema.parse(payload);
+  const finish = beginRead(path);
+  let response: Response | undefined;
+  let success = false;
+  try {
+    response = await fetch(options.absolute === true ? path : `${API_PREFIX}${path}`, {
+      ...(options.cache === undefined ? {} : { cache: options.cache }),
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
+      credentials: 'same-origin',
+      headers: { accept: 'application/json', ...options.headers },
+    });
+    const payload: unknown = await response.json().catch(() => null);
+    options.signal?.throwIfAborted();
+    if (!response.ok) throw toApiError(response.status, payload);
+    const value = schema.parse(payload);
+    success = true;
+    return value;
+  } finally {
+    const aborted = options.signal?.aborted === true;
+    finish?.(response, !success && !aborted, aborted);
+  }
 }
 
 /**

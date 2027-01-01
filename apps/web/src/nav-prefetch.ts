@@ -1,3 +1,4 @@
+import { prepareRead } from './performance';
 import type { QueryClient } from '@tanstack/react-query';
 import type { PermissionKey } from '@nexa/contracts';
 
@@ -90,7 +91,7 @@ export function prefetchNav(
     // failure is left in the cache for the page to show and retry as it always has.
     void client.prefetchQuery({
       queryKey: [...query.queryKey],
-      queryFn: query.queryFn,
+      queryFn: (context) => prepareRead(client, query.queryKey, () => query.queryFn(context)),
       staleTime: query.staleTime,
     });
   }

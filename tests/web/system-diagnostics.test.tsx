@@ -172,3 +172,21 @@ it('separates the authenticated API version from the actual entry loaded into th
     module.remove();
   }
 });
+
+describe('the performance view', () => {
+  const performanceRoute = { ...route, query: new URLSearchParams('section=performance') };
+  it('does not ask for counters or expose the tab without the diagnostics permission', () => {
+    const api = stubApi([]);
+    renderPage(<SystemPage route={performanceRoute} permissions={[]} />);
+    expect(screen.queryByText(t('web.perf_title'))).toBeNull();
+    expect(screen.queryByText(t('web.perf_local'))).toBeNull();
+    expect(api.calls.some((c) => c.url.includes('/system/diagnostics'))).toBe(false);
+  });
+  it('renders only server totals after reauthorization and omits the failing payload', async () => {
+    stubApi([{ url: '/system/diagnostics', body: diagnostics }]);
+    renderPage(<SystemPage route={performanceRoute} permissions={['opslog.view']} />);
+    expect(await screen.findByText(t('web.perf_server'))).toBeInTheDocument();
+    expect(screen.queryByText('PaymentSettled')).toBeNull();
+    expect(screen.getByText('۳٬۶۰۰')).toBeInTheDocument();
+  });
+});

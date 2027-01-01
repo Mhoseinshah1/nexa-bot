@@ -1,3 +1,4 @@
+import { observePanel, observeVisit } from './performance';
 import { Workspace } from './workspace';
 import { useEffect, useLayoutEffect, useMemo, useState, useRef } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -2060,6 +2061,12 @@ export function SignedIn({
   const route = useRoute();
   const client = useQueryClient();
   const look = useAppearance();
+  const monitoring = permissions.includes('opslog.view');
+  useLayoutEffect(() => (monitoring ? observePanel(client) : undefined), [client, monitoring]);
+  useLayoutEffect(
+    () => (monitoring ? observeVisit(client, route.path) : undefined),
+    [client, monitoring, route.path],
+  );
   // The administrator's own look, before the first paint of the console; the device's last one
   // when the session ends, so the sign-in screen opens in it.
   const lookOwner = `${window.location.host}:${admin.id}`;
