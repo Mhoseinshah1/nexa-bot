@@ -53,7 +53,8 @@
   .glass-ui .pay-list .lc-line #payments-search {
     min-width: 0;
     width: 100%;
-    padding-inline: 0 2px;
+    padding-inline: 0;
+    border-inline-width: 0;
     flex: 1 1 auto;
   }
   .glass-ui .pay-list .lc-input:focus-within {
