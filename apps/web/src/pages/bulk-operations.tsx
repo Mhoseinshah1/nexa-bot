@@ -1,3 +1,5 @@
+import { pollUnlessFinal } from '../polling';
+import { pollBulk, BULK_LIVE_REFRESH_MS } from '../operation-polling';
 import { confirmedCount } from '../digits';
 import { Disclosure } from '../ui/kit';
 import type { ReactNode } from 'react';
@@ -142,7 +144,7 @@ const ITEM_LABELS: Readonly<Record<BulkItemState, WebKey>> = {
   CANCELLED: 'web.bulk_item_cancelled',
 };
 /** How often a RUNNING operation's detail and its items are read again. */
-export const BULK_LIVE_REFRESH_MS = 5_000;
+export { BULK_LIVE_REFRESH_MS } from '../operation-polling';
 
 /** The items page's query: its state filter, its cursor and the page size. */
 function bulkItemsQuery(
@@ -763,8 +765,7 @@ export function BulkOperationDetailPage({
     queryKey: ['bulk-operation', id],
     queryFn: () => fetchBulkOperation(id),
     enabled: !denied,
-    refetchInterval: (query) =>
-      query.state.data?.operation.state === 'RUNNING' ? BULK_LIVE_REFRESH_MS : false,
+    refetchInterval: pollBulk,
   });
   const operationState = detail.data?.operation.state;
   const [cancelAsked, setCancelAsked] = useState(false);
@@ -787,7 +788,10 @@ export function BulkOperationDetailPage({
       enabled: !denied,
       // Refreshed WITH the detail while running, and once more when the operation leaves a
       // state, so the item page never stays at what it was before it finished (Codex R7).
-      refetchInterval: operationState === 'RUNNING' ? BULK_LIVE_REFRESH_MS : false,
+      refetchInterval:
+        operationState === 'RUNNING' && !detail.isError
+          ? pollUnlessFinal(BULK_LIVE_REFRESH_MS)
+          : false,
     }),
   );
   const seenState = useRef(operationState);

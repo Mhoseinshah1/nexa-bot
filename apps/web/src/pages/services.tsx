@@ -1,3 +1,4 @@
+import { pollService } from '../operation-polling';
 import { useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { formatRelativePast } from '@nexa/i18n';
@@ -1163,12 +1164,7 @@ export function ServiceDetailPage({
      * appears without a reload. UNKNOWN is an end for this purpose: it waits on a read, not
      * on this page.
      */
-    refetchInterval: (query) =>
-      (query.state.data?.operations ?? []).some(
-        (op) => op.state === 'PLANNED' || op.state === 'IN_FLIGHT',
-      )
-        ? 5_000
-        : false,
+    refetchInterval: pollService,
   });
 
   // Program §13 (Codex review of #157): an operation's end re-reads the service it changed.

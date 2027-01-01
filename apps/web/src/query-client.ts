@@ -1,4 +1,5 @@
-import { MutationCache, QueryClient } from '@tanstack/react-query';
+import { finalAnswer } from './polling';
+import { MutationCache, QueryCache, QueryClient } from '@tanstack/react-query';
 import { ApiError } from './api/client';
 
 /**
@@ -32,6 +33,22 @@ import { ApiError } from './api/client';
  */
 export function createQueryClient(): QueryClient {
   const client: QueryClient = new QueryClient({
+    queryCache: new QueryCache({
+      onError: (error, query) => {
+        if (
+          error instanceof ApiError &&
+          error.status === 403 &&
+          finalAnswer(error) &&
+          query.queryKey[0] !== 'session' &&
+          client.getQueryData(['session'])
+        ) {
+          void client.refetchQueries(
+            { queryKey: ['session'], exact: true, type: 'active' },
+            { cancelRefetch: false },
+          );
+        }
+      },
+    }),
     mutationCache: new MutationCache({
       // See the module docblock: every write may append to the audit log.
       onSettled: () => {
@@ -39,7 +56,11 @@ export function createQueryClient(): QueryClient {
       },
     }),
     defaultOptions: {
-      queries: { retry: 1, refetchOnWindowFocus: false },
+      queries: {
+        retry: (failures, error) => failures < 1 && !finalAnswer(error),
+        refetchOnWindowFocus: false,
+        refetchOnReconnect: (query) => !finalAnswer(query.state.error),
+      },
       mutations: {
         retry: (failures, error) =>
           failures < 1 && !(error instanceof ApiError && error.status < 500),

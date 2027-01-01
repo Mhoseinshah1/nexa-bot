@@ -26,6 +26,27 @@ import {
 import { ConfirmDialog } from '../ui/confirm-dialog';
 import { panelSettingsKey } from './panel-connection-files';
 
+// Count against the time of this response. A hidden tab owes no intermediate ticks.
+export function watchCooldown(until: number, update: (at: number) => void) {
+  let timer: number | undefined;
+  const stop = () => {
+    window.clearTimeout(timer);
+    document.removeEventListener('visibilitychange', tick);
+  };
+  function tick() {
+    window.clearTimeout(timer);
+    if (document.visibilityState === 'hidden') return;
+    const now = Date.now();
+    update(now);
+    const left = until - now;
+    if (left <= 0) stop();
+    else timer = window.setTimeout(tick, left % 1000 || 1000);
+  }
+  document.addEventListener('visibilitychange', tick);
+  tick();
+  return stop;
+}
+
 function restrictionWarning(result: { outcome: string; status?: number | null }) {
   if (result.outcome === 'REFUSED' && (result.status === 401 || result.status === 403)) {
     return t('web.rickpanel_blocks_provider_refused');
@@ -138,10 +159,10 @@ function BlocksEditor({
   const state = view?.state;
   const cooldown = state !== undefined && 'cooldown' in state ? state.cooldown : undefined;
   useEffect(() => {
-    if (!Object.values(cooldown ?? {}).some((seconds) => seconds > 0)) return;
-    const interval = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(interval);
-  }, [cooldown]);
+    if (!open || !cooldown) return;
+    const until = query.dataUpdatedAt + 1000 * Math.max(0, ...Object.values(cooldown));
+    return watchCooldown(until, setNow);
+  }, [open, cooldown, query.dataUpdatedAt]);
 
   const save = useMutation({
     mutationFn: (changes: ServiceBlockChange[]): Promise<BlockResult> => {
