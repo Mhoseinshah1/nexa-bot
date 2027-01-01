@@ -1,7 +1,12 @@
+import { simulateTurns } from '../../modules/control/support-ai/domain/assistant-simulation.js';
 import { Body, Controller, Get, Inject, Param, Post, Query, Req } from '@nestjs/common';
 import type { FastifyRequest } from 'fastify';
 import {
   API_PREFIX,
+  assistantRequestSchema,
+  simulationSchema,
+  errors,
+  PLATFORM_ERROR_CODES,
   createIncidentRequestSchema,
   incidentActionRequestSchema,
   incidentListQuerySchema,
@@ -39,6 +44,31 @@ export class IncidentsController {
     const { cursor } = incidentListQuerySchema.parse(query ?? {});
     const page = await this.container.incidents.list(scope, actor, cursor ?? null);
     return { incidents: page.incidents.map(toItem), nextCursor: page.nextCursor };
+  }
+
+  @Get('support/assistant')
+  async assistantOverview(@Req() request: FastifyRequest) {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    return this.container.incidentAssistant.overview(scope, actor);
+  }
+
+  @Post('support/assistant/simulate')
+  async simulate(@Req() request: FastifyRequest, @Body() body: unknown) {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    await this.container.guard.check(scope, actor, 'support_ai.configure');
+    return simulateTurns(simulationSchema.parse(body));
+  }
+
+  @Post('support/assistant/turn')
+  async assistantTurn(@Req() request: FastifyRequest, @Body() body: unknown) {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    const command = assistantRequestSchema.parse(body);
+    if (command.tenantId !== scope.tenantId)
+      throw errors.permissionDenied(
+        PLATFORM_ERROR_CODES.PERMISSION_DENIED,
+        'Store selection changed.',
+      );
+    return this.container.incidentAssistant.turn(scope, actor, command.turn);
   }
 
   @Get('incidents/banner')

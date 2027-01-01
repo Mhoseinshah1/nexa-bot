@@ -1,3 +1,4 @@
+import type { IncidentAssistant } from '../../../modules/platform/incidents/application/incident-assistant.js';
 import type { WheelCopy } from '../../../modules/commerce/lucky-wheel/application/ports.js';
 import type { WelcomeMessageService } from '../../../modules/commerce/messaging/application/welcome-message.service.js';
 import type { BotDigitalShop } from './digital-shop-flow.js';
@@ -580,6 +581,7 @@ export interface BotRuntimeDeps {
    * same guard the Web Admin uses; nothing here is authorized by having the port.
    */
   readonly telegramAdmins?: TelegramAdminPort;
+  readonly incidentAssistant?: Pick<IncidentAssistant, 'telegram' | 'enabled'>;
   readonly digitalShop?: BotDigitalShop;
   readonly luckyWheel?: LuckyWheelService;
   readonly luckyWheelCopy?: (scope: TenantContext) => WheelCopy;

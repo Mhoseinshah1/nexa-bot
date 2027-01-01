@@ -135,6 +135,116 @@ describe('Phase E3 — incidents and maintenance', () => {
     );
   });
 
+  async function enableAssistant() {
+    const c = ctx.container;
+    const setting = 'support.ai.admin_chat_enabled';
+    const current = await c.settingsService.get(tenantA, owner, setting);
+    await c.settingsService.set(tenantA, owner, {
+      key: setting,
+      value: true,
+      expectedVersion: current.version,
+      idempotencyKey: key(),
+    });
+    const p = await panel('Berlin');
+    await location(p, 'Germany');
+    return p;
+  }
+  it('AI-01: an owner previews in Web Admin, confirms exactly once, then resolves the persisted German outage through Telegram', async () => {
+    const c = ctx.container;
+    const ask = {
+      kind: 'ASK',
+      text: 'از الان بعضی سرویس‌های آلمان مشکل اتصال دارن، زمان رفع نداریم',
+    } as const;
+    await expect(c.incidentAssistant.turn(tenantA, owner, ask)).rejects.toThrow();
+    const p = await enableAssistant();
+    const draft = await c.incidentAssistant.turn(tenantA, owner, ask);
+    expect(draft.text).toContain('پیش‌نمایش');
+    expect((await c.incidents.list(tenantA, owner)).incidents).toHaveLength(0);
+    const confirm = { kind: 'CONFIRM', token: draft.proposal!.token } as const;
+    await expect(c.incidentAssistant.turn(tenantA, support, confirm)).rejects.toThrow();
+    await expect(c.incidentAssistant.turn(tenantB, owner, confirm)).rejects.toThrow();
+    await c.incidentAssistant.turn(tenantA, owner, confirm);
+    await c.incidentAssistant.turn(tenantA, owner, confirm);
+    const rows = (await c.incidents.list(tenantA, owner)).incidents;
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.incident).toMatchObject({
+      status: 'ACTIVE',
+      stopSales: false,
+      supportAudience: { countries: ['DE'] },
+    });
+    expect(await drainOf(p)).toBeNull();
+    await c.database.db.execute(
+      sql`UPDATE incidents SET started_at=now()-interval '1 hour',version=version+1 WHERE id=${rows[0]!.incident.id}`,
+    );
+    const telegram: ActorContext = { ...owner, type: 'TELEGRAM_ADMIN', surface: 'TELEGRAM' };
+    const proposal = await c.incidentAssistant.turn(tenantA, telegram, {
+      kind: 'ASK',
+      text: 'همون مشکل یه ساعت پیش حل شد',
+    });
+    expect(proposal.text).toContain('ثبت رفع');
+    await c.incidentAssistant.turn(tenantA, telegram, {
+      kind: 'CONFIRM',
+      token: proposal.proposal!.token,
+    });
+    expect((await c.incidents.get(tenantA, owner, rows[0]!.incident.id)).incident.status).toBe(
+      'RESOLVED',
+    );
+    expect(sent).toHaveLength(0);
+  });
+
+  it('assistant confirmation never changes targets after a stale choice or a private note', async () => {
+    const c = ctx.container;
+    await enableAssistant();
+    await location(await panel('Amsterdam'), 'Netherlands');
+    const ask = (text: string, selectedId?: string) =>
+      c.incidentAssistant.turn(tenantA, owner, { kind: 'ASK', text, selectedId });
+    const confirm = (token: string) =>
+      c.incidentAssistant.turn(tenantA, owner, { kind: 'CONFIRM', token });
+    const first = await ask('مشکل آلمان متن عمومی اختلال اتصال یادداشت  داخلی هلند فقط بین خودمان');
+    await confirm(first.proposal!.token);
+    const [saved] = (await c.incidents.list(tenantA, owner)).incidents;
+    expect(saved!.incident).toMatchObject({
+      customerMessage: 'اختلال اتصال',
+      description: 'هلند فقط بین خودمان',
+      supportAudience: { countries: ['DE'] },
+    });
+    await confirm((await ask('مشکل هلند')).proposal!.token);
+    const options = await ask('حل شد');
+    expect(options.choices).toHaveLength(2);
+    const id = options.choices![0]!.id;
+    await confirm((await ask('حل شد', id)).proposal!.token);
+    await expect(ask('حل شد', id)).rejects.toMatchObject({ code: 'support_ai.proposal_stale' });
+    await expect(ask('حل شد #bogus')).rejects.toMatchObject({ code: 'support_ai.proposal_stale' });
+    expect(
+      (await c.incidents.list(tenantA, owner)).incidents.filter(
+        (i) => i.incident.status === 'ACTIVE',
+      ),
+    ).toHaveLength(1);
+  });
+
+  it('assistant confirmation rejects a different administrator and serializes duplicate creation across two administrators', async () => {
+    const c = ctx.container;
+    await enableAssistant();
+    const peer = adminActorFor(
+      await createAdmin(c, tenantA, { username: 'second-admin', roleKeys: ['owner'] }),
+    );
+    const ask = {
+      kind: 'ASK',
+      text: 'سرورهای آلمان فعلاً مشکل دارند و داریم بررسی می‌کنیم.',
+    } as const;
+    const [one, two] = await Promise.all(
+      [owner, peer].map((a) => c.incidentAssistant.turn(tenantA, a, ask)),
+    );
+    const confirm = { kind: 'CONFIRM', token: one!.proposal!.token } as const;
+    await expect(c.incidentAssistant.turn(tenantA, peer, confirm)).rejects.toThrow();
+    const results = await Promise.allSettled([
+      c.incidentAssistant.turn(tenantA, owner, confirm),
+      c.incidentAssistant.turn(tenantA, peer, { kind: 'CONFIRM', token: two!.proposal!.token }),
+    ]);
+    expect(results.filter((x) => x.status === 'fulfilled')).toHaveLength(1);
+    expect((await c.incidents.list(tenantA, owner)).incidents).toHaveLength(1);
+  });
+
   // --- fixtures ----------------------------------------------------------------------------
 
   async function panel(

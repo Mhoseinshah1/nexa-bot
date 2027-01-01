@@ -1,3 +1,4 @@
+import type { AssistantAudience } from '@nexa/contracts';
 import type {
   ActorContext,
   IncidentEffectKind,
@@ -20,6 +21,7 @@ export interface IncidentRecord {
   readonly status: IncidentStatus;
   readonly title: string;
   readonly description: string;
+  readonly supportAudience?: AssistantAudience | null;
   readonly customerMessage: string | null;
   readonly stopSales: boolean;
   readonly adminBanner: boolean;
@@ -56,6 +58,7 @@ export interface IncidentFields {
   readonly severity: IncidentSeverity;
   readonly title: string;
   readonly description: string;
+  readonly supportAudience?: AssistantAudience | null;
   readonly customerMessage: string | null;
   readonly stopSales: boolean;
   readonly adminBanner: boolean;

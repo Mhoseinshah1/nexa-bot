@@ -169,6 +169,45 @@ describe('the panels section of the Telegram management panel', () => {
   // Who sees the section at all
   // =========================================================================
 
+  it('routes the private assistant through real Telegram updates, an opaque callback and a fresh permission check', async () => {
+    const c = ctx.container;
+    const key = 'support.ai.admin_chat_enabled';
+    await c.settingsService.set(tenantA, owner, {
+      key,
+      value: true,
+      expectedVersion: (await c.settingsService.get(tenantA, owner, key)).version,
+      idempotencyKey: 'assistant-enable-test',
+    });
+    await bindNewAdmin('assistant-viewer', TG.viewer, {
+      permissions: ['business_chats.view','support_ai.assist', 'incidents.view'],
+    });
+    const viewer=await c.telegramAdmins.resolve(tenantA,TG.viewer,systemActor('bot').correlationId);
+    expect(viewer?.permissions.has('support_ai.assist')).toBe(true);
+    expect(await c.incidentAssistant.enabled(tenantA)).toBe(true);
+    expect(await runtime().isAdmin(tenantA,systemActor('bot'),{telegramUserId:TG.viewer})).toBe(true);
+    const send = (text: string, id: string) =>
+      runtime().handle(tenantA, systemActor('bot'), adminUpdate(text, id));
+    expect((await send('/admin', TG.viewer)).replyKey).toBe('bot.admin.panel');
+    expect(lastMessage()).toContain('nxa:open');
+    expect((await open('nxa:open', TG.viewer)).replyKey).toBe('bot.admin.assistant');
+    expect(lastMessage()).toContain('/assistant');
+    expect((await send('/assistant مشکلات باز', TG.viewer)).replyKey).toBe('bot.admin.assistant');
+    expect((await send('/assistant مشکل پنل Marzban A', TG.owner)).replyKey).toBe(
+      'bot.admin.assistant',
+    );
+    const callback = lastMessage().match(/nxa:confirm:[a-f0-9-]+/u)?.[0];
+    expect(callback).toBeDefined();
+    expect((await c.incidents.list(tenantA, owner)).incidents).toHaveLength(0);
+    expect((await open(callback!, TG.owner)).replyKey).toBe('bot.admin.assistant');
+    expect((await c.incidents.list(tenantA, owner)).incidents[0]?.incident).toMatchObject({
+      status: 'ACTIVE',
+      stopSales: false,
+      targets: [{ kind: 'PANEL', ref: panelId }],
+    });
+    expect((await open(callback!, TG.owner)).replyKey).toBe('bot.admin.assistant');
+    expect((await c.incidents.list(tenantA, owner)).incidents).toHaveLength(1);
+  });
+
   it('draws the Panels button for an administrator who holds panels.view', async () => {
     await bindNewAdmin('panels-viewer', TG.viewer, { permissions: ['panels.view'] });
 

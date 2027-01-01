@@ -1,3 +1,4 @@
+import type { AssistantAudience } from '@nexa/contracts';
 import {
   COMMERCE_ERROR_CODES,
   INCIDENT_EFFECT_CLAIM_STALE_MS,
@@ -96,11 +97,13 @@ export interface IncidentView {
 }
 
 /** The fields, validated against the clock and the tenant (targets resolved by the caller). */
+type BeforeIncidentWrite = (tx: TransactionScope) => Promise<void>;
 export interface IncidentInput {
   readonly kind: IncidentFields['kind'];
   readonly severity: IncidentFields['severity'];
   readonly title: string;
   readonly description: string;
+  readonly supportAudience?: AssistantAudience | null;
   readonly customerMessage: string | null;
   readonly stopSales: boolean;
   readonly adminBanner: boolean;
@@ -185,6 +188,7 @@ export class IncidentService {
     scope: TenantContext,
     actor: ActorContext,
     input: IncidentInput & { readonly idempotencyKey: string },
+    verify?: BeforeIncidentWrite,
   ): Promise<IncidentView> {
     const denial = { action: 'incident.create', entityType: 'Incident', entityId: null };
     await this.authorize(scope, actor, INCIDENTS_MANAGE, denial);
@@ -209,6 +213,7 @@ export class IncidentService {
       denial,
       async (tx) => {
         await this.assertScopeActive(scope, tx);
+        await verify?.(tx);
         await this.deps.repository.insert(
           scope,
           {
@@ -294,6 +299,7 @@ export class IncidentService {
     actor: ActorContext,
     id: string,
     input: IncidentInput & { readonly idempotencyKey: string; readonly expectedVersion: number },
+    verify?: BeforeIncidentWrite,
   ): Promise<IncidentView> {
     const denial = { action: 'incident.update', entityType: 'Incident', entityId: id };
     await this.authorize(scope, actor, INCIDENTS_MANAGE, denial);
@@ -319,6 +325,7 @@ export class IncidentService {
       async (tx) => {
         await this.assertScopeActive(scope, tx);
         const before = await this.deps.repository.lock(scope, id, tx);
+        await verify?.(tx);
         if (before === null) throw this.notFound();
         if (!ACTIVE_OR_SCHEDULED.includes(before.status)) throw this.stateConflict(before.status);
         if (before.version !== input.expectedVersion) throw this.versionConflict(before.version);
@@ -416,8 +423,18 @@ export class IncidentService {
     actor: ActorContext,
     id: string,
     input: { idempotencyKey: string; expectedVersion: number },
+    verify?: BeforeIncidentWrite,
   ): Promise<IncidentView> {
-    await this.transition(scope, actor, id, input, ['ACTIVE'], 'RESOLVED', 'incident.resolve');
+    await this.transition(
+      scope,
+      actor,
+      id,
+      input,
+      ['ACTIVE'],
+      'RESOLVED',
+      'incident.resolve',
+      verify,
+    );
     await this.reconcile(scope, actor, id);
     return this.viewOf(scope, await this.require(scope, id));
   }
@@ -428,8 +445,18 @@ export class IncidentService {
     actor: ActorContext,
     id: string,
     input: { idempotencyKey: string; expectedVersion: number },
+    verify?: BeforeIncidentWrite,
   ): Promise<IncidentView> {
-    await this.transition(scope, actor, id, input, ['SCHEDULED'], 'CANCELLED', 'incident.cancel');
+    await this.transition(
+      scope,
+      actor,
+      id,
+      input,
+      ['SCHEDULED'],
+      'CANCELLED',
+      'incident.cancel',
+      verify,
+    );
     return this.viewOf(scope, await this.require(scope, id));
   }
 
@@ -1171,6 +1198,7 @@ export class IncidentService {
     from: readonly IncidentStatus[],
     to: IncidentStatus,
     action: string,
+    verify?: BeforeIncidentWrite,
   ): Promise<void> {
     const denial = { action, entityType: 'Incident', entityId: id };
     await this.authorize(scope, actor, INCIDENTS_MANAGE, denial);
@@ -1191,6 +1219,7 @@ export class IncidentService {
       async (tx) => {
         await this.assertScopeActive(scope, tx);
         const before = await this.deps.repository.lock(scope, id, tx);
+        await verify?.(tx);
         if (before === null) throw this.notFound();
         if (!from.includes(before.status)) throw this.stateConflict(before.status);
         if (before.version !== input.expectedVersion) throw this.versionConflict(before.version);
@@ -1400,6 +1429,7 @@ export class IncidentService {
         input.customerMessage === null || input.customerMessage.trim() === ''
           ? null
           : input.customerMessage.trim(),
+      ...(input.supportAudience === undefined ? {} : { supportAudience: input.supportAudience }),
       stopSales: input.stopSales,
       adminBanner: input.adminBanner,
       scheduledStartAt: mayBeScheduled ? startAt : null,

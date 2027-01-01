@@ -350,6 +350,7 @@ export const BOT_INTENTS = [
    * string this bot does not understand.
    */
   'ADMIN_PANEL',
+  'ADMIN_ASSISTANT',
   'ADMIN_RECEIPTS',
   'ADMIN_RECEIPT',
   'ADMIN_APPROVE',

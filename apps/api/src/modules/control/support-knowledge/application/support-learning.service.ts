@@ -52,6 +52,7 @@ import type { DrizzleSupportAiConfigRepository } from '../../support-ai/infrastr
 import { findDuplicate, normalizeTitle, titleKeys } from '../domain/dedupe.js';
 import { learningComparison } from '../domain/learning-comparison.js';
 import { learningSystemPrompt, learningUserMessage } from '../domain/learning-prompt.js';
+import { assertsNetworkHealth } from '../../support-ai/domain/output-policy.js';
 import { scrubSensitive } from '../domain/scrubber.js';
 import { normalizePersian } from '../../../commerce/support-context/domain/persian-text.js';
 import { SUPPORT_KNOWLEDGE_REVIEW_PERMISSION } from './support-knowledge.service.js';
@@ -75,6 +76,16 @@ export const SUPPORT_LEARNING_MAX_ATTEMPTS = 3;
  * meanwhile; `inactive` when the tenant has stopped, and nothing was written.
  */
 export type LearningRunResult = SupportLearningJobOutcome | 'gone' | 'inactive';
+
+function transientLesson(value: string) {
+  const folded = normalizePersian(value);
+  return (
+    assertsNetworkHealth(value) ||
+    /یادداشت\s*داخلی|(?:فعلا|اکنون|در حال حاضر|امروز|امشب|الان).{0,55}(?:قطع|مشکل دار|اختلال|در حال بررسی)|(?:مشکل|اختلال|قطعی).{0,45}(?:در حال بررسی|بررسی می ?کنیم|تا ساعت|رفع شد)/u.test(
+      folded,
+    )
+  );
+}
 
 export interface SupportLearningServiceDeps {
   readonly repository: DrizzleSupportKnowledgeRepository;
@@ -607,6 +618,9 @@ export class SupportLearningService implements HandbackLearningTrigger {
     if (snapshot === 'inactive') return snapshot;
     if (typeof snapshot === 'string') return this.finish(scope, job, 'DONE', snapshot);
     const { reply, transcript, customerId } = snapshot;
+    // Incident updates belong to the incident service. A transient answer must never be
+    // extracted as a reusable solution, including on an automatic handback.
+    if (transientLesson(reply.text)) return this.finish(scope, job, 'DONE', 'declined');
     const protectedValues = await this.deps.privacy.protectedValuesForCustomer(scope, customerId);
     const validateSource = async (tx: TransactionScope) => {
       const current = await this.deps.conversations.lockById(scope, job.conversationId, tx);
@@ -662,6 +676,8 @@ export class SupportLearningService implements HandbackLearningTrigger {
     const proposal = parsed.data;
     if (proposal.proposal === 'NONE') return this.finish(scope, job, 'DONE', 'declined');
 
+    if ([proposal.title, proposal.body, ...proposal.tags, proposal.rationale].some(transientLesson))
+      return this.finish(scope, job, 'DONE', 'declined');
     // The second scrub: over everything the model wrote, the rationale included.
     const redact = (value: string) => {
       const text = value.trim();

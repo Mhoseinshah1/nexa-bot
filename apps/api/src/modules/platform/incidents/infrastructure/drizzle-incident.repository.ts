@@ -1,4 +1,5 @@
 import { and, asc, desc, eq, inArray, lte, sql } from 'drizzle-orm';
+import { assistantAudienceSchema } from '@nexa/contracts';
 import type {
   ActorContext,
   IncidentEffectKind,
@@ -81,24 +82,30 @@ export class DrizzleIncidentRepository implements IncidentRepository {
     tx: TransactionScope,
   ): Promise<void> {
     const tenantId = requireTenantId(scope);
-    await this.exec(tx).insert(incidents).values({
-      id: input.id,
-      tenantId,
-      kind: input.kind,
-      severity: input.severity,
-      status: input.status,
-      title: input.title,
-      description: input.description,
-      customerMessage: input.customerMessage,
-      stopSales: input.stopSales,
-      adminBanner: input.adminBanner,
-      scheduledStartAt: input.scheduledStartAt,
-      scheduledEndAt: input.scheduledEndAt,
-      startedAt: input.startedAt,
-      createdByAdminId: input.createdByAdminId,
-      createdAt: input.now,
-      updatedAt: input.now,
-    });
+    await this.exec(tx).execute(
+      sql`SELECT pg_advisory_xact_lock(hashtextextended('incident:' || ${tenantId}::text,0))`,
+    );
+    await this.exec(tx)
+      .insert(incidents)
+      .values({
+        id: input.id,
+        tenantId,
+        kind: input.kind,
+        severity: input.severity,
+        status: input.status,
+        title: input.title,
+        description: input.description,
+        customerMessage: input.customerMessage,
+        supportAudience: input.supportAudience ?? null,
+        stopSales: input.stopSales,
+        adminBanner: input.adminBanner,
+        scheduledStartAt: input.scheduledStartAt,
+        scheduledEndAt: input.scheduledEndAt,
+        startedAt: input.startedAt,
+        createdByAdminId: input.createdByAdminId,
+        createdAt: input.now,
+        updatedAt: input.now,
+      });
     await this.writeTargets(tenantId, input.id, input.targets, tx);
   }
 
@@ -143,6 +150,58 @@ export class DrizzleIncidentRepository implements IncidentRepository {
       .for('update');
     const [record] = await this.withTargets(tenantId, rows, tx);
     return record ?? null;
+  }
+
+  async assistantHistory(scope: TenantContext, history: boolean, tx?: unknown) {
+    const tenantId = requireTenantId(scope);
+    const rows = await this.exec(tx)
+      .select()
+      .from(incidents)
+      .where(
+        and(
+          eq(incidents.tenantId, tenantId),
+          history ? undefined : inArray(incidents.status, ['ACTIVE', 'SCHEDULED']),
+        ),
+      )
+      .orderBy(desc(incidents.updatedAt), desc(incidents.id))
+      .limit(101);
+    return this.withTargets(tenantId, rows, tx);
+  }
+
+  async assistantStore(scope: TenantContext, tx?: unknown) {
+    const tenantId = requireTenantId(scope);
+    const result = await this.exec(tx).execute(
+      sql`SELECT display_name,display_timezone FROM tenants WHERE id=${tenantId} AND status='ACTIVE'`,
+    );
+    const row = result.rows[0] as { display_name: string; display_timezone: string } | undefined;
+    return row ? { name: row.display_name, zone: row.display_timezone } : null;
+  }
+
+  async assistantTargets(
+    scope: TenantContext,
+    kind: 'LOCATION' | 'GATEWAY' | 'PRODUCT' | 'PANEL',
+    tx?: unknown,
+  ) {
+    const tenantId = requireTenantId(scope);
+    const query =
+      kind === 'LOCATION'
+        ? sql`SELECT l.id::text AS id,l.label, p.name AS parent FROM service_locations l JOIN panels p ON p.tenant_id=l.tenant_id AND p.id=l.panel_id WHERE l.tenant_id=${tenantId} ORDER BY l.label,l.id LIMIT 501`
+        : kind === 'GATEWAY'
+          ? sql`SELECT provider AS id,provider AS label,NULL AS parent FROM payment_gateways WHERE tenant_id=${tenantId} ORDER BY provider`
+          : kind === 'PRODUCT'
+            ? sql`SELECT id::text,title AS label,NULL AS parent FROM products WHERE tenant_id=${tenantId} ORDER BY title,id LIMIT 501`
+            : sql`SELECT id::text,name AS label,NULL AS parent FROM panels WHERE tenant_id=${tenantId} ORDER BY name,id LIMIT 501`;
+    const rows = await this.exec(tx).execute(query);
+    return (rows.rows as { id: string; label: string; parent: string | null }[]).map((row) => ({
+      ...row,
+      kind,
+    }));
+  }
+
+  async assistantScopeLock(scope: TenantContext, tx: TransactionScope) {
+    await this.exec(tx).execute(
+      sql`SELECT pg_advisory_xact_lock(hashtextextended('incident:' || ${requireTenantId(scope)}::text,0))`,
+    );
   }
 
   async list(
@@ -194,6 +253,9 @@ export class DrizzleIncidentRepository implements IncidentRepository {
     tx: TransactionScope,
   ): Promise<boolean> {
     const tenantId = requireTenantId(scope);
+    await this.exec(tx).execute(
+      sql`SELECT pg_advisory_xact_lock(hashtextextended('incident:' || ${tenantId}::text,0))`,
+    );
     const rows = await this.exec(tx)
       .update(incidents)
       .set({
@@ -202,6 +264,7 @@ export class DrizzleIncidentRepository implements IncidentRepository {
         title: fields.title,
         description: fields.description,
         customerMessage: fields.customerMessage,
+        supportAudience: fields.supportAudience,
         stopSales: fields.stopSales,
         adminBanner: fields.adminBanner,
         scheduledStartAt: fields.scheduledStartAt,
@@ -241,6 +304,9 @@ export class DrizzleIncidentRepository implements IncidentRepository {
         : input.to === 'RESOLVED' || input.to === 'CANCELLED'
           ? { resolvedAt: input.now }
           : {};
+    await this.exec(tx).execute(
+      sql`SELECT pg_advisory_xact_lock(hashtextextended('incident:' || ${tenantId}::text,0))`,
+    );
     const rows = await this.exec(tx)
       .update(incidents)
       .set({
@@ -673,6 +739,8 @@ function toRecord(
     title: row.title,
     description: row.description,
     customerMessage: row.customerMessage,
+    supportAudience:
+      row.supportAudience === null ? null : assistantAudienceSchema.parse(row.supportAudience),
     stopSales: row.stopSales,
     adminBanner: row.adminBanner,
     scheduledStartAt: row.scheduledStartAt,

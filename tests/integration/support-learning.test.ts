@@ -299,6 +299,21 @@ describe('controlled learning (TB8)', () => {
     return { candidate: candidate!, conversationId };
   }
 
+  it('keeps temporary incident and internal note replies out of durable knowledge, before extraction', async () => {
+    await pendingCandidate('سرورهای آلمان فعلاً مشکل دارند و داریم بررسی می‌کنیم.');
+    expect(requests).toHaveLength(0);
+    expect(await ctx.container.supportKnowledge.listCandidates(tenantA, owner, {})).toEqual([]);
+  });
+  it('drops a temporary status invented by an extractor', async () => {
+    next = {
+      ...next,
+      output: { ...lesson, body: 'اختلال ایرانسل رفع شده است.' },
+    } as SupportAiOutcome;
+    await pendingCandidate();
+    expect(requests).toHaveLength(1);
+    expect(await ctx.container.supportKnowledge.listCandidates(tenantA, owner, {})).toEqual([]);
+  });
+
   it('a handback learns a PENDING candidate, and nothing is knowledge until it is approved', async () => {
     const { candidate } = await pendingCandidate();
     expect(candidate).toMatchObject({
