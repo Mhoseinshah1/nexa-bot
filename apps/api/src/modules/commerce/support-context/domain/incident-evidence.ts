@@ -103,7 +103,7 @@ export function incidentFilter(question: string, privateSelector?: (name: string
   );
   const payment = /درگاه|پرداخت|فاکتور|gateway|pardakht/u.test(query) || requested.length > 0;
   return {
-    scope: answerScope(query),
+    scope: answerScope(question),
     platform: knowledgePlatformInText(query) ?? null,
     payment,
     requested,

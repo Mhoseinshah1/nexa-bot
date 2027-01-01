@@ -11,6 +11,7 @@ import {
 } from '../../apps/api/src/modules/control/support-ai/domain/incident-followup.js';
 import {
   incidentDecision,
+  incidentFilter,
   relevantIncidents,
   unsafeIncidentText,
 } from '../../apps/api/src/modules/commerce/support-context/domain/incident-evidence.js';
@@ -24,6 +25,7 @@ describe('AI-12: synthetic console replays the conversation without real side ef
       networks: ['MCI'],
     });
     expect(answerScope('وی تو ری‌ان جی').apps).toEqual(['v2rayng']);
+    expect(incidentFilter('با وی تو ری‌ان جی وصل نمیشه').scope.apps).toEqual(['v2rayng']);
     expect(answerScope('وی تو ری ان').apps).toEqual([]);
   });
   it('AI-02: resolves the reviewed tenant notice and refuses replacement claims and render errors', async () => {

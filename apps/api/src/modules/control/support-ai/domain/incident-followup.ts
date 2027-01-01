@@ -28,13 +28,12 @@ export function followIncident(
   if (!recoveries.includes(decision.replyText)) return alreadyTold ? undefined : decision;
   // Repeat neither a past recovery announcement nor questions the customer has answered.
   if (ours.some((l) => recoveries.some((text) => l.text?.includes(text)))) return undefined;
-  const customer = normalizePersian(
-    history
-      .filter((l) => l.origin === 'INBOUND')
-      .map((l) => l.text?.slice(0, 500))
-      .join(' '),
-  );
-  const scope = answerScope(customer);
+  const messages = history
+    .filter((l) => l.origin === 'INBOUND')
+    .map((l) => l.text?.slice(0, 500))
+    .join(' ');
+  const scope = answerScope(messages);
+  const customer = normalizePersian(messages);
   const question = !/خطا|ارور|error|timeout|timed out|handshake|refused/u.test(customer)
     ? RECOVERY_MESSAGES.error
     : !knowledgePlatformInText(customer)
