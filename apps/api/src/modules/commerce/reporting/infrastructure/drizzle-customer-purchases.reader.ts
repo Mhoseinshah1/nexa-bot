@@ -165,6 +165,16 @@ export class DrizzleCustomerPurchasesReader implements CustomerPurchaseReader {
     return row.digitalSales;
   }
 
+  private async periodRows<T>(query: SQL): Promise<readonly T[]> {
+    return this.db.transaction(
+      async (tx) => {
+        await tx.execute(sql`SET LOCAL jit = off`);
+        return (await tx.execute(query)).rows as unknown as readonly T[];
+      },
+      { accessMode: 'read only' },
+    );
+  }
+
   async period(
     scope: TenantContext,
     boundaries: readonly Date[],
@@ -184,8 +194,9 @@ export class DrizzleCustomerPurchasesReader implements CustomerPurchaseReader {
     }
     const tenantId = requireTenantId(scope);
     const bounds = sql`${sql.param(boundaries.map((at) => at.toISOString()))}::timestamptz[]`;
-    // One statement, so every figure of the answer is of the same moment.
-    const [row] = await this.rows<{
+    // Compilation of the full period query is costlier than its benefit.
+    // The smaller digital-only and single-customer reads retain their plans.
+    const [row] = await this.periodRows<{
       currencies: CurrencyCode[];
       buyers: { vpnOnly: number; digitalOnly: number; both: number };
       orders: number;
