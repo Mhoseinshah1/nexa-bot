@@ -1,3 +1,4 @@
+import { MenuProjection } from '../../menu-reads.js';
 import {
   CONTROL_ERROR_CODES,
   errors,
@@ -19,6 +20,7 @@ import type {
   TemplateCatalogue,
   TemplatePresentation,
   TemplateRepository,
+  StoredTemplateOverride,
   TenantPresentationReader,
 } from './ports.js';
 
@@ -66,6 +68,9 @@ export interface ResolvedTemplate {
 export const DEFAULT_TEMPLATE_LOCALE: Locale = 'fa';
 
 export class TemplateResolver {
+  private readonly menuOverrides = new MenuProjection<
+    ReadonlyMap<TemplateKey, StoredTemplateOverride>
+  >();
   constructor(
     private readonly templates: TemplateRepository,
     private readonly features: FeatureFlagResolver,
@@ -79,7 +84,20 @@ export class TemplateResolver {
     locale: Locale = DEFAULT_TEMPLATE_LOCALE,
     tx?: unknown,
   ): Promise<ResolvedTemplate> {
-    const override = await this.templates.findOverride(scope, key, locale, tx);
+    const menu =
+      locale === DEFAULT_TEMPLATE_LOCALE
+        ? this.menuOverrides.read(
+            scope,
+            tx,
+            async () =>
+              new Map(
+                (await this.templates.findOverrides(scope, locale)).map((row) => [row.key, row]),
+              ),
+          )
+        : undefined;
+    const override = menu
+      ? ((await menu).get(key) ?? null)
+      : await this.templates.findOverride(scope, key, locale, tx);
     const overridesApplied = await this.features.isEnabled(scope, 'template_overrides', tx);
 
     if (override && overridesApplied) {

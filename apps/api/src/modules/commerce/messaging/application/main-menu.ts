@@ -1,3 +1,4 @@
+import { renderMenu } from '../../../control/menu-reads.js';
 import {
   RESELLER_PANEL_MENU_LABEL,
   RESELLER_REQUEST_MENU_COMMAND,
@@ -403,6 +404,13 @@ export class MainMenuLayout {
     scope: ScopeContext,
     options: MainMenuReadOptions = {},
   ): Promise<MainMenuKeyboardButton[][]> {
+    return renderMenu(scope, () => this.renderKeyboard(scope, options));
+  }
+
+  private async renderKeyboard(
+    scope: ScopeContext,
+    options: MainMenuReadOptions,
+  ): Promise<MainMenuKeyboardButton[][]> {
     const rows = await this.layoutKeyboard(scope, options);
     if (options.botInstanceId === undefined) return rows;
     const shortcut = await this.deps.miniAppShortcutFor?.(scope, options.botInstanceId);
@@ -485,6 +493,14 @@ export class MainMenuLayout {
 
   /** Current and historical labels for the published keyboard. Ambiguous text routes nowhere. */
   async routesFor(
+    scope: ScopeContext,
+    candidate?: string,
+    sharedTarget?: string,
+  ): Promise<ReadonlyMap<string, string>> {
+    return renderMenu(scope, () => this.readRoutes(scope, candidate, sharedTarget));
+  }
+
+  private async readRoutes(
     scope: ScopeContext,
     candidate?: string,
     sharedTarget?: string,
