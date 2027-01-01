@@ -189,7 +189,7 @@ describe('each provider’s route', () => {
         ['owner'],
       );
       const element = resolved.element as ReactElement<{ slug: string }>;
-      expect((element.type as { displayName: string }).displayName).toBe('PaymentMethodPage');
+      expect(element.type).toHaveProperty('displayName', 'PaymentMethodPage');
       expect(element.props.slug).toBe(PAYMENT_METHOD_SLUGS[provider]);
       expect(resolved.crumbs[0]).toEqual({
         label: t('web.nav_payment_gateways'),
