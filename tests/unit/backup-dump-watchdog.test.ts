@@ -9,6 +9,7 @@ import {
   DUMP_TIMEOUT_PER_GIB_MS,
   describeDumpSession,
   dumpApplicationName,
+  dumpLockTimedOut,
   dumpTimeoutFor,
   lockTimeoutRelations,
   parseDumpSessions,
@@ -75,6 +76,30 @@ describe("reading pg_dump's lock-wait failure and its session", () => {
     expect(lockTimeoutRelations(STDERR.replace('statement timeout', 'lock timeout'))).toEqual([
       'public.processed_messages',
     ]);
+  });
+
+  it('keeps the actual blocker after the first 50 names in a pg_dump 16 batch', () => {
+    const names = [
+      'public.services',
+      ...Array.from({ length: 64 }, (_, i) => 'public.synth_' + String(i + 1)),
+      'public.processed_messages',
+    ];
+    expect(
+      lockTimeoutRelations(STDERR.replace('public.processed_messages', names.join(', '))),
+    ).toEqual(names);
+  });
+
+  it('never blames the first table if a batch holder has already gone', () => {
+    const failure = dumpLockTimedOut({
+      relations: ['public.services', 'public.processed_messages'],
+      holders: [],
+      lockWaitMs: DUMP_LOCK_WAIT_TIMEOUT_MS,
+      exitCode: 1,
+      stderr: STDERR,
+    });
+    expect(failure.details['lockRelation']).toBeNull();
+    expect(failure.message).not.toContain('services');
+    expect(failure.details['relations']).toEqual(['public.services', 'public.processed_messages']);
   });
 
   it('reads an ordinary failure as no lock wait', () => {
