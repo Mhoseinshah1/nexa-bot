@@ -3,6 +3,7 @@ import type { SQL } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import type { PoolClient } from 'pg';
 import type { Database } from '../../apps/api/src/infrastructure/persistence/database';
+import { DrizzleProfitReader } from '../../apps/api/src/modules/commerce/reporting/infrastructure/drizzle-profit.reader';
 import { DrizzleReportingRepository } from '../../apps/api/src/modules/commerce/reporting/infrastructure/drizzle-reporting.repository';
 import { createTestContext, tenantA, tenantB, type TestContext } from './harness';
 
@@ -289,6 +290,46 @@ describe('the reporting query plans', () => {
       expect(buffersIn(plan), `more than the window was read:\n${plan}`).toBeLessThan(200);
     }, 60_000);
   }
+
+  it('bounds the profit sales scan by tenant and settlement including refunded orders', async () => {
+    // Compile the actual read, including the delivered-trial alternative.
+    // Explain the sales statement alone under the scoped application role.
+    const statements: SQL[] = [];
+    const capture = {
+      transaction: (work: (tx: Database) => Promise<unknown>) => work(capture),
+      execute: async (query: SQL) => {
+        statements.push(query);
+        return { rows: [] };
+      },
+    } as unknown as Database;
+    const day = [new Date(window.to.getTime() - DAY_MS), window.to];
+    await new DrizzleProfitReader(capture).facts(tenantA, day, { section: 'ALL', currency: 'IRT' });
+    const sales = statements
+      .map((statement) => dialect.sqlToQuery(statement))
+      .find((query) => query.sql.includes('AS paid_without_cost'));
+    if (!sales) throw new Error('Missing profit sales statement');
+    await ctx.container.database.withClient(async (client) => {
+      await client.query('BEGIN READ ONLY');
+      try {
+        await client.query('SET LOCAL ROLE nexa_app');
+        await client.query('SET LOCAL jit = off');
+        await client.query(
+          "SELECT set_config('app.current_tenant_id', $1, true), set_config('app.system_reason', '', true)",
+          [tenantA.tenantId],
+        );
+        const result = await client.query<{ 'QUERY PLAN': string }>(
+          `EXPLAIN (ANALYZE, BUFFERS, COSTS OFF, TIMING OFF) ${sales.sql}`,
+          sales.params,
+        );
+        const plan = result.rows.map((row) => row['QUERY PLAN']).join('\n');
+        expect(plan).toContain('orders_tenant_profit_settled_idx');
+        expect(plan).toMatch(/Index Cond:.*tenant_id.*settled_at/);
+        expect(plan).not.toContain('Seq Scan on orders ');
+      } finally {
+        await client.query('ROLLBACK');
+      }
+    });
+  }, 60_000);
 
   it('still answers what the sequential scan answered', async () => {
     // A plan test proves nothing if the planned statement now counts something else.
