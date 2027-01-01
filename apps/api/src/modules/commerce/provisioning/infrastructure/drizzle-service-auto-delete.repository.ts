@@ -795,6 +795,10 @@ export class DrizzleServiceAutoDeleteRepository implements AutoDeleteRepository 
              AND (r.cause = d.cause OR r.state = 'PLANNED')
            WHERE s.tenant_id = ${tenantId} AND (NOT s.auto_delete_legacy OR s.state = 'SUSPENDED')
              AND s.state IN ('ACTIVE', 'EXPIRED', 'SUSPENDED')
+             -- An ACTIVE service can only have a traffic deadline. Discard
+             -- rows with no observation before the three lateral clock calls.
+             -- The clock still decides the cause, start, order and ties.
+             AND (s.state <> 'ACTIVE' OR s.traffic_exhausted_observed_at IS NOT NULL)
              AND (r.id IS NULL OR r.state = 'SCHEDULED')
              AND GREATEST(
                    d.due_at,
