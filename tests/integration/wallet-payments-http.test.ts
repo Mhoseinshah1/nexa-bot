@@ -844,6 +844,43 @@ describe('wallet and payment HTTP surfaces', () => {
       expect(approve.statusCode).toBe(201);
     });
 
+    it('races web wallet credit against Telegram approval with exactly one financial effect', async () => {
+      const { paymentId, orderId } = await receipted('r11-cross-surface');
+      const finance = adminActorFor(
+        await createAdmin(api.container, tenantA, {
+          username: 'cross-finance',
+          roleKeys: ['finance'],
+        }),
+      );
+      const [telegram, web] = await Promise.allSettled([
+        api.container.payments.confirmManualTransfer(tenantA, finance, paymentId, {
+          idempotencyKey: 'r11-telegram-approve',
+          note: 'Telegram',
+          requireReceipt: true,
+        }),
+        post(PAYMENT_ROUTES.receiptCredit(paymentId), financeCookie, {
+          idempotencyKey: 'r11-web-credit',
+          amountMinor: '240000',
+          confirm: true,
+        }),
+      ]);
+      if (web.status === 'rejected') throw web.reason;
+      const final = await stateOf(paymentId);
+      if (telegram.status === 'fulfilled') {
+        expect(web.value.statusCode).toBe(409);
+        expect(errorOf(web.value.body).code).toBe(COMMERCE_ERROR_CODES.PAYMENT_STATE_INVALID);
+        expect(final).toMatchObject({ state: 'CONFIRMED', receiptDisposition: 'APPROVED' });
+        expect(await orderState(orderId)).toBe('PAID');
+        expect(await walletCredits(paymentId)).toEqual([]);
+      } else {
+        expect(telegram.reason).toMatchObject({ code: COMMERCE_ERROR_CODES.PAYMENT_STATE_INVALID });
+        expect(web.value.statusCode).toBe(201);
+        expect(final).toMatchObject({ state: 'FAILED', receiptDisposition: 'CREDITED_TO_WALLET' });
+        expect(await orderState(orderId)).toBe('AWAITING_PAYMENT');
+        expect(await walletCredits(paymentId)).toEqual([{ amount: '240000' }]);
+      }
+    });
+
     it('is mutually exclusive with Telegram’s decision: the loser is told, and nothing of it commits', async () => {
       const { paymentId } = await receipted('r12-race');
       const finance = adminActorFor(

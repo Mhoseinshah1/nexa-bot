@@ -505,9 +505,30 @@ export function SituationBadge({ value }: { value: PaymentSituationView | null }
  * classification rendered through a total map; the controls themselves stay on the cards
  * that hold the evidence (reconcile, refunds), each still gated by its own permission.
  */
-export function SituationCard({ value }: { value: PaymentSituationView | null }) {
+export function SituationCard({
+  value,
+  mayView = false,
+  mayReview = false,
+  mayCredit = false,
+}: {
+  value: PaymentSituationView | null;
+  mayView?: boolean;
+  mayReview?: boolean;
+  mayCredit?: boolean;
+}) {
   if (value === null) return null;
   const situation: PaymentSituation = value.situation;
+  const receipt = situation === 'RECEIPT_UNDER_REVIEW';
+  const actions = value.actions.filter(
+    (action) => action !== 'REVIEW_RECEIPT_IN_TELEGRAM' || (receipt && mayReview),
+  );
+  const guidance = (): WebKey => {
+    if (!receipt) return SITUATION_SAFE[situation];
+    if (!mayReview || !actions.includes('REVIEW_RECEIPT_IN_TELEGRAM'))
+      return mayView ? 'web.receipt_read_only' : 'web.receipt_wait';
+    if (!mayView) return 'web.receipt_evidence_hidden';
+    return mayCredit ? SITUATION_SAFE[situation] : 'web.receipt_check_bank';
+  };
   // ONE «وضعیت و اقدام» block: what happened, where the money is, what to tell the customer
   // and which existing actions apply. A callout only when the server says an action is needed.
   const body = (
@@ -525,16 +546,22 @@ export function SituationCard({ value }: { value: PaymentSituationView | null })
           <span>{t(CUSTOMER_GUIDANCE_LABELS[value.customer])}</span>
         </span>
       </p>
-      {value.actions.length === 0 ? (
+      {actions.length === 0 ? (
         <p className="muted small">{t('web.payment_situation_no_action')}</p>
       ) : (
         <ul className="plain pay-status-actions">
-          {value.actions.map((action) => (
-            <li key={action}>{t(OPERATOR_ACTION_LABELS[action])}</li>
+          {actions.map((action) => (
+            <li key={action}>
+              {t(
+                action === 'REVIEW_RECEIPT_IN_TELEGRAM' && !mayCredit
+                  ? 'web.receipt_review_only'
+                  : OPERATOR_ACTION_LABELS[action],
+              )}
+            </li>
           ))}
         </ul>
       )}
-      <p className="muted small">{t(SITUATION_SAFE[situation])}</p>
+      <p className="muted small">{t(guidance())}</p>
     </>
   );
   return value.needsAction ? (
@@ -901,6 +928,7 @@ function ReinquireButton({ paymentId }: { paymentId: string }) {
       });
       void queries.invalidateQueries({ queryKey: ['payments'] });
       void queries.invalidateQueries({ queryKey: ['payment-attention'] });
+      void queries.invalidateQueries({ queryKey: ['nav-counters'] });
       void queries.invalidateQueries({ queryKey: ['payment-timeline', paymentId] });
     },
     onError: (error) => {
@@ -1045,6 +1073,7 @@ function OperationDialog({
       for (const queryKey of [
         ['payments'],
         ['payment-attention'],
+        ['nav-counters'],
         ['payment'],
         ['payment-timeline'],
       ])
@@ -1291,7 +1320,7 @@ export function PaymentsPage({
   const selection = useRowSelection(paymentRows, paymentKey);
   const exportColumns: readonly ExportColumn<PaymentSummaryResponse>[] = [
     { header: t('web.payment_reference'), value: (row) => paymentTrackingCode(row) },
-    { header: t('web.payment_state'), value: (row) => t(paymentOutcome(row).label) },
+    { header: t('web.payment_state'), value: (row) => t(STATE_LABELS[row.state]) },
     {
       header: t('web.payment_ops_situation'),
       value: (row) => (row.situation === null ? '' : t(SITUATION_LABELS[row.situation.situation])),
@@ -1746,6 +1775,7 @@ export function PaymentsPage({
                     selection={selection}
                     columns={exportColumns}
                     filename="payments"
+                    excel
                     allowed={!denied}
                   />
                 }
@@ -2603,8 +2633,15 @@ export function PaymentDetailPage({
     (row.method === 'MANUAL_TRANSFER' ||
       (row.gatewayInvoice !== null &&
         (row.gatewayInvoice.cardSeq !== null || row.gatewayInvoice.receiptSubmissions.length > 0)));
-  const hasReview =
-    mayReviewReceipts && row?.state === 'PENDING' && row.method === 'MANUAL_TRANSFER';
+  // Legacy responses have no situation. On newer ones the server must offer review.
+  const reviewOpen =
+    row?.state === 'PENDING' &&
+    row.method === 'MANUAL_TRANSFER' &&
+    row.receiptDisposition === null &&
+    (row.situation === null ||
+      (row.situation.situation === 'RECEIPT_UNDER_REVIEW' &&
+        row.situation.actions.includes('REVIEW_RECEIPT_IN_TELEGRAM')));
+  const hasReview = mayReviewReceipts && reviewOpen;
   const [casePreview, setCasePreview] = useState<PaymentSummaryResponse | null>(null);
   const hasLateDecision = mayReconcile && (row?.situation?.actions ?? []).includes('LATE_DELIVER');
   const jumpTo = (anchor: string) =>
@@ -2730,7 +2767,12 @@ export function PaymentDetailPage({
                     ]),
               ]}
             />
-            <SituationCard value={row.situation} />
+            <SituationCard
+              value={row.situation}
+              mayView={mayViewReceipts}
+              mayReview={hasReview}
+              mayCredit={mayCreditWallet}
+            />
             {(() => {
               // The receipts card exists only where receipts are part of the method or one was
               // sent. Anywhere else it is gone, not an empty state: it then draws nothing at all
@@ -2773,14 +2815,15 @@ export function PaymentDetailPage({
             */
                 [
                   'review',
-                  row.state === 'PENDING' && row.method === 'MANUAL_TRANSFER' && (
+                  reviewOpen && (
                     <div id="pay-card-review" className="pay-anchor">
                       <ReceiptReviewCard
                         paymentId={row.id}
                         amountMinor={row.amount}
                         payableMinor={row.customerFee?.payable ?? null}
                         currency={row.currency}
-                        mayReview={mayReviewReceipts}
+                        mayView={mayViewReceipts}
+                        mayReview={hasReview}
                         mayCredit={mayCreditWallet}
                       />
                     </div>
@@ -3618,6 +3661,7 @@ function ReconcileCard({
     void queries.invalidateQueries({ queryKey: ['payment', payment.id] });
     void queries.invalidateQueries({ queryKey: ['payments'] });
     void queries.invalidateQueries({ queryKey: ['payment-attention'] });
+    void queries.invalidateQueries({ queryKey: ['nav-counters'] });
     void queries.invalidateQueries({ queryKey: ['payment-timeline', payment.id] });
     void queries.invalidateQueries({ queryKey: ['order'] });
     void queries.invalidateQueries({ queryKey: ['wallet'] });

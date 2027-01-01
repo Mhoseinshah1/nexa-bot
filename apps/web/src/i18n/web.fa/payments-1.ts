@@ -394,8 +394,13 @@ export const WEB_FA_PAYMENTS_1 = {
   'web.receipt_credit_check': 'مبلغ رسیده را با حساب بانکی تطبیق داده‌ام',
   'web.receipt_credit_confirm': 'واریز به کیف پول',
   'web.receipt_done_credited': 'مبلغ به کیف پول مشتری واریز شد.',
-  'web.receipt_denied':
-    'بررسی رسید به دسترسی receipts.review نیاز دارد. در ربات تلگرام هم قابل انجام است.',
+  'web.receipt_wait': 'رسید در انتظار تصمیم بازبین است.',
+  'web.receipt_read_only': 'می‌توانید رسید را ببینید. تصمیم‌گیری با بازبین است.',
+  'web.receipt_evidence_hidden':
+    'اجازهٔ مشاهدهٔ تصویر رسید را ندارید. پیش از هر تصمیم، گردش حساب بانکی را بررسی کنید.',
+  'web.receipt_check_bank': 'پیش از تأیید یا رد رسید، گردش حساب بانکی را بررسی کنید.',
+  'web.receipt_review_only': 'بررسی رسید (تأیید یا رد) از همین صفحه یا تلگرام',
+  'web.receipt_denied': 'بررسی رسید به دسترسی receipts.review نیاز دارد.',
   'web.receipt_credit_denied': 'واریز به کیف پول به دسترسی users.wallet.credit هم نیاز دارد.',
   'web.payment_ops_queue_receipt_review': 'رسید در انتظار بررسی',
   'web.payment_ops_queue_hint_receipt_review':

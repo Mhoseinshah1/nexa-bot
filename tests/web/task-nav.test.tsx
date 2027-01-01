@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { fireEvent, screen, within } from '@testing-library/react';
-import type { NavCountersResponse } from '@nexa/contracts';
+import { PERMISSION_KEYS, type NavCountersResponse } from '@nexa/contracts';
 import { NAV, navPermitted } from '../../apps/web/src/app';
 import type { MenuLayout } from '../../apps/web/src/appearance/store';
 import { t } from '../../apps/web/src/i18n/web.fa';
@@ -35,6 +35,37 @@ describe('the arrangement', () => {
     expect(new Set(placed).size).toBe(placed.length);
     expect([...placed].sort()).toEqual(ids(NAV));
   });
+
+  it.each(['tasks', 'classic'] as const)(
+    'respects the permission matrix for all 68 destinations in %s',
+    (menu) => {
+      expect(NAV).toHaveLength(68);
+      for (const permissions of [PERMISSION_KEYS, ['payments.view'] as const, [] as const]) {
+        const owner = permissions === PERMISSION_KEYS;
+        const permitted = NAV.filter((entry) =>
+          navPermitted(entry, permissions, owner ? ['owner'] : []),
+        );
+        const view = sidebar(menu, '/', {}, permitted);
+        const visible = new Set(paths(view.container));
+        for (const button of view.container.querySelectorAll(
+          '.tn-navitem[aria-expanded], .nav-group-head[aria-expanded]',
+        )) {
+          if (button.getAttribute('aria-expanded') === 'false') fireEvent.click(button);
+          for (const href of paths(document.body)) visible.add(href);
+        }
+        for (const entry of NAV) {
+          const keys = typeof entry.permission === 'string' ? [entry.permission] : entry.permission;
+          const expected =
+            owner ||
+            (!entry.ownerOnly &&
+              (keys === null || keys.some((key) => permissions.some((p) => p === key))));
+          expect(visible.has(entry.path), entry.path).toBe(expected);
+        }
+        expect(visible.has('/data-export')).toBe(owner);
+        view.unmount();
+      }
+    },
+  );
 
   it('shows exactly the permitted entries, and an unplaced one in the last group', () => {
     const permitted = NAV.filter((entry) => navPermitted(entry, ['payments.view']));
@@ -121,6 +152,31 @@ describe('the payments count', () => {
     expect(classic.container.querySelector('.cnt')).toHaveAttribute('title', words);
     expect(classic.container.querySelector('.cnt')).toHaveTextContent('۴');
   });
+
+  it.each(['classic', 'tasks'] as const)(
+    'refreshes both queues and clears stale badges in %s',
+    (menu) => {
+      const Test = ({ r, u }: { r: number; u: number }) => (
+        <Sidebar
+          entries={NAV}
+          currentPath="/payments"
+          collapsed={false}
+          onToggle={() => undefined}
+          theme="system"
+          onTheme={() => undefined}
+          counters={answer(r, u)}
+          menu={menu}
+        />
+      );
+      const view = renderPage(<Test r={3} u={1} />);
+      const count = () => view.container.querySelector('.cnt,.tn-count');
+      expect(count()).toHaveTextContent('۴');
+      view.rerender(<Test r={0} u={1} />);
+      expect(count()).toHaveTextContent('۱');
+      view.rerender(<Test r={0} u={0} />);
+      expect(count()).toBeNull();
+    },
+  );
 
   it('names only the queue that has something in it', () => {
     expect(answer(2, 0)['payments']?.detail).toBe('۲ رسید در انتظار بررسی');

@@ -120,6 +120,76 @@ describe('/payments (demo parity)', () => {
     }
   });
 
+  it('exports the underlying state separately from each receipt decision', async () => {
+    const created: Blob[] = [];
+    URL.createObjectURL = vi.fn((blob: Blob) => {
+      created.push(blob);
+      return 'blob:x';
+    });
+    URL.revokeObjectURL = vi.fn();
+    const rows = [
+      [
+        'FAILED',
+        'CREDITED_TO_WALLET',
+        'web.payment_state_failed',
+        'web.payment_disposition_credited',
+      ],
+      ['FAILED', 'REJECTED', 'web.payment_state_failed', 'web.payment_disposition_rejected'],
+      ['CONFIRMED', 'APPROVED', 'web.payment_state_confirmed', 'web.payment_disposition_approved'],
+      ['PENDING', null, 'web.payment_state_pending', null],
+    ] as const;
+    stubApi(
+      paymentRoutes(
+        rows.map(([state, receiptDisposition], i) =>
+          payment({
+            id: ROW_ID.slice(0, -1) + String(i),
+            state,
+            receiptDisposition,
+            method: 'MANUAL_TRANSFER',
+            gatewayProvider: null,
+            situation: null,
+          }),
+        ),
+      ),
+    );
+    renderPage(
+      <PaymentsPage route={{ path: '/payments', query: new URLSearchParams() }} denied={false} />,
+    );
+    const bar = await screen.findByRole('group', { name: t('web.export_bar') });
+    fireEvent.click(within(bar).getByRole('button', { name: t('web.export_csv') }));
+    fireEvent.click(within(bar).getByRole('button', { name: t('web.report_export_xlsx') }));
+    expect(created).toHaveLength(2);
+    const bytes = await new Promise<ArrayBuffer>((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result as ArrayBuffer);
+      reader.readAsArrayBuffer(created[1]!);
+    });
+    // The local workbook writer stores UTF-8 XML uncompressed. Read actual worksheet cells.
+    const sheet = new TextDecoder().decode(bytes).match(/<worksheet [\s\S]*?<\/worksheet>/u)?.[0];
+    const xml = new DOMParser().parseFromString(sheet!, 'application/xml');
+    const cells = [...xml.querySelectorAll('row')].map((row) =>
+      [...row.querySelectorAll('c')].map((cell) => cell.textContent),
+    );
+    expect(xml.querySelector('f')).toBeNull();
+    const csv = await new Promise<string>((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.readAsText(created[0]!);
+    });
+    const [header, ...values] = csv
+      .trim()
+      .split('\r\n')
+      .map((line) => line.split(','));
+    expect(values).toHaveLength(rows.length);
+    expect(cells).toEqual([header, ...values]);
+    for (const [index, [, , state, decision]] of rows.entries()) {
+      expect(values[index]![header!.indexOf(t('web.payment_state'))]).toBe(t(state));
+      expect(values[index]![header!.indexOf(t('web.payment_disposition'))]).toBe(
+        decision === null ? '' : t(decision),
+      );
+    }
+  });
+
   it('draws «خروجی CSV» always, and exports the loaded rows with a BOM and a Persian header row', async () => {
     const created: Blob[] = [];
     URL.createObjectURL = vi.fn((blob: Blob) => {

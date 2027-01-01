@@ -1,3 +1,4 @@
+import { buildXlsx, XLSX_TYPE } from './xlsx';
 import { useRoute } from '../router';
 import { Sheet } from './sheet';
 import { ToolSlot } from '../workspace';
@@ -108,7 +109,11 @@ export function selectColumn<T>(selection: RowSelection<T>, keyOf: (row: T) => s
 
 /** Starts the browser's download of `text` as a UTF-8 CSV file. */
 export function downloadCsv(filename: string, text: string): void {
-  const url = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }));
+  downloadFile(filename, new Blob([text], { type: 'text/csv;charset=utf-8' }));
+}
+
+function downloadFile(filename: string, file: Blob) {
+  const url = URL.createObjectURL(file);
   const anchor = document.createElement('a');
   anchor.href = url;
   anchor.download = filename;
@@ -176,7 +181,9 @@ export function ListExportBar<T>({
   filename,
   allowed,
   selectAllLabel,
+  excel = false,
 }: {
+  excel?: boolean;
   selection: RowSelection<T>;
   columns: readonly ExportColumn<T>[];
   /** The file's name without its extension. */
@@ -191,6 +198,26 @@ export function ListExportBar<T>({
   if (!allowed || selection.rows.length === 0) return null;
   const count = selection.chosen.length;
   const exported = count > 0 ? selection.chosen : selection.rows.slice(0, CSV_EXPORT_MAX_ROWS);
+  // Same authorised page/selection and column values as CSV. Keep each cell
+  // an inline string, including money and tracking codes with leading zeros.
+  const workbook = excel && (
+    <Button
+      size="sm"
+      onClick={() => {
+        const rows = [
+          columns.map((column) => column.header),
+          ...exported.map((row) => columns.map((column) => column.value(row))),
+        ];
+        downloadFile(
+          filename + '.xlsx',
+          new Blob([buildXlsx(filename, rows)], { type: XLSX_TYPE }),
+        );
+        open(false);
+      }}
+    >
+      {t('web.report_export_xlsx')}
+    </Button>
+  );
   if (['/users', '/orders', '/payments'].includes(path)) {
     const download = () => downloadCsv(filename + '.csv', toCsv(exported, columns));
     return (
@@ -244,6 +271,7 @@ export function ListExportBar<T>({
               {t('web.export_limits').replace('{n}', formatNumber(CSV_EXPORT_MAX_ROWS))}
             </p>
             <div className="ws-foot">
+              {workbook}
               <button className="btn ghost" type="button" onClick={() => open(false)}>
                 {t('web.word_cancel')}
               </button>
@@ -273,6 +301,7 @@ export function ListExportBar<T>({
       <span className="muted small num" aria-live="polite">
         {t('web.export_selected').replace('{n}', formatNumber(count))}
       </span>
+      {workbook}
       <Button size="sm" onClick={() => downloadCsv(`${filename}.csv`, toCsv(exported, columns))}>
         {t('web.export_csv')}
       </Button>

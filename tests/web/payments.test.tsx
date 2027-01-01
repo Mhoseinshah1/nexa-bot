@@ -2170,6 +2170,61 @@ describe('the redesigned payment detail (PR-2)', () => {
     );
   };
 
+  it.each([
+    [false, false, true, 'web.receipt_wait'],
+    [true, false, false, 'web.receipt_read_only'],
+    [true, true, false, 'web.receipt_review_only'],
+    [true, true, true, 'web.payment_operator_action_review_receipt_in_telegram'],
+    [false, true, false, 'web.receipt_evidence_hidden'],
+  ] as const)(
+    'guides a pending receipt with view=%s review=%s credit=%s',
+    async (mayViewReceipts, mayReviewReceipts, mayCreditWallet, hint) => {
+      const view = renderWith(
+        {
+          situation: {
+            situation: 'RECEIPT_UNDER_REVIEW',
+            money: 'CLAIMED',
+            customer: 'WAIT_DO_NOT_PAY_AGAIN',
+            actions: ['REVIEW_RECEIPT_IN_TELEGRAM'],
+            needsAction: true,
+          },
+        },
+        { mayViewReceipts, mayReviewReceipts, mayCreditWallet },
+      );
+      await screen.findByText(t('web.payment_situation_what_receipt_under_review'));
+      const guide = view.container.querySelector('.pay-status')!;
+      expect(guide).toHaveTextContent(t(hint));
+      if (!mayReviewReceipts || !mayCreditWallet) {
+        expect(guide).not.toHaveTextContent('واریز به کیف پول');
+        expect(screen.queryByText(t('web.receipt_review_hint'))).toBeNull();
+      }
+      expect(Boolean(screen.queryByRole('button', { name: t('web.receipt_approve') }))).toBe(
+        mayReviewReceipts,
+      );
+      expect(Boolean(screen.queryByRole('button', { name: t('web.receipt_credit') }))).toBe(
+        mayReviewReceipts && mayCreditWallet,
+      );
+    },
+  );
+
+  it('offers no decision before a receipt is filed', async () => {
+    const view = renderWith(
+      {
+        situation: {
+          situation: 'CUSTOMER_SIGNALLED',
+          money: 'CLAIMED',
+          customer: 'WAIT_DO_NOT_PAY_AGAIN',
+          actions: [],
+          needsAction: false,
+        },
+      },
+      { mayReviewReceipts: true, mayCreditWallet: true },
+    );
+    await screen.findByText(t('web.payment_situation_what_customer_signalled'));
+    expect(view.container.querySelector('#pay-card-review')).toBeNull();
+    expect(screen.queryByRole('button', { name: t('web.pay_attn_review') })).toBeNull();
+  });
+
   it('puts the state in the title, the route and the meta links in a header card and the amount in a KPI row', async () => {
     const view = renderWith({ state: 'CONFIRMED', amount: '250000' });
     await screen.findByText('تأیید شده');
