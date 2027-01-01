@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   ADMIN_ROUTES,
+  type AdminSessionId,
   adminListResponseSchema,
   adminSessionListResponseSchema,
   API_PREFIX,
@@ -13,6 +14,8 @@ import {
   sessionResponseSchema,
 } from '@nexa/contracts';
 import type { ApiApp } from '../../apps/api/src/bootstrap';
+import { DrizzleSessionRepository } from '../../apps/api/src/modules/platform/identity/infrastructure/drizzle-session.repository';
+import { withDatabaseScope } from '../../apps/api/src/infrastructure/persistence/database-scope';
 import { seed } from '../../apps/api/src/infrastructure/persistence/seed';
 import {
   createApiApp,
@@ -104,6 +107,29 @@ describe('admin HTTP surface', () => {
   const asAdmin = (cookie: string) => ({ cookie, origin: ORIGIN });
 
   describe('login', () => {
+    it('advances activity to the millisecond without rewriting duplicate or older touches', async () => {
+      await login('owner', 'the-owners-real-password');
+      const db = api.container.database.db;
+      const inspect = async () =>
+        (
+          await db.execute<{ id: AdminSessionId; tuple: string; ms: string }>(sql`
+        SELECT id,ctid::text AS tuple, floor(extract(epoch from last_seen_at)*1000)::text AS ms
+        FROM admin_sessions WHERE tenant_id=${tenantA.tenantId}`)
+        ).rows[0]!;
+      const first = await inspect();
+      const session = new DrizzleSessionRepository(db);
+      const touch = (ms: number) =>
+        withDatabaseScope(tenantA, () => session.touch(first.id, new Date(ms)));
+      const next = Number(first.ms) + 1;
+      await touch(next);
+      const updated = await inspect();
+      expect(Number(updated.ms)).toBe(next);
+      expect(updated.tuple).not.toBe(first.tuple);
+      await Promise.all([touch(next), touch(next - 1)]);
+      expect(await inspect()).toEqual(updated);
+      await Promise.all([touch(next + 2), touch(next + 1)]);
+      expect(Number((await inspect()).ms)).toBe(next + 2);
+    });
     it('returns a session matching the frozen schema', async () => {
       const response = await login('owner', 'the-owners-real-password');
       expect(response.statusCode).toBe(201);
