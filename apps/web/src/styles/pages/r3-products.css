@@ -5,7 +5,7 @@
 }
 .glass-ui #main .r3-cat .cicon-cell {
   min-inline-size: 96px;
-  min-height: 36px;
+  min-height: max(36px, var(--ctl-h));
   padding: 5px 10px;
   background: var(--glass);
   box-shadow: var(--shadow-sm);
