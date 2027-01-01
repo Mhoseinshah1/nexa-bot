@@ -176,7 +176,8 @@ async function signIn(api: MiniAppApi, initData: string): Promise<MiniAppMeRespo
 
 export function App() {
   const [boot, setBoot] = useState<Boot>({ state: 'loading' });
-  const [stack, setStack] = useState(openedAt);
+  const [initialStack] = useState(openedAt);
+  const [stack, setStack] = useState(initialStack);
 
   useEffect(() => {
     const app = webApp();
@@ -238,7 +239,9 @@ export function App() {
   const refreshMe = useCallback(async () => {
     if (api === null) return;
     const me = await api.get(MINIAPP_ROUTES.me, {}, miniAppMeResponseSchema);
-    setBoot((current) => (current.state === 'ready' ? { ...current, me } : current));
+    setBoot((current) =>
+      current.state === 'ready' && current.api === api ? { ...current, me } : current,
+    );
   }, [api]);
 
   const context = useMemo<AppContextValue | null>(
@@ -295,7 +298,7 @@ export function App() {
                   </div>
                 )}
                 {tab !== null && route.name !== 'home' && <NotificationBell />}
-                {route.name === 'home' && <Home />}
+                {route.name === 'home' && <Home refreshOnMount={stack !== initialStack} />}
                 {route.name === 'store' && <Store />}
                 {route.name === 'services' && <Services />}
                 {route.name === 'checkout' && <Checkout orderId={route.orderId} />}

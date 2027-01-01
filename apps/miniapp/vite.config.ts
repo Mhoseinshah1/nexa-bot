@@ -12,7 +12,22 @@ import react from '@vitejs/plugin-react';
 export default defineConfig({
   base: '/miniapp/',
   publicDir: '../web/public',
-  plugins: [react()],
+  plugins: [
+    react(),
+    {
+      // The contracts entry re-exports every admin catalogue. Its modules only
+      // initialize their own exported definitions (including template lookup
+      // maps). Skip an unused module only in this customer build.
+      name: 'miniapp-contracts',
+      apply: 'build',
+      transform(_code, id) {
+        if (id.replaceAll('\\', '/').includes('/packages/contracts/dist/')) {
+          return { moduleSideEffects: false };
+        }
+        return null;
+      },
+    },
+  ],
   server: {
     port: 5174,
     proxy: {

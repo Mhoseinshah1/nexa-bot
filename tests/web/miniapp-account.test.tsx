@@ -778,7 +778,7 @@ describe('home', () => {
       ...section,
       enabled: section.id !== 'services',
     }));
-    serve(
+    const calls = serve(
       { 'GET /wallet': () => wallet(), 'GET /wallet/entries': () => entries },
       baseMe({
         appearance: {
@@ -801,6 +801,8 @@ describe('home', () => {
       }),
     );
     await mount();
+    expect(calls.filter((c) => c.route === '/me')).toHaveLength(1);
+    expect(calls.some((c) => c.route === '/services')).toBe(false);
     const banner = screen.getByRole('heading', { name: 'پیشنهاد ویژه' });
     const vpn = screen.getByRole('heading', { name: text('miniapp.home_vpn_title') });
     expect(vpn.compareDocumentPosition(banner) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
