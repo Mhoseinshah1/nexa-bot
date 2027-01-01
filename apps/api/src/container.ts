@@ -8790,6 +8790,10 @@ export function createContainer(
     }),
     {
       scope: tenantFanOut.pass('customer-notifications', {
+        // Overlap two different tenants. A single tenant still owns one
+        // serial delivery loop, including reminder quotas and retry leases.
+        rotateInstallation: true,
+        parallelism: 2,
         budgetMs: CUSTOMER_NOTIFICATION_INTERVAL_MS,
       }),
       intervalMs: CUSTOMER_NOTIFICATION_INTERVAL_MS,

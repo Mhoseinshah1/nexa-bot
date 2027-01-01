@@ -113,6 +113,23 @@ export class DrizzleCustomerNotificationRepository implements CustomerNotificati
    * `record`, so an attempt always means an outcome somebody saw — a pass that died
    * holding a lease would otherwise spend one on a message never submitted.
    */
+  // Include leased sends and quiet holds. Either can need maintenance
+  // even when nothing appears immediately deliverable.
+  async hasPending(scope: TenantContext): Promise<boolean> {
+    const tenantId = requireTenantId(scope);
+    const rows = await this.exec()
+      .select({ id: customerNotifications.id })
+      .from(customerNotifications)
+      .where(
+        and(
+          eq(customerNotifications.tenantId, tenantId),
+          eq(customerNotifications.state, 'PENDING'),
+        ),
+      )
+      .limit(1);
+    return rows.length > 0;
+  }
+
   async claimDue(
     scope: TenantContext,
     now: Date,

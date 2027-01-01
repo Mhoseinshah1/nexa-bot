@@ -751,6 +751,7 @@ export interface CustomerNotificationEnqueue {
 }
 
 export interface CustomerNotificationRepository {
+  hasPending?(scope: TenantContext): Promise<boolean>;
   /**
    * Queues one notification, inside the caller's transaction, and says whether it is new.
    *

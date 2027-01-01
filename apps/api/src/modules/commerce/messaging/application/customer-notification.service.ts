@@ -803,6 +803,7 @@ export class CustomerNotificationService {
       errored: 0,
       lost: 0,
     };
+    if ((await this.deps.notifications.hasPending?.(scope)) === false) return empty;
     if (!(await this.deps.scopeIsActive(scope))) return empty;
 
     const now = this.deps.clock.now();

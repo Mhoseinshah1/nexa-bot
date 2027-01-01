@@ -1,3 +1,4 @@
+import { TenantFanOut } from '../../apps/api/src/infrastructure/lifecycle/tenant-pass';
 import { describe, expect, it } from 'vitest';
 import {
   CustomerNotificationLoop,
@@ -50,6 +51,43 @@ describe('the customer notification loop', () => {
       logger: silent,
     });
   }
+
+  it('starts the next tenant while the first is busy, rotates and never overlaps the same tenant', async () => {
+    let now = 0;
+    const ids = [scope.tenantId, 'tenant-2', 'tenant-3', 'tenant-4'] as TenantContext['tenantId'][];
+    const tenants = new TenantFanOut({
+      activeTenants: async () => ids,
+      installationTenantId: () => scope.tenantId,
+      now: () => now,
+      logger: silent,
+    });
+    const started: string[] = [];
+    const releases: (() => void)[] = [];
+    const deliverDue = async (shop: TenantContext) => {
+      started.push(shop.tenantId);
+      await new Promise<void>((resolve) => releases.push(resolve));
+      return nothing;
+    };
+    const loop = new CustomerNotificationLoop({ deliverDue } as CustomerNotificationService, {
+      scope: tenants.pass('customer-notifications', {
+        budgetMs: CUSTOMER_NOTIFICATION_INTERVAL_MS,
+        rotateInstallation: true,
+        parallelism: 2,
+      }),
+      intervalMs: CUSTOMER_NOTIFICATION_INTERVAL_MS,
+      now: () => now,
+      logger: silent,
+    });
+    for (const expected of [ids.slice(0, 2), ids]) {
+      const current = loop.tick();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      await loop.tick();
+      expect(started).toEqual(expected);
+      now += CUSTOMER_NOTIFICATION_INTERVAL_MS;
+      releases.splice(0).forEach((release) => release());
+      await current;
+    }
+  });
 
   it('waits for a pass already in flight before it reports stopped', async () => {
     /*
