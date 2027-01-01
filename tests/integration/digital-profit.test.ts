@@ -247,6 +247,14 @@ describe('digital sales in the profit report', () => {
         { currency: 'USD', orders: 1, paidMinor: '75', refundedMinor: '0', netMinor: '75' },
       ],
     });
+    const compact = await ctx.container.reports.digitalSales(tenantA, world.owner, {
+      range: 'TODAY',
+    });
+    expect(compact.digitalSales).toEqual(mixed.digitalSales);
+    expect(Object.keys(compact).sort()).toEqual(['digitalSales', 'period']);
+    await expect(
+      ctx.container.reports.digitalSales(tenantA, nobody, { range: 'TODAY' }),
+    ).rejects.toThrow();
     expect(mixed.netMinor).toBe('75');
   });
 });

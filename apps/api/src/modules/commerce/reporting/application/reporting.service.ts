@@ -51,6 +51,8 @@ import {
   type ReportResellersResponse,
   type ReportServicesResponse,
   type ReportSummaryResponse,
+  type DigitalSalesResponse,
+  type DashboardExtras,
   type ReportBucket,
   type ReportTrendMetric,
   type ReportTrendResponse,
@@ -124,7 +126,7 @@ export interface ReportingServiceDeps {
   readonly salesCurrency: SalesCurrencyReader;
   readonly writer: ReportExportWriter;
   readonly profit: ProfitReader;
-  readonly customerPurchases: Pick<CustomerPurchaseReader, 'period'>;
+  readonly customerPurchases: Pick<CustomerPurchaseReader, 'period' | 'digitalSales'>;
   readonly expenses: Pick<ExpenseRepository, 'page' | 'totals'>;
   readonly clock: Clock;
 }
@@ -162,9 +164,37 @@ export class ReportingService {
   ): Promise<ReportSummaryResponse> {
     const r = await this.prepare(scope, actor, request, REPORTS_VIEW_PERMISSION);
     const repo = this.deps.repository;
+    const current = await repo.salesTotals(scope, r.current);
+    const previous = await repo.salesTotals(scope, r.previous);
+    return {
+      ...(await this.extraFigures(scope, r)),
+      period: this.comparisonPeriod(r, await this.comparisonHistory(scope, [r])),
+      sales: pair(current.sales, previous.sales),
+      revenue: moneyPair(current.revenue, previous.revenue),
+      grossValue: moneyPair(current.gross, previous.gross),
+      discount: moneyPair(current.discount, previous.discount),
+      successfulOrders: pair(current.successfulOrders, previous.successfulOrders),
+      newUsers: pair(
+        await repo.newCustomers(scope, r.current),
+        await repo.newCustomers(scope, r.previous),
+      ),
+      renewals: pair(current.renewals, previous.renewals),
+      activeServices: await repo.activeServices(scope),
+    };
+  }
+
+  async dashboardExtras(
+    scope: TenantContext,
+    actor: ActorContext,
+    request: ReportRangeRequest,
+  ): Promise<DashboardExtras> {
+    const r = await this.prepare(scope, actor, request, REPORTS_VIEW_PERMISSION);
+    return this.extraFigures(scope, r);
+  }
+
+  private async extraFigures(scope: TenantContext, r: Resolved): Promise<DashboardExtras> {
+    const repo = this.deps.repository;
     const side = async (window: Window) => ({
-      sales: await repo.salesTotals(scope, window),
-      newUsers: await repo.newCustomers(scope, window),
       newBuyers: await repo.newBuyers(scope, window),
       services: await repo.newServices(scope, window),
       topups: await repo.topups(scope, window),
@@ -173,20 +203,12 @@ export class ReportingService {
     const previous = await side(r.previous);
     const now = r.period.now;
     return {
-      period: this.comparisonPeriod(r, await this.comparisonHistory(scope, [r])),
-      sales: pair(current.sales.sales, previous.sales.sales),
-      revenue: moneyPair(current.sales.revenue, previous.sales.revenue),
-      grossValue: moneyPair(current.sales.gross, previous.sales.gross),
-      discount: moneyPair(current.sales.discount, previous.sales.discount),
-      successfulOrders: pair(current.sales.successfulOrders, previous.sales.successfulOrders),
-      newUsers: pair(current.newUsers, previous.newUsers),
+      period: r.wire,
       newBuyers: pair(current.newBuyers, previous.newBuyers),
       newServices: pair(current.services.paid, previous.services.paid),
       newTrialServices: pair(current.services.trial, previous.services.trial),
-      renewals: pair(current.sales.renewals, previous.sales.renewals),
       walletTopupCount: pair(entriesOf(current.topups), entriesOf(previous.topups)),
       walletTopup: moneyPair(current.topups, previous.topups),
-      activeServices: await repo.activeServices(scope),
       activeCustomers: await repo.activeCustomers(
         scope,
         new Date(now.getTime() - ACTIVE_CUSTOMER_PURCHASE_WINDOW_MS),
@@ -232,7 +254,7 @@ export class ReportingService {
    * repository methods the reports use, over windows the same resolver produces — the
    * selected period, today and this calendar month, each with its like-for-like previous
    * window — and behind the same gate, charged FIRST. The two figures whose cost no window
-   * bounds (new buyers, active customers) are not here; they stay on `summary`.
+   * bounds (new buyers, active customers) are not here; they stay on the separate five-minute read.
    */
   async dashboard(
     scope: TenantContext,
@@ -311,6 +333,8 @@ export class ReportingService {
         revenue: moneyPair(sales.revenue, salesBefore.revenue),
         sales: pair(sales.sales, salesBefore.sales),
         renewals: pair(sales.renewals, salesBefore.renewals),
+        successfulOrders: pair(sales.successfulOrders, salesBefore.successfulOrders),
+        discount: moneyPair(sales.discount, salesBefore.discount),
         newCustomers: pair(
           await repo.newCustomers(scope, r.current),
           await repo.newCustomers(scope, r.previous),
@@ -899,6 +923,28 @@ export class ReportingService {
   private profitFacts(scope: TenantContext, r: Resolved): Promise<ProfitFacts> {
     const side = r.period.current;
     return this.deps.profit.facts(scope, boundariesOf(side.buckets, side.effectiveEnd));
+  }
+
+  async digitalSales(
+    scope: TenantContext,
+    actor: ActorContext,
+    request: ReportRangeRequest,
+  ): Promise<DigitalSalesResponse> {
+    const r = await this.prepareFinancial(
+      scope,
+      actor,
+      request,
+      REPORTS_VIEW_PERMISSION,
+      undefined,
+    );
+    const side = r.period.current;
+    return {
+      period: r.wire,
+      digitalSales: await this.deps.customerPurchases.digitalSales(
+        scope,
+        boundariesOf(side.buckets, side.effectiveEnd),
+      ),
+    };
   }
 
   /** Who bought in the period, from which section and how much (`customer-purchases.ts`). */

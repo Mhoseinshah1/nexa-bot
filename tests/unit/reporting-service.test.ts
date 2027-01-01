@@ -108,7 +108,14 @@ describe('reporting service rules', () => {
         comparisonHistoryIssues: async () => new Map(),
         salesTotals: async (_scope: unknown, window: { from: Date; to: Date }) => {
           windows.push(`${window.from.toISOString()}:${window.to.toISOString()}`);
-          return { sales: 0, renewals: 0, revenue: [] };
+          return {
+            sales: 0,
+            renewals: 0,
+            revenue: [],
+            successfulOrders: 1,
+            discount: [],
+            gross: [],
+          };
         },
         paymentFailures: async () => ({ failed: 0 }),
         salesTrendByPurpose: async () => new Map(),
@@ -117,6 +124,10 @@ describe('reporting service rules', () => {
         revenueCurrencies: async () => [],
         newCustomers: async () => 0,
         activeServices: async () => 0,
+        newServices: async () => ({ paid: 3, trial: 1 }),
+        newBuyers: async () => 2,
+        topups: async () => [],
+        activeCustomers: async () => 4,
         trend: async (_scope: unknown, metric: string, _currency: unknown, bounds: Date[]) => {
           if (metric === 'REVENUE')
             scanned.push(bounds.map((bound) => bound.toISOString()).join(','));
@@ -140,6 +151,20 @@ describe('reporting service rules', () => {
     expect(new Set(windows).size).toBe(4);
     expect(scanned).toHaveLength(3);
     expect(new Set(scanned).size).toBe(3);
+    for (const range of ['TODAY', 'YESTERDAY', 'LAST_7_DAYS', 'THIS_MONTH', 'CUSTOM'] as const) {
+      const request =
+        range === 'CUSTOM' ? { range, from: '1405-06-01', to: '1405-06-10' } : { range };
+      windows.length = 0;
+      const dashboard = await service.dashboard(scope, actor, request);
+      const n = windows.length;
+      const extras = await service.dashboardExtras(scope, actor, request);
+      expect(windows).toHaveLength(n);
+      const full = await service.summary(scope, actor, request);
+      expect(windows).toHaveLength(n + 2);
+      expect(dashboard.selected.discount).toEqual(full.discount);
+      expect(dashboard.selected.successfulOrders).toEqual(full.successfulOrders);
+      expect(full).toMatchObject(extras);
+    }
   });
 
   it('cuts the previous trend like for like: no figure after its effective end, none read past it', async () => {

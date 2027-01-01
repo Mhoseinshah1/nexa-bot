@@ -71,6 +71,20 @@ export class ReportsController {
     return this.container.reports.summary(scope, actor, rangeOf(raw));
   }
 
+  @Get(REPORT_ROUTES.dashboardExtras)
+  @Header('Cache-Control', 'no-store')
+  async dashboardExtras(@Req() request: FastifyRequest, @Query() raw: Record<string, unknown>) {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    return this.container.reports.dashboardExtras(scope, actor, rangeOf(raw));
+  }
+
+  @Get(CUSTOMER_PURCHASE_ROUTES.digitalSales)
+  @Header('Cache-Control', 'no-store')
+  async digitalSales(@Req() request: FastifyRequest, @Query() raw: Record<string, unknown>) {
+    const { scope, actor } = await authenticateAdmin(this.container, request);
+    return this.container.reports.digitalSales(scope, actor, rangeOf(raw));
+  }
+
   @Get(REPORT_ROUTES.trend)
   async trend(
     @Req() request: FastifyRequest,

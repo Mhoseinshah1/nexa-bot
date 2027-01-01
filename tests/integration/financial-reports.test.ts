@@ -10,6 +10,7 @@ import {
   type ReportFinancialResponse,
   COST_ROUTES,
   CUSTOMER_PURCHASE_ROUTES,
+  digitalSalesResponseSchema,
   customerPurchasesPageSchema,
   customerPurchasesReportSchema,
   PROFIT_ROUTES,
@@ -952,6 +953,15 @@ describe('Phase E2: the financial statement', () => {
         profit.buckets.map((bucket) => bucket.lines?.netRevenue ?? '0'),
       );
       expect(report.top.reduce((sum, row) => sum + BigInt(row.netMinor), 0n)).toBe(890_000n);
+      const path = CUSTOMER_PURCHASE_ROUTES.digitalSales + '?' + RANGE;
+      const compact = digitalSalesResponseSchema.parse((await get(path)).json());
+      expect(compact.digitalSales).toEqual(report.digitalSales);
+      expect(compact.period.current).toEqual(report.period.current);
+      expect((await get(path, observerCookie)).statusCode).toBe(403);
+      expect(
+        digitalSalesResponseSchema.parse((await get(path, foreignCookie)).json()).digitalSales
+          .totals,
+      ).toEqual([]);
       for (const cookie of [observerCookie]) {
         const refused = await get(`${CUSTOMER_PURCHASE_ROUTES.report}?${RANGE}`, cookie);
         expect(refused.statusCode).toBe(403);

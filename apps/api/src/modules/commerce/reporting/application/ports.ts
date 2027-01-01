@@ -724,6 +724,10 @@ export interface CustomerPurchaseFacts {
   readonly top: CustomerPurchasesReport['top'];
 }
 export interface CustomerPurchaseReader {
+  digitalSales(
+    scope: TenantContext,
+    boundaries: readonly Date[],
+  ): Promise<CustomerPurchaseFacts['digitalSales']>;
   period(
     scope: TenantContext,
     boundaries: readonly Date[],

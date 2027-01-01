@@ -7,6 +7,7 @@ import {
   MANAGEMENT_CONDITION_FAILURE_CODES,
   REPORT_ROUTES,
   SESSION_COOKIE_NAME,
+  dashboardExtrasSchema,
   dashboardOperationsResponseSchema,
   dashboardSummaryResponseSchema,
   navCountersResponseSchema,
@@ -654,6 +655,16 @@ describe('Round W dashboard', () => {
       (await get(`${REPORT_ROUTES.trend}?${DAY_D}&metric=NEW_USERS`, owner)).json(),
     );
     expect(dashboard.selected.sales).toEqual(report.sales);
+    const extra = await get(REPORT_ROUTES.dashboardExtras + '?' + DAY_D, owner);
+    const figures = dashboardExtrasSchema.parse(extra.json());
+    expect(figures).toMatchObject({
+      ...dashboardExtrasSchema.parse(report),
+      period: expect.objectContaining({ current: report.period.current }),
+    });
+    expect(extra.json()).not.toHaveProperty('sales');
+    expect(dashboard.selected.discount).toEqual(report.discount);
+    expect(dashboard.selected.successfulOrders).toEqual(report.successfulOrders);
+    expect((await get(REPORT_ROUTES.dashboardExtras + '?' + DAY_D, null)).statusCode).toBe(401);
     expect(dashboard.selected.revenue).toEqual(report.revenue);
     expect(dashboard.selected.renewals).toEqual(report.renewals);
     expect(dashboard.selected.newCustomers).toEqual(report.newUsers);
