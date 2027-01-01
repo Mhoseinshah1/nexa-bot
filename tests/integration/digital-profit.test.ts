@@ -54,6 +54,12 @@ describe('digital sales in the profit report', () => {
       ['با هزینه · یک‌ماهه', 'دستهٔ با هزینه', '1200'],
       ['بی هزینه · یک‌ماهه', 'دستهٔ بی هزینه', '0'],
     ]);
+    // Excluding every order before pricing must keep the original currency choices.
+    const empty = await report({ section: 'VPN', currency: 'USD' });
+    expect(empty.currencies).toEqual(first.currencies);
+    expect(empty.currencies).toContain('IRT');
+    expect(empty.products).toEqual([]);
+    expect(empty.totals.orders).toBe(0);
     // A later edit of the variant's cost is not this sale's.
     await world.rows(sql`UPDATE dp_variants SET cost_amount = 999 WHERE id = ${known.variantId}`);
     expect((await report()).totals.directCost).toBe('800');

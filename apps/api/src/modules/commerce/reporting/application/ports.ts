@@ -1,4 +1,4 @@
-import type { ProfitFacts } from './profit-statement.js';
+import type { ProfitFacts, ProfitProjection } from './profit-statement.js';
 import type { TransactionScope } from '../../../../infrastructure/persistence/unit-of-work.js';
 import type {
   Expense,
@@ -692,7 +692,11 @@ export interface ReportExportWriter {
 
 /** The facts of a profit and loss, for the buckets between these thresholds. */
 export interface ProfitReader {
-  facts(scope: TenantContext, boundaries: readonly Date[]): Promise<ProfitFacts>;
+  facts(
+    scope: TenantContext,
+    boundaries: readonly Date[],
+    projection?: ProfitProjection,
+  ): Promise<ProfitFacts>;
   /** Newest first. */
   ordersWithoutCost(
     scope: TenantContext,

@@ -73,7 +73,12 @@ import {
   type ProfitReport,
 } from '@nexa/contracts';
 import { creditAllowanceOf, creditFigures } from '../../resellers/domain/reseller-credit.js';
-import { profitStatement, profitTimelines, type ProfitFacts } from './profit-statement.js';
+import {
+  profitStatement,
+  profitTimelines,
+  type ProfitFacts,
+  type ProfitProjection,
+} from './profit-statement.js';
 import { financialStatement, linesOnWire, type Statement } from './financial-statement.js';
 import {
   REPORTS_EXPORT_PERMISSION,
@@ -885,7 +890,7 @@ export class ReportingService {
     const side = r.period.current;
     const currency = query.currency ?? (await this.deps.salesCurrency.salesCurrency(scope));
     const statement = profitStatement(
-      await this.profitFacts(scope, r),
+      await this.profitFacts(scope, r, { currency, section: query.section }),
       currency,
       query.section,
       REPORT_ENTITY_ROWS_MAX,
@@ -926,9 +931,13 @@ export class ReportingService {
     };
   }
 
-  private profitFacts(scope: TenantContext, r: Resolved): Promise<ProfitFacts> {
+  private profitFacts(
+    scope: TenantContext,
+    r: Resolved,
+    projection: ProfitProjection,
+  ): Promise<ProfitFacts> {
     const side = r.period.current;
-    return this.deps.profit.facts(scope, boundariesOf(side.buckets, side.effectiveEnd));
+    return this.deps.profit.facts(scope, boundariesOf(side.buckets, side.effectiveEnd), projection);
   }
 
   async digitalSales(
@@ -1463,7 +1472,7 @@ export class ReportingService {
       case 'PROFIT': {
         // As FINANCIAL: a row per begun bucket and currency and no total row, so a column's sum
         // is the figure the page shows.
-        const facts = await this.profitFacts(scope, r);
+        const facts = await this.profitFacts(scope, r, 'timeline');
         const side = r.period.current;
         const out: Record<string, ExportCell>[] = [];
         const timelines = profitTimelines(facts);

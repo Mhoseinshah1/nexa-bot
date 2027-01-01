@@ -70,7 +70,12 @@ export interface ProfitGiftRow extends ProfitItem {
   readonly unknown: number;
 }
 
+export type ProfitProjection =
+  { readonly currency: CurrencyCode; readonly section: ProfitSection } | 'timeline';
+
 export interface ProfitFacts {
+  /** Eligible currencies with no rows in the selected page, before any cost filtering. */
+  readonly otherCurrencies?: readonly CurrencyCode[];
   readonly sales: readonly ProfitSaleRow[];
   readonly refunds: readonly ProfitRefundRow[];
   readonly credits: readonly ProfitCreditRow[];
@@ -234,7 +239,7 @@ function indexFacts(
   facts: ProfitFacts,
   selection?: { currency: CurrencyCode; section: ProfitSection },
 ) {
-  const currencies = new Set<CurrencyCode>();
+  const currencies = new Set<CurrencyCode>(facts.otherCurrencies);
   const seriesByKey = new Map<string, Series>();
   function of(currency: CurrencyCode, section: ProfitSection) {
     const key = currency + ':' + section;
