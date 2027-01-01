@@ -176,7 +176,7 @@ export function ProfitTab({
           {mayEdit && estimate && (
             <EstimateCosts period={estimate} close={() => setEstimate(null)} />
           )}
-          {query.isSuccess && exports(data.granularity)}
+          {data && query.isSuccess && exports(data.granularity)}
           {mayEdit && (
             <Button size="sm" variant="primary" icon="plus" onClick={() => setAdding(true)}>
               {t('web.expense_add')}
