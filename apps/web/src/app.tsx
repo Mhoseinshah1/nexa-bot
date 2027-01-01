@@ -1,17 +1,8 @@
-import { OrdersLandingPage } from './pages/unified-orders';
 import { Workspace } from './workspace';
-import { SavedViewsScope, type SavedViewsScopeValue } from './ui/saved-views-menu';
 import { useEffect, useLayoutEffect, useMemo, useState, useRef } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import {
-  isPermissionKey,
-  OWNER_ROLE_KEY,
-  type PermissionKey,
-  type SessionResponse,
-} from '@nexa/contracts';
-import { sameAccess, watchQueues } from './queue-refresh';
-import { finalAnswer, pollSession } from './polling';
-import { fetchSession, signOut } from './api/client';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { isPermissionKey, OWNER_ROLE_KEY, type PermissionKey } from '@nexa/contracts';
+import { signOut } from './api/client';
 import { t } from './i18n/web.fa';
 import {
   forgetRememberedQueries,
@@ -31,43 +22,23 @@ import {
   openAppearance,
   openDeviceAppearance,
   useAppearance,
-  watchAppearance,
 } from './appearance/store';
 import { dismissUndo } from './appearance/undo';
 import { Icon } from './ui/icons';
-import { StepUpHost } from './ui/step-up-host';
-import { Banner, Empty, LeaveGuardHost, Ltr, PageTrailContext, ToastProvider } from './ui/kit';
+import { Banner, Empty, LeaveGuardHost, Ltr, PageTrailContext } from './ui/kit';
 import { pageTrail } from './page-trail';
 import { NAV, navPermitted } from './nav';
 import { useNavCounters } from './nav-counters';
 import { prefetchNav, type NavPrefetch } from './nav-prefetch';
 import { BottomNav, CommandSearch, Sidebar, Topbar, useCommandShortcut } from './shell';
 import { DashboardPage } from './pages/dashboard';
-import { HostingPage } from './pages/hosting';
-import { DataExportPage } from './pages/data-export';
-import { PanelsPage, PanelDetailPage, NewPanelPage, ProvidersPage } from './pages/panels';
-import { PanelHealthPage } from './pages/panel-health';
 import { SettingsPage, settingsQuery } from './pages/settings';
-import { BotButtonsPage } from './pages/bot-buttons';
-import { FeaturesPage } from './pages/features';
-import { ContentPage } from './pages/content';
-import { RemindersPage } from './pages/reminders';
 // Phase B3: the notification center and its top-bar bell.
 import { NotificationBell, NotificationCenterPage } from './pages/notification-center';
 import { IncidentBanner, IncidentDetailPage, IncidentsPage } from './pages/incidents';
 import { SecretReentryStrip } from './pages/recovery-secrets';
-import { OpsGroupPage } from './pages/ops-group';
-import { AppearancePage } from './pages/appearance';
-import { MiniAppAppearancePage } from './pages/miniapp-appearance';
-import { SystemPage } from './pages/system';
-import { AccountPage } from './pages/account';
-import { AdminThemesPage } from './pages/admin-themes';
-import { announceSignOut, onSignOutElsewhere } from './session-end';
-import { SignIn, type SessionEnd } from './sign-in';
-import { BackupRoutePage } from './pages/hosted-own-backup';
+import { announceSignOut } from './session-end';
 import { PlannedPage, PLANNED_SURFACES, type PlannedKey } from './pages/planned';
-import { PaymentsPage, PaymentDetailPage } from './pages/payments';
-import { CompensationsPage } from './pages/compensations';
 import { PaymentMethodPage } from './pages/payment-method';
 import { RedirectPage } from './pages/redirect';
 import {
@@ -75,57 +46,241 @@ import {
   WALLET_PAYMENT_METHOD_SLUG,
   providerOfSlug,
 } from './payment-method-routes';
-import { BotsPage } from './pages/bots';
 import { PaymentGatewaysTabbedPage, PROVIDER_LABELS } from './pages/gateway-health';
-import {
-  DigitalPaymentSettingsPage,
-  DigitalPaymentRecordsPage,
-  DigitalReceiptRecordsPage,
-} from './pages/digital-payments';
-import { SupportPage } from './pages/support';
-import { TermsPage } from './pages/terms';
-import { ClientAppsPage } from './pages/client-apps';
-import { TicketDetailPage, TicketsPage } from './pages/tickets';
-import { ResellerRequestDetailPage, ResellerRequestsPage } from './pages/reseller-requests';
-import { BusinessChatDetailPage, BusinessChatsPage } from './pages/business-chats';
-import { SupportAiPage } from './pages/support-ai';
-import { SupportAnalyticsPage } from './pages/support-analytics';
-import { LearningCandidatesPage, SupportKnowledgePage } from './pages/support-knowledge';
-import { KnowledgeBuildPage } from './pages/knowledge-build';
-import { BroadcastDetailPage, BroadcastNewPage, BroadcastsPage } from './pages/broadcasts';
-import {
-  BulkOperationDetailPage,
-  BulkOperationNewPage,
-  BulkOperationsPage,
-} from './pages/bulk-operations';
 import { DIGITAL_CATALOG_PAGES, DigitalCatalogPage } from './pages/digital-catalog';
-import { ProductDetailPage, ProductsPage } from './pages/products';
-import { ProductCategoriesPage } from './pages/product-categories';
-import { ExtraPackagesPage } from './pages/extra-packages';
-import { ServiceLocationsPage } from './pages/service-locations';
-import { OrderDetailPage } from './pages/orders';
-import { ServiceDetailPage, ServicesPage } from './pages/services';
-import { CustomerPurchasesOverview } from './pages/customer-purchases';
 import { UsersPage, UserDetailPage, customersFirstScreen } from './pages/users';
-import { TrialsPage } from './pages/trials';
-import { DiscountsPage } from './pages/discounts';
-import { CampaignDetailPage, CampaignNewPage, CampaignsPage } from './pages/campaigns';
-import { CustomServicePage } from './pages/custom-service';
-import { ReferralsPage } from './pages/referrals';
-import { LuckyWheelPage } from './pages/lucky-wheel';
-import { DigitalAdminOrderDetailPage, DigitalAdminOrdersPage } from './pages/digital-admin-orders';
-import { WelcomeMessagePage } from './pages/welcome-message';
-import { DigitalSubscriptionsPage } from './pages/digital-subscriptions';
-import { DigitalDeliveriesPage, DigitalRefundRequestsPage } from './pages/digital-deliveries';
-import { DigitalSuppliersPage } from './pages/digital-suppliers';
-import { DigitalInventoryPage } from './pages/digital-inventory';
 import { DigitalOverviewPage, DigitalSectionCards } from './pages/digital-overview';
-import { GiftCardsPage } from './pages/gift-cards';
-import { ReportsPage } from './pages/business';
 import { isSuperAdmin, mayExportReports } from './report-view';
-import { ResellersPage } from './pages/resellers';
-import { ResellerTiersPage } from './pages/reseller-tiers';
-import { ResellerPlansPage } from './pages/reseller-plans';
+
+import { TicketDetailPage, TicketsPage } from './pages/tickets';
+import { CustomerPurchasesOverview } from './pages/customer-purchases';
+import { ReferralsPage } from './pages/referrals';
+import { DigitalSubscriptionsPage } from './pages/digital-subscriptions';
+import { DigitalInventoryPage } from './pages/digital-inventory';
+import { deferredPage } from './deferred-page';
+import { allowPrefetch } from './nav-prefetch';
+export { App, sessionView } from './session-shell';
+
+const OrdersLandingPage = deferredPage('OrdersLandingPage', () =>
+  import('./pages/unified-orders').then((m) => m.OrdersLandingPage),
+);
+const HostingPage = deferredPage('HostingPage', () =>
+  import('./pages/hosting').then((m) => m.HostingPage),
+);
+const DataExportPage = deferredPage('DataExportPage', () =>
+  import('./pages/data-export').then((m) => m.DataExportPage),
+);
+const PanelsPage = deferredPage('PanelsPage', () =>
+  import('./pages/panels').then((m) => m.PanelsPage),
+);
+const PanelDetailPage = deferredPage('PanelDetailPage', () =>
+  import('./pages/panels').then((m) => m.PanelDetailPage),
+);
+const NewPanelPage = deferredPage('NewPanelPage', () =>
+  import('./pages/panels').then((m) => m.NewPanelPage),
+);
+const ProvidersPage = deferredPage('ProvidersPage', () =>
+  import('./pages/panels').then((m) => m.ProvidersPage),
+);
+const PanelHealthPage = deferredPage('PanelHealthPage', () =>
+  import('./pages/panel-health').then((m) => m.PanelHealthPage),
+);
+const BotButtonsPage = deferredPage('BotButtonsPage', () =>
+  import('./pages/bot-buttons').then((m) => m.BotButtonsPage),
+);
+const FeaturesPage = deferredPage('FeaturesPage', () =>
+  import('./pages/features').then((m) => m.FeaturesPage),
+);
+const ContentPage = deferredPage('ContentPage', () =>
+  import('./pages/content').then((m) => m.ContentPage),
+);
+const RemindersPage = deferredPage('RemindersPage', () =>
+  import('./pages/reminders').then((m) => m.RemindersPage),
+);
+const OpsGroupPage = deferredPage('OpsGroupPage', () =>
+  import('./pages/ops-group').then((m) => m.OpsGroupPage),
+);
+const AppearancePage = deferredPage('AppearancePage', () =>
+  import('./pages/appearance').then((m) => m.AppearancePage),
+);
+const MiniAppAppearancePage = deferredPage('MiniAppAppearancePage', () =>
+  import('./pages/miniapp-appearance').then((m) => m.MiniAppAppearancePage),
+);
+const SystemPage = deferredPage('SystemPage', () =>
+  import('./pages/system').then((m) => m.SystemPage),
+);
+const AccountPage = deferredPage('AccountPage', () =>
+  import('./pages/account').then((m) => m.AccountPage),
+);
+const AdminThemesPage = deferredPage('AdminThemesPage', () =>
+  import('./pages/admin-themes').then((m) => m.AdminThemesPage),
+);
+const BackupRoutePage = deferredPage('BackupRoutePage', () =>
+  import('./pages/hosted-own-backup').then((m) => m.BackupRoutePage),
+);
+const PaymentsPage = deferredPage('PaymentsPage', () =>
+  import('./pages/payments').then((m) => m.PaymentsPage),
+);
+const PaymentDetailPage = deferredPage('PaymentDetailPage', () =>
+  import('./pages/payments').then((m) => m.PaymentDetailPage),
+);
+const CompensationsPage = deferredPage('CompensationsPage', () =>
+  import('./pages/compensations').then((m) => m.CompensationsPage),
+);
+const BotsPage = deferredPage('BotsPage', () => import('./pages/bots').then((m) => m.BotsPage));
+const DigitalPaymentSettingsPage = deferredPage('DigitalPaymentSettingsPage', () =>
+  import('./pages/digital-payments').then((m) => m.DigitalPaymentSettingsPage),
+);
+const DigitalPaymentRecordsPage = deferredPage('DigitalPaymentRecordsPage', () =>
+  import('./pages/digital-payments').then((m) => m.DigitalPaymentRecordsPage),
+);
+const DigitalReceiptRecordsPage = deferredPage('DigitalReceiptRecordsPage', () =>
+  import('./pages/digital-payments').then((m) => m.DigitalReceiptRecordsPage),
+);
+const SupportPage = deferredPage('SupportPage', () =>
+  import('./pages/support').then((m) => m.SupportPage),
+);
+const TermsPage = deferredPage('TermsPage', () => import('./pages/terms').then((m) => m.TermsPage));
+const ClientAppsPage = deferredPage('ClientAppsPage', () =>
+  import('./pages/client-apps').then((m) => m.ClientAppsPage),
+);
+
+const ResellerRequestDetailPage = deferredPage('ResellerRequestDetailPage', () =>
+  import('./pages/reseller-requests').then((m) => m.ResellerRequestDetailPage),
+);
+const ResellerRequestsPage = deferredPage('ResellerRequestsPage', () =>
+  import('./pages/reseller-requests').then((m) => m.ResellerRequestsPage),
+);
+const BusinessChatDetailPage = deferredPage('BusinessChatDetailPage', () =>
+  import('./pages/business-chats').then((m) => m.BusinessChatDetailPage),
+);
+const BusinessChatsPage = deferredPage('BusinessChatsPage', () =>
+  import('./pages/business-chats').then((m) => m.BusinessChatsPage),
+);
+const SupportAiPage = deferredPage('SupportAiPage', () =>
+  import('./pages/support-ai').then((m) => m.SupportAiPage),
+);
+const SupportAnalyticsPage = deferredPage('SupportAnalyticsPage', () =>
+  import('./pages/support-analytics').then((m) => m.SupportAnalyticsPage),
+);
+const LearningCandidatesPage = deferredPage('LearningCandidatesPage', () =>
+  import('./pages/support-knowledge').then((m) => m.LearningCandidatesPage),
+);
+const SupportKnowledgePage = deferredPage('SupportKnowledgePage', () =>
+  import('./pages/support-knowledge').then((m) => m.SupportKnowledgePage),
+);
+const KnowledgeBuildPage = deferredPage('KnowledgeBuildPage', () =>
+  import('./pages/knowledge-build').then((m) => m.KnowledgeBuildPage),
+);
+const BroadcastDetailPage = deferredPage('BroadcastDetailPage', () =>
+  import('./pages/broadcasts').then((m) => m.BroadcastDetailPage),
+);
+const BroadcastNewPage = deferredPage('BroadcastNewPage', () =>
+  import('./pages/broadcasts').then((m) => m.BroadcastNewPage),
+);
+const BroadcastsPage = deferredPage('BroadcastsPage', () =>
+  import('./pages/broadcasts').then((m) => m.BroadcastsPage),
+);
+const BulkOperationDetailPage = deferredPage('BulkOperationDetailPage', () =>
+  import('./pages/bulk-operations').then((m) => m.BulkOperationDetailPage),
+);
+const BulkOperationNewPage = deferredPage('BulkOperationNewPage', () =>
+  import('./pages/bulk-operations').then((m) => m.BulkOperationNewPage),
+);
+const BulkOperationsPage = deferredPage('BulkOperationsPage', () =>
+  import('./pages/bulk-operations').then((m) => m.BulkOperationsPage),
+);
+const ProductDetailPage = deferredPage('ProductDetailPage', () =>
+  import('./pages/products').then((m) => m.ProductDetailPage),
+);
+const ProductsPage = deferredPage('ProductsPage', () =>
+  import('./pages/products').then((m) => m.ProductsPage),
+);
+const ProductCategoriesPage = deferredPage('ProductCategoriesPage', () =>
+  import('./pages/product-categories').then((m) => m.ProductCategoriesPage),
+);
+const ExtraPackagesPage = deferredPage('ExtraPackagesPage', () =>
+  import('./pages/extra-packages').then((m) => m.ExtraPackagesPage),
+);
+const ServiceLocationsPage = deferredPage('ServiceLocationsPage', () =>
+  import('./pages/service-locations').then((m) => m.ServiceLocationsPage),
+);
+const OrderDetailPage = deferredPage('OrderDetailPage', () =>
+  import('./pages/orders').then((m) => m.OrderDetailPage),
+);
+const ServiceDetailPage = deferredPage('ServiceDetailPage', () =>
+  import('./pages/services').then((m) => m.ServiceDetailPage),
+);
+const ServicesPage = deferredPage('ServicesPage', () =>
+  import('./pages/services').then((m) => m.ServicesPage),
+);
+
+const TrialsPage = deferredPage('TrialsPage', () =>
+  import('./pages/trials').then((m) => m.TrialsPage),
+);
+const DiscountsPage = deferredPage('DiscountsPage', () =>
+  import('./pages/discounts').then((m) => m.DiscountsPage),
+);
+const CampaignDetailPage = deferredPage('CampaignDetailPage', () =>
+  import('./pages/campaigns').then((m) => m.CampaignDetailPage),
+);
+const CampaignNewPage = deferredPage('CampaignNewPage', () =>
+  import('./pages/campaigns').then((m) => m.CampaignNewPage),
+);
+const CampaignsPage = deferredPage('CampaignsPage', () =>
+  import('./pages/campaigns').then((m) => m.CampaignsPage),
+);
+const CustomServicePage = deferredPage('CustomServicePage', () =>
+  import('./pages/custom-service').then((m) => m.CustomServicePage),
+);
+
+const LuckyWheelPage = deferredPage('LuckyWheelPage', () =>
+  import('./pages/lucky-wheel').then((m) => m.LuckyWheelPage),
+);
+const DigitalAdminOrderDetailPage = deferredPage('DigitalAdminOrderDetailPage', () =>
+  import('./pages/digital-admin-orders').then((m) => m.DigitalAdminOrderDetailPage),
+);
+const DigitalAdminOrdersPage = deferredPage('DigitalAdminOrdersPage', () =>
+  import('./pages/digital-admin-orders').then((m) => m.DigitalAdminOrdersPage),
+);
+const WelcomeMessagePage = deferredPage('WelcomeMessagePage', () =>
+  import('./pages/welcome-message').then((m) => m.WelcomeMessagePage),
+);
+
+const DigitalDeliveriesPage = deferredPage('DigitalDeliveriesPage', () =>
+  import('./pages/digital-deliveries').then((m) => m.DigitalDeliveriesPage),
+);
+const DigitalRefundRequestsPage = deferredPage('DigitalRefundRequestsPage', () =>
+  import('./pages/digital-deliveries').then((m) => m.DigitalRefundRequestsPage),
+);
+const DigitalSuppliersPage = deferredPage('DigitalSuppliersPage', () =>
+  import('./pages/digital-suppliers').then((m) => m.DigitalSuppliersPage),
+);
+
+const GiftCardsPage = deferredPage('GiftCardsPage', () =>
+  import('./pages/gift-cards').then((m) => m.GiftCardsPage),
+);
+const ReportsPage = deferredPage('ReportsPage', () =>
+  import('./pages/business').then((m) => m.ReportsPage),
+);
+const ResellersPage = deferredPage('ResellersPage', () =>
+  import('./pages/resellers').then((m) => m.ResellersPage),
+);
+const ResellerTiersPage = deferredPage('ResellerTiersPage', () =>
+  import('./pages/reseller-tiers').then((m) => m.ResellerTiersPage),
+);
+const ResellerPlansPage = deferredPage('ResellerPlansPage', () =>
+  import('./pages/reseller-plans').then((m) => m.ResellerPlansPage),
+);
+
+// Warm code only. Their financial and operational reads still require navigation.
+const intentPages = new Map([
+  ['/reports', ReportsPage.preload],
+
+  ['/payments', PaymentsPage.preload],
+  ['/services', ServicesPage.preload],
+  ['/system', SystemPage.preload],
+]);
 
 /**
  * The Web Admin shell.
@@ -137,62 +292,6 @@ import { ResellerPlansPage } from './pages/reseller-plans';
  * all of it. In the legacy system "enforcement" may well have meant nothing
  * more than menu hiding (UNK-ADM-001).
  */
-
-/**
- * Which of four states the session query is in.
- *
- * A pure function, and separate from the component, because the distinction it
- * makes is a rule rather than a rendering detail: `fetchSession` resolves to
- * `null` ONLY for a 401 — the server saying there is no session — and rejects
- * for everything else. Collapsing those two into "show the sign-in form" told
- * an administrator holding a good cookie that they were signed out, and invited
- * them to open a second session to fix a problem that was never theirs.
- */
-export function sessionView(query: {
-  isPending: boolean;
-  isError: boolean;
-  data?: SessionResponse | null | undefined;
-  // REQUIRED, though it may be `undefined`. Optional, a caller that forgot it
-  // silently got the previous release's rule — data winning over every error —
-  // which is the defect this parameter was added to remove.
-  error: unknown;
-}): 'loading' | 'unavailable' | 'signed-in' | 'signed-out' {
-  if (query.isPending) return 'loading';
-  // A resolved `null` is the server's own "nobody is signed in", and it stays
-  // the answer through any later failure. This is NOT the truthy case below and
-  // does not get the same treatment: surrendering a session on a final answer
-  // is right because a console that cannot be confirmed lies, and a sign-in
-  // form never does. Without this a signed-OUT browser returning to its tab
-  // during a deploy was put on the terminal "unavailable" screen — told it
-  // might still be signed in, blocked from the form it was using, with no
-  // interval and no way back — and on a retryable failure the same path
-  // unmounted the form mid-typing and lost the username already in it.
-  if (query.data === null) return 'signed-out';
-  // Data wins over a RETRYABLE error, and only over a retryable one.
-  //
-  // The first half is why this exists: `refetchOnReconnect` is on by default,
-  // so a laptop waking, a kiosk NIC flap or a Caddy reload fires `online` a
-  // moment before the API is reachable, and replacing the signed-in tree with
-  // an error paragraph unmounted every open form and lost whatever had been
-  // typed into it — for a blip the next poll resolves. A session we DID resolve
-  // is the best thing we know while the lookup is merely struggling.
-  //
-  // The second half is why the first is not enough. `pollSession` STOPS on a
-  // final answer — a 403, or a `ZodError` from a tab holding a previous release
-  // across a deploy — so on those the shell has learned the lookup is
-  // permanently broken and will never ask again. Letting data win there kept a
-  // complete, fully drawn console on screen for ever, with nothing to press and
-  // nothing said: the exact defect the round before this one was written to
-  // remove, reached through the door its own fix opened. The two rules have to
-  // agree about which failures are worth waiting through.
-  if (query.data && !finalAnswer(query.error)) return 'signed-in';
-  if (query.isError) return 'unavailable';
-  // Reaching here with `data` truthy needs `isError` false alongside a final
-  // `error`, which query-core cannot produce: it sets and clears the two
-  // together. `signed-out` rather than `query.data ? … : …` so the unreachable
-  // case cannot answer `signed-in` for the state the line above just refused.
-  return 'signed-out';
-}
 
 // ---------------------------------------------------------------------------
 // The route table
@@ -1935,192 +2034,7 @@ export const NAV_PREFETCH: Readonly<Record<string, NavPrefetch>> = {
 // Shell
 // ---------------------------------------------------------------------------
 
-/**
- * How often the shell re-resolves its session.
- *
- * The bound on two things: how long an expired or revoked session goes on
- * looking valid, and how long a permission this tab no longer holds goes on
- * being believed. A minute is short enough that neither outlives an operator's
- * attention and long enough to be one request per tab per minute.
- *
- * A FAILING session is asked about on `polling.ts`'s slow lane instead, which
- * is the shorter of the two; this constant governs the healthy cadence.
- */
-const SESSION_REFRESH_MS = 60_000;
-
-export function App() {
-  const client = useQueryClient();
-  const generation = useRef(0);
-  const session = useQuery({
-    queryKey: ['session'],
-    queryFn: async () => {
-      const previous = client.getQueryData<SessionResponse | null>(['session']);
-      const next = await fetchSession();
-      if (
-        previous &&
-        client.getQueryData(['session']) === previous &&
-        (!next || !sameAccess(previous, next))
-      ) {
-        client.removeQueries({ predicate: (q) => q.queryKey[0] !== 'session' });
-        forgetRememberedQueries();
-        generation.current += 1;
-      }
-      return next;
-    },
-    retry: false,
-    // The shell keeps up with its own session. See `pollSession`: without an
-    // interval the "session unavailable" screen below was terminal for an
-    // unattended tab — its Retry button being the very rationalisation this
-    // branch established is false wherever nobody is present to press it — and
-    // an expired session left a complete admin console on screen for ever.
-    refetchInterval: pollSession(SESSION_REFRESH_MS),
-    // ON, against the global default, and only here. `refetchInterval` does not
-    // run while a tab is hidden (`refetchIntervalInBackground` is `false` by
-    // default), so the interval alone covers the wall display and NOT the case
-    // this was written for: an operator who leaves the tab open behind another
-    // one. Without this they come back to the dead console, click something,
-    // and are told to sign in again up to a minute later. Scoped to the session
-    // because it is the one query whose answer can have changed while nobody
-    // was looking; the pages have their own intervals and re-fetch on mount.
-    refetchOnWindowFocus: true,
-  });
-  const view = sessionView(session);
-
-  // R11: the console keeps up with the look chosen in another tab and with the system's theme.
-  useEffect(() => watchAppearance(), []);
-  /*
-   * R11: whether somebody was signed in on THIS page, and how that ended. An explicit sign-out
-   * here goes to the plain form; a session that ended by itself, or in another tab, says so.
-   */
-  const wasIn = useRef(false);
-  const endedBy = useRef<SessionEnd>(null);
-  if (view === 'signed-in') {
-    wasIn.current = true;
-    endedBy.current = 'expired';
-  }
-  useEffect(() => {
-    if (view === 'signed-in' && session.data) return watchQueues(client, session.data);
-    return undefined;
-  }, [client, view, session.data]);
-  useEffect(
-    () =>
-      onSignOutElsewhere(() => {
-        if (!wasIn.current) return;
-        endedBy.current = 'elsewhere';
-        // Asked, not assumed: the server says whether this tab still has a session.
-        void client.invalidateQueries({ queryKey: ['session'] });
-      }),
-    [client],
-  );
-
-  if (view === 'loading')
-    return (
-      <main className="shell screen" aria-busy="true">
-        <p className="screen-loading">{t('web.loading')}</p>
-      </main>
-    );
-
-  // A failed LOOKUP is not a signed-out state. `fetchSession` returns null only
-  // for a 401, which is the server saying "no session"; anything else — a
-  // database outage, a proxy 503, a dropped connection — rejects. Rendering the
-  // sign-in form for those told an administrator holding a perfectly good
-  // cookie that they were logged out, and invited them to open a second
-  // session to fix a problem that was never theirs.
-  if (view === 'unavailable') {
-    /*
-     * The THIRD error card, and the one that gates every other screen.
-     *
-     * `errorCopy` was introduced to stop two sites giving one screen two
-     * diagnoses of one failure, and it was wired into the two that draw a
-     * `StateSwitch`-shaped card. This one draws its own, and was left saying
-     * the connection could not be established — with a live Retry — for
-     * answers the server returned correctly. The headline case is a `ZodError`
-     * on the SUCCESS path: a tab holding a previous release across a deploy
-     * gets a 200 it cannot parse, and `pollSession` has STOPPED, so nothing
-     * will ever ask again. Measured before this: copy blaming the connection
-     * after a 200, and a Retry button whose press issued two more requests
-     * (`main.tsx` retries once) that could not answer differently.
-     *
-     * `finalAnswer` rather than `errorCopy` because a 403 here is not "you may
-     * not see this section" — it is the session lookup itself being refused,
-     * and `refused()`'s copy would be a worse lie than the one being removed.
-     * The rule is the same rule; only the vocabulary is the shell's.
-     */
-    const settled = finalAnswer(session.error);
-    return (
-      <main className="shell screen">
-        <div className="screen-card">
-          <Brand />
-          <p className={settled ? 'danger' : 'warn'}>
-            {settled ? t('web.rejected') : t('web.session_unavailable')}
-          </p>
-          {settled ? (
-            <p className="muted small">{t('web.rejected_hint')}</p>
-          ) : (
-            <button type="button" className="btn" onClick={() => void session.refetch()}>
-              <Icon name="refresh" />
-              {t('web.retry')}
-            </button>
-          )}
-        </div>
-      </main>
-    );
-  }
-
-  // From `view`, not from `session.data` again.
-  //
-  // Reading the data directly here left one ARM of `sessionView` unconsumed:
-  // changing `signed-in` to `signed-out` — the arm that decides whether a
-  // session survives a stale error — killed nothing, 239 of 239 web tests
-  // green, because `App` acted on `loading` and `unavailable` and took the
-  // console straight from `data`. With this line the same change kills seven.
-  //
-  // (Not "the function could return `signed-out` in every case and nothing
-  // would notice": muting all four arms destroys `loading` and `unavailable`
-  // too and always failed. The narrow claim is the true one, and it is the one
-  // that matters — a rule expressed in an arm nobody reads is a rule that will
-  // be edited in good faith and have no effect.)
-  return (
-    <ToastProvider>
-      {view === 'signed-in' && session.data ? (
-        <SavedViewsScope.Provider
-          key={generation.current}
-          value={savedViewsScopeOf(session.data.admin.id, window.location.host)}
-        >
-          <StepUpHost />
-          <SignedIn
-            permissions={session.data.permissions}
-            admin={session.data.admin}
-            impersonation={session.data.impersonation ?? null}
-            onLeave={() => {
-              endedBy.current = null;
-              wasIn.current = false;
-            }}
-          />
-        </SavedViewsScope.Provider>
-      ) : (
-        <SignIn ended={endedBy.current} />
-      )}
-    </ToastProvider>
-  );
-}
-
-/** The product mark and name, as the sidebar draws them. */
-function Brand() {
-  return (
-    <div className="brand">
-      <span className="brand-mark" aria-hidden="true">
-        N
-      </span>
-      <span className="brand-text">
-        <h1 className="strong">{t('web.title')}</h1>
-        <span className="subtitle">{t('web.subtitle')}</span>
-      </span>
-    </div>
-  );
-}
-
-function SignedIn({
+export function SignedIn({
   admin,
   permissions: sessionPermissions,
   impersonation = null,
@@ -2307,7 +2221,14 @@ function SignedIn({
           onDismiss={() => setCollapsed(true)}
           menu={look.menu}
           onIntent={(path) => {
-            if (path !== route.path) prefetchNav(client, NAV_PREFETCH, path, permissions);
+            if (
+              path === route.path ||
+              !allowPrefetch() ||
+              !visible.some((entry) => entry.path === path)
+            )
+              return;
+            intentPages.get(path)?.();
+            prefetchNav(client, NAV_PREFETCH, path, permissions);
           }}
         />
         {/* The scrim behind the sidebar drawer on a narrow screen; CSS shows it only there. */}
@@ -2403,20 +2324,4 @@ function writeSidebarPreference(collapsed: boolean): void {
     // A remembered layout is a convenience; a browser that refuses to store it
     // still gets a working sidebar for this visit.
   }
-}
-
-/**
- * The saved-filters scope (W1.4): one administrator on one installation. The
- * session carries no tenant id, and one installation serves one primary tenant
- * from one host, so the host is the installation's scope. Memoised by value so a
- * session poll does not hand the menus a new object every minute.
- */
-const savedViewsScopes = new Map<string, SavedViewsScopeValue>();
-function savedViewsScopeOf(adminId: string, scope: string): SavedViewsScopeValue {
-  const key = `${scope}\u0000${adminId}`;
-  const known = savedViewsScopes.get(key);
-  if (known !== undefined) return known;
-  const value = { scope, adminId };
-  savedViewsScopes.set(key, value);
-  return value;
 }

@@ -39,7 +39,7 @@ const RESET_COMMAND = 'botctl admin reset-password USERNAME';
  * log. The server keeps the policy (how many attempts, how long the wait); this screen shows it.
  * An empty or malformed field is refused HERE and sends nothing, so it costs no attempt.
  */
-export function SignIn({ ended = null }: { ended?: SessionEnd }) {
+export function SignIn({ ended = null, onIntent }: { ended?: SessionEnd; onIntent?: () => void }) {
   const client = useQueryClient();
   const [wait, setWait] = useState<SignInWait | null>(() => currentSignInWait());
   const [step, setStep] = useState<Step>(
@@ -253,6 +253,7 @@ export function SignIn({ ended = null }: { ended?: SessionEnd }) {
               required
               value={username}
               onChange={(event) => {
+                if (event.target.value && !username) onIntent?.();
                 setUsername(event.target.value);
                 setProblems({});
               }}

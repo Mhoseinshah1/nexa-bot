@@ -64,6 +64,17 @@ export interface NavPrefetch {
   readonly queries: () => readonly PageQuery[];
 }
 
+export function allowPrefetch(): boolean {
+  const { connection } = navigator as Navigator & {
+    connection?: { saveData?: boolean; effectiveType?: string };
+  };
+  return (
+    !connection?.saveData &&
+    !['2g', 'slow-2g'].includes(connection?.effectiveType ?? '') &&
+    navigator.onLine !== false
+  );
+}
+
 /** Starts the page's first-screen queries, if it has any and the actor may ask them. */
 export function prefetchNav(
   client: QueryClient,
@@ -72,7 +83,7 @@ export function prefetchNav(
   permissions: readonly PermissionKey[],
 ): void {
   const entry = Object.prototype.hasOwnProperty.call(registry, path) ? registry[path] : undefined;
-  if (entry === undefined || !permissions.includes(entry.permission)) return;
+  if (!allowPrefetch() || entry === undefined || !permissions.includes(entry.permission)) return;
   for (const query of entry.queries()) {
     // `prefetchQuery` does nothing while the entry is fresh and joins a fetch already in
     // flight, so pointing at a link twice is one request. Its promise never rejects; a

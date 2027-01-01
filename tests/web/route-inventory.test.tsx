@@ -32,8 +32,8 @@ const concrete = (pattern: string) => pattern.replace(/:[a-zA-Z]+/g, SAMPLE_ID);
 const at = (path: string, permissions: readonly PermissionKey[] = ALL, roles = OWNER) =>
   resolve({ path, query: new URLSearchParams() }, permissions, roles);
 const componentName = (element: ReactElement): string => {
-  const type = element.type as { name?: string } | string;
-  return typeof type === 'string' ? type : (type.name ?? '');
+  const type = element.type as { displayName?: string; name?: string } | string;
+  return typeof type === 'string' ? type : (type.displayName ?? type.name ?? '');
 };
 
 describe('every route the shell serves', () => {

@@ -1,9 +1,13 @@
 import { getInitialFragment } from './initial-fragment';
-import { App } from './app';
+import { App } from './session-shell';
 import { HostedActivatePage, isActivationPath, readActivationToken } from './pages/hosted-activate';
 import { HostedEnterPage, isEnterPath } from './pages/hosted-enter';
-import { ResellerRoot } from './reseller/root';
+import { deferredPage } from './deferred-page';
 import { isResellerPath } from './reseller/route';
+
+const ResellerRoot = deferredPage('ResellerRoot', () =>
+  import('./reseller/root').then((m) => m.ResellerRoot),
+);
 
 /**
  * What `main.tsx` mounts (phase 6A PR-4): the activation page on `/activate`, the reseller web

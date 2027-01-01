@@ -247,11 +247,8 @@ describe('a session that expires under an open tab', () => {
    * The cookie expires, the shell falls back to the sign-in screen by the rule
    * above, and somebody else signs in — on the same shared machine, in the same
    * app instance. Sign-OUT clearing the cache does not cover this path at all,
-   * because sign-out never ran: the customer page cached under the first session
-   * is still there when the second one signs in, and `['customers', …]` carries no
-   * tenant to tell them apart. So the sign-IN handler drops it too, and this case
-   * is what distinguishes the two halves — deleting either one fails exactly one
-   * of these two tests.
+   * because sign-out never ran. Expiry clears the cache immediately. A
+   * late write between expiry and sign-in must also be dropped at sign-in.
    */
   it('drops the expired session cached pages when the NEXT operator signs in', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -266,6 +263,8 @@ describe('a session that expires under an open tab', () => {
     fireEvent.click(sidebarLink(t('web.nav_users')));
     await screen.findByText('5551234567');
 
+    const previous = client.getQueriesData({ queryKey: ['customers'] });
+    expect(previous.length).toBeGreaterThan(0);
     // The cookie expires. No sign-out runs.
     stubApi([
       {
@@ -285,7 +284,9 @@ describe('a session that expires under an open tab', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'ورود دوباره' }));
     const passwordInput = await screen.findByLabelText('گذرواژه');
     const usernameInput = screen.getByLabelText('نام کاربری');
-    // Still cached at this point, which is the premise: nothing has cleared it.
+    expect(client.getQueriesData({ queryKey: ['customers'] })).toEqual([]);
+    // Simulate a late cache write to exercise the second boundary independently.
+    for (const [key, value] of previous) client.setQueryData(key, value);
     expect(client.getQueryCache().find({ queryKey: ['customers'], exact: false })).toBeDefined();
 
     /*
