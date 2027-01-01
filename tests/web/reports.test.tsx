@@ -170,7 +170,7 @@ describe('who sees business reports', () => {
     expect(api.calls.some((call) => call.url.includes('/reports/'))).toBe(false);
   });
 
-  it('answers /reports for a non-owner with the owner-only notice, and fetches nothing', () => {
+  it('answers /reports for a non-owner with the owner-only notice, and fetches nothing', async () => {
     const api = stubApi(BUSINESS_ROUTES);
     const resolved = resolve(
       { path: '/reports', query: new URLSearchParams() },
@@ -178,7 +178,9 @@ describe('who sees business reports', () => {
       ['finance'],
     );
     const view = renderPage(resolved.element as never);
-    expect(within(view.container).getByText('این گزارش فقط برای مالک است.')).toBeInTheDocument();
+    expect(
+      await within(view.container).findByText('این گزارش فقط برای مالک است.'),
+    ).toBeInTheDocument();
     expect(api.calls.some((call) => call.url.includes('/reports/'))).toBe(false);
   });
 });

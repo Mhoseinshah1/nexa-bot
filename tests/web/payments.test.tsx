@@ -462,13 +462,13 @@ describe('the payments route', () => {
   const ALL: readonly PermissionKey[] = ['payments.view', 'receipts.review'];
   const NONE: readonly PermissionKey[] = [];
 
-  it('resolves to the real page, not the planned placeholder', () => {
+  it('resolves to the real page, not the planned placeholder', async () => {
     stubApi(list([payment()]));
     const resolved = resolve({ path: '/payments', query: new URLSearchParams() }, ALL);
     const view = renderPage(resolved.element as ReactElement);
     // The placeholder's own heading, which must NOT be here any more.
+    await waitFor(() => expect(view.container.textContent).toContain(t('web.payment_ops_title')));
     expect(view.container.textContent).not.toContain('چرا هنوز فعال نیست');
-    expect(view.container.textContent).toContain(t('web.payment_ops_title'));
   });
 
   /*

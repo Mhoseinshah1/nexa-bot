@@ -71,10 +71,10 @@ describe('virtual services overview', () => {
 });
 
 describe('digital admin orders', () => {
-  it.each([PATH, `${PATH}/${ORDER.id}`])('denies VPN-only administrators at %s', (path) => {
+  it.each([PATH, `${PATH}/${ORDER.id}`])('denies VPN-only administrators at %s', async (path) => {
     const api = stubApi([]);
     renderRoute(path, ['orders.view']);
-    expect(screen.getByText(t('web.no_permission'))).toBeInTheDocument();
+    expect(await screen.findByText(t('web.no_permission'))).toBeInTheDocument();
     expect(api.calls).toEqual([]);
   });
 
